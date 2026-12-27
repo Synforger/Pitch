@@ -115,6 +115,14 @@ reported() { [ "${status}" -eq 0 ] && [[ "${output}" == *'"decision": "block"'* 
     [[ "${output}" == *"line 2: word list '${SENTINEL}' in 'signed ${SENTINEL} here'"* ]]
 }
 
+@test "handed: a word only the properties of a deck hold is reported" {
+    mk_office_part "${H}/out/deck.pptx" docProps/app.xml \
+        "<Properties><TitlesOfParts><vt:lpstr>plan for ${SENTINEL}</vt:lpstr></TitlesOfParts></Properties>"
+    after
+    reported
+    [[ "${output}" == *"file:~/out/deck.pptx (in company)"* ]]
+}
+
 @test "handed: a file changed before the call is not the call's, and one that is not text carries no words" {
     printf 'old %s\n' "${SENTINEL}" > "${H}/out/old.md"
     sleep 0.3

@@ -2439,7 +2439,11 @@ session read (`scanners/destinations/send-scan.py`, which any other entry point 
   a program is read as that code written into the command (a shell script as a
   command line, an interpreter's file as its `-c` code; see *A script in a
   file*). A command not listed here is not read.
-  The text of an Office document or a PDF is taken out of it first. A file
+  The text of an Office document or a PDF is taken out of it first. Of an Office
+  document that is also what no page shows: the title, the author and the list of
+  slide titles in its properties, comments, alternative text, the names of sheets
+  and sections, links that lead outside, and the text of the documents embedded in
+  it (the workbook behind a chart). A file
   whose text cannot be taken out (over 8 MB, or not text, like an image)
   cannot be scanned: it is refused once the session has read inside an area,
   or when the file itself sits inside one, and passes otherwise.
