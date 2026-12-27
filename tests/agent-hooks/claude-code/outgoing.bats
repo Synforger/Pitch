@@ -385,6 +385,35 @@ mk_binary() { printf '\x89PNG\r\n\x1a\n\0\0\0\rIHDR' > "$1"; }
     passed
 }
 
+@test "outgoing: what an uploaded Office document says where no page shows it is scanned" {
+    local deck="${H}/repos/tool/deck.pptx" part xml
+    while IFS='|' read -r part xml; do
+        mk_office_part "${deck}" "${part}" "${xml//TEXT/${CLIENT_TEXT}}"
+        upload "${deck}"
+        denied || { echo "passed: ${part} ${xml}"; return 1; }
+        mk_office_part "${deck}" "${part}" "${xml//TEXT/words of my own}"
+        upload "${deck}"
+        passed || { echo "refused with plain words: ${part} ${xml}"; return 1; }
+    done <<'PARTS'
+docProps/app.xml|<Properties><TitlesOfParts><vt:vector><vt:lpstr>Office</vt:lpstr><vt:lpstr>TEXT</vt:lpstr></vt:vector></TitlesOfParts></Properties>
+docProps/core.xml|<cp:coreProperties><dc:title>TEXT</dc:title><dc:creator>someone</dc:creator></cp:coreProperties>
+docProps/custom.xml|<Properties><property fmtid="{D5}" pid="2" name="TEXT"><vt:i4>1</vt:i4></property></Properties>
+ppt/comments/comment1.xml|<p:cmLst><p:cm><p:text>TEXT</p:text></p:cm></p:cmLst>
+ppt/slides/slide2.xml|<p:sld><p:cNvPr id="4" name="Picture 3" descr="TEXT"/></p:sld>
+ppt/slides/_rels/slide2.xml.rels|<Relationships><Relationship Id="rId1" Target="https://example.org/TEXT" TargetMode="External"/></Relationships>
+PARTS
+}
+
+@test "outgoing: the text of a workbook embedded in an uploaded deck is scanned" {
+    local deck="${H}/repos/tool/chart.pptx" work="${H}/chart"
+    mkdir -p "${work}/ppt/embeddings"
+    mk_office "${deck}" "a heading of my own"
+    mk_office "${work}/ppt/embeddings/Microsoft_Excel_Sheet1.xlsx" "${CLIENT_TEXT}"
+    ( cd "${work}" && zip -q "${deck}" ppt/embeddings/Microsoft_Excel_Sheet1.xlsx )
+    upload "${deck}"
+    denied
+}
+
 @test "outgoing: the text inside an uploaded PDF is scanned" {
     command -v pdftotext >/dev/null || skip "pdftotext is not installed"
     mk_pdf "${H}/repos/tool/report.pdf" "${CLIENT_TEXT}" flate

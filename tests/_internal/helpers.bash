@@ -145,6 +145,18 @@ mk_office() {
     rm -rf "${work}"
 }
 
+# mk_office_part <path> <part> <xml> — an Office document with one slide of plain words, and <xml> as its
+# part <part> (`docProps/app.xml`).
+mk_office_part() {
+    local path="$1" part="$2" xml="$3" work
+    mk_office "${path}" "a heading of my own" || return 1
+    work="$(mktemp -d "${BATS_TEST_TMPDIR}/part.XXXXXX")" || return 1
+    mkdir -p "$(dirname "${work}/${part}")"
+    printf '%s\n' "${xml}" > "${work}/${part}"
+    ( cd "${work}" && zip -q "${path}" "${part}" )
+    rm -rf "${work}"
+}
+
 # mk_pdf <path> <text> [flate] — a one-page PDF whose text layer holds <text> (ASCII). With
 # flate the page stream is compressed, as in a real PDF, so its bytes do not show the text.
 mk_pdf() {

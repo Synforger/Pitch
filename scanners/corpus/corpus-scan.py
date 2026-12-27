@@ -340,6 +340,15 @@ PDF_TIMEOUT = int(os.environ.get("GUARD_CORPUS_PDF_TIMEOUT", "30"))
 # How much of pdftotext's own message a reason keeps.
 PDF_ERROR_CHARS = 100
 TEXT_RUN = re.compile(r"<(?:a:|w:)?t(?:\s[^>]*)?>([^<]*)</(?:a:|w:)?t>")
+# What an Office document says where no page shows it (`office_sent_units`): any text between two tags,
+# the attributes people write words in, and where a link outside the document leads.
+XML_TEXT = re.compile(r">([^<>]+)<")
+XML_WORDS = re.compile(r'<(?:[\w.-]+:)?(?:sheet|section|property|definedName)\s[^>]*?\bname="([^"]+)"'
+                       r'|\s(?:descr|title)="([^"]+)"')
+XML_LINK = re.compile(r'<Relationship\s(?=[^>]*\bTargetMode="External")[^>]*?\bTarget="([^"]+)"')
+LETTER = re.compile(r"[^\W\d_]")
+# How deep an Office document inside another one is read: a chart keeps its workbook in the deck.
+EMBEDDED_DEPTH = 2
 SKIP_DIRS = {".git", ".venv", "venv", "node_modules", "__pycache__", "third_party", "dist", "build",
              "target", ".fetchcontent-cache", "DerivedData", "site-packages", ".gradle", "obj", "bin",
              "Intermediate", "Binaries"}
@@ -1258,6 +1267,29 @@ def office_units(path: Path) -> list[str]:
                 xml = archive.read(name).decode("utf-8", "replace")
                 units += [html.unescape(t) for t in TEXT_RUN.findall(xml)]
     return units
+
+
+def office_sent_units(source, depth: int = 0) -> list[str]:
+    """Every text an Office document takes along when it is sent (`source`: its path, or an open file): what
+    office_units reads, and what no page shows -- the title, the author and the list of slide titles in its
+    properties, comments, alternative text, the names of sheets and sections, links that lead outside, and
+    the documents embedded in it (the workbook behind a chart). A text with no letter in it is left out, and an
+    embedded document that cannot be opened is as unreadable as one sent alone.
+
+    An area's own documents are printed by office_units alone: the words an application puts into the
+    properties of every file it saves would count as the area's."""
+    units = []
+    with zipfile.ZipFile(source) as archive:
+        for name in archive.namelist():
+            suffix = Path(name).suffix.lower()
+            if suffix in OFFICE and depth < EMBEDDED_DEPTH:
+                with archive.open(name) as embedded:
+                    units += office_sent_units(embedded, depth + 1)
+            elif suffix in {".xml", ".rels"}:
+                xml = archive.read(name).decode("utf-8", "replace")
+                found = [*XML_TEXT.findall(xml), *("".join(m) for m in XML_WORDS.findall(xml)), *XML_LINK.findall(xml)]
+                units += [html.unescape(text) for text in found if LETTER.search(text)]
+    return list(dict.fromkeys(units))
 
 
 def join_wrapped(lines: list[str]) -> list[str]:

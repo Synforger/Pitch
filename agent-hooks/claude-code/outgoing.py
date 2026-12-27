@@ -463,7 +463,7 @@ def file_text(path: Path, send_scan: Path) -> tuple[str | None, str]:
     try:
         corpus = corpus_module(send_scan)
         if suffix in corpus.OFFICE:
-            return "\n".join(corpus.office_units(path)), ""
+            return "\n".join(corpus.office_sent_units(path)), ""
         if suffix == ".pdf":
             return "\n".join(corpus.pdf_units(path)), ""
         if path.stat().st_size > MAX_FILE:
