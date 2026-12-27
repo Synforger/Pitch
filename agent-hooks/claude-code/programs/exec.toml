@@ -1,0 +1,8 @@
+# exec: replaces the shell with the command after its options
+names = ["exec"]
+
+[[runs_rest]]
+options_with_value = ["-a"]
+
+[[runs_rest]]
+in_this_shell = true

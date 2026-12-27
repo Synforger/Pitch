@@ -1,0 +1,4 @@
+# nohup: runs the words after it as a command
+names = ["nohup"]
+
+[[runs_rest]]

@@ -1,0 +1,24 @@
+# guard-dispatcher Taskfile
+# https://taskfile.dev
+#
+# This file is the repository's own. The repo template's common tasks (ci, docs, versions, audit, release,
+# GitHub settings, template sync) come from .tooling/Taskfile.yml, included below. `ci:repo` is this
+# repository's part of `task ci`.
+version: '3'
+
+includes:
+  template:
+    taskfile: ./.tooling/Taskfile.yml
+    flatten: true
+
+tasks:
+  default:
+    desc: Show available tasks
+    cmds:
+      - task --list
+
+  ci:repo:
+    desc: This repository's gates (run by `task ci`) — the bats suite through the template's runner, one file per core; TEST_SHARD=k/N runs only the k-th of N shards
+    cmds:
+      # The limit is the 17 seconds tests/_internal/helpers.bash names: the runner sets BATS_TEST_TIMEOUT to it.
+      - python3 .tooling/runners/run_bats.py --limit 17 tests/

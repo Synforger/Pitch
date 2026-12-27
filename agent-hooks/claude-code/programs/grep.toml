@@ -1,0 +1,20 @@
+# grep: prints the lines of files that match (egrep and fgrep are its other spellings)
+names = ["grep", "egrep", "fgrep"]
+
+[[reads]]
+operand = "all"
+only = true
+
+[[reads]]
+searches = true
+
+[[walks]]
+operand = "all"
+recursive_when = "option"
+follow_options = ["R", "S", "--dereference-recursive"]
+options_with_value = [
+  "--after-context", "--before-context", "--context", "--devices", "--directories", "--file",
+  "--max-count", "--regexp", "-A", "-B", "-C", "-D", "-d", "-e", "-f", "-m",
+]
+
+[[carries_text]]

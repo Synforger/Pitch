@@ -1,0 +1,10 @@
+# uvx: runs the program of a package
+names = ["uvx"]
+
+[[runs_rest]]
+form = "package"
+options_with_value = [
+  "--constraints", "--directory", "--env-file", "--from", "--index", "--index-url", "--python", "--with",
+  "--with-editable", "--with-requirements", "-c", "-p",
+]
+chdir_options = ["--directory"]

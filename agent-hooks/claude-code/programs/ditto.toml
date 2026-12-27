@@ -1,0 +1,15 @@
+# ditto: copies folders
+names = ["ditto"]
+
+[[writes]]
+operand = "last"
+remote = true
+
+[[writes]]
+fetch = true
+
+[[walks]]
+operand = "all_but_last"
+recursive_when = "copy"
+every_copy = true
+options_with_value = ["--arch", "--bom", "--zlibCompressionLevel"]

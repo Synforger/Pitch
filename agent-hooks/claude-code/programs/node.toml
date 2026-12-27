@@ -1,0 +1,32 @@
+# node: runs the code an option hands it
+names = ["node"]
+
+[[code]]
+option = ["--eval", "--print", "-e", "-p"]
+interpreter = true
+shell_calls = "child_process|\\b(?:exec|execSync|spawn|spawnSync|execFile|execFileSync)\\s*\\("
+
+[[code]]
+uses_arguments = "process\\.argv|Deno\\.args|Bun\\.argv"
+writes_calls = "\\b(?:writeFile|appendFile|createWriteStream|rm|rmdir|unlink|rename|copyFile|cp|truncate|mkdir|symlink|link|chmod|open|exec|execFile|spawn|fork|write)(?:Sync)?\\b|child_process"
+
+[[code]]
+sends_in_code = true
+
+[[code_file]]
+kind = "node"
+operand = 1
+options_with_value = [
+  "--conditions", "--env-file", "--experimental-loader", "--import", "--input-type",
+  "--inspect-port", "--loader", "--require", "--title", "-C", "-r",
+]
+code_given_options = ["--eval", "--print", "--test", "-e", "-p"]
+read_as = "node"
+
+# `--check` and `-c` read the file for its syntax and run nothing of it. Only the options of `beside` may stand
+# with them: one that loads a file first (`-r`, `--require`, `--import`, `--loader`) or takes the check back
+# (`--no-check`) leaves the call a run.
+[[no_exec]]
+option = ["--check", "-c"]
+beside = ["--", "--no-warnings"]
+variables = ["NODE_OPTIONS"]

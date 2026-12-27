@@ -1,0 +1,10 @@
+# tail: prints the last lines of files
+names = ["tail"]
+
+[[reads]]
+operand = "all"
+only = true
+writes_nothing = true
+prints = "one"
+
+[[carries_text]]

@@ -1,0 +1,4 @@
+# command: runs the words after it as a command
+names = ["command"]
+
+[[runs_rest]]

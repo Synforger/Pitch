@@ -1,0 +1,11 @@
+# cat: prints files, one after another
+names = ["cat"]
+
+[[reads]]
+operand = "all"
+only = true
+writes_nothing = true
+prints = "all"
+copies = true
+
+[[carries_text]]

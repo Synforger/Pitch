@@ -1,0 +1,12 @@
+# shutil.copytree: changes local files
+call = "shutil.copytree"
+
+[[walks]]
+descends = true
+argument = 0
+keyword = "src"
+keep_keyword = "symlinks"
+link_argument = 2
+
+[[writes]]
+local = true

@@ -1,0 +1,9 @@
+# npx: runs the program of a package
+names = ["npx"]
+
+[[runs_rest]]
+form = "package"
+options_with_value = ["--package", "--prefix", "--userconfig", "--workspace", "-p", "-w"]
+
+[[code]]
+option = ["--call", "-c"]

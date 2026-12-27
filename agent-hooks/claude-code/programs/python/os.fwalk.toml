@@ -1,0 +1,9 @@
+# os.fwalk: walks a folder and everything under it
+call = "os.fwalk"
+
+[[walks]]
+descends = true
+argument = 0
+keyword = "top"
+default = "."
+follow_keyword = "follow_symlinks"

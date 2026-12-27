@@ -1,0 +1,105 @@
+# git: version control; the options before its subcommand, and what its `config` subcommand does
+names = ["git"]
+values = ["-c", "--namespace", "--config-env", "--exec-path"]
+
+[[reads]]
+option = ["-C", "--git-dir", "--work-tree"]
+position = "global"
+chdir_options = ["-C"]
+
+# These write no file whatever words follow them.
+[[reads]]
+writes_nothing = true
+subcommands = ["cat-file", "for-each-ref", "ls-files", "ls-tree", "merge-base", "rev-list", "rev-parse", "show-ref"]
+
+# These write none unless an option names one (`--output`), so they count only where every word is told.
+[[reads]]
+writes_nothing_when_told = true
+subcommands = ["diff", "log", "show", "status"]
+
+# `git grep` searches every tracked file under the folders it is given, or under the one it runs in, with no `-r`.
+[[walks]]
+recursive_when = "subcommand"
+subcommands = ["grep"]
+options_with_value = [
+  "--after-context", "--before-context", "--context", "--file", "--max-count", "--max-depth", "--regexp",
+  "--threads", "-A", "-B", "-C", "-e", "-f", "-m",
+]
+
+[[writes]]
+subcommand = "config"
+read_words = [
+  "--get", "--get-all", "--get-color", "--get-colorbool", "--get-regexp", "--get-urlmatch",
+  "--list", "-l", "get", "list",
+]
+write_words = [
+  "--add", "--edit", "--remove-section", "--rename-section", "--replace-all", "--unset",
+  "--unset-all", "-e", "edit", "remove-section", "rename-section", "set", "unset",
+]
+options_with_value = ["--blob", "--comment", "--default", "--file", "--type", "--value", "-f"]
+unset_words = ["--unset", "--unset-all", "unset"]
+elsewhere_options = ["--blob", "--file", "--global", "--system", "-f"]
+
+[[writes]]
+subcommand = "add"
+everything_letters = "Au"
+everything_long = ["--all", "--update", "--no-ignore-removal"]
+unknown_letters = "eip"
+unknown_long = ["--interactive", "--patch", "--edit", "--pathspec-from-file"]
+
+[[writes]]
+subcommand = "commit"
+all_letter = "a"
+all_long = ["--all"]
+unknown_letters = "p"
+unknown_long = ["--interactive", "--patch", "--pathspec-from-file"]
+
+[[skips_hooks]]
+subcommand = "commit"
+valued_letters = "CFUcmt"
+optional_letters = "Su"
+flag_letters = "aeinopqsvz"
+skip_letter = "n"
+valued_long = [
+  "--author", "--cleanup", "--date", "--file", "--fixup", "--inter-hunk-context", "--message",
+  "--pathspec-from-file", "--reedit-message", "--reuse-message", "--squash", "--template",
+  "--trailer", "--unified",
+]
+skip_long = "--no-verify"
+
+[[skips_hooks]]
+subcommand = "push"
+skip_long = "--no-verify"
+
+[[sends]]
+subcommand = "push"
+valued_letters = "o"
+flag_letters = "46dfnquv"
+force_letter = "f"
+valued_long = ["--push-option", "--receive-pack", "--repo", "--exec"]
+other_long = [
+  "--all", "--atomic", "--branches", "--delete", "--dry-run", "--follow-tags", "--force",
+  "--force-if-includes", "--force-with-lease", "--ipv4", "--ipv6", "--mirror", "--porcelain",
+  "--progress", "--prune", "--quiet", "--recurse-submodules", "--set-upstream", "--signed",
+  "--tags", "--thin", "--verbose", "--verify",
+]
+forcing_long = ["--force", "--force-if-includes", "--force-with-lease", "--mirror"]
+
+[[changes_credential]]
+credential_verbs = ["approve", "erase", "reject", "store"]
+
+# `git` carries the words it is given as text (a message, a name to search for) in the subcommands below. `grep` and
+# `ls-remote` (`--open-files-in-pager`, `--upload-pack`) and `config`, `push`, `fetch`, `clone` are left out: what they are
+# handed may name a program. An option of git before the subcommand that is not one of these (`-c`, which may set a
+# key to a program) leaves the call out.
+[[carries_text]]
+options_before = ["--no-pager", "-P"]
+options_with_value = ["-C"]
+subcommands = [
+  "annotate", "blame", "cat-file", "check-attr", "check-ignore", "check-mailmap", "check-ref-format",
+  "cherry", "commit", "commit-tree", "count-objects", "describe", "diff", "diff-files", "diff-index",
+  "diff-tree", "for-each-ref", "fsck", "get-tar-commit-id", "help", "log", "ls-files", "ls-tree", "merge",
+  "merge-base", "name-rev", "notes", "patch-id", "range-diff", "rev-list", "rev-parse", "revert",
+  "shortlog", "show", "show-branch", "show-index", "show-ref", "stash", "status", "tag", "var",
+  "verify-commit", "verify-pack", "verify-tag", "version", "whatchanged",
+]

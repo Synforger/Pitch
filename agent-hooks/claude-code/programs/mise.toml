@@ -1,0 +1,12 @@
+# mise: runs a program of a package or a project
+names = ["mise"]
+
+[[runs_rest]]
+form = "subcommand"
+subcommands = ["exec", "x"]
+options_with_value = ["--cd", "--env", "--jobs", "-C", "-E", "-j"]
+chdir_options = ["--cd", "-C"]
+dashes = true                       # the tools it sets up stand before `--`
+
+[[code]]
+option = ["--command", "-c"]
