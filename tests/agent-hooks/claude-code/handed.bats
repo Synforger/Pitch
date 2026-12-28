@@ -139,13 +139,26 @@ reported() { [ "${status}" -eq 0 ] && [[ "${output}" == *'"decision": "block"'* 
 
 @test "handed: a zip left for the operator takes the destination's word list for what it holds" {
     local work="${H}/bundle"
-    mkdir -p "${work}"
+    mkdir -p "${work}" && printf '\0\1\2' > "${work}/shot.png"
     mk_office_part "${work}/deck.pptx" docProps/core.xml \
         "<cp:coreProperties><dc:title>${SENTINEL}</dc:title></cp:coreProperties>"
     mk_zip "${H}/out/bundle.zip" "${work}"
     after
     reported
     [[ "${output}" == *"file:~/out/bundle.zip"* ]]
+}
+
+@test "handed: of a zip, a picture passes and a file that should give text and does not is reported" {
+    local work="${H}/bundle"
+    mkdir -p "${work}" && printf '\0\1\2' > "${work}/shot.png" && printf 'a note\n' > "${work}/note.txt"
+    mk_zip "${H}/out/bundle.zip" "${work}"
+    after
+    passed
+    printf 'not a zip\n' > "${work}/broken.docx"
+    mk_zip "${H}/out/bundle.zip" "${work}"
+    GUARD_HANDED_SETTLE_S=0 after
+    reported
+    [[ "${output}" == *"bundle.zip cannot be scanned (1 of the files in it could not be read: broken.docx (its text could not be taken out))"* ]]
 }
 
 @test "handed: a large file that is not text carries no words; a large text file cannot be scanned" {
@@ -380,6 +393,58 @@ ${ACME_TEXT}"
     GUARD_HANDED_SETTLE_S=0 after
     reported
     [[ "${output}" == *"pack.zip cannot be scanned"* && "${output}" == *"disk.dmg cannot be scanned"* ]]
+}
+
+@test "handed copies: a zip of pictures and the recipient's own documents is handed on, macOS's own files and all" {
+    recipients
+    local work="${H}/repos/tool/bundle" beta="${H}/org/clients/beta/handout"
+    mkdir -p "${work}/__MACOSX" && printf '\0\1\2' > "${work}/shot.png"
+    deck "${work}/own.pptx" "${BETA_TEXT}"
+    printf '\0\0\0\1Bud1\0\0' > "${work}/.DS_Store"
+    printf '\0\5\26\7\0\2\0\0' > "${work}/__MACOSX/._own.pptx"
+    mk_zip "${H}/repos/tool/bundle.zip" "${work}"
+    bash_call "cp bundle.zip ${beta}/"
+    passed
+    cp "${H}/repos/tool/bundle.zip" "${beta}/"
+    GUARD_HANDED_SETTLE_S=0 after
+    passed
+}
+
+@test "handed copies: a zip holding a file that cannot be read, or a picture and another client's deck, is stopped" {
+    recipients
+    local work="${H}/repos/tool/bundle" beta="${H}/org/clients/beta/handout" kind said
+    while IFS='|' read -r kind said; do
+        rm -rf "${work}" "${beta:?}"/* && mkdir -p "${work}" && printf '\0\1\2' > "${work}/shot.png"
+        case "${kind}" in
+            disk) printf 'koly\0\1\2' > "${work}/acme-plan.dmg" ;;
+            office) printf 'not a zip\n' > "${work}/acme-plan.docx" ;;
+            litter) printf 'koly\0\1\2' > "${work}/._acme-plan.dmg" ;;
+            deck) deck "${work}/acme-plan.pptx" "${ACME_TEXT}" ;;
+            name) printf 'a note\n' > "${work}/${ACME_TEXT}.txt" ;;
+        esac
+        mk_zip "${H}/repos/tool/bundle.zip" "${work}"
+        bash_call "cp bundle.zip ${beta}/"
+        denied "${said}" || { echo "before: ${kind}: ${output}"; return 1; }
+        unnamed || { echo "named before: ${kind}: ${output}"; return 1; }
+        cp "${H}/repos/tool/bundle.zip" "${beta}/"
+        GUARD_HANDED_SETTLE_S=0 after
+        reported || { echo "after: ${kind}: ${output}"; return 1; }
+        [[ "${output}" == *"${said}"* ]] || { echo "after: ${kind}: ${output}"; return 1; }
+        unnamed || { echo "named after: ${kind}: ${output}"; return 1; }
+    done <<'KINDS'
+disk|cannot be scanned (1 of the files in it could not be read)
+office|cannot be scanned (1 of the files in it could not be read)
+litter|cannot be scanned (1 of the files in it could not be read)
+deck|a boundary other than the one it is handed to, on line 
+name|a boundary other than the one it is handed to, on line 
+KINDS
+}
+
+@test "handed copies: an edit of a file with no text is refused, with the reason" {
+    recipients
+    printf 'koly\0\1\2 draft' > "${H}/org/clients/beta/handout/disk.dmg"
+    call Edit "$(jq -n --arg f "${H}/org/clients/beta/handout/disk.dmg" '{file_path: $f, old_string: "draft", new_string: "final"}')"
+    denied "it cannot be scanned (not a text file)"
 }
 
 @test "handed copies: a picture, a video and a sound with no text are handed on" {

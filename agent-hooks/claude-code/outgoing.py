@@ -532,6 +532,22 @@ def why_unread(path: Path, unread: list[Unread]) -> str:
     return f"{len(unread)} of the files in it could not be read: {named}{more}"
 
 
+def count_unread(path: Path, unread: list[Unread]) -> str:
+    """why_unread with no name from inside the file: under a `copies` line a name there may be
+    another area's."""
+    if [one.name for one in unread] == [str(path)]:
+        return unread[0].why
+    return f"{len(unread)} of the files in it could not be read"
+
+
+def held_unread(judged, name: str, source: Path, landing: Path, unread: list[Unread]) -> str | None:
+    """Why `source`, handed on at `landing` under a `copies` line, is refused for what of it cannot
+    be read, or None: pictures, video and sound pass, each known by its own name."""
+    held = [one for one in unread
+            if judged.refuses_unread(name, landing if one.name == str(source) else Path(one.name))]
+    return count_unread(source, held) if held else None
+
+
 def parts_unread(parts: list[str]) -> str:
     return f"{', '.join(parts)} could not be read"
 
@@ -620,6 +636,8 @@ def read_zip(source, corpus, inside: str, depth: int, seen: dict, texts: list[st
                 if info.flag_bits & 1 or info.compress_type not in (zipfile.ZIP_STORED, zipfile.ZIP_DEFLATED):
                     raise NoText(NOT_TAKEN_OUT)
                 data = archive.read(info)
+                if written_by_macos(info.filename, data):
+                    continue
                 if suffix == ".zip" and zipfile.is_zipfile(io.BytesIO(data)):
                     if depth >= ZIP_DEPTH:
                         raise OverLimit(f"nested more than {ZIP_DEPTH} deep")
@@ -638,6 +656,15 @@ def read_zip(source, corpus, inside: str, depth: int, seen: dict, texts: list[st
                 unread.append(Unread(name, str(none), str(none) == NOT_TEXT))
             except Exception:  # noqa: BLE001 — as for a file sent alone
                 unread.append(Unread(name, NOT_TAKEN_OUT, False))
+
+
+def written_by_macos(member: str, data: bytes) -> bool:
+    """Whether a file in a zip is one macOS writes of itself, which holds nobody's words: a folder's
+    `.DS_Store`, or the `._` file that keeps another's attributes (AppleDouble). Told by the name and
+    the first bytes together, so that no other file passes for one."""
+    base = member.rsplit("/", 1)[-1]
+    return (base == ".DS_Store" and data.startswith(b"\0\0\0\1Bud1")) or (
+        base.startswith("._") and data.startswith(b"\0\x05\x16\x07"))
 
 
 def member_names(info) -> list[str]:
@@ -1595,11 +1622,12 @@ def file_send(tool: str, args: dict, cwd: str, send_scan: Path) -> Send | None:
         texts = [str(args.get(k) or "") for k in FILE_WRITES[tool]]
     unreadable = []
     if tool != "Write" and path_checks.is_file(path, untold=True):
-        text, why = file_text(path, send_scan)
-        if text is None:
-            unreadable.append((path, why))
-        else:
-            texts.insert(0 if judged.compares_copies(name) else len(texts), text)
+        text, unread = file_text(path, send_scan)
+        copies = judged.compares_copies(name)
+        if text is not None:
+            texts.insert(0 if copies else len(texts), text)
+        if unread:
+            unreadable.append((path, (count_unread if copies else why_unread)(path, unread)))
     return Send(name, "\n".join(texts), unreadable)
 
 
@@ -1737,7 +1765,7 @@ def check(tool: str, args: dict, cwd: str, send_scan: Path,
         return None
 
     if tool == "Bash" and (why := placed_copies.refusal(args.get("command", ""), cwd, judged, split_options,
-                                                        lambda path: file_text(path, send_scan))):
+                                                        lambda path: file_text(path, send_scan), held_unread)):
         return why
     for send in sends(tool, args, cwd, send_scan, tabs):
         if why := refusal(send):

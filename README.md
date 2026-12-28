@@ -2634,7 +2634,9 @@ file:~/outbox/acme/*             client-a   copies     # the recipient named
 A file tool's write there is judged before it is made, and a file another call
 changed there is judged after it (`handed.py`), which reports it and leaves it
 where it is. Such a file gets the area's word list and not the private-document
-scan, unless its line ends with `copies`.
+scan, unless its line ends with `copies`. What can be read of a file is judged, a
+zip file by file, and what should give text and does not is reported; a file with
+no words to take out (an image, a disk image), alone or in a zip, passes.
 
 **`copies`** holds the file to the private documents and the identifier shapes
 too. The line's area is who the file is handed to: that area's text and that of
@@ -2656,10 +2658,14 @@ holds is refused until the line is fixed. Under such a line:
   has it judged again, which says nothing unless it holds a hit. A file carrying
   a download's quarantine mark is judged too, so another area's document moved
   straight from the downloads is seen
-- a file with no text to take out (an archive, a disk image) is refused,
-  whatever the session has read. Pictures, video and sound (`.png`, `.jpg`,
-  `.heic`, `.mp4`, `.mov`, `.mp3`, `.wav` and the like) pass, and what they show
-  and say is not read
+- a file with no text to take out (a disk image, an archive other than a zip) is
+  refused, whatever the session has read. Pictures, video and sound (`.png`,
+  `.jpg`, `.heic`, `.mp4`, `.mov`, `.mp3`, `.wav` and the like) pass, and what
+  they show and say is not read. A zip is held to the same file by file: it
+  passes when its text does and every file in it that cannot be read is a
+  picture, video or sound; the files macOS writes of itself (`.DS_Store`, the
+  `._` files) are passed over. A refusal says how many files in it could not be
+  read, never their names
 - a refusal names the file and the line numbers of its text, never the words,
   the text they stand in or another area. The word list of the area handed to
   holds, or that of the nearest area around it that keeps one
