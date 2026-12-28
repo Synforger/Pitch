@@ -154,7 +154,7 @@ for a place: `python3 _common/guard_places.py marks`).
 |---|---|
 | `~/.config/guard/areas.txt`, `areas/`, `ignore.txt`, `patterns/` | `<root>/config/guard/boundaries/` (same names) |
 | `~/.config/guard/background.txt` | `<root>/config/guard/boundaries/public.txt` |
-| `~/.config/guard/agent-writes.txt`, `agent-off`, `guard-owners.txt`, `handoff.txt`, `work-folders.txt`, `closed.txt`, `no-put.txt`, `trusted-scripts.txt` | `<root>/config/guard/entry/` |
+| `~/.config/guard/agent-writes.txt`, `agent-off`, `guard-owners.txt`, `handoff.txt`, `work-folders.txt`, `closed.txt`, `no-put.txt`, `intake.txt`, `trusted-scripts.txt` | `<root>/config/guard/entry/` |
 | `~/.config/guard/allow.txt`, `destinations.txt`, `routes.txt`, `orders.txt`, `public-names.txt` | `<root>/config/guard/exit/` |
 | `~/.config/anon-words/` (the word lists) | `<root>/config/guard/exit/words/` |
 | `~/.config/guard-dispatcher/weekly-audit.conf`, `known/` | `<root>/config/guard/audit/` |
@@ -342,6 +342,9 @@ documents themselves. Everything it reads is configured on this machine only:
                                         date (see *Agent entry guard*)
 ~/.config/guard/no-put.txt              <folder> per line: the folders no session puts anything
                                         into (see *Folders nothing is put into*)
+~/.config/guard/intake.txt              <boundary> <folder> per line: the boxes through which the
+                                        work of the areas inside a boundary reaches its common
+                                        folders (see *Intake boxes*)
 ~/.config/guard/trusted-scripts.txt     <sha256> <file name> per line, a `#` after a blank starts a
                                         reason: the scripts of an agent's tools the settings guard and
                                         the guard of a session's start do not read, as the text the
@@ -2419,6 +2422,49 @@ Passes, though it puts something there:
 
 Refused, though it only reads: Python that moves into a listed folder with `os.chdir`.
 
+#### Intake boxes
+
+A boundary that holds others (a company around its clients) has common folders
+that every one of them reads from, and what one of them writes there travels to
+the next. `intake.txt`, among the guard's entry settings, names the one kind of
+folder that work comes in through, a box:
+
+```
+# intake.txt
+acme   ~/org/intake          # the boundary of areas.txt, then a folder inside it
+```
+
+A box lies in its boundary and in no other one inside it, a boundary may have
+several, and a `file:` line of destinations.txt ending with `copies` must hand
+its files to that boundary (`file:~/org/intake/* @here copies`): write that line
+first, then the box. A table that says otherwise, or that cannot be read,
+refuses every call but a Read or an Edit of it. With no table, or no line for a
+boundary, nothing changes.
+
+**What may be written.** A session that has read inside an area the boundary is
+around writes a folder of the boundary that no repository holds only in a box,
+or where a `copies` line holds the file; a `_carries` line does not lift
+this. The refusal names the box. A session
+that read the boundary alone, or nothing, writes as before; so does a write into
+another boundary inside it. Repositories, reads, removals and sends are not
+touched, and making an empty folder is not judged.
+
+**What goes into a box** is compared as under any `copies` line, except that a
+file made in an area is not compared with itself where it already lies:
+
+- a document that says the same as the file, and the file a `cp`, `mv`, `ditto`
+  or `install` takes it from, are left out for that file alone
+- a line another document holds too is refused, as are the word list and the
+  identifier shapes, with nothing left out
+- a line that no page of the file shows (a title or an author in its properties,
+  an outline) is compared with every document, the file's own included
+- after the call there is no source to name, so only the first rule holds: a
+  file edited in the box is no longer the one it came from, and all it took from
+  there is told. Edit it where it was made and put it in again
+
+A copy of a document whole, taken from wherever it lies, is that document and so
+passes, but for its part numbers and listed words.
+
 #### What an agent sends out
 
 git and `gh` are not the only ways out: a tool can upload to a service (an MCP
@@ -2750,6 +2796,8 @@ holds is refused until the line is fixed. Under such a line:
   whatever the session has read. Pictures, video and sound (`.png`, `.jpg`,
   `.heic`, `.mp4`, `.mov`, `.mp3`, `.wav` and the like) pass, and what they show
   and say is not read
+- a file going into an intake box is not compared with itself where it already
+  lies (see *Intake boxes*)
 - a refusal names the file and the line numbers of its text, never the words,
   the text they stand in or another area. The word list of the area handed to
   holds, or that of the nearest area around it that keeps one

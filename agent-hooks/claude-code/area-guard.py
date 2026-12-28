@@ -142,6 +142,7 @@ import cdpath  # noqa: E402
 import children  # noqa: E402
 import closed_files  # noqa: E402
 import no_put  # noqa: E402
+import intake_boxes  # noqa: E402
 import clone_git  # noqa: E402
 import code_options  # noqa: E402
 import code_walks  # noqa: E402
@@ -225,6 +226,9 @@ OPERATOR_ONLY = (GRANT.name, "orders.txt", OFF.name, OWNERS.name)
 CLOSED = guard_places.setting("closed.txt")
 # The folders no session puts anything into, one path per line (no_put).
 NO_PUT = guard_places.setting("no-put.txt")
+# The intake boxes of the boundaries, one `<boundary> <folder>` per line (intake_boxes).
+INTAKE = guard_places.setting("intake.txt")
+INTAKE_BROKEN = "area-guard: {why}, so every call is refused until it is fixed (a Read or an Edit of it passes)"
 CORPUS = Path(__file__).resolve().parents[2] / "scanners/corpus/corpus-scan.py"
 # The seconds a handoff's private-document scan is given: the scan waits for a walk only in what is
 # left of them (corpus-scan.py --budget).
@@ -6909,14 +6913,55 @@ def shutting_marks(target: Path, marks: set[str], areas: area_roles.Areas) -> se
     return unmet
 
 
+def box_is_compared(box: intake_boxes.Box) -> bool:
+    """Whether a `copies` line of destinations.txt holds what goes into this box and hands it to the box's own
+    boundary. True for a destinations.txt that cannot be read: nothing is written there then
+    (held_by_copies_line), and the file judged there says why."""
+    judged = outgoing_module().send_scan_module(SEND_SCAN)
+    try:
+        target, _, _, copies = judged.placed(judged.file_name(box.folder / "any-file"))
+    except judged.Broken:
+        return True
+    return copies and target == box.boundary
+
+
+def intake_refusal(tool: str, args: dict, cwd: str, areas: area_roles.Areas) -> str | None:
+    """Why a call is refused for a table of intake boxes (intake.txt) that cannot be used as written, or None."""
+    if mends_table(tool, args, cwd, INTAKE):
+        return None
+    try:
+        intake_boxes.IntakeBoxes.load(INTAKE).require_usable(areas, box_is_compared)
+    except intake_boxes.IntakeBroken as broken:
+        return INTAKE_BROKEN.format(why=broken)
+    return None
+
+
+def held_to_intake(target: Path, marks: set[str], areas: area_roles.Areas) -> list[Path]:
+    """The intake boxes a write of this place, which no repository holds, is held to; none where the write is
+    not held. A session that read an area inside a boundary with a box writes that boundary's common folders
+    only through the box, or where a `copies` line holds the file (and so compares it). A table that cannot be
+    used has refused the call before this is asked (intake_refusal)."""
+    try:
+        boxes = intake_boxes.IntakeBoxes.load(INTAKE)
+    except intake_boxes.IntakeBroken:
+        return []
+    folders = boxes.held_at(target, marks, areas)
+    return [] if not folders or held_by_copies_line(target) else folders
+
+
 def openings_note(target: Path, marks: set[str], areas: area_roles.Areas) -> str:
     """What a refusal adds where the line of the innermost marks is what refused (shutting_marks): the two
-    declarations that keep such a folder writable. Empty for every other refusal."""
-    if repo_root(target) is not None or not allowed(target, marks, areas, around=True) \
-            or not (unmet := shutting_marks(target, marks, areas)):
+    declarations that keep such a folder writable; where an intake box is (held_to_intake): the box.
+    Empty for every other refusal."""
+    if repo_root(target) is not None or not allowed(target, marks, areas, around=True):
         return ""
-    return (f". Outside a repository, it stays writable where a `_carries` line of the area holding it names "
-            f"{', '.join(sorted(unmet))}, or a `file:` line of destinations.txt ending with `copies` holds the file")
+    if unmet := shutting_marks(target, marks, areas):
+        return (f". Outside a repository, it stays writable where a `_carries` line of the area holding it names "
+                f"{', '.join(sorted(unmet))}, or a `file:` line of destinations.txt ending with `copies` holds the file")
+    if boxes := held_to_intake(target, marks, areas):
+        return (f". Or put it into {' or '.join(map(str, boxes))}: what goes in there is compared with the "
+                f"private documents")
+    return ""
 
 
 def may_write(target: Path, marks: set[str], areas) -> bool:
@@ -6924,7 +6969,8 @@ def may_write(target: Path, marks: set[str], areas) -> bool:
     that is the areas of its marks and the areas around them (the company around its client): the text
     stays on this machine, and what leaves it later is judged when it leaves. Of those, the area the
     place lies in most closely must be each innermost mark or around it (shutting_marks): a session
-    that read two clients writes into neither. Inside a repository the place must
+    that read two clients writes into neither. Where that area keeps an intake box, a session that
+    read an area inside it writes only into the box (held_to_intake). Inside a repository the place must
     be inside every mark, and -- for a repository in no area -- what it pushes to must not be outside
     every area (a public repository, or one declared outside such as a personal account's).
 
@@ -6933,7 +6979,8 @@ def may_write(target: Path, marks: set[str], areas) -> bool:
     leaves it later (a push once it has a remote, a `gh` call, a message) is judged as before."""
     root = repo_root(target)
     if root is None:
-        return allowed(target, marks, areas, around=True) and not shutting_marks(target, marks, areas)
+        return allowed(target, marks, areas, around=True) and not shutting_marks(target, marks, areas) \
+            and not held_to_intake(target, marks, areas)
     if not allowed(target, marks, areas):
         held_here = carried(target, areas)
         if not held_here or has_remote(root) or not allowed(target, marks, areas, held_here):
@@ -8411,6 +8458,9 @@ def ask(argv: list[str]) -> int:
     if put := [why for t in targets if (why := no_put_refusal("Write", {"file_path": str(t)}, os.getcwd()))]:
         print("\n".join(put), file=sys.stderr)
         return 1
+    if why := intake_refusal("Write", {"file_path": str(targets[0])}, os.getcwd(), areas):
+        print(why, file=sys.stderr)
+        return 1
     # What the guard judges from, as an Edit of it is judged, with marks or none.
     kept_here = [(t, what) for t in targets if (what := kept(t, None, marks))]
     for target, (what, why) in kept_here:
@@ -8774,6 +8824,10 @@ def main() -> int:
         if not mends_areas(tool, args, cwd):
             raise
         areas, mending = [], True   # judged as a change of the settings, with the session's marks
+    # Not while the areas are being mended: where a box lies cannot be told without them.
+    if not mending and (why := intake_refusal(tool, args, cwd, areas)):
+        deny(why)
+        return 0
     if areas and keeps:
         mark_passed_reads(session, areas)
         ide_attachments.mark(event.get("transcript_path"), session, lambda file: areas_of_read(

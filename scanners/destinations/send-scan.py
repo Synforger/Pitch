@@ -118,6 +118,8 @@ from typing import NamedTuple
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parents[1] / "_common"))
+# Where the settings the entry guard owns are read (intake.txt, loaded where a `copies` file is judged).
+sys.path.append(str(HERE.parents[1] / "agent-hooks/claude-code"))
 import guard_places  # noqa: E402
 import host_numbers  # noqa: E402
 import words_file  # noqa: E402
@@ -507,13 +509,16 @@ def word_hits(printed: str, payload: Path, handles: Path | None) -> list[str]:
 
 
 def documents(name: str, place: str, dest_area: str, payload: Path, env: dict, remedy: str,
-              taken: tuple[str, ...] = (), hits: list[str] | None = None) -> tuple[int, str]:
+              taken: tuple[str, ...] = (), hits: list[str] | None = None,
+              apart: Path | None = None) -> tuple[int, str]:
     """The private-document scan of a payload bound for a place in `dest_area` (corpus-scan's
     `--dest-area`: an area, several joined by commas, or OUTSIDE), which takes the text of the
-    areas `taken` too (`--takes`). With a list in `hits`, the lines the scan found go there and
+    areas `taken` too (`--takes`). `apart` lists the files of the payload that go into an intake box
+    (corpus-scan's `--apart`). With a list in `hits`, the lines the scan found go there and
     nothing it says is shown: they name the words and the areas."""
     import subprocess
     takes = ["--takes", ",".join(taken)] if taken else []
+    takes += ["--apart", str(apart)] if apart else []
     try:
         r = subprocess.run(["python3", str(CORPUS), "--text", str(payload), "--dest-area", dest_area,
                             *takes, "--budget", str(DOCUMENT_SCAN_SECONDS)],
@@ -541,37 +546,57 @@ def documents(name: str, place: str, dest_area: str, payload: Path, env: dict, r
     return 0, ""
 
 
-def judge_copies(files: list[tuple[str, Path]]) -> tuple[int, str]:
+def goes_into_box(name: str, boundary: str) -> bool:
+    """Whether the file `name` lies in an intake box of `boundary` (intake.txt). False for a table that
+    cannot be used: nothing is left out of a comparison on its word."""
+    table = guard_places.setting("intake.txt")
+    if not table.exists():
+        return False
+    import intake_boxes
+    try:
+        boxes = intake_boxes.IntakeBoxes.load(table)
+    except intake_boxes.IntakeBroken:
+        return False
+    return boxes.takes(Path(os.path.expanduser(name[len(FILE):])), boundary)
+
+
+def judge_copies(files: list[tuple[str, Path]], sources: dict[Path, Path] | None = None) -> tuple[int, str]:
     """(exit status, the line why) for files a `copies` line holds, each as (destination name, a file
     holding its text). Those handed to one area are scanned together, so a copied folder costs one
-    scan. The line why names the files and their line numbers only."""
-    groups: dict[tuple[str, tuple[str, ...]], list[tuple[str, list[str]]]] = {}
+    scan. `sources` names, by that text file, the file a `cp`, `mv`, `ditto` or `install` takes it from.
+    The line why names the files and their line numbers only."""
+    groups: dict[tuple[str, tuple[str, ...], bool], list[tuple[str, list[str], Path | None]]] = {}
     for name, payload in files:
         try:
             target, _, taken, _ = placed(name)
         except Broken as broken:
             return 2, f"{broken}; nothing is sent until it is fixed"
         lines = payload.read_text(encoding="utf-8", errors="replace").splitlines()
-        groups.setdefault((target, taken), []).append((name, lines))
-    for (target, taken), members in groups.items():
-        status, why = judge_handed(target, taken, members)
+        source = (sources or {}).get(payload)
+        groups.setdefault((target, taken, goes_into_box(name, target)), []).append((name, lines, source))
+    for (target, taken, into_box), members in groups.items():
+        status, why = judge_handed(target, taken, members, into_box)
         if status:
             return status, why
     return 0, ""
 
 
-def judge_handed(target: str, taken: tuple[str, ...], members: list[tuple[str, list[str]]]) -> tuple[int, str]:
+def judge_handed(target: str, taken: tuple[str, ...], members: list[tuple[str, list[str], Path | None]],
+                 into_box: bool) -> tuple[int, str]:
     """judge_copies for the files handed to the area `target`: its word list, then the documents and
-    shapes of every area but it, those around it and those its line takes (`taken`)."""
+    shapes of every area but it, those around it and those its line takes (`taken`). A file that goes
+    into an intake box is not compared with itself where it already lies (corpus-scan's `--apart`)."""
+    import json
     import tempfile
     module = corpus_module()
     areas = area_roots()
     around = [n for n in areas if n != target and n not in module.UNSCANNED and module.outer(n, target, areas)]
     # One payload of all the files, a blank line between two so that no run of hit lines spans both;
     # `starts` gives the payload's line each file begins at.
-    joined, starts = [], []
-    for name, lines in members:
+    joined, starts, parts = [], [], []
+    for name, lines, source in members:
         starts.append((len(joined) + 1, name))
+        parts.append((len(joined) + 1, len(joined) + len(lines), str(source or "")))
         joined += [*lines, ""]
     label = members[0][0] + (f" and {len(members) - 1} more" if len(members) > 1 else "")
     with tempfile.TemporaryDirectory(dir=os.environ.get("TMPDIR") or None) as scratch:
@@ -589,8 +614,12 @@ def judge_handed(target: str, taken: tuple[str, ...], members: list[tuple[str, l
             if status:
                 found = [line[len(f"{payload}:"):] for line in printed.splitlines() if line.startswith(f"{payload}:")]
                 return 1, handed_why(starts, found, "a word it may not carry to its recipient (word list)")
+        apart = None
+        if into_box:
+            apart = Path(scratch) / "apart.json"
+            apart.write_text(json.dumps(parts), encoding="utf-8")
         hits: list[str] = []
-        status, why = documents(label, f"in {target}", target, payload, env, "", (*taken, *around), hits)
+        status, why = documents(label, f"in {target}", target, payload, env, "", (*taken, *around), hits, apart)
         if status != 1:
             return status, why
         found = [line.strip().removeprefix(f"{payload.name}:") for line in hits]

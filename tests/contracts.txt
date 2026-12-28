@@ -119,6 +119,7 @@ agent-hooks/claude-code/area-guard.py       | tests/agent-hooks/claude-code/gate
 agent-hooks/claude-code/path_checks.py      | tests/agent-hooks/claude-code/path-checks.bats              | A call naming a path or an address that cannot be answered for breaks nothing: what writes or sends is refused as what cannot be told, and what only reads is judged as before.
 agent-hooks/claude-code/local_doors.py      | tests/agent-hooks/claude-code/local-doors.bats              | An endpoint of this machine given to an area is reached only by a session that may read the area, and marks it; one given to `unmarked` is read by everyone and written only by a session that has read inside no area.
 agent-hooks/claude-code/closed_files.py     | tests/agent-hooks/claude-code/closed-files.bats             | A file closed.txt lists is read, written, removed or handed on by no session, nor taken with a whole folder that holds it; the files beside it are used as before.
+agent-hooks/claude-code/intake_boxes.py     | tests/agent-hooks/claude-code/intake.bats                   | A session that read an area inside a boundary writes the boundary's common folders only through an intake box, where a file is compared with every document but itself.
 agent-hooks/claude-code/no_put.py           | tests/agent-hooks/claude-code/no-put.bats                   | No session writes, makes or copies anything into a folder no-put.txt lists, whatever it has read; what is there is read, and copied or moved out, as before.
 
 # --- the gh command guard ---

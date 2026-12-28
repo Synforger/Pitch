@@ -110,6 +110,9 @@ a public repository leaves the client all the same:
     corpus-scan.py --range <from>..<to> [--dest <url>]   a push (pre-push passes the push URL;
                                           several bases come as "<to> ^<from> ^<from>")
     corpus-scan.py --text <file> --gh-argv <file>        one gh payload (gh-guard)
+    corpus-scan.py --text <file> --dest-area <area> --apart <manifest>
+                                          files going into an intake box (send-scan.py): each is not
+                                          compared with itself where it already lies (intake_apart)
     corpus-scan.py --text <file> --repo <dir> --commit   what a commit adds to the repository at <dir>
                                           (pre-commit): it stays on this machine, so the areas a
                                           `_carries` line lets that repository hold are not checked
@@ -189,6 +192,7 @@ bisect, hashlib, heapq, html = later("bisect"), later("hashlib"), later("heapq")
 shutil, subprocess, tempfile = later("shutil"), later("subprocess"), later("tempfile")
 unicodedata, zipfile = later("unicodedata"), later("zipfile")
 sqlite_text = later("sqlite_text")
+intake_apart = later("intake_apart")
 # The word-list scan: what an outward role's name is checked with (outward_name_refusals).
 ANON_SCAN = Path(__file__).resolve().parents[1] / "words/anon-scan.sh"
 
@@ -3081,6 +3085,18 @@ def outgoing(span: str) -> tuple[list[tuple[str, str]], int]:
     return lines, skipped
 
 
+def without_phrases(line: str, allowed: list[str]) -> str:
+    """`line` with the phrases that are fine to send taken out of it."""
+    # normalize() is idempotent, so the line is folded again only after a phrase came out of it.
+    folded = False
+    for phrase in allowed:
+        if not folded:
+            line, folded = normalize(line), True
+        if phrase in line:
+            line, folded = line.replace(phrase, " "), False
+    return line
+
+
 def hit(line: str, tables: list[array], allowed: list[str] = (), public: array = array("Q"),
         relayed: array = array("Q")) -> tuple[str, str] | None:
     """("line", text) when a sent line is a whole line of an area's code or data, ("run", run) when
@@ -3096,13 +3112,7 @@ def hit(line: str, tables: list[array], allowed: list[str] = (), public: array =
     as it is: a public file gives only whole lines of its code (public_prints), so a run of it that an
     area's prose also holds -- the tool's error message pasted into the area's notes -- is not cleared
     from the area's table, and the line moving to another file of the same tool would carry it."""
-    # normalize() is idempotent, so the line is folded again only after a phrase came out of it.
-    folded = False
-    for phrase in allowed:
-        if not folded:
-            line, folded = normalize(line), True
-        if phrase in line:
-            line, folded = line.replace(phrase, " "), False
+    line = without_phrases(line, allowed)
     if (whole := line_print(line)) is not None and present(public, whole):
         return None
 
@@ -3120,6 +3130,57 @@ def hit(line: str, tables: list[array], allowed: list[str] = (), public: array =
     run = next((w for w in windows(line) if len(CONTENT.findall(w)) >= RUN_CONTENT
                 and any(present(t, digest(w)) for t in tables) and not present(relayed, digest(w))), None)
     return ("run", run) if run else None
+
+
+def sent_lines(path: Path) -> list[str] | None:
+    """The lines a document would carry if it were sent, what no page of it shows included, or None when
+    they cannot be read."""
+    try:
+        if path.suffix.lower() in OFFICE:
+            units = office_sent_units(path)
+        elif path.suffix.lower() == ".pdf":
+            units = pdf_sent_units(path)[0]
+        elif path.stat().st_size <= MAX_FILE:
+            units = text_units(path)
+        else:
+            return None
+    except (OSError, ValueError, zipfile.BadZipFile, subprocess.SubprocessError):
+        return None
+    return "\n".join(units).splitlines()
+
+
+def shown_lines(path: Path) -> set[str]:
+    """The lines a document's pages show, as its area's prints are made from them."""
+    found = unit_reader(path, True)
+    try:
+        return set("\n".join(found[1]()).splitlines()) if found else set()
+    except (OSError, ValueError, zipfile.BadZipFile, subprocess.SubprocessError):
+        return set()
+
+
+def judged_apart(area: str, parts: list[intake_apart.Part], results: list, compared: list[str], tables: list[array],
+                 fine: list[str], public: array, relayed: array) -> list:
+    """`results` with each hit line of a file going into an intake box judged again, without what only that
+    very file holds in the documents of `area` (intake_apart)."""
+    suspects = {}
+    for at, (_, _, _, found) in enumerate(results):
+        if found and found[0] != "shape" and intake_apart.in_a_part(at, parts):
+            line = without_phrases(compared[at], fine)
+            prints = {line_print(line, kind) for kind in ("row", "line")} - {None} | fingerprints(line)
+            suspects[at] = {value for value in prints if any(present(table, value) for table in tables)}
+    if not suspects:
+        return results
+    wanted = set().union(*suspects.values())
+    # Read as they are, not through read_table: a print no document holds is no hit, so a document whose
+    # prints cannot be read must fail the scan rather than count as holding none.
+    holders = [intake_apart.Document(Path(key), held) for key, entry in json.loads(INDEX.read_text()).items()
+               if entry[2] == area and (held := wanted.intersection(array("Q", (DOCS / f"{entry[1]}.bin").read_bytes())))]
+    judged = list(results)
+    lines = [line for _, _, line, _ in results]
+    for at, excused in intake_apart.excused(lines, suspects, parts, holders, sent_lines, shown_lines).items():
+        passed = excused | {value for value in suspects[at] if present(relayed, value)}
+        judged[at] = (*results[at][:3], hit(compared[at], tables, fine, public, array("Q", sorted(passed))))
+    return judged
 
 
 def keep_blocks(results: list, lines_in_a_row: int) -> list:
@@ -3179,6 +3240,8 @@ def main(argv: list[str] | None = None) -> int:
                         "they nest into one, and the text of each when they do not")
     parser.add_argument("--takes", help="areas within --dest-area whose text the place takes too, joined by "
                         "commas (the `+<area>` words of a destination line, send-scan.py)")
+    parser.add_argument("--apart", type=Path, help="with --text, the manifest of its files that go into an intake "
+                        "box, as [first line, last line, the file a copy takes it from] (send-scan.py)")
     parser.add_argument("--where", action="store_true", help=f"print where the destination lives, or {OUTSIDE}")
     parser.add_argument("--force-order", action="store_true",
                         help=f"print `{ORDER}` when a push that rewrites history to --dest needs the "
@@ -3395,6 +3458,7 @@ def main(argv: list[str] | None = None) -> int:
     compared = [without_own_conversation_ids(
                     without_own_paths(line, written_from(group, sender), own_roots, left_out, area_roots), own_ids)
                 for group, _, line in lines]
+    parts = intake_apart.load_parts(args.apart) if args.apart else []
     found = []
     for name in checked:
         shapes = patterns(name, areas)
@@ -3405,6 +3469,8 @@ def main(argv: list[str] | None = None) -> int:
             match = next((m.group(0) for p in shapes if (m := p.search(shape_text))), None)
             found_here = ("shape", match) if match else (hit(text, tables, fine, public, relayed) if tables else None)
             results.append((group, where, line, found_here))
+        if parts:
+            results = judged_apart(name, parts, results, compared, tables, fine, public, relayed)
         for _, where, line, what in keep_blocks(results, CODE_LINES):
             if what:
                 label = "shape" if what[0] == "shape" else "text"
