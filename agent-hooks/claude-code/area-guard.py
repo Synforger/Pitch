@@ -3416,6 +3416,19 @@ def deployed_program(source: calls.Source) -> bool:
     return source.file is not None and not source.written_by_command and deployed_file(source.file)
 
 
+#: The guard's own programs that only read the places their arguments name, by their path in the clone.
+READS_ITS_ARGUMENTS = ("scanners/corpus/corpus-scan.py",)
+
+
+def reads_its_arguments(source: calls.Source, command: str) -> bool:
+    """Whether a file of code the line `command` runs is one of READS_ITS_ARGUMENTS as the deployment placed it
+    (deployed_program). What such a program writes is its own tables, which the environment places: on a line
+    that sets a variable it is not one."""
+    return deployed_program(source) and any(
+        real(source.file) == clone / name for clone in deployed_clones(str(Path.home())) for name in READS_ITS_ARGUMENTS
+    ) and not given_variables.sets_one(command)
+
+
 def committed_script_named(source: calls.Source, names: tuple[str, ...]) -> bool:
     """Whether a file of code a command runs is one of `names` of an agent's tools as that agent committed it
     (agent_tooling), and one the guard's settings list (trusted_scripts): the agent commits to its own master, so
@@ -3695,7 +3708,8 @@ def script_argument_orders(command: str, cwd: str, transcript: str | None, marks
     so does the code of another interpreter that uses its arguments and spells a call that writes. A
     command that hands no such word is read as it always was. `refuses` (a path -> bool) names more
     places a word may name to have the script read so: where a session that has read inside an area
-    may not write. With `deployed_code` False, one of the guard's own programs as its deployment placed
+    may not write. A program that only reads the places its arguments name (reads_its_arguments), run
+    by the line itself, is not asked about those. With `deployed_code` False, one of the guard's own programs as its deployment placed
     it (deployed_program) is not read; with `plain_guesses` False, the guess that a script writes every
     word takes only a word that holds a `/` or names something there now, not a number or an option;
     `fresh_temporary`, `printed_paths` and `put` are handed to named_with_folders; with `put`, only what is
@@ -3709,11 +3723,12 @@ def script_argument_orders(command: str, cwd: str, transcript: str | None, marks
         target = os.path.join(here, os.path.expanduser(word))
         return real(target), Path(os.path.normpath(target))
 
-    def guarded(word: str, here: str, clone_counts: bool) -> bool:
+    def guarded(word: str, here: str, clone_counts: bool, only_read: bool) -> bool:
         resolved, written = spelled(word, here)
         what = kept(resolved, transcript, marks)
         return bool((what and (clone_counts or what[1] != CLONE_WHY)) or holds_transcripts(resolved, RECORDS)
-                    or holds_transcripts(written, RECORDS) or (refuses is not None and refuses(resolved)))
+                    or holds_transcripts(written, RECORDS)
+                    or (refuses is not None and not only_read and refuses(resolved)))
 
     def writes_all(words: tuple[str, ...], here: str) -> None:
         for word in calls.arguments.candidates(words):
@@ -3730,7 +3745,8 @@ def script_argument_orders(command: str, cwd: str, transcript: str | None, marks
         own = deployed_program(source)
         if own and not deployed_code:
             continue
-        if not any(guarded(word, here, not own) for word in calls.arguments.candidates(words)):
+        only_read = own and depth == 0 and reads_its_arguments(source, command)
+        if not any(guarded(word, here, not own, only_read) for word in calls.arguments.candidates(words)):
             continue
         if SHELL_CODE.fullmatch(source.program):
             texts, unreadable = calls.arguments.shell_variants(source)
