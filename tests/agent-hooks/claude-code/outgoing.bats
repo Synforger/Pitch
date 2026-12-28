@@ -430,6 +430,13 @@ PARTS
         mk_pdf_hidden "${report}" "${field}" "${CLIENT_TEXT}"
         upload "${report}"
         denied || { echo "passed: ${field}"; return 1; }
+    done
+}
+
+@test "outgoing: a PDF that says words of its own where no page shows it is sent" {
+    command -v pdftohtml >/dev/null || skip "poppler is not installed"
+    local report="${H}/repos/tool/report.pdf" field
+    for field in title author subject keywords custom outline xmp link; do
         mk_pdf_hidden "${report}" "${field}" "words of my own"
         upload "${report}"
         passed || { echo "refused with plain words: ${field}: ${output}"; return 1; }
