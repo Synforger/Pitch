@@ -9026,7 +9026,7 @@ def main() -> int:
     calls_read = functools.cache(lambda: service_calls(tool, args, cwd, tabs))
     # Before the areas: a read handed to other groups is refused as it stands, neither narrowed nor marked.
     if why := readers.refusal(corpus_module(), AREAS, calls_read, work_folder(),
-                                  lambda folders: ask_whom(set(), areas, marks, folders)):
+                              lambda folders: ask_whom(set(), areas, marks, folders)):
         deny(why)
         return 0
     read, unchecked = service_areas(calls_read)
