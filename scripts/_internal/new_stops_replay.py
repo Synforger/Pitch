@@ -8,6 +8,7 @@ from __future__ import annotations
 import os
 import subprocess
 import sys
+import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
@@ -51,11 +52,14 @@ def trial_environment(work_folder: str | None) -> dict[str, str]:
 
 
 def judge_conversation(hook: Path, words: dict[str, list[str]], conversation: Conversation,
-                       session: str) -> list[Judgement]:
-    """The judgements of one version's hook on each call of a conversation, in order, under one trial session id."""
+                       session: str, stopped: threading.Event) -> list[Judgement]:
+    """The judgements of one version's hook on each call of a conversation, in order, under one trial session id.
+    Ends early once `stopped` is set."""
     environment = trial_environment(conversation.work_folder)
     judgements = []
     for call in conversation.calls:
+        if stopped.is_set():
+            break
         cwd = call.cwd if os.path.isdir(call.cwd) else str(Path.home())
         try:
             verdict, reason, _ = hook_verdicts.verdict_of(hook, cwd, call.tool, call.arguments, session=session,
@@ -74,9 +78,16 @@ def judge_all(before_tree: Path, after_tree: Path,
     hooks = {side: hook_verdicts.hook_of(str(tree)) for side, tree in (("before", before_tree), ("after", after_tree))}
     words = {side: hook_verdicts.reason_words(hook) for side, hook in hooks.items()}
     longest_first = sorted(range(len(conversations)), key=lambda index: -len(conversations[index].calls))
+    stopped = threading.Event()
     with ThreadPoolExecutor(max_workers=WORKERS) as pool:
-        futures = {(index, side): pool.submit(judge_conversation, hook, words[side], conversations[index],
-                                              f"{run}-{side}-{index}")
-                   for index in longest_first for side, hook in hooks.items()}
-        return [(futures[index, "before"].result(), futures[index, "after"].result())
-                for index in range(len(conversations))]
+        try:
+            futures = {(index, side): pool.submit(judge_conversation, hook, words[side], conversations[index],
+                                                  f"{run}-{side}-{index}", stopped)
+                       for index in longest_first for side, hook in hooks.items()}
+            return [(futures[index, "before"].result(), futures[index, "after"].result())
+                    for index in range(len(conversations))]
+        except BaseException:
+            # Stopped from outside: the calls not yet judged are dropped, so that what the run made is removed now.
+            stopped.set()
+            pool.shutdown(cancel_futures=True)
+            raise

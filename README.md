@@ -3559,7 +3559,21 @@ before reads the machine's. Give the same version twice to count a change of set
 machine are not written, and only the exported tree of the version after is told where to read them, so every other
 place the guard knows its settings by stays as it is. The names are those of that version's table of settings; any
 other name is refused unread. A setting that is a folder is the machine's folder with the given files laid over it.
-The word lists are not a setting of that table and cannot be swapped.
+The word lists are not a setting of that table and cannot be swapped. With `areas.txt` or `areas` swapped, the key a
+write of a tier's `boundary.txt` takes stays the machine's file. Writes of the settings files themselves may be judged
+differently when `openings.txt`, `agent-writes.txt`, `orders.txt`, `agent-off` or `guard-owners.txt` is swapped: the
+guard also names those files by where `setting()` puts them.
+
+The tables of private documents are made with `areas.txt`, `areas`, `allow.txt`, `ignore.txt`, `background.txt` and
+`patterns`. Swapping one of them gives each version its own copy of the cache of those tables, brought up to date
+(`corpus-scan.py --refresh-public`, then `--walk`) before anything is judged: that takes a walk of the private documents
+for each version, which the estimate does not count, and the cache of the machine is not written. The copies are
+clones (`clonefile(2)`, macOS); where the files cannot be cloned the count of those six is refused rather than copying
+them whole, and the other settings are counted as above. The copies hold prints of private documents: they sit in a
+folder only the owner reads, removed when the run ends, also on an error, Ctrl-C or TERM (a KILL leaves it, as
+`new-stops-private-*` in the folder for temporary files). Only the line of each exported tree that says where the cache
+is is changed, and a version without that line, or with two, is refused. The tables of the Drive lists and the calendar
+are not among them: the trial reads and writes those of the machine, as a call does.
 
 ## Tests
 

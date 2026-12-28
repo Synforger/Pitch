@@ -258,43 +258,48 @@ made_up_handout() {
 # swapped <folder of settings> — count, both versions the HEAD of this repository, the version after reading the folder.
 swapped() { real_guard --match '.' --after-settings "$1"; }
 
-@test "new-stops: --after-settings swaps a setting for the version after only, in either layout, and leaves the machine's settings and their guard as they are" {
-    local layout destinations
+# A destination line added for the version after stops the write it names, and the write of the machine's own
+# destinations file stays refused by both, as a write of a setting.
+swaps_a_destination_line() {
+    local destinations="$1"
     made_up_handout
     mkdir "${T}/swap"
     printf '%s\n' "${HANDOUT_LINE}" > "${T}/swap/destinations.txt"
-    for layout in flat rooted; do
-        if [ "${layout}" = flat ]; then
-            made_up_areas
-            destinations="${GUARD_CONFIG_DIR}/destinations.txt"
-        else
-            made_up_platform
-            destinations="${AGENT_PLATFORM_ROOT}/config/guard/exit/destinations.txt"
-        fi
-        printf '# none yet\n' > "${destinations}"
-        { write_call "${H}/handout/note.md" "${SENTINEL}"; write_call "${destinations}"; } > "${R}/a.jsonl"
-        swapped "${T}/swap"
-        [ "${status}" -eq 0 ]
-        [ "$(printf '%s\n' "${output}" | sed -n 2p)" = "pass->stop=1 stop->stop=1" ]
-        [ "$(cat "${destinations}")" = "# none yet" ]
-        [ -z "$(ls -A "${T}/tmp")" ]
-    done
+    printf '# none yet\n' > "${destinations}"
+    { write_call "${H}/handout/note.md" "${SENTINEL}"; write_call "${destinations}"; } > "${R}/a.jsonl"
+    swapped "${T}/swap"
+    [ "${status}" -eq 0 ]
+    [ "$(printf '%s\n' "${output}" | sed -n 2p)" = "pass->stop=1 stop->stop=1" ]
+    [ "$(cat "${destinations}")" = "# none yet" ]
+    [ -z "$(ls -A "${T}/tmp")" ]
 }
 
-@test "new-stops: --after-settings with nothing to add changes no verdict" {
+@test "new-stops: --after-settings swaps a setting for the version after only, and the machine's setting and its guard stay" {
+    made_up_areas
+    swaps_a_destination_line "${GUARD_CONFIG_DIR}/destinations.txt"
+}
+
+@test "new-stops: --after-settings does the same with the settings in the layout under a platform root" {
+    made_up_platform
+    swaps_a_destination_line "${AGENT_PLATFORM_ROOT}/config/guard/exit/destinations.txt"
+}
+
+# nothing_added <copy|empty> — count with a folder that adds nothing to the machine's settings.
+nothing_added() {
     made_up_areas
     made_up_handout
     printf '%s\n' "${HANDOUT_LINE}" > "${GUARD_CONFIG_DIR}/destinations.txt"
-    { write_call "${H}/handout/note.md" "${SENTINEL}"; write_call "${GUARD_CONFIG_DIR}/destinations.txt"; } > "${R}/a.jsonl"
-    mkdir "${T}/empty" "${T}/same"
-    cp "${GUARD_CONFIG_DIR}/destinations.txt" "${T}/same/"
-    local folder
-    for folder in empty same; do
-        swapped "${T}/${folder}"
-        [ "${status}" -eq 0 ]
-        [ "$(printf '%s\n' "${output}" | sed -n 2p)" = "stop->stop=2" ]
-    done
+    write_call "${H}/handout/note.md" "${SENTINEL}" > "${R}/a.jsonl"
+    mkdir "${T}/swap"
+    [ "$1" = empty ] || cp "${GUARD_CONFIG_DIR}/destinations.txt" "${T}/swap/"
+    swapped "${T}/swap"
+    [ "${status}" -eq 0 ]
+    [ "$(printf '%s\n' "${output}" | sed -n 2p)" = "stop->stop=1" ]
 }
+
+@test "new-stops: --after-settings with a copy of what the machine has changes no verdict" { nothing_added copy; }
+
+@test "new-stops: --after-settings with an empty folder changes no verdict" { nothing_added empty; }
 
 @test "new-stops: a name that is no setting of the version after, and a version with no line to change, are refused before anything is judged" {
     fill_records
@@ -311,4 +316,193 @@ swapped() { real_guard --match '.' --after-settings "$1"; }
     [ "${status}" -eq 2 ]
     [[ "${output}" == *"has 0 lines"*"nothing is counted"* ]]
     [[ "${output}" != *"pass->"* && -z "$(ls -A "${T}/tmp")" ]]
+}
+
+# Cloning is what the copies of the cache are made of; a machine that cannot is refused them (tested apart).
+needs_clone() { python3 -c 'import ctypes, sys; sys.exit(not hasattr(ctypes.CDLL(None), "clonefile"))' || skip "no clonefile(2) here"; }
+
+# cache_state — every file of the cache of the made-up machine, with its time and content.
+cache_state() { python3 -c 'import hashlib, pathlib, sys
+for file in sorted(pathlib.Path(sys.argv[1]).rglob("*")):
+    print(file, file.stat().st_mtime_ns, hashlib.sha256(file.read_bytes()).hexdigest() if file.is_file() else "")' "${GUARD_CORPUS_CACHE}"; }
+
+PLAN_TEXT="the second client plans to move its warehouse to the northern harbour in the spring of next year"
+FORM_TEXT="this form of words opens every report that the company hands to any of its clients at all"
+
+# Two clients, the second with a form of the company's among its documents, and a handoff folder inside the first:
+# a session that read the second writes there only what is no copy of another area's documents.
+made_up_handoff() {
+    made_up_areas
+    JOURNAL="${H}/org/clients/acme/team/journal"
+    mkdir -p "${JOURNAL}" "${H}/org/clients/beta/forms"
+    git init -q "${H}/org/clients/acme/team"
+    printf 'beta ~/org/clients/beta\n' >> "${GUARD_CONFIG_DIR}/areas.txt"
+    printf '%s\n' "${PLAN_TEXT}" > "${H}/org/clients/beta/plan.md"
+    printf '%s\n' "${FORM_TEXT}" > "${H}/org/clients/beta/forms/report.md"
+    printf '%s\n' '~/org/clients/acme/team/journal' > "${GUARD_CONFIG_DIR}/handoff.txt"
+    : > "${JOURNAL}/form.md"
+    : > "${JOURNAL}/plan.md"
+    { tool Read "{\"file_path\": \"${H}/org/clients/beta/plan.md\"}"
+      write_call "${JOURNAL}/form.md" "${FORM_TEXT}"
+      write_call "${JOURNAL}/plan.md" "${PLAN_TEXT}"; } > "${R}/a.jsonl"
+    mkdir "${T}/swap"
+    printf '%s\n' '~/org/clients/beta/forms' > "${T}/swap/background.txt"
+}
+
+@test "new-stops: a swapped background.txt lets through the text of the form alone, and the cache of the machine is as it was" {
+    needs_clone
+    made_up_handoff
+    python3 "${GUARD_ROOT}/scanners/corpus/corpus-scan.py" --walk
+    local kept; kept="$(cache_state)"
+    real_guard --match journal --after-settings "${T}/swap"
+    [ "${status}" -eq 0 ]
+    [ "$(printf '%s\n' "${output}" | sed -n 2p)" = "stop->pass=1 stop->stop=1" ]
+    [ "$(printf '%s\n' "${output}" | sed -n 3p)" = $'1\tstop\tpass\t-' ]
+    [ "$(cache_state)" = "${kept}" ]
+    [ -z "$(ls -A "${T}/tmp")" ]
+}
+
+# A grant of one key, and the write of a tier's boundary.txt that takes it. swapped_for_itself counts it with the
+# named setting swapped for a copy of what it is.
+made_up_boundary() {
+    needs_clone
+    made_up_platform
+    export GUARD_CORPUS_CACHE="${T}/cache"
+    SETTINGS_ROOT="${AGENT_PLATFORM_ROOT}/config/guard"
+    local tier="${AGENT_PLATFORM_ROOT}/agents/a/tiers/x"
+    mkdir -p "${tier}" "${SETTINGS_ROOT}/boundaries/areas/company" "${T}/swap"
+    printf '# none\n' > "${tier}/boundary.txt"
+    printf '# none\n' > "${SETTINGS_ROOT}/boundaries/areas/company/areas.txt"
+    write_call "${tier}/boundary.txt" "# none" > "${R}/a.jsonl"
+}
+
+swapped_for_itself() {
+    cp -R "${SETTINGS_ROOT}/boundaries/$1" "${T}/swap/$1"
+    swapped "${T}/swap"
+    [ "${status}" -eq 0 ]
+    [ "$(printf '%s\n' "${output}" | sed -n 2p)" = "pass->pass=1" ]
+}
+
+@test "new-stops: areas.txt swapped for itself leaves a granted write of a tier's boundary as it was" {
+    made_up_boundary        # the tier lies in no area: its key is the machine's areas.txt
+    printf 'areas.txt\n' > "${SETTINGS_ROOT}/entry/agent-writes.txt"
+    swapped_for_itself areas.txt
+}
+
+@test "new-stops: an area's folder swapped for itself leaves a granted write of a tier's boundary as it was" {
+    made_up_boundary        # the tier lies in an area: its key is that area's own areas.txt
+    printf 'company %s\n' "${AGENT_PLATFORM_ROOT}/agents/a" > "${SETTINGS_ROOT}/boundaries/areas.txt"
+    printf 'areas/company\n' > "${SETTINGS_ROOT}/entry/agent-writes.txt"
+    swapped_for_itself areas
+}
+
+@test "new-stops: TERM in the middle of a count leaves no copy of the cache and nothing running from the trees" {
+    needs_clone
+    made_up_handoff
+    local index
+    jq -nc --arg at "$(stamp 1)" --arg cwd "${H}" 'range(1; 201) | {timestamp: $at, cwd: $cwd,
+        message: {content: [{type: "tool_use", name: "Bash", input: {command: "echo journal \(.)"}}]}}' >> "${R}/a.jsonl"
+    bash "${NEW_STOPS}" HEAD HEAD --repo "${GUARD_ROOT}" --records "${R}" --match journal --after-settings "${T}/swap" > "${T}/out" 2>&1 3>&- &
+    COUNT_PID=$!
+    for index in $(seq 1 100); do ls -d "${T}/tmp"/new-stops-private-*/cache-1 > /dev/null 2>&1 && break; sleep 0.1; done
+    ls -d "${T}/tmp"/new-stops-private-*/cache-1
+    [ "$(stat -f %Lp "${T}/tmp"/new-stops-private-*)" = "700" ]
+    sleep 1
+    kill -TERM "${COUNT_PID}"
+    local status=0
+    wait "${COUNT_PID}" || status=$?
+    COUNT_PID=""
+    [ "${status}" -eq 143 ]
+    [ -z "$(ls -A "${T}/tmp")" ]
+    [ -z "$(ps -A -ww -o args= | grep -F "${T}/tmp/" | grep -v grep)" ]
+}
+
+teardown() {
+    # Only the count this test started, when the test ended before it did.
+    [ -z "${COUNT_PID:-}" ] || kill -KILL "${COUNT_PID}" 2> /dev/null || true
+    record_test_duration
+}
+
+@test "new-stops: a version without the line that says where the cache is, or with two, is refused and the cache is not touched" {
+    fill_records
+    export GUARD_CORPUS_CACHE="${T}/cache"
+    mkdir -p "${GUARD_CORPUS_CACHE}" "${T}/swap" "${G}/_common" "${G}/scanners/corpus"
+    printf 'kept\n' > "${GUARD_CORPUS_CACHE}/table"
+    printf 'x\n' > "${T}/swap/allow.txt"
+    printf 'SETTINGS = {"allow.txt": "exit/allow.txt"}\ndef setting(name: str) -> Path:\n    return name\n' > "${G}/_common/guard_places.py"
+    printf 'CACHE = somewhere_else()\n' > "${G}/scanners/corpus/corpus-scan.py"
+    commit_guard none
+    printf 'CACHE = guard_places.corpus_folder()\nCACHE = guard_places.corpus_folder()\n' > "${G}/scanners/corpus/corpus-scan.py"
+    commit_guard two
+    local kept version count; kept="$(cache_state)"
+    for version in none two; do
+        count=0; [ "${version}" = two ] && count=2
+        run bash "${NEW_STOPS}" "${version}" "${version}" --repo "${G}" --match STOPME --records "${R}" --after-settings "${T}/swap"
+        [ "${status}" -eq 2 ]
+        [[ "${output}" == *"has ${count} lines"*"nothing is counted"* ]]
+        [ "$(cache_state)" = "${kept}" ]
+        [ -z "$(ls -A "${T}/tmp")" ]
+    done
+}
+
+@test "new-stops: where files cannot be cloned the cache is not copied whole, and the refusal says why" {
+    mkdir -p "${T}/from"
+    printf 'x\n' > "${T}/from/table"
+    run python3 -c 'import pathlib, sys
+sys.path.insert(0, sys.argv[1])
+import new_stops_clone
+new_stops_clone.LIBC = object()
+try:
+    new_stops_clone.clone_tree(pathlib.Path(sys.argv[2]), pathlib.Path(sys.argv[3]))
+except new_stops_clone.CloneError as error:
+    print(error)' "${GUARD_ROOT}/scripts/_internal" "${T}/from" "${T}/to"
+    [ "${output}" = "this system has no clonefile(2)" ]
+    [ ! -e "${T}/to/table" ]
+}
+
+@test "new-stops: a setting only the version after has is swapped, by that version's own table of settings" {
+    mkdir -p "${G}/_common" "${T}/swap"
+    cat > "${G}/_common/guard_places.py" <<'PY'
+import os
+from pathlib import Path
+SETTINGS = {"no-put.txt": "exit/no-put.txt"}
+def setting(name: str) -> Path:
+    return Path(os.environ["HOME"]) / name
+PY
+    cat > "${G}/agent-hooks/claude-code/area-guard.py" <<'PY'
+"""A stand-in that refuses a command holding a word of its no-put.txt."""
+import json, sys
+from pathlib import Path
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "_common"))
+import guard_places
+TRANSCRIPT_WHY = "a conversation record holds more than it shows"
+SETTINGS_WHY = "these are the guard's settings"
+AREA_WHY = "this session reads only inside its area"
+command = json.load(sys.stdin)["tool_input"]["command"]
+listed = guard_places.setting("no-put.txt")
+if listed.is_file() and any(word in command for word in listed.read_text().split()):
+    print(json.dumps({"hookSpecificOutput": {"permissionDecision": "deny", "permissionDecisionReason": AREA_WHY}}))
+PY
+    commit_guard listed
+    printf 'STOPME\n' > "${T}/swap/no-put.txt"
+    call 1 "echo STOPME" > "${R}/a.jsonl"
+    run --separate-stderr bash "${NEW_STOPS}" listed listed --repo "${G}" --match STOPME --records "${R}" --after-settings "${T}/swap"
+    [ "${status}" -eq 0 ]
+    [ "$(printf '%s\n' "${output}" | sed -n 2p)" = "pass->stop=1" ]
+}
+
+@test "new-stops: what still runs from an exported tree, in a group of its own, is ended before the copies go" {
+    mkdir -p "${T}/tree"
+    printf 'import time\ntime.sleep(10)\n' > "${T}/tree/walk.py"
+    run python3 -c 'import pathlib, subprocess, sys
+sys.path.insert(0, sys.argv[1])
+import new_stops_cache
+walk = subprocess.Popen([sys.executable, sys.argv[2] + "/walk.py"], start_new_session=True)
+new_stops_cache.end_processes_under([pathlib.Path(sys.argv[2])])
+try:
+    print("ended", walk.wait(timeout=1) != 0)
+except subprocess.TimeoutExpired:
+    walk.kill()
+    print("still running")' "${GUARD_ROOT}/scripts/_internal" "${T}/tree"
+    [ "${output}" = "ended True" ]
 }

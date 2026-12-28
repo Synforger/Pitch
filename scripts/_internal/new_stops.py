@@ -34,10 +34,12 @@ import time
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+import new_stops_cache  # noqa: E402
 import new_stops_match  # noqa: E402
 import new_stops_records  # noqa: E402
 import new_stops_replay  # noqa: E402
 import new_stops_settings  # noqa: E402
+import new_stops_signals  # noqa: E402
 import new_stops_versions  # noqa: E402
 
 DEFAULT_DAYS = 14.0
@@ -133,14 +135,17 @@ def main(arguments: list[str]) -> int:
                                        workers=new_stops_replay.WORKERS), file=sys.stderr)
     if parsed.count_only:
         return 0
+    new_stops_signals.stop_on_signals()
     try:
         with (new_stops_versions.exported_tree(parsed.repo, parsed.before) as before_tree,
               new_stops_versions.exported_tree(parsed.repo, parsed.after) as after_tree,
-              new_stops_settings.swapped_settings(after_tree, parsed.after_settings)):
+              new_stops_settings.swapped_settings(before_tree, after_tree, parsed.after_settings)):
             judged = new_stops_replay.judge_all(before_tree, after_tree, conversations)
-    except (new_stops_versions.VersionError, new_stops_settings.SettingsError) as error:
+    except (new_stops_versions.VersionError, new_stops_settings.SettingsError, new_stops_cache.CacheError) as error:
         print(f"new-stops: {error}", file=sys.stderr)
         return USAGE_EXIT
+    except new_stops_signals.Stopped as stopped:
+        return new_stops_signals.SIGNAL_EXIT + stopped.args[0]
     for line in result_lines(conversations, judged, record_count=len(files), command_count=command_count,
                              show=parsed.show):
         print(line)

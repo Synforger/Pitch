@@ -3,6 +3,7 @@
 Used by `new_stops.py`. The settings of the machine are not written and the guard is not pointed at another folder of
 settings, which would move every place it knows the settings by. Only the exported tree of the version after, a folder
 thrown away with the count, is changed: its `setting()` answers with the staged file for the names the folder holds.
+A setting the tables of private documents are made with also gives each version a copy of the cache (new_stops_cache.py).
 """
 from __future__ import annotations
 
@@ -17,14 +18,22 @@ from contextlib import contextmanager
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+import new_stops_cache  # noqa: E402
+import new_stops_signals  # noqa: E402
 import new_stops_versions  # noqa: E402
 
 #: Where a version keeps its table of settings, and the one line of it the count changes.
 PLACES_FILE = Path("_common/guard_places.py")
 SETTING_LINE = "def setting(name: str) -> Path:"
 TABLE_NAME = "SETTINGS"
-#: The settings the scan of private documents makes its tables with: a count that swaps one would write tables of the
-#: trial into the cache of the machine.
+#: Where a version names a settings file without reading it: the key a write of a tier's boundary takes, which the
+#: operator's grant is held to. By the setting whose swap would move it; there it stays the machine's file.
+KEY_FILE = Path("agent-hooks/claude-code/boundary_keys.py")
+KEY_LINES = {
+    "areas.txt": '    machine = [guard_places.setting("areas.txt")]',
+    "areas": '    return [guard_places.setting("areas") / name / "areas.txt" for name in names]',
+}
+#: The settings the scan of private documents makes its tables with: swapping one makes the scan write other tables.
 TABLE_SETTINGS = frozenset({"areas.txt", "areas", "allow.txt", "ignore.txt", "background.txt", "patterns"})
 #: A file a file browser leaves in any folder, which is no setting.
 IGNORED_NAMES = frozenset({".DS_Store"})
@@ -55,9 +64,6 @@ def swapped_names(folder: Path, tree: Path) -> list[str]:
     unknown = sorted(set(names) - settings_of(tree))
     if unknown:
         raise SettingsError(f"not a setting of the version after: {', '.join(unknown)}")
-    refused = sorted(set(names) & TABLE_SETTINGS)
-    if refused:
-        raise SettingsError(f"the tables of private documents are made with {', '.join(refused)}: not swapped")
     return names
 
 
@@ -96,17 +102,40 @@ def read_staged(tree: Path, staged: Path) -> None:
     ]))
 
 
+def keep_keys(tree: Path, names: list[str]) -> None:
+    """Where the version in the tree names a swapped settings file as a key, have it name the machine's."""
+    for name in sorted(set(names) & set(KEY_LINES)):
+        line = KEY_LINES[name]
+        new_stops_versions.replace_line(tree, KEY_FILE, line, line.replace(".setting(", "._real_setting("))
+
+
 @contextmanager
-def swapped_settings(after_tree: Path, folder: Path | None) -> Iterator[None]:
+def private_folder() -> Iterator[Path]:
+    """A folder only the owner reads, removed when the block ends; the removal is not cut short by a signal."""
+    folder = Path(tempfile.mkdtemp(prefix="new-stops-private-"))
+    try:
+        yield folder
+    finally:
+        with new_stops_signals.signals_not_heard():
+            shutil.rmtree(folder)
+
+
+@contextmanager
+def swapped_settings(before_tree: Path, after_tree: Path, folder: Path | None) -> Iterator[None]:
     """While the block runs, the version after reads the settings the folder holds in place of the machine's."""
     names = swapped_names(folder, after_tree) if folder is not None else []
     if folder is None or not names:
         yield
         return
-    # Only the owner reads it: a setting of an area names the area and its people.
-    with tempfile.TemporaryDirectory(prefix="new-stops-private-") as private:
-        staged = Path(private) / "settings"
+    # A setting of an area names the area and its people.
+    with private_folder() as private:
+        staged = private / "settings"
         staged.mkdir()
         stage(folder, names, after_tree, staged)
         read_staged(after_tree, staged)
-        yield
+        keep_keys(after_tree, names)
+        if TABLE_SETTINGS.isdisjoint(names):
+            yield
+            return
+        with new_stops_cache.copied_caches([before_tree, after_tree], private):
+            yield
