@@ -502,6 +502,60 @@ folder|1 of the files in it could not be read: notes/ (a folder that holds bytes
 FORMS
 }
 
+@test "outgoing: a byte of a zip that belongs to no part of its structure leaves it unread" {
+    local bundle="${H}/repos/tool/beside.zip" form
+    read_client
+    for form in gap unlisted tail; do
+        mk_zip_beside "${bundle}" "${form}" "${CLIENT_TEXT}"
+        upload "${bundle}"
+        denied || { echo "passed: ${form}"; return 1; }
+        [[ "${output}" == *"cannot be scanned (a zip with bytes outside its structure)"* ]] \
+            || { echo "${form}: ${output}"; return 1; }
+    done
+    mk_zip_beside "${bundle}" extra "${CLIENT_TEXT}"
+    upload "${bundle}"
+    denied
+    [[ "${output}" != *"cannot be scanned"* ]] || { echo "extra not read: ${output}"; return 1; }
+}
+
+@test "outgoing: a zip as its usual writers make it is read whole" {
+    local work="${H}/made" made="${BATS_TEST_TMPDIR}/made"
+    mkdir -p "${work}/docs" "${made}" && printf 'a note of my own\n' > "${work}/docs/note.txt"
+    mk_zip "${made}/zip.zip" "${work}"
+    ( cd "${work}" && zip -q -r - . ) | cat > "${made}/streamed.zip"   # a pipe: data descriptors
+    ( cd "${work}" && zip -q -fz -r "${made}/zip64.zip" . )
+    if command -v ditto >/dev/null; then ditto -c -k --sequesterRsrc "${work}" "${made}/ditto.zip"; fi
+    python3 - "${GUARD_ROOT}" "${made}" <<'PY'
+import io, sys, zipfile
+from pathlib import Path
+root, made = Path(sys.argv[1]), Path(sys.argv[2])
+sys.path[:0] = [str(root / "agent-hooks/claude-code"), str(root / "_common")]
+import outgoing
+
+class Pipe(io.RawIOBase):
+    """A stream that cannot seek, which has zipfile write a data descriptor after each entry."""
+    def __init__(self):
+        self.out = io.BytesIO()
+    def writable(self):
+        return True
+    def write(self, data):
+        return self.out.write(data)
+
+for name, stream, zip64 in (("descriptor", Pipe(), False), ("descriptor64", Pipe(), True), ("seek64", io.BytesIO(), True)):
+    with zipfile.ZipFile(stream, "w", zipfile.ZIP_DEFLATED) as archive:
+        archive.comment = b"a comment"
+        archive.writestr(zipfile.ZipInfo("docs/"), "")
+        with archive.open("docs/note.txt", "w", force_zip64=zip64) as member:
+            member.write(b"a note of my own\n")
+    (made / f"{name}.zip").write_bytes(getattr(stream, "out", stream).getvalue())
+zipfile.ZipFile(made / "empty.zip", "w").close()
+
+for path in sorted(made.glob("*.zip")):
+    text, unread = outgoing.file_text(path, root / "scanners/destinations/send-scan.py")
+    assert text is not None and not unread, (path.name, [one.why for one in unread])
+PY
+}
+
 @test "outgoing: the files of a zip with bytes outside it are still judged" {
     local bundle="${H}/repos/tool/beside.zip" work="${H}/inner" form
     mkdir -p "${work}" && printf '%s\n' "${CLIENT_TEXT}" > "${work}/data.csv"

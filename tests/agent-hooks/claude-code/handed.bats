@@ -401,7 +401,7 @@ ${ACME_TEXT}"
     printf 'PK\0\1\2' > "${H}/repos/tool/pack.zip"
     printf 'koly\0\1\2' > "${H}/repos/tool/disk.dmg"
     bash_call "cp pack.zip ${H}/org/clients/beta/handout/"
-    denied "cannot be scanned (not a text file)"
+    denied "cannot be scanned (a zip that cannot be opened)"
     bash_call "cp disk.dmg ${H}/org/clients/beta/handout/"
     denied "cannot be scanned (not a text file)"
     cp "${H}/repos/tool/pack.zip" "${H}/repos/tool/disk.dmg" "${H}/org/clients/beta/handout/"
@@ -478,6 +478,37 @@ KINDS
     done
 }
 
+@test "handed copies: a zip is stopped for a byte that belongs to no part of its structure, and for an extra field" {
+    recipients
+    local beta="${H}/org/clients/beta/handout" form said
+    for form in gap unlisted tail extra; do
+        said="cannot be scanned"
+        [ "${form}" != extra ] || said="a boundary other than the one it is handed to"
+        mk_zip_beside "${H}/repos/tool/${form}.zip" "${form}" "${ACME_TEXT}"
+        bash_call "cp ${form}.zip ${beta}/"
+        denied "${said}" || { echo "before: ${form}: ${output}"; return 1; }
+    done
+    cp "${H}"/repos/tool/*.zip "${beta}/"
+    GUARD_HANDED_SETTLE_S=0 after
+    reported
+    for form in gap unlisted tail extra; do
+        [[ "${output}" == *"handout/${form}.zip"* ]] || { echo "after: ${form}: ${output}"; return 1; }
+    done
+}
+
+@test "handed: a .zip that does not open is reported, alone and inside a zip" {
+    local work="${H}/bundle"
+    mkdir -p "${work}" && printf 'PK\0\1\2' > "${work}/inner.zip"
+    mk_zip "${H}/out/bundle.zip" "${work}"
+    printf 'PK\0\1\2' > "${H}/out/broken.zip"
+    printf 'PK\0\1\2' > "${H}/out/disk.dat"
+    GUARD_HANDED_SETTLE_S=0 after
+    reported
+    [[ "${output}" == *"broken.zip cannot be scanned (a zip that cannot be opened)"* ]]
+    [[ "${output}" == *"bundle.zip cannot be scanned (1 of the files in it could not be read: inner.zip (a zip that cannot be opened))"* ]]
+    [[ "${output}" != *"disk.dat"* ]]
+}
+
 @test "handed copies: a folder that holds bytes is no picture, whatever a zip calls it" {
     recipients
     python3 -c 'import sys, zipfile
@@ -514,12 +545,12 @@ with zipfile.ZipFile(sys.argv[1], "w") as archive:
     recipients
     destinations 'file:~/org/*handout/* company'
     printf '%s\nAC-1234\n' "${ACME_TEXT}" > "${H}/repos/tool/a.md"
-    printf 'PK\0\1\2' > "${H}/repos/tool/pack.zip"
-    bash_call "cp a.md pack.zip ${H}/org/clients/beta/handout/"
+    printf 'koly\0\1\2' > "${H}/repos/tool/disk.dmg"
+    bash_call "cp a.md disk.dmg ${H}/org/clients/beta/handout/"
     passed
     write "${H}/org/clients/beta/handout/w.md" "${ACME_TEXT}"
     passed
-    cp "${H}/repos/tool/a.md" "${H}/repos/tool/pack.zip" "${H}/org/clients/beta/handout/"
+    cp "${H}/repos/tool/a.md" "${H}/repos/tool/disk.dmg" "${H}/org/clients/beta/handout/"
     GUARD_HANDED_SETTLE_S=0 after
     passed
 }

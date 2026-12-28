@@ -197,10 +197,29 @@ ZIP_SECONDS = 60
 BETWEEN_STRINGS = re.compile("[\x00-\x08\x0b-\x1f\x7f-\x9f\ufffd]+")
 # Where a record of a `.DS_Store` goes on after the name it is kept under: a code, then the type of its value.
 STORE_RECORD = re.compile(rb"(?=[ -~]{4}(long|shor|bool|blob|type|ustr|comp|dutc))")
+# The extra fields of a zip entry that hold numbers alone, by id, each with the form it must have to be one:
+# any other is read for what it says.
+EXTRA_NUMBERS = {
+    0x0001: lambda body: len(body) in (8, 16, 24, 28),                                   # zip64 sizes and offset
+    0x000A: lambda body: len(body) == 32 and body[:8] == b"\0\0\0\0\1\0\x18\0",          # NTFS times
+    0x5455: lambda body: len(body) in (1, 5, 9, 13) and body[0] < 8,                     # Unix times
+    0x5855: lambda body: len(body) in (8, 12),                                           # older Unix times and ids
+    0x7855: lambda body: len(body) in (0, 4),                                            # Unix ids
+    0x7875: lambda body: (len(body) > 2 and body[0] == 1 and body[1] <= 8 and len(body) > 2 + body[1]  # Unix ids
+                          and body[2 + body[1]] <= 8 and len(body) == 3 + body[1] + body[2 + body[1]]),
+}
+# The extra fields that spell a name or a comment again, in UTF-8, after a version and a checksum (5 bytes).
+EXTRA_SPELLINGS = {0x7075, 0x6375}
+# How much of a zip can follow its central directory: the zip64 records, the end record and the longest comment.
+END_ROOM = 1 << 17
+# How much of a file in a zip is opened at a time when its compressed bytes are checked.
+INFLATE_CHUNK = 1 << 16
 # How many of the files that could not be read a refusal names; it counts the rest.
 UNREAD_SHOWN = 3
 NOT_TEXT = "not a text file"
 NOT_TAKEN_OUT = "its text could not be taken out"
+BROKEN_ZIP = "a zip that cannot be opened"
+OUTSIDE_ZIP = "with bytes outside its structure"
 LOOPBACK = {"localhost", "127.0.0.1", "::1", "0.0.0.0"}
 # curl options whose value reaches the destination besides the body: a header, the user, the agent,
 # the referer, a cookie, the URL. A substitution or a variable there sends what is only known when
@@ -507,18 +526,25 @@ def file_text(path: Path, send_scan: Path) -> tuple[str | None, list[Unread]]:
     """(text, unread) for a file a call uploads. The text of an Office document or a PDF is taken out
     of it, with what it says where no page shows it, and a zip is opened and each file in it read in
     the same way. text is what could be read, None when nothing could; unread holds what could not,
-    and is empty when everything was read."""
+    and is empty when everything was read. A `.zip` that does not open as one is read as any file is,
+    and counts as unread besides."""
+    broken = False
     try:
         corpus = corpus_module(send_scan)
         if path.suffix.lower() == ".zip":
             import zipfile
             if zipfile.is_zipfile(path):
                 return zip_text(path, corpus)
+            broken = True
         text, parts = read_as(path.suffix.lower(), path, corpus)
     except NoText as none:
+        if broken:
+            return None, [Unread(str(path), BROKEN_ZIP, False)]
         return None, [Unread(str(path), str(none), str(none) == NOT_TEXT)]
     except Exception:  # noqa: BLE001 — whatever stops the reading, the file counts as unscanned
         return None, [Unread(str(path), NOT_TAKEN_OUT, False)]
+    if broken:
+        return text, [Unread(str(path), BROKEN_ZIP, False)]
     return text, [Unread(str(path), parts_unread(parts), False)] if parts else []
 
 
@@ -656,20 +682,122 @@ def cp932_reading(data: bytes) -> str:
     return ""
 
 
-def outside_entries(archive) -> bool:
-    """Whether an open zip holds bytes before its first entry, or after its end record and comment, which
-    no reading of its entries reaches."""
-    first = min((info.header_offset for info in archive.infolist()), default=archive.start_dir)
+def beside_entries(archive) -> tuple[bool, list[str]]:
+    """(outside, strings) of an open zip. `outside`: whether some byte of it belongs to no part of its
+    structure, which is its entries (header, name, extra field, compressed bytes, data descriptor), one
+    against the next from the first byte, then its central directory and end records up to the last.
+    `strings`: what the structure keeps beside the names and comments zipfile gives, in the extra fields and
+    in a name the two headers of an entry do not spell alike."""
+    entries = sorted(archive.infolist(), key=lambda info: info.header_offset)
+    ends = [info.header_offset for info in entries[1:]] + [archive.start_dir]
+    outside = (entries[0].header_offset if entries else archive.start_dir) != 0
+    kept: list[str] = []
+    for info, end in zip(entries, ends):
+        name = info.orig_filename.encode("utf-8" if info.flag_bits & 0x800 else "cp437")
+        kept += extra_strings(info.extra)
+        if b"\0" in name:   # zipfile gives a name up to its first NUL
+            kept += field_strings(name)
+        if (local := local_entry(archive.fp, info)) is None:
+            outside = True
+            continue
+        local_name, extra, start = local
+        kept += extra_strings(extra)
+        if local_name != name:
+            kept += field_strings(local_name)
+        data_end = start + info.compress_size
+        if data_end != end:
+            # the longest descriptor is 24 bytes
+            if not 0 < end - data_end <= 24:
+                outside = True
+                continue
+            archive.fp.seek(data_end)
+            outside = archive.fp.read(end - data_end) not in data_descriptors(info) or outside
+    return outside or not ends_as_a_zip(archive), kept
+
+
+def local_entry(stream, info) -> tuple[bytes, bytes, int] | None:
+    """(name, extra field, where the compressed bytes start) as the header of a zip entry itself has them,
+    None where there is no such header."""
+    try:   # an offset a broken zip names can be one no file reaches
+        stream.seek(info.header_offset)
+    except (OSError, OverflowError, ValueError):
+        return None
+    head = stream.read(30)
+    if len(head) < 30 or head[:4] != b"PK\x03\x04":
+        return None
+    name_length = int.from_bytes(head[26:28], "little")
+    extra_length = int.from_bytes(head[28:30], "little")
+    return stream.read(name_length), stream.read(extra_length), info.header_offset + 30 + name_length + extra_length
+
+
+def data_descriptors(info) -> set[bytes]:
+    """Every way the data descriptor of an entry can be written: with its signature or without, and with its
+    two sizes in 4 bytes each or, for zip64, in 8."""
+    found = set()
+    for width in (4, 8):
+        sizes = (info.compress_size, info.file_size)
+        if max(sizes) >= 1 << (8 * width):
+            continue
+        body = info.CRC.to_bytes(4, "little") + b"".join(size.to_bytes(width, "little") for size in sizes)
+        found |= {body, b"PK\x07\x08" + body}
+    return found
+
+
+def ends_as_a_zip(archive) -> bool:
+    """Whether the central directory is followed by nothing but the end records and the comment."""
+    stream, position = archive.fp, archive.start_dir
+    for _ in archive.infolist():
+        stream.seek(position)
+        head = stream.read(46)
+        if len(head) < 46 or head[:4] != b"PK\x01\x02":
+            return False
+        position += 46 + sum(int.from_bytes(head[at:at + 2], "little") for at in (28, 30, 32))
+    stream.seek(position)
+    tail = stream.read(END_ROOM)
+    if tail.startswith(b"PK\x06\x06"):
+        # the zip64 end record without the data some formats add to it (44 bytes after its size), its locator
+        if tail[4:12] != (44).to_bytes(8, "little") or tail[56:60] != b"PK\x06\x07":
+            return False
+        tail = tail[76:]
     comment = len(archive.comment).to_bytes(2, "little") + archive.comment
-    archive.fp.seek(-(20 + len(comment)), 2)
-    record = archive.fp.read()
-    return first != 0 or record[:4] != b"PK\x05\x06" or record[20:] != comment
+    return tail[:4] == b"PK\x05\x06" and tail[20:] == comment
+
+
+def fills_its_entry(archive, info, seen: dict) -> bool:
+    """Whether the compressed bytes of an entry are its contents and no more: a deflate stream ends where they
+    end, and opens to the size the zip names, past which it is not opened."""
+    import zipfile
+    import zlib
+    if info.flag_bits & 1:
+        return True
+    if not info.compress_size:
+        return not info.file_size   # no byte to hold anything, whatever method it names
+    if info.compress_type == zipfile.ZIP_STORED:
+        return info.compress_size == info.file_size
+    if info.compress_type != zipfile.ZIP_DEFLATED:
+        return True
+    if (local := local_entry(archive.fp, info)) is None:
+        return False
+    archive.fp.seek(local[2])
+    stream, left, opened = zlib.decompressobj(-zlib.MAX_WBITS), info.compress_size, 0
+    try:
+        while not stream.eof and opened <= info.file_size:
+            in_time(seen)
+            if not (piece := stream.unconsumed_tail):
+                piece = archive.fp.read(min(left, INFLATE_CHUNK))
+                left -= len(piece)
+            out = stream.decompress(piece, INFLATE_CHUNK)
+            opened += len(out)
+            if not piece and not out:
+                break
+    except zlib.error:
+        return False
+    return stream.eof and not left and not stream.unused_data and opened == info.file_size
 
 
 def read_zip(source, corpus, inside: str, depth: int, seen: dict, texts: list[str], unread: list[Unread]) -> None:
     """Add to `texts` what the zip `source` says, and to `unread` what of its files cannot be read,
     each named by its path from the zip that is sent (`inside`: the path of `source` there)."""
-    import io
     import zipfile
     with zipfile.ZipFile(source) as archive:
         infos = archive.infolist()
@@ -677,8 +805,9 @@ def read_zip(source, corpus, inside: str, depth: int, seen: dict, texts: list[st
         if seen["members"] > ZIP_MEMBERS:
             raise OverLimit(f"of more than {ZIP_MEMBERS} files")
         opened_within(infos, seen)
-        if outside_entries(archive):
-            seen["whole"] = "with bytes outside its structure"
+        outside, kept = beside_entries(archive)
+        if outside:
+            seen["whole"] = OUTSIDE_ZIP
         said(archive.comment.decode("utf-8", "replace"), seen, texts)
         said(cp932_reading(archive.comment), seen, texts, added=True)
         for info in infos:
@@ -693,37 +822,58 @@ def read_zip(source, corpus, inside: str, depth: int, seen: dict, texts: list[st
                 # a folder holds nothing: an empty deflate stream takes two bytes
                 if info.file_size or info.compress_size > 2:
                     unread.append(Unread(name, "a folder that holds bytes", False))
+                    continue
+            elif not read_member(archive, info, name, corpus, depth, seen, texts, unread):
                 continue
-            suffix = Path(info.filename).suffix.lower()
-            try:
-                # bit 0: encrypted. Other methods than these two open a chunk to any size.
-                if info.flag_bits & 1 or info.compress_type not in (zipfile.ZIP_STORED, zipfile.ZIP_DEFLATED):
-                    raise NoText(NOT_TAKEN_OUT)
-                data = archive.read(info)
-                if written_by_macos(info.filename, data):
-                    for text in written_strings(data):
-                        said(text, seen, texts, added=True)
-                    continue
-                if suffix == ".zip" and zipfile.is_zipfile(io.BytesIO(data)):
-                    if depth >= ZIP_DEPTH:
-                        raise OverLimit(f"nested more than {ZIP_DEPTH} deep")
-                    read_zip(io.BytesIO(data), corpus, f"{name}/", depth + 1, seen, texts, unread)
-                    continue
-                if suffix in corpus.OFFICE:
-                    with zipfile.ZipFile(io.BytesIO(data)) as document:
-                        opened_within(document.infolist(), seen)
-                text, parts = read_as(suffix, data, corpus, seen["until"])
-                said(text, seen, texts)
-                if suffix not in corpus.OFFICE and suffix != ".pdf":
-                    said(cp932_reading(data), seen, texts, added=True)
-                if parts:
-                    unread.append(Unread(name, parts_unread(parts), False))
-            except OverLimit:
-                raise
-            except NoText as none:
-                unread.append(Unread(name, str(none), str(none) == NOT_TEXT))
-            except Exception:  # noqa: BLE001 — as for a file sent alone
-                unread.append(Unread(name, NOT_TAKEN_OUT, False))
+            # after the file is judged, so that the time this takes never keeps one from being read
+            if not fills_its_entry(archive, info, seen):
+                seen["whole"] = OUTSIDE_ZIP
+        for text in kept:
+            said(text, seen, texts, added=True)
+
+
+def read_member(archive, info, name: str, corpus, depth: int, seen: dict, texts: list[str],
+                unread: list[Unread]) -> bool:
+    """read_zip for one file of the zip, `name` its path from the zip that is sent. Whether its compressed
+    bytes could be opened."""
+    import io
+    import zipfile
+    suffix = Path(info.filename).suffix.lower()
+    data = None
+    try:
+        # bit 0: encrypted. Other methods than these two open a chunk to any size.
+        if info.flag_bits & 1 or info.compress_type not in (zipfile.ZIP_STORED, zipfile.ZIP_DEFLATED):
+            raise NoText(NOT_TAKEN_OUT)
+        data = archive.read(info)
+        if written_by_macos(info.filename, data):
+            for text in written_strings(data):
+                said(text, seen, texts, added=True)
+            return True
+        if suffix == ".zip":
+            if zipfile.is_zipfile(io.BytesIO(data)):
+                if depth >= ZIP_DEPTH:
+                    raise OverLimit(f"nested more than {ZIP_DEPTH} deep")
+                read_zip(io.BytesIO(data), corpus, f"{name}/", depth + 1, seen, texts, unread)
+                return True
+            unread.append(Unread(name, BROKEN_ZIP, False))
+            if b"\0" in data[:TEXT_PROBE]:
+                return True   # nothing in it reads as text
+        if suffix in corpus.OFFICE:
+            with zipfile.ZipFile(io.BytesIO(data)) as document:
+                opened_within(document.infolist(), seen)
+        text, parts = read_as(suffix, data, corpus, seen["until"])
+        said(text, seen, texts)
+        if suffix not in corpus.OFFICE and suffix != ".pdf":
+            said(cp932_reading(data), seen, texts, added=True)
+        if parts:
+            unread.append(Unread(name, parts_unread(parts), False))
+    except OverLimit:
+        raise
+    except NoText as none:
+        unread.append(Unread(name, str(none), str(none) == NOT_TEXT))
+    except Exception:  # noqa: BLE001 — as for a file sent alone
+        unread.append(Unread(name, NOT_TAKEN_OUT, False))
+    return data is not None
 
 
 def written_by_macos(member: str, data: bytes) -> bool:
@@ -739,10 +889,43 @@ def written_strings(data: bytes) -> list[str]:
     """The strings of a file macOS writes of itself: what its bytes say read as UTF-8 and as UTF-16BE from
     an even and from an odd offset, and each name and attribute read from where the format puts it, since a
     length or a type lying against one would join it to the word next to it."""
-    readings = [data.decode("utf-8", "replace"), data.decode("utf-16-be", "replace"),
-                data[1:].decode("utf-16-be", "replace")]
-    readings += store_strings(data) if data[4:8] == b"Bud1" else attribute_strings(data)
+    exact = store_strings(data) if data[4:8] == b"Bud1" else attribute_strings(data)
+    return as_strings([*byte_readings(data), *exact])
+
+
+def byte_readings(data: bytes) -> list[str]:
+    """Bytes that are no text read as UTF-8, and as UTF-16BE from an even and from an odd offset."""
+    return [data.decode("utf-8", "replace"), data.decode("utf-16-be", "replace"),
+            data[1:].decode("utf-16-be", "replace")]
+
+
+def as_strings(readings: list[str]) -> list[str]:
+    """Each reading of some bytes with its strings one a line, and no reading twice."""
     return list(dict.fromkeys("\n".join(filter(None, BETWEEN_STRINGS.split(reading))) for reading in readings))
+
+
+def field_strings(data: bytes) -> list[str]:
+    """What a field of a zip's structure says, as byte_readings, and as cp932 when it is not UTF-8."""
+    return as_strings([*byte_readings(data), cp932_reading(data)])
+
+
+def extra_strings(extra: bytes) -> list[str]:
+    """What the extra field of a zip entry says, but for the records that hold numbers alone."""
+    found: list[str] = []
+    at = 0
+    while at + 4 <= len(extra):
+        kind = int.from_bytes(extra[at:at + 2], "little")
+        size = int.from_bytes(extra[at + 2:at + 4], "little")
+        if size > len(extra) - at - 4:
+            break
+        body = extra[at + 4:at + 4 + size]
+        at += 4 + size
+        if kind in EXTRA_NUMBERS and EXTRA_NUMBERS[kind](body):
+            continue
+        found += field_strings(body)
+        if kind in EXTRA_SPELLINGS:
+            found += field_strings(body[5:])
+    return found + field_strings(extra[at:])
 
 
 def store_strings(data: bytes) -> list[str]:

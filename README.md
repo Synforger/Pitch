@@ -2545,9 +2545,14 @@ session read (`scanners/destinations/send-scan.py`, which any other entry point 
   A zip counts as unscanned as a whole past a limit: zips
   nested more than 2 deep, more than 2000 files, more than 64 MB once opened,
   more than 8 MB of text, or more than 60s of reading (a PDF gets what is left
-  of it, and what was read in time is still judged). It does too when it, or a
-  zip inside it, holds bytes before its first entry or after its end record and
-  comment; its files are still judged. A file
+  of it, and what was read in time is still judged). It does too when a byte of
+  it, or of a zip inside it, belongs to no part of the zip's structure (bytes
+  before, between or after its entries and records, an entry the central
+  directory does not name, bytes after the deflate stream of an entry); its files
+  are still judged. The extra fields of its entries that hold more than times,
+  ids and sizes are read for their strings. A `.zip` that does not open as a zip,
+  inside another or alone, counts as unread, and what reads as text in it is
+  judged. A file
   whose text cannot be taken out (over 8 MB, or not text, like an image)
   cannot be scanned: it is refused once the session has read inside an area,
   or when the file itself sits inside one, and passes otherwise.
@@ -2726,8 +2731,9 @@ A file tool's write there is judged before it is made, and a file another call
 changed there is judged after it (`handed.py`), which reports it and leaves it
 where it is. Such a file gets the area's word list and not the private-document
 scan, unless its line ends with `copies`. What can be read of a file is judged, a
-zip file by file, and what should give text and does not is reported; a file with
-no words to take out (an image, a disk image), alone or in a zip, passes.
+zip file by file, and what should give text and does not is reported, a `.zip`
+that does not open as one among it; a file with no words to take out (an image, a
+disk image), alone or in a zip, passes.
 
 **`copies`** holds the file to the private documents and the identifier shapes
 too. The line's area is who the file is handed to: that area's text and that of
