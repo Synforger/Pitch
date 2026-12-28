@@ -184,6 +184,51 @@ open(path, "wb").write(out)
 PY
 }
 
+# mk_pdf_hidden <path> <field> <text> — a one-page PDF whose page says nothing of note and whose <field>
+# holds <text> (any script): `title`, `author`, `subject`, `keywords`, `custom` (a field of an application's
+# own), `outline` (a bookmark under another one), `xmp` (the metadata stream) or `link` (where a link on the
+# page leads; <text> in ASCII).
+mk_pdf_hidden() {
+    python3 - "$1" "$2" "$3" <<'PY'
+import sys
+from xml.sax.saxutils import escape
+path, field, text = sys.argv[1:]
+def pdf_string(value):
+    return b"<" + (b"\xfe\xff" + value.encode("utf-16-be")).hex().encode() + b">"
+def stream(head, body):
+    return b"<< %s/Length %d >>\nstream\n" % (head, len(body)) + body + b"\nendstream"
+keys = {"title": b"Title", "author": b"Author", "subject": b"Subject", "keywords": b"Keywords", "custom": b"Project"}
+info = b"<< " + (b"/%s %s " % (keys[field], pdf_string(text)) if field in keys else b"") + b">>"
+bookmark = text if field == "outline" else "a part of its own"
+xml = ('<x:xmpmeta xmlns:x="adobe:ns:meta/"><rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#">'
+       '<rdf:Description xmlns:dc="http://purl.org/dc/elements/1.1/"><dc:description>'
+       + escape(text if field == "xmp" else "a note of its own")
+       + '</dc:description></rdf:Description></rdf:RDF></x:xmpmeta>').encode()
+objs = [b"<< /Type /Catalog /Pages 2 0 R /Outlines 6 0 R /Metadata 9 0 R >>",
+        b"<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+        b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 5 0 R >> >> /Contents 4 0 R"
+        + (b" /Annots [11 0 R]" if field == "link" else b"") + b" >>",
+        stream(b"", b"BT /F1 10 Tf 20 700 Td (a page of its own) Tj ET"),
+        b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>",
+        b"<< /Type /Outlines /First 7 0 R /Last 7 0 R /Count 2 >>",
+        b"<< /Title (first) /Parent 6 0 R /First 8 0 R /Last 8 0 R /Count 1 /Dest [3 0 R /Fit] >>",
+        b"<< /Title " + pdf_string(bookmark) + b" /Parent 7 0 R /Dest [3 0 R /Fit] >>",
+        stream(b"/Type /Metadata /Subtype /XML ", xml),
+        info,
+        b"<< /Type /Annot /Subtype /Link /Rect [0 0 50 50] /A << /S /URI /URI (https://example.org/"
+        + (text.encode("ascii") if field == "link" else b"") + b") >> >>"]
+out, offsets = b"%PDF-1.4\n", []
+for i, body in enumerate(objs, 1):
+    offsets.append(len(out))
+    out += b"%d 0 obj\n" % i + body + b"\nendobj\n"
+xref = len(out)
+out += b"xref\n0 %d\n0000000000 65535 f \n" % (len(objs) + 1)
+out += b"".join(b"%010d 00000 n \n" % o for o in offsets)
+out += b"trailer\n<< /Size %d /Root 1 0 R /Info 10 0 R >>\nstartxref\n%d\n%%%%EOF\n" % (len(objs) + 1, xref)
+open(path, "wb").write(out)
+PY
+}
+
 # Install a fake `gh` on PATH. Every GitHub call is clean except the
 # issue-comments endpoint, which echoes $STUB_SENTINEL — this proves the
 # audit actually queries and scans repos/<r>/issues/comments.

@@ -2528,7 +2528,11 @@ session read (`scanners/destinations/send-scan.py`, which any other entry point 
   document that is also what no page shows: the title, the author and the list of
   slide titles in its properties, comments, alternative text, the names of sheets
   and sections, links that lead outside, and the text of the documents embedded in
-  it (the workbook behind a chart). A file
+  it (the workbook behind a chart). Of a PDF that is also the fields of its
+  information dictionary (title, author, subject, keywords and what an
+  application adds), its XMP metadata, the titles of its outline and where its
+  links lead, read with `pdfinfo` and `pdftohtml`; a part of these that cannot
+  be read counts as unread, and the rest is still judged. A file
   whose text cannot be taken out (over 8 MB, or not text, like an image)
   cannot be scanned: it is refused once the session has read inside an area,
   or when the file itself sits inside one, and passes otherwise.
@@ -3434,6 +3438,11 @@ What the guard is for is in *What it watches*; these lie outside it.
 
 ### Not covered — gaps inside the purpose
 
+- A file that is sent is not read for the text of a note a PDF holds off its
+  pages (a sticky note, the comment on a highlight) or the name of who wrote
+  it, since no poppler tool prints them; a note drawn on the page is read with
+  the page. Nor are the files attached inside a PDF, or the pictures inside an
+  Office document or a PDF.
 - The calling side of `tabs remote-run` (*A command run for another machine*)
   is read from the command line a tab types. A program that calls it with a
   name it puts together (the repository template's `heavy_run.py --where`) is
