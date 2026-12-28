@@ -139,10 +139,11 @@ ORDER = "order"
 # word in the area's place that stands for the innermost area holding the file.
 COPIES = "copies"
 HERE_AREA = "@here"
-# Files with these suffixes and no text to take out are handed on under a `copies` line too: a
-# picture's words are not read. Every other file of that kind is refused there.
-IMAGE_SUFFIXES = frozenset({".png", ".jpg", ".jpeg", ".gif", ".webp", ".heic", ".heif", ".tif", ".tiff",
-                            ".bmp", ".ico"})
+# Pictures, video and sound: what they show and say is not read, so one with no text to take out is
+# handed on under a `copies` line too. Every other file with none is refused there.
+MEDIA_SUFFIXES = frozenset({".png", ".jpg", ".jpeg", ".gif", ".webp", ".heic", ".heif", ".tif", ".tiff",
+                            ".bmp", ".ico", ".mp4", ".mov", ".m4v", ".webm", ".avi", ".mkv", ".wav",
+                            ".mp3", ".m4a", ".aac", ".flac", ".ogg"})
 # How many word-list hits a refusal shows; the rest are counted.
 SHOWN_HITS = 5
 # The seconds the private-document scan is given: corpus-scan.py waits for a walk only in what is
@@ -240,7 +241,7 @@ def compares_copies(name: str) -> bool:
 
 def refuses_unread(name: str, path: Path) -> bool:
     """Whether a file with no text to take out may not be handed on as `name`."""
-    return path.suffix.lower() not in IMAGE_SUFFIXES and compares_copies(name)
+    return path.suffix.lower() not in MEDIA_SUFFIXES and compares_copies(name)
 
 
 class Broken(Exception):

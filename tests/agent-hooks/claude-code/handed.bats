@@ -360,16 +360,31 @@ ${ACME_TEXT}"
 @test "handed copies: a file with no text to take out is stopped, a picture is not" {
     recipients
     printf 'PK\0\1\2' > "${H}/repos/tool/pack.zip"
-    printf '\211PNG\0\1\2' > "${H}/repos/tool/shot.png"
+    printf 'koly\0\1\2' > "${H}/repos/tool/disk.dmg"
     bash_call "cp pack.zip ${H}/org/clients/beta/handout/"
     denied "cannot be scanned (not a text file)"
-    bash_call "cp shot.png ${H}/org/clients/beta/handout/"
-    passed
-    cp "${H}/repos/tool/pack.zip" "${H}/repos/tool/shot.png" "${H}/org/clients/beta/handout/"
+    bash_call "cp disk.dmg ${H}/org/clients/beta/handout/"
+    denied "cannot be scanned (not a text file)"
+    cp "${H}/repos/tool/pack.zip" "${H}/repos/tool/disk.dmg" "${H}/org/clients/beta/handout/"
     GUARD_HANDED_SETTLE_S=0 after
     reported
-    [[ "${output}" == *"pack.zip cannot be scanned"* ]]
-    [[ "${output}" != *"shot.png"* ]]
+    [[ "${output}" == *"pack.zip cannot be scanned"* && "${output}" == *"disk.dmg cannot be scanned"* ]]
+}
+
+@test "handed copies: a picture, a video and a sound with no text are handed on" {
+    recipients
+    local suffix
+    mkdir -p "${H}/repos/tool/media"
+    for suffix in png jpg mp4 mov m4v webm avi mkv wav mp3 m4a aac flac ogg; do
+        printf '\0\0\0\1' > "${H}/repos/tool/media/a.${suffix}"
+    done
+    # a large one is no different, with or without a byte that tells it is not text
+    python3 -c "open('${H}/repos/tool/media/long.mp3', 'wb').write(b'x' * (9 * 1024 * 1024))"
+    bash_call "cp -R media ${H}/org/clients/beta/handout/"
+    passed
+    cp -R "${H}/repos/tool/media" "${H}/org/clients/beta/handout/"
+    GUARD_HANDED_SETTLE_S=0 after
+    passed
 }
 
 @test "handed copies: a line without copies judges a file as before" {
@@ -424,4 +439,71 @@ ${ACME_TEXT}"
     bash_call "cp from-sample.pptx ${H}/org/clients/beta/handout/"
     denied "other than the one it is handed to"
     unnamed
+}
+
+# put_old_files — files holding what is given, their times years back, put into beta's handout by a
+# move, a copy and a sync that keep the time, and by Python's move and copy2.
+put_old_files() {
+    local out="${H}/org/clients/beta/handout" name
+    for name in moved copied synced py-moved py-copied; do
+        printf '%s\n' "$1" > "${H}/repos/tool/${name}.md"
+        touch -t 202001010000 "${H}/repos/tool/${name}.md"
+    done
+    mv "${H}/repos/tool/moved.md" "${out}/"
+    cp -p "${H}/repos/tool/copied.md" "${out}/"
+    rsync -a "${H}/repos/tool/synced.md" "${out}/"
+    python3 -c 'import shutil, sys; shutil.move(sys.argv[1], sys.argv[3]); shutil.copy2(sys.argv[2], sys.argv[3])' \
+        "${H}/repos/tool/py-moved.md" "${H}/repos/tool/py-copied.md" "${out}/"
+}
+
+@test "handed copies: a file put there with its old time kept is told after, once" {
+    recipients
+    local name
+    put_old_files "${ACME_TEXT}"
+    after
+    reported
+    for name in moved copied synced py-moved py-copied; do
+        [[ "${output}" == *"handout/${name}.md"* ]]
+    done
+    unnamed
+    after
+    passed
+}
+
+@test "handed copies: a line without copies still goes by the time of a file's content" {
+    recipients
+    destinations 'file:~/org/*handout/* company'
+    put_old_files "signed ${SENTINEL}"
+    after
+    passed
+}
+
+@test "handed copies: the files of a folder moved there whole are told after, once" {
+    recipients
+    local out="${H}/org/clients/beta/handout"
+    mkdir -p "${H}/repos/tool/pack/inner"
+    printf '%s\n' "${ACME_TEXT}" > "${H}/repos/tool/pack/inner/note.md"
+    touch -t 202001010000 "${H}/repos/tool/pack/inner/note.md" "${H}/repos/tool/pack/inner" "${H}/repos/tool/pack"
+    mv "${H}/repos/tool/pack" "${out}/"
+    after
+    reported
+    [[ "${output}" == *"handout/pack/inner/note.md"* ]]
+    after
+    passed
+    # a file put beside it later does not bring it back
+    printf 'nothing private\n' > "${out}/pack/inner/beside.md"
+    after
+    passed
+}
+
+@test "handed copies: a downloaded file moved there is judged, its mark notwithstanding" {
+    recipients
+    command -v xattr >/dev/null || skip "no xattr on this system"
+    printf '%s\n' "${ACME_TEXT}" > "${H}/repos/tool/page.md"
+    xattr -w com.apple.quarantine "$(printf '0281;%x;Chrome;ID' "$(date +%s)")" "${H}/repos/tool/page.md" \
+        || skip "the mark cannot be set here"
+    mv "${H}/repos/tool/page.md" "${H}/org/clients/beta/handout/"
+    after
+    reported
+    [[ "${output}" == *"handout/page.md"* ]]
 }

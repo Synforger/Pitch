@@ -1614,7 +1614,8 @@ step earlier, before each tool call, from the same `areas.txt`:
   neither told nor counted among those that could not be read; one that cannot be read for another reason
   is. (A file left for the operator is judged by
   its modification time alone: the operator who opens, renames or gives another mode to a file they were
-  handed has not written it. The report on one that holds a listed word names the word and its line, as
+  handed has not written it. Under a `file:` line ending with `copies` it is judged by either time, see
+  *A file left for the operator to hand to people*. The report on one that holds a listed word names the word and its line, as
   a refused send does.)
   The places are the folder a path the command names as written (or a script is
   handed as its destination) is, in full; the folder of a file it names, with all that is under it
@@ -2636,12 +2637,17 @@ holds is refused until the line is fixed. Under such a line:
   the line leaves in no doubt (`placed_copies.py`). A file a program writes, a
   source the same line makes, a file from another machine or an archive being
   made, and a command another command runs (`bash -c`, a script) are judged
-  after the call. That later look goes by the time a file's content changed, so
-  a file moved there, or copied with its old time kept, in one of those ways is
-  not seen
-- a file with no text to take out (an archive, a video, a disk image) is
-  refused, whatever the session has read; a picture (`.png`, `.jpg`, `.gif`,
-  `.heic` and the like) passes, and its words are not read
+  after the call
+- that later look takes a file as changed when anything about it changed, not
+  only its content: one moved there or copied with its old time kept is told,
+  and so are the files of a folder moved there whole. Opening or renaming a file
+  has it judged again, which says nothing unless it holds a hit. A file carrying
+  a download's quarantine mark is judged too, so another area's document moved
+  straight from the downloads is seen
+- a file with no text to take out (an archive, a disk image) is refused,
+  whatever the session has read. Pictures, video and sound (`.png`, `.jpg`,
+  `.heic`, `.mp4`, `.mov`, `.mp3`, `.wav` and the like) pass, and what they show
+  and say is not read
 - a refusal names the file and the line numbers of its text, never the words,
   the text they stand in or another area. The word list of the area handed to
   holds, or that of the nearest area around it that keeps one
