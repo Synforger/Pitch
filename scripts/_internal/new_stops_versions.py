@@ -1,6 +1,7 @@
 """One version of a repository, exported from git into a folder that is removed when the count is done.
 
-Used by `new_stops.py`, which judges commands with the guard each folder holds.
+Used by `new_stops.py`, which judges commands with the guard each folder holds, and by new_stops_settings.py, which
+changes a line of such a folder.
 """
 from __future__ import annotations
 
@@ -13,7 +14,7 @@ from pathlib import Path
 
 
 class VersionError(Exception):
-    """A version that cannot be exported; the message says which and why."""
+    """A version that cannot be exported or changed; the message says which and why."""
 
 
 def commit_of(repository: Path, version: str) -> str:
@@ -37,3 +38,16 @@ def exported_tree(repository: Path, version: str) -> Iterator[Path]:
         if archive.returncode != 0:
             raise VersionError(f"git archive of {version} failed")
         yield Path(folder)
+
+
+def replace_line(tree: Path, relative: Path, line: str, replacement: str) -> None:
+    """Put `replacement` in place of the one line of an exported file that is `line`. A version with no such line, or
+    with more than one, is refused: a change that did not take would leave that version reading the machine's place."""
+    try:
+        lines = (tree / relative).read_text(encoding="utf-8").split("\n")
+    except OSError:
+        raise VersionError(f"a version has no {relative}: nothing is counted") from None
+    if lines.count(line) != 1:
+        raise VersionError(f"{relative} of a version has {lines.count(line)} lines `{line}`, not one: nothing is counted")
+    lines[lines.index(line)] = replacement
+    (tree / relative).write_text("\n".join(lines), encoding="utf-8")

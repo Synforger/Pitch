@@ -4,7 +4,8 @@
 Run by `scripts/new-stops.sh`, by a reviewer of a pull request that tightens the guard. Both versions are exported
 from git (new_stops_versions.py). Each record (new_stops_records.py) is one conversation: all its tool calls are
 judged by the area-guard.py of each version, in the order of the record and under a trial session of its own
-(new_stops_replay.py), so that what it read marks it as it did then. The calls that the `--tool` globs and `--match`
+(new_stops_replay.py), so that what it read marks it as it did then. With `--after-settings` the version after reads
+the settings of a folder in place of the machine's (new_stops_settings.py). The calls that the `--tool` globs and `--match`
 patterns pick among those of the last days are counted by the pair of verdicts (new_stops_match.py). No call is run
 and nothing is written but the hook's own trial marks, which sit under session ids of this run in the real folder of
 marks: the folder is not moved, for the guard stops a session that moves it.
@@ -21,8 +22,8 @@ and the changes by tool name (`tool`) and by kind of reason (`kind`). Never a co
 carry a word of a boundary; `--show` adds the head of the command, path or input, for records outside one.
 
 usage: new-stops.sh <version before> <version after> --match <regex> [--match <regex> ...] [--with <regex>]
-                    [--tool <glob> ...] [--days 14] [--records unmarked|<folder or file>...] [--count-only] [--show]
-                    [--repo <repository>]
+                    [--tool <glob> ...] [--days 14] [--records unmarked|<folder or file>...] [--after-settings <folder>]
+                    [--count-only] [--show] [--repo <repository>]
 """
 from __future__ import annotations
 
@@ -36,6 +37,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import new_stops_match  # noqa: E402
 import new_stops_records  # noqa: E402
 import new_stops_replay  # noqa: E402
+import new_stops_settings  # noqa: E402
 import new_stops_versions  # noqa: E402
 
 DEFAULT_DAYS = 14.0
@@ -56,6 +58,8 @@ def parse(arguments: list[str]) -> argparse.Namespace:
     parser.add_argument("--days", type=float, default=DEFAULT_DAYS, help="count the calls of this many days (default 14)")
     parser.add_argument("--records", nargs="+", default=[new_stops_records.UNMARKED], metavar="unmarked|PATH",
                         help="`unmarked`: the records of the sessions with no mark of an area; or folders and files of records")
+    parser.add_argument("--after-settings", type=Path, metavar="FOLDER",
+                        help="a folder of settings by their flat names: the version after reads these in place of the machine's")
     parser.add_argument("--count-only", action="store_true", help="print how many calls the patterns pick, how many would be replayed and about how long that takes, then stop without judging")
     parser.add_argument("--show", action="store_true", help="print the head of each changed call, for records outside a boundary")
     parser.add_argument("--repo", type=Path, default=Path(__file__).resolve().parents[2], help="the repository the versions are in")
@@ -131,9 +135,10 @@ def main(arguments: list[str]) -> int:
         return 0
     try:
         with (new_stops_versions.exported_tree(parsed.repo, parsed.before) as before_tree,
-              new_stops_versions.exported_tree(parsed.repo, parsed.after) as after_tree):
+              new_stops_versions.exported_tree(parsed.repo, parsed.after) as after_tree,
+              new_stops_settings.swapped_settings(after_tree, parsed.after_settings)):
             judged = new_stops_replay.judge_all(before_tree, after_tree, conversations)
-    except new_stops_versions.VersionError as error:
+    except (new_stops_versions.VersionError, new_stops_settings.SettingsError) as error:
         print(f"new-stops: {error}", file=sys.stderr)
         return USAGE_EXIT
     for line in result_lines(conversations, judged, record_count=len(files), command_count=command_count,

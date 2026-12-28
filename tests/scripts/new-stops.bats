@@ -233,3 +233,82 @@ PY
     run --separate-stderr bash "${NEW_STOPS}" first third --repo "${G}" --match echo --records "${R}"
     [ "$(printf '%s\n' "${output}" | sed -n 2p)" = "pass->pass=1 pass->stop=1" ]
 }
+
+# A made-up platform: its settings in the layout under a root, and one destination of the operator's.
+made_up_platform() {
+    export AGENT_PLATFORM_ROOT="${T}/platform"
+    unset GUARD_CONFIG_DIR PWA_SID
+    mkdir -p "${AGENT_PLATFORM_ROOT}/config/guard/boundaries" "${AGENT_PLATFORM_ROOT}/config/guard/entry" "${AGENT_PLATFORM_ROOT}/config/guard/exit"
+    printf 'company ~/org\n' > "${AGENT_PLATFORM_ROOT}/config/guard/boundaries/areas.txt"
+    mkdir -p "${H}/org"
+}
+
+# write_call <path> [content] — one record line: a Write of the path.
+write_call() { tool Write "{\"file_path\": \"$1\", \"content\": \"${2:-x}\"}"; }
+
+# A word list of one made-up word, and a folder of the made-up home the operator hands to people.
+made_up_handout() {
+    export ANON_WORDS_FILE="${T}/words.txt"
+    printf '%s\n' "${SENTINEL}" > "${ANON_WORDS_FILE}"
+    mkdir -p "${H}/handout"
+    : > "${H}/handout/note.md"
+    HANDOUT_LINE='file:~/handout/* outside'     # a `file:` line spells the home folder `~`
+}
+
+# swapped <folder of settings> — count, both versions the HEAD of this repository, the version after reading the folder.
+swapped() { real_guard --match '.' --after-settings "$1"; }
+
+@test "new-stops: --after-settings swaps a setting for the version after only, in either layout, and leaves the machine's settings and their guard as they are" {
+    local layout destinations
+    made_up_handout
+    mkdir "${T}/swap"
+    printf '%s\n' "${HANDOUT_LINE}" > "${T}/swap/destinations.txt"
+    for layout in flat rooted; do
+        if [ "${layout}" = flat ]; then
+            made_up_areas
+            destinations="${GUARD_CONFIG_DIR}/destinations.txt"
+        else
+            made_up_platform
+            destinations="${AGENT_PLATFORM_ROOT}/config/guard/exit/destinations.txt"
+        fi
+        printf '# none yet\n' > "${destinations}"
+        { write_call "${H}/handout/note.md" "${SENTINEL}"; write_call "${destinations}"; } > "${R}/a.jsonl"
+        swapped "${T}/swap"
+        [ "${status}" -eq 0 ]
+        [ "$(printf '%s\n' "${output}" | sed -n 2p)" = "pass->stop=1 stop->stop=1" ]
+        [ "$(cat "${destinations}")" = "# none yet" ]
+        [ -z "$(ls -A "${T}/tmp")" ]
+    done
+}
+
+@test "new-stops: --after-settings with nothing to add changes no verdict" {
+    made_up_areas
+    made_up_handout
+    printf '%s\n' "${HANDOUT_LINE}" > "${GUARD_CONFIG_DIR}/destinations.txt"
+    { write_call "${H}/handout/note.md" "${SENTINEL}"; write_call "${GUARD_CONFIG_DIR}/destinations.txt"; } > "${R}/a.jsonl"
+    mkdir "${T}/empty" "${T}/same"
+    cp "${GUARD_CONFIG_DIR}/destinations.txt" "${T}/same/"
+    local folder
+    for folder in empty same; do
+        swapped "${T}/${folder}"
+        [ "${status}" -eq 0 ]
+        [ "$(printf '%s\n' "${output}" | sed -n 2p)" = "stop->stop=2" ]
+    done
+}
+
+@test "new-stops: a name that is no setting of the version after, and a version with no line to change, are refused before anything is judged" {
+    fill_records
+    mkdir "${T}/swap"
+    printf 'x\n' > "${T}/swap/words"
+    run bash "${NEW_STOPS}" HEAD HEAD --repo "${GUARD_ROOT}" --match STOPME --records "${R}" --after-settings "${T}/swap"
+    [ "${status}" -eq 2 ]
+    [[ "${output}" == *"not a setting of the version after: words"* ]]
+    mv "${T}/swap/words" "${T}/swap/closed.txt"
+    mkdir -p "${G}/_common"
+    printf 'SETTINGS = {"closed.txt": "entry/closed.txt"}\ndef setting(name):\n    return name\n' > "${G}/_common/guard_places.py"
+    commit_guard reshaped
+    run bash "${NEW_STOPS}" first reshaped --repo "${G}" --match STOPME --records "${R}" --after-settings "${T}/swap"
+    [ "${status}" -eq 2 ]
+    [[ "${output}" == *"has 0 lines"*"nothing is counted"* ]]
+    [[ "${output}" != *"pass->"* && -z "$(ls -A "${T}/tmp")" ]]
+}

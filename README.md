@@ -3553,6 +3553,14 @@ another machine repeat the count with the one command.
 
 The trial marks stay in the folder of marks: one file for each conversation and version that read inside an area.
 
+`--after-settings <folder>` counts what a change of the settings would stop: the version after reads the settings the
+folder holds, by their flat names (`destinations.txt`, `closed.txt`, ...), in place of the machine's, and the version
+before reads the machine's. Give the same version twice to count a change of settings alone. The settings of the
+machine are not written, and only the exported tree of the version after is told where to read them, so every other
+place the guard knows its settings by stays as it is. The names are those of that version's table of settings; any
+other name is refused unread. A setting that is a folder is the machine's folder with the given files laid over it.
+The word lists are not a setting of that table and cannot be swapped.
+
 ## Tests
 
 ```sh
