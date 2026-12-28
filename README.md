@@ -2361,6 +2361,8 @@ Passes, though it puts something there:
   `screencapture`, `sips --out`, `ffmpeg`, `convert`, `soffice --outdir`, `sqlite3`'s `.output`);
 - code calling what the guard does not know with something already there: saving over a file, or
   unpacking into a folder (`extractall`, `shutil.unpack_archive`);
+- Python writing or making, from inside a listed folder, a bare name with neither a `/` nor an extension
+  (`open("notes", "w")`, `os.mkdir("new")`);
 - what an app, a browser or a tool other than the file tools and commands saves.
 
 Refused, though it only reads: Python that moves into a listed folder with `os.chdir`.
