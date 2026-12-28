@@ -181,19 +181,28 @@ def moved_folder_files(folders: list[Path], since: float) -> Iterator[Path]:
 
 def refusal(name: str, path: Path, changed_ns: int, copies: bool, judged: ModuleType,
             outgoing: ModuleType) -> str | None:
-    """Why the file may not be handed on, or None. A file that arrived from outside as it is, and a
-    file that is not text (an image, an archive), carry no words to judge and pass. Under a `copies`
-    line a file that arrived is judged too, and of the files with no text only pictures, video and
-    sound pass. Raises Unsettled for a file that cannot be read and changed within SETTLE_S."""
+    """Why the file may not be handed on, or None. What can be read of it is judged. A file that
+    arrived from outside as it is, and a file that is not text (an image, an archive), pass. Under a
+    `copies` line a file that arrived is judged too, and of what cannot be read only pictures, video
+    and sound pass. Raises Unsettled for a file that cannot be read and changed within SETTLE_S."""
     if not copies and arrived_unchanged(path, changed_ns):
         return None
-    text, why = outgoing.file_text(path, SEND_SCAN)
-    if text is None:
-        if not judged.refuses_unread(name, path) if copies else why == "not a text file":
-            return None
-        if time.time() - changed_ns / 1e9 < SETTLE_S:
-            raise Unsettled
-        return f"{name} cannot be scanned ({why})"
+    text, unread = outgoing.file_text(path, SEND_SCAN)
+    if copies:
+        held = unread if judged.refuses_unread(name, path) else []
+    else:
+        held = [one for one in unread if not one.wordless]
+    found = None if text is None else text_refusal(name, text)
+    if not held:
+        return found
+    if found is None and time.time() - changed_ns / 1e9 < SETTLE_S:
+        raise Unsettled
+    cannot = f"{name} cannot be scanned ({held[0].why})"
+    return cannot if found is None else f"{found}\n  {cannot}"
+
+
+def text_refusal(name: str, text: str) -> str | None:
+    """Why the text of a file may not be handed on as `name`, or None."""
     with tempfile.NamedTemporaryFile("w", suffix=".txt", delete=False, encoding="utf-8",
                                      dir=os.environ.get("TMPDIR") or None) as fh:
         fh.write(text)
