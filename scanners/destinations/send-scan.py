@@ -65,6 +65,15 @@ there that changed during any other call after it (agent-hooks' handed.py). What
 reaches people through the operator's hands, so it gets the destination's word list and not the
 private-document scan, as a send held to `order` does.
 
+A `file:` line ending with `copies` is held to the private documents and the identifier shapes as
+well: `file:<path> <area> copies`. The area is who the files are handed to: its text and that of the
+areas around it pass, the text of every other area does not. `@here` in the area's place
+(`file:~/org/*/handout/* @here copies`) stands for the innermost area holding the file's folder, so
+one line serves a folder of the same name in every area; a file it matches that no area holds is
+refused until the line is fixed. A refusal under such a line names the file and the line numbers,
+never the words, the text or another area. `@here` and `copies` are read in the machine's own
+destinations.txt only.
+
 The payload is compared by the private-document scan (`corpus-scan.py --dest-area`) with the
 areas the destination sits outside of; a destination outside every area also gets the word-list
 scan (`anon-scan.sh`), as a public repository does, and one inside an area gets that area's own
@@ -102,8 +111,10 @@ import argparse
 import fnmatch
 import importlib.util
 import os
+import re
 import sys
 from pathlib import Path
+from typing import NamedTuple
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parents[1] / "_common"))
@@ -124,6 +135,14 @@ BLOCK = "block"
 UNMARKED = "unmarked"
 UNDECLARED = "undeclared"
 ORDER = "order"
+# On a `file:` line alone: the third word that holds its files to the private documents too, and the
+# word in the area's place that stands for the innermost area holding the file.
+COPIES = "copies"
+HERE_AREA = "@here"
+# Files with these suffixes and no text to take out are handed on under a `copies` line too: a
+# picture's words are not read. Every other file of that kind is refused there.
+IMAGE_SUFFIXES = frozenset({".png", ".jpg", ".jpeg", ".gif", ".webp", ".heic", ".heif", ".tif", ".tiff",
+                            ".bmp", ".ico"})
 # How many word-list hits a refusal shows; the rest are counted.
 SHOWN_HITS = 5
 # The seconds the private-document scan is given: corpus-scan.py waits for a walk only in what is
@@ -133,7 +152,17 @@ DOCUMENT_SCAN_SECONDS = 120
 # (a search, a fetched URL) or to the operator's personal account on claude.ai. The Artifact tools
 # reach a session either built in or through an MCP server of their own, under either spelling.
 # word_table.py names the same patterns.
-DEFAULTS = [(pattern, OUTSIDE, False, ()) for pattern in (
+class Line(NamedTuple):
+    """One destination line: its pattern, where it sits, whether its sends need the operator's order,
+    the areas within that place whose text it takes too, and whether it ends with `copies`."""
+    pattern: str
+    target: str
+    ordered: bool = False
+    taken: tuple[str, ...] = ()
+    copies: bool = False
+
+
+DEFAULTS = [Line(pattern, OUTSIDE) for pattern in (
     "Artifact*", "mcp__claude[-_]artifacts__*", "WebFetch", "WebSearch", "mcp__claude_ai_*",
     "RemoteTrigger", "DesignSync", "SendToProject")]
 
@@ -187,6 +216,33 @@ def file_matches(name: str, patterns: list[str]) -> bool:
     return any(fnmatch.fnmatchcase(name.lower(), p.lower()) for p in patterns)
 
 
+def may_hold_files(folder: Path, patterns: list[str]) -> bool:
+    """Whether a file under `folder` can match one of the `file:` patterns, told by each pattern's
+    text up to its first wildcard: a cheap look before a folder is walked."""
+    under = f"{file_name(folder)}/".lower()
+    fixed = (re.split(r"[*?\[]", pattern.lower(), maxsplit=1)[0] for pattern in patterns)
+    return any(under.startswith(start) or start.startswith(under) for start in fixed)
+
+
+def has_copies_lines() -> bool:
+    """Whether any `file:` line ends with `copies`: a cheap look before a command is read for it."""
+    return any(words[0].lower().startswith(FILE) and COPIES in words[2:] for words in lines_as_written())
+
+
+def compares_copies(name: str) -> bool:
+    """Whether the line a destination matches ends with `copies`. A declaration that cannot be read
+    says True: nothing is known to pass there."""
+    try:
+        return placed(name)[3]
+    except Broken:
+        return True
+
+
+def refuses_unread(name: str, path: Path) -> bool:
+    """Whether a file with no text to take out may not be handed on as `name`."""
+    return path.suffix.lower() not in IMAGE_SUFFIXES and compares_copies(name)
+
+
 class Broken(Exception):
     """destinations.txt (or areas.txt) cannot be read as written."""
 
@@ -226,9 +282,8 @@ def words_hint() -> str:
     return words_file.hint(named)
 
 
-def rules() -> list[tuple[str, str, bool, tuple[str, ...]]]:
-    """(pattern, where it sits, whether its sends need the operator's order, the areas within it
-    whose text it takes too), in the file's order."""
+def rules() -> list[Line]:
+    """The destination lines, in the order they are tried."""
     areas = area_roots()
     module = corpus_module()
     known = set(areas) - module.UNSCANNED
@@ -239,24 +294,30 @@ def rules() -> list[tuple[str, str, bool, tuple[str, ...]]]:
         if not words:
             continue
         words, taken, refused = module.destination_takes(words, areas)
-        if len(words) not in (2, 3) or (words[1] not in (OUTSIDE, BLOCK, UNMARKED) and words[1] not in known):
+        if len(words) not in (2, 3) or words[1] not in {OUTSIDE, BLOCK, UNMARKED, HERE_AREA, *known}:
             raise Broken(f"{DESTINATIONS}:{n} is not `<pattern> <area|outside|block|unmarked> [+<area>]... [order]` "
                          f"with a known area")
         if refused:
             raise Broken(f"{DESTINATIONS}:{n}: {refused[0]}")
-        ordered = len(words) == 3
+        copies = words[2:] == [COPIES]
+        if (copies or words[1] == HERE_AREA) and not (
+                copies and words[0].lower().startswith(FILE) and words[1] not in (OUTSIDE, BLOCK, UNMARKED)):
+            raise Broken(f"{DESTINATIONS}:{n}: `{COPIES}` ends only a `{FILE}` line naming an area or `{HERE_AREA}`, "
+                         f"and `{HERE_AREA}` stands only on such a line")
+        ordered = len(words) == 3 and not copies
         if words[1] == UNMARKED and (ordered or not words[0].lower().startswith(LOCAL)):
             raise Broken(f"{DESTINATIONS}:{n}: `unmarked` stands only on a `local:` line, with no third word")
         if ordered and words[2] != ORDER:
             raise Broken(f"{DESTINATIONS}:{n} ends with `{words[2]}`: the only third word is `order`")
         if ordered and words[1] == BLOCK:
             raise Broken(f"{DESTINATIONS}:{n} is `block order`: a blocked destination takes no send to order")
-        out.append((words[0], words[1], ordered, taken))
+        out.append(Line(words[0], words[1], ordered, taken, copies))
     # Then the lines each area keeps for itself (areas/<area>/destinations.txt): a destination it
     # places inside itself or blocks, ahead of the defaults. A line reaching outside is not read.
     if module.area_folders():
         try:
-            out += module.kept_destinations(module.load_areas(guard_places.setting("areas.txt")))
+            out += [Line(*row) for row in
+                    module.kept_destinations(module.load_areas(guard_places.setting("areas.txt")))]
         except ValueError as error:
             raise Broken(str(error)) from error
     return out
@@ -284,35 +345,47 @@ def find(name: str) -> tuple[str, bool]:
     return placed(name)[:2]
 
 
-def placed(name: str) -> tuple[str, bool, tuple[str, ...]]:
+def placed(name: str) -> tuple[str, bool, tuple[str, ...], bool]:
     """(where name sits, whether its sends need the operator's order, the areas within that place
-    whose text it takes too): the first line that matches.
+    whose text it takes too, whether its line ends with `copies`): the first line that matches.
     A path on another machine sits in the area of the root holding it; its order, and where a path
     in no root sits, come from the machine's own line (`host:<host>`). What that leaves open is
     blocked when the address the name is a spelling of is (blocked_by_number)."""
     machine, area = remote_place(name)
     lines = rules() + DEFAULTS
-    target, ordered, taken = first_line(machine, lines)
+    line = first_line(machine, lines)
+    target = area_holding(name) if line.target == HERE_AREA else line.target
     if area is not None:
         # The line's `+` words are about the line's own area: a root in another one takes none.
-        return area, ordered, taken if area == target else ()
+        return area, line.ordered, line.taken if area == target else (), False
     if target != BLOCK and blocked_by_number(name, lines):
-        return BLOCK, False, ()
-    return target, ordered, taken
+        return BLOCK, False, (), False
+    return target, line.ordered, line.taken, line.copies
 
 
-def first_line(name: str, lines: list[tuple[str, str, bool, tuple[str, ...]]]) -> tuple[str, bool, tuple[str, ...]]:
-    """What the first line matching name as it is written says."""
+def area_holding(name: str) -> str:
+    """The area `@here` stands for: the innermost one holding the folder of the file `name`."""
+    module = corpus_module()
+    folder = Path(os.path.expanduser(name[len(FILE):])).parent
+    found = module.innermost(folder, area_roots()) - module.UNSCANNED
+    if len(found) != 1:
+        count = "no area holds" if not found else "more than one area holds"
+        raise Broken(f"{DESTINATIONS}: a `{HERE_AREA}` line matches {name}, but {count} its folder")
+    return found.pop()
+
+
+def first_line(name: str, lines: list[Line]) -> Line:
+    """The first line matching name as it is written; an undeclared one when none does."""
     kind = next((k for k in ON_THIS_MACHINE if name.lower().startswith(k)), None)
-    for pattern, target, ordered, taken in lines:
-        if kind and not pattern.lower().startswith(kind):
+    for line in lines:
+        if kind and not line.pattern.lower().startswith(kind):
             continue
-        if fnmatch.fnmatchcase(name.lower(), pattern.lower()):
-            return target, ordered, taken
-    return UNDECLARED, False, ()
+        if fnmatch.fnmatchcase(name.lower(), line.pattern.lower()):
+            return line
+    return Line("", UNDECLARED)
 
 
-def blocked_by_number(name: str, lines: list[tuple[str, str, bool, tuple[str, ...]]]) -> bool:
+def blocked_by_number(name: str, lines: list[Line]) -> bool:
     """Whether a name is a spelling of an address whose first line is a block (host_numbers)."""
     if not name.lower().startswith(HOST):
         return False
@@ -350,9 +423,11 @@ def judge(name: str, payload: Path, reading: bool = False, handles: Path | None 
     holds the ids the call names the service's objects by: read against the word list only.
     `web_lookup` says the call is a web search or a fetch: the public names pass the word list."""
     try:
-        destination, held, taken = placed(name)
+        destination, held, taken, copies = placed(name)
     except Broken as broken:
         return 2, f"{broken}; nothing is sent until it is fixed"
+    if copies:
+        return judge_copies([(name, payload)])
     if destination in (UNDECLARED, UNMARKED):
         return 0, ""      # who may write an `unmarked` one is the entry guard's to judge: it knows the session
     if destination == BLOCK and name.lower().startswith(LOCAL):
@@ -371,27 +446,20 @@ def judge(name: str, payload: Path, reading: bool = False, handles: Path | None 
     area_words = WORD_LISTS / f"{destination}.txt" if destination != OUTSIDE else None
     if area_words is not None and area_words.is_file():
         env["ANON_WORDS_FILE"] = str(area_words)
-    if (destination == OUTSIDE or env.get("ANON_WORDS_FILE") == str(area_words)) and ANON.is_file():
-        import subprocess   # loaded where it is used: the agent's entry guard reads this file on every call
+    if destination == OUTSIDE or env.get("ANON_WORDS_FILE") == str(area_words):
         words = {}
         master = guard_places.master_words()
         # Outside, the folder the call is typed in does not choose the list (its `guard.wordlist` would).
         if destination == OUTSIDE and not env.get("ANON_WORDS_FILE") and master.is_file():
             words["ANON_WORDS_FILE"] = str(master)
         passed = ["--pass-words", str(PUBLIC_NAMES)] if web_lookup and PUBLIC_NAMES.is_file() else []
-        try:
-            r = subprocess.run(["bash", str(ANON), *passed], capture_output=True, text=True, timeout=60,
-                               env={**env, **words, "ANON_SHOW_MATCH": "1",
-                                    "ANON_SCAN_PATHS": "\n".join(map(str, filter(None, (payload, handles))))})
-        except subprocess.TimeoutExpired:
-            return 2, (f"not sent to {name}: the word-list scan did not finish within 60s -- refused "
-                       f"because it could not be judged in time, not because of what it found")
-        except OSError as error:
-            return 2, f"not sent to {name}: the word-list scan could not run ({error})"
-        if r.returncode != 0:
+        status, printed = word_list(name, [payload, handles], {**env, **words}, passed)
+        if status == 2:
+            return status, printed
+        if status:
             # Which word was hit, ahead of the one line why, as the private-document scan does: the
             # agent that wrote it rewrites that word, not a guess at it.
-            for line in word_hits(r.stdout, payload, handles):
+            for line in word_hits(printed, payload, handles):
                 print(f"    {line}", file=sys.stderr)
             print(f"    {words_hint()}", file=sys.stderr)
             return 1, f"not sent to {name} ({place}): it carries a flagged identifier (word list)"
@@ -402,6 +470,24 @@ def judge(name: str, payload: Path, reading: bool = False, handles: Path | None 
         return 0, ""
     return documents(name, place, "OUTSIDE" if destination == OUTSIDE else destination, payload, env,
                      f"Replace the text, or declare where it sits in {DESTINATIONS}", taken)
+
+
+def word_list(name: str, paths: list[Path | None], env: dict, passed: list[str] = ()) -> tuple[int, str]:
+    """The word-list scan of `paths` (the None ones left out): (0, "") clean or no scanner here,
+    (1, what it printed) a hit, (2, the line why) when it could not judge."""
+    if not ANON.is_file():
+        return 0, ""
+    import subprocess   # loaded where it is used: the agent's entry guard reads this file on every call
+    try:
+        r = subprocess.run(["bash", str(ANON), *passed], capture_output=True, text=True, timeout=60,
+                           env={**env, "ANON_SHOW_MATCH": "1",
+                                "ANON_SCAN_PATHS": "\n".join(map(str, filter(None, paths)))})
+    except subprocess.TimeoutExpired:
+        return 2, (f"not sent to {name}: the word-list scan did not finish within 60s -- refused "
+                   f"because it could not be judged in time, not because of what it found")
+    except OSError as error:
+        return 2, f"not sent to {name}: the word-list scan could not run ({error})"
+    return (1, r.stdout) if r.returncode != 0 else (0, "")
 
 
 def word_hits(printed: str, payload: Path, handles: Path | None) -> list[str]:
@@ -420,10 +506,11 @@ def word_hits(printed: str, payload: Path, handles: Path | None) -> list[str]:
 
 
 def documents(name: str, place: str, dest_area: str, payload: Path, env: dict, remedy: str,
-              taken: tuple[str, ...] = ()) -> tuple[int, str]:
+              taken: tuple[str, ...] = (), hits: list[str] | None = None) -> tuple[int, str]:
     """The private-document scan of a payload bound for a place in `dest_area` (corpus-scan's
     `--dest-area`: an area, several joined by commas, or OUTSIDE), which takes the text of the
-    areas `taken` too (`--takes`)."""
+    areas `taken` too (`--takes`). With a list in `hits`, the lines the scan found go there and
+    nothing it says is shown: they name the words and the areas."""
     import subprocess
     takes = ["--takes", ",".join(taken)] if taken else []
     try:
@@ -441,13 +528,84 @@ def documents(name: str, place: str, dest_area: str, payload: Path, env: dict, r
         # payload rewrites that run, not a guess at it.
         for line in r.stderr.splitlines():
             if line.startswith("    "):
-                print(line, file=sys.stderr)
+                if hits is None:
+                    print(line, file=sys.stderr)
+                else:
+                    hits.append(line)
         return 1, (f"not sent to {name} ({place}): it carries text from a private area the destination "
                    f"is outside of. {remedy}")
     if r.returncode != 0:
-        said = (r.stderr.strip().splitlines() or [""])[-1].removeprefix("[corpus] ")
+        said = (r.stderr.strip().splitlines() or [""])[-1].removeprefix("[corpus] ") if hits is None else ""
         return 2, f"not sent to {name}: the private-document scan could not judge it" + (f" ({said})" if said else "")
     return 0, ""
+
+
+def judge_copies(files: list[tuple[str, Path]]) -> tuple[int, str]:
+    """(exit status, the line why) for files a `copies` line holds, each as (destination name, a file
+    holding its text). Those handed to one area are scanned together, so a copied folder costs one
+    scan. The line why names the files and their line numbers only."""
+    groups: dict[tuple[str, tuple[str, ...]], list[tuple[str, list[str]]]] = {}
+    for name, payload in files:
+        try:
+            target, _, taken, _ = placed(name)
+        except Broken as broken:
+            return 2, f"{broken}; nothing is sent until it is fixed"
+        lines = payload.read_text(encoding="utf-8", errors="replace").splitlines()
+        groups.setdefault((target, taken), []).append((name, lines))
+    for (target, taken), members in groups.items():
+        status, why = judge_handed(target, taken, members)
+        if status:
+            return status, why
+    return 0, ""
+
+
+def judge_handed(target: str, taken: tuple[str, ...], members: list[tuple[str, list[str]]]) -> tuple[int, str]:
+    """judge_copies for the files handed to the area `target`: its word list, then the documents and
+    shapes of every area but it, those around it and those its line takes (`taken`)."""
+    import tempfile
+    module = corpus_module()
+    areas = area_roots()
+    around = [n for n in areas if n != target and n not in module.UNSCANNED and module.outer(n, target, areas)]
+    # One payload of all the files, a blank line between two so that no run of hit lines spans both;
+    # `starts` gives the payload's line each file begins at.
+    joined, starts = [], []
+    for name, lines in members:
+        starts.append((len(joined) + 1, name))
+        joined += [*lines, ""]
+    label = members[0][0] + (f" and {len(members) - 1} more" if len(members) > 1 else "")
+    with tempfile.TemporaryDirectory(dir=os.environ.get("TMPDIR") or None) as scratch:
+        payload = Path(scratch) / "handed.txt"
+        payload.write_text("\n".join(joined) + "\n", encoding="utf-8")
+        env = dict(os.environ)
+        # The list of the area handed to, or of the nearest area around it that keeps one.
+        innermost_first = sorted(around, key=lambda n: max(len(r.parts) for r in areas[n]), reverse=True)
+        words = next((p for n in [target, *innermost_first] if (p := WORD_LISTS / f"{n}.txt").is_file()), None)
+        if words is not None:
+            env["ANON_WORDS_FILE"] = str(words)
+            status, printed = word_list(label, [payload], env)
+            if status == 2:
+                return status, printed
+            if status:
+                found = [line[len(f"{payload}:"):] for line in printed.splitlines() if line.startswith(f"{payload}:")]
+                return 1, handed_why(starts, found, "a word it may not carry to its recipient (word list)")
+        hits: list[str] = []
+        status, why = documents(label, f"in {target}", target, payload, env, "", (*taken, *around), hits)
+        if status != 1:
+            return status, why
+        found = [line.strip().removeprefix(f"{payload.name}:") for line in hits]
+        return 1, handed_why(starts, found, "what belongs to a boundary other than the one it is handed to")
+
+
+def handed_why(starts: list[tuple[int, str]], found: list[str], what: str) -> str:
+    """The refusal of handed files: each file hit and the lines hit in it, from scan lines that open
+    with the payload's line number (`<n>:...`)."""
+    hit: dict[str, list[int]] = {}
+    for number in sorted({int(line.split(":", 1)[0]) for line in found}):
+        start, name = max((start, name) for start, name in starts if start <= number)
+        hit.setdefault(name, []).append(number - start + 1)
+    return "; ".join(f"not sent to {name}: it carries {what}, on line {', '.join(map(str, numbers[:SHOWN_HITS]))}"
+                     + (f" and {len(numbers) - SHOWN_HITS} more" if len(numbers) > SHOWN_HITS else "")
+                     for name, numbers in hit.items())
 
 
 def judge_session(name: str, payload: Path, read_inside: list[str], taken: tuple[str, ...] = ()) -> tuple[int, str]:

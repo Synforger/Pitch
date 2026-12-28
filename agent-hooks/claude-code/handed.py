@@ -6,7 +6,8 @@ ended in an error). A file tool's write into such a file is judged before it is 
 own output -- is only seen once the call has run. So after each call, every file a `file:` line of
 destinations.txt names (see send-scan.py) that changed during the call is judged as a send there,
 and the agent is told which ones carry what may not reach people. The file stays where it is: the
-guard only observes, and the agent rewrites or removes it.
+guard only observes, and the agent rewrites or removes it. Under a line ending with `copies`, a
+file with no text to take out is reported too, a picture aside.
 
 During the call is as call_changes.py reads it, from this check's own stamp. Each change of a file
 is judged once, by the first session to see it (`<marks folder>/handed/`), so another session's file
@@ -150,15 +151,16 @@ def keep_held(paths: list[Path]) -> None:
         pass
 
 
-def refusal(name: str, path: Path, mtime_ns: int, outgoing: ModuleType) -> str | None:
+def refusal(name: str, path: Path, mtime_ns: int, judged: ModuleType, outgoing: ModuleType) -> str | None:
     """Why the file may not be handed on, or None. A file that arrived from outside as it is, and a
-    file that is not text (an image, an archive), carry no words to judge and pass. Raises
-    Unsettled for a file that cannot be read and changed within SETTLE_S."""
+    file that is not text (an image, an archive), carry no words to judge and pass; under a `copies`
+    line only a picture does. Raises Unsettled for a file that cannot be read and changed within
+    SETTLE_S."""
     if arrived_unchanged(path, mtime_ns):
         return None
     text, why = outgoing.file_text(path, SEND_SCAN)
     if text is None:
-        if why == "not a text file":
+        if why == "not a text file" and not judged.refuses_unread(name, path):
             return None
         if time.time() - mtime_ns / 1e9 < SETTLE_S:
             raise Unsettled
@@ -201,7 +203,7 @@ def handed_reasons(began: Callable[[], float]) -> list[str]:
             continue
         outgoing = outgoing or load(OUTGOING, "outgoing")
         try:
-            why = refusal(name, path, mtime_ns, outgoing)
+            why = refusal(name, path, mtime_ns, judged, outgoing)
         except Unsettled:
             still.append(path)
             continue
