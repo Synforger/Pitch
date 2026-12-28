@@ -143,8 +143,9 @@ fill_records() {
 }
 
 @test "new-stops: the time of judging is reckoned from the number of matched commands" {
-    local index
-    for index in $(seq 1 240); do call 1 "echo STOPME ${index}"; done > "${R}/a.jsonl"
+    # One jq for all the lines: a process for each of them takes the test past its time limit on a busy machine.
+    jq -nc --arg at "$(stamp 1)" --arg cwd "${H}" 'range(1; 241) | {timestamp: $at, cwd: $cwd,
+        message: {content: [{type: "tool_use", name: "Bash", input: {command: "echo STOPME \(.)"}}]}}' > "${R}/a.jsonl"
     new_stops --match STOPME --records "${R}" --count-only
     [ "${stderr}" = "matched 240 of 240 commands in 1 records; replaying 240 calls, judging takes about 2.0 min" ]
 }
