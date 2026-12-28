@@ -3512,27 +3512,46 @@ does the whole count in one command:
 
 ```sh
 bash scripts/new-stops.sh <version before> <version after> --match <regex> [--match <regex> ...] \
-    [--with <regex>] [--days 14] [--records unmarked|<folder or file of records>...] [--count-only] [--show]
+    [--with <regex>] [--tool <glob> ...] [--days 14] [--records unmarked|<folder or file of records>...] \
+    [--count-only] [--show]
 ```
 
-It exports both versions with `git archive` (the copies are removed at the end), reads the Bash calls made within
-the last `--days` from the conversation records, keeps each distinct command once, takes in those a `--match`
-pattern finds (and `--with` too, when given), and has `hook-verdicts.sh`'s judge run the area-guard.py of each
-version on them under a trial session id of its own. Nothing is run. It prints two lines, what was read
-(`records N / commands N / matched N`) and the pairs of verdicts (`pass->stop=3 pass->pass=40`), then one line for
-each command whose verdict changed: its number, the verdict before and after, and the kind of the reason. It
-prints neither a command nor a reason, which may carry a word of a boundary; `--show` adds the first 80
-characters of each changed command, for records that hold none.
+It exports both versions with `git archive` (the copies are removed at the end) and takes each conversation record
+as one conversation. All its tool calls (Bash, the file tools, MCP tools and the rest) are replayed in the order of
+the record through the area-guard.py of each version, under a trial session of that conversation's own: what the
+conversation read marks it as it did then, and marks no other. Each is judged with the work folder the guard kept
+for that session (none when it kept none), never with the one of the session that counts, and as no child tab.
+Conversations run side by side. Nothing is run.
 
-Before it judges, it writes one line to the standard error, `matched N of M commands in R records; judging takes
-about T min`, so a wide pattern shows its size first. `--count-only` writes that line and stops with exit code 0,
-without exporting a version or judging a command; narrow the patterns until the time is short, then run the count.
+The calls counted are those made within the last `--days` whose tool fits a `--tool` glob (every tool when none is
+given) and that a `--match` pattern finds (and `--with` too, when given). The patterns search the command of a Bash
+call, the path of a Read, Edit, Write, MultiEdit, NotebookEdit, Grep or Glob call (a search naming none: the folder
+of the call), and the input as JSON of any other. Every call counts, a repeated one each time; a call that two
+records carry counts once.
+
+It prints two lines, what was read (`records N / commands N / matched N`) and the pairs of verdicts
+(`pass->stop=3 pass->pass=40`), then one line for each counted call whose verdict changed: its number, the verdict
+before and after, and the kind of the reason. After them come the changes by tool name (`tool <name> <pairs>`) and
+by kind of reason (`kind <kind> <pairs>`, `-` for a reason of no kind). It prints no command, path or reason, which
+may carry a word of a boundary; `--show` adds the first 80 characters of each changed call's command, path or
+input, for records that hold none.
+
+The hook judges against the files as they are now, not as they were. A counted call of a file tool whose path is
+gone is told in a line `missing=N changed=M`: the N - M that did not change are in no pair, so they are not read as
+unchanged. A Bash or MCP call names no path the count can check.
+
+Before it judges, it writes one line to the standard error, `matched N of M commands in R records; replaying K
+calls, judging takes about T min`, so a wide pattern shows its size first. `--count-only` writes that line and stops
+with exit code 0, without exporting a version or judging a call; narrow the patterns until the time is short, then
+run the count.
 
 `--records unmarked`, the default, reads the records of every session whose mark file names no area (a session with
 no mark file counts), found by the names and times of the entries of the folders of records, so the record of a
 marked session is never opened; give folders or files of records instead where the reader may
-read them. The `--match` and `--with` patterns of a pull request, written in its description, let a reviewer on
+read them. The `--match`, `--with` and `--tool` of a pull request, written in its description, let a reviewer on
 another machine repeat the count with the one command.
+
+The trial marks stay in the folder of marks: one file for each conversation and version that read inside an area.
 
 ## Tests
 

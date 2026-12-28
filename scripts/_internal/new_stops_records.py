@@ -1,4 +1,5 @@
-"""The Bash commands of conversation records: which records to read, and the commands called in them within the last days.
+"""The tool calls of conversation records: which records to read, the calls of each in order, and the work folder its
+session had.
 
 Used by `new_stops.py`. The records are listed by the names and times of a folder's entries, never by reading them: a
 record of a marked session is not opened, since the guard refuses that to a session that may not.
@@ -23,14 +24,20 @@ from tree_parallel import record_folders  # noqa: E402
 UNMARKED = "unmarked"
 SECONDS_PER_DAY = 86400
 RECORD_SUFFIX = ".jsonl"
-BASH_TOOL = "Bash"
+#: Where, in the folder of marks, the guard keeps each session's work folder (`<session>.work`, call_records.py).
+CALLS_FOLDER = "area-writes"
+WORK_FOLDER_SUFFIX = ".work"
 
 
 class Call(NamedTuple):
-    """One Bash command of a record, and the folder it was called in."""
+    """One tool call of a record: the tool, its input, the folder it was made in, when (None when the line does not
+    say), and the id the record gives it ('' when it gives none)."""
 
-    command: str
+    tool: str
+    arguments: dict
     cwd: str
+    called_at: float | None
+    identifier: str
 
 
 def has_areas(mark: Path) -> bool:
@@ -48,6 +55,15 @@ def marked_sessions() -> set[str]:
     folder = guard_places.marks_folder()
     names = sorted(path.name for path in folder.iterdir()) if folder.is_dir() else []
     return {name[: -len(".json")] for name in names if name.endswith(".json") and has_areas(folder / name)}
+
+
+def work_folder_of(session: str) -> str | None:
+    """The work folder the guard kept for a session, or None when it kept none."""
+    kept = guard_places.marks_folder() / CALLS_FOLDER / f"{session}{WORK_FOLDER_SUFFIX}"
+    try:
+        return kept.read_text(encoding="utf-8").strip() or None
+    except OSError:
+        return None
 
 
 def unmarked_records(days: float) -> list[Path]:
@@ -78,7 +94,8 @@ def unmarked_records_of(project: Path, oldest: float, marked: set[str], seen: di
 
 
 def record_files(wanted: list[str], days: float) -> list[Path]:
-    """The records to read: each folder's own `*.jsonl` (not below it), each file, and for `unmarked` those of the unmarked sessions."""
+    """The records to read, each once: each folder's own `*.jsonl` (not below it), each file, and for `unmarked` those
+    of the unmarked sessions."""
     files: list[Path] = []
     for word in wanted:
         path = Path(word).expanduser()
@@ -90,7 +107,7 @@ def record_files(wanted: list[str], days: float) -> list[Path]:
             files.append(path)
         else:
             sys.exit(f"new-stops: {word} is neither `{UNMARKED}`, a folder nor a file of records")
-    return files
+    return list({file.resolve(): file for file in files}.values())
 
 
 def called_at(stamp: object) -> float | None:
@@ -102,36 +119,24 @@ def called_at(stamp: object) -> float | None:
     return (moment if moment.tzinfo else moment.replace(tzinfo=timezone.utc)).timestamp()
 
 
-def bash_calls(record: Path, oldest: float) -> Iterator[Call]:
-    """The Bash commands called in a record since the time `oldest`; a record that cannot be read gives none."""
+def tool_calls(record: Path) -> Iterator[Call]:
+    """Every tool call of a record, in the order written; a record that cannot be read gives none."""
     try:
         handle = record.open(encoding="utf-8", errors="replace")
     except OSError:
         return
     with handle:
         for line in handle:
-            if '"tool_use"' not in line or f'"{BASH_TOOL}"' not in line:
+            if '"tool_use"' not in line:
                 continue
             try:
                 row = json.loads(line)
             except ValueError:
                 continue
-            called = called_at(row.get("timestamp", ""))
-            if called is None or called < oldest:
-                continue
-            content = (row.get("message") or {}).get("content")
+            message = row.get("message") if isinstance(row, dict) else None
+            content = message.get("content") if isinstance(message, dict) else None
             for part in content if isinstance(content, list) else ():
-                if isinstance(part, dict) and part.get("type") == "tool_use" and part.get("name") == BASH_TOOL:
-                    command = (part.get("input") or {}).get("command")
-                    if isinstance(command, str):
-                        yield Call(command, row.get("cwd") or "")
-
-
-def distinct_calls(files: list[Path], days: float) -> list[Call]:
-    """The Bash commands of the records called within the days, each command once (the first folder it was called in)."""
-    oldest = time.time() - days * SECONDS_PER_DAY
-    seen: dict[str, Call] = {}
-    for record in files:
-        for call in bash_calls(record, oldest):
-            seen.setdefault(call.command, call)
-    return list(seen.values())
+                if isinstance(part, dict) and part.get("type") == "tool_use" and isinstance(part.get("name"), str):
+                    arguments = part.get("input")
+                    yield Call(part["name"], arguments if isinstance(arguments, dict) else {}, row.get("cwd") or "",
+                               called_at(row.get("timestamp", "")), str(part.get("id") or ""))

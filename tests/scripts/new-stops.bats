@@ -1,9 +1,10 @@
 #!/usr/bin/env bats
-# scripts/new-stops.sh: the commands whose verdict changes between two versions of the guard, counted over the Bash
-# calls of conversation records, and printed without a command's words or a reason's.
+# scripts/new-stops.sh: the tool calls whose verdict changes between two versions of the guard, counted over
+# conversation records replayed one conversation at a time, and printed without a call's words or a reason's.
 #
 # A throwaway repository holds two versions of a stand-in area-guard.py: the second refuses STOPME (for an area) and
-# RECORDME (for a record), the first refuses RELEASE (for a record); both refuse ALWAYS.
+# RECORDME (for a record), the first refuses RELEASE (for a record); both refuse ALWAYS. The tests of what marks a
+# conversation judge with the guard of this repository instead.
 
 bats_require_minimum_version 1.5.0
 load ../_internal/helpers
@@ -32,7 +33,8 @@ import json, sys
 TRANSCRIPT_WHY = "a conversation record holds more than it shows"
 SETTINGS_WHY = "these are the guard's settings"
 AREA_WHY = "this session reads only inside its area"
-command = json.load(sys.stdin)["tool_input"]["command"]
+args = json.load(sys.stdin)["tool_input"]
+command = args.get("command") or json.dumps(args)
 for word in "$1".split():
     if word in command:
         why = TRANSCRIPT_WHY if word in ("RELEASE", "RECORDME") else AREA_WHY
@@ -62,11 +64,12 @@ fill_records() {
     fill_records
     new_stops --match 'STOPME|RELEASE|ALWAYS' --records "${R}"
     [ "${status}" -eq 0 ]
-    [ "$(printf '%s\n' "${output}" | sed -n 1p)" = "records 2 / commands 4 / matched 3" ]
-    [ "$(printf '%s\n' "${output}" | sed -n 2p)" = "pass->stop=1 stop->pass=1 stop->stop=1" ]
+    [ "$(printf '%s\n' "${output}" | sed -n 1p)" = "records 2 / commands 5 / matched 4" ]
+    [ "$(printf '%s\n' "${output}" | sed -n 2p)" = "pass->stop=2 stop->pass=1 stop->stop=1" ]
     [ "$(printf '%s\n' "${output}" | sed -n 3p)" = $'1\tpass\tstop\tarea' ]
     [ "$(printf '%s\n' "${output}" | sed -n 4p)" = $'2\tstop\tpass\trecords' ]
-    [ "$(printf '%s\n' "${output}" | wc -l)" -eq 4 ]
+    [ "$(printf '%s\n' "${output}" | sed -n 5p)" = $'4\tpass\tstop\tarea' ]
+    [ "$(printf '%s\n' "${output}" | sed -n '6,$p')" = $'tool\tBash\tpass->stop=2 stop->pass=1\nkind\tarea\tpass->stop=2\nkind\trecords\tstop->pass=1' ]
 }
 
 @test "new-stops: neither a command nor a reason is printed, unless --show asks for the head of the command" {
@@ -122,19 +125,19 @@ fill_records() {
     [ -z "$(ls -A "${T}/tmp")" ]
 }
 
-@test "new-stops: before judging, one line on the standard error says how many commands matched and about how long judging takes, and the standard output keeps its two lines" {
+@test "new-stops: before judging, one line on the standard error says how many commands matched, how many are replayed and about how long judging takes, and the standard output keeps its two lines" {
     fill_records
     new_stops --match 'STOPME|RELEASE|ALWAYS' --records "${R}"
     [ "${status}" -eq 0 ]
-    [ "${stderr}" = "matched 3 of 4 commands in 2 records; judging takes about 0.0 min" ]
-    [ "$(printf '%s\n' "${output}" | sed -n 1p)" = "records 2 / commands 4 / matched 3" ]
+    [ "${stderr}" = "matched 4 of 5 commands in 2 records; replaying 5 calls, judging takes about 0.0 min" ]
+    [ "$(printf '%s\n' "${output}" | sed -n 1p)" = "records 2 / commands 5 / matched 4" ]
 }
 
 @test "new-stops: --count-only prints that line and ends with 0 without exporting a version or judging a command" {
     fill_records
     run --separate-stderr bash "${NEW_STOPS}" first nowhere --repo "${G}" --match 'STOPME|RELEASE|ALWAYS' --records "${R}" --count-only
     [ "${status}" -eq 0 ]
-    [ "${stderr}" = "matched 3 of 4 commands in 2 records; judging takes about 0.0 min" ]
+    [ "${stderr}" = "matched 4 of 5 commands in 2 records; replaying 5 calls, judging takes about 0.0 min" ]
     [ -z "${output}" ]
     [ -z "$(ls -A "${T}/tmp")" ]
 }
@@ -143,5 +146,89 @@ fill_records() {
     local index
     for index in $(seq 1 240); do call 1 "echo STOPME ${index}"; done > "${R}/a.jsonl"
     new_stops --match STOPME --records "${R}" --count-only
-    [ "${stderr}" = "matched 240 of 240 commands in 1 records; judging takes about 2.0 min" ]
+    [ "${stderr}" = "matched 240 of 240 commands in 1 records; replaying 240 calls, judging takes about 2.0 min" ]
+}
+
+# tool <tool> <input as JSON> [days ago] — one record line: a call of any tool made in ${H}.
+tool() { jq -nc --arg at "$(stamp "${3:-1}")" --arg name "$1" --argjson input "$2" --arg cwd "${H}" \
+    '{timestamp: $at, cwd: $cwd, message: {content: [{type: "tool_use", name: $name, input: $input}]}}'; }
+
+# A made-up company with a client inside it, judged by the guard of this repository (both versions its HEAD).
+made_up_areas() {
+    export GUARD_CONFIG_DIR="${H}/.config/guard" GUARD_CORPUS_CACHE="${H}/.cache/guard-corpus"
+    unset GIT_CONFIG_GLOBAL PWA_SID
+    mkdir -p "${GUARD_CONFIG_DIR}" "${H}/org/clients/acme" "${H}/org/repos/internal"
+    git init -q "${H}/org/repos/internal"
+    printf 'company ~/org\nclient  ~/org/clients/acme\n' > "${GUARD_CONFIG_DIR}/areas.txt"
+    printf 'plain text\n' > "${H}/org/clients/acme/notes.md"
+}
+
+real_guard() { run --separate-stderr bash "${NEW_STOPS}" HEAD HEAD --repo "${GUARD_ROOT}" --records "${R}" "$@"; }
+
+@test "new-stops: what one conversation read does not mark another one" {
+    made_up_areas
+    call 1 "cat ${H}/org/clients/acme/notes.md" > "${R}/a.jsonl"
+    call 1 "echo x > ${H}/org/repos/internal/note.md" > "${R}/b.jsonl"
+    real_guard --match 'notes?\.md'
+    [ "${status}" -eq 0 ]
+    [ "$(printf '%s\n' "${output}" | sed -n 2p)" = "pass->pass=2" ]
+}
+
+@test "new-stops: a Read earlier in the conversation marks it for a later Bash write, though only the write is counted" {
+    made_up_areas
+    { tool Read "{\"file_path\": \"${H}/org/clients/acme/notes.md\"}" 20
+      call 1 "echo x > ${H}/org/repos/internal/note.md"; } > "${R}/a.jsonl"
+    real_guard --match 'internal/note'
+    [ "${status}" -eq 0 ]
+    [ "$(printf '%s\n' "${output}" | sed -n 1p)" = "records 1 / commands 1 / matched 1" ]
+    [ "$(printf '%s\n' "${output}" | sed -n 2p)" = "stop->stop=1" ]
+}
+
+@test "new-stops: every tool is replayed and counted, --match reads a command, a file tool's path or the input, and --tool picks by name" {
+    : > "${H}/STOPME.md"
+    { call 1 "echo STOPME"
+      tool Write "{\"file_path\": \"${H}/STOPME.md\", \"content\": \"x\"}"
+      tool mcp__board__post '{"text": "STOPME"}'
+      tool Edit "{\"file_path\": \"${H}/STOPME.md\", \"old_string\": \"ALWAYS\", \"new_string\": \"y\"}"; } > "${R}/a.jsonl"
+    new_stops --match STOPME --records "${R}"
+    [ "$(printf '%s\n' "${output}" | sed -n 1p)" = "records 1 / commands 4 / matched 4" ]
+    [ "$(printf '%s\n' "${output}" | sed -n 2p)" = "pass->stop=3 stop->stop=1" ]
+    [[ "${output}" == *$'tool\tBash\tpass->stop=1'* && "${output}" == *$'tool\tWrite\tpass->stop=1'* ]]
+    [[ "${output}" == *$'tool\tmcp__board__post\tpass->stop=1'* && "${output}" == *$'kind\tarea\tpass->stop=3'* ]]
+    new_stops --match ALWAYS --records "${R}"
+    [ "$(printf '%s\n' "${output}" | sed -n 1p)" = "records 1 / commands 4 / matched 0" ]
+    new_stops --match STOPME --tool 'mcp__*' --tool Write --records "${R}"
+    [ "$(printf '%s\n' "${output}" | sed -n 1p)" = "records 1 / commands 4 / matched 2" ]
+}
+
+@test "new-stops: a call whose file is gone is counted apart and not among the unchanged, and stays among the changed" {
+    { tool Read "{\"file_path\": \"${H}/gone-plain.md\"}"
+      tool Read "{\"file_path\": \"${H}/gone-STOPME.md\"}"; } > "${R}/a.jsonl"
+    new_stops --match gone --records "${R}"
+    [ "$(printf '%s\n' "${output}" | sed -n 1p)" = "records 1 / commands 2 / matched 2" ]
+    [ "$(printf '%s\n' "${output}" | sed -n 2p)" = "pass->stop=1" ]
+    [[ "${output}" == *"missing=2 changed=1"* ]]
+    new_stops --match gone-plain --records "${R}"
+    [ "$(printf '%s\n' "${output}" | sed -n 2p)" = "nothing to compare" ]
+    [[ "${output}" == *"missing=1 changed=0"* ]]
+}
+
+@test "new-stops: each conversation is judged with the work folder its session had, never the one of the session counting" {
+    cat > "${G}/agent-hooks/claude-code/area-guard.py" <<'PY'
+"""A stand-in that refuses a call made under a work folder named `own`, and one made under the counting one."""
+import json, os
+TRANSCRIPT_WHY = "a conversation record holds more than it shows"
+SETTINGS_WHY = "these are the guard's settings"
+AREA_WHY = "this session reads only inside its area"
+if os.path.basename(os.environ.get("GUARD_WORK_FOLDER", "")) in ("own", "counting"):
+    print(json.dumps({"hookSpecificOutput": {"permissionDecision": "deny", "permissionDecisionReason": AREA_WHY}}))
+PY
+    commit_guard third
+    mkdir -p "${H}/state/area-writes"
+    printf '%s\n' "${H}/own" > "${H}/state/area-writes/a.work"
+    call 1 "echo one" > "${R}/a.jsonl"
+    call 1 "echo two" > "${R}/b.jsonl"
+    export GUARD_WORK_FOLDER="${H}/counting"
+    run --separate-stderr bash "${NEW_STOPS}" first third --repo "${G}" --match echo --records "${R}"
+    [ "$(printf '%s\n' "${output}" | sed -n 2p)" = "pass->pass=1 pass->stop=1" ]
 }
