@@ -1337,7 +1337,8 @@ step earlier, before each tool call, from the same `areas.txt`:
   or a send from there is scanned when it leaves), in no area, or in `_exempt`,
   and never in the folder of another area. In areas, the one the folder lies in
   most closely must also be, for each innermost mark (a mark no other mark lies
-  inside), that very area or one around it. So a session that read two clients
+  inside; of two that each hold a root of the other, the one whose shallowest
+  root is deeper, and both at one depth), that very area or one around it. So a session that read two clients
   writes into neither client's folder, only into what is around both. Here an
   area is around a mark when it holds every root of the mark that lies inside
   some other area; a root in no other area does not count. An area that holds

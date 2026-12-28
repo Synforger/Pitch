@@ -59,8 +59,27 @@ def innermost(place: Path, areas: Areas) -> set[str]:
 
 
 def innermost_marks(marks: set[str], areas: Areas) -> set[str]:
-    """The marks that no other of the marks lies inside: the client, of a client and its company."""
+    """The marks that no other of the marks lies inside: the client, of a client and its company.
+    A removal asks this; a write asks innermost_marks_for_write."""
     return {m for m in marks if not any(holds_around(m, other, areas) for other in marks)}
+
+
+def innermost_marks_for_write(marks: set[str], areas: Areas) -> set[str]:
+    """The innermost marks as a write takes them, where innermost_marks would leave a client out and so
+    open the other one. A mark is outside another when it holds a root of it and either is not held back
+    or has the shallower of their shallowest roots (the company with a folder of its own inside a client
+    is still the outer one; two that hold each other from one depth both stay innermost). A mark with one
+    root inside another of its own is not outside itself."""
+    return {m for m in marks if not any(_is_outside_for_write(m, other, areas) for other in marks)}
+
+
+def _is_outside_for_write(name: str, inner: str, areas: Areas) -> bool:
+    return holds_around(name, inner, areas) and (
+        not holds_around(inner, name, areas) or _shallowest_depth(name, areas) < _shallowest_depth(inner, areas))
+
+
+def _shallowest_depth(name: str, areas: Areas) -> int:
+    return min(len(root.parts) for n, root in areas if n == name)
 
 
 def wraps_for_write(name: str, inner: str, areas: Areas) -> bool:
@@ -85,7 +104,7 @@ def unmet_marks(place: Path, marks: set[str], areas: Areas) -> set[str]:
     or one around it: a session that read two clients has one at least for either client's folder,
     and none for a folder of the company around both."""
     owners = innermost(place, areas)
-    return {mark for mark in innermost_marks(marks, areas)
+    return {mark for mark in innermost_marks_for_write(marks, areas)
             if not all(owner == mark or wraps_for_write(owner, mark, areas) for owner in owners)}
 
 

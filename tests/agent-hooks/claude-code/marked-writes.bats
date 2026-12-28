@@ -260,3 +260,46 @@ copies_lines() {
     copies_lines
     every_form denied "${CLIENT_B}/memo.md" "${CLIENT_A}/handout"
 }
+
+# --- areas that hold each other, and an area with a root inside its own ----------------------------
+
+# company_inside_a — a folder of the company's own lies inside client a, so each of the two holds a root
+# of the other.
+company_inside_a() {
+    two_clients
+    mkdir -p "${CLIENT_A}/from-tabs"
+    printf 'company ~/org/clients/a/from-tabs\n' >> "${GUARD_CONFIG_DIR}/areas.txt"
+}
+
+@test "marked writes: a company folder inside client a does not open either client to a session that read both" {
+    company_inside_a
+    every_form denied "${ALL}" "${CLIENT_A}/plain"
+    every_form denied "${ALL}" "${CLIENT_B}/plain"
+}
+
+@test "marked writes: ... which still writes the company's folder" {
+    company_inside_a
+    every_form passed "${ALL}" "${H}/org/received"
+}
+
+@test "marked writes: ... and a session that read client a alone writes as before" {
+    company_inside_a
+    every_form passed "${CLIENT_A}/memo.md" "${CLIENT_A}/plain"
+    every_form passed "${CLIENT_A}/memo.md" "${H}/org/received"
+    every_form denied "${CLIENT_A}/memo.md" "${CLIENT_B}/plain"
+}
+
+@test "marked writes: ... and one that read the company and client a writes as before" {
+    company_inside_a
+    local read="${H}/org/received/memo.md:${CLIENT_A}/memo.md"
+    every_form passed "${read}" "${CLIENT_A}/plain"
+    every_form passed "${read}" "${H}/org/received"
+    every_form denied "${read}" "${CLIENT_B}/plain"
+}
+
+@test "marked writes: a root of client a's inside another of its own does not open client b to a session that read both" {
+    two_clients
+    printf 'a ~/org/clients/a/plain\n' >> "${GUARD_CONFIG_DIR}/areas.txt"
+    every_form denied "${BOTH}" "${CLIENT_B}/plain"
+    every_form denied "${BOTH}" "${CLIENT_A}/plain"
+}
