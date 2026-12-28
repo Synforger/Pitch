@@ -74,7 +74,9 @@ A file tool's write (Write, Edit, MultiEdit, NotebookEdit) into a file left for 
 hand to people is named `file:<path>` when a line names such files (`file:~/handout/*`); its
 payload is the text written, and for an edit the file's text too. Other calls write there in ways
 a command line does not tell (a program writes its own output), so the files they leave are
-judged after the call (handed.py, next to this file).
+judged after the call (handed.py, next to this file). Where the line ends with `copies`, the files a
+`cp`, `mv`, `ditto`, `rsync` or `install` would put there are judged before the command runs too
+(placed_copies.py).
 
 An `rclone` command that takes files or a listing from a remote is a reading call to `rclone:<remote>`
 (service_reads/rclone_reads.py): the id or the path it names is the argument a line of an area's
@@ -109,6 +111,7 @@ import destination_words  # noqa: E402
 import jump_hosts  # noqa: E402
 import local_names  # noqa: E402
 import path_checks  # noqa: E402
+import placed_copies  # noqa: E402
 from programs import registry  # noqa: E402
 from command_folder import CommandFolder  # noqa: E402
 from service_reads import rclone_reads  # noqa: E402
@@ -1575,7 +1578,8 @@ def peer_send(args: dict) -> list[Send]:
 
 def file_send(tool: str, args: dict, cwd: str, send_scan: Path) -> Send | None:
     """The send of a file tool's write into a file left for the operator (a `file:` destination),
-    else None. A write that edits the file carries the file's text as well: all of it is handed on."""
+    else None. A write that edits the file carries the file's text as well: all of it is handed on.
+    Under a `copies` line the file's text comes first, so that a refusal's line numbers are the file's."""
     judged = send_scan_module(send_scan)
     if not (patterns := judged.file_patterns()):
         return None
@@ -1595,7 +1599,7 @@ def file_send(tool: str, args: dict, cwd: str, send_scan: Path) -> Send | None:
         if text is None:
             unreadable.append((path, why))
         else:
-            texts.append(text)
+            texts.insert(0 if judged.compares_copies(name) else len(texts), text)
     return Send(name, "\n".join(texts), unreadable)
 
 
@@ -1689,6 +1693,8 @@ def check(tool: str, args: dict, cwd: str, send_scan: Path,
             return (f"outgoing: not sent to {name}: its body is only known when the command runs ({unknown}), "
                     f"so it cannot be scanned. {instead}")
         for path, why in unreadable:
+            if judged.refuses_unread(name, path):
+                return f"outgoing: not sent to {name}: it cannot be scanned ({why})"
             area = area_of(path)
             if marks or area:
                 because = (f"this session has read inside {', '.join(sorted(marks))}" if marks
@@ -1730,6 +1736,9 @@ def check(tool: str, args: dict, cwd: str, send_scan: Path,
                 return f"outgoing: not sent to {name}: {why}"
         return None
 
+    if tool == "Bash" and (why := placed_copies.refusal(args.get("command", ""), cwd, judged, split_options,
+                                                        lambda path: file_text(path, send_scan))):
+        return why
     for send in sends(tool, args, cwd, send_scan, tabs):
         if why := refusal(send):
             return why + (f"\n  ({send.because})" if send.because else "")

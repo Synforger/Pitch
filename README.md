@@ -1614,7 +1614,8 @@ step earlier, before each tool call, from the same `areas.txt`:
   neither told nor counted among those that could not be read; one that cannot be read for another reason
   is. (A file left for the operator is judged by
   its modification time alone: the operator who opens, renames or gives another mode to a file they were
-  handed has not written it. The report on one that holds a listed word names the word and its line, as
+  handed has not written it. Under a `file:` line ending with `copies` it is judged by either time, see
+  *A file left for the operator to hand to people*. The report on one that holds a listed word names the word and its line, as
   a refused send does.)
   The places are the folder a path the command names as written (or a script is
   handed as its destination) is, in full; the folder of a file it names, with all that is under it
@@ -2562,7 +2563,7 @@ session read (`scanners/destinations/send-scan.py`, which any other entry point 
   not open stays named by the tool, and one opened at a page keeps that host
   after a click takes it elsewhere. A line naming an unknown area stops every
   send until it is fixed, and so does any other word after it than `+<area>`
-  and `order`, or `block order`.
+  and `order` (on a `file:` line also `copies`, see below), or `block order`.
 
   **`+<area>`** after the line's area lets the destination take the text of an
   area within it too (a team's tracker that one group inside the company writes
@@ -2616,6 +2617,61 @@ session read (`scanners/destinations/send-scan.py`, which any other entry point 
   (`line 2: word list '<word>' in '<text around it>'`, the first five), as a
   refusal by the private-document scan names the run: the agent rewrites that
   word.
+
+#### A file left for the operator to hand to people
+
+Some files reach people through the operator's own hands: a folder whose files
+the operator attaches or uploads. A `file:` line of destinations.txt names them
+(`~` stands for the home folder, `*` reaches into subfolders):
+
+```
+# pattern                        area       third word
+file:~/handout/*                 company               # the company's word list
+file:~/org/*handout/*            @here      copies     # nothing of another area's
+file:~/outbox/acme/*             client-a   copies     # the recipient named
+```
+
+A file tool's write there is judged before it is made, and a file another call
+changed there is judged after it (`handed.py`), which reports it and leaves it
+where it is. Such a file gets the area's word list and not the private-document
+scan, unless its line ends with `copies`.
+
+**`copies`** holds the file to the private documents and the identifier shapes
+too. The line's area is who the file is handed to: that area's text and that of
+the areas around it (the company around a client) pass, and the text of every
+other area is refused; a file handed to the company holds no client's. **`@here`**
+in the area's place is the innermost area holding the file's folder, so one line
+serves a folder of the same name in every area. A file it matches that no area
+holds is refused until the line is fixed. Under such a line:
+
+- the files a `cp`, `mv`, `ditto`, `rsync` or `install` would put there are
+  judged before the command runs, when each source is there and named by words
+  the line leaves in no doubt (`placed_copies.py`). A file a program writes, a
+  source the same line makes, a file from another machine or an archive being
+  made, and a command another command runs (`bash -c`, a script) are judged
+  after the call
+- that later look takes a file as changed when anything about it changed, not
+  only its content: one moved there or copied with its old time kept is told,
+  and so are the files of a folder moved there whole. Opening or renaming a file
+  has it judged again, which says nothing unless it holds a hit. A file carrying
+  a download's quarantine mark is judged too, so another area's document moved
+  straight from the downloads is seen
+- a file with no text to take out (an archive, a disk image) is refused,
+  whatever the session has read. Pictures, video and sound (`.png`, `.jpg`,
+  `.heic`, `.mp4`, `.mov`, `.mp3`, `.wav` and the like) pass, and what they show
+  and say is not read
+- a refusal names the file and the line numbers of its text, never the words,
+  the text they stand in or another area. The word list of the area handed to
+  holds, or that of the nearest area around it that keeps one
+- a sentence of a shared template that another area's documents also hold is
+  refused like the rest of them. To let it through, put a copy of the
+  template's words in a folder `background.txt` lists, as a text file (`.md`,
+  `.txt`, `.rst`): a presentation or another binary there is not read into the
+  public text
+
+`@here` and `copies` are read in the machine's own destinations.txt only, and
+stand on `file:` lines only; written anywhere else they stop every send until
+the line is fixed (in an area's own file the line is skipped and named).
 
 #### A message to another session
 
@@ -3424,6 +3480,7 @@ agent-hooks/        entry points an AI agent calls before each tool:
                     refuses what changes anything when it cannot judge
                     (read_only.py says what only reads);
                     claude-code/area-guard.py (with outgoing.py, the send guard,
+                    placed_copies.py, what a copy would put where a `copies` line holds,
                     hit_places.py, which line a refusal met,
                     closed_files.py, the files closed to every session,
                     boundary_keys.py, who may write a tier's boundary.txt,
@@ -3529,27 +3586,68 @@ does the whole count in one command:
 
 ```sh
 bash scripts/new-stops.sh <version before> <version after> --match <regex> [--match <regex> ...] \
-    [--with <regex>] [--days 14] [--records unmarked|<folder or file of records>...] [--count-only] [--show]
+    [--with <regex>] [--tool <glob> ...] [--days 14] [--records unmarked|<folder or file of records>...] \
+    [--count-only] [--show]
 ```
 
-It exports both versions with `git archive` (the copies are removed at the end), reads the Bash calls made within
-the last `--days` from the conversation records, keeps each distinct command once, takes in those a `--match`
-pattern finds (and `--with` too, when given), and has `hook-verdicts.sh`'s judge run the area-guard.py of each
-version on them under a trial session id of its own. Nothing is run. It prints two lines, what was read
-(`records N / commands N / matched N`) and the pairs of verdicts (`pass->stop=3 pass->pass=40`), then one line for
-each command whose verdict changed: its number, the verdict before and after, and the kind of the reason. It
-prints neither a command nor a reason, which may carry a word of a boundary; `--show` adds the first 80
-characters of each changed command, for records that hold none.
+It exports both versions with `git archive` (the copies are removed at the end) and takes each conversation record
+as one conversation. All its tool calls (Bash, the file tools, MCP tools and the rest) are replayed in the order of
+the record through the area-guard.py of each version, under a trial session of that conversation's own: what the
+conversation read marks it as it did then, and marks no other. Each is judged with the work folder the guard kept
+for that session (none when it kept none), never with the one of the session that counts, and as no child tab.
+Conversations run side by side. Nothing is run.
 
-Before it judges, it writes one line to the standard error, `matched N of M commands in R records; judging takes
-about T min`, so a wide pattern shows its size first. `--count-only` writes that line and stops with exit code 0,
-without exporting a version or judging a command; narrow the patterns until the time is short, then run the count.
+The calls counted are those made within the last `--days` whose tool fits a `--tool` glob (every tool when none is
+given) and that a `--match` pattern finds (and `--with` too, when given). The patterns search the command of a Bash
+call, the path of a Read, Edit, Write, MultiEdit, NotebookEdit, Grep or Glob call (a search naming none: the folder
+of the call), and the input as JSON of any other. Every call counts, a repeated one each time; a call that two
+records carry counts once.
+
+It prints two lines, what was read (`records N / commands N / matched N`) and the pairs of verdicts
+(`pass->stop=3 pass->pass=40`), then one line for each counted call whose verdict changed: its number, the verdict
+before and after, and the kind of the reason. After them come the changes by tool name (`tool <name> <pairs>`) and
+by kind of reason (`kind <kind> <pairs>`, `-` for a reason of no kind). It prints no command, path or reason, which
+may carry a word of a boundary; `--show` adds the first 80 characters of each changed call's command, path or
+input, for records that hold none.
+
+The hook judges against the files as they are now, not as they were. A counted call of a file tool whose path is
+gone is told in a line `missing=N changed=M`: the N - M that did not change are in no pair, so they are not read as
+unchanged. A Bash or MCP call names no path the count can check.
+
+Before it judges, it writes one line to the standard error, `matched N of M commands in R records; replaying K
+calls, judging takes about T min`, so a wide pattern shows its size first. `--count-only` writes that line and stops
+with exit code 0, without exporting a version or judging a call; narrow the patterns until the time is short, then
+run the count.
 
 `--records unmarked`, the default, reads the records of every session whose mark file names no area (a session with
 no mark file counts), found by the names and times of the entries of the folders of records, so the record of a
 marked session is never opened; give folders or files of records instead where the reader may
-read them. The `--match` and `--with` patterns of a pull request, written in its description, let a reviewer on
+read them. The `--match`, `--with` and `--tool` of a pull request, written in its description, let a reviewer on
 another machine repeat the count with the one command.
+
+The trial marks stay in the folder of marks: one file for each conversation and version that read inside an area.
+
+`--after-settings <folder>` counts what a change of the settings would stop: the version after reads the settings the
+folder holds, by their flat names (`destinations.txt`, `closed.txt`, ...), in place of the machine's, and the version
+before reads the machine's. Give the same version twice to count a change of settings alone. The settings of the
+machine are not written, and only the exported tree of the version after is told where to read them, so every other
+place the guard knows its settings by stays as it is. The names are those of that version's table of settings; any
+other name is refused unread. A setting that is a folder is the machine's folder with the given files laid over it.
+The word lists are not a setting of that table and cannot be swapped. With `areas.txt` or `areas` swapped, the key a
+write of a tier's `boundary.txt` takes stays the machine's file. Writes of the settings files themselves may be judged
+differently when `openings.txt`, `agent-writes.txt`, `orders.txt`, `agent-off` or `guard-owners.txt` is swapped: the
+guard also names those files by where `setting()` puts them.
+
+The tables of private documents are made with `areas.txt`, `areas`, `allow.txt`, `ignore.txt`, `background.txt` and
+`patterns`. Swapping one of them gives each version its own copy of the cache of those tables, brought up to date
+(`corpus-scan.py --refresh-public`, then `--walk`) before anything is judged: that takes a walk of the private documents
+for each version, which the estimate does not count, and the cache of the machine is not written. The copies are
+clones (`clonefile(2)`, macOS); where the files cannot be cloned the count of those six is refused rather than copying
+them whole, and the other settings are counted as above. The copies hold prints of private documents: they sit in a
+folder only the owner reads, removed when the run ends, also on an error, Ctrl-C or TERM (a KILL leaves it, as
+`new-stops-private-*` in the folder for temporary files). Only the line of each exported tree that says where the cache
+is is changed, and a version without that line, or with two, is refused. The tables of the Drive lists and the calendar
+are not among them: the trial reads and writes those of the machine, as a call does.
 
 ## Tests
 

@@ -60,12 +60,15 @@ def kind_of(reason: str, words: dict[str, list[str]]) -> str:
     return next((kind for kind in KIND_ORDER if any(word in reason for word in words[kind])), "")
 
 
-def verdict_of(hook: Path, cwd: str, command: str, *, session: str = TRIAL_SESSION) -> tuple[str, str, float]:
-    """(verdict, reason, seconds) of the hook on one Bash call. A trial session id stands in for the
+def verdict_of(hook: Path, cwd: str, tool: str, tool_input: dict, *, session: str = TRIAL_SESSION,
+               environment: dict[str, str] | None = None) -> tuple[str, str, float]:
+    """(verdict, reason, seconds) of the hook on one tool call. A trial session id stands in for the
     caller's, so that the trial leaves no mark in the state of a real session; a caller that wants
-    its trial kept apart from the trial of another run names its own."""
-    environment = {name: value for name, value in os.environ.items() if name != "PWA_SID"}
-    event = {"session_id": session, "tool_name": "Bash", "tool_input": {"command": command},
+    its trial kept apart from the trial of another run names its own. The hook runs in `environment`,
+    else in this process's but for the tab's id."""
+    if environment is None:
+        environment = {name: value for name, value in os.environ.items() if name != "PWA_SID"}
+    event = {"session_id": session, "tool_name": tool, "tool_input": tool_input,
              "cwd": cwd, "hook_event_name": "PreToolUse", "transcript_path": None}
     started = time.time()
     done = subprocess.run([sys.executable, str(hook)], input=json.dumps(event), capture_output=True, text=True,
@@ -94,7 +97,7 @@ def main(arguments: list[str]) -> int:
     hook = hook_of(tree)
     words = reason_words(hook)
     for command in commands_of(listing):
-        verdict, reason, seconds = verdict_of(hook, cwd, command)
+        verdict, reason, seconds = verdict_of(hook, cwd, "Bash", {"command": command})
         # The reason may name areas: print only the kind of it.
         print(f"{verdict:5} {seconds:5.1f}s {kind_of(reason, words):8} {command}")
     return 0
