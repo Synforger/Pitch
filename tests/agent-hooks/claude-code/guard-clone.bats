@@ -721,10 +721,14 @@ held() {
     done
 }
 
-@test "guard clone: ... and is held where the line says where its tables go, or writes there itself" {
+@test "guard clone: ... and is held where a variable before it says where its tables go" {
     two_clients_and_the_scan
     held "GUARD_CORPUS_CACHE=${A} python3 ${G}/${SCAN} --where --repo ${A}"
     held "env GUARD_CORPUS_CACHE=${A} python3 ${G}/${SCAN} --where --repo ${A}"
+}
+
+@test "guard clone: ... and is held where the line moves its home, or writes there itself" {
+    two_clients_and_the_scan
     held "export HOME=${A}; python3 ${G}/${SCAN} --where --repo ${A}"
     held "python3 ${G}/${SCAN} --where --repo ${A} > ${A}/out.txt"
 }
