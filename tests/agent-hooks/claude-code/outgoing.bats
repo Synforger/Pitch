@@ -423,6 +423,44 @@ PARTS
     denied
 }
 
+@test "outgoing: what an uploaded PDF says where no page shows it is scanned" {
+    command -v pdftohtml >/dev/null || skip "poppler is not installed"
+    local report="${H}/repos/tool/report.pdf" field
+    for field in title author subject keywords custom outline xmp link; do
+        mk_pdf_hidden "${report}" "${field}" "${CLIENT_TEXT}"
+        upload "${report}"
+        denied || { echo "passed: ${field}"; return 1; }
+    done
+}
+
+@test "outgoing: a PDF that says words of its own where no page shows it is sent" {
+    command -v pdftohtml >/dev/null || skip "poppler is not installed"
+    local report="${H}/repos/tool/report.pdf" field
+    for field in title author subject keywords custom outline xmp link; do
+        mk_pdf_hidden "${report}" "${field}" "words of my own"
+        upload "${report}"
+        passed || { echo "refused with plain words: ${field}: ${output}"; return 1; }
+    done
+}
+
+@test "outgoing: a PDF whose outline cannot be read is judged by its pages, and says what was not read" {
+    command -v pdftotext >/dev/null || skip "pdftotext is not installed"
+    local report="${H}/repos/tool/report.pdf" bin="${BATS_TEST_TMPDIR}/no-outline"
+    mkdir -p "${bin}" && printf '#!/bin/sh\nexit 1\n' > "${bin}/pdftohtml" && chmod +x "${bin}/pdftohtml"
+    export PATH="${bin}:${PATH}"
+    mk_pdf "${report}" "${CLIENT_TEXT}"
+    upload "${report}"
+    denied
+    [[ "${output}" == *"(outside every area)"* ]]
+    mk_pdf "${report}" "words of my own"
+    upload "${report}"
+    passed
+    read_client
+    upload "${report}"
+    denied
+    [[ "${output}" == *"cannot be scanned (its outline could not be read)"* ]]
+}
+
 @test "outgoing: a file that is not text passes from a session that read nothing private" {
     mk_binary "${H}/repos/tool/shot.png"
     upload "${H}/repos/tool/shot.png"

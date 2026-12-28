@@ -176,6 +176,7 @@ FILE_KEYS = {"file_path", "file_paths", "files", "path", "paths", "attachment", 
 MAX_FILE = 8 * 1024 * 1024
 # git's own test of a binary: a NUL in this many bytes at the head of the file.
 TEXT_PROBE = 8192
+NOT_TEXT = "not a text file"
 LOOPBACK = {"localhost", "127.0.0.1", "::1", "0.0.0.0"}
 # curl options whose value reaches the destination besides the body: a header, the user, the agent,
 # the referer, a cookie, the URL. A substitution or a variable there sends what is only known when
@@ -459,26 +460,57 @@ def send_scan_module(send_scan: Path):
     return module
 
 
-def file_text(path: Path, send_scan: Path) -> tuple[str | None, str]:
-    """(text, why) for a file a call uploads. The text of an Office document or a PDF is taken out
-    of it. text is None when the file cannot be read as text, and why then says why."""
-    suffix = path.suffix.lower()
+class Unread(NamedTuple):
+    """Something of a file that is sent that could not be read."""
+    why: str
+    wordless: bool  # a kind that holds no words, such as an image
+
+
+class NoText(Exception):
+    """Why a file gives no text at all."""
+
+
+def file_text(path: Path, send_scan: Path) -> tuple[str | None, list[Unread]]:
+    """(text, unread) for a file a call uploads. The text of an Office document or a PDF is taken out
+    of it, with what it says where no page shows it. text is what could be read, None when nothing
+    could; unread holds what could not, and is empty when everything was read."""
     try:
-        corpus = corpus_module(send_scan)
-        if suffix in corpus.OFFICE:
-            return "\n".join(corpus.office_sent_units(path)), ""
-        if suffix == ".pdf":
-            return "\n".join(corpus.pdf_units(path)), ""
-        if path.stat().st_size > MAX_FILE:
-            with path.open("rb") as fh:
-                binary = b"\0" in fh.read(TEXT_PROBE)
-            return None, "not a text file" if binary else f"larger than {MAX_FILE // (1024 * 1024)} MB"
-        data = path.read_bytes()
+        text, parts = read_as(path, corpus_module(send_scan))
+    except NoText as none:
+        return None, [Unread(str(none), str(none) == NOT_TEXT)]
     except Exception:  # noqa: BLE001 — whatever stops the reading, the file counts as unscanned
-        return None, "its text could not be taken out"
+        return None, [Unread("its text could not be taken out", False)]
+    return text, [Unread(f"{', '.join(parts)} could not be read", False)] if parts else []
+
+
+def read_as(path: Path, corpus) -> tuple[str, list[str]]:
+    """(text, parts) of a file, by the kind its suffix names; `parts` names what no page shows and
+    could not be read. NoText when it gives no text."""
+    suffix = path.suffix.lower()
+    if suffix in corpus.OFFICE:
+        return "\n".join(corpus.office_sent_units(path)), []
+    if suffix == ".pdf":
+        units, parts = corpus.pdf_sent_units(path)
+        return "\n".join(units), parts
+    if (size := path.stat().st_size) > MAX_FILE:
+        with path.open("rb") as fh:
+            data = fh.read(TEXT_PROBE)
+    else:
+        data = path.read_bytes()
     if b"\0" in data[:TEXT_PROBE]:
-        return None, "not a text file"
-    return data.decode("utf-8", "replace"), ""
+        raise NoText(NOT_TEXT)
+    if size > MAX_FILE:
+        raise NoText(f"larger than {MAX_FILE // (1024 * 1024)} MB")
+    return data.decode("utf-8", "replace"), []
+
+
+def add_file(path: Path, send_scan: Path, texts: list[str], unreadable: list[tuple[Path, str]]) -> None:
+    """Add to `texts` what can be read of a file that is sent, and to `unreadable` the file when
+    something of it cannot."""
+    text, unread = file_text(path, send_scan)
+    if text is not None:
+        texts.append(text)
+    unreadable += [(path, one.why) for one in unread]
 
 
 def tab_ids(value) -> set[str]:
@@ -546,11 +578,7 @@ def tool_send(tool: str, args: dict, cwd: str, send_scan: Path, tabs: dict | Non
     files, unknown = design_uploads(args, cwd) if tool == "DesignSync" else (local_files(args, cwd), None)
     unreadable = []
     for p in files:
-        text, why = file_text(p, send_scan)
-        if text is None:
-            unreadable.append((p, why))
-        else:
-            texts.append(text)
+        add_file(p, send_scan, texts, unreadable)
     return Send(name, "\n".join(texts), unreadable, unknown, handles=named,
                 remedy=UPLOAD_REMEDY if unknown else "")
 
@@ -566,11 +594,7 @@ def body_text(tool: str, flag: str, value: str, folder: CommandFolder,
             return "", [], FOLDER_UNKNOWN
         texts, unreadable = [], []
         for path in [path for path in paths if path_checks.exists(path, untold=True)] or paths:
-            text, why = file_text(path, send_scan)
-            if text is not None:
-                texts.append(text)
-            else:
-                unreadable.append((path, why))
+            add_file(path, send_scan, texts, unreadable)
         return "\n".join(texts), unreadable, None
     if (tool, flag) in {("curl", "-T"), ("curl", "--upload-file"), ("wget", "--post-file"), ("wget", "--body-file")}:
         return contents(value)
@@ -896,11 +920,7 @@ def paths_payload(paths: list[Path], send_scan: Path) -> tuple[str, list[tuple[P
         if found == path_checks.FOLDER:
             unreadable.append((path, "a folder"))
         elif found == path_checks.FILE:
-            text, why = file_text(path, send_scan)
-            if text is not None:
-                texts.append(text)
-            else:
-                unreadable.append((path, why))
+            add_file(path, send_scan, texts, unreadable)
     if not texts and not unreadable:
         return "", [], FILE_ABSENT
     return "\n".join(texts), unreadable, None
@@ -1435,11 +1455,10 @@ def file_send(tool: str, args: dict, cwd: str, send_scan: Path) -> Send | None:
         texts = [str(args.get(k) or "") for k in FILE_WRITES[tool]]
     unreadable = []
     if tool != "Write" and path_checks.is_file(path, untold=True):
-        text, why = file_text(path, send_scan)
-        if text is None:
-            unreadable.append((path, why))
-        else:
+        text, unread = file_text(path, send_scan)
+        if text is not None:
             texts.insert(0 if judged.compares_copies(name) else len(texts), text)
+        unreadable += [(path, one.why) for one in unread]
     return Send(name, "\n".join(texts), unreadable)
 
 

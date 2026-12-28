@@ -41,9 +41,9 @@ SplitOptions = Callable[[list[str], frozenset[str], frozenset[str]], tuple[list,
 
 
 def refusal(command: str, cwd: str | CommandFolder, judged: ModuleType, split_options: SplitOptions,
-            text_of: Callable[[Path], tuple[str | None, str]]) -> str | None:
-    """Why the files the command would place may not be handed on, or None. `judged` is send-scan.py,
-    `text_of` takes a file's text out (outgoing.py)."""
+            text_of: Callable[[Path], tuple[str | None, list]]) -> str | None:
+    """Why the files the command would place may not be handed on, or None. `judged` is send-scan.py;
+    `text_of` takes a file's text out, and tells what of it could not be read (outgoing.py)."""
     if not judged.has_copies_lines():
         return None
     import tempfile   # loaded only when there is a `copies` line: most hook calls never get here
@@ -56,10 +56,10 @@ def refusal(command: str, cwd: str | CommandFolder, judged: ModuleType, split_op
             name = judged.file_name(landing)
             if not (judged.file_matches(name, patterns) and judged.compares_copies(name)):
                 continue
-            text, why = text_of(source)
+            text, unread = text_of(source)
+            if unread and judged.refuses_unread(name, landing):
+                return f"outgoing: not sent to {name}: what would be placed there cannot be scanned ({unread[0].why})"
             if text is None:
-                if judged.refuses_unread(name, landing):
-                    return f"outgoing: not sent to {name}: what would be placed there cannot be scanned ({why})"
                 continue
             payload = Path(scratch) / str(len(files))
             payload.write_text(text, encoding="utf-8", errors="replace")
