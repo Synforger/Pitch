@@ -1,4 +1,5 @@
-"""Which areas a work folder reaches, and which named roles a session may see and ask.
+"""Which areas a work folder reaches, which named roles a session may see and ask, and which of a
+session's marks a place it writes is not around.
 
 The entry guard (`area-guard.py`) refuses a read outside what the session's work folder reaches and
 names, in the refusal, the roles that could read it instead; the relay between sessions (`peers.py
@@ -55,6 +56,37 @@ def innermost(place: Path, areas: Areas) -> set[str]:
             depth[name] = max(depth.get(name, 0), len(root.parts))
     deepest = max(depth.values(), default=0)
     return {name for name, d in depth.items() if d == deepest}
+
+
+def innermost_marks(marks: set[str], areas: Areas) -> set[str]:
+    """The marks that no other of the marks lies inside: the client, of a client and its company."""
+    return {m for m in marks if not any(holds_around(m, other, areas) for other in marks)}
+
+
+def wraps_for_write(name: str, inner: str, areas: Areas) -> bool:
+    """`name` is around `inner` as a write takes it: its roots hold every root of `inner` that lies inside
+    an area other than `inner`. One held root is not enough (`outer`): an area that holds only a folder
+    made for `inner` somewhere inside the company is not around it. A root of `inner` in no other area
+    (a project kept outside every boundary) does not count, and with none that counts nothing is around."""
+    placed = [root for n, root in areas if n == inner and _lies_in_another(inner, root, areas)]
+    return bool(placed) and all(
+        any(n == name and holds_below(r, root) and not _cut_between(r, root, areas) for n, r in areas)
+        for root in placed)
+
+
+def _lies_in_another(name: str, root: Path, areas: Areas) -> bool:
+    """A root of an area other than `name` holds `root`, with no `_outside` folder between them."""
+    return any(n not in (name, EXEMPT, NO_AREA) and holds_below(r, root) and not _cut_between(r, root, areas)
+               for n, r in areas)
+
+
+def unmet_marks(place: Path, marks: set[str], areas: Areas) -> set[str]:
+    """The innermost marks for which the areas `place` lies in most closely are not all that very area
+    or one around it: a session that read two clients has one at least for either client's folder,
+    and none for a folder of the company around both."""
+    owners = innermost(place, areas)
+    return {mark for mark in innermost_marks(marks, areas)
+            if not all(owner == mark or wraps_for_write(owner, mark, areas) for owner in owners)}
 
 
 def reach_from(home: Path, areas: Areas, named: Iterable[str]) -> set[str]:

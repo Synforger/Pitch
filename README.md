@@ -1335,7 +1335,20 @@ step earlier, before each tool call, from the same `areas.txt`:
   areas of its marks and the areas around them (one that read the client writes
   the company's plain folders too: the text stays on this machine, and a commit
   or a send from there is scanned when it leaves), in no area, or in `_exempt`,
-  and never in the folder of another area. An `_exempt`
+  and never in the folder of another area. In areas, the one the folder lies in
+  most closely must also be, for each innermost mark (a mark no other mark lies
+  inside), that very area or one around it. So a session that read two clients
+  writes into neither client's folder, only into what is around both. Here an
+  area is around a mark when it holds every root of the mark that lies inside
+  some other area; a root in no other area does not count. An area that holds
+  only one folder made for a client, somewhere inside the company, is therefore
+  not around that client: a session that read the client writes that folder
+  and not the rest of the area. Two declarations keep a folder writable that
+  this last condition would close, and open none that was closed without it: a
+  `_carries` line of the folder's area naming every mark that does not meet the
+  condition, and a `file:` line of `destinations.txt` ending with `copies` that
+  holds the file, since what is written there is compared with the documents of
+  other areas. An `_exempt`
   repository commits and pushes wherever it sends. A commit there is
   compared with no area, `guard.scope corpus` or not (`corpus-scan.py
   --checked` prints `_exempt`), and so is a push to a private remote whose
@@ -2679,7 +2692,9 @@ for it (`agent-hooks/claude-code/peers.py`).
 
 A session that has read inside a client writes inside that client, so the
 company's text is kept from it. A session that has read inside two clients
-writes inside neither (a place it writes lies inside every area it has read),
+writes inside neither client, in a repository or out of one (short of the two
+declarations that keep such a folder writable, described where a marked
+session's writes are, above),
 so the text of each area it has read, the company's too, goes no further
 through it than it already could.
 

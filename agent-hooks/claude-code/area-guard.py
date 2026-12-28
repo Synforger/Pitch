@@ -6818,10 +6818,52 @@ def publishes_outside(place: Path, areas) -> bool:
     return any(url and destination(root, ["--dest", url])[0] is None for url in push_urls(root, None))
 
 
+def held_by_copies_line(target: Path) -> bool:
+    """Whether a `file:` line of destinations.txt ending with `copies` holds this place, where what is
+    written is compared with the private documents of other areas (handed.py). A folder is asked as
+    what lands in it. False for a declaration that cannot be read."""
+    judged = outgoing_module().send_scan_module(SEND_SCAN)
+    if not judged.has_copies_lines():
+        return False
+    name = judged.file_name(target) + ("/" if path_checks.kind(target) == path_checks.FOLDER else "")
+    try:
+        return judged.placed(name)[3]
+    except judged.Broken:
+        return False
+
+
+def shutting_marks(target: Path, marks: set[str], areas: area_roles.Areas) -> set[str]:
+    """The marks that close a folder no repository holds to the session, though the place is one of its
+    areas or around one (area_roles.unmet_marks); none where a declaration keeps it open: a `_carries`
+    line of the place's own area naming every one of them, or a `copies` line holding the file."""
+    if area_of(target, areas) == EXEMPT:
+        return set()
+    unmet = area_roles.unmet_marks(target, marks, areas)
+    if not unmet:
+        return set()
+    import fnmatch   # loaded where it is used: most calls carry nothing
+    patterns = carried(target, areas)
+    if all(any(fnmatch.fnmatchcase(m, pattern) for pattern in patterns) for m in unmet) or held_by_copies_line(target):
+        return set()
+    return unmet
+
+
+def openings_note(target: Path, marks: set[str], areas: area_roles.Areas) -> str:
+    """What a refusal adds where the line of the innermost marks is what refused (shutting_marks): the two
+    declarations that keep such a folder writable. Empty for every other refusal."""
+    if repo_root(target) is not None or not allowed(target, marks, areas, around=True) \
+            or not (unmet := shutting_marks(target, marks, areas)):
+        return ""
+    return (f". Outside a repository, it stays writable where a `_carries` line of the area holding it names "
+            f"{', '.join(sorted(unmet))}, or a `file:` line of destinations.txt ending with `copies` holds the file")
+
+
 def may_write(target: Path, marks: set[str], areas) -> bool:
     """A marked session may write a file where the place is allowed to it. Outside a git repository
     that is the areas of its marks and the areas around them (the company around its client): the text
-    stays on this machine, and what leaves it later is judged when it leaves. Inside one the place must
+    stays on this machine, and what leaves it later is judged when it leaves. Of those, the area the
+    place lies in most closely must be each innermost mark or around it (shutting_marks): a session
+    that read two clients writes into neither. Inside a repository the place must
     be inside every mark, and -- for a repository in no area -- what it pushes to must not be outside
     every area (a public repository, or one declared outside such as a personal account's).
 
@@ -6830,7 +6872,7 @@ def may_write(target: Path, marks: set[str], areas) -> bool:
     leaves it later (a push once it has a remote, a `gh` call, a message) is judged as before."""
     root = repo_root(target)
     if root is None:
-        return allowed(target, marks, areas, around=True)
+        return allowed(target, marks, areas, around=True) and not shutting_marks(target, marks, areas)
     if not allowed(target, marks, areas):
         held_here = carried(target, areas)
         if not held_here or has_remote(root) or not allowed(target, marks, areas, held_here):
@@ -6851,8 +6893,8 @@ def may_remove(target: Path, marks: set[str], areas) -> bool:
     if root is not None and area_as_written(target, areas) is None and publishes_outside(target, areas):
         return False
     held = {n for n, _ in areas if n not in (EXEMPT, NO_AREA) and inside(target, n, areas)}
-    innermost_marks = {m for m in marks if not any(area_roles.holds_around(m, other, areas) for other in marks)}
-    return all(h in marks or any(outer(h, m, areas) for m in marks) or any(outer(m, h, areas) for m in innermost_marks)
+    innermost = area_roles.innermost_marks(marks, areas)
+    return all(h in marks or any(outer(h, m, areas) for m in marks) or any(outer(m, h, areas) for m in innermost)
                for h in held)
 
 
@@ -8320,7 +8362,8 @@ def ask(argv: list[str]) -> int:
                   f"there is scanned for copies of private documents of other areas", file=sys.stderr)
     for target in refused:
         print(f"area-guard: this session has read inside {', '.join(sorted(marks))}, so it cannot "
-              f"write {target} (areas: {AREAS}). Do it in another session{handoff_unset_note()}", file=sys.stderr)
+              f"write {target} (areas: {AREAS}). Do it in another session{handoff_unset_note()}"
+              f"{openings_note(target, marks, areas)}", file=sys.stderr)
     return 1 if refused or kept_here else 0
 
 
@@ -8892,6 +8935,7 @@ def main() -> int:
             if target not in boundaries and not may_write(target, marks, areas):
                 deny(f"area-guard: this session has read inside {', '.join(sorted(marks))}, so it cannot "
                      f"write {target} (areas: {AREAS}). Do it in another session{handoff_unset_note()}"
+                     + openings_note(target, marks, areas)
                      + placed(session, "writes", command, cwd, target, marks))
                 return 0
         # What the command removes (`rm`, `unlink`, `rmdir`, `shred`, the source of `mv`) carries no text.
@@ -8948,7 +8992,8 @@ def main() -> int:
             return 0
         if marks and not may_write(target, marks, areas):
             deny(f"area-guard: this session has read inside {', '.join(sorted(marks))}, so it cannot "
-                 f"write {target} (areas: {AREAS}). Do it in another session{handoff_unset_note()}")
+                 f"write {target} (areas: {AREAS}). Do it in another session{handoff_unset_note()}"
+                 f"{openings_note(target, marks, areas)}")
             return 0
 
     read, unchecked = service_areas(tool, args, cwd, tabs)
