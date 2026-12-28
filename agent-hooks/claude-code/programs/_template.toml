@@ -124,13 +124,21 @@ fetch_options = ["-o"]            # the options of that kind that name where it 
 changes_mode = true               # it changes the mode or owner of the files it is handed
 # The same kinds for the calls of a language:
 local = true                      # a function that changes only the files of this machine
-opens = true                      # a call that opens a file, for writing when its mode says so
+opens = true                      # a call that opens a file, for writing when its mode says so (its second argument or `mode=`);
+                                  # the file is its first argument, or the one by `keyword` ("file" when absent)
+splat_writes = true               # (`opens`) a call that spreads its arguments (`*args`, `**kwargs`) counts as writing them
+mode_ends = [":"]                 # (`opens`) the mode ends at the first of these (tarfile: `r:xz` reads)
+member_mode_at = 1                # (`opens`) where `.open` takes its mode on what the call makes (a zip: after the member's name)
 receiver = true                   # a method that changes the file its object stands for
 takes_target = true               # a move that names its target too
 # Sub-tables of a subcommand (`git config`, `git add`, `git commit`, `rclone copy`): `subcommand` names it and the
 # other keys are the subcommand's own words (`read_words`, `write_words`, `unset_words`, `elsewhere_options`,
 # `everything_letters`, `everything_long`, `unknown_letters`, `unknown_long`, `all_letter`, `all_long`, `subcommands`,
 # `subcommands_copy_to`).
+
+# A call of a language that opens an archive into a folder says where it takes that folder, in `unpacks_into`:
+# `argument` (the place), `keyword`, `default`, the folder it uses when it is handed none, and for a method
+# `not_through`, the attributes a receiver is read through that make it something else (`s.str.extract`).
 
 [[removes]]
 operand = "all"
@@ -178,6 +186,8 @@ searches = true                   # one search that cannot write
 operands_are_values = true        # the operands after `subcommand` are values, not files
 subcommand = "open"
 reads_file = true                 # (a call of a language) it reads what a file holds
+writes_with = "mmap_mode"         # (a call of a language, with `only`) the argument with which it may write as well:
+writes_at = 1                     # handed it, by that keyword or at this place, it is not only reading
 prefix = true                     # (a call of a language) every call whose name begins with it
 option = ["-C"]                   # options that name a place it works in (`git -C DIR`), `position = "global"` before the subcommand
 file_options = ["-f"]              # options that name the file it reads its rules from (`make -f`: makefile_recipes.py)

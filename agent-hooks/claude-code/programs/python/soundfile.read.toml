@@ -1,0 +1,6 @@
+# soundfile.read: reads what a file holds
+call = "soundfile.read"
+
+[[reads]]
+reads_file = true
+only = true

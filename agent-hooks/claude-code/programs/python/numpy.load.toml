@@ -1,0 +1,8 @@
+# numpy.load: reads an array a file holds; with mmap_mode it may write into the file
+call = "numpy.load"
+
+[[reads]]
+reads_file = true
+only = true
+writes_with = "mmap_mode"
+writes_at = 1

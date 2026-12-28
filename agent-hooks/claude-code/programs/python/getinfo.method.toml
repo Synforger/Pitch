@@ -1,0 +1,5 @@
+# a zip's .getinfo(): the name it is handed is one inside the archive, not a file of the folder
+call = ".getinfo"
+
+[[reads]]
+only = true

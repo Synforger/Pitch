@@ -1,0 +1,8 @@
+# pandas.read_hdf: reads a table from an HDF5 file; with mode it may write the file
+call = "pandas.read_hdf"
+
+[[reads]]
+reads_file = true
+only = true
+writes_with = "mode"
+writes_at = 2
