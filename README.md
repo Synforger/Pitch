@@ -2073,7 +2073,10 @@ step earlier, before each tool call, from the same `areas.txt`:
   - a Node, Ruby, Perl or PHP file that takes its arguments (`process.argv`,
     `ARGV`, `$ARGV`, `$argv`) and spells a call that writes or runs a program.
 
-  A script that only reads the word, or writes somewhere else, passes. What
+  A script that only reads the word, or writes somewhere else, passes. So does
+  the guard's own scan of private documents (`corpus-scan.py --where`), as its
+  deployment placed it, asked about a folder the session may not write, on a
+  line that sets no variable: it writes only its own tables. What
   stays outside: a script in another language, a word passed on through an
   environment variable or a file, and a path the script builds from the word.
   The commands in the branches of a `case`, a `for` or an `if` are read as the
@@ -2544,7 +2547,27 @@ session read (`scanners/destinations/send-scan.py`, which any other entry point 
   information dictionary (title, author, subject, keywords and what an
   application adds), its XMP metadata, the titles of its outline and where its
   links lead, read with `pdfinfo` and `pdftohtml`; a part of these that cannot
-  be read counts as unread, and the rest is still judged. A file
+  be read counts as unread, and the rest is still judged. A `.zip` is opened in memory, nothing written to
+  disk, and each file in it is read as it would be alone, with the names and
+  comments in the zip; a zip inside it is opened too. Text in it that is not
+  UTF-8 is read as cp932 as well. The `.DS_Store` and `._` files macOS adds are
+  read for the strings they keep (names of files, also of ones gone, Finder
+  comments, where a download came from), as UTF-8 and as UTF-16BE. What can be
+  read of a zip is judged, and a file in it that gives no text counts as unread,
+  as does a folder entry (a name ending in `/`) that holds bytes: a refusal
+  names the first three. A zip whose files are all read and hold nothing refused
+  passes from a session that has read inside an area too, as a text file does.
+  A zip counts as unscanned as a whole past a limit: zips
+  nested more than 2 deep, more than 2000 files, more than 64 MB once opened,
+  more than 8 MB of text, or more than 60s of reading (a PDF gets what is left
+  of it, and what was read in time is still judged). It does too when a byte of
+  it, or of a zip inside it, belongs to no part of the zip's structure (bytes
+  before, between or after its entries and records, an entry the central
+  directory does not name, bytes after the deflate stream of an entry); its files
+  are still judged. The extra fields of its entries that hold more than times,
+  ids and sizes are read for their strings. A `.zip` that does not open as a zip,
+  inside another or alone, counts as unread, and what reads as text in it is
+  judged. A file
   whose text cannot be taken out (over 8 MB, or not text, like an image)
   cannot be scanned: it is refused once the session has read inside an area,
   or when the file itself sits inside one, and passes otherwise.
@@ -2722,7 +2745,10 @@ file:~/outbox/acme/*             client-a   copies     # the recipient named
 A file tool's write there is judged before it is made, and a file another call
 changed there is judged after it (`handed.py`), which reports it and leaves it
 where it is. Such a file gets the area's word list and not the private-document
-scan, unless its line ends with `copies`.
+scan, unless its line ends with `copies`. What can be read of a file is judged, a
+zip file by file, and what should give text and does not is reported, a `.zip`
+that does not open as one among it; a file with no words to take out (an image, a
+disk image), alone or in a zip, passes.
 
 **`copies`** holds the file to the private documents and the identifier shapes
 too. The line's area is who the file is handed to: that area's text and that of
@@ -2744,10 +2770,14 @@ holds is refused until the line is fixed. Under such a line:
   has it judged again, which says nothing unless it holds a hit. A file carrying
   a download's quarantine mark is judged too, so another area's document moved
   straight from the downloads is seen
-- a file with no text to take out (an archive, a disk image) is refused,
-  whatever the session has read. Pictures, video and sound (`.png`, `.jpg`,
-  `.heic`, `.mp4`, `.mov`, `.mp3`, `.wav` and the like) pass, and what they show
-  and say is not read
+- a file with no text to take out (a disk image, an archive other than a zip) is
+  refused, whatever the session has read. Pictures, video and sound (`.png`,
+  `.jpg`, `.heic`, `.mp4`, `.mov`, `.mp3`, `.wav` and the like) pass, and what
+  they show and say is not read. A zip is held to the same file by file: it
+  passes when its text does and every file in it that cannot be read is a
+  picture, video or sound; of the files macOS writes of itself (`.DS_Store`, the
+  `._` files) the strings are judged, and none counts as unreadable. A refusal
+  says how many files in it could not be read, never their names
 - a refusal names the file and the line numbers of its text, never the words,
   the text they stand in or another area. The word list of the area handed to
   holds, or that of the nearest area around it that keeps one

@@ -182,22 +182,24 @@ def moved_folder_files(folders: list[Path], since: float) -> Iterator[Path]:
 def refusal(name: str, path: Path, changed_ns: int, copies: bool, judged: ModuleType,
             outgoing: ModuleType) -> str | None:
     """Why the file may not be handed on, or None. What can be read of it is judged. A file that
-    arrived from outside as it is, and a file that is not text (an image, an archive), pass. Under a
-    `copies` line a file that arrived is judged too, and of what cannot be read only pictures, video
-    and sound pass. Raises Unsettled for a file that cannot be read and changed within SETTLE_S."""
+    arrived from outside as it is, and one that holds no words (an image), pass; so does such a file
+    inside a zip. Under a `copies` line a file that arrived is judged too, and of what cannot be read
+    only pictures, video and sound pass. Raises Unsettled for a file that cannot be read and changed
+    within SETTLE_S."""
     if not copies and arrived_unchanged(path, changed_ns):
         return None
     text, unread = outgoing.file_text(path, SEND_SCAN)
     if copies:
-        held = unread if judged.refuses_unread(name, path) else []
+        why_unread = outgoing.held_unread(judged, name, path, path, unread)
     else:
-        held = [one for one in unread if not one.wordless]
+        worded = [one for one in unread if not one.wordless]
+        why_unread = outgoing.why_unread(path, worded) if worded else None
     found = None if text is None else text_refusal(name, text)
-    if not held:
+    if not why_unread:
         return found
     if found is None and time.time() - changed_ns / 1e9 < SETTLE_S:
         raise Unsettled
-    cannot = f"{name} cannot be scanned ({held[0].why})"
+    cannot = f"{name} cannot be scanned ({why_unread})"
     return cannot if found is None else f"{found}\n  {cannot}"
 
 
