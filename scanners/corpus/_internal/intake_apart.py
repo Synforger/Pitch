@@ -5,8 +5,9 @@ A file made in the folder of one area is a copy of itself, so compared with that
 never be let into a box. Left out for such a file, and for it alone:
 
   - documents that say the same as the file, and the file a copy takes it from, all in one area: the area
-    the source lies in most closely; where no source is known (a file tool's write, a copy that names
-    none, a look after the call), the one area of those compared that holds such a document
+    the source lies in most closely; where that is no area compared (a temporary folder, the box itself) or
+    no source is known (a file tool's write, a copy that names none, a look after the call), the one area
+    of those compared that holds such a document
 
 Nothing is left out for a file when its source, or any document that says the same, is one that is nobody's
 own work (a `_not-own` glob of intake.txt: what was received, what is handed on).
@@ -105,8 +106,7 @@ def _itself(part: Part, text: list[str], wanted: set[int], not_own: list[str], h
              and (sent := reading.sent_lines(document.path)) is not None and _trimmed(sent) == text]
     if any(_matches(resolved(document.path), not_own, reading.roots) for document in alike):
         return set()
-    if source:
-        area = reading.area_of(source)
+    if source and (area := reading.area_of(source)) in reading.compared:
         named = {document.path for document in holders if resolved(document.path) == source}
         return named | {document.path for document in alike if document.area == area}
     areas = {document.area for document in alike} & reading.compared

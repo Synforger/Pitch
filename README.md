@@ -2464,7 +2464,7 @@ file made in an area is not compared with itself where it already lies:
   file a `cp`, `mv`, `ditto` or `install` takes it from, **in one area** — the
   area the source lies in. A copy of it in another area is a hit
 - with no source to name (a file tool's write, `rsync`, the look after the call),
-  the documents that say the same are left out when one area alone holds them,
+  or one that lies in no area compared (a temporary folder, the box itself), the documents that say the same are left out when one area alone holds them,
   and none of them when two or more do
 - nothing is left out when the source, or any document that says the same, is
   matched by a `_not-own` line. The pattern is written as a `file:` pattern of
@@ -2474,10 +2474,11 @@ file made in an area is not compared with itself where it already lies:
   identifier shapes, with nothing left out
 - a line that no page of the file shows (a title or an author in its properties,
   an outline) is compared with every document, the file's own included
-- a file edited in the box no longer says the same as the one it came from, and
-  one renamed or copied inside the box by a command has its source in the
-  boundary itself: what either holds of an area is told or refused. Edit it where
-  it was made and put it in again
+- a file edited in the box no longer says the same as the one it came from: what
+  it holds of an area is told or refused. Edit it where it was made and put it in
+  again
+- a document of a large area that a script moves into the box is not told after the
+  call: no document holds its text any more. A `mv` the line shows is judged before
 
 With no `_not-own` line, a whole copy of one area's document is that document and
 so passes, but for its part numbers and listed words.

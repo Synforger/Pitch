@@ -313,14 +313,25 @@ ${text}"
     rm "${B}/made/page.md" "${BOX}/page.md"
     shell s1 "cp made/page.md ${BOX}/"
     passed
-    # the same file taken from the company's own folder: its area holds nothing to leave out
-    cp "${A}/made/page.md" "${COMMON}/page.md"
-    shell s1 "cp ${COMMON}/page.md ${BOX}/"
-    denied "other than the one it is handed to"
-    # a rename inside the box takes its source from the company's own folder too
-    cp "${A}/made/page.md" "${BOX}/page.md"
-    shell s1 "mv ${BOX}/page.md ${BOX}/renamed.md"
-    denied "other than the one it is handed to"
+}
+
+@test "intake: a source that lies in no client's folder is no source: one client's file passes, no other does" {
+    boxes 'company ~/org/intake' '_not-own */received/*'
+    reads s1 "${A}/received/notes.md"
+    local CWD="${A}" folder
+    mkdir -p "${B}/made"
+    for folder in "${COMMON}" "${H}/scratch" "${BOX}"; do
+        cp "${A}/made/page.md" "${folder}/page.md"
+        cp "${A}/received/notes.md" "${folder}/got.md"
+        shell s1 "mv ${folder}/page.md ${BOX}/renamed.md"
+        passed || { echo "own, from ${folder}: ${output}"; return 1; }
+        shell s1 "mv ${folder}/got.md ${BOX}/renamed.md"
+        denied "other than the one it is handed to" || { echo "received, from ${folder}: ${output}"; return 1; }
+        cp "${A}/made/page.md" "${B}/made/page.md"
+        shell s1 "mv ${folder}/page.md ${BOX}/renamed.md"
+        denied "other than the one it is handed to" || { echo "of two, from ${folder}: ${output}"; return 1; }
+        rm "${B}/made/page.md"
+    done
 }
 
 # --- the table ---------------------------------------------------------------------------------------
