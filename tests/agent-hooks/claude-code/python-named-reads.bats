@@ -202,6 +202,8 @@ each_code() {
         $'import pandas\npandas.read_hdf("here.h5")' \
         $'import pandas as pd\npd.read_sql("select 1", "here.db")' \
         $'import pandas\npandas.read_sql_query("select 1", "here.db")' \
+        $'import pandas as pd\npd.read_gbq("DELETE FROM t WHERE true", "here.csv")' \
+        $'import pandas\npandas.read_gbq("select 1", "here.csv")' \
         "import pandas as pd"$'\n'"pd.read_sql_table(\"${OTHER}/out.csv\", engine)" \
         $'import pandas as pd\npd.read_xml("here.xml", stylesheet="here.xsl")' \
         $'import numpy as np\nnp.load("here.npy", allow_pickle=True)' \
