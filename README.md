@@ -2061,7 +2061,10 @@ step earlier, before each tool call, from the same `areas.txt`:
   - a Node, Ruby, Perl or PHP file that takes its arguments (`process.argv`,
     `ARGV`, `$ARGV`, `$argv`) and spells a call that writes or runs a program.
 
-  A script that only reads the word, or writes somewhere else, passes. What
+  A script that only reads the word, or writes somewhere else, passes. So does
+  the guard's own scan of private documents (`corpus-scan.py --where`), as its
+  deployment placed it, asked about a folder the session may not write, on a
+  line that sets no variable: it writes only its own tables. What
   stays outside: a script in another language, a word passed on through an
   environment variable or a file, and a path the script builds from the word.
   The commands in the branches of a `case`, a `for` or an `if` are read as the
