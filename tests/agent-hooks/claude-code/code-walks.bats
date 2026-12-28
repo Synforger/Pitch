@@ -554,6 +554,52 @@ subprocess.check_output(["cat", *Path(A).iterdir()])' \
     bash_in "python3 s.py"; passed
 }
 
+# many_records <folder of a project> — a hundred records of sessions that read inside no area.
+many_records() {
+    local number
+    mkdir -p "$1"
+    for number in $(seq 100 199); do
+        printf '{}\n' > "$1/1b1c2d3e-4f50-4a6b-8c7d-9e0f1a2b3${number}.jsonl"
+    done
+}
+
+@test "code walks: a glob past what is looked at reads under the folders its first names match, not under the home" {
+    many_records "${H}/.claude/projects/-own-notes"
+    mkdir -p "${H}/repos/tools/a" "${H}/.claude-other"
+    for number in $(seq 100 199); do : > "${H}/repos/tools/a/${number}.txt"; done
+    # An area lies elsewhere under the home, and another project's folder holds a marked record.
+    bash_in 'ls -l ~/.claude*/projects/*own*/*.jsonl | head -3; echo done'; passed
+    bash_in 'cat ~/.claude*/projects/*own*/*.jsonl'; passed
+    bash_in 'cat ~/repo*/tools/*/*.txt'; passed
+    walks '[p.read_text() for p in Path.home().glob(".claude*/projects/*own*/*.jsonl")]'
+    bash_in "python3 s.py"; passed
+    # The same line reaches the marked record once its folder is among those the names match.
+    bash_in 'cat ~/.claude*/projects/*o*/*.jsonl'; refused
+    for number in $(seq 100 199); do : > "${CASE}/received/${number}.txt"; done
+    bash_in 'cat ~/o*/agents/team/projects/*/*/*'; refused
+}
+
+@test "code walks: a link a glob past what is looked at matches is read as what it leads to" {
+    local number
+    mkdir -p "${H}/many/a"
+    for number in $(seq 100 199); do : > "${H}/many/a/${number}.txt"; done
+    bash_in 'cat ~/man*/*/*.txt'; passed
+    ln -s "${CASE}/received/memo.md" "${H}/many/a/zz.txt"
+    bash_in 'cat ~/man*/*/*.txt'; refused
+    rm "${H}/many/a/zz.txt"
+    ln -s "${CASE}/received" "${H}/many/b"
+    bash_in 'cat ~/man*/*/*.*'; refused
+}
+
+@test "code walks: a glob past what is looked at whose names cannot be followed reads under its start" {
+    local number
+    mkdir -p "${H}/many/a"
+    for number in $(seq 100 199); do : > "${H}/many/a/${number}.txt"; done
+    bash_in 'cat ~/man*/a/../a/*.txt'; refused
+    bash_in 'cat ~/[m]an*/a/*.txt'; refused
+    bash_in 'cat ~/man*/**/*.txt'; refused
+}
+
 @test "code walks: an operand too long to be a file name breaks no reading of a recursive grep" {
     local long event
     long="$(printf 'x%.0s' {1..400})"
