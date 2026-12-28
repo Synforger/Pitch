@@ -2,11 +2,11 @@
 globs_past_looking): the folders its names match one level after another, not all that lies under the folder before
 its first glob character (`~` for `~/.claude*/projects/*/*.jsonl`).
 
-The names are followed on the disk down to the last one, a hidden name and one of another case counted as matched, so
-that no shell and no `glob` of Python matches more. What a matched symlink leads to is given besides, as a file read
-through it lies under none of the folders. A glob that cannot be followed so (a name that is neither PLAIN_NAME nor
-STARRED_NAME, `..`, `**`), or whose way holds more than is looked through, has no answer here, and the caller takes
-the folder before its first glob character.
+The names are followed on the disk down to the last one, a hidden name, one of another case and any number of letters
+for a `?` counted as matched, so that no shell and no `glob` of Python matches more. What a matched symlink leads to
+is given besides, as a file read through it lies under none of the folders. A glob that cannot be followed so (a name
+that is neither PLAIN_NAME nor STARRED_NAME, `..`, `**`), or whose way holds more than is looked through, has no
+answer here, and the caller takes the folder before its first glob character.
 """
 
 from __future__ import annotations
@@ -83,7 +83,8 @@ def _matches(folder: str, name: str, left: int) -> tuple[list[str], int]:
     if not GLOB_CHARACTER.search(name):
         path = os.path.join(folder, name)
         return ([path] if os.path.lexists(path) else []), 1
-    lowered = name.lower()
+    # A letter the disk keeps as two (a letter and its mark) is one to the `?` of a shell and two to fnmatch.
+    lowered = name.lower().replace("?", "*")
     found: list[str] = []
     looked = 0
     with os.scandir(folder) as entries:

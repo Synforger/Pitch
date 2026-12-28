@@ -591,6 +591,18 @@ many_records() {
     bash_in 'cat ~/man*/*/*.*'; refused
 }
 
+@test "code walks: a question mark of a glob past what is looked at matches a letter the disk keeps as two" {
+    local folder number
+    # The letter and its mark apart, as Finder writes a name: one letter to the globs of zsh and bash on macOS.
+    folder="${H}/firm/$(printf '\343\201\213\343\202\231')"
+    mkdir -p "${folder}" "${H}/firm/a"
+    for number in $(seq 100 199); do : > "${folder}/${number}.txt"; : > "${H}/firm/a/${number}.txt"; done
+    bash_in 'cat ~/fir*/?/*.txt'; passed
+    printf 'client %s\n' "${folder}" > "${GUARD_CONFIG_DIR}/areas.txt"
+    bash_in 'cat ~/fir*/?/*.txt'; refused
+    bash_in 'cat ~/firm/?/*.txt'; refused
+}
+
 @test "code walks: a glob past what is looked at whose names cannot be followed reads under its start" {
     local number
     mkdir -p "${H}/many/a"
