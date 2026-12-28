@@ -157,10 +157,11 @@ def keep_held(paths: list[Path]) -> None:
 
 
 def moved_folder_files(folders: list[Path], since: float) -> Iterator[Path]:
-    """The files of each folder under `folders` that was renamed or moved into place since `since`:
-    moving a folder leaves the times of the files in it as they were. Such a folder's change time is
-    new and its modification time, which moves when a file is put in it or taken out, is not.
-    Hidden folders and files are passed over, as call_changes.py passes them over."""
+    """The files of each folder under `folders` that may have been moved into place since `since`: moving
+    a folder leaves the times of the files in it as they were, and only its own change time is new.
+    A folder a file was put in has a new one too, so the files judged before are among these: the
+    caller leaves them out (`judged_before`). Hidden folders and files are passed over, as
+    call_changes.py passes them over."""
     for top in folders:
         for where, names, _ in os.walk(top):
             names[:] = [name for name in names if not name.startswith(".")]
@@ -170,7 +171,7 @@ def moved_folder_files(folders: list[Path], since: float) -> Iterator[Path]:
                     stat = folder.lstat()
                 except OSError:
                     continue
-                if folder.is_symlink() or not (stat.st_ctime >= since > stat.st_mtime):
+                if folder.is_symlink() or stat.st_ctime < since:
                     continue
                 names.remove(name)      # everything under it is given here
                 for inner, below, files in os.walk(folder):

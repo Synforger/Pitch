@@ -478,20 +478,42 @@ put_old_files() {
     passed
 }
 
+# older, later — let what is there grow older than a call of 3 s, and run the after-call check on such a call:
+# a file's change time cannot be set back, so only waiting tells what a move leaves as it was.
+older() { sleep 4; }
+later() { GUARD_CALL_SLACK_S=0 after 3000; }
+
 @test "handed copies: the files of a folder moved there whole are told after, once" {
     recipients
     local out="${H}/org/clients/beta/handout"
     mkdir -p "${H}/repos/tool/pack/inner"
     printf '%s\n' "${ACME_TEXT}" > "${H}/repos/tool/pack/inner/note.md"
     touch -t 202001010000 "${H}/repos/tool/pack/inner/note.md" "${H}/repos/tool/pack/inner" "${H}/repos/tool/pack"
+    older
     mv "${H}/repos/tool/pack" "${out}/"
-    after
+    later
     reported
     [[ "${output}" == *"handout/pack/inner/note.md"* ]]
     after
     passed
     # a file put beside it later does not bring it back
     printf 'nothing private\n' > "${out}/pack/inner/beside.md"
+    after
+    passed
+}
+
+@test "handed copies: a folder a file was added to before it was moved there has all its files told" {
+    recipients
+    mkdir -p "${H}/repos/tool/pack"
+    printf '%s\n' "${ACME_TEXT}" > "${H}/repos/tool/pack/old.md"
+    touch -t 202001010000 "${H}/repos/tool/pack/old.md" "${H}/repos/tool/pack"
+    older
+    printf 'nothing private\n' > "${H}/repos/tool/pack/new.md"
+    mv "${H}/repos/tool/pack" "${H}/org/clients/beta/handout/"
+    later
+    reported
+    [[ "${output}" == *"handout/pack/old.md"* ]]
+    unnamed
     after
     passed
 }
