@@ -154,7 +154,7 @@ for a place: `python3 _common/guard_places.py marks`).
 |---|---|
 | `~/.config/guard/areas.txt`, `areas/`, `ignore.txt`, `patterns/` | `<root>/config/guard/boundaries/` (same names) |
 | `~/.config/guard/background.txt` | `<root>/config/guard/boundaries/public.txt` |
-| `~/.config/guard/agent-writes.txt`, `agent-off`, `guard-owners.txt`, `handoff.txt`, `work-folders.txt`, `closed.txt`, `trusted-scripts.txt` | `<root>/config/guard/entry/` |
+| `~/.config/guard/agent-writes.txt`, `agent-off`, `guard-owners.txt`, `handoff.txt`, `work-folders.txt`, `closed.txt`, `no-put.txt`, `trusted-scripts.txt` | `<root>/config/guard/entry/` |
 | `~/.config/guard/allow.txt`, `destinations.txt`, `routes.txt`, `orders.txt`, `public-names.txt` | `<root>/config/guard/exit/` |
 | `~/.config/anon-words/` (the word lists) | `<root>/config/guard/exit/words/` |
 | `~/.config/guard-dispatcher/weekly-audit.conf`, `known/` | `<root>/config/guard/audit/` |
@@ -340,6 +340,8 @@ documents themselves. Everything it reads is configured on this machine only:
                                         `*` for all): the settings an agent that has read inside
                                         no area, or only inside the areas named, may keep up to
                                         date (see *Agent entry guard*)
+~/.config/guard/no-put.txt              <folder> per line: the folders no session puts anything
+                                        into (see *Folders nothing is put into*)
 ~/.config/guard/trusted-scripts.txt     <sha256> <file name> per line, a `#` after a blank starts a
                                         reason: the scripts of an agent's tools the settings guard and
                                         the guard of a session's start do not read, as the text the
@@ -2320,6 +2322,51 @@ Not seen: a path put together only while the command runs; a program the guard
 does not know to read a whole folder (`aws s3 sync <folder>`, a backup tool, a
 container's mount); a recursive copy or an unpacking *into* the folder; and
 what the service itself prints or serves.
+
+#### Folders nothing is put into
+
+Some folders are a person's own place to put things: a download folder, a
+desktop. `no-put.txt`, among the guard's entry settings, lists them, one folder
+a line, from `/` or `~/`:
+
+```
+# no-put.txt
+~/inbox
+~/shared/drop        # a folder people hand files over in
+```
+
+No session writes, makes or copies anything into a listed folder or anywhere
+under it, whatever it has read and wherever it works, with no approval that lets
+it through (`agent-hooks/claude-code/no_put.py`). Refused: the file tools; a
+command's redirection, `tee`, `touch`, `cp`, `mv`, `ditto`, `rsync`, `install`,
+`ln`, `mkdir`, a download, an unpacking or an archive put there, `git init`,
+`git clone` and `git worktree add`; and what code and scripts are read to write.
+Where a link leads is what counts, so a link or a `..` into the folder is refused
+too. Reading, listing and opening what is there pass, and so does copying or
+moving it out; this setting changes nothing about `rm`.
+
+Code may hand a name to a call the guard does not know, which may read the file
+or save one (`pandas.read_excel`, a document's `save`). Such a call passes where
+the named file or folder is there, and is refused where it is not: a new name is
+taken for something put there.
+
+Without the file, or with no line in it, nothing changes. A line that cannot be
+read refuses every call but a `Read` or an `Edit` of the table. The table is a
+setting of the guard, so it is written as the others are.
+
+Passes, though it puts something there:
+
+- a destination known only as the command runs (`> "$out"`, a name taken from the environment);
+- a program whose writing the guard's tables do not know (`git archive -o`, `git bundle create`,
+  `git format-patch -o`, `gh repo clone`, `gh release download`, `rclone copy`, `aws s3 cp`,
+  `screencapture`, `sips --out`, `ffmpeg`, `convert`, `soffice --outdir`, `sqlite3`'s `.output`);
+- code calling what the guard does not know with something already there: saving over a file, or
+  unpacking into a folder (`extractall`, `shutil.unpack_archive`);
+- Python writing or making, from inside a listed folder, a bare name with neither a `/` nor an extension
+  (`open("notes", "w")`, `os.mkdir("new")`);
+- what an app, a browser or a tool other than the file tools and commands saves.
+
+Refused, though it only reads: Python that moves into a listed folder with `os.chdir`.
 
 #### What an agent sends out
 
