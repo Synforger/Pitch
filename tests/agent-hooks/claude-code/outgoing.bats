@@ -518,6 +518,72 @@ FORMS
     [[ "${output}" != *"cannot be scanned"* ]] || { echo "extra not read: ${output}"; return 1; }
 }
 
+@test "outgoing: a macOS file in a zip that names more than it holds is cut no further than what it holds" {
+    python3 - "${GUARD_ROOT}" "${BATS_TEST_TMPDIR}" <<'PY'
+import struct, sys, time, zipfile
+from pathlib import Path
+root, tmp = Path(sys.argv[1]), Path(sys.argv[2])
+sys.path[:0] = [str(root / "agent-hooks/claude-code"), str(root / "_common")]
+import outgoing
+
+def attributes(entries, value):
+    """A `._` file whose `entries` attributes all name the one value."""
+    start = 120 + 16 * entries
+    table = (struct.pack(">IIHB", start, len(value), 0, 2) + b"a\0" + bytes(3)) * entries
+    head = struct.pack(">II16sH", 0x00051607, 0x00020000, b"Mac OS X        ", 2).ljust(84, b"\0")
+    head += b"ATTR" + struct.pack(">IIII12xHH", 0, start + len(value), start, len(value), 0, entries)
+    return head + table + value
+
+def listed(places, refs, text):
+    """A binary property list: an array that refers `refs` times to one string, and a table of offsets that
+    puts `places` objects where that string is."""
+    array = b"\xaf\x12" + struct.pack(">I", refs) + struct.pack(">H", 1) * refs
+    body = b"bplist00" + array + b"\x5f\x12" + struct.pack(">I", len(text)) + text
+    offsets = struct.pack(">I", 8) + struct.pack(">I", 8 + len(array)) * places
+    return body + offsets + struct.pack(">6xBBQQQ", 4, 2, places + 1, 0, len(body))
+
+def store(records, length):
+    """A `.DS_Store` of comment records, each saying it holds `length(bytes left)`."""
+    data = bytearray(b"\0\0\0\1Bud1" + bytes(24) + " zorvex ".encode("utf-16-be"))
+    whole = len(data) + records * 24
+    for _ in range(records):
+        data += struct.pack(">I", 1) + "a".encode("utf-16-be") + b"cmmtustr"
+        data += struct.pack(">I", length(max(whole - len(data) - 4, 0))) + bytes(6)
+    return bytes(data)
+
+def judged(member, data):
+    with zipfile.ZipFile(tmp / "a.zip", "w", zipfile.ZIP_DEFLATED) as archive:
+        archive.writestr(member, data)
+    started = time.monotonic()
+    text, unread = outgoing.file_text(tmp / "a.zip", root / "scanners/destinations/send-scan.py")
+    assert time.monotonic() - started < 8, (member, time.monotonic() - started)
+    cut = sum(len(one) for one in outgoing.written_strings(data))
+    assert cut <= 3 * len(data) + 16, (member, cut, len(data))
+    return text or "", [one.why for one in unread]
+
+over = ["a zip with a macOS file that names more than it holds"]
+for label, member, data, why in (
+        ("attributes", "._a", attributes(2000, b"x" * (1 << 20)), over),
+        ("offsets", "._a", attributes(1, listed(2000, 1, b"y" * (1 << 19))), over),
+        ("comments", ".DS_Store", store(4000, lambda left: left // 2), over),
+        # said to be longer than what is left: passed over, and the bytes are read as they lie
+        ("too long", ".DS_Store", store(4000, lambda left: 0x7FFFFFFF), []),
+        # a list refers to one thing as often as it likes: the thing is cut once
+        ("references", "._a", attributes(1, listed(1, 100000, b"zorvex " * 20000)), [])):
+    text, unread = judged(member, data)
+    assert unread == why, (label, unread)
+    assert label not in ("too long", "references") or "zorvex" in text, label
+
+# half a million records with no name before them: the search for one stops with the zip's time
+outgoing.ZIP_SECONDS = 1
+with zipfile.ZipFile(tmp / "a.zip", "w", zipfile.ZIP_DEFLATED) as archive:
+    archive.writestr(".DS_Store", b"\0\0\0\1Bud1" + b"long" * (1 << 19))
+started = time.monotonic()
+unread = outgoing.file_text(tmp / "a.zip", root / "scanners/destinations/send-scan.py")[1]
+assert time.monotonic() - started < 8 and unread, (time.monotonic() - started, unread)
+PY
+}
+
 @test "outgoing: a zip as its usual writers make it is read whole" {
     local work="${H}/made" made="${BATS_TEST_TMPDIR}/made"
     mkdir -p "${work}/docs" "${made}" && printf 'a note of my own\n' > "${work}/docs/note.txt"

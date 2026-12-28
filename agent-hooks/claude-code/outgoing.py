@@ -94,6 +94,7 @@ import os
 import re
 import shlex
 import sys
+from collections.abc import Iterator
 from pathlib import Path
 from typing import NamedTuple
 from urllib.parse import unquote_plus, urlsplit
@@ -220,6 +221,7 @@ NOT_TEXT = "not a text file"
 NOT_TAKEN_OUT = "its text could not be taken out"
 BROKEN_ZIP = "a zip that cannot be opened"
 OUTSIDE_ZIP = "with bytes outside its structure"
+OVERNAMED = "with a macOS file that names more than it holds"
 LOOPBACK = {"localhost", "127.0.0.1", "::1", "0.0.0.0"}
 # curl options whose value reaches the destination besides the body: a header, the user, the agent,
 # the referer, a cookie, the URL. A substitution or a variable there sends what is only known when
@@ -846,7 +848,7 @@ def read_member(archive, info, name: str, corpus, depth: int, seen: dict, texts:
             raise NoText(NOT_TAKEN_OUT)
         data = archive.read(info)
         if written_by_macos(info.filename, data):
-            for text in written_strings(data):
+            for text in written_strings(data, seen):
                 said(text, seen, texts, added=True)
             return True
         if suffix == ".zip":
@@ -885,11 +887,27 @@ def written_by_macos(member: str, data: bytes) -> bool:
         base.startswith("._") and data.startswith(b"\0\x05\x16\x07"))
 
 
-def written_strings(data: bytes) -> list[str]:
+def written_strings(data: bytes, seen: dict | None = None) -> list[str]:
     """The strings of a file macOS writes of itself: what its bytes say read as UTF-8 and as UTF-16BE from
     an even and from an odd offset, and each name and attribute read from where the format puts it, since a
-    length or a type lying against one would join it to the word next to it."""
-    exact = store_strings(data) if data[4:8] == b"Bud1" else attribute_strings(data)
+    length or a type lying against one would join it to the word next to it.
+
+    What is cut out where the file says comes to no more than the file holds, so that offsets and lengths
+    cannot have the same bytes taken again and again: the cutting stops there, and `seen` (of the zip that
+    is read) has it unread as a whole. It stops too when the time of that zip is over."""
+    import time
+    exact: list[str] = []
+    taken = 0
+    for cut, string in store_strings(data) if data[4:8] == b"Bud1" else attribute_strings(data):
+        taken += cut
+        if taken > len(data):
+            if seen is not None:
+                seen["whole"] = OVERNAMED
+            break
+        if seen is not None and time.monotonic() > seen["until"]:
+            break
+        if string:
+            exact.append(string)
     return as_strings([*byte_readings(data), *exact])
 
 
@@ -928,57 +946,74 @@ def extra_strings(extra: bytes) -> list[str]:
     return found + field_strings(extra[at:])
 
 
-def store_strings(data: bytes) -> list[str]:
-    """The name each record of a `.DS_Store` is kept under (a 4-byte count of characters, then UTF-16BE),
-    also of a file that is gone, and the text of a record that holds one (`ustr`: a Finder comment)."""
-    found = []
+def store_strings(data: bytes) -> Iterator[tuple[int, str]]:
+    """(bytes cut, text) for each record of a `.DS_Store`: the name it is kept under (a 4-byte count of
+    characters, then UTF-16BE), also of a file that is gone, and the text of a record that holds one (`ustr`:
+    a Finder comment). A text said to be longer than what is left of the file is passed over."""
     for record in STORE_RECORD.finditer(data):
         end = record.start()
+        name = b""
         for count in range(1, 256):
             start = end - 2 * count
             if start >= 4 and data[start - 4:start] == count.to_bytes(4, "big"):
-                found.append(data[start:end].decode("utf-16-be", "replace"))
+                name = data[start:end]
                 break
+        yield len(name), name.decode("utf-16-be", "replace")
         if record[1] == b"ustr":
             length = 2 * int.from_bytes(data[end + 8:end + 12], "big")
-            found.append(data[end + 12:end + 12 + length].decode("utf-16-be", "replace"))
-    return found
+            if length <= len(data) - (end + 12):
+                yield length, data[end + 12:end + 12 + length].decode("utf-16-be", "replace")
 
 
-def attribute_strings(data: bytes) -> list[str]:
-    """Each extended attribute a `._` file keeps, read from the table that says where it lies (`ATTR`): the
-    text of a comment, and every string of a binary property list, such as where a download came from."""
-    found: list[str] = []
+def attribute_strings(data: bytes) -> Iterator[tuple[int, str]]:
+    """(bytes cut, text) for each extended attribute a `._` file keeps, read from the table that says where it
+    lies (`ATTR`): the text of a comment, and every string of a binary property list, such as where a download
+    came from."""
     if (table := data.find(b"ATTR")) < 0:
-        return found
+        return
     entry = table + 36
     for _ in range(int.from_bytes(data[table + 34:table + 36], "big")):
         if entry + 11 > len(data):
             break
         offset = int.from_bytes(data[entry:entry + 4], "big")
         value = data[offset:offset + int.from_bytes(data[entry + 4:entry + 8], "big")]
-        found += plist_strings(value) if value.startswith(b"bplist00") else [value.decode("utf-8", "replace")]
+        if value.startswith(b"bplist00"):
+            covered = len(value)   # the strings of a list lie among its bytes, which are counted once
+            yield covered, ""
+            for size, string in plist_strings(value):
+                yield max(size - covered, 0), string
+                covered = max(covered - size, 0)
+        else:
+            yield len(value), value.decode("utf-8", "replace")
         entry += (11 + data[entry + 10] + 3) & ~3   # entries start on 4 bytes
-    return found
 
 
-def plist_strings(value: bytes) -> list[str]:
-    """Every string of a binary property list; none when it does not read as one."""
-    import plistlib
-    try:
-        pending = [plistlib.loads(value)]
-    except Exception:  # noqa: BLE001 — its bytes are read as they lie either way
-        return []
-    found: list[str] = []
-    met: set[int] = set()
-    while pending:
-        item = pending.pop()
-        if isinstance(item, str):
-            found.append(item)
-        elif isinstance(item, (dict, list)) and id(item) not in met:
-            met.add(id(item))
-            pending += [*item.keys(), *item.values()] if isinstance(item, dict) else item
-    return found
+def plist_strings(value: bytes) -> Iterator[tuple[int, str]]:
+    """(bytes cut, text) for each object of a binary property list, the text empty for one that is no string.
+    An object is cut where the list's table of offsets puts it, once however often the list refers to it, and
+    a table that puts many where one lies has it cut that often, which the count of what is cut stops."""
+    if len(value) < 40:
+        return
+    width = value[-26]
+    objects = int.from_bytes(value[-24:-16], "big")
+    table = int.from_bytes(value[-8:], "big")
+    if not width:
+        return
+    for index in range(min(objects, max(len(value) - 32 - table, 0) // width)):
+        at = int.from_bytes(value[table + index * width:table + (index + 1) * width], "big")
+        if at >= len(value) or value[at] >> 4 not in (5, 6):   # a string of ASCII, or of UTF-16BE
+            yield 0, ""
+            continue
+        wide = value[at] >> 4 == 6
+        length, start = value[at] & 0x0F, at + 1
+        if length == 0x0F and start < len(value):   # a longer one has its length in an integer of its own
+            size = 1 << (value[start] & 0x03)
+            length, start = int.from_bytes(value[start + 1:start + 1 + size], "big"), start + 1 + size
+        length *= 2 if wide else 1
+        if length > len(value) - start:
+            yield 0, ""
+            continue
+        yield length, value[start:start + length].decode("utf-16-be" if wide else "utf-8", "replace")
 
 
 def member_names(info) -> list[str]:
