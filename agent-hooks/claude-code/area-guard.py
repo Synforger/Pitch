@@ -139,6 +139,7 @@ import calls  # noqa: E402
 import cdpath  # noqa: E402
 import children  # noqa: E402
 import closed_files  # noqa: E402
+import no_put  # noqa: E402
 import clone_git  # noqa: E402
 import code_options  # noqa: E402
 import code_walks  # noqa: E402
@@ -220,6 +221,8 @@ OWNERS = guard_places.setting("guard-owners.txt")
 OPERATOR_ONLY = (GRANT.name, "orders.txt", OFF.name, OWNERS.name)
 # The files no session reads or writes, one path or glob per line (closed_files).
 CLOSED = guard_places.setting("closed.txt")
+# The folders no session puts anything into, one path per line (no_put).
+NO_PUT = guard_places.setting("no-put.txt")
 CORPUS = Path(__file__).resolve().parents[2] / "scanners/corpus/corpus-scan.py"
 # The seconds a handoff's private-document scan is given: the scan waits for a walk only in what is
 # left of them (corpus-scan.py --budget).
@@ -2762,7 +2765,8 @@ def below_unspelled(name: str) -> bool:
 @functools.lru_cache(maxsize=None)
 def named_with_folders(command: str, cwd: str, depth: int = 0, *, deployed_code: bool = True,
                        distribution_code: bool = True, fresh_temporary: bool = False, printed_paths: bool = True,
-                       outer: tuple[str, ...] = (), operands: bool = True) -> tuple[tuple[Path, ...], tuple[Path, ...], tuple[FolderOrder, ...]]:
+                       outer: tuple[str, ...] = (), operands: bool = True,
+                       put: bool = False) -> tuple[tuple[Path, ...], tuple[Path, ...], tuple[FolderOrder, ...]]:
     """(paths a Bash command names as a place it writes, paths it names as removed, the orders that
     replace, empty or fill a folder: see FolderOrder).
 
@@ -2797,10 +2801,13 @@ def named_with_folders(command: str, cwd: str, depth: int = 0, *, deployed_code:
     write, which the code does not say. The command line it runs is still read as a line (a `cp` in it names what it
     writes).
 
+    With `put`, the command is read for the folders nothing is put into (no_put): what a `mkdir` and a `git`
+    make counts as written, and code counts only what Python code is known to write.
+
     A call of the hook reads each command line from each folder once, and names each path once."""
     return _names_read(command, cwd, depth, deployed_code=deployed_code, distribution_code=distribution_code,
                        fresh_temporary=fresh_temporary, printed_paths=printed_paths, reached=None, outer=outer,
-                       operands=operands)
+                       operands=operands, put=put)
 
 
 @functools.lru_cache(maxsize=None)
@@ -2821,7 +2828,8 @@ def named_with_links(command: str, cwd: str, depth: int = 0, *, deployed_code: b
 
 def _names_read(command: str, cwd: str, depth: int, *, deployed_code: bool, distribution_code: bool,
                 fresh_temporary: bool, printed_paths: bool, reached: Reached | None,
-                outer: tuple[str, ...] = (), operands: bool = True) -> tuple[tuple[Path, ...], tuple[Path, ...], tuple[FolderOrder, ...]]:
+                outer: tuple[str, ...] = (), operands: bool = True,
+                put: bool = False) -> tuple[tuple[Path, ...], tuple[Path, ...], tuple[FolderOrder, ...]]:
     """What named_with_folders gives, and with `reached` also what the command reaches that those paths do not say,
     put into it (named_with_links). Not cached: the two callers are."""
     written_line = spell_home(in_run_order(command))
@@ -2878,10 +2886,11 @@ def _names_read(command: str, cwd: str, depth: int, *, deployed_code: bool, dist
         if reached is None:
             return named_with_folders(code, base, depth + 1, deployed_code=deployed_code,
                                       distribution_code=distribution_code, fresh_temporary=fresh_temporary,
-                                      printed_paths=printed_paths, outer=(*outer, command), operands=operands)
+                                      printed_paths=printed_paths, outer=(*outer, command), operands=operands,
+                                      put=put)
         return _names_read(code, base, depth + 1, deployed_code=deployed_code, distribution_code=distribution_code,
                            fresh_temporary=fresh_temporary, printed_paths=printed_paths, reached=reached,
-                           outer=(*outer, command), operands=operands)
+                           outer=(*outer, command), operands=operands, put=put)
 
     def run(tool: str, code: str, base: str, *, from_file: bool = False) -> None:
         """Code handed to a program that runs it. Code read from a file (`python3 fix.py`) is a
@@ -2902,6 +2911,12 @@ def _names_read(command: str, cwd: str, depth: int, *, deployed_code: bool, dist
             found[2].extend(inner[2])
         elif code_options.hands_code(tool):
             is_python = tool.startswith("python")
+            if put:
+                if is_python:
+                    written.extend((path, base) for path in no_put.python_writes(code, lambda source: code_paths(
+                        source, base, relative=False, known_writes=source, printed_paths=False)))
+                lines_run(tool, code, base)
+                return
             without = {} if operands else {"operands": False}
             parts = code_writes.python.written_code(code, **without) if is_python else code
             known = code_writes.python.written_code(code, known_writes_only=True, **without) \
@@ -2918,11 +2933,15 @@ def _names_read(command: str, cwd: str, depth: int, *, deployed_code: bool, dist
             if reached is not None and is_python and (made := code_writes.python.linked_code(code)):
                 link_names.extend((path, base) for path in code_paths(
                     made, base, relative=not from_file, known_writes=made if from_file else "", printed_paths=printed_paths))
-            for line in code_command_lines(tool, code) if depth < NESTED else []:
-                inner = inner_names(line, base)
-                found[0].extend(inner[0])
-                found[1].extend(inner[1])
-                found[2].extend(inner[2])
+            lines_run(tool, code, base)
+
+    def lines_run(tool: str, code: str, base: str) -> None:
+        """The command lines code runs, read as lines of their own."""
+        for line in code_command_lines(tool, code) if depth < NESTED else []:
+            inner = inner_names(line, base)
+            found[0].extend(inner[0])
+            found[1].extend(inner[1])
+            found[2].extend(inner[2])
 
     def one(words: list[str], stdin: str | None, fed: list[str], piped: list[str] | None = None) -> None:
         declares = bool(words) and words[0] in DECLARES
@@ -2969,6 +2988,8 @@ def _names_read(command: str, cwd: str, depth: int, *, deployed_code: bool, dist
         for here in standing.of_call(leading, line):
             if reached is not None:
                 link_names.extend(link_made(tool, args, here))
+            if put:
+                written.extend((name, here) for name in no_put.made(tool, args, _operands, git_valued()))
             paths = [a for a in args if not a.startswith("-")]
             operands = _operands(args, set())       # what follows `--` is a name too, `-home-tool` included
             if tool in registry.names_with("writes", operand="all", when_option_prefix=None, when_option_letters=None):
@@ -3068,6 +3089,8 @@ def _names_read(command: str, cwd: str, depth: int, *, deployed_code: bool, dist
     def spelled(names: list[tuple[str, str]]) -> list[Path]:
         return [real(m) for name, stood in distinct(names) for m in matched(name, stood)]
 
+    if put:
+        written = [(name, stood) for name, stood in written if not no_put.begins_as_it_runs(name)]
     ordered = [FolderOrder(real(m), Path(os.path.normpath(m)), reach, distinct(arriving.get((name, stood, reach), [])))
                for name, stood, reach in distinct(folder_orders) for m in matched(name, stood)]
     if reached is not None:
@@ -3658,7 +3681,8 @@ def holds_transcripts(path: Path, reach: str) -> bool:
 def script_argument_orders(command: str, cwd: str, transcript: str | None, marks: set[str] | None = None,
                            depth: int = 0, *, refuses: Callable[[Path], bool] | None = None,
                            deployed_code: bool = True, plain_guesses: bool = True, fresh_temporary: bool = False,
-                           printed_paths: bool = True) -> tuple[list[Path], list[FolderOrder]]:
+                           printed_paths: bool = True, removals: bool = True,
+                           put: bool = False) -> tuple[list[Path], list[FolderOrder]]:
     """(the paths, the orders on a folder) a file of code the command runs writes where its arguments say,
     when one of the words handed to it names what the agent may not write: a thing `kept` judges, or
     the folder of transcripts or one in it (`holds_transcripts`). A script that takes the path from its
@@ -3671,7 +3695,10 @@ def script_argument_orders(command: str, cwd: str, transcript: str | None, marks
     may not write. With `deployed_code` False, one of the guard's own programs as its deployment placed
     it (deployed_program) is not read; with `plain_guesses` False, the guess that a script writes every
     word takes only a word that holds a `/` or names something there now, not a number or an option;
-    `fresh_temporary` and `printed_paths` are handed to named_with_folders."""
+    `fresh_temporary`, `printed_paths` and `put` are handed to named_with_folders; with `put`, only what is
+    known to be written is given, so no word is guessed at for code of another interpreter or for a shell
+    script whose use of its words cannot be read. With `removals` False, what a script removes or moves away
+    is left out of the paths."""
     paths: list[Path] = []
     orders: list[FolderOrder] = []
 
@@ -3708,31 +3735,37 @@ def script_argument_orders(command: str, cwd: str, transcript: str | None, marks
             for text in texts:
                 written, removed, folders = named_with_folders(text, here, deployed_code=deployed_code,
                                                                fresh_temporary=fresh_temporary,
-                                                               printed_paths=printed_paths)
-                paths += [*written, *removed]
+                                                               printed_paths=printed_paths, put=put)
+                paths += [*written, *(removed if removals else ())]
                 orders += folders
                 wrote = wrote or bool(written or removed or folders)
                 if depth < NESTED:
                     inner_paths, inner_orders = script_argument_orders(
                         text, here, transcript, marks, depth + 1, refuses=refuses, deployed_code=deployed_code,
-                        plain_guesses=plain_guesses, fresh_temporary=fresh_temporary, printed_paths=printed_paths)
+                        plain_guesses=plain_guesses, fresh_temporary=fresh_temporary, printed_paths=printed_paths,
+                        removals=removals, put=put)
                     paths += inner_paths
                     orders += inner_orders
-            if unreadable and wrote:
+            if unreadable and wrote and not put:
                 writes_all(words, here)
         elif source.program.startswith("python"):
-            parts = calls.arguments.python_written(source)
-            for name in code_paths(parts, here, printed_paths=printed_paths):
+            if put:
+                names = no_put.python_writes(
+                    code_writes.python.with_arguments(source.text, list(words)),
+                    lambda part: code_paths(part, here, relative=False, known_writes=part, printed_paths=False))
+            else:
+                names = code_paths(calls.arguments.python_written(source), here, printed_paths=printed_paths)
+            for name in names:
                 resolved, written = spelled(name, here)
                 paths.append(resolved)
                 orders.append(FolderOrder(resolved, written, RECORDS))
             for line in calls.arguments.python_runs(source):
                 written, removed, folders = named_with_folders(line, here, deployed_code=deployed_code,
                                                                fresh_temporary=fresh_temporary,
-                                                               printed_paths=printed_paths)
-                paths += [*written, *removed]
+                                                               printed_paths=printed_paths, put=put)
+                paths += [*written, *(removed if removals else ())]
                 orders += folders
-        elif calls.arguments.writes_where_told(source):
+        elif not put and calls.arguments.writes_where_told(source):
             writes_all(words, here)
     return paths, orders
 
@@ -4931,8 +4964,7 @@ def closed_refusal(tool: str, args: dict, cwd: str) -> str | None:
     try:
         closed = closed_files.ClosedFiles.load(CLOSED)
     except closed_files.ClosedFilesBroken as broken:
-        target = args.get("file_path")
-        if tool in {"Read", *WRITES} and target and same_file(real(target, cwd), real(CLOSED)):
+        if mends_table(tool, args, cwd, CLOSED):
             return None
         return f"area-guard: {broken}, so every call is refused until it is fixed (a Read or an Edit of it passes)"
     if closed is None:
@@ -4944,6 +4976,32 @@ def closed_refusal(tool: str, args: dict, cwd: str) -> str | None:
     return (f"area-guard: this call reaches a file closed to every session: it is listed in {CLOSED}. No session "
             f"reads, writes, removes or hands it on, nor takes a whole folder that holds it: name the other "
             f"files you need one by one")
+
+
+def mends_table(tool: str, args: dict, cwd: str, table: Path) -> bool:
+    """Whether a call reads or edits a table that closes places: all that passes while it cannot be read."""
+    target = args.get("file_path")
+    return tool in {"Read", *WRITES} and bool(target) and same_file(real(target, cwd), real(table))
+
+
+def no_put_refusal(tool: str, args: dict, cwd: str) -> str | None:
+    """Why a call is refused for the folders nothing is put into (no-put.txt), or None."""
+    return no_put.refusal(NO_PUT, tool, args, cwd, file_tools=WRITES, mends=mends_table(tool, args, cwd, NO_PUT),
+                          resolve=real, command_places=put_places)
+
+
+def put_places(command: str, cwd: str, holds: Callable[[Path], bool]) -> tuple[list[Path], list[Path]]:
+    """(the places a Bash command is known to write, every place it names as written): what it names, and what
+    a script writes where its arguments say (read again with them when `holds` one); what its git commands
+    write is known. What is removed or moved away is in neither (no_put)."""
+    calls.judging(command, cwd)
+
+    def by_argument(put: bool) -> list[Path]:
+        return script_argument_orders(command, cwd, None, refuses=holds, removals=False, put=put)[0]
+
+    by_git = [path for path in git_changed(command, cwd)[0] if not no_put.holds_run_value(path)]
+    known = [*named_with_folders(command, cwd, put=True)[0], *by_argument(True), *by_git]
+    return known, [*write_targets(command, cwd), *by_argument(False)]
 
 
 def reaches_closed(tool: str, args: dict, cwd: str, closed: closed_files.ClosedFiles) -> bool:
@@ -8305,6 +8363,9 @@ def ask(argv: list[str]) -> int:
         print(f"area-guard: {target} is closed to every session: it is listed in {CLOSED}", file=sys.stderr)
     if shut:
         return 1
+    if put := [why for t in targets if (why := no_put_refusal("Write", {"file_path": str(t)}, os.getcwd()))]:
+        print("\n".join(put), file=sys.stderr)
+        return 1
     # What the guard judges from, as an Edit of it is judged, with marks or none.
     kept_here = [(t, what) for t in targets if (what := kept(t, None, marks))]
     for target, (what, why) in kept_here:
@@ -8646,6 +8707,9 @@ def main() -> int:
         run_as, run_with = monitor_calls.as_shell(tool, args)
         if run_as == "Bash":
             why += placed(session, "closed", run_with.get("command", ""), cwd)
+        deny(why)
+        return 0
+    if why := no_put_refusal(*monitor_calls.as_shell(tool, args), cwd):
         deny(why)
         return 0
     # A message from another machine holds the session until the operator types, areas or none.
