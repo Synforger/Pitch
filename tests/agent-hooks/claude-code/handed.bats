@@ -161,6 +161,21 @@ reported() { [ "${status}" -eq 0 ] && [[ "${output}" == *'"decision": "block"'* 
     [[ "${output}" == *"bundle.zip cannot be scanned (1 of the files in it could not be read: broken.docx (its text could not be taken out))"* ]]
 }
 
+@test "handed: a PDF whose outline cannot be read is reported, under a copies line without naming more" {
+    command -v pdftotext >/dev/null || skip "pdftotext is not installed"
+    local bin="${BATS_TEST_TMPDIR}/no-outline"
+    mkdir -p "${bin}" && printf '#!/bin/sh\nexit 1\n' > "${bin}/pdftohtml" && chmod +x "${bin}/pdftohtml"
+    export PATH="${bin}:${PATH}"
+    mk_pdf "${H}/out/report.pdf" "words of my own"
+    GUARD_HANDED_SETTLE_S=0 after
+    reported
+    [[ "${output}" == *"report.pdf cannot be scanned (its outline could not be read)"* ]]
+    recipients
+    mk_pdf "${H}/repos/tool/report.pdf" "words of my own"
+    bash_call "cp report.pdf ${H}/org/clients/beta/handout/"
+    denied "cannot be scanned (its outline could not be read)"
+}
+
 @test "handed: a large file that is not text carries no words; a large text file cannot be scanned" {
     python3 -c "open('${H}/out/GoogleDrive.dmg', 'wb').write(b'\0' + b'x' * (9 * 1024 * 1024))"
     after
