@@ -1300,7 +1300,8 @@ def pdf_sent_units(source) -> tuple[list[str], list[str]]:
     """(units, unread) of a PDF that is sent (`source`: its path, or its bytes, which reach poppler on its
     standard input): the words of its pages, as pdf_units reads them, and what no page shows -- the fields of
     its information dictionary (title, author, subject, keywords, what an application adds), its XMP
-    metadata and the titles of its outline (bookmarks).
+    metadata, the titles of its outline (bookmarks) and where its links lead. A note drawn on a page (FreeText)
+    is among the words of the page; no poppler tool prints what another kind of annotation holds.
 
     Pages that cannot be read raise, as in pdf_units. A part no page shows that cannot be read is named in
     `unread`, and everything else is still in `units`. An area's own documents are printed by pdf_units alone,
@@ -1332,7 +1333,13 @@ def pdf_sent_units(source) -> tuple[list[str], list[str]]:
                       target, "outline")
         return [html.unescape(text) for text in OUTLINE_ITEM.findall(xml.partition("<outline>")[2])]
 
-    for part, read in (("its title and author fields", fields), ("its XMP metadata", xmp), ("its outline", outline)):
+    def links() -> list[str]:
+        # every page's, under a line of column names: page, type, address
+        rows = printed("pdfinfo", "-enc", "UTF-8", "-url", target).splitlines()[1:]
+        return [row.split(None, 2)[-1] for row in rows]
+
+    for part, read in (("its title and author fields", fields), ("its XMP metadata", xmp), ("its outline", outline),
+                       ("its link targets", links)):
         try:
             units += [text for text in read() if LETTER.search(text)]
         except (OSError, subprocess.SubprocessError):

@@ -426,7 +426,7 @@ PARTS
 @test "outgoing: what an uploaded PDF says where no page shows it is scanned" {
     command -v pdftohtml >/dev/null || skip "poppler is not installed"
     local report="${H}/repos/tool/report.pdf" field
-    for field in title author subject keywords custom outline xmp; do
+    for field in title author subject keywords custom outline xmp link; do
         mk_pdf_hidden "${report}" "${field}" "${CLIENT_TEXT}"
         upload "${report}"
         denied || { echo "passed: ${field}"; return 1; }
@@ -437,9 +437,10 @@ PARTS
 }
 
 @test "outgoing: the text a zip holds is scanned, where no page shows it too" {
-    command -v pdftohtml >/dev/null || skip "poppler is not installed"
     local bundle="${H}/repos/tool/bundle.zip" work="${H}/bundle" kind
-    for kind in pptx pdf text nested name comment; do
+    local kinds="pptx text nested name comment"
+    if command -v pdftohtml >/dev/null; then kinds="${kinds} pdf"; fi
+    for kind in ${kinds}; do
         rm -rf "${work}" && mkdir -p "${work}/docs"
         printf 'a note of my own\n' > "${work}/docs/readme.md"
         case "${kind}" in
@@ -459,7 +460,7 @@ PARTS
     done
     rm -rf "${work}" && mkdir -p "${work}/docs"
     mk_office "${work}/docs/deck.pptx" "a heading of my own"
-    mk_pdf_hidden "${work}/docs/report.pdf" outline "words of my own"
+    if command -v pdftohtml >/dev/null; then mk_pdf_hidden "${work}/docs/report.pdf" outline "words of my own"; fi
     printf 'a note of my own\n' > "${work}/docs/readme.md"
     mk_zip "${bundle}" "${work}"
     read_client
@@ -538,17 +539,52 @@ LIMITS
     read_client
     upload "${bundle}"
     denied
-    [[ "${output}" == *"cannot be scanned (not a text file)"* ]]
+    [[ "${output}" == *"cannot be scanned (1 of the files in it could not be read: shot.png (not a text file))"* ]]
+}
+
+@test "outgoing: the text of a zip that also holds an image is scanned" {
+    local bundle="${H}/repos/tool/mixed.zip" work="${H}/mixed"
+    mkdir -p "${work}" && mk_binary "${work}/shot.png"
+    mk_office_part "${work}/deck.pptx" docProps/core.xml \
+        "<cp:coreProperties><dc:title>${CLIENT_TEXT}</dc:title></cp:coreProperties>"
+    mk_zip "${bundle}" "${work}"
+    upload "${bundle}"
+    denied
+    bash_call "curl -T mixed.zip https://up.example.com/"
+    denied
+    bash_call "curl -F 'doc=@mixed.zip' https://up.example.com/"
+    denied
+}
+
+@test "outgoing: a PDF whose outline cannot be read is judged by its pages, and says what was not read" {
+    command -v pdftotext >/dev/null || skip "pdftotext is not installed"
+    local report="${H}/repos/tool/report.pdf" bin="${BATS_TEST_TMPDIR}/no-outline"
+    mkdir -p "${bin}" && printf '#!/bin/sh\nexit 1\n' > "${bin}/pdftohtml" && chmod +x "${bin}/pdftohtml"
+    export PATH="${bin}:${PATH}"
+    mk_pdf "${report}" "${CLIENT_TEXT}"
+    upload "${report}"
+    denied
+    [[ "${output}" == *"(outside every area)"* ]]
+    mk_pdf "${report}" "words of my own"
+    upload "${report}"
+    passed
+    read_client
+    upload "${report}"
+    denied
+    [[ "${output}" == *"cannot be scanned (its outline could not be read)"* ]]
 }
 
 @test "outgoing: a zip holding a file that cannot be read says how many" {
-    local bundle="${H}/repos/tool/locked.zip" work="${H}/locked"
-    mkdir -p "${work}" && printf 'a note\n' > "${work}/note.txt" && printf 'not a zip\n' > "${work}/broken.docx"
+    local bundle="${H}/repos/tool/locked.zip" work="${H}/locked" name
+    mkdir -p "${work}/in" "${H}/deeper" && printf 'a note\n' > "${work}/note.txt"
+    for name in a b c; do printf 'not a zip\n' > "${work}/${name}.docx"; done
+    printf 'not a zip\n' > "${H}/deeper/d.docx"
+    mk_zip "${work}/in/more.zip" "${H}/deeper"
     mk_zip "${bundle}" "${work}"
     read_client
     upload "${bundle}"
     denied
-    [[ "${output}" == *"1 of the 2 files in the zip could not be read (1: its text could not be taken out)"* ]]
+    [[ "${output}" == *"4 of the files in it could not be read: "*"(its text could not be taken out)"*" and 1 more)"* ]]
 }
 
 @test "outgoing: a text file named .zip is read as text" {

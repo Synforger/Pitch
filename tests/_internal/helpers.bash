@@ -186,7 +186,8 @@ PY
 
 # mk_pdf_hidden <path> <field> <text> — a one-page PDF whose page says nothing of note and whose <field>
 # holds <text> (any script): `title`, `author`, `subject`, `keywords`, `custom` (a field of an application's
-# own), `outline` (a bookmark under another one) or `xmp` (the metadata stream).
+# own), `outline` (a bookmark under another one), `xmp` (the metadata stream) or `link` (where a link on the
+# page leads; <text> in ASCII).
 mk_pdf_hidden() {
     python3 - "$1" "$2" "$3" <<'PY'
 import sys
@@ -205,14 +206,17 @@ xml = ('<x:xmpmeta xmlns:x="adobe:ns:meta/"><rdf:RDF xmlns:rdf="http://www.w3.or
        + '</dc:description></rdf:Description></rdf:RDF></x:xmpmeta>').encode()
 objs = [b"<< /Type /Catalog /Pages 2 0 R /Outlines 6 0 R /Metadata 9 0 R >>",
         b"<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
-        b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 5 0 R >> >> /Contents 4 0 R >>",
+        b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 5 0 R >> >> /Contents 4 0 R"
+        + (b" /Annots [11 0 R]" if field == "link" else b"") + b" >>",
         stream(b"", b"BT /F1 10 Tf 20 700 Td (a page of its own) Tj ET"),
         b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>",
         b"<< /Type /Outlines /First 7 0 R /Last 7 0 R /Count 2 >>",
         b"<< /Title (first) /Parent 6 0 R /First 8 0 R /Last 8 0 R /Count 1 /Dest [3 0 R /Fit] >>",
         b"<< /Title " + pdf_string(bookmark) + b" /Parent 7 0 R /Dest [3 0 R /Fit] >>",
         stream(b"/Type /Metadata /Subtype /XML ", xml),
-        info]
+        info,
+        b"<< /Type /Annot /Subtype /Link /Rect [0 0 50 50] /A << /S /URI /URI (https://example.org/"
+        + (text.encode("ascii") if field == "link" else b"") + b") >> >>"]
 out, offsets = b"%PDF-1.4\n", []
 for i, body in enumerate(objs, 1):
     offsets.append(len(out))

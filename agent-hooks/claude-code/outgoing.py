@@ -178,7 +178,7 @@ TEXT_PROBE = 8192
 # sources, and that one at most one more; a zip that holds itself ends here.
 ZIP_DEPTH = 2
 # How many members, over every zip opened for one file: a source delivery is some hundreds of files, and
-# each PDF among them takes four runs of poppler.
+# each PDF among them takes five runs of poppler.
 ZIP_MEMBERS = 2000
 # How many bytes the members open to, over every level and images included: room for eight files of the largest
 # size that is read alone (MAX_FILE), and a bound on the memory a small zip can take.
@@ -188,6 +188,8 @@ ZIP_BYTES = 8 * MAX_FILE
 ZIP_TEXT = MAX_FILE
 # How long one zip is read for: about 0.1s a PDF, and well inside the 180s the send scan is given.
 ZIP_SECONDS = 60
+# How many of the files that could not be read a refusal names; it counts the rest.
+UNREAD_SHOWN = 3
 NOT_TEXT = "not a text file"
 NOT_TAKEN_OUT = "its text could not be taken out"
 LOOPBACK = {"localhost", "127.0.0.1", "::1", "0.0.0.0"}
@@ -473,43 +475,74 @@ def send_scan_module(send_scan: Path):
     return module
 
 
-def file_text(path: Path, send_scan: Path) -> tuple[str | None, str]:
-    """(text, why) for a file a call uploads. The text of an Office document or a PDF is taken out
-    of it, with what it says where no page shows it, and a zip is opened and each file in it read in
-    the same way. text is None when the file cannot be read as text, and why then says why."""
-    try:
-        corpus = corpus_module(send_scan)
-        if path.suffix.lower() == ".zip":
-            import zipfile
-            if zipfile.is_zipfile(path):
-                return zip_text(path, corpus)
-        text, _unread = read_as(path.suffix.lower(), path, corpus)
-    except Unread as unread:
-        return None, str(unread)
-    except Exception:  # noqa: BLE001 — whatever stops the reading, the file counts as unscanned
-        return None, NOT_TAKEN_OUT
-    # What no page of a PDF shows and could not be read (`_unread`) keeps the words of its pages judged.
-    return text, ""
+class Unread(NamedTuple):
+    """Something of a file that is sent that could not be read."""
+    name: str       # the file, or the path inside a zip of the file in it
+    why: str
+    wordless: bool  # a kind that holds no words, such as an image
 
 
-class Unread(Exception):
-    """Why a file, or a member of a zip, gives no text."""
+class NoText(Exception):
+    """Why a file, or a file in a zip, gives no text at all."""
 
 
 class OverLimit(Exception):
     """A zip past one of the limits above: the whole of it counts as unreadable."""
 
 
+def file_text(path: Path, send_scan: Path) -> tuple[str | None, list[Unread]]:
+    """(text, unread) for a file a call uploads. The text of an Office document or a PDF is taken out
+    of it, with what it says where no page shows it, and a zip is opened and each file in it read in
+    the same way. text is what could be read, None when nothing could; unread holds what could not,
+    and is empty when everything was read."""
+    try:
+        corpus = corpus_module(send_scan)
+        if path.suffix.lower() == ".zip":
+            import zipfile
+            if zipfile.is_zipfile(path):
+                return zip_text(path, corpus)
+        text, parts = read_as(path.suffix.lower(), path, corpus)
+    except NoText as none:
+        return None, [Unread(str(path), str(none), str(none) == NOT_TEXT)]
+    except Exception:  # noqa: BLE001 — whatever stops the reading, the file counts as unscanned
+        return None, [Unread(str(path), NOT_TAKEN_OUT, False)]
+    return text, [Unread(str(path), parts_unread(parts), False)] if parts else []
+
+
+def add_file(path: Path, send_scan: Path, texts: list[str], unreadable: list[tuple[Path, str]]) -> None:
+    """Add to `texts` what can be read of a file that is sent, and to `unreadable` the file when
+    something of it cannot."""
+    text, unread = file_text(path, send_scan)
+    if text is not None:
+        texts.append(text)
+    if unread:
+        unreadable.append((path, why_unread(path, unread)))
+
+
+def why_unread(path: Path, unread: list[Unread]) -> str:
+    """What a refusal says of `unread`: the reason alone for the file itself, else the first files
+    in it by name, and how many more there are."""
+    if [one.name for one in unread] == [str(path)]:
+        return unread[0].why
+    named = ", ".join(f"{one.name} ({one.why})" for one in unread[:UNREAD_SHOWN])
+    more = f" and {len(unread) - UNREAD_SHOWN} more" if len(unread) > UNREAD_SHOWN else ""
+    return f"{len(unread)} of the files in it could not be read: {named}{more}"
+
+
+def parts_unread(parts: list[str]) -> str:
+    return f"{', '.join(parts)} could not be read"
+
+
 def read_as(suffix: str, source: Path | bytes, corpus) -> tuple[str, list[str]]:
-    """(text, unread) of one document that is not a zip, by the kind its suffix names (`source`: its
-    path, or its bytes); `unread` names the parts no page shows that could not be read. Unread when it
-    gives no text."""
+    """(text, parts) of one document that is not a zip, by the kind its suffix names (`source`: its
+    path, or its bytes); `parts` names what no page shows and could not be read. NoText when it gives
+    no text."""
     if suffix in corpus.OFFICE:
         import io
         return "\n".join(corpus.office_sent_units(io.BytesIO(source) if isinstance(source, bytes) else source)), []
     if suffix == ".pdf":
-        units, unread = corpus.pdf_sent_units(source)
-        return "\n".join(units), unread
+        units, parts = corpus.pdf_sent_units(source)
+        return "\n".join(units), parts
     if isinstance(source, bytes):
         size, data = len(source), source
     elif (size := source.stat().st_size) > MAX_FILE:
@@ -518,30 +551,24 @@ def read_as(suffix: str, source: Path | bytes, corpus) -> tuple[str, list[str]]:
     else:
         data = source.read_bytes()
     if b"\0" in data[:TEXT_PROBE]:
-        raise Unread(NOT_TEXT)
+        raise NoText(NOT_TEXT)
     if size > MAX_FILE:
-        raise Unread(f"larger than {MAX_FILE // (1024 * 1024)} MB")
+        raise NoText(f"larger than {MAX_FILE // (1024 * 1024)} MB")
     return data.decode("utf-8", "replace"), []
 
 
-def zip_text(path: Path, corpus) -> tuple[str | None, str]:
-    """(text, why) of a zip: the names and comments in it and the text of every file, when all of them
-    give one. why counts the files that do not (NOT_TEXT alone when none of them is text, such as
-    images), and says which limit a zip is past."""
+def zip_text(path: Path, corpus) -> tuple[str | None, list[Unread]]:
+    """(text, unread) of a zip: the names and comments in it and the text of every file that gives
+    one, and the files that do not. A zip past a limit is one unread thing as a whole."""
     import time
-    seen = {"members": 0, "files": 0, "bytes": 0, "text": 0, "until": time.monotonic() + ZIP_SECONDS}
+    seen = {"members": 0, "bytes": 0, "text": 0, "until": time.monotonic() + ZIP_SECONDS}
     texts: list[str] = []
-    unread: list[str] = []
+    unread: list[Unread] = []
     try:
-        read_zip(path, corpus, 0, seen, texts, unread)
+        read_zip(path, corpus, "", 0, seen, texts, unread)
     except OverLimit as past:
-        return None, f"a zip {past}"
-    if not unread:
-        return "\n".join(texts), ""
-    if set(unread) == {NOT_TEXT}:
-        return None, NOT_TEXT
-    counted = ", ".join(f"{unread.count(why)}: {why}" for why in sorted(set(unread)))
-    return None, f"{len(unread)} of the {seen['files']} files in the zip could not be read ({counted})"
+        return None, [Unread(str(path), f"a zip {past}", False)]
+    return "\n".join(texts), unread
 
 
 def opened_within(infos: list, seen: dict) -> None:
@@ -561,9 +588,9 @@ def said(text: str, seen: dict, texts: list[str]) -> None:
     texts.append(text)
 
 
-def read_zip(source, corpus, depth: int, seen: dict, texts: list[str], unread: list[str]) -> None:
-    """Add to `texts` what the zip `source` says, and to `unread` why each file in it that gives no
-    text does not."""
+def read_zip(source, corpus, inside: str, depth: int, seen: dict, texts: list[str], unread: list[Unread]) -> None:
+    """Add to `texts` what the zip `source` says, and to `unread` what of its files cannot be read,
+    each named by its path from the zip that is sent (`inside`: the path of `source` there)."""
     import io
     import time
     import zipfile
@@ -577,35 +604,37 @@ def read_zip(source, corpus, depth: int, seen: dict, texts: list[str], unread: l
         for info in infos:
             if time.monotonic() > seen["until"]:
                 raise OverLimit(f"that takes more than {ZIP_SECONDS}s to read")
-            for text in (*member_names(info), info.comment.decode("utf-8", "replace")):
+            names = member_names(info)
+            for text in (*names, info.comment.decode("utf-8", "replace")):
                 said(text, seen, texts)
             if info.is_dir():
                 continue
-            seen["files"] += 1
+            # the second reading of an unmarked name is the one its writer meant
+            name = inside + names[min(1, len(names) - 1)]
             suffix = Path(info.filename).suffix.lower()
             try:
                 # bit 0: encrypted. Other methods than these two open a chunk to any size.
                 if info.flag_bits & 1 or info.compress_type not in (zipfile.ZIP_STORED, zipfile.ZIP_DEFLATED):
-                    raise Unread(NOT_TAKEN_OUT)
+                    raise NoText(NOT_TAKEN_OUT)
                 data = archive.read(info)
                 if suffix == ".zip" and zipfile.is_zipfile(io.BytesIO(data)):
                     if depth >= ZIP_DEPTH:
                         raise OverLimit(f"nested more than {ZIP_DEPTH} deep")
-                    read_zip(io.BytesIO(data), corpus, depth + 1, seen, texts, unread)
+                    read_zip(io.BytesIO(data), corpus, f"{name}/", depth + 1, seen, texts, unread)
                     continue
                 if suffix in corpus.OFFICE:
                     with zipfile.ZipFile(io.BytesIO(data)) as document:
                         opened_within(document.infolist(), seen)
-                text, hidden = read_as(suffix, data, corpus)
+                text, parts = read_as(suffix, data, corpus)
                 said(text, seen, texts)
-                if hidden:
-                    unread.append(NOT_TAKEN_OUT)
+                if parts:
+                    unread.append(Unread(name, parts_unread(parts), False))
             except OverLimit:
                 raise
-            except Unread as why:
-                unread.append(str(why))
+            except NoText as none:
+                unread.append(Unread(name, str(none), str(none) == NOT_TEXT))
             except Exception:  # noqa: BLE001 — as for a file sent alone
-                unread.append(NOT_TAKEN_OUT)
+                unread.append(Unread(name, NOT_TAKEN_OUT, False))
 
 
 def member_names(info) -> list[str]:
@@ -686,11 +715,7 @@ def tool_send(tool: str, args: dict, cwd: str, send_scan: Path, tabs: dict | Non
     files, unknown = design_uploads(args, cwd) if tool == "DesignSync" else (local_files(args, cwd), None)
     unreadable = []
     for p in files:
-        text, why = file_text(p, send_scan)
-        if text is None:
-            unreadable.append((p, why))
-        else:
-            texts.append(text)
+        add_file(p, send_scan, texts, unreadable)
     return Send(name, "\n".join(texts), unreadable, unknown, handles=named,
                 remedy=UPLOAD_REMEDY if unknown else "")
 
@@ -706,11 +731,7 @@ def body_text(tool: str, flag: str, value: str, folder: CommandFolder,
             return "", [], FOLDER_UNKNOWN
         texts, unreadable = [], []
         for path in [path for path in paths if path_checks.exists(path, untold=True)] or paths:
-            text, why = file_text(path, send_scan)
-            if text is not None:
-                texts.append(text)
-            else:
-                unreadable.append((path, why))
+            add_file(path, send_scan, texts, unreadable)
         return "\n".join(texts), unreadable, None
     if (tool, flag) in {("curl", "-T"), ("curl", "--upload-file"), ("wget", "--post-file"), ("wget", "--body-file")}:
         return contents(value)
@@ -1036,11 +1057,7 @@ def paths_payload(paths: list[Path], send_scan: Path) -> tuple[str, list[tuple[P
         if found == path_checks.FOLDER:
             unreadable.append((path, "a folder"))
         elif found == path_checks.FILE:
-            text, why = file_text(path, send_scan)
-            if text is not None:
-                texts.append(text)
-            else:
-                unreadable.append((path, why))
+            add_file(path, send_scan, texts, unreadable)
     if not texts and not unreadable:
         return "", [], FILE_ABSENT
     return "\n".join(texts), unreadable, None

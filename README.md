@@ -2445,12 +2445,15 @@ session read (`scanners/destinations/send-scan.py`, which any other entry point 
   and sections, links that lead outside, and the text of the documents embedded in
   it (the workbook behind a chart). Of a PDF that is also the fields of its
   information dictionary (title, author, subject, keywords and what an
-  application adds), its XMP metadata and the titles of its outline, read with
-  `pdfinfo` and `pdftohtml`; a part of these that cannot be read leaves the text
-  of the pages judged alone. A `.zip` is opened in memory, nothing written to
+  application adds), its XMP metadata, the titles of its outline and where its
+  links lead, read with `pdfinfo` and `pdftohtml`; a part of these that cannot
+  be read counts as unread, and the rest is still judged. A `.zip` is opened in memory, nothing written to
   disk, and each file in it is read as it would be alone, with the names and
-  comments in the zip; a zip inside it is opened too. A zip counts as
-  unscanned as a whole when a file in it gives no text, and past a limit: zips
+  comments in the zip; a zip inside it is opened too. What can be read of a
+  zip is judged, and a file in it that gives no text counts as unread: a refusal
+  names the first three. A zip whose files are all read and hold nothing refused
+  passes from a session that has read inside an area too, as a text file does.
+  A zip counts as unscanned as a whole past a limit: zips
   nested more than 2 deep, more than 2000 files, more than 64 MB once opened,
   more than 8 MB of text, or more than 60s of reading. A file
   whose text cannot be taken out (over 8 MB, or not text, like an image)
@@ -3303,6 +3306,11 @@ What the guard is for is in *What it watches*; these lie outside it.
 
 ### Not covered — gaps inside the purpose
 
+- A file that is sent is not read for the text of a note a PDF holds off its
+  pages (a sticky note, the comment on a highlight) or the name of who wrote
+  it, since no poppler tool prints them; a note drawn on the page is read with
+  the page. Nor are the files attached inside a PDF, or the pictures inside an
+  Office document or a PDF.
 - The calling side of `tabs remote-run` (*A command run for another machine*)
   is read from the command line a tab types. A program that calls it with a
   name it puts together (the repository template's `heavy_run.py --where`) is
