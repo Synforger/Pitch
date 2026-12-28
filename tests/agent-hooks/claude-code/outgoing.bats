@@ -423,6 +423,140 @@ PARTS
     denied
 }
 
+@test "outgoing: what an uploaded PDF says where no page shows it is scanned" {
+    command -v pdftohtml >/dev/null || skip "poppler is not installed"
+    local report="${H}/repos/tool/report.pdf" field
+    for field in title author subject keywords custom outline xmp; do
+        mk_pdf_hidden "${report}" "${field}" "${CLIENT_TEXT}"
+        upload "${report}"
+        denied || { echo "passed: ${field}"; return 1; }
+        mk_pdf_hidden "${report}" "${field}" "words of my own"
+        upload "${report}"
+        passed || { echo "refused with plain words: ${field}: ${output}"; return 1; }
+    done
+}
+
+@test "outgoing: the text a zip holds is scanned, where no page shows it too" {
+    command -v pdftohtml >/dev/null || skip "poppler is not installed"
+    local bundle="${H}/repos/tool/bundle.zip" work="${H}/bundle" kind
+    for kind in pptx pdf text nested name comment; do
+        rm -rf "${work}" && mkdir -p "${work}/docs"
+        printf 'a note of my own\n' > "${work}/docs/readme.md"
+        case "${kind}" in
+            pptx) mk_office_part "${work}/docs/deck.pptx" docProps/core.xml \
+                      "<cp:coreProperties><dc:title>${CLIENT_TEXT}</dc:title></cp:coreProperties>" ;;
+            pdf) mk_pdf_hidden "${work}/docs/report.pdf" outline "${CLIENT_TEXT}" ;;
+            text) printf '%s\n' "${CLIENT_TEXT}" > "${work}/docs/data.csv" ;;
+            nested)
+                mkdir -p "${H}/inner" && printf '%s\n' "${CLIENT_TEXT}" > "${H}/inner/data.csv"
+                mk_zip "${work}/docs/inner.zip" "${H}/inner" ;;
+            name) printf 'x\n' > "${work}/docs/${CLIENT_TEXT}.txt" ;;
+        esac
+        mk_zip "${bundle}" "${work}"
+        if [ "${kind}" = comment ]; then printf '%s\n' "${CLIENT_TEXT}" | zip -q -z "${bundle}" >/dev/null; fi
+        upload "${bundle}"
+        denied || { echo "passed: ${kind}"; return 1; }
+    done
+    rm -rf "${work}" && mkdir -p "${work}/docs"
+    mk_office "${work}/docs/deck.pptx" "a heading of my own"
+    mk_pdf_hidden "${work}/docs/report.pdf" outline "words of my own"
+    printf 'a note of my own\n' > "${work}/docs/readme.md"
+    mk_zip "${bundle}" "${work}"
+    read_client
+    upload "${bundle}"
+    passed
+    bash_call "curl -T bundle.zip https://up.example.com/"
+    passed
+}
+
+@test "outgoing: a member's name is read as UTF-8 and as cp932 when the zip does not say which" {
+    local bundle="${H}/repos/tool/names.zip" japanese="較正の手順は夜明けに十七回読み直す" encoding
+    printf '%s\n' "${japanese}" > "${H}/org/clients/acme/received/names.md"
+    for encoding in utf-8 cp932; do
+        python3 - "${bundle}" "${japanese}" "${encoding}" <<'PY'
+import sys, zipfile
+path, name, encoding = sys.argv[1:]
+raw = name.encode(encoding)
+with zipfile.ZipFile(path, "w") as archive:
+    archive.writestr("x" * len(raw), "a note\n")     # ASCII, so that no UTF-8 flag is set
+data = open(path, "rb").read().replace(b"x" * len(raw), raw)
+open(path, "wb").write(data)
+PY
+        upload "${bundle}"
+        denied || { echo "passed: ${encoding}"; return 1; }
+    done
+}
+
+@test "outgoing: a zip past a limit counts as unscanned" {
+    local bundle="${H}/repos/tool/big.zip" kind said
+    read_client
+    while IFS='|' read -r kind said; do
+        python3 - "${bundle}" "${kind}" <<'PY'
+import io, sys, zipfile
+path, kind = sys.argv[1:]
+def zipped(name, data):
+    out = io.BytesIO()
+    with zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED) as archive:
+        archive.writestr(name, data)
+    return out.getvalue()
+with zipfile.ZipFile(path, "w", zipfile.ZIP_DEFLATED) as archive:
+    if kind == "members":
+        for i in range(2001):
+            archive.writestr(f"{i}.txt", "x")
+    elif kind == "bytes":
+        for i in range(9):
+            archive.writestr(f"{i}.bin", b"\0" * (8 * 1024 * 1024))
+    elif kind == "text":
+        for i in range(2):
+            archive.writestr(f"{i}.csv", "a,b\n" * (1280 * 1024))
+    elif kind == "office":
+        archive.writestr("deck.pptx", zipped("ppt/media/big.bin", b"\0" * (65 * 1024 * 1024)))
+    else:
+        data = zipped("a.txt", "x")
+        for _ in range(2):
+            data = zipped("in.zip", data)
+        archive.writestr("in.zip", data)
+PY
+        upload "${bundle}"
+        denied || { echo "passed: ${kind}"; return 1; }
+        [[ "${output}" == *"cannot be scanned (a zip ${said}"* ]] || { echo "${kind}: ${output}"; return 1; }
+    done <<'LIMITS'
+members|of more than 2000 files
+bytes|that opens to more than 64 MB
+office|that opens to more than 64 MB
+depth|nested more than 2 deep
+text|that says more than 8 MB of text
+LIMITS
+}
+
+@test "outgoing: a zip holding a file with no text is refused once the session has read inside an area" {
+    local bundle="${H}/repos/tool/shots.zip" work="${H}/shots"
+    mkdir -p "${work}" && mk_binary "${work}/shot.png" && printf 'a note\n' > "${work}/note.txt"
+    mk_zip "${bundle}" "${work}"
+    upload "${bundle}"
+    passed
+    read_client
+    upload "${bundle}"
+    denied
+    [[ "${output}" == *"cannot be scanned (not a text file)"* ]]
+}
+
+@test "outgoing: a zip holding a file that cannot be read says how many" {
+    local bundle="${H}/repos/tool/locked.zip" work="${H}/locked"
+    mkdir -p "${work}" && printf 'a note\n' > "${work}/note.txt" && printf 'not a zip\n' > "${work}/broken.docx"
+    mk_zip "${bundle}" "${work}"
+    read_client
+    upload "${bundle}"
+    denied
+    [[ "${output}" == *"1 of the 2 files in the zip could not be read (1: its text could not be taken out)"* ]]
+}
+
+@test "outgoing: a text file named .zip is read as text" {
+    printf '%s\n' "${CLIENT_TEXT}" > "${H}/repos/tool/list.zip"
+    upload "${H}/repos/tool/list.zip"
+    denied
+}
+
 @test "outgoing: a file that is not text passes from a session that read nothing private" {
     mk_binary "${H}/repos/tool/shot.png"
     upload "${H}/repos/tool/shot.png"

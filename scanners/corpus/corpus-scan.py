@@ -347,6 +347,10 @@ XML_WORDS = re.compile(r'<(?:[\w.-]+:)?(?:sheet|section|property|definedName)\s[
                        r'|\s(?:descr|title)="([^"]+)"')
 XML_LINK = re.compile(r'<Relationship\s(?=[^>]*\bTargetMode="External")[^>]*?\bTarget="([^"]+)"')
 LETTER = re.compile(r"[^\W\d_]")
+# What a PDF says where no page shows it (`pdf_sent_units`): the values of XMP's attributes, and the
+# titles in the outline pdftohtml prints.
+XMP_VALUE = re.compile(r'\s(?!xmlns)[\w.-]+:[\w.-]+="([^"]*)"')
+OUTLINE_ITEM = re.compile(r"<item(?:\s[^>]*)?>([^<]*)</item>")
 # How deep an Office document inside another one is read: a chart keeps its workbook in the deck.
 EMBEDDED_DEPTH = 2
 SKIP_DIRS = {".git", ".venv", "venv", "node_modules", "__pycache__", "third_party", "dist", "build",
@@ -1290,6 +1294,50 @@ def office_sent_units(source, depth: int = 0) -> list[str]:
                 found = [*XML_TEXT.findall(xml), *("".join(m) for m in XML_WORDS.findall(xml)), *XML_LINK.findall(xml)]
                 units += [html.unescape(text) for text in found if LETTER.search(text)]
     return list(dict.fromkeys(units))
+
+
+def pdf_sent_units(source) -> tuple[list[str], list[str]]:
+    """(units, unread) of a PDF that is sent (`source`: its path, or its bytes, which reach poppler on its
+    standard input): the words of its pages, as pdf_units reads them, and what no page shows -- the fields of
+    its information dictionary (title, author, subject, keywords, what an application adds), its XMP
+    metadata and the titles of its outline (bookmarks).
+
+    Pages that cannot be read raise, as in pdf_units. A part no page shows that cannot be read is named in
+    `unread`, and everything else is still in `units`. An area's own documents are printed by pdf_units alone,
+    for the reason office_units stands beside office_sent_units."""
+    data = source if isinstance(source, bytes) else None
+    target = "-" if data is not None else str(source)
+
+    def printed(*command: str) -> str:
+        run = subprocess.run(command, input=data, capture_output=True, timeout=PDF_TIMEOUT)
+        if run.returncode != 0:
+            said = pdf_error(run.stderr.decode("utf-8", "replace"))
+            raise OSError(f"{command[0]} exited {run.returncode}" + (f": {said}" if said else ""))
+        return run.stdout.decode("utf-8", "replace")
+
+    units = join_wrapped(printed("pdftotext", "-enc", "UTF-8", target, "-").splitlines())
+    unread = []
+
+    def fields() -> list[str]:
+        return printed("pdfinfo", "-enc", "UTF-8", "-custom", target).splitlines()
+
+    def xmp() -> list[str]:
+        xml = printed("pdfinfo", "-meta", target)
+        return [html.unescape(text) for text in [*XML_TEXT.findall(xml), *XMP_VALUE.findall(xml)]]
+
+    def outline() -> list[str]:
+        # The outline is printed whole whatever pages are asked for, so only the first is converted. The
+        # last argument names an output that `-stdout` leaves unwritten: without it, `-` is not read.
+        xml = printed("pdftohtml", "-xml", "-i", "-stdout", "-q", "-nodrm", "-enc", "UTF-8", "-f", "1", "-l", "1",
+                      target, "outline")
+        return [html.unescape(text) for text in OUTLINE_ITEM.findall(xml.partition("<outline>")[2])]
+
+    for part, read in (("its title and author fields", fields), ("its XMP metadata", xmp), ("its outline", outline)):
+        try:
+            units += [text for text in read() if LETTER.search(text)]
+        except (OSError, subprocess.SubprocessError):
+            unread.append(part)
+    return list(dict.fromkeys(units)), unread
 
 
 def join_wrapped(lines: list[str]) -> list[str]:

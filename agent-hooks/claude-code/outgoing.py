@@ -173,6 +173,23 @@ FILE_KEYS = {"file_path", "file_paths", "files", "path", "paths", "attachment", 
 MAX_FILE = 8 * 1024 * 1024
 # git's own test of a binary: a NUL in this many bytes at the head of the file.
 TEXT_PROBE = 8192
+# A zip that is sent is opened in memory, member by member, and counts as unreadable past any of these.
+# How many zips deep inside the one sent a zip is still opened: a delivery holds an archive of data or of
+# sources, and that one at most one more; a zip that holds itself ends here.
+ZIP_DEPTH = 2
+# How many members, over every zip opened for one file: a source delivery is some hundreds of files, and
+# each PDF among them takes four runs of poppler.
+ZIP_MEMBERS = 2000
+# How many bytes the members open to, over every level and images included: room for eight files of the largest
+# size that is read alone (MAX_FILE), and a bound on the memory a small zip can take.
+ZIP_BYTES = 8 * MAX_FILE
+# How much text a zip gives the send scan: what one file read alone can (MAX_FILE). The private-document scan
+# takes about 4s a MB and stops at 120s: 8 MB took 33s, 32 MB 119s.
+ZIP_TEXT = MAX_FILE
+# How long one zip is read for: about 0.1s a PDF, and well inside the 180s the send scan is given.
+ZIP_SECONDS = 60
+NOT_TEXT = "not a text file"
+NOT_TAKEN_OUT = "its text could not be taken out"
 LOOPBACK = {"localhost", "127.0.0.1", "::1", "0.0.0.0"}
 # curl options whose value reaches the destination besides the body: a header, the user, the agent,
 # the referer, a cookie, the URL. A substitution or a variable there sends what is only known when
@@ -458,24 +475,150 @@ def send_scan_module(send_scan: Path):
 
 def file_text(path: Path, send_scan: Path) -> tuple[str | None, str]:
     """(text, why) for a file a call uploads. The text of an Office document or a PDF is taken out
-    of it. text is None when the file cannot be read as text, and why then says why."""
-    suffix = path.suffix.lower()
+    of it, with what it says where no page shows it, and a zip is opened and each file in it read in
+    the same way. text is None when the file cannot be read as text, and why then says why."""
     try:
         corpus = corpus_module(send_scan)
-        if suffix in corpus.OFFICE:
-            return "\n".join(corpus.office_sent_units(path)), ""
-        if suffix == ".pdf":
-            return "\n".join(corpus.pdf_units(path)), ""
-        if path.stat().st_size > MAX_FILE:
-            with path.open("rb") as fh:
-                binary = b"\0" in fh.read(TEXT_PROBE)
-            return None, "not a text file" if binary else f"larger than {MAX_FILE // (1024 * 1024)} MB"
-        data = path.read_bytes()
+        if path.suffix.lower() == ".zip":
+            import zipfile
+            if zipfile.is_zipfile(path):
+                return zip_text(path, corpus)
+        text, _unread = read_as(path.suffix.lower(), path, corpus)
+    except Unread as unread:
+        return None, str(unread)
     except Exception:  # noqa: BLE001 — whatever stops the reading, the file counts as unscanned
-        return None, "its text could not be taken out"
+        return None, NOT_TAKEN_OUT
+    # What no page of a PDF shows and could not be read (`_unread`) keeps the words of its pages judged.
+    return text, ""
+
+
+class Unread(Exception):
+    """Why a file, or a member of a zip, gives no text."""
+
+
+class OverLimit(Exception):
+    """A zip past one of the limits above: the whole of it counts as unreadable."""
+
+
+def read_as(suffix: str, source: Path | bytes, corpus) -> tuple[str, list[str]]:
+    """(text, unread) of one document that is not a zip, by the kind its suffix names (`source`: its
+    path, or its bytes); `unread` names the parts no page shows that could not be read. Unread when it
+    gives no text."""
+    if suffix in corpus.OFFICE:
+        import io
+        return "\n".join(corpus.office_sent_units(io.BytesIO(source) if isinstance(source, bytes) else source)), []
+    if suffix == ".pdf":
+        units, unread = corpus.pdf_sent_units(source)
+        return "\n".join(units), unread
+    if isinstance(source, bytes):
+        size, data = len(source), source
+    elif (size := source.stat().st_size) > MAX_FILE:
+        with source.open("rb") as fh:
+            data = fh.read(TEXT_PROBE)
+    else:
+        data = source.read_bytes()
     if b"\0" in data[:TEXT_PROBE]:
-        return None, "not a text file"
-    return data.decode("utf-8", "replace"), ""
+        raise Unread(NOT_TEXT)
+    if size > MAX_FILE:
+        raise Unread(f"larger than {MAX_FILE // (1024 * 1024)} MB")
+    return data.decode("utf-8", "replace"), []
+
+
+def zip_text(path: Path, corpus) -> tuple[str | None, str]:
+    """(text, why) of a zip: the names and comments in it and the text of every file, when all of them
+    give one. why counts the files that do not (NOT_TEXT alone when none of them is text, such as
+    images), and says which limit a zip is past."""
+    import time
+    seen = {"members": 0, "files": 0, "bytes": 0, "text": 0, "until": time.monotonic() + ZIP_SECONDS}
+    texts: list[str] = []
+    unread: list[str] = []
+    try:
+        read_zip(path, corpus, 0, seen, texts, unread)
+    except OverLimit as past:
+        return None, f"a zip {past}"
+    if not unread:
+        return "\n".join(texts), ""
+    if set(unread) == {NOT_TEXT}:
+        return None, NOT_TEXT
+    counted = ", ".join(f"{unread.count(why)}: {why}" for why in sorted(set(unread)))
+    return None, f"{len(unread)} of the {seen['files']} files in the zip could not be read ({counted})"
+
+
+def opened_within(infos: list, seen: dict) -> None:
+    """Count what these members of a zip open to, before any of them is read."""
+    seen["bytes"] += sum(info.file_size for info in infos)
+    if seen["bytes"] > ZIP_BYTES:
+        raise OverLimit(f"that opens to more than {ZIP_BYTES // (1024 * 1024)} MB")
+
+
+def said(text: str, seen: dict, texts: list[str]) -> None:
+    """Keep one text of a zip for the send scan."""
+    if not text:
+        return
+    seen["text"] += len(text.encode("utf-8", "replace"))
+    if seen["text"] > ZIP_TEXT:
+        raise OverLimit(f"that says more than {ZIP_TEXT // (1024 * 1024)} MB of text")
+    texts.append(text)
+
+
+def read_zip(source, corpus, depth: int, seen: dict, texts: list[str], unread: list[str]) -> None:
+    """Add to `texts` what the zip `source` says, and to `unread` why each file in it that gives no
+    text does not."""
+    import io
+    import time
+    import zipfile
+    with zipfile.ZipFile(source) as archive:
+        infos = archive.infolist()
+        seen["members"] += len(infos)
+        if seen["members"] > ZIP_MEMBERS:
+            raise OverLimit(f"of more than {ZIP_MEMBERS} files")
+        opened_within(infos, seen)
+        said(archive.comment.decode("utf-8", "replace"), seen, texts)
+        for info in infos:
+            if time.monotonic() > seen["until"]:
+                raise OverLimit(f"that takes more than {ZIP_SECONDS}s to read")
+            for text in (*member_names(info), info.comment.decode("utf-8", "replace")):
+                said(text, seen, texts)
+            if info.is_dir():
+                continue
+            seen["files"] += 1
+            suffix = Path(info.filename).suffix.lower()
+            try:
+                # bit 0: encrypted. Other methods than these two open a chunk to any size.
+                if info.flag_bits & 1 or info.compress_type not in (zipfile.ZIP_STORED, zipfile.ZIP_DEFLATED):
+                    raise Unread(NOT_TAKEN_OUT)
+                data = archive.read(info)
+                if suffix == ".zip" and zipfile.is_zipfile(io.BytesIO(data)):
+                    if depth >= ZIP_DEPTH:
+                        raise OverLimit(f"nested more than {ZIP_DEPTH} deep")
+                    read_zip(io.BytesIO(data), corpus, depth + 1, seen, texts, unread)
+                    continue
+                if suffix in corpus.OFFICE:
+                    with zipfile.ZipFile(io.BytesIO(data)) as document:
+                        opened_within(document.infolist(), seen)
+                text, hidden = read_as(suffix, data, corpus)
+                said(text, seen, texts)
+                if hidden:
+                    unread.append(NOT_TAKEN_OUT)
+            except OverLimit:
+                raise
+            except Unread as why:
+                unread.append(str(why))
+            except Exception:  # noqa: BLE001 — as for a file sent alone
+                unread.append(NOT_TAKEN_OUT)
+
+
+def member_names(info) -> list[str]:
+    """A member's name, and what its bytes say when the zip does not mark them as UTF-8: zipfile reads
+    them as cp437 then, while macOS writes UTF-8 and Windows in Japan cp932."""
+    names = [info.filename]
+    if not info.flag_bits & 0x800:
+        for encoding in ("utf-8", "cp932"):
+            try:
+                names.append(info.filename.encode("cp437").decode(encoding))
+            except UnicodeError:
+                continue
+    return list(dict.fromkeys(names))
 
 
 def tab_ids(value) -> set[str]:

@@ -137,6 +137,17 @@ reported() { [ "${status}" -eq 0 ] && [[ "${output}" == *'"decision": "block"'* 
     passed
 }
 
+@test "handed: a zip left for the operator takes the destination's word list for what it holds" {
+    local work="${H}/bundle"
+    mkdir -p "${work}"
+    mk_office_part "${work}/deck.pptx" docProps/core.xml \
+        "<cp:coreProperties><dc:title>${SENTINEL}</dc:title></cp:coreProperties>"
+    mk_zip "${H}/out/bundle.zip" "${work}"
+    after
+    reported
+    [[ "${output}" == *"file:~/out/bundle.zip"* ]]
+}
+
 @test "handed: a large file that is not text carries no words; a large text file cannot be scanned" {
     python3 -c "open('${H}/out/GoogleDrive.dmg', 'wb').write(b'\0' + b'x' * (9 * 1024 * 1024))"
     after

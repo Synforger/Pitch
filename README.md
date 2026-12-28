@@ -2443,7 +2443,16 @@ session read (`scanners/destinations/send-scan.py`, which any other entry point 
   document that is also what no page shows: the title, the author and the list of
   slide titles in its properties, comments, alternative text, the names of sheets
   and sections, links that lead outside, and the text of the documents embedded in
-  it (the workbook behind a chart). A file
+  it (the workbook behind a chart). Of a PDF that is also the fields of its
+  information dictionary (title, author, subject, keywords and what an
+  application adds), its XMP metadata and the titles of its outline, read with
+  `pdfinfo` and `pdftohtml`; a part of these that cannot be read leaves the text
+  of the pages judged alone. A `.zip` is opened in memory, nothing written to
+  disk, and each file in it is read as it would be alone, with the names and
+  comments in the zip; a zip inside it is opened too. A zip counts as
+  unscanned as a whole when a file in it gives no text, and past a limit: zips
+  nested more than 2 deep, more than 2000 files, more than 64 MB once opened,
+  more than 8 MB of text, or more than 60s of reading. A file
   whose text cannot be taken out (over 8 MB, or not text, like an image)
   cannot be scanned: it is refused once the session has read inside an area,
   or when the file itself sits inside one, and passes otherwise.
