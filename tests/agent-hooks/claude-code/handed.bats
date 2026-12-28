@@ -455,6 +455,38 @@ name|a boundary other than the one it is handed to, on line
 KINDS
 }
 
+@test "handed copies: a zip is stopped for what it keeps beside its files' text, before and after" {
+    recipients
+    local beta="${H}/org/clients/beta/handout" japanese="較正の手順は夜明けに十七回読み直す" form text said
+    local hit="a boundary other than the one it is handed to" unread="cannot be scanned"
+    printf '%s\n' "${japanese}" > "${H}/org/clients/acme/received/steps.md"
+    for form in comment store after before folder cp932; do
+        text="${ACME_TEXT}" said="${hit}"
+        case "${form}" in
+            after|before|folder) said="${unread}" ;;
+            cp932) text="${japanese}" ;;
+        esac
+        mk_zip_beside "${H}/repos/tool/${form}.zip" "${form}" "${text}"
+        bash_call "cp ${form}.zip ${beta}/"
+        denied "${said}" || { echo "before: ${form}: ${output}"; return 1; }
+    done
+    cp "${H}"/repos/tool/*.zip "${beta}/"
+    GUARD_HANDED_SETTLE_S=0 after
+    reported
+    for form in comment store after before folder cp932; do
+        [[ "${output}" == *"handout/${form}.zip"* ]] || { echo "after: ${form}: ${output}"; return 1; }
+    done
+}
+
+@test "handed copies: a folder that holds bytes is no picture, whatever a zip calls it" {
+    recipients
+    python3 -c 'import sys, zipfile
+with zipfile.ZipFile(sys.argv[1], "w") as archive:
+    archive.writestr(zipfile.ZipInfo("shot.png/"), "bytes")' "${H}/repos/tool/shots.zip"
+    bash_call "cp shots.zip ${H}/org/clients/beta/handout/"
+    denied "cannot be scanned (1 of the files in it could not be read)"
+}
+
 @test "handed copies: an edit of a file with no text is refused, with the reason" {
     recipients
     printf 'koly\0\1\2 draft' > "${H}/org/clients/beta/handout/disk.dmg"

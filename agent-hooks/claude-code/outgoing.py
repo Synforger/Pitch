@@ -187,10 +187,16 @@ ZIP_MEMBERS = 2000
 # size that is read alone (MAX_FILE), and a bound on the memory a small zip can take.
 ZIP_BYTES = 8 * MAX_FILE
 # How much text a zip gives the send scan: what one file read alone can (MAX_FILE). The private-document scan
-# takes about 4s a MB and stops at 120s: 8 MB took 33s, 32 MB 119s.
+# takes about 4s a MB and stops at 120s: 8 MB took 33s, 32 MB 119s. A reading added beside another (cp932, the
+# strings of the files macOS writes) counts too, but never stops the reading of what follows.
 ZIP_TEXT = MAX_FILE
-# How long one zip is read for: about 0.1s a PDF, and well inside the 180s the send scan is given.
+# How long one zip is read for: about 0.1s a PDF, and well inside the 180s the send scan is given and the 540s
+# the entry guard gives one call (fail_closed.DEADLINE_S).
 ZIP_SECONDS = 60
+# What separates two strings in a file macOS writes of itself: control bytes, and what a reading cannot decode.
+BETWEEN_STRINGS = re.compile("[\x00-\x08\x0b-\x1f\x7f-\x9f\ufffd]+")
+# Where a record of a `.DS_Store` goes on after the name it is kept under: a code, then the type of its value.
+STORE_RECORD = re.compile(rb"(?=[ -~]{4}(long|shor|bool|blob|type|ustr|comp|dutc))")
 # How many of the files that could not be read a refusal names; it counts the rest.
 UNREAD_SHOWN = 3
 NOT_TEXT = "not a text file"
@@ -493,6 +499,10 @@ class OverLimit(Exception):
     """A zip past one of the limits above: the whole of it counts as unreadable."""
 
 
+class OverTime(OverLimit):
+    """A zip that takes longer to read than it is given: what was read by then is still judged."""
+
+
 def file_text(path: Path, send_scan: Path) -> tuple[str | None, list[Unread]]:
     """(text, unread) for a file a call uploads. The text of an Office document or a PDF is taken out
     of it, with what it says where no page shows it, and a zip is opened and each file in it read in
@@ -523,9 +533,9 @@ def add_file(path: Path, send_scan: Path, texts: list[str], unreadable: list[tup
 
 
 def why_unread(path: Path, unread: list[Unread]) -> str:
-    """What a refusal says of `unread`: the reason alone for the file itself, else the first files
-    in it by name, and how many more there are."""
-    if [one.name for one in unread] == [str(path)]:
+    """What a refusal says of `unread`: the reason alone for the file itself (a zip as a whole
+    comes first), else the first files in it by name, and how many more there are."""
+    if unread[0].name == str(path):
         return unread[0].why
     named = ", ".join(f"{one.name} ({one.why})" for one in unread[:UNREAD_SHOWN])
     more = f" and {len(unread) - UNREAD_SHOWN} more" if len(unread) > UNREAD_SHOWN else ""
@@ -535,16 +545,18 @@ def why_unread(path: Path, unread: list[Unread]) -> str:
 def count_unread(path: Path, unread: list[Unread]) -> str:
     """why_unread with no name from inside the file: under a `copies` line a name there may be
     another area's."""
-    if [one.name for one in unread] == [str(path)]:
+    if unread[0].name == str(path):
         return unread[0].why
     return f"{len(unread)} of the files in it could not be read"
 
 
 def held_unread(judged, name: str, source: Path, landing: Path, unread: list[Unread]) -> str | None:
     """Why `source`, handed on at `landing` under a `copies` line, is refused for what of it cannot
-    be read, or None: pictures, video and sound pass, each known by its own name."""
+    be read, or None: pictures, video and sound pass, each known by its own name. A folder in a zip
+    that holds bytes is none of them, whatever it is called."""
     held = [one for one in unread
-            if judged.refuses_unread(name, landing if one.name == str(source) else Path(one.name))]
+            if one.name.endswith("/")
+            or judged.refuses_unread(name, landing if one.name == str(source) else Path(one.name))]
     return count_unread(source, held) if held else None
 
 
@@ -552,15 +564,15 @@ def parts_unread(parts: list[str]) -> str:
     return f"{', '.join(parts)} could not be read"
 
 
-def read_as(suffix: str, source: Path | bytes, corpus) -> tuple[str, list[str]]:
+def read_as(suffix: str, source: Path | bytes, corpus, until: float | None = None) -> tuple[str, list[str]]:
     """(text, parts) of one document that is not a zip, by the kind its suffix names (`source`: its
     path, or its bytes); `parts` names what no page shows and could not be read. NoText when it gives
-    no text."""
+    no text. `until` (time.monotonic) is when the reading of a PDF is given up."""
     if suffix in corpus.OFFICE:
         import io
         return "\n".join(corpus.office_sent_units(io.BytesIO(source) if isinstance(source, bytes) else source)), []
     if suffix == ".pdf":
-        units, parts = corpus.pdf_sent_units(source)
+        units, parts = corpus.pdf_sent_units(source, until)
         return "\n".join(units), parts
     if isinstance(source, bytes):
         size, data = len(source), source
@@ -578,16 +590,32 @@ def read_as(suffix: str, source: Path | bytes, corpus) -> tuple[str, list[str]]:
 
 def zip_text(path: Path, corpus) -> tuple[str | None, list[Unread]]:
     """(text, unread) of a zip: the names and comments in it and the text of every file that gives
-    one, and the files that do not. A zip past a limit is one unread thing as a whole."""
+    one, and the files that do not. A zip past a limit, or with bytes outside its structure, is one
+    unread thing as a whole; what was read of it in time, or beside those bytes, is still in text."""
     import time
-    seen = {"members": 0, "bytes": 0, "text": 0, "until": time.monotonic() + ZIP_SECONDS}
+    # `text` counts the first reading of everything, `added` the readings beside those; `whole` says why
+    # the zip as a whole is unread when the reading of it goes on.
+    seen = {"members": 0, "bytes": 0, "text": 0, "added": 0, "whole": None, "until": time.monotonic() + ZIP_SECONDS}
     texts: list[str] = []
     unread: list[Unread] = []
     try:
         read_zip(path, corpus, "", 0, seen, texts, unread)
+        in_time(seen)   # the reading of the last file counts too
+    except OverTime as past:
+        seen["whole"] = str(past)
     except OverLimit as past:
         return None, [Unread(str(path), f"a zip {past}", False)]
+    if seen["whole"]:
+        # ahead of its files, which stay listed: under a `copies` line each is held by its own name
+        unread.insert(0, Unread(str(path), f"a zip {seen['whole']}", False))
     return "\n".join(texts), unread
+
+
+def in_time(seen: dict) -> None:
+    """Stop the reading of a zip that has taken its time."""
+    import time
+    if time.monotonic() > seen["until"]:
+        raise OverTime(f"that takes more than {ZIP_SECONDS}s to read")
 
 
 def opened_within(infos: list, seen: dict) -> None:
@@ -597,21 +625,51 @@ def opened_within(infos: list, seen: dict) -> None:
         raise OverLimit(f"that opens to more than {ZIP_BYTES // (1024 * 1024)} MB")
 
 
-def said(text: str, seen: dict, texts: list[str]) -> None:
-    """Keep one text of a zip for the send scan."""
+def said(text: str, seen: dict, texts: list[str], *, added: bool = False) -> None:
+    """Keep one text of a zip for the send scan. `added`: a reading beside another one, which is dropped
+    when the text limit has no room for it, and leaves the zip unread as a whole."""
     if not text:
         return
-    seen["text"] += len(text.encode("utf-8", "replace"))
+    text = text.replace("\0", "\n")   # a NUL would have the word lists read the whole payload as a binary
+    size = len(text.encode("utf-8", "replace"))
+    seen["added" if added else "text"] += size
+    too_much = f"that says more than {ZIP_TEXT // (1024 * 1024)} MB of text"
     if seen["text"] > ZIP_TEXT:
-        raise OverLimit(f"that says more than {ZIP_TEXT // (1024 * 1024)} MB of text")
+        raise OverLimit(too_much)
+    if seen["text"] + seen["added"] > ZIP_TEXT:
+        seen["whole"] = too_much
+        if added:
+            seen["added"] -= size
+            return
     texts.append(text)
+
+
+def cp932_reading(data: bytes) -> str:
+    """The bytes read as cp932, as Windows in Japan writes a text, when they are not UTF-8; else nothing."""
+    try:
+        data.decode("utf-8")
+    except UnicodeError:
+        try:
+            return data.decode("cp932")
+        except UnicodeError:
+            pass
+    return ""
+
+
+def outside_entries(archive) -> bool:
+    """Whether an open zip holds bytes before its first entry, or after its end record and comment, which
+    no reading of its entries reaches."""
+    first = min((info.header_offset for info in archive.infolist()), default=archive.start_dir)
+    comment = len(archive.comment).to_bytes(2, "little") + archive.comment
+    archive.fp.seek(-(20 + len(comment)), 2)
+    record = archive.fp.read()
+    return first != 0 or record[:4] != b"PK\x05\x06" or record[20:] != comment
 
 
 def read_zip(source, corpus, inside: str, depth: int, seen: dict, texts: list[str], unread: list[Unread]) -> None:
     """Add to `texts` what the zip `source` says, and to `unread` what of its files cannot be read,
     each named by its path from the zip that is sent (`inside`: the path of `source` there)."""
     import io
-    import time
     import zipfile
     with zipfile.ZipFile(source) as archive:
         infos = archive.infolist()
@@ -619,17 +677,23 @@ def read_zip(source, corpus, inside: str, depth: int, seen: dict, texts: list[st
         if seen["members"] > ZIP_MEMBERS:
             raise OverLimit(f"of more than {ZIP_MEMBERS} files")
         opened_within(infos, seen)
+        if outside_entries(archive):
+            seen["whole"] = "with bytes outside its structure"
         said(archive.comment.decode("utf-8", "replace"), seen, texts)
+        said(cp932_reading(archive.comment), seen, texts, added=True)
         for info in infos:
-            if time.monotonic() > seen["until"]:
-                raise OverLimit(f"that takes more than {ZIP_SECONDS}s to read")
+            in_time(seen)
             names = member_names(info)
             for text in (*names, info.comment.decode("utf-8", "replace")):
                 said(text, seen, texts)
-            if info.is_dir():
-                continue
+            said(cp932_reading(info.comment), seen, texts, added=True)
             # the second reading of an unmarked name is the one its writer meant
             name = inside + names[min(1, len(names) - 1)]
+            if info.is_dir():
+                # a folder holds nothing: an empty deflate stream takes two bytes
+                if info.file_size or info.compress_size > 2:
+                    unread.append(Unread(name, "a folder that holds bytes", False))
+                continue
             suffix = Path(info.filename).suffix.lower()
             try:
                 # bit 0: encrypted. Other methods than these two open a chunk to any size.
@@ -637,6 +701,8 @@ def read_zip(source, corpus, inside: str, depth: int, seen: dict, texts: list[st
                     raise NoText(NOT_TAKEN_OUT)
                 data = archive.read(info)
                 if written_by_macos(info.filename, data):
+                    for text in written_strings(data):
+                        said(text, seen, texts, added=True)
                     continue
                 if suffix == ".zip" and zipfile.is_zipfile(io.BytesIO(data)):
                     if depth >= ZIP_DEPTH:
@@ -646,8 +712,10 @@ def read_zip(source, corpus, inside: str, depth: int, seen: dict, texts: list[st
                 if suffix in corpus.OFFICE:
                     with zipfile.ZipFile(io.BytesIO(data)) as document:
                         opened_within(document.infolist(), seen)
-                text, parts = read_as(suffix, data, corpus)
+                text, parts = read_as(suffix, data, corpus, seen["until"])
                 said(text, seen, texts)
+                if suffix not in corpus.OFFICE and suffix != ".pdf":
+                    said(cp932_reading(data), seen, texts, added=True)
                 if parts:
                     unread.append(Unread(name, parts_unread(parts), False))
             except OverLimit:
@@ -659,12 +727,75 @@ def read_zip(source, corpus, inside: str, depth: int, seen: dict, texts: list[st
 
 
 def written_by_macos(member: str, data: bytes) -> bool:
-    """Whether a file in a zip is one macOS writes of itself, which holds nobody's words: a folder's
-    `.DS_Store`, or the `._` file that keeps another's attributes (AppleDouble). Told by the name and
-    the first bytes together, so that no other file passes for one."""
+    """Whether a file in a zip is one macOS writes of itself: a folder's `.DS_Store`, or the `._` file
+    that keeps another's attributes (AppleDouble). It is no text, and its strings are read
+    (written_strings). Told by the name and the first bytes together, so that no other file passes for one."""
     base = member.rsplit("/", 1)[-1]
     return (base == ".DS_Store" and data.startswith(b"\0\0\0\1Bud1")) or (
         base.startswith("._") and data.startswith(b"\0\x05\x16\x07"))
+
+
+def written_strings(data: bytes) -> list[str]:
+    """The strings of a file macOS writes of itself: what its bytes say read as UTF-8 and as UTF-16BE from
+    an even and from an odd offset, and each name and attribute read from where the format puts it, since a
+    length or a type lying against one would join it to the word next to it."""
+    readings = [data.decode("utf-8", "replace"), data.decode("utf-16-be", "replace"),
+                data[1:].decode("utf-16-be", "replace")]
+    readings += store_strings(data) if data[4:8] == b"Bud1" else attribute_strings(data)
+    return list(dict.fromkeys("\n".join(filter(None, BETWEEN_STRINGS.split(reading))) for reading in readings))
+
+
+def store_strings(data: bytes) -> list[str]:
+    """The name each record of a `.DS_Store` is kept under (a 4-byte count of characters, then UTF-16BE),
+    also of a file that is gone, and the text of a record that holds one (`ustr`: a Finder comment)."""
+    found = []
+    for record in STORE_RECORD.finditer(data):
+        end = record.start()
+        for count in range(1, 256):
+            start = end - 2 * count
+            if start >= 4 and data[start - 4:start] == count.to_bytes(4, "big"):
+                found.append(data[start:end].decode("utf-16-be", "replace"))
+                break
+        if record[1] == b"ustr":
+            length = 2 * int.from_bytes(data[end + 8:end + 12], "big")
+            found.append(data[end + 12:end + 12 + length].decode("utf-16-be", "replace"))
+    return found
+
+
+def attribute_strings(data: bytes) -> list[str]:
+    """Each extended attribute a `._` file keeps, read from the table that says where it lies (`ATTR`): the
+    text of a comment, and every string of a binary property list, such as where a download came from."""
+    found: list[str] = []
+    if (table := data.find(b"ATTR")) < 0:
+        return found
+    entry = table + 36
+    for _ in range(int.from_bytes(data[table + 34:table + 36], "big")):
+        if entry + 11 > len(data):
+            break
+        offset = int.from_bytes(data[entry:entry + 4], "big")
+        value = data[offset:offset + int.from_bytes(data[entry + 4:entry + 8], "big")]
+        found += plist_strings(value) if value.startswith(b"bplist00") else [value.decode("utf-8", "replace")]
+        entry += (11 + data[entry + 10] + 3) & ~3   # entries start on 4 bytes
+    return found
+
+
+def plist_strings(value: bytes) -> list[str]:
+    """Every string of a binary property list; none when it does not read as one."""
+    import plistlib
+    try:
+        pending = [plistlib.loads(value)]
+    except Exception:  # noqa: BLE001 — its bytes are read as they lie either way
+        return []
+    found: list[str] = []
+    met: set[int] = set()
+    while pending:
+        item = pending.pop()
+        if isinstance(item, str):
+            found.append(item)
+        elif isinstance(item, (dict, list)) and id(item) not in met:
+            met.add(id(item))
+            pending += [*item.keys(), *item.values()] if isinstance(item, dict) else item
+    return found
 
 
 def member_names(info) -> list[str]:

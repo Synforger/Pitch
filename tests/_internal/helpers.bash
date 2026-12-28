@@ -235,6 +235,60 @@ mk_zip() {
     ( cd "$2" && zip -q -r "$1" . )
 }
 
+# mk_zip_beside <zip> <form> <text> — a zip of a note that also keeps <text> where no member's text
+# holds it, or holds it in another encoding. The forms built of the files macOS writes of itself
+# (`._`, `.DS_Store`) are laid out byte by byte, so that they are made on any machine.
+#   comment  a Finder comment in a `._` file         url / wideurl  where a download came from, in the
+#   store    the name of a file in a `.DS_Store`                    binary list's ASCII or UTF-16BE
+#   after / before  bytes after or before the zip    folder         a `notes/` entry that holds bytes
+#   cp932    a csv written as cp932
+mk_zip_beside() {
+    python3 - "$@" <<'PY'
+import plistlib, struct, sys, zipfile
+
+path, form, text = sys.argv[1:]
+
+
+def apple_double(attributes):
+    names = [name.encode() + b"\0" for name, _ in attributes]
+    start = 120 + sum((11 + len(name) + 3) & ~3 for name in names)
+    entries, values = b"", b""
+    for name, (_, value) in zip(names, attributes):
+        entry = struct.pack(">IIHB", start + len(values), len(value), 0, len(name)) + name
+        entries += entry + bytes(-len(entry) % 4)
+        values += value
+    total = start + len(values)
+    head = struct.pack(">II16sHIIIIII", 0x00051607, 0x00020000, b"Mac OS X        ", 2, 9, 50, total - 50, 2, total, 0)
+    head += bytes(34) + b"ATTR" + struct.pack(">IIII12xHH", 0, total, start, len(values), 0, len(attributes))
+    return head + entries + values
+
+
+def came_from(url):
+    return apple_double([("com.apple.metadata:kMDItemWhereFroms",
+                          plistlib.dumps([url, ""], fmt=plistlib.FMT_BINARY))])
+
+
+members = {
+    "comment": ("__MACOSX/._note.txt", lambda: apple_double([
+        ("com.apple.metadata:kMDItemFinderComment", text.encode()), ("com.apple.quarantine", b"0083;0;Browser;")])),
+    "url": ("__MACOSX/._note.txt", lambda: came_from(f"https://files.example.org/?q={text}")),
+    "wideurl": ("__MACOSX/._note.txt", lambda: came_from(f"https://files.example.org/é?q={text}")),
+    "store": (".DS_Store", lambda: b"\0\0\0\1Bud1" + bytes(24) + struct.pack(">I", len(text))
+              + text.encode("utf-16-be") + b"Ilocblob" + struct.pack(">I", 16) + bytes(16)),
+    "folder": ("notes/", lambda: text.encode()),
+    "cp932": ("data.csv", lambda: text.encode("cp932")),
+}
+with zipfile.ZipFile(path, "w") as archive:
+    archive.writestr("note.txt", "a note of my own\n")
+    if form in members:
+        name, data = members[form]
+        archive.writestr(zipfile.ZipInfo(name), data())
+if form in ("after", "before"):
+    zipped = open(path, "rb").read()
+    open(path, "wb").write(zipped + text.encode() if form == "after" else text.encode() + b"\n" + zipped)
+PY
+}
+
 # Install a fake `gh` on PATH. Every GitHub call is clean except the
 # issue-comments endpoint, which echoes $STUB_SENTINEL — this proves the
 # audit actually queries and scans repos/<r>/issues/comments.

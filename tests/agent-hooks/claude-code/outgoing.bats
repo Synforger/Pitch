@@ -477,6 +477,125 @@ PARTS
     passed
 }
 
+@test "outgoing: what the files macOS writes of itself keep in a zip is scanned" {
+    local bundle="${H}/repos/tool/beside.zip" form
+    for form in comment url wideurl store; do
+        mk_zip_beside "${bundle}" "${form}" "${CLIENT_TEXT}"
+        upload "${bundle}"
+        denied || { echo "passed: ${form}"; return 1; }
+        [[ "${output}" != *"cannot be scanned"* ]] || { echo "not read: ${form}: ${output}"; return 1; }
+    done
+}
+
+@test "outgoing: a zip with bytes outside its structure, or a folder that holds some, counts as unread" {
+    local bundle="${H}/repos/tool/beside.zip" form said
+    read_client
+    while IFS='|' read -r form said; do
+        mk_zip_beside "${bundle}" "${form}" "${CLIENT_TEXT}"
+        upload "${bundle}"
+        denied || { echo "passed: ${form}"; return 1; }
+        [[ "${output}" == *"cannot be scanned (${said}"* ]] || { echo "${form}: ${output}"; return 1; }
+    done <<'FORMS'
+after|a zip with bytes outside its structure)
+before|a zip with bytes outside its structure)
+folder|1 of the files in it could not be read: notes/ (a folder that holds bytes))
+FORMS
+}
+
+@test "outgoing: the files of a zip with bytes outside it are still judged" {
+    local bundle="${H}/repos/tool/beside.zip" work="${H}/inner" form
+    mkdir -p "${work}" && printf '%s\n' "${CLIENT_TEXT}" > "${work}/data.csv"
+    for form in after nested; do
+        mk_zip "${bundle}" "${work}"
+        if [ "${form}" = after ]; then
+            printf 'tail\n' >> "${bundle}"
+        else
+            printf 'tail\n' >> "${bundle}" && mkdir -p "${H}/outer" && mv "${bundle}" "${H}/outer/in.zip"
+            mk_zip "${bundle}" "${H}/outer"
+        fi
+        upload "${bundle}"
+        denied || { echo "passed: ${form}"; return 1; }
+        [[ "${output}" != *"cannot be scanned"* ]] || { echo "not read: ${form}: ${output}"; return 1; }
+    done
+}
+
+@test "outgoing: a zip's text that is not UTF-8 is read as cp932 too" {
+    local bundle="${H}/repos/tool/beside.zip" japanese="較正の手順は夜明けに十七回読み直す"
+    printf '%s\n' "${japanese}" > "${H}/org/clients/acme/received/steps.md"
+    mk_zip_beside "${bundle}" cp932 "${japanese}"
+    upload "${bundle}"
+    denied
+    mk_zip_beside "${bundle}" cp932 "今日の天気はよく晴れて散歩に向いた一日になりそうです"
+    read_client
+    upload "${bundle}"
+    passed
+}
+
+@test "outgoing: a zip ditto makes is read with the attributes it carries" {
+    command -v ditto >/dev/null || skip "ditto is not installed"
+    local bundle="${H}/repos/tool/ditto.zip" work="${H}/ditto"
+    mkdir -p "${work}" && printf 'a note of my own\n' > "${work}/note.txt"
+    xattr -w com.apple.metadata:kMDItemFinderComment "words of my own" "${work}/note.txt"
+    ditto -c -k --sequesterRsrc "${work}" "${bundle}"
+    read_client
+    upload "${bundle}"
+    passed
+    xattr -w com.apple.metadata:kMDItemFinderComment "${CLIENT_TEXT}" "${work}/note.txt"
+    ditto -c -k --sequesterRsrc "${work}" "${bundle}"
+    upload "${bundle}"
+    denied
+}
+
+@test "outgoing: the strings of macOS's own files in a zip are read up to where each ends" {
+    python3 - "${GUARD_ROOT}" <<'PY'
+import re, struct, sys
+sys.path[:0] = [sys.argv[1] + "/agent-hooks/claude-code", sys.argv[1] + "/_common"]
+import outgoing
+
+def stands(word, data):
+    return any(re.search(rf"\b{word}\b", text) for text in outgoing.written_strings(data))
+
+# a name of 65 characters, whose count is the letter A, before a record's code
+name = "zorvex " + "x" * 58
+store = b"\0\0\0\1Bud1" + bytes(24) + struct.pack(">I", len(name)) + name.encode("utf-16-be") + b"Ilocblob"
+assert stands("zorvex", store), "a name in a .DS_Store"
+# UTF-16BE where no format says so, from an even and from an odd offset
+for pad in (b"", b"\x01"):
+    assert stands("zorvex", b"\0\5\26\7" + pad + " zorvex ".encode("utf-16-be")), pad
+PY
+}
+
+@test "outgoing: a zip read past its time, or past its text with the added readings, keeps what was read" {
+    local bin="${BATS_TEST_TMPDIR}/slow"
+    mkdir -p "${bin}" && printf '#!/bin/sh\nexec sleep 30\n' > "${bin}/pdftotext" && chmod +x "${bin}/pdftotext"
+    PATH="${bin}:${PATH}" python3 - "${GUARD_ROOT}" "${BATS_TEST_TMPDIR}" <<'PY'
+import sys, time, zipfile
+from pathlib import Path
+root, tmp = Path(sys.argv[1]), Path(sys.argv[2])
+sys.path[:0] = [str(root / "agent-hooks/claude-code"), str(root / "_common")]
+import outgoing
+scan = root / "scanners/destinations/send-scan.py"
+
+def judged(members):
+    with zipfile.ZipFile(tmp / "a.zip", "w") as archive:
+        for name, data in members:
+            archive.writestr(name, data)
+    text, unread = outgoing.file_text(tmp / "a.zip", scan)
+    return text or "", [one.why for one in unread]
+
+# the last file is the slow one: nothing but the check after it can tell
+outgoing.ZIP_SECONDS, started = 1, time.monotonic()
+text, why = judged([("note.txt", "zorvex"), ("slow.pdf", "%PDF-1.4")])
+assert time.monotonic() - started < 10, "the PDF was not cut off"
+assert "zorvex" in text and why[0] == "a zip that takes more than 1s to read", (text, why)
+
+# 80 characters as they are; the cp932 reading added to them has no room, and the next file is still read
+outgoing.ZIP_SECONDS, outgoing.ZIP_TEXT = 60, 200
+text, why = judged([("ja.csv", ("較" * 40).encode("cp932")), ("note.txt", "zorvex")])
+assert "zorvex" in text and "較" not in text and why[0].startswith("a zip that says more than"), (text, why)
+PY
+}
+
 @test "outgoing: a member's name is read as UTF-8 and as cp932 when the zip does not say which" {
     local bundle="${H}/repos/tool/names.zip" japanese="較正の手順は夜明けに十七回読み直す" encoding
     printf '%s\n' "${japanese}" > "${H}/org/clients/acme/received/names.md"

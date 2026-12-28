@@ -1368,7 +1368,7 @@ def office_sent_units(source, depth: int = 0) -> list[str]:
     return list(dict.fromkeys(units))
 
 
-def pdf_sent_units(source) -> tuple[list[str], list[str]]:
+def pdf_sent_units(source, until: float | None = None) -> tuple[list[str], list[str]]:
     """(units, unread) of a PDF that is sent (`source`: its path, or its bytes, which reach poppler on its
     standard input): the words of its pages, as pdf_units reads them, and what no page shows -- the fields of
     its information dictionary (title, author, subject, keywords, what an application adds), its XMP
@@ -1376,13 +1376,15 @@ def pdf_sent_units(source) -> tuple[list[str], list[str]]:
     is among the words of the page; no poppler tool prints what another kind of annotation holds.
 
     Pages that cannot be read raise, as in pdf_units. A part no page shows that cannot be read is named in
-    `unread`, and everything else is still in `units`. An area's own documents are printed by pdf_units alone,
-    for the reason office_units stands beside office_sent_units."""
+    `unread`, and everything else is still in `units`. A run of poppler gets no longer than is left until
+    `until` (time.monotonic), and one that does not end in it is one that cannot be read. An area's own
+    documents are printed by pdf_units alone, for the reason office_units stands beside office_sent_units."""
     data = source if isinstance(source, bytes) else None
     target = "-" if data is not None else str(source)
 
     def printed(*command: str) -> str:
-        run = subprocess.run(command, input=data, capture_output=True, timeout=PDF_TIMEOUT)
+        left = PDF_TIMEOUT if until is None else max(min(PDF_TIMEOUT, until - time.monotonic()), 0)
+        run = subprocess.run(command, input=data, capture_output=True, timeout=left)
         if run.returncode != 0:
             said = pdf_error(run.stderr.decode("utf-8", "replace"))
             raise OSError(f"{command[0]} exited {run.returncode}" + (f": {said}" if said else ""))
