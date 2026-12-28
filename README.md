@@ -1199,8 +1199,13 @@ step earlier, before each tool call, from the same `areas.txt`:
   read: what an installed package walks, and code of another language.
 
   A glob names the first 64 files it matches; one that matches more, in a command or
-  in code, also reads everything under the folder it starts in (`~/a` for
-  `~/a/*/*.md`). A pattern globbed from the home folder in code
+  in code, also reads everything under the folders its names match, followed on the
+  disk one level after another as long as there are 64 of them or fewer
+  (`~/.claude/projects/-a` for `~/.claude*/projects/*a/*.jsonl`), and what the
+  symlinks it matches lead to. Where its names cannot be followed so (`**`, `..`, a
+  `[…]` or another sign of a shell's patterns, more than 20,000 entries or 64
+  symlinks on its way), it reads everything under the folder before its first glob
+  character (`~`). A pattern globbed from the home folder in code
   (`Path.home().glob("*/a.md")`) is such a glob.
 
   A session connected to an editor is handed files with no tool call: the lines the

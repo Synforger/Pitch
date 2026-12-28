@@ -158,6 +158,7 @@ from fresh_folders import FRESH_FOLDER_NAME, leaves_fresh_folder  # noqa: E402
 import force_push  # noqa: E402
 import git_settings_files  # noqa: E402
 import given_variables  # noqa: E402
+import glob_starts  # noqa: E402
 import guard_places  # noqa: E402
 import ide_attachments  # noqa: E402
 import listed_names  # noqa: E402
@@ -1853,16 +1854,25 @@ def overflows(pattern: str) -> bool:
 
 def globs_past_looking(command: str, cwd: str) -> list[tuple[str, Path]]:
     """Each glob that matches more files than are looked at (GLOB_MATCHES), of those a command
-    names and those its Python code globs by (walked_reads), with the folder it starts in
-    (code_walks.fixed_front)."""
-    named = [(name, real(code_walks.fixed_front(name))) for name in names_of(command, cwd) if overflows(name)]
+    names and those its Python code globs by (walked_reads), once with each folder it reads under
+    (read_under)."""
+    named = [(name, start) for name in names_of(command, cwd) if overflows(name)
+             for start in read_under(name, real(code_walks.fixed_front(name)))]
     return [*named, *walked_reads(command, cwd).overflowing]
 
 
+def read_under(pattern: str, front: Path) -> list[Path]:
+    """What an absolute glob that matches more files than are looked at reads under: the folders its names
+    match and what the links among them lead to (glob_starts), or `front`, the folder it starts in, where
+    they cannot be told."""
+    found = glob_starts.starts(pattern)
+    return [front] if found is None else [resolved(Path(path)) for path in found]
+
+
 def overflowing_globs(command: str, cwd: str) -> list[tuple[Path, list[str]]]:
-    """The folder each of those globs starts in, shaped as recursive_reads gives folders: what lies
+    """The folders those globs read under, shaped as recursive_reads gives folders: what lies
     past the files looked at is read too, so for the areas and the conversation records everything
-    under that folder counts. The files closed to every session are compared with the glob itself
+    under them counts. The files closed to every session are compared with the glob itself
     (command_reaches_closed)."""
     return [(front, []) for front in dict.fromkeys(front for _, front in globs_past_looking(command, cwd))]
 
@@ -1870,8 +1880,8 @@ def overflowing_globs(command: str, cwd: str) -> list[tuple[Path, list[str]]]:
 def record_areas(tool: str, args: dict, cwd: str) -> set[str]:
     """The areas the sessions read inside whose conversation records this call reads (records):
     a record named, or matched by a glob of the code (walked_reads), or every record under a folder
-    read recursively (recursive_reads, walked_reads) or under the start of a glob that matches too
-    much to look at (overflowing_globs)."""
+    read recursively (recursive_reads, walked_reads) or under what a glob that matches too much to
+    look at reads under (overflowing_globs)."""
     homes = {Path.home(), real(Path.home())}
     files: list[Path] = []
     folders: list[Path] = []
@@ -3966,8 +3976,8 @@ def bash_marks(command: str, cwd: str, areas) -> list[Path]:
     """What a Bash command reads from: its folder always, the area paths it names unless
     it only checks them or only moves them within their areas (moves_within_areas), the files the
     globs of its Python code match (walked_reads), and each folder it reads every file under -- a
-    recursive read, a walk of its Python code, the start of a glob that matches too much to look at
-    (overflowing_globs) -- with the roots of the areas inside it."""
+    recursive read, a walk of its Python code, what a glob that matches too much to look at reads
+    under (overflowing_globs) -- with the roots of the areas inside it."""
     only_written = path_only(command) or moves_within_areas(command, cwd, areas)
     named = [] if only_written else mentioned_paths(command, areas, cwd)
     walked = walked_reads(command, cwd)
@@ -4737,7 +4747,7 @@ UNDER_HOME = re.compile(r"(?:~|\$HOME|\$\{HOME\})/+(?!\.\.?(?:/|\s|$))(?=[^/\s])
 class WalkedReads(NamedTuple):
     """What the Python code a command runs reads by walking and globbing: the folders it reads every
     file under, shaped as recursive_reads gives them (nothing left out), the files its globs match,
-    and the globs that match more than are looked at, each with the folder it starts in."""
+    and the globs that match more than are looked at, once with each folder they read under."""
 
     folders: tuple[tuple[Path, list[str]], ...]
     files: tuple[Path, ...]
@@ -4780,10 +4790,10 @@ def walked_reads(command: str, cwd: str) -> WalkedReads:
             folders += [] if walk.complete else [path for path in matched if os.path.isdir(path)]
             front = code_walks.fixed_front(pattern)
             if overflows(spelled) and not left_out(front, source):
-                overflowing.append((spelled, real(front, here)))
+                overflowing += [(spelled, start) for start in read_under(spelled, real(front, here))]
         if walk.follows:
-            # The start of a glob past what is looked at is read as it was, for what its links lead to.
-            started = [front for _, front in overflowing[overflowing_before:]]
+            # What a glob past what is looked at reads under is read as it was, for what its links lead to.
+            started = [start for _, start in overflowing[overflowing_before:] if start.is_dir()]
             folders += [real(each) for folder in [*folders[before:], *started]
                         for each in followed_links.targets(folder)]
     return WalkedReads(tuple((folder, []) for folder in dict.fromkeys(folders)), tuple(dict.fromkeys(files)),
