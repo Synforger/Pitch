@@ -265,6 +265,64 @@ ${text}"
     passed
 }
 
+# --- what is nobody's own, and a file that lies in two areas ----------------------------------------
+
+@test "intake: a document a _not-own line covers is compared with, however it is put into the box" {
+    boxes 'company ~/org/intake' '_not-own */received/*'
+    reads s1 "${A}/received/notes.md"
+    local command CWD="${A}"
+    for command in "cp received/notes.md ${BOX}/" "mv received/notes.md ${BOX}/got.md" \
+        "rsync received/notes.md ${BOX}/"; do
+        shell s1 "${command}"
+        denied "other than the one it is handed to" || { echo "${command}: ${output}"; return 1; }
+    done
+    write s1 "${BOX}/got.md" "${A_TEXT}"
+    denied "other than the one it is handed to"
+    # a file of the same area in a folder no line covers is its own
+    shell s1 "cp made/page.md ${BOX}/"
+    passed
+    cp "${A}/received/notes.md" "${BOX}/got.md"
+    after s1
+    reported
+    [[ "${output}" == *"file:~/org/intake/got.md"* ]]
+}
+
+@test "intake: a file that says the same as a _not-own document is compared with every document" {
+    boxes 'company ~/org/intake' '_not-own received/*'     # spelled from the folder of the area
+    reads s1 "${A}/received/notes.md"
+    local CWD="${A}"
+    cp "${A}/made/page.md" "${A}/received/page.md"
+    shell s1 "cp made/page.md ${BOX}/"
+    denied "other than the one it is handed to"
+    write s1 "${BOX}/page.md" "${A_PAGE}"
+    denied "other than the one it is handed to"
+}
+
+@test "intake: a document two areas hold is compared with, and so is one the source's area does not hold" {
+    reads s1 "${A}/received/notes.md"
+    local CWD="${A}"
+    mkdir -p "${B}/made"
+    cp "${A}/made/page.md" "${B}/made/page.md"
+    shell s1 "cp made/page.md ${BOX}/"
+    denied "other than the one it is handed to"
+    write s1 "${BOX}/page.md" "${A_PAGE}"
+    denied "other than the one it is handed to"
+    cp "${A}/made/page.md" "${BOX}/page.md"
+    after s1
+    reported
+    rm "${B}/made/page.md" "${BOX}/page.md"
+    shell s1 "cp made/page.md ${BOX}/"
+    passed
+    # the same file taken from the company's own folder: its area holds nothing to leave out
+    cp "${A}/made/page.md" "${COMMON}/page.md"
+    shell s1 "cp ${COMMON}/page.md ${BOX}/"
+    denied "other than the one it is handed to"
+    # a rename inside the box takes its source from the company's own folder too
+    cp "${A}/made/page.md" "${BOX}/page.md"
+    shell s1 "mv ${BOX}/page.md ${BOX}/renamed.md"
+    denied "other than the one it is handed to"
+}
+
 # --- the table ---------------------------------------------------------------------------------------
 
 # broken <why> — every call is refused and says why, a Read or an Edit of the table passes.
@@ -276,30 +334,88 @@ broken() {
     passed
 }
 
-@test "intake: a line that is not a box of its boundary alone refuses every call" {
+@test "intake: a line of neither form refuses every call" {
     boxes 'company org/intake'
     broken "intake.txt:2 is not"
     boxes 'company'
     broken "intake.txt:2 is not"
-    mkdir -p "${A}/box"
-    boxes "company ${A}/box"
-    broken "is not a folder of company alone"
-    boxes 'nosuch ~/org/intake'
-    broken "is not a folder of nosuch alone"
-    boxes "company ${H}/scratch"
-    broken "is not a folder of company alone"
+    boxes '_not-own'
+    broken "intake.txt:2 is not"
+    boxes '_not-own file:~/org/*'
+    broken "intake.txt:2 is not"
+    boxes '_notown ~/org/intake'
+    broken "intake.txt:2 is not"
 }
 
-@test "intake: a box whose files no copies line would compare refuses every call" {
-    destinations 'file:~/org/handout/* @here copies'
-    broken "what goes in would not be compared"
-    destinations 'file:~/org/intake/* company'
-    broken "what goes in would not be compared"
+# shut <why> — the box of line 2 takes nothing: a session that read a client writes neither the common folder
+# nor the box and is told the line and why; a call that writes neither, and one of a session that read the
+# company alone, pass.
+shut() {
+    shell s1 "ls"
+    passed || { echo "ls: ${output}"; return 1; }
+    write s0 "${COMMON}/new.txt"
+    passed || { echo "company: ${output}"; return 1; }
+    write s0 "${BOX}/new.txt"
+    passed
+    write s1 "${COMMON}/new.txt"
+    denied "A box is shut: ${GUARD_CONFIG_DIR}/intake.txt:2 takes nothing: $1" || { echo "${output}"; return 1; }
+    [[ "${output}" != *"Or put it into"* ]]
+    write s1 "${A}/made/new.txt"
+    passed
+}
+
+@test "intake: a box no copies line would compare is shut, and only it" {
+    reads s1 "${A}/received/notes.md"
+    local lines
+    for lines in 'file:~/org/handout/* @here copies' 'file:~/org/intake/* company' 'file:~/org/intake/* a copies'; do
+        destinations "${lines}"
+        shut "no \`file:" || return 1
+        write s1 "${BOX}/new.txt"
+        denied "A box is shut" || { echo "${lines}: ${output}"; return 1; }
+    done
     # a line that stands before the copies line and takes the box's files
     destinations 'file:~/org/* company' 'file:~/org/intake/* @here copies'
-    broken "what goes in would not be compared"
-    destinations 'file:~/org/intake/* a copies'
-    broken "what goes in would not be compared"
+    shut "no \`file:"
+}
+
+@test "intake: a box outside its boundary alone is shut, without naming the folder" {
+    reads s1 "${A}/received/notes.md"
+    mkdir -p "${B}/box" "${A}/box"
+    boxes "company ${B}/box"
+    shut "its folder does not lie in company alone"
+    [[ "${output}" != *"clients/b"* ]]
+    boxes "company ${A}/box"
+    shut "its folder does not lie in company alone"
+    write s1 "${A}/box/new.txt"
+    denied "A box is shut"
+    boxes "company ${H}/scratch"
+    shut "its folder does not lie in company alone"
+    write s1 "${H}/scratch/new.txt"
+    denied "A box is shut"
+}
+
+@test "intake: a shut box beside one that takes files leaves that one open" {
+    mkdir -p "${H}/org/second"
+    boxes "company ${H}/org/second" 'company ~/org/intake'
+    reads s1 "${A}/received/notes.md"
+    write s1 "${COMMON}/new.txt"
+    denied "Or put it into ${BOX}: what goes in there is compared with the private documents. A box is shut:"
+    write s1 "${BOX}/new.txt" "a line of my own"
+    passed
+    write s1 "${H}/org/second/new.txt" "a line of my own"
+    denied "A box is shut"
+}
+
+@test "intake: a line for a boundary areas.txt does not have changes nothing, and --settings names unused lines" {
+    reads s1 "${A}/received/notes.md"
+    boxes 'nosuch ~/org/intake'
+    writes_common s1 passed
+    run python3 "${GUARD_ROOT}/scanners/corpus/corpus-scan.py" --settings
+    [[ "${output}" == *"not read: ${GUARD_CONFIG_DIR}/intake.txt:2 takes nothing: areas.txt has no boundary nosuch"* ]]
+    boxes "company ${B}/nothing" 'company ~/org/intake'
+    run python3 "${GUARD_ROOT}/scanners/corpus/corpus-scan.py" --settings
+    [[ "${output}" == *"intake.txt:2 takes nothing: its folder does not lie in company alone"* ]]
+    [[ "${output}" != *"intake.txt:3"* && "${output}" != *"clients/b"* ]]
 }
 
 @test "intake: the table is the guard's setting, so an agent that read a client does not write it" {

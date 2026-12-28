@@ -546,18 +546,47 @@ def documents(name: str, place: str, dest_area: str, payload: Path, env: dict, r
     return 0, ""
 
 
-def goes_into_box(name: str, boundary: str) -> bool:
-    """Whether the file `name` lies in an intake box of `boundary` (intake.txt). False for a table that
-    cannot be used: nothing is left out of a comparison on its word."""
+def box_compared(folder: Path, boundary: str) -> bool:
+    """Whether a `copies` line holds what goes into the folder and hands it to `boundary`. True for a
+    destinations.txt that cannot be read: nothing is written or sent then, and what judges a file says why."""
+    try:
+        target, _, _, copies = placed(file_name(folder / "any-file"))
+    except Broken:
+        return True
+    return copies and target == boundary
+
+
+def area_places() -> list[tuple[str, Path]]:
+    """(name, root) for every root of the areas."""
+    return [(name, root) for name, roots in area_roots().items() for root in roots]
+
+
+def box_globs(name: str, boundary: str) -> tuple[str, ...] | None:
+    """Where the file `name` goes into an intake box of `boundary` that takes files (intake.txt), the globs of
+    the documents that are nobody's own work; else None. None for a table that cannot be read too: nothing is
+    left out of a comparison on its word."""
     table = guard_places.setting("intake.txt")
     if not table.exists():
-        return False
+        return None
     import intake_boxes
     try:
         boxes = intake_boxes.IntakeBoxes.load(table)
     except intake_boxes.IntakeBroken:
-        return False
-    return boxes.takes(Path(os.path.expanduser(name[len(FILE):])), boundary)
+        return None
+    takes = boxes.takes(Path(os.path.expanduser(name[len(FILE):])), boundary, area_places(), box_compared)
+    return tuple(boxes.not_own) if takes else None
+
+
+def unusable_boxes() -> list[str]:
+    """Why, for each line of intake.txt that takes nothing (corpus-scan.py --settings)."""
+    table = guard_places.setting("intake.txt")
+    if not table.exists():
+        return []
+    import intake_boxes
+    try:
+        return intake_boxes.IntakeBoxes.load(table).faults(area_places(), box_compared)
+    except (intake_boxes.IntakeBroken, Broken) as broken:
+        return [str(broken)]
 
 
 def judge_copies(files: list[tuple[str, Path]], sources: dict[Path, Path] | None = None) -> tuple[int, str]:
@@ -565,7 +594,7 @@ def judge_copies(files: list[tuple[str, Path]], sources: dict[Path, Path] | None
     holding its text). Those handed to one area are scanned together, so a copied folder costs one
     scan. `sources` names, by that text file, the file a `cp`, `mv`, `ditto` or `install` takes it from.
     The line why names the files and their line numbers only."""
-    groups: dict[tuple[str, tuple[str, ...], bool], list[tuple[str, list[str], Path | None]]] = {}
+    groups: dict[tuple, list[tuple[str, list[str], Path | None]]] = {}
     for name, payload in files:
         try:
             target, _, taken, _ = placed(name)
@@ -573,19 +602,20 @@ def judge_copies(files: list[tuple[str, Path]], sources: dict[Path, Path] | None
             return 2, f"{broken}; nothing is sent until it is fixed"
         lines = payload.read_text(encoding="utf-8", errors="replace").splitlines()
         source = (sources or {}).get(payload)
-        groups.setdefault((target, taken, goes_into_box(name, target)), []).append((name, lines, source))
-    for (target, taken, into_box), members in groups.items():
-        status, why = judge_handed(target, taken, members, into_box)
+        groups.setdefault((target, taken, box_globs(name, target)), []).append((name, lines, source))
+    for (target, taken, not_own), members in groups.items():
+        status, why = judge_handed(target, taken, members, not_own)
         if status:
             return status, why
     return 0, ""
 
 
 def judge_handed(target: str, taken: tuple[str, ...], members: list[tuple[str, list[str], Path | None]],
-                 into_box: bool) -> tuple[int, str]:
+                 not_own: tuple[str, ...] | None) -> tuple[int, str]:
     """judge_copies for the files handed to the area `target`: its word list, then the documents and
     shapes of every area but it, those around it and those its line takes (`taken`). A file that goes
-    into an intake box is not compared with itself where it already lies (corpus-scan's `--apart`)."""
+    into an intake box (`not_own` is then the globs of box_globs) is not compared with itself where it
+    already lies (corpus-scan's `--apart`)."""
     import json
     import tempfile
     module = corpus_module()
@@ -615,9 +645,9 @@ def judge_handed(target: str, taken: tuple[str, ...], members: list[tuple[str, l
                 found = [line[len(f"{payload}:"):] for line in printed.splitlines() if line.startswith(f"{payload}:")]
                 return 1, handed_why(starts, found, "a word it may not carry to its recipient (word list)")
         apart = None
-        if into_box:
+        if not_own is not None:
             apart = Path(scratch) / "apart.json"
-            apart.write_text(json.dumps(parts), encoding="utf-8")
+            apart.write_text(json.dumps({"parts": parts, "not_own": not_own}), encoding="utf-8")
         hits: list[str] = []
         status, why = documents(label, f"in {target}", target, payload, env, "", (*taken, *around), hits, apart)
         if status != 1:

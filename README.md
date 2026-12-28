@@ -2427,43 +2427,60 @@ Refused, though it only reads: Python that moves into a listed folder with `os.c
 A boundary that holds others (a company around its clients) has common folders
 that every one of them reads from, and what one of them writes there travels to
 the next. `intake.txt`, among the guard's entry settings, names the one kind of
-folder that work comes in through, a box:
+folder that work comes in through, a box, and the documents that are nobody's
+own work:
 
 ```
 # intake.txt
-acme   ~/org/intake          # the boundary of areas.txt, then a folder inside it
+acme       ~/org/intake      # the boundary of areas.txt, then a folder inside it
+_not-own   */received/*      # what was received: compared with, whoever puts it in
 ```
 
 A box lies in its boundary and in no other one inside it, a boundary may have
 several, and a `file:` line of destinations.txt ending with `copies` must hand
-its files to that boundary (`file:~/org/intake/* @here copies`): write that line
-first, then the box. A table that says otherwise, or that cannot be read,
-refuses every call but a Read or an Edit of it. With no table, or no line for a
-boundary, nothing changes.
+its files to that boundary (`file:~/org/intake/* @here copies`). With no table,
+or no line for a boundary, nothing changes.
+
+A table that cannot be read, or a line of neither form, refuses every call but a
+Read or an Edit of it. A box that the other settings leave unusable is **shut**:
+its folder does not lie in the boundary alone, or no `copies` line holds it. A
+session that read an area inside that boundary then writes neither the common
+folders nor that folder, and the refusal names the line and why; every other
+call goes on. A line naming a boundary areas.txt does not have changes nothing.
+`corpus-scan.py --settings` lists each unusable line.
 
 **What may be written.** A session that has read inside an area the boundary is
 around writes a folder of the boundary that no repository holds only in a box,
-or where a `copies` line holds the file; a `_carries` line does not lift
-this. The refusal names the box. A session
-that read the boundary alone, or nothing, writes as before; so does a write into
-another boundary inside it. Repositories, reads, removals and sends are not
-touched, and making an empty folder is not judged.
+or where a `copies` line holds the file; a `_carries` line does not lift this.
+The refusal names the box. A session that read the boundary alone, or nothing,
+writes as before; so does a write into another boundary inside it.
+Repositories, reads, removals and sends are not touched, and making an empty
+folder is not judged.
 
 **What goes into a box** is compared as under any `copies` line, except that a
 file made in an area is not compared with itself where it already lies:
 
-- a document that says the same as the file, and the file a `cp`, `mv`, `ditto`
-  or `install` takes it from, are left out for that file alone
+- left out for that file alone: documents that say the same as the file, and the
+  file a `cp`, `mv`, `ditto` or `install` takes it from, **in one area** — the
+  area the source lies in. A copy of it in another area is a hit
+- with no source to name (a file tool's write, `rsync`, the look after the call),
+  the documents that say the same are left out when one area alone holds them,
+  and none of them when two or more do
+- nothing is left out when the source, or any document that says the same, is
+  matched by a `_not-own` line. The pattern is written as a `file:` pattern of
+  destinations.txt, without the `file:`, and is matched against the path spelled
+  from `~`, from `/`, or from the folder of an area that holds it
 - a line another document holds too is refused, as are the word list and the
   identifier shapes, with nothing left out
 - a line that no page of the file shows (a title or an author in its properties,
   an outline) is compared with every document, the file's own included
-- after the call there is no source to name, so only the first rule holds: a
-  file edited in the box is no longer the one it came from, and all it took from
-  there is told. Edit it where it was made and put it in again
+- a file edited in the box no longer says the same as the one it came from, and
+  one renamed or copied inside the box by a command has its source in the
+  boundary itself: what either holds of an area is told or refused. Edit it where
+  it was made and put it in again
 
-A copy of a document whole, taken from wherever it lies, is that document and so
-passes, but for its part numbers and listed words.
+With no `_not-own` line, a whole copy of one area's document is that document and
+so passes, but for its part numbers and listed words.
 
 #### What an agent sends out
 

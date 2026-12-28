@@ -6913,55 +6913,51 @@ def shutting_marks(target: Path, marks: set[str], areas: area_roles.Areas) -> se
     return unmet
 
 
-def box_is_compared(box: intake_boxes.Box) -> bool:
-    """Whether a `copies` line of destinations.txt holds what goes into this box and hands it to the box's own
-    boundary. True for a destinations.txt that cannot be read: nothing is written there then
-    (held_by_copies_line), and the file judged there says why."""
-    judged = outgoing_module().send_scan_module(SEND_SCAN)
-    try:
-        target, _, _, copies = judged.placed(judged.file_name(box.folder / "any-file"))
-    except judged.Broken:
-        return True
-    return copies and target == box.boundary
-
-
-def intake_refusal(tool: str, args: dict, cwd: str, areas: area_roles.Areas) -> str | None:
-    """Why a call is refused for a table of intake boxes (intake.txt) that cannot be used as written, or None."""
+def intake_refusal(tool: str, args: dict, cwd: str) -> str | None:
+    """Why a call is refused for a table of intake boxes (intake.txt) that cannot be read as written, or None."""
     if mends_table(tool, args, cwd, INTAKE):
         return None
     try:
-        intake_boxes.IntakeBoxes.load(INTAKE).require_usable(areas, box_is_compared)
+        intake_boxes.IntakeBoxes.load(INTAKE)
     except intake_boxes.IntakeBroken as broken:
         return INTAKE_BROKEN.format(why=broken)
     return None
 
 
-def held_to_intake(target: Path, marks: set[str], areas: area_roles.Areas) -> list[Path]:
-    """The intake boxes a write of this place, which no repository holds, is held to; none where the write is
-    not held. A session that read an area inside a boundary with a box writes that boundary's common folders
-    only through the box, or where a `copies` line holds the file (and so compares it). A table that cannot be
-    used has refused the call before this is asked (intake_refusal)."""
+def held_to_intake(target: Path, marks: set[str], areas: area_roles.Areas) -> tuple[list[Path], list[str]] | None:
+    """What holds a write of this place, which no repository holds, to the intake boxes: (the boxes that take
+    files, why each of the others takes none), or None where the write is not held. A session that read an
+    area inside a boundary with a box writes that boundary's common folders only into a box that takes files,
+    or where a `copies` line holds the file (and so compares it); into a box that takes none it writes nothing.
+    A table that cannot be read has refused the call before this is asked (intake_refusal)."""
     try:
         boxes = intake_boxes.IntakeBoxes.load(INTAKE)
     except intake_boxes.IntakeBroken:
-        return []
-    folders = boxes.held_at(target, marks, areas)
-    return [] if not folders or held_by_copies_line(target) else folders
+        return None
+    if not (held := boxes.held_at(target, marks, areas)):
+        return None
+    compared = outgoing_module().send_scan_module(SEND_SCAN).box_compared
+    faults = {box: why for box in held if (why := boxes.fault(box, areas, compared))}
+    if not any(boxes.covers(box, target, areas) for box in faults) and held_by_copies_line(target):
+        return None
+    return [box.folder for box in held if box not in faults], list(faults.values())
 
 
 def openings_note(target: Path, marks: set[str], areas: area_roles.Areas) -> str:
     """What a refusal adds where the line of the innermost marks is what refused (shutting_marks): the two
-    declarations that keep such a folder writable; where an intake box is (held_to_intake): the box.
-    Empty for every other refusal."""
+    declarations that keep such a folder writable; where the intake boxes are (held_to_intake): the boxes,
+    and why one takes nothing. Empty for every other refusal."""
     if repo_root(target) is not None or not allowed(target, marks, areas, around=True):
         return ""
     if unmet := shutting_marks(target, marks, areas):
         return (f". Outside a repository, it stays writable where a `_carries` line of the area holding it names "
                 f"{', '.join(sorted(unmet))}, or a `file:` line of destinations.txt ending with `copies` holds the file")
-    if boxes := held_to_intake(target, marks, areas):
-        return (f". Or put it into {' or '.join(map(str, boxes))}: what goes in there is compared with the "
-                f"private documents")
-    return ""
+    if (held := held_to_intake(target, marks, areas)) is None:
+        return ""
+    boxes, faults = held
+    note = (f". Or put it into {' or '.join(map(str, boxes))}: what goes in there is compared with the private "
+            f"documents") if boxes else ""
+    return note + "".join(f". A box is shut: {why}" for why in faults)
 
 
 def may_write(target: Path, marks: set[str], areas) -> bool:
@@ -6980,7 +6976,7 @@ def may_write(target: Path, marks: set[str], areas) -> bool:
     root = repo_root(target)
     if root is None:
         return allowed(target, marks, areas, around=True) and not shutting_marks(target, marks, areas) \
-            and not held_to_intake(target, marks, areas)
+            and held_to_intake(target, marks, areas) is None
     if not allowed(target, marks, areas):
         held_here = carried(target, areas)
         if not held_here or has_remote(root) or not allowed(target, marks, areas, held_here):
@@ -8458,7 +8454,7 @@ def ask(argv: list[str]) -> int:
     if put := [why for t in targets if (why := no_put_refusal("Write", {"file_path": str(t)}, os.getcwd()))]:
         print("\n".join(put), file=sys.stderr)
         return 1
-    if why := intake_refusal("Write", {"file_path": str(targets[0])}, os.getcwd(), areas):
+    if why := intake_refusal("Write", {"file_path": str(targets[0])}, os.getcwd()):
         print(why, file=sys.stderr)
         return 1
     # What the guard judges from, as an Edit of it is judged, with marks or none.
@@ -8813,6 +8809,9 @@ def main() -> int:
     if why := no_put_refusal(*monitor_calls.as_shell(tool, args), cwd):
         deny(why)
         return 0
+    if why := intake_refusal(tool, args, cwd):
+        deny(why)
+        return 0
     # A message from another machine holds the session until the operator types, areas or none.
     if tool not in HELD_RUNS and order_module().held(event.get("transcript_path")):
         deny(HELD)
@@ -8824,10 +8823,6 @@ def main() -> int:
         if not mends_areas(tool, args, cwd):
             raise
         areas, mending = [], True   # judged as a change of the settings, with the session's marks
-    # Not while the areas are being mended: where a box lies cannot be told without them.
-    if not mending and (why := intake_refusal(tool, args, cwd, areas)):
-        deny(why)
-        return 0
     if areas and keeps:
         mark_passed_reads(session, areas)
         ide_attachments.mark(event.get("transcript_path"), session, lambda file: areas_of_read(

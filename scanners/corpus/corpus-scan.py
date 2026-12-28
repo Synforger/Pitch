@@ -192,7 +192,7 @@ bisect, hashlib, heapq, html = later("bisect"), later("hashlib"), later("heapq")
 shutil, subprocess, tempfile = later("shutil"), later("subprocess"), later("tempfile")
 unicodedata, zipfile = later("unicodedata"), later("zipfile")
 sqlite_text = later("sqlite_text")
-intake_apart = later("intake_apart")
+functools, intake_apart = later("functools"), later("intake_apart")
 # The word-list scan: what an outward role's name is checked with (outward_name_refusals).
 ANON_SCAN = Path(__file__).resolve().parents[1] / "words/anon-scan.sh"
 
@@ -3068,6 +3068,14 @@ def dest_known():
     return module
 
 
+def send_scan():
+    """scanners/destinations/send-scan.py, where a destination and an intake box are told apart."""
+    spec = importlib.util.spec_from_file_location("send_scan", Path(__file__).resolve().parents[1] / "destinations/send-scan.py")
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
 def outgoing(span: str) -> tuple[list[tuple[str, str]], int]:
     """((where, line) for every added line and message line in a push range
     (`<from>..<to>`, or `<to> ^<from> [^<from>...]` when it has several bases), the count of lines left out
@@ -3158,29 +3166,44 @@ def shown_lines(path: Path) -> set[str]:
         return set()
 
 
-def judged_apart(area: str, parts: list[intake_apart.Part], results: list, compared: list[str], tables: list[array],
-                 fine: list[str], public: array, relayed: array) -> list:
-    """`results` with each hit line of a file going into an intake box judged again, without what only that
-    very file holds in the documents of `area` (intake_apart)."""
-    suspects = {}
-    for at, (_, _, _, found) in enumerate(results):
-        if found and found[0] != "shape" and intake_apart.in_a_part(at, parts):
-            line = without_phrases(compared[at], fine)
-            prints = {line_print(line, kind) for kind in ("row", "line")} - {None} | fingerprints(line)
-            suspects[at] = {value for value in prints if any(present(table, value) for table in tables)}
+def judged_apart(manifest: intake_apart.Manifest, judged: list[tuple], compared: list[str],
+                 areas: dict[str, list[Path]], public: array, relayed: array) -> list[tuple]:
+    """`judged` ((area, its tables, its allowed phrases, its results) for each area compared) with each hit line
+    of a file going into an intake box judged again, without what only that very file holds (intake_apart)."""
+    suspects: dict[str, dict[int, set[int]]] = {}
+    for area, tables, fine, results in judged:
+        for at, (_, _, _, found) in enumerate(results):
+            if found and found[0] != "shape" and intake_apart.in_a_part(at, manifest.parts):
+                line = without_phrases(compared[at], fine)
+                prints = {line_print(line, kind) for kind in ("row", "line")} - {None} | fingerprints(line)
+                suspects.setdefault(area, {})[at] = {v for v in prints if any(present(t, v) for t in tables)}
     if not suspects:
-        return results
-    wanted = set().union(*suspects.values())
-    # Read as they are, not through read_table: a print no document holds is no hit, so a document whose
-    # prints cannot be read must fail the scan rather than count as holding none.
-    holders = [intake_apart.Document(Path(key), held) for key, entry in json.loads(INDEX.read_text()).items()
-               if entry[2] == area and (held := wanted.intersection(array("Q", (DOCS / f"{entry[1]}.bin").read_bytes())))]
-    judged = list(results)
-    lines = [line for _, _, line, _ in results]
-    for at, excused in intake_apart.excused(lines, suspects, parts, holders, sent_lines, shown_lines).items():
-        passed = excused | {value for value in suspects[at] if present(relayed, value)}
-        judged[at] = (*results[at][:3], hit(compared[at], tables, fine, public, array("Q", sorted(passed))))
-    return judged
+        return judged
+    wanted = set().union(*(prints for hits in suspects.values() for prints in hits.values()))
+    # Every document of every area, those not compared too: one that says the same as the file may be nobody's
+    # own work wherever it lies. Read as they are, not through read_table: a print no document holds is no hit,
+    # so a document whose prints cannot be read must fail the scan rather than count as holding none.
+    holders = [intake_apart.Document(Path(key), entry[2], held)
+               for key, entry in json.loads(INDEX.read_text()).items()
+               if (held := wanted.intersection(array("Q", (DOCS / f"{entry[1]}.bin").read_bytes())))]
+
+    def area_of(path: Path) -> str | None:
+        found = area_root(areas, path)
+        return found[0] if found else None
+
+    reading = intake_apart.Reading({area for area, _, _, _ in judged}, area_of,
+                                   [root for roots in areas.values() for root in roots],
+                                   functools.cache(sent_lines), functools.cache(shown_lines))
+    lines = [line for _, _, line, _ in judged[0][3]]
+    excused = intake_apart.excused(lines, suspects, manifest, holders, reading)
+    again = []
+    for area, tables, fine, results in judged:
+        results = list(results)
+        for at, passed in excused.get(area, {}).items():
+            passed = passed | {value for value in suspects[area][at] if present(relayed, value)}
+            results[at] = (*results[at][:3], hit(compared[at], tables, fine, public, array("Q", sorted(passed))))
+        again.append((area, tables, fine, results))
+    return again
 
 
 def keep_blocks(results: list, lines_in_a_row: int) -> list:
@@ -3301,7 +3324,7 @@ def main(argv: list[str] | None = None) -> int:
         say(f"NOT CHECKED — no areas defined in {guard_places.setting('areas.txt')} on this machine")
         return 0
     if args.settings:
-        skipped = skipped_settings()
+        skipped = skipped_settings() + send_scan().unusable_boxes()
         for note in skipped:
             print(f"not read: {note}")
         for a, b in mutually_around(areas):
@@ -3458,8 +3481,7 @@ def main(argv: list[str] | None = None) -> int:
     compared = [without_own_conversation_ids(
                     without_own_paths(line, written_from(group, sender), own_roots, left_out, area_roots), own_ids)
                 for group, _, line in lines]
-    parts = intake_apart.load_parts(args.apart) if args.apart else []
-    found = []
+    judged = []
     for name in checked:
         shapes = patterns(name, areas)
         tables = [t for t in prints.get(name, []) if len(t)]
@@ -3469,8 +3491,11 @@ def main(argv: list[str] | None = None) -> int:
             match = next((m.group(0) for p in shapes if (m := p.search(shape_text))), None)
             found_here = ("shape", match) if match else (hit(text, tables, fine, public, relayed) if tables else None)
             results.append((group, where, line, found_here))
-        if parts:
-            results = judged_apart(name, parts, results, compared, tables, fine, public, relayed)
+        judged.append((name, tables, fine, results))
+    if args.apart and judged:
+        judged = judged_apart(intake_apart.load_manifest(args.apart), judged, compared, areas, public, relayed)
+    found = []
+    for name, _, _, results in judged:
         for _, where, line, what in keep_blocks(results, CODE_LINES):
             if what:
                 label = "shape" if what[0] == "shape" else "text"
