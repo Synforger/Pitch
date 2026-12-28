@@ -18,6 +18,8 @@ them.
            `reads.txt` places in it (a mail search, a channel's history, a browser tab at the
            service's site; see service_reads), refused before it runs, like a folder, for a
            session that may not read there
+- Refused: a reading call to a service that an area's `readers.txt` hands to groups of sessions,
+           from a work folder in none of the groups (service_reads/readers.py). It marks nothing
 - Refused: Edit / Write / NotebookEdit on a file inside a git repository outside the marks, and
            a Bash command that names one as written (see named);
            a Bash `git commit` / `git push` / sending `gh` call (reads pass) whose destination is
@@ -188,7 +190,7 @@ import trusted_scripts  # noqa: E402
 import untold_writes  # noqa: E402
 import orders_edit  # noqa: E402
 import service_reads  # noqa: E402
-from service_reads import search_exclude  # noqa: E402
+from service_reads import readers, search_exclude  # noqa: E402
 import session_state  # noqa: E402
 import syntax_checks  # noqa: E402
 import text_reads  # noqa: E402
@@ -615,12 +617,13 @@ def split_words(command: str, shell_only: bool = False) -> tuple[str, ...]:
                      for word in [*words, *([ended_by] if ended_by else [])])
 
 
-def service_areas(tool: str, args: dict, cwd: str, tabs: dict) -> tuple[set[str], list[str]]:
+def service_areas(calls: Callable[[], list[tuple[str, dict]]]) -> tuple[set[str], list[str]]:
     """The areas a call to a service reads inside, by the lines the areas keep in `reads.txt`
-    (service_reads): a reading MCP call, any call to a browser tab at the site, a curl with no body,
-    an rclone that takes files from a remote. A call that sends or drafts reads nothing there; its
-    send is judged apart. A call that a list of Drive files (`fileId=@meetings`) cannot be checked
-    against reads inside the line's area; the second value says why, one line each, for the refusal.
+    (service_reads), `calls` giving what it reads (service_calls): a reading MCP call, any call to a
+    browser tab at the site, a curl with no body, an rclone that takes files from a remote. A call that
+    sends or drafts reads nothing there; its send is judged apart. A call that a list of Drive files
+    (`fileId=@meetings`) cannot be checked against reads inside the line's area; the second value says
+    why, one line each, for the refusal.
     When the lines cannot be loaded, a call that reads a service raises: it cannot be told what it
     reads inside, so it is refused."""
     corpus = corpus_module()
@@ -628,13 +631,13 @@ def service_areas(tool: str, args: dict, cwd: str, tabs: dict) -> tuple[set[str]
         areas = corpus.load_areas(AREAS)
         lines = service_reads.list_files.located(corpus.kept_reads(areas), corpus.kept_lines("reads.txt", areas))
     except Exception:
-        if service_calls(tool, args, cwd, tabs):
+        if calls():
             raise
         return set(), []
     if not lines:
         return set(), []
     lists = service_reads.drive_lists.DriveLists()
-    found = {area for destination, arguments in service_calls(tool, args, cwd, tabs)
+    found = {area for destination, arguments in calls()
              for area in service_reads.rules.areas_read(lines, destination, arguments, lists)}
     return found, lists.unverified
 
@@ -8544,22 +8547,27 @@ def reach(areas) -> set[str] | None:
     return area_roles.reach_from(home, areas, work_reads.named(home))
 
 
-def ask_whom(wanted: set[str], areas, marks: set[str]) -> str:
+def ask_whom(wanted: set[str], areas, marks: set[str], at: set[Path] | None = None) -> str:
     """Whom to ask for what this session may not do inside `wanted`: the roles (`roles.txt`) this
     session may see whose folder reaches all of it, each with the command that asks it; a session
-    that works there, when no role does."""
+    that works there, when no role does. With `at`, the roles kept for exactly those folders instead,
+    and "" when there is none."""
     try:
         corpus = corpus_module()
         named_areas = corpus.load_areas(AREAS)
         roles = corpus.kept_roles(named_areas)
         outward = corpus.outward_roles(named_areas)
     except Exception:  # noqa: BLE001 — a broken checkout names no role; the refusal stands as it is
-        return "Ask a session that works there"
+        return "Ask a session that works there" if at is None else ""
     seen = (reach(areas) or set()) | marks
     shown = area_roles.visible(roles, seen, lambda name, owner: corpus.within(name, owner, named_areas), outward)
-    names = area_roles.asked(shown, wanted, lambda folder: area_roles.reach_from(folder, areas, work_reads.named(folder)))
+    if at is None:
+        names = area_roles.asked(shown, wanted,
+                                 lambda folder: area_roles.reach_from(folder, areas, work_reads.named(folder)))
+    else:
+        names = list(dict.fromkeys(name for name, folder, _ in shown if folder in at))
     if not names:
-        return "Ask a session that works there"
+        return "Ask a session that works there" if at is None else ""
     return "Ask " + " or ".join(f"the tab of {n} (`tabs send {n} <a file with what to do>`)" for n in names)
 
 
@@ -9015,7 +9023,13 @@ def main() -> int:
                  f"write {target} (areas: {AREAS}). Do it in another session{handoff_unset_note()}")
             return 0
 
-    read, unchecked = service_areas(tool, args, cwd, tabs)
+    calls_read = functools.cache(lambda: service_calls(tool, args, cwd, tabs))
+    # Before the areas: a read handed to other groups is refused as it stands, neither narrowed nor marked.
+    if why := readers.refusal(corpus_module(), AREAS, calls_read, work_folder(),
+                              lambda folders: ask_whom(set(), areas, marks, folders)):
+        deny(why)
+        return 0
+    read, unchecked = service_areas(calls_read)
     doors = doors_of(tool, args, cwd, tabs)
     remote |= read | doors.areas        # reaching an area's endpoint reads inside the area
     recorded = record_areas(tool, args, cwd) - {EXEMPT, NO_AREA}

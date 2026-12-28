@@ -445,7 +445,7 @@ folder is (see *Agent entry guard*).
 #### Settings an area keeps for itself
 
 An area can keep its own `areas.txt`, `destinations.txt`, `routes.txt`, `allow.txt`, `ignore.txt`,
-`patterns/` and `reads.txt` in `~/.config/guard/areas/<area>/`, so whoever decides the area's
+`patterns/`, `reads.txt` and `readers.txt` in `~/.config/guard/areas/<area>/`, so whoever decides the area's
 boundaries writes them without touching the machine's files. A line there works
 inside the area only:
 
@@ -459,7 +459,8 @@ inside the area only:
 | `ignore.txt` | a folder inside it that holds none of its documents; with a wildcard in a name, when the names before it lead to the area or a folder inside it | a folder outside it |
 | `roles.txt` | `<role> <folder> [outside]`: the name the session working in a folder inside the area goes by (below) | a folder outside it, a line that is not two words and `outside`, an `outside` name that names an area or holds a listed word |
 | `reads.txt` | a service whose reading calls read inside the area or an area within it; an `exclude` line, how a search is narrowed to leave them out (below) | an area outside it, a pattern that catches every destination, a line that is not `<destination> <area> [<argument>=<shape>]...` or `<destination> exclude <argument>=<term>` |
-| `lists/<list>.drive` | a list of Drive files that a `reads.txt` line of the same area names with `<argument>=@<list>` (below); with a `guests` line, `domains.txt` and `people.txt` beside it say who the company's people are | — (a list that is missing or broken refuses the calls it would have judged) |
+| `readers.txt` | which groups of sessions may make a reading call to a service; a group is the folders of the area its sessions work in (below) | a group folder outside the area, a catch-all pattern, a line that does not read; a line whose groups alone do not read lets nobody in |
+| `lists/<list>.drive` | a list of Drive files that a `reads.txt` or `readers.txt` line of the same area names with `<argument>=@<list>` (below); with a `guests` line, `domains.txt` and `people.txt` beside it say who the company's people are | — (a list that is missing or broken refuses the calls it would have judged) |
 
 `reads.txt` places what a service holds inside an area, so a session that may not
 read there is refused a reading call to the service before it runs, as it is a
@@ -553,6 +554,42 @@ stay out:
 
 In Claude Code's auto mode, a call whose input a hook changed with no permission
 decision can be denied.
+
+`readers.txt` hands reads of a service to some sessions of an area and keeps
+them from the others, where `reads.txt` cannot: placing a channel in an inner area
+would mark the session that reads it, which could then no longer commit to what the
+area shares. It only refuses a call before it runs. It marks no session, it says
+nothing about what a session writes or sends, and a call it lets through is judged
+by `reads.txt` as before, so it opens nothing that `reads.txt` keeps closed.
+
+```
+# areas/company/readers.txt
+group  gatherer   ~/org/hub
+group  research   ~/org/research  ~/org/lab
+mcp__*Slack*__*              gatherer                                   # the rest: every channel no line names
+mcp__*Slack*__slack_read_*   research,gatherer  channel_id=C0123ABCD    # a channel handed to a group
+rclone:<remote>              research,gatherer  path=<remote>:lab/*
+```
+
+- `group <name> <folder>...` names the sessions working in one of those folders, or
+  below it. The folders lie inside the area that keeps the line, and the name holds
+  within that file only.
+- `<destination> <group>[,<group>...] [<argument>=<shape>]...` names who may make
+  that read: a session in any one of the groups. The destination, the conditions,
+  `@<list>`, and the lines with no conditions taking the rest are as in `reads.txt`
+  above, the lines of every area's `readers.txt` taken together. An `rclone` call
+  gives its `path` as the whole `<remote>:<path>` word.
+- A call that meets several lines (two channels, or a search that names none) passes
+  only for a folder that is in a group of each.
+- A read no line names is judged as without the file. Only a session with a work
+  folder is held to it.
+- A line that names a group the file does not have, no group, or a list of groups
+  with a space in it lets nobody in, and `corpus-scan.py --settings` names it. A
+  `readers.txt` that is there and cannot be read refuses the calls that read a
+  service.
+- The refusal names the groups that may read, and the role `roles.txt` keeps for a
+  folder of those groups. A group's name is read by sessions it refuses: name it by
+  what its sessions do (one that holds the name of an area is left out).
 
 `roles.txt` names the sessions of an area by what they do, so another session
 of the area can address one without learning where it works:
