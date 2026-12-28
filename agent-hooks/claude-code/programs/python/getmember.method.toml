@@ -1,0 +1,5 @@
+# a tar's .getmember(): the name it is handed is one inside the archive, not a file of the folder
+call = ".getmember"
+
+[[reads]]
+only = true

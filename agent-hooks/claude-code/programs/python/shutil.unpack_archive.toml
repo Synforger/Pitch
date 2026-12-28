@@ -1,0 +1,7 @@
+# shutil.unpack_archive: opens an archive into the folder it is handed, the current one when it is handed none
+call = "shutil.unpack_archive"
+
+[[unpacks_into]]
+argument = 1
+keyword = "extract_dir"
+default = "."

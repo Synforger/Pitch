@@ -1,0 +1,8 @@
+# An archive's .extract(): opens an archive into the folder it is handed, the current one when it is handed none
+call = ".extract"
+
+[[unpacks_into]]
+argument = 1
+keyword = "path"
+default = "."
+not_through = ["str"]     # pandas' text accessor, which takes a pattern

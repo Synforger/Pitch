@@ -1,0 +1,5 @@
+# pandas.read_pickle: reads a pickle, which runs the code the file holds
+call = "pandas.read_pickle"
+
+[[reads]]
+reads_file = true

@@ -63,6 +63,7 @@ import warnings
 from collections.abc import Callable, Iterator
 
 import text_reads
+from code_writes import table_calls
 from programs import registry
 from syntax_trees import own_tree, parsed, walked, walked_of
 
@@ -227,8 +228,6 @@ _SAME_PATH = frozenset({"expanduser", "resolve", "absolute", "as_posix"})
 #: The calls that make a path of the one string they are given (`Path("out.json")`).
 PATH_MAKERS = frozenset({"pathlib.Path", "pathlib.PurePath", "pathlib.PosixPath", "pathlib.PurePosixPath",
                          "Path", "PurePath", "PosixPath", "PurePosixPath"})
-#: The letters of a mode that writes a file.
-WRITING_MODE = re.compile(r"[wax+]")
 #: The bases of a class that add nothing to what making one runs (a class of values: `NamedTuple`, an `Enum`).
 PLAIN_BASES = frozenset({"object", "typing.NamedTuple", "enum.Enum", "enum.IntEnum"})
 #: The methods a class may define that run when one is made or when a value is put on it: a class that has one
@@ -1420,15 +1419,16 @@ class _Reader:
                 goes = [*call.args[:1], *(k.value for k in call.keywords if k.arg in _PATH_TARGET_KEYWORDS)]
                 return [*([receiver] if method in PATH_MOVES and goes else []), *goes]
             if method == "open":
-                return [receiver] if _writes(call, 0) else []
-            if method in PURE_METHODS or method in GROWS or method.startswith("is_") or known_writes_only:
+                return [receiver] if table_calls.mode_writes(call, self._member_mode_place(receiver)) else []
+            if method in PURE_METHODS or method in GROWS or method.startswith("is_") or known_writes_only \
+                    or table_calls.only_reads(f".{method}", call):
                 return []
-            return args
+            return [*args, *table_calls.unpacked_into(f".{method}", call, self._spelled_folder)]
         if self._defined_call(call) or self._runs_reading_lambda(call):
             return []
         if name in _opens():
-            return [*call.args[:1], *(k.value for k in call.keywords if k.arg == "file")] if _writes(call, 1) else []
-        if name is not None and (name in self._functions or _pure(name)):
+            return table_calls.opened_targets(name, call)
+        if name is not None and (name in self._functions or _pure(name) or table_calls.only_reads(name, call)):
             return []
         if name == "shutil.which" and self._runs_as_spelled():     # it only looks a program up
             return []
@@ -1445,7 +1445,39 @@ class _Reader:
         if known_writes_only and name not in _local_writes() | FOLDER_MOVES \
                 and not (owner in PATH_CLASSES and method in PATH_TRANSFERS):
             return []
-        return args
+        if known_writes_only or name is None:
+            return args
+        return [*args, *table_calls.unpacked_into(name, call, self._spelled_folder)]
+
+    def _spelled_folder(self, node: ast.expr) -> str | None:
+        """The one string `node` stands for as a path: written there, given to a name once, made a path or a string of,
+        or put together as `_joined` settles it. None where the code does not spell it."""
+        followed: set[str] = set()
+        while True:
+            if isinstance(node, ast.Name) and node.id not in followed and node.id in self._given_once:
+                followed.add(node.id)
+                node = self._given_once[node.id]
+            elif isinstance(node, ast.Call) and len(node.args) == 1 and not node.keywords \
+                    and self._dotted(node.func) in PATH_MAKERS | _SPELLING_CALLS:
+                node = node.args[0]
+            elif isinstance(node, ast.Constant):
+                return node.value if isinstance(node.value, str) else None
+            else:
+                return self._joined(node)
+
+    def _member_mode_place(self, receiver: ast.expr) -> int:
+        """Where `.open` of `receiver` takes its mode (table_calls.member_mode_place). An archive is known only where
+        the code makes it there, or where every binding of its name gives it one; any other receiver is read as a
+        path."""
+        made = [receiver]
+        if isinstance(receiver, ast.Name):
+            given = self._values.get(receiver.id, [])
+            made = given if given and len(given) == self._counts.get(receiver.id) else made
+        places = set()
+        for each in made:
+            name = self._dotted(each.func) if isinstance(each, ast.Call) else None
+            places.add(table_calls.member_mode_place(name) if name is not None else 0)
+        return places.pop() if len(places) == 1 else 0
 
     @functools.cached_property
     def _loggers(self) -> frozenset[str]:
@@ -1659,14 +1691,14 @@ class _Reader:
                 return False
             method = call.func.attr
             if method == "open":
-                return not _writes(call, 0)
+                return not table_calls.mode_writes(call, self._member_mode_place(call.func.value))
             if method == "replace" and not self._replaces_by_arguments(call):
                 return False
             if (call.args or call.keywords) and self._transfers_path(call.func):
                 return False
             return method in PURE_METHODS or method in GROWS or method.startswith("is_")
         if name in _opens():
-            return not _writes(call, 1)
+            return not table_calls.opens_to_write(name, call)
         return name not in self._functions and _pure(name)
 
     def asking_lists(self) -> list[ast.List | ast.Tuple]:
@@ -2058,8 +2090,8 @@ class _Reader:
             """`ast.get_source_segment` for the code split into lines once (it splits the whole code at
             each call)."""
             end_line, end_column = getattr(part, "end_lineno", None), getattr(part, "end_col_offset", None)
-            if end_line is None or end_column is None:
-                return None
+            if end_line is None or end_column is None:      # a folder the table gives, written nowhere in the code
+                return repr(part.value) if isinstance(part, ast.Constant) else None
             if not lines:
                 lines.extend(_lines_of(self._code_without_tests if joined else self._code))
             first, last = part.lineno - 1, end_line - 1
@@ -2810,15 +2842,3 @@ def _lines_of(code: str) -> list[str]:
 
 def _local_module(name: str) -> bool:
     return any(name == m or name.startswith(f"{m}.") for m in LOCAL_MODULES)
-
-
-def _writes(call: ast.Call, position: int) -> bool:
-    """Whether an `open` call opens for writing: its mode (at `position`, or `mode=`) holds w, a, x or
-    +. A mode that is not a literal may be any of them."""
-    mode = next((k.value for k in call.keywords if k.arg == "mode"),
-                call.args[position] if len(call.args) > position else None)
-    if mode is None:
-        return False
-    if isinstance(mode, ast.Constant) and isinstance(mode.value, str):
-        return bool(WRITING_MODE.search(mode.value))
-    return True

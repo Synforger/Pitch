@@ -3,4 +3,5 @@ call = "pandas.read_"
 
 [[reads]]
 reads_file = true
+only = true
 prefix = true

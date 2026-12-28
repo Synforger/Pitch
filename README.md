@@ -1295,7 +1295,19 @@ step earlier, before each tool call, from the same `areas.txt`:
   that write it, the destination of a rename) or a call the guard does not
   know (`shutil.copy`, a library's `save`), following a name
   back to the values it was given: a path handed to `os.path.relpath`, a
-  string's or a set's methods (`isdigit`, `isdisjoint`, `union`), `print` or an `open` that reads is text. A call that runs a
+  string's or a set's methods (`isdigit`, `isdisjoint`, `union`), `print` or an `open` that reads is text. The program
+  table (`agent-hooks/claude-code/programs/python/`) narrows what else counts: `zipfile.ZipFile`,
+  `tarfile.open` and `wave.open` are read as `open` is, by their mode (handed `*args`
+  or `**kwargs`, they count as writing); a call it marks as only reading
+  (`pandas.read_*`, `openpyxl.load_workbook`, `PIL.Image.open`, `numpy.load`
+  without `mmap_mode` or `allow_pickle`, `io.TextIOWrapper`; not `read_pickle`,
+  `read_hdf`, `read_sql*`, `read_gbq` or `read_xml` with a `stylesheet`, which may run code or
+  write) names no file it writes, and neither does
+  the name an archive is asked for one of its members by (`getinfo`, `getmember`,
+  `extractfile`), while what is saved back (`wb.save(p)`) is written. An archive
+  opened into a folder (`extractall`, `extract`, `shutil.unpack_archive`) writes
+  that folder, and the current one when it is handed none or one the code does not
+  spell. A call that runs a
   command (`subprocess.run`, `os.system`) counts what it is handed, as a program
   the guard does not know may write any path it is given, but for the program
   itself (the first word of a list) and the variables it sets (`env=`); its
@@ -2386,7 +2398,7 @@ too. Reading, listing and opening what is there pass, and so does copying or
 moving it out; this setting changes nothing about `rm`.
 
 Code may hand a name to a call the guard does not know, which may read the file
-or save one (`pandas.read_excel`, a document's `save`). Such a call passes where
+or save one (a reader the table does not list, a document's `save`). Such a call passes where
 the named file or folder is there, and is refused where it is not: a new name is
 taken for something put there.
 

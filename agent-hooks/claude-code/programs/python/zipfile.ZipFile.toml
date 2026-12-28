@@ -3,3 +3,9 @@ call = "zipfile.ZipFile"
 
 [[reads]]
 reads_file = true
+
+[[writes]]
+opens = true
+keyword = "file"
+splat_writes = true
+member_mode_at = 1

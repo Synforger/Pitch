@@ -1,0 +1,5 @@
+# pandas.read_sql: runs a statement on a database, which may write it
+call = "pandas.read_sql"
+
+[[reads]]
+reads_file = true

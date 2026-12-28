@@ -233,3 +233,34 @@ all_pass() {
     bash_call "rm ${GUARD_CONFIG_DIR}/no-put.txt"
     [[ "${output}" == *"does not write or remove"* ]]
 }
+
+# in_folder <code> — Python handed to the interpreter from inside the listed folder.
+in_folder() { CWD="${D}" bash_call "$(printf "python3 -I - <<'E'\n%s\nE" "$1")"; }
+
+@test "no-put: a call that only reads is no file put there, also where what it names is not there" {
+    listed
+    printf 'x\n' > "${D}/here.zip"
+    local code
+    for code in $'import zipfile\nzipfile.ZipFile("gone.zip")' \
+        $'import wave\nwave.open("gone.wav")' \
+        $'import zipfile\nz = zipfile.ZipFile("here.zip")\nz.getinfo("t.txt")' \
+        $'import io, zipfile\nz = zipfile.ZipFile("here.zip")\nzipfile.ZipFile(io.BytesIO(z.read("in/deck.pptx"))).namelist()' \
+        $'import csv, io, zipfile\nz = zipfile.ZipFile("here.zip")\ncsv.DictReader(io.TextIOWrapper(z.open("t.txt"), "utf-8"))'; do
+        in_folder "${code}"
+        passed || { echo "refused: ${code}"; return 1; }
+    done
+}
+
+@test "no-put: an archive or a sound opened to write in a listed folder is refused, there or not" {
+    listed
+    printf 'x\n' > "${D}/here.zip"
+    local code
+    for code in $'import zipfile\nzipfile.ZipFile("here.zip", "w")' \
+        $'import zipfile\nzipfile.ZipFile("new.zip", "w")' \
+        $'import tarfile\ntarfile.open("new.tar", "w:gz")' \
+        $'import wave\nwave.open("new.wav", "wb")' \
+        $'import zipfile\nzipfile.ZipFile("here.zip").extractall("newdir")'; do
+        in_folder "${code}"
+        refused || { echo "not refused: ${code}"; return 1; }
+    done
+}

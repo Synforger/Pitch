@@ -1,5 +1,6 @@
-# docx.Document: reads what a file holds, or starts a program that may be handed files
+# docx.Document: reads what a file holds
 call = "docx.Document"
 
 [[reads]]
 reads_file = true
+only = true

@@ -1,0 +1,6 @@
+# Image.open: reads what a file holds
+call = "Image.open"
+
+[[reads]]
+reads_file = true
+only = true
