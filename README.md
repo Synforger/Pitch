@@ -1614,7 +1614,8 @@ step earlier, before each tool call, from the same `areas.txt`:
   neither told nor counted among those that could not be read; one that cannot be read for another reason
   is. (A file left for the operator is judged by
   its modification time alone: the operator who opens, renames or gives another mode to a file they were
-  handed has not written it. The report on one that holds a listed word names the word and its line, as
+  handed has not written it. Under a `file:` line ending with `copies` it is judged by either time, see
+  *A file left for the operator to hand to people*. The report on one that holds a listed word names the word and its line, as
   a refused send does.)
   The places are the folder a path the command names as written (or a script is
   handed as its destination) is, in full; the folder of a file it names, with all that is under it
@@ -2550,7 +2551,7 @@ session read (`scanners/destinations/send-scan.py`, which any other entry point 
   not open stays named by the tool, and one opened at a page keeps that host
   after a click takes it elsewhere. A line naming an unknown area stops every
   send until it is fixed, and so does any other word after it than `+<area>`
-  and `order`, or `block order`.
+  and `order` (on a `file:` line also `copies`, see below), or `block order`.
 
   **`+<area>`** after the line's area lets the destination take the text of an
   area within it too (a team's tracker that one group inside the company writes
@@ -2604,6 +2605,61 @@ session read (`scanners/destinations/send-scan.py`, which any other entry point 
   (`line 2: word list '<word>' in '<text around it>'`, the first five), as a
   refusal by the private-document scan names the run: the agent rewrites that
   word.
+
+#### A file left for the operator to hand to people
+
+Some files reach people through the operator's own hands: a folder whose files
+the operator attaches or uploads. A `file:` line of destinations.txt names them
+(`~` stands for the home folder, `*` reaches into subfolders):
+
+```
+# pattern                        area       third word
+file:~/handout/*                 company               # the company's word list
+file:~/org/*handout/*            @here      copies     # nothing of another area's
+file:~/outbox/acme/*             client-a   copies     # the recipient named
+```
+
+A file tool's write there is judged before it is made, and a file another call
+changed there is judged after it (`handed.py`), which reports it and leaves it
+where it is. Such a file gets the area's word list and not the private-document
+scan, unless its line ends with `copies`.
+
+**`copies`** holds the file to the private documents and the identifier shapes
+too. The line's area is who the file is handed to: that area's text and that of
+the areas around it (the company around a client) pass, and the text of every
+other area is refused; a file handed to the company holds no client's. **`@here`**
+in the area's place is the innermost area holding the file's folder, so one line
+serves a folder of the same name in every area. A file it matches that no area
+holds is refused until the line is fixed. Under such a line:
+
+- the files a `cp`, `mv`, `ditto`, `rsync` or `install` would put there are
+  judged before the command runs, when each source is there and named by words
+  the line leaves in no doubt (`placed_copies.py`). A file a program writes, a
+  source the same line makes, a file from another machine or an archive being
+  made, and a command another command runs (`bash -c`, a script) are judged
+  after the call
+- that later look takes a file as changed when anything about it changed, not
+  only its content: one moved there or copied with its old time kept is told,
+  and so are the files of a folder moved there whole. Opening or renaming a file
+  has it judged again, which says nothing unless it holds a hit. A file carrying
+  a download's quarantine mark is judged too, so another area's document moved
+  straight from the downloads is seen
+- a file with no text to take out (an archive, a disk image) is refused,
+  whatever the session has read. Pictures, video and sound (`.png`, `.jpg`,
+  `.heic`, `.mp4`, `.mov`, `.mp3`, `.wav` and the like) pass, and what they show
+  and say is not read
+- a refusal names the file and the line numbers of its text, never the words,
+  the text they stand in or another area. The word list of the area handed to
+  holds, or that of the nearest area around it that keeps one
+- a sentence of a shared template that another area's documents also hold is
+  refused like the rest of them. To let it through, put a copy of the
+  template's words in a folder `background.txt` lists, as a text file (`.md`,
+  `.txt`, `.rst`): a presentation or another binary there is not read into the
+  public text
+
+`@here` and `copies` are read in the machine's own destinations.txt only, and
+stand on `file:` lines only; written anywhere else they stop every send until
+the line is fixed (in an area's own file the line is skipped and named).
 
 #### A message to another session
 
@@ -3407,6 +3463,7 @@ agent-hooks/        entry points an AI agent calls before each tool:
                     refuses what changes anything when it cannot judge
                     (read_only.py says what only reads);
                     claude-code/area-guard.py (with outgoing.py, the send guard,
+                    placed_copies.py, what a copy would put where a `copies` line holds,
                     hit_places.py, which line a refusal met,
                     closed_files.py, the files closed to every session,
                     boundary_keys.py, who may write a tier's boundary.txt,

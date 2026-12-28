@@ -8,6 +8,12 @@ destinations.txt names (see send-scan.py) that changed during the call is judged
 and the agent is told which ones carry what may not reach people. The file stays where it is: the
 guard only observes, and the agent rewrites or removes it.
 
+A line ending with `copies` names a folder whose recipient is settled, and its files are looked at
+more closely. A file there changed when anything about it did (its change time too), so one moved
+there, or copied with its old time kept, is judged; so are the files of a folder moved there whole.
+A file that arrived from outside is judged like any other, and one with no text to take out is
+reported, pictures, video and sound aside.
+
 During the call is as call_changes.py reads it, from this check's own stamp. Each change of a file
 is judged once, by the first session to see it (`<marks folder>/handed/`), so another session's file
 is not reported twice.
@@ -23,11 +29,11 @@ saving) is held, not reported: it is looked at again at each later call, and rep
 has not changed for SETTLE_S and still cannot be read (`<marks folder>/handed/held.json`). A file
 taken away or renamed in the meantime was not handed on under that name.
 
-A file that arrived from outside and has not changed since is nobody's writing here, and is not
-judged: a browser or a chat application marks what it takes in (macOS's quarantine attribute) with
-the time, and the operator's download lands in the folder during whatever call happens to be
-running. One changed after the mark is judged like any other, and a command's own download (`curl`)
-carries no mark.
+Under a line without `copies`, a file that arrived from outside and has not changed since is
+nobody's writing here, and is not judged: a browser or a chat application marks what it takes in
+(macOS's quarantine attribute) with the time, and the operator's download lands in the folder during
+whatever call happens to be running. One changed after the mark is judged like any other, and a
+command's own download (`curl`) carries no mark.
 
 This file is the entry point and does its own reading of the folders and of what it judged; where
 a file sits and what it may carry are decided by send-scan.py, and a file's text is taken out by
@@ -46,7 +52,7 @@ import subprocess
 import sys
 import tempfile
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from pathlib import Path
 from types import ModuleType
 
@@ -150,17 +156,42 @@ def keep_held(paths: list[Path]) -> None:
         pass
 
 
-def refusal(name: str, path: Path, mtime_ns: int, outgoing: ModuleType) -> str | None:
+def moved_folder_files(folders: list[Path], since: float) -> Iterator[Path]:
+    """The files of each folder under `folders` that may have been moved into place since `since`: moving
+    a folder leaves the times of the files in it as they were, and only its own change time is new.
+    A folder a file was put in has a new one too, so the files judged before are among these: the
+    caller leaves them out (`judged_before`). Hidden folders and files are passed over, as
+    call_changes.py passes them over."""
+    for top in folders:
+        for where, names, _ in os.walk(top):
+            names[:] = [name for name in names if not name.startswith(".")]
+            for name in list(names):
+                folder = Path(where) / name
+                try:
+                    stat = folder.lstat()
+                except OSError:
+                    continue
+                if folder.is_symlink() or stat.st_ctime < since:
+                    continue
+                names.remove(name)      # everything under it is given here
+                for inner, below, files in os.walk(folder):
+                    below[:] = [n for n in below if not n.startswith(".")]
+                    yield from (Path(inner) / n for n in files if not n.startswith("."))
+
+
+def refusal(name: str, path: Path, changed_ns: int, copies: bool, judged: ModuleType,
+            outgoing: ModuleType) -> str | None:
     """Why the file may not be handed on, or None. A file that arrived from outside as it is, and a
-    file that is not text (an image, an archive), carry no words to judge and pass. Raises
-    Unsettled for a file that cannot be read and changed within SETTLE_S."""
-    if arrived_unchanged(path, mtime_ns):
+    file that is not text (an image, an archive), carry no words to judge and pass. Under a `copies`
+    line a file that arrived is judged too, and of the files with no text only pictures, video and
+    sound pass. Raises Unsettled for a file that cannot be read and changed within SETTLE_S."""
+    if not copies and arrived_unchanged(path, changed_ns):
         return None
     text, why = outgoing.file_text(path, SEND_SCAN)
     if text is None:
-        if why == "not a text file":
+        if not judged.refuses_unread(name, path) if copies else why == "not a text file":
             return None
-        if time.time() - mtime_ns / 1e9 < SETTLE_S:
+        if time.time() - changed_ns / 1e9 < SETTLE_S:
             raise Unsettled
         return f"{name} cannot be scanned ({why})"
     with tempfile.NamedTemporaryFile("w", suffix=".txt", delete=False, encoding="utf-8",
@@ -189,25 +220,34 @@ def handed_reasons(began: Callable[[], float]) -> list[str]:
     found = []
     held = held_files()
     still: list[Path] = []
-    candidates = dict(call_changes.changed_files(roots(patterns), began()))
-    for path in held:
+    folders, since = roots(patterns), began()
+    has_copies = judged.has_copies_lines()
+    # Every file changed in any way; a line without `copies` then keeps those whose content changed.
+    candidates = [path for path, _ in call_changes.changed_files(folders, since, stamp=call_changes.change_ns)]
+    if has_copies:
+        candidates += moved_folder_files(folders, since)
+    for path in dict.fromkeys([*candidates, *held]):
+        name = judged.file_name(path)
+        if not judged.file_matches(name, patterns):
+            continue
+        copies = has_copies and judged.compares_copies(name)
         try:
-            candidates.setdefault(path, call_changes.content_ns(path.stat()))
+            changed_ns = (call_changes.change_ns if copies else call_changes.content_ns)(path.stat())
         except OSError:
             continue
-    for path, mtime_ns in candidates.items():
-        name = judged.file_name(path)
-        if not judged.file_matches(name, patterns) or judged_before(path, mtime_ns):
+        if not copies and path not in held and changed_ns / 1e9 < since:
+            continue
+        if judged_before(path, changed_ns):
             continue
         outgoing = outgoing or load(OUTGOING, "outgoing")
         try:
-            why = refusal(name, path, mtime_ns, outgoing)
+            why = refusal(name, path, changed_ns, copies, judged, outgoing)
         except Unsettled:
             still.append(path)
             continue
         if why:
             found.append(why)
-        remember(path, mtime_ns)
+        remember(path, changed_ns)
     if held or still:
         keep_held(still)
     if not found:
