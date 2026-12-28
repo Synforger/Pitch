@@ -1300,7 +1300,9 @@ step earlier, before each tool call, from the same `areas.txt`:
   `tarfile.open` and `wave.open` are read as `open` is, by their mode (handed `*args`
   or `**kwargs`, they count as writing); a call it marks as only reading
   (`pandas.read_*`, `openpyxl.load_workbook`, `PIL.Image.open`, `numpy.load`
-  without `mmap_mode`, `io.TextIOWrapper`) names no file it writes, and neither does
+  without `mmap_mode` or `allow_pickle`, `io.TextIOWrapper`; not `read_pickle`,
+  `read_hdf`, `read_sql*` or `read_xml` with a `stylesheet`, which may run code or
+  write) names no file it writes, and neither does
   the name an archive is asked for one of its members by (`getinfo`, `getmember`,
   `extractfile`), while what is saved back (`wb.save(p)`) is written. An archive
   opened into a folder (`extractall`, `extract`, `shutil.unpack_archive`) writes

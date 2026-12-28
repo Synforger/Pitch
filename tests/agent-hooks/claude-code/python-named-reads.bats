@@ -62,7 +62,7 @@ each_code() {
         $'import zipfile\nzipfile.ZipFile("here.zip").namelist()' \
         $'import pandas as pd\npd.read_csv("here.csv")' \
         $'import pandas\npandas.read_excel("here.xlsx")' \
-        $'import pandas as pd\npd.read_hdf("here.h5")' \
+        $'import pandas as pd\npd.read_xml("here.xml")' \
         $'import tarfile\ntarfile.open("here.tar").getnames()' \
         $'import tarfile\ntarfile.open("here.tar", "r:xz")' \
         $'import wave\nwave.open("here.wav")' \
@@ -191,6 +191,21 @@ each_code() {
         $'import numpy\nnumpy.load("here.npy", "w+")' \
         $'import pandas as pd\npd.read_hdf("here.h5", mode="a")' \
         $'import pandas\npandas.read_hdf("here.h5", "k", "r+")'
+}
+
+@test "python named reads: a reading call that may run what the file holds, or write through a statement, is counted" {
+    each_code denied \
+        $'import pandas as pd\npd.read_pickle("here.pkl")' \
+        $'import pandas\npandas.read_pickle("here.pkl")' \
+        $'from pandas import read_pickle\nread_pickle("here.pkl")' \
+        $'import pandas as pd\npd.read_hdf("here.h5")' \
+        $'import pandas\npandas.read_hdf("here.h5")' \
+        $'import pandas as pd\npd.read_sql("select 1", "here.db")' \
+        $'import pandas\npandas.read_sql_query("select 1", "here.db")' \
+        "import pandas as pd"$'\n'"pd.read_sql_table(\"${OTHER}/out.csv\", engine)" \
+        $'import pandas as pd\npd.read_xml("here.xml", stylesheet="here.xsl")' \
+        $'import numpy as np\nnp.load("here.npy", allow_pickle=True)' \
+        $'import numpy\nnumpy.load("here.npy", None, True)'
 }
 
 @test "python named reads: another thing put under the name of a reading call is not read as it" {

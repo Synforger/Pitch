@@ -1,0 +1,5 @@
+# pd.read_sql_table: reads a table of a database it connects to, beside read_sql
+call = "pd.read_sql_table"
+
+[[reads]]
+reads_file = true

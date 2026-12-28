@@ -67,8 +67,8 @@ def member_mode_place(name: str) -> int:
 
 def only_reads(name: str, call: ast.Call) -> bool:
     """Whether the table says a call of `name` only reads what it is handed: the row of that name, else one of a
-    name it begins with (`pandas.read_`). Handed the argument with which it may write too (`writes_with`, at
-    `writes_at`), or spread arguments that may hold it, it is not."""
+    name it begins with (`pandas.read_`). Handed an argument with which it may do more (`writes_with`, by those
+    keywords or at the places of `writes_at`), or spread arguments that may hold one, it is not."""
     if registry.row(name, language=PYTHON) is None:
         name = next((prefix for prefix in registry.calls_with(["reads"], language=PYTHON, only=True, prefix=True)
                      if name.startswith(prefix)), name)
@@ -116,7 +116,8 @@ def _argument(call: ast.Call, position: int, keyword: str) -> ast.expr | None:
 
 
 def _may_write_too(entry: dict, call: ast.Call) -> bool:
-    keyword = entry.get("writes_with")
-    if keyword is None:
+    keywords = entry.get("writes_with", ())
+    if not keywords:
         return False
-    return _spread(call) or _argument(call, entry["writes_at"], keyword) is not None
+    return _spread(call) or any(given.arg in keywords for given in call.keywords) \
+        or any(len(call.args) > place for place in entry.get("writes_at", ()))
