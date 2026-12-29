@@ -2553,7 +2553,7 @@ A session that read inside an area is still refused before the call:
 | a write into a synced folder, which leaves the machine as it is written: `~/Library/Mobile Documents`, `~/Library/CloudStorage`, `~/Dropbox` | yes |
 | removing or moving away a file of another area | no: a guess is refused too |
 | a write into another area that code may take away: code of another language than Python, or Python that does not parse, names the place (what such code only reads is not told apart) | no: a guess is refused too |
-| a write inside a `.git` of another area: a config or a hook there runs before any check after the call | no: a guess is refused too |
+| a write inside a `.git` of another area, or a folder there named `<name>.git` as a bare repository is: a config or a hook there runs before any check after the call | no: a guess is refused too |
 | writing over what is already in another area, which does not come back: a file there, a folder there (a copy into it goes over the file of the same name), or a name there that holds a value the line does not show | no: a guess is refused too |
 | a write a command makes into a handoff folder the session may not otherwise write (only a file tool's write can be scanned first) | no |
 
