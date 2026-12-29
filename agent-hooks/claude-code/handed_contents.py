@@ -12,10 +12,14 @@ import contextlib
 import io
 import os
 import subprocess
+import sys
 import tempfile
 from collections.abc import Iterator
 from pathlib import Path
 from typing import BinaryIO
+
+sys.path.append(str(Path(__file__).resolve().parents[2] / "scanners/secrets"))
+import program_keys  # noqa: E402
 
 BUNDLE_SUFFIXES = frozenset({".app", ".framework", ".bundle", ".plugin", ".appex", ".xpc", ".kext"})
 # Where a bundle says what it is: a folder that only has the suffix is no bundle.
@@ -121,11 +125,17 @@ def _file(path: Path, label: str, gate, *, packaged: bool, depth: int) -> None:
         return
     elif is_program(head) or packaged:
         with path.open("rb") as stream:
-            gate.strings(label, stream)
+            gate.strings(label, stream, settings=_is_settings(path))
     elif binary:
         gate.unreadable(label, gate.not_text, wordless=True)
     else:
         gate.plain(path, label)
+
+
+def _is_settings(path: Path) -> bool:
+    """A settings file in a package: one that is text and not so large (program_keys.is_settings)."""
+    return program_keys.is_settings(path.name) and path.stat().st_size <= program_keys.SETTINGS_BYTES \
+        and b"\0" not in path.read_bytes()
 
 
 def _folder(folder: Path, label: str, gate, *, packaged: bool, depth: int) -> None:

@@ -2894,7 +2894,13 @@ what they hold passes this:
   the names the archive keeps). They are looked for the names of the areas the
   file may not carry (their folders' names, less those a `_shows` line shows) and
   for those areas' identifier shapes (`patterns/`), and for the values of keys
-  where the guard's key scanner is installed. **The documents of other
+  where the guard's key scanner is installed. In a program, **a key with no fixed
+  beginning (`password = …` and the like) is not looked for**: the scanner is
+  shown the lines that hold a key of a known beginning (a cloud or a service's
+  token) and each private key that has its body, since a program is full of the
+  markers with no key after them. A settings file of the package (`.env`, JSON,
+  YAML, TOML, INI, plist, XML, PEM and the like, text of up to 1 MB) is shown
+  whole, and so is every document. **The documents of other
   areas are not compared with them**: a sentence copied into a program's code or
   resources, with no name and no identifier in it, passes. What passes this way
   is said once: only names and part numbers were looked for

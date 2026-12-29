@@ -36,11 +36,9 @@ PY
 # copied_guard — the guard's code in a folder of its own, where a stand-in for the key scanner can lie.
 copied_guard() {
     local copy="${BATS_TEST_TMPDIR}/guard"
-    mkdir -p "${copy}/scanners/secrets"
-    cp -R "${GUARD_ROOT}/_common" "${GUARD_ROOT}/agent-hooks" "${GUARD_ROOT}/scripts" "${copy}/"
-    cp -R "${GUARD_ROOT}/scanners/destinations" "${GUARD_ROOT}/scanners/corpus" "${GUARD_ROOT}/scanners/words" \
-        "${copy}/scanners/"
-    cp -R "${GUARD_ROOT}/git-hooks" "${copy}/"
+    mkdir -p "${copy}"
+    cp -R "${GUARD_ROOT}/_common" "${GUARD_ROOT}/agent-hooks" "${GUARD_ROOT}/scripts" "${GUARD_ROOT}/scanners" \
+        "${GUARD_ROOT}/git-hooks" "${copy}/"
     cat > "${copy}/scanners/secrets/secret-scan.py"
     HAND_OVER="${copy}/scripts/hand-over.sh"
 }
@@ -115,7 +113,7 @@ PY
     nothing
 }
 
-@test "hand-over: a file holding a key is not placed, named by the file and the line's kind" {
+@test "hand-over: a document holding a key is not placed, named by the file, the line and the kind" {
     # a stand-in for the key scanner: it finds the word it is told, and says the line and the kind
     copied_guard <<'PY'
 import sys
@@ -125,12 +123,86 @@ for n in found:
 sys.exit(1 if found else 0)
 PY
     mkdir -p "${W}/pack"
-    printf 'read me\n' > "${W}/pack/a.md"
-    program "${W}/pack/tool" "made-up-secret"
+    printf 'read me\nmade-up-secret\n' > "${W}/pack/a.md"
     hand_over "${W}/pack"
     [ "${status}" -eq 1 ] || { echo "${output}"; return 1; }
-    [[ "${output}" == *"pack/tool: it holds the value of a key"*"a made-up kind of key"* ]] || { echo "${output}"; return 1; }
+    [[ "${output}" == *"pack/a.md: it holds the value of a key"*"pack/a.md:2: a made-up kind of key"* ]] \
+        || { echo "${output}"; return 1; }
     [[ "${output}" != *"made-up-secret"* ]]
+    nothing
+}
+
+# loose_scanner — a stand-in that, as a loose rule does, takes a marker alone for a key, besides a
+# token and an assignment. It says the line and the kind, never the value.
+loose_scanner() {
+    copied_guard <<'PY'
+import re, sys
+marks = [(rb"PRIVATE " rb"KEY-----", "a private key"), (rb"gh" rb"p_[0-9A-Za-z]{36}", "a token"),
+         (rb"pass" rb"word *=", "an assigned password")]
+found = [(n, kind) for n, line in enumerate(open(sys.argv[1], "rb"), 1) for mark, kind in marks if re.search(mark, line)]
+for n, kind in found:
+    print(f"{sys.argv[1]}:{n}: {kind}")
+sys.exit(1 if found else 0)
+PY
+}
+
+# with_keys <path> <what> [<offset>] — a program holding the markers a library holds, and with them
+# (`what`) nothing, a private key with its body and a token, or an assigned password; all made up as
+# the test runs.
+with_keys() {
+    python3 - "$@" <<'PY'
+import base64, os, sys
+path, what = sys.argv[1:3]
+offset = int(sys.argv[3]) if len(sys.argv) > 3 else 0
+begin, end = b"-----BEGIN " + b"PRIVATE " + b"KEY-----", b"-----END " + b"PRIVATE " + b"KEY-----"
+body = base64.b64encode(os.urandom(600))
+key = b"\n".join([begin, *(body[at:at + 64] for at in range(0, len(body), 64)), end])
+data = b"\xcf\xfa\xed\xfe\0\0\0\0" + begin + b"\0no key after it\0" + end + b"\0"
+if what == "keys":
+    data += b"\0" * max(offset - len(data), 0) + key + b"\0gh" + b"p_" + base64.b32encode(os.urandom(30))[:36] + b"\0"
+if what == "password":
+    data += b"pass" + b"word = correct-horse-battery-staple\0"
+open(path, "wb").write(data)
+PY
+}
+
+@test "hand-over: a program's markers with no key are no key; a key with its body and a token are, unsaid" {
+    loose_scanner
+    mkdir -p "${W}/clean" "${W}/keyed"
+    with_keys "${W}/clean/tool" markers
+    hand_over "${W}/clean"
+    [ "${status}" -eq 0 ] || { echo "${output}"; return 1; }
+    with_keys "${W}/keyed/tool" keys
+    hand_over "${W}/keyed"
+    [ "${status}" -eq 1 ] && [[ "${output}" == *"keyed/tool: it holds the value of a key"*"a private key"* ]] \
+        && [[ "${output}" == *"a token"* ]] || { echo "${output}"; return 1; }
+    [[ "${output}" != *"PRIVATE"* && "${output}" != *"ghp_"* ]] || { echo "${output}"; return 1; }
+    # the lines of what the scanner was shown are not the program's own: no number is given
+    [[ ! "${output}" =~ keyed/tool:[0-9] ]] || { echo "${output}"; return 1; }
+    [ ! -e "${OUT}/keyed" ]
+}
+
+@test "hand-over: a private key that lies across two pieces of a large program is found" {
+    loose_scanner
+    with_keys "${W}/large" keys 4194200
+    hand_over "${W}/large"
+    [ "${status}" -eq 1 ] && [[ "${output}" == *"a private key"* ]] || { echo "${output}"; return 1; }
+    nothing
+}
+
+@test "hand-over: a key with no fixed beginning is found in an app's settings file, not in its program" {
+    loose_scanner
+    app "${W}/plain/App.app" "a build of its own"
+    with_keys "${W}/plain/App.app/Contents/MacOS/app" password
+    hand_over "${W}/plain/App.app"
+    [ "${status}" -eq 0 ] || { echo "${output}"; return 1; }
+    app "${W}/set/App.app" "a build of its own"
+    printf 'pass%s\n' "word = correct-horse-battery-staple" > "${W}/set/App.app/Contents/Resources/.env"
+    rm -rf "${OUT:?}"/*
+    hand_over "${W}/set/App.app"
+    [ "${status}" -eq 1 ] && [[ "${output}" == *"Resources/.env: it holds the value of a key"*"an assigned password"* ]] \
+        || { echo "${output}"; return 1; }
+    [[ "${output}" != *"horse"* ]]
     nothing
 }
 

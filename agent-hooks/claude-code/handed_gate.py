@@ -4,13 +4,15 @@ disk images, installers, archives, app bundles and the zips that hold any of the
 
 What handed_contents.py and outgoing.py's zip reading find is taken here: the documents are compared
 in full by send-scan.py, the strings of everything else against the names and identifier shapes alone,
-and both against the values of keys (scanners/secrets/secret-scan.py, where it is installed)."""
+and both against the values of keys (scanners/secrets/secret-scan.py, where it is installed): a document
+and a settings file whole, the rest of a program only where it has the shape of a key (program_keys.py)."""
 
 from __future__ import annotations
 
 import os
 import re
 import subprocess
+import sys
 import tempfile
 from collections.abc import Iterator
 from pathlib import Path
@@ -18,6 +20,9 @@ from types import ModuleType
 from typing import BinaryIO
 
 import handed_contents
+
+sys.path.append(str(Path(__file__).resolve().parents[2] / "scanners/secrets"))
+import program_keys  # noqa: E402
 
 SECRET_SCAN = Path(__file__).resolve().parents[2] / "scanners/secrets/secret-scan.py"
 SECRET_SCAN_TIMEOUT_S = 120
@@ -27,9 +32,6 @@ OVERLAP_BYTES = 4096
 # The programs and packed files looked through before a copy and after a call: about 20 s at the
 # 29 MB/s measured (7 GB in 244 s), and as much again where keys are looked for. hand-over has no limit.
 PACKED_BYTES = 512 << 20
-# The strings of a program that are looked at for keys: no key with a shape to know it by is shorter.
-# Leaving the shorter ones out halves what the scanner reads.
-KEY_LINE = re.compile(rb"[^\n]{12,}")
 # The text of one comparison with the documents (about 4s a MB, stopped at 120s), and of one look for keys.
 TEXT_BATCH_BYTES = 4 << 20
 KEY_BATCH_BYTES = 8 << 20
@@ -72,6 +74,7 @@ class HandedGate:
         self._refusals: list[str] = []
         self._looked: dict[str, None] = {}
         self._scans: dict[str, object] = {}
+        self._shown_keys: set[tuple[str, bytes]] = set()
 
     def __enter__(self) -> HandedGate:
         return self
@@ -157,8 +160,9 @@ class HandedGate:
         if self.unlimited and self._text_size > TEXT_BATCH_BYTES:
             self._judge_texts()
 
-    def strings(self, label: str, stream: BinaryIO) -> None:
-        """Bytes to look through for names, identifiers and keys alone."""
+    def strings(self, label: str, stream: BinaryIO, *, settings: bool = False) -> None:
+        """Bytes to look through for names, identifiers and keys alone. `settings`: a settings file,
+        which the key scanner is shown whole; of anything else, only what has the shape of a key."""
         scan = self._scan(self._name)
         for chunk in _chunks(stream):
             self._looked_size += len(chunk)
@@ -167,7 +171,7 @@ class HandedGate:
             strings = scan.strings_of(chunk)
             self._found.setdefault((self._name, label), set()).update(scan.kinds(chunk, strings))
             if SECRET_SCAN.is_file():
-                self._keys.add(self.shown(self._name, label), b"\n".join(KEY_LINE.findall(strings)))
+                self._add_keys(self.shown(self._name, label), chunk if settings else strings, whole=settings)
         self._looked[self._name] = None
 
     def litter(self, label: str, path: Path) -> None:
@@ -263,6 +267,16 @@ class HandedGate:
             self._scans[name] = self._judged.recipient_scan(name)
         return self._scans[name]
 
+    def _add_keys(self, shown: str, data: bytes, *, whole: bool) -> None:
+        if whole:
+            self._keys.add(shown, data)
+            return
+        for found in program_keys.found(data):
+            # a key in what two chunks share is found in both
+            if (shown, found) not in self._shown_keys:
+                self._shown_keys.add((shown, found))
+                self._keys.add(shown, found, numbered=False)
+
     def _judge_texts(self) -> None:
         texts, self._texts, self._text_size = self._texts, {}, 0
         if not texts:
@@ -300,10 +314,14 @@ class _Keys:
         self._files: dict[str, Path] = {}
         self._size = 0
         self._found: list[str] = []
+        self._unnumbered: set[str] = set()
 
-    def add(self, shown: str, text: bytes) -> None:
+    def add(self, shown: str, text: bytes, *, numbered: bool = True) -> None:
+        """`numbered`: the text's lines are the file's own, so that a line number says where."""
         if not text or not SECRET_SCAN.is_file():
             return
+        if not numbered:
+            self._unnumbered.add(shown)
         if shown not in self._files:
             folder = self._folder / str(len(self._files))
             folder.mkdir(parents=True, exist_ok=True)
@@ -332,6 +350,8 @@ class _Keys:
             if status:
                 alone, lines = _secret_scan(path)
                 if alone == 1:
+                    if shown in self._unnumbered:
+                        lines = [re.sub(rf"{re.escape(str(path))}:\d+:", f"{path}:", line) for line in lines]
                     said = "".join(f"\n    {line.replace(str(path), shown)}" for line in lines)
                     self._found.append(f"not sent to {shown}: it holds the value of a key{said}")
                 elif alone:
