@@ -414,3 +414,21 @@ TICKET_REASON='a ticket is written with `tabs ticket`'
         "{ cat <<'E'; } | bash${NL}echo harmless${NL}E"
 }
 
+@test "written files: a variable the line sets stands written out in a body the shell fills in" {
+    local set="X='echo x >> ${PLACE}/a.jsonl'"
+    judged denied \
+        "${set}; cat > job.sh <<E${NL}\$X${NL}E${NL}bash job.sh" \
+        "export ${set}; cat > job.sh <<E${NL}\${X}${NL}E${NL}bash job.sh" \
+        "${set}; cat <<< \"\$X\" > job.sh; bash job.sh" \
+        "${set}; (cat <<E) | bash${NL}\$X${NL}E"
+}
+
+@test "written files: ... and a quoted body, an escaped variable or one the line does not set stands as written" {
+    local set="X='echo x >> ${PLACE}/a.jsonl'"
+    judged passed \
+        "${set}; cat > job.sh <<'E'${NL}\$X${NL}E${NL}bash job.sh" \
+        "${set}; cat > job.sh <<E${NL}\\\$X${NL}E${NL}bash job.sh" \
+        "${set}; cat <<< \"\\\$X\" > job.sh; bash job.sh" \
+        "${set}; cat > job.sh <<E${NL}\$Y${NL}E${NL}bash job.sh"
+}
+

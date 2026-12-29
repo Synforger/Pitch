@@ -19,8 +19,9 @@ Where a file is, is where the command stands when it writes: `cd`, `pushd`, `pop
 subshell move it as the other readers' Standing does (area-guard.py, which cannot be imported from
 here), and a variable the line sets to a literal is filled in. The line is cut by shell_commands. A
 word of `echo` or `printf` the shell fills in as the command runs, with something this line does not set,
-is not text this reads; a heredoc's body and a here-string are read as the line writes them, what the shell
-fills in standing as it is. The disk is looked at once: whether a `cp` destination is a folder.
+is not text this reads; a heredoc's body and a here-string are read as the line writes them, the variables the
+line set to a literal written out where the shell fills them in, and the rest standing as it is. The disk is
+looked at once: whether a `cp` destination is a folder.
 
 A file is a key of its real path; its texts are all the texts the command writes there. `>` and
 `>>` give the same: the readers read what the file holds and what is written, since a write may fail
@@ -52,6 +53,12 @@ CONVERSION = re.compile(r"%[-+ #0]*\d*(?:\.\d+)?([a-zA-Z%])")
 READABLE_CONVERSIONS = frozenset("sbdi%")
 ESCAPE = re.compile(r"\\(?:([ntra\\e])|(0[0-7]{0,3})|x([0-9a-fA-F]{1,2}))")
 ESCAPED = {"n": "\n", "t": "\t", "r": "\r", "a": "\a", "e": "\x1b", "\\": "\\"}
+#: A variable in a text the shell fills in, and a backslash with what it escapes, which stands as written.
+FILLED_IN = re.compile(r"\\.|\$(?:\{([A-Za-z_]\w*)\}|([A-Za-z_]\w*))", re.S)
+#: The names a line escapes somewhere (`\$X`), for a here-string, whose word no longer shows which were.
+ESCAPED_NAMES = re.compile(r"\\\$\{?([A-Za-z_]\w*)")
+#: The words that may stand before assignments that are the whole of a command.
+DECLARES = frozenset({"declare", "export", "readonly", "typeset"})
 #: The options of `echo` that change what it prints.
 ECHO_OPTIONS = re.compile(r"-[neE]+")
 
@@ -72,6 +79,14 @@ class _Step(NamedTuple):
     stdin: str | None | bool            # the text fed in; None when the line holds none; False when it is not known
 
 
+class _Body(str):
+    """The body of a heredoc the shell fills in. It keeps the backslashes it was written with."""
+
+
+class _HereString(str):
+    """A here-string the shell fills in. Its word no longer shows which `$` of it was escaped."""
+
+
 def of(command: str, cwd: str, home: str | None = None) -> Writes:
     """The writes of a command line, standing in `cwd` (see the module's docstring). An unclosed
     quote leaves nothing read: the shell refuses to run such a line."""
@@ -86,7 +101,13 @@ def of(command: str, cwd: str, home: str | None = None) -> Writes:
     piped: list[str] | None = None          # what the command before a pipe prints
     groups: list[list[str]] = []            # what each open `( )` or `{ }` prints
     closed: list[str] | None = None         # what the group that has just closed prints
+    escaped = frozenset(ESCAPED_NAMES.findall(command))
     for step, ended_by in _steps(tokens):
+        if isinstance(step.stdin, _Body):
+            step = step._replace(stdin=_written_out(step.stdin, values))
+        elif isinstance(step.stdin, _HereString):
+            unescaped = {name: value for name, value in values.items() if name not in escaped}
+            step = step._replace(stdin=_written_out(step.stdin, unescaped))
         words = list(step.words)
         while words[:1] == ["{"]:
             groups.append([])
@@ -168,7 +189,7 @@ def _steps(tokens: list[tuple]):
                 elif operator in ("<<", "<<-") and target[0] == "heredoc":
                     stdin = _body(target[1][0])
                 elif operator == "<<<" and target[0] == "word":
-                    stdin = str(target[1]) + "\n"
+                    stdin = _HereString(target[1] + "\n") if target[1].expands else str(target[1]) + "\n"
                 elif operator in ("<", "<>"):
                     stdin = False
         elif token[0] in ("control", "break"):
@@ -182,8 +203,10 @@ def _steps(tokens: list[tuple]):
 
 def _body(body: Word | None) -> str | bool:
     """The text of a heredoc's body as the line writes it, or False where it has none. What the shell fills in as the
-    command runs (`$(date)`, `$X`) stands as written: the lines around it are the ones that run."""
-    return False if body is None else str(body) + "\n"
+    command runs (`$(date)`, `$X`) stands as written here: the lines around it are the ones that run."""
+    if body is None:
+        return False
+    return _Body(body + "\n") if body.expands else str(body) + "\n"
 
 
 def _past_assignments(words: list[Word], values: dict[str, str]) -> list[Word]:
@@ -191,6 +214,9 @@ def _past_assignments(words: list[Word], values: dict[str, str]) -> list[Word]:
     rest = list(words)
     while rest and ASSIGNMENT.fullmatch(rest[0]):
         rest.pop(0)
+    declared = words[1:] if words[:1] and str(words[0]) in DECLARES else []
+    if declared and all(ASSIGNMENT.fullmatch(word) for word in declared):   # `export X=…`: a variable of the line
+        words, rest = declared, []
     if not rest:
         for word in words:
             name, _, value = word.partition("=")
@@ -209,6 +235,12 @@ def _filled(word: str, values: dict[str, str]) -> str | None:
         return text
     text = VARIABLE.sub(lambda m: values.get(m.group(1) or m.group(2), m.group(0)), text)
     return None if RUNTIME.search(text) else text
+
+
+def _written_out(text: str, values: dict[str, str]) -> str:
+    """A text the shell fills in with each variable `values` holds written out: one the line set to a literal. An
+    escaped `$`, a variable the line does not set and a substitution stand as written."""
+    return FILLED_IN.sub(lambda m: values.get(m[1] or m[2], m[0]) if m[1] or m[2] else m[0], text)
 
 
 def _fed(stdin: str | None | bool, piped: list[str] | None) -> list[str] | None:
