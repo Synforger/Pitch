@@ -47,6 +47,7 @@ import area_marks  # noqa: E402
 import call_changes  # noqa: E402
 import call_records  # noqa: E402
 import guard_places  # noqa: E402
+import hand_writes  # noqa: E402
 import left_outside  # noqa: E402
 from path_forms import holds, resolved  # noqa: E402
 
@@ -80,13 +81,8 @@ KINDS = ("place", "names", "copies", "secret")
 
 
 def active() -> bool:
-    """Whether local writes run and are looked at here: `hand-writes.txt` holds the one line `tell`; blank
-    lines and lines that start with `#` count for none, as hand_writes.load_mode reads it."""
-    try:
-        lines = guard_places.setting("hand-writes.txt").read_text(encoding="utf-8").splitlines()
-    except (OSError, UnicodeDecodeError):
-        return False
-    return [line.strip() for line in lines if line.strip() and not line.strip().startswith("#")] == ["tell"]
+    """Whether local writes run and are looked at here (hand_writes.load_mode says `tell`)."""
+    return hand_writes.load_mode(guard_places.setting("hand-writes.txt"))[0] == hand_writes.TELL
 
 
 def expect(session: str, tool_use_id: str | None, places: Iterable[tuple[str | os.PathLike | None, bool]],
