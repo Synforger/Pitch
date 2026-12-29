@@ -406,6 +406,7 @@ another() {
     printf 'an older list\n' > "${H}/handout/old.md"
     git -C "${H}/handout" add old.md
     git -C "${H}/handout" commit -q -m "a list"
+    sleep 1.5    # past what a look takes for the call's own time
     read_in "${ACME}/received/notes.md"
     began
     printf '%s\n' "${PARAPHRASE}" > "${H}/handout/a.md"
