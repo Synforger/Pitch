@@ -159,39 +159,3 @@ print("ok")
 PY
     [ "${status}" -eq 0 ] && [[ "${output}" == *ok ]] || { echo "${output}"; return 1; }
 }
-
-# large_module <folder> — a package `pkg` under it with a module past the size a file is read up to.
-large_module() {
-    mkdir -p "$1/pkg"
-    : > "$1/pkg/__init__.py"
-    python3 -c 'import sys; open(sys.argv[1], "w").write("x = 1\n" * 100000)' "$1/pkg/frame.py"
-}
-
-# recorded <site-packages> [digest] — the RECORD of the install of `pkg` there, its row holding the module's digest.
-recorded() {
-    local digest="${2:-$(python3 -c 'import base64, hashlib, sys
-print("sha256=" + base64.urlsafe_b64encode(hashlib.sha256(open(sys.argv[1], "rb").read()).digest()).decode().rstrip("="))' "$1/pkg/frame.py")}"
-    mkdir -p "$1/pkg-1.0.dist-info"
-    printf 'pkg/__init__.py,sha256=x,0\npkg/frame.py,%s,600000\n' "${digest}" > "$1/pkg-1.0.dist-info/RECORD"
-}
-
-@test "python imports: a module too large to read runs unread where its package's install recorded what it holds" {
-    local site="${H}/venv/lib/python3.13/site-packages" command
-    large_module "${site}"
-    command="PYTHONPATH=${site} python3 -c 'import pkg.frame'"
-    bash_in "${H}" "${command}"; denied "is not text of at most"
-    recorded "${site}" "sha256=somethingelse"
-    bash_in "${H}" "${command}"; denied "is not text of at most"
-    recorded "${site}"
-    bash_in "${H}" "${command}"
-    passed || { echo "refused: ${output}"; return 1; }
-    printf 'import os\n' >> "${site}/pkg/frame.py"    # changed by hand since the install
-    bash_in "${H}" "${command}"; denied "is not text of at most"
-}
-
-@test "python imports: ... and one of the code's own, recorded or not outside site-packages, is refused as before" {
-    local own="${H}/own"
-    large_module "${own}"
-    recorded "${own}"
-    bash_in "${H}" "PYTHONPATH=${own} python3 -c 'import pkg.frame'"; denied "is not text of at most"
-}

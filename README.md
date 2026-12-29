@@ -2166,9 +2166,7 @@ step earlier, before each tool call, from the same `areas.txt`:
   where the same command writes such a file or puts files where one would be
   looked for (a recursive copy, a move, a glob, an unpacked archive), and where
   one cannot be read (a file that is not text, a file over 512 KiB, one that is compiled only, or more files
-  than any call can judge in time, about 1,370). A `.py` file over 512 KiB in a `site-packages` folder that a
-  `*.dist-info/RECORD` there lists with the sha256 of what it holds now is run unread: it is as its package's
-  install wrote it. A package too large to read in one call is read
+  than any call can judge in time, about 1,370). A package too large to read in one call is read
   over a few: each call reads the files it can in its time and is refused until they are all read (it
   says how many of the files found so far were read, and to run the command again); what was read of
   a file's text is kept under the sha256 of the text, in a folder of the marks for each version of the
