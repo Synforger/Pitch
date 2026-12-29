@@ -130,7 +130,7 @@ def _command_from(tokens: list[tuple], start: int) -> list[tuple]:
 def _opens_a_loop(tokens: list[tuple], start: int) -> bool:
     """Whether the command at `start` is the first of a loop's own (`while ssh ...; do`)."""
     first = max((at + 1 for at in range(start) if tokens[at][0] in ("control", "break")), default=0)
-    return any(token[0] == "word" and _is_grammar(token[1], REPEATS) for token in _command_from(tokens, first))
+    return any(token[0] == "word" and _is_grammar(token[1], REPEATS | {"repeat"}) for token in _command_from(tokens, first))
 
 
 def _is_grammar(word: str, words: frozenset[str]) -> bool:

@@ -693,8 +693,10 @@ def program_of(words: list[Word]) -> tuple[list[Word], list[str], list[list[Word
     """(the words from the program on, the command lines its words hand on to run, the commands
     they hand on as words): past keywords, assignments and the programs that run the next words.
     A compound command's header or end runs nothing; `eval`, `trap` and `env -S` hand on a command
-    line, and `find -exec` the words up to its `;`."""
+    line, and `find -exec` the words up to its `;`. zsh runs what follows a test (`if [[ -f a ]] cmd`)
+    and the group after an `always`: the test is a command handed on as words."""
     lines: list[str] = []
+    tests: list[list[Word]] = []
     replace: str | None = None
     fed = False
     at = 0
@@ -703,6 +705,12 @@ def program_of(words: list[Word]) -> tuple[list[Word], list[str], list[list[Word
         name = os.path.basename(word)
         if word in LEADS or ASSIGNMENT.fullmatch(word):
             at += 1
+        elif word == "[[" and "]]" in words[at:-1]:
+            end = words.index("]]", at) + 1
+            tests.append(words[at:end])
+            at = end
+        elif word == "}" and words[at + 1:at + 3] == ["always", "{"]:
+            at += 3
         elif word == "function":
             at += 2   # `function f { ...; }`: the name, then what the function runs
         elif word == "coproc":
@@ -757,20 +765,20 @@ def program_of(words: list[Word]) -> tuple[list[Word], list[str], list[list[Word
             break
     rest = words[at:]
     if not rest or rest[0] in HEADERS or rest[0] in ENDS:
-        return [], lines, []
+        return [], lines, tests
     name = os.path.basename(rest[0])
     if name in ("eval", "trap"):
         code = rest[1:] if name == "eval" else _trap_action(rest[1:])
         if code and not any(expands(w) for w in code):
-            return ([] if name == "eval" else rest), [*lines, " ".join(code)], []
-        return rest, lines, []
+            return ([] if name == "eval" else rest), [*lines, " ".join(code)], tests
+        return rest, lines, tests
     if name in _joins():
         return _joined(name, rest)
     if fed:
         # xargs adds what it reads to the words, or writes it where its replace string stands.
         rest = [Word(w, expands=True) if replace and replace in w else w for w in rest]
         rest += [] if replace else [Word("", expands=True)]
-    return rest, lines, [command for _, command in option_runs(name, rest) if command]
+    return rest, lines, [*tests, *(command for _, command in option_runs(name, rest) if command)]
 
 
 def _trap_action(args: list[Word]) -> list[Word]:

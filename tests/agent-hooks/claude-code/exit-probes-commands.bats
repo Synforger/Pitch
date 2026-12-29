@@ -438,3 +438,16 @@ closed() {
         key_refused "${line}"
     done
 }
+
+@test "exit: what zsh runs behind a word of its own, or behind a test, is judged" {
+    demo_machine
+    each denied fresh "repeat 2 ssh demo 'cat > n' < ${KEYS}/token" "repeat 2 { ssh demo 'cat > n' < ${KEYS}/token; }" \
+        "noglob ssh demo 'cat > n' < ${KEYS}/token" "nocorrect scp ${KEYS}/token demo:/tmp/" "- ssh demo 'cat > n' < ${KEYS}/token" \
+        "if [[ -f a.cpp ]] ssh demo 'cat > n' < ${KEYS}/token" "{ true; } always { ssh demo 'cat > n' < ${KEYS}/token; }"
+    each passed read "repeat 2 ssh demo 'cat > n' < a.cpp" "noglob scp a.cpp demo:/tmp/" "if [[ -f a.cpp ]] ssh demo 'cat > n' < a.cpp"
+}
+
+@test "exit: ... and in a repeat a variable is not told where a later step sets it" {
+    demo_machine
+    each denied fresh "T=x; repeat 2 { ssh demo \"echo \$T\"; source env.sh; }"
+}
