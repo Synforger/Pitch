@@ -522,6 +522,14 @@ def judge(name: str, payload: Path, reading: bool = False, handles: Path | None 
     area_words = WORD_LISTS / f"{destination}.txt" if destination != OUTSIDE else None
     if area_words is not None and area_words.is_file():
         env["ANON_WORDS_FILE"] = str(area_words)
+    # What the operator reads before it reaches people (a call shown for an order, a draft the operator
+    # sends, a file the operator hands over) is not compared with the documents. A reading call passes
+    # without an order and nobody sees it first, so it is.
+    seen_first = (held and not reading) or name.lower().startswith(FILE)
+    dest_area = "OUTSIDE" if destination == OUTSIDE else destination
+    # The private-document scan runs beside the word list, so a send waits for the slower of the two and
+    # not for both. Its answer is read after the word list's, which is the one told when both refuse.
+    beside = None if seen_first else DocumentScan(dest_area, payload, env, taken)
     if destination == OUTSIDE or env.get("ANON_WORDS_FILE") == str(area_words):
         words = {}
         master = guard_places.master_words()
@@ -533,6 +541,8 @@ def judge(name: str, payload: Path, reading: bool = False, handles: Path | None 
         has_list = Path({**env, **words}.get("ANON_WORDS_FILE") or master).is_file()
         status, printed = word_list(name, [payload, handles], {**env, **words}, passed) \
             if has_list or not unnamed else (0, "")
+        if status and beside:
+            beside.drop()
         if status == 2:
             return status, printed
         if status:
@@ -542,13 +552,10 @@ def judge(name: str, payload: Path, reading: bool = False, handles: Path | None 
                 print(f"    {line}", file=sys.stderr)
             print(f"    {words_hint()}", file=sys.stderr)
             return 1, f"not sent to {name} ({place}): it carries a flagged identifier (word list){unnamed}"
-    if (held and not reading) or name.lower().startswith(FILE):
-        # 人に届く前に operator が中身を見る (= 指示の枠に出した呼び、 operator が送る下書き、 operator が
-        # 渡す file)。 資料の写しは operator の目が守り、 ここで照合しない (= 禁止語は上で照合済み)。
-        # 読む呼びは指示を経ずに通り operator の目に触れないので、 指示の要る送り先でも照合する
-        return 0, ""
-    status, why = documents(name, place, "OUTSIDE" if destination == OUTSIDE else destination, payload, env,
-                            f"Replace the text, or declare where it sits in {DESTINATIONS}", taken)
+    if seen_first:
+        return 0, ""      # the operator's eyes hold the documents here; the word list is checked above
+    status, why = documents(name, place, dest_area, payload, env,
+                            f"Replace the text, or declare where it sits in {DESTINATIONS}", taken, scan=beside)
     return status, why + unnamed if why else why
 
 
@@ -588,31 +595,71 @@ def word_hits(printed: str, payload: Path, handles: Path | None) -> list[str]:
     return shown + ([f"... and {len(found) - SHOWN_HITS} more"] if len(found) > SHOWN_HITS else [])
 
 
+class DocumentScan:
+    """The private-document scan (corpus-scan's `--text`) of a payload bound for `dest_area`, started
+    at once. `answer()` waits for it, up to DOCUMENT_SCAN_SECONDS from its start."""
+
+    def __init__(self, dest_area: str, payload: Path, env: dict, taken: tuple[str, ...] = (),
+                 apart: Path | None = None) -> None:
+        import subprocess
+        import time
+        takes = ["--takes", ",".join(taken)] if taken else []
+        takes += ["--apart", str(apart)] if apart else []
+        self.ends = time.monotonic() + DOCUMENT_SCAN_SECONDS
+        self.error: OSError | None = None
+        try:
+            self.process = subprocess.Popen(
+                ["python3", str(CORPUS), "--text", str(payload), "--dest-area", dest_area,
+                 *takes, "--budget", str(DOCUMENT_SCAN_SECONDS)],
+                stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, env=env)
+        except OSError as error:
+            self.process, self.error = None, error
+
+    def answer(self) -> tuple[int, str]:
+        """(exit status, what it said on stderr). Raises TimeoutExpired or OSError."""
+        import subprocess
+        import time
+        if self.process is None:
+            raise self.error
+        try:
+            _, said = self.process.communicate(timeout=max(0.0, self.ends - time.monotonic()))
+        except BaseException:
+            self.process.kill()
+            self.process.communicate()
+            raise
+        return self.process.returncode, said
+
+    def drop(self) -> None:
+        """Lets the scan finish and leaves its answer unread: it may be writing the tables."""
+        import subprocess
+        try:
+            self.answer()
+        except (OSError, subprocess.TimeoutExpired):
+            pass
+
+
 def documents(name: str, place: str, dest_area: str, payload: Path, env: dict, remedy: str,
               taken: tuple[str, ...] = (), hits: list[str] | None = None,
-              apart: Path | None = None) -> tuple[int, str]:
+              apart: Path | None = None, scan: DocumentScan | None = None) -> tuple[int, str]:
     """The private-document scan of a payload bound for a place in `dest_area` (corpus-scan's
     `--dest-area`: an area, several joined by commas, or OUTSIDE), which takes the text of the
     areas `taken` too (`--takes`). `apart` lists the files of the payload that go into an intake box
     (corpus-scan's `--apart`). With a list in `hits`, the lines the scan found go there and
-    nothing it says is shown: they name the words and the areas."""
+    nothing it says is shown: they name the words and the areas. `scan` is the scan of this payload
+    where it was started already."""
     import subprocess
-    takes = ["--takes", ",".join(taken)] if taken else []
-    takes += ["--apart", str(apart)] if apart else []
     try:
-        r = subprocess.run(["python3", str(CORPUS), "--text", str(payload), "--dest-area", dest_area,
-                            *takes, "--budget", str(DOCUMENT_SCAN_SECONDS)],
-                           capture_output=True, text=True, timeout=DOCUMENT_SCAN_SECONDS, env=env)
+        status, printed = (scan or DocumentScan(dest_area, payload, env, taken, apart)).answer()
     except subprocess.TimeoutExpired:
         return 2, (f"not sent to {name}: the private-document scan did not finish within {DOCUMENT_SCAN_SECONDS}s -- "
                    f"refused because it could not be judged in time (often many documents "
                    f"changed since the last look, read first), not because of what it found")
     except OSError as error:
         return 2, f"not sent to {name}: the private-document scan could not run ({error})"
-    if r.returncode == 1:
+    if status == 1:
         # Which run was hit, as the scan found it, ahead of the one line why: whoever wrote the
         # payload rewrites that run, not a guess at it.
-        for line in r.stderr.splitlines():
+        for line in printed.splitlines():
             if line.startswith("    "):
                 if hits is None:
                     print(line, file=sys.stderr)
@@ -620,8 +667,8 @@ def documents(name: str, place: str, dest_area: str, payload: Path, env: dict, r
                     hits.append(line)
         return 1, (f"not sent to {name} ({place}): it carries text from a private area the destination "
                    f"is outside of. {remedy}")
-    if r.returncode != 0:
-        said = (r.stderr.strip().splitlines() or [""])[-1].removeprefix("[corpus] ") if hits is None else ""
+    if status != 0:
+        said = (printed.strip().splitlines() or [""])[-1].removeprefix("[corpus] ") if hits is None else ""
         return 2, f"not sent to {name}: the private-document scan could not judge it" + (f" ({said})" if said else "")
     return 0, ""
 
