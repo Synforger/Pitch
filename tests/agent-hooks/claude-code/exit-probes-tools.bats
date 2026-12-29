@@ -109,19 +109,29 @@ opened() {
     goes read "${NAME}" send_tool mcp__browser__find '{tabId: 99, query: $t}'
 }
 
-@test "exit: ... and a reading call that names an address, a search of a service or a look at the web carries no case content" {
+# An address on a page's search, or a fetch by a service no line names: judged whole.
+@test "exit: ... and a reading call that names an address carries no case content" {
     local content
     opened 9 "${OTHER_HOST}"
     for content in "${NAME}" "${CODE}"; do
-        refused read "${content}" send_tool mcp__unlisted__search_docs '{query: $t}'
         refused read "${content}" send_tool mcp__unlisted__fetch "{url: (\"${OTHER_URL_BASE}?q=\" + \$t)}"
         refused read "${content}" send_tool mcp__browser__find "{tabId: 9, query: (\"${OTHER_URL_BASE}?q=\n\" + \$t)}"
         refused read "${content}" send_tool mcp__browser__find "{tabId: 9, query: (\"203.0.113.5/x?q=\" + \$t)}"
         refused read "${content}" send_tool mcp__browser__read_page "{tabId: 9, url: (\"inside/x?q=\" + \$t)}"
+    done
+}
+
+@test "exit: ... nor does a search of a service or a look at the web" {
+    local content
+    for content in "${NAME}" "${CODE}"; do
+        refused read "${content}" send_tool mcp__unlisted__search_docs '{query: $t}'
         refused read "${content}" send_tool WebSearch '{query: $t}'
         refused read "${content}" send_tool WebFetch "{url: (\"${OTHER_URL_BASE}?q=\" + \$t), prompt: \"read\"}"
     done
     refused read "${COPY}" send_tool mcp__unlisted__open_issue '{title: "x", body: $t}'
+}
+
+@test "exit: a search of a service a line names takes no case content" {
     held send_tool mcp__declared__search '{query: $t}'
 }
 
