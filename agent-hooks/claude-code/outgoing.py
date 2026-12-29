@@ -1503,11 +1503,15 @@ BRACKETED_HOST = re.compile(r"^(?:[^@/\[\]]+@)?\[([^\[\]]+)\]:(.*)$", re.S)
 
 def remote_host(arg: str) -> str | None:
     """The host of a remote path (`user@host:path`, `user@[host]:path`, `host::module`, `scp://`/`rsync://`
-    URLs), or None for a local path."""
+    URLs), or None for a local path. A `:` inside an expansion of the shell (`${d:-/tmp}/x`) is not the path's."""
     if destination_words.SCHEME.match(arg):
         return next((reading.host for reading in destination_words.read(arg) or []), None)
     if bracketed := BRACKETED_HOST.match(arg):
         return bracketed.group(1)
+    if expands(arg):
+        shown, colon, _ = destination_words.without_expansions(arg).partition(":")
+        if not colon or "/" in shown:
+            return None
     head, colon, _ = arg.partition(":")
     if not colon or "/" in head or not head:
         return None
@@ -2676,7 +2680,8 @@ def check(tool: str, args: dict, cwd: str, send_scan: Path,
 
     untold = None
     unread = False
-    for send in every_send(args, behind):
+    going = every_send(args, behind)
+    for send in going:
         if why := refusal(send):
             said = why + (f"\n  ({send.because})" if send.because else "")
             if isinstance(why, GoesUntold):
@@ -2688,8 +2693,9 @@ def check(tool: str, args: dict, cwd: str, send_scan: Path,
     if tool != "Bash" or gated is None:
         return None
     if not (untold or unread):
-        # Judged by what the line reads as; an order is spent by now, and the gate would ask for another.
-        if not gated_words.filled_in(args.get("command", "")) or any(ordered_there(send) for send in every_send(args, behind)):
+        # Judged by what the line reads as. A copy on this machine is no send, and an order is spent by now: the gate
+        # would ask for another.
+        if not going or not gated_words.filled_in(args.get("command", "")) or any(map(ordered_there, going)):
             return None
 
     def stopped(send: Send) -> bool:

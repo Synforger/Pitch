@@ -321,14 +321,15 @@ PY
 
 @test "destination reading: only a word the shell fills in is filled, and it keeps the quoting it was typed with" {
     printf 'x\n' > "${H}/repos/tool/a[1].txt"
-    judged passed "scp 'a[1].txt' u@fine.example:/tmp/x" 'D=.; scp "$D/a[1].txt" u@fine.example:/tmp/x'
+    judged passed "scp 'a[1].txt' u@fine.example:/tmp/x"
+    judged gated 'D=.; scp "$D/a[1].txt" u@fine.example:/tmp/x'
 }
 
 @test "destination reading: a file named from \$HOME or \$PWD is read where it is" {
     printf 'x\n' > "${H}/clean.txt"
     printf '%s\n' "${SENTINEL}" > "${H}/marked.txt"
     printf 'x\n' > "${H}/repos/tool/f.txt"
-    judged passed 'scp "$HOME/clean.txt" u@fine.example:/tmp/x' 'rsync -a "$PWD/f.txt" u@fine.example:/tmp/x'
+    judged gated 'scp "$HOME/clean.txt" u@fine.example:/tmp/x' 'rsync -a "$PWD/f.txt" u@fine.example:/tmp/x'
     # a folder the line moved to, and a name the line sets another way, stay unknown
     judged gated 'cd .. && scp "$PWD/f.txt" u@fine.example:/tmp/x' \
         'HOME=$(pwd); scp "$HOME/clean.txt" u@fine.example:/tmp/x'
@@ -342,7 +343,7 @@ PY
     printf 'x\n' > "${H}/notes/clean.txt"
     printf '%s\n' "${SENTINEL}" > "${H}/notes/marked.txt"
     printf 'x\n' > "${H}/repos/tool/f.txt"
-    judged passed 'D=$HOME; scp "$D/notes/clean.txt" u@fine.example:/tmp/x' \
+    judged gated 'D=$HOME; scp "$D/notes/clean.txt" u@fine.example:/tmp/x' \
         'D="$HOME/notes"; scp "$D/clean.txt" u@fine.example:/tmp/x' \
         'D=${HOME}/notes; scp "${D}/clean.txt" u@fine.example:/tmp/x' \
         'D=$PWD; rsync -a "$D/f.txt" u@fine.example:/tmp/x'

@@ -2799,7 +2799,7 @@ session read (`scanners/destinations/send-scan.py`, which any other entry point 
   `gated_words.py`), and the shell hands the gate the words as it has filled them in. The gate takes in the whole
   input, asks the guard about the call those words and that input make, as if they had been typed in the folder it
   stands in, and only then becomes the program (`send_gate.py`). A command that would pass goes behind the gate too
-  where such a program is handed a word with a variable in it, as the shell may hold another value than the line reads
+  where a program that sends to another machine is handed a word with a variable in it, as the shell may hold another value than the line reads
   as; where no gate can be put in, it passes as it did. A send that is refused there ends the whole line
   (`stop_line.py`), so that nothing goes on as if the send had failed (`ssh ... || ...`), and the reason is told again
   once the call has run; what stood before it in the line has run. How it is judged comes from a note

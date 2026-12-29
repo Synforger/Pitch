@@ -201,6 +201,27 @@ after() {
 @test "gate: a machine named by a variable is the one the shell names, not the one the line reads as" {
     setup_gate
     at_gate read "M=demo; ssh \$M 'cat > n' < ${CASE}/received/notes.md" && sent "ssh [demo] [cat > n]"
-    kept_from read "T=demo; N=T; read -r \$N <<< ${NAMED_HOST}; ssh \$T 'cat > n' < ${CASE}/received/notes.md" \
-        "T=demo; N=T; read -r \$N <<< ${NAMED_HOST}; scp ${CASE}/received/notes.md \"\$T:/tmp/\""
+    kept_from read "T=demo; N=T; read -r \$N <<< ${NAMED_HOST}; ssh \$T 'cat > n' < ${CASE}/received/notes.md"
+}
+
+@test "gate: ... for a copy too, and a file named by a variable is the one the shell names" {
+    setup_gate
+    kept_from read "T=demo; N=T; read -r \$N <<< ${NAMED_HOST}; scp ${CASE}/received/notes.md \"\$T:/tmp/\"" \
+        "F=a.cpp; N=F; read -r \$N <<< ${CASE}/received/notes.md; scp \$F ${NAMED_HOST}:/tmp/"
+}
+
+@test "gate: a colon of the shell's own names no machine" {
+    setup_gate
+    cp "${CASE}/received/notes.md" "${REPO}/notes.md"
+    kept_from read "scp \"\${d:-notes}.md\" ${NAMED_HOST}:/tmp/"
+    command_from read "D=/tmp; find . -name '*.cpp' | rsync -a --files-from=- . \"\${d:-/tmp}/x\""
+    passed
+}
+
+@test "gate: a file named from \$HOME or \$PWD, or by a value built from them, is sent" {
+    setup_gate
+    cp "${REPO}/a.cpp" "${H}/plain.cpp"
+    at_gate read "scp \"\$HOME/plain.cpp\" ${NAMED_HOST}:/tmp/" && sent "int main"
+    at_gate read "D=\$HOME; scp \"\$D/plain.cpp\" ${NAMED_HOST}:/tmp/" && sent "int main"
+    at_gate read "D=\$PWD; scp \"\$D/a.cpp\" ${NAMED_HOST}:/tmp/" && sent "int main"
 }
