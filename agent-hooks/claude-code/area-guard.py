@@ -2991,6 +2991,9 @@ def _names_read(command: str, cwd: str, depth: int, *, deployed_code: bool, dist
             if is_python and (taken := code_writes.python.taken_away_code(code)):
                 removed.extend((path, base) for path in code_paths(
                     taken, base, relative=not from_file, known_writes=taken if from_file else "", printed_paths=printed_paths))
+            if is_python:
+                import code_git   # only a call that runs Python
+                removed.extend((os.path.expanduser(path), base) for path in code_git.python_taken(code))
             if reached is not None and is_python and (made := code_writes.python.linked_code(code)):
                 link_names.extend((path, base) for path in code_paths(
                     made, base, relative=not from_file, known_writes=made if from_file else "", printed_paths=printed_paths))

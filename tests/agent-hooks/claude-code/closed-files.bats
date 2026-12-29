@@ -489,3 +489,18 @@ PY
     ln -s "${H}/open" "${H}/x/d1/linked"
     all_pass "python3 -c \"import glob, os; list(os.walk('${H}/work', followlinks=True)); [open(p).read() for p in glob.glob('${H}/x/*/*.dat')]\""
 }
+
+@test "closed: python that goes up from a path to a folder holding a listed file does not take it away" {
+    local c
+    all_closed \
+        "python3 -c 'from pathlib import Path; import shutil; shutil.rmtree(Path(\"${RUN}/logs\").parent)'" \
+        "python3 -c 'from pathlib import Path; import shutil; W = Path(\"${RUN}/logs\"); shutil.rmtree(W.parents[0])'" \
+        "python3 -c 'import os, shutil; shutil.rmtree(os.path.dirname(\"${RUN}/logs\"))'" \
+        "python3 -c 'from pathlib import Path; import shutil; shutil.rmtree(Path(\"${H}/board/logs\").with_name(\"run\"))'" \
+        "python3 -c 'import shutil; shutil.rmtree(\"${RUN}.json\"[:-5])'" \
+        "python3 -c 'import shutil; shutil.rmtree(\"${H}/board/logs\".replace(\"logs\", \"run\"))'"
+    all_pass \
+        "python3 -c 'from pathlib import Path; import shutil; shutil.rmtree(Path(\"${RUN}/logs\").parent / \"old\")'" \
+        "python3 -c 'import os; print(os.path.dirname(\"${RUN}/logs\").replace(\"a\", \"b\"))'"
+}
+

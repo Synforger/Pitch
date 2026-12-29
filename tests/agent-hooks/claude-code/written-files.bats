@@ -189,7 +189,7 @@ TICKET_REASON='a ticket is written with `tabs ticket`'
         "wget -O job.py http://localhost:1/x && python3 job.py"
 }
 
-@test "written files: a written text the shell fills in as the command runs is not read" {
+@test "written files: what a substitution in a written text will print is not read" {
     judged passed "cat > job.py <<EOF${NL}\$(cat other.py)${NL}EOF${NL}python3 job.py"
 }
 

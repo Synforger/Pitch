@@ -1368,13 +1368,15 @@ step earlier, before each tool call, from the same `areas.txt`:
   (`{orders,x}.txt` is both names). Where neither can be read
   (`cd $X`, a value that comes from a substitution), the name is judged as it
   was written, from where the command stood. A shell's `-c` string, and a heredoc fed to a
-  shell, is read as a command line of its own. Python code written into the
+  shell (straight, or through a `( )` or `{ }` group or `tee`; what the shell fills in standing as written), is
+  read as a command line of its own. Python code written into the
   command (`python3 -c`, a heredoc or a here-string fed to it) is read as a
   syntax tree, and counts only the parts that reach a call that writes (an
   `open` in a writing mode, `Path.write_text` and the other methods of a path
   that write it, the destination of a rename) or a call the guard does not
   know (`shutil.copy`, a library's `save`), following a name
-  back to the values it was given: a path handed to `os.path.relpath`, a
+  back to the values it was given (a path Python takes away that it makes of another, by `.parent`, `dirname`,
+  `with_name`, a cut or a replacement of its text, is read as the path it makes): a path handed to `os.path.relpath`, a
   string's or a set's methods (`isdigit`, `isdisjoint`, `union`), `print` or an `open` that reads is text. The program
   table (`agent-hooks/claude-code/programs/python/`) narrows what else counts: `zipfile.ZipFile`,
   `tarfile.open` and `wave.open` are read as `open` is, by their mode (handed `*args`
