@@ -14,6 +14,7 @@ language's own (`qw(…)`, `%w[…]`, `qx{…}`, `%x(…)`).
 from __future__ import annotations
 
 import ast
+import functools
 import itertools
 import json
 import os
@@ -23,13 +24,15 @@ import shlex
 import tempfile
 from typing import NamedTuple
 
+import code_writes
 from code_writes.python import RUNS_COMMAND, RUNS_COMMAND_TOO
 from syntax_trees import parsed, walked
 
 #: A variable inside a value, apart from a `$` the code writes out: a NUL on each side of its name.
 _VARIABLE = re.compile("\x00(\\w+)\x00")
 #: A part of a command or a folder the code does not hold.
-UNTOLD = "\x00UNTOLD_IN_CODE\x00"
+_UNTOLD_NAME = "UNTOLD_IN_CODE"
+UNTOLD = f"\x00{_UNTOLD_NAME}\x00"
 #: How many values one expression is read as, and how many names and calls are followed to reach one.
 MAX_VALUES = 24
 MAX_DEPTH = 12
@@ -90,14 +93,46 @@ def command_line(run: Run, here: str) -> str:
     return f"cd {_quoted(folder)} && {run.line}"
 
 
-def python_runs(code: str, file: str | None) -> list[Run]:
+#: A module that runs a command: code naming none of them runs none.
+_RUNNERS = re.compile(r"\b(?:subprocess|os|asyncio|pty)\b")
+
+
+def is_parsed(code: str) -> bool:
+    """Whether `code` is Python this interpreter reads."""
+    try:
+        parsed(code)
+    except (SyntaxError, ValueError, RecursionError):
+        return False
+    return True
+
+
+def words_tell(words: tuple[str, ...]) -> bool:
+    """Whether the words code is handed can tell something of what it runs: not where they are flags alone, nor where
+    one is a value the calling code does not hold."""
+    return not all(word.startswith("-") for word in words) and not any(_UNTOLD_NAME in word for word in words)
+
+
+def python_runs(code: str, file: str | None, words: tuple[str, ...] = ()) -> tuple[Run, ...]:
     """The commands Python `code` runs. `file` is the file it was read from (`__file__`), None for code written into
-    a command. Code that does not parse runs nothing."""
+    a command, and `words` what it is handed (`sys.argv`). Code that does not parse runs nothing.
+
+    The words are put into the code only where they can tell something (words_tell). What is left unfilled is untold,
+    so it passes nothing that filling would stop by its folder or address, and a script started with many sets of such
+    words is read once."""
+    return _runs(code, file, words if words_tell(words) else ())
+
+
+@functools.lru_cache(maxsize=None)
+def _runs(code: str, file: str | None, words: tuple[str, ...]) -> tuple[Run, ...]:
+    if not _RUNNERS.search(code):
+        return ()
+    if words:
+        code = code_writes.python.with_arguments(code, list(words))
     try:
         reading = _Python(parsed(code), file)
-        return list(dict.fromkeys(reading.runs()))
+        return tuple(dict.fromkeys(reading.runs()))
     except (SyntaxError, ValueError, RecursionError):
-        return []
+        return ()
 
 
 def python_taken(code: str) -> list[str]:

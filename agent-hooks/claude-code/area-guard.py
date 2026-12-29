@@ -5395,32 +5395,64 @@ def program_folders(command: str, cwd: str) -> dict[str, list[str]]:
     return found
 
 
-@functools.lru_cache(maxsize=None)     # code that runs itself asks for one line over and over
-def code_lines(command: str, cwd: str, depth: int = 0) -> tuple[tuple[str, str], ...]:
+@functools.lru_cache(maxsize=None)     # asked for the sends of git and for the rest
+def code_lines(command: str, cwd: str) -> tuple[tuple[str, str], ...]:
     """(the command line, the folder the code is run from) for each command that code run by `command` runs, and each
-    that those run in turn (code_git). A line the code runs from another folder starts with a `cd` to it."""
-    if depth >= NESTED:
-        return ()
-    import code_git   # only for code run by a session with marks, or where senders.txt is
+    that those run in turn (code_git), each line once. A line the code runs from another folder starts with a `cd`."""
+    found: dict[tuple[str, str], None] = {}
+    asked = [(command, cwd)]
+    read: set[tuple] = set()
+    for _ in range(NESTED):
+        lines = [each for line, here in asked for each in lines_of_code(line, here) if each not in found]
+        found.update(dict.fromkeys(lines))
+        asked = []
+        for line, here in dict.fromkeys(lines):
+            if (key := (here, *code_read_of(line))) not in read:
+                read.add(key)
+                asked.append((line, here))
+    return tuple(found)
+
+
+def one_line_a_read(lines: tuple[tuple[str, str], ...]) -> tuple[tuple[str, str], ...]:
+    """The first of the lines of code_lines that have the same code read from the same folder (code_read_of)."""
+    kept: dict[tuple, tuple[str, str]] = {}
+    for line, here in lines:
+        kept.setdefault((here, *code_read_of(line)), (line, here))
+    return tuple(kept.values())
+
+
+def code_read_of(line: str) -> tuple[str, ...]:
+    """What tells the code a line runs apart from another's: the line, or, where an interpreter or a shell starts a file
+    of code with words that tell nothing (code_git.words_tell), the words up to the file."""
+    import code_git
+    try:
+        words = shlex.split(line)
+    except ValueError:
+        return (line,)
+    at = next((at for at, word in enumerate(words) if word.endswith((".py", ".sh"))), None)
+    if not at or calls.language_of(os.path.basename(words[at - 1])) not in ("python", "shell") \
+            or code_git.words_tell(tuple(words[at + 1:])) \
+            or any(word in outgoing_module().SHELL_BREAK for word in words[at + 1:]):
+        return (line,)
+    return tuple(words[:at + 1])
+
+
+def lines_of_code(command: str, cwd: str) -> list[tuple[str, str]]:
+    """code_lines, of the code `command` runs itself."""
+    import code_git   # only a session with marks that runs code
     runs: list[tuple[code_git.Run, str]] = []
     for code, words, here, source in python_runs(command, cwd):
-        if removals_unread("python", code):     # Python that does not parse here, which another Python may still run
+        if not code_git.is_parsed(code):        # Python that does not parse here, which another Python may still run
             said = code_git.unparsed_runs(code, [text for text, whole in literals(code) if whole], python=True)
         else:
-            filled = code_writes.python.with_arguments(code, words) if words else code
-            said = code_git.python_runs(filled, str(source[0]) if source else None)
+            said = code_git.python_runs(code, str(source[0]) if source else None, tuple(words))
         runs += [(run, here) for run in said]
     others = [each for each in handed_code(command, cwd) if calls.language_of(each[0]) != "python"]
     stands = program_folders(command, cwd) if others else {}
     for program, code, start in others:
         said = code_git.unparsed_runs(code, code_command_lines(program, code))
         runs += [(run, here) for here in dict.fromkeys(stands.get(program) or [start]) for run in said]
-    found: list[tuple[str, str]] = []
-    for run, here in runs:
-        line = code_git.command_line(run, here)
-        found.append((line, here))
-        found += code_lines(line, here, depth + 1)
-    return tuple(dict.fromkeys(found))
+    return [(code_git.command_line(run, here), here) for run, here in runs]
 
 
 def code_sends(command: str, cwd: str) -> tuple[list[tuple[Path, list[str], str]], list[str]]:
@@ -9527,7 +9559,8 @@ def main() -> int:
             tool, args, cwd, SEND_SCAN, frozenset(marks), private_area, tabs, event, STATE, shown=shown,
             call_reads=lambda: areas_of_read({"tool_name": tool, "tool_input": args, "cwd": cwd}, areas)
             if areas else set(),
-            run_by_code=code_lines(args.get("command", ""), cwd) if marks and tool == "Bash" else ())
+            run_by_code=one_line_a_read(code_lines(args.get("command", ""), cwd))
+            if marks and tool == "Bash" else ())
     except Exception as error:  # noqa: BLE001 — a check that breaks sends nothing
         where = error.__traceback__
         while where.tb_next:
