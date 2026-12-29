@@ -55,14 +55,15 @@ setup() {
 @test "pre-commit: a commit of a gitlink alone does not scan the tree it sits in" {
     mk_repo synforger
     echo "contains ${SENTINEL} here" > old.txt && git add old.txt && commit_bypassing_hooks "seed: old"
-    git update-index --add --cacheinfo "160000,$(git rev-parse HEAD),vendored"
+    # a submodule's commit is no object of this repository
+    git update-index --add --cacheinfo "160000,1111111111111111111111111111111111111111,vendored"
     run_pre_commit
     [ "$status" -eq 0 ]
 }
 
 @test "pre-commit: a flagged file staged beside a gitlink is blocked" {
     mk_repo synforger
-    git update-index --add --cacheinfo "160000,$(git rev-parse HEAD),vendored"
+    git update-index --add --cacheinfo "160000,1111111111111111111111111111111111111111,vendored"
     echo "contains ${SENTINEL} here" > leak.txt && git add leak.txt
     run_pre_commit
     [ "$status" -eq 1 ]
