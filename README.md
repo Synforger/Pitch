@@ -2964,7 +2964,11 @@ session read (`scanners/destinations/send-scan.py`, which any other entry point 
   outside every area, and only a hit refuses it: a copy of a boundary's
   document, one of its identifier shapes, or a word of the word list. What
   cannot be told or read passes there (a body out of a pipe, a variable, a file
-  with no text). A host that an area's `host:<host>:<path>` root names is judged
+  with no text). What a reading call looks for in the operator's own accounts (a
+  search of a connected service, the path of an rclone remote, words looked for
+  on the page a tab shows) reaches nobody else and passes there; an address it
+  is handed (`https://…?q=…`) is scanned, and so are WebFetch and WebSearch.
+  A host that an area's `host:<host>:<path>` root names is judged
   as a send into that area. Names that stay on this machine are left alone
   (`local:`, `app:`, the loopback host), and so is `PushNotification`, which
   reaches the operator's own devices. In a command typed on another machine or

@@ -2251,6 +2251,22 @@ def decoded_addresses(text: str) -> str:
     return "\n".join(out)
 
 
+# How the destinations open where a reading call looks through what the operator's own accounts hold: a connected
+# service, an rclone remote, the page a browser tab already shows.
+OWN_ACCOUNTS = ("mcp__", "rclone:", "browser:")
+# Text that names a place of the network: a reading call handed one goes there, with all it is written with.
+ADDRESS = re.compile(r"://|^\s*[\w.-]+\.[a-z]{2,}(?::\d+)?[/?#]", re.I)
+
+
+def looked_up(send: Send) -> Send:
+    """A reading call to a destination no line names, with what is judged of it. What it looks for in the
+    operator's own accounts (a search term, a path, an id) reaches nobody else; an address does."""
+    if not send.reading or not send.dest.startswith(OWN_ACCOUNTS):
+        return send
+    said = f"{send.payload}\n{send.handles}".splitlines()
+    return send._replace(payload="\n".join(line for line in said if ADDRESS.search(line)), handles="")
+
+
 def check(tool: str, args: dict, cwd: str, send_scan: Path,
           marks: frozenset[str] = frozenset(), area_of=lambda path: None, tabs: dict | None = None,
           event: dict | None = None, state: Path | None = None, *, shown: dict | None = None,
@@ -2264,7 +2280,7 @@ def check(tool: str, args: dict, cwd: str, send_scan: Path,
 
     A send to an undeclared destination passes before any of this from a session that has read inside
     no area. From one that has, its text is scanned as a send outside (send-scan.py): only a hit
-    refuses it, and what cannot be read or told passes.
+    refuses it, and what cannot be read or told passes. Of a reading call only the addresses are (looked_up).
 
     A send to a destination declared with `order` is first held to the operator's order, read
     from the hook's `event` (its transcript); once everything else has passed it takes one of
@@ -2360,7 +2376,7 @@ def check(tool: str, args: dict, cwd: str, send_scan: Path,
         if where == judged.UNMARKED:
             return None      # who may write an `unmarked` endpoint is judged with what the call reads (local_doors)
         if where == judged.UNDECLARED:
-            return unlisted(send)
+            return unlisted(looked_up(send))
         ordered = None
         if needs_order and not reading and not order_module().is_draft(tool):
             if tool == "Bash" and (unreadable or not written_in(payload, typed.get("command") or "")):

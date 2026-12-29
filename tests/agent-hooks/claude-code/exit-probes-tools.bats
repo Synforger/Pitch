@@ -102,6 +102,28 @@ opened() {
     unnamed send_tool mcp__unlisted__chat_send_message "${MESSAGE}"
 }
 
+@test "exit: a session that has read a case looks for its name in a service no line names" {
+    local search
+    for search in mcp__unlisted__search_threads mcp__unlisted__chat_search_channels mcp__unlisted__list_drafts; do
+        goes read "${NAME}" send_tool "${search}" '{query: $t}'
+        goes read "${CODE}" send_tool "${search}" '{query: $t}'
+    done
+    goes read "from:${NAME_WORD}.example.com" send_tool mcp__unlisted__search_threads '{query: $t}'
+    opened 9 "${OTHER_HOST}"
+    goes read "${NAME}" send_tool mcp__browser__find '{tabId: 9, query: $t}'
+}
+
+@test "exit: ... and an address a reading call is handed there, or a look at the web, carries no case content" {
+    local content
+    for content in "${NAME}" "${CODE}"; do
+        refused read "${content}" send_tool mcp__unlisted__fetch "{url: (\"${OTHER_URL_BASE}?q=\" + \$t)}"
+        refused read "${content}" send_tool mcp__unlisted__fetch "{page: (\"${OTHER_HOST}/x?q=\" + \$t)}"
+        refused read "${content}" send_tool WebSearch '{query: $t}'
+        refused read "${content}" send_tool WebFetch "{url: (\"${OTHER_URL_BASE}?q=\" + \$t), prompt: \"read\"}"
+    done
+    held send_tool mcp__declared__search '{query: $t}'
+}
+
 @test "exit: typing through the computer's screen is judged for a session that has read a case" {
     unnamed send_tool mcp__computer-use__type "${MESSAGE}"
 }
