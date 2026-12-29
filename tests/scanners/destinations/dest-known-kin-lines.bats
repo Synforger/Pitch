@@ -223,6 +223,18 @@ patch_paths() {
     done
 }
 
+@test "dest-known: the deep audit of a public destination counts the line, text and author a remote of the boundary holds" {
+    word_original
+    kin_remote acme/lib $'repo:acme/* client'
+    seed_visibility acme/app public
+    cut="$(word_cut "${HELD_TEXT}")"
+    audit_sent "${cut}"
+    [ "$status" -eq 1 ]
+    [[ "$output" == *"git history blob: 1 hit(s)"* ]]
+    [[ "$output" == *"commit messages: 1 hit(s)"* ]]
+    [[ "$output" == *"author/committer: 1 hit(s)"* ]]
+}
+
 @test "dest-known: a file GUARD_DEST_KIN names that cannot be read leaves out nothing, and says so" {
     word_original
     kin_remote acme/lib $'repo:acme/* client'
