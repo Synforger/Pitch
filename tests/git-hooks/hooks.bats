@@ -51,6 +51,23 @@ setup() {
     [ "$status" -eq 1 ]
 }
 
+# A commit that stages only a submodule has no file to read: the tracked files of the tree are not what it adds.
+@test "pre-commit: a commit of a gitlink alone does not scan the tree it sits in" {
+    mk_repo synforger
+    echo "contains ${SENTINEL} here" > old.txt && git add old.txt && commit_bypassing_hooks "seed: old"
+    git update-index --add --cacheinfo "160000,$(git rev-parse HEAD),vendored"
+    run_pre_commit
+    [ "$status" -eq 0 ]
+}
+
+@test "pre-commit: a flagged file staged beside a gitlink is blocked" {
+    mk_repo synforger
+    git update-index --add --cacheinfo "160000,$(git rev-parse HEAD),vendored"
+    echo "contains ${SENTINEL} here" > leak.txt && git add leak.txt
+    run_pre_commit
+    [ "$status" -eq 1 ]
+}
+
 @test "pre-commit: wrong user.email is blocked" {
     mk_repo synforger
     git config user.email "someone@example.com"
