@@ -1191,11 +1191,15 @@ SCREEN_NOTE = "action_summary"
 CHROME = "mcp__claude-in-chrome__"
 
 
-def without_note(value):
-    """A tool's input without the note of each action, at any depth (a batch holds several)."""
-    if isinstance(value, dict):
-        return {k: without_note(v) for k, v in value.items() if k != SCREEN_NOTE}
-    return [without_note(v) for v in value] if isinstance(value, list) else value
+def without_note(args: dict) -> dict:
+    """The input of a Claude in Chrome tool without the note of its action, or of each action of a batch. One
+    deeper, inside a value the action is given, is not that note."""
+    kept = {key: value for key, value in args.items() if key != SCREEN_NOTE}
+    if isinstance(actions := kept.get("actions"), list):
+        kept["actions"] = [{**each, "input": {k: v for k, v in each["input"].items() if k != SCREEN_NOTE}}
+                           if isinstance(each, dict) and isinstance(each.get("input"), dict) else each
+                           for each in actions]
+    return kept
 
 
 def tool_send(tool: str, args: dict, cwd: str, send_scan: Path, tabs: dict | None = None) -> Send | None:
@@ -2266,8 +2270,8 @@ def decoded_addresses(text: str) -> str:
 
 # Text that names a place of the network: a reading call handed one goes there, with all it is written with.
 # An rclone remote written with settings of its own (`drive,host=x:path`) may name one.
-ADDRESS = re.compile(r"://|^\s*(?:[\w.-]+\.[a-z]{2,}|\d{1,3}(?:\.\d{1,3}){3}|\[[\da-f:]+\])(?::\d+)?[/?#]|^[^:/\n]*,[^:\n]*=",
-                     re.I | re.M)
+NAMES_A_PLACE = re.compile(r"://|^\s*(?:[\w.-]+\.[a-z]{2,}|\d{1,3}(?:\.\d{1,3}){3}|\[[\da-f:]+\])(?::\d+)?[/?#]"
+                           r"|^[^:/\n]*,[^:\n]*=", re.I | re.M)
 
 
 def names_url(value) -> bool:
@@ -2285,7 +2289,7 @@ def looked_up(send: Send, tool: str, args: dict) -> Send:
     on_a_page = tool.startswith("mcp__") and bool(tab_ids(args)) and not names_url(args)
     if not send.reading or not (on_a_page or send.dest.startswith("rclone:")):
         return send
-    return send if ADDRESS.search(f"{send.payload}\n{send.handles}") else send._replace(payload="", handles="")
+    return send if NAMES_A_PLACE.search(f"{send.payload}\n{send.handles}") else send._replace(payload="", handles="")
 
 
 def check(tool: str, args: dict, cwd: str, send_scan: Path,

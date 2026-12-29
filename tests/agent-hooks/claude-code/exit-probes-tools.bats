@@ -128,6 +128,11 @@ opened() {
 @test "exit: the note of a browser action for the operator's screen is not sent, and what the action types is" {
     goes read "${NAME}" send_tool mcp__claude-in-chrome__computer '{tabId: 99, action: "left_click", action_summary: $t}'
     refused read "${NAME}" send_tool mcp__claude-in-chrome__computer '{tabId: 99, action: "type", text: $t, action_summary: "x"}'
+    goes read "${NAME}" send_tool mcp__claude-in-chrome__browser_batch \
+        '{actions: [{name: "computer", input: {tabId: 99, action: "left_click", action_summary: $t}}]}'
+    refused read "${NAME}" send_tool mcp__claude-in-chrome__browser_batch \
+        '{actions: [{name: "computer", input: {tabId: 99, action: "type", text: $t, action_summary: "x"}}]}'
+    refused read "${NAME}" send_tool mcp__claude-in-chrome__form_input '{tabId: 99, value: {action_summary: $t}}'
     refused read "${NAME}" send_tool mcp__unlisted__post '{action_summary: $t}'
 }
 
