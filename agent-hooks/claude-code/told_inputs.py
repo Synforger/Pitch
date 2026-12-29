@@ -1,0 +1,178 @@
+"""What a sending command reads on its standard input, where the line tells it though a command makes it as the line
+runs (outgoing.other_sends): the files a plain `cat` pipes in (`cat a.cpp | ssh h ...`), and a file the line itself
+writes from text it holds (`cat > x.ps1 <<'E' ... E`, then `ssh h ... < x.ps1`).
+
+The line may be run by bash or by zsh, so a form either of them reads as more than this does is not told: zsh gives a
+command every input written for it, one after another, where bash gives the last.
+
+An input is told only where nothing before the command could have put something else there: every command that comes
+before is one of QUIET, writes only to files the line names, and defines no function. Anything else (a program that
+may write files, a name the shell fills in, a substitution that writes) leaves the input as it was: unknown.
+"""
+
+from __future__ import annotations
+
+import os
+import re
+from pathlib import Path
+from typing import NamedTuple
+
+import path_checks
+from calls import line_writes
+from command_folder import CommandFolder
+from path_forms import holds
+from shell_commands import ASSIGNMENT, ENDS, HEADERS, LEADS, PIPES, WRITES, Input, Word, _tokens
+
+#: Commands that write no file by themselves; what one of them prints goes where the line says.
+QUIET = frozenset({"cat", "cd", "chmod", "date", "diff", "echo", "false", "file", "grep", "head", "hostname", "ls",
+                   "md5", "mkdir", "printf", "pwd", "rm", "rmdir", "set", "shasum", "sleep", "ssh", "stat", "tail",
+                   "test", "true", "wc", "which", "[", "[[", ":"})
+CAT = frozenset({"cat", "/bin/cat"})
+NOWHERE = "/dev/null"
+READS = frozenset({"<", "<<", "<<-", "<<<", "<>", "<&"})
+REPEATS = frozenset({"for", "while", "until", "select"})
+#: A name the shell may read as another: `~name/x`, `~-/x`, and `=name` in zsh.
+OTHER_NAME = re.compile(r"~[^/]|=")
+#: Options of ssh that run a command here, write a log, or read settings that may do either.
+SSH_RUNS = re.compile(r"(?i).*(?:Local|Proxy|KnownHosts)Command.*|-[A-Za-z0-9]*[EF].*", re.S)
+
+
+class Told(NamedTuple):
+    """What an input holds: the files read, and the texts the line writes."""
+
+    paths: tuple[Path, ...]
+    texts: tuple[str, ...]
+
+
+def told(stdin: tuple | None, line: str, start: CommandFolder, folder: CommandFolder, *, typed: bool) -> tuple | None:
+    """`stdin` of a command of `line`, as ("told", Told) where the line tells it, else as it is. The line starts in
+    `start` and the command stands in `folder`. `typed` is whether the line is the call itself: only there does a
+    file that is not there, and that nothing before could have made, feed nothing."""
+    if not isinstance(stdin, Input) or stdin.start is None:
+        return stdin
+    if stdin.fed_by:
+        names = _cat_names(stdin.fed_by)
+    elif stdin.file is not None:
+        names = [stdin.file]
+    else:
+        return stdin
+    if not names or (stdin[0] == "file" and _there(names[0], folder)):
+        return stdin
+    tokens = _tokens(line)
+    # A command after this one comes before it too, where a loop runs both again.
+    before = tokens if any(token[0] == "word" and token[1] in REPEATS for token in tokens) else tokens[:stdin.start]
+    if any(map(OTHER_NAME.match, names)) or _many_inputs(tokens, stdin.start) or not quiet(before):
+        return stdin
+    writes = [line_writes.of(line, here) for here in start.paths]
+    found = [_content(name, folder, writes) for name in names]
+    if None in found:
+        return stdin
+    if stdin[0] == "file" and not any(each.paths or each.texts for each in found) and not typed:
+        return stdin
+    if stdin[0] != "file" and not all(each.paths or each.texts for each in found):
+        return stdin
+    return "told", Told(tuple(path for each in found for path in each.paths),
+                        tuple(text for each in found for text in each.texts))
+
+
+def _cat_names(words: tuple[Word, ...]) -> list[str]:
+    """The files a `cat` of files written out prints; none for any other command, or one that reads its own input."""
+    rest = list(words)
+    while rest and rest[0] in LEADS:
+        rest.pop(0)
+    if not rest or rest[0] not in CAT or any(word.expands or word.globs or word == "-" for word in rest):
+        return []
+    names = rest[1:]
+    while names and names[0].startswith("-"):
+        if names.pop(0) == "--":
+            return [str(word) for word in names]
+    # A `-x` after the first file is an option to one `cat` and a file to another.
+    return [] if any(word.startswith("-") for word in names) else [str(word) for word in names]
+
+
+def _many_inputs(tokens: list[tuple], start: int) -> bool:
+    """Whether the command that begins at `start` is given more than one input, a pipe into it included."""
+    earlier = next((token for token in reversed(tokens[:start]) if token[0] != "break"), ("break",))
+    count = int(earlier[0] == "control" and earlier[1] in PIPES)
+    for token in tokens[start:]:
+        if token[0] in ("control", "break"):
+            break
+        count += token[0] == "redirect" and token[1] in READS
+    return count > 1
+
+
+def _there(name: str, folder: CommandFolder) -> bool:
+    paths = folder.paths_of(name)
+    return paths is None or any(path_checks.exists(path, untold=True) for path in paths)
+
+
+def _content(name: str, folder: CommandFolder, writes: list[line_writes.Writes]) -> Told | None:
+    """What the file `name` holds as the command reads it; None when that cannot be told."""
+    if (paths := folder.paths_of(name)) is None:
+        return None
+    there, texts = [], []
+    for path in paths:
+        real = Path(os.path.realpath(path))
+        for each in writes:
+            if any(_same(made, real) for made in (*each.copies, *(made for _, made in each.unread))):
+                return None
+            texts += [text for made, held in each.texts.items() if _same(made, real) for text in held]
+        try:
+            kind = path_checks.kind(path)
+        except path_checks.Unjudged:
+            return None
+        if kind == path_checks.FILE:
+            there.append(path)
+        elif kind is not None:
+            return None      # a device or a folder: what it gives is not a file's text
+    return Told(tuple(there), tuple(texts))
+
+
+def _same(one: str, other: Path) -> bool:
+    """Whether two real paths name one file, however either is spelled."""
+    return len(Path(one).parts) == len(other.parts) and holds(Path(one), other)
+
+
+def quiet(tokens: list[tuple], *, inside: bool = False) -> bool:
+    """Whether the commands of these tokens can have written no file but those the line names. `inside` is for a
+    substitution, whose writes nothing else reads."""
+    words: list[Word] = []
+    begins = True
+    for at, token in enumerate([*tokens, ("break",)]):
+        if begins and token[0] != "break" and _many_inputs(tokens, at):
+            return False
+        begins = token[0] in ("control", "break")
+        if token[0] == "word":
+            if at and tokens[at - 1][0] == "redirect":
+                if not _told_target(tokens[at - 1][1], token[1], inside):
+                    return False
+                continue
+            words.append(token[1])
+        elif token[0] == "inner":
+            if not quiet(_tokens(token[1]), inside=True):
+                return False
+        elif token[0] in ("control", "break"):
+            if words and token[1:] == ("(",) or not _quiet_command(words):
+                return False
+            words = []
+    return True
+
+
+def _told_target(operator: str, target: Word, inside: bool) -> bool:
+    """Whether a redirection writes no file, or one line_writes finds by its name."""
+    if operator == ">&":
+        return target.isdigit() or target == "-"
+    if operator not in WRITES or target == NOWHERE:
+        return True
+    return not (inside or target.expands or target.globs or target.startswith("!") or OTHER_NAME.match(target))
+
+
+def _quiet_command(words: list[Word]) -> bool:
+    rest = list(words)
+    while rest and (rest[0] in LEADS or ASSIGNMENT.fullmatch(rest[0])):
+        if rest.pop(0).startswith("PATH"):
+            return False
+    if not rest or rest[0] in HEADERS or rest[0] in ENDS:
+        return True
+    name = os.path.basename(rest[0])
+    return name in QUIET and not (name == "ssh" and any(SSH_RUNS.fullmatch(word) for word in rest[1:]))
