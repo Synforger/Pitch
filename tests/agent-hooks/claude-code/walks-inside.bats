@@ -154,3 +154,28 @@ cat \$x" "local x=${pick}; python3 run.py \$x" "x=${pick}; ./echo \$x" "x=${pick
     denied
     [[ "${output}" != *"walk the folder of your own area"* ]]
 }
+
+@test "walks inside: a for over folders written out is walked folder by folder" {
+    beside_an_area
+    local data="${H}/data"
+    mkdir -p "${data}/plain/one" "${data}/plain/two"
+    from "${data}" passed "S=${data}/plain; for d in one two; do (cd \$S/\$d && grep -rn x .); done" \
+        "for d in one two; do (cd ${data}/plain/\$d && grep -rn x .); done" \
+        "for d in one two; do (cd ${data}/plain/\${d} && grep -rn x .); done" \
+        $'for d in one two\ndo\n  cd '"${data}"$'/plain/$d && grep -rn x .\ndone' \
+        "for d in ${data}/plain/one ${data}/plain/two; do grep -rn x \$d; done"
+}
+
+@test "walks inside: ... and one that reaches an area, or cannot be told from its words, is walked as before" {
+    beside_an_area
+    local data="${H}/data" words
+    words="$(printf 'one %.0s' {1..17})"
+    from "${data}" denied "for d in plain held; do (cd ${data}/\$d && grep -rn x .); done" \
+        "for d in one ..; do (cd ${data}/plain/\$d && grep -rn x .); done; grep -rn x ${data}" \
+        "for d in . ; do (cd ${data}/\$d && grep -rn x .); done" \
+        "for d in \$(ls); do (cd ${data}/plain/\$d && grep -rn x .); done" \
+        "for d in one two; do d=..; (cd ${data}/plain/\$d/.. && grep -rn x .); done" \
+        "for d in one two; do (cd ${data}/plain/\${d%e}/.. && grep -rn x .); done" \
+        "for d in one two; do cd ${data}/plain/\$d; break; done; grep -rn x ." \
+        "for d in ${words}; do (cd ${data}/plain/\$d && grep -rn x .); done"
+}

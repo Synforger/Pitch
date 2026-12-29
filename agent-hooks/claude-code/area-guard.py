@@ -144,6 +144,7 @@ import cdpath  # noqa: E402
 import children  # noqa: E402
 import closed_files  # noqa: E402
 import no_put  # noqa: E402
+import opened_loops  # noqa: E402
 import intake_boxes  # noqa: E402
 import clone_git  # noqa: E402
 import code_options  # noqa: E402
@@ -4596,7 +4597,8 @@ CONDITIONAL = frozenset({"&&", "||"})
 def _line_walked(line: str, written: str, cwd: str, depth: int, listings: bool) -> list[tuple[Path, list[str]]]:
     """recursive_reads of one reading of a command line. A `cd` that runs only as the command before it came
     out may not have run once its list is over: what follows is read from the folder before the list too."""
-    steps = read_steps(line, written=written)
+    # a `for` over words written out is read once a word, so that a `cd` to the word goes where it says
+    steps = opened_loops.opened(read_steps(line, written=written))
     found: list[tuple[Path, list[str]]] = []
     standing = Standing(cwd, line=line)
     made = made_walks.made_by(line, cwd)
