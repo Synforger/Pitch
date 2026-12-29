@@ -2,6 +2,9 @@
 # inside it (one with a word list of its own, one without), a public repository outside every boundary, and a
 # folder outside them that is no repository. The guard's setting says local writes run (`tell`).
 
+# shellcheck source=call-start.bash
+source "${GUARD_ROOT}/tests/agent-hooks/claude-code/_internal/call-start.bash"
+
 HOOK="${GUARD_ROOT}/agent-hooks/claude-code/area-guard.py"
 AFTER="${GUARD_ROOT}/agent-hooks/claude-code/handed.py"
 LEFT="${GUARD_ROOT}/agent-hooks/claude-code/left_outside.py"
@@ -83,6 +86,7 @@ after() {
         '{session_id: $s, tool_name: $t, tool_input: ({command: $x} + if $b == 1 then {run_in_background: true}
           else {} end), tool_response: {}, tool_use_id: $id, cwd: $c, hook_event_name: "PostToolUse",
           duration_ms: $d}')"
+    keep_start "${SESSION:-s1}" "${1:-toolu_1}" "${CALL_STARTED}"
     run python3 "${AFTER}" <<< "${event}"
 }
 passed() {
