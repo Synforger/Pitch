@@ -2765,14 +2765,6 @@ session read (`scanners/destinations/send-scan.py`, which any other entry point 
   files; and a file the line writes from a quoted heredoc and then redirects in holds that text. The
   last two are read only when every command before the send is one that writes no file by itself, and
   then a `<` from a file that is not there, in the line as typed, feeds nothing (`told_inputs.py`).
-  A variable in the command `ssh` runs there (`T=/srv/run; ssh h "python $T/recv.py"`) is read as the
-  value the line gave it last, where that is certain: a value set after `||`, in an `if` or a loop, or in a
-  shell of its own (a pipe, `&`, a subshell, a group that ends in one) is not told, nor is a name that
-  `read` and its like are handed, nor one the shell writes itself (`REPLY`, `PWD`). After a step that may
-  set any name (`source`, `eval`, a function, `read $N`, `declare -n`), behind `command` or `A=1` too,
-  nothing is told, and in a loop the steps after the send count as before it (`told_values.py`). The host
-  is not read so: one the line sets twice stays not known. A script's own variables are read the same way;
-  the words it is handed (`$1`, `"$@"`) are not, so a send that carries them is refused.
   A relative file name, in `curl` and in every command below, is looked for in
   every folder the command may stand in: the folder the line starts in, and the folder of each `cd` and
   `pushd` written before it (`_common/command_folder.py`). A `cd` in a subshell, a pipeline, the

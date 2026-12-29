@@ -18,7 +18,6 @@ from pathlib import Path
 from typing import NamedTuple
 
 import path_checks
-import told_values
 from calls import line_writes
 from command_folder import CommandFolder
 from path_forms import holds
@@ -54,8 +53,7 @@ def told(command: Command, start: CommandFolder, folder: CommandFolder, *, typed
     if not isinstance(stdin, Input) or not command.places:
         return stdin
     if stdin.fed_by:
-        values = told_values.at(command.places)
-        names = _cat_names([told_values.filled(word, values) for word in stdin.fed_by])
+        names = _cat_names(list(stdin.fed_by))
     elif stdin.file is not None:
         names = [stdin.file]
     else:
@@ -80,16 +78,15 @@ def told(command: Command, start: CommandFolder, folder: CommandFolder, *, typed
 
 
 def _stands_told(places: tuple[tuple[str, int], ...]) -> bool:
-    """Whether nothing before the command at `places` could have put something else into what it reads."""
-    given: told_values.Names | None = told_values.outside()
-    for line, start in places:
-        tokens = _tokens(line)
-        # A command after this one comes before it too, where a loop runs both again.
-        loops = any(token[0] == "word" and token[1] in REPEATS for token in tokens)
-        if _many_inputs(tokens, start) or not quiet(tokens if loops else tokens[:start], given):
-            return False
-        given = told_values.before(tokens, start, given)
-    return True
+    """Whether nothing before the command at `places` could have put something else into what it reads. One in a line
+    inside another is not followed."""
+    if len(places) != 1:
+        return False
+    line, start = places[0]
+    tokens = _tokens(line)
+    # A command after this one comes before it too, where a loop runs both again.
+    loops = any(token[0] == "word" and token[1] in REPEATS for token in tokens)
+    return not _many_inputs(tokens, start) and quiet(tokens if loops else tokens[:start])
 
 
 def _cat_names(words: list[Word]) -> list[str]:
@@ -156,9 +153,9 @@ def _same(one: str, other: Path) -> bool:
     return len(Path(one).parts) == len(other.parts) and holds(Path(one), other)
 
 
-def quiet(tokens: list[tuple], given: told_values.Names | None, *, inside: bool = False) -> bool:
-    """Whether the commands of these tokens can have written no file but those the line names, `given` the variables
-    told where they begin (told_values). `inside` is for a substitution, whose writes nothing else reads."""
+def quiet(tokens: list[tuple], *, inside: bool = False) -> bool:
+    """Whether the commands of these tokens can have written no file but those the line names. `inside` is for a
+    substitution, whose writes nothing else reads."""
     words: list[Word] = []
     begins = True
     for at, token in enumerate([*tokens, ("break",)]):
@@ -167,12 +164,12 @@ def quiet(tokens: list[tuple], given: told_values.Names | None, *, inside: bool 
         begins = token[0] in ("control", "break")
         if token[0] == "word":
             if at and tokens[at - 1][0] == "redirect":
-                if not _told_target(tokens, at, given, inside):
+                if not _told_target(tokens[at - 1][1], token[1], inside):
                     return False
                 continue
             words.append(token[1])
         elif token[0] == "inner":
-            if not quiet(_tokens(token[1]), given, inside=True):
+            if not quiet(_tokens(token[1]), inside=True):
                 return False
         elif token[0] in ("control", "break"):
             if words and token[1:] == ("(",) or not _quiet_command(words):
@@ -181,16 +178,13 @@ def quiet(tokens: list[tuple], given: told_values.Names | None, *, inside: bool 
     return True
 
 
-def _told_target(tokens: list[tuple], at: int, given: told_values.Names | None, inside: bool) -> bool:
+def _told_target(operator: str, target: Word, inside: bool) -> bool:
     """Whether the redirection to the word `at` writes no file, or one line_writes finds by its name."""
-    operator, target = tokens[at - 1][1], tokens[at][1]
     if operator == ">&":
         return target.isdigit() or target == "-"
     if operator not in WRITES or target == NOWHERE:
         return True
-    if target.expands:
-        target = told_values.filled(target, told_values.before(tokens, at, given))
-    return not (inside or expands(target) or target.globs or target.startswith("!") or OTHER_NAME.match(target))
+    return not (inside or target.expands or target.globs or target.startswith("!") or OTHER_NAME.match(target))
 
 
 def _quiet_command(words: list[Word]) -> bool:
