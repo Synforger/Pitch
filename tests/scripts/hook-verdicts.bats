@@ -69,3 +69,26 @@ verdicts() { run bash "${VERDICTS}" "${GUARD_ROOT}" "$1" "${LISTING}"; }
     [ "${status}" -ne 0 ]
     [[ "${output}" == *"no constant TRANSCRIPT_WHY"* ]]
 }
+
+@test "hook-verdicts: a hook that ends without an answer is not told as a pass" {
+    local tree="${T}/tree/agent-hooks/claude-code"
+    mkdir -p "${tree}"
+    cat > "${tree}/area-guard.py" <<'PY'
+"""A stand-in that ends without a word: killed, or with a failure."""
+import os, signal, sys
+TRANSCRIPT_WHY = "a conversation record holds more than it shows"
+SETTINGS_WHY = "these are the guard's settings"
+AREA_WHY = "this session reads only inside its area"
+call = sys.stdin.read()
+if "killed" in call:
+    os.kill(os.getpid(), signal.SIGKILL)
+if "failed" in call:
+    sys.exit(3)
+PY
+    printf 'echo fine\necho killed\necho failed\n' > "${LISTING}"
+    run bash "${VERDICTS}" "${T}/tree" "${H}" "${LISTING}"
+    [ "${status}" -eq 0 ]
+    printf '%s\n' "${output}" | sed -n 1p | grep -qE '^pass +[0-9.]+s +echo fine$'
+    printf '%s\n' "${output}" | sed -n 2p | grep -qE '^exit -9 +[0-9.]+s +echo killed$'
+    printf '%s\n' "${output}" | sed -n 3p | grep -qE '^exit 3 +[0-9.]+s +echo failed$'
+}

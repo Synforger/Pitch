@@ -76,7 +76,8 @@ def verdict_of(hook: Path, cwd: str, tool: str, tool_input: dict, *, session: st
     seconds = time.time() - started
     text = (done.stdout + done.stderr).strip()
     if not text:
-        return "pass", "", seconds
+        # A hook that was killed or failed without a word gave no answer: it is not a pass.
+        return ("pass" if done.returncode == 0 else f"exit {done.returncode}"), "", seconds
     try:
         specific = json.loads(done.stdout).get("hookSpecificOutput", {})
     except ValueError:
