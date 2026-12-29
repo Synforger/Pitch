@@ -1646,9 +1646,11 @@ def without_paths(typed: str) -> str:
 
 
 def shell_sends(tool: str, words: list[str], stdin, folder: CommandFolder, send_scan: Path,
-                values: dict[str, str]) -> list[Send]:
+                values: dict[str, str], told: dict[str, str]) -> list[Send]:
     """ssh host [command] / nc host port: the command's words and standard input. `values` are the
-    variables whose value the command line leaves in no doubt: the host is written out."""
+    variables whose value the command line leaves in no doubt: the host is written out. `told` are those it has given
+    a value by the time this command runs (told_values): what ssh runs there is written out with them, the host is not,
+    as a host the line sets twice stays one that is not known."""
     options, positional = split_options(words, valued_letters("ssh" if tool == "ssh" else "nc"))
     flags = {o for o, _ in options}
     if not positional or (tool != "ssh" and ("-l" in flags)):
@@ -1656,7 +1658,7 @@ def shell_sends(tool: str, words: list[str], stdin, folder: CommandFolder, send_
     host_word = destination_words.filled(positional[0], values)
     host = host_word.rsplit("@", 1)[-1]
     text, unreadable, unknown = stdin_payload(stdin, folder, send_scan)
-    carried = positional[1:] if tool == "ssh" else []
+    carried = [told_values.filled(word, told) for word in positional[1:]] if tool == "ssh" else []
     if tool != "ssh" and ({"-e", "-c"} & flags):
         unknown = unknown or "a program nc runs"
     if any(expands(w) for w in carried):
@@ -2192,13 +2194,11 @@ def other_sends(command: str, cwd: str | CommandFolder, send_scan: Path, depth: 
         tool = os.path.basename(words[0])
         args = words[1:]
         stdin = told_inputs.told(one, start, folder, typed=depth == 0)
-        if tool == "ssh" and any(map(expands, args)):
-            told = told_values.at(one.places)
-            args = [told_values.filled(word, told) for word in args]
         if tool in ("scp", "rsync"):
             out += copy_sends(tool, args, folder, send_scan, values)
         elif tool in ("ssh", "nc", "ncat", "netcat"):
-            out += shell_sends("ssh" if tool == "ssh" else "nc", args, stdin, folder, send_scan, values)
+            told = told_values.at(one.places) if tool == "ssh" and any(map(expands, args)) else {}
+            out += shell_sends("ssh" if tool == "ssh" else "nc", args, stdin, folder, send_scan, values, told)
         elif tool in ("mail", "mailx", "sendmail"):
             out += mail_sends(tool, args, stdin, folder, send_scan)
         elif tool in ("http", "https", "xh", "xhs"):
