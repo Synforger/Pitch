@@ -100,7 +100,9 @@ KIN_VARIABLE = "GUARD_DEST_KIN"
 
 
 def git(*args: str) -> str:
-    return subprocess.run(["git", *args], capture_output=True, text=True, errors="replace",
+    """What git prints. A path with a letter outside ASCII is printed as it is, where git would write `\\343...`: the
+    words are looked for in the paths too."""
+    return subprocess.run(["git", "-c", "core.quotepath=off", *args], capture_output=True, text=True, errors="replace",
                           check=True).stdout
 
 
