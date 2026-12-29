@@ -203,6 +203,13 @@ closed() {
     goes fresh "${COPY}" send_command "gsutil cp body.txt gs://somewhere/x"
 }
 
+@test "exit: a look at a remote no line names goes, whatever its path is called" {
+    goes read "${NAME_WORD}" send_command "rclone size somewhere:work/{t}"
+    goes read "${NAME_WORD}" send_command "rclone lsf somewhere:work/{t}"
+    refused read "${NAME_WORD}" send_command "rclone lsf declared:work/{t}"
+    refused read "${NAME_WORD}" send_command "rclone lsf somewhere,host=203.0.113.5:work/{t}"
+}
+
 @test "exit: the publishing programs that name their files are judged for a session that has read a case" {
     refused read "${COPY}" send_command "twine upload body.txt"
     refused read "${COPY}" send_command "huggingface-cli upload someone/model body.txt"

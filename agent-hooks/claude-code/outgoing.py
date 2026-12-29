@@ -1186,13 +1186,30 @@ def fetched_host(args: dict, send_scan: Path) -> str | None:
         return None
 
 
+# What Claude in Chrome's tools are told of an action for the operator's screen: the extension only asks for it,
+# and no page is handed it.
+SCREEN_NOTE = "action_summary"
+CHROME = "mcp__claude-in-chrome__"
+
+
+def without_note(args: dict) -> dict:
+    """The input of a Claude in Chrome tool without the note of its action, or of each action of a batch. One
+    deeper, inside a value the action is given, is not that note."""
+    kept = {key: value for key, value in args.items() if key != SCREEN_NOTE}
+    if isinstance(actions := kept.get("actions"), list):
+        kept["actions"] = [{**each, "input": {k: v for k, v in each["input"].items() if k != SCREEN_NOTE}}
+                           if isinstance(each, dict) and isinstance(each.get("input"), dict) else each
+                           for each in actions]
+    return kept
+
+
 def tool_send(tool: str, args: dict, cwd: str, send_scan: Path, tabs: dict | None = None) -> Send | None:
     """The send of a tool call that sends, else None."""
     if not (tool.startswith("mcp__") or tool in HOST_SENDERS):
         return None
     name = fetched_host(args, send_scan) if tool == "WebFetch" else None
     name = name or destination_of(tool, args, tabs)
-    texts, handles = carried(args)
+    texts, handles = carried(without_note(args) if tool.startswith(CHROME) else args)
     named = "\n".join(handles)
     if reads_only(tool, args):
         # A search term, a query or a URL still reaches the service; the files named are not uploaded.
@@ -2260,6 +2277,30 @@ def decoded_addresses(text: str) -> str:
     return "\n".join(out)
 
 
+# Text that names a place of the network: a reading call handed one goes there, with all it is written with.
+# An rclone remote written with settings of its own (`drive,host=x:path`) may name one.
+NAMES_A_PLACE = re.compile(r"://|^\s*(?:[\w.-]+\.[a-z]{2,}|\d{1,3}(?:\.\d{1,3}){3}|\[[\da-f:]+\])(?::\d+)?[/?#]"
+                           r"|^[^:/\n]*,[^:\n]*=", re.I | re.M)
+
+
+def names_url(value) -> bool:
+    """Whether a tool's input has a `url` argument, at any depth."""
+    if isinstance(value, dict):
+        return any(k == "url" or names_url(v) for k, v in value.items())
+    return isinstance(value, list) and any(names_url(v) for v in value)
+
+
+def looked_up(send: Send, tool: str, args: dict) -> Send:
+    """A reading call to a destination no line names, with what is judged of it. The path looked at in an
+    rclone remote and the words looked for on the page a browser tab shows reach nobody else, so they are
+    not; a call that names an address is judged whole. A connected service is not known to be the operator's
+    own (one that searches public pages reads as well): a line names the ones that are."""
+    on_a_page = tool.startswith("mcp__") and bool(tab_ids(args)) and not names_url(args)
+    if not send.reading or not (on_a_page or send.dest.startswith("rclone:")):
+        return send
+    return send if NAMES_A_PLACE.search(f"{send.payload}\n{send.handles}") else send._replace(payload="", handles="")
+
+
 def check(tool: str, args: dict, cwd: str, send_scan: Path,
           marks: frozenset[str] = frozenset(), area_of=lambda path: None, tabs: dict | None = None,
           event: dict | None = None, state: Path | None = None, *, shown: dict | None = None,
@@ -2273,7 +2314,8 @@ def check(tool: str, args: dict, cwd: str, send_scan: Path,
 
     A send to an undeclared destination passes before any of this from a session that has read inside
     no area. From one that has, its text is scanned as a send outside (send-scan.py): only a hit
-    refuses it, and what cannot be read or told passes.
+    refuses it, and what cannot be read or told passes. What a reading call looks for in an
+    rclone remote or on a tab's page is not judged (looked_up).
 
     A send to a destination declared with `order` is first held to the operator's order, read
     from the hook's `event` (its transcript); once everything else has passed it takes one of
@@ -2369,7 +2411,7 @@ def check(tool: str, args: dict, cwd: str, send_scan: Path,
         if where == judged.UNMARKED:
             return None      # who may write an `unmarked` endpoint is judged with what the call reads (local_doors)
         if where == judged.UNDECLARED:
-            return unlisted(send)
+            return unlisted(looked_up(send, tool, args))
         ordered = None
         if needs_order and not reading and not order_module().is_draft(tool):
             if tool == "Bash" and (unreadable or not written_in(payload, typed.get("command") or "")):

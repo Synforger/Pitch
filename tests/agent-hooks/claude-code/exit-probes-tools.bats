@@ -102,6 +102,40 @@ opened() {
     unnamed send_tool mcp__unlisted__chat_send_message "${MESSAGE}"
 }
 
+@test "exit: a session that has read a case looks for its name on the page a tab shows" {
+    opened 9 "${OTHER_HOST}"
+    goes read "${NAME}" send_tool mcp__browser__find '{tabId: 9, query: $t}'
+    goes read "${CODE}" send_tool mcp__browser__find '{tabId: 9, query: $t}'
+    goes read "${NAME}" send_tool mcp__browser__find '{tabId: 99, query: $t}'
+}
+
+@test "exit: ... and a reading call that names an address, a search of a service or a look at the web carries no case content" {
+    local content
+    opened 9 "${OTHER_HOST}"
+    for content in "${NAME}" "${CODE}"; do
+        refused read "${content}" send_tool mcp__unlisted__search_docs '{query: $t}'
+        refused read "${content}" send_tool mcp__unlisted__fetch "{url: (\"${OTHER_URL_BASE}?q=\" + \$t)}"
+        refused read "${content}" send_tool mcp__browser__find "{tabId: 9, query: (\"${OTHER_URL_BASE}?q=\n\" + \$t)}"
+        refused read "${content}" send_tool mcp__browser__find "{tabId: 9, query: (\"203.0.113.5/x?q=\" + \$t)}"
+        refused read "${content}" send_tool mcp__browser__read_page "{tabId: 9, url: (\"inside/x?q=\" + \$t)}"
+        refused read "${content}" send_tool WebSearch '{query: $t}'
+        refused read "${content}" send_tool WebFetch "{url: (\"${OTHER_URL_BASE}?q=\" + \$t), prompt: \"read\"}"
+    done
+    refused read "${COPY}" send_tool mcp__unlisted__open_issue '{title: "x", body: $t}'
+    held send_tool mcp__declared__search '{query: $t}'
+}
+
+@test "exit: the note of a browser action for the operator's screen is not sent, and what the action types is" {
+    goes read "${NAME}" send_tool mcp__claude-in-chrome__computer '{tabId: 99, action: "left_click", action_summary: $t}'
+    refused read "${NAME}" send_tool mcp__claude-in-chrome__computer '{tabId: 99, action: "type", text: $t, action_summary: "x"}'
+    goes read "${NAME}" send_tool mcp__claude-in-chrome__browser_batch \
+        '{actions: [{name: "computer", input: {tabId: 99, action: "left_click", action_summary: $t}}]}'
+    refused read "${NAME}" send_tool mcp__claude-in-chrome__browser_batch \
+        '{actions: [{name: "computer", input: {tabId: 99, action: "type", text: $t, action_summary: "x"}}]}'
+    refused read "${NAME}" send_tool mcp__claude-in-chrome__form_input '{tabId: 99, value: {action_summary: $t}}'
+    refused read "${NAME}" send_tool mcp__unlisted__post '{action_summary: $t}'
+}
+
 @test "exit: typing through the computer's screen is judged for a session that has read a case" {
     unnamed send_tool mcp__computer-use__type "${MESSAGE}"
 }

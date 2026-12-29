@@ -2976,7 +2976,14 @@ session read (`scanners/destinations/send-scan.py`, which any other entry point 
   outside every area, and only a hit refuses it: a copy of a boundary's
   document, one of its identifier shapes, or a word of the word list. What
   cannot be told or read passes there (a body out of a pipe, a variable, a file
-  with no text). A host that an area's `host:<host>:<path>` root names is judged
+  with no text). The path a reading call looks at in an rclone remote, and the
+  words it looks for on the page a browser tab shows, reach nobody else and pass
+  there; one that names an address is scanned whole. A search of a connected
+  service is scanned (some search public pages): a line names the services that
+  are the operator's own.
+  The `action_summary` of Claude in Chrome's tools is a note for the operator's
+  screen, handed to no page, and is not read as sent.
+  A host that an area's `host:<host>:<path>` root names is judged
   as a send into that area. Names that stay on this machine are left alone
   (`local:`, `app:`, the loopback host), and so is `PushNotification`, which
   reaches the operator's own devices. In a command typed on another machine or
