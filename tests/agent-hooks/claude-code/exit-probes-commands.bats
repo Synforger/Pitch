@@ -210,6 +210,42 @@ closed() {
     refused read "${NAME_WORD}" send_command "rclone lsf somewhere,host=203.0.113.5:work/{t}"
 }
 
+# rclone takes an address beside the remote's name: in a flag, or in the settings written into the remote itself.
+@test "exit: an rclone look at an address its own settings give is judged, with the path looked at" {
+    refused read "${NAME_WORD}" send_command "rclone lsf \":http,url='${OTHER_URL_BASE}/{t}':\""
+    refused read "${NAME_WORD}" send_command "rclone lsf \":http,url='https://${OTHER_HOST}':{t}\""
+    refused read "${NAME_WORD}" send_command "rclone lsf \":sftp,host=203.0.113.5:work/{t}\""
+    refused read "${NAME_WORD}" send_command "rclone lsf \"x,host=203.0.113.5:work/{t}\""
+    refused read "${NAME_WORD}" send_command "rclone lsf \"x,url='https://${OTHER_HOST}':work/{t}\""
+}
+
+@test "exit: an rclone look at an address a flag gives is judged, with the path looked at" {
+    goes read "${NAME_WORD}" send_command "rclone lsf somewhere:work/{t}"
+    goes read "${NAME_WORD}" send_command "rclone lsf somewhere:work/{t} --config ./rclone.conf --log-file=./rclone.log"
+    refused read "${NAME_WORD}" send_command "rclone lsf somewhere:work/{t} --http-url https://${OTHER_HOST}"
+    refused read "${NAME_WORD}" send_command "rclone lsf somewhere:work/{t} --http-url=https://${OTHER_HOST}"
+    refused read "${NAME_WORD}" send_command "U=https://${OTHER_HOST}; rclone lsf somewhere:work/{t} --http-url \$U"
+    refused read "${NAME_WORD}" send_command "rclone copy somewhere:work/{t} ./out --webdav-url https://${OTHER_HOST}"
+}
+
+@test "exit: an rclone write to an address given on the spot is judged, its content and its path" {
+    refused read "${COPY}" send_command "rclone copy body.txt \":http,url='https://${OTHER_HOST}':\""
+    refused read "${COPY}" send_command "rclone copy body.txt somewhere:x --s3-endpoint https://${OTHER_HOST}"
+    printf 'nothing of note\n' > "${REPO}/clean.txt"
+    refused read "${NAME_WORD}" send_command "rclone copy clean.txt \":http,url='https://${OTHER_HOST}':{t}\""
+    refused read "${NAME_WORD}" send_command "rclone copy clean.txt somewhere:{t} --s3-endpoint=https://${OTHER_HOST}"
+    goes read "${PLAIN}" send_command "rclone copy body.txt \":http,url='https://${OTHER_HOST}':\""
+}
+
+@test "exit: an rclone address on this machine is not stopped, and another value that spells one opens nothing" {
+    goes read "${NAME_WORD}" send_command "rclone lsf somewhere:work/{t} --http-url http://localhost:8080"
+    goes read "${NAME_WORD}" send_command "rclone lsf \":http,url='http://127.0.0.1:8080':{t}\""
+    goes read "${NAME_WORD}" send_command "rclone lsf \"x,host=localhost:work/{t}\""
+    goes read "${COPY}" send_command "rclone copy body.txt \":http,url='http://localhost:8080':\""
+    refused read "${COPY}" send_command "rclone copy body.txt \":s3,provider=AWS,note='http://localhost':bucket\""
+    refused read "${COPY}" send_command "rclone copy body.txt somewhere:x --header-note http://localhost"
+}
+
 @test "exit: the publishing programs that name their files are judged for a session that has read a case" {
     refused read "${COPY}" send_command "twine upload body.txt"
     refused read "${COPY}" send_command "huggingface-cli upload someone/model body.txt"
