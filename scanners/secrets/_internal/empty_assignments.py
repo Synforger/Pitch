@@ -5,10 +5,11 @@ gitleaks passes over the space after `GITHUB_TOKEN=` and reads the assignment be
 as the value of the token. So the empty assignment is blanked, byte for byte: every line and every
 other byte stays where it was.
 
-Only one that cannot hide a key is blanked: the value behind it is shorter than any key gitleaks'
-rule for keys with no shape of their own takes. A longer value is shown as it stands, and so is a name
-that ends in `=` with nothing after it, which may be a key in base32. The two stand on one line: a key in
-base32 at the end of a line is no empty assignment, whatever the next line sets."""
+Only one that cannot hide a key is blanked:
+- the value behind it is shorter than any key gitleaks' rule for keys with no shape of their own takes;
+- the two stand on one line;
+- its name is no key in base32, which is capitals and digits, ends in `=` and holds no `_`: the name
+  holds a `_`, or is shorter than a key."""
 
 from __future__ import annotations
 
@@ -17,7 +18,8 @@ import re
 # generic-api-key of gitleaks takes a value of 10 characters or more.
 SHORTEST_KEY_CHARACTERS = 10
 _NAME = rb"[A-Z_][A-Z0-9_]*="
-EMPTY = re.compile(rb"(?<![\w.$-])" + _NAME + rb"(?:\"\"|'')?(?=[ \t]+" + _NAME
+_EMPTIED = rb"(?:[A-Z0-9]*_[A-Z0-9_]*|[A-Z][A-Z0-9]{0,%d})=" % (SHORTEST_KEY_CHARACTERS - 2)
+EMPTY = re.compile(rb"(?<![\w.$=-])" + _EMPTIED + rb"(?:\"\"|'')?(?=[ \t]+" + _NAME
                    + rb"[^\s=]\S{0,%d}(?:\s|\Z))" % (SHORTEST_KEY_CHARACTERS - 2))
 
 

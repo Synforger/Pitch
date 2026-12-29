@@ -57,7 +57,8 @@ PY
     local emptied=GITHUB_TOKEN
     printf '%s\n' "${emptied}= QX_MWRT_KZ=vb bash x.sh" "${emptied}=\"\" QX_MWRT_KZ=vb" \
         "${emptied}='' QX_MWRT_KZ=\"vb\" bash x.sh" \
-        "GH_TOKEN=\$(env -u GH_TOKEN gh auth token -u Abcdefghi) ${emptied}= QX_MWRT_KZ=vb" > commands.md
+        "GH_TOKEN=\$(env -u GH_TOKEN gh auth token -u Abcdefghi) ${emptied}= QX_MWRT_KZ=vb" \
+        "env GH_TOKEN= ${emptied}= A=b gh pr list" > commands.md
     run python3 "${SCAN}" commands.md
     [ "$status" -eq 0 ]
     [ -z "${output}" ]
@@ -77,13 +78,16 @@ PY
     done
 }
 
-@test "secret-scan: a key in base32 at the end of a line is told, though the next line sets a short value" {
-    local key
+@test "secret-scan: a key in base32 is told, though a short value is set behind it" {
+    local key line
     key="$(python3 -c 'import random; print("".join(random.Random(9).choices("ABCDEFGHIJKLMNOPQRSTUVWXYZ234567", k=31)))')="
-    printf 'JWT_SECRET=%s\nMODE=dev\n' "${key}" > settings.env
-    run python3 "${SCAN}" settings.env
-    [ "$status" -eq 1 ]
-    [[ "${output}" == settings.env:1:\ * ]]
+    for line in "JWT_SECRET=${key}"$'\n'"MODE=dev" "JWT_SECRET=${key} MODE=dev node app.js" "jwt_secret: ${key} MODE=dev" \
+        "JWT_SECRET= ${key} MODE=dev" "JWT_SECRET=\"${key}\" MODE=dev node app.js"; do
+        printf '%s\n' "${line}" > settings.env
+        run python3 "${SCAN}" settings.env
+        [ "$status" -eq 1 ] || { echo "not told: ${line/"${key}"/<key>}"; return 1; }
+        [[ "${output}" == settings.env:1:\ * ]]
+    done
 }
 
 @test "secret-scan: a config, an ignore file, a comment and the environment of the folder turn nothing off" {
