@@ -167,7 +167,9 @@ def find_runs() -> frozenset[str]:
 
 
 PARALLEL_SLOT = re.compile(r"\{[^{}\s]*\}")
-ASSIGNMENT = re.compile(r"[A-Za-z_][A-Za-z0-9_]*(?:\[[^\]]*\])?\+?=.*", re.S)
+ASSIGNMENT = re.compile(r"[A-Za-z_][A-Za-z0-9_]*\+?=.*", re.S)
+# The same for an item of an array: it may stand before a program too (`a[1]=x cmd`).
+ITEM_ASSIGNMENT = re.compile(r"[A-Za-z_][A-Za-z0-9_]*\[[^\]]*\]\+?=.*", re.S)
 # An item of an array given a value (`a[1<<3]=x`, `a=([1<<3]=x)`) whose place is reckoned with a shift.
 SHIFTED_ITEM = re.compile(r"\[[^\]\n]*<<[^\]\n]*\]\+?=")
 # A program zsh finds by its name behind a `=` (`=ssh`).
@@ -748,11 +750,11 @@ def program_of(words: list[Word]) -> tuple[list[Word], list[str], list[list[Word
     at = 0
     while at < len(words):
         word = words[at]
-        if getattr(word, "found", False) and registry.row(word[1:]):      # one with no row is judged as it is spelled
+        if getattr(word, "found", False) and known_program(word[1:]):      # one with no row is judged as it is spelled
             word = Word(word[1:], expands=expands(word))
             words = [*words[:at], word, *words[at + 1:]]
         name = os.path.basename(word)
-        if word in LEADS or ASSIGNMENT.fullmatch(word):
+        if word in LEADS or ASSIGNMENT.fullmatch(word) or ITEM_ASSIGNMENT.fullmatch(word):
             at += 1
         elif word == "[[" and "]]" in words[at:-1]:
             end = words.index("]]", at) + 1
@@ -828,6 +830,11 @@ def program_of(words: list[Word]) -> tuple[list[Word], list[str], list[list[Word
         rest = [Word(w, expands=True) if replace and replace in w else w for w in rest]
         rest += [] if replace else [Word("", expands=True)]
     return rest, lines, [*tests, *(command for _, command in option_runs(name, rest) if command)]
+
+
+def known_program(name: str) -> bool:
+    """Whether the program table has a row for a program of this name."""
+    return registry.row(name) is not None
 
 
 def _trap_action(args: list[Word]) -> list[Word]:

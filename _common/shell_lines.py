@@ -17,8 +17,7 @@ from __future__ import annotations
 import re
 import shlex
 
-from programs import registry
-from shell_commands import arithmetic_end
+from shell_commands import arithmetic_end, known_program
 
 # A heredoc's opening: `<<` or `<<-`, an optional quote and the delimiter (not a `<<<` here-string).
 HEREDOC = re.compile(r"<<(-?)[ \t]*(['\"]?)([A-Za-z_][\w.-]*)\2")
@@ -66,7 +65,7 @@ def with_line_breaks(command: str) -> str:
             out.append(command[at:end])      # a `<<` in it is a shift
             at = end
         elif char == "=" and (at == 0 or command[at - 1] in BEFORE_WORD) and (m := FOUND_BY_ZSH.match(command, at)) \
-                and registry.row(m.group(1)):
+                and known_program(m.group(1)):
             at += 1     # the program itself is what runs
         elif char == "<" and (m := HEREDOC.match(command, at)) and not command.startswith("<<<", at) \
                 and (at == 0 or command[at - 1] != "<"):
