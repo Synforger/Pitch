@@ -47,6 +47,15 @@ def rooted(pattern: str) -> str:
     return f"{kind}:{'/'.join([head.rstrip('/'), *tail]) if tail else head}"
 
 
+def sent(destination: str, arguments: dict) -> readers.Calls:
+    """The destinations of one send: its name, and for a copy to a path on a host
+    (`host:<host>:<path>`) the host alone, as a line names it."""
+    parts = destination.split(":", 2)
+    if parts[0] == "host" and len(parts) == 3 and "::" not in destination:
+        return [(destination, arguments), (f"host:{parts[1]}", arguments)]
+    return [(destination, arguments)]
+
+
 def repository(root: Path | None, slugs: set[str]) -> readers.Calls:
     """The destinations of a commit or a push: the folder of the repository it is made in (`root`), and
     the `<owner>/<name>` it goes by or goes to (`slugs`)."""

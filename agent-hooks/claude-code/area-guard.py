@@ -676,9 +676,10 @@ def sender_calls(tool: str, args: dict, cwd: str, tabs: dict, depth: int = 0) ->
         return []
     command = args.get("command", "")
     # rclone's own sends name no path, so what it changes is taken from the `held_only` ones.
-    found = [(send.dest, send.arguments) for send in out.sends(tool, args, cwd, SEND_SCAN, tabs)
+    found = [each for send in out.sends(tool, args, cwd, SEND_SCAN, tabs)
              if not send.reading and not send.dest.startswith("file:")
-             and (send.held_only or not send.dest.startswith("rclone:"))]
+             and (send.held_only or not send.dest.startswith("rclone:"))
+             for each in senders.sent(send.dest, send.arguments)]
     found += repository_calls(command, cwd) + file_calls(command, cwd)
     # The command lines code runs (`subprocess.run([...])`, `os.system`) are held as the command's own are.
     for program, code, here in handed_code(command, cwd) if depth < NESTED else []:

@@ -237,3 +237,18 @@ not_refused() { [[ "${output}" != *"is not handed to a group"* ]]; }
     run python3 "${SCAN}" --settings
     [[ "${output}" == *"is below none of the folders of the line"* ]]
 }
+
+@test "senders: a host: line holds a curl with a body and an scp to a path there" {
+    printf '%s\n' 'group  gatherer   ~/org/hub' 'host:files.example-service.com  gatherer' > "${SENDERS}"
+    printf 'x' > "${X}/a.txt"
+    as "${X}"
+    sh_call "curl -s -d note=1 https://files.example-service.com/v1/items"
+    refused
+    sh_call "scp ${X}/a.txt files.example-service.com:/srv/in/"
+    refused
+    sh_call "curl -s https://files.example-service.com/v1/items"
+    not_refused
+    as "${G}"
+    sh_call "scp ${X}/a.txt files.example-service.com:/srv/in/"
+    not_refused
+}
