@@ -465,3 +465,16 @@ held() {
     passed
     unlisted "${PUBLIC}/theirs.md"
 }
+
+@test "hand-after: the repository of many files of one folder is asked of git once, not once a file" {
+    read_in "${ACME}/received/notes.md"
+    mkdir -p "${H}/shim"
+    printf '#!/bin/sh\ncase "$*" in *--show-toplevel*) echo asked >> "%s" ;; esac\nexec "%s" "$@"\n' \
+        "${H}/asked" "$(command -v git)" > "${H}/shim/git"
+    chmod +x "${H}/shim/git"
+    began
+    for number in $(seq 1 30); do printf '%s %s\n' "${PARAPHRASE}" "${number}" > "${PUBLIC}/${number}.md"; done
+    PATH="${H}/shim:${PATH}" after toolu_1 Bash "${PUBLIC}"
+    reported
+    [ "$(wc -l < "${H}/asked")" -lt 10 ] || { echo "asked $(wc -l < "${H}/asked") times"; false; }
+}

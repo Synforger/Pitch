@@ -658,11 +658,21 @@ class _Judge:
         self.untold: set[Path] = set()
         self._ignored: set[Path] = set()
         self._remote: set[Path] = set()
-        self._ask_publishes_once()
+        self._ask_git_once()
 
-    def _ask_publishes_once(self) -> None:
-        """Keep the answer of the guard's `publishes_outside` for each repository: it takes a handful of git
-        calls and a scanner, and `may_write` asks it again."""
+    def _ask_git_once(self) -> None:
+        """Keep the answers of the guard that take git calls, which `may_write` asks again for every file: the
+        repository of a folder (`repo_root`), and for each repository what `publishes_outside` says (a handful
+        of git calls and a scanner)."""
+        rooted, roots = self.guard.repo_root, {}
+
+        def repo_root(path: Path) -> Path | None:
+            folder = path if path.is_dir() else path.parent
+            if folder not in roots:
+                roots[folder] = rooted(path)
+            return roots[folder]
+
+        self.guard.repo_root = repo_root
         asked, answers = self.guard.publishes_outside, {}
 
         def publishes_outside(place: Path, areas: list) -> bool:
