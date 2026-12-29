@@ -303,7 +303,7 @@ judged() {
     run python3 - "${H}/work" "$@" <<PY
 import importlib.util, sys
 sys.path.insert(0, "${GUARD_ROOT}/agent-hooks/claude-code")
-spec = importlib.util.spec_from_file_location("area_guard", "${HOOK}")
+spec = importlib.util.spec_from_file_location("area_guard", "${HOOK%/*}/area_guard.py")
 guard = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(guard)
 for command in sys.argv[2:]:

@@ -443,7 +443,7 @@ import importlib.util, os, sys
 root, cwd = sys.argv[1:3]
 hooks = f"{root}/agent-hooks/claude-code"
 sys.path.insert(0, hooks)
-spec = importlib.util.spec_from_file_location("area_guard", f"{hooks}/area-guard.py")
+spec = importlib.util.spec_from_file_location("area_guard", f"{hooks}/area_guard.py")
 guard = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(guard)
 programs, wide = 0, []

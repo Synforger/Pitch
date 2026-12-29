@@ -37,6 +37,9 @@ def hook_of(tree: str) -> Path:
 def reason_words(hook: Path) -> dict[str, list[str]]:
     """The words of each kind of reason, found in the hook's source; the program stops when one is missing,
     so that a changed sentence cannot leave every reason without a kind."""
+    # A version from before the guard had a file of its own holds all of it in the hook file.
+    beside = hook.with_name("area_guard.py")
+    hook = beside if beside.is_file() else hook
     syntax = ast.parse(hook.read_text(encoding="utf-8"))
     strings = [node.value for node in ast.walk(syntax) if isinstance(node, ast.Constant) and isinstance(node.value, str)]
     constants = {target.id: node.value.value

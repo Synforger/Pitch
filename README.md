@@ -4016,7 +4016,9 @@ agent-hooks/        entry points an AI agent calls before each tool:
                     claude-code/fail_closed.py, which runs area-guard.py and
                     refuses what changes anything when it cannot judge
                     (read_only.py says what only reads);
-                    claude-code/area-guard.py (with outgoing.py, the send guard,
+                    claude-code/area-guard.py, the hook's file, which only imports
+                    area_guard.py beside it, the guard, so that Python compiles it once and
+                    keeps that (with outgoing.py, the send guard,
                     placed_copies.py, what a copy would put where a `copies` line holds,
                     hit_places.py, which line a refusal met,
                     closed_files.py, the files closed to every session,

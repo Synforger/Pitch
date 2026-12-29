@@ -118,8 +118,8 @@ def _expected_file(session: str, call: str | None) -> Path:
 
 
 def _guard() -> ModuleType:
-    """area-guard.py, for its judgement of where a session may write and its reading of the areas."""
-    spec = importlib.util.spec_from_file_location("area_guard", HERE / "area-guard.py")
+    """area_guard.py, for its judgement of where a session may write and its reading of the areas."""
+    spec = importlib.util.spec_from_file_location("area_guard", HERE / "area_guard.py")
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
     return module

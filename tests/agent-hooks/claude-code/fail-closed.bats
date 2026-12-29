@@ -29,6 +29,7 @@ setup() {
     bash "${CLONE}/scripts/install.sh" --claude-settings "${H}/.claude/settings.json" >/dev/null
     COMMAND="$(jq -r '.hooks.PreToolUse[0].hooks[0].command' "${H}/.claude/settings.json")"
     HOOK="${CLONE}/agent-hooks/claude-code/area-guard.py"
+    BODY="${CLONE}/agent-hooks/claude-code/area_guard.py"
     cd "${H}" || return 1
 }
 
@@ -115,25 +116,25 @@ for asked in (None, "5", "100000", "-1", "x"):
 
 @test "fail-closed: a hook half written refuses what changes something" {
     # cut between two functions, so the error is the half line's and not a block's left without a body
-    sed -n '1,/^def bash_marks(/p' "${HOOK}" | sed '$d' > "${HOOK}.part"
-    printf 'def half(\n' >> "${HOOK}.part"
-    mv "${HOOK}.part" "${HOOK}"
-    writes_file; refused_for "SyntaxError at agent-hooks/claude-code/area-guard.py:"
+    sed -n '1,/^def bash_marks(/p' "${BODY}" | sed '$d' > "${BODY}.part"
+    printf 'def half(\n' >> "${BODY}.part"
+    mv "${BODY}.part" "${BODY}"
+    writes_file; refused_for "SyntaxError at agent-hooks/claude-code/area_guard.py:"
     runs_touch; denied
     reads_file; passed
     runs_ls; passed
 }
 
 @test "fail-closed: a hook cut off before its main, or empty, refuses what changes something" {
-    sed -n '1,/^def real(/p' "${GUARD_ROOT}/agent-hooks/claude-code/area-guard.py" | sed '$d' > "${HOOK}"
-    writes_file; refused_for "AttributeError"
+    sed -n '1,/^def real(/p' "${GUARD_ROOT}/agent-hooks/claude-code/area_guard.py" | sed '$d' > "${BODY}"
+    writes_file; refused_for "ImportError"
     : > "${HOOK}"
     writes_file; denied
     reads_file; passed
 }
 
 @test "fail-closed: a hook cut off inside its main refuses what changes something" {
-    sed -n '1,/^    event = json.load(sys.stdin)/p' "${GUARD_ROOT}/agent-hooks/claude-code/area-guard.py" > "${HOOK}"
+    sed -n '1,/^    event = json.load(sys.stdin)/p' "${GUARD_ROOT}/agent-hooks/claude-code/area_guard.py" > "${BODY}"
     writes_file; refused_for "Unfinished"
 }
 

@@ -1,4 +1,3 @@
-#!/usr/bin/env python3
 """Keep an AI agent from carrying what it read out of an area (Claude Code PreToolUse hook).
 
 Areas are defined in `areas.txt` among the guard's settings (`_common/guard_places.py` holds where:
@@ -3501,12 +3500,20 @@ def committed_settings_script(source: calls.Source) -> bool:
 def is_deployed_hook(source: str) -> bool:
     """Whether the code that makes a word of a command line (`source`) names the guard's hook as the deployment
     placed it: every path it names, through the home folder and the links, is `area-guard.py` of a deployed
-    clone that holds what origin/develop holds (deployed_file), and it names one. Python code that runs the hook
-    with `may-read` (code_writes.python) does not write the hook or the paths it asks about; code that runs
-    another file or a hook changed by hand does."""
+    clone that holds what origin/develop holds (deployed_file), as does the guard beside it, and it names one.
+    Python code that runs the hook with `may-read` (code_writes.python) does not write the hook or the paths it
+    asks about; code that runs another file or a hook changed by hand does."""
     home = str(Path.home())
     paths = [real(p, home) for p in code_paths(source, home)]
-    return bool(paths) and all(p.name == children.rules.GUARD_ENTRY and deployed_file(p) for p in paths)
+    return bool(paths) and all(p.name == children.rules.GUARD_ENTRY and deployed_file(p) and deployed_beside(p)
+                               for p in paths)
+
+
+def deployed_beside(hook: Path) -> bool:
+    """Whether the guard a hook file imports is as the deployment placed it too: the file beside it named as this
+    one, where there is one."""
+    beside = hook.with_name(Path(__file__).name)
+    return not beside.exists() or deployed_file(beside)
 
 
 code_writes.python.is_the_guard_hook = is_deployed_hook
@@ -8919,7 +8926,8 @@ def judged_without_cdpath_too(judge: Callable[[], int]) -> Callable[[], int]:
         answer = printed.getvalue()
         if status == 0 and cdpath.took() and '"deny"' not in answer:
             import subprocess   # only a call that went where CDPATH took it is judged again
-            plain = subprocess.run([sys.executable, str(Path(__file__).resolve())], input=call, text=True,
+            hook = Path(__file__).resolve().with_name(children.rules.GUARD_ENTRY)
+            plain = subprocess.run([sys.executable, str(hook)], input=call, text=True,
                                    capture_output=True, env={**os.environ, cdpath.OFF: "1"}, check=True)
             if '"deny"' in plain.stdout:
                 answer = plain.stdout
@@ -9391,11 +9399,3 @@ def main() -> int:
         replace_input(narrowed.arguments)
     expect_after(marks | new)
     return 0
-
-
-if __name__ == "__main__":
-    if len(sys.argv) > 1:
-        sys.exit(main())
-    # A settings entry that names this file: a call it cannot judge is refused unless it only reads.
-    import fail_closed
-    sys.exit(fail_closed.run(main, Path(__file__).resolve().parents[2]))

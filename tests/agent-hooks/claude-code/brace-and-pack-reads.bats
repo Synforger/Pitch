@@ -255,7 +255,7 @@ outsider_passes() {
 
 @test "brace and pack reads: a brace range of a billion words is judged at once" {
     # brace_expanded alone, timed: the whole hook's time moves with the machine's load.
-    run python3 - "${HOOK}" <<'PY'
+    run python3 - "${HOOK%/*}/area_guard.py" <<'PY'
 import importlib.machinery, importlib.util, sys, time
 loader = importlib.machinery.SourceFileLoader("area_guard", sys.argv[1])
 spec = importlib.util.spec_from_loader("area_guard", loader)

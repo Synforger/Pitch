@@ -92,3 +92,14 @@ PY
     printf '%s\n' "${output}" | sed -n 2p | grep -qE '^exit -9 +[0-9.]+s +echo killed$'
     printf '%s\n' "${output}" | sed -n 3p | grep -qE '^exit 3 +[0-9.]+s +echo failed$'
 }
+
+@test "hook-verdicts: the sentences that tell the kinds are read from the guard beside the hook file" {
+    local tree="${T}/tree/agent-hooks/claude-code"
+    mkdir -p "${tree}"
+    printf 'print("{\\"hookSpecificOutput\\": {\\"permissionDecision\\": \\"deny\\", \\"permissionDecisionReason\\": \\"these are kept settings\\"}}")\n' > "${tree}/area-guard.py"
+    printf 'TRANSCRIPT_WHY = "a record"\nSETTINGS_WHY = "kept settings"\nA = "a conversation record holds"\nB = "this session reads only inside"\n' > "${tree}/area_guard.py"
+    printf 'echo x\n' > "${LISTING}"
+    run bash "${VERDICTS}" "${T}/tree" "${H}" "${LISTING}"
+    [ "${status}" -eq 0 ]
+    printf '%s\n' "${output}" | grep -qE '^deny +[0-9.]+s +settings +echo x$'
+}

@@ -687,7 +687,7 @@ state_of() { cat "${AREA_GUARD_STATE}/${1:-s1}.json"; }
 @test "area-guard: a destination check that times out says so instead of pretending the sending repository was found" {
     run python3 -c "
 import importlib.util, subprocess
-spec = importlib.util.spec_from_file_location('ag', '${HOOK}')
+spec = importlib.util.spec_from_file_location('ag', '${HOOK%/*}/area_guard.py')
 m = importlib.util.module_from_spec(spec); spec.loader.exec_module(m)
 
 def fake_run(cmd, **kw):

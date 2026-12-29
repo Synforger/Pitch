@@ -752,3 +752,13 @@ open(sys.argv[1], "w")'
     bash_in "${H}" "python3 ${G}/${SCAN} --where --repo ${A}"
     denied
 }
+
+@test "guard clone: an unchanged hook file whose guard beside it was changed by hand is not the deployed hook" {
+    ask_setup
+    deploy agent-hooks/claude-code/area_guard.py 'def main(): return 0'
+    asks 'hook = Path.home() / ".git-hooks/agent-hooks/claude-code/area-guard.py"
+subprocess.run([sys.executable, str(hook), "may-read", *sys.argv[1:]])'
+    bash_in "${H}" "python3 ${H}/tool/ask.py a"; passed
+    printf '# changed by hand\n' >> "${G}/agent-hooks/claude-code/area_guard.py"
+    bash_in "${H}" "python3 ${H}/tool/ask.py a"; refused_as_clone
+}

@@ -163,7 +163,7 @@ print(area_roles.outer('company', 'client-z', areas), area_roles.holds_around('c
     run python3 -c "
 import sys, importlib.util; sys.path[:0] = ['${GUARD_ROOT}/agent-hooks/claude-code']
 from pathlib import Path
-spec = importlib.util.spec_from_file_location('area_guard', '${GUARD_ROOT}/agent-hooks/claude-code/area-guard.py')
+spec = importlib.util.spec_from_file_location('area_guard', '${GUARD_ROOT}/agent-hooks/claude-code/area_guard.py')
 guard = importlib.util.module_from_spec(spec); spec.loader.exec_module(guard)
 org = Path('${H}/org')
 areas = [('company', org), ('_outside', org / 'pub'), ('client-z', org / 'pub/z'), ('client-y', org / 'y')]

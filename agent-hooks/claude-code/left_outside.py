@@ -133,7 +133,7 @@ def _back_in_git(real: Path, listed: str | None) -> bool:
 
 def _clear(path: str) -> int:
     import importlib.util
-    spec = importlib.util.spec_from_file_location("area_guard", Path(__file__).with_name("area-guard.py"))
+    spec = importlib.util.spec_from_file_location("area_guard", Path(__file__).with_name("area_guard.py"))
     guard = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(guard)
     if why := guard.owner_refusal():

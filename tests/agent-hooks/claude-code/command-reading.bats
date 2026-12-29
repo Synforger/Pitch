@@ -218,7 +218,7 @@ spec.loader.exec_module(guard)
 read, words = [], guard.shell_words
 guard.shell_words = lambda line, **options: read.append(line) or words(line, **options)
 sends = guard.send_places("bash s1.sh; bash s1.sh", sys.argv[2])[0]
-print(len(read) == len(set(read)), len(sends))' "${HOOK}" "${REPO}"
+print(len(read) == len(set(read)), len(sends))' "${HOOK%/*}/area_guard.py" "${REPO}"
     [ "${output}" = "True 1" ]
 }
 
@@ -230,7 +230,7 @@ guard = importlib.util.module_from_spec(spec)
 sys.modules["guard"] = guard
 spec.loader.exec_module(guard)
 written, removed, orders = guard.named_with_folders("v=$(echo x > out; rm gone)", sys.argv[2])
-print(*(len(found) == len(set(map(repr, found))) and len(found) > 0 for found in (written, removed, orders)))' "${HOOK}" "${REPO}"
+print(*(len(found) == len(set(map(repr, found))) and len(found) > 0 for found in (written, removed, orders)))' "${HOOK%/*}/area_guard.py" "${REPO}"
     [ "${output}" = "True True True" ]
 }
 
@@ -245,7 +245,7 @@ spec.loader.exec_module(guard)
 read, paths = [], guard.code_paths
 guard.code_paths = lambda code, base, **options: read.append(code) or paths(code, base, **options)
 written = guard.named_with_folders("v=$(python3 w.py)", sys.argv[2])[0]
-print(len(read), any(path.name == "out.txt" for path in written))' "${HOOK}" "${REPO}"
+print(len(read), any(path.name == "out.txt" for path in written))' "${HOOK%/*}/area_guard.py" "${REPO}"
     [ "${output}" = "1 True" ]
 }
 
@@ -265,7 +265,7 @@ read, ran = [], guard.ran_scripts
 guard.ran_scripts = lambda *at: read.append(at) or ran(*at)
 for _ in range(3):
     paths = guard.named_paths("bash r1.sh; bash r1.sh", sys.argv[2])
-print(len(read) == len(set(read)), any(path.name == "notes.md" for path in paths))' "${HOOK}" "${REPO}"
+print(len(read) == len(set(read)), any(path.name == "notes.md" for path in paths))' "${HOOK%/*}/area_guard.py" "${REPO}"
     [ "${output}" = "True True" ]
 }
 
@@ -280,7 +280,7 @@ spec.loader.exec_module(guard)
 cwd = sys.argv[2]
 def under(command):
     return sorted(os.path.relpath(folder, cwd) for folder, _ in guard.recursive_reads(command, cwd))
-'"$1" "${HOOK}" "${REPO}"
+'"$1" "${HOOK%/*}/area_guard.py" "${REPO}"
 }
 
 @test "command reading: the folders a script reads whole are walked once, however it is reached" {

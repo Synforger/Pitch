@@ -55,8 +55,8 @@ KEY_NAME = "key"
 KEY_BYTES = 32
 #: How far back the first run reads, when no run before it says where it stopped.
 FIRST_RUN_SPAN = datetime.timedelta(days=1)
-#: The guard's entry hook, by its module name (its file name has a `-`, so it is not imported by name).
-GUARD_MODULE = "area-guard"
+#: The guard, by its module name.
+GUARD_MODULE = "area_guard"
 PRIVATE_FILE_MODE = 0o600
 PRIVATE_FOLDER_MODE = 0o700
 
