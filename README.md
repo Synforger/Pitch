@@ -2613,24 +2613,10 @@ A session that read inside an area is still refused before the call:
 | writing over what is already in another area, which does not come back: a file there, a folder there (a copy into it goes over the file of the same name), or a name there that holds a value the line does not show | no: a guess is refused too |
 | a write a command makes into a handoff folder the session may not otherwise write (only a file tool's write can be scanned first) | no |
 
-A commit and a push are sends, and they are judged before the call as with `stop`:
-also the ones code runs, which `stop` refuses as a write of that code. Where a
-session read inside an area, a `git commit` or `git push` in a command that code
-runs is judged as one typed on the command line, from the folder the code runs it
-in (`-C`, `cwd=`, `os.chdir`, a `cd` before the code). Python is followed through
-assignments, loops over lists the code writes out, the arguments of its own
-functions and the path calls (`__file__`, `Path.home()`, `os.path.join`,
-`tempfile`); where the folder or the push's address is still not told, the call is
-refused and says to write it out. A function the code never names is not judged by
-what only its caller would say. Another language's code is read for the whole
-strings it hands a shell and for a list of literal words that starts with `git`.
-Commands that only read (`status`, `log`, `diff`) and a commit where the session
-may write go on.
-
-Not seen: a command made in a way that reading does not follow (a value another
-module returns, `getattr`), and a `gh` call that code runs.
-
-Nothing else changes: other sends; reads (but for the files named
+Nothing else changes: commits, pushes and other sends are judged before the call,
+those that code runs too (*What code runs*, under *What an agent sends out*),
+where `stop` first refuses most of them as a write of that code; reads (but for the
+files named
 below); the folders nothing is put into, the closed files, the guard's settings, the marks, the transcripts, key
 files and hooks; the check of a tab's own folders for a child; and the answer of
 `area-guard.py may-write`. A run for another machine is always judged as `stop`.
@@ -2719,6 +2705,33 @@ session read (`scanners/destinations/send-scan.py`, which any other entry point 
 - **What the session has read** counts what the call itself reads: a command
   that copies a boundary's file and sends the copy is a send of a session that
   has read there.
+- **What code runs**: where a session read inside an area, the command lines code
+  runs (`subprocess.run(["curl", "-T", "notes.txt", url])`, `os.system(...)`,
+  node's `execSync`) are judged as the same lines typed: `git commit` and `git
+  push`, `gh` and the network commands below, from the folder the code runs them
+  in (`-C`, `cwd=`, `os.chdir`, a `cd` before the code). Python is followed
+  through assignments, loops over lists the code writes out, the arguments of its
+  own functions, the path calls (`__file__`, `Path.home()`, `os.path.join`,
+  `tempfile`) and `json.dumps` of a value written out. What the code does not hold
+  is judged as a `$X` on a typed line is: a commit, a push or a `gh` send from a
+  folder or to an address not told is refused and says to write it out. A function
+  the code never names is not judged by what only its caller would say. Another
+  language's code, and Python that does not parse here, is read for the whole
+  strings it hands a shell, for a list of literal words that starts with `git`,
+  and for a list of words or a command quoted by marks of its own (`qw(...)`,
+  `%w[...]`, `qx{...}`, `%x(...)`); such Python that spells a git commit or push
+  in pieces counts as running one. Not seen: a command made in a way that reading
+  does not follow (a value another module returns, `getattr`).
+  A file of code that such a line starts counts as sending only where it says
+  both where and what: a call handed an address written out, or made on a client
+  that was, that is handed a body too (`urlopen(url, data=...)`,
+  `requests.post(url, json=...)`), or a command it runs that sends (`curl -d
+  @notes.txt`). An address it merely holds, which would count for a file typed on
+  the command line, is no send there, so a tool that starts another script of
+  its own goes on. A folder a shell script makes with `mktemp -d` is told to the
+  code it starts, where the variable that holds it is set once, by `mktemp`'s
+  output alone or from such a variable (`O="$D/out"`). Not seen in such a file: a send through a library that takes no
+  address written out (an SDK's client, `http.client`, a socket).
 - **What is scanned**: every string of the tool call and the contents of the
   local files it uploads (Claude Code's WebFetch and WebSearch included: the
   URL, the prompt and the query reach the service; so are its RemoteTrigger,
@@ -2765,11 +2778,16 @@ session read (`scanners/destinations/send-scan.py`, which any other entry point 
   send reads that name is read as what is put there too (`replaced_files.py`), and the send is refused where that
   cannot be read. Not read: a descriptor filled on another line than the one that reads it, and a file the line
   overwrites by `echo`, a heredoc or another program before `scp` or `curl` sends it.
-  A variable in the command `ssh` runs there (`T=/srv/run; ssh h "python $T/recv.py"`) is read as its
-  value where the line has set it for certain before: not after `||`, in an `if` or a loop, in a shell of
-  its own, or where `source`, `eval`, a function or a second setting may have changed it
-  (`told_values.py`). A shell script's `$1` and `"$@"` are read as the plain words the call hands it,
-  unless the script has functions or takes its words by `set --`, `getopts` or a `shift` in a block.
+  A variable in the command `ssh` runs there (`T=/srv/run; ssh h "python $T/recv.py"`) is read as the
+  value the line gave it last, where that is certain: a value set after `||`, in an `if` or a loop, or in a
+  shell of its own (a pipe, `&`, a subshell, a group that ends in one) is not told, nor is a name that
+  `read` and its like are handed, nor one the shell writes itself (`REPLY`, `PWD`). After a step that may
+  set any name (`source`, `eval`, a function, `read $N`, `declare -n`), behind `command` or `A=1` too,
+  nothing is told, and in a loop the steps after the send count as before it (`told_values.py`). The host
+  is not read so: one the line sets twice stays not known. A shell script's `$1` and `"$@"` are read as the
+  plain words the call hands it; from the first word that is not plain or not told on, they stay not known.
+  A script that has functions or takes its words by `set --`, `getopts` or a `shift` in a block is read as
+  it stands.
   A relative file name, in `curl` and in every command below, is looked for in
   every folder the command may stand in: the folder the line starts in, and the folder of each `cd` and
   `pushd` written before it (`_common/command_folder.py`). A `cd` in a subshell, a pipeline, the

@@ -1,18 +1,22 @@
 """The commands that code handed to an interpreter runs, each as a command line and the folder it runs in, read for
-area-guard.py (code_sends): where hand writes are told, a commit or a push written in code is judged as one written on
-the command line. Pure: it reads no file and runs nothing.
+area-guard.py (code_lines): in a session that read inside an area, a commit, a push or another send written in code is
+judged as one written on the command line. Pure: it reads no file and runs nothing.
 
 Python is read as a syntax tree: the calls that run a command, the folder each runs in (`cwd=`, an `os.chdir` before
 it) and what the words are made of, through assignments, loops, the arguments of the code's own functions and the path
-calls. What cannot be told stays as UNTOLD, which the send reading takes as it takes a `$X` of a command line. Another
-language's code is read for a list of literal words that starts with `git`; the whole strings it hands a shell are
-read by area-guard.py (code_command_lines).
+calls. What cannot be told stays as UNTOLD, which a line spells as a `"$X"`, so the send readings take it as they take
+that on a command line. Code that
+is not read as a tree (another language's, Python that does not parse here) is read for the strings area-guard.py takes
+from it, for a list of literal words that starts with `git`, and for a list of words or a command quoted by marks of the
+language's own (`qw(…)`, `%w[…]`, `qx{…}`, `%x(…)`).
 """
 
 from __future__ import annotations
 
 import ast
+import functools
 import itertools
+import json
 import os
 import posixpath
 import re
@@ -20,11 +24,15 @@ import shlex
 import tempfile
 from typing import NamedTuple
 
+import code_writes
 from code_writes.python import RUNS_COMMAND, RUNS_COMMAND_TOO
 from syntax_trees import parsed, walked
 
+#: A variable inside a value, apart from a `$` the code writes out: a NUL on each side of its name.
+_VARIABLE = re.compile("\x00(\\w+)\x00")
 #: A part of a command or a folder the code does not hold.
-UNTOLD = "${UNTOLD_IN_CODE}"
+_UNTOLD_NAME = "UNTOLD_IN_CODE"
+UNTOLD = f"\x00{_UNTOLD_NAME}\x00"
 #: How many values one expression is read as, and how many names and calls are followed to reach one.
 MAX_VALUES = 24
 MAX_DEPTH = 12
@@ -54,25 +62,77 @@ _NAMED_WORDS = {"os.pardir": "..", "sys.executable": "python3"}
 #: `'git', ['push', …]` or `'git', 'push'` in the code of another interpreter.
 _LISTED_GIT = re.compile(r"""(['"])git\1\s*,\s*\[?((?:\s*(['"])(?:(?!\3).)*\3\s*,?)+)""")
 _LITERAL = re.compile(r"""(['"])((?:(?!\1).)*)\1""")
-_OTHER_FOLDER = re.compile(r"""\bcwd\s*:\s*(?:(['"])(.*?)\1)?|\bchdir\s*\(?\s*(?:(['"])(.*?)\3)?""")
+_OTHER_FOLDER = re.compile(r"""\bcwd\s*[:=](?!=)\s*(?:(['"])(.*?)\1)?|\bchdir\s*\(?\s*(?:(['"])(.*?)\3)?""")
+#: What stands between a pair of marks, one group for each pair.
+_BETWEEN = r"\s*(?:\(([^)]*)\)|\[([^\]]*)\]|\{([^}]*)\}|<([^>]*)>|/([^/\n]*)/)"
+#: `qw(git push)`, `%w[git push]`: a list of words.
+_WORD_LIST = re.compile(r"(?:\bqw|%[wW])" + _BETWEEN)
+#: `qx{git push}`, `%x(git push)`: a command line the shell is handed.
+_COMMAND_QUOTE = re.compile(r"(?:\bqx|%x)" + _BETWEEN)
+#: A commit or a push as code that cannot be parsed spells it, its words apart or together.
+_SPELLED_SEND = re.compile(r"(?<![\w./-])git\b[^\n]{0,60}?\b(commit|push)\b")
+#: A string that is that command already.
+_SEND_LINE = re.compile(r"\s*git\b.*\b(?:commit|push)\b")
 
 
 class Run(NamedTuple):
-    """One command the code runs. `folder` is None for the folder the code itself runs in; it may be relative to that
-    one, and holds UNTOLD where the code does not say it."""
+    """One command the code runs, its line spelled as typed. `folder` is None for the folder the code itself runs in;
+    it may be relative to that one, and holds UNTOLD where the code does not say it."""
 
     line: str
     folder: str | None
 
 
-def python_runs(code: str, file: str | None) -> list[Run]:
+def command_line(run: Run, here: str) -> str:
+    """`run.line` as one typed in `here`: with a `cd` first where the code runs it from another folder."""
+    if run.folder is None:
+        return run.line
+    folder = os.path.expanduser(run.folder)
+    if not folder.startswith(("/", "\x00")):
+        folder = os.path.join(here, folder)
+    return f"cd {_quoted(folder)} && {run.line}"
+
+
+#: A module that runs a command: code naming none of them runs none.
+_RUNNERS = re.compile(r"\b(?:subprocess|os|asyncio|pty)\b")
+
+
+def is_parsed(code: str) -> bool:
+    """Whether `code` is Python this interpreter reads."""
+    try:
+        parsed(code)
+    except (SyntaxError, ValueError, RecursionError):
+        return False
+    return True
+
+
+def words_tell(words: tuple[str, ...]) -> bool:
+    """Whether the words code is handed can tell something of what it runs: not where they are flags alone, nor where
+    one is a value the calling code does not hold."""
+    return not all(word.startswith("-") for word in words) and not any(_UNTOLD_NAME in word for word in words)
+
+
+def python_runs(code: str, file: str | None, words: tuple[str, ...] = ()) -> tuple[Run, ...]:
     """The commands Python `code` runs. `file` is the file it was read from (`__file__`), None for code written into
-    a command. Code that does not parse runs nothing."""
+    a command, and `words` what it is handed (`sys.argv`). Code that does not parse runs nothing.
+
+    The words are put into the code only where they can tell something (words_tell). What is left unfilled is untold,
+    so it passes nothing that filling would stop by its folder or address, and a script started with many sets of such
+    words is read once."""
+    return _runs(code, file, words if words_tell(words) else ())
+
+
+@functools.lru_cache(maxsize=None)
+def _runs(code: str, file: str | None, words: tuple[str, ...]) -> tuple[Run, ...]:
+    if not _RUNNERS.search(code):
+        return ()
+    if words:
+        code = code_writes.python.with_arguments(code, list(words))
     try:
         reading = _Python(parsed(code), file)
-        return list(dict.fromkeys(reading.runs()))
+        return tuple(dict.fromkeys(reading.runs()))
     except (SyntaxError, ValueError, RecursionError):
-        return []
+        return ()
 
 
 def python_taken(code: str) -> list[str]:
@@ -87,15 +147,56 @@ def python_taken(code: str) -> list[str]:
         return []
 
 
-def listed_runs(code: str) -> list[Run]:
-    """The lists of literal words that start with `git` in the code of another interpreter, each as a command, run in
-    the folder the code names (`cwd:`, `chdir`) where it names one."""
-    folders = [UNTOLD if (named := found[2] or found[4]) is None else named for found in _OTHER_FOLDER.finditer(code)]
-    runs = []
-    for found in _LISTED_GIT.finditer(code):
-        words = ["git", *(literal[2] for literal in _LITERAL.finditer(found[2]))]
-        runs += [Run(shlex.join(words), folder) for folder in dict.fromkeys(folders or [None])]
-    return runs
+def unparsed_runs(code: str, strings: list[str], *, python: bool = False) -> list[Run]:
+    """The commands in code that is not read as a tree, each run in the folder the code names (`cwd`, `chdir`) where it
+    names one. `strings` are those of its strings a shell may be handed. With `python`, the code is Python that does not
+    parse here: what it runs cannot be told apart, so a commit or a push it spells in pieces counts as one."""
+    lines = list(strings)
+    lines += [_spelled(("git", *(literal[2] for literal in _LITERAL.finditer(found[2]))))
+              for found in _LISTED_GIT.finditer(code)]
+    lines += [_spelled(tuple(_between(found).split())) for found in _WORD_LIST.finditer(code)]
+    lines += [_between(found) for found in _COMMAND_QUOTE.finditer(code)]
+    if python and not any(_SEND_LINE.match(line) for line in lines):
+        lines += [f"git {found[1]}" for found in _SPELLED_SEND.finditer(code)]
+    folders = [UNTOLD if (named := found[2] if found[2] is not None else found[4]) is None else named
+               for found in _OTHER_FOLDER.finditer(code)]
+    return list(dict.fromkeys(Run(line, folder) for line in lines if line for folder in folders or [None]))
+
+
+def _between(found: re.Match) -> str:
+    return next((group for group in found.groups() if group is not None), "")
+
+
+def _variable(name: object) -> str:
+    return f"\x00{name}\x00"
+
+
+def _quoted(word: str) -> str:
+    """`word` as one word of a command line, each variable in it left in double quotes for the shell to fill."""
+    parts = _VARIABLE.split(word)       # text, name, text, ..., text
+    if len(parts) == 1:
+        return shlex.quote(word)
+    return "".join(f'"${{{part}}}"' if at % 2 else part and shlex.quote(part) for at, part in enumerate(parts))
+
+
+def _spelled(value: str | tuple) -> str:
+    """The command line `value` stands for: a list of words quoted, a string as the shell is handed it, a variable in
+    it spelled so that the quotes around its place do not turn it into text."""
+    if isinstance(value, tuple):
+        return " ".join(_quoted(word) for word in value)
+    out, quote, at = [], "", 0
+    while at < len(value):
+        if found := _VARIABLE.match(value, at):
+            name = f"${{{found[1]}}}"
+            out.append({"": f'"{name}"', '"': name, "'": f"'\"{name}\"'"}[quote])
+            at = found.end()
+            continue
+        taken = 2 if value[at] == "\\" and quote != "'" else 1
+        if taken == 1 and value[at] in "'\"" and quote in ("", value[at]):
+            quote = "" if quote else value[at]
+        out.append(value[at:at + taken])
+        at += taken
+    return "".join(out)
 
 
 def _some(values) -> list:
@@ -316,8 +417,8 @@ class _Python:
 
     def _subscript(self, node: ast.Subscript, env: dict[str, list], depth: int) -> list:
         key = node.slice.value if isinstance(node.slice, ast.Constant) else None
-        if self._dotted(node.value) == "os.environ" and isinstance(key, str):
-            return [f"${{{key}}}"]
+        if self._dotted(node.value) == "os.environ" and isinstance(key, str) and key.isidentifier():
+            return [_variable(key)]
         if isinstance(node.value, ast.Attribute) and node.value.attr == "parents" and isinstance(key, int):
             return _some(_parent(value, key + 1) for value in self._values(node.value.value, env, depth))
         if isinstance(node.slice, ast.Slice):
@@ -325,6 +426,10 @@ class _Python:
         if key == 0 and isinstance(node.value, ast.Call) and isinstance(node.value.func, ast.Attribute) \
                 and node.value.func.attr == "rsplit" and [getattr(arg, "value", None) for arg in node.value.args] == ["/", 1]:
             return _some(_parent(value) for value in self._values(node.value.func.value, env, depth))
+        if isinstance(key, int):        # one word of a list the code holds (`argv[0]`)
+            listed = self._values(node.value, env, depth)
+            if all(isinstance(value, tuple) for value in listed):
+                return _some(value[key] if -len(value) <= key < len(value) else UNTOLD for value in listed)
         return [UNTOLD]
 
     def _call(self, node: ast.Call, env: dict[str, list], depth: int) -> list:
@@ -341,9 +446,11 @@ class _Python:
         if name in ("pathlib.Path.cwd", "os.getcwd"):
             return ["."]
         if name in ("os.environ.get", "os.getenv") and node.args and isinstance(node.args[0], ast.Constant):
-            return [f"${{{node.args[0].value}}}"]
+            return [_variable(node.args[0].value) if str(node.args[0].value).isidentifier() else UNTOLD]
         if name in _FRESH_FOLDER:
             return [posixpath.join(tempfile.gettempdir(), "made-by-the-code")]
+        if name == "json.dumps" and node.args:
+            return [self._dumped(node.args[0])]
         if name == "shlex.split" and node.args:
             return _some(_split(value) for value in self._values(node.args[0], env, depth))
         if name == "shlex.join" and node.args:
@@ -385,7 +492,16 @@ class _Python:
                 continue
             for env, _ in self._environments(self._inside.get(id(call)), 0):
                 yield from (value for value in self._values(target, env)
-                            if isinstance(value, str) and UNTOLD not in value and not value.startswith("$"))
+                            if isinstance(value, str) and not _VARIABLE.search(value))
+
+    def _dumped(self, node: ast.AST) -> str:
+        """The JSON of a value the code writes out whole, directly or in a name given once."""
+        if isinstance(node, ast.Name) and [how for how, _, _ in self._given.get(node.id, [])] == ["is"]:
+            node = self._given[node.id][0][1]
+        try:
+            return json.dumps(ast.literal_eval(node))
+        except (ValueError, TypeError):
+            return UNTOLD
 
     # --- the commands ---
 
@@ -402,11 +518,12 @@ class _Python:
             cwd = next((keyword.value for keyword in call.keywords if keyword.arg == "cwd"), None)
             for env, called in self._environments(function, 0):
                 folders = self._folders(before[-1] if before else None, cwd, env)
-                for line in self._lines(name, call, env):
+                for value in self._values_run(name, call, env):
+                    words = " ".join(value) if isinstance(value, tuple) else value
                     for folder in folders:
                         # A function the code never names may never run: what only its caller would say is not judged.
-                        if called or UNTOLD not in f"{line} {folder}":
-                            yield Run(line, folder)
+                        if called or UNTOLD not in f"{words} {folder}":
+                            yield Run(_spelled(value), folder)
 
     def _environments(self, function, depth: int) -> list[tuple[dict[str, list], bool]]:
         """(what the parameters of `function` are, whether the code may run it) for each of its calls; where no call
@@ -450,10 +567,11 @@ class _Python:
         moved = [None] if move is None else self._texts(move.args[0], env, 0)
         if cwd is None or (isinstance(cwd, ast.Constant) and cwd.value is None):
             return moved
-        return _some(value if folder is None or value.startswith(("/", "~", "$")) else posixpath.join(folder, value)
+        return _some(value if folder is None or value.startswith(("/", "~", "\x00")) else posixpath.join(folder, value)
                      for folder in moved for value in self._texts(cwd, env, 0))
 
-    def _lines(self, name: str, call: ast.Call, env: dict[str, list]) -> list[str]:
+    def _values_run(self, name: str, call: ast.Call, env: dict[str, list]) -> list:
+        """What `call` runs: a list of words as a tuple, a line for the shell as a string."""
         method = name.rsplit(".", 1)[-1]
         if name.startswith("os.") and method.startswith(("exec", "spawn", "posix_spawn")):
             skip = 2 if method.startswith("spawn") else 1
@@ -467,7 +585,7 @@ class _Python:
             node = call.args[0] if call.args else next(
                 (keyword.value for keyword in call.keywords if keyword.arg in ("args", "cmd")), None)
             values = [] if node is None else self._values(node, env)
-        return [shlex.join(value) if isinstance(value, tuple) else value for value in values]
+        return values
 
 
 def _split(value) -> tuple | str:

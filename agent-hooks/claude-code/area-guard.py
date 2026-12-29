@@ -697,7 +697,8 @@ def repository_calls(command: str, cwd: str) -> list[tuple[str, dict]]:
     folder of each, a worktree as the repository it is one of, the remotes a commit's clone goes by and the
     address a push goes to."""
     places = send_places(command, cwd)
-    coded = [(folder, destination_args) for folder, destination_args, _ in code_sends(command, cwd)[0]]
+    coded = [(folder, destination_args) for folder, destination_args, _ in code_sends(command, cwd)[0]
+             if destination_args[:1] != ["--gh-argv-inline"]]      # gh writes no repository of this machine
     corpus, found = corpus_module(), []
     # What git runs, by the folders that can be read; `--git-dir` names the repository over the folder.
     made = [(folder, sub == "commit") for folders, sub, _, _ in places[4] if sub in ("commit", "push")
@@ -5040,16 +5041,23 @@ def named_folders(code: str) -> list[Path]:
     return found
 
 
-def python_runs(command: str, cwd: str, depth: int = 0,
-                source: Source = None) -> Iterator[tuple[str, list[str], str, Source]]:
+def python_runs(command: str, cwd: str, depth: int = 0, source: Source = None,
+                filled: bool = False) -> Iterator[tuple[str, list[str], str, Source]]:
     """(the code, the words it is handed, the folder it runs in, where it was read from) for the
     Python code a command runs, following where the command stands (Standing): a file of code
     (calls.read), a `-c` string, a heredoc or a here-string fed to Python, and the same inside the
     command lines and the shell code the command runs. `source` is where `command` itself was read
-    from: code written into it comes from there."""
+    from: code written into it comes from there. With `filled`, a variable that a shell text decides by `mktemp` alone
+    (mktemp_values) is written out in the words the code is handed."""
     if depth > NESTED:
         return
     written = spell_home(in_run_order(command))
+    values = mktemp_values(written, cwd) if filled else {}
+
+    def handed(words: list[str]) -> list[str]:
+        return [VARIABLE.sub(lambda m: values.get(m.group(1) or m.group(2), m.group(0)), word) for word in words] \
+            if values else words
+
     line, fed = split_heredocs(written)
     bodies = iter([body for _, body in fed])
     steps = read_steps(line, written=written)
@@ -5062,7 +5070,7 @@ def python_runs(command: str, cwd: str, depth: int = 0,
         places = standing.of_call(words)
         for code in [*lines, *map(shlex.join, nested)]:
             for here in places:
-                yield from python_runs(code, here, depth + 1, source)
+                yield from python_runs(code, here, depth + 1, source, filled)
         if rest and not standing.move(os.path.basename(rest[0]), rest[1:]):
             for here in places:
                 files = tuple(fed_files(redirects, steps[index - 1] if index else None))
@@ -5071,23 +5079,23 @@ def python_runs(command: str, cwd: str, depth: int = 0,
                 yield from ((each.text, [], here, (each.file, each.text)) for each in called.imported)
                 for each in called.startup:
                     if SHELL_CODE.fullmatch(each.program):
-                        yield from python_runs(each.text, here, depth + 1, (each.file, each.text))
+                        yield from python_runs(each.text, here, depth + 1, (each.file, each.text), filled)
                 for reading in readings:
                     read_from = None if reading.file is None else (reading.file, reading.text)
                     if SHELL_CODE.fullmatch(reading.program):
-                        yield from python_runs(reading.text, here, depth + 1, read_from)
+                        yield from python_runs(reading.text, here, depth + 1, read_from, filled)
                     elif calls.language_of(reading.program) == "python":
-                        yield reading.text, list(reading.arguments), here, read_from
+                        yield reading.text, handed(list(reading.arguments)), here, read_from
                 tool = os.path.basename(rest[0])
                 inline = code_options.code_words(tool, rest[1:])[:1]
                 if not readings and SHELL_CODE.fullmatch(tool):
                     for code in [*(each.text for each in inline), *given]:
-                        yield from python_runs(code, here, depth + 1, source)
+                        yield from python_runs(code, here, depth + 1, source, filled)
                 elif not readings and calls.language_of(tool) == "python":
                     for each in inline:
-                        yield each.text, rest[each.at + 2:], here, source
+                        yield each.text, handed(rest[each.at + 2:]), here, source
                     for code in given:
-                        yield code, rest[1:], here, source
+                        yield code, handed(rest[1:]), here, source
         if ended_by == "(":
             standing.open()
         elif ended_by == ")":
@@ -5427,39 +5435,77 @@ def program_folders(command: str, cwd: str) -> dict[str, list[str]]:
     return found
 
 
-@functools.lru_cache(maxsize=None)     # code that runs itself asks for one line over and over
-def code_sends(command: str, cwd: str, depth: int = 0) -> tuple[list[tuple[Path, list[str], str]], list[str]]:
-    """(the git sends of the commands that code run by `command` runs, each as (the repository, the arguments naming
-    its destination, the command line it was read from), what leaves the folder or the address of one untold): each
-    line is read by send_places, as a typed line is, from the folder the code runs it in (code_git). gh is not among
-    them."""
-    found: list[tuple[Path, list[str], str]] = []
-    unread: list[str] = []
-    if depth >= NESTED:
-        return found, unread
-    import code_git   # only for code run by a session with marks where hand writes are told, or where senders.txt is
+@functools.lru_cache(maxsize=None)     # asked for the sends of git and for the rest
+def code_lines(command: str, cwd: str) -> tuple[tuple[str, str], ...]:
+    """(the command line, the folder the code is run from) for each command that code run by `command` runs, and each
+    that those run in turn (code_git), each line once. A line the code runs from another folder starts with a `cd`."""
+    found: dict[tuple[str, str], None] = {}
+    asked = [(command, cwd)]
+    read: set[tuple] = set()
+    for _ in range(NESTED):
+        lines = [each for line, here in asked for each in lines_of_code(line, here) if each not in found]
+        found.update(dict.fromkeys(lines))
+        asked = []
+        for line, here in dict.fromkeys(lines):
+            if (key := (here, *code_read_of(line))) not in read:
+                read.add(key)
+                asked.append((line, here))
+    return tuple(found)
+
+
+def one_line_a_read(lines: tuple[tuple[str, str], ...]) -> tuple[tuple[str, str], ...]:
+    """The first of the lines of code_lines that have the same code read from the same folder (code_read_of)."""
+    kept: dict[tuple, tuple[str, str]] = {}
+    for line, here in lines:
+        kept.setdefault((here, *code_read_of(line)), (line, here))
+    return tuple(kept.values())
+
+
+def code_read_of(line: str) -> tuple[str, ...]:
+    """What tells the code a line runs apart from another's: the line, or, where an interpreter or a shell starts a file
+    of code with words that tell nothing (code_git.words_tell), the words up to the file."""
+    import code_git
+    try:
+        words = shlex.split(line)
+    except ValueError:
+        return (line,)
+    at = next((at for at, word in enumerate(words) if word.endswith((".py", ".sh"))), None)
+    if not at or calls.language_of(os.path.basename(words[at - 1])) not in ("python", "shell") \
+            or code_git.words_tell(tuple(words[at + 1:])) \
+            or any(word in outgoing_module().SHELL_BREAK for word in words[at + 1:]):
+        return (line,)
+    return tuple(words[:at + 1])
+
+
+def lines_of_code(command: str, cwd: str) -> list[tuple[str, str]]:
+    """code_lines, of the code `command` runs itself."""
+    import code_git   # only a session with marks that runs code
     runs: list[tuple[code_git.Run, str]] = []
-    for code, words, here, source in python_runs(command, cwd):
-        filled = code_writes.python.with_arguments(code, words) if words else code
-        runs += [(run, here) for run in code_git.python_runs(filled, str(source[0]) if source else None)]
+    for code, words, here, source in python_runs(command, cwd, filled=True):
+        words = words[1:] if words[:1] == ["-"] else words      # `python3 - a b`: the code's words start at `a`
+        if not code_git.is_parsed(code):        # Python that does not parse here, which another Python may still run
+            said = code_git.unparsed_runs(code, [text for text, whole in literals(code) if whole], python=True)
+        else:
+            said = code_git.python_runs(code, str(source[0]) if source else None, tuple(words))
+        runs += [(run, here) for run in said]
     others = [each for each in handed_code(command, cwd) if calls.language_of(each[0]) != "python"]
     stands = program_folders(command, cwd) if others else {}
     for program, code, start in others:
-        said = [*(code_git.Run(line, None) for line in code_command_lines(program, code)), *code_git.listed_runs(code)]
+        said = code_git.unparsed_runs(code, code_command_lines(program, code))
         runs += [(run, here) for here in dict.fromkeys(stands.get(program) or [start]) for run in said]
-    for run, here in runs:
-        line, folder = run.line, here
-        if run.folder is not None:
-            folder = os.path.expanduser(run.folder)
-            if not folder.startswith(("/", "$")):
-                folder = os.path.join(here, folder)
-            line = f"cd {shlex.quote(folder)} && {line}"
+    return [(code_git.command_line(run, here), here) for run, here in runs]
+
+
+def code_sends(command: str, cwd: str) -> tuple[list[tuple[Path, list[str], str]], list[str]]:
+    """(the commits, pushes and gh sends of the commands that code run by `command` runs, each as (the repository, the
+    arguments naming its destination, the command line it was read from), what leaves the folder or the address of one
+    untold): each line (code_lines) is read by send_places, as a typed line is."""
+    found: list[tuple[Path, list[str], str]] = []
+    unread: list[str] = []
+    for line, here in code_lines(command, cwd):
         sends, unreadable, *_ = send_places(line, here)
-        found += [(target, args, line) for target, args in sends if args[:1] != ["--gh-argv-inline"]]
+        found += [(target, args, line) for target, args in sends]
         unread += unreadable
-        inner, untold = code_sends(line, here, depth + 1)
-        found += inner
-        unread += untold
     return found, unread
 
 
@@ -5750,6 +5796,53 @@ def plain_mktemp(command: str) -> str:
         made = f"$({m.group(2)})"
         return made if os.path.isabs(fresh_folder(made) or "") else m.group(0)
     return RESOLVED_MKTEMP.sub(plain, command)
+
+
+#: A name a shell text gives a value (`D=`, `D+=`), and the value: a whole mktemp substitution, a quoted string or a word.
+GIVEN_VALUE = re.compile(r"""(?<![\w$.{-])([A-Za-z_]\w*)\+?="""
+                         r"""("\$\(\s*mktemp\b[^()`$;&|<>\n]*\)"|\$\(\s*mktemp\b[^()`$;&|<>\n]*\)|"[^"\n]*"|[^\s;&|()<>"']*)""")
+#: Where a command of a shell text starts.
+_AT_COMMAND = r"(?:^|[;&|({]|\b(?:do|then|else|if|while|until)\b)[ \t]*"
+#: The other ways a shell text sets a name, each where a command starts: a loop's, what a `read` and its like name,
+#: `printf -v`, `${D:=x}` and arithmetic.
+SET_OTHERWISE = re.compile(
+    _AT_COMMAND + r"(?:for|select)[ \t]+([A-Za-z_]\w*)"
+    r"|" + _AT_COMMAND + r"(?:[A-Za-z_]\w*=\S*[ \t]+)*(?:read|mapfile|readarray|unset|getopts)\b([^\n;|&)<]*)"
+    r"|\bprintf[ \t]+-v[ \t]+([A-Za-z_]\w*)|\$\{([A-Za-z_]\w*):?=|\(\(([^)\n]*)", re.M)
+#: What may set a variable under another name, so that no count of its own assignments tells: `eval`, a name reference.
+SETS_UNDER_ANOTHER_NAME = re.compile(r"\beval\b|\b(?:declare|local|typeset)[ \t]+-[A-Za-z]*n")
+#: A variable and the words spelled after it (`"${D}/sub"`), and nothing else.
+UNDER_VARIABLE = re.compile(r'"?\$\{?([A-Za-z_]\w*)\}?((?:/[\w.+-]*)*)"?')
+
+
+def mktemp_values(command: str, cwd: str) -> dict[str, str]:
+    """(by name) the new folder a variable of a shell text holds, for a variable the text decides once, by the output
+    of `mktemp -d` alone (plain_mktemp's spelling with its links followed included), and the path under such a folder
+    for one it decides once from that variable and words it spells. The folder is not there yet; it lies where mktemp
+    makes it (fresh_folder). A name set twice, or also by a `read`, a `for` and their like, is none of them, and nor
+    is any where the text runs `eval` or makes a name reference. A file the text reads with `source` is not looked in."""
+    text = "\n".join(line for line in command.splitlines() if not line.lstrip().startswith("#"))
+    text = split_heredocs(plain_mktemp(text))[0]
+    if "mktemp" not in text or SETS_UNDER_ANOTHER_NAME.search(text):
+        return {}
+    otherwise = {name for found in SET_OTHERWISE.finditer(text)
+                 for name in re.findall(r"[A-Za-z_]\w*", " ".join(filter(None, found.groups())))}
+    given = list(GIVEN_VALUE.finditer(text))
+    decided = collections.Counter(found[1] for found in given)
+    values: dict[str, str] = {}
+    for found in given:
+        name, value = found[1], found[2]
+        after = text[found.end():found.end() + 1]
+        if decided[name] != 1 or name in otherwise or (after and after not in " \t\n;&|)"):
+            continue
+        if folder := fresh_folder(value.strip('"')):
+            if os.path.isabs(folder):
+                values[name] = folder
+            elif not re.search(r"\b(?:cd|pushd)\b", text[:found.start()]):
+                values[name] = os.path.normpath(os.path.join(cwd, folder))
+        elif (under := UNDER_VARIABLE.fullmatch(value)) and under[1] in values and ".." not in under[2].split("/"):
+            values[name] = values[under[1]] + under[2]
+    return values
 
 
 def literal_head_folder(value: str) -> str | None:
@@ -9611,7 +9704,9 @@ def main() -> int:
         reason = outgoing_module().check(
             tool, args, cwd, SEND_SCAN, frozenset(marks), private_area, tabs, event, STATE, shown=shown,
             call_reads=lambda: areas_of_read({"tool_name": tool, "tool_input": args, "cwd": cwd}, areas)
-            if areas else set())
+            if areas else set(),
+            run_by_code=one_line_a_read(code_lines(args.get("command", ""), cwd))
+            if marks and tool == "Bash" else ())
     except Exception as error:  # noqa: BLE001 — a check that breaks sends nothing
         where = error.__traceback__
         while where.tb_next:
@@ -9675,13 +9770,12 @@ def main() -> int:
                      f"write or remove {target}, which lies in another area (areas: {AREAS}). Do it in another session"
                      + placed(session, "removes", command, cwd, target))
                 return 0
-        # What code commits or pushes: `stop` refuses it as a write of that code; where hand writes are told that
-        # write runs, so it is judged here as a send.
-        from_code, untold = code_sends(command, cwd) if telling and marks else ([], [])
+        # What code commits, pushes or sends with gh is judged here as a typed line's.
+        from_code, untold = code_sends(command, cwd) if marks else ([], [])
         if untold:
             what = "address" if isinstance(untold[0], UnreadAddress) else "folder"
             deny(f"area-guard: this session has read inside {', '.join(sorted(marks))}, and code this command runs "
-                 f"commits or pushes {'to' if what == 'address' else 'from'} a{'n' if what == 'address' else ''} "
+                 f"sends {'to' if what == 'address' else 'from'} a{'n' if what == 'address' else ''} "
                  f"{what} only known as it runs, so where it lands cannot be told: write the {what} out in the code "
                  f"(`git -C /path/to/repo ...`, `cwd=\"/path/to/repo\"`, `git push origin <branch>`)")
             return 0

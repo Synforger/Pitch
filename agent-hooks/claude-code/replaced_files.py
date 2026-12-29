@@ -32,6 +32,11 @@ def reading(command: str, folders: Iterable[str]) -> Iterator[None]:
         _lines.reset(token)
 
 
+def copiers() -> frozenset[str]:
+    """The programs that put a file under another name with its content, which with_sources reads."""
+    return registry.names_with("writes", copies_content=True)
+
+
 def same_file(one: str, other: Path) -> bool:
     """Whether two real paths name one file, however either is spelled."""
     return len(Path(one).parts) == len(other.parts) and holds(Path(one), other)
@@ -62,13 +67,12 @@ def with_sources(paths: list[Path]) -> tuple[list[Path], str | None]:
 
 def _put_there() -> dict[str, set[str | None]]:
     """Real path -> what the judged lines put there: the files whose content it gets, None for one not named."""
-    copiers = registry.names_with("writes", copies_content=True)
     put: dict[str, set[str | None]] = {}
     for command, here in _lines.get():
         writes = line_writes.of(command, here)
         for made, sources in writes.copies.items():
             put.setdefault(made, set()).update(sources)
         for how, made in writes.unread:
-            if how in copiers:
+            if how in copiers():
                 put.setdefault(made, set()).add(None)
     return put

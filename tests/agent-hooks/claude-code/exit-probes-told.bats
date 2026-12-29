@@ -76,3 +76,72 @@ script() { printf '%s\n' "$2" > "${REPO}/$1"; }
         "for PATH in ./bin; do cat a.cpp | ssh demo 'cat > n'; done" "PATH=./bin; cat a.cpp | ssh demo 'cat > n'" \
         "for HOME in ${KEYS}; do ssh demo \"cat > \$HOME\" < ~/token; done"
 }
+
+@test "told: a command behind a leading word sets what it sets" {
+    demo_machine
+    printf 'T=$(cat %s/token)\n' "${KEYS}" > "${REPO}/env.sh"
+    each denied fresh "T=x; A=1 source env.sh; ssh demo \"echo \$T\"" "T=x; builtin source env.sh; ssh demo \"echo \$T\"" \
+        "T=x; command . ./env.sh; ssh demo \"echo \$T\"" "T=x; builtin eval \"\$C\"; ssh demo \"echo \$T\"" \
+        "T=x; command eval \"\$C\"; ssh demo \"echo \$T\"" "T=x; A=1 eval \"\$C\"; ssh demo \"echo \$T\"" \
+        "S='source env.sh'; T=x; \$S; ssh demo \"echo \$T\""
+}
+
+@test "told: a name set through another word than its own" {
+    demo_machine
+    each denied fresh "T=x; N=T; read -r \$N < ${KEYS}/token; ssh demo \"echo \$T\"" \
+        "T=x; N=T; declare \"\$N=\$(gh auth token)\"; ssh demo \"echo \$T\"" \
+        "T=x; N=T; printf -v \"\$N\" %s \"\$(gh auth token)\"; ssh demo \"echo \$T\"" \
+        "T=x; printf -vT %s \"\$(gh auth token)\"; ssh demo \"echo \$T\"" \
+        "T=x; declare -n R=T; read -r R < ${KEYS}/token; ssh demo \"echo \$T\"" \
+        "T=x; N=T; : \${(P)N::=\$(gh auth token)}; ssh demo \"echo \$T\"" \
+        "T=x; mapfile -C 'source env.sh' A < a.cpp; ssh demo \"echo \$T\""
+}
+
+@test "told: a name the shell writes by itself" {
+    demo_machine
+    each denied fresh "REPLY=x; read -r < ${KEYS}/token; ssh demo \"echo \$REPLY\"" \
+        "MAPFILE=x; mapfile < ${KEYS}/token; ssh demo \"echo \$MAPFILE\"" "_=x; : \"\$(gh auth token)\"; ssh demo \"echo \$_\"" \
+        "PWD=.; cd ${KEYS}; cat \$PWD/token | ssh demo 'cat > n'"
+}
+
+@test "told: a group or a list that ends in a shell of its own leaves the name as it was" {
+    demo_machine
+    each denied fresh "T=\$(gh auth token); { T=x; } | cat; ssh demo \"echo \$T\"" "T=\$(gh auth token); { T=x; echo; } | cat; ssh demo \"echo \$T\"" \
+        "T=\$(gh auth token); { T=x; } & ssh demo \"echo \$T\"" "T=\$(gh auth token); T=x && true & ssh demo \"echo \$T\"" \
+        "T=\$(gh auth token); { T=x; } && true & ssh demo \"echo \$T\"" "T=\$(gh auth token); { { T=x; }; } | cat; ssh demo \"echo \$T\""
+}
+
+@test "told: in a loop, what stands after the send runs before it too" {
+    demo_machine
+    each denied fresh "T=x; while :; do ssh demo \"echo \$T\"; source env.sh; done" "T=x; for i in \$L; do ssh demo \"echo \$T\"; . ./env.sh; done" \
+        "T=x; for i in \$L; do ssh demo \"echo \$T\"; eval \"\$C\"; done" \
+        "T=x; N=T; while :; do ssh demo \"echo \$T\"; read -r \$N < ${KEYS}/token; done"
+}
+
+@test "told: a value for one command, one that is held, and one filled in before the name beside it is set" {
+    demo_machine
+    each denied fresh "T=x; T=\$(gh auth token) eval 'ssh demo \"echo \$T\"'" \
+        "readonly T=\$(gh auth token)"$'\n'"T=x"$'\n'"ssh demo \"echo \$T\"" \
+        "T=\$(gh auth token); export T=x U=\$T; ssh demo \"echo \$U\"" "T=x; T=\$(gh auth token) U=\$(ssh demo \"echo \$T\")"
+}
+
+@test "told: ... and the plain forms beside them go" {
+    demo_machine
+    each passed read "{ T=/srv; ssh demo \"ls \$T\"; }" "export T=/srv && ssh demo \"ls \$T\"" "readonly T=/srv; ssh demo \"ls \$T\"" \
+        "T=/srv; { U=\$T/run; }; ssh demo \"ls \$U\"" "set -e; T=/srv; printf '%s\n' a; ssh demo \"ls \$T\"" \
+        "T=/srv; while read -r l; do ssh -n demo \"ls \$T\"; done < a.cpp" "T=/srv; eval 'ssh demo \"ls \$T\"'"
+}
+
+@test "told: a word a script is handed that nobody can tell stays one, and is not read as an empty input" {
+    demo_machine
+    script send.sh $'ssh "$1" "cat > x" < "$2"'
+    script third.sh $'ssh "$1" "cat > x" < "$3"'
+    each denied fresh "bash send.sh demo \"\$(ls ${KEYS}/*)\"" "bash send.sh demo ${KEYS}/*" \
+        "read -r F < list; bash send.sh demo \"\$F\"" "bash third.sh demo ${KEYS}/*"
+}
+
+@test "told: a file that is there and that the line writes through a variable is not read as the disk holds it" {
+    demo_machine
+    each denied fresh "S=b.cpp; cat ${KEYS}/token > \$S; ssh demo 'cat > n' < b.cpp" \
+        "S=b.cpp; cat ${KEYS}/token > \$S; cat b.cpp | ssh demo 'cat > n'"
+}
