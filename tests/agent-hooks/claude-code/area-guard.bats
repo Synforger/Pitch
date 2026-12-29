@@ -375,11 +375,24 @@ setup_script() {
     for body in 'go() { cd "$1"; git commit -qm x; }; go "$OTHER"' \
                 'bash -c '"'"'cd "$1" && git commit -qm x'"'"' _ "$OTHER"' \
                 'set -- "$OTHER"; cd "$1"; git commit -qm x' \
-                '. ./more.sh; cd "$1"; git commit -qm x'; do
+                '. ./more.sh; cd "$1"; git commit -qm x' \
+                'bash -c "cd \$1 && git commit -qm x" _ "$OTHER"' \
+                'cd \$1; git commit -qm x' \
+                'for f in "$@"; do bash -c "cd \$f && git commit -qm x"; done'; do
         init_script "${body}"
         bash_in "${PERSONAL}" "bash init.sh ${H}/scratch"
         denied || { echo "passed: ${body}: ${output}"; return 1; }
     done
+    # an escaped backslash leaves the `$1` to this shell: the word is put in
+    init_script 'bash -c "cd \\$1 && git commit -qm x"'
+    bash_in "${PERSONAL}" "bash init.sh ${H}/scratch"; passed
+}
+
+# The shell a `\$1` is handed to may be given the same word: what the script removes is not lost.
+@test "area-guard: a script that hands its word on to another shell to remove a setting is refused" {
+    init_script 'bash -c "rm \$1" _ "$1"'
+    bash_in "${PERSONAL}" "bash init.sh ${GUARD_CONFIG_DIR}/areas.txt"
+    denied || { echo "passed: ${output}"; return 1; }
 }
 
 # --- a gh api send whose path names no repository ---------------------------

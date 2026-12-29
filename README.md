@@ -1676,7 +1676,9 @@ step earlier, before each tool call, from the same `areas.txt`:
   (`git push "$URL" main`, a loop's `$remote`): the reason asks for it written out.
   A shell script the command runs from a file is read with the words the call hands it in place
   of `$1`, `$@` and `${1:-x}` (`bash init.sh /path` judges its `cd "$DIR"` there), and `X="${X/#\~/$HOME}"`
-  of a known value is followed. Where a `shift` sits inside a block, the script is read once for
+  of a known value is followed. A `\$1` is left for the shell it is handed to
+  (`bash -c "cd \$1"`), so a send there stays untold; what such a script writes is read with the
+  word put in as well. Where a `shift` sits inside a block, the script is read once for
   every number of words it may have taken away, and judged in every folder that gives. The words
   are not put in where they cannot be placed for certain: a word that needs quoting, a script that
   defines a function, sources a file, sets its words (`set a b`) or takes them by `getopts`,
