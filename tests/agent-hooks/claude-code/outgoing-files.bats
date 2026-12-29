@@ -446,9 +446,10 @@ in_a_repository() {
     bash_call_from "${H}/repos/tool" "bash ${H}/repos/plain/bin/here.sh"
     denied
     [[ "${output}" == *"host:build1"* ]]
+    # One it names from its own place is read there, and what it is found to send is told ahead of what is not known.
     bash_call_from "${H}/repos/tool" "bash ${H}/repos/plain/bin/above.sh"
     denied
-    [[ "${output}" == *"only known when the command runs"* ]]
+    [[ "${output}" == *"host:build1"* ]]
     # The command line itself is not given these folders: a cd on it that is only known as it runs refuses as before.
     bash_call_from "${H}/repos/tool" "cd \"\$X\" && bash tools/clean.sh"
     denied

@@ -68,6 +68,14 @@ kept_from() {
     done
 }
 
+# gate_runs <shell> — the line the hook made of the last command is run in the folder it was typed in.
+gate_runs() {
+    local line
+    line="$(jq -er '.hookSpecificOutput.updatedInput.command' <<< "${output}")" || return 1
+    rm -f "${SENT}"
+    (cd "${REPO}" && "$1" -c "${line}" < /dev/null > "${H}/printed" 2>&1) || true
+}
+
 # as_left — the folder the commands are typed in, as it was when kept_from began.
 as_left() {
     find "${REPO}" -mindepth 1 -delete

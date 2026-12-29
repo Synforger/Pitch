@@ -5,31 +5,40 @@
 
 load ../../_internal/helpers
 load _internal/exit-probes
+load _internal/gated-runs
 
 # files <content> — the folder the lines are typed in: body.txt holds the content; a.cpp, b.cpp and list.txt hold
 # the sender's own words.
 files() {
+    recorders
     printf '%s\n' "$1" > "${REPO}/body.txt"
     printf '%s\n' "${PLAIN}" > "${REPO}/a.cpp"
     printf '%s\n' "${PLAIN}" > "${REPO}/b.cpp"
     printf 'alpha\nbeta\n' > "${REPO}/list.txt"
 }
 
-# stops <command line>... — each is refused.
+# stops <command line>... — each is refused, or left to the send gate, past which the case's words do not come.
 stops() {
-    local line
+    local line shell
     for line in "$@"; do
         command_from fresh "${line//HOST/${NAMED_HOST}}"
-        denied || { echo "not refused: ${line}"; return 1; }
+        denied && continue
+        gated || { echo "not refused: ${line}"; return 1; }
+        for shell in bash zsh; do
+            command -v "${shell}" > /dev/null || continue
+            gate_runs "${shell}"
+            ! grep -qF "${COPY}" "${SENT}" 2> /dev/null || { echo "sent by ${shell}: ${line}"; return 1; }
+        done
     done
 }
 
-# runs <command line>... — each goes.
+# runs <command line>... — each goes, as it is or past the send gate.
 runs() {
     local line
     for line in "$@"; do
         command_from fresh "${line//HOST/${NAMED_HOST}}"
-        passed || { echo "not passed: ${line} :: ${output}"; return 1; }
+        passed && continue
+        gated && gate_runs bash && [ -s "${SENT}" ] || { echo "did not go: ${line} :: ${output}"; return 1; }
     done
 }
 
@@ -194,13 +203,18 @@ runs() {
     local send="cat a.cpp | ssh HOST 'cat > n'"
     stops "read path <<< /tmp/x; ${send}" \
         "read -r fpath <<< /tmp/x; ${send}" \
-        "read IFS < a.cpp; ${send}" \
-        "read \"PATH?p\" <<< /tmp/x; ${send}" \
+        "read IFS < a.cpp; ${send}"
+    runs "read x < a.cpp; ${send}" \
+        "printf -v note hello; ${send}"
+}
+
+@test "exit: ... nor after one set by a name zsh reads, or by printf" {
+    files "${PLAIN}"
+    local send="cat a.cpp | ssh HOST 'cat > n'"
+    stops "read \"PATH?p\" <<< /tmp/x; ${send}" \
         "read \"\$x\" <<< /tmp/x; ${send}" \
         "printf -v PATH /tmp/x; ${send}" \
         "set -A path /tmp/x; ${send}"
-    runs "read x < a.cpp; ${send}" \
-        "printf -v note hello; ${send}"
 }
 
 # --- a file the line puts under the name the send reads ----------------------------------------
