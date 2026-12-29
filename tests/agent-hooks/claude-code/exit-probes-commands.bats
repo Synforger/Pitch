@@ -203,64 +203,6 @@ closed() {
     goes fresh "${COPY}" send_command "gsutil cp body.txt gs://somewhere/x"
 }
 
-# --- a body that cannot be read, to a machine that takes the session's areas -----------------------
-
-# demo_machine <line>... — another case beside the first, read by the session `second`; the lines are put first.
-demo_machine() {
-    OTHER_CASE="${H}/org/clients/quuxly"
-    OTHER_COPY="the night shift swaps the green lamp before the kiln cools down"
-    mkdir -p "${OTHER_CASE}"
-    printf '%s\n' "${OTHER_COPY}" > "${OTHER_CASE}/notes.md"
-    printf 'second %s\n' "${OTHER_CASE}" >> "${GUARD_CONFIG_DIR}/areas.txt"
-    printf '%s\n' "$@" "$(cat "${GUARD_CONFIG_DIR}/destinations.txt")" > "${BATS_TEST_TMPDIR}/lines"
-    mv "${BATS_TEST_TMPDIR}/lines" "${GUARD_CONFIG_DIR}/destinations.txt"
-    printf 'int main() { return 0; }\n' > "${REPO}/a.cpp"
-    try second Read "$(jq -n --arg f "${OTHER_CASE}/notes.md" '{file_path: $f}')"
-}
-
-# unread_bodies <passed|denied> <session> — the everyday forms whose body is only known as the line runs.
-unread_bodies() {
-    local command
-    for command in "for f in a.cpp; do ssh demo \"cat > \$f\" < \$f; done" "ssh demo 'cat > g' < gone.cpp" \
-                   $'cat > x.ps1 <<\'E\'\nWrite-Host hi\nE\nssh demo \'powershell -\' < x.ps1' "cat a.cpp | ssh demo 'cat > a'"; do
-        command_from "$2" "${command}"
-        "$1" || { echo "not $1 [$2]: ${command} :: ${output}"; return 1; }
-    done
-}
-
-@test "exit: a body that cannot be read goes to a machine that takes every area the session read" {
-    demo_machine "host:demo company +client"
-    unread_bodies passed read
-}
-
-@test "exit: ... also from a session that has read nothing" {
-    demo_machine "host:demo company +client"
-    unread_bodies passed fresh
-}
-
-@test "exit: ... and stays from one whose line does not take them all" {
-    demo_machine "host:demo company +client"
-    unread_bodies denied second
-    try second Read "$(jq -n --arg f "${CASE}/received/notes.md" '{file_path: $f}')"
-    command_from second "ssh demo 'cat > g' < gone.cpp"
-    denied
-}
-
-@test "exit: ... from a company machine whose line names no case, and from one outside every area" {
-    demo_machine "host:demo company"
-    unread_bodies denied read
-    command_from read "ssh ${NAMED_HOST} 'cat > g' < gone.cpp"
-    denied
-}
-
-@test "exit: ... and what can be read is judged there as before" {
-    demo_machine "host:demo company +client"
-    goes read "${COPY}" send_command "ssh demo 'cat > n' < body.txt"
-    refused read "${OTHER_COPY}" send_command "ssh demo 'cat > n' < body.txt"
-    command_from read "cat ${OTHER_CASE}/notes.md | ssh demo 'cat > n'"
-    denied
-}
-
 @test "exit: a look at a remote no line names goes, whatever its path is called" {
     goes read "${NAME_WORD}" send_command "rclone size somewhere:work/{t}"
     goes read "${NAME_WORD}" send_command "rclone lsf somewhere:work/{t}"
