@@ -161,6 +161,43 @@ in_agent_folder() {
     [ "$status" -eq 0 ]
 }
 
+@test "pre-commit: a file is scanned whatever its name is written with" {
+    local name
+    for name in 'メモ.md' '資料/x.md' 'a"b.txt' $'two\nlines.txt' '1:x.txt' '-n.txt'; do
+        rm -rf "${BATS_TEST_TMPDIR}/named" && mkdir "${BATS_TEST_TMPDIR}/named" && cd "${BATS_TEST_TMPDIR}/named"
+        mk_repo synforger
+        echo harmless > ok.txt
+        mkdir -p "$(dirname -- "./${name}")"
+        echo "contains ${SENTINEL} here" > "./${name}"
+        git add ok.txt "./${name}"
+        echo "clean now" > "./${name}"      # what is staged is what counts, and the folder's own files hold nothing
+        run_pre_commit
+        [ "$status" -eq 1 ] && [[ "$output" == *"STAGED content"* ]] || { echo "let through: ${name} :: ${output}"; return 1; }
+        git rm -q --cached -f -- "./${name}"
+        run_pre_commit
+        [ "$status" -eq 0 ] || { echo "refused without it: ${name} :: ${output}"; return 1; }
+    done
+}
+
+@test "pre-commit: staged content that cannot be read is not let through, and a submodule and a removal are" {
+    mk_repo synforger
+    echo harmless > ok.txt
+    git add ok.txt
+    git update-index --add --cacheinfo "160000,0123456789012345678901234567890123456789,module"
+    run_pre_commit
+    [ "$status" -eq 0 ]
+    git update-index --add --cacheinfo "100644,0123456789012345678901234567890123456789,gone.txt" --info-only
+    run_pre_commit
+    [ "$status" -eq 1 ]
+    [[ "$output" == *"gone.txt could not be read"* ]]
+    git rm -q --cached -f gone.txt module ok.txt
+    echo "${SENTINEL}" > kept.txt && git add kept.txt && commit_bypassing_hooks "feat: kept"
+    echo x > away.txt && git add away.txt && commit_bypassing_hooks "feat: away"
+    git rm -q away.txt
+    run_pre_commit
+    [ "$status" -eq 0 ]
+}
+
 # --- commit-msg ---------------------------------------------------------------
 
 @test "commit-msg: clean message passes" {
@@ -226,6 +263,18 @@ in_agent_folder() {
     clean="$(git commit-tree "$(git write-tree)" -p "${base}" -m "feat: tidy")"
     git replace "${head}" "${clean}"
     run_pre_push "refs/heads/feature/x ${head} refs/heads/feature/x ${base}"
+    [ "$status" -eq 1 ]
+}
+
+@test "pre-push: a word in the name of a file is found where the name is Japanese" {
+    mk_repo synforger
+    printf '極秘案件\n' >> "${ANON_WORDS_FILE}"
+    base="$(git rev-parse HEAD)"
+    echo "clean" > 'メモ.md' && git add 'メモ.md' && commit_bypassing_hooks "feat: clean"
+    run_pre_push "refs/heads/feature/x $(git rev-parse HEAD) refs/heads/feature/x ${base}"
+    [ "$status" -eq 0 ]
+    echo "clean" > '極秘案件.md' && git add '極秘案件.md' && commit_bypassing_hooks "feat: named"
+    run_pre_push "refs/heads/feature/x $(git rev-parse HEAD) refs/heads/feature/x ${base}"
     [ "$status" -eq 1 ]
 }
 

@@ -132,23 +132,28 @@ fi
 # that preserves the repo-relative path, so the scanner's basename /
 # extension exclusions keep working and findings print a recognisable path.
 staging_dir="$(mktemp -d -t guard-staged.XXXXXX)"
-trap 'rm -rf "${staging_dir}"' EXIT
+names="${staging_dir}.names"
+trap 'rm -rf "${staging_dir}" "${names}"' EXIT
 
+# The names come NUL-separated: git quotes a name with a letter outside ASCII, or a quote in it, otherwise, and a
+# quoted name is no file.
 abs_paths=""
-while IFS= read -r rel; do
-    [ -z "${rel}" ] && continue
-    mkdir -p "${staging_dir}/$(dirname "${rel}")"
-    # A gitlink (submodule) or an intent-to-add entry has no readable blob —
-    # nothing stageable to scan, skip it.
-    if ! git show ":${rel}" > "${staging_dir}/${rel}" 2>/dev/null; then
-        rm -f "${staging_dir}/${rel}"
-        continue
+git diff --cached --name-only --diff-filter=ACMRT -z > "${names}"
+while IFS= read -r -d '' rel; do
+    copy="${staging_dir}/${rel//$'\n'/_}"      # the scanner takes one name a line
+    mkdir -p "${copy%/*}"
+    if ! git show ":0:${rel}" > "${copy}" 2>/dev/null; then
+        rm -f "${copy}"
+        # A gitlink (submodule) has no blob to read. Anything else that cannot be read is not let through unread.
+        case "$(git --literal-pathspecs ls-files -s -- "${rel}")" in
+            160000\ *) continue ;;
+        esac
+        printf '[pre-commit] the staged content of %s could not be read, so it was not scanned\n' "${rel}" >&2
+        exit 1
     fi
-    abs_paths="${abs_paths}${staging_dir}/${rel}
+    abs_paths="${abs_paths}${copy}
 "
-done <<EOF
-${staged}
-EOF
+done < "${names}"
 
 # Nothing but gitlinks and the like: there is no file to read, and anon-scan given no name reads the whole tree.
 [ -n "${abs_paths}" ] || exit "${local_status}"
