@@ -8834,7 +8834,10 @@ def hand_command_refusal(command: str, cwd: str, marks: set[str], areas, session
             why = (f"area-guard: this session has read inside {', '.join(sorted(marks))}, so it cannot "
                    f"write {target} (areas: {AREAS}). Do it in another session{handoff_unset_note()}")
         else:
-            kind = hand_writes.OVERWRITE if path_checks.is_file(target, untold=True) else hand_writes.WRITE
+            # A copy into a folder that is there goes over the file of the same name in it, and a name that holds
+            # a value the line does not show may be that of any file there.
+            there = path_checks.exists(target, untold=True) or UNKNOWN.search(str(target))
+            kind = hand_writes.OVERWRITE if there else hand_writes.WRITE
             why = hand_write_refusal(
                 hand_writes.Write(target, kind, target in sure, target in unread), marks, areas, guard)
         if why:

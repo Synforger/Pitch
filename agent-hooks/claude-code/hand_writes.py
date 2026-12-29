@@ -23,7 +23,7 @@ from path_forms import holds, resolved
 STOP = "stop"
 TELL = "tell"
 
-#: What a write does to a path. OVERWRITE goes over a file that is there; the last two take away what is there.
+#: What a write does to a path. OVERWRITE may go over what is there; the last two take away what is there.
 WRITE = "write"
 OVERWRITE = "overwrite"
 REMOVE = "remove"
@@ -108,7 +108,7 @@ def why_stopped(write: Write, marks: set[str], areas: area_roles.Areas, guard: G
     session itself left there. Writing: refused where the call itself says the place, and that place leaves
     the machine, is a common folder outside the intake boxes, lies in one of two areas it read side by side, or
     lies in another area (in_another_area). A guessed place is refused in another area alone, and only where the
-    write may not be taken back: it goes over a file that is there, code whose removals are not read names it, or
+    write may not be taken back: it may go over what is there, code whose removals are not read names it, or
     it lies in a `.git` there. A file the session itself left there passes."""
     read = marks - {area_roles.EXEMPT, area_roles.NO_AREA}
     if not read:

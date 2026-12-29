@@ -353,11 +353,13 @@ reads_all() {
         "python3 -c \"import os; os.replace('new', '${B}/memo.md')\"" \
         "python3 -c \"import shutil; shutil.copy('plain.txt', '${B}/memo.md')\"" \
         "python3 -c \"import os; os.truncate('${B}/memo.md', 0)\"" \
-        "$(printf "python3 - <<'EOF'\nopen('%s/memo.md','w')\nEOF" "${B}")" "python3 empty.py"
+        "$(printf "python3 - <<'EOF'\nopen('%s/memo.md','w')\nEOF" "${B}")" "python3 empty.py" \
+        "python3 -c \"import shutil; shutil.copy('memo.md', '${B}')\"" "for f in memo.md; do echo x > ${B}/\$f; done"
     each passed s1 "python3 -c \"open('${A}/plain/old.txt','w').close()\"" \
         "python3 -c \"open('${REPO}/old.txt','w').write('x')\"" \
         "python3 -c \"open('${SCRATCH}/plain.txt','w').write('x')\"" \
-        "python3 -c \"open('${B}/new.txt','w').write('x')\""
+        "python3 -c \"open('${B}/new.txt','w').write('x')\"" \
+        "python3 -c \"import shutil; shutil.copy('plain.txt', '${A}/plain')\"" "for f in plain.txt; do echo x > ${A}/plain/\$f; done"
 }
 
 @test "hand writes: ... and lets code write its work folder, and a file the session itself left" {
