@@ -86,9 +86,9 @@ def leaves_machine(path: Path) -> bool:
 
 
 def in_git_folder(path: Path) -> bool:
-    """Whether `path` lies in a repository's `.git`: a config or a hook written there runs before any check
-    after the call looks at it."""
-    return any(part.casefold() == ".git" for part in path.parts)
+    """Whether `path` lies in a repository's `.git`, or in a folder named `<name>.git` as a bare repository is:
+    a config or a hook written there runs before any check after the call looks at it."""
+    return any(part.casefold().endswith(".git") for part in path.parts)
 
 
 def in_another_area(path: Path, read: set[str], areas: area_roles.Areas, guard: Guard) -> bool:
@@ -109,7 +109,7 @@ def why_stopped(write: Write, marks: set[str], areas: area_roles.Areas, guard: G
     the machine, is a common folder outside the intake boxes, lies in one of two areas it read side by side, or
     lies in another area (in_another_area). A guessed place is refused in another area alone, and only where the
     write may not be taken back: it may go over what is there, code whose removals are not read names it, or
-    it lies in a `.git` there. A file the session itself left there passes."""
+    it lies in a repository's git folder there (in_git_folder). A file the session itself left there passes."""
     read = marks - {area_roles.EXEMPT, area_roles.NO_AREA}
     if not read:
         return None

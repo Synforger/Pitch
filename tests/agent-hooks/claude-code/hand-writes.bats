@@ -335,11 +335,13 @@ reads_all() {
 @test "hand writes: tell stops a guessed write inside another boundary's .git" {
     git init -q "${A}/repo"
     git init -q "${B}/repo"
+    git init -q --bare "${B}/bare.git"
     printf 'printf x > %s/repo/.git/config\n' "${B}" > "${SCRATCH}/config.sh"
     mode tell
     reads s1 "${A}/memo.md"
     each denied s1 "python3 -c \"open('${B}/repo/.git/config','a').write('x')\"" \
-        "python3 -c \"open('${B}/repo/.git/hooks/pre-commit','w').write('x')\"" "bash config.sh"
+        "python3 -c \"open('${B}/repo/.git/hooks/pre-commit','w').write('x')\"" "bash config.sh" \
+        "python3 -c \"open('${B}/bare.git/hooks/post-receive','w').write('x')\""
     each passed s1 "python3 -c \"open('${A}/repo/.git/hooks/pre-commit','w').write('x')\"" \
         "python3 -c \"open('${B}/repo/new.txt','w').write('x')\""
 }
