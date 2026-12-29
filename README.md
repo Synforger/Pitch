@@ -592,6 +592,11 @@ rclone:<remote>              research,gatherer  path=<remote>:lab/*
   `@<list>`, and the lines with no conditions taking the rest are as in `reads.txt`
   above, the lines of every area's `readers.txt` taken together. An `rclone` call
   gives its `path` as the whole `<remote>:<path>` word.
+- `root=<folder id>` on an `rclone:<remote>` line is met only by a call given that
+  `--drive-root-folder-id` (also as `--drive-root-folder-id=<id>`), so that folders
+  of one remote can be handed to different groups; everything below the folder is
+  then `path=<remote>:*`. A call that reaches the same folder by its path, with no
+  such flag, is judged by the other lines.
 - A call that meets several lines (two channels, or a search that names none) passes
   only for a folder that is in a group of each.
 - A read no line names is judged as without the file. Only a session with a work

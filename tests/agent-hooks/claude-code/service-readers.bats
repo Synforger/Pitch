@@ -330,3 +330,25 @@ LINES
     call Bash "{\"command\": \"echo 'group gatherer ~/org' >> ${READERS}\"}"
     denied "an agent does not write or remove"
 }
+
+@test "service readers: a root= condition is met only by the call that gives that Drive root folder" {
+    printf '%s\n' \
+        'group  gatherer   ~/org/hub' \
+        'group  research   ~/org/research' \
+        'rclone:fakedrive  gatherer' \
+        'rclone:fakedrive  research  root=1AaLabFolder path=fakedrive:*' > "${READERS}"
+    as "${R}"
+    call Bash '{"command": "rclone cat --drive-root-folder-id 1AaLabFolder fakedrive:notes.txt"}'
+    passed
+    call Bash '{"command": "rclone cat fakedrive:deep/notes.txt --drive-root-folder-id=1AaLabFolder"}'
+    passed
+    call Bash '{"command": "rclone cat fakedrive:notes.txt"}'
+    refused
+    call Bash '{"command": "rclone cat --drive-root-folder-id 1BbOtherFolder fakedrive:notes.txt"}'
+    refused
+    as "${G}"
+    call Bash '{"command": "rclone cat fakedrive:notes.txt"}' s2
+    passed
+    call Bash '{"command": "rclone cat --drive-root-folder-id 1AaLabFolder fakedrive:notes.txt"}' s2
+    refused
+}
