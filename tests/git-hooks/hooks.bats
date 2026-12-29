@@ -647,12 +647,13 @@ print(json.dumps(module.question_environment(), sort_keys=True))"
     [ "$status" -eq 1 ]
 }
 
-@test "pre-push: the remotes of the boundary are asked once per ref of a rewrite, and by no push that is none" {
+@test "pre-push: the remotes of the boundary are asked once per ref of a rewrite, and by another push only when refused" {
     hook="${GUARD_ROOT}/git-hooks/pre-push"
-    # `kin` (the question) is put in two places, the at-once pass and the ref-by-ref pass, each only inside the
-    # branch that starts with the rewrite test
-    [ "$(grep -cF 'load_kin "${revspec}"' "${hook}")" -eq 2 ]
+    # `kin` (the question) is put in three places: the at-once pass and the ref-by-ref pass, each inside the
+    # branch that starts with the rewrite test, and once more for a ref a check refused that only goes further
+    [ "$(grep -cF 'load_kin "${revspec}"' "${hook}")" -eq 3 ]
     [ "$(grep -B4 -F 'load_kin "${revspec}"' "${hook}" | grep -cF '"${change}" = rewritten')" -eq 2 ]
+    grep -qF 'if [ "${status}" -ne 0 ] && [ "${change}" = follows ] && load_kin "${revspec}"; then' "${hook}"
     run grep -nF 'dest_tool}" kin ' "${hook}"
     [ "$status" -eq 0 ]
     [ "$(printf '%s\n' "${output}" | wc -l)" -eq 1 ]
