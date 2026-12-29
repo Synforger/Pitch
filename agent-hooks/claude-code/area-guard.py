@@ -8904,14 +8904,37 @@ def hand_command_refusal(command: str, cwd: str, marks: set[str], areas, session
     return None
 
 
-def left_file_refusal(places: list[Path], marks: set[str], session: str) -> str | None:
-    """Why a call that names one of these files may not read it, or None: the record of files left where they do
-    not belong (left_outside) lists it, another session left it there, and this one has not read every boundary
-    that one had."""
-    # This runs on every call, and loading left_outside loads hashlib: it is loaded only where a list is there.
-    if not (STATE / "left-outside").is_dir():
-        return None
+#: The programs that only take a file away: a command that is one of them reads nothing of what it names.
+TAKES_AWAY = frozenset({"rm", "unlink", "shred", "trash"})
+
+
+def named_to_read(command: str, cwd: str) -> tuple[Path, ...]:
+    """The files a command names to read what they hold, in an area or not. None for one that only asks about
+    them (path_only), lists them or takes them away, nor for the guard's own left_outside.py asked about them."""
+    if path_only(command) or lists_only_names(command):
+        return ()
+    try:
+        words = [] if JOINS.search(command) else shlex.split(spell_home(command))
+    except ValueError:
+        words = []
+    if words[:1] and words[0] in TAKES_AWAY:
+        return ()
+    if len(words) > 2 and words[0] in ("python", "python3") and words[2] in ("--check", "--clear") \
+            and same_file(real(words[1], cwd), real(Path(__file__).with_name("left_outside.py"))):
+        return ()
+    return named_paths(command, cwd)
+
+
+def left_file_refusal(tool: str, args: dict, cwd: str, places: list[Path], marks: set[str],
+                      session: str) -> str | None:
+    """Why a call that names a file may not read it, or None: the record of files left where they do not belong
+    (left_outside) lists it, another session left it there, and this one has not read every boundary that one
+    had. `places` are those the call reads that the areas are asked about."""
     import left_outside
+    if left_outside.empty():
+        return None
+    if tool == "Bash":      # a file outside every boundary is none of `places`: it is only named
+        places = [*places, *named_to_read(args.get("command", ""), cwd)]
     for place in places:
         path = real(place)
         entry = left_outside.entry(path)
@@ -9436,7 +9459,7 @@ def main() -> int:
             return 0
 
     # The record outlives the setting: what was listed while writes were told stays listed with `stop`.
-    if why := left_file_refusal(touched, marks, session):
+    if why := left_file_refusal(tool, args, cwd, touched, marks, session):
         deny(why)
         return 0
     if telling and touched:

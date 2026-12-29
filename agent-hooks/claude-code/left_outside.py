@@ -13,12 +13,12 @@ was, not removed.
 A record goes when its file is gone, or when the file is back to what git holds: tracked, neither
 the work tree nor the index differs from HEAD, and its content is not the content that was listed (a
 listed file that was committed stays listed). The records sit under the marks folder, which no
-session writes. Imported by the entry guard on reads, so it imports little at the top.
+session writes. Imported by the entry guard on every call, so what only a listed file asks for (hashlib, subprocess) is
+imported where it is used.
 """
 
 from __future__ import annotations
 
-import hashlib
 import json
 import os
 import sys
@@ -89,6 +89,17 @@ def born(path: Path) -> float | None:
     return at if at is not None else _statx_born(path)
 
 
+def empty() -> bool:
+    """Whether nothing is listed."""
+    try:
+        with os.scandir(LEDGER) as records:
+            return next(records, None) is None
+    except FileNotFoundError:
+        return True
+    except OSError:
+        return False
+
+
 def entry(path: str | os.PathLike) -> dict | None:
     """The record of the file (`path`, `session`, `tab`, `marks`, `digest`, `mixed`, `made`, `born`, `at`), or
     None when it is not listed. A record whose file is gone or back to what git holds is removed here."""
@@ -156,11 +167,13 @@ def _save(real: Path, found: dict) -> None:
 
 
 def _record(real: Path) -> Path:
+    import hashlib
     # without case: a file system that takes either spelling opens one file by both
     return LEDGER / f"{hashlib.sha256(str(real).casefold().encode()).hexdigest()[:32]}.json"
 
 
 def _digest(path: Path) -> str | None:
+    import hashlib
     try:
         with path.open("rb") as opened:
             return hashlib.file_digest(opened, "sha256").hexdigest()
