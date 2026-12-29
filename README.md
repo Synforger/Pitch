@@ -31,6 +31,7 @@ purpose, and a gap is counted against it (see *Scan guarantee*).
 | commit (identity) | `pre-commit` | `user.email` must be one of the allowed identities |
 | commit (message) | `commit-msg` | commit subject/body scanned |
 | push | `pre-push` | outgoing commit range deep-scanned (blobs, messages, authors); every author/committer must be an allowed identity, or a GitHub bot account |
+| secret keys, every way out | `scanners/secrets/secret-scan.py` | a key in what is committed, pushed, sent, handed on or written to another session stops it, wherever it goes (*Secret keys*) |
 | push (refs) | `pre-push` | branch/tag names scanned; direct pushes to main/develop refused (initial branch-creating push exempt; `GUARD_ALLOW_PROTECTED_PUSH=1` overrides once) |
 | PR | `scripts/pr-create.sh` | PR title/body scanned before `gh pr create` |
 | any `gh` send | `gh-shim/gh-guard.sh` (PATH shim) | argument vector, body/notes/template files and stdin payloads scanned before the CLI runs; read-only subcommands pass through |
@@ -53,6 +54,9 @@ git clone https://github.com/Synforger/guard-dispatcher.git
 cd guard-dispatcher
 bash scripts/bootstrap-machine.sh
 ```
+
+The guard needs [gitleaks](https://github.com/gitleaks/gitleaks) for secret keys (`brew install gitleaks`):
+without it every push and send is refused (*Secret keys*).
 
 `bootstrap-machine.sh` symlinks the hooks (the `scripts/` and `agent-hooks/` directories and
 each scanner, for stable paths) into
@@ -990,6 +994,52 @@ lands in whatever reads the output — an agent's conversation, a CI log — and
 an area's name or a document's path says what the area holds. A refusal names
 the area, for the operator to act on; `--status`, typed by the operator, names
 everything.
+
+### Secret keys
+
+`scanners/secrets/secret-scan.py [--name <shown>] [<file>...]` reads files, or standard input, with the
+default rules of the installed gitleaks, and prints one line per key, `<name>:<line>: <kind of key>`,
+never its value (`--fingerprints` adds the print `secret-allow.txt` takes). Exit 0 nothing found, 1
+found, 2 nothing could be looked through. Every way out asks it:
+
+| way out | what is looked through |
+|---|---|
+| `git commit` | the lines the staged changes add, in every repository, `exempt` and `corpus` too; in a merge, the lines neither side had |
+| `git push` | the lines the outgoing commits add, in every repository (the range is the one `dest-known.py` decides) |
+| a tool or network send | the body and the files, to a destination `destinations.txt` does not name too |
+| a file left for the operator | its text, after the call that wrote it, and before a copy puts it under a `copies` line |
+| a message to another session, a ticket | its text |
+| `gh`, `scripts/pr-create.sh` | the arguments, the bodies and the files sent (`gh secret set` is left out: a secret store is where a key belongs) |
+
+A push or a send is refused when gitleaks is not installed, with the line to install it. A commit goes on
+and says nothing was looked for, since it has not left the machine, and so does a reading call (a search,
+a fetch), which is stopped only for a key that was found. gitleaks is looked for on `PATH`, that of the
+agent's hooks too.
+
+Nothing the scanned repository holds turns a rule off: `.gitleaks.toml`, `.gitleaksignore`,
+`gitleaks:allow` comments and git attributes that call a file binary are not heeded. A test's fake key
+passes by a line of `secret-allow.txt`, one of the guard's settings, `<print or file pattern> # why`:
+
+```
+fp:3f4d344a7ce67ca3          # the made-up token of the upload tests
+*tests/fixtures/*.pem        # keys made for the TLS tests, trusted by nothing
+```
+
+A print names one line of text, wherever it stands; a pattern (`*` crosses folders) names files, by the
+path in the repository for a commit or a push. A line without a reason lets nothing through.
+
+Not looked through, or not found:
+
+- What stays on this machine: `local:` (the loopback host), a `curl --unix-socket` and `tmux:`.
+- Headers, the user and cookies of a `curl` (`-H`, `-u`, `-b`), in the command or in a file of credential
+  headers: they sign the sender in. A key put in a header of another name, or in a cookie, goes out
+  unseen.
+- A body known only when the command runs (a variable, a pipe) to an undeclared destination, and a file
+  whose text cannot be taken out (a compressed or binary file, such as a `.p12` keystore).
+- Commit messages, tag texts and branch names: only the lines a commit adds are read by the key rules.
+- A key of no known shape, such as a short password, and one encoded or split up on purpose.
+
+A key written into code that a command runs, or into a URL it reads, is stopped like any other.
 
 ### Agent entry guard
 
@@ -3704,6 +3754,8 @@ agent-hooks/        entry points an AI agent calls before each tool:
                     claude-code/calls/, the code a call runs, read for every
                     reader (see below)
 scanners/           the judgement the entry points call, one folder per role:
+  secrets/          secret keys: secret-scan (files, a commit, a push), secret_check (what the other
+                    parts import), curl_parts (what of a curl is not looked through)
   words/            the word lists: anon-scan, anon-pattern, anon-audit-deep
                     (11-source audit), anon-fix (history scrub), anon-sync-truth
   corpus/           text copied out of a private document: corpus-scan

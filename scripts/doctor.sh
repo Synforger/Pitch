@@ -76,6 +76,13 @@ check_global() {
         findings=$((findings + 1))
     fi
 
+    if command -v gitleaks >/dev/null 2>&1; then
+        printf '  %s✓%s gitleaks present (secret keys)\n' "${GRN}" "${NC}"
+    else
+        printf '  %s✗%s gitleaks missing — every push and send is refused: brew install gitleaks\n' "${RED}" "${NC}"
+        findings=$((findings + 1))
+    fi
+
     # Private documents are optional: a machine without areas is told so, not failed.
     local areas; areas="$(python3 "${GUARD_ROOT}/_common/guard_places.py" areas.txt)"
     if [ -f "${areas}" ]; then

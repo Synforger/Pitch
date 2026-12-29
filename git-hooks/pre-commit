@@ -7,7 +7,9 @@
 #      repo (dispatcher::local_hooks_trusted), run it first — a failing
 #      local hook fails the commit, but a passing one does NOT skip the
 #      baseline below. Repo hooks add rules; they never replace the guard.
-#   2. On every repo except an explicit `exempt`, scan staged files with the
+#   2. On every repo, `exempt` too, refuse a secret key in the lines the commit adds
+#      (scanners/secrets/secret-scan.py) and a file left_outside.py holds.
+#      On every repo except an explicit `exempt`, scan staged files with the
 #      guard's anon scanner (a copy the repo carries is not used). Default-on;
 #      opt-out is explicit only. Unresolvable scanner = hard fail.
 #   3. Identity enforcement stays scoped to synforger / enforced / no-remote —
@@ -30,6 +32,25 @@ dispatcher::run_local_hook "pre-commit" "$@" || local_status=$?
 if [ -n "${GUARD_WORK_FOLDER:-}" ]; then
     if ! git -c core.quotepath=off diff --cached --name-only --no-renames -z \
             | python3 "$(dispatcher::guard_root)/git-hooks/_internal/staged_places.py" "$(git rev-parse --show-toplevel)"; then
+        exit 1
+    fi
+fi
+
+staged="$(git diff --cached --name-only --diff-filter=ACMRT)"
+
+# Two checks hold every repository, `exempt` and `corpus` too: no scope makes them safe to publish.
+if [ -n "${staged}" ]; then
+    # A file a session that had read another boundary left outside goes into no commit (left_outside.py).
+    left_outside="$(dispatcher::guard_root)/agent-hooks/claude-code/left_outside.py"
+    if [ -f "${left_outside}" ]; then
+        git -c core.quotepath=off diff --cached --name-only --diff-filter=ACMRT -z | xargs -0 python3 "${left_outside}" --check || exit 1
+    fi
+    # A secret key in the lines this commit adds stops it. Exit 2 (nothing could look, said on stderr)
+    # lets the commit through: it stays on this machine, and the push is what stops then.
+    secret_status=0
+    python3 "$(dispatcher::guard_root)/scanners/secrets/secret-scan.py" --staged --fingerprints >&2 || secret_status=$?
+    if [ "${secret_status}" -eq 1 ]; then
+        printf '[pre-commit] the staged changes add what looks like a secret key (file:line above; the value is not shown)\n' >&2
         exit 1
     fi
 fi
@@ -99,7 +120,6 @@ MSG
     exit 1
 fi
 
-staged="$(git diff --cached --name-only --diff-filter=ACMRT)"
 if [ -z "${staged}" ]; then
     exit "${local_status}"
 fi

@@ -87,6 +87,7 @@ agent-hooks/claude-code/outgoing.py         | tests/agent-hooks/claude-code/outg
 agent-hooks/claude-code/outgoing.py         | tests/agent-hooks/claude-code/outgoing-order.bats           | A destination held to an order takes a send only as the operator ordered it, a browser tab is judged by the page it shows, and a scan that runs out of time says so.
 agent-hooks/claude-code/peers.py            | tests/agent-hooks/claude-code/peers.bats                    | A message to another session is judged by where that session has read.
 agent-hooks/claude-code/peers.py            | tests/agent-hooks/claude-code/peers-local.bats              | A local endpoint or a tmux session is reached only through a line that names it, and a ticket's place is judged by where the session has read.
+scanners/secrets/secret_check.py            | tests/agent-hooks/claude-code/secret-keys.bats              | A secret key in what a tool sends, a destination no line declares too, in a file left for the operator or in a message to another session stops it, and no refusal shows the value.
 agent-hooks/claude-code/area-guard.py       | tests/agent-hooks/claude-code/reach.bats                    | `area-guard.py reach` prints the areas a session of a work folder may read inside, one per line, and `may-read` refuses each path that lies in an area outside them.
 agent-hooks/claude-code/calls/call_reading.py | tests/agent-hooks/claude-code/script-files.bats             | A file of code a command hands to a program is read as that code written into the command, by every reader.
 agent-hooks/claude-code/code_writes/python.py | tests/agent-hooks/claude-code/python-reader.bats | A file of Python is read for what it writes through names, sums and words however long or deep they run, and the ordinary shapes of code write nothing.
@@ -126,11 +127,13 @@ agent-hooks/claude-code/no_put.py           | tests/agent-hooks/claude-code/no-p
 
 # --- the gh command guard ---
 gh-shim/gh-guard.sh                         | tests/gh-shim/gh-guard.bats                                 | A gh call that carries text (arguments, a body file, stdin, an api payload, a gist) is scanned before it runs and refused when flagged; a call that only reads passes.
+gh-shim/gh-guard.sh                         | tests/gh-shim/secret-bodies.bats                            | A secret key in the text of a pull request or in what else gh sends refuses it; a secret set into a repository's secret store goes through.
 
 # --- the git hooks ---
 git-hooks/_internal/dispatcher-common.sh    | tests/git-hooks/_internal/dispatcher-common.bats            | The dispatchers' shared helpers tell a repository's kind from its remote, which branches are protected, and which identities a commit may carry.
 git-hooks/_internal/staged_places.py        | tests/git-hooks/_internal/staged-places.bats                | A commit an agent's session makes takes no path another tab left in its own work folder.
 git-hooks                                   | tests/git-hooks/hooks.bats                                  | pre-commit, commit-msg and pre-push stop a commit or a push whose content, message, identity or branch name carries a flagged word or a private document's text.
+git-hooks                                   | tests/git-hooks/secret-keys.bats                            | A secret key in the lines a commit or a push adds stops it in every repository, whatever the repository itself holds, and a push is refused where gitleaks is missing.
 git-hooks/_internal/hook_trust.py           | tests/git-hooks/local-hooks.bats                            | A repository's own hooks run only for a repository the machine trusts, and for a trusted owner only a hook a branch of origin carries; for any other, one line names the hook left unrun and the dispatcher's own checks still run.
 
 # --- the scanners ---
@@ -144,6 +147,7 @@ scanners/corpus/corpus-scan.py              | tests/scanners/corpus/public-delta
 scanners/corpus/_internal/own_conversations.py | tests/scanners/corpus/own-conversation-ids.bats | The id of a conversation record of this machine's Claude Code, written in a line, is no area's text, and an id with no record there, or the text around one, is still compared.
 scanners/destinations/dest-known.py        | tests/scanners/destinations/dest-known-kin-lines.bats       | Of a commit a remote of the destination's boundary holds under another hash, a line it adds that the original adds too is not compared with the areas' documents and is counted on the clean line, and neither those lines nor its text nor its author and committer are counted by the deep word audit; a line the cut made new, a commit no declared remote holds, a remote that does not answer and a file of the answer that cannot be read leave everything compared, and a rewrite asks the remotes once for every check.
 scanners/words                              | tests/scanners/words/scanners.bats                          | The word-list scan and the deep audit find a flagged word however it is written, in files, history and GitHub's metadata.
+scanners/secrets/secret-scan.py             | tests/scanners/secrets/secret-scan.bats                     | A secret key is told by file, line and kind, never by its value; hashes and UUIDs pass; only the guard's secret-allow.txt, with a reason, lets one through.
 
 # --- the scripts ---
 scripts/client-checks.sh                    | tests/scripts/client-checks.bats                            | Each judgement of the guard missing from the client's configuration is printed on a line of its own.

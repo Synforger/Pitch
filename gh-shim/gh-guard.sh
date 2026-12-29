@@ -236,6 +236,14 @@ if [ -z "${ANON_WORDS_FILE:-}" ]; then
     fi
 fi
 
+# A secret key in what is sent. `gh secret set` is left out: it puts a value into the repository's
+# secret store, which is where a key belongs.
+if [ "${cmd} ${verb}" != "secret set" ] \
+        && ! python3 "${GUARD_ROOT}/scanners/secrets/secret-scan.py" --fingerprints --name "gh ${cmd}" "${payload}" >&2; then
+    printf '\n[gh-guard] refusing to send: this command carries what looks like a secret key, or could not be looked through (above).\n' >&2
+    exit 1
+fi
+
 # ⚠ 走査の報告は stderr へ。stdout は本物の CLI のもの (= `$(gh api ...)` を jq に
 # 渡す呼び手が、先頭に混ざった「clean」の 1 行で JSON を読めなくなった)。
 if ! (cd "${words_dir}" && ANON_SCAN_PATHS="${payload}" bash "${SCANNER}") >&2; then

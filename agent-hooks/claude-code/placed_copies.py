@@ -51,10 +51,11 @@ def refusal(command: str, cwd: str | CommandFolder, judged: ModuleType, split_op
     the file from being handed on (both outgoing.py)."""
     if not judged.has_copies_lines():
         return None
+    import secret_check
     import tempfile   # loaded only when there is a `copies` line: most hook calls never get here
     patterns = judged.file_patterns()
     with tempfile.TemporaryDirectory(dir=os.environ.get("TMPDIR") or None) as scratch:
-        files, sources = [], {}
+        files, sources, parts = [], {}, []
         for program, source, landing in placed_files(command, cwd, split_options,
                                                      lambda folder: judged.may_hold_files(resolved(folder), patterns)):
             landing = resolved(landing)
@@ -69,8 +70,12 @@ def refusal(command: str, cwd: str | CommandFolder, judged: ModuleType, split_op
             payload = Path(scratch) / str(len(files))
             payload.write_text(text, encoding="utf-8", errors="replace")
             files.append((name, payload))
+            parts.append(secret_check.Part(name, text.encode("utf-8", "replace"), str(landing)))
             if program in NAMES_SOURCE:
                 sources[payload] = resolved(source)
+        found, keys = secret_check.why_parts(parts)
+        if found:
+            return f"outgoing: not sent to {parts[0].name if len(parts) == 1 else 'the folder'}: {keys}"
         status, why = judged.judge_copies(files, sources)
     return f"outgoing: {why}" if status else None
 

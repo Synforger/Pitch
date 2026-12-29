@@ -65,6 +65,14 @@ trap 'rm -f "${tmp}"' EXIT
     cat "${BODY_FILE}"
 } > "${tmp}"
 
+key_status=0
+python3 "${REPO_DIR}/scanners/secrets/secret-scan.py" --fingerprints --name "PR text" "${tmp}" >&2 || key_status=$?
+if [ "${key_status}" -ne 0 ]; then
+    echo "[pr-create] the PR text carries what looks like a secret key, or could not be looked through (above)." >&2
+    [ "${key_status}" -eq 1 ] && exit 1
+    exit 2
+fi
+
 if ! ANON_SCAN_PATHS="${tmp}" bash "${SCANNER}"; then
     echo "" >&2
     echo "[pr-create] PR text contains a flagged identifier — fix the title/body and retry." >&2
