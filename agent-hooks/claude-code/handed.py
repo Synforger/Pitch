@@ -63,6 +63,7 @@ from pathlib import Path
 from types import ModuleType
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "_common"))
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "scanners/secrets"))
 import area_after  # noqa: E402
 import call_changes  # noqa: E402
 import cleared_files  # noqa: E402
@@ -218,6 +219,11 @@ def refusal(name: str, path: Path, changed_ns: int, copies: bool, judged: Module
         worded = [one for one in unread if not one.wordless and one.over != "zip"]
         why_unread = outgoing.why_unread(path, worded) if worded else None
     found = None if text is None else text_refusal(name, text)
+    if text is not None:
+        import secret_check   # loaded only for a file there is to judge: most calls leave none
+        status, keys = secret_check.why(name, text, path=str(path))
+        if status:
+            found = f"{name}: {keys}" if found is None else f"{found}\n  {name}: {keys}"
     if not why_unread:
         return found
     if found is None and time.time() - changed_ns / 1e9 < SETTLE_S:

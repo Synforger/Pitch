@@ -60,10 +60,11 @@ def refusal(command: str, cwd: str | CommandFolder, judged: ModuleType, split_op
 
     import handed_contents
     import handed_gate
+    import secret_check
     patterns = judged.file_patterns()
     with tempfile.TemporaryDirectory(dir=os.environ.get("TMPDIR") or None) as scratch, \
             handed_gate.HandedGate(judged, READERS) as gate:
-        files, sources = [], {}
+        files, sources, parts = [], {}, []
         for program, source, landing in placed_files(command, cwd, split_options,
                                                      lambda folder: judged.may_hold_files(resolved(folder), patterns)):
             landing = resolved(landing)
@@ -81,8 +82,12 @@ def refusal(command: str, cwd: str | CommandFolder, judged: ModuleType, split_op
             payload = Path(scratch) / str(len(files))
             payload.write_text(text, encoding="utf-8", errors="replace")
             files.append((name, payload))
+            parts.append(secret_check.Part(name, text.encode("utf-8", "replace"), str(landing)))
             if program in NAMES_SOURCE:
                 sources[payload] = resolved(source)
+        found, keys = secret_check.why_parts(parts)
+        if found:
+            return f"outgoing: not sent to {parts[0].name if len(parts) == 1 else 'the folder'}: {keys}"
         status, why = judged.judge_copies(files, sources)
         found = [why] if status else gate.judge()
     return f"outgoing: {'; '.join(found)}" if found else None

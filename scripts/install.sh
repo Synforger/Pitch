@@ -56,6 +56,10 @@ fi
 
 mkdir -p "${TARGET_DIR}"
 
+if ! command -v gitleaks >/dev/null 2>&1; then
+    echo "[install] gitleaks is not installed: every push and send is refused until it is (brew install gitleaks)" >&2
+fi
+
 # Replace any prior entries — a plain overwrite is safer than trying to
 # preserve unknown state, since the target is a dispatcher owned by this
 # script. doctor.sh is not a git hook but symlinking it here lets it be

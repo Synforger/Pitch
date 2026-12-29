@@ -37,8 +37,10 @@ judgement in `scanners/destinations/send-scan.py`, which decides as for a push (
   Apple events to each application it names, `app:<name>` in lower case (`tell application
   "Calendar"`, `Application("com.apple.iCal")`); its payload is the script.
 
-Only a destination declared in destinations.txt (or outside by send-scan's defaults) is judged: an
-undeclared one passes, with nothing scanned or refused (see send-scan.py).
+A secret key in what a send carries stops it wherever it goes, declared or not, except for what stays
+on this machine (`local:`, `tmux:`; scanners/secrets/secret_check.py). Past that, only a destination
+declared in destinations.txt (or outside by send-scan's defaults) is judged: an undeclared one passes,
+with nothing else scanned or refused (see send-scan.py).
 
 A destination declared with `order` takes a send only on the operator's order (`order.py`, next to
 this file): the call must be one the agent showed and the operator then ordered. A reading call
@@ -104,6 +106,7 @@ from urllib.parse import unquote, unquote_plus, urlsplit
 # This file is loaded by path (area-guard.py, handed.py): the parts beside it are found from here.
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "_common"))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "scanners/secrets"))
 import apple_events  # noqa: E402
 import calls  # noqa: E402
 import code_opens  # noqa: E402
@@ -2323,6 +2326,14 @@ def check(tool: str, args: dict, cwd: str, send_scan: Path,
             if why := to_session(name[len(SESSION):], payload, event):
                 return why
             return None
+        import secret_check   # loaded only when a call sends, as the modules below are
+        # A secret key is looked for ahead of where the send goes, a destination no line declares
+        # too: no place makes a key safe to send. A message to a session is looked through by peers.py.
+        status, why = secret_check.send_why(name, "\n".join(filter(None, (payload, handles))),
+                                            args.get("command") if tool == "Bash" else None, cwd)
+        # A reading call is no send: it is stopped for a key that is found, not when nothing could look.
+        if status == 1 or (status and not reading):
+            return f"outgoing: not sent to {name}: {why}"
         try:
             where, needs_order = judged.find(name)
         except judged.Broken as broken:

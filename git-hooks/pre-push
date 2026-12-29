@@ -7,7 +7,9 @@
 #      repo (dispatcher::local_hooks_trusted), run it first (AND — a pass
 #      does not skip the baseline below). stdin ref lines are captured
 #      once and re-fed to both consumers.
-#   2. On every repo except an explicit `exempt`, parse the captured ref
+#   2. On every repo, `exempt` too, refuse a secret key in the lines the outgoing commits add
+#      (scanners/secrets/secret-scan.py).
+#      On every repo except an explicit `exempt`, parse the captured ref
 #      ranges and run the guard's `scanners/words/anon-audit-deep.sh --range` on each
 #      outgoing commit range + scan the ref name. Default-on. Missing
 #      scanner = hard fail. A push of several refs is first checked once
@@ -59,8 +61,39 @@ if [ -n "${ref_lines}" ]; then
     fi
 fi
 
+# What a push sends is decided in scanners/destinations/dest-known.py alone: which commits go out, whether the
+# push rewrites history, and what of it the destination already holds. No check below reads the
+# history on its own; each is handed the same range and the same folder.
+dest_tool="$(dispatcher::locate_scanner "dest-known.py" || true)"
+secret_tool="$(dispatcher::locate_scanner "secret-scan.py" || true)"
+if [ -z "${dest_tool}" ] || [ -z "${secret_tool}" ]; then
+    printf '[pre-push] dest-known.py or secret-scan.py could not be resolved — re-run install.sh from a healthy checkout\n' >&2
+    exit 1
+fi
+
+# secret_scan <revspec> <dest known folder> <kin file> — a secret key in the lines the commits add stops
+# the push, in every repository (`exempt` and `corpus` too), and so does a scan that could not look.
+secret_scan() {
+    local sent status=0
+    read -ra sent <<< "$1"
+    GUARD_DEST_KNOWN="$2" GUARD_DEST_KIN="$3" python3 "${secret_tool}" --fingerprints --commits "${sent[@]}" >&2 || status=$?
+    [ "${status}" -eq 0 ] && return 0
+    printf '[pre-push] refused for secret keys in %s: what looks like one is listed above (the value is not shown), or it could not be looked through\n' "$1" >&2
+    return 1
+}
+
 kind="$(dispatcher::detect_repo_kind)"
 if [ "${kind}" = "exempt" ]; then
+    if [ -n "${ref_lines}" ]; then
+        plan="$(printf '%s\n' "${ref_lines}" | python3 "${dest_tool}" ranges "${1:-origin}")" || {
+            printf '[pre-push] dest-known.py could not decide what this push sends — refusing the push\n' >&2
+            exit 1
+        }
+        if [ -n "${plan}" ]; then
+            { read -r _; read -r revspec; } <<< "${plan}"
+            secret_scan "${revspec}" "" "" || exit 1
+        fi
+    fi
     exit "${local_status}"
 fi
 
@@ -83,15 +116,6 @@ if [ -z "${scanner}" ]; then
            checkout. The guard checkout is likely missing or moved —
            re-run its install.sh from a healthy checkout.
 MSG
-    exit 1
-fi
-
-# What a push sends is decided in scanners/destinations/dest-known.py alone: which commits go out, whether the
-# push rewrites history, and what of it the destination already holds. No check below reads the
-# history on its own; each is handed the same range and the same folder.
-dest_tool="$(dispatcher::locate_scanner "dest-known.py" || true)"
-if [ -z "${dest_tool}" ]; then
-    printf '[pre-push] dest-known.py could not be resolved — re-run install.sh from a healthy checkout\n' >&2
     exit 1
 fi
 
@@ -204,6 +228,7 @@ at_once() {
         load_kin "${revspec}" || return 1
         kin_env="${kin_file}"
     fi
+    secret_scan "${revspec}" "${dest_env}" "${kin_env}" || return 1
 
     if [ "${enforce_identity}" = "1" ]; then
         read -ra revs <<< "${revspec}"
@@ -296,6 +321,11 @@ while read -r local_ref local_sha remote_ref remote_sha; do
             exit 1
         fi
         kin_env="${kin_file}"
+    fi
+
+    if ! secret_scan "${revspec}" "${dest_env}" "${kin_env}"; then
+        any_leak=1
+        continue
     fi
 
     # Identity check over the outgoing commits: every author and committer

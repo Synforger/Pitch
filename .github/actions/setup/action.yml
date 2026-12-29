@@ -41,6 +41,21 @@ runs:
         python3 "${GITHUB_ACTION_PATH}/retry.py" curl -fsSL -o /tmp/shfmt "https://github.com/mvdan/sh/releases/download/${SHFMT_VERSION}/shfmt_${SHFMT_VERSION}_linux_amd64"
         echo "${SHFMT_SHA256}  /tmp/shfmt" | sha256sum -c -
         sudo install -m 755 /tmp/shfmt /usr/local/bin/shfmt
+    # gitleaks looks for secret keys in what is pushed and sent; without it the guard refuses both. A pinned
+    # release, verified against its checksum, as shfmt's.
+    - name: Install gitleaks
+      shell: bash
+      env:
+        GITLEAKS_VERSION: 8.30.1
+        GITLEAKS_SHA256: 551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb
+      run: |
+        case "${RUNNER_OS}-${RUNNER_ARCH}" in
+          Linux-X64) ;;
+          *) echo "::error::no pinned gitleaks for a ${RUNNER_OS} ${RUNNER_ARCH} runner"; exit 1 ;;
+        esac
+        python3 "${GITHUB_ACTION_PATH}/retry.py" curl -fsSL -o /tmp/gitleaks.tar.gz "https://github.com/gitleaks/gitleaks/releases/download/v${GITLEAKS_VERSION}/gitleaks_${GITLEAKS_VERSION}_linux_x64.tar.gz"
+        echo "${GITLEAKS_SHA256}  /tmp/gitleaks.tar.gz" | sha256sum -c -
+        sudo tar -xzf /tmp/gitleaks.tar.gz -C /usr/local/bin gitleaks
     # A developer's machine always has a name for git: the global config, or else the account's
     # full name. The runner's account has neither, and tests that move HOME lose a global one, so
     # the name is set for the whole system, where any repository's own config still wins.
