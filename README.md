@@ -2770,6 +2770,9 @@ session read (`scanners/destinations/send-scan.py`, which any other entry point 
   group and `key}` closes an open one (`{}`, `{a,b}`, `${T}` and a quoted brace stay words), also where bash would
   take them for words.
 
+  Of an `eval` one of whose words is only known as it runs, the words that can be read are read, each run of
+  them as a line of its own and all of them as they stand (`eval "$C" 'ssh h …'`).
+
   What flows in from outside a send is read in one place. Each command with no input of its own reads what the
   innermost group it stands in is fed (`{ … }`, `( … )`, `for` / `while` / `until` / `select`, `if`, `case`, by a
   redirection after it closes or a pipe before it, and what follows an `exec < file` in the same subshell); a line
@@ -2782,14 +2785,13 @@ session read (`scanners/destinations/send-scan.py`, which any other entry point 
   send reads that name is read as what is put there too (`replaced_files.py`), and the send is refused where that
   cannot be read. Not read: a descriptor filled on another line than the one that reads it, and a file the line
   overwrites by `echo`, a heredoc or another program before `scp` or `curl` sends it.
-  A variable in the command `ssh` runs there (`T=/srv/run; ssh h "python $T/recv.py"`) is read as the
-  value the line gave it last, where that is certain: a value set after `||`, in an `if` or a loop, or in a
-  shell of its own (a pipe, `&`, a subshell, a group that ends in one) is not told, nor is a name that
-  `read` and its like are handed, nor one the shell writes itself (`REPLY`, `PWD`). After a step that may
-  set any name (`source`, `eval`, a function, `read $N`, `declare -n`), behind `command` or `A=1` too,
-  nothing is told, and in a loop the steps after the send count as before it (`told_values.py`). The host
-  is not read so: one the line sets twice stays not known. A script's own variables are read the same way;
-  the words it is handed (`$1`, `"$@"`) are not, so a send that carries them is refused.
+  A file that is there is read with what the line writes into it, and is not known where the line puts
+  something else there (`cat x > $S; ssh h ... < y`). A loop that sets a name the shell reads itself
+  (`PATH`, `HOME`, `IFS`) is not read round by round. A shell script is read as it stands and once more
+  with the words the call hands it written in, so `ssh "$1" ... < "$2"` is judged for that machine and
+  that file; a word that is not plain stays not known. A script with functions, `set --`, `getopts` or a
+  `shift` in a block is read as it stands alone. What `ssh` runs there with a variable in it is refused:
+  write the value itself in its place.
   A relative file name, in `curl` and in every command below, is looked for in
   every folder the command may stand in: the folder the line starts in, and the folder of each `cd` and
   `pushd` written before it (`_common/command_folder.py`). A `cd` in a subshell, a pipeline, the

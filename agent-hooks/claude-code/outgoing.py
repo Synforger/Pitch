@@ -91,8 +91,10 @@ where that session has read, not by a line of destinations.txt (`peers.py`, next
 
 from __future__ import annotations
 
+import dataclasses
 import functools
 import importlib.util
+import itertools
 import os
 import re
 import shlex
@@ -123,8 +125,8 @@ import placed_copies  # noqa: E402
 import replaced_files  # noqa: E402
 import sent_programs  # noqa: E402
 import told_inputs  # noqa: E402
-import told_values  # noqa: E402
 import written_loops  # noqa: E402
+from calls.function_calls import DEFINES as DEFINES_FUNCTION  # noqa: E402
 from programs import registry  # noqa: E402
 from command_folder import CommandFolder  # noqa: E402
 from service_reads import rclone_reads, rclone_writes  # noqa: E402
@@ -252,6 +254,8 @@ SHELL_BREAK = {"&&", "||", ";", "|", "&", "|&", ";;", "(", ")"}
 UNREAD = "host:?"
 UNREAD_WHY = "an address with more hosts than can be listed, or with a host that cannot be read"
 RUNTIME_WORD = "a substitution or a variable"
+# What to do about one in the command ssh runs there: the body is no file that could be sent instead.
+VALUE_REMEDY = "Write the value itself in the command, in place of the variable or the substitution"
 # What stands for the host of a browser call's address that cannot be read. Where such a call
 # sends cannot be told, so it is refused whatever the destinations declare.
 UNREAD_HOST = "?"
@@ -1670,11 +1674,9 @@ def without_paths(typed: str) -> str:
 
 
 def shell_sends(tool: str, words: list[str], stdin, folder: CommandFolder, send_scan: Path,
-                values: dict[str, str], told: dict[str, str]) -> list[Send]:
+                values: dict[str, str]) -> list[Send]:
     """ssh host [command] / nc host port: the command's words and standard input. `values` are the
-    variables whose value the command line leaves in no doubt: the host is written out. `told` are those it has given
-    a value by the time this command runs (told_values): what ssh runs there is written out with them, the host is not,
-    as a host the line sets twice stays one that is not known."""
+    variables whose value the command line leaves in no doubt: the host is written out."""
     options, positional = split_options(words, valued_letters("ssh" if tool == "ssh" else "nc"))
     flags = {o for o, _ in options}
     if not positional or (tool != "ssh" and ("-l" in flags)):
@@ -1685,29 +1687,30 @@ def shell_sends(tool: str, words: list[str], stdin, folder: CommandFolder, send_
     host_word = destination_words.filled(positional[0], values)
     host = host_word.rsplit("@", 1)[-1]
     text, unreadable, unknown = stdin_payload(stdin, folder, send_scan)
-    carried = [told_values.filled(word, told) for word in positional[1:]] if tool == "ssh" else []
+    carried = positional[1:] if tool == "ssh" else []
     if tool != "ssh" and ({"-e", "-c"} & flags):
         unknown = unknown or "a program nc runs"
-    if any(expands(w) for w in carried):
-        unknown = unknown or "a substitution or a variable"
+    remedy = VALUE_REMEDY if not unknown and any(expands(w) for w in carried) else ""
+    if remedy:
+        unknown = RUNTIME_WORD
     if not (carried or stdin):
         return []
     # ssh sends its remote command as one line, its words joined by spaces.
     payload = "\n".join([" ".join(carried), text]) if carried else text
     spoken = "\n".join([without_paths(" ".join(carried)), text]) if carried else None
     if expands(host):
-        return [Send(UNREAD, payload, unreadable, unknown or MACHINE_UNKNOWN, spoken=spoken)]
+        return [Send(UNREAD, payload, unreadable, unknown or MACHINE_UNKNOWN, remedy=remedy, spoken=spoken)]
     # A command that names folders of areas on that machine is judged as sent into them; one that
     # names none, by the machine's own line.
     roots = remote_roots(send_scan) if tool == "ssh" else []
     corpus = corpus_module(send_scan) if roots else None
     places = sorted({f"host:{host}:{p}" for p in ABS_PATH.findall(payload)
                      if corpus and corpus.remote_area(host, p, roots)}) or [f"host:{host}"]
-    sends = [Send(place, payload, unreadable, unknown, spoken=spoken) for place in places]
+    sends = [Send(place, payload, unreadable, unknown, remedy=remedy, spoken=spoken) for place in places]
     for jump in jump_hosts.of(options) if tool == "ssh" else []:       # the connection is made to each jump host too
         jump = destination_words.filled(jump, values)
-        sends.append(Send(UNREAD, payload, unreadable, unknown or MACHINE_UNKNOWN, spoken=spoken) if expands(jump)
-                     else Send(f"host:{jump}", payload, unreadable, unknown, spoken=spoken))
+        sends.append(Send(UNREAD, payload, unreadable, unknown or MACHINE_UNKNOWN, remedy=remedy, spoken=spoken)
+                     if expands(jump) else Send(f"host:{jump}", payload, unreadable, unknown, remedy=remedy, spoken=spoken))
     return sends
 
 
@@ -2028,9 +2031,8 @@ def code_sends(command: str, cwd: str | CommandFolder, send_scan: Path, depth: i
             readings = [calls.read(calls.Call(tuple(words), here, fed)) for here in folder.paths]
             forms = []
             for reading in readings:
-                forms += [form for form in ((source.program, source.text)
-                                            for source in (*reading.sources, *reading.imported, *reading.startup))
-                          if form not in forms]
+                forms += [form for source in (*reading.sources, *reading.imported, *reading.startup)
+                          for form in ((source.program, source.text), *handed_forms(source)) if form not in forms]
             on_disk = [reading.on_disk for reading in readings]
             # The words are read as they are typed unless the disk holds the file they run in every folder.
             if None in on_disk:
@@ -2066,6 +2068,27 @@ def input_handed_on(one: Command, start: CommandFolder, folder: CommandFolder, *
         return None
     read = told_inputs.told(one, start, folder, typed=typed)
     return Input(*read, fed_by=read.fed_by, file=read.file, also=read.also, inherited=True)
+
+
+# How handed_forms spells a word it cannot tell, and how many `$1`, `$2` ... a script can write.
+UNTOLD_WORD = "untold_word_"
+POSITIONALS = 9
+
+
+def handed_forms(source: calls.Source) -> list[tuple[str, str]]:
+    """A shell script once more, with the words the call hands it written in (calls.arguments): read beside the script
+    as it stands, whose `ssh "$1" ... < "$2"` names no host and no file. A word only known as the call runs, or that is
+    no plain word, stays one the script fills in, with every word after it, as it may stand for several. None for a
+    script with functions, whose words are their own, or that takes its words in a way its text does not say."""
+    if source.program not in registry.names_with("code", shell_option="-c") \
+            or not calls.arguments.POSITIONAL.search(source.text) or DEFINES_FUNCTION.search(source.text):
+        return []
+    plain = [str(word) for word in itertools.takewhile(
+        lambda word: calls.arguments.PLAIN_WORD.fullmatch(word) and not expands(word) and not globs(word), source.arguments)]
+    if len(plain) < len(source.arguments):
+        plain += [f"{UNTOLD_WORD}{at}" for at in range(len(plain), max(len(source.arguments), POSITIONALS))]
+    texts, unreadable = calls.arguments.shell_variants(dataclasses.replace(source, arguments=tuple(plain)))
+    return [] if unreadable else [(source.program, re.sub(rf"{UNTOLD_WORD}\d+", r"${\g<0>}", texts[0]))]
 
 
 def runs_relative_file(words: list[str], fed: list[str] | None) -> bool:
@@ -2238,8 +2261,7 @@ def other_sends(command: str, cwd: str | CommandFolder, send_scan: Path, *, type
         if tool in ("scp", "rsync"):
             out += copy_sends(tool, args, folder, send_scan, values)
         elif tool in ("ssh", "nc", "ncat", "netcat"):
-            told = told_values.at(one.places) if tool == "ssh" and any(map(expands, args)) else {}
-            out += shell_sends("ssh" if tool == "ssh" else "nc", args, stdin, folder, send_scan, values, told)
+            out += shell_sends("ssh" if tool == "ssh" else "nc", args, stdin, folder, send_scan, values)
         elif tool in ("mail", "mailx", "sendmail"):
             out += mail_sends(tool, args, stdin, folder, send_scan)
         elif tool in ("http", "https", "xh", "xhs"):

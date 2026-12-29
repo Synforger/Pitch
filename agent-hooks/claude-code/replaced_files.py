@@ -16,6 +16,7 @@ import path_checks
 from calls import line_writes
 from path_forms import holds
 from programs import registry
+from shell_commands import _tokens
 
 #: Why what a send reads is not known.
 REPLACED = "a file the command line replaces with one that cannot be read"
@@ -30,6 +31,11 @@ def reading(command: str, folders: Iterable[str]) -> Iterator[None]:
         yield
     finally:
         _lines.reset(token)
+
+
+def lines_of(line: str) -> list[str]:
+    """The line and each command line inside it (`$(...)`), whose writes a command beside them reads."""
+    return [line, *(each for token in _tokens(line) if token[0] == "inner" for each in lines_of(token[1]))]
 
 
 def copiers() -> frozenset[str]:
@@ -69,10 +75,11 @@ def _put_there() -> dict[str, set[str | None]]:
     """Real path -> what the judged lines put there: the files whose content it gets, None for one not named."""
     put: dict[str, set[str | None]] = {}
     for command, here in _lines.get():
-        writes = line_writes.of(command, here)
-        for made, sources in writes.copies.items():
-            put.setdefault(made, set()).update(sources)
-        for how, made in writes.unread:
-            if how in copiers():
-                put.setdefault(made, set()).add(None)
+        for line in lines_of(command):
+            writes = line_writes.of(line, here)
+            for made, sources in writes.copies.items():
+                put.setdefault(made, set()).update(sources)
+            for how, made in writes.unread:
+                if how in copiers():
+                    put.setdefault(made, set()).add(None)
     return put

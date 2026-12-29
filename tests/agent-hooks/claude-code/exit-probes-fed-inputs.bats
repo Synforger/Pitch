@@ -169,8 +169,22 @@ runs() {
         "{ ssh HOST 'cat > n' < a.cpp}" \
         "{ true } always { ssh HOST 'cat > n' < a.cpp }" \
         "{ awk '{print}' a.cpp; ssh HOST 'cat > {a,b}' < a.cpp; }" \
-        "{ find . -name a.cpp -exec ssh HOST 'cat > n' {} \\; < a.cpp; }" \
-        "ssh HOST uptime; echo {a} a}b \${T} {1..3}"
+        "{ find . -name a.cpp -exec ssh HOST 'cat > n' \\; < a.cpp; }" \
+        "ssh HOST uptime; echo {} {a} a}b \${T} {1..3}"
+}
+
+# --- an eval part of which is only known as it runs ---------------------------------------------
+
+@test "exit: the words of an eval that can be read are read, whatever one of them is filled with" {
+    files "${COPY}"
+    stops "C='A=1;'; eval \"\$C\" 'ssh HOST \"cat > n\" < body.txt'" \
+        "eval \"\$C\" 'ssh HOST \"cat > n\"' < body.txt" \
+        "eval 'ssh HOST \"cat > n\" < body.txt' \"\$C\"" \
+        "eval ssh HOST \"\$C\" < body.txt"
+    runs "C='A=1;'; eval \"\$C\" 'ssh HOST \"cat > n\" < a.cpp'" \
+        "eval \"\$(ssh-agent -s)\"; ssh HOST uptime" \
+        "eval \"\$C\"; ssh HOST uptime" \
+        "ssh HOST uptime < /dev/null > /dev/null 2>/dev/null"
 }
 
 # --- a file the line puts under the name the send reads ----------------------------------------

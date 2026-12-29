@@ -289,7 +289,7 @@ def _read_line(line: str, depth: int, values: dict[str, str] | None, in_substitu
             path = VARIABLE.sub(lambda m: values.get(m.group(1) or m.group(2), m.group(0)), pair[1])
             pair = ("unknown", "a file named as the command runs") if RUNTIME.search(path) else ("file", path)
         file = pair[1] if pair[0] == "file" else None
-        if file is not None and file in written:
+        if file is not None and file in written and file != "/dev/null":
             pair = ("unknown", "a file the command line writes")
         return Input(*pair, fed_by=fed_by, file=file)
 
@@ -873,6 +873,8 @@ def program_of(words: list[Word]) -> tuple[list[Word], list[str], list[list[Word
         code = rest[1:] if name == "eval" else _trap_action(rest[1:])
         if code and not any(expands(w) for w in code):
             return ([] if name == "eval" else rest), [*lines, " ".join(code)], tests
+        if name == "eval":
+            lines = [*lines, *_read_around(code)]
         return rest, lines, tests
     if name in _joins():
         return _joined(name, rest)
@@ -881,6 +883,20 @@ def program_of(words: list[Word]) -> tuple[list[Word], list[str], list[list[Word
         rest = [Word(w, expands=True) if replace and replace in w else w for w in rest]
         rest += [] if replace else [Word("", expands=True)]
     return rest, lines, [*tests, *(command for _, command in option_runs(name, rest) if command)]
+
+
+def _read_around(code: list[Word]) -> list[str]:
+    """The lines to read of an `eval` some of whose words are only known as it runs: each run of the words that can
+    be read, as a line of its own, since a word filled in may end a command before it (`eval "$C" 'ssh h …'`); and
+    all of them as they stand, where the words filled in are only part of a command. Nothing where no word can be read."""
+    runs, run = [], []
+    for word in (*code, None):
+        if word is not None and not expands(word):
+            run.append(str(word))
+        elif run:
+            runs.append(" ".join(run))
+            run = []
+    return list(dict.fromkeys([*runs, " ".join(code)])) if runs else []
 
 
 def _trap_action(args: list[Word]) -> list[Word]:
