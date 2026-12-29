@@ -2557,7 +2557,24 @@ A session that read inside an area is still refused before the call:
 | writing over what is already in another area, which does not come back: a file there, a folder there (a copy into it goes over the file of the same name), or a name there that holds a value the line does not show | no: a guess is refused too |
 | a write a command makes into a handoff folder the session may not otherwise write (only a file tool's write can be scanned first) | no |
 
-Nothing else changes: commits, pushes and other sends; reads (but for the files named
+A commit and a push are sends, and they are judged before the call as with `stop`:
+also the ones code runs, which `stop` refuses as a write of that code. Where a
+session read inside an area, a `git commit` or `git push` in a command that code
+runs is judged as one typed on the command line, from the folder the code runs it
+in (`-C`, `cwd=`, `os.chdir`, a `cd` before the code). Python is followed through
+assignments, loops over lists the code writes out, the arguments of its own
+functions and the path calls (`__file__`, `Path.home()`, `os.path.join`,
+`tempfile`); where the folder or the push's address is still not told, the call is
+refused and says to write it out. A function the code never names is not judged by
+what only its caller would say. Another language's code is read for the whole
+strings it hands a shell and for a list of literal words that starts with `git`.
+Commands that only read (`status`, `log`, `diff`) and a commit where the session
+may write go on.
+
+Not seen: a command made in a way that reading does not follow (a value another
+module returns, `getattr`), and a `gh` call that code runs.
+
+Nothing else changes: other sends; reads (but for the files named
 below); the folders nothing is put into, the closed files, the guard's settings, the marks, the transcripts, key
 files and hooks; the check of a tab's own folders for a child; and the answer of
 `area-guard.py may-write`. A run for another machine is always judged as `stop`.
