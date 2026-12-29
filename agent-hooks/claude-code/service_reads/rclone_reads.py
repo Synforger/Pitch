@@ -6,11 +6,17 @@ takes a Drive file's id (`copyid`, `backend copyid`) and `path` for one that tak
 (`cat remote:folder/file`). A command that lists a remote names no file and has no argument. A call
 given `--drive-root-folder-id` has its id as the argument `root` as well.
 A direction toward a remote (a copy from this machine) is a write and not read here.
+
+A remote may be given on the spot (`:http,url='https://…':path`) or settings written beside a configured one
+(`drive,host=…:path`), and a flag may hand an address over (`--http-url https://…`). `flag_addresses` and
+`names_place` say which addresses a command spells, `stays_on_machine` whether a remote set up on the spot
+is on this machine.
 """
 
 from __future__ import annotations
 
 import re
+from urllib.parse import urlsplit
 
 from programs import registry
 from service_reads import rules
@@ -38,15 +44,86 @@ def _root_commands() -> frozenset[str]:
             | registry.words_of("rclone", "writes", "subcommands", subcommands_copy_to="last") | _takes_id() | {BACKEND})
 
 
-#: `<remote>:<path>`, the remote named by letters that are no path (`http://host` is no remote).
-REMOTE_WORD = re.compile(r"^([^/:\\\-][^/:\\]*):(?!//)")
+#: One setting written into a remote: `,key`, `,key=value`, `,key='a value: with its signs'`.
+SETTING = r""",[^,:=]+(?:=(?:'(?:[^']|'')*'|"(?:[^"]|"")*"|[^,:'"][^,:]*)?)?"""
+#: `<remote>:<path>`, the remote named by letters that are no path (`http://host` is no remote), with the
+#: settings written beside it; a name that opens with `:` is a kind of storage set up on the spot.
+REMOTE_WORD = re.compile(rf"^(:?[^/:\\\-,][^/:\\,]*)((?:{SETTING})*):(?!//)")
+#: The settings that say where a remote is.
+PLACE_SETTINGS = frozenset({"url", "endpoint", "host"})
+LOOPBACK = frozenset({"localhost", "127.0.0.1", "::1", "0.0.0.0"})
 
 
 def remote_of(word: str) -> str | None:
-    """The remote a word names (`drive:folder/file` -> `drive`; parameters after a comma, as in
-    `drive,root_folder_id=x:`, are not part of the name), or None for a local path or a flag."""
+    """The remote a word names (`drive:folder/file` -> `drive`, `:http,url=…:x` -> `:http`; settings after a
+    comma are not part of the name), or None for a local path or a flag."""
     found = REMOTE_WORD.match(word)
-    return found.group(1).split(",", 1)[0] if found else None
+    return found.group(1) if found else None
+
+
+def settings_of(word: str) -> dict[str, str]:
+    """{key: value} of the settings written into the remote a word names, quotes taken off."""
+    found = REMOTE_WORD.match(word)
+    held: dict[str, str] = {}
+    for setting in re.findall(SETTING, found.group(2)) if found else []:
+        key, _, value = setting[1:].partition("=")
+        if value[:1] in ("'", '"'):
+            value = value[1:-1].replace(value[0] * 2, value[0])
+        held[key.strip().lower()] = value
+    return held
+
+
+def _loopback(value: str) -> bool:
+    try:
+        return urlsplit(value if "://" in value else f"//{value}").hostname in LOOPBACK
+    except ValueError:
+        return False
+
+
+def named_here(word: str) -> bool:
+    """Whether the settings of the remote a word names say it is on this machine: a setting that says where it
+    is names the loopback host, and no other value spells an address or another remote elsewhere. Only the
+    settings that say where count: an address of this machine in any other value says nothing."""
+    settings = settings_of(word)
+    return any(_loopback(value) for key, value in settings.items() if key in PLACE_SETTINGS) \
+        and all(_loopback(value) for key, value in settings.items() if key in PLACE_SETTINGS or ":" in value)
+
+
+def stays_on_machine(word: str) -> bool:
+    """Whether what the command does with the remote a word names stays on this machine: one set up on the
+    spot whose settings say so. A configured remote is never taken to: its kind of storage may not use the
+    setting at all, and the guard does not know the kind."""
+    return word.startswith(":") and named_here(word)
+
+
+def names_place(word: str) -> bool:
+    """Whether the remote a word names says, in its own settings, where it goes."""
+    settings = settings_of(word)
+    return any(key in PLACE_SETTINGS or "://" in value for key, value in settings.items()) \
+        and not named_here(word)
+
+
+def flag_addresses(words: list[str]) -> tuple[list[str], list[str]]:
+    """(the command's words less the flags that hand an address over, the addresses elsewhere they hand over).
+    A flag is told by its value holding `://`, not by its name; one of this machine is not listed."""
+    kept: list[str] = []
+    found: list[str] = []
+    at = 0
+    while at < len(words):
+        word = words[at]
+        value = None
+        if word.startswith("-") and "://" in word:
+            value = word.partition("=")[2] or word
+        elif word.startswith("-") and "=" not in word and at + 1 < len(words) and "://" in words[at + 1] \
+                and not words[at + 1].startswith("-") and remote_of(words[at + 1]) is None:
+            value = words[at + 1]
+            at += 1
+        if value is None:
+            kept.append(word)
+        elif not _loopback(value):
+            found.append(value)
+        at += 1
+    return kept, found
 
 
 def root_argument(words: list[str]) -> dict[str, str]:
@@ -62,6 +139,7 @@ def root_argument(words: list[str]) -> dict[str, str]:
 
 def reads(words: list[str]) -> list[tuple[str, dict[str, str]]]:
     """(remote, arguments) for each remote the rclone command `words` reads from; none when it reads none."""
+    words = flag_addresses(words)[0]     # an address a flag hands over is no file the command names
     root = root_argument(words)
     return [(remote, {**arguments, **root}) for remote, arguments in _reads(words)]
 

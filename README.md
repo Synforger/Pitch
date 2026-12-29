@@ -722,7 +722,16 @@ in its cache.
   `size`, `check` and the like name a path by `path`, which fits when its last
   name (with or without the extension an export adds) is the name of a file on the
   list. `backend query` and a bare listing give no value. A copy toward a remote is
-  a send, judged as before.
+  a send, judged as before. A command may also say where a remote is: in a flag
+  whose value holds `://` (`--http-url https://…`, any flag name), or in settings
+  written into the remote (`:http,url='https://…':path`, `drive,host=…:path`).
+  Such an address goes with the call, a read or a write, and is judged with the
+  path. A remote set up on the spot (it opens with `:`) whose `url`, `endpoint` or
+  `host` is the loopback host, with no other value naming a place, stays on this
+  machine and is not judged. A configured remote written that way is judged by its
+  lines, since its kind of storage may not use the setting. Not read: an address
+  given in the environment (`RCLONE_HTTP_URL=…`), a flag's value with no `://`,
+  and `rclone copyurl`.
 
 The machine's own files come first and win, and the areas' destination lines
 come ahead of the built-in defaults (a connector the defaults put outside every
@@ -3013,7 +3022,8 @@ session read (`scanners/destinations/send-scan.py`, which any other entry point 
   cannot be told or read passes there (a body out of a pipe, a variable, a file
   with no text). The path a reading call looks at in an rclone remote, and the
   words it looks for on the page a browser tab shows, reach nobody else and pass
-  there; one that names an address is scanned whole. A search of a connected
+  there; one that names an address (for rclone, also one a flag or a setting of
+  the remote gives) is scanned whole. A search of a connected
   service is scanned (some search public pages): a line names the services that
   are the operator's own.
   The `action_summary` of Claude in Chrome's tools is a note for the operator's

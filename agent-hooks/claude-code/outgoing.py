@@ -1749,7 +1749,8 @@ def http_sends(words: list[str], stdin, folder: CommandFolder, send_scan: Path, 
 
 
 def bucket_sends(tool: str, words: list[str], stdin, folder: CommandFolder, send_scan: Path) -> list[Send]:
-    """aws s3 / gcloud storage / gsutil / rclone: local sources copied to a bucket or a remote."""
+    """aws s3 / gcloud storage / gsutil / rclone: local sources copied to a bucket or a remote. An rclone
+    write to an address given on the spot carries the word it goes to and the address too."""
     verbs = {"cp", "mv", "sync", "rsync", "copy", "copyto", "move", "moveto", "rcat"}
     rest = words[1:]
     if tool == "aws":
@@ -1762,7 +1763,13 @@ def bucket_sends(tool: str, words: list[str], stdin, folder: CommandFolder, send
         rest = rest[1:]
     if not rest or rest[0] not in verbs:
         return []
-    verb, (_, paths) = rest[0], split_options(rest[1:], set())
+    verb, after = rest[0], rest[1:]
+    addresses: list[str] = []
+    if tool == "rclone":
+        after, addresses = rclone_reads.flag_addresses(after)     # `--s3-endpoint <url>` is no path it copies
+    _, paths = split_options(after, set())
+    if addresses and len(paths) < (1 if verb == "rcat" else 2):
+        _, paths = split_options(rest[1:], set())   # the flag took no value: the word after it is a place
     if not paths:
         return []
     target = paths[-1]
@@ -1773,9 +1780,15 @@ def bucket_sends(tool: str, words: list[str], stdin, folder: CommandFolder, send
         dest = f"rclone:{target.split(':', 1)[0]}"
     else:
         return []   # a download to this machine
+    where: list[str] = []
+    if tool == "rclone":
+        if not addresses and rclone_reads.stays_on_machine(target):
+            return []
+        if addresses or rclone_reads.names_place(target):
+            where = [target, *addresses]
     if verb == "rcat":
         text, unreadable, unknown = stdin_payload(stdin, folder, send_scan)
-        return [Send(dest, text, unreadable, unknown)]
+        return [Send(dest, "\n".join(filter(None, [text, *where])), unreadable, unknown)]
     texts, unreadable, unknown = [], [], None
     local = [source for source in paths[:-1]
              if not re.match(r"^(s3|gs)://", source) and not (tool == "rclone" and remote_host(source))]
@@ -1784,15 +1797,25 @@ def bucket_sends(tool: str, words: list[str], stdin, folder: CommandFolder, send
         texts.append(t)
         unreadable += files
         unknown = unknown or why
-    return [Send(dest, "\n".join(texts), unreadable, EXPANDED_NAME if any(globs(p) for p in local) else unknown)]
+    return [Send(dest, "\n".join([*texts, *where]), unreadable,
+                 EXPANDED_NAME if any(globs(p) for p in local) else unknown)]
 
 
-def rclone_read_sends(words: list[str]) -> list[Send]:
+def rclone_read_sends(words: list[str], values: dict[str, str]) -> list[Send]:
     """rclone: what it takes from a remote is a reading call to `rclone:<remote>` (service_reads.rclone_reads).
-    The path it names is text the call carries; the id of a Drive file names an object the remote holds."""
-    return [Send(f"rclone:{remote}", arguments.get("path", ""), [], reading=True, handles=arguments.get("id", ""),
-                 arguments=arguments)
-            for remote, arguments in rclone_reads.reads(words)]
+    The path it names is text the call carries, as is an address a flag hands over; the id of a Drive file
+    names an object the remote holds. A remote set up on the spot on this machine is not sent to; a configured
+    one whose settings name this machine is still read by its lines, its path carried nowhere else."""
+    addresses = rclone_reads.flag_addresses([destination_words.filled(word, values) for word in words])[1]
+    out = []
+    for remote, arguments in rclone_reads.reads(words):
+        path = arguments.get("path", "")
+        if not addresses and rclone_reads.stays_on_machine(path):
+            continue
+        carried = "" if rclone_reads.named_here(path) else path
+        out.append(Send(f"rclone:{remote}", "\n".join(filter(None, [carried, *addresses])), [],
+                        reading=True, handles=arguments.get("id", ""), arguments=arguments))
+    return out
 
 
 def rclone_write_sends(words: list[str], values: dict[str, str]) -> list[Send]:
@@ -2154,7 +2177,7 @@ def other_sends(command: str, cwd: str | CommandFolder, send_scan: Path) -> list
         elif tool in ("aws", "gcloud", "gsutil", "rclone"):
             out += bucket_sends(tool, words, stdin, folder, send_scan)
             if tool == "rclone":
-                out += rclone_read_sends(words) + rclone_write_sends(words, values)
+                out += rclone_read_sends(words, values) + rclone_write_sends(words, values)
         elif tool == "socat":
             out += socat_sends(words)
         elif tool in ("websocat", "wscat"):
@@ -2280,7 +2303,7 @@ def decoded_addresses(text: str) -> str:
 # Text that names a place of the network: a reading call handed one goes there, with all it is written with.
 # An rclone remote written with settings of its own (`drive,host=x:path`) may name one.
 NAMES_A_PLACE = re.compile(r"://|^\s*(?:[\w.-]+\.[a-z]{2,}|\d{1,3}(?:\.\d{1,3}){3}|\[[\da-f:]+\])(?::\d+)?[/?#]"
-                           r"|^[^:/\n]*,[^:\n]*=", re.I | re.M)
+                           r"|^:?[^:/\n]*,[^:\n]*=", re.I | re.M)
 
 
 def names_url(value) -> bool:
