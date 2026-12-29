@@ -344,6 +344,22 @@ reads_all() {
         "python3 -c \"open('${B}/repo/new.txt','w').write('x')\""
 }
 
+@test "hand writes: tell stops code that overwrites a file already in another boundary" {
+    printf "open('%s/memo.md','w').write('')\n" "${B}" > "${SCRATCH}/empty.py"
+    mode tell
+    reads s1 "${A}/memo.md"
+    each denied s1 "python3 -c \"open('${B}/memo.md','w').close()\"" \
+        "python3 -c \"import pathlib; pathlib.Path('${B}/memo.md').write_text('')\"" \
+        "python3 -c \"import os; os.replace('new', '${B}/memo.md')\"" \
+        "python3 -c \"import shutil; shutil.copy('plain.txt', '${B}/memo.md')\"" \
+        "python3 -c \"import os; os.truncate('${B}/memo.md', 0)\"" \
+        "$(printf "python3 - <<'EOF'\nopen('%s/memo.md','w')\nEOF" "${B}")" "python3 empty.py"
+    each passed s1 "python3 -c \"open('${A}/plain/old.txt','w').close()\"" \
+        "python3 -c \"open('${REPO}/old.txt','w').write('x')\"" \
+        "python3 -c \"open('${SCRATCH}/plain.txt','w').write('x')\"" \
+        "python3 -c \"open('${B}/new.txt','w').write('x')\""
+}
+
 @test "hand writes: ... and lets code write its work folder, and a file the session itself left" {
     reads_all
     printf 'old\n' > "${DESK}/old.txt"

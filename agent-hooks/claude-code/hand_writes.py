@@ -23,7 +23,7 @@ from path_forms import holds, resolved
 STOP = "stop"
 TELL = "tell"
 
-#: What a write does to a path. The last two take away what is there.
+#: What a write does to a path. OVERWRITE goes over a file that is there; the last two take away what is there.
 WRITE = "write"
 OVERWRITE = "overwrite"
 REMOVE = "remove"
@@ -108,15 +108,16 @@ def why_stopped(write: Write, marks: set[str], areas: area_roles.Areas, guard: G
     session itself left there. Writing: refused where the call itself says the place, and that place leaves
     the machine, is a common folder outside the intake boxes, lies in one of two areas it read side by side, or
     lies in another area (in_another_area). A guessed place is refused in another area alone, and only where the
-    write may not be taken back: code whose removals are not read names it, or it lies in a `.git` there. A file
-    the session itself left there passes."""
+    write may not be taken back: it goes over a file that is there, code whose removals are not read names it, or
+    it lies in a `.git` there. A file the session itself left there passes."""
     read = marks - {area_roles.EXEMPT, area_roles.NO_AREA}
     if not read:
         return None
     if write.kind in TAKING_AWAY:
         return None if guard.put_there(write.path) or guard.may_remove(write.path) else TAKES_ANOTHERS
     if not write.certain:
-        if not (write.may_take or in_git_folder(write.path)) or guard.put_there(write.path):
+        kept_by_nothing = write.kind == OVERWRITE or write.may_take or in_git_folder(write.path)
+        if not kept_by_nothing or guard.put_there(write.path):
             return None
         return OTHER_BOUNDARY if in_another_area(write.path, read, areas, guard) else None
     if leaves_machine(write.path):
