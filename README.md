@@ -2931,6 +2931,65 @@ holds is refused until the line is fixed. Under such a line:
 stand on `file:` lines only; written anywhere else they stop every send until
 the line is fixed (in an area's own file the line is skipped and named).
 
+#### Looking after a write: local writes that run
+
+`hand-writes.txt` among the guard's settings holds one word, `stop` or `tell`. With `stop`, or no file, a
+write on this machine is judged before the call and the look after it is the one above (the word list of
+an area, in that area's folders). With `tell`, `hand_after.py` looks after every call that may write, and
+the files stay where they are.
+
+Where it looks: the places the entry guard let the call write (`hand_after.expect`), the repository the
+command stands in and one it `cd`s to or names with `git -C`, and the session's work folder. In a
+repository that is what git does not hold as it is: changed, new, or committed during the window and at no
+remote. So the look does not rest on the guard having read the command right.
+
+What each changed file is held to:
+
+| Kind | Told when |
+|---|---|
+| `place` | the session read inside a boundary, may not write there (the same judgement as before a write), and the file is in another boundary or in a repository that publishes outside every boundary. No word is needed |
+| `names` | a word of the list of an area that holds the file; in a repository outside every area, a word of the list that repository is committed with |
+| `copies` | text of a document of an area other than the one the file is in and those around it, as a file handed to people is compared. Compared only where the session has read something that would count |
+| `secret` | a key value found by the key scan (nothing is told where that scan is not installed with the guard), except in a `secrets/` folder, a `.env` file or a file git ignores |
+
+Whose a changed file is, where the guard did not hand over its own path as a destination (a file below a folder
+it handed over is judged so too), goes by when it changed and
+where the calls then running were (their repository, `cd` targets, handed places and work folder, kept in
+`<session>.seen`; for a call still running, its `expect` record). Only in another session's call there: theirs,
+not told. In one of theirs there and one of this session's: told with `another session was working here too`,
+and not listed. Else this session's. A file the guard handed over by its own path is told and listed as before.
+
+The session is told once of each content of a file, in one notice, a line a file: a tag for each kind at
+its head (`[place]`, `[names]`, `[copies]`, `[secret]`), the path and the lines, never the word, the text,
+the value or an area's name. A look
+that runs out of time says so, and the next call looks at the files it left.
+
+**Left outside.** A file told as `[place]` is listed (`left_outside.py`, under the marks folder, which no
+session writes). A listed file is not handed on to people, whatever it holds; the commit hooks ask
+`left_outside.py --check <path>...` (1 when one is listed), and the entry guard asks `entry` and `own`
+before another session reads it by name. A file is the own of the conversation that left it, and of the later
+conversations of its tab, while it holds what was listed; changed by another tab, it is nobody's own. The record goes when the file is removed, or is back to what git
+holds (tracked, clean, and not the listed content). A wrong entry is taken off by the guard's own tab:
+`left_outside.py --clear <path>`. The session's work folder, the agents' folders and the settings are
+never listed.
+
+What this look does not see:
+
+- a write outside the places the guard named, the command's repository, its `cd` targets and the work
+  folder (a script that builds its destination inside itself);
+- inside a folder of an area the session may not read, a file the guard did not name a place for;
+- in a repository, a file git ignores that the guard did not name, and a commit already pushed when the
+  look runs;
+- a folder too large to walk in the time given (said once), outside a repository;
+- text of a document the session did not read (pasted by the operator, fetched from a service): it is not
+  compared here, and is judged where it leaves;
+- a listed file that is renamed or copied to a place that is no wrong place: the list is by path;
+- a file the guard did not hand over, changed while this session and another at that place both ran a call: it
+  is told and not listed, so it is committed and handed on; one changed only during another session's call there
+  is not told at all, though a command this session left running may have written it;
+- where another session's running call `cd`s to, until it ends.
+
+
 #### A message to another session
 
 One agent session can write to another: Claude Code's `SendMessage`, or a
