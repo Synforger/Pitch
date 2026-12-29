@@ -2569,24 +2569,10 @@ A session that read inside an area is still refused before the call:
 | writing over what is already in another area, which does not come back: a file there, a folder there (a copy into it goes over the file of the same name), or a name there that holds a value the line does not show | no: a guess is refused too |
 | a write a command makes into a handoff folder the session may not otherwise write (only a file tool's write can be scanned first) | no |
 
-A commit and a push are sends, and they are judged before the call as with `stop`:
-also the ones code runs, which `stop` refuses as a write of that code. Where a
-session read inside an area, a `git commit` or `git push` in a command that code
-runs is judged as one typed on the command line, from the folder the code runs it
-in (`-C`, `cwd=`, `os.chdir`, a `cd` before the code). Python is followed through
-assignments, loops over lists the code writes out, the arguments of its own
-functions and the path calls (`__file__`, `Path.home()`, `os.path.join`,
-`tempfile`); where the folder or the push's address is still not told, the call is
-refused and says to write it out. A function the code never names is not judged by
-what only its caller would say. Another language's code is read for the whole
-strings it hands a shell and for a list of literal words that starts with `git`.
-Commands that only read (`status`, `log`, `diff`) and a commit where the session
-may write go on.
-
-Not seen: a command made in a way that reading does not follow (a value another
-module returns, `getattr`), and a `gh` call that code runs.
-
-Nothing else changes: other sends; reads (but for the files named
+Nothing else changes: commits, pushes and other sends are judged before the call,
+those that code runs too (*What code runs*, under *What an agent sends out*),
+where `stop` first refuses most of them as a write of that code; reads (but for the
+files named
 below); the folders nothing is put into, the closed files, the guard's settings, the marks, the transcripts, key
 files and hooks; the check of a tab's own folders for a child; and the answer of
 `area-guard.py may-write`. A run for another machine is always judged as `stop`.
@@ -2675,6 +2661,23 @@ session read (`scanners/destinations/send-scan.py`, which any other entry point 
 - **What the session has read** counts what the call itself reads: a command
   that copies a boundary's file and sends the copy is a send of a session that
   has read there.
+- **What code runs**: where a session read inside an area, the command lines code
+  runs (`subprocess.run(["curl", "-T", "notes.txt", url])`, `os.system(...)`,
+  node's `execSync`) are judged as the same lines typed: `git commit` and `git
+  push`, `gh` and the network commands below, from the folder the code runs them
+  in (`-C`, `cwd=`, `os.chdir`, a `cd` before the code). Python is followed
+  through assignments, loops over lists the code writes out, the arguments of its
+  own functions, the path calls (`__file__`, `Path.home()`, `os.path.join`,
+  `tempfile`) and `json.dumps` of a value written out. What the code does not hold
+  is judged as a `$X` on a typed line is: a commit, a push or a `gh` send from a
+  folder or to an address not told is refused and says to write it out. A function
+  the code never names is not judged by what only its caller would say. Another
+  language's code, and Python that does not parse here, is read for the whole
+  strings it hands a shell, for a list of literal words that starts with `git`,
+  and for a list of words or a command quoted by marks of its own (`qw(...)`,
+  `%w[...]`, `qx{...}`, `%x(...)`); such Python that spells a git commit or push
+  in pieces counts as running one. Not seen: a command made in a way that reading
+  does not follow (a value another module returns, `getattr`).
 - **What is scanned**: every string of the tool call and the contents of the
   local files it uploads (Claude Code's WebFetch and WebSearch included: the
   URL, the prompt and the query reach the service; so are its RemoteTrigger,
