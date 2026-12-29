@@ -46,6 +46,9 @@ PROGRAM_SUFFIXES = frozenset({".exe", ".dll", ".dylib", ".so", ".node"})
 # an Android app, which may hold no library.
 PROGRAM_MAGICS = (b"dex\n", b"\xfe\xed\xfa\xce", b"\xfe\xed\xfa\xcf", b"\xce\xfa\xed\xfe", b"\xcf\xfa\xed\xfe",
                   b"\xca\xfe\xba\xbe", b"\x7fELF", b"MZ", b"\0asm", b"!<arch>\n")
+# Folders of what a tool fetched for the code beside them. A program in one says nothing of what lies
+# outside it: a work folder packed as it stands holds them too.
+FETCHED_FOLDERS = frozenset({".venv", "venv", ".tox", ".nox", "node_modules", "site-packages", "dist-packages", "pods"})
 PROBE_BYTES = 8192
 COPY_BYTES = 1 << 20
 # Opening a disk image or a package of some GB takes about a minute; three times that.
@@ -87,9 +90,11 @@ def is_bundle(folder: Path) -> bool:
 # cached: `bundled` asks it again for every file of the folder
 @functools.cache
 def holds_program(folder: Path) -> bool:
-    """Whether a file under the folder opens as a program does. Only a package that holds one is a
-    program's distribution: a suffix, an `Info.plist` or a kind of archive makes none."""
-    for top, _, names in os.walk(folder):
+    """Whether a file under the folder, outside what a tool fetched, opens as a program does. Only a
+    package that holds one is a program's distribution: a suffix, an `Info.plist` or a kind of archive
+    makes none."""
+    for top, below, names in os.walk(folder):
+        below[:] = [name for name in below if not is_fetched(f"{name}/")]
         for name in names:
             path = Path(top) / name
             try:
@@ -98,6 +103,11 @@ def holds_program(folder: Path) -> bool:
             except OSError:
                 continue
     return False
+
+
+def is_fetched(name: str) -> bool:
+    """Whether a file of this path in a package lies in a folder a tool fetched its parts into."""
+    return not FETCHED_FOLDERS.isdisjoint(name.lower().replace("\\", "/").split("/")[:-1])
 
 
 def head_of(path: Path) -> bytes:
@@ -186,14 +196,15 @@ def _zip_holds_program(path: Path) -> bool:
     import zipfile
     try:
         with zipfile.ZipFile(path) as archive:
-            return any(member_is_program(archive, info) for info in archive.infolist())
+            return any(not is_fetched(info.filename) and member_is_program(archive, info)
+                       for info in archive.infolist())
     except (zipfile.BadZipFile, OSError):
         return False
 
 
 def _tar_holds_program(archive: tarfile.TarFile) -> bool:
     for member in archive:
-        if member.isfile():
+        if member.isfile() and not is_fetched(member.name):
             with archive.extractfile(member) as stream:
                 if is_program(stream.read(PROBE_BYTES)):
                     return True

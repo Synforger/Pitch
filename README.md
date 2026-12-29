@@ -3052,7 +3052,8 @@ scripts), a tar or a `.gz`, and a `.jar`, `.apk` or `.ipa` are handed on when
 what they hold passes what follows. **What holds no program is not looked through
 this way**: where a tar, a disk image, a package, a `.jar`-like archive or a
 bundle folder holds no file that opens as a program does (by its first bytes,
-never by its name), each file in it is read as it would be alone, its text held
+never by its name; one in a folder of fetched parts, `.venv` or `node_modules`
+say, does not count, since a work folder packed as it stands holds those), each file in it is read as it would be alone, its text held
 to the private documents in full and a file with no text refused. A `.gz` of one
 file is likewise read as that file.
 
@@ -3080,7 +3081,7 @@ file is likewise read as that file.
   `.dll`, `.dylib`, `.so`, `.node`) that opens as a program does, every file is
   looked through the same way; in one that holds an app bundle with a program in
   it, the files of that bundle are. An empty file or a text under one of those
-  names changes nothing
+  names, and a library among fetched parts, changes nothing
 
 **What is too large for a check.** A check that runs before or after a call stops
 at its limits: a zip of more than 2000 files, one that opens to more than 64 MB

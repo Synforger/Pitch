@@ -923,8 +923,10 @@ def packaged_within(archive, infos: list) -> Packaged:
                 found.add(folder)
     opens = handed_contents.member_is_program
     folders = tuple(folder for folder in found
-                    if any(name.startswith(folder) and opens(archive, info) for name, info in zip(names, infos)))
-    distributed = any(Path(name).suffix.lower() in handed_contents.PROGRAM_SUFFIXES and opens(archive, info)
+                    if any(name.startswith(folder) and not handed_contents.is_fetched(name.removeprefix(folder))
+                           and opens(archive, info) for name, info in zip(names, infos)))
+    distributed = any(Path(name).suffix.lower() in handed_contents.PROGRAM_SUFFIXES
+                      and not handed_contents.is_fetched(name) and opens(archive, info)
                       for name, info in zip(names, infos))
     return Packaged(folders, distributed)
 

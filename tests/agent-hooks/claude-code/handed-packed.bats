@@ -139,6 +139,25 @@ data() {
     both passes dist.whl
 }
 
+@test "handed packed: a work folder packed with its fetched parts is no distribution" {
+    data "${W}/py/data.json"
+    program "${W}/py/.venv/lib/x.so" "a part"
+    data "${W}/js/notes.rst"
+    program "${W}/js/web/node_modules/part/x.node" "a part"
+    tar -czf "${W}/py.tar.gz" -C "${W}/py" .
+    mk_zip "${W}/js.zip" "${W}/js"
+    mk_zip "${W}/js.whl" "${W}/js"
+    refused_as_documents py.tar.gz js.zip js.whl
+}
+
+@test "handed packed: an app that carries fetched parts beside its own program is an app" {
+    app "${W}/code/App.app" "a build of its own"
+    data "${W}/code/App.app/Contents/Resources/strings.json"
+    program "${W}/code/App.app/Contents/Resources/node_modules/part/x.node" "a part"
+    mk_zip "${W}/App.zip" "${W}/code"
+    both passes App.zip
+}
+
 @test "handed packed: an Android app with no library in it is an app" {
     data "${W}/apk/assets/strings.json"
     printf 'dex\n035\0\1\2 classes of its own' > "${W}/apk/classes.dex"
