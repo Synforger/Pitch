@@ -3944,6 +3944,16 @@ def operator_only(path: Path) -> bool:
     return bool(name) and name.split(os.sep)[0] in {n.casefold() for n in OPERATOR_ONLY}
 
 
+#: What takes the output of a command of a line somewhere: a pipe, a redirect, a substitution.
+CARRIES_OUTPUT = re.compile(r"(?<!\|)\|(?!\|)|>|<\(|\$\(|`")
+
+
+def only_shows_words(words: list[str], line: str) -> bool:
+    """Whether a command of the line only puts its words on the screen: an `echo` or a `printf` (carried_text) on
+    a line that sends no output anywhere."""
+    return words[:1] in (["echo"], ["printf"]) and carried_text.carries_text(words) and not CARRIES_OUTPUT.search(line)
+
+
 def operator_file_handed(command: str, cwd: str, depth: int = 0) -> Path | None:
     """A file only the operator writes that a command line hands as a word (alone, or after an option's
     `=`) to a program that may write it -- one that does not only read what it is handed, no copy, and no file of
@@ -3966,7 +3976,8 @@ def operator_file_handed(command: str, cwd: str, depth: int = 0) -> Path | None:
             # A program that only reads the files it is handed, or names them, may be handed a file only the operator
             # writes; a copy's file is judged as its destination or its source (named).
             reads_only = registry.names_with("reads", only=True) | registry.names_with("writes", operand="last", remote=None)
-            if tool not in reads_only and calls.read(Call(tuple(head), standing.here)).on_disk is None:
+            if tool not in reads_only and not only_shows_words(head, line) \
+                    and calls.read(Call(tuple(head), standing.here)).on_disk is None:
                 for word in head[1:]:
                     for spelled in {each for part in {word, word.partition("=")[2]} - {""}
                                     for each in brace_expanded(part)}:

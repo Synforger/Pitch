@@ -1843,7 +1843,8 @@ step earlier, before each tool call, from the same `areas.txt`:
   A setting only the operator writes (`orders.txt`, `agent-writes.txt`, `agent-off`) is also
   refused where a command hands it as a word to a program that may write it: any but one that
   only reads or names the files it is handed (`cat`, `grep`, `wc`, `diff`, `stat`, `ls`, …) or a
-  copy, whose destination is judged as above. Fed on the standard input (`< orders.txt`) it is read.
+  copy, whose destination is judged as above. Fed on the standard input (`< orders.txt`) it is read. An `echo` or
+  a `printf` on a line that sends no output anywhere (no pipe, redirect or substitution) only shows the word.
 - **The guard's clone is written only by the guard's own deployment.** The clone a machine runs the guard from
   (the folder over where `~/.git-hooks/scripts` leads; a worktree of it is a folder of its own) is written by no
   agent, marked or not: not by Edit / Write, a redirection, `cp`, `rm`, code that opens a file for writing, a

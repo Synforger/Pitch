@@ -827,3 +827,18 @@ closing_repo() {
         denied || { echo "not refused: ${command}"; return 1; }
     done
 }
+
+@test "area-guard: echoing the path of a setting only the operator writes is no write of it" {
+    session_files
+    local setting="${GUARD_CONFIG_DIR}/orders.txt" command
+    for command in "echo ${setting}" "printf '%s\n' ${setting}" "echo start; echo ${setting} && true"; do
+        bash_in "${H}" "${command}"
+        passed || { echo "refused: ${command}: ${output}"; return 1; }
+    done
+    for command in "echo x > ${setting}" "rm ${setting}" "mv /etc/hosts ${setting}" "echo ${setting} | xargs rm" \
+                   "rm \$(echo ${setting})" "echo ${setting} > list.txt; xargs rm < list.txt" \
+                   "{ echo ${setting}; } | xargs rm" "echo() { rm \"\$1\"; }; echo ${setting}"; do
+        bash_in "${H}" "${command}"
+        denied || { echo "not refused: ${command}: ${output}"; return 1; }
+    done
+}
