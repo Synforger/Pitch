@@ -76,7 +76,8 @@ payload is the text written, and for an edit the file's text too. Other calls wr
 a command line does not tell (a program writes its own output), so the files they leave are
 judged after the call (handed.py, next to this file). Where the line ends with `copies`, the files a
 `cp`, `mv`, `ditto`, `rsync` or `install` would put there are judged before the command runs too
-(placed_copies.py).
+(placed_copies.py). There a program, a disk image, an installer, an archive or a file of an app bundle
+is read by handed_gate.py: its documents in full, the rest for names and identifiers alone.
 
 An `rclone` command that takes files or a listing from a remote is a reading call to `rclone:<remote>`
 (service_reads/rclone_reads.py): the id or the path it names is the argument a line of an area's
@@ -96,6 +97,7 @@ import shlex
 import sys
 from collections.abc import Iterator
 from pathlib import Path
+from types import SimpleNamespace
 from typing import NamedTuple
 from urllib.parse import unquote_plus, urlsplit
 
@@ -510,6 +512,28 @@ class Unread(NamedTuple):
     name: str       # the file, or the path inside a zip of the file in it
     why: str
     wordless: bool  # a kind that holds no words, such as an image
+    over: str = ""  # past a limit of what is read here: "zip" (of a whole zip) or "file"
+
+
+class Limits(NamedTuple):
+    """How far a zip is read."""
+    members: float
+    bytes: float
+    text: float
+    seconds: float
+    depth: int
+
+
+# hand-over reads to the end; how deep it goes is still bounded, for a zip that holds itself
+UNBOUNDED = Limits(float("inf"), float("inf"), float("inf"), float("inf"), 16)
+
+
+def bounded() -> Limits:
+    """The limits of a check that runs before or after a call."""
+    return Limits(ZIP_MEMBERS, ZIP_BYTES, ZIP_TEXT, ZIP_SECONDS, ZIP_DEPTH)
+
+
+HAND_OVER = Path(__file__).resolve().parents[2] / "scripts/hand-over.sh"
 
 
 class NoText(Exception):
@@ -542,7 +566,8 @@ def file_text(path: Path, send_scan: Path) -> tuple[str | None, list[Unread]]:
     except NoText as none:
         if broken:
             return None, [Unread(str(path), BROKEN_ZIP, False)]
-        return None, [Unread(str(path), str(none), str(none) == NOT_TEXT)]
+        return None, [Unread(str(path), str(none), str(none) == NOT_TEXT,
+                             over="file" if str(none).startswith("larger than") else "")]
     except Exception:  # noqa: BLE001 — whatever stops the reading, the file counts as unscanned
         return None, [Unread(str(path), NOT_TAKEN_OUT, False)]
     if broken:
@@ -578,14 +603,27 @@ def count_unread(path: Path, unread: list[Unread]) -> str:
     return f"{len(unread)} of the files in it could not be read"
 
 
-def held_unread(judged, name: str, source: Path, landing: Path, unread: list[Unread]) -> str | None:
-    """Why `source`, handed on at `landing` under a `copies` line, is refused for what of it cannot
-    be read, or None: pictures, video and sound pass, each known by its own name. A folder in a zip
-    that holds bytes is none of them, whatever it is called."""
-    held = [one for one in unread
+def held_of(judged, name: str, source: Path, landing: Path, unread: list[Unread]) -> list[Unread]:
+    """What of `unread` keeps `source`, handed on at `landing` under a `copies` line, from being handed
+    on: pictures, video and sound pass, each known by its own name. A folder in a zip that holds bytes
+    is none of them, whatever it is called."""
+    return [one for one in unread
             if one.name.endswith("/")
             or judged.refuses_unread(name, landing if one.name == str(source) else Path(one.name))]
-    return count_unread(source, held) if held else None
+
+
+def held_unread(judged, name: str, source: Path, landing: Path, unread: list[Unread]) -> str | None:
+    """Why `source`, handed on at `landing` under a `copies` line, is refused for what of it cannot
+    be read (held_of), or None."""
+    held = held_of(judged, name, source, landing, unread)
+    if not held:
+        return None
+    instead = ""
+    if any(one.over for one in held):
+        stable = Path.home() / ".git-hooks/scripts/hand-over.sh"
+        instead = (f"; hand it over with `{stable if stable.is_file() else HAND_OVER} <file or folder> <folder>`, "
+                   f"which looks through all of it")
+    return count_unread(source, held) + instead
 
 
 def parts_unread(parts: list[str]) -> str:
@@ -616,27 +654,35 @@ def read_as(suffix: str, source: Path | bytes, corpus, until: float | None = Non
     return data.decode("utf-8", "replace"), []
 
 
-def zip_text(path: Path, corpus) -> tuple[str | None, list[Unread]]:
+def zip_text(path: Path, corpus, gate=None, *, packaged: bool = False,
+             depth: int = 0) -> tuple[str | None, list[Unread]]:
     """(text, unread) of a zip: the names and comments in it and the text of every file that gives
     one, and the files that do not. A zip past a limit, or with bytes outside its structure, is one
-    unread thing as a whole; what was read of it in time, or beside those bytes, is still in text."""
+    unread thing as a whole; what was read of it in time, or beside those bytes, is still in text.
+
+    With a `gate` (handed_gate.HandedGate) the texts go to it, not to the text returned, and the
+    members of a packed kind are read by it. `packaged`: the zip is part of a program as distributed."""
     import time
+    limits = UNBOUNDED if gate is not None and gate.unlimited else bounded()
     # `text` counts the first reading of everything, `added` the readings beside those; `whole` says why
     # the zip as a whole is unread when the reading of it goes on.
-    seen = {"members": 0, "bytes": 0, "text": 0, "added": 0, "whole": None, "until": time.monotonic() + ZIP_SECONDS}
-    texts: list[str] = []
+    seen = {"members": 0, "bytes": 0, "text": 0, "added": 0, "whole": None, "until": time.monotonic() + limits.seconds,
+            "limits": limits, "gate": gate, "packaged": packaged}
+    texts = [] if gate is None else gate.zip_collector(gate.zip_label)
+    seen["texts"] = texts
     unread: list[Unread] = []
     try:
-        read_zip(path, corpus, "", 0, seen, texts, unread)
+        read_zip(path, corpus, "", depth, seen, texts, unread)
         in_time(seen)   # the reading of the last file counts too
     except OverTime as past:
         seen["whole"] = str(past)
     except OverLimit as past:
-        return None, [Unread(str(path), f"a zip {past}", False)]
+        return None, [Unread(str(path), f"a zip {past}", False, over="zip")]
     if seen["whole"]:
         # ahead of its files, which stay listed: under a `copies` line each is held by its own name
-        unread.insert(0, Unread(str(path), f"a zip {seen['whole']}", False))
-    return "\n".join(texts), unread
+        over = "zip" if seen["whole"] not in (OUTSIDE_ZIP, OVERNAMED) else ""
+        unread.insert(0, Unread(str(path), f"a zip {seen['whole']}", False, over=over))
+    return "\n".join(texts) if gate is None else "", unread
 
 
 def in_time(seen: dict) -> None:
@@ -649,7 +695,7 @@ def in_time(seen: dict) -> None:
 def opened_within(infos: list, seen: dict) -> None:
     """Count what these members of a zip open to, before any of them is read."""
     seen["bytes"] += sum(info.file_size for info in infos)
-    if seen["bytes"] > ZIP_BYTES:
+    if seen["bytes"] > seen["limits"].bytes:
         raise OverLimit(f"that opens to more than {ZIP_BYTES // (1024 * 1024)} MB")
 
 
@@ -662,9 +708,9 @@ def said(text: str, seen: dict, texts: list[str], *, added: bool = False) -> Non
     size = len(text.encode("utf-8", "replace"))
     seen["added" if added else "text"] += size
     too_much = f"that says more than {ZIP_TEXT // (1024 * 1024)} MB of text"
-    if seen["text"] > ZIP_TEXT:
+    if seen["text"] > seen["limits"].text:
         raise OverLimit(too_much)
-    if seen["text"] + seen["added"] > ZIP_TEXT:
+    if seen["text"] + seen["added"] > seen["limits"].text:
         seen["whole"] = too_much
         if added:
             seen["added"] -= size
@@ -804,9 +850,10 @@ def read_zip(source, corpus, inside: str, depth: int, seen: dict, texts: list[st
     with zipfile.ZipFile(source) as archive:
         infos = archive.infolist()
         seen["members"] += len(infos)
-        if seen["members"] > ZIP_MEMBERS:
+        if seen["members"] > seen["limits"].members:
             raise OverLimit(f"of more than {ZIP_MEMBERS} files")
         opened_within(infos, seen)
+        bundles = seen["gate"] and packaged_within([info.filename for info in infos])
         outside, kept = beside_entries(archive)
         if outside:
             seen["whole"] = OUTSIDE_ZIP
@@ -815,18 +862,26 @@ def read_zip(source, corpus, inside: str, depth: int, seen: dict, texts: list[st
         for info in infos:
             in_time(seen)
             names = member_names(info)
+            if seen["gate"]:
+                # apart from what the file says, whose own lines a refusal counts
+                seen["texts"].at(f"{inside}{names[min(1, len(names) - 1)]} (its name)")
             for text in (*names, info.comment.decode("utf-8", "replace")):
                 said(text, seen, texts)
             said(cp932_reading(info.comment), seen, texts, added=True)
             # the second reading of an unmarked name is the one its writer meant
             name = inside + names[min(1, len(names) - 1)]
+            if seen["gate"]:
+                seen["texts"].at(name)
             if info.is_dir():
                 # a folder holds nothing: an empty deflate stream takes two bytes
                 if info.file_size or info.compress_size > 2:
                     unread.append(Unread(name, "a folder that holds bytes", False))
                     continue
-            elif not read_member(archive, info, name, corpus, depth, seen, texts, unread):
-                continue
+            else:
+                packaged = bool(bundles) and (bundles.distributed or name.startswith(bundles.folders))
+                if not read_member(archive, info, name, corpus, depth, seen, texts, unread,
+                                   packaged=packaged or seen["packaged"]):
+                    continue
             # after the file is judged, so that the time this takes never keeps one from being read
             if not fills_its_entry(archive, info, seen):
                 seen["whole"] = OUTSIDE_ZIP
@@ -834,8 +889,26 @@ def read_zip(source, corpus, inside: str, depth: int, seen: dict, texts: list[st
             said(text, seen, texts, added=True)
 
 
+class Packaged(NamedTuple):
+    """Which members of a zip are part of a program."""
+    folders: tuple[str, ...]    # its app bundles, each as `path/`
+    distributed: bool           # it holds a program beside its other files: all of it is one distribution
+
+
+def packaged_within(names: list[str]) -> Packaged:
+    import handed_contents
+    found = set()
+    for name in names:
+        for info in handed_contents.BUNDLE_INFOS:
+            folder = name.removesuffix(info)
+            if folder != name and folder.endswith(tuple(f"{suffix}/" for suffix in handed_contents.BUNDLE_SUFFIXES)):
+                found.add(folder)
+    distributed = any(Path(name).suffix.lower() in handed_contents.PROGRAM_SUFFIXES for name in names)
+    return Packaged(tuple(found), distributed)
+
+
 def read_member(archive, info, name: str, corpus, depth: int, seen: dict, texts: list[str],
-                unread: list[Unread]) -> bool:
+                unread: list[Unread], *, packaged: bool = False) -> bool:
     """read_zip for one file of the zip, `name` its path from the zip that is sent. Whether its compressed
     bytes could be opened."""
     import io
@@ -846,6 +919,14 @@ def read_member(archive, info, name: str, corpus, depth: int, seen: dict, texts:
         # bit 0: encrypted. Other methods than these two open a chunk to any size.
         if info.flag_bits & 1 or info.compress_type not in (zipfile.ZIP_STORED, zipfile.ZIP_DEFLATED):
             raise NoText(NOT_TAKEN_OUT)
+        if gate := seen["gate"]:
+            with archive.open(info) as stream:
+                head = stream.read(TEXT_PROBE)
+            if gate.reads_member(info.filename, head, info.file_size, packaged=packaged):
+                with archive.open(info) as stream:
+                    gate.member(stream, info.filename, f"{gate.zip_label}/{name}", packaged=packaged,
+                                depth=depth + 1)
+                return True
         data = archive.read(info)
         if written_by_macos(info.filename, data):
             for text in written_strings(data, seen):
@@ -853,7 +934,7 @@ def read_member(archive, info, name: str, corpus, depth: int, seen: dict, texts:
             return True
         if suffix == ".zip":
             if zipfile.is_zipfile(io.BytesIO(data)):
-                if depth >= ZIP_DEPTH:
+                if depth >= seen["limits"].depth:
                     raise OverLimit(f"nested more than {ZIP_DEPTH} deep")
                 read_zip(io.BytesIO(data), corpus, f"{name}/", depth + 1, seen, texts, unread)
                 return True
@@ -2120,3 +2201,11 @@ def check(tool: str, args: dict, cwd: str, send_scan: Path,
         if why := refusal(send):
             return why + (f"\n  ({send.because})" if send.because else "")
     return None
+
+
+# What handed_gate.HandedGate reads a file with, handed to placed_copies.py, which this file calls and
+# which cannot import it back.
+placed_copies.READERS = SimpleNamespace(
+    Unread=Unread, NoText=NoText, read_as=read_as, zip_text=zip_text, parts_unread=parts_unread,
+    cp932_reading=cp932_reading, written_by_macos=written_by_macos, written_strings=written_strings,
+    MAX_FILE=MAX_FILE, NOT_TEXT=NOT_TEXT, NOT_TAKEN_OUT=NOT_TAKEN_OUT, BROKEN_ZIP=BROKEN_ZIP)

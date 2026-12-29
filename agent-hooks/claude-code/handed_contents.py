@@ -1,0 +1,213 @@
+"""What is inside a file handed on that is not read as one document: a program, a disk image, an
+installer, an archive, a file of an app bundle. Called by handed_gate.py, which judges what is read
+here; zips are read by outgoing.py's zip reading, which asks back for the members listed here.
+
+A document (Office, PDF, Markdown, CSV, a web page, a database) is read in full wherever it lies.
+Every other file of a package gives its strings alone. A format that cannot be opened here, and a
+document that cannot be read, stay unread: their strings would show nothing of what they hold."""
+
+from __future__ import annotations
+
+import contextlib
+import io
+import os
+import subprocess
+import tempfile
+from collections.abc import Iterator
+from pathlib import Path
+from typing import BinaryIO
+
+BUNDLE_SUFFIXES = frozenset({".app", ".framework", ".bundle", ".plugin", ".appex", ".xpc", ".kext"})
+# Where a bundle says what it is: a folder that only has the suffix is no bundle.
+BUNDLE_INFOS = ("Contents/Info.plist", "Info.plist", "Resources/Info.plist")
+ZIPPED = frozenset({".zip", ".jar", ".apk", ".ipa", ".aar", ".whl", ".xpi", ".nupkg", ".vsix"})
+TARRED = (".tar", ".tar.gz", ".tgz", ".tar.bz2", ".tbz", ".tbz2", ".tar.xz", ".txz")
+SQUEEZED = frozenset({".gz", ".bz2", ".xz"})
+DISK_IMAGES = frozenset({".dmg", ".iso"})
+INSTALLERS = frozenset({".pkg", ".mpkg"})
+DOCUMENTS = frozenset({".md", ".markdown", ".txt", ".csv", ".tsv", ".rtf", ".html", ".htm", ".eml"})
+CLOSED = frozenset({".7z", ".rar", ".zst", ".cab", ".msi", ".xip", ".ppt", ".doc", ".xls", ".msg", ".key",
+                    ".pages", ".numbers", ".odt", ".odp", ".ods"})
+# A zip holding one of these is a program as it is distributed: what lies beside it is part of it.
+PROGRAM_SUFFIXES = frozenset({".exe", ".dll", ".dylib", ".so", ".node"})
+# Mach-O (thin, both byte orders, and universal), ELF, PE, WebAssembly, a static library.
+PROGRAM_MAGICS = (b"\xfe\xed\xfa\xce", b"\xfe\xed\xfa\xcf", b"\xce\xfa\xed\xfe", b"\xcf\xfa\xed\xfe",
+                  b"\xca\xfe\xba\xbe", b"\x7fELF", b"MZ", b"\0asm", b"!<arch>\n")
+PROBE_BYTES = 8192
+COPY_BYTES = 1 << 20
+# Opening a disk image or a package of some GB takes about a minute; three times that.
+OPEN_TIMEOUT_S = 180
+DISK_UNOPENED = "a disk image that cannot be opened"
+INSTALLER_UNOPENED = "an installer package that cannot be opened"
+ARCHIVE_UNOPENED = "an archive that cannot be opened"
+
+
+def takes(path: Path) -> bool:
+    """Whether the file is read here (or as a zip is) rather than as one document or one text."""
+    if path.suffix.lower() == ".zip" or takes_name(path.name) or bundled(path):
+        return True
+    try:
+        return is_program(head_of(path))
+    except OSError:
+        return False
+
+
+def takes_name(name: str) -> bool:
+    """Whether a file of this name is packed in a way the reading of one document does not open
+    (a `.zip`, which that reading does open, aside)."""
+    name = name.lower()
+    suffix = os.path.splitext(name)[1]
+    return suffix in (ZIPPED - {".zip"}) | SQUEEZED | DISK_IMAGES | INSTALLERS or name.endswith(TARRED)
+
+
+def bundled(path: Path) -> bool:
+    """Whether the file lies in an app bundle."""
+    return any(is_bundle(folder) for folder in path.parents)
+
+
+def is_bundle(folder: Path) -> bool:
+    return folder.suffix.lower() in BUNDLE_SUFFIXES and any((folder / info).is_file() for info in BUNDLE_INFOS)
+
+
+def head_of(path: Path) -> bytes:
+    with path.open("rb") as stream:
+        return stream.read(PROBE_BYTES)
+
+
+def is_program(head: bytes) -> bool:
+    return b"\0" in head and head.startswith(PROGRAM_MAGICS)
+
+
+def read(path: Path, label: str, gate, *, packaged: bool, depth: int = 0) -> None:
+    """Hand `gate` (handed_gate.HandedGate) everything the file or folder holds, named `label`."""
+    try:
+        if path.is_symlink():
+            gate.strings(label, io.BytesIO(os.readlink(path).encode("utf-8", "replace")))
+        elif path.is_dir():
+            _folder(path, label, gate, packaged=packaged or is_bundle(path), depth=depth)
+        elif depth > gate.depth_limit:
+            gate.unreadable(label, f"packed more than {gate.depth_limit} deep")
+        elif path.is_file():
+            _file(path, label, gate, packaged=packaged or bundled(path), depth=depth)
+    except Exception:  # noqa: BLE001 — whatever stops the reading, the file counts as unread
+        gate.unreadable(label, gate.not_taken_out)
+
+
+def _file(path: Path, label: str, gate, *, packaged: bool, depth: int) -> None:
+    name, suffix = path.name.lower(), path.suffix.lower()
+    head = head_of(path)
+    binary = b"\0" in head
+    if gate.is_written_by_macos(path.name, head):
+        gate.litter(label, path)
+    elif suffix in ZIPPED:
+        gate.zip(path, label, packaged=packaged or suffix != ".zip", depth=depth)
+    elif name.endswith(TARRED):
+        _tar(path, label, gate, depth=depth)
+    elif suffix in SQUEEZED:
+        _squeezed(path, label, gate, depth=depth)
+    elif suffix in DISK_IMAGES:
+        _disk(path, label, gate, depth=depth)
+    elif suffix in INSTALLERS:
+        _installer(path, label, gate, depth=depth)
+    elif gate.is_database(path):
+        gate.database(path, label)
+    elif gate.is_document_suffix(suffix):
+        gate.document(path, label)
+    elif suffix in DOCUMENTS and not binary:
+        gate.plain(path, label)
+    elif suffix in CLOSED | DOCUMENTS:
+        gate.unreadable(label, gate.not_text)
+    elif gate.is_media(suffix) and binary:
+        return
+    elif is_program(head) or packaged:
+        with path.open("rb") as stream:
+            gate.strings(label, stream)
+    elif binary:
+        gate.unreadable(label, gate.not_text, wordless=True)
+    else:
+        gate.plain(path, label)
+
+
+def _folder(folder: Path, label: str, gate, *, packaged: bool, depth: int) -> None:
+    with os.scandir(folder) as entries:
+        names = sorted(entry.name for entry in entries)
+    for name in names:
+        read(folder / name, f"{label}/{name}", gate, packaged=packaged, depth=depth)
+
+
+def _tar(path: Path, label: str, gate, *, depth: int) -> None:
+    import tarfile
+    try:
+        archive = tarfile.open(path, "r:*")
+    except (tarfile.TarError, OSError, EOFError):
+        gate.unreadable(label, ARCHIVE_UNOPENED)
+        return
+    with archive:
+        for member in archive:
+            kept = "\n".join((member.name, member.linkname, member.uname, member.gname,
+                              *member.pax_headers.values()))
+            inside = f"{label}/{member.name.removeprefix('./')}"
+            gate.strings(inside, io.BytesIO(kept.encode("utf-8", "replace")))
+            if member.isfile():
+                with archive.extractfile(member) as stream, extracted(stream, member.name) as inner:
+                    read(inner, inside, gate, packaged=True, depth=depth + 1)
+            archive.members = []   # a tar of many files would keep every one it has passed
+
+
+def _squeezed(path: Path, label: str, gate, *, depth: int) -> None:
+    import importlib
+    module = importlib.import_module({".gz": "gzip", ".bz2": "bz2", ".xz": "lzma"}[path.suffix.lower()])
+    with module.open(path, "rb") as stream, extracted(stream, path.stem) as inner:
+        read(inner, f"{label}/{path.stem}", gate, packaged=True, depth=depth + 1)
+
+
+@contextlib.contextmanager
+def extracted(stream: BinaryIO, name: str) -> Iterator[Path]:
+    """A file of its own holding what `stream` gives, under the last part of `name`, gone afterwards."""
+    with tempfile.TemporaryDirectory(dir=os.environ.get("TMPDIR") or None) as scratch:
+        # the last part alone: a name inside an archive never says where on the disk it lands
+        target = Path(scratch) / (os.path.basename(name.rstrip("/")).lstrip("/") or "member")
+        with target.open("wb") as out:
+            while piece := stream.read(COPY_BYTES):
+                out.write(piece)
+        yield target
+
+
+def _disk(path: Path, label: str, gate, *, depth: int) -> None:
+    """Mount the image where only this reading sees it, read what is on it, and take it off again."""
+    import plistlib
+    with tempfile.TemporaryDirectory(dir=os.environ.get("TMPDIR") or None) as scratch:
+        mounted: list[str] = []
+        try:
+            # no window, no question on the screen: an image that asks for a password or an agreement fails
+            answer = subprocess.run(["hdiutil", "attach", "-readonly", "-nobrowse", "-noautoopen", "-stdinpass",
+                                     "-mountroot", scratch, "-plist", str(path)],
+                                    input=b"", capture_output=True, timeout=OPEN_TIMEOUT_S)
+            if answer.returncode == 0:
+                entities = plistlib.loads(answer.stdout).get("system-entities", [])
+                mounted = [one["mount-point"] for one in entities if one.get("mount-point")]
+            if not mounted:
+                gate.unreadable(label, DISK_UNOPENED)
+            for volume in mounted:
+                _folder(Path(volume), label, gate, packaged=True, depth=depth + 1)
+        except (OSError, subprocess.TimeoutExpired, ValueError):
+            gate.unreadable(label, DISK_UNOPENED)
+        finally:
+            for volume in mounted:
+                subprocess.run(["hdiutil", "detach", volume, "-force"], capture_output=True,
+                               timeout=OPEN_TIMEOUT_S)
+
+
+def _installer(path: Path, label: str, gate, *, depth: int) -> None:
+    """Unpack the package, running none of its scripts."""
+    with tempfile.TemporaryDirectory(dir=os.environ.get("TMPDIR") or None) as scratch:
+        unpacked = Path(scratch) / "package"
+        try:
+            answer = subprocess.run(["pkgutil", "--expand-full", str(path), str(unpacked)],
+                                    capture_output=True, timeout=OPEN_TIMEOUT_S)
+        except (OSError, subprocess.TimeoutExpired):
+            answer = None
+        if answer is None or answer.returncode != 0:
+            gate.unreadable(label, INSTALLER_UNOPENED)
+            return
+        _folder(unpacked, label, gate, packaged=True, depth=depth + 1)

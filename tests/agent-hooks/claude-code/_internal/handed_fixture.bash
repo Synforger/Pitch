@@ -1,0 +1,87 @@
+# shellcheck shell=bash
+# The home the tests of files handed to people work in (handed.bats, handed-packed.bats,
+# tests/scripts/hand-over.bats): a company folder with clients inside it, each with one made-up
+# document, and the folders files are handed on from.
+
+# shellcheck source=verdicts.bash
+source "${GUARD_ROOT}/tests/agent-hooks/claude-code/_internal/verdicts.bash"
+
+HOOK="${GUARD_ROOT}/agent-hooks/claude-code/area-guard.py"
+AFTER="${GUARD_ROOT}/agent-hooks/claude-code/handed.py"
+ACME_TEXT="the calibration table reads seventeen at dawn"
+BETA_TEXT="the loading bay opens once the second bell has rung"
+HOUSE_TEXT="every deck of the house closes on this same printed sentence"
+
+# handed_home — a home with the company, its client `acme`, `out/` for the company and the word lists.
+handed_home() {
+    setup_words
+    H="$(cd -P "${BATS_TEST_TMPDIR}" && pwd)/home"
+    mkdir -p "${H}/org/clients/acme/received" "${H}/out" "${H}/repos/tool" "${GUARD_CONFIG_DIR}"
+    printf '%s\n' "${ACME_TEXT}" > "${H}/org/clients/acme/received/notes.md"
+    export HOME="${H}"
+    export AREA_GUARD_STATE="${H}/state"
+    export GUARD_CORPUS_MAX_AGE=0
+    printf 'company ~/org\nclient  ~/org/clients/acme\n' > "${GUARD_CONFIG_DIR}/areas.txt"
+    # the operator's list flags a real name and a handle; the company's list only the handle
+    export ANON_TRUTH_PATH="${H}/.config/anon-words/master.txt"
+    mkdir -p "${H}/.config/anon-words"
+    printf '%s\n' "${SENTINEL}" "Taro Example" > "${ANON_WORDS_FILE}"
+    cp "${ANON_WORDS_FILE}" "${ANON_TRUTH_PATH}"
+    printf '%s\n' "${SENTINEL}" > "${H}/.config/anon-words/company.txt"
+    printf '%s\n' 'file:~/out/* company' '* outside' > "${GUARD_CONFIG_DIR}/destinations.txt"
+}
+
+# recipients — after handed_home: the clients `acme` and `beta`, a document of each and one of the
+# company, an identifier shape of acme's, and one line for the `handout/` folder of every area.
+recipients() {
+    mkdir -p "${H}/org/clients/beta/received" "${H}/org/common" "${GUARD_CONFIG_DIR}/patterns" \
+        "${H}/org/clients/acme/handout" "${H}/org/clients/beta/handout" "${H}/org/handout"
+    printf '%s\n' "${BETA_TEXT}" > "${H}/org/clients/beta/received/notes.md"
+    printf '%s\n' "${HOUSE_TEXT}" > "${H}/org/common/closing.md"
+    printf 'company ~/org\nacme    ~/org/clients/acme\nbeta    ~/org/clients/beta\n' > "${GUARD_CONFIG_DIR}/areas.txt"
+    printf '%s\n' 'AC-[0-9]{4}' > "${GUARD_CONFIG_DIR}/patterns/acme.txt"
+    destinations 'file:~/org/*handout/* @here copies'
+}
+destinations() { printf '%s\n' "$@" '* outside' > "${GUARD_CONFIG_DIR}/destinations.txt"; }
+
+# call <tool> <input json> — run the entry guard on one tool call.
+call() {
+    local event
+    event="$(jq -n --arg t "$1" --argjson i "$2" --arg c "${H}/repos/tool" \
+        '{session_id: "s1", tool_name: $t, tool_input: $i, cwd: $c, hook_event_name: "PreToolUse"}')"
+    run hook_entry "${HOOK}" <<< "${event}"
+}
+write() { call Write "$(jq -n --arg f "$1" --arg c "$2" '{file_path: $f, content: $c}')"; }
+bash_call() { call Bash "$(jq -n --arg c "$1" '{command: $c}')"; }
+# after [duration ms] [session] — run the after-call check on a Bash call that took that long.
+after() {
+    local event
+    event="$(jq -n --argjson d "${1:-1000}" --arg s "${2:-s1}" \
+        '{session_id: $s, tool_name: "Bash", tool_input: {command: "make"}, tool_response: {},
+          tool_use_id: "toolu_1", cwd: "/", hook_event_name: "PostToolUse", duration_ms: $d}')"
+    run python3 "${AFTER}" <<< "${event}"
+}
+
+passed() { [ "${status}" -eq 0 ] && [ -z "${output}" ]; }
+reported() { [ "${status}" -eq 0 ] && [[ "${output}" == *'"decision": "block"'* ]]; }
+
+# deck <path> <text> — a presentation that holds <text> in a property no page shows.
+deck() {
+    mk_office_part "$1" docProps/app.xml \
+        "<Properties><TitlesOfParts><vt:lpstr>$2</vt:lpstr></TitlesOfParts></Properties>"
+}
+# unnamed — the refusal or report says nothing of what was found: not the text, not the other area.
+unnamed() { [[ "${output}" != *"calibration"* && "${output}" != *"AC-1234"* && "${output}" != *"acme"* ]]; }
+
+# program <path> <string> — a file that opens as a program does, holding <string>.
+program() {
+    mkdir -p "$(dirname "$1")"
+    printf '\317\372\355\376\0\0\0\0%s\0\1\2' "$2" > "$1"
+}
+
+# app <folder.app> <string> — an app bundle whose program holds <string>.
+app() {
+    mkdir -p "$1/Contents/Resources"
+    printf '<plist/>\n' > "$1/Contents/Info.plist"
+    program "$1/Contents/MacOS/app" "$2"
+}

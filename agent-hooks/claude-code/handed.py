@@ -24,6 +24,11 @@ narrowed_after.py for a search the guard let run with channels left out: its res
 them. All are told together, in one reply. What the agent has to act on blocks the reply; a look at
 an area's folders that was cut off with nothing found is only a note beside the call's result.
 
+Under a `copies` line a program, a zip or another packed file, or a file of an app bundle, is read by
+handed_gate.py (its documents in full, the rest for names and identifiers alone, which is said once it
+passes), and a file `scripts/hand-over.sh` placed is not judged while it holds what was looked through
+(cleared_files.py). Under a line without `copies`, a zip too large to be read here is not reported.
+
 A file whose text cannot be taken out while it is still being written (a PDF an application is
 saving) is held, not reported: it is looked at again at each later call, and reported only once it
 has not changed for SETTLE_S and still cannot be read (`<marks folder>/handed/held.json`). A file
@@ -59,7 +64,10 @@ from types import ModuleType
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "_common"))
 import area_after  # noqa: E402
 import call_changes  # noqa: E402
+import cleared_files  # noqa: E402
 import guard_places  # noqa: E402
+import handed_contents  # noqa: E402
+import handed_gate  # noqa: E402
 import narrowed_after  # noqa: E402
 from path_forms import resolved  # noqa: E402
 
@@ -179,6 +187,17 @@ def moved_folder_files(folders: list[Path], since: float) -> Iterator[Path]:
                     yield from (Path(inner) / n for n in files if not n.startswith("."))
 
 
+def packed_refusal(name: str, path: Path, changed_ns: int, gate: handed_gate.HandedGate,
+                   judged: ModuleType, outgoing: ModuleType) -> str | None:
+    """What of a file the gate reads could not be read, or None; what it holds is told by the gate
+    once every file is read. Raises Unsettled as refusal does."""
+    unread = gate.add(name, path)
+    why_unread = outgoing.held_unread(judged, name, path, path, unread)
+    if why_unread and time.time() - changed_ns / 1e9 < SETTLE_S:
+        raise Unsettled
+    return f"{name} cannot be scanned ({why_unread})" if why_unread else None
+
+
 def refusal(name: str, path: Path, changed_ns: int, copies: bool, judged: ModuleType,
             outgoing: ModuleType) -> str | None:
     """Why the file may not be handed on, or None. What can be read of it is judged. A file that
@@ -192,7 +211,8 @@ def refusal(name: str, path: Path, changed_ns: int, copies: bool, judged: Module
     if copies:
         why_unread = outgoing.held_unread(judged, name, path, path, unread)
     else:
-        worded = [one for one in unread if not one.wordless]
+        # a zip too large to be read here may lie in a folder like this one without being handed on
+        worded = [one for one in unread if not one.wordless and one.over != "zip"]
         why_unread = outgoing.why_unread(path, worded) if worded else None
     found = None if text is None else text_refusal(name, text)
     if not why_unread:
@@ -222,12 +242,14 @@ def text_refusal(name: str, text: str) -> str | None:
     return why + "".join(f"\n    {line.strip()}" for line in r.stderr.splitlines() if line.startswith("    "))
 
 
-def handed_reasons(began: Callable[[], float]) -> list[str]:
-    """Why each file left for the operator that changed during the call may not be handed on."""
+def handed_reasons(began: Callable[[], float], notes: list[str]) -> list[str]:
+    """Why each file left for the operator that changed during the call may not be handed on. What is
+    to be said of the files that pass is added to `notes`."""
     judged = load(SEND_SCAN, "send_scan")
     if not (patterns := judged.file_patterns()):
         return []
     outgoing = None
+    gate = None
     found = []
     held = held_files()
     still: list[Path] = []
@@ -250,9 +272,16 @@ def handed_reasons(began: Callable[[], float]) -> list[str]:
             continue
         if judged_before(path, changed_ns):
             continue
+        if copies and cleared_files.matches(path):
+            remember(path, changed_ns)
+            continue
         outgoing = outgoing or load(OUTGOING, "outgoing")
         try:
-            why = refusal(name, path, changed_ns, copies, judged, outgoing)
+            if copies and handed_contents.takes(path):
+                gate = gate or handed_gate.HandedGate(judged, outgoing)
+                why = packed_refusal(name, path, changed_ns, gate, judged, outgoing)
+            else:
+                why = refusal(name, path, changed_ns, copies, judged, outgoing)
         except Unsettled:
             still.append(path)
             continue
@@ -261,6 +290,14 @@ def handed_reasons(began: Callable[[], float]) -> list[str]:
         remember(path, changed_ns)
     if held or still:
         keep_held(still)
+    if gate is not None:
+        with gate:
+            held_back = gate.judge()
+        found += held_back
+        passed = [name for name in gate.looked if not any(name in why for why in found)]
+        if passed:
+            notes.append(f"handed: inside {', '.join(passed)}, only names and part numbers were looked for in "
+                         f"what is no document")
     if not found:
         return []
     return ["handed: a file left for the operator to hand to people carries what may not reach them. "
@@ -276,9 +313,11 @@ def main() -> int:
     handed_began = functools.cache(lambda: call_changes.call_began(event, session, check="handed"))
     area_began = functools.cache(lambda: call_changes.call_began(event, session, check="area"))
     # the search's result first: its marks are kept even if looking at the files fails
-    reasons = narrowed_after.reasons(event, session) + handed_reasons(handed_began)
+    passed: list[str] = []
+    reasons = narrowed_after.reasons(event, session) + handed_reasons(handed_began, passed)
     refused, notes = area_after.reasons(event, session, area_began)
     reasons += refused
+    notes = passed + notes
     if reasons:
         print(json.dumps({"decision": "block", "reason": "\n\n".join(reasons + notes)}, ensure_ascii=False))
     elif notes:

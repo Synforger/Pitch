@@ -6,7 +6,10 @@ file going into an intake box is not compared with the file it is copied from.
 Only what can be told before the command runs is judged here: a source that is there now, named by
 words whose value the line leaves in no doubt. A file a program writes, a source the same line makes
 first, one on another machine or inside an archive being made is judged after the call (handed.py),
-as is a command another command runs (`bash -c`, a script)."""
+as is a command another command runs (`bash -c`, a script).
+
+A file that is no single document (a program, a zip or another packed file, a file of an app bundle) is
+read and judged by handed_gate.py, with the readers outgoing.py hands over as READERS."""
 
 from __future__ import annotations
 
@@ -41,6 +44,8 @@ NAMES_SOURCE = frozenset({"cp", "mv", "ditto", "install"})
 # Written by the Finder into every folder it shows: names of the files beside it, no one's content.
 FOLDER_LITTER = ".DS_Store"
 
+READERS = None
+
 SplitOptions = Callable[[list[str], frozenset[str], frozenset[str]], tuple[list, list[str]]]
 
 
@@ -52,8 +57,12 @@ def refusal(command: str, cwd: str | CommandFolder, judged: ModuleType, split_op
     if not judged.has_copies_lines():
         return None
     import tempfile   # loaded only when there is a `copies` line: most hook calls never get here
+
+    import handed_contents
+    import handed_gate
     patterns = judged.file_patterns()
-    with tempfile.TemporaryDirectory(dir=os.environ.get("TMPDIR") or None) as scratch:
+    with tempfile.TemporaryDirectory(dir=os.environ.get("TMPDIR") or None) as scratch, \
+            handed_gate.HandedGate(judged, READERS) as gate:
         files, sources = [], {}
         for program, source, landing in placed_files(command, cwd, split_options,
                                                      lambda folder: judged.may_hold_files(resolved(folder), patterns)):
@@ -61,7 +70,10 @@ def refusal(command: str, cwd: str | CommandFolder, judged: ModuleType, split_op
             name = judged.file_name(landing)
             if not (judged.file_matches(name, patterns) and judged.compares_copies(name)):
                 continue
-            text, unread = text_of(source)
+            if handed_contents.takes(source):
+                text, unread = None, gate.add(name, source, source=resolved(source) if program in NAMES_SOURCE else None)
+            else:
+                text, unread = text_of(source)
             if why := held_unread(judged, name, source, landing, unread):
                 return f"outgoing: not sent to {name}: what would be placed there cannot be scanned ({why})"
             if text is None:
@@ -72,7 +84,8 @@ def refusal(command: str, cwd: str | CommandFolder, judged: ModuleType, split_op
             if program in NAMES_SOURCE:
                 sources[payload] = resolved(source)
         status, why = judged.judge_copies(files, sources)
-    return f"outgoing: {why}" if status else None
+        found = [why] if status else gate.judge()
+    return f"outgoing: {'; '.join(found)}" if found else None
 
 
 def placed_files(command: str, cwd: str | CommandFolder, split_options: SplitOptions,

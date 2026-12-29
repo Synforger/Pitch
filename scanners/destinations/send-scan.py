@@ -123,6 +123,8 @@ sys.path.append(str(HERE.parents[1] / "agent-hooks/claude-code"))
 import guard_places  # noqa: E402
 import host_numbers  # noqa: E402
 import words_file  # noqa: E402
+sys.path.insert(0, str(HERE))
+from name_scan import NameScan  # noqa: E402
 
 DESTINATIONS = guard_places.setting("destinations.txt")
 # Names anyone may read, one a line: not counted by the word list in a web search or a fetch.
@@ -589,20 +591,74 @@ def unusable_boxes() -> list[str]:
         return [str(broken)]
 
 
-def judge_copies(files: list[tuple[str, Path]], sources: dict[Path, Path] | None = None) -> tuple[int, str]:
+def around_areas(target: str, areas: dict[str, list[Path]]) -> list[str]:
+    """The areas lying around `target`, whose text and names what is handed to it may carry."""
+    module = corpus_module()
+    return [n for n in areas if n != target and n not in module.UNSCANNED and module.outer(n, target, areas)]
+
+
+_NAME_SCANS: dict[tuple[str, tuple[str, ...]], NameScan] = {}
+
+
+def recipient_scan(name: str) -> NameScan:
+    """The names and identifier shapes a file handed on as `name` may not carry: those of every area
+    but its recipient's, the areas around it and those its line takes. A name a `_shows` line tells
+    any session is none of them."""
+    target, _, taken, _ = placed(name)
+    if (target, taken) not in _NAME_SCANS:
+        module = corpus_module()
+        areas = area_roots()
+        passing = {target, *taken, *around_areas(target, areas)}
+        checked = [n for n in areas if n not in module.UNSCANNED and n not in passing]
+        words = module.area_words(areas)
+        shown = module.load_shown(words)
+        names = [(word, module.name_shape(word))
+                 for area in checked for word in sorted(words.get(area, set()) - shown.get(area, set()))]
+        try:
+            shapes = [re.compile(shape.pattern, shape.flags | re.MULTILINE)
+                      for area in checked for shape in module.patterns(area, areas)]
+        except SystemExit:
+            raise Broken("an identifier shape of patterns/ does not compile") from None
+        allowed = module.read_lines(guard_places.setting("allow.txt")) \
+            + [phrase for area in checked for phrase in module.kept_allowed(area, areas)]
+        _NAME_SCANS[target, taken] = NameScan(names, shapes, allowed)
+    return _NAME_SCANS[target, taken]
+
+
+def wrong_place_hint() -> str:
+    """What a refusal adds about where the file belongs: the folder a `copies` line keeps for each
+    area (`@here`), by the name the line gives it; nothing when no line has one."""
+    for words in lines_as_written():
+        if not (words[0].lower().startswith(FILE) and words[1:2] == [HERE_AREA] and COPIES in words[2:]):
+            continue
+        parts = words[0][len(FILE):].split("/")
+        folder = parts[-2].strip("*") if len(parts) > 1 else ""
+        if folder and not re.search(r"[*?\[]", folder):
+            return f" -- put it in the `{folder}` folder of your own tier"
+    return ""
+
+
+def judge_copies(files: list[tuple[str, Path]], sources: dict[Path, Path] | None = None,
+                 labels: dict[Path, str] | None = None) -> tuple[int, str]:
     """(exit status, the line why) for files a `copies` line holds, each as (destination name, a file
     holding its text). Those handed to one area are scanned together, so a copied folder costs one
     scan. `sources` names, by that text file, the file a `cp`, `mv`, `ditto` or `install` takes it from.
-    The line why names the files and their line numbers only."""
+    The line why names the files (by `labels`, by that text file, where it has one) and their line
+    numbers only."""
     groups: dict[tuple, list[tuple[str, list[str], Path | None]]] = {}
+    # hand-over gives thousands of files of one destination: its lines are read once
+    places: dict[str, tuple] = {}
     for name, payload in files:
         try:
-            target, _, taken, _ = placed(name)
+            if name not in places:
+                places[name] = placed(name)
+            target, _, taken, _ = places[name]
         except Broken as broken:
             return 2, f"{broken}; nothing is sent until it is fixed"
         lines = payload.read_text(encoding="utf-8", errors="replace").splitlines()
         source = (sources or {}).get(payload)
-        groups.setdefault((target, taken, box_globs(name, target)), []).append((name, lines, source))
+        shown = (labels or {}).get(payload, name)
+        groups.setdefault((target, taken, box_globs(name, target)), []).append((shown, lines, source))
     for (target, taken, not_own), members in groups.items():
         status, why = judge_handed(target, taken, members, not_own)
         if status:
@@ -620,7 +676,7 @@ def judge_handed(target: str, taken: tuple[str, ...], members: list[tuple[str, l
     import tempfile
     module = corpus_module()
     areas = area_roots()
-    around = [n for n in areas if n != target and n not in module.UNSCANNED and module.outer(n, target, areas)]
+    around = around_areas(target, areas)
     # One payload of all the files, a blank line between two so that no run of hit lines spans both;
     # `starts` gives the payload's line each file begins at.
     joined, starts, parts = [], [], []
@@ -653,7 +709,8 @@ def judge_handed(target: str, taken: tuple[str, ...], members: list[tuple[str, l
         if status != 1:
             return status, why
         found = [line.strip().removeprefix(f"{payload.name}:") for line in hits]
-        return 1, handed_why(starts, found, "what belongs to a boundary other than the one it is handed to")
+        why = handed_why(starts, found, "what belongs to a boundary other than the one it is handed to")
+        return 1, why + wrong_place_hint()
 
 
 def handed_why(starts: list[tuple[int, str]], found: list[str], what: str) -> str:
