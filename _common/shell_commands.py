@@ -333,6 +333,7 @@ def _split(line: str) -> tuple[tuple[tuple, ...], tuple[tuple[int, str], ...], t
     at, size = 0, len(line)
     word_end = -1
     opened: int | None = None     # where the simple command being read starts
+    fed: int | None = None        # where the command starts that opened the first heredoc still waiting for its body
 
     def hold(codes: list[str]) -> None:
         if opened is not None:
@@ -351,8 +352,10 @@ def _split(line: str) -> tuple[tuple[tuple, ...], tuple[tuple[int, str], ...], t
         begun = at
         if char == "\n":
             at = _bodies(line, at + 1, pending, inner) if pending else at + 1
+            # a body's substitutions run before the command that opened it, whatever follows on that line
+            opened = opened if fed is None else fed
             hold(inner)
-            opened = None
+            opened = fed = None
             pending = []
             tokens += [*(("inner", code) for code in inner), ("break",)]   # the bodies' command is still open
             inner.clear()
@@ -377,6 +380,7 @@ def _split(line: str) -> tuple[tuple[tuple, ...], tuple[tuple[int, str], ...], t
                 delimiter, at = _word(line, at, [])
                 body: list = [None]
                 pending.append((op == "<<-", str(delimiter), bool(set(line[start:at]) & set("'\"\\")), body))
+                fed = opened if fed is None else fed
                 tokens += [("redirect", op), ("heredoc", body)]
             else:
                 tokens.append(("redirect", op))
@@ -391,7 +395,7 @@ def _split(line: str) -> tuple[tuple[tuple, ...], tuple[tuple[int, str], ...], t
             inner.clear()
             word_end = at
         places += [(begun, at)] * (len(tokens) - len(places))
-    return tuple(tokens), tuple(held), tuple(places)
+    return tuple(tokens), tuple(sorted(held, key=lambda each: each[0])), tuple(places)
 
 
 def _word(line: str, at: int, inner: list[str]) -> tuple[Word, int]:

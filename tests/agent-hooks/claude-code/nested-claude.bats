@@ -587,3 +587,9 @@ code_file() {
     runs_free s1 "python3 plain.py"
 }
 
+@test "nested-claude: a session in a heredoc that reaches a shell through a group, a tee or with a substitution is refused" {
+    starts_refused s1 $'(cat <<\'E\') | bash\nclaude -p hi\nE' $'{ cat <<\'E\'; } | bash\nclaude -p hi\nE' \
+        $'cat <<\'E\' | tee x | bash\nclaude -p hi\nE' $'cat <<E | bash\nclaude -p hi\necho $(date)\nE'
+    runs_free s1 $'cat <<E | bash\necho claude $(date)\nE'
+}
+

@@ -8,8 +8,8 @@ command writes first, and what it feeds a shell, has to be read in its place. Th
 line, in order, for:
 
 - the text `cat` (a heredoc or here-string given to it), `echo` and `printf` print, written to a file
-  by `>` or `>>`, or through `tee` (`printf` with `%s`, `%b`, `%d` and `%%`; any other conversion
-  leaves the text unread);
+  by `>` or `>>`, or through `tee`, which also passes it on (`printf` with `%s`, `%b`, `%d` and `%%`; any other
+  conversion leaves the text unread), and what the commands of a `( )` or `{ }` print, as one;
 - a file `cp`, `mv` or `install` puts under another name, and the files `cat` prints into a file: the content is
   the source's, read where calls.texts reads (the disk, and what this command writes first);
 - the text a program is fed on standard input: a heredoc, a here-string, or what `cat`, `echo` or
@@ -18,8 +18,9 @@ line, in order, for:
 Where a file is, is where the command stands when it writes: `cd`, `pushd`, `popd` and a `( ... )`
 subshell move it as the other readers' Standing does (area-guard.py, which cannot be imported from
 here), and a variable the line sets to a literal is filled in. The line is cut by shell_commands. A
-word or a body the shell fills in as the command runs, with something this line does not set, is not
-text this reads. The disk is looked at once: whether a `cp` destination is a folder.
+word of `echo` or `printf` the shell fills in as the command runs, with something this line does not set,
+is not text this reads; a heredoc's body and a here-string are read as the line writes them, what the shell
+fills in standing as it is. The disk is looked at once: whether a `cp` destination is a folder.
 
 A file is a key of its real path; its texts are all the texts the command writes there. `>` and
 `>>` give the same: the readers read what the file holds and what is written, since a write may fail
@@ -83,24 +84,49 @@ def of(command: str, cwd: str, home: str | None = None) -> Writes:
     values = {"HOME": home or str(Path.home())}
     saved: list[dict[str, str]] = []
     piped: list[str] | None = None          # what the command before a pipe prints
+    groups: list[list[str]] = []            # what each open `( )` or `{ }` prints
+    closed: list[str] | None = None         # what the group that has just closed prints
     for step, ended_by in _steps(tokens):
-        words = _past_assignments(step.words, values)
-        if words and not place.move(os.path.basename(words[0]), words[1:]):
-            piped = _written_by(words, step, piped, ended_by, place, values, out)
+        words = list(step.words)
+        while words[:1] == ["{"]:
+            groups.append([])
+            del words[0]
+        if words[:1] == ["}"]:
+            closed = groups.pop() if groups else None
+            del words[0]
+        words = _past_assignments(words, values)
+        printed = None
+        if words:
+            if not place.move(os.path.basename(words[0]), words[1:]):
+                printed = _written_by(words, step, piped, place, values, out)
+        elif closed is not None:            # `( … ) > file`, `{ …; } | sh`: the group's output goes on as one
+            printed = None if step.redirects else closed
+            for _, target in step.redirects:
+                if (path := _real(target, place.here, values)) is not None:
+                    out.texts.setdefault(path, []).extend(closed)
+        closed = None
+        if ended_by in PIPES:
+            piped = printed
         else:
-            piped = None
+            if groups and printed:
+                groups[-1].extend(printed)
+            if words or ended_by != "(":    # `echo x | ( sh )`: what is piped in reaches the commands inside
+                piped = None
         if ended_by == "(":
             saved.append(dict(values))
             place.open()
+            groups.append([])
         elif ended_by == ")":
             values = saved.pop() if saved else values
             place.close()
+            closed = groups.pop() if groups else None
     return out
 
 
-def _written_by(words: list[Word], step: _Step, piped: list[str] | None, ended_by: str, place: _Place,
+def _written_by(words: list[Word], step: _Step, piped: list[str] | None, place: _Place,
                 values: dict[str, str], out: Writes) -> list[str] | None:
-    """Take what one command writes and is fed into `out`; the text it prints into a pipe, when it does."""
+    """Take what one command writes and is fed into `out`; the text it prints on its standard output, when the line
+    holds it and no redirection takes it away."""
     program, args = os.path.basename(words[0]), words[1:]
     fed = _fed(step.stdin, piped)
     printed = _printed(program, args, fed, values)
@@ -117,7 +143,7 @@ def _written_by(words: list[Word], step: _Step, piped: list[str] | None, ended_b
         else:
             out.texts.setdefault(path, []).extend(printed)
     _file_writes(program, args, fed, place, values, out)
-    return printed if ended_by in PIPES and not step.redirects else None
+    return None if step.redirects else printed
 
 
 def _steps(tokens: list[tuple]):
@@ -142,7 +168,7 @@ def _steps(tokens: list[tuple]):
                 elif operator in ("<<", "<<-") and target[0] == "heredoc":
                     stdin = _body(target[1][0])
                 elif operator == "<<<" and target[0] == "word":
-                    stdin = False if target[1].expands else str(target[1]) + "\n"
+                    stdin = str(target[1]) + "\n"
                 elif operator in ("<", "<>"):
                     stdin = False
         elif token[0] in ("control", "break"):
@@ -155,10 +181,9 @@ def _steps(tokens: list[tuple]):
 
 
 def _body(body: Word | None) -> str | bool:
-    """The text of a heredoc's body, or False when the shell fills in part of it as the command runs."""
-    if body is None or body.expands:
-        return False
-    return str(body) + "\n"
+    """The text of a heredoc's body as the line writes it, or False where it has none. What the shell fills in as the
+    command runs (`$(date)`, `$X`) stands as written: the lines around it are the ones that run."""
+    return False if body is None else str(body) + "\n"
 
 
 def _past_assignments(words: list[Word], values: dict[str, str]) -> list[Word]:
@@ -200,7 +225,7 @@ def _printed(program: str, args: list[Word], fed: list[str] | None, values: dict
         return None if None in words else _echoed([str(w) for w in words])
     if program == "printf":
         return None if None in words or not words else _formatted(str(words[0]), [str(w) for w in words[1:]])
-    if program == "cat" and not [a for a in args if a != "-"]:
+    if program == "tee" or (program == "cat" and not [a for a in args if a != "-"]):
         return fed
     return None
 
