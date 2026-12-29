@@ -64,6 +64,7 @@ def report_lines(written: list[Written], timed: list[Written], *, record_count: 
         f"replayed={outcomes[REPLAYED]} stopped={outcomes[STOPPED]} failed={outcomes[FAILED]} errors={outcomes[ERROR]}",
         f"not replayed={outcomes[UNKNOWN] + shell_count} edit={outcomes[UNKNOWN]} bash={shell_count}",
         f"heredoc={sum(each.heredoc for each in written)} notices={sum(each.heredoc for each in notices)}",
+        f"partial={sum(each.partial for each in written)} notices={sum(each.partial for each in notices)}",
         f"refused={sum(each.refused for each in written)} notices={sum(each.refused for each in notices)}",
         f"notices={len(notices)} notes={sum(each.noted for each in written)}",
         "kind\t" + " ".join(f"{kind}={kinds[kind]}" for kind in (*KINDS, OTHER_KIND)),

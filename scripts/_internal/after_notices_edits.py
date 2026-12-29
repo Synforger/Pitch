@@ -37,6 +37,18 @@ def content_after(tool: str, arguments: dict, before: str | None, updated: str |
     return updated if updated is not None else _cells_edited(before, arguments)
 
 
+def fragments_of(tool: str, arguments: dict) -> tuple[str, str] | None:
+    """(what an edit takes out, what it puts in), the only text of the file a call tells by itself: of a MultiEdit,
+    those of its edits joined by line breaks. None for another tool, or an edit that does not give both."""
+    edits = arguments.get("edits") if tool == "MultiEdit" else [arguments] if tool == "Edit" else None
+    if not isinstance(edits, list) or not edits:
+        return None
+    pairs = [(edit.get("old_string"), edit.get("new_string")) for edit in edits if isinstance(edit, dict)]
+    if len(pairs) != len(edits) or not all(isinstance(text, str) for pair in pairs for text in pair):
+        return None
+    return "\n".join(old for old, _ in pairs), "\n".join(new for _, new in pairs)
+
+
 def _edited(before: str | None, edit: dict) -> str | None:
     old, new = edit.get("old_string"), edit.get("new_string")
     if not isinstance(old, str) or not isinstance(new, str):

@@ -126,13 +126,38 @@ snapshot() { find "${H}" -type f -print0 | sort -z | xargs -0 shasum; }
         edit_use e3 1 "${H}/work/unknown.md" "old" "NOTIFYME"
         use n1 1 NotebookEdit "$(jq -nc --arg f "${H}/work/n.ipynb" '{notebook_path: $f, cell_id: "a", new_source: "NOTIFYME"}')"
         result n1 false '{"original_file": "{\"cells\": [{\"id\": \"a\", \"source\": \"x\"}]}"}'
+        use n2 1 NotebookEdit "$(jq -nc --arg f "${H}/work/m.ipynb" '{notebook_path: $f, cell_id: "a", new_source: "NOTIFYME"}')"
     } > "${R}/s.jsonl"
     count v --repo "${G}" --records "${R}"
     [ "${status}" -eq 0 ]
-    [ "$(line replayed)" = "replayed=4 stopped=0 failed=0 errors=0" ]
+    [ "$(line replayed)" = "replayed=5 stopped=0 failed=0 errors=0" ]
     [ "$(line 'not replayed')" = "not replayed=1 edit=1 bash=0" ]
-    [ "$(line notices)" = "notices=3 notes=0" ]
-    [ "$(line kind)" = $'kind\tnames=2 copies=0 place=0 secret=1 other=0' ]
+    [ "$(line partial)" = "partial=1 notices=1" ]
+    [ "$(line notices)" = "notices=4 notes=0" ]
+    [ "$(line kind)" = $'kind\tnames=3 copies=0 place=0 secret=1 other=0' ]
+}
+
+@test "after-notices: an edit of a file not known is made with its own text, told apart, and is no base for later ones" {
+    stand_in
+    git init -q "${H}/work/repo"
+    git -C "${H}/work/repo" remote add elsewhere git@example.com:a/b.git
+    {
+        edit_use e1 1 "${H}/work/repo/a.md" "old" "plain"
+        write_use w1 1 "${H}/work/c.md" "NOTIFYME"
+        edit_use e2 1 "${H}/work/d.md" "q" "plain"
+        edit_use e3 1 "${H}/work/d.md" "plain" "r"
+        use m1 1 MultiEdit "$(jq -nc --arg f "${H}/work/m.md" '{file_path: $f, edits: [{old_string: "a", new_string: "NOTIFYME"}, {old_string: "b", new_string: "KEYME"}]}')"
+        edit_use x1 1 "${H}/work/x.md" "a" "NOTIFYME"; result x1 true null "area-guard: no"
+    } > "${R}/s.jsonl"
+    count v --repo "${G}" --records "${R}"
+    [ "${status}" -eq 0 ]
+    [ "$(line records)" = "records 1 / calls 6 / writes 6" ]
+    [ "$(line replayed)" = "replayed=6 stopped=0 failed=0 errors=0" ]
+    [ "$(line 'not replayed')" = "not replayed=0 edit=0 bash=0" ]
+    [ "$(line partial)" = "partial=5 notices=3" ]
+    [ "$(line refused)" = "refused=1 notices=1" ]
+    [ "$(line notices)" = "notices=4 notes=0" ]
+    [ "$(line kind)" = $'kind\tnames=3 copies=0 place=1 secret=1 other=0' ]
 }
 
 @test "after-notices: a command's heredoc into one file is written as the line holds it, and the command is not run" {
@@ -166,10 +191,10 @@ snapshot() { find "${H}" -type f -print0 | sort -z | xargs -0 shasum; }
     } > "${R}/s.jsonl"
     count v --repo "${G}" --records "${R}"
     [ "${status}" -eq 0 ]
-    [ "$(line replayed)" = "replayed=2 stopped=0 failed=1 errors=0" ]
+    [ "$(line replayed)" = "replayed=3 stopped=0 failed=1 errors=0" ]
     [ "$(line refused)" = "refused=2 notices=1" ]
-    # the refused write left no file for the later edit
-    [ "$(line 'not replayed')" = "not replayed=1 edit=1 bash=0" ]
+    # the refused write left no file for the later edit, which is made with its own text
+    [ "$(line partial)" = "partial=1 notices=0" ]
 }
 
 @test "after-notices: a written file sits in a repository that pushes where the machine's does" {

@@ -3881,6 +3881,11 @@ version's `area-guard.py` before it and, unless that refuses, by its `handed.py`
 - the calls the record says the guard refused then (their result starts with `area-guard:`, `outgoing:` or
   `handed:`). Calls that failed for another reason are left out.
 
+Where the record does not tell the whole file before an Edit or a MultiEdit, the text it takes out stands for the file
+before and the text it puts in for the file after, at the path it names; these are counted in `partial`. For them a
+`place` notice, which the path alone decides, is counted right, and `names`, `copies` and `secret` are at least what
+is shown.
+
 The copy holds the settings and the tiers' `boundary.txt` files, moved to it (a list of folders names the machine's
 folder and the copy's), marks of its own, and for a written file in a repository that repository's history, remotes
 and root ignore rules, its objects borrowed and not copied. The tables of private documents are the machine's as they
@@ -3896,6 +3901,7 @@ records 3 / calls 120 / writes 40
 replayed=35 stopped=2 failed=1 errors=0
 not replayed=52 edit=2 bash=50
 heredoc=21 notices=2
+partial=4 notices=1
 refused=3 notices=1
 notices=4 notes=0
 kind	names=3 copies=1 place=0 secret=0 other=0
@@ -3907,8 +3913,8 @@ seconds both	median=0.55 p95=0.86
 ```
 
 `stopped` writes were refused before they were made; `failed` ones are left out; `errors` are hooks that ended badly,
-whose writes were not judged. `not replayed` are edits whose file before the edit the record does not tell (a record
-may keep no original file), and the commands none of whose writes can be written again; a command with a replayed
+whose writes were not judged. `not replayed` are notebook edits whose file the record does not tell, calls that name no file
+or no text, and the commands none of whose writes can be written again; a command with a replayed
 heredoc may have written more. `heredoc` and `refused` count those writes among all, with the notices they got.
 `notes` are remarks beside a result that tell of no finding. The times are taken apart, from up to 100 writes judged
 one at a time: the hook before the call, the one after, and both. A notice can be of more than one kind.

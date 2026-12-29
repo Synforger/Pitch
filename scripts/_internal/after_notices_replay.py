@@ -41,7 +41,8 @@ READING = "-read"
 class Written(NamedTuple):
     """One counted write: the day it was made, what became of it, what the watch told the agent ('' when nothing),
     whether it only left a note, the seconds the hooks before and after the call took (None where one did not run),
-    whether it was a heredoc of a command, and whether the record says the guard refused it then."""
+    whether it was a heredoc of a command, whether the record says the guard refused it then, and whether only the
+    text an edit takes out and puts in stood for the file."""
 
     day: str
     outcome: str
@@ -51,6 +52,7 @@ class Written(NamedTuple):
     after_seconds: float | None = None
     heredoc: bool = False
     refused: bool = False
+    partial: bool = False
 
 
 class Write(NamedTuple):
@@ -167,15 +169,24 @@ class Replay:
             return Written(day_of(call), FAILED)
         place = after_notices_edits.place_of(call.tool, call.arguments, call.cwd)
         before, after = (None, None) if place is None else self._after(call, result, contents.get(place))
+        partial = False
+        if place is not None and after is None:
+            # The file is not known: the text the edit names stands for it, at the path it names.
+            fragments = after_notices_edits.fragments_of(call.tool, call.arguments)
+            if fragments is not None:
+                (before, after), partial = fragments, True
         if place is None or after is None:
             return Written(day_of(call), UNKNOWN, refused=refused)
         argument = after_notices_edits.PLACE_ARGUMENTS[call.tool]
         found = self._judge(conversation, call, session,
                             Write(place, before, after, lambda path: {**call.arguments, argument: path}))
-        # A refused write left the machine's file as it was.
-        if found.outcome == REPLAYED and not refused:
+        if partial:
+            # A part is no base for a later edit, and what was kept of the file did not take this one.
+            contents.pop(place, None)
+        elif found.outcome == REPLAYED and not refused:
+            # A refused write left the machine's file as it was.
             contents[place] = after
-        return found._replace(refused=refused)
+        return found._replace(refused=refused, partial=partial)
 
     def _heredoc_writes(self, conversation: Conversation, call: Call, session: str, contents: dict[str, str], *,
                         is_counted: bool) -> list[Written]:
