@@ -200,6 +200,7 @@ import work_reads  # noqa: E402
 import words_file  # noqa: E402
 import written_words  # noqa: E402
 from shell_commands import _tokens as shell_tokens, env_split, find_runs, option_runs, program_of, runner_option, with_inner_first, xargs_replace  # noqa: E402
+import shell_lines  # noqa: E402
 from shell_lines import CONTINUES, with_line_breaks  # noqa: E402
 from substitution_words import with_substitutions_held  # noqa: E402
 
@@ -426,11 +427,11 @@ def substitution_runner(before: str) -> int | None:
 
 def read_heredocs(command: str) -> Iterator[Heredoc]:
     """Each heredoc of the command as a Heredoc, in order. Who runs a body is told here alone. A `<<`
-    in a quote or a comment opens none: the lines after it are code (opens_outside_quotes)."""
+    in a quote, a comment or arithmetic opens none: the lines after it are code (opens_outside_quotes)."""
     pos = search_from = 0
     outside: list[str] = []     # the command before `pos`, its heredoc bodies taken out
     while (m := HEREDOC.search(command, search_from)):
-        if not opens_outside_quotes("".join(outside) + command[pos:m.start()]):
+        if not opens_outside_quotes("".join(outside) + command[pos:m.start()], command[m.start():]):
             search_from = m.end()
             continue
         line_end = command.find("\n", m.end())
@@ -1496,9 +1497,11 @@ def split_heredocs(text: str) -> tuple[str, list[tuple[str, str]]]:
 SUBSTITUTION_OPENING = re.compile(r"\$\(|`")
 
 
-def opens_outside_quotes(text: str) -> bool:
+def opens_outside_quotes(text: str, rest: str = "") -> bool:
     """Whether the end of `text` (shell code up to a `<<`) stands where bash reads code: not inside a
-    quote (`'…'`, `"…"`, `$'…'`) or a comment. A `$( … )` opens code again, inside double quotes too."""
+    quote (`'…'`, `"…"`, `$'…'`), a comment or arithmetic (`(( 1 << n ))`, whose end may stand in the
+    `rest` of the line). A `$( … )` opens code again, inside double quotes too."""
+    whole = text + rest
     stack: list[str] = []       # the open contexts: `'`, `"`, `$'`, `(` (a substitution); empty = code
     i = 0
     while i < len(text):
@@ -1511,6 +1514,10 @@ def opens_outside_quotes(text: str) -> bool:
                 i += 1
             elif c == top[-1]:
                 stack.pop()
+            elif top == '"' and c == "$" and (end := shell_lines.arithmetic_at(whole, i)):
+                if end > len(text):
+                    return False
+                i = end - 1
             elif top == '"' and text.startswith("$(", i):
                 stack.append("(")
                 i += 1
@@ -1522,6 +1529,10 @@ def opens_outside_quotes(text: str) -> bool:
                 i += 1
             elif c in "'\"":
                 stack.append(c)
+            elif c in "($[" and (end := shell_lines.arithmetic_at(whole, i)):
+                if end > len(text):
+                    return False
+                i = end - 1
             elif text.startswith("$(", i):
                 stack.append("(")
                 i += 1
@@ -2023,7 +2034,7 @@ def moves_within_areas(command: str, cwd: str, areas: area_roles.Areas) -> bool:
 SHELL_CODE = re.compile(SHELLS)
 # Words of the shell that stand before a command and run it (`do rm x`, `then rm x`, `! rm x`, `{ rm x; }`).
 KEYWORDS = {"do", "then", "else", "elif", "if", "while", "until", "!", "{", "}", "time"}
-ASSIGNMENT = re.compile(r"[A-Za-z_][A-Za-z0-9_]*=.*")
+ASSIGNMENT = re.compile(r"[A-Za-z_][A-Za-z0-9_]*(?:\[[^\]]*\])?=.*")
 # A name a declaring builtin takes without a value (`local mark="$D/x" said`): it sets nothing the line could read.
 DECLARED_NAME = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
 # Builtins that set the variables written after them, a variable as a word spells it (`$D`, `${D}`),

@@ -17,6 +17,8 @@ from __future__ import annotations
 import re
 import shlex
 
+from shell_commands import arithmetic_end
+
 # A heredoc's opening: `<<` or `<<-`, an optional quote and the delimiter (not a `<<<` here-string).
 HEREDOC = re.compile(r"<<(-?)[ \t]*(['\"]?)([A-Za-z_][\w.-]*)\2")
 # What a line may end with and still go on to the next line: a control operator that waits for
@@ -57,6 +59,9 @@ def with_line_breaks(command: str) -> str:
         elif char == "#" and (at == 0 or command[at - 1] in BEFORE_WORD):
             end = command.find("\n", at)
             at = size if end < 0 else end
+        elif char in "($[" and (end := arithmetic_at(command, at)):
+            out.append(command[at:end])      # a `<<` in it is a shift
+            at = end
         elif char == "<" and (m := HEREDOC.match(command, at)) and not command.startswith("<<<", at) \
                 and (at == 0 or command[at - 1] != "<"):
             pending.append((bool(m.group(1)), m.group(3)))
@@ -77,6 +82,14 @@ def with_line_breaks(command: str) -> str:
             out.append(char)
             at += 1
     return "".join(out)
+
+
+def arithmetic_at(command: str, at: int) -> int | None:
+    """arithmetic_end, or None where what opens there cannot be read."""
+    try:
+        return arithmetic_end(command, at)
+    except ValueError:
+        return None
 
 
 def _body_end(command: str, at: int, pending: list[tuple[bool, str]], out: list[str]) -> int:

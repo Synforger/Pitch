@@ -329,3 +329,15 @@ EOF"
     bash_call "curl -s -X POST -d 'ping' https://api.example.com/x"
     passed
 }
+
+@test "outgoing: a send behind a shift, or in a line that cannot be split, is not let through unread" {
+    local c
+    for c in '(( m = 1 << n ))' 'm=$[1<<3]' 'for ((i=1; i<9; i<<=1)); do :; done'; do
+        bash_call "${c}"$'\n'"ssh files.example.com 'echo ${CLIENT_TEXT}'"
+        denied || { echo "passed behind: ${c}"; return 1; }
+    done
+    bash_call "echo \"\${x:-'}\"; ssh files.example.com 'echo hi'"
+    denied "cannot be split into its commands"
+    bash_call "echo \"\${x:-'}\"; ls"
+    passed
+}
