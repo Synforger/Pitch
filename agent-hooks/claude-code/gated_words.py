@@ -21,7 +21,7 @@ import os
 import re
 
 from programs import registry
-from shell_commands import ASSIGNMENT, LEADS, NESTED, Word, _commands, _tokens, expands, globs, program_of
+from shell_commands import ASSIGNMENT, LEADS, NESTED, PIPES, Word, _commands, _tokens, expands, globs, program_of, simple_commands
 
 GATED = frozenset({"ssh", "scp", "rsync"})
 SCRIPT_SHELL = "bash"
@@ -35,6 +35,13 @@ UNDOES_FUNCTIONS = re.compile(rf"\b(?:unset|alias|function|declare|typeset|enabl
 #: The programs that start the word after their own as this user, on this machine.
 STARTS_HERE = frozenset({"caffeinate", "command", "env", "exec", "find", "gtimeout", "nice", "nohup", "stdbuf", "time",
                          "timeout", "xargs"})
+#: The programs whose output holds the text they read as it stands: what one of them pipes into a send can be scanned.
+KEEPS_TEXT = frozenset({"awk", "cat", "column", "comm", "cut", "date", "diff", "echo", "find", "git", "grep", "head", "jq",
+                        "join", "ls", "paste", "printf", "rg", "sed", "seq", "sort", "tail", "tr", "uniq", "wc"})
+#: The programs that write a text in another form, in which no scan knows it again: a line that runs one is not left to
+#: the gate. What the second set makes is read inside when it is sent as a file, so only its output is meant there.
+HIDES_TEXT = frozenset({"age", "base32", "base64", "basenc", "gpg", "hexdump", "od", "openssl", "rev", "uuencode", "xxd"})
+PACKS = frozenset({"bzip2", "compress", "cpio", "gzip", "iconv", "lz4", "pigz", "tar", "xz", "zip", "zstd"})
 
 
 class _Unplaced(Exception):
@@ -48,6 +55,8 @@ def placed(line: str, ahead: tuple[str, ...], *, scripts: bool = False, called: 
     if called and UNDOES_FUNCTIONS.search(line):
         return None
     try:
+        if _hides_text(line):
+            return None
         starts = sorted(set(_starts(line, 0, 0, scripts, called)))
         if not starts:
             return None
@@ -60,6 +69,29 @@ def placed(line: str, ahead: tuple[str, ...], *, scripts: bool = False, called: 
         return text if _read(text, ahead) == _read(line, ()) else None
     except (_Unplaced, ValueError):
         return None
+
+
+def _hides_text(line: str) -> bool:
+    """Whether a command of the line writes a text in a form no scan knows it in."""
+    for command in simple_commands(line):
+        program = os.path.basename(command.words[0]) if command.words else ""
+        if program in HIDES_TEXT or program in PACKS and command.in_substitution:
+            return True
+    return False
+
+
+def _fed_as_it_is(tokens: list[tuple], commands: list[tuple], at: int) -> bool:
+    """Whether what a pipe feeds the command at `at` is text the programs before it leave as it was, and that ends."""
+    while commands[at][1] == ("unknown", "a pipe"):
+        at -= 1
+        program = program_of(commands[at][0])[0] if at >= 0 else []
+        if not program or os.path.basename(program[0]) not in KEEPS_TEXT:
+            return False
+        if os.path.basename(program[0]) == "tail" and any(re.fullmatch(r"-\w*[fF]\w*|--follow.*", word) for word in program[1:]):
+            return False
+    # behind a `)` the commands of the group are not told apart from the one that feeds the pipe
+    return not any(token[:2] == ("control", ")") and after[0] == "control" and after[1] in PIPES
+                   for token, after in zip(tokens, tokens[1:]))
 
 
 def runs_script(words: list[str]) -> bool:
@@ -85,10 +117,13 @@ def _starts(line: str, base: int, depth: int, scripts: bool, called: bool) -> li
     tokens = _tokens(line, places=places)
     at_word = {id(token[1]): at for at, token in enumerate(tokens) if token[0] == "word"}
     found = []
-    for words, *_ in _commands(tokens):
+    commands = _commands(tokens)
+    for place, (words, stdin, *_) in enumerate(commands):
         for run in _runs(words, 0):
             if not (os.path.basename(run[0]) in GATED and len(run) > 1 or scripts and runs_script(run)):
                 continue        # `case $x in ssh)` reads as the word alone: nothing is handed to it
+            if "]]" in run or stdin == ("unknown", "a pipe") and not _fed_as_it_is(tokens, commands, place):
+                raise _Unplaced        # it is a word of a test (`[[ $a || ssh == b ]]`), or fed what is not scanned
             at = at_word.get(id(run[0]))
             if at is None or line[slice(*places[at])] not in GATED | {SCRIPT_SHELL} or _is_listed(tokens, at) \
                     or not (_is_first(words, run[0]) if called else _starts_here(words, run[0])):

@@ -2345,6 +2345,11 @@ class Untold(str):
     """A refusal for this alone: what goes is not known before the command runs."""
 
 
+class Unread(Untold):
+    """What would be a refusal at a place a line names, of a send that goes as it stands: the gate has a look at it
+    where it can be put in."""
+
+
 #: What stands for a program behind the send gate as the rest of its line is judged.
 NOT_A_SENDER = "true"
 #: A command that prints a password or a token, which may have no shape the scan for keys knows: what a line that runs
@@ -2352,7 +2357,8 @@ NOT_A_SENDER = "true"
 PRINTS_A_SECRET = re.compile(
     r"\bfind-(?:generic|internet)-password\b|\bauth\s+(?:\S+\s+)*(?:token|print-\S*token)\b|\bop\s+(?:read|item|document)\b"
     r"|\bpass\s+(?:show|\S+/)|\bvault\s+(?:read|kv)\b|\bsecretsmanager\b|\bget-(?:session-token|login-password)\b"
-    r"|\bsecrets\s+versions\s+access\b|\bcredential(?:-\w+)?\s+(?:fill|get)\b|\bconfigure\s+get\b")
+    r"|\bsecrets\s+versions\s+access\b|\bcredential(?:-\w+)?\s+(?:fill|get)\b|\bconfigure\s+get\b"
+    r"|(?:^|[\s/'\"=<(])\.env(?:\.(?!example|sample|template)\w+)?(?![\w.])")
 
 
 def check(tool: str, args: dict, cwd: str, send_scan: Path,
@@ -2470,7 +2476,8 @@ def check(tool: str, args: dict, cwd: str, send_scan: Path,
         if where == judged.UNMARKED:
             return None      # who may write an `unmarked` endpoint is judged with what the call reads (local_doors)
         if where == judged.UNDECLARED:
-            return unlisted(looked_up(send, tool, args))
+            why = unlisted(looked_up(send, tool, args))
+            return why or (Unread(f"outgoing: not sent to {name}: {unknown}") if unknown and gated is not None else None)
         ordered = None
         if needs_order and not reading and not order_module().is_draft(tool):
             if tool == "Bash" and (unreadable or not written_in(payload, typed.get("command") or "")):
@@ -2516,14 +2523,23 @@ def check(tool: str, args: dict, cwd: str, send_scan: Path,
                                                         lambda path: file_text(path, send_scan), held_unread)):
         return why
     untold = None
+    unread = False
     for send in sends(tool, args, cwd, send_scan, tabs, behind=behind):
         if why := refusal(send):
             said = why + (f"\n  ({send.because})" if send.because else "")
-            if gated is None or tool != "Bash" or not isinstance(why, Untold):
+            if isinstance(why, Unread):
+                unread = True
+            elif gated is None or tool != "Bash" or not isinstance(why, Untold):
                 return said
-            untold = untold or said
-    if untold is None:
+            else:
+                untold = untold or said
+    if tool != "Bash" or gated is None or not (untold or unread):
         return None
+
+    def stopped(send: Send) -> bool:
+        why = refusal(send)
+        return bool(why) and not isinstance(why, Unread)
+
     # What is left once each gated program is another one is judged as it stands.
     command = args.get("command", "")
     if PRINTS_A_SECRET.search(command):
@@ -2534,7 +2550,7 @@ def check(tool: str, args: dict, cwd: str, send_scan: Path,
             continue
         if scripts:         # the scripts stay in the line, to be read as the gate runs them
             left = gated_words.placed(command, (NOT_A_SENDER,)) or command
-        if not any(refusal(send) for send in sends(tool, {**args, "command": left}, cwd, send_scan, tabs, behind=scripts)):
+        if not any(stopped(send) for send in sends(tool, {**args, "command": left}, cwd, send_scan, tabs, behind=scripts)):
             gated.append(Gated(scripts))
             return None
     return untold

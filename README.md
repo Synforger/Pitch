@@ -2707,13 +2707,16 @@ session read (`scanners/destinations/send-scan.py`, which any other entry point 
   hands Claude Code the command with its send gate ahead of each such program (`updatedInput`;
   `gated_words.py`), and the shell hands the gate the words as it has filled them in. The gate takes in the whole
   input, asks the guard about the call those words and that input make, as if they had been typed in the folder it
-  stands in, and only then becomes the program (`send_gate.py`). A send that is refused there ends with exit code 126
-  and the reason on the standard error; what stood before it in the line has run. How it is judged comes from a note
+  stands in, and only then becomes the program (`send_gate.py`). A send that is refused there ends the whole line
+  (`stop_line.py`), so that nothing goes on as if the send had failed (`ssh ... || ...`), and the reason is told again
+  once the call has run; what stood before it in the line has run. How it is judged comes from a note
   the hook leaves among the marks (`send_tickets.py`), so no variable the line sets changes it. A value of a variable
-  whose name says it is a secret is refused whatever it looks like. The command is refused as before where the program
+  whose name says it is a secret, or a password in an address, is refused whatever it looks like, and so is a value
+  handed on beside the command (`SetEnv`, a `LC_*` that names no language; `gate_checks.py`). The command is refused as before where the program
   is not typed plainly (`/usr/bin/ssh`, `"$S"`, an item of an array), is started elsewhere or as another user (`sudo`),
   or stands in a line inside a quoted word (`bash -c '...'`), where a command of the line prints a password or a
-  token, and for a destination that needs the operator's order.
+  token or reads a `.env`, where one writes a text in another form (`base64`, `gzip` into a pipe) or a pipe is fed by a
+  program that is not known to leave the text as it was, and for a destination that needs the operator's order.
   A script in a file is let run the same way: the gate stands before the `bash` that runs it (`bash run.sh words`),
   asks the guard about the script with the words it is handed, and starts it with functions named `ssh`, `scp` and
   `rsync` that come back to the gate (`BASH_ENV`). A script that runs one of them past a function (`exec ssh`,

@@ -8,22 +8,26 @@ area-guard.py writes it into the line (gated_words.placed), in the place of a re
 as it has filled it in. It takes in the whole of the standard input, asks the guard about the call those words and that
 input make -- as if an agent had typed them, for the same session, in the folder this process stands in -- and only
 then becomes the program, with the input it has judged. What the guard refuses, and anything that goes wrong here,
-ends without a send: exit code REFUSED, the reason on the standard error.
+ends without a send, and the line ends with it (stop_line.py): the reason is on the standard error, and is told again
+once the call has run (gate_after.py).
+
+An input that is a file is judged as that file, by its path: where it lies says whose it is. Any other is taken in whole.
 
 A script is asked about once with the words it is handed, all but what it sends by itself, and then run by a bash whose
 `ssh`, `scp` and `rsync` are functions that come back here. The bash reads them from the file BASH_ENV names, as does
 every bash the script starts; a variable that would keep it from reading that file is taken away.
 
 The environment is the line's own, so nothing of it decides how the call is judged: that comes from the ticket
-(send_tickets.py). The program gets the environment as it is. A value of it that a name marks as a secret is looked
-for in what goes, as such a value may have no shape a scan would know.
+(send_tickets.py). The program gets the environment as it is; what of it may not go is looked for in gate_checks.py.
 """
 
 from __future__ import annotations
 
+import fcntl
 import json
 import os
 import shlex
+import stat
 import subprocess
 import sys
 import tempfile
@@ -33,10 +37,10 @@ from typing import BinaryIO, NoReturn
 HERE = Path(__file__).resolve().parent
 sys.path[:0] = [str(HERE.parents[1] / "_common"), str(HERE)]
 import gate_after  # noqa: E402
+import gate_checks  # noqa: E402
 import send_tickets  # noqa: E402
-from credentials import SECRET_NAME  # noqa: E402
+import stop_line  # noqa: E402
 from gated_words import GATED, SCRIPT_SHELL, runs_script  # noqa: E402
-from programs import registry  # noqa: E402
 
 REFUSED = 126
 #: The most an input may hold: what is larger is not read by the guard either (outgoing.MAX_FILE).
@@ -46,8 +50,6 @@ WAIT_S = 560.0
 #: What bash reads as it starts that turns BASH_ENV off, or puts a function in place of those of the gate.
 STARTUP = ("BASH_ENV", "ENV", "POSIXLY_CORRECT", "SHELLOPTS", "BASHOPTS",
            *(f"BASH_FUNC_{name}{end}" for name in sorted(GATED) for end in ("%%", "()")))
-#: A shorter value of a variable is as likely a word of its own (`TOKEN=x`).
-SHORTEST_SECRET = 8
 
 
 class Refused(Exception):
@@ -65,20 +67,31 @@ def main(argv: list[str]) -> int:
             raise Refused("the guard's note about this call is gone, so the send cannot be judged: run the call again")
         if argv[1] == SCRIPT_SHELL:
             run_script(ticket, Path(argv[0]), argv[1:])
-        fed = taken_in(argv[1], argv[2:])
-        ask_for_secrets(argv[1:], fed)
-        ask_the_guard(ticket, argv[1:], fed)
-        with tempfile.TemporaryFile() as again:
-            again.write(fed)
-            again.flush()
-            again.seek(0)
-            os.dup2(again.fileno(), 0)
-        os.execve(ticket.programs[argv[1]], argv[1:], os.environ)
+        tool, words = argv[1], argv[2:]
+        reads = reads_input(tool, words)
+        path = file_fed() if reads else None
+        before = as_it_was(path)
+        fed = b"" if not reads else taken_in() if path is None else head_of(path)
+        if why := gate_checks.secret_carried(words, fed, os.environ) or gate_checks.carried_aside(words, os.environ):
+            raise Refused(why)
+        ask_the_guard(ticket, argv[1:], fed, path=path)
+        if as_it_was(path) != before:
+            raise Refused("the file it is fed changed as it was judged: run the call again")
+        if path is None:
+            with tempfile.TemporaryFile() as again:
+                again.write(fed)
+                again.flush()
+                again.seek(0)
+                os.dup2(again.fileno(), 0)
+        os.execve(ticket.programs[tool], argv[1:], os.environ)
     except Refused as refused:
         why = str(refused)
     except Exception as error:  # noqa: BLE001 -- a gate that breaks sends nothing
         why = f"the send gate broke ({type(error).__name__}: {error}). Tell the guard's tab with the command"
-    print(f"send-gate: not sent: {why}", file=sys.stderr)
+    print(f"send-gate: not sent: {why}", file=sys.stderr, flush=True)
+    if argv and send_tickets.read(Path(argv[0])) is not None:
+        gate_after.refused(Path(argv[0]), why)
+        stop_line.end(argv[0])
     return REFUSED
 
 
@@ -94,12 +107,43 @@ def run_script(ticket: send_tickets.Ticket, note: Path, words: list[str]) -> NoR
     os.execve(ticket.programs[SCRIPT_SHELL], words, environment)
 
 
-def taken_in(tool: str, words: list[str]) -> bytes:
-    """What the program would read on its standard input. scp reads none; rsync reads one only where a word asks."""
+def reads_input(tool: str, words: list[str]) -> bool:
+    """Whether the program reads its standard input. scp never does; rsync does only where a word asks."""
     if tool == "rsync" and any(word == "-" or word.endswith("=-") for word in words):
         raise Refused("rsync is told to read a list on its standard input: write it to a file and name the file")
-    if tool != "ssh" or reads_nothing(words):
-        return b""
+    return tool == "ssh" and not gate_checks.reads_nothing(words)
+
+
+def file_fed() -> str | None:
+    """The path of the file the standard input reads from its beginning; None when it is no such file, or one that has
+    no name any more (the shell's own file for a heredoc)."""
+    try:
+        opened = os.fstat(0)
+        if not stat.S_ISREG(opened.st_mode) or os.lseek(0, 0, os.SEEK_CUR):
+            return None
+        path = os.readlink("/proc/self/fd/0") if sys.platform == "linux" \
+            else os.fsdecode(fcntl.fcntl(0, fcntl.F_GETPATH, bytes(1024)).rstrip(b"\0"))
+        return path if os.path.samestat(os.stat(path), opened) else None
+    except OSError:
+        return None
+
+
+def head_of(path: str) -> bytes:
+    """The file's bytes, up to as many as the guard reads of one."""
+    with open(path, "rb") as file:
+        return file.read(MOST_BYTES)
+
+
+def as_it_was(path: str | None) -> tuple[int, ...] | None:
+    """What a change of the file changes: its size and the times of its content and of itself."""
+    if path is None:
+        return None
+    now = os.stat(path)
+    return now.st_ino, now.st_size, now.st_mtime_ns, now.st_ctime_ns
+
+
+def taken_in() -> bytes:
+    """The whole of the standard input."""
     try:
         fed: BinaryIO = os.fdopen(os.dup(0), "rb")
     except OSError:
@@ -109,41 +153,18 @@ def taken_in(tool: str, words: list[str]) -> bytes:
             raise Refused("ssh would read a terminal, and what is typed there cannot be judged")
         held = fed.read(MOST_BYTES + 1)
     if len(held) > MOST_BYTES:
-        raise Refused(f"its input is larger than {MOST_BYTES >> 20} MB, which is not scanned")
+        raise Refused(f"its input is larger than {MOST_BYTES >> 20} MB, which is not scanned: send it as a file (scp)")
     return held
 
 
-def reads_nothing(words: list[str]) -> bool:
-    """Whether ssh is told to leave its standard input alone (`-n`, `-f`), which a loop around it may still read."""
-    valued = registry.letters_of("ssh", "sends", "short_options_with_value")
-    at = 0
-    while at < len(words) and words[at].startswith("-") and words[at] != "--":
-        for place, letter in enumerate(words[at][1:], 1):
-            if letter in "nf":
-                return True
-            if letter in valued:
-                at += place == len(words[at]) - 1       # its value is the next word
-                break
-        at += 1
-    return False
-
-
-def ask_for_secrets(words: list[str], fed: bytes) -> None:
-    """Refuse a send that carries the value of a variable whose name says it holds a secret. The path of a file that
-    is there (`SSH_KEY=~/.ssh/id`) is none."""
-    going = "\n".join(words).encode("utf-8", "surrogateescape") + b"\n" + fed
-    for name, value in os.environ.items():
-        if SECRET_NAME.search(name) and len(value) >= SHORTEST_SECRET and os.fsencode(value) in going \
-                and not os.path.exists(os.path.expanduser(value)):
-            raise Refused(f"it carries the value of ${name}, whose name says it is a secret")
-
-
-def ask_the_guard(ticket: send_tickets.Ticket, words: list[str], fed: bytes, asks: str = "send") -> None:
-    """Refuse a send, or a script, the guard would refuse had it been typed out."""
+def ask_the_guard(ticket: send_tickets.Ticket, words: list[str], fed: bytes, *, path: str | None = None, asks: str = "send") -> None:
+    """Refuse a send, or a script, the guard would refuse had it been typed out, fed from the file at `path` or `fed`."""
     line, held = shlex.join(words), None
     environment = {**ticket.environment, "PYTHONDONTWRITEBYTECODE": "1"}
     try:
-        if fed:
+        if path is not None:
+            line += f" < {shlex.quote(path)}"
+        elif fed:
             with tempfile.NamedTemporaryFile("wb", suffix=".txt", delete=False, dir=environment.get("TMPDIR")) as held:
                 held.write(fed)
             line += f" < {shlex.quote(held.name)}"
