@@ -7364,10 +7364,34 @@ def keeps_remotes(command: str, cwd: str, depth: int = 0) -> bool:
 
 #: Programs a typed line may run beside a push that goes nowhere: they print, filter, test or set up the shell. One
 #: belongs here only when no word of it runs another command or writes a file of its own (a redirection is the shell's,
-#: and keeps_remotes reads where it leads), so `awk`, `sed`, `sort` and `uniq` do not.
+#: and keeps_remotes reads where it leads), so `awk`, `sed`, `sort` and `uniq` do not: a `sed` that
+#: only rewrites documents is judged by its words (edits_only_documents).
 HARMLESS_PROGRAMS = frozenset({
     "[", "[[", ":", "basename", "cat", "cd", "cut", "date", "dirname", "echo", "exit", "export", "false", "grep", "head",
     "local", "printf", "pwd", "read", "return", "set", "shift", "tail", "test", "tr", "true", "wc"})
+
+
+#: The files a plain `sed` may rewrite beside a push that goes nowhere: documents. Nothing the line runs and no
+#: setting of git or ssh is one of them.
+DOCUMENT_SUFFIXES = frozenset({".md", ".txt"})
+
+
+def edits_only_documents(args: list[str], here: str) -> bool:
+    """Whether the words of a `sed` call print or substitute (written_words.plain_sed), and every file they name is
+    a document, spelled out, outside every `.git` folder."""
+    if not written_words.plain_sed(args):
+        return False
+    operands = [word for at, word in enumerate(args)
+                if word and not word.startswith("-") and args[at - 1:at] != ["-e"]]
+    if "-e" not in args:
+        operands = operands[1:]     # the first is the script
+    for word in operands:
+        if UNKNOWN.search(word) or any(mark in word for mark in "*?["):
+            return False
+        path = real(os.path.expanduser(word), here)
+        if path.suffix.casefold() not in DOCUMENT_SUFFIXES or ".git" in (part.casefold() for part in path.parts):
+            return False
+    return True
 
 
 def runs_only_known(command: str, cwd: str, depth: int = 0) -> bool:
@@ -7392,7 +7416,8 @@ def runs_only_known(command: str, cwd: str, depth: int = 0) -> bool:
                 lines.append((here_string, here))
             elif not (name == "git" or name in HARMLESS_PROGRAMS
                       or sources and all(calls.language_of(each.program) in ("shell", "python") for each in sources)
-                      or language == "python" and ("-c" in rest[1:] or python_fed or here_string is not None)):
+                      or language == "python" and ("-c" in rest[1:] or python_fed or here_string is not None)
+                      or name == "sed" and edits_only_documents(list(rest[1:]), here)):
                 return False
         if ended_by == "(":
             standing.open()

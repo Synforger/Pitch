@@ -797,3 +797,33 @@ SCRIPT
     call Write "$(jq -n --arg file "${H}/places.py" --arg text "rm -r ${M}" '{file_path: $file, content: $text}')"
     passed || { echo "refused: ${output}"; return 1; }
 }
+
+# A repository whose hooks are off and which has no remote: its close commits, and a push there goes nowhere.
+closing_repo() {
+    git -C "${COMPANY_REPO}" config guard.scope exempt
+    printf '%s\n' 'git add -A -- "$@" && git commit -m close -- "$@"' 'git push' > "${COMPANY_REPO}/close.sh"
+    printf 'description: old\n' > "${COMPANY_REPO}/memo.md"
+}
+
+@test "area-guard: a sed that only rewrites documents stands beside a close that pushes nowhere" {
+    closing_repo
+    local close='bash close.sh -m x memo.md 2>&1 | tail -8' command
+    for command in "sed -i '' 's/^d: .*/d: new/' memo.md && sed -n 1,6p memo.md && git status --short ; ${close}" \
+                   "${close}; sed -n 1,6p memo.md"; do
+        bash_in "${COMPANY_REPO}" "${command}"
+        passed || { echo "refused: ${command}"; return 1; }
+    done
+}
+
+@test "area-guard: ... and a sed that writes git's settings, code or a place it does not spell is still held" {
+    closing_repo
+    local close='bash close.sh -m x memo.md' command
+    ln -s "${COMPANY_REPO}/.git/config" "${COMPANY_REPO}/linked.md"
+    for command in "sed -i '' 's/a/b/' .git/config && ${close}" "cd .git && sed -i '' 's/a/b/' config && cd .. && ${close}" \
+                   "sed -i '' 's/a/b/' linked.md && ${close}" "sed -i '' 's/add/rm/' close.sh && ${close}" \
+                   "sed -i '' 's/a/b/' *.md && ${close}" "sed -i '' 's/a/b/' \"\$F\" && ${close}" \
+                   "sed -i '' -f edit.sed memo.md && ${close}" "sed -n 'w .git/config' memo.md && ${close}"; do
+        bash_in "${COMPANY_REPO}" "${command}"
+        denied || { echo "not refused: ${command}"; return 1; }
+    done
+}

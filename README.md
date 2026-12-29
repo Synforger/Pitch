@@ -2041,7 +2041,9 @@ step earlier, before each tool call, from the same `areas.txt`:
   and names no more than a plain remote, unless something may give it one first
   (a setting that names a URL or a path, a call in the same command that may add
   a remote, or a program on the command line that the guard cannot answer for);
-  a push to a URL or a path is still refused. A script file the line runs is
+  a push to a URL or a path is still refused. A `sed` that only prints or
+  substitutes, and rewrites nothing but `.md` and `.txt` files outside `.git`,
+  is a program the guard can answer for. A script file the line runs is
   read for its git calls only: another program it runs before the push is not
   judged.
 - **A handoff folder lets a marked session close.** A session that read in two
