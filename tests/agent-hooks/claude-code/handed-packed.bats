@@ -1,0 +1,158 @@
+#!/usr/bin/env bats
+# agent-hooks/claude-code/handed_gate.py + handed_contents.py — a program, a packed file or an app
+# bundle handed to people under a `copies` line: its documents are compared in full, the rest for the
+# names and identifiers of other boundaries alone.
+
+load ../../_internal/helpers
+load _internal/handed_fixture
+
+setup() {
+    handed_home
+    recipients
+    OUT="${H}/org/clients/beta/handout"
+    W="${H}/repos/tool"
+}
+
+# both <what> <path> — whether the copy of <path> into beta's folder and the check after it agree on <what>
+both() {
+    bash_call "cp -R $2 ${OUT}/"
+    case "$1" in
+        passes) passed || { echo "before: ${output}"; return 1; } ;;
+        *) denied "$1" || { echo "before: ${output}"; return 1; } ;;
+    esac
+    cp -R "${W}/$2" "${OUT}/"
+    GUARD_HANDED_SETTLE_S=0 after
+    case "$1" in
+        passes) [[ "${output}" != *'"decision"'* ]] || { echo "after: ${output}"; return 1; } ;;
+        *) reported && [[ "${output}" == *"$1"* ]] || { echo "after: ${output}"; return 1; } ;;
+    esac
+}
+
+@test "handed packed: an app naming another client is stopped, one that names none passes and says how it was looked at" {
+    app "${W}/bad/App.app" "a build made for acme"
+    app "${W}/good/App.app" "a build of its own"
+    both "it carries a name of a boundary other than the one it is handed to" bad/App.app
+    unnamed
+    rm -rf "${OUT:?}"/*
+    both passes good/App.app
+    [[ "${output}" == *"only names and part numbers were looked for"* ]]
+}
+
+@test "handed packed: a document of another client inside an app is stopped, its text in the program's own files is not" {
+    app "${W}/code/App.app" "a build of its own"
+    printf '{"label": "%s"}\n' "${ACME_TEXT}" > "${W}/code/App.app/Contents/Resources/strings.json"
+    both passes code/App.app
+    rm -rf "${OUT:?}"/*
+    app "${W}/doc/App.app" "a build of its own"
+    deck "${W}/doc/App.app/Contents/Resources/guide.pptx" "${ACME_TEXT}"
+    both "a boundary other than the one it is handed to, on line " doc/App.app
+    unnamed
+}
+
+@test "handed packed: a program is read for another client's part numbers, wide strings and all, and a folder of the name alone is no app" {
+    program "${W}/tool" "part AC-1234"
+    both "it carries an identifier of a boundary" tool
+    rm -rf "${OUT:?}"/*
+    { printf 'MZ\0\0'; printf 'AC-5678' | sed 's/./&\x00/g'; } > "${W}/tool.exe"
+    both "it carries an identifier of a boundary" tool.exe
+    rm -rf "${OUT:?}"/*
+    mkdir -p "${W}/notes.app" && printf '%s\n' "${ACME_TEXT}" > "${W}/notes.app/list.json"
+    both "a boundary other than the one it is handed to, on line " notes.app
+}
+
+@test "handed packed: a tar.gz is opened: its names are looked for, its documents compared, and a clean one passes" {
+    mkdir -p "${W}/clean" "${W}/named" "${W}/doc"
+    printf '#!/bin/sh\necho "%s"\n' "${ACME_TEXT}" > "${W}/clean/run.sh"
+    printf 'for acme\n' > "${W}/named/run.sh"
+    printf '%s\n' "${ACME_TEXT}" > "${W}/doc/readme.md"
+    for kind in clean named doc; do tar -czf "${W}/${kind}.tar.gz" -C "${W}/${kind}" .; done
+    both passes clean.tar.gz
+    rm -rf "${OUT:?}"/*
+    both "it carries a name of a boundary" named.tar.gz
+    rm -rf "${OUT:?}"/*
+    both "a boundary other than the one it is handed to, on line " doc.tar.gz
+}
+
+@test "handed packed: a zipped app is an app, a zip inside a zip too" {
+    app "${W}/code/App.app" "a build of its own"
+    printf '{"label": "%s"}\n' "${ACME_TEXT}" > "${W}/code/App.app/Contents/Resources/strings.json"
+    mk_zip "${W}/inner.zip" "${W}/code"
+    both passes inner.zip
+    rm -rf "${OUT:?}"/*
+    mkdir -p "${W}/outer" && cp "${W}/inner.zip" "${W}/outer/"
+    mk_zip "${W}/outer.zip" "${W}/outer"
+    both passes outer.zip
+}
+
+@test "handed packed: a zip of a program is one distribution, and a format that cannot be opened stays refused" {
+    mkdir -p "${W}/dist" "${W}/closed"
+    program "${W}/dist/run.exe" "a build of its own"
+    printf '\0\1\2 data of its own' > "${W}/dist/run.dat"
+    mk_zip "${W}/dist.zip" "${W}/dist"
+    both passes dist.zip
+    rm -rf "${OUT:?}"/*
+    printf '\0\1\2 made for acme' > "${W}/dist/run.dat"
+    mk_zip "${W}/named.zip" "${W}/dist"
+    both "it carries a name of a boundary" named.zip
+    rm -rf "${OUT:?}"/*
+    printf '7z\274\257\47\34\0\4' > "${W}/closed/inner.7z"
+    tar -czf "${W}/closed.tar.gz" -C "${W}/closed" .
+    both "cannot be scanned" closed.tar.gz
+}
+
+# image <name> <string> — a disk image holding an app whose program says <string>.
+image() {
+    command -v hdiutil > /dev/null || skip "disk images are read with hdiutil, which only macOS has"
+    app "${W}/$1/App.app" "$2"
+    hdiutil create -quiet -srcfolder "${W}/$1" -fs HFS+ -format UDZO "${W}/$1.dmg"
+}
+
+@test "handed packed: a disk image is mounted, unseen, read, and taken off again" {
+    image named "a build made for acme"
+    bash_call "cp named.dmg ${OUT}/"
+    denied "it carries a name of a boundary"
+    run hdiutil info
+    [[ "${output}" != *"${W}"* ]]
+}
+
+@test "handed packed: a clean disk image passes, and one that cannot be mounted is refused" {
+    image clean "a build of its own"
+    bash_call "cp clean.dmg ${OUT}/"
+    passed
+    printf 'koly\0\1\2' > "${W}/broken.dmg"
+    bash_call "cp broken.dmg ${OUT}/"
+    denied "cannot be scanned (a disk image that cannot be opened)"
+}
+
+@test "handed packed: an installer package is unpacked and read" {
+    command -v pkgbuild > /dev/null || skip "packages are read with pkgutil, which only macOS has"
+    program "${W}/root/tool" "a build made for acme"
+    pkgbuild --quiet --root "${W}/root" --identifier org.example.tool "${W}/named.pkg"
+    bash_call "cp named.pkg ${OUT}/"
+    denied "it carries a name of a boundary"
+}
+
+@test "handed packed: a copy past what is looked through before it names the command that looks through all of it" {
+    mkdir -p "${W}/many"
+    python3 -c 'import sys, zipfile
+with zipfile.ZipFile(sys.argv[1], "w") as archive:
+    for number in range(2001):
+        archive.writestr(f"{number}.txt", "a note of my own\n")' "${W}/many.zip"
+    bash_call "cp many.zip ${OUT}/"
+    denied "a zip of more than 2000 files"
+    denied "scripts/hand-over.sh <file or folder> <folder>"
+}
+
+@test "handed packed: a zip too large to read in a folder no copies line holds is not reported" {
+    destinations 'file:~/out/* company'
+    python3 -c 'import sys, zipfile
+with zipfile.ZipFile(sys.argv[1], "w") as archive:
+    for number in range(2001):
+        archive.writestr(f"{number}.txt", "a note of my own\n")' "${H}/out/many.zip"
+    GUARD_HANDED_SETTLE_S=0 after
+    passed
+    printf 'PK\0\1\2' > "${H}/out/broken.zip"
+    GUARD_HANDED_SETTLE_S=0 after
+    reported
+    [[ "${output}" == *"broken.zip cannot be scanned"* ]]
+}

@@ -2886,7 +2886,9 @@ where it is. Such a file gets the area's word list and not the private-document
 scan, unless its line ends with `copies`. What can be read of a file is judged, a
 zip file by file, and what should give text and does not is reported, a `.zip`
 that does not open as one among it; a file with no words to take out (an image, a
-disk image), alone or in a zip, passes.
+disk image), alone or in a zip, passes. A zip too large to be read here (below) is
+not reported under a line without `copies`: a large download may lie there without
+being handed on.
 
 **`copies`** holds the file to the private documents and the identifier shapes
 too. The line's area is who the file is handed to: that area's text and that of
@@ -2908,8 +2910,10 @@ holds is refused until the line is fixed. Under such a line:
   has it judged again, which says nothing unless it holds a hit. A file carrying
   a download's quarantine mark is judged too, so another area's document moved
   straight from the downloads is seen
-- a file with no text to take out (a disk image, an archive other than a zip) is
-  refused, whatever the session has read. Pictures, video and sound (`.png`,
+- **a program or a packed file** is looked through for the names and identifier
+  shapes of other areas, not compared with their documents (see below)
+- any other file with no text to take out is refused, whatever the session has
+  read. Pictures, video and sound (`.png`,
   `.jpg`, `.heic`, `.mp4`, `.mov`, `.mp3`, `.wav` and the like) pass, and what
   they show and say is not read. A zip is held to the same file by file: it
   passes when its text does and every file in it that cannot be read is a
@@ -2930,6 +2934,56 @@ holds is refused until the line is fixed. Under such a line:
 `@here` and `copies` are read in the machine's own destinations.txt only, and
 stand on `file:` lines only; written anywhere else they stop every send until
 the line is fixed (in an area's own file the line is skipped and named).
+
+**Programs and packed files.** Under a `copies` line an app bundle (`.app` with
+its `Info.plist`), an executable or library (Mach-O, ELF, PE, WebAssembly, told
+by its first bytes), a disk image (`.dmg`, `.iso`: mounted read-only where no
+window shows it), an installer package (`.pkg`, unpacked without running its
+scripts), a tar or a `.gz`, and a `.jar`, `.apk` or `.ipa` are handed on when
+what they hold passes this:
+
+- every document inside (Office, PDF, Markdown, text, CSV, a web page, a SQLite
+  database) is held to the private documents, the identifier shapes and the word
+  list, as a document handed on by itself is
+- everything else gives its strings (what `strings` reads, wide strings too, and
+  the names the archive keeps). They are looked for the names of the areas the
+  file may not carry (their folders' names, less those a `_shows` line shows) and
+  for those areas' identifier shapes (`patterns/`), and for the values of keys
+  where the guard's key scanner is installed. In a program, **a key with no fixed
+  beginning (`password = …` and the like) is not looked for**: the scanner is
+  shown the lines that hold a key of a known beginning (a cloud or a service's
+  token) and each private key that has its body, since a program is full of the
+  markers with no key after them. A settings file of the package (`.env`, JSON,
+  YAML, TOML, INI, plist, XML, PEM and the like, text of up to 1 MB) is shown
+  whole, and so is every document. **The documents of other
+  areas are not compared with them**: a sentence copied into a program's code or
+  resources, with no name and no identifier in it, passes. What passes this way
+  is said once: only names and part numbers were looked for
+- a format that cannot be opened here (`.7z`, `.rar`, `.zst`, `.cab`, `.msi`,
+  `.xip`), a disk image or package that does not open, and a document that cannot
+  be read (`.ppt`, `.doc`, `.xls`, `.key`, `.pages`) are refused
+- a zip is read as above, and in one that holds a program or an app bundle the
+  files that are part of it are looked through the same way
+
+**What is too large for a check.** A check that runs before or after a call stops
+at its limits: a zip of more than 2000 files, one that opens to more than 64 MB
+or says more than 8 MB of text, a text file over 8 MB, and more than 512 MB of
+programs and packed files. Its refusal names the command that looks through all
+of it:
+
+```sh
+~/.git-hooks/scripts/hand-over.sh <file or folder> <folder a `copies` line holds>
+```
+
+In an agent's session it first asks the entry guard whether the session may
+write into that folder (`may-write`, below), since a script's own writes are not
+read from the command. It takes a copy beside the folder, looks through all of the copy with no limit,
+and renames it into the folder only when everything passes and the source has not
+changed meanwhile; interrupted, it leaves nothing there. A refusal names each file
+inside and the kind of what it holds, never the words. It writes nothing over a
+file that is there, and refuses a link that leads out of the folder it hands on.
+The check after a call leaves a file it placed alone while its content is the one
+that was looked through.
 
 #### Looking after a write: local writes that run
 
@@ -2988,7 +3042,6 @@ What this look does not see:
   is told and not listed, so it is committed and handed on; one changed only during another session's call there
   is not told at all, though a command this session left running may have written it;
 - where another session's running call `cd`s to, until it ends.
-
 
 #### A message to another session
 
