@@ -3105,6 +3105,10 @@ command stands in and one it `cd`s to or names with `git -C`, and the session's 
 repository that is what git does not hold as it is: changed, new, or committed during the window and at no
 remote. So the look does not rest on the guard having read the command right.
 
+A call that may go on after it returns (a command the tool runs in the background or that holds `&`, `nohup` or
+`setsid`, a Monitor watch) leaves those places with its session, the newest 64, and every later look reads them
+too, so that what is written after the call ended is told.
+
 What each changed file is held to:
 
 | Kind | Told when |
@@ -3148,6 +3152,8 @@ What this look does not see:
 
 - a write outside the places the guard named, the command's repository, its `cd` targets and the work
   folder (a script that builds its destination inside itself);
+- what a process started from inside code writes later, where no later call stands there (the command holds no
+  `&`, `nohup` or `setsid` to tell it by);
 - inside a folder of an area the session may not read, a file the guard did not name a place for;
 - in a repository, a file git ignores that the guard did not name, and a commit already pushed when the
   look runs;
