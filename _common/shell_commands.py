@@ -174,6 +174,10 @@ ITEM_ASSIGNMENT = re.compile(r"[A-Za-z_][A-Za-z0-9_]*\[[^\]]*\]\+?=.*", re.S)
 SHIFTED_ITEM = re.compile(r"\[[^\]\n]*<<[^\]\n]*\]\+?=")
 # A program zsh finds by its name behind a `=` (`=ssh`).
 FOUND_BY_ZSH = re.compile(r"=[A-Za-z0-9_.+-]+")
+# What a backslash makes in `$'...'`: a character by its number, or by a letter. Any other the shells take apart.
+ANSI_ESCAPE = re.compile(rb"\\(?:x([0-9A-Fa-f]{1,2})|([0-7]{1,3})|u([0-9A-Fa-f]{1,4})|U([0-9A-Fa-f]{1,8})|(.))", re.S)
+ANSI_LETTERS = {b"a": b"\a", b"b": b"\b", b"e": b"\x1b", b"E": b"\x1b", b"f": b"\f", b"n": b"\n", b"r": b"\r", b"t": b"\t",
+                b"v": b"\v", b"\\": b"\\", b"'": b"'", b'"': b'"', b"?": b"?"}
 # Control operators and redirections, longest first.
 CONTROLS = (";;", "&&", "||", "|&", ";", "|", "&", "(", ")")
 REDIRECTS = ("<<<", "<<-", "<<", "<>", "<&", ">>", ">&", ">|", "&>>", "&>", "<", ">")
@@ -190,6 +194,8 @@ NESTED = 4
 # variable as a word spells it (`$S`, `${S}`).
 RUNTIME = re.compile(r"[`$]")
 VARIABLE = re.compile(r"\$\{([A-Za-z_][A-Za-z0-9_]*)\}|\$([A-Za-z_][A-Za-z0-9_]*)")
+# A variable as zsh alone reads it, with what it does to the value ahead of its name (`$=T`, `$~T`, `$^T`, `$+T`).
+FLAGGED_BY_ZSH = re.compile(r"\$[=~^+]+(?:[A-Za-z_][A-Za-z0-9_]*|[0-9]+)")
 # A pattern the shell expands into file names, in a word's unquoted characters (a quoted or
 # filled-in character is a NUL there); the same, for a word whose quoting is not known.
 GLOB = re.compile(r"[*?]|\[[^\]\0]+\]|\{[^{}\0]*(?:,|\.\.)[^{}\0]*\}")
@@ -519,7 +525,8 @@ def _dollar(line: str, at: int, inner: list[str], quoted: bool) -> tuple[str, bo
         return line[at:end + 1], True, end + 1
     if follows == "'" and not quoted:
         end = _ansi_end(line, at)
-        return line[at + 2:end - 1], False, end
+        made = ansi_text(line[at + 2:end - 1])
+        return (line[at:end], True, end) if made is None else (made, False, end)
     if follows == '"' and not quoted:
         part, filled, end = _double(line, at + 2, inner)
         return part, filled, end
@@ -530,7 +537,33 @@ def _dollar(line: str, at: int, inner: list[str], quoted: bool) -> tuple[str, bo
         return line[at:end], True, end
     if follows and follows in SPECIAL_PARAMETER:
         return line[at:at + 2], True, at + 2
+    if flagged := FLAGGED_BY_ZSH.match(line, at):
+        return flagged.group(), True, flagged.end()
     return "$", False, at + 1
+
+
+def ansi_text(written: str) -> str | None:
+    """The text `$'...'` makes of what is written in it, or None where one shell makes something else of it than
+    another (`\\c`, an unknown letter, a NUL), or no text."""
+    told = True
+
+    def made(escape: re.Match[bytes]) -> bytes:
+        nonlocal told
+        byte, octal, short, long, letter = escape.groups()
+        if letter is not None:
+            told = told and letter in ANSI_LETTERS
+            return ANSI_LETTERS.get(letter, b"")
+        number = int(octal, 8) & 0xFF if octal else int(byte or short or long, 16)
+        told = told and 0 < number <= 0x10FFFF and not 0xD800 <= number < 0xE000
+        if not told:
+            return b""
+        return bytes([number]) if octal or byte else chr(number).encode()
+
+    try:
+        text = ANSI_ESCAPE.sub(made, written.encode()).decode()
+    except UnicodeError:
+        return None
+    return text if told else None
 
 
 def _ansi_end(line: str, at: int) -> int:
