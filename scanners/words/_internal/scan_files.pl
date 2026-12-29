@@ -117,7 +117,8 @@ my $COUNTING = qr/\G(?:
 
 # Where the first hit of $re in a run of a binary is, as (begin, end), or () when there is none: a
 # match of more than $SHORT_WORD characters, or a shorter one with no ASCII letter or digit next to
-# it. The matches are taken one after another from the left, as the pattern chooses them, by a
+# it, or one of no width: a row that only looks around takes no character whose neighbors could be
+# judged, and counts where it stands. The matches are taken one after another from the left, as the pattern chooses them, by a
 # lookahead at each position, so the search moves one character at a time by itself. Where the
 # reading the pattern chose first does not count, $COUNTING is put on that one position (pos() is
 # the position there), so that a later row's reading of it that counts is still found; no position
@@ -134,7 +135,7 @@ sub first_hit {
         my $begin = pos($folded);
         my $length = length($+{guard_hit});
         return ($begin, $begin + $length)
-            if $length > $SHORT_WORD || !(defined $+{guard_after} || defined $+{guard_before});
+            if !$length || $length > $SHORT_WORD || !(defined $+{guard_after} || defined $+{guard_before});
         next unless $folded =~ /$COUNTING/gc;
         return ($begin, $begin + length($+{guard_hit}));
     }
