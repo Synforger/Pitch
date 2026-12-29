@@ -204,3 +204,17 @@ EOF"
     done
     [ "$(count)" -eq 10 ]
 }
+
+@test "shell_commands: what zsh runs behind a word of its own, behind a test or after always is a command" {
+    local c
+    for c in "repeat 2 scp f h:" "repeat \$N scp f h:" "repeat 2 { scp f h:; }" "noglob scp f h:" "nocorrect scp f h:" "- scp f h:"; do
+        read_line "${c}"
+        [ "$(words_of 1)" = "scp|f|h:" ] || { echo "not read: ${c} -> ${output}"; return 1; }
+    done
+    for c in "if [[ -f a ]] scp f h:" "{ true; } always { scp f h:; }" "[[ -f a ]] && scp f h:"; do
+        read_line "${c}"
+        [ "$(words_of 2)" = "scp|f|h:" ] || { echo "not read: ${c} -> ${output}"; return 1; }
+    done
+    read_line "[[ -f a ]]"
+    [ "$(words_of 1)" = "[[|-f|a|]]" ]
+}

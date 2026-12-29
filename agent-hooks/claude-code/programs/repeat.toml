@@ -1,0 +1,5 @@
+# repeat: zsh runs the command after its one count word, that many times
+names = ["repeat"]
+
+[[runs_rest]]
+words_before = 1

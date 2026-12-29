@@ -1,0 +1,4 @@
+# noglob, nocorrect, -: words of zsh before a command, which run the command after them in another way
+names = ["noglob", "nocorrect", "-"]
+
+[[runs_rest]]
