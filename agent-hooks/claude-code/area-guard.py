@@ -8822,7 +8822,7 @@ def left_file_refusal(places: list[Path], marks: set[str], session: str) -> str 
         entry = left_outside.entry(path)
         if entry is not None and not set(entry["marks"]) <= marks and not left_outside.own(path, session):
             return (f"area-guard: {path} was put there by a tab that read another boundary, so it is not read "
-                    f"until it is fixed. Have the tab that put it there delete it or move it into its own folder "
+                    f"until it is fixed. The tab that put it there is to {left_outside.remedy(entry)} "
                     f"(a wrong entry is taken off by the guard's tab: `left_outside.py --clear {path}`)")
     return None
 

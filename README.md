@@ -3130,7 +3130,11 @@ that runs out of time says so, and the next call looks at the files it left.
 session writes). A listed file is not handed on to people, whatever it holds; the commit hooks ask
 `left_outside.py --check <path>...` (1 when one is listed), and the entry guard asks `entry` and `own`
 before another session reads it by name. A file is the own of the conversation that left it, and of the later
-conversations of its tab, while it holds what was listed; changed by another tab, it is nobody's own. The record goes when the file is removed, or is back to what git
+conversations of its tab, only where one of their calls made it: it was created during such a call, and the
+path held no file before (a place the guard named, or a commit made earlier, says so). Only its own may
+remove it; of any other the session is told to put back what it changed. It stays own while it holds what was
+listed; changed by another tab, it is nobody's own. A file moved or copied with its times keeps the creation
+time it had, so it is not the mover's to remove. The record goes when the file is removed, or is back to what git
 holds (tracked, clean, and not the listed content). A wrong entry is taken off by the guard's own tab:
 `left_outside.py --clear <path>`. The session's work folder, the agents' folders and the settings are
 never listed.
@@ -3146,6 +3150,8 @@ What this look does not see:
 - text of a document the session did not read (pasted by the operator, fetched from a service): it is not
   compared here, and is judged where it leaves;
 - a listed file that is renamed or copied to a place that is no wrong place: the list is by path;
+- a file under no place the guard named, replaced by renaming a new one over it (an editor in place run from
+  code): it reads as made by the call;
 - a file the guard did not hand over, changed while this session and another at that place both ran a call: it
   is told and not listed, so it is committed and handed on; one changed only during another session's call there
   is not told at all, though a command this session left running may have written it;
