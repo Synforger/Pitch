@@ -2702,10 +2702,8 @@ session read (`scanners/destinations/send-scan.py`, which any other entry point 
   `read` and its like are handed, nor one the shell writes itself (`REPLY`, `PWD`). After a step that may
   set any name (`source`, `eval`, a function, `read $N`, `declare -n`), behind `command` or `A=1` too,
   nothing is told, and in a loop the steps after the send count as before it (`told_values.py`). The host
-  is not read so: one the line sets twice stays not known. A shell script's `$1` and `"$@"` are read as the
-  plain words the call hands it; from the first word that is not plain or not told on, they stay not known.
-  A script that has functions or takes its words by `set --`, `getopts` or a `shift` in a block is read as
-  it stands.
+  is not read so: one the line sets twice stays not known. A script's own variables are read the same way;
+  the words it is handed (`$1`, `"$@"`) are not, so a send that carries them is refused.
   A relative file name, in `curl` and in every command below, is looked for in
   every folder the command may stand in: the folder the line starts in, and the folder of each `cd` and
   `pushd` written before it (`_common/command_folder.py`). A `cd` in a subshell, a pipeline, the

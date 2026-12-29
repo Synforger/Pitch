@@ -91,10 +91,8 @@ where that session has read, not by a line of destinations.txt (`peers.py`, next
 
 from __future__ import annotations
 
-import dataclasses
 import functools
 import importlib.util
-import itertools
 import os
 import re
 import shlex
@@ -126,7 +124,6 @@ import sent_programs  # noqa: E402
 import told_inputs  # noqa: E402
 import told_values  # noqa: E402
 import written_loops  # noqa: E402
-from calls.function_calls import DEFINES as DEFINES_FUNCTION  # noqa: E402
 from programs import registry  # noqa: E402
 from command_folder import CommandFolder  # noqa: E402
 from service_reads import rclone_reads  # noqa: E402
@@ -1962,9 +1959,8 @@ def code_sends(command: str, cwd: str | CommandFolder, send_scan: Path, depth: i
             fed = tuple(fed_files(stdin, commands[index - 1] if index else None))
             readings = [calls.read(calls.Call(tuple(words), here, fed)) for here in folder.paths]
             forms = []
-            told = told_values.at(commands[index].places) if any(map(expands, words)) else {}
             for reading in readings:
-                forms += [form for form in ((source.program, script_text(source, told))
+                forms += [form for form in ((source.program, source.text)
                                             for source in (*reading.sources, *reading.imported, *reading.startup))
                           if form not in forms]
             on_disk = [reading.on_disk for reading in readings]
@@ -1988,27 +1984,6 @@ def code_sends(command: str, cwd: str | CommandFolder, send_scan: Path, depth: i
                       if send not in heard]
         out += heard
     return out
-
-
-# How script_text spells a word it cannot tell, and how many `$1`, `$2` ... a script can write.
-UNTOLD_WORD = "untold_word_"
-POSITIONALS = 9
-
-
-def script_text(source: calls.Source, told: dict[str, str]) -> str:
-    """The code of a script as a shell runs it with the words the call hands it (calls.arguments): `$1` and `"$@"` are
-    read as typed. A word only known as the call runs, or no plain word, stays one the script fills in, with every word
-    after it, as it may stand for several. The code as it stands where the script takes its words in a way its text
-    does not say or has functions, whose words are their own."""
-    if source.program not in registry.names_with("code", shell_option="-c") or not calls.arguments.POSITIONAL.search(source.text) \
-            or DEFINES_FUNCTION.search(source.text):
-        return source.text
-    words = [told_values.filled(word, told) for word in source.arguments]
-    plain = list(itertools.takewhile(calls.arguments.PLAIN_WORD.fullmatch, words))
-    if len(plain) < len(words):
-        plain += [f"{UNTOLD_WORD}{at}" for at in range(len(plain), max(len(words), POSITIONALS))]
-    texts, unreadable = calls.arguments.shell_variants(dataclasses.replace(source, arguments=tuple(plain)))
-    return source.text if unreadable else re.sub(rf"{UNTOLD_WORD}\d+", r"${\g<0>}", texts[0])
 
 
 def runs_relative_file(words: list[str], fed: list[str] | None) -> bool:

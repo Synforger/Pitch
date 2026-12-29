@@ -194,15 +194,19 @@ BODY_ESCAPE = frozenset("$`\\\n")
 class Word(str):
     """A word of a command as the program gets it, with whether this machine's shell fills part of
     it in as the command runs (a variable or a substitution outside single quotes), and whether it
-    is a pattern the shell expands into the names of the files that match it."""
+    is a pattern the shell expands into the names of the files that match it. `bare` is the word with a
+    NUL for each character that is quoted or filled in (empty for a word no line spells): a word of the
+    shell's grammar, or the name of an assignment, is one only where it is bare."""
 
     expands: bool
     globs: bool
+    bare: str
 
-    def __new__(cls, text: str, *, expands: bool = False, globs: bool = False) -> Word:
+    def __new__(cls, text: str, *, expands: bool = False, globs: bool = False, bare: str = "") -> Word:
         word = super().__new__(cls, text)
         word.expands = expands
         word.globs = globs
+        word.bare = bare
         return word
 
 
@@ -448,7 +452,8 @@ def _word(line: str, at: int, inner: list[str]) -> tuple[Word, int]:
             continue
         text.append(part)
         bare.append("\0" * len(part))
-    return Word("".join(text), expands=runtime, globs=bool(GLOB.search("".join(bare)))), at
+    unquoted = "".join(bare)
+    return Word("".join(text), expands=runtime, globs=bool(GLOB.search(unquoted)), bare=unquoted), at
 
 
 def _double(line: str, at: int, inner: list[str]) -> tuple[str, bool, int]:
