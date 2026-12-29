@@ -298,6 +298,35 @@ stays_outside() {
     bash_in "${H}" "gh api -X POST orgs/acme-co/repos -f name=x -F private=true"; denied
 }
 
+# --- a team's permission on a repository is judged by that repository ---------
+
+@test "area-guard: a team's permission on a boundary's private repository is judged by that repository, from any folder" {
+    declare_owners
+    seed_visibility acme-co/pipeline private
+    read_case
+    local command
+    for command in "gh api -X PUT orgs/acme-co/teams/dev/repos/acme-co/pipeline -f permission=push" \
+                   "gh api --method DELETE /orgs/acme-co/teams/dev/repos/acme-co/pipeline" \
+                   "gh api -X PUT teams/1234/repos/acme-co/pipeline -f permission=pull"; do
+        bash_in "${H}" "${command}"
+        passed || { echo "refused: ${command}: ${output}"; return 1; }
+    done
+}
+
+@test "area-guard: a team's permission on a public or undeclared repository stays a send outside" {
+    declare_owners
+    seed_visibility acme-co/site public
+    seed_visibility someone/tool private
+    read_case
+    local command
+    for command in "gh api -X PUT orgs/acme-co/teams/dev/repos/acme-co/site -f permission=push" \
+                   "gh api -X PUT orgs/acme-co/teams/dev/repos/someone/tool -f permission=push" \
+                   "gh api -X PUT orgs/acme-co/teams/dev/memberships/someone -f role=member"; do
+        bash_in "${H}" "${command}"
+        denied || { echo "passed: ${command}: ${output}"; return 1; }
+    done
+}
+
 # --- each git runs where the command stands at that point -------------------
 
 @test "area-guard: a push after a cd elsewhere is judged by the repository it runs in" {

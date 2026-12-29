@@ -114,7 +114,8 @@ Scanners read one PCRE fragment per line from the first of:
 A `gh` send is scanned with the list of the repository it sends to, as a push
 is: `gh-shim/_internal/words_folder.py` reads the git settings of that
 repository's clone. A call that names its repository (`-R`, `--repo`,
-`GH_REPO`, the path of `gh api`) takes the list of that repository's clone
+`GH_REPO`, the path of `gh api`, a team's permission on a repository included)
+takes the list of that repository's clone
 inside an area, wherever the call is typed; one that names none, or names
 only the remotes of the folder it is typed in, takes that folder's list. A
 named repository with no clone inside an area, or with clones that disagree,
