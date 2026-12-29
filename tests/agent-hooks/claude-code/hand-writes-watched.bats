@@ -52,11 +52,18 @@ read_file() { before "$1" Read "$(jq -n --arg f "$2" '{file_path: $f}')"; }
     printf '%s' "${PARAPHRASE}" > "${file}"
     after toolu_1 Bash "${OUT}" "${command}"
     listed "${file}"
+    # a command is held to the paths it names inside a boundary, so the one read that way is left in one
+    local other="${BOLT}/a.md"
+    began
+    expects toolu_2 "[[\"${other}\", false]]" acme    # a write the guard did not see into another boundary
+    printf '%s' "${PARAPHRASE}" > "${other}"
+    after toolu_2
+    listed "${other}"
     printf 'stop\n' > "${GUARD_CONFIG_DIR}/hand-writes.txt"
     read_file s2 "${file}"; denied "put there by a tab that read another boundary"
-    shell s2 "cat ${file}"; denied "put there by a tab that read another boundary"
+    shell s2 "cat ${other}"; denied "put there by a tab that read another boundary"
     read_file s1 "${file}"; passed
-    shell s1 "cat ${file}"; passed
+    shell s1 "cat ${other}"; passed
     rm "${GUARD_CONFIG_DIR}/hand-writes.txt"
     read_file s2 "${file}"; denied "put there by a tab that read another boundary"
     read_file s1 "${file}"; passed

@@ -8816,6 +8816,9 @@ def left_file_refusal(places: list[Path], marks: set[str], session: str) -> str 
     """Why a call that names one of these files may not read it, or None: the record of files left where they do
     not belong (left_outside) lists it, another session left it there, and this one has not read every boundary
     that one had."""
+    # This runs on every call, and loading left_outside loads hashlib: it is loaded only where a list is there.
+    if not (STATE / "left-outside").is_dir():
+        return None
     import left_outside
     for place in places:
         path = real(place)

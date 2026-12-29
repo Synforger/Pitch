@@ -337,6 +337,7 @@ reads_all() {
 
 # leaves <file> <session> <area> — the record lists the file as left by that session, which had read the area.
 leaves() {
+    mkdir -p "${AREA_GUARD_STATE}/left-outside"   # the guard asks the list only where its folder is
     printf 'left\n' > "$1"
     jq -n --arg f "$1" --arg s "$2" --arg m "$3" '{($f): {session: $s, marks: [$m]}}' > "${LEFT}"
 }
