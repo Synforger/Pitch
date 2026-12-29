@@ -22,10 +22,12 @@ A file git has already at a remote (clean and pushed) is not this session's writ
 Of a file the guard did not hand over by its own path (one below a folder it handed over is none), whose it is goes by when it changed and where the
 calls then running were: only in another session's call at that place, it is theirs and left out; in one of
 theirs there and in one of this session's, it cannot be told, so it is told with a word that says so and not
-listed; else it is this session's.
+listed; else it is looked at as this session's. A change that lies in no call of this session is told with a word
+that says who changed it cannot be told.
 
 A file is this session's to remove only where one of its calls made it: it was created during such a call, the
-path held no file before (as `expect` saw it, or a commit made earlier). Of any other file the session is told to put back what it changed, not to remove it.
+path held no file before (as `expect` saw it, or a commit made earlier), and every change since lies in a call of
+the session. Of any other file the session is told to put back what it changed, not to remove it.
 
 The session is told once of each content of a file, with the path, the lines and the kinds, never a word, a text,
 a key or a boundary's name. Nothing is moved.
@@ -72,8 +74,9 @@ LEAD_S = 1.0
 # command runs in front is 600 s. A record older than that is of a call that was refused or broken off.
 RUNNING_S = 660.0
 # What the line of a file says when another session's call ran where it is as it changed, and one of this
-# session's did.
+# session's did; and of a file changed outside every call of this session.
 OTHER_HERE = "another session was working here too"
+UNTOLD = "changed outside this session's calls, so who changed it cannot be told"
 # What heads the files a call of the session made, which it may remove, and the other files, which it may not.
 MADE_HEAD = ("hand-after: files changed during this call that may not stay as and where they are. Remove each, "
              "or move it into the folder of the work it belongs to:")
@@ -383,7 +386,8 @@ class _Look:
         during_other = {}
         kept = []
         # read back to the oldest moment asked: a file an earlier look left changed before this window
-        self.calls = _Calls(self.session, min((held.moment for held in self.found.values()), default=self.since))
+        began = self.expected_at if self.expected_at is not None else call_changes.call_started(self.event)
+        self.calls = _Calls(self.session, min((held.moment for held in self.found.values()), default=self.since), began)
         # what the guard itself keeps is no session's writing
         kept_by_guard = [resolved(guard_places.marks_folder()), resolved(guard_places.word_tables_folder())]
         for path, found in self.found.items():
@@ -394,6 +398,7 @@ class _Look:
                 continue
             boundary = judge.boundary_of(path)
             own = self.calls.in_own(found.moment)
+            ran = self.calls.ran(found.moment)
             if not found.handed:
                 other = self.calls.in_other(path, found.moment, boundary)
                 if other and not own:
@@ -405,6 +410,8 @@ class _Look:
                     during_other[boundary] = records.during_other_in(boundary)
                 if during_other[boundary](path):
                     continue
+            if not ran:
+                judge.untold.add(path)
             kept.append(path)
         return sorted(kept, key=lambda path: (self.found[path].named != path, -self.found[path].changed_ns))
 
@@ -416,11 +423,12 @@ class _Look:
         was_there |= _held_by_git({path: when for path, when in born_here.items() if path not in was_there})
         made_lines, kept_lines, listing = [], [], False
         for path, kinds in findings.items():
-            made = path in born_here and path not in was_there and path not in judge.ambiguous
+            untold = path in judge.untold
+            made = path in born_here and path not in was_there and not untold and path not in judge.ambiguous
             listed = "place" in kinds and path not in judge.ambiguous
             if listed:
                 made = left_outside.note(path, self.session, judge.marks, born_here=path in born_here,
-                                         was_there=path in was_there, untold=False)
+                                         was_there=path in was_there, untold=untold)
             if not _new_to_tell(self.session, path, set(kinds), keep=path not in left):
                 continue
             tags, where = [], []
@@ -433,6 +441,8 @@ class _Look:
                 where.append("could not be read, so it is not known to be clean")
             if path in judge.ambiguous:
                 where.append(OTHER_HERE)
+            elif untold:
+                where.append(UNTOLD)
             listing = listing or listed
             (made_lines if made else kept_lines).append(
                 f"{' '.join(tags)} {path}" + (f" ({'; '.join(where)})" if where else ""))
@@ -445,7 +455,7 @@ class _Look:
         """When the file was created, where that lies in a call of this session and in no call of another at
         that place; else None."""
         when = left_outside.born(path)
-        if when is None or not self.calls.in_own(when) or self.calls.in_other(path, when, judge.boundary_of(path)):
+        if when is None or not self.calls.ran(when) or self.calls.in_other(path, when, judge.boundary_of(path)):
             return None
         return when
 
@@ -532,13 +542,17 @@ def _stood_at(paths: Iterable[str | os.PathLike]) -> list[str]:
 
 class _Calls:
     """When the calls of this session and of the others ran, and where those of the others were: from what the
-    looks kept (call_records.seen_calls), and for a call still running, from its `expect` record."""
+    looks kept (call_records.seen_calls), and for a call still running, from its `expect` record. `began` is when
+    the call being looked at began."""
 
-    def __init__(self, session: str, since: float) -> None:
+    def __init__(self, session: str, since: float, began: float) -> None:
         now = time.time()
         seen = call_records.seen_calls(since - LEAD_S)
         self.own = [(started, ended) for started, ended, _ in seen.get(session, [])]
         self.others = [call for other, calls in seen.items() if other != session for call in calls]
+        # the calls of this session that are known to have run: an `expect` record no look has taken is also
+        # left by a call refused at the permission prompt or broken off, so one older than this call is not one
+        self.known = list(self.own)
         records = area_marks.STATE / "expected"
         for record in records.iterdir() if records.is_dir() else ():
             try:
@@ -548,6 +562,8 @@ class _Calls:
                 kept = json.loads(record.read_text())
                 if kept["session"] == session:
                     self.own.append((started, now))
+                    if started >= began:
+                        self.known.append((started, now))
                     continue
                 # where it stands: what it said, and where its session's last call stood, however long ago
                 places = _stood_at([*kept["stands"], *(path for path, _ in kept["places"] if path),
@@ -557,8 +573,12 @@ class _Calls:
                 continue
 
     def in_own(self, moment: float) -> bool:
-        """Whether the moment is in a call of this session."""
+        """Whether the moment may be in a call of this session: one that ran, or one an `expect` record stands for."""
         return any(started <= moment <= ended for started, ended in self.own)
+
+    def ran(self, moment: float) -> bool:
+        """Whether the moment is in a call of this session that is known to have run."""
+        return any(started <= moment <= ended for started, ended in self.known)
 
     def in_other(self, path: Path, moment: float, boundary: Path) -> bool:
         """Whether the moment is in a call of another session that was where the file is: at a place inside
@@ -583,6 +603,8 @@ class _Judge:
         self.unread: set[Path] = set()
         # files another session's call may have written as well as one of this session's
         self.ambiguous: set[Path] = set()
+        # files changed outside every call of this session
+        self.untold: set[Path] = set()
         self._ignored: set[Path] = set()
         self._remote: set[Path] = set()
         self._ask_publishes_once()

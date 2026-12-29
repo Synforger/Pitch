@@ -3120,6 +3120,10 @@ where the calls then running were (their repository, `cd` targets, handed places
 `<session>.seen`; for a call still running, its `expect` record). Only in another session's call there: theirs,
 not told. In one of theirs there and one of this session's: told with `another session was working here too`,
 and not listed. Else this session's. A file the guard handed over by its own path is told and listed as before.
+A change that lies in no call of this session (another hand between two calls, a command left running) is told
+with `changed outside this session's calls, so who changed it cannot be told`, and the file is not the session's
+to remove. A call whose look never came (refused at the permission prompt, broken off) is no call of the session
+here: only one that began after the call being looked at is taken to be still running.
 
 The session is told once of each content of a file, in one notice, a line a file: a tag for each kind at
 its head (`[place]`, `[names]`, `[copies]`, `[secret]`), the path and the lines, never the word, the text,
@@ -3131,7 +3135,8 @@ session writes). A listed file is not handed on to people, whatever it holds; th
 `left_outside.py --check <path>...` (1 when one is listed), and the entry guard asks `entry` and `own`
 before another session reads it by name. A file is the own of the conversation that left it, and of the later
 conversations of its tab, only where one of their calls made it: it was created during such a call, and the
-path held no file before (a place the guard named, or a commit made earlier, says so). Only its own may
+path held no file before (a place the guard named, or a commit made earlier, says so), and every change since
+lies in a call of theirs. Only its own may
 remove it; of any other the session is told to put back what it changed. It stays own while it holds what was
 listed; changed by another tab, it is nobody's own. A file moved or copied with its times keeps the creation
 time it had, so it is not the mover's to remove. The record goes when the file is removed, or is back to what git

@@ -115,6 +115,49 @@ kept_from_removal() {
     read_file s1 "${file}"; passed
 }
 
+@test "hand writes watched: what was changed outside the session's calls is not its own, and it is said so" {
+    local draft="${PUBLIC}/draft.md" edited="${PUBLIC}/seed.md"
+    printf 'seed\n' > "${edited}"
+    sleep 1.5
+    read_in "${ACME}/received/notes.md"
+    began
+    after toolu_1 Bash "${PUBLIC}"
+    sleep 1.5
+    # another hand, while the session runs no call
+    printf '%s\n' "${PARAPHRASE}" > "${draft}"
+    printf 'an edit\n' >> "${edited}"
+    sleep 1.5
+    began
+    after toolu_2 Bash "${PUBLIC}"
+    reported
+    [[ "${output}" == *"who changed it cannot be told"* ]] || { echo "${output}"; false; }
+    [[ "${output}" != *"Remove each"* ]] || { echo "${output}"; false; }
+    shell s1 "rm ${draft}"; denied
+    shell s1 "rm ${edited}"; denied
+}
+
+@test "hand writes watched: nor what another hand changed in a file the session had made" {
+    local file="${PUBLIC}/a.md"
+    read_in "${ACME}/received/notes.md"
+    began
+    printf '%s\n' "${PARAPHRASE}" > "${file}"
+    after toolu_1 Bash "${PUBLIC}"
+    reported
+    shell s1 "rm ${file}"; passed
+    sleep 1.5
+    printf 'an edit of another hand\n' >> "${file}"
+    sleep 1.5
+    began
+    after toolu_2 Bash "${PUBLIC}"
+    reported
+    shell s1 "rm ${file}"; denied
+    # nor after the session writes it again
+    began
+    printf 'more\n' >> "${file}"
+    after toolu_3 Bash "${PUBLIC}"
+    shell s1 "rm ${file}"; denied
+}
+
 @test "hand writes watched: with stop the same write is refused before the call, and nothing is listed" {
     printf 'stop\n' > "${GUARD_CONFIG_DIR}/hand-writes.txt"
     read_in "${ACME}/received/notes.md"
