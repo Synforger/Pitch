@@ -52,7 +52,7 @@ def leave(session: str, call: str | None, marks: list[AreaMark]) -> None:
     record = _mark_file(session, call)
     try:
         record.parent.mkdir(parents=True, exist_ok=True)
-        _remove_stale(record.parent)
+        remove_stale(record.parent)
         record.write_text(json.dumps([{**mark._asdict(), "walks": [[str(path), deep] for path, deep in mark.walks],
                                        "skips": [str(path) for path in mark.skips],
                                        "named": [str(path) for path in mark.named]} for mark in marks]))
@@ -104,7 +104,7 @@ def remember_cut_off(session: str, mark: AreaMark) -> None:
     record = _cut_off_file(session, mark)
     try:
         record.parent.mkdir(parents=True, exist_ok=True)
-        _remove_stale(record.parent)
+        remove_stale(record.parent)
         record.write_text(_cut_off_key(session, mark))
     except OSError:
         pass
@@ -119,7 +119,7 @@ def keep_unlooked(session: str, area: str, files: list[tuple[Path, int]]) -> Non
             record.unlink(missing_ok=True)
             return
         record.parent.mkdir(parents=True, exist_ok=True)
-        _remove_stale(record.parent)
+        remove_stale(record.parent)
         record.write_text(json.dumps([session, area, [[str(path), ns] for path, ns in files[-UNLOOKED_KEPT:]]]))
     except OSError:
         pass
@@ -168,7 +168,8 @@ def _judged_file(area: str, path: Path) -> Path:
     return STATE / "judged" / f"{zlib.crc32(f'{area}:{path}'.encode()):08x}"
 
 
-def _remove_stale(folder: Path) -> None:
+def remove_stale(folder: Path) -> None:
+    """Remove the records in the folder that are older than STALE_S: those of calls that did not run."""
     limit = time.time() - STALE_S
     for record in folder.iterdir():
         try:

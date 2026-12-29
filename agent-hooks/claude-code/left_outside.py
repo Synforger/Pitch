@@ -1,0 +1,164 @@
+"""The list of files a session left where they do not belong (the "left outside" list).
+
+hand_after.py puts a file here when a session that read inside a boundary wrote it outside that
+boundary: into another boundary, or into a repository that publishes outside every boundary. What is
+listed is not committed (git-hooks, `--check`), not handed on (handed.py) and not read by another
+session that names it (area-guard.py); the tab that left it may remove it, and reads it while the file holds
+what that tab alone put there.
+
+    python3 left_outside.py --check <path>...   exit 1 when any of them is listed, else 0
+    python3 left_outside.py --clear <path>      take a wrong entry off; the guard's own tab only
+
+A record goes when its file is gone, or when the file is back to what git holds: tracked, neither
+the work tree nor the index differs from HEAD, and its content is not the content that was listed (a
+listed file that was committed stays listed). The records sit under the marks folder, which no
+session writes. Imported by the entry guard on reads, so it imports little at the top.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import os
+import sys
+import time
+from collections.abc import Iterable
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "_common"))
+import guard_places  # noqa: E402
+from path_forms import resolved  # noqa: E402
+
+LEDGER = guard_places.marks_folder() / "left-outside"
+# The tab a conversation runs in, where a client says it.
+TAB = "PWA_SID"
+USAGE = "usage: left_outside.py --check <path>... | --clear <path>"
+
+
+def note(path: str | os.PathLike, session: str, marks: Iterable[str]) -> None:
+    """List the file as left outside by `session`, which had read inside `marks`. Listed already by another
+    tab, it holds both and is nobody's own from here on. A file in an agent's own folder or in the guard's and
+    the platform's settings is never listed, nor is what is no file."""
+    real = resolved(path)
+    digest = _digest(real)
+    if digest is None or guard_places.in_own_folder(real) or _in_settings(real):
+        return
+    before = _read(_record(real))
+    mixed = before is not None and (bool(before.get("mixed")) or not _same_writer(before, session))
+    _save(real, {"path": str(real), "session": session, "tab": os.environ.get(TAB),
+                 "marks": sorted(set(marks) | set(before["marks"] if mixed else ())), "digest": digest,
+                 "mixed": mixed, "at": time.time()})
+
+
+def changed_by(path: str | os.PathLike, session: str) -> None:
+    """A call of `session` changed the file: listed by another tab, it is nobody's own from here on."""
+    real = resolved(path)
+    found = _read(_record(real))
+    if found is not None and not found.get("mixed") and not _same_writer(found, session) \
+            and _digest(real) != found.get("digest"):
+        _save(real, {**found, "mixed": True})
+
+
+def entry(path: str | os.PathLike) -> dict | None:
+    """The record of the file (`path`, `session`, `tab`, `marks`, `digest`, `mixed`, `at`), or None when it
+    is not listed. A record whose file is gone or back to what git holds is removed here."""
+    real = resolved(path)
+    record = _record(real)
+    if (found := _read(record)) is None:
+        return None
+    if not real.is_file() or _back_in_git(real, found.get("digest")):
+        record.unlink(missing_ok=True)
+        return None
+    return found
+
+
+def own(path: str | os.PathLike, session: str) -> bool:
+    """Whether the file is listed, `session` or its tab is the one that left it, and it holds what that one
+    put there: not changed since it was listed, and never by another."""
+    found = entry(path)
+    return found is not None and not found.get("mixed") and _same_writer(found, session) \
+        and _digest(resolved(path)) == found.get("digest")
+
+
+def _same_writer(found: dict, session: str) -> bool:
+    """Whether the record is of this conversation, or of this tab, whose conversations follow one another."""
+    tab = os.environ.get(TAB)
+    return found.get("session") == session or bool(tab) and found.get("tab") == tab
+
+
+def _read(record: Path) -> dict | None:
+    try:
+        return json.loads(record.read_text())
+    except (OSError, ValueError):
+        return None
+
+
+def _save(real: Path, found: dict) -> None:
+    record = _record(real)
+    record.parent.mkdir(parents=True, exist_ok=True)
+    scratch = record.with_name(f"{record.name}.{os.getpid()}")
+    scratch.write_text(json.dumps(found))
+    scratch.replace(record)
+
+
+def _record(real: Path) -> Path:
+    # without case: a file system that takes either spelling opens one file by both
+    return LEDGER / f"{hashlib.sha256(str(real).casefold().encode()).hexdigest()[:32]}.json"
+
+
+def _digest(path: Path) -> str | None:
+    try:
+        with path.open("rb") as opened:
+            return hashlib.file_digest(opened, "sha256").hexdigest()
+    except OSError:
+        return None
+
+
+def _in_settings(real: Path) -> bool:
+    folder = resolved(guard_places.settings_folder())
+    return folder == real or folder in real.parents
+
+
+def _back_in_git(real: Path, listed: str | None) -> bool:
+    """Whether the file is tracked, clean in the work tree and the index, and not the listed content."""
+    import subprocess   # loaded where it is used: most reads meet no record
+    try:
+        status = subprocess.run(["git", "--no-optional-locks", "-C", str(real.parent), "-c", "core.fsmonitor=false",
+                                 "status", "--porcelain", "--ignored", "--untracked-files=all", "--", real.name],
+                                capture_output=True, text=True, timeout=10)
+    except (OSError, subprocess.TimeoutExpired):
+        return False
+    return status.returncode == 0 and not status.stdout and _digest(real) != listed
+
+
+def _clear(path: str) -> int:
+    import importlib.util
+    spec = importlib.util.spec_from_file_location("area_guard", Path(__file__).with_name("area-guard.py"))
+    guard = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(guard)
+    if why := guard.owner_refusal():
+        print(f"left_outside: only the guard's own tab takes an entry off: {why}", file=sys.stderr)
+        return 1
+    record = _record(resolved(path))
+    if not record.exists():
+        print(f"left_outside: {path} is not listed", file=sys.stderr)
+        return 1
+    record.unlink()
+    return 0
+
+
+def main(argv: list[str]) -> int:
+    if len(argv) >= 2 and argv[0] == "--check":
+        listed = [path for path in argv[1:] if entry(path) is not None]
+        for path in listed:
+            print(f"left_outside: {path} was left outside the folder it belongs to: remove it, or move it "
+                  f"into the folder of the work it belongs to", file=sys.stderr)
+        return 1 if listed else 0
+    if len(argv) == 2 and argv[0] == "--clear":
+        return _clear(argv[1])
+    print(USAGE, file=sys.stderr)
+    return 2
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

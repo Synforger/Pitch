@@ -184,12 +184,12 @@ def _judged(session: str, mark: AreaMark, changed: list[tuple[Path, int]], walke
     # form is held to it last.
     heavy: set[Path] = set()
     for path, changed_ns in {**carried, **mine}.items():
-        weight = _weight(path)
-        if weight == _UNREADABLE:
+        kind = weight(path)
+        if kind == UNREADABLE:
             remember(mark.area, path, changed_ns)
             mine.pop(path, None)
             carried.pop(path, None)
-        elif weight == _HEAVY:
+        elif kind == HEAVY:
             heavy.add(path)
     counts, unread, left = (_scan(mark, _in_order(mark, mine, carried, heavy), deadline, heavy)
                             if mine or carried else ({}, set(), set()))
@@ -229,28 +229,28 @@ def _noted(path: Path, during_other: Callable[[Path], bool]) -> str:
     return f" ({OTHER_SESSION_NOTE})" if during_other(path) else ""
 
 
-_UNREADABLE, _HEAVY, _LIGHT = "unreadable", "heavy", "light"
+UNREADABLE, HEAVY, LIGHT = "unreadable", "heavy", "light"
 
 
-def _weight(path: Path) -> str:
-    """`_UNREADABLE` for a binary file of BIG_FILE_BYTES or more whose first bytes name a form of
-    UNREADABLE_FORMS, `_HEAVY` for another big binary file, `_LIGHT` for every other file (a text file of
+def weight(path: Path) -> str:
+    """`UNREADABLE` for a binary file of BIG_FILE_BYTES or more whose first bytes name a form of
+    UNREADABLE_FORMS, `HEAVY` for another big binary file, `LIGHT` for every other file (a text file of
     any size, a file below BIG_FILE_BYTES, one that cannot be read: the scan says so of it)."""
     try:
         if path.stat().st_size < BIG_FILE_BYTES:
-            return _LIGHT
+            return LIGHT
         with path.open("rb") as opened:
             head = opened.read(BINARY_PROBE_BYTES)
     except OSError:
-        return _LIGHT
+        return LIGHT
     if b"\0" not in head:
-        return _LIGHT
+        return LIGHT
     if head.startswith(NUMPY_MAGIC):
-        return _UNREADABLE if _numeric_array(head) else _HEAVY
+        return UNREADABLE if _numeric_array(head) else HEAVY
     # a text file that merely starts with the letters of a header (`ID3`, `BZh`) is not of its form
     if any(all(head[at:at + len(magic)] == magic for at, magic in form) for form, _ in UNREADABLE_FORMS):
-        return _UNREADABLE
-    return _HEAVY
+        return UNREADABLE
+    return HEAVY
 
 
 def _numeric_array(head: bytes) -> bool:
@@ -331,11 +331,11 @@ def _scan(mark: AreaMark, files: list[Path], deadline: float, heavy: set[Path]) 
     files not looked at because `time.monotonic()` passed `deadline`)."""
     hits: dict[Path, int] = {}
     unread: set[Path] = set()
-    batches = _batches(files, heavy)
-    for at, batch in enumerate(batches):
+    groups = batches(files, heavy)
+    for at, batch in enumerate(groups):
         scanned = _scan_batch(mark, batch, deadline - time.monotonic())
         if scanned is None:
-            return hits, _present(unread), {path for rest in batches[at:] for path in rest}
+            return hits, _present(unread), {path for rest in groups[at:] for path in rest}
         found, missed = scanned
         hits.update(found)
         unread |= missed
@@ -358,7 +358,7 @@ def _present(unread: set[Path]) -> set[Path]:
     return kept
 
 
-def _batches(files: list[Path], heavy: set[Path]) -> list[list[Path]]:
+def batches(files: list[Path], heavy: set[Path]) -> list[list[Path]]:
     """The files in groups of SCAN_BATCH_FILES at most, whose names fit one scan's environment variable;
     each file of `heavy` alone in one, since a scan that runs out of time loses all it holds, and the
     files that come before it must not be lost with it."""
@@ -380,9 +380,7 @@ def _scan_batch(mark: AreaMark, files: list[Path], timeout_s: float) -> tuple[di
     if timeout_s <= 0:
         return None
     try:
-        r = subprocess.run(["bash", str(ANON_SCAN)], capture_output=True, text=True, timeout=timeout_s,
-                           env={**os.environ, "ANON_WORDS_FILE": mark.words, "ANON_SHOW_MATCH": "1",
-                                "ANON_SCAN_PATHS": "\n".join(map(str, files))})
+        r = run_scan(mark.words, files, timeout_s)
     except subprocess.TimeoutExpired:
         return None
     except OSError:
@@ -396,12 +394,24 @@ def _scan_batch(mark: AreaMark, files: list[Path], timeout_s: float) -> tuple[di
     named = {str(path): path for path in files}
     hits = _counted(r.stdout, named)
     unread = {path for line in r.stderr.splitlines() if "NOT scanned" in line
-              and (path := _named_by(line, named)) is not None}
+              and (path := named_by(line, named)) is not None}
     # a scan that failed and says no file: it judged none of them
     return hits, unread or (set() if hits else set(files))
 
 
-def _named_by(line: str, named: dict[str, Path]) -> Path | None:
+def run_scan(words: str | None, files: list[Path], timeout_s: float,
+             cwd: Path | None = None) -> subprocess.CompletedProcess:
+    """One run of the word scan over `files`, with the list `words`; with none, the list the scan picks
+    for the folder `cwd` (the one the repository there is committed with)."""
+    env = {**os.environ, "ANON_SHOW_MATCH": "1", "ANON_SCAN_PATHS": "\n".join(map(str, files))}
+    env.pop("ANON_WORDS_FILE", None)
+    if words is not None:
+        env["ANON_WORDS_FILE"] = words
+    return subprocess.run(["bash", str(ANON_SCAN)], capture_output=True, text=True, timeout=timeout_s,
+                          env=env, cwd=cwd)
+
+
+def named_by(line: str, named: dict[str, Path]) -> Path | None:
     """The file a scan's line starts with (`<file>:<place>:<text>`; a file's name may hold a colon)."""
     for at, character in enumerate(line):
         if character == ":" and line[:at] in named:
@@ -413,6 +423,6 @@ def _counted(output: str, named: dict[str, Path]) -> dict[Path, int]:
     """How many lines of the scan's output start with each file."""
     counts: dict[Path, int] = {}
     for line in output.splitlines():
-        if (path := _named_by(line, named)) is not None:
+        if (path := named_by(line, named)) is not None:
             counts[path] = counts.get(path, 0) + 1
     return counts

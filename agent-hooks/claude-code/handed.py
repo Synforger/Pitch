@@ -19,7 +19,8 @@ is judged once, by the first session to see it (`<marks folder>/handed/`), so an
 is not reported twice.
 
 The same hook also runs area_after.py for a call that left a mark before it ran: the files the
-code of a command wrote into an area's folders are held to that area's word list. And
+code of a command wrote into an area's folders are held to that area's word list. Where
+`hand-writes.txt` says `tell`, hand_after.py looks in its place, and more widely. And
 narrowed_after.py for a search the guard let run with channels left out: its result is looked at for
 them. All are told together, in one reply. What the agent has to act on blocks the reply; a look at
 an area's folders that was cut off with nothing found is only a note beside the call's result.
@@ -60,6 +61,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "_common"))
 import area_after  # noqa: E402
 import call_changes  # noqa: E402
 import guard_places  # noqa: E402
+import hand_after  # noqa: E402
+import left_outside  # noqa: E402
 import narrowed_after  # noqa: E402
 from path_forms import resolved  # noqa: E402
 
@@ -250,6 +253,15 @@ def handed_reasons(began: Callable[[], float]) -> list[str]:
             continue
         if judged_before(path, changed_ns):
             continue
+        # a file left outside where it belongs is not handed on, whatever it holds
+        if left_outside.entry(path) is not None:
+            # told once a change, under a record of its own: taken off the list, the file is still unjudged
+            told = Path(f"{path}#left-outside")
+            if not judged_before(told, changed_ns):
+                found.append(f"not sent to {name}: it was left outside the folder it belongs to; remove it, or "
+                             f"move it into the folder of the work it belongs to")
+                remember(told, changed_ns)
+            continue
         outgoing = outgoing or load(OUTGOING, "outgoing")
         try:
             why = refusal(name, path, changed_ns, copies, judged, outgoing)
@@ -276,8 +288,14 @@ def main() -> int:
     handed_began = functools.cache(lambda: call_changes.call_began(event, session, check="handed"))
     area_began = functools.cache(lambda: call_changes.call_began(event, session, check="area"))
     # the search's result first: its marks are kept even if looking at the files fails
-    reasons = narrowed_after.reasons(event, session) + handed_reasons(handed_began)
-    refused, notes = area_after.reasons(event, session, area_began)
+    reasons = narrowed_after.reasons(event, session)
+    if hand_after.active():
+        # looked at first: what it lists as left outside, handed_reasons does not hand on
+        refused, notes = hand_after.reasons(event, session)
+        reasons += handed_reasons(handed_began)
+    else:
+        reasons += handed_reasons(handed_began)
+        refused, notes = area_after.reasons(event, session, area_began)
     reasons += refused
     if reasons:
         print(json.dumps({"decision": "block", "reason": "\n\n".join(reasons + notes)}, ensure_ascii=False))
