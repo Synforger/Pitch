@@ -77,12 +77,57 @@ both() {
     printf '#!/bin/sh\necho "%s"\n' "${ACME_TEXT}" > "${W}/clean/run.sh"
     printf 'for acme\n' > "${W}/named/run.sh"
     printf '%s\n' "${ACME_TEXT}" > "${W}/doc/readme.md"
+    program "${W}/clean/tool" "a build of its own"
     for kind in clean named doc; do tar -czf "${W}/${kind}.tar.gz" -C "${W}/${kind}" .; done
     both passes clean.tar.gz
     rm -rf "${OUT:?}"/*
     both "it carries a name of a boundary" named.tar.gz
     rm -rf "${OUT:?}"/*
     both "a boundary other than the one it is handed to, on line " doc.tar.gz
+}
+
+# refused_as_documents <path>... — each is stopped for the document text in it, before and after.
+refused_as_documents() {
+    local one
+    for one in "$@"; do
+        both "a boundary other than the one it is handed to, on line " "${one}" || { echo "at: ${one}"; return 1; }
+        rm -rf "${OUT:?}"/*
+    done
+}
+
+# data <path> — a file that is text and no document, holding acme's.
+data() {
+    mkdir -p "$(dirname "$1")"
+    printf '{"label": "%s"}\n' "${ACME_TEXT}" > "$1"
+}
+
+@test "handed packed: a tar or a .gz that holds no program is read file by file, as each would be alone" {
+    data "${W}/files/data.json"
+    tar -czf "${W}/data.tar.gz" -C "${W}/files" .
+    gzip -c "${W}/files/data.json" > "${W}/data.json.gz"
+    refused_as_documents data.tar.gz data.json.gz
+    mkdir -p "${W}/binary" && printf '\0\1\2 data of its own' > "${W}/binary/run.dat"
+    tar -czf "${W}/binary.tar.gz" -C "${W}/binary" .
+    both "cannot be scanned" binary.tar.gz
+}
+
+@test "handed packed: a wheel or a bundle folder that holds no program is read file by file too" {
+    data "${W}/files/notes.rst"
+    mk_zip "${W}/notes.whl" "${W}/files"
+    data "${W}/res.bundle/data.json"
+    printf '<plist/>\n' > "${W}/res.bundle/Info.plist"
+    mk_zip "${W}/bundle.zip" "${W}"
+    refused_as_documents notes.whl res.bundle bundle.zip
+}
+
+@test "handed packed: a tar or a wheel that holds a program is one distribution" {
+    data "${W}/files/strings.json"
+    program "${W}/files/tool" "a build of its own"
+    tar -czf "${W}/dist.tar.gz" -C "${W}/files" .
+    mk_zip "${W}/dist.whl" "${W}/files"
+    both passes dist.tar.gz
+    rm -rf "${OUT:?}"/*
+    both passes dist.whl
 }
 
 @test "handed packed: a zipped app is an app, a zip inside a zip too" {
@@ -110,6 +155,14 @@ both() {
     printf '7z\274\257\47\34\0\4' > "${W}/closed/inner.7z"
     tar -czf "${W}/closed.tar.gz" -C "${W}/closed" .
     both "cannot be scanned" closed.tar.gz
+}
+
+@test "handed packed: a disk image that holds no program is compared in full" {
+    command -v hdiutil > /dev/null || skip "disk images are read with hdiutil, which only macOS has"
+    data "${W}/files/data.json"
+    hdiutil create -quiet -srcfolder "${W}/files" -fs HFS+ -format UDZO "${W}/files.dmg"
+    bash_call "cp files.dmg ${OUT}/"
+    denied "a boundary other than the one it is handed to, on line "
 }
 
 # image <name> <string> — a disk image holding an app whose program says <string>.

@@ -3018,8 +3018,9 @@ holds is refused until the line is fixed. Under such a line:
   has it judged again, which says nothing unless it holds a hit. A file carrying
   a download's quarantine mark is judged too, so another area's document moved
   straight from the downloads is seen
-- **a program or a packed file** is looked through for the names and identifier
-  shapes of other areas, not compared with their documents (see below)
+- **a program, and what comes packed with one**, is looked through for the names
+  and identifier shapes of other areas, not compared with their documents (see
+  below)
 - any other file with no text to take out is refused, whatever the session has
   read. Pictures, video and sound (`.png`,
   `.jpg`, `.heic`, `.mp4`, `.mov`, `.mp3`, `.wav` and the like) pass, and what
@@ -3048,7 +3049,12 @@ its `Info.plist`), an executable or library (Mach-O, ELF, PE, WebAssembly, told
 by its first bytes), a disk image (`.dmg`, `.iso`: mounted read-only where no
 window shows it), an installer package (`.pkg`, unpacked without running its
 scripts), a tar or a `.gz`, and a `.jar`, `.apk` or `.ipa` are handed on when
-what they hold passes this:
+what they hold passes what follows. **What holds no program is not looked through
+this way**: where a tar, a disk image, a package, a `.jar`-like archive or a
+bundle folder holds no file that opens as a program does (by its first bytes,
+never by its name), each file in it is read as it would be alone, its text held
+to the private documents in full and a file with no text refused. A `.gz` of one
+file is likewise read as that file.
 
 - every document inside (Office, PDF, Markdown, text, CSV, a web page, a SQLite
   database) is held to the private documents, the identifier shapes and the word
