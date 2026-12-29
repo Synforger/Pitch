@@ -456,11 +456,11 @@ def read_lines(path: Path) -> list[str]:
 
 # Settings an area keeps for itself (`areas/<area>/` beside the machine's own files), written by
 # the session the operator hands them to (`agent-writes.txt`): areas.txt, destinations.txt,
-# allow.txt, ignore.txt, patterns/, reads.txt and readers.txt. A line there works inside the area
-# only: a sub-area within its folders, a destination placed in it or blocked, a phrase fine to send
-# of its text, a shape of its identifiers, a folder of it that holds none of its documents, a service
+# allow.txt, ignore.txt, patterns/, reads.txt, readers.txt and senders.txt. A line there works
+# inside the area only: a sub-area within its folders, a destination placed in it or blocked, a
+# phrase fine to send of its text, a shape of its identifiers, a folder of it that holds none of its documents, a service
 # whose reading calls read inside it or an area within it, or are made only by groups of sessions
-# working in its folders. A line that would reach
+# working in its folders, as are the sends and writes of senders.txt. A line that would reach
 # outside the area is skipped and named (`--settings`), so a slip of the area's keeper stops
 # nothing else. The machine's own files come first and win.
 AREA_SETTINGS = guard_places.setting("areas")
@@ -863,37 +863,39 @@ def kept_excludes(areas: dict[str, list[Path]]) -> list[tuple[str, frozenset[str
     return out
 
 
-#: The file of an area's settings that hands reading calls to groups of sessions.
+#: The files of an area's settings that hand calls to groups of sessions: the reading calls to a
+#: service, and what sends, commits or writes.
 READERS = "readers.txt"
-#: Opens a line of READERS that names a group of sessions by the folders they work in.
+SENDERS = "senders.txt"
+#: Opens a line of those files that names a group of sessions by the folders they work in.
 GROUP = "group"
-#: A group's name, as a line of READERS lists it among others joined by commas.
+#: A group's name, as such a line lists it among others joined by commas.
 GROUP_NAME = re.compile(r"[^\s,=]+")
 
 
-def readers_kept() -> bool:
-    """Whether any area keeps a READERS: asked first, so that a machine with none pays nothing for it."""
-    return any((path := folder / READERS).exists() or path.is_symlink() for _, folder in area_folders())
+def handed_kept(name: str) -> bool:
+    """Whether any area keeps a file `name`: asked first, so that a machine with none pays nothing for it."""
+    return any((path := folder / name).exists() or path.is_symlink() for _, folder in area_folders())
 
 
-def kept_readers(areas: dict[str, list[Path]]) -> list[tuple[Path, str, tuple[tuple[str, str], ...],
-                                                            dict[str, list[Path]]]]:
+def kept_handed(name: str, areas: dict[str, list[Path]]) -> list[tuple[Path, str, tuple[tuple[str, str], ...],
+                                                                      dict[str, list[Path]]]]:
     """(file, destination pattern, conditions, {group: folders}) of the lines each area keeps in
-    `readers.txt`: the groups of sessions that may make a reading call to a service. A line is
+    `name` (READERS or SENDERS): the groups of sessions that may make such a call. A line is
     `group <name> <folder>...` (the sessions working in or below a folder of the area) or
     `<destination> <group>[,<group>...] [<argument>=<shape>]...`, the destination and the conditions
     as in `reads.txt`, the groups those of the same file. A group line with a folder outside the area,
     a line catching every destination, or a line that does not read is skipped and named. A line
     whose destination and conditions read and whose groups do not is named and kept with no group:
     nobody is let in by it, so a slip does not open it to everyone. OSError or UnicodeDecodeError
-    for a `readers.txt` that is there and cannot be read."""
+    for a file that is there and cannot be read."""
     for _, folder in area_folders():
-        path = folder / READERS
+        path = folder / name
         if (path.exists() or path.is_symlink()) and not path.is_file():
             raise OSError(f"{path} is not a file")
     groups: dict[Path, dict[str, list[Path]]] = {}
     handed: list[tuple[Path, str, list[str]]] = []      # (file, line, its words) of the destination lines
-    for owner, path, line in kept_lines(READERS, areas):
+    for owner, path, line in kept_lines(name, areas):
         words = line.split("#", 1)[0].split()
         if words[0] != GROUP:
             handed.append((path, line, words))
@@ -1021,7 +1023,8 @@ def skipped_settings() -> list[str]:
     kept_destinations(areas)
     kept_reads(areas)
     kept_excludes(areas)
-    kept_readers(areas)
+    kept_handed(READERS, areas)
+    kept_handed(SENDERS, areas)
     kept_roles(areas)
     outward_roles(areas)
     for name in areas:

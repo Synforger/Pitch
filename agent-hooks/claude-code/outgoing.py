@@ -123,7 +123,7 @@ import placed_copies  # noqa: E402
 import sent_programs  # noqa: E402
 from programs import registry  # noqa: E402
 from command_folder import CommandFolder  # noqa: E402
-from service_reads import rclone_reads  # noqa: E402
+from service_reads import rclone_reads, rclone_writes  # noqa: E402
 from path_forms import resolved  # noqa: E402
 from shell_commands import NESTED, expands, globs, simple_commands  # noqa: E402
 from shell_lines import with_line_breaks  # noqa: E402
@@ -492,6 +492,7 @@ class Send(NamedTuple):
     # its path words, or what code hands to the addresses it calls, with the files it hands them.
     spoken: str | None = None
     spoken_opens: tuple[Path, ...] | None = None
+    held_only: bool = False              # named for the senders.txt lines alone: no send of its own to judge
 
 
 @functools.lru_cache(maxsize=None)
@@ -1768,6 +1769,14 @@ def rclone_read_sends(words: list[str]) -> list[Send]:
             for remote, arguments in rclone_reads.reads(words)]
 
 
+def rclone_write_sends(words: list[str], values: dict[str, str]) -> list[Send]:
+    """rclone: what it changes on a remote (service_reads.rclone_writes), a variable the line set written
+    out, for the senders.txt lines alone (`held_only`): the send itself is bucket_sends'."""
+    written = [destination_words.filled(word, values) for word in words]
+    return [Send(f"rclone:{remote}", "", [], arguments=arguments, held_only=True)
+            for remote, arguments in rclone_writes.writes(written)]
+
+
 def socat_sends(words: list[str]) -> list[Send]:
     """socat relays whatever it reads to a network address: its payload cannot be named."""
     hosts = [m.group(2) for w in words[1:] if (m := SOCKET_ADDRESS.match(w))]
@@ -2119,7 +2128,7 @@ def other_sends(command: str, cwd: str | CommandFolder, send_scan: Path) -> list
         elif tool in ("aws", "gcloud", "gsutil", "rclone"):
             out += bucket_sends(tool, words, stdin, folder, send_scan)
             if tool == "rclone":
-                out += rclone_read_sends(words)
+                out += rclone_read_sends(words) + rclone_write_sends(words, values)
         elif tool == "socat":
             out += socat_sends(words)
         elif tool in ("websocat", "wscat"):
@@ -2396,7 +2405,7 @@ def check(tool: str, args: dict, cwd: str, send_scan: Path,
                                                         lambda path: file_text(path, send_scan), held_unread)):
         return why
     for send in sends(tool, args, cwd, send_scan, tabs):
-        if why := refusal(send):
+        if not send.held_only and (why := refusal(send)):
             return why + (f"\n  ({send.because})" if send.because else "")
     return None
 

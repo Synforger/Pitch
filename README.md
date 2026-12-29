@@ -458,7 +458,7 @@ folder is (see *Agent entry guard*).
 #### Settings an area keeps for itself
 
 An area can keep its own `areas.txt`, `destinations.txt`, `routes.txt`, `allow.txt`, `ignore.txt`,
-`patterns/`, `reads.txt` and `readers.txt` in `~/.config/guard/areas/<area>/`, so whoever decides the area's
+`patterns/`, `reads.txt`, `readers.txt` and `senders.txt` in `~/.config/guard/areas/<area>/`, so whoever decides the area's
 boundaries writes them without touching the machine's files. A line there works
 inside the area only:
 
@@ -473,7 +473,8 @@ inside the area only:
 | `roles.txt` | `<role> <folder> [outside]`: the name the session working in a folder inside the area goes by (below) | a folder outside it, a line that is not two words and `outside`, an `outside` name that names an area or holds a listed word |
 | `reads.txt` | a service whose reading calls read inside the area or an area within it; an `exclude` line, how a search is narrowed to leave them out (below) | an area outside it, a pattern that catches every destination, a line that is not `<destination> <area> [<argument>=<shape>]...` or `<destination> exclude <argument>=<term>` |
 | `readers.txt` | which groups of sessions may make a reading call to a service; a group is the folders of the area its sessions work in (below) | a group folder outside the area, a catch-all pattern, a line that does not read; a line whose groups alone do not read lets nobody in |
-| `lists/<list>.drive` | a list of Drive files that a `reads.txt` or `readers.txt` line of the same area names with `<argument>=@<list>` (below); with a `guests` line, `domains.txt` and `people.txt` beside it say who the company's people are | — (a list that is missing or broken refuses the calls it would have judged) |
+| `senders.txt` | which groups of sessions may send, commit, push, upload or write to a destination (below), with the groups of `readers.txt` | what `readers.txt` does not read |
+| `lists/<list>.drive` | a list of Drive files that a `reads.txt`, `readers.txt` or `senders.txt` line of the same area names with `<argument>=@<list>` (below); with a `guests` line, `domains.txt` and `people.txt` beside it say who the company's people are | — (a list that is missing or broken refuses the calls it would have judged) |
 
 `reads.txt` places what a service holds inside an area, so a session that may not
 read there is refused a reading call to the service before it runs, as it is a
@@ -608,6 +609,46 @@ rclone:<remote>              research,gatherer  path=<remote>:lab/*
 - The refusal names the groups that may read, and the role `roles.txt` keeps for a
   folder of those groups. A group's name is read by sessions it refuses: name it by
   what its sessions do (one that holds the name of an area is left out).
+
+`senders.txt` is the same for what goes out and what changes: the destinations
+some sessions of an area send, commit and write to, kept from the others. It only
+refuses a call before it runs, opens nothing that `destinations.txt` or a mark
+keeps closed, and leaves what no line names as it was.
+
+```
+# areas/company/senders.txt
+group  gatherer   ~/org/hub
+group  builders   ~/org/research  ~/org/lab
+mcp__*Slack*__*                 gatherer            # send, draft and edit; reading calls are readers.txt's
+repo:<owner>/*                  builders            # commit and push
+repo:~/org/notes                gatherer            # a repository with no remote, by its folder
+file:~/org/shared/minutes/*     gatherer            # write, copy into and remove
+rclone:<remote>                 builders,gatherer   root=<folder id> path=<remote>:lab/*
+```
+
+Groups, conditions, `@<list>`, lines that do not read, the refusal and the
+sessions that are held (those with a work folder) are as in `readers.txt`. A line
+meets:
+
+- a call of a tool that does not only read, a draft among them, named as the send
+  guard names it (an MCP tool, `browser:<host>`), and a `curl` with a body, `ssh`
+  or `scp` as `host:<host>`;
+- `repo:<owner>/<name>`: a `git commit` in a clone with a GitHub remote of that
+  name and a `git push` to it, also by `git -C`, in a script and in the command
+  lines code runs (`subprocess.run`, `os.system`). A sending `gh` call is not held;
+- `repo:<folder>`: a commit or a push in the repository whose root is that folder.
+  The innermost repository counts, so one below it is not held, and a linked
+  worktree counts as the repository it belongs to;
+- `file:<path>`: a write by a file tool or a command, a copy into it, a move and a
+  removal, of a folder above it too. A `file:` line of `destinations.txt` that ends
+  with `copies` changes nothing here. The guard's own settings are not held by it;
+- `rclone:<remote>`: what an `rclone` command changes there (`copy`, `sync`,
+  `move`, `rcat`, `delete`, `purge`, `mkdir` ...), `path` the whole
+  `<remote>:<path>` word, closed with a `/` where the command writes into that
+  folder or empties it. A copy from the remote to this machine is not held.
+
+A path that code puts together as it runs, and what is written through an
+`rclone mount`, are not seen.
 
 `roles.txt` names the sessions of an area by what they do, so another session
 of the area can address one without learning where it works:
