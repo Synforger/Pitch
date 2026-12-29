@@ -364,3 +364,27 @@ leaves() {
     reads same "${A}/memo.md"
     read_file same "${left}"; passed
 }
+
+# A company's word list may hold a name an agent's folder carries. `stop` reads a command's line for those words
+# before a write into the company's folders; `tell` judges words where they leave, so the line is not read.
+@test "hand-writes: tell does not hold a write into a company folder to a word the line's paths carry" {
+    local agent="${H}/agent/tiers/zzcodename"
+    mkdir -p "${agent}"
+    printf 'page\n' > "${agent}/page.md"
+    printf 'zzcodename\n' > "$(dirname "${ANON_TRUTH_PATH}")/company.txt"
+    local commands=(
+        "cp ${agent}/page.md ${COMMON}/page.md"
+        "cd ${agent} && echo ok > ${COMMON}/note.md"
+        "python3 -c 'print(1)' --out ${agent}/r.txt > ${COMMON}/log.txt"
+    )
+    local command
+    mode tell
+    for command in "${commands[@]}"; do
+        shell s1 "${command}"
+        passed || { echo "refused under tell: ${command}: ${output}"; return 1; }
+    done
+    # the sample does meet the word list: `stop` refuses the one that names the folder as an output
+    mode stop
+    shell s1 "${commands[2]}"
+    [[ "${output}" == *'"deny"'* ]] || { echo "passed under stop: ${output}"; return 1; }
+}
