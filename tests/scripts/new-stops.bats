@@ -60,6 +60,11 @@ fill_records() {
     { call 5 "echo STOPME one"; echo 'not json'; printf '{"type":"user"}\n'; } > "${R}/b.jsonl"
 }
 
+# mode_of <path>...: the permission bits of each path, on Linux (-c) and on macOS (-f)
+mode_of() {
+    stat -c %a "$@" 2>/dev/null || stat -f %Lp "$@"
+}
+
 @test "new-stops: a refusal of no kind of its own is told by its words, the handoff folder before what was read" {
     run python3 - "${GUARD_ROOT}/scripts/_internal" <<'PY'
 import sys
@@ -424,7 +429,7 @@ swapped_for_itself() {
     COUNT_PID=$!
     for index in $(seq 1 100); do ls -d "${T}/tmp"/new-stops-private-*/cache-1 > /dev/null 2>&1 && break; sleep 0.1; done
     ls -d "${T}/tmp"/new-stops-private-*/cache-1
-    [ "$(stat -f %Lp "${T}/tmp"/new-stops-private-*)" = "700" ]
+    [ "$(mode_of "${T}/tmp"/new-stops-private-*)" = "700" ]
     sleep 1
     kill -TERM "${COUNT_PID}"
     local status=0
@@ -672,9 +677,9 @@ asked() { [ "$(judged one)" -eq "$1" ] && [ "$(judged "${3:-two}")" -eq "$2" ]; 
 @test "new-stops: what is kept holds verdicts and kinds alone, in a folder and files only the owner reads" {
     kept_versions
     counted
-    [ "$(stat -f %Lp "${KEPT}")" = "700" ]
+    [ "$(mode_of "${KEPT}")" = "700" ]
     [ "$(ls "${KEPT}" | wc -l)" -eq 6 ]
-    [ "$(stat -f %Lp "${KEPT}"/*.json | sort -u)" = "600" ]
+    [ "$(mode_of "${KEPT}"/*.json | sort -u)" = "600" ]
     run python3 -c 'import json, pathlib, sys
 print(sorted({word for file in pathlib.Path(sys.argv[1]).iterdir() for row in json.loads(file.read_text()) for word in row}))' "${KEPT}"
     [ "${output}" = "['', 'area', 'pass', 'stop']" ]
