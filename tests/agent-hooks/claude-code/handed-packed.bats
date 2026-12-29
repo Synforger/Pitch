@@ -73,6 +73,17 @@ both() {
     both "a boundary other than the one it is handed to, on line " doc.tar.gz
 }
 
+@test "handed packed: a zipped app is an app, a zip inside a zip too" {
+    app "${W}/code/App.app" "a build of its own"
+    printf '{"label": "%s"}\n' "${ACME_TEXT}" > "${W}/code/App.app/Contents/Resources/strings.json"
+    mk_zip "${W}/inner.zip" "${W}/code"
+    both passes inner.zip
+    rm -rf "${OUT:?}"/*
+    mkdir -p "${W}/outer" && cp "${W}/inner.zip" "${W}/outer/"
+    mk_zip "${W}/outer.zip" "${W}/outer"
+    both passes outer.zip
+}
+
 @test "handed packed: a zip of a program is one distribution, and a format that cannot be opened stays refused" {
     mkdir -p "${W}/dist" "${W}/closed"
     program "${W}/dist/run.exe" "a build of its own"

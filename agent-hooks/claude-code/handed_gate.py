@@ -24,13 +24,13 @@ SECRET_SCAN_TIMEOUT_S = 120
 CHUNK_BYTES = 4 << 20
 # What a chunk shares with the next, so that no name is cut in two.
 OVERLAP_BYTES = 4096
-# The programs and packed files looked through before a copy and after a call: what takes about a
-# third of the time a hook is given. hand-over has no limit.
+# The programs and packed files looked through before a copy and after a call: about 20 s at the
+# 29 MB/s measured (7 GB in 244 s), and as much again where keys are looked for. hand-over has no limit.
 PACKED_BYTES = 512 << 20
-# The text of one comparison with the documents (about 4s a MB, stopped at 120s), and of one look for keys.
 # The strings of a program that are looked at for keys: no key with a shape to know it by is shorter.
 # Leaving the shorter ones out halves what the scanner reads.
 KEY_LINE = re.compile(rb"[^\n]{12,}")
+# The text of one comparison with the documents (about 4s a MB, stopped at 120s), and of one look for keys.
 TEXT_BATCH_BYTES = 4 << 20
 KEY_BATCH_BYTES = 8 << 20
 # How many files with a hit a refusal names; it counts the rest.

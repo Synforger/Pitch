@@ -853,7 +853,7 @@ def read_zip(source, corpus, inside: str, depth: int, seen: dict, texts: list[st
         if seen["members"] > seen["limits"].members:
             raise OverLimit(f"of more than {ZIP_MEMBERS} files")
         opened_within(infos, seen)
-        bundles = seen["gate"] and packaged_within([info.filename for info in infos])
+        bundles = seen["gate"] and packaged_within([member_names(info)[:2][-1] for info in infos])
         outside, kept = beside_entries(archive)
         if outside:
             seen["whole"] = OUTSIDE_ZIP
@@ -878,7 +878,8 @@ def read_zip(source, corpus, inside: str, depth: int, seen: dict, texts: list[st
                     unread.append(Unread(name, "a folder that holds bytes", False))
                     continue
             else:
-                packaged = bool(bundles) and (bundles.distributed or name.startswith(bundles.folders))
+                packaged = bool(bundles) and (bundles.distributed
+                                              or name.removeprefix(inside).startswith(bundles.folders))
                 if not read_member(archive, info, name, corpus, depth, seen, texts, unread,
                                    packaged=packaged or seen["packaged"]):
                     continue
