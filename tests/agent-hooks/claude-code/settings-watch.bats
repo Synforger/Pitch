@@ -26,14 +26,19 @@ setup() {
     printf '%s\n' "${OWNER}" > "${GUARD_CONFIG_DIR}/guard-owners.txt"
     printf 'client value\n' > "${ACME}/memo.md"
     printf 'import sys\nfor path in sys.argv[1:]:\n    open(path, "a").write("# x\\n")\n' > "${OUT}/fix.py"
-    settled
 }
 
-# settled — what was written until now lies before a call of which no start is kept: its duration and a second back.
-settled() { sleep 1.5; }
-
-# began — a call starts now.
-began() { sleep 0.2; CALL_STARTED="$(python3 -c 'import time; print(time.time())')"; }
+# began [session] [command] — a call starts now: the entry guard lets it run and keeps its start, so the check after it
+# sees the call's writes however late a full machine starts that check.
+began() {
+    local event
+    sleep 0.2
+    event="$(jq -n --arg x "${2:-make}" --arg s "${1:-s1}" --arg c "${OUT}" \
+        '{session_id: $s, tool_name: "Bash", tool_input: {command: $x}, cwd: $c, tool_use_id: "toolu_1", hook_event_name: "PreToolUse"}')"
+    run hook_entry "${HOOK}" <<< "${event}"
+    [ "${status}" -eq 0 ] && [ -z "${output}" ] || { echo "stopped before the call: ${2:-make}: ${output}"; return 1; }
+    CALL_STARTED="$(python3 -c 'import time; print(time.time())')"
+}
 # ended [tool] [input json] [session] — the check after the call that `began`.
 ended() {
     local event ms
@@ -45,12 +50,7 @@ ended() {
 }
 # calls <command> [session] — the whole of one call: the entry guard lets it run, it runs, and the check after it.
 calls() {
-    local event
-    began
-    event="$(jq -n --arg x "$1" --arg s "${2:-s1}" --arg c "${OUT}" \
-        '{session_id: $s, tool_name: "Bash", tool_input: {command: $x}, cwd: $c, tool_use_id: "toolu_1", hook_event_name: "PreToolUse"}')"
-    run hook_entry "${HOOK}" <<< "${event}"
-    [ "${status}" -eq 0 ] && [ -z "${output}" ] || { echo "stopped before the call: $1: ${output}"; return 1; }
+    began "${2:-s1}" "$1" || return 1
     (cd "${OUT}" && bash -c "$1") || return 1
     ended Bash "$(jq -n --arg x "$1" '{command: $x}')" "${2:-s1}"
 }
@@ -88,7 +88,6 @@ forms() {
 
 @test "settings watch: a setting taken away is told by the folder it was in" {
     printf 'x\n' > "${GUARD_CONFIG_DIR}/allow.txt"
-    settled
     printf 'import os, sys\nos.remove(sys.argv[1])\n' > "${OUT}/drop.py"
     calls "F=${GUARD_CONFIG_DIR}/allow.txt; python3 drop.py \"\$F\""
     told "${GUARD_CONFIG_DIR}"
@@ -108,7 +107,7 @@ forms() {
     local others
     began
     others="${CALL_STARTED}"
-    began
+    began owner
     printf '# by the guard tab\n' >> "${AREAS_FILE}"
     GUARD_WORK_FOLDER="${OWNER}" ended Bash '{"command": "make"}' owner
     silent
@@ -140,7 +139,6 @@ forms() {
 
 @test "settings watch: what the weekly audit writes is not looked at" {
     mkdir -p "${GUARD_CONFIG_DIR}/audit/known"
-    settled
     began
     printf 'seen\n' > "${GUARD_CONFIG_DIR}/audit/known/x.known"
     ended
@@ -158,4 +156,11 @@ forms() {
     CALL_STARTED="$(python3 -c 'import time; print(time.time() - 0.1)')"    # the call took a tenth of a second
     ended
     told "${AREAS_FILE}"
+}
+
+@test "settings watch: a call of which no start is kept is taken back its duration" {
+    printf '# by the call\n' >> "${AREAS_FILE}"
+    CALL_STARTED="$(python3 -c 'import time; print(time.time() - 60)')"    # the call took a minute
+    ended
+    [[ "${output}" == *'"decision": "block"'*"${AREAS_FILE}"* ]] || { echo "not told of ${AREAS_FILE}: ${output}"; return 1; }
 }
