@@ -82,7 +82,7 @@ class _Step(NamedTuple):
 
 
 class Untold(str):
-    """A text of the line part of which the shell fills in as it runs, with what the line does not hold (`$(cat key)`).
+    """A text of the line part of which the shell fills in as it runs (`$X`, `$(cat key)`).
     It reads as the line writes it: what runs it as code reads the lines around that part, and what is sent is not told."""
 
 
@@ -246,9 +246,9 @@ def _filled(word: str, values: dict[str, str]) -> str | None:
 
 def _written_out(text: str, values: dict[str, str]) -> str:
     """A text the shell fills in with each variable `values` holds written out: one the line set to a literal. An
-    escaped `$`, a variable the line does not set and a substitution stand as written, and one of the last two makes
-    the text Untold."""
-    left = FILLED_IN.sub(lambda m: m[0] if (m[1] or m[2]) and (m[1] or m[2]) not in values else "", text)
+    escaped `$`, a variable the line does not set and a substitution stand as written. Any variable or substitution
+    makes the text Untold: an assignment may not have run (`[ -n "$T" ] || T=none`), and `read` may have set it since."""
+    left = FILLED_IN.sub(lambda m: m[0] if m[1] or m[2] else "", text)
     out = FILLED_IN.sub(lambda m: values.get(m[1] or m[2], m[0]) if m[1] or m[2] else m[0], text)
     return Untold(out) if FILLS.search(left) else out
 
@@ -264,12 +264,20 @@ def _printed(program: str, args: list[Word], fed: list[str] | None, values: dict
     """The texts a command prints on its standard output when the line holds them, else None."""
     words = [_filled(word, values) for word in args]
     if program == "echo":
-        return None if None in words else _echoed([str(w) for w in words])
+        return None if None in words else _marked(_echoed([str(w) for w in words]), args)
     if program == "printf":
-        return None if None in words or not words else _formatted(str(words[0]), [str(w) for w in words[1:]])
+        if None in words or not words:
+            return None
+        return _marked(_formatted(str(words[0]), [str(w) for w in words[1:]]), args)
     if program == "tee" or (program == "cat" and not [a for a in args if a != "-"]):
         return fed
     return None
+
+
+def _marked(printed: list[str] | None, args: list[Word]) -> list[str] | None:
+    """The texts, Untold where a word they are printed from holds a variable, as `_written_out` marks a body."""
+    filled = any(word.expands and VARIABLE.search(word) for word in args)
+    return [Untold(text) for text in printed] if printed and filled else printed
 
 
 def _catted(program: str, args: list[Word], place: _Place, values: dict[str, str]) -> list[str]:

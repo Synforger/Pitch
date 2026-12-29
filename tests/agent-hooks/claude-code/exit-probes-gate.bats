@@ -10,11 +10,17 @@ setup_gate() { demo_machine; recorders; }
 
 @test "gate: a variable, a substitution and an input made as the line runs go with what they came to" {
     setup_gate
-    at_gate read "T=/srv/run; ssh demo \"ls \$T\"" && sent "ssh [demo] [ls /srv/run]"
-    at_gate read "for f in a.cpp b.cpp; do D=\$(basename \$f .cpp); ssh demo \"cat > \$D\" < \$f; done" && sent "[cat > b]" && sent "int main"
-    at_gate read "T=/srv; tr a-z a-z < a.cpp | ssh demo \"cat > \$T/a\"" && sent "int main"
-    at_gate read $'T=/srv\nssh demo <<E\nls $T\nE' && sent "ls /srv"
-    at_gate read "f() { ssh demo \"ls \$1\"; }; f /srv" && sent "[ls /srv]"
+    at_gate read "T=/srv/run; ssh demo \"ls \$T\""
+    sent "ssh [demo] [ls /srv/run]"
+    at_gate read "for f in a.cpp b.cpp; do D=\$(basename \$f .cpp); ssh demo \"cat > \$D\" < \$f; done"
+    sent "[cat > b]"
+    sent "int main"
+    at_gate read "T=/srv; tr a-z a-z < a.cpp | ssh demo \"cat > \$T/a\""
+    sent "int main"
+    at_gate read $'T=/srv\nssh demo <<E\nls $T\nE'
+    sent "ls /srv"
+    at_gate read "f() { ssh demo \"ls \$1\"; }; f /srv"
+    sent "[ls /srv]"
 }
 
 @test "gate: what they came to is judged as if it were typed" {
@@ -31,9 +37,11 @@ setup_gate() { demo_machine; recorders; }
     RECORDER_ENDS=7 at_gate read "T=/srv; ssh demo \"ls \$T\""
     [ "${status}" -eq 7 ]
     mkdir -p "${REPO}/sub" && printf 'inner words\n' > "${REPO}/sub/x"
-    at_gate read "D=sub; cd \$D; T=x; scp \$T demo:/tmp/" && sent "inner words"
+    at_gate read "D=sub; cd \$D; T=x; scp \$T demo:/tmp/"
+    sent "inner words"
     at_gate fresh "T=\$(cat ${KEYS}/token); ssh demo \"echo \$T\"; echo on it goes"
-    [ "${status}" -ne 0 ] && [[ "${output}" != *"on it goes"* ]]
+    [ "${status}" -ne 0 ]
+    [[ "${output}" != *"on it goes"* ]]
 }
 
 @test "gate: nothing the line sets changes how it is judged" {
@@ -48,7 +56,8 @@ setup_gate() { demo_machine; recorders; }
     setup_gate
     export DB_PASSWORD=plain-looking-words
     kept_from fresh "ssh demo \"echo \$DB_PASSWORD\"" "printenv DB_PASSWORD | ssh demo 'cat > n'"
-    command_from fresh "T=\$(security find-generic-password -w x); ssh demo \"echo \$T\"" && denied
+    command_from fresh "T=\$(security find-generic-password -w x); ssh demo \"echo \$T\""
+    denied
 }
 
 @test "gate: a program that is not typed plainly, or starts elsewhere, is refused as before" {
@@ -76,11 +85,16 @@ setup_gate() { demo_machine; recorders; }
 @test "gate: an ssh told to leave its input alone leaves it to the loop, and the path of a key is no secret" {
     setup_gate
     printf 'one\ntwo\nthree\n' > "${REPO}/names"
-    at_gate read "while read -r n; do ssh -Tn -p 22 demo \"ls \$n\"; done < names" && sent "[ls one]" && sent "[ls two]" && sent "[ls three]"
-    at_gate read "while read -r n; do scp a.cpp \"demo:/srv/\$n\"; done < names" && sent "[demo:/srv/three]"
+    at_gate read "while read -r n; do ssh -Tn -p 22 demo \"ls \$n\"; done < names"
+    sent "[ls one]"
+    sent "[ls two]"
+    sent "[ls three]"
+    at_gate read "while read -r n; do scp a.cpp \"demo:/srv/\$n\"; done < names"
+    sent "[demo:/srv/three]"
     printf 'x\n' > "${H}/id_key"
     export SSH_KEY="${H}/id_key"
-    at_gate read "T=x; ssh -i \"\$SSH_KEY\" demo \"ls \$T\"" && sent "[ls x]"
+    at_gate read "T=x; ssh -i \"\$SSH_KEY\" demo \"ls \$T\""
+    sent "[ls x]"
 }
 
 # script <name> <text> — a shell script in the folder the commands are typed in.
@@ -90,8 +104,12 @@ script() { printf '%s\n' "$2" > "${REPO}/$1"; }
     setup_gate
     script one.sh $'#!/bin/bash\nset -euo pipefail\nD="$(cd "$(dirname "$0")" && pwd)"\nssh "$1" "cat > /srv/$2" < "$D/$2"'
     script many.sh $'die() { echo "$1" >&2; exit 1; }\nfor f in "$@"; do scp "$f" "demo:/srv/$(basename "$f")" || die "$f"; done'
-    at_gate read "bash one.sh demo a.cpp" && sent "ssh [demo] [cat > /srv/a.cpp]" && sent "int main"
-    at_gate read "F=a.cpp; bash many.sh \"\$F\" b.cpp" && sent "scp [b.cpp] [demo:/srv/b.cpp]" && sent "scp [a.cpp]"
+    at_gate read "bash one.sh demo a.cpp"
+    sent "ssh [demo] [cat > /srv/a.cpp]"
+    sent "int main"
+    at_gate read "F=a.cpp; bash many.sh \"\$F\" b.cpp"
+    sent "scp [b.cpp] [demo:/srv/b.cpp]"
+    sent "scp [a.cpp]"
 }
 
 @test "gate: ... and is judged as it goes, in a script the script runs too" {
@@ -139,7 +157,8 @@ after() {
     [[ "${output}" == *"ran without"* ]] || { echo "not told: ${output}"; return 1; }
     after "${typed}"                                    # once
     [[ "${output}" != *"ran without"* ]]
-    at_gate fresh "${typed}" && sent "[ls /srv]"        # the gate ran, whatever the call shows
+    at_gate fresh "${typed}"
+    sent "[ls /srv]"        # the gate ran, whatever the call shows
     after "${typed}"
     passed
     command_from fresh "false && T=/srv; false && ssh demo \"ls \$T\""      # it did not reach the send
@@ -173,7 +192,8 @@ after() {
         command_from fresh "${line}"
         denied || { echo "not refused: ${line} :: ${output}"; return 1; }
     done
-    at_gate read "D=/srv; grep main a.cpp | sort | ssh demo \"cat > \$D/n\"" && sent "int main"
+    at_gate read "D=/srv; grep main a.cpp | sort | ssh demo \"cat > \$D/n\""
+    sent "int main"
 }
 
 @test "gate: what travels beside the command, or is a secret of the environment by its form, is stopped" {
@@ -181,13 +201,15 @@ after() {
     export DATABASE_URL=postgres://u:plainhorsebattery@db/x KEYBOARD_LAYOUT=com.apple.keylayout.US SSH_KEY="${H}/none/id_x"
     kept_from fresh "ssh -o SetEnv=X=\"\$(cat ${KEYS}/token)\" demo \"echo \$(date +%Y)\"" \
         "LC_X=\"\$(cat ${KEYS}/token)\" ssh demo \"echo \$(date +%Y)\"" "ssh demo \"echo \$DATABASE_URL\""
-    at_gate read "ssh -i \"\$SSH_KEY\" demo \"echo com.apple.keylayout.US \$(date +%Y)\"" && sent "keylayout"
+    at_gate read "ssh -i \"\$SSH_KEY\" demo \"echo com.apple.keylayout.US \$(date +%Y)\""
+    sent "keylayout"
 }
 
 @test "gate: a file a variable names is judged as that file, at a place no line names too" {
     setup_gate
     kept_from fresh "F=\$(echo ${CASE}/received/notes.md); ssh ${OTHER_HOST} \"cat > n-\$(date +%Y)\" < \$F"
-    at_gate fresh "F=\$(echo a.cpp); ssh ${OTHER_HOST} \"cat > n-\$(date +%Y)\" < \$F" && sent "int main"
+    at_gate fresh "F=\$(echo a.cpp); ssh ${OTHER_HOST} \"cat > n-\$(date +%Y)\" < \$F"
+    sent "int main"
     command_from fresh "gzip -cn a.cpp | ssh ${OTHER_HOST} \"cat > n-\$(date +%Y)\""      # no gate fits, and nothing stopped it before
     passed
 }
@@ -195,12 +217,15 @@ after() {
 @test "gate: -n behind the machine's name leaves the input to the loop too" {
     setup_gate
     printf 'one\ntwo\nthree\n' > "${REPO}/names"
-    at_gate read "while read -r n; do ssh demo -n \"ls \$n\"; done < names" && sent "[ls two]" && sent "[ls three]"
+    at_gate read "while read -r n; do ssh demo -n \"ls \$n\"; done < names"
+    sent "[ls two]"
+    sent "[ls three]"
 }
 
 @test "gate: a machine named by a variable is the one the shell names, not the one the line reads as" {
     setup_gate
-    at_gate read "M=demo; ssh \$M 'cat > n' < ${CASE}/received/notes.md" && sent "ssh [demo] [cat > n]"
+    at_gate read "M=demo; ssh \$M 'cat > n' < ${CASE}/received/notes.md"
+    sent "ssh [demo] [cat > n]"
     kept_from read "T=demo; N=T; read -r \$N <<< ${NAMED_HOST}; ssh \$T 'cat > n' < ${CASE}/received/notes.md"
 }
 
@@ -221,9 +246,12 @@ after() {
 @test "gate: a file named from \$HOME or \$PWD, or by a value built from them, is sent" {
     setup_gate
     cp "${REPO}/a.cpp" "${H}/plain.cpp"
-    at_gate read "scp \"\$HOME/plain.cpp\" ${NAMED_HOST}:/tmp/" && sent "int main"
-    at_gate read "D=\$HOME; scp \"\$D/plain.cpp\" ${NAMED_HOST}:/tmp/" && sent "int main"
-    at_gate read "D=\$PWD; scp \"\$D/a.cpp\" ${NAMED_HOST}:/tmp/" && sent "int main"
+    at_gate read "scp \"\$HOME/plain.cpp\" ${NAMED_HOST}:/tmp/"
+    sent "int main"
+    at_gate read "D=\$HOME; scp \"\$D/plain.cpp\" ${NAMED_HOST}:/tmp/"
+    sent "int main"
+    at_gate read "D=\$PWD; scp \"\$D/a.cpp\" ${NAMED_HOST}:/tmp/"
+    sent "int main"
 }
 
 @test "gate: a loop over words written out needs no gate where nothing in the line can set its name" {
@@ -241,12 +269,32 @@ after() {
         "cat > n.txt <<E${nl}\$(cat ${KEYS}/token)${nl}E${nl}cat n.txt | ssh demo 'cat > n'"
 }
 
-@test "gate: ... from a here-string too, where the file was there, and the text of the line alone needs no gate" {
+@test "gate: ... from a here-string too, where the file was there, and a plain text goes with what the shell filled in" {
     setup_gate
     local nl=$'\n'
     kept_from fresh "T=\$(cat ${KEYS}/token); cat <<< \"\$T\" > a.cpp; ssh demo 'cat > n' < a.cpp"
-    command_from fresh "X=main${nl}cat > n.txt <<E${nl}int \$X costs \\\$5${nl}E${nl}ssh demo 'cat > n' < n.txt"
+    at_gate fresh "X=main${nl}cat > n.txt <<E${nl}int \$X costs \\\$5${nl}E${nl}ssh demo 'cat > n' < n.txt"
+    sent "int main costs \$5"
+    at_gate fresh "V=1.2; echo \"version \$V\" > v.txt; ssh demo 'cat > n' < v.txt"
+    sent "version 1.2"
+    command_from fresh "echo 'costs \$V' > v.txt; ssh demo 'cat > n' < v.txt"
     passed
+}
+
+@test "gate: a variable in a text the line writes is not told by an assignment that may not have run" {
+    setup_gate
+    local nl=$'\n' key="T=\$(cat ${KEYS}/token)" send="ssh demo 'cat > n' < n.txt"
+    kept_from fresh "${key}; [ -n \"\$T\" ] || T=none; echo \"\$T\" > n.txt; ${send}" \
+        "${key}; false && T=ok; printf '%s\\n' \"\$T\" | tee n.txt > /dev/null; ${send}" \
+        "${key}; T=ok | cat${nl}cat > n.txt <<E${nl}\$T${nl}E${nl}${send}"
+}
+
+@test "gate: ... nor by one a command after it writes over" {
+    setup_gate
+    local nl=$'\n' send="ssh demo 'cat > n' < n.txt"
+    kept_from fresh "T=ok; read -r T < ${KEYS}/token; cat <<< \"\$T\" > n.txt; ${send}" \
+        "T=ok; read -r T <<< \"\$(cat ${KEYS}/token)\"${nl}cat > n.txt <<E${nl}\$T${nl}E${nl}${send}" \
+        "T=ok; printf -v T '%s' \"\$(cat ${KEYS}/token)\"; { echo a; echo \"\$T\"; } > n.txt; ${send}"
 }
 
 @test "gate: a file the line writes before it is copied is judged as the copy finds it" {
