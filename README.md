@@ -3139,9 +3139,10 @@ remote. So the look does not rest on the guard having read the command right.
 Before the call, `hand_after.expect` keeps the names of the files that stand where that look will read: in a
 repository those git does not call clean (untracked and added ones among them), in a folder that is no
 repository and in a repository nested in one, its files. A program that replaces a file by renaming another over
-it gives it a new creation time, and this list is what says the file was there. A folder that cannot be listed
-(git gives no answer, or the walk runs out of time) counts every file below it as there. A file git ignores is
-listed only where the guard named the file itself.
+it gives it a new creation time, and this list is what says the file was there. The walks of one call take
+0.05 s together at most (`GUARD_HAND_LIST_LIMIT_S`). Where the list says nothing of a file, it counts as there:
+below a folder that could not be listed (git gives no answer, or the walk ran out of time), and where git ignores
+the file. The one exception is a path the guard named itself where no file was: what is made there is the call's.
 
 A call that may go on after it returns (a command the tool runs in the background or that holds `&`, `nohup` or
 `setsid`, a Monitor watch) leaves those places with its session, the newest 64, and every later look reads them

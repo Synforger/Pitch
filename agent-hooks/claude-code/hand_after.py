@@ -31,7 +31,9 @@ A file is this session's to remove only where one of its calls made it: it was c
 path held no file before (as `expect` saw it, or a commit made earlier), and every change since lies in a call of
 the session. Of any other file the session is told to put back what it changed, not to remove it. A program that
 replaces a file by renaming another over it gives it a new creation time, so `expect` lists what stands where
-the look will read, and not only the places the call names.
+the look will read, and not only the places the call names. Where that list says nothing of a file (git
+ignores it, or its folder could not be listed), it counts as there, unless the guard named that very path and
+no file was at it.
 
 The session is told once of each content of a file, with the path, the lines and the kinds, never a word, a text,
 a key or a boundary's name. Nothing is moved.
@@ -72,6 +74,9 @@ CARRIED = "*hand"
 # How long the walk and the git calls of the folders the command stands in and the session works in may
 # take: they are read after every call that may write, so this is what a plain command pays at most.
 BROAD_LIMIT_S = float(os.environ.get("GUARD_HAND_BROAD_LIMIT_S", "0.2"))
+# How long the walks before a call may take, all together: every call that may write waits for them, and a folder
+# cut off costs only that no file below it counts as the call's to remove.
+LIST_LIMIT_S = float(os.environ.get("GUARD_HAND_LIST_LIMIT_S", "0.05"))
 # How much before the start its duration gives a call is taken to have begun, where no `expect` record gives
 # the start: the hook after a call starts a little late, the more the machine is loaded.
 LEAD_S = 1.0
@@ -253,10 +258,11 @@ def _standing(session: str, cwd: str | None, command: str | None,
             if deep:
                 folders.append((place.parent, True))
     listed: list[tuple[Path, Path]] = []
+    walked: list[tuple[Path, bool]] = []      # (folder, whether what is below it too)
     for folder, narrow in folders:
         if (top := _repository(folder)) is None:
             # as the look walks it: home and what is above it are too wide, only the files in them
-            walked = [(folder, not holds(folder, Path.home()))]
+            walked.append((folder, not holds(folder, Path.home())))
         else:
             within = folder if narrow else top
             if any(top == other and holds(done, within) for other, done in listed):
@@ -266,13 +272,15 @@ def _standing(session: str, cwd: str | None, command: str | None,
                 unlisted.append(str(within))
                 continue
             files.update(str(top / name) for letters, name in status if letters[1] != "D" and name[-1] != "/")
-            walked = [(top / name, True) for _, name in status if name[-1] == "/"]     # a repository nested here
-        for below, deep in walked:
-            try:
-                files.update(str(path) for path, _ in _files_below(below, deep=deep,
-                                                                   deadline=time.monotonic() + BROAD_LIMIT_S))
-            except _CutOff:
-                unlisted.append(str(below))
+            walked += [(top / name, True) for _, name in status if name[-1] == "/"]    # a repository nested here
+    deadline = time.monotonic() + LIST_LIMIT_S
+    for below, deep in walked:
+        try:
+            found = [str(path) for path, _ in _files_below(below, deep=deep, deadline=deadline)]
+        except _CutOff:
+            unlisted.append(str(below))     # all below it counts as there, so the names met are not needed
+        else:
+            files.update(found)
     return sorted(files), unlisted
 
 
@@ -303,6 +311,8 @@ class _Look:
         # whose files could not be listed then, each of which counts as there
         self.was_there: set[str] = set()
         self.unlisted: list[Path] = []
+        # the places the guard named by their own path where no file was
+        self.absent: set[str] = set()
         self.calls: _Calls | None = None
         # (place, whether the guard handed it over) of the session's calls that may still be running
         self.running_on: list[tuple[Path, bool]] = []
@@ -348,6 +358,7 @@ class _Look:
             # spelled as the look spells them already, and too many to resolve one by one
             self.was_there = {path.casefold() for path in kept.get("there", ())}
             self.unlisted = [Path(path) for path in kept.get("unlisted", ())]
+            self.absent = {str(path).casefold() for path, _, _ in places} - self.was_there
         except (OSError, ValueError, KeyError, TypeError):
             pass
         for mark in area_marks.take(self.session, self.event.get("tool_use_id") or area_marks.UNNAMED_CALL):
@@ -529,8 +540,11 @@ class _Look:
         """The paragraphs for the files with something not told before of their content, those a call of the
         session made apart from the others; `place` files are listed whether told or not."""
         born_here = {path: when for path in findings if (when := self._born_here(judge, path)) is not None}
-        was_there = {path for path in findings if str(path).casefold() in self.was_there
-                     or any(holds(folder, path) for folder in self.unlisted)}
+        was_there = {path for path in findings if str(path).casefold() in self.was_there}
+        # of these the list taken before the call says nothing where git ignores them or it was cut off
+        unseen = {path for path in born_here if str(path).casefold() not in self.was_there | self.absent}
+        was_there |= {path for path in unseen
+                      if judge.ignores(path) or any(holds(folder, path) for folder in self.unlisted)}
         was_there |= _held_by_git({path: when for path, when in born_here.items() if path not in was_there})
         made_lines, kept_lines, listing = [], [], False
         for path, kinds in findings.items():
@@ -781,6 +795,9 @@ class _Judge:
                 if status is not None:
                     dirty = {top / field[3:] for field in status.split("\0") if field}
                     self._remote |= set(batch) - dirty - self._ignored
+
+    def ignores(self, path: Path) -> bool:
+        return path in self._ignored
 
     def at_remote(self, path: Path) -> bool:
         return path in self._remote

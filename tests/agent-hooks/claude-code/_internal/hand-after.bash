@@ -27,6 +27,7 @@ hand_setup() {
     export GUARD_CORPUS_MAX_AGE=0
     export GUARD_CALL_SLACK_S=0
     export GUARD_AREA_WALK_LIMIT_S=10 GUARD_AREA_CHECK_LIMIT_S=30 GUARD_HAND_BROAD_LIMIT_S=10
+    export GUARD_HAND_LIST_LIMIT_S=10
     printf 'company ~/org\nacme ~/org/clients/acme\nbolt ~/org/clients/bolt\n' > "${GUARD_CONFIG_DIR}/areas.txt"
     export ANON_TRUTH_PATH="${H}/.config/anon-words/master.txt"
     cp "${ANON_WORDS_FILE}" "${ANON_TRUTH_PATH}"

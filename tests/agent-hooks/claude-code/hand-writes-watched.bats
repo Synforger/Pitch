@@ -132,6 +132,37 @@ rewritten() {
     kept_from_removal "${file}"
 }
 
+# ignoring — a boundary's folder that is a repository ignoring `.env`: an ignored file is told by its place there only.
+ignoring() {
+    git init -q "${BOLT}"
+    printf '.env\n' > "${BOLT}/.gitignore"
+}
+
+@test "hand writes watched: nor a file git ignores, replaced below a folder the guard handed over" {
+    local file="${BOLT}/.env"
+    ignoring
+    seed "${BOLT}" .env
+    began
+    SESSION=s1 expects toolu_1 "[[\"${BOLT}\", true]]" "acme company"
+    printf '%s\n' "${PARAPHRASE}" > "${OUT}/next"
+    mv "${OUT}/next" "${file}"
+    after toolu_1
+    kept_from_removal "${file}"
+}
+
+@test "hand writes watched: a new file git ignores stays its maker's where the call named it" {
+    local file="${BOLT}/.env"
+    ignoring
+    read_in "${ACME}/received/notes.md"
+    began
+    SESSION=s1 expects toolu_1 "[[\"${file}\", false]]" "acme company"
+    printf '%s\n' "${PARAPHRASE}" > "${file}"
+    after toolu_1
+    reported
+    [[ "${output}" == *"Remove each"* && "${output}" != *"Do not remove"* ]] || { echo "${output}"; false; }
+    shell s1 "rm ${file}"; passed
+}
+
 @test "hand writes watched: nor one replaced in the repository a command left running stood in" {
     local file="${PUBLIC}/draft.md"
     seed "${PUBLIC}" draft.md

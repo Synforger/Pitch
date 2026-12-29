@@ -58,8 +58,8 @@ import sys
 import types
 
 
-def expect(session, tool_use_id, places, marks):
-    record = {"session": session, "call": tool_use_id, "marks": sorted(marks),
+def expect(session, tool_use_id, places, marks, *, cwd=None, command=None):
+    record = {"session": session, "call": tool_use_id, "marks": sorted(marks), "cwd": cwd, "command": command,
               "places": [[None if path is None else str(path), deep] for path, deep in places]}
     with open(os.environ["EXPECTS"], "a") as out:
         out.write(json.dumps(record) + "\n")
@@ -202,6 +202,12 @@ refused_as_ever() {
     handed ".session == \"s1\" and .marks == [] and .places == [[\"${B}/plain/new.txt\", false]]"
     shell s2 "true"; passed
     handed '.session == "s2" and .places == []'
+}
+
+@test "hand writes: tell hands on the folder a call stands in and its command, which say what stands there before it" {
+    mode tell
+    shell s1 "cd ${REPO} && make"; passed
+    jq -es --arg c "${SCRATCH}" --arg x "cd ${REPO} && make" 'last | .cwd == $c and .command == $x' "${EXPECTS}"
 }
 
 @test "hand writes: tell leaves the words of an area to where they leave" {
