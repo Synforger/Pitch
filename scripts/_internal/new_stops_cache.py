@@ -1,7 +1,7 @@
 """A copy of the tables of private documents for each version of a count that swaps a setting they are made with.
 
-Used by new_stops_settings.py. The scan of private documents makes its tables again when such a setting is newer than
-they are, and keeps them in its cache. Each version judges from its own clone of the cache: the tables of the trial
+Used by new_stops_settings.py and after_notices.py. The scan of private documents makes its tables again when such a
+setting is newer than they are, and keeps them in its cache. Each version judges from its own clone of the cache: the tables of the trial
 never reach the cache of the machine, nor the other version. Only the one line of each exported tree that says where the
 cache is is changed: where the guard knows the cache of the machine by, to keep it from writes, stays as it is.
 """
@@ -52,11 +52,13 @@ def make_copy(copy: Path) -> None:
                          "copied whole: nothing is counted") from None
 
 
-def bring_up_to_date(tree: Path) -> None:
-    """Make the tables of the copy a version reads fit the settings it reads."""
+def bring_up_to_date(tree: Path, environment: dict[str, str] | None = None) -> None:
+    """Make the tables of the copy a version reads fit the settings it reads, run in `environment` (else the one a
+    conversation is judged in)."""
     for flag in WARM_UPS:
         done = subprocess.run([sys.executable, str(tree / SCAN_FILE), flag], stdin=subprocess.DEVNULL,
-                              capture_output=True, env=new_stops_replay.trial_environment(None))
+                              capture_output=True,
+                              env=environment or new_stops_replay.trial_environment(None))
         if done.returncode != 0:
             raise CacheError(f"the tables of a copy could not be brought up to date ({flag} ended with "
                              f"{done.returncode}): nothing is counted")
