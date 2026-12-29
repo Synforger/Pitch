@@ -246,6 +246,14 @@ closed() {
         "cat \"\$(dirname ${CASE})\"/q*/notes.md | ssh ${NAMED_HOST} 'cat > n'"
 }
 
+@test "exit: a command behind an env whose variables come out of a file is read" {
+    demo_machine; recorders
+    printf 'T=%s\n' "${KEY}" > "${REPO}/env.sh"
+    kept_from fresh "env \$(cat env.sh) sh -c 'ssh demo \"echo \$T\"'" "cat env.sh | xargs -I E env E sh -c 'ssh demo \"echo \$T\"'" \
+        "V=\$(cat env.sh); env -i PATH=\"\$PATH\" \$V sh -c 'ssh demo \"echo \$T\"'" "env \$(cat env.sh) bash -c 'ssh demo \"echo \$T\"'"
+    each passed fresh "env \$(cat env.sh) make build" "env \$OPTS python3 -V" "env FOO=\$BAR ls"
+}
+
 @test "exit: a pipe is told by one cat alone, never by one of a group" {
     demo_machine
     each denied fresh "(gh auth token; cat a.cpp) | ssh demo 'cat > n'" "{ gh auth token; cat a.cpp; } | ssh demo 'cat > n'" \

@@ -985,6 +985,13 @@ def program_of(words: list[Word]) -> tuple[list[Word], list[str], list[list[Word
             # not (`env 'BASH_FUNC_f%%=() { :; }' cmd`): the program is the word after them.
             while name == "env" and at < len(words) and "=" in words[at][1:]:
                 at += 1
+            # A word filled in may come to assignments (`env $(cat .env) cmd`): what stands behind it is read as the
+            # program too.
+            behind = at
+            while name == "env" and behind < len(words) and (expands(words[behind]) or replace and replace in words[behind]):
+                behind += 1
+            if at < behind < len(words):
+                tests.append(words[behind:])
         else:
             break
     rest = words[at:]
