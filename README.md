@@ -4127,7 +4127,7 @@ does the whole count in one command:
 ```sh
 bash scripts/new-stops.sh <version before> <version after> --match <regex> [--match <regex> ...] \
     [--with <regex>] [--tool <glob> ...] [--days 14] [--records unmarked|<folder or file of records>...] \
-    [--count-only] [--show]
+    [--count-only] [--partial] [--workers N] [--show]
 ```
 
 It exports both versions with `git archive` (the copies are removed at the end) and takes each conversation record
@@ -4135,7 +4135,22 @@ as one conversation. All its tool calls (Bash, the file tools, MCP tools and the
 the record through the area-guard.py of each version, under a trial session of that conversation's own: what the
 conversation read marks it as it did then, and marks no other. Each is judged with the work folder the guard kept
 for that session (none when it kept none), never with the one of the session that counts, and as no child tab.
-Conversations run side by side. Nothing is run.
+Conversations run side by side, `--workers` calls at once (4 unless said). Nothing is run.
+
+The verdicts and kinds of reason of each conversation are kept, for each version, as soon as that conversation ends, so
+a run that was stopped goes on where it was when started again with the same arguments, and `--partial`, run from
+another terminal while a count is at work, judges nothing and prints `judged N of M conversations` and the count of
+those N (each call under the number it has in the whole count). What is kept is read again only while all of these are
+what they were: the version's commit, the settings, word lists and tiers' `boundary.txt` files of the machine, the
+folder of `--after-settings` (for the version after alone, so a changed version after reads the judgements of the
+version before again), the `GUARD_*`, `ANON_*` and `AREA_GUARD_*` variables, the platform root, `HOME`,
+`CLAUDE_CONFIG_DIR` and `XDG_CONFIG_HOME` (a terminal that has other ones sees none of it), the interpreter,
+the count's own files, and the calls replayed of the conversation with their folders. A conversation still being
+written is judged again, whole, once it holds a new call to count. Not among them are the other files the guard looks
+at, the tables of private documents, the programs the guard calls and `PATH`: after a change of one of those, remove
+the folder to judge again. It holds no command, path or reason, only the owner reads it, and a file written over 14
+days ago is removed by the next run: `<platform root>/cache/guard/new-stops`, or `~/.cache/guard-new-stops`
+without a platform root. A conversation with a call the guard did not answer, and one judged after a setting changed, are not kept.
 
 The calls counted are those made within the last `--days` whose tool fits a `--tool` glob (every tool when none is
 given) and that a `--match` pattern finds (and `--with` too, when given). The patterns search the command of a Bash
@@ -4161,7 +4176,8 @@ gone is told in a line `missing=N changed=M`: the N - M that did not change are 
 unchanged. A Bash or MCP call names no path the count can check.
 
 Before it judges, it writes one line to the standard error, `matched N of M commands in R records; replaying K
-calls, judging takes about T min`, so a wide pattern shows its size first. `--count-only` writes that line and stops
+calls, judging takes about T min` (kept judgements counted in; a second line says how many there are), so a wide
+pattern shows its size first. `--count-only` writes that line and stops
 with exit code 0, without exporting a version or judging a call; narrow the patterns until the time is short, then
 run the count.
 
