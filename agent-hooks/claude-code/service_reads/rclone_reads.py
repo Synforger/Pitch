@@ -3,7 +3,8 @@
 Called by outgoing.py, which hands the words of an rclone command and gets back one reading call
 for each remote: its remote, and the argument that names what it reads, `id` for a command that
 takes a Drive file's id (`copyid`, `backend copyid`) and `path` for one that takes a path
-(`cat remote:folder/file`). A command that lists a remote names no file and has no argument.
+(`cat remote:folder/file`). A command that lists a remote names no file and has no argument. A call
+given `--drive-root-folder-id` has its id as the argument `root` as well.
 A direction toward a remote (a copy from this machine) is a write and not read here.
 """
 
@@ -12,9 +13,12 @@ from __future__ import annotations
 import re
 
 from programs import registry
+from service_reads import rules
 
 #: `rclone backend <command>`: the table lists the ones that read a Drive (the rest change settings or list nothing).
 BACKEND = "backend"
+#: The flag that makes a Drive folder the root of the remote for one call.
+ROOT_OPTION = "--drive-root-folder-id"
 
 
 def _takes_id() -> frozenset[str]:
@@ -45,8 +49,24 @@ def remote_of(word: str) -> str | None:
     return found.group(1).split(",", 1)[0] if found else None
 
 
+def root_argument(words: list[str]) -> dict[str, str]:
+    """{"root": id} for a command given `--drive-root-folder-id` (the last one wins), else {}."""
+    found: dict[str, str] = {}
+    for at, word in enumerate(words):
+        if word == ROOT_OPTION and at + 1 < len(words):
+            found = {rules.ROOT: words[at + 1]}
+        elif word.startswith(f"{ROOT_OPTION}="):
+            found = {rules.ROOT: word.partition("=")[2]}
+    return found
+
+
 def reads(words: list[str]) -> list[tuple[str, dict[str, str]]]:
     """(remote, arguments) for each remote the rclone command `words` reads from; none when it reads none."""
+    root = root_argument(words)
+    return [(remote, {**arguments, **root}) for remote, arguments in _reads(words)]
+
+
+def _reads(words: list[str]) -> list[tuple[str, dict[str, str]]]:
     rest = words[1:]
     verb_at = next((i for i, w in enumerate(rest) if w in _root_commands()), None)
     if verb_at is None:

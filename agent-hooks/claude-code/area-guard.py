@@ -20,6 +20,9 @@ them.
            session that may not read there
 - Refused: a reading call to a service that an area's `readers.txt` hands to groups of sessions,
            from a work folder in none of the groups (service_reads/readers.py). It marks nothing
+- Refused: a send by a tool, a `git commit` / `git push`, a write and an rclone upload that an area's
+           `senders.txt` hands to groups of sessions, from a work folder in none of the groups
+           (service_reads/senders.py). It opens nothing
 - Refused: Edit / Write / NotebookEdit on a file inside a git repository outside the marks, and
            a Bash command that names one as written (see named);
            a Bash `git commit` / `git push` / sending `gh` call (reads pass) whose destination is
@@ -195,7 +198,7 @@ import trusted_scripts  # noqa: E402
 import untold_writes  # noqa: E402
 import orders_edit  # noqa: E402
 import service_reads  # noqa: E402
-from service_reads import readers, search_exclude  # noqa: E402
+from service_reads import readers, search_exclude, senders  # noqa: E402
 import session_state  # noqa: E402
 import syntax_checks  # noqa: E402
 import text_reads  # noqa: E402
@@ -660,6 +663,73 @@ def service_calls(tool: str, args: dict, cwd: str, tabs: dict) -> list[tuple[str
     if destination.startswith("browser:") or (tool.startswith("mcp__") and out.reads_only(tool, args)):
         return [(destination, args)]
     return []
+
+
+def sender_calls(tool: str, args: dict, cwd: str, tabs: dict, depth: int = 0) -> list[tuple[str, dict]]:
+    """(destination, arguments) of each thing a call sends, commits or writes, as the senders.txt lines
+    name them (service_reads/senders.py)."""
+    if tool in WRITES:
+        return senders.files([real(args.get("file_path") or args.get("notebook_path") or "", cwd)], [])
+    out = outgoing_module()
+    if tool != "Bash":
+        if (tool.startswith("mcp__") or tool in out.HOST_SENDERS) and not out.reads_only(tool, args):
+            return [(out.destination_of(tool, args, tabs), args)]
+        return []
+    command = args.get("command", "")
+    # rclone's own sends name no path, so what it changes is taken from the `held_only` ones.
+    found = [each for send in out.sends(tool, args, cwd, SEND_SCAN, tabs)
+             if not send.reading and not send.dest.startswith("file:")
+             and (send.held_only or not send.dest.startswith("rclone:"))
+             for each in senders.sent(send.dest, send.arguments)]
+    found += repository_calls(command, cwd) + file_calls(command, cwd)
+    # The command lines code runs (`subprocess.run([...])`, `os.system`) are held as the command's own are.
+    for program, code, here in handed_code(command, cwd) if depth < NESTED else []:
+        for line in code_command_lines(program, code):
+            found += sender_calls("Bash", {"command": line}, here, tabs, depth + 1)
+    return found
+
+
+def repository_calls(command: str, cwd: str) -> list[tuple[str, dict]]:
+    """The repositories a command and the code it runs commit in and push to (send_places, code_sends): the
+    folder of each, a worktree as the repository it is one of, the remotes a commit's clone goes by and the
+    address a push goes to."""
+    places = send_places(command, cwd)
+    coded = [(folder, destination_args) for folder, destination_args, _ in code_sends(command, cwd)[0]]
+    corpus, found = corpus_module(), []
+    # What git runs, by the folders that can be read; `--git-dir` names the repository over the folder.
+    made = [(folder, sub == "commit") for folders, sub, _, _ in places[4] if sub in ("commit", "push")
+            for folder in folders[1:] or folders[:1]]
+    made += [(folder, not destination_args) for folder, destination_args in coded]
+    for folder, commits in made:
+        if (root := main_root(folder)) is not None:
+            found += senders.repository(root, corpus.remote_repos(folder) if commits else set())
+    for _, destination_args in [*places[0], *coded]:
+        if destination_args[:1] == ["--dest"] and (slug := corpus.github_repo(destination_args[1])):
+            found += senders.repository(None, {slug})
+    return list(distinct(found))
+
+
+def main_root(folder: Path) -> Path | None:
+    """The root of the innermost repository `folder` lies in, that of the main work tree for a linked
+    worktree, or None when it lies in none."""
+    top = repo_root(folder)
+    if path_checks.kind(folder) != path_checks.FOLDER:
+        return top
+    import subprocess
+    r = subprocess.run(["git", "-C", str(folder), "rev-parse", "--git-common-dir"], capture_output=True, text=True)
+    if r.returncode != 0:
+        return top
+    common = real(r.stdout.strip(), str(folder))
+    return common.parent if common.name == ".git" else top or common
+
+
+def file_calls(command: str, cwd: str) -> list[tuple[str, dict]]:
+    """The files a command writes and removes, those a script writes where its arguments say among them."""
+    written, removed = named(command, cwd)
+    taken: list[Path] = []
+    written += script_argument_orders(command, cwd, None, refuses=lambda path: True, taken=taken,
+                                      plain_guesses=False, removals=False)[0]
+    return senders.files([real(str(path), cwd) for path in written], [real(str(path), cwd) for path in removed + taken])
 
 
 def narrowed_search(tool: str, args: dict, readable: set[str], beyond: set[str]) -> search_exclude.Narrowed | None:
@@ -5309,7 +5379,7 @@ def code_sends(command: str, cwd: str, depth: int = 0) -> tuple[list[tuple[Path,
     unread: list[str] = []
     if depth >= NESTED:
         return found, unread
-    import code_git   # only a session with marks that runs code, where hand writes are told
+    import code_git   # only for code run by a session with marks where hand writes are told, or where senders.txt is
     runs: list[tuple[code_git.Run, str]] = []
     for code, words, here, source in python_runs(command, cwd):
         filled = code_writes.python.with_arguments(code, words) if words else code
@@ -9320,6 +9390,11 @@ def main() -> int:
                               marks_now - {EXEMPT, NO_AREA})
 
     tabs = state.setdefault("tabs", {})
+    # Ahead of the send check: a send refused here takes none of the operator's order.
+    if why := readers.refusal(corpus_module(), AREAS, functools.cache(lambda: sender_calls(tool, args, cwd, tabs)),
+                              work_folder(), lambda folders: ask_whom(set(), areas, marks, folders), senders.SENDING):
+        deny(why)
+        return 0
     try:
         reason = outgoing_module().check(
             tool, args, cwd, SEND_SCAN, frozenset(marks), private_area, tabs, event, STATE, shown=shown,

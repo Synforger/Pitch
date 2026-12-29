@@ -20,6 +20,9 @@ line.
 A shape that opens with `@` names a list of Drive files instead (`fileId=@meetings`, see
 drive_lists.py): the value fits when it is a file on the list. A call that gives no value is
 outside such a line, as it is outside a line whose condition its value does not fit.
+
+`root=<id>` on an `rclone:` destination is met only by a call that gives that
+`--drive-root-folder-id`: a call with none starts from the remote's own root, not from that folder.
 """
 
 from __future__ import annotations
@@ -33,6 +36,8 @@ if TYPE_CHECKING:
 Line = tuple[str, str, tuple[tuple[str, str], ...]]
 
 LIST_MARK = "@"
+#: The argument that names the Drive folder an `rclone` call starts from (`--drive-root-folder-id`).
+ROOT = "root"
 #: The characters that make a destination pattern a glob.
 GLOB_MARKS = "*?["
 
@@ -49,12 +54,14 @@ def matches(value: str, shape: str) -> bool:
     return fnmatch.fnmatchcase(value.casefold(), shape.casefold())
 
 
-def fits(key: str, given: list[str] | None, shape: str, lists: DriveLists) -> bool:
+def fits(key: str, given: list[str] | None, shape: str, lists: DriveLists, *, needed: bool = False) -> bool:
     """Whether the values a call gives for `key` meet a condition. A glob takes a call that gives no
-    value; a list does not."""
+    value unless the value is `needed`; a list never does."""
     if shape.startswith(LIST_MARK):
         return given is not None and any(lists.holds(key, shape, value) for value in given)
-    return given is None or any(matches(value, shape) for value in given)
+    if given is None:
+        return not needed
+    return any(matches(value, shape) for value in given)
 
 
 def rest_areas(named: list[Line]) -> set[str]:
@@ -71,8 +78,10 @@ def areas_read(lines: list[Line], destination: str, args: dict, lists: DriveList
     given = {key: found for key in keys if (found := values(args, key)) is not None}
     # A call that gives none of the keys may reach what any line sets apart; one that gives some is
     # outside every line that asks for a key it leaves out.
+    rclone = destination.startswith("rclone:")
     met = [(area, conditions) for _, area, conditions in named
-           if conditions and all((not given or key in given) and fits(key, given.get(key), shape, lists)
+           if conditions and all((not given or key in given)
+                                 and fits(key, given.get(key), shape, lists, needed=rclone and key == ROOT)
                                  for key, shape in conditions)]
     found = {area for area, _ in met}
     # Only a line the call is inside claims a value: one of its conditions alone sets nothing apart.
