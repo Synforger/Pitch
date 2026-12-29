@@ -1278,7 +1278,8 @@ step earlier, before each tool call, from the same `areas.txt`:
   in code, also reads everything under the folders its names match, followed on the
   disk one level after another as long as there are 64 of them or fewer
   (`~/.claude/projects/-a` for `~/.claude*/projects/*a/*.jsonl`), and what the
-  symlinks it matches lead to. Where its names cannot be followed so (`**`, `..`, a
+  symlinks it matches lead to; a program that follows links (below) follows those under
+  all of these too. Where its names cannot be followed so (`**`, `..`, a
   `[…]` or another sign of a shell's patterns, more than 20,000 entries or 64
   symlinks on its way), it reads everything under the folder before its first glob
   character (`~`). A pattern globbed from the home folder in code
@@ -1901,7 +1902,9 @@ step earlier, before each tool call, from the same `areas.txt`:
   ref, pass. So does one of the URL the repository has for origin, however it is spelled (`https://`, `ssh://`,
   `git@host:`, a host name of ssh's settings, read with `ssh -G`), with no `-c` but an empty `credential.helper`.
 - **A transcript holds what its session read.** Every session's transcript sits under the
-  same folders, wherever the session worked, and holds the words of each file it read. A
+  same folders, wherever the session worked, and holds the words of each file it read; one
+  Claude Code put aside (`<id>.orphaned-*.jsonl`, `<id>.jsonl.superseded-*`) is that
+  session's transcript still. A
   call that reads one (`Read`, `Grep`, a command that names it, or a recursive read of a
   folder that holds it) reads inside the areas that session read inside (its marks, a
   child's inherited ones too): a session that may not read there is refused before it

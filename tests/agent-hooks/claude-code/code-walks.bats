@@ -1064,3 +1064,15 @@ PY
         bash_in "python3 s.py"; refused || { echo "not counted: ${name}"; return 1; }
     done
 }
+
+# Claude Code puts a record aside under another name; it holds the same words.
+@test "code walks: a record set aside is read as the record of its session" {
+    local records="${H}/.claude/projects/-work" name live
+    live="${records}/${RECORD_ID}.jsonl"
+    for name in "${RECORD_ID}.orphaned-1.jsonl" "${RECORD_ID}.jsonl.superseded-1"; do
+        mv "${live}" "${records}/${name}"
+        live="${records}/${name}"
+        bash_in "cat ${live}"; refused
+        bash_in "grep -r notes ${records}"; refused
+    done
+}

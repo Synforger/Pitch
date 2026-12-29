@@ -4462,6 +4462,14 @@ def taken_paths(word: str, folder: str) -> list[Path]:
     return list(dict.fromkeys([real(word, folder), *matched]))
 
 
+def taken_past_looking(word: str, folder: str) -> list[Path]:
+    """What a glob that matches more than are looked at reads under (read_under), for a word a program
+    takes folders whole by: none for any other word."""
+    spelled = os.path.expanduser(os.path.expandvars(word))
+    pattern = os.path.join(glob.escape(str(folder)), spelled)
+    return read_under(pattern, real(code_walks.fixed_front(spelled), folder)) if overflows(pattern) else []
+
+
 def recursive_reads(command: str, cwd: str, depth: int = 0, *,
                     listings: bool = False) -> list[tuple[Path, list[str]]]:
     """The folders a Bash command reads every file under, each with the folder names its walk
@@ -4789,7 +4797,7 @@ def _program_walked_from(rest: list[str], steps: list, index: int, cwd: str, dep
         left_out = [entry for entry in walks[0][1] if not entry.startswith(PRUNED_PATH)]
         for word in [name for name, _ in walks] if linked is None else linked:
             for name in brace_expanded(word):
-                for folder in taken_paths(name, cwd):
+                for folder in [*taken_paths(name, cwd), *taken_past_looking(name, cwd)]:
                     if os.path.isdir(folder):
                         found += [(real(each), left_out) for each in followed_links.targets(folder)]
     return found + [(each, []) for each in through]

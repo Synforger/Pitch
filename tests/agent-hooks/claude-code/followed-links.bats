@@ -116,3 +116,18 @@ all() {
     [[ "${output}" == *"follows symlinks"* && "${output}" != *"${D}"* ]]
     all passed "find ${D}/plain -type f -exec cat {} +"
 }
+
+# A glob names its first 64 matches to the checks; what a walk follows from the rest is followed too.
+@test "followed links: a link in a folder past the matches a glob is looked at for is followed" {
+    D="${H}/many"
+    mkdir -p "${D}"
+    ( cd "${D}" && for i in $(seq 101 170); do mkdir "d${i}"; done )
+    # the link goes into the folder the glob gives last, whatever order the disk lists them in
+    last="$(python3 -c 'import glob, sys; print(list(glob.iglob(sys.argv[1]))[-1])' "${D}/*")"
+    mkdir "${last}/sub"
+    ln -s "${CASE}" "${last}/sub/lnk"
+    export GUARD_WORK_FOLDER="${PERSONAL}"
+    all denied "grep -RS someword ${D}/*" "find -L ${D}/d* -type f -exec cat {} +" "cp -RL ${D}/* /tmp/copy" \
+        "tar -chf /tmp/a.tar ${D}/*" "cd ${D} && grep -RS someword ./*"
+    all passed "grep -r someword ${D}/*" "find ${D}/* -type f -exec cat {} +"
+}
