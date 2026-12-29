@@ -27,13 +27,12 @@ import shlex
 from collections.abc import Iterable, Iterator
 from typing import NamedTuple
 
+import code_options
 from calls.languages import SHELL
 from shell_commands import ASSIGNMENT, HEADERS, LEADS, NESTED, RUNTIME, WRITES, Word, _tokens, program_of
 
 #: The builtins whose operands are assignments.
 DECLARING = frozenset({"declare", "export", "local", "readonly", "typeset"})
-#: The option that hands a shell its command line, alone or among other letters (`-lc`).
-COMMAND_OPTION = re.compile(r"-[A-Za-z]*c")
 #: The builtins that run a file in the shell itself.
 SOURCING = frozenset({".", "source"})
 #: The programs whose words are the text they write out.
@@ -168,7 +167,7 @@ def _of_command(words: list[Word], fed: list[str], depth: int, written: dict[str
             yield Step("opaque", "", depth > 0)
         ran = [program[0]]      # a file run by its own path
         if SHELL.fullmatch(name):
-            codes += [code for option, code in zip(program[1:], program[2:]) if COMMAND_OPTION.fullmatch(option)][:1]
+            codes += code_options.first_code("bash", program[1:])
             codes += fed
         if SHELL.fullmatch(name) or name in SOURCING:
             ran += program[1:]

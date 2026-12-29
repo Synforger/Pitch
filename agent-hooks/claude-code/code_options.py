@@ -79,6 +79,19 @@ def code_words(tool: str, args: Sequence[str]) -> list[HandedCode]:
     return _shell_words(args, options) if options.shell else _interpreter_words(args, options)
 
 
+def bundle_holds(word: str, handing: frozenset[str], valued: frozenset[str]) -> bool:
+    """Whether a bundle of short options (`-Ec`, `-Bm`, `-cprint(1)`) holds one of the options `handing` names, read
+    letter by letter as getopt does: past a letter that takes a value (`valued`) the rest of the word is that value."""
+    if len(word) < 2 or word[0] != "-" or word[1] == "-":
+        return False
+    for letter in word[1:]:
+        if f"-{letter}" in handing:
+            return True
+        if f"-{letter}" in valued:
+            return False
+    return False
+
+
 def stands(tool: str, args: Sequence[str]) -> bool:
     """Whether an option that hands `tool` code stands among `args`, though no word follows it (`xargs sh -c`, where
     the words come from elsewhere)."""

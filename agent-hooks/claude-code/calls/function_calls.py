@@ -3,17 +3,24 @@ in_run_order, so every reader of a line reads it. Pure: it reads no file.
 
 A function's body is read where it is defined, its `$1` as a variable, and the words a call hands it are then part of
 no command (`f() { rm -f "$1"; }; f <path>`). So behind each call the body is written once more with those words in
-place, in parentheses, which give back the folder and the variables: the line reads as it did, and more. Only the
-functions the command line itself defines are filled; a script file the line runs keeps its own as they are read.
+place: of a `{ }` function between braces, so that its `cd` and the variables it sets hold for what follows the call,
+as they do in the shell; of a `( )` function, and of a body that declares variables of its own (`local`), in
+parentheses, which give back the folder and the variables. Only the functions the command line itself defines are
+filled; a script file the line runs keeps its own as they are read.
+
+A program held in a variable is a call of a name the line gives too (`PY=python3; $PY x.py`): behind it the call is
+written once more with the program's name in place, where the variable holds an interpreter or a shell.
 """
 
 from __future__ import annotations
 
 import functools
 import re
+import shlex
 from typing import NamedTuple
 
 from calls.arguments import POSITIONAL, shell_variants
+from calls.languages import language_of
 from calls.source import Source
 from shell_commands import ASSIGNMENT, LEADS, NESTED, Word, _tokens
 
@@ -26,6 +33,16 @@ DEFINES = re.compile(r"\(\s*\)|\bfunction\s")
 NAME = re.compile(r"[^=\s$`'\"(){}]+")
 #: `"$1"`: the word put in its place brings its own quoting.
 QUOTED_ONE = re.compile(r'"\$(\{[1-9]\}|[1-9])"')
+#: A body that declares variables of its own: what it sets must not be read as the caller's.
+OWN_VARIABLES = re.compile(r"(?<![\w$-])(?:local|declare|typeset)\s")
+#: A variable standing as the program of a command: `$PY`, `${PY}`.
+HELD = re.compile(r"\$(?:(\w+)|\{(\w+)\})")
+#: A line that may hold one: a variable is set and one is read.
+HOLDS = re.compile(r"\b\w+=[\s\S]*\$\{?[A-Za-z_]")
+#: `PY=$(which python3)`, `PY="$(command -v python3)"`: the program asked for by its name.
+FOUND_BY_NAME = re.compile(r'''\w+="?\$\(\s*(?:which|command\s+-v)\s+([\w.-]+)\s*\)"?''')
+#: The words that may stand before assignments that are the whole of a command.
+DECLARES = frozenset({"declare", "export", "local", "readonly", "typeset"})
 #: `for f; do`: a loop over the words of the call.
 LOOPS_OVER_WORDS = re.compile(r"\bfor\s+\w+\s*(?:;|\n)\s*do\b")
 #: A function a command line defines, `name()` or `function name`, wherever in it (a `-c` string, a heredoc).
@@ -101,6 +118,11 @@ def _commands(tokens: list[_Token]) -> list[list[_Token]]:
     return [command for command in found if command]
 
 
+class _Function(NamedTuple):
+    body: str
+    braced: bool        # `{ }`: it runs in the caller's shell
+
+
 class _Filling:
     """One line's calls, filled: the names to fill and how many bodies have been written."""
 
@@ -108,7 +130,7 @@ class _Filling:
         self.names = names      # the functions to fill; None for every one
         self.written = 0
 
-    def fill(self, line: str, functions: dict[str, str], depth: int) -> str:
+    def fill(self, line: str, functions: dict[str, _Function], depth: int) -> str:
         """`line` with each call of a function followed by its body, the call's words in place."""
         tokens = _read(line)
         functions = dict(functions)
@@ -122,14 +144,15 @@ class _Filling:
             name, opener, closer = defined
             added += self._calls(line, tokens[start:at], functions, depth)
             if self.names is None or name in self.names:
-                functions[name] = line[tokens[opener].end:tokens[closer].start]
+                functions[name] = _Function(line[tokens[opener].end:tokens[closer].start], tokens[opener].value == "{")
             at = start = closer + 1
         added += self._calls(line, tokens[start:], functions, depth)
         for place, text in sorted(added, reverse=True):
             line = line[:place] + text + line[place:]
         return line
 
-    def _calls(self, line: str, tokens: list[_Token], functions: dict[str, str], depth: int) -> list[tuple[int, str]]:
+    def _calls(self, line: str, tokens: list[_Token], functions: dict[str, _Function],
+               depth: int) -> list[tuple[int, str]]:
         """(where, what to write there) for each call among `tokens`."""
         found: list[tuple[int, str]] = []
         for command in _commands(tokens) if functions and depth < NESTED else []:
@@ -149,8 +172,11 @@ class _Filling:
             found.append((place, bodies))
         return found
 
-    def _bodies(self, line: str, words: list[_Token], body: str, functions: dict[str, str], depth: int) -> str:
-        """The body with the call's words in place, once for each word a loop over them takes."""
+    def _bodies(self, line: str, words: list[_Token], function: _Function, functions: dict[str, _Function],
+                depth: int) -> str:
+        """The body with the call's words in place, once for each word a loop over them takes. The last of them
+        stands for where the call leaves its caller, and is the one written between braces."""
+        body = function.body
         uses = POSITIONAL.search(body) or LOOPS_OVER_WORDS.search(body) \
             or any(token.kind == "word" and str(token.value) in functions for token in _read(body))
         if not uses or self.written >= MAX_FILLED:
@@ -168,12 +194,16 @@ class _Filling:
                 given.append(str(word))
         source = Source("bash", QUOTED_ONE.sub(r"$\1", body), tuple(given), None, False)
         texts = []
-        for text in dict.fromkeys(shell_variants(source)[0]):
+        variants = list(dict.fromkeys(shell_variants(source)[0]))
+        stays = function.braced and not OWN_VARIABLES.search(body)
+        for number, text in enumerate(variants):
             text = _written_in(text, as_written)
             self.written += 1
             # the reader of the words joins the lines again: a heredoc's end and a comment need their line break back
             ended = "\n" if body.endswith("\n") else ""
-            texts.append(f" ; ( {self.fill(text, functions, depth + 1)}{ended} )")
+            # `{ :;` leaves the body's first command to stand alone: the readers of assignments take no `{` before one
+            opens, closes = ("{ :;", "}") if stays and number == len(variants) - 1 else ("(", ")")
+            texts.append(f" ; {opens} {self.fill(text, functions, depth + 1)}{ended} {closes}")
         return "".join(texts)
 
 
@@ -210,6 +240,41 @@ def _written_in(text: str, as_written: dict[str, str]) -> str:
     return re.sub("|".join(map(re.escape, as_written)), spelled, text)
 
 
+def _with_programs_written_out(line: str) -> str:
+    """`line` with each call whose program is a variable written once more behind it, the interpreter or the shell
+    the line set the variable to in its place. A call fed by a heredoc is left: its body is read where it stands."""
+    values: dict[str, str] = {}
+    added: list[tuple[int, str]] = []
+    for command in _commands(_read(line)):
+        words = [token for index, token in enumerate(command)
+                 if token.kind == "word" and (not index or command[index - 1].kind != "redirect")]
+        while words and words[0].value in LEADS:
+            words = words[1:]
+        given = words[1:] if words and words[0].value in DECLARES else words
+        if given and all(ASSIGNMENT.fullmatch(str(token.value)) for token in given):
+            for token in given:
+                name, _, value = str(token.value).partition("=")
+                found = FOUND_BY_NAME.fullmatch(line[token.start:token.end])
+                if found or not (isinstance(token.value, Word) and (token.value.expands or token.value.globs)):
+                    values[name] = found[1] if found else value
+                else:
+                    values.pop(name, None)
+            continue
+        first = words[0] if words else None
+        while words and ASSIGNMENT.fullmatch(str(words[0].value)):
+            words = words[1:]
+        held = HELD.fullmatch(str(words[0].value)) if words else None
+        value = values.get(held[1] or held[2], "") if held else ""
+        if first is None or language_of(value) is None or any(token.kind == "heredoc" for token in command):
+            continue
+        program = words[0]
+        written = f"{line[first.start:program.start]}{shlex.quote(value)}{line[program.end:command[-1].end]}"
+        added.append((command[-1].end, f" ; ( {written} )"))
+    for place, text in sorted(added, reverse=True):
+        line = line[:place] + text + line[place:]
+    return line
+
+
 def defined_names(command: str) -> frozenset[str]:
     """The name of each function `command` defines."""
     return frozenset(found[1] or found[2] for found in DEFINED.finditer(command))
@@ -218,9 +283,9 @@ def defined_names(command: str) -> frozenset[str]:
 @functools.lru_cache(maxsize=256)
 def with_calls_filled(line: str, names: frozenset[str] | None = None) -> str:
     """`line` with the body of each function it defines written once more behind each call of it, the call's words
-    in place: of the functions `names` holds, or every one where none are given. A line with none is given back as
-    it is."""
+    in place: of the functions `names` holds, or every one where none are given; and with each program held in a
+    variable written out behind its call. A line with neither is given back as it is."""
     # a call is filled only by a definition this line holds: one that defines none of the names is not read again
-    if not DEFINES.search(line) or (names is not None and names.isdisjoint(defined_names(line))):
-        return line
-    return _Filling(names).fill(line, {}, 0)
+    if DEFINES.search(line) and not (names is not None and names.isdisjoint(defined_names(line))):
+        line = _Filling(names).fill(line, {}, 0)
+    return _with_programs_written_out(line) if HOLDS.search(line) else line

@@ -1358,13 +1358,15 @@ step earlier, before each tool call, from the same `areas.txt`:
   (`{orders,x}.txt` is both names). Where neither can be read
   (`cd $X`, a value that comes from a substitution), the name is judged as it
   was written, from where the command stood. A shell's `-c` string, and a heredoc fed to a
-  shell, is read as a command line of its own. Python code written into the
+  shell (straight, or through a `( )` or `{ }` group or `tee`; what the shell fills in standing as written), is
+  read as a command line of its own. Python code written into the
   command (`python3 -c`, a heredoc or a here-string fed to it) is read as a
   syntax tree, and counts only the parts that reach a call that writes (an
   `open` in a writing mode, `Path.write_text` and the other methods of a path
   that write it, the destination of a rename) or a call the guard does not
   know (`shutil.copy`, a library's `save`), following a name
-  back to the values it was given: a path handed to `os.path.relpath`, a
+  back to the values it was given (a path Python takes away that it makes of another, by `.parent`, `dirname`,
+  `with_name`, a cut or a replacement of its text, is read as the path it makes): a path handed to `os.path.relpath`, a
   string's or a set's methods (`isdigit`, `isdisjoint`, `union`), `print` or an `open` that reads is text. The program
   table (`agent-hooks/claude-code/programs/python/`) narrows what else counts: `zipfile.ZipFile`,
   `tarfile.open` and `wave.open` are read as `open` is, by their mode (handed `*args`
@@ -1570,7 +1572,8 @@ step earlier, before each tool call, from the same `areas.txt`:
   link to the folder of marks, to the switch or to the folder of the installed hooks, and a name
   relative to the folder the command stands in (its working folder, a `cd`, `env -C`), written,
   copied over or removed, count as the full path does. A link a command makes and then goes
-  through in the same line is not followed.
+  through in the same line is not followed. The marks are held in the files of code the line runs too (a file
+  of Python that removes or writes one; reading or naming one passes), but for the guard's own deployed programs.
   A command line that Python code runs (code written into the command or handed to it in a
   file: `subprocess`, `os.system`, `os.exec*`, `os.spawn*`, with the variables an `env=` mapping
   sets) is held to the same. So is a call that runs a command (or one made by name: `exec`,
@@ -1635,7 +1638,13 @@ step earlier, before each tool call, from the same `areas.txt`:
   `launchctl asuser`). Taking away, moving away or opening up (`rm`, `trash`, `mv`, `chmod`) a file that
   keeps one, or a folder that holds one, is refused too. A shell function the command defines is read
   where it is defined, and its body once more behind each call of it with the call's words in place
-  (`$1`, `$@`, `$*`, a loop over them), whatever the function is called. Not filled: a function a script
+  (`$1`, `$@`, `$*`, a loop over them), whatever the function is called. The `cd` and the variables of a
+  `{ }` function hold for what follows the call, as in the shell; those of a `( )` function and of a body that
+  declares variables of its own (`local`) do not. A program held in a variable the line set to an interpreter or a
+  shell (`PY=python3; $PY x.py`, `PY=$(which python3)`) is read as that program. A shell script run from a file is
+  read once more with its own path (`$0`, `${BASH_SOURCE[0]}`, `$(dirname ...)`) and the words it was handed
+  (`$1`) written out, so what it runs by them is read as the same call typed; a parameter no word was handed
+  stays as written, and so do all of them in a script that shifts its words or defines functions. Not filled: a function a script
   file or a sourced file defines, and the calls past the 200th body of one command. What the operator types is not
   judged: the hook sees an agent's calls only.
 - An unquoted `$( … )`, backtick or process substitution stands among its command's words: what
@@ -2286,7 +2295,9 @@ with or without areas, no session does either of two things (`agent-hooks/claude
   that starts an agent's session (named like the agent's folder under the agents' folder),
   wherever the call stands: behind `env`, `sudo`, `nohup`, `timeout` or `xargs`, in a `-c` string, in
   `eval`, in the line `ssh` or `tmux send-keys` hands on, in code written into the command
-  (`subprocess.run(["claude", ...])`, `os.system`) and in a script the command runs. The refusal does
+  (`subprocess.run(["claude", ...])`, `os.system`, and a command Python puts together: asyncio's calls, a list
+  added up with `+`, `+=`, `append` or `extend`, a program asked of `shutil.which`, `sys.executable` running a
+  file) and in a script the command runs. The refusal does
   not look at the environment or the flags: a session started with the environment unchanged is as
   much the agent's own. `claude` passes when its first argument only prints, updates or lists:
   `--version`, `-v`, `--help`, `-h`, `doctor`, `update` and `mcp list` / `mcp get <name>`

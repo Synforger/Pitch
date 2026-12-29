@@ -38,6 +38,18 @@ _SAME_VALUE = frozenset({"str", "os.fspath", "pathlib.Path", "pathlib.PurePath",
 _SAME_METHOD = frozenset({"expanduser", "resolve", "absolute", "as_posix", "strip", "rstrip", "decode", "copy"})
 _FRESH_FOLDER = frozenset({"tempfile.mkdtemp", "tempfile.TemporaryDirectory"})
 _FOLDER_MOVES = frozenset({"os.chdir", "contextlib.chdir"})
+#: The calls that take away the path they are handed first, and the methods of a path that take the path itself away
+#: (`rename` and `replace` handed one word, which a string's `replace` is not).
+_TAKES_FIRST = frozenset({"os.remove", "os.rename", "os.renames", "os.replace", "os.removedirs", "os.rmdir",
+                          "os.unlink", "shutil.move", "shutil.rmtree"})
+_TAKES_ITSELF = {"rename": 1, "replace": 1, "rmdir": 0, "unlink": 0}
+#: Code that makes another path of a path (its folder, a sibling, a cut of its text): what it takes away there is
+#: named by no literal of the code.
+_MAKES_A_PATH = re.compile(r"\b(?:parents?|dirname|pardir|normpath|with_name|removesuffix|replace|rsplit)\b|\[\s*-?\d*\s*:")
+#: The methods that make another path of a path or a string, with how many words each is handed.
+_EDITS = {"removesuffix": 1, "replace": 2, "with_name": 1}
+#: Names that stand for a word: this Python, the way up.
+_NAMED_WORDS = {"os.pardir": "..", "sys.executable": "python3"}
 
 #: `'git', ['push', …]` or `'git', 'push'` in the code of another interpreter.
 _LISTED_GIT = re.compile(r"""(['"])git\1\s*,\s*\[?((?:\s*(['"])(?:(?!\3).)*\3\s*,?)+)""")
@@ -59,6 +71,18 @@ def python_runs(code: str, file: str | None) -> list[Run]:
     try:
         reading = _Python(parsed(code), file)
         return list(dict.fromkeys(reading.runs()))
+    except (SyntaxError, ValueError, RecursionError):
+        return []
+
+
+def python_taken(code: str) -> list[str]:
+    """The paths Python `code` moves away or removes, each as the code makes it, for code that makes a path of a path
+    (`.parent`, `os.path.dirname`, `with_name`, a cut or a replacement of its text); none for other code, whose
+    literals name what it takes."""
+    if not _MAKES_A_PATH.search(code):
+        return []
+    try:
+        return list(dict.fromkeys(posixpath.normpath(path) for path in _Python(parsed(code), None).taken()))
     except (SyntaxError, ValueError, RecursionError):
         return []
 
@@ -206,6 +230,8 @@ class _Python:
             return _some(value for part in node.values for value in self._values(part, env, deeper))
         if isinstance(node, ast.BinOp):
             return self._operation(node, env, deeper)
+        if isinstance(node, ast.Attribute) and (word := _NAMED_WORDS.get(self._dotted(node) or "")):
+            return [word]
         if isinstance(node, ast.Attribute) and node.attr == "parent":
             return _some(_parent(value) for value in self._values(node.value, env, deeper))
         if isinstance(node, ast.Subscript):
@@ -294,6 +320,11 @@ class _Python:
             return [f"${{{key}}}"]
         if isinstance(node.value, ast.Attribute) and node.value.attr == "parents" and isinstance(key, int):
             return _some(_parent(value, key + 1) for value in self._values(node.value.value, env, depth))
+        if isinstance(node.slice, ast.Slice):
+            return _some(_cut(value, node.slice) for value in self._values(node.value, env, depth))
+        if key == 0 and isinstance(node.value, ast.Call) and isinstance(node.value.func, ast.Attribute) \
+                and node.value.func.attr == "rsplit" and [getattr(arg, "value", None) for arg in node.value.args] == ["/", 1]:
+            return _some(_parent(value) for value in self._values(node.value.func.value, env, depth))
         return [UNTOLD]
 
     def _call(self, node: ast.Call, env: dict[str, list], depth: int) -> list:
@@ -301,6 +332,8 @@ class _Python:
         if name in _SAME_VALUE and node.args:
             return _some(_joined(list(parts)) for parts in self._product(
                 [self._values(argument, env, depth) for argument in node.args]))
+        if name == "shutil.which" and node.args:
+            return self._values(node.args[0], env, depth)
         if name == "os.path.dirname" and node.args:
             return _some(_parent(value) for value in self._values(node.args[0], env, depth))
         if name == "pathlib.Path.home":
@@ -321,6 +354,9 @@ class _Python:
         method, receiver = node.func.attr, self._values(node.func.value, env, depth)
         if method in _SAME_METHOD:
             return receiver
+        if _EDITS.get(method) == len(node.args):
+            words = [self._texts(argument, env, depth)[0] for argument in node.args]
+            return _some(_edited(value, method, words) for value in receiver)
         if method == "joinpath":
             choices = [receiver, *(self._values(argument, env, depth) for argument in node.args)]
             return _some(_joined(list(parts)) for parts in self._product(choices))
@@ -335,6 +371,21 @@ class _Python:
             return _some(_filled(template, values, r"\{\d*\}") for template in receiver
                          for values in self._product(choices))
         return [UNTOLD]
+
+    def taken(self):
+        for call in self._nodes:
+            if not isinstance(call, ast.Call):
+                continue
+            method = call.func.attr if isinstance(call.func, ast.Attribute) else None
+            if self._dotted(call.func) in _TAKES_FIRST and call.args:
+                target = call.args[0]
+            elif _TAKES_ITSELF.get(method or "") == len(call.args):
+                target = call.func.value
+            else:
+                continue
+            for env, _ in self._environments(self._inside.get(id(call)), 0):
+                yield from (value for value in self._values(target, env)
+                            if isinstance(value, str) and UNTOLD not in value and not value.startswith("$"))
 
     # --- the commands ---
 
@@ -426,6 +477,24 @@ def _split(value) -> tuple | str:
         return tuple(shlex.split(value))
     except ValueError:
         return tuple(value.split())
+
+
+def _cut(value, part: ast.Slice):
+    """`value[lower:upper]` where both ends are numbers the code writes."""
+    try:
+        ends = [None if end is None else int(ast.literal_eval(end)) for end in (part.lower, part.upper)]
+    except (TypeError, ValueError):
+        return UNTOLD
+    return UNTOLD if part.step is not None or value == UNTOLD else value[slice(*ends)]
+
+
+def _edited(value, method: str, words: list[str]):
+    """`value` after `with_name`, `removesuffix` or `replace`."""
+    if not isinstance(value, str) or UNTOLD in value or any(UNTOLD in word for word in words):
+        return UNTOLD
+    if method == "with_name":
+        return posixpath.join(_parent(value), words[0])
+    return value.removesuffix(words[0]) if method == "removesuffix" else value.replace(*words)
 
 
 def _filled(template, values, placeholder: str) -> str:

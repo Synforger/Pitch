@@ -3068,6 +3068,11 @@ def _names_read(command: str, cwd: str, depth: int, *, deployed_code: bool, dist
             if is_python and (taken := code_writes.python.taken_away_code(code)):
                 removed.extend((path, base) for path in code_paths(
                     taken, base, relative=not from_file, known_writes=taken if from_file else "", printed_paths=printed_paths))
+            if is_python:
+                import code_git   # only a call that runs Python
+                made_paths = [os.path.expanduser(path) for path in code_git.python_taken(code)]
+                removed.extend((path, base) for path in made_paths)
+                folder_orders.extend((path, base, RECORDS) for path in made_paths)
             if reached is not None and is_python and (made := code_writes.python.linked_code(code)):
                 link_names.extend((path, base) for path in code_paths(
                     made, base, relative=not from_file, known_writes=made if from_file else "", printed_paths=printed_paths))
@@ -7673,16 +7678,18 @@ def guards_reached(command: str, cwd: str) -> str | None:
     they are spelled: MARKS_REWRITE, the switch, or HOOKS_REMOVED; None when it reaches none. The
     lines of `bypass` read the spelling; a link to the folder of marks, or a name relative to the
     folder the command stands in, spells none of them (`named_with_folders` gives each path as it
-    leads). The spelled and the led-to path are both held against the place. Only the command line is
-    read (at the depth where named_with_folders follows no file the line runs and no line inside it), as
-    the spellings are: every Bash call is judged so, and reading the code of each file a line runs costs
-    seconds for a large one."""
+    leads). The spelled and the led-to path are both held against the place. The switch and the hooks are
+    read from the command line alone (at the depth where named_with_folders follows no file the line runs
+    and no line inside it), as the spellings are. The marks are read from the files of code the line runs
+    too: with a mark gone, no line holds what the session read back from a way out. The guard's own
+    deployed programs keep their state there as their work, and are not read."""
     written, removed, _ = named_with_folders(command, cwd, NESTED)
     folders = {*(Path(os.path.abspath(p)) for p in (STATE, guard_places.word_tables_folder())),
                real(STATE), WORD_TABLES}
     switches = {Path(os.path.abspath(OFF)), real(OFF)}
     hooks = {real(Path.home() / ".git-hooks"), real(Path.home() / ".git-hooks" / "agent-hooks")}
-    for path in [*written, *removed]:
+    of_files = named_with_folders(command, cwd, deployed_code=False)
+    for path in [*written, *removed, *of_files[0], *of_files[1]]:
         if any(holds(folder, path) for folder in folders):
             return MARKS_REWRITE
     for path in written:
@@ -8567,7 +8574,23 @@ def started_claude(command: str, cwd: str, depth: int = 0) -> str | None:
     (`$BIN -p`, a list the code puts together) is not read. The reading is that of `started_by`."""
     return started_by(command, cwd,
                       lambda words: nested_claude.session_started_by(words, agent_launchers()),
-                      trusted=True, skip=nested_claude.only_looks_up, depth=depth)
+                      trusted=True, skip=nested_claude.only_looks_up, lines_of=session_command_lines, depth=depth)
+
+
+def session_command_lines(program: str, code: str) -> list[str]:
+    """code_command_lines, and for Python the commands its calls run as the code puts them together
+    (code_git.python_runs), each from the folder the code runs it in where the code says that."""
+    lines = code_command_lines(program, code)
+    if calls.language_of(program) != "python":
+        return lines
+    import code_git   # only a call that runs Python
+    for run in code_git.python_runs(code, None):
+        line = run.line
+        if run.folder and code_git.UNTOLD not in run.folder:
+            line = f"cd {shlex.quote(os.path.expanduser(run.folder))} && {line}"
+        if line not in lines:
+            lines = [*lines, line]
+    return lines
 
 
 def started_remote_run(command: str, cwd: str) -> str | None:
@@ -8576,14 +8599,17 @@ def started_remote_run(command: str, cwd: str) -> str | None:
 
 
 def started_by(command: str, cwd: str, starts: Callable[[list[str]], str | None], *, trusted: bool = False,
-               skip: Callable[[list[str]], bool] = lambda words: False, depth: int = 0) -> str | None:
+               skip: Callable[[list[str]], bool] = lambda words: False,
+               lines_of: Callable[[str, str], list[str]] | None = None, depth: int = 0) -> str | None:
     """What of a Bash command `starts` (it is given a simple command's words, from its program on, and says what
     the command starts, or None), spelled as the command spells it, or None. `skip` says a simple command is no
     start as it is written. With `trusted`, a script of an agent's tools that the guard's settings list is not read.
     Every simple command is read past what runs it, inside command substitutions,
     `-c` strings, `eval` and `trap`, and in the command lines a command hands on as text (`ssh`, `tmux
     send-keys`, ...); a shell script it runs from a file and the command lines the code written into the
-    command runs (`subprocess.run(["claude", ...])`, `os.system`) are held to the same."""
+    command runs (`subprocess.run(["claude", ...])`, `os.system`; `lines_of` says which those are) are held to
+    the same."""
+    lines_of = lines_of or code_command_lines
     exempt = set()
     for source, here in ran_scripts_with_arguments(command, cwd) if depth < NESTED else []:
         if trusted and source.file is not None and not source.written_by_command \
@@ -8592,15 +8618,15 @@ def started_by(command: str, cwd: str, starts: Callable[[list[str]], str | None]
             exempt.add((source.program, source.text, here))
             continue
         lines = ["\n".join(line for line in source.text.splitlines() if not line.lstrip().startswith("#"))] \
-            if SHELL_CODE.fullmatch(source.program) else code_command_lines(source.program, source.text)
+            if SHELL_CODE.fullmatch(source.program) else lines_of(source.program, source.text)
         for line in lines:
-            if found := started_by(line, here, starts, trusted=trusted, skip=skip, depth=depth + 1):
+            if found := started_by(line, here, starts, trusted=trusted, skip=skip, lines_of=lines_of, depth=depth + 1):
                 return f"{found}, in a script the command runs"
     for program, code, here in handed_code(command, cwd) if depth < NESTED else []:
         if (program, code, here) in exempt:
             continue
-        for line in code_command_lines(program, code):
-            if found := started_by(line, here, starts, trusted=trusted, skip=skip, depth=depth + 1):
+        for line in lines_of(program, code):
+            if found := started_by(line, here, starts, trusted=trusted, skip=skip, lines_of=lines_of, depth=depth + 1):
                 return f"{found}, in code the command runs"
     line = in_run_order(heredoc_bodies_as_words(shell_heredocs_as_code(command)))
     for words, _, _, _ in read_steps(line, written=command, rough_line=command):
@@ -8614,7 +8640,7 @@ def started_by(command: str, cwd: str, starts: Callable[[list[str]], str | None]
         if SHELL_CODE.fullmatch(tool):
             lines = [*lines, *code_options.first_code(tool, rest[1:])]
         for handed in [*lines, *credentials.handed_lines(rest)] if depth < NESTED else []:
-            if found := started_by(handed, cwd, starts, trusted=trusted, skip=skip, depth=depth + 1):
+            if found := started_by(handed, cwd, starts, trusted=trusted, skip=skip, lines_of=lines_of, depth=depth + 1):
                 return found
     return None
 

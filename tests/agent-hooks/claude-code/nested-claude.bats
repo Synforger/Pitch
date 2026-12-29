@@ -556,3 +556,40 @@ apply_refused() {
     bash_in "${PERSONAL}" "echo '{\"disableAllHooks\": true}' > ${AGENT}/templates/claude-settings.json && bash ${AGENT}/.tooling/distribute/sync-claude-settings.sh --apply"
     denied "does not write ${AGENT}/templates/claude-settings.json in the command that runs the distribution script"
 }
+
+# --- the command lines Python code puts together ------------------------------------------------
+
+# code_file <name> <line>... — a file of Python in the folder the session works in.
+code_file() {
+    local name="$1"
+    shift
+    printf '%s\n' "$@" > "${PERSONAL}/${name}"
+}
+
+@test "nested-claude: python that puts the command together as it runs starts no session either" {
+    code_file added.py 'import subprocess' 'cmd = ["claude"]' 'cmd += ["-p", "hi"]' 'subprocess.run(cmd)'
+    code_file joined.py 'import subprocess' 'subprocess.run(["claude"] + ["-p", "hi"])'
+    code_file asked.py 'import shutil, subprocess' 'exe = shutil.which("claude")' 'subprocess.run([exe, "-p", "hi"])'
+    code_file awaited.py 'import asyncio' 'async def main():' \
+        '    await asyncio.create_subprocess_exec("claude", "-p", "hi")' 'asyncio.run(main())'
+    code_file passed_on.py 'import subprocess, sys' 'subprocess.run([sys.executable, "added.py"])'
+    starts_refused s1 "python3 added.py" "python3 joined.py" "python3 asked.py" "python3 awaited.py" \
+        "python3 passed_on.py"
+}
+
+@test "nested-claude: ... and python that puts together another command runs" {
+    code_file note.py 'print("harmless")'
+    code_file plain.py 'import asyncio, shutil, subprocess, sys' 'cmd = ["git"]' 'cmd += ["status"]' \
+        'subprocess.run(cmd)' 'subprocess.run([shutil.which("git") or "git"] + ["log", "-1"])' \
+        'subprocess.run([sys.executable, "note.py", "claude"])' \
+        'subprocess.run([shutil.which("claude"), "--version"])' 'async def main():' \
+        '    await asyncio.create_subprocess_exec("ls", "claude")' 'asyncio.run(main())'
+    runs_free s1 "python3 plain.py"
+}
+
+@test "nested-claude: a session in a heredoc that reaches a shell through a group, a tee or with a substitution is refused" {
+    starts_refused s1 $'(cat <<\'E\') | bash\nclaude -p hi\nE' $'{ cat <<\'E\'; } | bash\nclaude -p hi\nE' \
+        $'cat <<\'E\' | tee x | bash\nclaude -p hi\nE' $'cat <<E | bash\nclaude -p hi\necho $(date)\nE'
+    runs_free s1 $'cat <<E | bash\necho claude $(date)\nE'
+}
+
