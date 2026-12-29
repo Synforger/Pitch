@@ -38,6 +38,8 @@ _SAME_VALUE = frozenset({"str", "os.fspath", "pathlib.Path", "pathlib.PurePath",
 _SAME_METHOD = frozenset({"expanduser", "resolve", "absolute", "as_posix", "strip", "rstrip", "decode", "copy"})
 _FRESH_FOLDER = frozenset({"tempfile.mkdtemp", "tempfile.TemporaryDirectory"})
 _FOLDER_MOVES = frozenset({"os.chdir", "contextlib.chdir"})
+#: Names that stand for a program: this Python.
+_PROGRAM_NAMES = {"sys.executable": "python3"}
 
 #: `'git', ['push', …]` or `'git', 'push'` in the code of another interpreter.
 _LISTED_GIT = re.compile(r"""(['"])git\1\s*,\s*\[?((?:\s*(['"])(?:(?!\3).)*\3\s*,?)+)""")
@@ -206,6 +208,8 @@ class _Python:
             return _some(value for part in node.values for value in self._values(part, env, deeper))
         if isinstance(node, ast.BinOp):
             return self._operation(node, env, deeper)
+        if isinstance(node, ast.Attribute) and (program := _PROGRAM_NAMES.get(self._dotted(node) or "")):
+            return [program]
         if isinstance(node, ast.Attribute) and node.attr == "parent":
             return _some(_parent(value) for value in self._values(node.value, env, deeper))
         if isinstance(node, ast.Subscript):
@@ -301,6 +305,8 @@ class _Python:
         if name in _SAME_VALUE and node.args:
             return _some(_joined(list(parts)) for parts in self._product(
                 [self._values(argument, env, depth) for argument in node.args]))
+        if name == "shutil.which" and node.args:
+            return self._values(node.args[0], env, depth)
         if name == "os.path.dirname" and node.args:
             return _some(_parent(value) for value in self._values(node.args[0], env, depth))
         if name == "pathlib.Path.home":

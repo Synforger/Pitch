@@ -8408,12 +8408,19 @@ def started_claude(command: str, cwd: str, depth: int = 0) -> str | None:
 
 
 def session_command_lines(program: str, code: str) -> list[str]:
-    """code_command_lines, and for Python the command lines it puts together in the other ways a session is started
-    (nested_claude.python_command_lines)."""
+    """code_command_lines, and for Python the commands its calls run as the code puts them together
+    (code_git.python_runs), each from the folder the code runs it in where the code says that."""
     lines = code_command_lines(program, code)
     if calls.language_of(program) != "python":
         return lines
-    return [*lines, *(line for line in nested_claude.python_command_lines(code) if line not in lines)]
+    import code_git   # only a call that runs Python
+    for run in code_git.python_runs(code, None):
+        line = run.line
+        if run.folder and code_git.UNTOLD not in run.folder:
+            line = f"cd {shlex.quote(os.path.expanduser(run.folder))} && {line}"
+        if line not in lines:
+            lines = [*lines, line]
+    return lines
 
 
 def started_remote_run(command: str, cwd: str) -> str | None:
