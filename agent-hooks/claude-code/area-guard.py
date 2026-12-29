@@ -109,6 +109,7 @@ leaves out the paths it is answered with:
 
 from __future__ import annotations
 
+import ast
 import collections
 import contextlib
 import fnmatch
@@ -2780,6 +2781,7 @@ class Reached(NamedTuple):
 
     links: list[Path]       # what it makes a link to
     unplaced: list[str]     # the settings files it writes or removes as `<a word the line does not spell>/../<name>`
+    may_take: list[Path]    # what code whose removals are not read names (removals_unread): it may take any away
 
 
 def below_unspelled(name: str) -> bool:
@@ -2854,10 +2856,31 @@ def named_with_links(command: str, cwd: str, depth: int = 0, *, deployed_code: b
     `Path.symlink_to`, `hardlink_to`), a symbolic link's relative name read from the folder the link is made in, as
     the system leads it, a hard link's from the folder the command stands in; and the settings files it writes or
     removes by a name that goes back by a `..` from a word the line does not spell (below_unspelled)."""
-    reached = Reached([], [])
+    reached = Reached([], [], [])
     names = _names_read(command, cwd, depth, deployed_code=deployed_code, distribution_code=distribution_code,
                         fresh_temporary=fresh_temporary, printed_paths=printed_paths, reached=reached)
     return names, distinct(reached.links), distinct(reached.unplaced)
+
+
+def removals_unread(program: str, code: str) -> bool:
+    """Whether what `code` removes or moves away is not read: code of another language than Python, whose calls
+    are not told apart, and Python that does not parse here, which another Python may still run."""
+    if not program.startswith("python"):
+        return True
+    try:
+        ast.parse(code)
+    except (SyntaxError, ValueError, RecursionError):
+        return True
+    return False
+
+
+def may_take_away(command: str, cwd: str) -> list[Path]:
+    """The paths named by code a command runs whose removals are not read (removals_unread): each may be taken
+    away, whatever the lists of named say of it."""
+    reached = Reached([], [], [])
+    _names_read(command, cwd, 0, deployed_code=True, distribution_code=True, fresh_temporary=False,
+                printed_paths=True, reached=reached)
+    return list(distinct(reached.may_take))
 
 
 def _names_read(command: str, cwd: str, depth: int, *, deployed_code: bool, distribution_code: bool,
@@ -2882,6 +2905,7 @@ def _names_read(command: str, cwd: str, depth: int, *, deployed_code: bool, dist
     values: dict[str, str] = {}
     fresh_places: set[str] = set()      # the new places `$(mktemp ...)` makes, with fresh_temporary
     link_names: list[tuple[str, str]] = []     # (the name as written, the folder it is read from) of what a link leads to
+    unread_names: list[tuple[str, str]] = []   # (the name as written, the folder it is read from) of Reached.may_take
     kept_places: list[list[Path]] = []  # kept_roots, read once and only when a value has a literal head
     handed: set[tuple[str, str, str, bool]] = set()
 
@@ -2955,9 +2979,12 @@ def _names_read(command: str, cwd: str, depth: int, *, deployed_code: bool, dist
             parts = code_writes.python.written_code(code, **without) if is_python else code
             known = code_writes.python.written_code(code, known_writes_only=True, **without) \
                 if from_file and is_python else ""
+            unread = reached is not None and removals_unread(tool, code)
             for path in code_paths(parts, base, relative=not from_file, known_writes=known,
                                    printed_paths=printed_paths or not is_python):
                 written.append((path, base))
+                if unread:
+                    unread_names.append((path, base))
                 # code that only looks the config folders up (`glob(home / ".claude*")`) changes none of them
                 folder_orders.append((path, base, RECORDS))
             # only code that moves or removes something is read again for those paths
@@ -3133,6 +3160,7 @@ def _names_read(command: str, cwd: str, depth: int, *, deployed_code: bool, dist
                for name, stood, reach in distinct(folder_orders) for m in matched(name, stood)]
     if reached is not None:
         reached.links.extend(spelled(link_names))
+        reached.may_take.extend(spelled(unread_names))
         reached.unplaced.extend(name for name, _ in distinct([*written, *removed]) if below_unspelled(name))
     return distinct(spelled(written) + found[0]), distinct(spelled(removed) + found[1]), distinct(ordered + found[2])
 
@@ -3749,7 +3777,8 @@ def script_argument_orders(command: str, cwd: str, transcript: str | None, marks
                            depth: int = 0, *, refuses: Callable[[Path], bool] | None = None,
                            deployed_code: bool = True, plain_guesses: bool = True, fresh_temporary: bool = False,
                            printed_paths: bool = True, removals: bool = True,
-                           put: bool = False, taken: list[Path] | None = None) -> tuple[list[Path], list[FolderOrder]]:
+                           put: bool = False, taken: list[Path] | None = None,
+                           may_take: list[Path] | None = None) -> tuple[list[Path], list[FolderOrder]]:
     """(the paths, the orders on a folder) a file of code the command runs writes where its arguments say,
     when one of the words handed to it names what the agent may not write: a thing `kept` judges, or
     the folder of transcripts or one in it (`holds_transcripts`). A script that takes the path from its
@@ -3767,7 +3796,8 @@ def script_argument_orders(command: str, cwd: str, transcript: str | None, marks
     known to be written is given, so no word is guessed at for code of another interpreter or for a shell
     script whose use of its words cannot be read. With `removals` False, what a script removes or moves away
     is left out of the paths. A `taken` list is given what a script removes or moves away, the words of a shell
-    script that removes something and whose use of them cannot be read included."""
+    script that removes something and whose use of them cannot be read included. A `may_take` list is given
+    the words code of another interpreter writes, whose removals are not read."""
     paths: list[Path] = []
     orders: list[FolderOrder] = []
 
@@ -3817,7 +3847,7 @@ def script_argument_orders(command: str, cwd: str, transcript: str | None, marks
                     inner_paths, inner_orders = script_argument_orders(
                         text, here, transcript, marks, depth + 1, refuses=refuses, deployed_code=deployed_code,
                         plain_guesses=plain_guesses, fresh_temporary=fresh_temporary, printed_paths=printed_paths,
-                        removals=removals, put=put, taken=taken)
+                        removals=removals, put=put, taken=taken, may_take=may_take)
                     paths += inner_paths
                     orders += inner_orders
             if unreadable and wrote and not put:
@@ -3849,6 +3879,8 @@ def script_argument_orders(command: str, cwd: str, transcript: str | None, marks
                     taken += removed
         elif not put and calls.arguments.writes_where_told(source):
             writes_all(words, here)
+            if may_take is not None:
+                may_take += [spelled(word, here)[0] for word in calls.arguments.candidates(words)]
     return paths, orders
 
 
@@ -8787,12 +8819,14 @@ def hand_write_refusal(write: hand_writes.Write, marks: set[str], areas, guard: 
 
 
 def hand_command_refusal(command: str, cwd: str, marks: set[str], areas, session: str, boundaries: list[Path],
-                         written: list[Path], removed: list[Path]) -> str | None:
-    """hand_write_refusal for the places a Bash command writes (`written`) and takes away (`removed`). A write
+                         written: list[Path], removed: list[Path], may_take: list[Path]) -> str | None:
+    """hand_write_refusal for the places a Bash command writes (`written`) and takes away (`removed`);
+    `may_take` are those of `written` that code whose removals are not read may take away. A write
     into a handoff folder that the session may not otherwise write is refused as ever: what goes in there is
     scanned first, which only a file tool's write can be."""
     guard = hand_write_guard(marks, areas, session)
     sure = set(named(command, cwd, certain=True)[0])
+    unread = {*may_take, *may_take_away(command, cwd)}
     for target in distinct(written):
         if target in boundaries:       # its key let it through, as a setting's does
             continue
@@ -8801,7 +8835,8 @@ def hand_command_refusal(command: str, cwd: str, marks: set[str], areas, session
                    f"write {target} (areas: {AREAS}). Do it in another session{handoff_unset_note()}")
         else:
             kind = hand_writes.OVERWRITE if path_checks.is_file(target, untold=True) else hand_writes.WRITE
-            why = hand_write_refusal(hand_writes.Write(target, kind, target in sure), marks, areas, guard)
+            why = hand_write_refusal(
+                hand_writes.Write(target, kind, target in sure, target in unread), marks, areas, guard)
         if why:
             return why + placed(session, "writes", command, cwd, target, marks)
     kind = hand_writes.TRASH if TRASHES.search(command) else hand_writes.REMOVE
@@ -9241,12 +9276,15 @@ def main() -> int:
             return not may_write(path, marks, areas)
 
         taken: list[Path] = []
+        may_take: list[Path] = []
         argument_writes = script_argument_orders(command, cwd, None, marks, refuses=refuses,
-                                                 taken=taken if telling else None)[0] if marks else []
+                                                 taken=taken if telling else None,
+                                                 may_take=may_take if telling else None)[0] if marks else []
         written, removed = named(command, cwd) if marks else ([], [])
         if telling:
             if marks and (why := hand_command_refusal(command, cwd, marks, areas, session, boundaries,
-                                                      [*written, *argument_writes], [*removed, *taken])):
+                                                      [*written, *argument_writes], [*removed, *taken],
+                                                      may_take)):
                 deny(why)
                 return 0
             written, removed = [], []      # judged: the two loops below are the ones of `stop`

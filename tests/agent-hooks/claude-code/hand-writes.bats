@@ -310,6 +310,40 @@ reads_all() {
     each passed s1 "rm ${A}/plain/old.txt" "bash drop.sh ${A}/plain/old.txt"
 }
 
+@test "hand writes: tell stops another language's code that names another boundary, which may take it away" {
+    printf "require('fs').unlinkSync('%s/memo.md')\n" "${B}" > "${SCRATCH}/drop.js"
+    printf "require('fs').unlinkSync(process.argv[2])\n" > "${SCRATCH}/told.js"
+    printf 'node drop.js\n' > "${SCRATCH}/wrap.sh"
+    mode tell
+    reads s1 "${A}/memo.md"
+    each denied s1 "node -e \"require('fs').unlinkSync('${B}/memo.md')\"" \
+        "node -e \"require('fs').rmSync('${B}',{recursive:true})\"" "perl -e \"unlink '${B}/memo.md'\"" \
+        "ruby -e \"File.delete('${B}/memo.md')\"" "node drop.js" "bash wrap.sh" "node told.js ${B}/memo.md" \
+        "python3 -c \"import subprocess; subprocess.run(['node','drop.js'])\""
+    each passed s1 "node -e \"require('fs').unlinkSync('${A}/plain/old.txt')\"" \
+        "node -e \"require('fs').writeFileSync('${REPO}/new.txt','x')\"" \
+        "ruby -e \"File.write('${SCRATCH}/new.txt','x')\"" "node told.js ${A}/plain/old.txt"
+}
+
+@test "hand writes: tell stops Python that does not parse here and names another boundary" {
+    mode tell
+    reads s1 "${A}/memo.md"
+    each denied s1 "python3 -c \"print 'x'; open('${B}/new.txt')\""
+    each passed s1 "python3 -c \"print 'x'; open('${A}/plain/old.txt')\""
+}
+
+@test "hand writes: ... and lets code write its work folder, and a file the session itself left" {
+    reads_all
+    printf 'old\n' > "${DESK}/old.txt"
+    mode tell
+    reads s1 "${A}/memo.md"
+    each passed s1 "python3 -c \"open('${DESK}/old.txt','w').write('x')\"" \
+        "node -e \"require('fs').writeFileSync('${DESK}/old.txt','x')\""
+    leaves "${B}/plain/left.md" s1 a
+    each passed s1 "python3 -c \"open('${B}/plain/left.md','w').write('x')\"" \
+        "node -e \"require('fs').unlinkSync('${B}/plain/left.md')\""
+}
+
 @test "hand writes: tell keeps the lines no mark and no owner change" {
     mkdir -p "${H}/noput" "${H}/.claude/projects/p"
     printf '~/noput\n' > "${GUARD_CONFIG_DIR}/no-put.txt"
