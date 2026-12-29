@@ -8484,7 +8484,7 @@ def holds_claude_settings(path: str, cwd: str, *, folder: bool = False) -> bool:
     links lead -- that is not in a temporary place; with `folder`, a `.claude*` folder that holds one counts too."""
     target = real(path, cwd)
     named = any(nested_claude.is_claude_settings(Path(each)) for each in (path, str(target)))
-    if folder and not named and target.name.casefold().startswith(".claude") and target.is_dir():
+    if folder and not named and target.name.casefold().startswith(".claude") and path_checks.is_dir(target, untold=False):
         named = any(nested_claude.is_claude_settings(child) for child in target.iterdir())
     return named and not in_temporary_place(target)
 

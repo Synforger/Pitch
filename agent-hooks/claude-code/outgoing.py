@@ -2366,7 +2366,7 @@ class Untold(str):
     """A refusal for this alone: what goes is not known before the command runs."""
 
 
-class Unread(Untold):
+class GoesUntold(Untold):
     """What would be a refusal at a place a line names, of a send that goes as it stands: the gate has a look at it
     where it can be put in."""
 
@@ -2502,7 +2502,7 @@ def check(tool: str, args: dict, cwd: str, send_scan: Path,
             return None      # who may write an `unmarked` endpoint is judged with what the call reads (local_doors)
         if where == judged.UNDECLARED:
             why = unlisted(looked_up(send, tool, args))
-            return why or (Unread(f"outgoing: not sent to {name}: {unknown}") if unknown and gated is not None else None)
+            return why or (GoesUntold(f"outgoing: not sent to {name}: {unknown}") if unknown and gated is not None else None)
         ordered = None
         if needs_order and not reading and not order_module().is_draft(tool):
             if tool == "Bash" and (unreadable or not written_in(payload, typed.get("command") or "")):
@@ -2552,7 +2552,7 @@ def check(tool: str, args: dict, cwd: str, send_scan: Path,
     for send in sends(tool, args, cwd, send_scan, tabs, behind=behind):
         if why := refusal(send):
             said = why + (f"\n  ({send.because})" if send.because else "")
-            if isinstance(why, Unread):
+            if isinstance(why, GoesUntold):
                 unread = True
             elif gated is None or tool != "Bash" or not isinstance(why, Untold):
                 return said
@@ -2563,7 +2563,7 @@ def check(tool: str, args: dict, cwd: str, send_scan: Path,
 
     def stopped(send: Send) -> bool:
         why = refusal(send)
-        return bool(why) and not isinstance(why, Unread)
+        return bool(why) and not isinstance(why, GoesUntold)
 
     # What is left once each gated program is another one is judged as it stands.
     command = args.get("command", "")
