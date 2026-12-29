@@ -327,6 +327,69 @@ stays_outside() {
     done
 }
 
+# --- a script is read with the words its call hands it -----------------------
+
+# init_script <line...> — a script of the personal repository, run by the calls below.
+init_script() { printf '%s\n' "$@" > "${PERSONAL}/init.sh"; }
+
+# The shape of a setup script: a flag that shifts, a folder taken from $1, a `~` written out, then git there.
+setup_script() {
+    init_script 'set -euo pipefail' \
+        'if [ "${1:-}" = "--force" ]; then' '    FORCE=1' '    shift' 'fi' \
+        'DIR="${1:-}"' 'if [ -z "$DIR" ]; then exit 2; fi' 'DIR="${DIR/#\~/$HOME}"' \
+        'cat > "$DIR/list" <<'"'"'END'"'"'' '$1 stays text' 'END' \
+        'cd "$DIR"' 'git init -q' 'git add -A' 'git commit -qm init'
+}
+
+@test "area-guard: a script that takes its folder from \$1 is read in the folder the call writes out" {
+    setup_script
+    bash_in "${PERSONAL}" "bash init.sh ${H}/scratch/new"; passed
+    bash_in "${PERSONAL}" "bash init.sh"
+    denied || { echo "passed with no argument"; return 1; }
+}
+
+# A script whose shift sits inside a block is also read with the words taken away, where it stands: called from
+# outside the client, a session that read it is held by that reading too.
+@test "area-guard: a script is judged in every folder its words may take it to" {
+    setup_script
+    read_case
+    bash_in "${CASE_REPO}" "bash ${PERSONAL}/init.sh ${CASE_REPO}/new"; passed
+    local command
+    for command in "bash ${PERSONAL}/init.sh ${PERSONAL}" "bash ${PERSONAL}/init.sh --force ${PERSONAL}" \
+                   "bash ${PERSONAL}/init.sh ${PERSONAL} ${CASE_REPO}"; do
+        bash_in "${CASE_REPO}" "${command}"
+        denied || { echo "passed: ${command}: ${output}"; return 1; }
+    done
+}
+
+# `cd ""` stays where it stands: a word the call does not give is read there too, not at HOME alone.
+@test "area-guard: a word the call does not give is read where the script stands" {
+    init_script 'cd "${2:-}"' 'git commit -qm x'
+    read_case
+    bash_in "${PERSONAL}" "bash init.sh ${CASE_REPO}"
+    denied || { echo "passed: ${output}"; return 1; }
+}
+
+@test "area-guard: a \$1 that may not be a word of the call leaves the folder untold" {
+    local body
+    for body in 'go() { cd "$1"; git commit -qm x; }; go "$OTHER"' \
+                'bash -c '"'"'cd "$1" && git commit -qm x'"'"' _ "$OTHER"' \
+                'set -- "$OTHER"; cd "$1"; git commit -qm x' \
+                '. ./more.sh; cd "$1"; git commit -qm x'; do
+        init_script "${body}"
+        bash_in "${PERSONAL}" "bash init.sh ${H}/scratch"
+        denied || { echo "passed: ${body}: ${output}"; return 1; }
+    done
+}
+
+# --- a gh api send whose path names no repository ---------------------------
+
+@test "area-guard: a gh api send that names no repository says to name it in the path" {
+    read_case
+    bash_in "${H}" "gh api -X POST orgs/acme-co/teams/dev/memberships/x -f role=member"
+    denied "name it in the path (\`repos/<owner>/<repo>/...\`)" || { echo "${output}"; return 1; }
+}
+
 # --- each git runs where the command stands at that point -------------------
 
 @test "area-guard: a push after a cd elsewhere is judged by the repository it runs in" {

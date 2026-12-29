@@ -1671,6 +1671,13 @@ step earlier, before each tool call, from the same `areas.txt`:
   folder written out: the guard cannot tell which repository's hooks and areas the send meets.
   So is a push whose remote or URL is still a variable or a substitution at that point
   (`git push "$URL" main`, a loop's `$remote`): the reason asks for it written out.
+  A shell script the command runs from a file is read with the words the call hands it in place
+  of `$1`, `$@` and `${1:-x}` (`bash init.sh /path` judges its `cd "$DIR"` there), and `X="${X/#\~/$HOME}"`
+  of a known value is followed. Where a `shift` sits inside a block, the script is read once for
+  every number of words it may have taken away, and judged in every folder that gives. The words
+  are not put in where they cannot be placed for certain: a word that needs quoting, a script that
+  defines a function, sources a file, sets its words (`set a b`) or takes them by `getopts`,
+  `eval` or `${!n}`.
   A path found as the command runs counts as such (`find -exec git push {}`, `fd -x git push`,
   `xargs -I{} git -C {} push`): as the address, or as the folder of a commit or a push. The folder
   of `find -execdir` / `-okdir` and of `cd {}` is such a folder, and `xargs` without `-I` adds what it
