@@ -897,14 +897,14 @@ def spell_home(command: str) -> str:
         return re.sub(r"(?<![\w/])~(?=/)", folder, text)
 
     m = FRESH_HOME.search(command)
-    if m is None or _nesting(command[:m.start()]) != 0 or not _holds_fresh_home(command, m):
+    if m is None or destination_words.nesting(command[:m.start()]) != 0 or not _holds_fresh_home(command, m):
         return spelled(command, home)
     if m.group(2) is not None:
         folder = fresh_folder(f"$({m.group(2)})")
     else:
         # A variable that holds a fresh folder, set so once at the top level before.
         sets = [v for v in FRESH_VARIABLE.finditer(command[:m.start()]) if v.group(1) == m.group(3)]
-        fresh = sets[0] if len(sets) == 1 and _nesting(command[:sets[0].start()]) == 0 else None
+        fresh = sets[0] if len(sets) == 1 and destination_words.nesting(command[:sets[0].start()]) == 0 else None
         folder = fresh_folder(f"$({fresh.group(3)})") if fresh else None
     if folder is None:
         return spelled(command, home)
@@ -950,21 +950,6 @@ def _without_comments(text: str) -> str:
         out.append(char)
         i += 1
     return "".join(out)
-
-
-def _nesting(text: str) -> int:
-    """How many subshells, substitutions and groups are open at the end of `text`, quotes left out."""
-    depth, quote = 0, None
-    for char in text:
-        if quote:
-            quote = None if char == quote else quote
-        elif char in "'\"":
-            quote = char
-        elif char in "({":
-            depth += 1
-        elif char in ")}":
-            depth = max(0, depth - 1)
-    return depth
 
 
 GLOB = re.compile(r"[*?\[]")
@@ -2245,13 +2230,13 @@ def found_after(place: str, before: str | None) -> str | None:
 def with_values_held(text: str, line: str, chained: bool = False) -> str:
     """`text`, a folder a command moves to, with each variable written out whose value `line`, the command
     line or script it stands in, leaves in no doubt (destination_words.known_values) and surely holds by
-    then (set_before_use, which reads `chained`). What the text and the line say alone decide it, and the readers of one line ask
+    then (destination_words.set_before_use, which reads `chained`). What the text and the line say alone decide it, and the readers of one line ask
     the same of it for each of its calls, so each answer is kept."""
     values = destination_words.known_values(line)
 
     def written_out(m: re.Match) -> str:
         name = m.group(1) or m.group(2)
-        return values[name] if name in values and set_before_use(name, line, chained) else m.group(0)
+        return values[name] if name in values and destination_words.set_before_use(name, line, chained) else m.group(0)
 
     return VARIABLE.sub(written_out, text)
 
@@ -2263,21 +2248,6 @@ def startup_value_held(value: str, command: str) -> str:
 
 
 calls.python_imports.with_values_held = startup_value_held
-
-
-def set_before_use(name: str, line: str, chained: bool = False) -> bool:
-    """Whether what `line` sets `name` to holds where it is used: it is set by a command of its own at the
-    top of the line, before the first use. One set in a subshell, in a pipe, after `&&` or `||`, or after
-    its use may leave the variable empty there; with `chained`, one set after `&&` counts, for a reader to whom
-    an empty variable is no danger. True when the line does not set it (HOME, PWD)."""
-    made = next((m for m in destination_words.LITERAL_ASSIGNMENT.finditer(line) if m.group(1) == name), None)
-    if made is None:
-        return True
-    use = re.search(rf"\$\{{?{name}(?!\w)", line)
-    before, after = line[:made.start()].rstrip(" \t"), line[made.end():].lstrip(" \t")
-    return (use is None or made.end() <= use.start()) and _nesting(before) == 0 \
-        and (not before or before.endswith((";", "\n", "&&") if chained else (";", "\n"))) \
-        and (not after or after.startswith((";", "\n", "&&", "||")))
 
 
 #: A read of TMPDIR: `$TMPDIR`, `${TMPDIR}`, `${TMPDIR:-<default>}` (group 1: the default).
