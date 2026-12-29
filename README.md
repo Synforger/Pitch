@@ -1177,8 +1177,9 @@ step earlier, before each tool call, from the same `areas.txt`:
   folder is the one the command stands in when it reaches it, as for a write
   or a send: `cd`, `pushd` / `popd` move it and a `( … )` subshell gives the
   place back (`cd /b && grep -r x .` walks `/b`). A `for` over words written out (16 at most) is walked once a
-  word, so `cd $S/$d` in its body goes where each word says, unless the body leaves a round early, sets the name
-  again or takes it apart (`opened_loops.py`). A folder that
+  word, so `cd $S/$d` in its body goes where each word says, unless the body names the variable in any way but
+  `$d` / `${d}` (`read d`, `((d++))`), runs code the words do not show (`eval`, a function the line defines) or
+  leaves a round early (`opened_loops.py`). A folder that
   `grep --exclude-dir` keeps out of the walk is not read.
   `diff <(cd A && find .) <(cd B && find .)` lists under `A` and `B`: a `cd` inside `<( … )` is followed
   where every `<( … )` of the line is `cd <folder> && find …` (piped at most into commands that pass

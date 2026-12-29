@@ -2,9 +2,11 @@
 
 Called by area-guard.py for the reading of what a command walks, and by no other reading: where a command writes and
 sends is judged on the line as it stands. A loop is opened only where the run can be told from its words: the list is
-plain words (no variable, pattern or substitution) and no more than MOST_WORDS of them, and the body neither leaves a
-round early (`break`, `continue`, `return`, `exit`), sets the name again nor uses it in any way but `$name` or
-`${name}`. Any other loop stands as it is, as does a line too long once opened.
+plain words (no variable, pattern or substitution) and no more than MOST_WORDS of them, and the body names the
+variable only as `$name` or `${name}`: a command handed the bare name (`read d`, `printf -v d`, `local d`, `((d++))`)
+may set it again, and so may one that runs code the words do not show (`eval`, `source`, a function the line
+defines). A body that leaves a round early (`break`, `continue`, `return`, `exit`) is not opened either. Any other
+loop stands as it is, as does a line too long once opened.
 
 A command is (its words, its redirections, its here-string, the operator that ends it), as area-guard.py's Step.
 """
@@ -19,7 +21,8 @@ PLAIN_WORD = re.compile(r"[\w./+@%:,~-]+")
 # The words that may stand before `for` or `done` on their command.
 BEFORE = frozenset({"!", "do", "then", "else", "elif", "time", "{"})
 LOOPS = frozenset({"for", "while", "until", "select"})
-LEAVES = frozenset({"break", "continue", "return", "exit"})
+# What ends a round early, and what runs code that may set any name.
+NOT_TOLD = frozenset({"break", "continue", "return", "exit", "eval", "source", "."})
 
 Step = tuple[list[str], list[tuple[str, str]], "str | None", str]
 
@@ -45,13 +48,26 @@ def _done_at(steps: list[Step], start: int) -> int | None:
     return None
 
 
-def _run(body: list[Step], name: str) -> bool:
+def _functions(steps: list[Step]) -> set[str]:
+    """The names of the functions the line defines."""
+    found = set()
+    for at, (words, _, _, ended_by) in enumerate(steps[:-1]):
+        if words and ended_by == "(" and not steps[at + 1][0] and steps[at + 1][3] == ")":
+            found.add(words[-1])
+        head = _head(words)
+        if head[:1] == ["function"] and head[1:2]:
+            found.add(head[1])
+    return found
+
+
+def _run(body: list[Step], name: str, functions: set[str]) -> bool:
     """Whether one round of the body can be told with the name written out."""
+    bare = re.compile(rf"(?:\+\+|--)?{name}(?:\+\+|--)?|-v{name}")
     other_use = re.compile(rf"\$\{{[#!]?{name}[^\w}}]|\$\{{[#!]{name}\}}|\$\(\(.*\b{name}\b")
     for words, redirects, here, _ in body:
         texts = [*words, *(target for _, target in redirects), *([here] if here else [])]
         head = _head(words)
-        if head[:1] and head[0] in LEAVES or head[:2] in (["for", name], ["read", name], ["unset", name]) \
+        if head[:1] and (head[0] in NOT_TOLD or head[0] in functions) or any(map(bare.fullmatch, words)) \
                 or any(word.startswith((f"{name}=", f"{name}+=")) or other_use.search(word) for word in texts):
             return False
     return True
@@ -68,10 +84,11 @@ def _written_out(step: Step, name: str, value: str) -> Step:
             None if here is None else filled(here), ended_by)
 
 
-def opened(steps: list[Step]) -> list[Step]:
+def opened(steps: list[Step], around: frozenset[str] | set[str] = frozenset()) -> list[Step]:
     """`steps` with each loop that can be told opened, the loops inside it too."""
     out: list[Step] = []
     at = 0
+    functions = _functions(steps) | around
     while at < len(steps):
         words = steps[at][0]
         head = _head(words)
@@ -80,7 +97,7 @@ def opened(steps: list[Step]) -> list[Step]:
         end = _done_at(steps, at) if values and len(values) <= MOST_WORDS and steps[at][3] == ";" \
             and all(map(PLAIN_WORD.fullmatch, values)) else None
         body = steps[at + 1:end] if end is not None else []
-        if not body or body[0][0][:1] != ["do"] or not _run(body, head[1]):
+        if not body or body[0][0][:1] != ["do"] or not _run(body, head[1], functions):
             out.append(steps[at])
             at += 1
             continue
@@ -88,7 +105,7 @@ def opened(steps: list[Step]) -> list[Step]:
         # what stood before `for` on its command, then a round for each word, then the command of `done`
         out.append((words[:len(words) - len(head)], *steps[at][1:3], ";"))
         for value in values:
-            out += opened([_written_out(step, head[1], value) for step in body])
+            out += opened([_written_out(step, head[1], value) for step in body], functions)
             if len(out) > MOST_COMMANDS:
                 return steps
         out.append(steps[end])

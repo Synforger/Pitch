@@ -178,4 +178,12 @@ cat \$x" "local x=${pick}; python3 run.py \$x" "x=${pick}; ./echo \$x" "x=${pick
         "for d in one two; do (cd ${data}/plain/\${d%e}/.. && grep -rn x .); done" \
         "for d in one two; do cd ${data}/plain/\$d; break; done; grep -rn x ." \
         "for d in ${words}; do (cd ${data}/plain/\$d && grep -rn x .); done"
+    # the body sets the name again: by a command that is handed the name alone, by arithmetic, by code or a function
+    local body="(cd ${data}/plain/\$d && grep -rn x .)" again
+    for again in "read -r d < list" "IFS= read d < list" "printf -v d %s .." "printf -vd %s .." "local d" \
+                 "mapfile d < list" "((d++))" "eval 'read d' < list"; do
+        from "${data}" denied "for d in one two; do ${again}; ${body}; done"
+    done
+    from "${data}" denied "for d in one two; do while read d; do ${body}; done < list; done" \
+        "again() { d=..; }; for d in one two; do again; ${body}; done"
 }
