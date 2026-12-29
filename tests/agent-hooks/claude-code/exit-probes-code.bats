@@ -114,18 +114,28 @@ in_a_folder() {
     done
 }
 
-@test "exit code: a folder set from the home folder or from a variable the line set before is followed" {
-    in_a_folder
-    local command home="~/${CASE#"${HOME}/"}"
-    for command in "D=${home}/t; python3 \"\$D/said.py\"" "export D=${home}/t; python3 \"\$D/said.py\"" \
-                   'A=t; B=$A; python3 "$B/said.py"' 'A=.; B=$A/t; python3 "$B/said.py"' \
-                   'A=.; B="${A}/t"; python3 "$B/said.py"' 'A=t; B=$A; C=$B; python3 "$C/said.py"' \
-                   "A=${home}; B=\$A/t; python3 \"\$B/said.py\"" 'A=t; B=$PWD/$A; python3 "$B/said.py"' \
-                   "A=t; B=\$HOME/${CASE#"${HOME}/"}/\$A; python3 \"\$B/said.py\"" \
-                   'cd . && A=. && B=$A/t && python3 "$B/said.py"' 'cd . && A=t && B=$A; python3 "$A/said.py"'; do
+# all_refused <command>... — each is refused to a session that has read the case.
+all_refused() {
+    local command
+    for command in "$@"; do
         command_from read "${command}"
         denied || { echo "not refused: ${command} :: ${output}"; return 1; }
     done
+}
+
+@test "exit code: a folder set from the home folder is followed" {
+    in_a_folder
+    local home="~/${CASE#"${HOME}/"}"
+    all_refused "D=${home}/t; python3 \"\$D/said.py\"" "export D=${home}/t; python3 \"\$D/said.py\"" \
+        "A=${home}; B=\$A/t; python3 \"\$B/said.py\"" 'A=t; B=$PWD/$A; python3 "$B/said.py"' \
+        "A=t; B=\$HOME/${CASE#"${HOME}/"}/\$A; python3 \"\$B/said.py\""
+}
+
+@test "exit code: a folder set from a variable the line set before is followed" {
+    in_a_folder
+    all_refused 'A=t; B=$A; python3 "$B/said.py"' 'A=.; B=$A/t; python3 "$B/said.py"' \
+        'A=.; B="${A}/t"; python3 "$B/said.py"' 'A=t; B=$A; C=$B; python3 "$C/said.py"' \
+        'cd . && A=. && B=$A/t && python3 "$B/said.py"' 'cd . && A=t && B=$A; python3 "$A/said.py"'
 }
 
 @test "exit code: ... a quoted ~ stays as typed, an unsettled variable fills no value, a quiet file runs" {
