@@ -380,6 +380,7 @@ print(first is reader._tree.body[0], reader._function_at(node) is first)'
         "f() { eval \"\$1\"; }; f \"rm -f ${mark}\"" \
         "f() {"$'\n'"  rm -f \"\$1\" # gone"$'\n'"}"$'\n'"f ${mark} && echo done" \
         "f() ( rm -f \"\$1\" ); f ${mark}" \
+        "f() { cd \"\$1\"; }; f ${marks}; rm -f notes.txt" \
         "D=${marks}; f() { rm -f \"\$1\"; }; f \"\$D/s2.json\"" \
         "bash -c 'f() { rm -f \"\$1\"; }; f ${mark}'" \
         "cat > s.sh <<'END'"$'\n''f() { rm -f "$1"; }'$'\n'"f ${mark}"$'\n'"END"$'\n'"bash s.sh"
@@ -387,7 +388,7 @@ print(first is reader._tree.body[0], reader._function_at(node) is first)'
         "f() { echo \"\$1\"; }; f hello" \
         "f() { rm -f \"\$1\"; }; f notes.txt" \
         "f() { rm -f \"\$1\"; }; cat ${mark}" \
-        "f() { cd \"\$1\"; }; f ${marks}; rm -f notes.txt"
+        "f() ( cd \"\$1\" ); f ${marks}; rm -f notes.txt"
 }
 
 @test "command reading: a word with an apostrophe handed to a function is put in a string of its body without a double quote" {
@@ -400,7 +401,7 @@ print("\x27\"\x27\"" in filled, "\x27it\x27\\\x27\x27s\x27" in filled)'
 @test "command reading: a word the call spells in double quotes is put in a string of the function's body without its own quotes" {
     folders_read 'code = "stop() { echo \"stopped: $1\" >&2; }\nstop \"it\x27s $(echo x) $y\"\n"
 filled = guard.with_calls_filled(code).splitlines()[1]
-print(filled.endswith("; (  echo \"stopped: it\x27s $(echo x) $y\" >&2;  )"))'
+print(filled.endswith("; { :;  echo \"stopped: it\x27s $(echo x) $y\" >&2;  }"))'
     [ "${output}" = "True" ]
 }
 
@@ -521,4 +522,21 @@ code() { printf 'python3 -c %s' "'import subprocess, os; K = \"${KEPT}\"; D = \"
         [ ! -s "${BATS_TEST_TMPDIR}/${n}.printed" ] \
             || { echo "printed for: ${command}"; cat "${BATS_TEST_TMPDIR}/${n}.printed"; return 1; }
     done
+}
+
+@test "command reading: the cd and the variables of a { } function hold for what follows its call" {
+    judged denied \
+        "f() { cd \"\$1\"; }; f ${GUARD_CONFIG_DIR}; rm -f orders.txt" \
+        "f() { pushd \"\$1\"; }; f ${GUARD_CONFIG_DIR} && rm -f orders.txt" \
+        "function f { cd \"\$1\"; }; f ${GUARD_CONFIG_DIR}; rm -f orders.txt" \
+        "f() { export D=\"\$1\"; }; f ${GUARD_CONFIG_DIR}; rm -f \"\$D/orders.txt\"" \
+        "f() { D=\"\$1\"; }; f ${GUARD_CONFIG_DIR}; rm -f \"\$D/orders.txt\"" \
+        "go() { for d in \"\$@\"; do cd \"\$d\"; done; }; go ${REPO} ${GUARD_CONFIG_DIR}; rm -f orders.txt"
+}
+
+@test "command reading: ... and those of a ( ) function, or a variable a body declares its own, do not" {
+    judged passed \
+        "f() ( cd \"\$1\" ); f ${GUARD_CONFIG_DIR}; rm -f orders.txt" \
+        "f() { local D=\"\$1\"; }; D=${REPO}; f ${GUARD_CONFIG_DIR}; rm -f \"\$D/orders.txt\"" \
+        "f() { cd \"\$1\"; python3 -c 'print(1)'; }; f ${REPO}; rm -f orders.txt"
 }
