@@ -1289,7 +1289,9 @@ def windows(text: str):
     A run with no letter and no digit in it is not one (the separator row of a wide table, a rule
     of dashes): it says nothing, and every document that has one holds the same one."""
     text = normalize(text)
-    for i in range(len(text) - RUN + 1):
+    # ASCII holds no Japanese, so none of its runs is mostly Japanese: most of what is sent is told at once.
+    japanese = not text.isascii()
+    for i in range(len(text) - RUN + 1 if japanese else 0):
         short = text[i:i + RUN]
         # A particle after a word of English ("README.md を") is still English.
         if mostly_japanese(short):
@@ -1316,7 +1318,7 @@ def windows(text: str):
         if (common[i + LATIN_RUN] - common[i]) * 2 >= LATIN_RUN:
             continue
         long = text[i:i + LATIN_RUN]
-        if not mostly_japanese(long[:RUN]):
+        if not (japanese and mostly_japanese(long[:RUN])):
             yield long
 
 
@@ -3477,7 +3479,8 @@ def main(argv: list[str] | None = None) -> int:
     own_ids = own_conversation_ids([line for _, _, line in lines], Path.home())
     # The words the sessions of the areas this goes to relayed are those areas' own, wherever a receiver copied them.
     relayed = relayed_text.load(n for n in own if n not in UNSCANNED)
-    shaped = [without_own_conversation_ids(without_own_paths(line, written_from(group, sender), own_roots), own_ids)
+    folder_of = functools.cache(lambda group: written_from(group, sender))     # a file's lines share one folder
+    shaped = [without_own_conversation_ids(without_own_paths(line, folder_of(group), own_roots), own_ids)
               for group, _, line in lines]
     # A place of an `_exempt` folder or of a public clone that no area holds is nobody's text, whoever the
     # line goes to: its path is no copy of an area's documents. An identifier shape in it is still an
@@ -3485,7 +3488,7 @@ def main(argv: list[str] | None = None) -> int:
     left_out = areas.get(EXEMPT, []) + public_roots(guard_places.setting("background.txt"))
     area_roots = [root for n, rs in areas.items() if n not in UNSCANNED for root in rs]
     compared = [without_own_conversation_ids(
-                    without_own_paths(line, written_from(group, sender), own_roots, left_out, area_roots), own_ids)
+                    without_own_paths(line, folder_of(group), own_roots, left_out, area_roots), own_ids)
                 for group, _, line in lines]
     judged = []
     for name in checked:
