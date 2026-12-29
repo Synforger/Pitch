@@ -3205,8 +3205,10 @@ What this look does not see:
 - text of a document the session did not read (pasted by the operator, fetched from a service): it is not
   compared here, and is judged where it leaves;
 - a listed file that is renamed or copied to a place that is no wrong place: the list is by path;
-- a file under no place the guard named, replaced by renaming a new one over it (an editor in place run from
-  code): it reads as made by the call;
+- a listed file its maker removed, put there again by another hand before anything asked about it, and then
+  replaced by a rename in a call of the maker's: it still reads as made by that call;
+- a file of a repository nested in a folder the outer one ignores, replaced below a folder the guard handed
+  over while no call stands in the nested one: it reads as made by the call;
 - a search or a program that walks a folder and opens a listed file the call does not name (`grep -r`): the
   refusal goes by the names a call gives;
 - a file the guard did not hand over, changed while this session and another at that place both ran a call: it
