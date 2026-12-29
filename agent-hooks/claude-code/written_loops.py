@@ -7,6 +7,9 @@ variable, pattern, quote or substitution), MOST_WORDS of them at most; the body 
 itself: inside no group, fed by no pipe or file, since what is fed to a loop is read by the commands in it. The name
 is used nowhere else, as it keeps its last value after the loop. Any other loop leaves the line as it was typed. The
 name is written out within single quotes too, where the shell leaves it: what is sent then reads with the word.
+
+opened_loops.py opens loops for area-guard.py's walk reading, and stays apart: it works on steps already cut and
+opens a loop wherever it stands, where this gives back a line of text and leaves the loops a send may read wrong.
 """
 
 from __future__ import annotations

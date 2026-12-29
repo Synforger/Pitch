@@ -9,6 +9,10 @@ defines). A body that leaves a round early (`break`, `continue`, `return`, `exit
 loop stands as it is, as does a line too long once opened.
 
 A command is (its words, its redirections, its here-string, the operator that ends it), as area-guard.py's Step.
+
+written_loops.py opens loops for the reading of what a line sends, and stays apart: it gives back a line of text,
+which the send readers cut again, and it leaves a loop that stands in a group, is fed, or whose name is read after it.
+The walk reading works on steps already cut, and opens a loop wherever it stands.
 """
 
 from __future__ import annotations

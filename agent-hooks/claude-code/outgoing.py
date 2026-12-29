@@ -120,6 +120,7 @@ import jump_hosts  # noqa: E402
 import local_names  # noqa: E402
 import path_checks  # noqa: E402
 import placed_copies  # noqa: E402
+import replaced_files  # noqa: E402
 import sent_programs  # noqa: E402
 import told_inputs  # noqa: E402
 import written_loops  # noqa: E402
@@ -1234,9 +1235,11 @@ def body_text(tool: str, flag: str, value: str, folder: CommandFolder,
         if (paths := folder.paths_of(ref)) is None:
             return "", [], FOLDER_UNKNOWN
         texts, unreadable = [], []
-        for path in [path for path in paths if path_checks.exists(path, untold=True)] or paths:
+        paths, replaced = replaced_files.with_sources(
+            [path for path in paths if path_checks.exists(path, untold=True)] or paths)
+        for path in paths:
             add_file(path, send_scan, texts, unreadable)
-        return "\n".join(texts), unreadable, None
+        return "\n".join(texts), unreadable, replaced
     if (tool, flag) in {("curl", "-T"), ("curl", "--upload-file"), ("wget", "--post-file"), ("wget", "--body-file")}:
         return contents(value)
     if flag == "--data-raw" or tool == "wget":
@@ -1259,6 +1262,8 @@ def form_file(ref: str) -> str:
     return ref.split(";", 1)[0]
 
 
+# The input that feeds a command nothing.
+NOTHING_FED = "/dev/null"
 # Body values that send the command's standard input.
 STDIN_REFS = {"@-", "-", "<-"}
 # Why a file named by a pattern is not known.
@@ -1339,17 +1344,17 @@ def curl_sends(command: str, cwd: str | CommandFolder, send_scan: Path) -> list[
                 elif globs(value) and (flag in _file_body_options() or ref[:1] in ("@", "<")):
                     unknown = EXPANDED_NAME
                 elif ref in STDIN_REFS or (tool == "wget" and value == "-"):
-                    kind, source = stdin or ("text", "")
-                    if kind == "unknown":
-                        unknown = source
-                    elif kind == "text":
-                        body.append(source)
-                    else:
-                        text, files, why = body_text(tool, "-T" if tool == "curl" else "--post-file", source,
-                                                     folder, send_scan)
-                        body.append(text)
-                        unreadable += files
-                        unknown = unknown or why
+                    for kind, source in (stdin or ("text", ""), *getattr(stdin, "also", ())):
+                        if kind == "unknown":
+                            unknown = source
+                        elif kind == "text":
+                            body.append(source)
+                        elif source != NOTHING_FED:
+                            text, files, why = body_text(tool, "-T" if tool == "curl" else "--post-file", source,
+                                                         folder, send_scan)
+                            body.append(text)
+                            unreadable += files
+                            unknown = unknown or why
                 else:
                     text, files, why = body_text(tool, flag, value, folder, send_scan)
                     body.append(text)
@@ -1560,7 +1565,9 @@ def local_payload(ref: str, folder: CommandFolder,
     the file before it sends it."""
     if (paths := folder.paths_of(ref)) is None:
         return "", [], FOLDER_UNKNOWN
-    return paths_payload(paths, send_scan)
+    paths, replaced = replaced_files.with_sources(paths)
+    text, unreadable, unknown = paths_payload(paths, send_scan)
+    return text, unreadable, replaced or unknown
 
 
 def paths_payload(paths: list[Path], send_scan: Path) -> tuple[str, list[tuple[Path, str]], str | None]:
@@ -1584,21 +1591,34 @@ def paths_payload(paths: list[Path], send_scan: Path) -> tuple[str, list[tuple[P
 
 def stdin_payload(stdin, folder: CommandFolder, send_scan: Path) -> tuple[str, list[tuple[Path, str]], str | None]:
     """(text, unreadable, unknown) for a command's standard input, a file's name read from each folder
-    the command may stand in."""
+    the command may stand in. zsh gives a command every input written for it, so what the others hold
+    (Input.also) goes with the one bash gives."""
     if stdin is None:
         return "", [], None
+    read = [_input_payload(each, folder, send_scan) for each in (stdin, *getattr(stdin, "also", ()))]
+    return ("\n".join(text for text, _, _ in read), [each for _, files, _ in read for each in files],
+            next((unknown for _, _, unknown in read if unknown), None))
+
+
+def _input_payload(stdin, folder: CommandFolder, send_scan: Path) -> tuple[str, list[tuple[Path, str]], str | None]:
+    """stdin_payload of one input."""
     kind, source = stdin
     if kind == "unknown":
         return "", [], source
     if kind == "text":
         return source, [], None
     if kind == "told":
-        text, unreadable, unknown = paths_payload(list(source.paths), send_scan) if source.paths else ("", [], None)
-        return "\n".join([text, *source.texts]), unreadable, unknown
+        paths, replaced = replaced_files.with_sources(list(source.paths))
+        text, unreadable, unknown = paths_payload(paths, send_scan) if paths else ("", [], None)
+        return "\n".join([text, *source.texts]), unreadable, replaced or unknown
+    if source == NOTHING_FED:
+        return "", [], None
     if (paths := folder.paths_of(source)) is None:
         return "", [], FOLDER_UNKNOWN
     # The shell cannot open a file that is not there, unless the command line makes it before this command runs.
-    return paths_payload([path for path in paths if path_checks.exists(path, untold=False)], send_scan)
+    paths, replaced = replaced_files.with_sources([path for path in paths if path_checks.exists(path, untold=False)])
+    text, unreadable, unknown = paths_payload(paths, send_scan)
+    return text, unreadable, replaced or unknown
 
 
 def copy_sends(tool: str, words: list[str], folder: CommandFolder, send_scan: Path, values: dict[str, str]) -> list[Send]:
@@ -1650,6 +1670,9 @@ def shell_sends(tool: str, words: list[str], stdin, folder: CommandFolder, send_
     flags = {o for o, _ in options}
     if not positional or (tool != "ssh" and ("-l" in flags)):
         return []
+    # `ssh -n` and `-f` read nothing but /dev/null, whatever the group they stand in is fed.
+    if tool == "ssh" and flags & {"-n", "-f"} and getattr(stdin, "inherited", False):
+        stdin = None
     host_word = destination_words.filled(positional[0], values)
     host = host_word.rsplit("@", 1)[-1]
     text, unreadable, unknown = stdin_payload(stdin, folder, send_scan)
@@ -1951,7 +1974,7 @@ def fed_files(stdin, previous) -> list[str]:
     or the files of a plain `cat` piped into it (`previous` is the command before, as simple_commands
     gives it)."""
     if stdin and stdin[0] == "file":
-        return [stdin[1]]
+        return [stdin[1], *(source for kind, source in getattr(stdin, "also", ()) if kind == "file")]
     if stdin == ("unknown", "a pipe") and previous is not None and previous[0] \
             and os.path.basename(str(previous[0][0])) == "cat":
         return [str(word) for word in previous[0][1:] if not str(word).startswith("-")]
@@ -2267,8 +2290,10 @@ def sends(tool: str, args: dict, cwd: str | CommandFolder, send_scan: Path, tabs
     if tool == "Bash":
         command = args.get("command", "")
         rounds = written_loops.opened(command)
-        return (curl_sends(rounds, cwd, send_scan) + other_sends(rounds, cwd, send_scan, depth)
-                + code_sends(command, cwd, send_scan, depth))
+        start = cwd if isinstance(cwd, CommandFolder) else CommandFolder((cwd,))
+        with replaced_files.reading(rounds, start.paths):
+            return (curl_sends(rounds, cwd, send_scan) + other_sends(rounds, cwd, send_scan, depth)
+                    + code_sends(command, cwd, send_scan, depth))
     s = tool_send(tool, args, cwd, send_scan, tabs)
     return [s] if s is not None else []
 

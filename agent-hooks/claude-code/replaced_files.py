@@ -1,0 +1,74 @@
+"""The files a command line puts under another name before a send may read that name (`cp key a.cpp; ssh h < a.cpp`).
+
+A send's files are read from the disk as the hook finds it, which is before the line runs. `reading` says which line
+is judged, and `with_sources` adds to the files a send reads those the line puts in their place (outgoing.py).
+"""
+
+from __future__ import annotations
+
+import contextlib
+import contextvars
+import os
+from collections.abc import Iterable, Iterator
+from pathlib import Path
+
+import path_checks
+from calls import line_writes
+from path_forms import holds
+from programs import registry
+
+#: Why what a send reads is not known.
+REPLACED = "a file the command line replaces with one that cannot be read"
+_lines: contextvars.ContextVar[tuple[tuple[str, str], ...]] = contextvars.ContextVar("replaced_lines", default=())
+
+
+@contextlib.contextmanager
+def reading(command: str, folders: Iterable[str]) -> Iterator[None]:
+    """Judge the sends of `command`, which stands in `folders`, and of the lines inside it."""
+    token = _lines.set((*_lines.get(), *((command, here) for here in folders)))
+    try:
+        yield
+    finally:
+        _lines.reset(token)
+
+
+def same_file(one: str, other: Path) -> bool:
+    """Whether two real paths name one file, however either is spelled."""
+    return len(Path(one).parts) == len(other.parts) and holds(Path(one), other)
+
+
+def with_sources(paths: list[Path]) -> tuple[list[Path], str | None]:
+    """`paths`, followed by the files the line puts in the place of those that are there; and why what is sent
+    cannot be told, where one of those files cannot be read."""
+    out, unknown = list(paths), None
+    waiting = [Path(os.path.realpath(path)) for path in paths if path_checks.exists(path, untold=True)]
+    if not waiting or not (put := _put_there()):
+        return out, unknown
+    seen: set[str] = set()
+    while waiting:
+        made = waiting.pop()
+        for source in (source for target, sources in put.items() if same_file(target, made) for source in sources):
+            if source is None:
+                unknown = REPLACED
+            elif source not in seen:
+                seen.add(source)
+                if path_checks.exists(Path(source), untold=True):
+                    out.append(Path(source))
+                elif not any(same_file(target, Path(source)) for target in put):
+                    unknown = REPLACED
+                waiting.append(Path(source))
+    return out, unknown
+
+
+def _put_there() -> dict[str, set[str | None]]:
+    """Real path -> what the judged lines put there: the files whose content it gets, None for one not named."""
+    copiers = registry.names_with("writes", copies_content=True)
+    put: dict[str, set[str | None]] = {}
+    for command, here in _lines.get():
+        writes = line_writes.of(command, here)
+        for made, sources in writes.copies.items():
+            put.setdefault(made, set()).update(sources)
+        for how, made in writes.unread:
+            if how in copiers:
+                put.setdefault(made, set()).add(None)
+    return put

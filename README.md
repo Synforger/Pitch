@@ -2752,6 +2752,17 @@ session read (`scanners/destinations/send-scan.py`, which any other entry point 
   files; and a file the line writes from a quoted heredoc and then redirects in holds that text. The
   last two are read only when every command before the send is one that writes no file by itself, and
   then a `<` from a file that is not there, in the line as typed, feeds nothing (`told_inputs.py`).
+
+  What a group of commands is fed, each send in it that has no input of its own reads: `{ … }`, `( … )`,
+  `for` / `while` / `until` / `select`, `if` and `case`, by a redirection after they close or a pipe before them,
+  and what follows an `exec < file` in the same subshell; the substitutions and `eval` lines inside read it too.
+  `ssh -n` and `ssh -f` take none of it, and `3< file` is no standard input. A command is read with every input
+  written for it (`< a < b`, a pipe and a `<`), since zsh gives them all one after another where bash gives the
+  last. `<( … )` as an input cannot be told. A file the line puts under another name with `cp`, `mv`, `install`,
+  `ln` or `cat … >` before a send reads that name is read as what is put there too (`replaced_files.py`), and the
+  send is refused where that cannot be read. Not read: the input of a `bash -c` or `sh -c` command itself
+  (`bash -c 'ssh h …' < file`), another descriptor handed on later (`exec 3< file; ssh h <&3`), and a file the
+  line overwrites by `echo`, a heredoc or another program before `scp` or `curl` sends it.
   A relative file name, in `curl` and in every command below, is looked for in
   every folder the command may stand in: the folder the line starts in, and the folder of each `cd` and
   `pushd` written before it (`_common/command_folder.py`). A `cd` in a subshell, a pipeline, the

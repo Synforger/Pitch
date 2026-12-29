@@ -20,13 +20,13 @@ from typing import NamedTuple
 import path_checks
 from calls import line_writes
 from command_folder import CommandFolder
-from path_forms import holds
+from replaced_files import same_file
 from shell_commands import ASSIGNMENT, ENDS, HEADERS, LEADS, PIPES, WRITES, Input, Word, _tokens
 
 #: Commands that write no file by themselves; what one of them prints goes where the line says.
 QUIET = frozenset({"cat", "cd", "chmod", "date", "diff", "echo", "false", "file", "grep", "head", "hostname", "ls",
-                   "md5", "mkdir", "printf", "pwd", "rm", "rmdir", "set", "shasum", "sleep", "ssh", "stat", "tail",
-                   "test", "true", "wc", "which", "[", "[[", ":"})
+                   "md5", "mkdir", "printf", "pwd", "read", "rm", "rmdir", "set", "shasum", "sleep", "ssh", "stat",
+                   "tail", "test", "true", "wc", "which", "[", "[[", ":"})
 CAT = frozenset({"cat", "/bin/cat"})
 NOWHERE = "/dev/null"
 READS = frozenset({"<", "<<", "<<-", "<<<", "<>", "<&"})
@@ -45,10 +45,21 @@ class Told(NamedTuple):
 
 
 def told(stdin: tuple | None, line: str, start: CommandFolder, folder: CommandFolder, *, typed: bool) -> tuple | None:
-    """`stdin` of a command of `line`, as ("told", Told) where the line tells it, else as it is. The line starts in
-    `start` and the command stands in `folder`. `typed` is whether the line is the call itself: only there does a
-    file that is not there, and that nothing before could have made, feed nothing."""
-    if not isinstance(stdin, Input) or stdin.start is None:
+    """`stdin` of a command of `line`, each of its inputs as ("told", Told) where the line tells it, else as it is.
+    The line starts in `start` and the command stands in `folder`. `typed` is whether the line is the call itself:
+    only there does a file that is not there, and that nothing before could have made, feed nothing."""
+    if not isinstance(stdin, Input):
+        return stdin
+    read = _told_one(stdin, line, start, folder, typed)
+    also = tuple(told(each, line, start, folder, typed=typed) for each in stdin.also)
+    if read is stdin and all(new is old for new, old in zip(also, stdin.also)):
+        return stdin
+    return Input(*read, also=also, inherited=stdin.inherited)
+
+
+def _told_one(stdin: Input, line: str, start: CommandFolder, folder: CommandFolder, typed: bool) -> tuple:
+    """One input of a command, as ("told", Told) where the line tells it, else as it is."""
+    if stdin.start is None:
         return stdin
     if stdin.fed_by:
         names = _cat_names(stdin.fed_by)
@@ -61,7 +72,7 @@ def told(stdin: tuple | None, line: str, start: CommandFolder, folder: CommandFo
     tokens = _tokens(line)
     # A command after this one comes before it too, where a loop runs both again.
     before = tokens if any(token[0] == "word" and token[1] in REPEATS for token in tokens) else tokens[:stdin.start]
-    if any(map(OTHER_NAME.match, names)) or _many_inputs(tokens, stdin.start) or not quiet(before):
+    if any(map(OTHER_NAME.match, names)) or not quiet(before):
         return stdin
     writes = [line_writes.of(line, here) for here in start.paths]
     found = [_content(name, folder, writes) for name in names]
@@ -114,9 +125,9 @@ def _content(name: str, folder: CommandFolder, writes: list[line_writes.Writes])
     for path in paths:
         real = Path(os.path.realpath(path))
         for each in writes:
-            if any(_same(made, real) for made in (*each.copies, *(made for _, made in each.unread))):
+            if any(same_file(made, real) for made in (*each.copies, *(made for _, made in each.unread))):
                 return None
-            texts += [text for made, held in each.texts.items() if _same(made, real) for text in held]
+            texts += [text for made, held in each.texts.items() if same_file(made, real) for text in held]
         try:
             kind = path_checks.kind(path)
         except path_checks.Unjudged:
@@ -126,11 +137,6 @@ def _content(name: str, folder: CommandFolder, writes: list[line_writes.Writes])
         elif kind is not None:
             return None      # a device or a folder: what it gives is not a file's text
     return Told(tuple(there), tuple(texts))
-
-
-def _same(one: str, other: Path) -> bool:
-    """Whether two real paths name one file, however either is spelled."""
-    return len(Path(one).parts) == len(other.parts) and holds(Path(one), other)
 
 
 def quiet(tokens: list[tuple], *, inside: bool = False) -> bool:
@@ -175,4 +181,6 @@ def _quiet_command(words: list[Word]) -> bool:
     if not rest or rest[0] in HEADERS or rest[0] in ENDS:
         return True
     name = os.path.basename(rest[0])
+    if name == "read" and "PATH" in rest[1:]:
+        return False
     return name in QUIET and not (name == "ssh" and any(SSH_RUNS.fullmatch(word) for word in rest[1:]))
