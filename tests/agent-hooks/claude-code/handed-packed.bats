@@ -139,6 +139,13 @@ data() {
     both passes dist.whl
 }
 
+@test "handed packed: an Android app with no library in it is an app" {
+    data "${W}/apk/assets/strings.json"
+    printf 'dex\n035\0\1\2 classes of its own' > "${W}/apk/classes.dex"
+    mk_zip "${W}/app.apk" "${W}/apk"
+    both passes app.apk
+}
+
 @test "handed packed: a zipped app is an app, a zip inside a zip too" {
     app "${W}/code/App.app" "a build of its own"
     printf '{"label": "%s"}\n' "${ACME_TEXT}" > "${W}/code/App.app/Contents/Resources/strings.json"

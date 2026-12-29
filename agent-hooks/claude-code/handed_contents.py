@@ -42,8 +42,9 @@ CLOSED = frozenset({".7z", ".rar", ".zst", ".cab", ".msi", ".xip", ".ppt", ".doc
 # A zip holding a program under one of these names is a program as it is distributed: what lies beside
 # it is part of it.
 PROGRAM_SUFFIXES = frozenset({".exe", ".dll", ".dylib", ".so", ".node"})
-# Mach-O (thin, both byte orders, and universal), ELF, PE, WebAssembly, a static library.
-PROGRAM_MAGICS = (b"\xfe\xed\xfa\xce", b"\xfe\xed\xfa\xcf", b"\xce\xfa\xed\xfe", b"\xcf\xfa\xed\xfe",
+# Mach-O (thin, both byte orders, and universal), ELF, PE, WebAssembly, a static library, and the code of
+# an Android app, which may hold no library.
+PROGRAM_MAGICS = (b"dex\n", b"\xfe\xed\xfa\xce", b"\xfe\xed\xfa\xcf", b"\xce\xfa\xed\xfe", b"\xcf\xfa\xed\xfe",
                   b"\xca\xfe\xba\xbe", b"\x7fELF", b"MZ", b"\0asm", b"!<arch>\n")
 PROBE_BYTES = 8192
 COPY_BYTES = 1 << 20
