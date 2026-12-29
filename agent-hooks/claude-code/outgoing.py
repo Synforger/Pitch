@@ -115,6 +115,7 @@ import code_writes  # noqa: E402
 import connected  # noqa: E402
 import curl_options  # noqa: E402
 import destination_words  # noqa: E402
+import handed_to_addresses  # noqa: E402
 import jump_hosts  # noqa: E402
 import local_names  # noqa: E402
 import path_checks  # noqa: E402
@@ -487,7 +488,10 @@ class Send(NamedTuple):
     heads: str = ""                      # the headers, user agent and cookies written for it: not its body
     opens: tuple[Path, ...] = ()         # the files the code that sends opens to read
     untold: bool = False                 # that code also opens a file it does not name
-    spoken: str | None = None            # a command typed there without its path words: what an unnamed place reads
+    # What a place no line names is judged by, where that is less than the payload: a command typed there without
+    # its path words, or what code hands to the addresses it calls, with the files it hands them.
+    spoken: str | None = None
+    spoken_opens: tuple[Path, ...] | None = None
 
 
 @functools.lru_cache(maxsize=None)
@@ -1978,12 +1982,12 @@ def module_sends(words: list[str], send_scan: Path) -> list[Send]:
             for place in dict.fromkeys(place_of(u, send_scan) for u in urls) if place]
 
 
-def opened_by(code: str, python: bool, script: str | None, command: str,
-              folder: CommandFolder) -> tuple[tuple[Path, ...], bool]:
+def opened_by(code: str, python: bool, script: str | None, command: str, folder: CommandFolder,
+              part: str | None = None) -> tuple[tuple[Path, ...], bool]:
     """The files the sending code opens to read, in the folders it may run in, and whether it opens one it does
     not name. A file that is not there counts only where the command line names it outside the code (it is made
-    on the way: `cp case.txt made.txt && python3 -c ...`)."""
-    found = code_opens.opened(code, python=python, script=script)
+    on the way: `cp case.txt made.txt && python3 -c ...`). `part` is the part of the code to ask it of."""
+    found = code_opens.opened(code if part is None else part, python=python, script=script)
     paths = []
     for name in found.paths:
         spelled = os.path.expanduser(name)
@@ -2044,8 +2048,12 @@ def _code_form_sends(words: list[str], stdin, script: tuple[str, str] | None, bo
         # An address URL cuts short or does not match counts only where a line decides what it reaches.
         found += [name for u in local_names.in_code(code) for name in lines_here(u, send_scan)]
         if places := list(dict.fromkeys(p for p in found if p)):
-            opens, untold = opened_by(code, tool.startswith("python"), source, command, folder)
-            out += [Send(place, code, [], because=because, opens=opens, untold=untold) for place in places]
+            python = tool.startswith("python")
+            opens, untold = opened_by(code, python, source, command, folder)
+            handed = handed_to_addresses.handed(code, python=python, typed=script is None)
+            handed_opens, _ = opened_by(code, python, source, command, folder, handed.code)
+            out += [Send(place, code, [], because=because, opens=opens, untold=untold, spoken=handed.text,
+                         spoken_opens=handed_opens) for place in places]
     return out
 
 
@@ -2313,7 +2321,9 @@ def check(tool: str, args: dict, cwd: str, send_scan: Path,
                 return why + f"\n  ({send.dest} lies under {above[0]}, which a line names)"
         if not read_inside() or judged.stays_here(send.dest):
             return None
-        with_opened(send, texts)
+        with_opened(send if send.spoken_opens is None else send._replace(opens=send.spoken_opens), texts)
+        if not any(texts):
+            return None
         return scanned(send.dest, "\n".join(filter(None, texts)), "--read-inside", ",".join(sorted(read_inside())),
                        handles=send.handles)
 

@@ -1,0 +1,264 @@
+"""What a piece of code hands to the addresses it calls, as far as the code shows it.
+
+`outgoing.py` asks this of code that sends to a destination no line names. Such code is not judged by its whole
+text: a script that names a client in a comment and fetches a page, or writes a page that links to one, sends
+neither. What counts is the text, and the files, that reach a call handed an address (`https://...`): its
+arguments, followed through assignments, `with`, loops, and the functions the code defines. A client made with an
+address (`Client(base_url=...)`) is followed to the calls made on it.
+
+Only the code's text is judged here; no file is read. What cannot be followed is not told: it passes. Code that is
+not Python is not parsed: typed in the command and written to call out, it counts as a whole; out of a file, it
+does not.
+"""
+
+from __future__ import annotations
+
+import ast
+import re
+from typing import NamedTuple
+
+import code_opens
+from syntax_trees import parsed, walked_of
+
+#: Code that holds none of these calls out by no way known here.
+PYTHON_CALLS_OUT = re.compile(r"\b(?:urllib\w*|urlopen|requests|httpx|aiohttp|http\.client|HTTPS?Connection|httplib2?|"
+                              r"websockets?|socket|playwright|selenium|boto3|slack_sdk|googleapiclient|"
+                              r"huggingface_hub|curl|wget)\b")
+OTHER_CALLS_OUT = re.compile(r"\bfetch\s*\(|\baxios\b|\bXMLHttpRequest\b|\bWebSocket\b|\bhttps?\.(?:request|get)\b|"
+                             r"Net::HTTP|open-uri|\bLWP\b|file_get_contents|\bcurl(?:_\w+)?\b|\bwget\b")
+#: A string that is an address, or a command line that is handed one.
+ADDRESS = re.compile(r"\s*(?:(?:https?|wss?)://|(?:curl|wget)\s.*https?://)", re.IGNORECASE | re.DOTALL)
+#: Calls that keep an address on this machine: what stands beside it goes nowhere.
+KEEPS_HERE = frozenset({
+    "print", "write", "writelines", "write_text", "append", "extend", "add", "insert", "setdefault", "update", "format",
+    "join", "replace", "startswith", "endswith", "split", "strip", "compile", "sub", "match", "search", "findall",
+    "dict", "list", "set", "tuple", "str", "repr", "dump", "dumps", "debug", "info", "warning", "error", "exception",
+    "add_argument", "urlparse", "urlsplit", "urljoin", "quote"})
+#: Methods that give an address back, changed.
+SAME_ADDRESS = frozenset({"format", "strip", "rstrip", "replace"})
+#: Methods that put what they are handed into the value they are called on.
+FILLS = frozenset({"append", "extend", "add", "insert", "update", "write"})
+#: Calls whose value holds what they are handed. Of any other call only the strings written in it count: what it
+#: works out of a name is not told.
+CARRIES = frozenset({
+    "bytes", "bytearray", "str", "dict", "list", "tuple", "set", "sorted", "reversed", "zip", "map", "filter",
+    "enumerate", "join", "format", "replace", "dumps", "encode", "quote", "quote_plus", "urlencode", "dedent", "indent",
+    "StringIO", "BytesIO", "Request", "FormData", "deepcopy", "copy"})
+#: Calls handed the name of a file: the name is not what goes.
+NAMES_A_FILE = code_opens.OPENERS | code_opens.PATH_MAKERS | {"os.path.join", "os.path.expanduser"}
+#: One word that is a path (`/x`, `~/x`, `./x`, `a/b`): a place on this machine, or a media type.
+PATH = re.compile(r"(?:~|\.{1,2})?/\S*|(?!\S*://)[!-~]*/[!-~]*")
+#: How many expressions are followed in one piece of code.
+FOLLOWED_AT_MOST = 2000
+
+
+class Handed(NamedTuple):
+    text: str       # the strings that reach a call handed an address, one a line
+    code: str       # the expressions that do, as code: what they open is what goes
+
+
+NOTHING = Handed("", "")
+Function = ast.FunctionDef | ast.AsyncFunctionDef
+
+
+def handed(code: str, *, python: bool, typed: bool) -> Handed:
+    """What `code` hands to addresses. `typed`: it stands in the command itself, not in a file."""
+    if python:
+        if not PYTHON_CALLS_OUT.search(code):
+            return NOTHING
+        try:
+            return _Reader(parsed(code)).handed()
+        except (SyntaxError, ValueError, RecursionError):
+            return Handed(code, code) if typed else NOTHING
+    return Handed(code, code) if typed and OTHER_CALLS_OUT.search(code) else NOTHING
+
+
+class _Value(NamedTuple):
+    node: ast.AST
+    scope: Function | None      # the function it stands in, None at the top
+
+
+class _Reader:
+    def __init__(self, tree: ast.Module) -> None:
+        self._functions: dict[str, list[Function]] = {}
+        for function in walked_of(tree, ast.FunctionDef, ast.AsyncFunctionDef):
+            self._functions.setdefault(function.name, []).append(function)
+        self._calls: list[_Value] = []
+        self._outer: dict[Function, Function | None] = {}
+        # (the function a name belongs to, the name) -> what it is given; a dotted name (`self.x`) belongs to none
+        self._given: dict[tuple[Function | None, str], list[_Value]] = {}
+        for function in walked_of(tree, ast.FunctionDef, ast.AsyncFunctionDef):
+            every = function.args
+            for each in (*every.posonlyargs, *every.args, *every.kwonlyargs):
+                self._given[function, each.arg] = []
+        pending: list[_Value] = [_Value(tree, None)]
+        while pending:
+            node, scope = value = pending.pop()
+            self._bind(value)
+            if isinstance(node, ast.Call):
+                self._calls.append(value)
+            if isinstance(node, Function):
+                self._outer[node] = scope
+                scope = node
+            pending += [_Value(child, scope) for child in ast.iter_child_nodes(node)]
+
+    def handed(self) -> Handed:
+        texts: dict[str, None] = {}
+        lines: list[str] = []
+        pending: list[tuple[_Value, bool]] = []        # an expression, and whether it only names a file
+        for call in self._calls:
+            if self._reaches_out(call):
+                pending += [(value, False) for value in _arguments(call)]
+        followed: set[tuple[str, Function | None, bool]] = set()
+        for _ in range(FOLLOWED_AT_MOST):
+            if not pending:
+                break
+            value, names_file = pending.pop()
+            lines.append(ast.unparse(value.node))
+            for name, is_file in self._strings(value.node, names_file, texts):
+                if (name, value.scope, is_file) in followed:
+                    continue
+                followed.add((name, value.scope, is_file))
+                for given in self._values(name, value.scope):
+                    lines.append(f"{name} = {ast.unparse(given.node)}")
+                    pending.append((given, is_file))
+                for function in self._functions.get(name, ()):
+                    pending += [(_Value(each.value, function), is_file)
+                                for each in walked_of(function, ast.Return, ast.Yield) if each.value is not None]
+        return Handed("\n".join(texts), "\n".join(lines))
+
+    def _values(self, name: str, scope: Function | None) -> list[_Value]:
+        """What a name read in `scope` is given: in the innermost function around it that binds the name."""
+        if "." in name:
+            return self._given.get((None, name), [])
+        while (scope, name) not in self._given and scope is not None:
+            scope = self._outer.get(scope)
+        return self._given.get((scope, name), [])
+
+    def _strings(self, value: ast.AST, names_file: bool, texts: dict[str, None]) -> list[tuple[str, bool]]:
+        """Adds the strings of an expression to `texts`, and gives the names to follow from it."""
+        names: list[tuple[str, bool]] = []
+        pending = [(value, names_file)]
+        while pending:
+            node, is_file = pending.pop()
+            if isinstance(node, ast.Constant):
+                text = node.value.decode("utf-8", "replace") if isinstance(node.value, bytes) else node.value
+                if isinstance(text, str) and text.strip() and not is_file and not PATH.fullmatch(text):
+                    texts[text] = None
+                continue
+            if dotted := code_opens.dotted(node):
+                names.append((dotted, is_file))
+                if "." in dotted:       # `d.x` holds what `d` was given too
+                    names.append((dotted.split(".", 1)[0], is_file))
+                continue
+            is_file = is_file or isinstance(node, ast.Call) and code_opens.dotted(node.func) in NAMES_A_FILE
+            pending += [(child, is_file) for child in _parts_carried(node, is_file)]
+        return names
+
+    def _reaches_out(self, call: _Value) -> bool:
+        function = call.node.func
+        name = _last_name(function)
+        if name in KEEPS_HERE or isinstance(function, ast.Name) and name in self._functions:
+            return False        # what a function of the code does with an address is read in its body
+        return self._is_handed_address(call) \
+            or isinstance(function, ast.Attribute) and self._is_client(_Value(function.value, call.scope))
+
+    def _is_handed_address(self, call: _Value) -> bool:
+        for value, scope in _arguments(call):
+            each = value.elts if isinstance(value, (ast.List, ast.Tuple)) else [value]
+            if any(self._is_address(_Value(one, scope), set()) for one in each):
+                return True
+        return False
+
+    def _is_client(self, value: _Value) -> bool:
+        """Whether a value is what a call handed an address gave, such as a client or a connection."""
+        values = [value] if isinstance(value.node, ast.Call) else \
+            self._values(code_opens.dotted(value.node), value.scope)
+        return any(isinstance(each.node, ast.Call) and _last_name(each.node.func) not in KEEPS_HERE
+                   and self._is_handed_address(each) for each in values)
+
+    def _is_address(self, value: _Value, seen: set[tuple[str, Function | None]]) -> bool:
+        """Whether an expression spells an address from its start."""
+        node, scope = value
+        if isinstance(node, ast.Constant):
+            return isinstance(node.value, str) and ADDRESS.match(node.value) is not None
+        starts = node.values[0] if isinstance(node, ast.JoinedStr) and node.values \
+            else node.value if isinstance(node, ast.FormattedValue) \
+            else node.left if isinstance(node, ast.BinOp) \
+            else self._address_of_call(node) if isinstance(node, ast.Call) else None
+        if starts is not None:
+            return self._is_address(_Value(starts, scope), seen)
+        name = code_opens.dotted(node)
+        if not name or (name, scope) in seen:
+            return False
+        seen.add((name, scope))
+        return any(self._is_address(each, seen) for each in self._values(name, scope))
+
+    @staticmethod
+    def _address_of_call(call: ast.Call) -> ast.expr | None:
+        """The address a call gives back changed: `base.format(...)`, `urljoin(base, ...)`."""
+        if isinstance(call.func, ast.Attribute) and call.func.attr in SAME_ADDRESS:
+            return call.func.value
+        return call.args[0] if _last_name(call.func) == "urljoin" and call.args else None
+
+    def _bind(self, value: _Value) -> None:
+        node, scope = value
+        if isinstance(node, ast.Assign):
+            for target in node.targets:
+                self._give(target, _Value(node.value, scope), scope)
+        elif isinstance(node, (ast.AnnAssign, ast.AugAssign, ast.NamedExpr)) and node.value is not None:
+            self._give(node.target, _Value(node.value, scope), scope)
+        elif isinstance(node, ast.withitem) and node.optional_vars is not None:
+            self._give(node.optional_vars, _Value(node.context_expr, scope), scope)
+        elif isinstance(node, (ast.For, ast.AsyncFor, ast.comprehension)):
+            self._give(node.target, _Value(node.iter, scope), scope)
+        elif isinstance(node, ast.Call):
+            if isinstance(node.func, ast.Attribute) and node.func.attr in FILLS:
+                for each in _arguments(value):
+                    self._give(node.func.value, each, scope)
+            for function in self._functions.get(_last_name(node.func), ()):
+                self._give_parameters(function, value)
+
+    def _give(self, target: ast.AST, value: _Value, scope: Function | None) -> None:
+        if isinstance(target, (ast.Tuple, ast.List)):
+            for each in target.elts:
+                self._give(each, value, scope)
+        elif isinstance(target, (ast.Subscript, ast.Starred)):
+            self._give(target.value, value, scope)
+        elif name := code_opens.dotted(target):
+            self._given.setdefault((None if "." in name else scope, name), []).append(value)
+
+    def _give_parameters(self, function: Function, call: _Value) -> None:
+        names = [each.arg for each in (*function.args.posonlyargs, *function.args.args)]
+        if isinstance(call.node.func, ast.Attribute) and names[:1] in (["self"], ["cls"]):
+            names = names[1:]
+        given = [*zip(names, call.node.args), *((each.arg, each.value) for each in call.node.keywords)]
+        for name, value in given:
+            if (function, name) in self._given:
+                self._given[function, name].append(_Value(value, call.scope))
+
+
+def _arguments(call: _Value) -> list[_Value]:
+    return [_Value(each, call.scope) for each in (*call.node.args, *(keyword.value for keyword in call.node.keywords))]
+
+
+def _parts_carried(node: ast.AST, is_file: bool) -> list[ast.AST]:
+    """The parts of an expression whose strings its value holds."""
+    if isinstance(node, ast.Subscript):
+        return [node.value]
+    if isinstance(node, ast.IfExp):
+        return [node.body, node.orelse]
+    if isinstance(node, ast.Compare):
+        return []
+    if isinstance(node, ast.comprehension):
+        return [node.iter]
+    if isinstance(node, ast.Call):
+        handed = [*node.args, *(keyword.value for keyword in node.keywords)]
+        if not is_file and _last_name(node.func) not in CARRIES:
+            handed = [each for each in handed if isinstance(each, (ast.Constant, ast.JoinedStr))]
+        return [node.func, *handed]
+    return list(ast.iter_child_nodes(node))
+
+
+def _last_name(node: ast.expr) -> str:
+    return node.attr if isinstance(node, ast.Attribute) else node.id if isinstance(node, ast.Name) else ""

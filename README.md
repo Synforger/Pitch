@@ -330,7 +330,8 @@ documents themselves. Everything it reads is configured on this machine only:
                                                                      as <area> (marks are never taken away)
 ~/.config/guard/patterns/<name>.txt     regular expressions for identifiers of a shape
                                         (product codes, client names), case-insensitive
-~/.config/guard/allow.txt               phrases that are fine to send
+~/.config/guard/allow.txt               phrases that are fine to send (in a program, strings beside each other are
+                                        joined by a space: `<string before> <name> <string after>` is one phrase)
 ~/.config/guard/ignore.txt              folders inside an area that hold none of its
                                         documents (an external corpus, build logs); a name
                                         may hold `*`, `?` or `[...]`, matched within that one
@@ -2947,7 +2948,16 @@ session read (`scanners/destinations/send-scan.py`, which any other entry point 
   (`local:`, `app:`, the loopback host), and so is `PushNotification`, which
   reaches the operator's own devices. In a command typed on another machine or
   into a terminal (`ssh`, `tmux send-keys`), a word that is a path is not
-  compared there, since it names a folder of that place. A name under a host a line names
+  compared there, since it names a folder of that place. Code is judged there
+  by what it hands to the address, not by all it holds: the text and the files
+  that reach a call given an address, followed through assignments, `with`,
+  loops, a client made with the address and the functions the code defines
+  (`handed_to_addresses.py`). So a script that names a client in a comment and
+  fetches a page goes, and so does one that writes a page linking to one. What
+  cannot be followed passes: an address put together from a variable of the
+  environment, a method of an object kept in another object, and code of another
+  language out of a file (typed in the command, it is judged as a whole when it
+  calls out: `fetch(`, `https.request`). A name under a host a line names
   (`<words>.api.example.com` under a `host:api.example.com` line) is judged for
   its words, whatever the session has read. What publishes to the internet or
   to a personal account is outside every area with no line — the Artifact

@@ -60,6 +60,18 @@ both() {
     both "a boundary other than the one it is handed to, on line " notes.app
 }
 
+@test "handed packed: a phrase that spans the strings beside a name lets that place through, and no other" {
+    named() { { printf '\317\372\355\376\0\0\0\0'; printf '%s\0\0' "$@"; } > "${W}/lib.dylib"; }
+    named "1.2.840" "acme" "1.2.841"
+    both "it carries a name of a boundary other than the one it is handed to" lib.dylib
+    rm -rf "${OUT:?}"/*
+    printf '1.2.840 acme 1.2.841\n' > "${GUARD_CONFIG_DIR}/allow.txt"
+    both passes lib.dylib
+    rm -rf "${OUT:?}"/*
+    named "1.2.840" "acme" "1.2.841" "a build" "acme" "for the bench"
+    both "it carries a name of a boundary other than the one it is handed to" lib.dylib
+}
+
 @test "handed packed: a tar.gz is opened: its names are looked for, its documents compared, and a clean one passes" {
     mkdir -p "${W}/clean" "${W}/named" "${W}/doc"
     printf '#!/bin/sh\necho "%s"\n' "${ACME_TEXT}" > "${W}/clean/run.sh"

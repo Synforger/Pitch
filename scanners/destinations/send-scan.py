@@ -529,7 +529,10 @@ def judge(name: str, payload: Path, reading: bool = False, handles: Path | None 
         if destination == OUTSIDE and not env.get("ANON_WORDS_FILE") and master.is_file():
             words["ANON_WORDS_FILE"] = str(master)
         passed = ["--pass-words", str(PUBLIC_NAMES)] if web_lookup and PUBLIC_NAMES.is_file() else []
-        status, printed = word_list(name, [payload, handles], {**env, **words}, passed)
+        # Where no line names the destination only a hit refuses: a machine that keeps no list has none to give.
+        has_list = Path({**env, **words}.get("ANON_WORDS_FILE") or master).is_file()
+        status, printed = word_list(name, [payload, handles], {**env, **words}, passed) \
+            if has_list or not unnamed else (0, "")
         if status == 2:
             return status, printed
         if status:
@@ -564,7 +567,10 @@ def word_list(name: str, paths: list[Path | None], env: dict, passed: list[str] 
                    f"because it could not be judged in time, not because of what it found")
     except OSError as error:
         return 2, f"not sent to {name}: the word-list scan could not run ({error})"
-    return (1, r.stdout) if r.returncode != 0 else (0, "")
+    if r.returncode not in (0, 1):
+        why = (r.stderr.strip().splitlines() or ["no reason given"])[-1].removeprefix("anon-scan: ")
+        return 2, f"not sent to {name}: the word-list scan could not judge it ({why})"
+    return r.returncode, r.stdout if r.returncode else ""
 
 
 def word_hits(printed: str, payload: Path, handles: Path | None) -> list[str]:

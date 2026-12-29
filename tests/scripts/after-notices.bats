@@ -298,6 +298,8 @@ real_machine() {
 }
 
 @test "after-notices: the version's scan judges with the tables as they are, walking and rebuilding nothing" {
+    # the tables are copied as clones, which only macOS makes
+    python3 -c 'import ctypes, sys; sys.exit(not hasattr(ctypes.CDLL(None), "clonefile"))' || skip "no clonefile(2) here"
     real_machine
     python3 "${GUARD_ROOT}/scanners/corpus/corpus-scan.py" --walk
     mkdir -p "${T}/tree"

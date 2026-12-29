@@ -50,7 +50,7 @@ def opened(code: str, *, python: bool, script: str | None = None) -> Opened:
     return Opened(spelled, bool(OTHER_READS.search(code)) and not any("/" in s or "." in s for s in spelled))
 
 
-def _dotted(node: ast.AST) -> str:
+def dotted(node: ast.AST) -> str:
     """`a.b.c` for a name or an attribute of names, else ""."""
     parts = []
     while isinstance(node, ast.Attribute):
@@ -96,7 +96,7 @@ class _Python:
 
     def _read_target(self, call: ast.Call) -> ast.AST | None:
         """What a call opens to read, or None when it is no such call."""
-        name = _dotted(call.func)
+        name = dotted(call.func)
         mode = next((k.value for k in call.keywords if k.arg == "mode"), None)
         if name in OPENERS:
             target = call.args[0] if call.args else next(
@@ -134,7 +134,7 @@ class _Python:
         if isinstance(node, ast.Attribute):
             return node.attr == "parent" and self._is_path(node.value)
         if isinstance(node, ast.Call):
-            if _dotted(node.func) in PATH_MAKERS or _dotted(node.func).endswith("Path.home"):
+            if dotted(node.func) in PATH_MAKERS or dotted(node.func).endswith("Path.home"):
                 return True
             return isinstance(node.func, ast.Attribute) and node.func.attr in SAME_METHODS | {"joinpath"} \
                 and self._is_path(node.func.value)
@@ -169,7 +169,7 @@ class _Python:
         return None
 
     def _called(self, call: ast.Call) -> str | None:
-        name = _dotted(call.func)
+        name = dotted(call.func)
         if name.endswith("Path.home"):
             return "~"
         if isinstance(call.func, ast.Attribute) and call.func.attr in SAME_METHODS and not name.startswith("os."):

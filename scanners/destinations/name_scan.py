@@ -21,6 +21,8 @@ AN_IDENTIFIER = "an identifier"
 # Every byte that is no part of a string ends the line.
 STRING_BYTES = bytes(byte if byte == 9 or 32 <= byte < 127 or byte >= 128 else 10 for byte in range(256))
 WIDE = re.compile(rb"(?:[\x20-\x7e]\x00){3}")
+# How far on each side of a hit a fine phrase may reach into the strings beside it.
+BESIDE_BYTES = 200
 # Past this many lines that hold the word, running the pattern on everything once is cheaper.
 LINES_AT_MOST = 2000
 
@@ -30,7 +32,8 @@ class NameScan:
 
     def __init__(self, names: list[tuple[str, re.Pattern[str]]], shapes: list[re.Pattern[str]],
                  allowed: list[str] = ()) -> None:
-        """`names` are (the name, how it is found in a text); `allowed` are phrases that are fine."""
+        """`names` are (the name, how it is found in a text); `allowed` are phrases that are fine. A phrase may span
+        strings that lie beside each other in the file, written with a space between two."""
         self._patterns = [(A_NAME, _needle(word), shape) for word, shape in names] \
             + [(AN_IDENTIFIER, _needle(_literal_of(shape)), shape) for shape in shapes]
         self._encoded = [spelled for word, _ in names if not word.isascii() for spelled in _spellings(word)]
@@ -51,28 +54,35 @@ class NameScan:
         found = {A_NAME} if any(spelled in data for spelled in self._encoded) else set()
         for kind, needle, pattern in self._patterns:
             if kind not in found and needle in lowered \
-                    and any(self._holds(pattern, text) for text in _texts_with(strings, lowered, needle)):
+                    and any(self._holds(pattern, text, beside) for text, beside in _texts_with(strings, lowered, needle)):
                 found.add(kind)
         return found
 
-    def _holds(self, pattern: re.Pattern[str], data: bytes) -> bool:
-        text = data.decode("utf-8", "replace")
-        for phrase in self._allowed:
-            text = phrase.sub(" ", text)
-        return pattern.search(text) is not None
+    def _holds(self, pattern: re.Pattern[str], data: bytes, beside: bytes) -> bool:
+        """Whether the pattern is in the string, once the fine phrases are taken out of it; and, when it is, still in
+        the string with those beside it once they are taken out of all of them."""
+        for each in (data, beside):
+            text = each.decode("utf-8", "replace")
+            for phrase in self._allowed:
+                text = phrase.sub(" ", text)
+            if pattern.search(text) is None:
+                return False
+        return True
 
 
-def _texts_with(strings: bytes, lowered: bytes, needle: bytes) -> Iterator[bytes]:
-    """The lines of `strings` that hold `needle`, or all of it at once when that is no use."""
+def _texts_with(strings: bytes, lowered: bytes, needle: bytes) -> Iterator[tuple[bytes, bytes]]:
+    """The lines of `strings` that hold `needle`, each with the line and those beside it joined by spaces; or all of
+    it at once when that is no use."""
     if not needle or lowered.count(needle) > LINES_AT_MOST:
-        yield strings
+        yield strings, strings
         return
     at = lowered.find(needle)
     while at >= 0:
         start = lowered.rfind(b"\n", 0, at) + 1
         end = lowered.find(b"\n", at + len(needle))
         end = len(lowered) if end < 0 else end
-        yield strings[start:end]
+        near = strings[max(0, start - BESIDE_BYTES):end + BESIDE_BYTES]
+        yield strings[start:end], b" ".join(filter(None, near.split(b"\n")))
         at = lowered.find(needle, end)
 
 
