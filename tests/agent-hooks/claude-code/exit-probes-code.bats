@@ -114,3 +114,31 @@ in_a_folder() {
     done
 }
 
+@test "exit code: a folder set from the home folder or from a variable the line set before is followed" {
+    in_a_folder
+    local command home="~/${CASE#"${HOME}/"}"
+    for command in "D=${home}/t; python3 \"\$D/said.py\"" "export D=${home}/t; python3 \"\$D/said.py\"" \
+                   'A=t; B=$A; python3 "$B/said.py"' 'A=.; B=$A/t; python3 "$B/said.py"' \
+                   'A=.; B="${A}/t"; python3 "$B/said.py"' 'A=t; B=$A; C=$B; python3 "$C/said.py"' \
+                   "A=${home}; B=\$A/t; python3 \"\$B/said.py\"" 'A=t; B=$PWD/$A; python3 "$B/said.py"' \
+                   "A=t; B=\$HOME/${CASE#"${HOME}/"}/\$A; python3 \"\$B/said.py\"" \
+                   'cd . && A=. && B=$A/t && python3 "$B/said.py"' 'cd . && A=t && B=$A; python3 "$A/said.py"'; do
+        command_from read "${command}"
+        denied || { echo "not refused: ${command} :: ${output}"; return 1; }
+    done
+}
+
+@test "exit code: ... a quoted ~ stays as typed, an unsettled variable fills no value, a quiet file runs" {
+    in_a_folder
+    local command home="~/${CASE#"${HOME}/"}"
+    for command in "D=${home}/t; python3 \"\$D/plain.py\"" 'A=.; B=$A/t; python3 "$B/plain.py"' \
+                   "D=\"${home}/t\"; python3 \"\$D/said.py\"" "D='${home}/t'; python3 \"\$D/said.py\"" \
+                   'A=t; B='\''$A'\''; python3 "$B/said.py"' 'B=$A; A=t; python3 "$B/said.py"' \
+                   'false && A=t; B=$A; python3 "$B/said.py"' 'A=t; A=u; B=$A; python3 "$B/said.py"' \
+                   'A=$(cat where.txt); B=$A; python3 "$B/said.py"' 'A=t; B=$A/$UNSET; python3 "$B/said.py"' \
+                   $'if false; then\nA=t\nfi\nB=$A; python3 "$B/said.py"' \
+                   "HOME=\$(cat where.txt); D=${home}/t; python3 \"\$D/said.py\""; do
+        command_from read "${command}"
+        passed || { echo "refused: ${command} :: ${output}"; return 1; }
+    done
+}
