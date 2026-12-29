@@ -77,3 +77,44 @@ read_file() { before "$1" Read "$(jq -n --arg f "$2" '{file_path: $f}')"; }
     read_file s2 "${ACME}/received/notes.md"; passed
     [ ! -e "${AREA_GUARD_STATE}/left-outside" ]
 }
+
+# left_in <file> — put the file on the list as session s1's, which had read inside acme.
+left_in() {
+    printf '%s\n' "${PARAPHRASE}" > "$1"
+    python3 - "${GUARD_ROOT}/agent-hooks/claude-code" "$1" <<'PY'
+import sys
+
+sys.path.insert(0, sys.argv[1])
+import left_outside
+
+left_outside.note(sys.argv[2], "s1", ["acme"])
+PY
+}
+
+@test "hand writes watched: a command that names a listed file outside every boundary to read it is refused to another session" {
+    local file="${PUBLIC}/a.md" command
+    left_in "${file}"
+    printf 'stop\n' > "${GUARD_CONFIG_DIR}/hand-writes.txt"
+    for command in "cat ${file}" "head -1 ${file}" "grep meet ${file}" "cp ${file} ${OUT}/b.md" \
+        "cd ${PUBLIC} && cat a.md" "python3 -c 'print(open(\"${file}\").read())'" "rm ${OUT}/none && cat ${file}"; do
+        shell s2 "${command}"
+        denied "put there by a tab that read another boundary" || { echo "passed: ${command}"; return 1; }
+    done
+    printf 'tell\n' > "${GUARD_CONFIG_DIR}/hand-writes.txt"
+    shell s2 "cat ${file}"; denied "put there by a tab that read another boundary"
+}
+
+@test "hand writes watched: what reads nothing of a listed file passes, as does its own session" {
+    local file="${PUBLIC}/a.md" command
+    left_in "${file}"
+    printf 'a\n' > "${PUBLIC}/other.md"
+    printf 'stop\n' > "${GUARD_CONFIG_DIR}/hand-writes.txt"
+    shell s1 "cat ${file}"; passed
+    for command in "cat ${PUBLIC}/other.md" "test -f ${file}" "ls -l ${file}" "rm ${file}" \
+        "python3 ${LEFT} --clear ${file}" "python3 ${LEFT} --check ${file}"; do
+        shell s2 "${command}"
+        passed || { echo "refused: ${command}"; return 1; }
+    done
+    printf 'more\n' >> "${file}"    # changed since it was listed: its tab still removes it
+    shell s1 "rm ${file}"; passed
+}

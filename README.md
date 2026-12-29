@@ -3139,7 +3139,10 @@ that runs out of time says so, and the next call looks at the files it left.
 **Left outside.** A file told as `[place]` is listed (`left_outside.py`, under the marks folder, which no
 session writes). A listed file is not handed on to people, whatever it holds; the commit hooks ask
 `left_outside.py --check <path>...` (1 when one is listed), and the entry guard asks `entry` and `own`
-before another session reads it by name. The list outlives the setting: a file listed under `tell` stays
+before another session reads it by name: by a reading tool, or by a command that names it (`cat`,
+`grep <word> <file>`, `cp`, code that opens it), inside a boundary or outside every one. A command that only asks
+about the file or lists it, one that only takes it away (`rm`, `trash`) and the guard's `left_outside.py` read
+nothing of it and are not refused for it. The list outlives the setting: a file listed under `tell` stays
 listed, and stays unread by those sessions, once `hand-writes.txt` says `stop` again or is gone. A file is the own of the conversation that left it, and of the later
 conversations of its tab, while it holds what was listed; changed by another tab, it is nobody's own. The record goes when the file is removed, or is back to what git
 holds (tracked, clean, and not the listed content). A wrong entry is taken off by the guard's own tab:
@@ -3157,6 +3160,8 @@ What this look does not see:
 - text of a document the session did not read (pasted by the operator, fetched from a service): it is not
   compared here, and is judged where it leaves;
 - a listed file that is renamed or copied to a place that is no wrong place: the list is by path;
+- a search or a program that walks a folder and opens a listed file the call does not name (`grep -r`): the
+  refusal goes by the names a call gives;
 - a file the guard did not hand over, changed while this session and another at that place both ran a call: it
   is told and not listed, so it is committed and handed on; one changed only during another session's call there
   is not told at all, though a command this session left running may have written it;
