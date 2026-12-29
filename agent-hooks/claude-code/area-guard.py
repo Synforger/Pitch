@@ -9400,7 +9400,7 @@ def main() -> int:
         if telling and (tool in WRITES or tool == "Bash"):
             import hand_after
             hand_after.expect(session, event.get("tool_use_id"), written_places(tool, args, cwd, argument_writes),
-                              marks_now - {EXEMPT, NO_AREA})
+                              marks_now - {EXEMPT, NO_AREA}, cwd=cwd, command=args.get("command"))
 
     tabs = state.setdefault("tabs", {})
     # Ahead of the send check: a send refused here takes none of the operator's order.

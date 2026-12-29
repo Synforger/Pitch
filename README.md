@@ -3194,6 +3194,14 @@ command stands in and one it `cd`s to or names with `git -C`, and the session's 
 repository that is what git does not hold as it is: changed, new, or committed during the window and at no
 remote. So the look does not rest on the guard having read the command right.
 
+Before the call, `hand_after.expect` keeps the names of the files that stand where that look will read: in a
+repository those git does not call clean (untracked and added ones among them), in a folder that is no
+repository and in a repository nested in one, its files. A program that replaces a file by renaming another over
+it gives it a new creation time, and this list is what says the file was there. The walks of one call take
+0.05 s together at most (`GUARD_HAND_LIST_LIMIT_S`). Where the list says nothing of a file, it counts as there:
+below a folder that could not be listed (git gives no answer, or the walk ran out of time), and where git ignores
+the file. The one exception is a path the guard named itself where no file was: what is made there is the call's.
+
 A call that may go on after it returns (a command the tool runs in the background or that holds `&`, `nohup` or
 `setsid`, a Monitor watch) leaves those places with its session, the newest 64, and every later look reads them
 too, so that what is written after the call ended is told.
@@ -3233,7 +3241,7 @@ nothing of it and are not refused for it. The list outlives the setting: a file 
 listed, and stays unread by those sessions, once `hand-writes.txt` says `stop` again or is gone. A file is
 the own of the conversation that left it, and of the later
 conversations of its tab, only where one of their calls made it: it was created during such a call, and the
-path held no file before (a place the guard named, or a commit made earlier, says so), and every change since
+path held no file before (the list taken before the call, or a commit made earlier, says so), and every change since
 lies in a call of theirs. Only its own may
 remove it; of any other the session is told to put back what it changed. It stays own while it holds what was
 listed; changed by another tab, it is nobody's own. A file moved or copied with its times keeps the creation
@@ -3255,8 +3263,10 @@ What this look does not see:
 - text of a document the session did not read (pasted by the operator, fetched from a service): it is not
   compared here, and is judged where it leaves;
 - a listed file that is renamed or copied to a place that is no wrong place: the list is by path;
-- a file under no place the guard named, replaced by renaming a new one over it (an editor in place run from
-  code): it reads as made by the call;
+- a listed file its maker removed, put there again by another hand before anything asked about it, and then
+  replaced by a rename in a call of the maker's: it still reads as made by that call;
+- a file of a repository nested in a folder the outer one ignores, replaced below a folder the guard handed
+  over while no call stands in the nested one: it reads as made by the call;
 - a search or a program that walks a folder and opens a listed file the call does not name (`grep -r`): the
   refusal goes by the names a call gives;
 - a file the guard did not hand over, changed while this session and another at that place both ran a call: it

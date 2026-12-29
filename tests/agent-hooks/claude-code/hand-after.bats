@@ -173,6 +173,61 @@ PY
     unlisted "${H}/repos/own.md"
 }
 
+@test "hand-after: where git cannot list what stands before a call, no file there counts as the call's to remove" {
+    read_in "${ACME}/received/notes.md"
+    began
+    python3 - "${GUARD_ROOT}/agent-hooks/claude-code" "${PUBLIC}" <<'PY'
+import sys
+
+sys.path.insert(0, sys.argv[1])
+import hand_after
+
+hand_after._status = lambda top, within: None
+hand_after.expect("s1", "toolu_1", [], ["acme", "company"], cwd=sys.argv[2])
+PY
+    printf '%s\n' "${PARAPHRASE}" > "${PUBLIC}/a.md"
+    after toolu_1 Bash "${PUBLIC}"
+    reported
+    told_of "${PUBLIC}/a.md" place
+    [[ "${output}" == *"Do not remove"* && "${output}" != *"Remove each"* ]] || { echo "${output}"; false; }
+}
+
+@test "hand-after: of a folder cut off before a call no name is kept, and only a file named there that was not is the call's" {
+    local named="${BOLT}/named.md" other="${BOLT}/other.md" record
+    printf 'held before\n' > "${BOLT}/keep.md"
+    read_in "${ACME}/received/notes.md"
+    # the walks before a call have a limit of their own, apart from the look's
+    GUARD_HAND_LIST_LIMIT_S=0 expects toolu_1 "[]" "acme company" "${BOLT}"
+    record="$(python3 -c 'import sys; sys.path.insert(0, sys.argv[1]); import hand_after
+print(hand_after._expected_file("s1", "toolu_1"))' "${GUARD_ROOT}/agent-hooks/claude-code")"
+    jq -e --arg f "${BOLT}" '.unlisted | index($f) != null' "${record}"
+    began
+    # a walk cut off after it met a file
+    python3 - "${GUARD_ROOT}/agent-hooks/claude-code" "${BOLT}" "${named}" <<'PY'
+import sys
+
+sys.path.insert(0, sys.argv[1])
+import hand_after
+
+
+def cut(folder, **_):
+    yield folder / "keep.md", None
+    raise hand_after._CutOff
+
+
+hand_after._files_below = cut
+hand_after.expect("s1", "toolu_1", [(sys.argv[3], False)], ["acme", "company"], cwd=sys.argv[2])
+PY
+    jq -e --arg f "${BOLT}/keep.md" '.there | index($f) == null' "${record}"
+    printf '%s\n' "${PARAPHRASE}" > "${named}"
+    printf '%s again\n' "${PARAPHRASE}" > "${other}"
+    after toolu_1 Bash "${BOLT}"
+    reported
+    # the named one is known to be new; of the other nothing is known
+    [[ "$(jq -r .reason <<< "${output}")" == *"Remove each"*"${named}"*"Do not remove"*"${other}"* ]] \
+        || { echo "${output}"; false; }
+}
+
 @test "hand-after: one content of a file is told once, and listed again after it was removed and rewritten" {
     read_in "${ACME}/received/notes.md"
     began

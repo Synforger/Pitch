@@ -27,6 +27,7 @@ hand_setup() {
     export GUARD_CORPUS_MAX_AGE=0
     export GUARD_CALL_SLACK_S=0
     export GUARD_AREA_WALK_LIMIT_S=10 GUARD_AREA_CHECK_LIMIT_S=30 GUARD_HAND_BROAD_LIMIT_S=10
+    export GUARD_HAND_LIST_LIMIT_S=10
     printf 'company ~/org\nacme ~/org/clients/acme\nbolt ~/org/clients/bolt\n' > "${GUARD_CONFIG_DIR}/areas.txt"
     export ANON_TRUTH_PATH="${H}/.config/anon-words/master.txt"
     cp "${ANON_WORDS_FILE}" "${ANON_TRUTH_PATH}"
@@ -48,16 +49,17 @@ read_in() {
     run hook_entry "${HOOK}" <<< "${event}"
     [ "${status}" -eq 0 ] && [ -z "${output}" ]
 }
-# expects <call id> <places json: [[path, deep]]> [marks, space separated] — what area-guard.py hands over before a call.
+# expects <call id> <places json: [[path, deep]]> [marks, space separated] [cwd] — what area-guard.py hands over
+# before a call that stands in <cwd>.
 expects() {
-    python3 - "${GUARD_ROOT}/agent-hooks/claude-code" "${SESSION:-s1}" "$1" "$2" "${3:-}" <<'PY'
+    python3 - "${GUARD_ROOT}/agent-hooks/claude-code" "${SESSION:-s1}" "$1" "$2" "${3:-}" "${4:-}" <<'PY'
 import json
 import sys
 
 sys.path.insert(0, sys.argv[1])
 import hand_after
 
-hand_after.expect(sys.argv[2], sys.argv[3], json.loads(sys.argv[4]), sys.argv[5].split())
+hand_after.expect(sys.argv[2], sys.argv[3], json.loads(sys.argv[4]), sys.argv[5].split(), cwd=sys.argv[6] or None)
 PY
 }
 # began — a call starts now; what is written from here on is the call's.
