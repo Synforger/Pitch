@@ -75,7 +75,12 @@ def own(path, session):
     return found is not None and found["session"] == session
 
 
-for name, members in (("hand_after", {"expect": expect}), ("left_outside", {"entry": entry, "own": own})):
+def remedy(found):
+    return "remove it"
+
+
+for name, members in (("hand_after", {"expect": expect}),
+                      ("left_outside", {"entry": entry, "own": own, "remedy": remedy})):
     module = types.ModuleType(name)
     module.__dict__.update(members)
     sys.modules[name] = module
