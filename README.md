@@ -2583,7 +2583,8 @@ text leaves, and in a handoff folder.
 
 A file that the check after the call lists as left where it does not belong is not
 read by name by a session that lacks a mark of the session that left it. The session
-that left it reads it, moves it, trashes it and removes it.
+that left it reads it, moves it, trashes it and removes it where one of its own calls made it
+(*Left outside*); any other file it is told to put back.
 
 What a `tell` machine does not stop before the call, and only sees after it: a guessed
 place that would be refused as a certain one and that the table does not refuse as a
