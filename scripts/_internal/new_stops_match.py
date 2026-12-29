@@ -18,6 +18,16 @@ HOOK_REFUSAL = "deny"
 SHOWN_CHARACTERS = 80
 #: Stands for a refusal whose reason fits no kind.
 NO_KIND = "-"
+#: Kinds told by words of the reason, the first that fits: a session that read inside an area writing or sending
+#: outside it (`carry`), the handoff folder, a word list, a send, a place closed to all, the guard's own lines.
+FINER_KINDS = (
+    ("handoff", ("passes only as a handoff", "is in a handoff folder")),
+    ("carry", ("has read inside",)),
+    ("words", ("word list",)),
+    ("send", ("not sent to", "blocked for sending")),
+    ("closed", ("closed to every session",)),
+    ("own", ("an agent does not",)),
+)
 NOTHING_MATCHED = "no command matched"
 NOTHING_COMPARED = "nothing to compare"
 #: The seconds one version's judgement of one call is reckoned to take.
@@ -27,6 +37,11 @@ SHELL_TOOL = "Bash"
 #: The argument of each file tool that names the place it works on.
 PLACE_ARGUMENTS = {"Read": "file_path", "Edit": "file_path", "Write": "file_path", "MultiEdit": "file_path",
                    "NotebookEdit": "notebook_path", "Grep": "path", "Glob": "path"}
+
+
+def finer_kind(reason: str) -> str:
+    """The kind of a reason by what it says, for one hook_verdicts.py gives no kind; '' when none fits."""
+    return next((kind for kind, said in FINER_KINDS if any(words in reason for words in said)), "")
 
 
 def compile_pattern(text: str) -> re.Pattern[str]:

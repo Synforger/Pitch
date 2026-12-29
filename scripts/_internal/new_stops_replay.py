@@ -66,7 +66,8 @@ def judge_conversation(hook: Path, words: dict[str, list[str]], conversation: Co
                                                           environment=environment)
         except subprocess.TimeoutExpired:
             verdict, reason = TIMED_OUT, ""
-        judgements.append(Judgement(new_stops_match.stated(verdict), hook_verdicts.kind_of(reason, words)))
+        kind = hook_verdicts.kind_of(reason, words) or new_stops_match.finer_kind(reason)
+        judgements.append(Judgement(new_stops_match.stated(verdict), kind))
     return judgements
 
 
