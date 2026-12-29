@@ -1868,7 +1868,8 @@ step earlier, before each tool call, from the same `areas.txt`:
   `GIT_WORK_TREE`, `cd`), is judged from closed tables of subcommands: a subcommand in none of them (an
   alias, `fast-import`, one git adds later) is refused, since the guard does not know what it changes, and so
   is any but a reading one given a setting for the call (`-c`, `--config-env`), which may change where it
-  writes. It is refused when it changes what the guard runs from or what the deployment reads: the working
+  writes. A `git archive` reads: to standard output, or into a file that `-o` names outside the clone, spelled out
+  (`--exec` is refused). It is refused when it changes what the guard runs from or what the deployment reads: the working
   tree, the index or HEAD (`checkout`, `switch`, `restore`, `reset`, `merge`, `pull`, `rebase`, `commit`,
   `add`, `clean`, `stash` that writes, `apply`, `bisect`, …), what every worktree shares (`replace`,
   `filter-branch`, `init`); the settings, the remotes and the hooks (`config` that writes, its `set`, `unset`,

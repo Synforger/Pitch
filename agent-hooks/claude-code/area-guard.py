@@ -125,7 +125,7 @@ import string
 import sys
 import unicodedata
 import urllib.parse
-from collections.abc import Callable, Iterable, Iterator
+from collections.abc import Callable, Iterable, Iterator, Sequence
 from pathlib import Path
 from typing import NamedTuple
 
@@ -5295,6 +5295,14 @@ def clone_of_worktree(place: Path, clones: tuple[Path, ...] | None = None) -> Pa
     return None
 
 
+def named_outside_clone(name: str, folders: Sequence[Path]) -> bool:
+    """Whether the file a git call names lies outside every deployed clone of the guard, from each folder the call
+    may run in: spelled out, with no variable and no glob."""
+    if not name or UNKNOWN.search(name) or GLOB.search(name):
+        return False
+    return not any(in_guard_clone(real(os.path.expanduser(name), str(folder))) for folder in folders)
+
+
 def clone_git_refusal(command: str, cwd: str) -> str | None:
     """Why a command's git changes a deployed clone of the guard (`deployed_clones`), or None: a git that runs
     in one (`-C`, `--git-dir`, `--work-tree`, `GIT_DIR`, `GIT_WORK_TREE`, `cd`) and changes what the guard runs
@@ -5307,11 +5315,14 @@ def clone_git_refusal(command: str, cwd: str) -> str | None:
     for places, sub, rest, settings in send_places(command, cwd)[4]:
         configured = bool(settings)
         folders = [real(place) for place in places]
+        lands_outside = functools.partial(named_outside_clone, folders=folders)
         if any(in_guard_clone(folder) for folder in folders):
-            where, what = "the guard's clone", clone_git.clone_git_change(sub, rest, configured=configured)
+            where = "the guard's clone"
+            what = clone_git.clone_git_change(sub, rest, configured=configured, lands_outside=lands_outside)
         elif any(clone_of_worktree(folder) for folder in folders):
             where = "a worktree of the guard's clone"
-            what = clone_git.clone_git_change(sub, rest, worktree=True, configured=configured)
+            what = clone_git.clone_git_change(sub, rest, worktree=True, configured=configured,
+                                              lands_outside=lands_outside)
         else:
             continue
         if what:

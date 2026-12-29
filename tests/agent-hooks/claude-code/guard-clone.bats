@@ -184,6 +184,23 @@ refused_as_clone() { denied && [[ "${output}" == *"written only by the guard's o
     done
 }
 
+@test "guard clone: an archive of the clone goes to standard output or to a file outside it, not into it" {
+    local c
+    for c in "git -C ${G} archive HEAD | tar -x -C ${H}/repos" "git -C ${G} archive HEAD > ${H}/out.tar" \
+             "git -C ${G} archive -o ${H}/out.tar HEAD" "git -C ${G} archive --output=${H}/out.tar HEAD" \
+             "cd ${G} && git archive -o ${H}/out.tar HEAD"; do
+        bash_in "${H}" "${c}"
+        passed || { echo "refused: ${c}: ${output}"; return 1; }
+    done
+    for c in "git -C ${G} archive -o out.tar HEAD" "git -C ${G} archive -o ${G}/out.tar HEAD" \
+             "git -C ${G} archive --output=agent-hooks/cache.json HEAD" "cd ${G} && git archive -o ../guard/x.tar HEAD" \
+             "git -C ${G} archive -o \$OUT HEAD" "git -C ${G} archive --remote=x --exec=sh HEAD" \
+             "git -C ${G} archive HEAD > ${G}/out.tar"; do
+        bash_in "${H}" "${c}"
+        refused_as_clone || { echo "not refused as the clone's: ${c}: ${output}"; return 1; }
+    done
+}
+
 @test "guard clone: a worktree's own tree, index and HEAD, another repository and a folder not told are not the clone's" {
     local c
     for c in "git -C ${WT} commit --allow-empty -m x" "git -C ${WT} checkout -b trial" "git -C ${OTHER} commit --allow-empty -m x" \
