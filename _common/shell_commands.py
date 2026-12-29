@@ -515,7 +515,7 @@ def _braced(word: Word, head: bool, opened: int) -> tuple[list[tuple[Word, bool]
         lead = len(bare) - len(bare.lstrip("{"))
     bare, text = bare[lead:], text[lead:]
     opened += lead
-    if not bare:
+    if lead and not bare:
         return [(Word("{", bare="{"), False)] * lead, opened
     if head and bare == "{}":
         return [(word, False)], opened

@@ -45,6 +45,12 @@ count() { grep -c . <<< "${output}"; }
     [ "$(expands_of 5)" = "[false,true,true]" ]
 }
 
+@test "shell_commands: an empty quoted word stays a word, inside a group too" {
+    read_line "read -d '' PATH; { printf '%s' \"\" x; }"
+    [ "$(words_of 1)" = "read|-d||PATH" ]
+    [ "$(words_of 2)" = "printf|%s||x" ]
+}
+
 @test "shell_commands: a dollar inside single quotes is a character; outside, or in double quotes, the shell fills it in" {
     read_line "ssh h 'f=x/\$r.log; grep done \$f' \"\$HOME\" \"\\\$lit\" \$'a\\tb' a\$((1+2))"
     [ "$(words_of 1)" = "ssh|h|f=x/\$r.log; grep done \$f|\$HOME|\$lit|a\\tb|a\$((1+2))" ]
