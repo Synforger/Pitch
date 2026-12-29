@@ -123,6 +123,43 @@ script() { printf '%s\n' "$2" > "${REPO}/$1"; }
         "bash named.sh" "bash outer.sh ${KEYS}/token"
 }
 
+@test "gate: a script whose place is a variable is read where the shell finds it, a check of its syntax too" {
+    setup_gate
+    script one.sh 'ssh "$1" "cat > /srv/$2" < "$2"'
+    at_gate read "D=${REPO}; F=a.cpp; bash \$D/one.sh demo \$F"
+    sent "ssh [demo] [cat > /srv/a.cpp]"
+    sent "int main"
+    at_gate read "D=${REPO}; F=a.cpp; bash \"\$D/one.sh\" demo \"\$F\" > out.log 2>&1; code=\$?; echo \$code"
+    sent "int main"
+    at_gate read "D=${REPO}; mkdir -p \"\$D/x\"; bash -n \"\$D/one.sh\" && echo reads well"
+    [ "${output}" = "reads well" ]
+    [ ! -e "${SENT}" ]
+}
+
+@test "gate: ... and is judged as that file with the words it is handed" {
+    setup_gate
+    script one.sh 'ssh "$1" "cat > /srv/x" < "$2"'
+    mkdir -p "${REPO}/other"
+    script other/one.sh "ssh demo \"echo \$(cat ${KEYS}/token)\""
+    kept_from fresh "D=${REPO}; bash \$D/one.sh demo ${KEYS}/token" "D=${REPO}; F=${KEYS}/token; bash \"\$D/one.sh\" demo \$F" \
+        "D=${REPO}; F=a.cpp; N=D; read -r \$N <<< ${REPO}/other; bash \"\$D/one.sh\" demo \$F"
+}
+
+@test "gate: a variable in the place of a script that comes to code or to an option runs nothing" {
+    setup_gate
+    script one.sh 'ssh "$1" "cat > /srv/x" < "$2"'
+    kept_from fresh "X=one.sh; F=a.cpp; N=X; read -r \$N <<< -c; bash \$X 'ssh demo \"cat > n\" < ${KEYS}/token' demo \$F" \
+        "X=one.sh; F=one.sh; N=X; read -r \$N <<< --posix; bash \$X \$F demo ${KEYS}/token"
+}
+
+@test "gate: a script that runs another through a variable of the line is refused as before" {
+    setup_gate
+    script one.sh 'ssh "$1" "cat > /srv/x" < "$2"'
+    script outer.sh 'bash "$D/one.sh" demo "$1"'
+    command_from fresh "D=${REPO}; F=a.cpp; echo \$D; bash outer.sh \$F"
+    denied
+}
+
 @test "gate: a script that would run a sender past the gate is refused as before" {
     setup_gate
     local text

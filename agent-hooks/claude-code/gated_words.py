@@ -27,7 +27,8 @@ from shell_commands import ASSIGNMENT, LEADS, NESTED, PIPES, Word, _commands, _t
 GATED = frozenset({"ssh", "scp", "rsync"})
 SCRIPT_SHELL = "bash"
 #: The options of a bash that runs a script which leave it reading the file the gate gives it (`--posix`, `-p` do not).
-PLAIN_OPTION = re.compile(r"-[euvx]+")
+#: With `n` it runs nothing of the script.
+PLAIN_OPTION = re.compile(r"-[enuvx]+")
 SET_OPTIONS = frozenset({"errexit", "nounset", "pipefail", "xtrace", "verbose"})
 _NAMES = "|".join(sorted(GATED))
 #: What takes a function of a gated program's name away, or puts another in its place.
@@ -125,7 +126,9 @@ def _told_by_its_loops(line: str) -> bool:
 
 
 def runs_script(words: list[str]) -> bool:
-    """Whether a command is a bash that runs a script in a file the line names, and that reads what BASH_ENV names."""
+    """Whether a command is a bash that runs a script in a file, and that reads what BASH_ENV names. A variable may stand
+    in the name of the file (`bash "$D/run.sh"`): the gate is handed what it came to, asks this again of those words,
+    and has the guard read the file that is there."""
     if words[:1] != [SCRIPT_SHELL]:
         return False
     at = 1
@@ -136,7 +139,7 @@ def runs_script(words: list[str]) -> bool:
             at += 1
         else:
             return False
-    return at < len(words) and bool(words[at]) and not expands(words[at]) and not globs(words[at])
+    return at < len(words) and bool(words[at]) and not globs(words[at])
 
 
 def _starts(line: str, base: int, depth: int, scripts: bool, called: bool) -> list[int]:
