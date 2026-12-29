@@ -198,6 +198,19 @@ in_agent_folder() {
     [ "$status" -eq 1 ]
 }
 
+# `git replace` changes what git shows of a commit and not what a push sends.
+@test "pre-push: a commit git replace shows as clean is judged by what it sends" {
+    mk_repo synforger
+    base="$(git rev-parse HEAD)"
+    echo "${SENTINEL}" > leak.txt && git add leak.txt && commit_bypassing_hooks "feat: sneaky"
+    head="$(git rev-parse HEAD)"
+    echo "harmless" > leak.txt && git add leak.txt
+    clean="$(git commit-tree "$(git write-tree)" -p "${base}" -m "feat: tidy")"
+    git replace "${head}" "${clean}"
+    run_pre_push "refs/heads/feature/x ${head} refs/heads/feature/x ${base}"
+    [ "$status" -eq 1 ]
+}
+
 @test "pre-push: other repo is scanned (default-on) and blocked on a leak" {
     mk_repo other
     base="$(git rev-parse HEAD)"

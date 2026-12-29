@@ -3698,7 +3698,8 @@ contract:
   machine of the company is not scanned whole again. What a push sends is decided in
   one place, `scanners/destinations/dest-known.py`: which commits go out, whether the push
   rewrites history, and of a rewrite what the destination already holds. No
-  check reads the history on its own. A rewritten history (a force push, or
+  check reads the history on its own, and pre-push turns `git replace` off
+  for all of them: a push sends the objects as they are. A rewritten history (a force push, or
   a whole history sent again) gets a new hash for every commit, colleagues'
   too, so the destination is fetched once and every check leaves out the
   same things — files whose blob it holds, commit texts it holds, authors

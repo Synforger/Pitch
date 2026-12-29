@@ -45,6 +45,10 @@ else
     dispatcher::run_local_hook "pre-push" "$@" </dev/null || local_status=$?
 fi
 
+# A push sends the objects as they are, so every check below reads them as they are: `git replace` only
+# changes what git shows.
+export GIT_NO_REPLACE_OBJECTS=1
+
 # A push to a repository whose `repo:` line in destinations.txt says `order` must not rewrite a default branch.
 # area-guard.py holds the forces and deletions written on the command line; this
 # holds the rest (a force set in a config, an alias or a script's code) by what the push does to each
