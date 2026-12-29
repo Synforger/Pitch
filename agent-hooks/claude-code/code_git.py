@@ -5,9 +5,10 @@ judged as one written on the command line. Pure: it reads no file and runs nothi
 Python is read as a syntax tree: the calls that run a command, the folder each runs in (`cwd=`, an `os.chdir` before
 it) and what the words are made of, through assignments, loops, the arguments of the code's own functions and the path
 calls. What cannot be told stays as UNTOLD, which a line spells as a `"$X"`, so the send readings take it as they take
-that on a command line. Another
-language's code is read for a list of literal words that starts with `git`; the whole strings it hands a shell are
-read by area-guard.py (code_command_lines).
+that on a command line. Code that
+is not read as a tree (another language's, Python that does not parse here) is read for the strings area-guard.py takes
+from it, for a list of literal words that starts with `git`, and for a list of words or a command quoted by marks of the
+language's own (`qw(…)`, `%w[…]`, `qx{…}`, `%x(…)`).
 """
 
 from __future__ import annotations
@@ -46,7 +47,17 @@ _FOLDER_MOVES = frozenset({"os.chdir", "contextlib.chdir"})
 #: `'git', ['push', …]` or `'git', 'push'` in the code of another interpreter.
 _LISTED_GIT = re.compile(r"""(['"])git\1\s*,\s*\[?((?:\s*(['"])(?:(?!\3).)*\3\s*,?)+)""")
 _LITERAL = re.compile(r"""(['"])((?:(?!\1).)*)\1""")
-_OTHER_FOLDER = re.compile(r"""\bcwd\s*:\s*(?:(['"])(.*?)\1)?|\bchdir\s*\(?\s*(?:(['"])(.*?)\3)?""")
+_OTHER_FOLDER = re.compile(r"""\bcwd\s*[:=](?!=)\s*(?:(['"])(.*?)\1)?|\bchdir\s*\(?\s*(?:(['"])(.*?)\3)?""")
+#: What stands between a pair of marks, one group for each pair.
+_BETWEEN = r"\s*(?:\(([^)]*)\)|\[([^\]]*)\]|\{([^}]*)\}|<([^>]*)>|/([^/\n]*)/)"
+#: `qw(git push)`, `%w[git push]`: a list of words.
+_WORD_LIST = re.compile(r"(?:\bqw|%[wW])" + _BETWEEN)
+#: `qx{git push}`, `%x(git push)`: a command line the shell is handed.
+_COMMAND_QUOTE = re.compile(r"(?:\bqx|%x)" + _BETWEEN)
+#: A commit or a push as code that cannot be parsed spells it, its words apart or together.
+_SPELLED_SEND = re.compile(r"(?<![\w./-])git\b[^\n]{0,60}?\b(commit|push)\b")
+#: A string that is that command already.
+_SEND_LINE = re.compile(r"\s*git\b.*\b(?:commit|push)\b")
 
 
 class Run(NamedTuple):
@@ -77,15 +88,24 @@ def python_runs(code: str, file: str | None) -> list[Run]:
         return []
 
 
-def listed_runs(code: str) -> list[Run]:
-    """The lists of literal words that start with `git` in the code of another interpreter, each as a command, run in
-    the folder the code names (`cwd:`, `chdir`) where it names one."""
-    folders = [UNTOLD if (named := found[2] or found[4]) is None else named for found in _OTHER_FOLDER.finditer(code)]
-    runs = []
-    for found in _LISTED_GIT.finditer(code):
-        words = ("git", *(literal[2] for literal in _LITERAL.finditer(found[2])))
-        runs += [Run(_spelled(words), folder) for folder in dict.fromkeys(folders or [None])]
-    return runs
+def unparsed_runs(code: str, strings: list[str], *, python: bool = False) -> list[Run]:
+    """The commands in code that is not read as a tree, each run in the folder the code names (`cwd`, `chdir`) where it
+    names one. `strings` are those of its strings a shell may be handed. With `python`, the code is Python that does not
+    parse here: what it runs cannot be told apart, so a commit or a push it spells in pieces counts as one."""
+    lines = list(strings)
+    lines += [_spelled(("git", *(literal[2] for literal in _LITERAL.finditer(found[2]))))
+              for found in _LISTED_GIT.finditer(code)]
+    lines += [_spelled(tuple(_between(found).split())) for found in _WORD_LIST.finditer(code)]
+    lines += [_between(found) for found in _COMMAND_QUOTE.finditer(code)]
+    if python and not any(_SEND_LINE.match(line) for line in lines):
+        lines += [f"git {found[1]}" for found in _SPELLED_SEND.finditer(code)]
+    folders = [UNTOLD if (named := found[2] if found[2] is not None else found[4]) is None else named
+               for found in _OTHER_FOLDER.finditer(code)]
+    return list(dict.fromkeys(Run(line, folder) for line in lines if line for folder in folders or [None]))
+
+
+def _between(found: re.Match) -> str:
+    return next((group for group in found.groups() if group is not None), "")
 
 
 def _variable(name: object) -> str:

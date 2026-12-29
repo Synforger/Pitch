@@ -2660,9 +2660,12 @@ session read (`scanners/destinations/send-scan.py`, which any other entry point 
   is judged as a `$X` on a typed line is: a commit, a push or a `gh` send from a
   folder or to an address not told is refused and says to write it out. A function
   the code never names is not judged by what only its caller would say. Another
-  language's code is read for the whole strings it hands a shell and for a list of
-  literal words that starts with `git`. Not seen: a command made in a way that
-  reading does not follow (a value another module returns, `getattr`).
+  language's code, and Python that does not parse here, is read for the whole
+  strings it hands a shell, for a list of literal words that starts with `git`,
+  and for a list of words or a command quoted by marks of its own (`qw(...)`,
+  `%w[...]`, `qx{...}`, `%x(...)`); such Python that spells a git commit or push
+  in pieces counts as running one. Not seen: a command made in a way that reading
+  does not follow (a value another module returns, `getattr`).
 - **What is scanned**: every string of the tool call and the contents of the
   local files it uploads (Claude Code's WebFetch and WebSearch included: the
   URL, the prompt and the query reach the service; so are its RemoteTrigger,

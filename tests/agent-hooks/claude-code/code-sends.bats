@@ -172,6 +172,25 @@ subprocess.run(['bash', 'scripts/lint.sh'], cwd=top.strip())")"
         "$(runs curl -T "${OUT}/note.txt" https://example.invalid/x)"
 }
 
+@test "code-sends: Python that does not parse here, perl's qw and ruby's %x send what they spell" {
+    printf 'import os\nprint "x"\nos.system("git commit -am q")\n' > "${OUT}/old.py"
+    each denied "cannot send to" \
+        "cd ${PUBLIC} && python2 -c \"import os; print 'x'; os.system('git push')\"" \
+        "cd ${PUBLIC} && python2 ${OUT}/old.py" \
+        "python2 -c \"import subprocess; print 'x'; subprocess.call(['git', '-C', '${PUBLIC}', 'push'])\"" \
+        "cd ${PUBLIC} && python2 -c \"import os; print 'x'; os.system('git ' + 'push')\"" \
+        "cd ${PUBLIC} && perl -e 'system(qw(git push))'" \
+        "cd ${PUBLIC} && ruby -e 'puts %x(git push)'"
+}
+
+@test "code-sends: code that does not parse and spells no send, or sends nothing outside, goes on" {
+    each passed "" \
+        "cd ${PUBLIC} && python2 -c \"import os; print 'x'; os.system('ls')\"" \
+        "cd ${OWN} && python2 -c \"import os; print 'x'; os.system('git commit -am q')\"" \
+        "cd ${PUBLIC} && perl -e 'system(qw(git status))'" \
+        "cd ${PUBLIC} && ruby -e 'puts %x(git log)'"
+}
+
 @test "code-sends: with stop a push that code starts in a folder it cd'd to is refused too" {
     rm "${GUARD_CONFIG_DIR}/hand-writes.txt"
     each denied "cannot send to" "cd ${PUBLIC} && $(py "import os; os.system('git push')")"

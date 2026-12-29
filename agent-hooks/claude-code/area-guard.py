@@ -5308,12 +5308,16 @@ def code_lines(command: str, cwd: str, depth: int = 0) -> tuple[tuple[str, str],
     import code_git   # only a session with marks that runs code
     runs: list[tuple[code_git.Run, str]] = []
     for code, words, here, source in python_runs(command, cwd):
-        filled = code_writes.python.with_arguments(code, words) if words else code
-        runs += [(run, here) for run in code_git.python_runs(filled, str(source[0]) if source else None)]
+        if removals_unread("python", code):     # Python that does not parse here, which another Python may still run
+            said = code_git.unparsed_runs(code, [text for text, whole in literals(code) if whole], python=True)
+        else:
+            filled = code_writes.python.with_arguments(code, words) if words else code
+            said = code_git.python_runs(filled, str(source[0]) if source else None)
+        runs += [(run, here) for run in said]
     others = [each for each in handed_code(command, cwd) if calls.language_of(each[0]) != "python"]
     stands = program_folders(command, cwd) if others else {}
     for program, code, start in others:
-        said = [*(code_git.Run(line, None) for line in code_command_lines(program, code)), *code_git.listed_runs(code)]
+        said = code_git.unparsed_runs(code, code_command_lines(program, code))
         runs += [(run, here) for here in dict.fromkeys(stands.get(program) or [start]) for run in said]
     found: list[tuple[str, str]] = []
     for run, here in runs:
