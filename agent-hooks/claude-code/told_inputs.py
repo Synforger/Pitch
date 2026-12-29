@@ -66,6 +66,8 @@ def told(command: Command, start: CommandFolder, folder: CommandFolder, *, typed
     found = [_content(name, folder, writes) for name in names]
     if stdin[0] == "file" and _there(names[0], folder):
         # The disk holds it; what the line writes there from its own text is read with it.
+        if _put_there(names[0], folder, writes):
+            return "unknown", "a file the command line writes"
         return ("told", found[0]) if found[0] is not None and found[0].texts else stdin
     if None in found or any(map(OTHER_NAME.match, names)) or not _stands_told(command.places):
         return stdin
@@ -79,14 +81,14 @@ def told(command: Command, start: CommandFolder, folder: CommandFolder, *, typed
 
 def _stands_told(places: tuple[tuple[str, int], ...]) -> bool:
     """Whether nothing before the command at `places` could have put something else into what it reads."""
-    given: dict[str, str] = {}
+    given: told_values.Names | None = told_values.outside()
     for line, start in places:
         tokens = _tokens(line)
         # A command after this one comes before it too, where a loop runs both again.
         loops = any(token[0] == "word" and token[1] in REPEATS for token in tokens)
         if _many_inputs(tokens, start) or not quiet(tokens if loops else tokens[:start], given):
             return False
-        given = told_values.before(tokens, start, given or {"HOME": os.path.expanduser("~")})
+        given = told_values.before(tokens, start, given)
     return True
 
 
@@ -128,9 +130,9 @@ def _content(name: str, folder: CommandFolder, writes: list[line_writes.Writes])
     there, texts = [], []
     for path in paths:
         real = Path(os.path.realpath(path))
+        if _put_there(name, folder, writes):
+            return None
         for each in writes:
-            if any(_same(made, real) for made in (*each.copies, *(made for _, made in each.unread))):
-                return None
             texts += [text for made, held in each.texts.items() if _same(made, real) for text in held]
         try:
             kind = path_checks.kind(path)
@@ -143,12 +145,18 @@ def _content(name: str, folder: CommandFolder, writes: list[line_writes.Writes])
     return Told(tuple(there), tuple(texts))
 
 
+def _put_there(name: str, folder: CommandFolder, writes: list[line_writes.Writes]) -> bool:
+    """Whether the line puts into the file `name` what it does not hold itself."""
+    return any(_same(made, Path(os.path.realpath(path))) for path in folder.paths_of(name) or ()
+               for each in writes for made in (*each.copies, *(made for _, made in each.unread)))
+
+
 def _same(one: str, other: Path) -> bool:
     """Whether two real paths name one file, however either is spelled."""
     return len(Path(one).parts) == len(other.parts) and holds(Path(one), other)
 
 
-def quiet(tokens: list[tuple], given: dict[str, str], *, inside: bool = False) -> bool:
+def quiet(tokens: list[tuple], given: told_values.Names | None, *, inside: bool = False) -> bool:
     """Whether the commands of these tokens can have written no file but those the line names, `given` the variables
     told where they begin (told_values). `inside` is for a substitution, whose writes nothing else reads."""
     words: list[Word] = []
@@ -173,7 +181,7 @@ def quiet(tokens: list[tuple], given: dict[str, str], *, inside: bool = False) -
     return True
 
 
-def _told_target(tokens: list[tuple], at: int, given: dict[str, str], inside: bool) -> bool:
+def _told_target(tokens: list[tuple], at: int, given: told_values.Names | None, inside: bool) -> bool:
     """Whether the redirection to the word `at` writes no file, or one line_writes finds by its name."""
     operator, target = tokens[at - 1][1], tokens[at][1]
     if operator == ">&":
