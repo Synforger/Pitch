@@ -310,6 +310,70 @@ reads_all() {
     each passed s1 "rm ${A}/plain/old.txt" "bash drop.sh ${A}/plain/old.txt"
 }
 
+@test "hand writes: tell stops another language's code that names another boundary, which may take it away" {
+    printf "require('fs').unlinkSync('%s/memo.md')\n" "${B}" > "${SCRATCH}/drop.js"
+    printf "require('fs').unlinkSync(process.argv[2])\n" > "${SCRATCH}/told.js"
+    printf 'node drop.js\n' > "${SCRATCH}/wrap.sh"
+    mode tell
+    reads s1 "${A}/memo.md"
+    each denied s1 "node -e \"require('fs').unlinkSync('${B}/memo.md')\"" \
+        "node -e \"require('fs').rmSync('${B}',{recursive:true})\"" "perl -e \"unlink '${B}/memo.md'\"" \
+        "ruby -e \"File.delete('${B}/memo.md')\"" "node drop.js" "bash wrap.sh" "node told.js ${B}/memo.md" \
+        "python3 -c \"import subprocess; subprocess.run(['node','drop.js'])\""
+    each passed s1 "node -e \"require('fs').unlinkSync('${A}/plain/old.txt')\"" \
+        "node -e \"require('fs').writeFileSync('${REPO}/new.txt','x')\"" \
+        "ruby -e \"File.write('${SCRATCH}/new.txt','x')\"" "node told.js ${A}/plain/old.txt"
+}
+
+@test "hand writes: tell stops Python that does not parse here and names another boundary" {
+    mode tell
+    reads s1 "${A}/memo.md"
+    each denied s1 "python3 -c \"print 'x'; open('${B}/new.txt')\""
+    each passed s1 "python3 -c \"print 'x'; open('${A}/plain/old.txt')\""
+}
+
+@test "hand writes: tell stops a guessed write inside another boundary's .git" {
+    git init -q "${A}/repo"
+    git init -q "${B}/repo"
+    printf 'printf x > %s/repo/.git/config\n' "${B}" > "${SCRATCH}/config.sh"
+    mode tell
+    reads s1 "${A}/memo.md"
+    each denied s1 "python3 -c \"open('${B}/repo/.git/config','a').write('x')\"" \
+        "python3 -c \"open('${B}/repo/.git/hooks/pre-commit','w').write('x')\"" "bash config.sh"
+    each passed s1 "python3 -c \"open('${A}/repo/.git/hooks/pre-commit','w').write('x')\"" \
+        "python3 -c \"open('${B}/repo/new.txt','w').write('x')\""
+}
+
+@test "hand writes: tell stops code that overwrites a file already in another boundary" {
+    printf "open('%s/memo.md','w').write('')\n" "${B}" > "${SCRATCH}/empty.py"
+    mode tell
+    reads s1 "${A}/memo.md"
+    each denied s1 "python3 -c \"open('${B}/memo.md','w').close()\"" \
+        "python3 -c \"import pathlib; pathlib.Path('${B}/memo.md').write_text('')\"" \
+        "python3 -c \"import os; os.replace('new', '${B}/memo.md')\"" \
+        "python3 -c \"import shutil; shutil.copy('plain.txt', '${B}/memo.md')\"" \
+        "python3 -c \"import os; os.truncate('${B}/memo.md', 0)\"" \
+        "$(printf "python3 - <<'EOF'\nopen('%s/memo.md','w')\nEOF" "${B}")" "python3 empty.py" \
+        "python3 -c \"import shutil; shutil.copy('memo.md', '${B}')\"" "for f in memo.md; do echo x > ${B}/\$f; done"
+    each passed s1 "python3 -c \"open('${A}/plain/old.txt','w').close()\"" \
+        "python3 -c \"open('${REPO}/old.txt','w').write('x')\"" \
+        "python3 -c \"open('${SCRATCH}/plain.txt','w').write('x')\"" \
+        "python3 -c \"open('${B}/new.txt','w').write('x')\"" \
+        "python3 -c \"import shutil; shutil.copy('plain.txt', '${A}/plain')\"" "for f in plain.txt; do echo x > ${A}/plain/\$f; done"
+}
+
+@test "hand writes: ... and lets code write its work folder, and a file the session itself left" {
+    reads_all
+    printf 'old\n' > "${DESK}/old.txt"
+    mode tell
+    reads s1 "${A}/memo.md"
+    each passed s1 "python3 -c \"open('${DESK}/old.txt','w').write('x')\"" \
+        "node -e \"require('fs').writeFileSync('${DESK}/old.txt','x')\""
+    leaves "${B}/plain/left.md" s1 a
+    each passed s1 "python3 -c \"open('${B}/plain/left.md','w').write('x')\"" \
+        "node -e \"require('fs').unlinkSync('${B}/plain/left.md')\""
+}
+
 @test "hand writes: tell keeps the lines no mark and no owner change" {
     mkdir -p "${H}/noput" "${H}/.claude/projects/p"
     printf '~/noput\n' > "${GUARD_CONFIG_DIR}/no-put.txt"
