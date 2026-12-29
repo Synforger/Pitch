@@ -1647,7 +1647,8 @@ step earlier, before each tool call, from the same `areas.txt`:
   where it is defined, and its body once more behind each call of it with the call's words in place
   (`$1`, `$@`, `$*`, a loop over them), whatever the function is called. The `cd` and the variables of a
   `{ }` function hold for what follows the call, as in the shell; those of a `( )` function and of a body that
-  declares variables of its own (`local`) do not. Not filled: a function a script
+  declares variables of its own (`local`) do not. A program held in a variable the line set to an interpreter or a
+  shell (`PY=python3; $PY x.py`, `PY=$(which python3)`) is read as that program. Not filled: a function a script
   file or a sourced file defines, and the calls past the 200th body of one command. What the operator types is not
   judged: the hook sees an agent's calls only.
 - An unquoted `$( … )`, backtick or process substitution stands among its command's words: what

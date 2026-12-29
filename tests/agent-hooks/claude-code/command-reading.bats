@@ -540,3 +540,19 @@ code() { printf 'python3 -c %s' "'import subprocess, os; K = \"${KEPT}\"; D = \"
         "f() { local D=\"\$1\"; }; D=${REPO}; f ${GUARD_CONFIG_DIR}; rm -f \"\$D/orders.txt\"" \
         "f() { cd \"\$1\"; python3 -c 'print(1)'; }; f ${REPO}; rm -f orders.txt"
 }
+
+@test "command reading: a program held in a variable the line sets to an interpreter or a shell is read as that program" {
+    printf 'import subprocess\nsubprocess.run(["claude", "-p", "hi"])\n' > "${REPO}/starts.py"
+    printf 'print("harmless")\n' > "${REPO}/note.py"
+    judged denied \
+        "PY=python3; \$PY starts.py" \
+        "export PY=\"python3\"; \"\${PY}\" starts.py" \
+        "PY=\$(which python3); \$PY starts.py" \
+        "PY=python3; PYTHONPATH=. \$PY -c 'import starts'" \
+        "SH=bash; \$SH -c 'claude -p hi'"
+    judged passed \
+        "PY=python3; \$PY note.py" \
+        "PY=python3; echo \$PY starts.py" \
+        "PY=/opt/tool; \$PY starts.py"
+}
+
