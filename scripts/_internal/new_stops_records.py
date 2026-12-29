@@ -1,8 +1,8 @@
 """The tool calls of conversation records: which records to read, the calls of each in order, and the work folder its
 session had.
 
-Used by `new_stops.py`. The records are listed by the names and times of a folder's entries, never by reading them: a
-record of a marked session is not opened, since the guard refuses that to a session that may not.
+Used by `new_stops.py` and after_notices_calls.py. The records are listed by the names and times of a folder's
+entries, never by reading them: a record of a marked session is not opened, since the guard refuses that to a session that may not.
 """
 from __future__ import annotations
 
@@ -90,6 +90,23 @@ def unmarked_records_of(project: Path, oldest: float, marked: set[str], seen: di
             if entry.stat().st_mtime >= oldest:
                 found[session] = Path(entry.path)
     return found
+
+
+def calls_of_days(files: list[Path], days: float) -> Iterator[tuple[Path, list[Call], list[int]]]:
+    """Each record, all its calls, and the positions of those made in the last days. A call two records carry (a
+    conversation written out again under a new session) is one call, of the first of them."""
+    since = time.time() - days * SECONDS_PER_DAY
+    seen: set[str] = set()
+    for record in files:
+        calls = list(tool_calls(record))
+        recent = []
+        for position, call in enumerate(calls):
+            if call.called_at is None or call.called_at < since or call.identifier in seen:
+                continue
+            if call.identifier:
+                seen.add(call.identifier)
+            recent.append(position)
+        yield record, calls, recent
 
 
 def record_files(wanted: list[str], days: float) -> list[Path]:

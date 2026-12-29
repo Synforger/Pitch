@@ -3973,6 +3973,12 @@ by kind of reason (`kind <kind> <pairs>`, `-` for a reason of no kind). It print
 may carry a word of a boundary; `--show` adds the first 80 characters of each changed call's command, path or
 input, for records that hold none.
 
+The kind of a reason is `records`, `area` (a read outside the session's area) or `settings` as `hook-verdicts.sh`
+tells them, and for the other refusals, by their words: `carry` (a session that read inside an area writes or sends
+outside it), `handoff`, `words` (a word list), `send`, `closed`, `own` (the guard's own lines), else `-`. With the
+direction of each pair (`pass->stop` newly stopped, `stop->pass` newly passing) the `kind` lines say what a change
+starts and stops stopping, by why.
+
 The hook judges against the files as they are now, not as they were. A counted call of a file tool whose path is
 gone is told in a line `missing=N changed=M`: the N - M that did not change are in no pair, so they are not read as
 unchanged. A Bash or MCP call names no path the count can check.
@@ -4011,6 +4017,75 @@ folder only the owner reads, removed when the run ends, also on an error, Ctrl-C
 `new-stops-private-*` in the folder for temporary files). Only the line of each exported tree that says where the cache
 is is changed, and a version without that line, or with two, is refused. The tables of the Drive lists and the calendar
 are not among them: the trial reads and writes those of the machine, as a call does.
+
+#### Counting the notices of the watch after a call
+
+`new-stops.sh` counts verdicts given before a call. `scripts/after-notices.sh` counts what the watch after a call
+would tell the agent about the files its calls wrote:
+
+```sh
+bash scripts/after-notices.sh <version> [--days 14] [--records unmarked|<folder or file of records>...] \
+    [--after-settings <folder>] [--count-only]
+```
+
+The writes of each record are made again, in order, in a disposable copy of the machine, one copy for each
+conversation and two conversations at a time, under a private folder removed at the end. Each write is judged by the
+version's `area-guard.py` before it and, unless that refuses, by its `handed.py` after it. Written again are:
+
+- the Write, Edit, MultiEdit and NotebookEdit calls,
+- what a command's heredoc with a quoted delimiter puts into one file whose path the line spells out
+  (`cat > <path> <<'EOF'`, `tee <path> <<'EOF'`). The command is not run: the hooks are asked about a command that
+  does that write alone,
+- the calls the record says the guard refused then (their result starts with `area-guard:`, `outgoing:` or
+  `handed:`). Calls that failed for another reason are left out.
+
+Where the record does not tell the whole file before an Edit or a MultiEdit, the text it takes out stands for the file
+before and the text it puts in for the file after, at the path it names; these are counted in `partial`. For them a
+`place` notice, which the path alone decides, is counted right, and `names`, `copies` and `secret` are at least what
+is shown.
+
+The copy holds the settings and the tiers' `boundary.txt` files, moved to it (a list of folders names the machine's
+folder and the copy's), marks of its own, and for a written file in a repository that repository's history, remotes
+and root ignore rules, its objects borrowed and not copied. The tables of private documents are the machine's as they
+are: the few files a scan reads are cloned, the prints kept per document are read where they are, and the exported
+scan is told neither to walk nor to rebuild (where the machine has no tables, they are built in the copy). No file,
+setting or mark of the machine is written. For records named by folder or file, the calls that write nothing are
+judged too, so that what the session read marks it; `unmarked` sessions read no area, so only their writes are.
+
+It prints counts and times, never a path, a word or a line:
+
+```
+records 3 / calls 120 / writes 40
+replayed=35 stopped=2 failed=1 errors=0
+not replayed=52 edit=2 bash=50
+heredoc=21 notices=2
+partial=4 notices=1
+refused=3 notices=1
+notices=4 notes=0
+kind	names=3 copies=1 place=0 secret=0 other=0
+day	2026-01-05	writes=40 notices=4
+timed 38 writes one at a time
+seconds before	median=0.45 p95=0.70
+seconds after	median=0.10 p95=0.16
+seconds both	median=0.55 p95=0.86
+```
+
+`stopped` writes were refused before they were made; `failed` ones are left out; `errors` are hooks that ended badly,
+whose writes were not judged. `not replayed` are notebook edits whose file the record does not tell, calls that name no file
+or no text, and the commands none of whose writes can be written again; a command with a replayed
+heredoc may have written more. `heredoc` and `refused` count those writes among all, with the notices they got.
+`notes` are remarks beside a result that tell of no finding. The times are taken apart, from up to 100 writes judged
+one at a time: the hook before the call, the one after, and both. A notice can be of more than one kind.
+
+Not held by the copy: files the calls did not write, `.gitignore` files below a repository's root, documents changed
+since the tables were last brought up to date, and a folder of an area reached through a link. A version whose watch
+is switched by a setting keeps the machine's value unless `--after-settings` gives another. One line counts the writes
+of a version with `hand-writes.txt` set to `tell`:
+
+```sh
+tell="$(mktemp -d)" && echo tell > "$tell/hand-writes.txt"
+bash scripts/after-notices.sh <version> --after-settings "$tell"
+```
 
 ## Tests
 

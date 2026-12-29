@@ -1,7 +1,7 @@
 """The settings a count swaps for the version after the change: `--after-settings <folder>`.
 
-Used by `new_stops.py`. The settings of the machine are not written and the guard is not pointed at another folder of
-settings, which would move every place it knows the settings by. Only the exported tree of the version after, a folder
+Used by `new_stops.py`; after_notices.py and shadow_settings.py use its private folder and its names. The settings of
+the machine are not written and the guard is not pointed at another folder of settings, which would move every place it knows the settings by. Only the exported tree of the version after, a folder
 thrown away with the count, is changed: its `setting()` answers with the staged file for the names the folder holds.
 A setting the tables of private documents are made with also gives each version a copy of the cache (new_stops_cache.py).
 """

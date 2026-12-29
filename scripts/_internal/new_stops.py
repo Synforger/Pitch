@@ -30,7 +30,6 @@ from __future__ import annotations
 import argparse
 import os
 import sys
-import time
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -69,25 +68,16 @@ def parse(arguments: list[str]) -> argparse.Namespace:
 
 
 def picked_conversations(files: list[Path], parsed: argparse.Namespace) -> tuple[list[new_stops_replay.Conversation], int]:
-    """The conversations that hold a call to count, and how many calls of the days the records hold. A call two records
-    carry (a conversation written out again under a new session) is one call, counted in the first of them."""
-    since = time.time() - parsed.days * new_stops_records.SECONDS_PER_DAY
-    seen: set[str] = set()
-    conversations = []
+    """The conversations that hold a call to count, and how many calls of the days the records hold."""
     command_count = 0
-    for record in files:
-        calls = list(new_stops_records.tool_calls(record))
-        counted = []
-        for position, call in enumerate(calls):
-            if call.called_at is None or call.called_at < since or call.identifier in seen:
-                continue
-            if call.identifier:
-                seen.add(call.identifier)
-            command_count += 1
-            text = new_stops_match.matched_text(call.tool, call.arguments, call.cwd)
-            if new_stops_match.is_picked(call.tool, text, tools=parsed.tool, matches=parsed.match,
-                                         required=parsed.required):
-                counted.append(position)
+    conversations = []
+    for record, calls, recent in new_stops_records.calls_of_days(files, parsed.days):
+        command_count += len(recent)
+        counted = [position for position in recent
+                   if new_stops_match.is_picked(
+                       calls[position].tool,
+                       new_stops_match.matched_text(calls[position].tool, calls[position].arguments, calls[position].cwd),
+                       tools=parsed.tool, matches=parsed.match, required=parsed.required)]
         if counted:
             conversations.append(new_stops_replay.Conversation(
                 calls[:counted[-1] + 1], counted, new_stops_records.work_folder_of(record.stem)))

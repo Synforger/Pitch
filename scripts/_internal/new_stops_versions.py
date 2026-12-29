@@ -1,7 +1,7 @@
 """One version of a repository, exported from git into a folder that is removed when the count is done.
 
-Used by `new_stops.py`, which judges commands with the guard each folder holds, and by new_stops_settings.py, which
-changes a line of such a folder.
+Used by after_notices.py and by `new_stops.py`, which judges commands with the guard each folder holds, and by
+new_stops_settings.py, which changes a line of such a folder.
 """
 from __future__ import annotations
 

@@ -60,6 +60,20 @@ fill_records() {
     { call 5 "echo STOPME one"; echo 'not json'; printf '{"type":"user"}\n'; } > "${R}/b.jsonl"
 }
 
+@test "new-stops: a refusal of no kind of its own is told by its words, the handoff folder before what was read" {
+    run python3 - "${GUARD_ROOT}/scripts/_internal" <<'PY'
+import sys
+sys.path.insert(0, sys.argv[1])
+from new_stops_match import finer_kind
+assert finer_kind("this session has read inside x, so it cannot write it") == "carry"
+assert finer_kind("this session has read inside x, so a commit in y passes only as a handoff") == "handoff"
+assert finer_kind("what is written may not hold a word of x's word list") == "words"
+assert finer_kind("not sent to x: it carries text") == "send"
+assert finer_kind("something else") == ""
+PY
+    [ "${status}" -eq 0 ]
+}
+
 @test "new-stops: the pairs of verdicts are counted, and each change is told by number, verdicts and kind of reason" {
     fill_records
     new_stops --match 'STOPME|RELEASE|ALWAYS' --records "${R}"
@@ -361,7 +375,7 @@ made_up_handoff() {
     real_guard --match journal --after-settings "${T}/swap"
     [ "${status}" -eq 0 ]
     [ "$(printf '%s\n' "${output}" | sed -n 2p)" = "stop->pass=1 stop->stop=1" ]
-    [ "$(printf '%s\n' "${output}" | sed -n 3p)" = $'1\tstop\tpass\t-' ]
+    [ "$(printf '%s\n' "${output}" | sed -n 3p)" = $'1\tstop\tpass\thandoff' ]
     [ "$(cache_state)" = "${kept}" ]
     [ -z "$(ls -A "${T}/tmp")" ]
 }
