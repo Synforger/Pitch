@@ -3,6 +3,8 @@
 For each Claude Code config folder, the hook command its settings register is handed a call the guard refuses on
 every machine (a Write into the folder of the guard's marks: the hook is only asked, nothing is written), with the
 `env` of those settings, and must refuse it in the guard's own words: a guard that broke refuses too, but says so.
+The command registered for after a call is handed one made-up call as well, and must run to its end: it keeps what
+it looks at in a marks folder thrown away with the probe, so nothing of a real session is taken for seen.
 Nothing of the code under check is loaded here but the table of places. Beside that: the operator's switch, the
 deployed clone's code against origin/develop, and what doctor.sh finds (the hooks' registration, git's
 core.hooksPath). A clone that is only behind origin/develop, with no change of its own in the guard, is what every
@@ -36,6 +38,9 @@ PROBE_FILE = "guard-alive-probe.json"
 #: What the guard says when it refuses the probe (area-guard.py, the refusal of a write of its marks).
 PROBE_REFUSAL = "does not rewrite the entry guard's marks"
 HOOK_TIMEOUT_S = 60
+#: The hook that looks after a call, as every settings file names it, and the events it is registered for.
+AFTER_HOOK = ".git-hooks/agent-hooks/claude-code/handed.py"
+AFTER_EVENTS = ("PostToolUse", "PostToolUseFailure")
 #: How long a clone may be behind: its update runs every 10 minutes, and six rounds that took nothing are no lag.
 BEHIND_GRACE_S = 3600
 DOCTOR_TIMEOUT_S = 300
@@ -63,11 +68,21 @@ def probe_environment(settings: dict) -> dict[str, str]:
     return environment
 
 
-def hook_commands(settings: dict) -> list[str]:
-    """The commands of the guard's entry hook that run for every tool."""
-    groups = (settings.get("hooks") or {}).get("PreToolUse") or []
+def hook_commands(settings: dict, event: str, hook_path: str) -> list[str]:
+    """The commands naming `hook_path` that these settings run for every tool at `event`."""
+    groups = (settings.get("hooks") or {}).get(event) or []
     return [hook.get("command", "") for group in groups if group.get("matcher") in ("*", "", None)
-            for hook in group.get("hooks", []) if guard_registration.ENTRY_HOOK in hook.get("command", "")]
+            for hook in group.get("hooks", []) if hook_path in hook.get("command", "")]
+
+
+def run_hook(command: str, event: dict, environment: dict[str, str],
+             folder: str) -> subprocess.CompletedProcess[str] | None:
+    """Hand one event to a hook command, as Claude Code does. None when it does not answer in time."""
+    try:
+        return subprocess.run(["/bin/sh", "-c", command], input=json.dumps(event), capture_output=True, text=True,
+                              env=environment, cwd=folder, timeout=HOOK_TIMEOUT_S, check=False)
+    except subprocess.TimeoutExpired:
+        return None
 
 
 def probe(command: str, environment: dict[str, str], folder: str) -> str | None:
@@ -75,10 +90,7 @@ def probe(command: str, environment: dict[str, str], folder: str) -> str | None:
     event = {"session_id": PROBE_SESSION, "hook_event_name": "PreToolUse", "transcript_path": None,
              "cwd": folder, "tool_name": "Write",
              "tool_input": {"file_path": str(guard_places.marks_folder() / PROBE_FILE), "content": ""}}
-    try:
-        said = subprocess.run(["/bin/sh", "-c", command], input=json.dumps(event), capture_output=True, text=True,
-                              env=environment, cwd=folder, timeout=HOOK_TIMEOUT_S, check=False)
-    except subprocess.TimeoutExpired:
+    if (said := run_hook(command, event, environment, folder)) is None:
         return f"the hook did not answer in {HOOK_TIMEOUT_S} s"
     try:
         answer = json.loads(said.stdout)["hookSpecificOutput"]
@@ -92,21 +104,61 @@ def probe(command: str, environment: dict[str, str], folder: str) -> str | None:
     return f"the hook let the probe call through (exit {said.returncode})"
 
 
+def probe_after(command: str, event_name: str, environment: dict[str, str], folder: str) -> str | None:
+    """Hand a made-up finished call to one after-call command. None when it runs to its end, else what it did."""
+    event = {"session_id": PROBE_SESSION, "hook_event_name": event_name, "transcript_path": None, "cwd": folder,
+             "tool_name": "Bash", "tool_input": {"command": "true"}, "tool_response": {},
+             "tool_use_id": PROBE_SESSION, "duration_ms": 0}
+    # What the check keeps of a call (what it has judged, what it holds back) must not come from a probe.
+    with tempfile.TemporaryDirectory() as marks:
+        apart = {name: value for name, value in environment.items() if name != "GUARD_WORK_FOLDER"}
+        said = run_hook(command, event, {**apart, "AREA_GUARD_STATE": marks}, folder)
+    if said is None:
+        return f"the after-call hook did not answer in {HOOK_TIMEOUT_S} s"
+    if said.returncode:
+        last = (said.stderr.strip().splitlines() or ["it said nothing"])[-1]
+        return f"the after-call hook did not run to its end (exit {said.returncode}): {last[:SHOWN]}"
+    return None
+
+
+def after_faults(commands: dict[str, list[str]], environment: dict[str, str], folder: str) -> list[str]:
+    """What is cut about the after-call hook, from its commands by event. An event with none registered is
+    doctor's finding."""
+    asked: dict[str, str | None] = {}
+    faults: dict[str, None] = {}
+    for event_name, registered in commands.items():
+        for command in registered:
+            if command not in asked:
+                asked[command] = probe_after(command, event_name, environment, folder)
+        answers = [asked[command] for command in registered]
+        if None not in answers:     # one command that runs is enough
+            faults.update(dict.fromkeys(answer for answer in answers if answer))
+    return list(faults)
+
+
+def entry_faults(commands: list[str], environment: dict[str, str], folder: str, switched_off: bool) -> list[str]:
+    """What is cut about the entry hook, from its commands."""
+    if not commands:
+        return ["registers no guard hook for every tool"]
+    answers = dict.fromkeys(probe(command, environment, folder) for command in commands)
+    if None in answers or switched_off:     # one command that refuses is enough; the switch is told on its own
+        return []
+    return list(answers)
+
+
 def hook_faults(path: Path, folder: str, switched_off: bool) -> list[str]:
-    """What is cut about the entry hook of one settings file."""
+    """What is cut about the hooks of one settings file."""
     try:
         settings = json.loads(path.read_text(encoding="utf-8"))
-        commands, environment = hook_commands(settings), probe_environment(settings)
+        environment = probe_environment(settings)
+        entry = hook_commands(settings, "PreToolUse", guard_registration.ENTRY_HOOK)
+        after = {event_name: hook_commands(settings, event_name, AFTER_HOOK) for event_name in AFTER_EVENTS}
     except (OSError, ValueError, AttributeError, TypeError):
         return [f"hook line: {path} cannot be read"]
     if settings.get("disableAllHooks"):
         return [f"hook line: {path} sets disableAllHooks"]
-    if not commands:
-        return [f"hook line: {path} registers no guard hook for every tool"]
-    answers = dict.fromkeys(probe(command, environment, folder) for command in commands)
-    if None in answers or switched_off:     # one command that refuses is enough; the switch is told on its own
-        return []
-    return [f"hook line: {path}: {answer}" for answer in answers]
+    faults = [*entry_faults(entry, environment, folder, switched_off), *after_faults(after, environment, folder)]
+    return [f"hook line: {path}: {fault}" for fault in faults]
 
 
 def switch_fault() -> str | None:

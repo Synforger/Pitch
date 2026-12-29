@@ -42,3 +42,38 @@ read_file() { before "$1" Read "$(jq -n --arg f "$2" '{file_path: $f}')"; }
     shell s1 "printf '%s' '${PARAPHRASE}' > ${PUBLIC}/a.md" toolu_1; denied
     unlisted "${PUBLIC}/a.md"
 }
+
+@test "hand writes watched: a listed file stays unread by another session when the setting goes back to stop" {
+    local file="${PUBLIC}/a.md" command
+    read_in "${ACME}/received/notes.md"
+    command="printf '%s' '${PARAPHRASE}' > ${file}"
+    began
+    shell s1 "${command}" toolu_1; passed
+    printf '%s' "${PARAPHRASE}" > "${file}"
+    after toolu_1 Bash "${OUT}" "${command}"
+    listed "${file}"
+    # a command is held to the paths it names inside a boundary, so the one read that way is left in one
+    local other="${BOLT}/a.md"
+    began
+    expects toolu_2 "[[\"${other}\", false]]" acme    # a write the guard did not see into another boundary
+    printf '%s' "${PARAPHRASE}" > "${other}"
+    after toolu_2
+    listed "${other}"
+    printf 'stop\n' > "${GUARD_CONFIG_DIR}/hand-writes.txt"
+    read_file s2 "${file}"; denied "put there by a tab that read another boundary"
+    shell s2 "cat ${other}"; denied "put there by a tab that read another boundary"
+    read_file s1 "${file}"; passed
+    shell s1 "cat ${other}"; passed
+    rm "${GUARD_CONFIG_DIR}/hand-writes.txt"
+    read_file s2 "${file}"; denied "put there by a tab that read another boundary"
+    read_file s1 "${file}"; passed
+}
+
+@test "hand writes watched: with stop and nothing listed, reads are judged as before" {
+    printf 'stop\n' > "${GUARD_CONFIG_DIR}/hand-writes.txt"
+    printf 'a\n' > "${PUBLIC}/a.md"
+    read_file s2 "${PUBLIC}/a.md"; passed
+    shell s2 "cat ${PUBLIC}/a.md"; passed
+    read_file s2 "${ACME}/received/notes.md"; passed
+    [ ! -e "${AREA_GUARD_STATE}/left-outside" ]
+}
