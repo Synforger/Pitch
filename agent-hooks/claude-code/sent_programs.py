@@ -34,7 +34,7 @@ def commands_of(command: str, cwd: str) -> list[Command]:
         out.append(one)
         found = ONE_VARIABLE.fullmatch(one[0][0])
         if found and (value := values.get(found.group(1) or found.group(2), "").split()):
-            out.append(Command([*value, *one[0][1:]], one[1], in_substitution=one.in_substitution))
+            out.append(Command([*value, *one[0][1:]], one[1], in_substitution=one.in_substitution, places=one.places))
     return out
 
 
@@ -52,7 +52,7 @@ def files_of(command: str, cwd: str) -> list[Command]:
             continue
         here = next((path for folder in folders if os.path.isfile(path := os.path.join(folder, words[0]))), None)
         if here is not None:
-            out.append(Command([here, *words[1:]], stdin, in_substitution=one.in_substitution))
+            out.append(Command([here, *words[1:]], stdin, in_substitution=one.in_substitution, places=one.places))
     return out
 
 
