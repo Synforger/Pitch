@@ -755,7 +755,9 @@ A path is compared in its composed spelling (Unicode NFC), whatever spelling the
 disk stores: Finder, downloads and synced drives often store a voiced kana or an
 accent decomposed (NFD), and macOS hands that spelling back from the working
 folder and a folder's listing. A line typed `client /srv/company/クライアント` holds
-the folder however its name is stored. Upper and lower case do not tell a path
+the folder however its name is stored. A path spelled under macOS's data volume
+(`/System/Volumes/Data` in front of it, whose folders a firmlink shows at the root too
+and no link resolution folds) is the path at the root. Upper and lower case do not tell a path
 apart from an area's folder either, on any file system: `~/Org/memo.md` is inside
 the area whose line says `~/org`, as macOS opens the same file by both (where a
 file system tells them apart, a folder differing only in case counts too). What

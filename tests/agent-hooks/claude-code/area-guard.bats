@@ -1209,3 +1209,15 @@ widen_forms() {
     seed_visibility acme/pipeline private
     bash_in "${CASE_REPO}" "git push"; passed
 }
+
+# macOS shows the folders of its data volume at the root too, by a firmlink, which is no symlink.
+@test "area-guard: a path spelled under the data volume is the folder it reaches" {
+    local volume=/System/Volumes/Data command
+    [ -d "${volume}${H}" ] || skip "no data volume that holds the temporary folder"
+    export GUARD_WORK_FOLDER="${PERSONAL}"
+    for command in "cat ${volume}${CASE}/received/memo.md" "grep -r value ${volume}${H}/org" \
+                   "cd ${volume}${CASE} && cat received/memo.md"; do
+        bash_in "${PERSONAL}" "${command}"; denied || { echo "passed: ${command}"; return 1; }
+    done
+    bash_in "${PERSONAL}" "cat ${volume}${NOTES}/own.md"; passed
+}
