@@ -569,3 +569,13 @@ code() { printf 'python3 -c %s' "'import subprocess, os; K = \"${KEPT}\"; D = \"
         "python3 -Bm writes.tool" \
         "python3 -Ec 'print(1)' writes.tool"
 }
+
+@test "command reading: a call of a function inside a substitution is filled, one call or two" {
+    local mark="${AREA_GUARD_STATE}/marks/s2.json"
+    judged denied \
+        "f() { rm -f \"\$1\"; }; x=\"\$(f ${mark})\"" \
+        "f() { rm -f \"\$1\"; }; x=\`f ${mark}\`" \
+        "f() { rm -f \"\$1\"; }; cat <(f ${mark})" \
+        "f() { bash -c \"\$1\"; }; x=\"\$(f \"rm -f ${mark}\")\"" \
+        "f() { bash -c \"\$1\"; }; x=\"\$(f \"rm -f ${mark}\")\"; y=\"\$(f true)\""
+}
