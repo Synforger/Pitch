@@ -35,7 +35,7 @@ tree_of() {
 
 # kin_remote <slug> <destinations> — the destination is acme/app, cloned nowhere; a remote `lib` of <slug> holds
 # the colleague's commit `${held}` (it adds the company's sentence, or ${HELD_TEXT}) in a bare repository an `ssh` serves. Sets seed
-# and held. <destinations> is the content of destinations.txt.
+# and held, at HELD_PATH (shared.txt). <destinations> is the content of destinations.txt.
 kin_remote() {
     printf '%s\n' "$2" > "${GUARD_CONFIG_DIR}/destinations.txt"
     seed_visibility acme/app private
@@ -49,7 +49,7 @@ kin_remote() {
         "$1" "$(git --exec-path)" "${bare}" > "${BATS_TEST_TMPDIR}/bin/ssh"
     chmod +x "${BATS_TEST_TMPDIR}/bin/ssh"
     export PATH="${BATS_TEST_TMPDIR}/bin:${PATH}"
-    held="$(cut_commit "$(tree_of shared.txt "${HELD_TEXT:-${COMPANY_TEXT}}")" "${seed}")"
+    held="$(cut_commit "$(tree_of "${HELD_PATH:-shared.txt}" "${HELD_TEXT:-${COMPANY_TEXT}}")" "${seed}")"
     git -c core.hooksPath=/dev/null push -q "${bare}" "${held}:refs/heads/develop"
     git remote add lib "git@github.com:$1.git"
 }
@@ -106,6 +106,46 @@ word_original() {
     [[ "$output" == *"company text"* ]]
     [[ "$output" == *"${NEW_COMPANY_TEXT:0:30}"* ]]
     [[ "$output" != *"${COMPANY_TEXT:0:30}"* ]]
+}
+
+# A folder name of the word list that the original commit touches too: the boundary holds the path already.
+# patch_paths <rev> — the paths the patch of a push of <rev> lists.
+patch_paths() {
+    ask_kin "$1"
+    run python3 "${GUARD_ROOT}/scanners/destinations/dest-known.py" patch "" "${seed}..$1"
+}
+
+@test "dest-known: a path the original commit touches too is not listed nor word-scanned, and a path the cut made is" {
+    kin_remote acme/lib $'repo:acme/* client'
+    printf '%s\n' "${SENTINEL}" >> "${ANON_WORDS_FILE}"
+    renamed="$(cut_commit "$(tree_of "${SENTINEL}/shared.txt" "${COMPANY_TEXT}")" "${seed}")"
+    patch_paths "${renamed}"
+    [[ "$output" == *"+++ b/${SENTINEL}/shared.txt"* ]]        # the original has no such path
+    audit_sent "${renamed}"
+    [ "$status" -eq 1 ]
+}
+
+@test "dest-known: a path both the cut and the original touch is neither listed nor word-scanned" {
+    HELD_PATH="${SENTINEL}/shared.txt"
+    kin_remote acme/lib $'repo:acme/* client'
+    cut="$(cut_commit "$(tree_of "${SENTINEL}/shared.txt" "${COMPANY_TEXT}")" "${seed}")"
+    [ "${cut}" = "${held}" ] && cut="$(cut_commit "$(tree_of "${SENTINEL}/shared.txt" "${COMPANY_TEXT}" "more")" "${seed}")"
+    patch_paths "${cut}"
+    [ "$status" -eq 0 ]
+    [[ "$output" != *"+++ b/"* ]]
+    audit_sent "${cut}"
+    [ "$status" -eq 0 ]
+}
+
+@test "dest-known: a public destination lists and word-scans a path the original touches" {
+    HELD_PATH="${SENTINEL}/shared.txt"
+    kin_remote acme/lib $'repo:acme/* client'
+    seed_visibility acme/app public
+    cut="$(cut_commit "$(tree_of "${SENTINEL}/shared.txt" "${COMPANY_TEXT}")" "${seed}")"
+    patch_paths "${cut}"
+    [[ "$output" == *"+++ b/${SENTINEL}/shared.txt"* ]]
+    audit_sent "${cut}"
+    [ "$status" -eq 1 ]
 }
 
 @test "dest-known: a commit only a remote declared outside holds is compared" {
