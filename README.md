@@ -1580,7 +1580,8 @@ step earlier, before each tool call, from the same `areas.txt`:
   link to the folder of marks, to the switch or to the folder of the installed hooks, and a name
   relative to the folder the command stands in (its working folder, a `cd`, `env -C`), written,
   copied over or removed, count as the full path does. A link a command makes and then goes
-  through in the same line is not followed.
+  through in the same line is not followed. The marks are held in the files of code the line runs too (a file
+  of Python that removes or writes one; reading or naming one passes), but for the guard's own deployed programs.
   A command line that Python code runs (code written into the command or handed to it in a
   file: `subprocess`, `os.system`, `os.exec*`, `os.spawn*`, with the variables an `env=` mapping
   sets) is held to the same. So is a call that runs a command (or one made by name: `exec`,
@@ -2291,7 +2292,9 @@ with or without areas, no session does either of two things (`agent-hooks/claude
   that starts an agent's session (named like the agent's folder under the agents' folder),
   wherever the call stands: behind `env`, `sudo`, `nohup`, `timeout` or `xargs`, in a `-c` string, in
   `eval`, in the line `ssh` or `tmux send-keys` hands on, in code written into the command
-  (`subprocess.run(["claude", ...])`, `os.system`) and in a script the command runs. The refusal does
+  (`subprocess.run(["claude", ...])`, `os.system`, and a command Python puts together: asyncio's calls, a list
+  added up with `+`, `+=`, `append` or `extend`, a program asked of `shutil.which`, `sys.executable` running a
+  file) and in a script the command runs. The refusal does
   not look at the environment or the flags: a session started with the environment unchanged is as
   much the agent's own. `claude` passes when its first argument only prints, updates or lists:
   `--version`, `-v`, `--help`, `-h`, `doctor`, `update` and `mcp list` / `mcp get <name>`
