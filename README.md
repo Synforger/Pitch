@@ -2696,6 +2696,13 @@ session read (`scanners/destinations/send-scan.py`, which any other entry point 
   files; and a file the line writes from a quoted heredoc and then redirects in holds that text. The
   last two are read only when every command before the send is one that writes no file by itself, and
   then a `<` from a file that is not there, in the line as typed, feeds nothing (`told_inputs.py`).
+  A file that is there is read with what the line writes into it, and is not known where the line puts
+  something else there (`cat x > $S; ssh h ... < y`). A loop that sets a name the shell reads itself
+  (`PATH`, `HOME`, `IFS`) is not read round by round. A shell script is read as it stands and once more
+  with the words the call hands it written in, so `ssh "$1" ... < "$2"` is judged for that machine and
+  that file; a word that is not plain stays not known. A script with functions, `set --`, `getopts` or a
+  `shift` in a block is read as it stands alone. What `ssh` runs there with a variable in it is refused:
+  write the value itself in its place.
   A relative file name, in `curl` and in every command below, is looked for in
   every folder the command may stand in: the folder the line starts in, and the folder of each `cd` and
   `pushd` written before it (`_common/command_folder.py`). A `cd` in a subshell, a pipeline, the

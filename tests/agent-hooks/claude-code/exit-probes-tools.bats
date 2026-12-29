@@ -116,6 +116,13 @@ opened() {
     for content in "${NAME}" "${CODE}"; do
         refused read "${content}" send_tool mcp__unlisted__fetch "{url: (\"${OTHER_URL_BASE}?q=\" + \$t)}"
         refused read "${content}" send_tool mcp__browser__find "{tabId: 9, query: (\"${OTHER_URL_BASE}?q=\n\" + \$t)}"
+    done
+}
+
+@test "exit: ... nor one that names an address with no scheme, or a path of the page" {
+    local content
+    opened 9 "${OTHER_HOST}"
+    for content in "${NAME}" "${CODE}"; do
         refused read "${content}" send_tool mcp__browser__find "{tabId: 9, query: (\"203.0.113.5/x?q=\" + \$t)}"
         refused read "${content}" send_tool mcp__browser__read_page "{tabId: 9, url: (\"inside/x?q=\" + \$t)}"
     done

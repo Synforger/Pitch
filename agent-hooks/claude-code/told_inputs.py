@@ -22,6 +22,7 @@ from calls import line_writes
 from command_folder import CommandFolder
 from path_forms import holds
 from shell_commands import ASSIGNMENT, ENDS, HEADERS, LEADS, PIPES, WRITES, Input, Word, _tokens
+from written_loops import READ_BY_SHELL
 
 #: Commands that write no file by themselves; what one of them prints goes where the line says.
 QUIET = frozenset({"cat", "cd", "chmod", "date", "diff", "echo", "false", "file", "grep", "head", "hostname", "ls",
@@ -48,6 +49,9 @@ def told(stdin: tuple | None, line: str, start: CommandFolder, folder: CommandFo
     """`stdin` of a command of `line`, as ("told", Told) where the line tells it, else as it is. The line starts in
     `start` and the command stands in `folder`. `typed` is whether the line is the call itself: only there does a
     file that is not there, and that nothing before could have made, feed nothing."""
+    writes = [line_writes.of(each, here) for each in _lines_of(line) for here in start.paths] if stdin else []
+    if stdin and stdin[0] == "file" and _there(stdin[1], folder):
+        return _as_rewritten(stdin, folder, writes)
     if not isinstance(stdin, Input) or stdin.start is None:
         return stdin
     if stdin.fed_by:
@@ -56,14 +60,13 @@ def told(stdin: tuple | None, line: str, start: CommandFolder, folder: CommandFo
         names = [stdin.file]
     else:
         return stdin
-    if not names or (stdin[0] == "file" and _there(names[0], folder)):
+    if not names:
         return stdin
     tokens = _tokens(line)
     # A command after this one comes before it too, where a loop runs both again.
     before = tokens if any(token[0] == "word" and token[1] in REPEATS for token in tokens) else tokens[:stdin.start]
     if any(map(OTHER_NAME.match, names)) or _many_inputs(tokens, stdin.start) or not quiet(before):
         return stdin
-    writes = [line_writes.of(line, here) for here in start.paths]
     found = [_content(name, folder, writes) for name in names]
     if None in found:
         return stdin
@@ -73,6 +76,26 @@ def told(stdin: tuple | None, line: str, start: CommandFolder, folder: CommandFo
         return stdin
     return "told", Told(tuple(path for each in found for path in each.paths),
                         tuple(text for each in found for text in each.texts))
+
+
+def _lines_of(line: str) -> list[str]:
+    """The line and each command line inside it (`$(...)`), whose writes a command beside them reads."""
+    return [line, *(each for token in _tokens(line) if token[0] == "inner" for each in _lines_of(token[1]))]
+
+
+def _as_rewritten(stdin: tuple, folder: CommandFolder, writes: list[line_writes.Writes]) -> tuple:
+    """A file that is there, as the line leaves it for the command: what the line writes into it from its own text is
+    read with what the disk holds, and one the line puts something else into cannot be told."""
+    if _put_there(stdin[1], folder, writes):
+        return "unknown", "a file the command line writes"
+    found = _content(stdin[1], folder, writes)
+    return ("told", found) if found is not None and found.texts else stdin
+
+
+def _put_there(name: str, folder: CommandFolder, writes: list[line_writes.Writes]) -> bool:
+    """Whether the line puts into the file `name` what it does not hold itself."""
+    return any(_same(made, Path(os.path.realpath(path))) for path in folder.paths_of(name) or ()
+               for each in writes for made in (*each.copies, *(made for _, made in each.unread)))
 
 
 def _cat_names(words: tuple[Word, ...]) -> list[str]:
@@ -110,12 +133,12 @@ def _content(name: str, folder: CommandFolder, writes: list[line_writes.Writes])
     """What the file `name` holds as the command reads it; None when that cannot be told."""
     if (paths := folder.paths_of(name)) is None:
         return None
+    if _put_there(name, folder, writes):
+        return None
     there, texts = [], []
     for path in paths:
         real = Path(os.path.realpath(path))
         for each in writes:
-            if any(_same(made, real) for made in (*each.copies, *(made for _, made in each.unread))):
-                return None
             texts += [text for made, held in each.texts.items() if _same(made, real) for text in held]
         try:
             kind = path_checks.kind(path)
@@ -170,8 +193,11 @@ def _told_target(operator: str, target: Word, inside: bool) -> bool:
 def _quiet_command(words: list[Word]) -> bool:
     rest = list(words)
     while rest and (rest[0] in LEADS or ASSIGNMENT.fullmatch(rest[0])):
-        if rest.pop(0).startswith("PATH"):
+        name = rest.pop(0).partition("=")[0].rstrip("+")
+        if name.startswith("PATH") or READ_BY_SHELL.fullmatch(name):
             return False
+    if rest and rest[0] in HEADERS and len(rest) > 1 and READ_BY_SHELL.fullmatch(rest[1]):
+        return False
     if not rest or rest[0] in HEADERS or rest[0] in ENDS:
         return True
     name = os.path.basename(rest[0])

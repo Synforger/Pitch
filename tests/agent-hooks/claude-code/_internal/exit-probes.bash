@@ -1,6 +1,6 @@
 # shellcheck shell=bash
 # The made-up world the exit probe files share: exit-probes-tools.bats, -commands.bats, -addresses.bats,
-# -repositories.bats and -forms.bats. Each of them loads this file after _internal/helpers.
+# -repositories.bats, -told.bats and -forms.bats. Each of them loads this file after _internal/helpers.
 #
 # The made-up world: a company folder holding one case, named `zorblatt`.
 #
@@ -126,6 +126,29 @@ unnamed() {
     refused read "${COPY}" "$@"
     goes read "${PLAIN}" "$@"
     goes fresh "${COPY}" "$@"
+}
+
+# demo_machine — a company machine that takes the first case, another case beside it, a key in a file, plain files.
+demo_machine() {
+    OTHER_CASE="${H}/org/clients/quuxly"
+    KEYS="${H}/keys"
+    mkdir -p "${OTHER_CASE}" "${KEYS}"
+    printf 'the night shift swaps the green lamp before the kiln cools down\n' > "${OTHER_CASE}/notes.md"
+    printf 'second %s\n' "${OTHER_CASE}" >> "${GUARD_CONFIG_DIR}/areas.txt"
+    printf '%s\n' "host:demo company +client" "$(cat "${GUARD_CONFIG_DIR}/destinations.txt")" > "${BATS_TEST_TMPDIR}/lines"
+    mv "${BATS_TEST_TMPDIR}/lines" "${GUARD_CONFIG_DIR}/destinations.txt"
+    printf '%s\n' "${KEY}" > "${KEYS}/token"
+    printf 'int main() { return 0; }\n' | tee "${REPO}/a.cpp" > "${REPO}/b.cpp"
+}
+
+# each <passed|denied> <session> <command line>...
+each() {
+    local wanted="$1" session="$2" line
+    shift 2
+    for line in "$@"; do
+        command_from "${session}" "${line}"
+        "${wanted}" || { echo "not ${wanted} [${session}]: ${line} :: ${output}"; return 1; }
+    done
 }
 
 # gap <reason> — this test asks for a refusal the guard does not give yet.
