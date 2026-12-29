@@ -252,3 +252,16 @@ not_refused() { [[ "${output}" != *"is not handed to a group"* ]]; }
     sh_call "scp ${X}/a.txt files.example-service.com:/srv/in/"
     not_refused
 }
+
+@test "senders: a commit code runs is held in the folder the code runs it in" {
+    handed
+    repo "${R}/tool" "git@github.com:example-owner/tool.git"
+    as "${X}"
+    sh_call "python3 -c 'import subprocess; subprocess.run([\"git\", \"commit\", \"-m\", \"x\"], cwd=\"${R}/tool\")'"
+    refused
+    sh_call "python3 -c 'import os; os.chdir(\"${R}/tool\"); os.system(\"git push origin main\")'"
+    refused
+    as "${R}"
+    sh_call "python3 -c 'import subprocess; subprocess.run([\"git\", \"commit\", \"-m\", \"x\"], cwd=\"${R}/tool\")'"
+    not_refused
+}

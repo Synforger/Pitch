@@ -690,17 +690,20 @@ def sender_calls(tool: str, args: dict, cwd: str, tabs: dict, depth: int = 0) ->
 
 
 def repository_calls(command: str, cwd: str) -> list[tuple[str, dict]]:
-    """The repositories a command commits in and pushes to (send_places): the folder of each, a worktree as
-    the repository it is one of, the remotes a commit's clone goes by and the address a push goes to."""
+    """The repositories a command and the code it runs commit in and push to (send_places, code_sends): the
+    folder of each, a worktree as the repository it is one of, the remotes a commit's clone goes by and the
+    address a push goes to."""
     places = send_places(command, cwd)
+    coded = [(folder, destination_args) for folder, destination_args, _ in code_sends(command, cwd)[0]]
     corpus, found = corpus_module(), []
-    for folders, sub, _, _ in places[4]:
-        if sub not in ("commit", "push"):
-            continue
-        for folder in folders[1:] or folders[:1]:       # `--git-dir` names the repository over the folder
-            if (root := main_root(folder)) is not None:
-                found += senders.repository(root, corpus.remote_repos(folder) if sub == "commit" else set())
-    for _, destination_args in places[0]:
+    # What git runs, by the folders that can be read; `--git-dir` names the repository over the folder.
+    made = [(folder, sub == "commit") for folders, sub, _, _ in places[4] if sub in ("commit", "push")
+            for folder in folders[1:] or folders[:1]]
+    made += [(folder, not destination_args) for folder, destination_args in coded]
+    for folder, commits in made:
+        if (root := main_root(folder)) is not None:
+            found += senders.repository(root, corpus.remote_repos(folder) if commits else set())
+    for _, destination_args in [*places[0], *coded]:
         if destination_args[:1] == ["--dest"] and (slug := corpus.github_repo(destination_args[1])):
             found += senders.repository(None, {slug})
     return list(distinct(found))
@@ -5376,7 +5379,7 @@ def code_sends(command: str, cwd: str, depth: int = 0) -> tuple[list[tuple[Path,
     unread: list[str] = []
     if depth >= NESTED:
         return found, unread
-    import code_git   # only a session with marks that runs code, where hand writes are told
+    import code_git   # only for code run by a session with marks where hand writes are told, or where senders.txt is
     runs: list[tuple[code_git.Run, str]] = []
     for code, words, here, source in python_runs(command, cwd):
         filled = code_writes.python.with_arguments(code, words) if words else code
