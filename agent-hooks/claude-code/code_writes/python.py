@@ -340,8 +340,8 @@ def _not_the_guard_hook(source: str) -> bool:
 is_the_guard_hook = _not_the_guard_hook
 
 
-#: The names Python goes by as a program.
-PYTHON_NAMES = re.compile(r"python(?:3(?:\.\d+)?)?")
+#: The entry guard's file: a list that runs it is held to `may-read` (ASKS_THE_HOOK), not to being a file Python reads.
+ENTRY_HOOK = "area-guard.py"
 
 
 def _may_write(words: list[str], own_environment: bool) -> bool:
@@ -1480,19 +1480,22 @@ class _Reader:
         return [*args, *table_calls.unpacked_into(name, call, self._spelled_folder)]
 
     def _runs_a_python_file(self, command: ast.expr) -> bool:
-        """Whether `command`, the list a call runs, starts Python on a file: the word after the program is that
-        file, which Python reads and does not write (what it writes is read in the file). The program is
-        `sys.executable` or a name of Python spelled out, and the word after it is no option."""
+        """Whether `command`, the list a call runs, starts Python on a file, which it reads and does not write: the
+        program is `sys.executable` or an interpreter (_is_an_interpreter), and the word after it is no option and
+        nothing that makes it names the entry guard (ENTRY_HOOK). What the file writes is read in the file. Told
+        from the code alone: a reading kept for an imported file is taken again as it is (text_reads)."""
         if not isinstance(command, (ast.List, ast.Tuple)) or len(command.elts) < 2:
             return False
-        program, script = command.elts[0], command.elts[1]
-        if self._dotted(program) != "sys.executable":
-            word = self._value(program)
-            if not (isinstance(word, ast.Constant) and isinstance(word.value, str)
-                    and PYTHON_NAMES.fullmatch(word.value.rpartition("/")[2])):
-                return False
+        program, script = command.elts[:2]
+        if isinstance(program, ast.Starred) or isinstance(script, ast.Starred) \
+                or self._dotted(program) != "sys.executable" and not _is_an_interpreter(self._word(program)):
+            return False
         word = self._value(script)
-        return not (isinstance(word, ast.Constant) and isinstance(word.value, str) and word.value.startswith("-"))
+        if isinstance(word, ast.Constant) and isinstance(word.value, str) and word.value.startswith("-"):
+            return False
+        parts: list[str] = []
+        self._sources(script, set(), parts)
+        return not any(ENTRY_HOOK in part.casefold() for part in parts)
 
     def _spelled_folder(self, node: ast.expr) -> str | None:
         """The one string `node` stands for as a path: written there, given to a name once, made a path or a string of,

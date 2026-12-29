@@ -1864,8 +1864,9 @@ step earlier, before each tool call, from the same `areas.txt`:
   changed by hand there, or committed in the clone beyond `origin/develop`, is read as any other code). What the
   command line itself writes into the clone, a redirection of that
   program's output included, is still refused. The file a list in Python code starts Python on
-  (`subprocess.run([sys.executable, script, …])`) is read by that Python and is not counted as written; the words
-  after it are. A name holding a variable set to `$(mktemp …)` is a new
+  (`subprocess.run([sys.executable, script, …])`, the program an interpreter the `may-read` form takes) is read by
+  that Python and is not counted as written, unless it is the entry guard, whose lists are held to `may-read`; the
+  words after it are counted. A name holding a variable set to `$(mktemp …)` is a new
   temporary file or folder, not a file of the clone (`2> "$tmp"` after `tmp=$(mktemp)`), and so is a name
   made under such a folder that does not leave it by `..`, unless the command names `TMPDIR` (one that
   `mktemp` makes where the command stands, from a template with no `/`, is a file of that folder); any other

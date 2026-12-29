@@ -450,10 +450,11 @@ print(subprocess.run(command, capture_output=True, text=True).returncode)' \
 
 @test "guard clone: a module that runs a program of the clone on Python reads it: importing the module writes nothing" {
     ask_setup
+    deploy agent-hooks/claude-code/peers.py 'import sys; sys.exit(0)'
     mkdir -p "${H}/tool/pkg"
     : > "${H}/tool/pkg/__init__.py"
     printf '%s\n' 'import subprocess' 'import sys' 'from pathlib import Path' \
-        'PEERS = Path.home() / ".git-hooks/agent-hooks/claude-code/area-guard.py"' \
+        'PEERS = Path.home() / ".git-hooks/agent-hooks/claude-code/peers.py"' \
         'def known(who):' \
         '    return subprocess.run([sys.executable, str(PEERS), "--to", who], capture_output=True, timeout=30).returncode' \
         > "${H}/tool/pkg/tabs.py"
@@ -469,6 +470,8 @@ print(subprocess.run(command, capture_output=True, text=True).returncode)' \
                 "subprocess.run([sys.executable, 'x.py', '${G}/agent-hooks/cache.json'])" \
                 "subprocess.run([sys.executable, '-c', 'pass', '${G}/agent-hooks/cache.json'])" \
                 "subprocess.run(['rm', '${G}/agent-hooks/cache.json'])" \
+                "subprocess.run(['/tmp/python3', '${G}/agent-hooks/claude-code/peers.py'])" \
+                "subprocess.run([sys.executable, '${G}/agent-hooks/claude-code/area-guard.py', 'child', 'add'])" \
                 "open('${G}/agent-hooks/cache.json', 'w')"; do
         printf '%s\n' 'import subprocess' 'import sys' "${body}" > "${H}/tool/write.py"
         agent Bash command "python3 write.py" "${H}/tool"
