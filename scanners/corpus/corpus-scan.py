@@ -241,6 +241,10 @@ CATCH_UP_ROUNDS = 3
 # How long a refresh just started is given to take the lock of the table before another scan starts one.
 SPAWN_GRACE = 30
 BUILD_LOCK, PUBLIC_LOCK = "build.lock", "background.lock"
+#: Held beside BUILD_LOCK by a catch-up alone, which tells a waiting scan it is not a walk that has the tables.
+CATCH_UP_LOCK = "catch-up.lock"
+#: How long a scan waits for another process's catch-up: one was seen to take about 4 s, and this is 2.5 times that.
+CATCH_UP_WAIT = float(os.environ.get("GUARD_CORPUS_CATCH_UP_WAIT", "10"))
 CACHE = guard_places.corpus_folder()
 EXEMPT = "_exempt"
 NO_AREA = "_outside"
@@ -421,6 +425,28 @@ def lock_file(wait: bool, name: str = BUILD_LOCK):
             yield True
         finally:
             fcntl.flock(fh.fileno(), fcntl.LOCK_UN)
+
+
+@contextlib.contextmanager
+def catch_up_lock(deadline: float | None):
+    """BUILD_LOCK for a catch-up; False when it could not be had. Another catch-up holding it is waited for,
+    up to CATCH_UP_WAIT within the time the scan has (`deadline`): it is reading the documents this scan would
+    judge with. A walk holding it takes far longer and is not waited for."""
+    until = time.time() + CATCH_UP_WAIT
+    if deadline is not None:
+        until = min(until, deadline - LOOKUP_ROOM)
+    while True:
+        with lock_file(wait=False) as acquired:
+            if acquired:
+                with lock_file(wait=True, name=CATCH_UP_LOCK):
+                    yield True
+                return
+        with lock_file(wait=False, name=CATCH_UP_LOCK) as no_catch_up:
+            pass
+        if no_catch_up or time.time() >= until:
+            break
+        time.sleep(BUILD_POLL)
+    yield False
 
 
 def unreadable_reason(entry) -> str | None:
@@ -2528,7 +2554,7 @@ def found_changes(roots: list[Path], since: float, index: dict) -> tuple[list[Pa
     return changed, removed
 
 
-def catch_up(areas: dict[str, list[Path]], summary: dict) -> dict | None:
+def catch_up(areas: dict[str, list[Path]], summary: dict, deadline: float | None = None) -> dict | None:
     """Add the documents changed since the last look to per-area delta tables. Past MAX_DELTA of
     them the summary says a full walk is due (`walk_due`). None = a full walk is needed first (a
     root Spotlight could not answer for, and no folder list yet to fall back to: found_changes). A
@@ -2539,10 +2565,14 @@ def catch_up(areas: dict[str, list[Path]], summary: dict) -> dict | None:
     One the stat fallback finds gone is also dropped from the index at once (it can name no folder
     to have missed a new document in).
 
-    Skipped, unchanged, when another process already holds the build lock: its own update (or
-    the fuller one under way) is used instead of two processes walking or writing together."""
-    with lock_file(wait=False) as acquired:
+    Another process's catch-up is waited for a while (catch_up_lock), and what it wrote is gone on from.
+    Skipped, and said, when the build lock is still held: its own update (or the fuller one under way)
+    is used instead of two processes walking or writing together."""
+    with catch_up_lock(deadline) as acquired:
+        # Read again under the lock: the process just waited for has written it anew.
+        summary = built_summary() or summary
         if not acquired:
+            say("another process is still bringing the tables up to date: this scan judges with them as they are")
             return summary
         began = time.time()
         index = json.loads(INDEX.read_text()) if INDEX.is_file() else {}
@@ -2773,7 +2803,7 @@ def load(areas: dict[str, list[Path]], refresh: bool, deadline: float | None = N
             # answer meanwhile.
             summary = walk_apart(summary, walk_wait(deadline))
         else:
-            summary = catch_up(areas, summary)
+            summary = catch_up(areas, summary, deadline)
             if summary is not None and (summary.get("walk_due") or time.time() - summary["built"] >= MAX_AGE):
                 summary = walk_apart(summary, min(DUE_WALK_WAIT, walk_wait(deadline)),
                                      unwaited="a full walk is due" if not DUE_WALK_WAIT else
