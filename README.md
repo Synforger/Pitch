@@ -2081,13 +2081,17 @@ step earlier, before each tool call, from the same `areas.txt`:
   followed where the command stands (`cd`, a subshell, `-c`, `eval`, a
   substitution the shell runs, in double quotes and heredocs too), and a
   script that runs another is followed a few steps. The file's name is read
-  with each variable written out that the line itself sets to one literal value
-  before it uses it (`D=t; python3 "$D/fix.py"`, `export D=t; …`,
+  with each variable written out that the line itself sets to one value before
+  it uses it (`D=t; python3 "$D/fix.py"`, `export D=t; …`,
   `bash < "$D/run.sh"`): set by a command of its own at the top of the line or
-  earlier in the same `&&` chain, outside every condition and loop. A value from
-  a substitution, a name set twice to two values, a prefix (`D=t python3 …`), a
-  word in single quotes and a variable the line does not set leave the name as
-  written. A Python file differs in
+  earlier in the same `&&` chain, outside every condition and loop. The value is
+  a literal, one from the home folder (`D=~/t`; a quoted `~` stays a `~`), or
+  one built from variables set that way before it (`A=t; B=$A/x`, `$HOME`,
+  `$PWD`). A value from a substitution, a name set twice to two values, a prefix
+  (`D=t python3 …`), a word in single quotes and a variable the line does not set
+  leave the name as written. Not read either: a variable set in an `&&` chain and
+  used after `;` (`cd x && D=t; …`), one set and used inside `bash -c '…'`, and a
+  name built by a substitution (`$(dirname …)`). A Python file differs in
   one thing: the program only starts there, so a relative name in it is a file
   of the command's folder only where it reaches a call known to write it (an
   `open` in a writing mode, a path's method that writes, `os` and `shutil`
