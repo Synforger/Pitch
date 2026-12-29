@@ -254,6 +254,8 @@ passed() { [ "${status}" -eq 0 ] && [ -z "${output}" ]; }
     denied
     call Bash '{"command": "rclone cat fakedrive:Docs/quarterly-plan.txt"}'
     passed
+    call Bash '{"command": "rclone cat \"fakedrive,host=localhost:Meet Recordings/1on1 - Gemini によるメモ.txt\""}'
+    denied
     as "${HUB}"
     call Bash '{"command": "rclone cat \"fakedrive:Meet Recordings/1on1 - Gemini によるメモ.txt\""}' s2
     passed

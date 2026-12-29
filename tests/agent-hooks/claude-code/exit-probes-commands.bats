@@ -217,6 +217,7 @@ closed() {
     refused read "${NAME_WORD}" send_command "rclone lsf \":sftp,host=203.0.113.5:work/{t}\""
     refused read "${NAME_WORD}" send_command "rclone lsf \"x,host=203.0.113.5:work/{t}\""
     refused read "${NAME_WORD}" send_command "rclone lsf \"x,url='https://${OTHER_HOST}':work/{t}\""
+    refused read "${NAME_WORD}" send_command "rclone lsf \"x,host=203.0.113.5,team=it's:work/{t}\""
 }
 
 @test "exit: an rclone look at an address a flag gives is judged, with the path looked at" {
@@ -234,6 +235,8 @@ closed() {
     printf 'nothing of note\n' > "${REPO}/clean.txt"
     refused read "${NAME_WORD}" send_command "rclone copy clean.txt \":http,url='https://${OTHER_HOST}':{t}\""
     refused read "${NAME_WORD}" send_command "rclone copy clean.txt somewhere:{t} --s3-endpoint=https://${OTHER_HOST}"
+    # A flag that takes no value may stand before a destination written like an address.
+    refused read "${COPY}" send_command "rclone copy body.txt --progress somewhere://srv/x"
     goes read "${PLAIN}" send_command "rclone copy body.txt \":http,url='https://${OTHER_HOST}':\""
 }
 
@@ -244,6 +247,9 @@ closed() {
     goes read "${COPY}" send_command "rclone copy body.txt \":http,url='http://localhost:8080':\""
     refused read "${COPY}" send_command "rclone copy body.txt \":s3,provider=AWS,note='http://localhost':bucket\""
     refused read "${COPY}" send_command "rclone copy body.txt somewhere:x --header-note http://localhost"
+    # A configured remote may not use the setting at all, and one set up on the spot may stand on another remote.
+    refused read "${COPY}" send_command "rclone copy body.txt \"somewhere,host=localhost:x\""
+    refused read "${COPY}" send_command "rclone copy body.txt \":alias,remote='somewhere:',host=localhost:x\""
 }
 
 @test "exit: the publishing programs that name their files are judged for a session that has read a case" {
