@@ -121,6 +121,8 @@ import local_names  # noqa: E402
 import path_checks  # noqa: E402
 import placed_copies  # noqa: E402
 import sent_programs  # noqa: E402
+import told_inputs  # noqa: E402
+import written_loops  # noqa: E402
 from programs import registry  # noqa: E402
 from command_folder import CommandFolder  # noqa: E402
 from service_reads import rclone_reads  # noqa: E402
@@ -1589,6 +1591,9 @@ def stdin_payload(stdin, folder: CommandFolder, send_scan: Path) -> tuple[str, l
         return "", [], source
     if kind == "text":
         return source, [], None
+    if kind == "told":
+        text, unreadable, unknown = paths_payload(list(source.paths), send_scan) if source.paths else ("", [], None)
+        return "\n".join([text, *source.texts]), unreadable, unknown
     if (paths := folder.paths_of(source)) is None:
         return "", [], FOLDER_UNKNOWN
     # The shell cannot open a file that is not there, unless the command line makes it before this command runs.
@@ -2121,10 +2126,12 @@ def publish_sends(tool: str, words: list[str], folder: CommandFolder, send_scan:
     return [Send(f"host:{host}", "\n".join(texts), unreadable, unknown)] if files else []
 
 
-def other_sends(command: str, cwd: str | CommandFolder, send_scan: Path) -> list[Send]:
+def other_sends(command: str, cwd: str | CommandFolder, send_scan: Path, depth: int = 0) -> list[Send]:
     """The sends of network commands other than curl / wget. A command with no reader here is
     not seen (see the README). A script in a file is read by code_sends. A file a command names
-    is looked for in the folder it stands in after the `cd`s before it (CommandFolder)."""
+    is looked for in the folder it stands in after the `cd`s before it (CommandFolder). An
+    input that is made as the line runs, but that the line tells, is read (told_inputs)."""
+    start = cwd if isinstance(cwd, CommandFolder) else CommandFolder((cwd,))
     try:
         commands = sent_programs.commands_of(command, str(cwd))
     except ValueError:
@@ -2134,6 +2141,7 @@ def other_sends(command: str, cwd: str | CommandFolder, send_scan: Path) -> list
     for (words, stdin), folder in zip(commands, CommandFolder.along(commands, cwd)):
         tool = os.path.basename(words[0])
         args = words[1:]
+        stdin = told_inputs.told(stdin, command, start, folder, typed=depth == 0)
         if tool in ("scp", "rsync"):
             out += copy_sends(tool, args, folder, send_scan, values)
         elif tool in ("ssh", "nc", "ncat", "netcat"):
@@ -2218,7 +2226,7 @@ def file_send(tool: str, args: dict, cwd: str, send_scan: Path) -> Send | None:
 def sends(tool: str, args: dict, cwd: str | CommandFolder, send_scan: Path, tabs: dict | None = None,
           depth: int = 0) -> list[Send]:
     """Every send the call makes. A Bash call nested in another (a shell's `-c` string, a script file)
-    comes with the folder the outer command stood in."""
+    comes with the folder the outer command stood in. A loop over words written out is read round by round."""
     if tool in PEER_SENDERS:
         return peer_send(args)
     if tool in FILE_WRITES:
@@ -2226,7 +2234,8 @@ def sends(tool: str, args: dict, cwd: str | CommandFolder, send_scan: Path, tabs
         return [s] if s is not None else []
     if tool == "Bash":
         command = args.get("command", "")
-        return (curl_sends(command, cwd, send_scan) + other_sends(command, cwd, send_scan)
+        rounds = written_loops.opened(command)
+        return (curl_sends(rounds, cwd, send_scan) + other_sends(rounds, cwd, send_scan, depth)
                 + code_sends(command, cwd, send_scan, depth))
     s = tool_send(tool, args, cwd, send_scan, tabs)
     return [s] if s is not None else []

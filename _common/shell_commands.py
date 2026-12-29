@@ -206,6 +206,22 @@ class Word(str):
         return word
 
 
+class Input(tuple):
+    """A standard input, the pair a Command holds, with what its line tells of it for a reader that follows what the
+    line makes (told_inputs.py): the words of the one command that pipes into it, the file it is, as written, and
+    which of the line's tokens its command begins at (None inside another line's words, whose tokens are its own)."""
+
+    fed_by: tuple[Word, ...]
+    file: str | None
+    start: int | None
+
+    def __new__(cls, kind: str, source: str, *, fed_by: tuple[Word, ...] = (), file: str | None = None,
+                start: int | None = None) -> Input:
+        made = super().__new__(cls, (kind, source))
+        made.fed_by, made.file, made.start = fed_by, file, start
+        return made
+
+
 class _CommandFields(NamedTuple):
     words: list[Word]
     stdin: tuple[str, str] | None   # ("file", path) / ("text", text) / ("unknown", why)
@@ -251,7 +267,7 @@ def simple_commands(line: str, depth: int = 0, values: dict[str, str] | None = N
     written = {str(after[1]) for token, after in zip(tokens, tokens[1:])
                if token[0] == "redirect" and token[1] in WRITES and after[0] == "word"}
     values = dict(values or {})
-    for words, stdin, inner in _commands(tokens):
+    for words, stdin, inner, start, fed_by in _commands(tokens):
         for code in inner:
             out += simple_commands(code, depth + 1, values, in_substitution=True)
         if words and all(ASSIGNMENT.fullmatch(w) for w in words):
@@ -264,8 +280,11 @@ def simple_commands(line: str, depth: int = 0, values: dict[str, str] | None = N
         if stdin and stdin[0] == "named":
             path = VARIABLE.sub(lambda m: values.get(m.group(1) or m.group(2), m.group(0)), stdin[1])
             stdin = ("unknown", "a file named as the command runs") if RUNTIME.search(path) else ("file", path)
-        if stdin and stdin[0] == "file" and stdin[1] in written:
+        file = stdin[1] if stdin and stdin[0] == "file" else None
+        if file is not None and file in written:
             stdin = ("unknown", "a file the command line writes")
+        if stdin and depth == 0 and not in_substitution:
+            stdin = Input(*stdin, fed_by=fed_by, file=file, start=start)
         out += _run(words, stdin, depth, values, in_substitution)
     return out
 
@@ -578,14 +597,23 @@ def _fills_in(text: str, inner: list[str]) -> bool:
 
 # --- commands ----------------------------------------------------------------------------------
 
-def _commands(tokens: list[tuple]) -> list[tuple[list[Word], tuple[str, str] | None, list[str]]]:
-    """The tokens as (words, standard input, the command lines inside them), one per simple command."""
-    out: list[tuple[list[Word], tuple[str, str] | None, list[str]]] = []
+def _commands(tokens: list[tuple]) \
+        -> list[tuple[list[Word], tuple[str, str] | None, list[str], int, tuple[Word, ...]]]:
+    """The tokens as (words, standard input, the command lines inside them, the token it begins at, the words of the
+    command that pipes into it), one per simple command. A group that pipes into it (`( ... ) |`, `done |`) gives
+    no words, or those of its last word: never those of one command in it."""
+    out: list[tuple[list[Word], tuple[str, str] | None, list[str], int, tuple[Word, ...]]] = []
     words: list[Word] = []
     inner: list[str] = []
     stdin = None
     piped = False
-    at = 0
+    feeder: tuple[Word, ...] = ()
+    start = at = 0
+
+    def ended() -> tuple[list[Word], tuple[str, str] | None, list[str], int, tuple[Word, ...]]:
+        fed = stdin is None and piped
+        return words, ("unknown", "a pipe") if fed else stdin, inner, start, feeder if fed else ()
+
     while at < len(tokens):
         token = tokens[at]
         if token[0] == "word":
@@ -598,18 +626,18 @@ def _commands(tokens: list[tuple]) -> list[tuple[list[Word], tuple[str, str] | N
                 at += 1
                 stdin = _input(token[1], target) or stdin
         elif token[0] == "break" and not words and stdin is None:
-            pass   # a line break after an operator that waits for the command after it
+            start = at + 1   # a line break after an operator that waits for the command after it
         else:
             operator = token[1] if token[0] == "control" else ";"
             if words or stdin is not None:
-                out.append((words, stdin or (("unknown", "a pipe") if piped else None), inner))
-                piped, inner = operator in PIPES, []
+                out.append(ended())
+                piped, inner, feeder = operator in PIPES, [], tuple(words)
             elif operator in PIPES:
-                piped = True
-            words, stdin = [], None
+                piped, feeder = True, ()
+            words, stdin, start = [], None, at + 1
         at += 1
     if words or stdin is not None or inner:
-        out.append((words, stdin or (("unknown", "a pipe") if piped else None), inner))
+        out.append(ended())
     return out
 
 
