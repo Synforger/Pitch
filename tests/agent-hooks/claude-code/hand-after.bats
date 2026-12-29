@@ -405,7 +405,8 @@ another() {
     git -C "${H}/handout" remote add origin "${OTHER_URL}"
     printf 'an older list\n' > "${H}/handout/old.md"
     git -C "${H}/handout" add old.md
-    git -C "${H}/handout" commit -q -m "a list"
+    # committed well before the call: a commit of the second the file was made in counts as the call's own
+    GIT_COMMITTER_DATE="2020-01-01T00:00:00Z" git -C "${H}/handout" commit -q -m "a list"
     read_in "${ACME}/received/notes.md"
     began
     printf '%s\n' "${PARAPHRASE}" > "${H}/handout/a.md"
