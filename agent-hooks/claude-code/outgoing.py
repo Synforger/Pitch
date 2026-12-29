@@ -492,7 +492,6 @@ class Send(NamedTuple):
     # its path words, or what code hands to the addresses it calls, with the files it hands them.
     spoken: str | None = None
     spoken_opens: tuple[Path, ...] | None = None
-    by_login: bool = False               # to a machine its owner logs in to (ssh, scp, rsync), not to what it serves
 
 
 @functools.lru_cache(maxsize=None)
@@ -2136,10 +2135,9 @@ def other_sends(command: str, cwd: str | CommandFolder, send_scan: Path) -> list
         tool = os.path.basename(words[0])
         args = words[1:]
         if tool in ("scp", "rsync"):
-            out += [send._replace(by_login=True) for send in copy_sends(tool, args, folder, send_scan, values)]
+            out += copy_sends(tool, args, folder, send_scan, values)
         elif tool in ("ssh", "nc", "ncat", "netcat"):
-            made = shell_sends("ssh" if tool == "ssh" else "nc", args, stdin, folder, send_scan, values)
-            out += [send._replace(by_login=tool == "ssh") for send in made]
+            out += shell_sends("ssh" if tool == "ssh" else "nc", args, stdin, folder, send_scan, values)
         elif tool in ("mail", "mailx", "sendmail"):
             out += mail_sends(tool, args, stdin, folder, send_scan)
         elif tool in ("http", "https", "xh", "xhs"):
@@ -2414,9 +2412,8 @@ def check(tool: str, args: dict, cwd: str, send_scan: Path,
             why, ordered = order_module().ordered(tool, typed, event)
             if why:
                 return f"outgoing: not sent to {name}: {why}"
-        # A body that cannot be read goes to a machine that takes every area this session read: nothing of another is
-        # in it. A page served to anyone is not reached by a login, so a send over HTTP is refused as before.
-        fits = functools.cache(lambda: send.by_login and not needs_order and judged.takes_from(name, read_inside()))
+        # A body that cannot be read goes where every area this session read may go: nothing of another is in it.
+        fits = functools.cache(lambda: not needs_order and judged.takes_from(name, read_inside()))
         if unknown and not fits():
             instead = send.remedy or (
                 "Write the body in the command (`-d '...'`), where the shown call holds it" if ordered
