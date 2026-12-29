@@ -204,7 +204,7 @@ import words_file  # noqa: E402
 import written_words  # noqa: E402
 from shell_commands import _tokens as shell_tokens, env_split, find_runs, option_runs, program_of, runner_option, with_inner_first, xargs_replace  # noqa: E402
 from shell_lines import CONTINUES, with_line_breaks  # noqa: E402
-from substitution_words import with_substitutions_held  # noqa: E402
+from substitution_words import substituted_commands, with_substitutions_held  # noqa: E402
 
 CONFIG = guard_places.settings_folder()
 AREAS = guard_places.setting("areas.txt")
@@ -1543,25 +1543,50 @@ def opens_outside_quotes(text: str) -> bool:
     return not stack or stack[-1] == "("
 
 
+#: The opening line of a `cat` that writes what its heredoc feeds it into one file and does nothing else with it:
+#: `cat > body.md <<E`, `cat <<E >> body.md`, at the start of the line or after `;` or `&`.
+CAT_INTO_FILE = re.compile(r"""(?:^|[;&])[ \t]*cat[ \t]*(?:>>?[ \t]*(?P<before>[^\s;&|<>()]+))?[ \t]*"""
+                           r"""<<-?[ \t]*[\w.-]+[ \t]*(?:>>?[ \t]*(?P<after>[^\s;&|<>()]+))?[ \t]*(?=$|;|&&|\|\|)""")
+#: A word of a command line that may run a file or its input as shell, or make a file one that runs.
+MAY_RUN_TEXT = re.compile(r"(?<![\w.-])(?:bash|sh|zsh|dash|ksh|source|eval|xargs|parallel|chmod)(?![\w.-])"
+                          r"|(?:^|[;&|({\n])[ \t]*\.[ \t]")
+
+
+def writes_a_document(command: str, heredoc: Heredoc) -> bool:
+    """Whether a heredoc's body only ends up in a document (DOCUMENT_SUFFIXES): a `cat` writes it there and
+    nothing on the line may run it."""
+    line_start = command.rfind("\n", 0, heredoc.opening_start) + 1
+    found = CAT_INTO_FILE.search(command[line_start:heredoc.line_end])
+    targets = [target.strip("\"'") for target in found.groups() if target] if found else []
+    return len(targets) == 1 and Path(targets[0]).suffix.casefold() in DOCUMENT_SUFFIXES \
+        and not MAY_RUN_TEXT.search(split_heredocs(command)[0])
+
+
 def heredoc_bodies_as_words(command: str) -> str:
     """The command with the body of each heredoc moved onto its opening line as one quoted word: the
     body is read as words handed to the program it feeds (`ssh host <<EOF` hands its lines on), and a
     `)`, `;` or `|` inside it does not end a command of the line. The terminator line stays.
 
-    The command is returned as it stands when a heredoc's delimiter is unquoted and its body holds a
-    command substitution: bash runs it. A `<<` in a quote or a comment is no heredoc (read_heredocs)."""
-    found = list(read_heredocs(command))
-    for heredoc in found:
+    Where a heredoc's delimiter is unquoted and its body holds a command substitution, bash runs what the
+    substitution says. A body that only ends up in a document (writes_a_document) is text but for that: the
+    command line of each substitution stands ahead of the command, on lines of their own. Any other such
+    command is returned as it stands, body and all read as lines of code; so is one where the end of a
+    substitution cannot be found. A `<<` in a quote or a comment is no heredoc (read_heredocs)."""
+    out, ran, pos = [], [], 0
+    for heredoc in read_heredocs(command):
         opening = HEREDOC.match(command, heredoc.opening_start)
         body = command[heredoc.line_end + 1:heredoc.body_end]
         if opening and not opening.group(2) and SUBSTITUTION_OPENING.search(body):
-            return command
-    out, pos = [], 0
-    for heredoc in found:
-        out.append(command[pos:heredoc.line_end] + " " + shlex.quote(command[heredoc.line_end + 1:heredoc.body_end]) + "\n")
+            if not writes_a_document(command, heredoc):
+                return command
+            try:
+                ran += substituted_commands(body)
+            except ValueError:
+                return command
+        out.append(command[pos:heredoc.line_end] + " " + shlex.quote(body) + "\n")
         pos = heredoc.body_end
     out.append(command[pos:])
-    return "".join(out)
+    return "".join([*(line + "\n" for line in ran), *out])
 
 
 def shell_heredocs_as_code(command: str) -> str:
