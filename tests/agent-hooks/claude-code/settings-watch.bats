@@ -21,7 +21,6 @@ setup() {
     mkdir -p "${OUT}" "${OWNER}" "${ACME}" "${GUARD_CONFIG_DIR}"
     export HOME="${H}" GUARD_CONFIG_DIR
     export AREA_GUARD_STATE="${H}/state"
-    export GUARD_SETTINGS_LEAD_S=5
     unset PWA_SID AGENT_CHILD GUARD_WORK_FOLDER AGENT_PLATFORM_ROOT
     printf 'acme ~/org/clients/acme\n' > "${AREAS_FILE}"
     printf '%s\n' "${OWNER}" > "${GUARD_CONFIG_DIR}/guard-owners.txt"
@@ -30,8 +29,8 @@ setup() {
     settled
 }
 
-# settled — what was written until now lies before every call that starts from here.
-settled() { sleep 5.5; }
+# settled — what was written until now lies before a call of which no start is kept: its duration and a second back.
+settled() { sleep 1.5; }
 
 # began — a call starts now.
 began() { sleep 0.2; CALL_STARTED="$(python3 -c 'import time; print(time.time())')"; }
@@ -97,7 +96,6 @@ forms() {
 
 @test "settings watch: a call that changed no setting is told nothing, though one changed before it" {
     printf '# earlier\n' >> "${AREAS_FILE}"
-    settled
     calls "echo x > made.txt"
     silent
     began
@@ -125,7 +123,7 @@ forms() {
     GUARD_WORK_FOLDER="${OWNER}" AGENT_CHILD=1 ended
     told "${AREAS_FILE}"
     calls "echo x > made.txt"
-    silent      # the same change is told to a session once
+    silent      # it lies before this call
 }
 
 @test "settings watch: the file a file tool wrote was judged before the call, and another changed beside it is told" {
@@ -147,4 +145,17 @@ forms() {
     printf 'seen\n' > "${GUARD_CONFIG_DIR}/audit/known/x.known"
     ended
     silent
+}
+
+@test "settings watch: a setting changed at the start of a call is told though the check after it runs late" {
+    local event
+    event="$(jq -n --arg c "${OUT}" \
+        '{session_id: "s1", tool_name: "Bash", tool_input: {command: "make"}, cwd: $c, tool_use_id: "toolu_1", hook_event_name: "PreToolUse"}')"
+    run hook_entry "${HOOK}" <<< "${event}"
+    [ -z "${output}" ]
+    printf '# at the start\n' >> "${AREAS_FILE}"
+    sleep 5
+    CALL_STARTED="$(python3 -c 'import time; print(time.time() - 0.1)')"    # the call took a tenth of a second
+    ended
+    told "${AREAS_FILE}"
 }

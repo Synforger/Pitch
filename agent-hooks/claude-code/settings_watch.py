@@ -1,11 +1,14 @@
 """What a call changed among the guard's settings, told to a session that does not write them.
 
-Called by handed.py after every call, whatever `hand-writes.txt` says and whatever the session has read. Before a
-call the guard refuses the writes it can read from it; a script handed a setting through a variable, a loop or
-another program is not read that far, so what it changed is seen here.
+area-guard.py keeps when a call starts (`started`), and handed.py asks after every call (`reasons`), whatever
+`hand-writes.txt` says and whatever the session has read. Before a call the guard refuses the writes it can read from
+it; a script handed a setting through a variable, a loop or another program is not read that far, so what it changed
+is seen here.
 
-A file is told when it changed while the call ran (its modification or change time, LEAD_S before it included: the
-hook may start that long after the call ends), once to each session, and the session may not write
+A file is told when it changed while the call ran: its modification or change time is not before the start kept
+(the time of the record itself, so both come from one clock). Where no start was kept (the entry guard did not finish,
+or the call carries no id), the call is taken to have begun its duration and hand_after.LEAD_S back. A file is told
+where the session may not write
 it: its tab owns the guard or the operator's grant hands it the file, or the call is a file tool writing that very
 file, which the guard judged before it was made. What such a session wrote is noted (`settings-noted.json` among the
 marks), so that no other session whose call ran meanwhile is told of it. A folder in which a file appeared or went,
@@ -22,12 +25,14 @@ from __future__ import annotations
 import importlib.util
 import json
 import os
+import re
 import sys
 import time
 from pathlib import Path
 from types import ModuleType
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "_common"))
+import area_marks  # noqa: E402
 import call_changes  # noqa: E402
 import guard_places  # noqa: E402
 from path_forms import resolved  # noqa: E402
@@ -43,18 +48,53 @@ PASSED_OVER = frozenset({".DS_Store"})
 MACHINE_WRITTEN = frozenset({"audit"})
 # What a line that tells a change ends with: it may be another's.
 REMEDY = "if this call changed it, have the guard's tab put it back; if it did not, do nothing"
-# How much earlier than its duration gives, a call is taken to have begun: a loaded machine starts the hook that
-# late, and a change the call made early must not fall outside what is looked at.
-LEAD_S = float(os.environ.get("GUARD_SETTINGS_LEAD_S", "10"))
+# Among the marks: one empty file a call that has started and not been looked at, named by the session and the call.
+STARTED = "settings-started"
+
+
+def started(event: dict) -> None:
+    """Keep that the call of a PreToolUse event starts now. A call that writes nothing, or carries no id, keeps none."""
+    record = _start_file(event)
+    if record is None or event.get("tool_name") in NO_WRITE_TOOLS:
+        return
+    try:
+        record.write_bytes(b"")
+    except FileNotFoundError:
+        record.parent.mkdir(parents=True, exist_ok=True)
+        record.write_bytes(b"")
+
+
+def _start_file(event: dict) -> Path | None:
+    call = event.get("tool_use_id")
+    if not call:
+        return None
+    name = re.sub(r"[^\w-]", "_", f"{event.get('session_id') or 'unknown'}.{call}")
+    return guard_places.marks_folder() / STARTED / name
+
+
+def _since_ns(event: dict) -> int:
+    """When the call started, in ns: the time of the record kept of it (taken away here), else by its duration."""
+    record = _start_file(event)
+    if record is not None:
+        try:
+            kept = record.stat().st_mtime_ns
+            record.unlink()
+            return kept
+        except OSError:
+            pass
+    import hand_after   # its lead: a hook after a call starts a little late
+    duration = event.get("duration_ms")
+    ran_s = duration / 1000 if isinstance(duration, (int, float)) else call_changes.UNTIMED_CALL_S
+    return int((time.time() - ran_s - hand_after.LEAD_S) * 1e9)
 
 
 def reasons(event: dict, session: str) -> list[str]:
     """What the agent has to act on about the settings this call changed: one line, or nothing."""
     if event.get("tool_name") in NO_WRITE_TOOLS:
         return []
-    duration = event.get("duration_ms")
-    ran_s = duration / 1000 if isinstance(duration, (int, float)) else call_changes.UNTIMED_CALL_S
-    since_ns = int((time.time() - ran_s - LEAD_S) * 1e9)
+    since_ns = _since_ns(event)
+    if (kept := guard_places.marks_folder() / STARTED).is_dir():
+        area_marks.remove_stale(kept)   # of calls that were refused or broken off
     changed = changed_since(guard_places.settings_folder(), since_ns)
     if not changed:
         return []
@@ -113,14 +153,13 @@ def _guard() -> ModuleType:
 
 
 def _not_the_sessions_to_write(event: dict, session: str, changed: dict[Path, int]) -> list[Path]:
-    """The changed paths this session is told of. What it wrote itself or may write, and what it is told, is noted."""
+    """The changed paths this session is told of; what it wrote itself, or may write, is noted."""
     record = guard_places.marks_folder() / NOTED
     try:
         noted = json.loads(record.read_text(encoding="utf-8"))
     except (OSError, ValueError):
         noted = {}
-    unseen = {path: when for path, when in changed.items()
-              if when not in (noted.get(str(path)), noted.get(f"{session} {path}"))}
+    unseen = {path: when for path, when in changed.items() if noted.get(str(path)) != when}
     if not unseen:
         return []
     args = event.get("tool_input") or {}
@@ -140,7 +179,6 @@ def _not_the_sessions_to_write(event: dict, session: str, changed: dict[Path, in
             own[str(path)] = when
         else:
             told.append(path)
-            own[f"{session} {path}"] = when     # this session is not told of the same change again
     if own:
         record.parent.mkdir(parents=True, exist_ok=True)
         fresh = record.with_name(f"{NOTED}.{os.getpid()}")

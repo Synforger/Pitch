@@ -189,6 +189,7 @@ import carried_text  # noqa: E402
 import container_commands  # noqa: E402
 import makefile_recipes  # noqa: E402
 import send_program_variables  # noqa: E402
+import settings_watch  # noqa: E402
 import ssh_routes  # noqa: E402
 import skip_variables  # noqa: E402
 import tier_lines  # noqa: E402  (found where boundary_keys put it on the path)
@@ -9120,6 +9121,22 @@ def sends_apart(command: str, cwd: str) -> bool:
     return taken != plain
 
 
+#: The event of the call being judged, once main has read it.
+JUDGED: list[dict] = []
+
+
+def noting_start(judge: Callable[[], int]) -> Callable[[], int]:
+    """`judge`, with the start of the call it judged kept as it returns (settings_watch.started): the call runs from
+    then on. A refused call runs nothing and its record is taken away with the old ones."""
+    @functools.wraps(judge)
+    def noting() -> int:
+        status = judge()
+        if JUDGED:
+            settings_watch.started(JUDGED.pop())
+        return status
+    return noting
+
+
 def judged_without_cdpath_too(judge: Callable[[], int]) -> Callable[[], int]:
     """`judge`, with a call it let pass after reading a `cd` to where CDPATH takes it judged once more as
     without CDPATH, in a process of its own: what that judgement refuses is refused."""
@@ -9160,6 +9177,7 @@ def refusing_unjudged(judge: Callable[[], int]) -> Callable[[], int]:
     return refusing
 
 
+@noting_start
 @judged_without_cdpath_too
 @refusing_unjudged
 def main() -> int:
@@ -9177,6 +9195,7 @@ def main() -> int:
     event = json.load(sys.stdin)
     if OFF.exists():
         return 0
+    JUDGED.append(event)
     tool, args, cwd = event.get("tool_name", ""), event.get("tool_input", {}), event.get("cwd", os.getcwd())
     session = event.get("session_id", "unknown")
     # A command run for another machine (remote_runs) is judged from the folder it runs in alone: without one, every

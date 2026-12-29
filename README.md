@@ -1851,7 +1851,7 @@ step earlier, before each tool call, from the same `areas.txt`:
 - **A change of the settings is told after the call.** A script handed a setting through a variable, a loop or
   another program is not read that far before the call, so after every call (`handed.py`, `settings_watch.py`), with
   either setting of `hand-writes.txt` and whatever the session read, the settings folder is walked: a file changed
-  while the call ran (the 10 seconds before it included, for a hook that starts late; once a session), or a folder a file appeared in or went from, is told to a session that may not write it, to
+  while the call ran (from the start the entry guard kept of it; without one, its duration and a second back), or a folder a file appeared in or went from, is told to a session that may not write it, to
   have the guard's tab put it back if this call changed it, and to do nothing if it did not. What a session that
   may write it changed, and what a file tool wrote, is noted and told to no other. The operator's edit by hand, and
   what a call of the guard's tab that is still running wrote, are told to a session whose call ran as they were

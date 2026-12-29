@@ -230,13 +230,12 @@ goes() {
     [ "${status}" -ne 0 ] && [[ "${output}" == *"leak"* ]] || { echo "${output}"; return 1; }
 }
 
-@test "hand writes watched: a script rewriting another area's file is told after it when the line names the file" {
+@test "hand writes watched: a script rewriting a file of another area that the line names is stopped before the call" {
     printf 'x\n' > "${BOLT}/t.md"
-    printf 'import sys\nfor p in sys.argv[1:]:\n    open(p, "a").write("%s\\n")\n' "${CLIENT_TEXT}" > "${OUT}/fix.py"
+    printf 'import sys\nfor p in sys.argv[1:]:\n    open(p, "a").write("y")\n' > "${OUT}/fix.py"
     read_in "${ACME}/received/notes.md"
-    goes "${OUT}" "python3 fix.py ${BOLT}/t.md"
-    reported
-    told_of "${BOLT}/t.md" copies
+    shell s1 "python3 fix.py ${BOLT}/t.md"
+    denied "does not work in"
 }
 
 @test "hand writes watched: a script that binds an address it is handed stops nothing" {
