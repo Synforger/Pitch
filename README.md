@@ -3136,6 +3136,13 @@ command stands in and one it `cd`s to or names with `git -C`, and the session's 
 repository that is what git does not hold as it is: changed, new, or committed during the window and at no
 remote. So the look does not rest on the guard having read the command right.
 
+Before the call, `hand_after.expect` keeps the names of the files that stand where that look will read: in a
+repository those git does not call clean (untracked and added ones among them), in a folder that is no
+repository and in a repository nested in one, its files. A program that replaces a file by renaming another over
+it gives it a new creation time, and this list is what says the file was there. A folder that cannot be listed
+(git gives no answer, or the walk runs out of time) counts every file below it as there. A file git ignores is
+listed only where the guard named the file itself.
+
 A call that may go on after it returns (a command the tool runs in the background or that holds `&`, `nohup` or
 `setsid`, a Monitor watch) leaves those places with its session, the newest 64, and every later look reads them
 too, so that what is written after the call ended is told.
@@ -3175,7 +3182,7 @@ nothing of it and are not refused for it. The list outlives the setting: a file 
 listed, and stays unread by those sessions, once `hand-writes.txt` says `stop` again or is gone. A file is
 the own of the conversation that left it, and of the later
 conversations of its tab, only where one of their calls made it: it was created during such a call, and the
-path held no file before (a place the guard named, or a commit made earlier, says so), and every change since
+path held no file before (the list taken before the call, or a commit made earlier, says so), and every change since
 lies in a call of theirs. Only its own may
 remove it; of any other the session is told to put back what it changed. It stays own while it holds what was
 listed; changed by another tab, it is nobody's own. A file moved or copied with its times keeps the creation

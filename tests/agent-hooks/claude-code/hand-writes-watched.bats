@@ -73,6 +73,91 @@ kept_from_removal() {
     kept_from_removal "${file}"
 }
 
+# rewritten <file> <command> [call id] — a call whose command does not name <file> puts a new file there by renaming
+# another over it, as a program does that saves by replacing.
+rewritten() {
+    began
+    shell s1 "$2" "${3:-toolu_1}"; passed
+    printf '%s %s\n' "${PARAPHRASE}" "${3:-toolu_1}" > "${OUT}/next"
+    mv "${OUT}/next" "$1"
+    after "${3:-toolu_1}" Bash "${OUT}" "$2"
+}
+
+@test "hand writes watched: nor an untracked file replaced where a command that does not name it cds to" {
+    local file="${PUBLIC}/draft.md"
+    seed "${PUBLIC}" draft.md
+    rewritten "${file}" "cd ${PUBLIC} && python3 rewrite.py"
+    kept_from_removal "${file}"
+}
+
+@test "hand writes watched: nor a file added and never committed, replaced where the command stands" {
+    local file="${PUBLIC}/added.md"
+    printf 'held before\n' > "${file}"
+    git -C "${PUBLIC}" add added.md
+    read_in "${ACME}/received/notes.md"
+    began
+    OUT="${PUBLIC}" shell s1 "python3 rewrite.py" toolu_1; passed
+    printf '%s\n' "${PARAPHRASE}" > "${OUT}/next"
+    mv "${OUT}/next" "${file}"
+    after toolu_1 Bash "${PUBLIC}" "python3 rewrite.py"
+    kept_from_removal "${file}"
+}
+
+@test "hand writes watched: nor one replaced in a folder that is no repository, or in a repository nested in one" {
+    local file="${BOLT}/keep.md" nested="${PUBLIC}/inner/draft.md"
+    seed "${BOLT}" keep.md
+    began
+    # what the guard hands over for a call standing there, without the session reading inside that boundary
+    SESSION=s1 expects toolu_1 "[]" "acme company" "${BOLT}"
+    printf '%s\n' "${PARAPHRASE}" > "${OUT}/next"
+    mv "${OUT}/next" "${file}"
+    after toolu_1 Bash "${BOLT}"
+    kept_from_removal "${file}"
+    git init -q "${PUBLIC}/inner"
+    git -C "${PUBLIC}/inner" remote add origin "${OTHER_URL}"
+    printf 'held before\n' > "${nested}"
+    rewritten "${nested}" "cd ${PUBLIC} && python3 rewrite.py" toolu_2
+    kept_from_removal "${nested}"
+}
+
+@test "hand writes watched: nor one replaced below a folder the guard handed over" {
+    local file="${BOLT}/sub/keep.md"
+    mkdir -p "${BOLT}/sub"
+    seed "${BOLT}/sub" keep.md
+    began
+    SESSION=s1 expects toolu_1 "[[\"${BOLT}\", true]]" "acme company"
+    printf '%s\n' "${PARAPHRASE}" > "${OUT}/next"
+    mv "${OUT}/next" "${file}"
+    after toolu_1
+    kept_from_removal "${file}"
+}
+
+@test "hand writes watched: nor one replaced in the repository a command left running stood in" {
+    local file="${PUBLIC}/draft.md"
+    seed "${PUBLIC}" draft.md
+    began
+    after toolu_1 Bash "${PUBLIC}" "sleep 9 &"
+    rewritten "${file}" "python3 rewrite.py" toolu_2
+    kept_from_removal "${file}"
+}
+
+@test "hand writes watched: a file made by a command that does not name it stays its maker's, also once replaced" {
+    local file="${PUBLIC}/new.md" command="cd ${PUBLIC} && python3 make.py"
+    printf 'held before\n' > "${PUBLIC}/draft.md"
+    read_in "${ACME}/received/notes.md"
+    began
+    shell s1 "${command}" toolu_1; passed
+    printf '%s\n' "${PARAPHRASE}" > "${file}"
+    after toolu_1 Bash "${OUT}" "${command}"
+    reported
+    [[ "${output}" == *"Remove each"* && "${output}" != *"Do not remove"* ]] || { echo "${output}"; false; }
+    shell s1 "rm ${file}"; passed
+    rewritten "${file}" "${command}" toolu_2
+    reported
+    [[ "${output}" == *"Remove each"* && "${output}" != *"Do not remove"* ]] || { echo "${output}"; false; }
+    shell s1 "rm ${file}"; passed
+}
+
 @test "hand writes watched: nor a tracked file git itself wrote anew" {
     local file="${PUBLIC}/held.md" commit=(git -C "${PUBLIC}" -c user.email="${ALLOWED_EMAIL}" -c user.name=t commit)
     printf 'held before\n' > "${file}"

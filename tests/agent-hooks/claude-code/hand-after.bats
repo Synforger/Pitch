@@ -173,6 +173,25 @@ PY
     unlisted "${H}/repos/own.md"
 }
 
+@test "hand-after: where git cannot list what stands before a call, no file there counts as the call's to remove" {
+    read_in "${ACME}/received/notes.md"
+    began
+    python3 - "${GUARD_ROOT}/agent-hooks/claude-code" "${PUBLIC}" <<'PY'
+import sys
+
+sys.path.insert(0, sys.argv[1])
+import hand_after
+
+hand_after._status = lambda top, within: None
+hand_after.expect("s1", "toolu_1", [], ["acme", "company"], cwd=sys.argv[2])
+PY
+    printf '%s\n' "${PARAPHRASE}" > "${PUBLIC}/a.md"
+    after toolu_1 Bash "${PUBLIC}"
+    reported
+    told_of "${PUBLIC}/a.md" place
+    [[ "${output}" == *"Do not remove"* && "${output}" != *"Remove each"* ]] || { echo "${output}"; false; }
+}
+
 @test "hand-after: one content of a file is told once, and listed again after it was removed and rewritten" {
     read_in "${ACME}/received/notes.md"
     began
