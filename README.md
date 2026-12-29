@@ -1092,6 +1092,18 @@ step earlier, before each tool call, from the same `areas.txt`:
   line of a note being written, a replacement string (`"the format is kept in
   <path> now"`). Nothing opens it, so writing about an area is not reading it.
 
+  Asking the guard's own programs where a folder's boundary lies reads nothing
+  inside it, so the folder it is asked about marks nothing:
+  `corpus-scan.py --where --repo <folder>`, `send-scan.py --where <name>`, and
+  `peers.py` with `--covers-place`, `--covers`, `--to-place`, `--place-for` or
+  `--to … --text` for the folder they are asked about (the file of `--text` or
+  `--gh-argv` is opened, and counts as any word does). That holds for the program
+  as its deployment placed it, run by its own path or by `python` / `python3`
+  (with `-I` or `-B` alone), on a line that holds nothing but such questions, an
+  `echo` and a `cd` to an absolute folder, with no redirect but to `/dev/null` or
+  another stream, no substitution and no variable set. Any other line, and any
+  other form (`peers.py --roles`, `corpus-scan.py --status`), is read as before.
+
   A path that is not there yet, whose nearest folder above it that is there lies
   in another area than the path does (or in none), reads nothing inside the
   area: it is the first folder of an area whose line was just added, and
@@ -1276,7 +1288,9 @@ step earlier, before each tool call, from the same `areas.txt`:
   redirection, `tee`, `touch`, `truncate`, the destination of `cp` / `mv` /
   `install` / `ln`, `sed -i`, `dd of=`, the archive `tar` makes, adds to or changes (`-c`, `-r`, `-u`, `-A`,
   `--delete`, with or without a dash: `cf`, `czf`; its `-f` / `--file`) and the one `zip` names first (every call of
-  it but `-T` and `-sf`), the folder `tar -x` and `unzip` open an archive into (`tar -t`, `unzip -l` read), the file an option names as output: `--output`,
+  it but `-T` and `-sf`), the folder `tar -x` and `unzip` open an archive into (`tar -t` reads, and so does `unzip`
+  with an option that only lists, tests or prints: `-l`, `-v`, `-t`, `-p`, `-c`, `-z`, `-Z` with its `-Z1` and `-Z2`;
+  a letter in the value of `-d` or `-P` written in the same word is no such option), the file an option names as output: `--output`,
   `--output-file`, `--log-file` and the like for any program, and the short ones of a
   program that means so, `curl -o`, `wget -O`, `sort -o`, a compiler's `-o`; the file a
   download is named after its URL in, the folder the command stands in or `--output-dir` /
@@ -1352,7 +1366,12 @@ step earlier, before each tool call, from the same `areas.txt`:
   Data is what a value holds, not what it runs, so handing it on writes nothing: a part of a
   path, a match or a date (`.name`, `.year`), a field of a stat result (any `st_…`,
   `os.stat(p).st_uid`), a module's value and what it holds (`sys.version_info.major`), and the
-  name of a type or a function (`type(x).__name__`). Python that does not parse, that hands on other than by calling it a
+  name of a type or a function (`type(x).__name__`). So are the name, sizes and time of a zip's entry
+  (`.filename`, `.file_size`, `.compress_size`, `.date_time` of a name every binding of which gives it entries:
+  `for i in z.infolist()`, `i = z.getinfo(n)`). The `.open` of a name is a zip's, which takes a member's name and
+  then its mode, where every value the name may hold is a zip made in the code, also as a parameter of a function
+  that is only called, with that argument shown by every call. `map` or `filter` of a function that is one `return`
+  of calls that only read, run on `.namelist()` or `.infolist()`, writes nothing. Python that does not parse, that hands on other than by calling it a
   function the guard does not know, or a method of a value that is neither
   pure nor data (`key=shutil.copy`, `starmap(shutil.copy, …)`,
   `key=p.write_text`), and every other interpreter's code (`node -e`, `ruby -e`), counts

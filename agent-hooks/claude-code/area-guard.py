@@ -136,6 +136,7 @@ import agent_roots  # noqa: E402
 import agent_tooling  # noqa: E402
 import area_marks  # noqa: E402
 import archive_removals  # noqa: E402
+import boundary_questions  # noqa: E402
 import area_roles  # noqa: E402
 import calls  # noqa: E402
 import cdpath  # noqa: E402
@@ -2605,9 +2606,14 @@ def archive_use(tool: str, args: list[str]) -> ArchiveUse:
 
     folder_options, default = listed("folder_options"), next(iter(listed("default_mode")), None)
     if default is not None:
-        reads = listed("read_options")
-        reading = any(a in reads or (re.fullmatch(r"-[A-Za-z]{2,}", a) is not None and any(f"-{c}" in reads for c in a[1:]))
-                      for a in args)
+        reads, attached = listed("read_options"), listed("attached_value_options")
+
+        def options_in(word: str) -> Iterable[str]:     # a bundle's letters, up to one whose value the rest is
+            if not re.fullmatch(r"-[A-Za-z]{2,}", word):
+                return ()
+            return itertools.takewhile(lambda option: option not in attached, (f"-{c}" for c in word[1:]))
+
+        reading = any(a in reads or any(option in reads for option in options_in(a)) for a in args)
         mode = "read" if reading else default
         operands = _operands(args, listed("options_with_value"))
         # one an option names (`zip -O out.zip in.zip`) is written as the program's output options say
@@ -3459,6 +3465,15 @@ def reads_its_arguments(source: calls.Source, command: str) -> bool:
     ) and not given_variables.sets_one(command)
 
 
+def deployed_name(script: str) -> str | None:
+    """The path in its deployed clone of a file the deployment placed there (deployed_file), else None."""
+    path = real(script)
+    if not deployed_file(path):
+        return None
+    return next(path.relative_to(clone).as_posix() for clone in deployed_clones(str(Path.home()))
+                if clone in path.parents)
+
+
 def committed_script_named(source: calls.Source, names: tuple[str, ...]) -> bool:
     """Whether a file of code a command runs is one of `names` of an agent's tools as that agent committed it
     (agent_tooling), and one the guard's settings list (trusted_scripts): the agent commits to its own master, so
@@ -4012,14 +4027,18 @@ def names_only_shown(command: str) -> bool:
 
 def bash_marks(command: str, cwd: str, areas) -> list[Path]:
     """What a Bash command reads from: its folder always, the area paths it names unless
-    it only checks them or only moves them within their areas (moves_within_areas), the files the
+    it only checks them, only moves them within their areas (moves_within_areas) or only asks where
+    their boundary lies (boundary_questions), the files the
     globs of its Python code match (walked_reads), and each folder it reads every file under -- a
     recursive read, a walk of its Python code, what a glob that matches too much to look at reads
     under (overflowing_globs) -- with the roots of the areas inside it."""
     only_written = path_only(command) or moves_within_areas(command, cwd, areas)
     named = [] if only_written else mentioned_paths(command, areas, cwd)
     walked = walked_reads(command, cwd)
-    also = [*walked.folders, *overflowing_globs(command, cwd)]
+    # What a question about a boundary names is no read, by its words or as a folder its program's code walks.
+    asked = boundary_questions.asked_places(command, cwd, deployed_name) if named or walked.folders else set()
+    named = [path for path in named if str(path) not in asked]
+    also = [*(each for each in walked.folders if str(each[0]) not in asked), *overflowing_globs(command, cwd)]
     under = [*recursive_reads(command, cwd, listings=True), *also]
     # Without the walks that only write out names, where nothing but the screen can take those names.
     read = [*recursive_reads(command, cwd), *also] if names_only_shown(command) else under
