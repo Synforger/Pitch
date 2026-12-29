@@ -36,15 +36,26 @@ def kinds_of(notice: str) -> set[str]:
     return {kind for kind, said in KINDS.items() if said.search(text)} or {OTHER_KIND}
 
 
-def plan_line(*, record_count: int, call_count: int, write_count: int, other_count: int) -> str:
+def plan_line(*, record_count: int, call_count: int, write_count: int, other_count: int, workers: int,
+              sample_count: int) -> str:
     """The line that says, before any judging, how much there is to replay and about how long that takes."""
-    minutes = (write_count * SECONDS_PER_WRITE + other_count * SECONDS_PER_OTHER_CALL) / SECONDS_PER_MINUTE
-    return (f"{write_count} writes of {call_count} calls in {record_count} records; {other_count} other calls are "
-            f"replayed for what they mark; takes about {minutes:.1f} min")
+    side_by_side = (write_count * SECONDS_PER_WRITE + other_count * SECONDS_PER_OTHER_CALL) / workers
+    minutes = (side_by_side + min(sample_count, write_count) * SECONDS_PER_WRITE) / SECONDS_PER_MINUTE
+    return (f"{write_count} writing calls of {call_count} calls in {record_count} records; {other_count} other calls "
+            f"are replayed for what they mark; takes about {minutes:.1f} min")
 
 
-def report_lines(written: list[Written], *, record_count: int, call_count: int, shell_count: int) -> list[str]:
-    """The lines of the count."""
+def time_line(label: str, seconds: list[float]) -> str:
+    """The median and the high share of some times."""
+    ordered = sorted(seconds)
+    high = ordered[math.ceil(HIGH_SHARE * len(ordered)) - 1]
+    return f"seconds {label}\tmedian={statistics.median(ordered):.2f} p95={high:.2f}"
+
+
+def report_lines(written: list[Written], timed: list[Written], *, record_count: int, call_count: int,
+                 shell_count: int) -> list[str]:
+    """The lines of the count: what became of the writes of `written`, and the times of those of `timed`, which were
+    judged one at a time."""
     outcomes = collections.Counter(each.outcome for each in written)
     notices = [each for each in written if each.notice]
     kinds = collections.Counter(kind for each in notices for kind in kinds_of(each.notice))
@@ -52,6 +63,8 @@ def report_lines(written: list[Written], *, record_count: int, call_count: int, 
         f"records {record_count} / calls {call_count} / writes {len(written)}",
         f"replayed={outcomes[REPLAYED]} stopped={outcomes[STOPPED]} failed={outcomes[FAILED]} errors={outcomes[ERROR]}",
         f"not replayed={outcomes[UNKNOWN] + shell_count} edit={outcomes[UNKNOWN]} bash={shell_count}",
+        f"heredoc={sum(each.heredoc for each in written)} notices={sum(each.heredoc for each in notices)}",
+        f"refused={sum(each.refused for each in written)} notices={sum(each.refused for each in notices)}",
         f"notices={len(notices)} notes={sum(each.noted for each in written)}",
         "kind\t" + " ".join(f"{kind}={kinds[kind]}" for kind in (*KINDS, OTHER_KIND)),
     ]
@@ -60,8 +73,10 @@ def report_lines(written: list[Written], *, record_count: int, call_count: int, 
         days[each.day].append(each)
     lines += [f"day\t{day}\twrites={len(found)} notices={sum(bool(each.notice) for each in found)}"
               for day, found in sorted(days.items())]
-    seconds = sorted(each.seconds for each in written if each.seconds is not None)
-    if seconds:
-        high = seconds[math.ceil(HIGH_SHARE * len(seconds)) - 1]
-        lines.append(f"seconds added\tmedian={statistics.median(seconds):.2f} p95={high:.2f}")
+    both = [each for each in timed if each.before_seconds is not None and each.after_seconds is not None]
+    if both:
+        lines.append(f"timed {len(both)} writes one at a time")
+        lines.append(time_line("before", [each.before_seconds for each in both]))
+        lines.append(time_line("after", [each.after_seconds for each in both]))
+        lines.append(time_line("both", [each.before_seconds + each.after_seconds for each in both]))
     return lines

@@ -43,13 +43,13 @@ def copy(source: Path, target: Path) -> None:
         shutil.copyfile(source, target)
 
 
-def tier_files_of(tree: Path, shadow: ShadowMachine) -> list[Path]:
+def tier_files_of(tree: Path, scratch: Path) -> list[Path]:
     """The tiers' boundary.txt files of the machine, as the version finds them; none for a version without tiers."""
     if guard_places.platform_root() is None or not (tree / "scanners/corpus/_internal/tier_files.py").is_file():
         return []
-    # The list it keeps goes beside the copy's marks, not the machine's.
+    # The list it keeps goes beside marks of its own under `scratch`, not the machine's.
     done = subprocess.run([sys.executable, "-c", TIER_FILES_PROGRAM, str(tree)], capture_output=True, text=True,
-                          env={**os.environ, "AREA_GUARD_STATE": str(shadow.marks)}, check=True)
+                          env={**os.environ, "AREA_GUARD_STATE": str(scratch / "marks")}, check=True)
     return [Path(path) for path in json.loads(done.stdout)]
 
 
@@ -68,8 +68,8 @@ def move(path: Path, shadow: ShadowMachine) -> None:
         path.write_text(moved, encoding="utf-8")
 
 
-def fill(shadow: ShadowMachine, tree: Path, after_settings: Path | None) -> None:
-    """Put the machine's settings, and what else a hook judges by, into the copy."""
+def fill(shadow: ShadowMachine, tree: Path, after_settings: Path | None, boundaries: list[Path]) -> None:
+    """Put the machine's settings, the tiers' `boundaries` and what else a hook judges by into the copy."""
     settings = guard_places.settings_folder()
     words = guard_places.words_folder()
     copy(settings, shadow.path_of(settings))
@@ -77,7 +77,6 @@ def fill(shadow: ShadowMachine, tree: Path, after_settings: Path | None) -> None
     if after_settings is not None:
         for name in new_stops_settings.swapped_names(after_settings, tree):
             copy(after_settings / name, shadow.path_of(new_stops_settings.real_setting(tree, name)))
-    boundaries = tier_files_of(tree, shadow)
     for boundary in boundaries:
         copy(boundary, shadow.path_of(boundary))
     # The word lists hold words, not places: they stay as they are.

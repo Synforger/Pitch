@@ -22,12 +22,12 @@ PLACE_VARIABLES = ("AGENT_PLATFORM_ROOT", "GUARD_CONFIG_DIR", "ANON_TRUTH_PATH",
 class ShadowMachine:
     """A disposable copy of the places the guard judges by, under one private folder."""
 
-    def __init__(self, folder: Path) -> None:
-        """Make the copy's folders under `folder`."""
+    def __init__(self, folder: Path, *, cache: Path) -> None:
+        """Make the copy's folders under `folder`; its hooks read the tables of private documents from `cache`."""
         folder = folder.resolve()
         self.files = folder / "files"
         self.marks = folder / "state" / "marks"
-        self.cache = folder / "cache"
+        self.cache = cache.resolve()
         self.temporary = folder / "tmp"
         #: The spellings of the machine's home folder, the resolved one last.
         self.real_homes = [str(Path.home()), os.path.realpath(Path.home())]

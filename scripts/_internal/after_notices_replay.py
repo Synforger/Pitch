@@ -1,25 +1,29 @@
-"""Write the files of one conversation into the disposable copy again, each between the version's hook before a call
+"""Write the files of one conversation into its disposable copy again, each between the version's hook before a call
 and its hook after it.
 
-Used by `after_notices.py`. Conversations run one after another: a file is in the copy only while its own call is
-judged, so no call is told of another's file, and the time of the watch is measured with no other call beside it.
+Used by `after_notices.py`. The calls of a conversation run one after another, and a file is in the copy only while its
+own call is judged, so no call is told of another's file.
 """
 from __future__ import annotations
 
 import json
 import os
+import shlex
 import subprocess
 import sys
+import threading
 import time
+from collections.abc import Callable
 from datetime import datetime
 from pathlib import Path
 from typing import NamedTuple
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import after_notices_edits  # noqa: E402
+import after_notices_heredocs  # noqa: E402
 import hook_verdicts  # noqa: E402
 import shadow_repositories  # noqa: E402
-from after_notices_calls import Conversation, Result  # noqa: E402
+from after_notices_calls import SHELL_TOOLS, Conversation, Result  # noqa: E402
 from new_stops_records import Call  # noqa: E402
 from shadow_machine import ShadowMachine  # noqa: E402
 
@@ -28,17 +32,35 @@ AFTER_HOOK = ("agent-hooks", "claude-code", "handed.py")
 
 #: What became of a counted write.
 REPLAYED, STOPPED, FAILED, UNKNOWN, ERROR = "replayed", "stopped", "failed", "unknown", "error"
+#: The delimiter of the command that stands for a heredoc's write; lengthened while the content holds it as a line.
+DELIMITER = "AFTER_NOTICES_END"
+#: Marks the judging of a whole command for what it reads, apart from the judging of what it writes.
+READING = "-read"
 
 
 class Written(NamedTuple):
     """One counted write: the day it was made, what became of it, what the watch told the agent ('' when nothing),
-    whether it only left a note, and the seconds the watch after the call took (None when it did not run)."""
+    whether it only left a note, the seconds the hooks before and after the call took (None where one did not run),
+    whether it was a heredoc of a command, and whether the record says the guard refused it then."""
 
     day: str
     outcome: str
     notice: str = ""
     noted: bool = False
-    seconds: float | None = None
+    before_seconds: float | None = None
+    after_seconds: float | None = None
+    heredoc: bool = False
+    refused: bool = False
+
+
+class Write(NamedTuple):
+    """One file to write again: its path on the machine, the content before (None when not there or not known) and
+    after, and the input of the call that writes it, told the path the copy keeps it at."""
+
+    place: str
+    before: str | None
+    after: str
+    input_of: Callable[[str], dict]
 
 
 class HookFailed(Exception):
@@ -64,28 +86,42 @@ def is_refusal(said: dict) -> bool:
     return said.get("hookSpecificOutput", {}).get("permissionDecision") == "deny"
 
 
-class Replay:
-    """The replay of conversations through one version's hooks in one copy of the machine."""
+def heredoc_command(path: str, content: str) -> str:
+    """The command that writes `content` to `path` and does nothing else: what stands for a heredoc's write."""
+    delimiter = DELIMITER
+    while delimiter in content.split("\n"):
+        delimiter += "_"
+    return f"cat > {shlex.quote(path)} <<'{delimiter}'\n{content}{delimiter}"
 
-    def __init__(self, tree: Path, shadow: ShadowMachine) -> None:
-        """Judge with the hooks of `tree` in `shadow`."""
+
+class Replay:
+    """The replay of one conversation through one version's hooks in one copy of the machine."""
+
+    def __init__(self, tree: Path, shadow: ShadowMachine, stopped: threading.Event) -> None:
+        """Judge with the hooks of `tree` in `shadow`, until `stopped` is set."""
         self.before_hook = tree.joinpath(*BEFORE_HOOK)
         self.after_hook = tree.joinpath(*AFTER_HOOK)
         self.shadow = shadow
+        self.stopped = stopped
 
     def writes_of(self, conversation: Conversation, session: str) -> list[Written]:
         """What became of each counted write of a conversation, under one trial session."""
         contents: dict[str, str] = {}
-        written = []
+        written: list[Written] = []
         for position, call in enumerate(conversation.calls):
-            if call.tool not in after_notices_edits.PLACE_ARGUMENTS:
-                if conversation.replays_reads:
-                    self._judge_other(conversation, call, session)
+            if self.stopped.is_set():
+                break
+            is_counted = position in conversation.counted
+            if call.tool in after_notices_edits.PLACE_ARGUMENTS:
+                if is_counted:
+                    written.append(self._file_write(conversation, call, session, contents))
+                else:
+                    self._follow(conversation, call, contents)
                 continue
-            if position in conversation.counted:
-                written.append(self._write(conversation, call, session, contents))
-            else:
-                self._follow(conversation, call, contents)
+            if conversation.replays_reads:
+                self._judge_reading(conversation, call, session)
+            if call.tool in SHELL_TOOLS:
+                written += self._heredoc_writes(conversation, call, session, contents, is_counted=is_counted)
         return written
 
     def _follow(self, conversation: Conversation, call: Call, contents: dict[str, str]) -> None:
@@ -111,54 +147,87 @@ class Replay:
         return {"session_id": session, "tool_name": call.tool, "tool_input": arguments, "cwd": cwd,
                 "tool_use_id": call.identifier or None, "hook_event_name": name, "transcript_path": None}
 
-    def _judge_other(self, conversation: Conversation, call: Call, session: str) -> None:
-        """Ask the hook before a call that writes no file, so that what it reads marks the session."""
+    def _judge_reading(self, conversation: Conversation, call: Call, session: str) -> None:
+        """Ask the hook before a call about the call as it was made, so that what it reads marks the session."""
         cwd = call.cwd if os.path.isdir(call.cwd) else str(self.shadow.home)
         environment = self.shadow.environment()
         if conversation.work_folder:
             environment["GUARD_WORK_FOLDER"] = conversation.work_folder
+        event = self._event(call, session, "PreToolUse", call.arguments, cwd)
+        event["tool_use_id"] = f"{call.identifier}{READING}"
         try:
-            run_hook(self.before_hook, self._event(call, session, "PreToolUse", call.arguments, cwd), environment)
+            run_hook(self.before_hook, event, environment)
         except HookFailed:
-            pass    # a call that is not counted: the session stays as it was
+            pass    # not a counted judgement: the session stays as it was
 
-    def _write(self, conversation: Conversation, call: Call, session: str, contents: dict[str, str]) -> Written:
-        day = datetime.fromtimestamp(call.called_at or 0).strftime("%Y-%m-%d")
+    def _file_write(self, conversation: Conversation, call: Call, session: str, contents: dict[str, str]) -> Written:
         result = conversation.results.get(call.identifier)
-        if result is not None and result.failed:
-            return Written(day, FAILED)
+        refused = result is not None and result.refused
+        if result is not None and result.failed and not refused:
+            return Written(day_of(call), FAILED)
         place = after_notices_edits.place_of(call.tool, call.arguments, call.cwd)
-        if place is None:
-            return Written(day, UNKNOWN)
-        before, after = self._after(call, result, contents.get(place))
-        if after is None:
-            return Written(day, UNKNOWN)
-        target = self.shadow.path_of(place)
-        cwd = self.shadow.path_of(call.cwd or Path.home())
+        before, after = (None, None) if place is None else self._after(call, result, contents.get(place))
+        if place is None or after is None:
+            return Written(day_of(call), UNKNOWN, refused=refused)
         argument = after_notices_edits.PLACE_ARGUMENTS[call.tool]
-        arguments = {**call.arguments, argument: str(target)}
+        found = self._judge(conversation, call, session,
+                            Write(place, before, after, lambda path: {**call.arguments, argument: path}))
+        # A refused write left the machine's file as it was.
+        if found.outcome == REPLAYED and not refused:
+            contents[place] = after
+        return found._replace(refused=refused)
+
+    def _heredoc_writes(self, conversation: Conversation, call: Call, session: str, contents: dict[str, str], *,
+                        is_counted: bool) -> list[Written]:
+        heredocs = after_notices_heredocs.heredoc_writes(str(call.arguments.get("command", "")), call.cwd,
+                                                         str(Path.home()))
+        result = conversation.results.get(call.identifier)
+        refused = result is not None and result.refused
+        written = []
+        for heredoc in heredocs:
+            if result is not None and result.failed and not refused:
+                written.append(Written(day_of(call), FAILED, heredoc=True))
+                continue
+            if is_counted:
+                write = Write(heredoc.path, None, heredoc.content,
+                              lambda path, content=heredoc.content: {"command": heredoc_command(path, content)})
+                written.append(self._judge(conversation, call, session, write)._replace(heredoc=True, refused=refused))
+            if not refused:
+                contents[heredoc.path] = heredoc.content
+        return written if is_counted else []
+
+    def _judge(self, conversation: Conversation, call: Call, session: str, write: Write) -> Written:
+        """Write one file in the copy between the two hooks, and take it away again."""
+        day = day_of(call)
+        target = self.shadow.path_of(write.place)
+        cwd = self.shadow.path_of(call.cwd or Path.home())
+        arguments = write.input_of(str(target))
         environment = self.shadow.environment(conversation.work_folder)
         try:
             cwd.mkdir(parents=True, exist_ok=True)
             target.parent.mkdir(parents=True, exist_ok=True)
-            shadow_repositories.mirror(self.shadow, Path(place).parent)
-            if before is not None:
-                target.write_text(before, encoding="utf-8", errors="replace")
-            said, _ = run_hook(self.before_hook, self._event(call, session, "PreToolUse", arguments, str(cwd)),
-                               environment)
+            shadow_repositories.mirror(self.shadow, Path(write.place).parent)
+            if write.before is not None:
+                target.write_text(write.before, encoding="utf-8", errors="replace")
+            said, before_seconds = run_hook(
+                self.before_hook, self._event(call, session, "PreToolUse", arguments, str(cwd)), environment)
             if is_refusal(said):
-                return Written(day, STOPPED)
+                return Written(day, STOPPED, before_seconds=before_seconds)
             started = time.monotonic()
-            target.write_text(after, encoding="utf-8", errors="replace")
+            target.write_text(write.after, encoding="utf-8", errors="replace")
             event = self._event(call, session, "PostToolUse", arguments, str(cwd))
             event.update(tool_response={}, duration_ms=round((time.monotonic() - started) * 1000))
-            said, seconds = run_hook(self.after_hook, event, environment)
+            said, after_seconds = run_hook(self.after_hook, event, environment)
         except (HookFailed, OSError):
             return Written(day, ERROR)
         finally:
             if target.is_file():
                 target.unlink()
-        contents[place] = after
         notice = said.get("reason", "") if said.get("decision") == "block" else ""
         noted = not notice and bool(said.get("hookSpecificOutput", {}).get("additionalContext"))
-        return Written(day, REPLAYED, notice, noted, seconds)
+        return Written(day, REPLAYED, notice, noted, before_seconds, after_seconds)
+
+
+def day_of(call: Call) -> str:
+    """The day a call was made, on this machine's clock."""
+    return datetime.fromtimestamp(call.called_at or 0).strftime("%Y-%m-%d")

@@ -31,10 +31,12 @@ if "REFUSEME" in json.dumps(event["tool_input"]):
     print(json.dumps({"hookSpecificOutput": {"permissionDecision": "deny", "permissionDecisionReason": "no"}}))
 PY
     cat > "${G}/agent-hooks/claude-code/handed.py" <<'PY'
-import json, os, subprocess, sys
+import json, os, shlex, subprocess, sys
 from pathlib import Path
 event = json.load(sys.stdin)
-path = Path(event["tool_input"].get("file_path") or event["tool_input"]["notebook_path"])
+given = event["tool_input"]
+command = given.get("command")
+path = Path(shlex.split(command.split("\n")[0])[2] if command else given.get("file_path") or given["notebook_path"])
 if Path(os.environ["HOME"]) not in path.parents:
     sys.exit(0)
 text, said = path.read_text(), []
@@ -69,11 +71,13 @@ use() {
         '{timestamp: $at, cwd: $cwd, message: {content: [{type: "tool_use", id: $id, name: $tool, input: $input}]}}'
 }
 
-# result <id> <is_error true|false> [toolUseResult json] — the line a record keeps of how a call ended.
+# result <id> <is_error true|false> [toolUseResult json] [text] — the line a record keeps of how a call ended.
 result() {
-    jq -nc --arg id "$1" --argjson failed "$2" --argjson kept "${3:-null}" \
-        '{message: {content: [{type: "tool_result", tool_use_id: $id, is_error: $failed}]}, toolUseResult: $kept}'
+    jq -nc --arg id "$1" --argjson failed "$2" --argjson kept "${3:-null}" --arg text "${4:-}" \
+        '{message: {content: [{type: "tool_result", tool_use_id: $id, is_error: $failed, content: $text}]}, toolUseResult: $kept}'
 }
+
+bash_use() { use "$1" "$2" Bash "$(jq -nc --arg c "$3" '{command: $c}')"; }
 
 write_use() { use "$1" "$2" Write "$(jq -nc --arg f "$3" --arg c "$4" '{file_path: $f, content: $c}')"; }
 edit_use() { use "$1" "$2" Edit "$(jq -nc --arg f "$3" --arg o "$4" --arg n "$5" '{file_path: $f, old_string: $o, new_string: $n}')"; }
@@ -92,7 +96,7 @@ snapshot() { find "${H}" -type f -print0 | sort -z | xargs -0 shasum; }
         write_use w3 2 "${H}/work/c.md" "REFUSEME NOTIFYME"
         write_use w4 2 "${H}/work/d.md" "NOTIFYME"; result w4 true
         write_use w5 2 "${H}/work/e.md" "BROKEN"
-        use b1 1 Bash '{"command": "echo NOTIFYME > f.md"}'
+        bash_use b1 1 "echo NOTIFYME > f.md"
         write_use old 20 "${H}/work/g.md" "NOTIFYME"
     } > "${R}/s.jsonl"
     before="$(snapshot)"
@@ -104,7 +108,9 @@ snapshot() { find "${H}" -type f -print0 | sort -z | xargs -0 shasum; }
     [ "$(line notices)" = "notices=1 notes=0" ]
     [ "$(line kind)" = $'kind\tnames=1 copies=0 place=0 secret=1 other=0' ]
     [ "$(printf '%s\n' "${output}" | grep -c '^day')" -eq 2 ]
-    [[ "$(line 'seconds added')" == "seconds added"$'\t'"median="*" p95="* ]]
+    [[ "$(line 'seconds before')" == "seconds before"$'\t'"median="*" p95="* ]]
+    [[ "$(line 'seconds after')" == "seconds after"$'\t'"median="*" p95="* ]]
+    [[ "$(line 'seconds both')" == "seconds both"$'\t'"median="*" p95="* ]]
     [[ "${output}" != *NOTIFYME* && "${output}" != *KEYME* && "${output}" != *"${H}"* && "${output}" != *.md* ]]
     # nothing of the machine was written: no file, no setting, no mark
     [ "$(snapshot)" = "${before}" ]
@@ -129,6 +135,43 @@ snapshot() { find "${H}" -type f -print0 | sort -z | xargs -0 shasum; }
     [ "$(line kind)" = $'kind\tnames=2 copies=0 place=0 secret=1 other=0' ]
 }
 
+@test "after-notices: a command's heredoc into one file is written as the line holds it, and the command is not run" {
+    stand_in
+    {
+        bash_use h1 1 "mkdir -p sub && cat > sub/a.md <<'EOF'"$'\n'"NOTIFYME"$'\n'"EOF"$'\n'"touch ${H}/ran"
+        edit_use e1 1 "${H}/work/sub/a.md" "NOTIFYME" "KEYME"
+        bash_use h2 1 "tee ${H}/work/b.md >/dev/null <<\"END\""$'\n'"plain"$'\n'"END"
+        bash_use u1 1 "cat > c.md <<EOF"$'\n'"NOTIFYME"$'\n'"EOF"
+        bash_use u2 1 "cat >> c.md <<'EOF'"$'\n'"NOTIFYME"$'\n'"EOF"
+        bash_use u3 1 "cat > \"\$OUT\" <<'EOF'"$'\n'"NOTIFYME"$'\n'"EOF"
+    } > "${R}/s.jsonl"
+    before="$(snapshot)"
+    count v --repo "${G}" --records "${R}"
+    [ "${status}" -eq 0 ]
+    [ "$(line replayed)" = "replayed=3 stopped=0 failed=0 errors=0" ]
+    [ "$(line 'not replayed')" = "not replayed=3 edit=0 bash=3" ]
+    [ "$(line heredoc)" = "heredoc=2 notices=1" ]
+    [ "$(line kind)" = $'kind\tnames=1 copies=0 place=0 secret=1 other=0' ]
+    [ "$(snapshot)" = "${before}" ]
+    [ ! -e "${H}/ran" ]
+}
+
+@test "after-notices: a write the guard refused then is made again and told apart, another failure is left out" {
+    stand_in
+    {
+        write_use r1 1 "${H}/work/a.md" "NOTIFYME"; result r1 true '"Error"' "PreToolUse:Write hook error: area-guard: not this one"
+        write_use r2 1 "${H}/work/b.md" "plain"; result r2 true null "outgoing: not sent"
+        write_use f1 1 "${H}/work/c.md" "NOTIFYME"; result f1 true null "File has not been read yet"
+        edit_use e1 1 "${H}/work/a.md" "NOTIFYME" "x"
+    } > "${R}/s.jsonl"
+    count v --repo "${G}" --records "${R}"
+    [ "${status}" -eq 0 ]
+    [ "$(line replayed)" = "replayed=2 stopped=0 failed=1 errors=0" ]
+    [ "$(line refused)" = "refused=2 notices=1" ]
+    # the refused write left no file for the later edit
+    [ "$(line 'not replayed')" = "not replayed=1 edit=1 bash=0" ]
+}
+
 @test "after-notices: a written file sits in a repository that pushes where the machine's does" {
     stand_in
     git init -q "${H}/work/repo"
@@ -146,7 +189,7 @@ snapshot() { find "${H}" -type f -print0 | sort -z | xargs -0 shasum; }
     count no-such-version --records "${R}" --count-only
     [ "${status}" -eq 0 ]
     [ -z "${output}" ]
-    [[ "${stderr}" == "1 writes of 3 calls in 1 records; 1 other calls are replayed for what they mark; takes about "* ]]
+    [[ "${stderr}" == "1 writing calls of 3 calls in 1 records; 1 other calls are replayed for what they mark; takes about "* ]]
 }
 
 @test "after-notices: a version that is no commit is refused" {
@@ -155,6 +198,25 @@ snapshot() { find "${H}" -type f -print0 | sort -z | xargs -0 shasum; }
     count no-such-version --repo "${G}" --records "${R}"
     [ "${status}" -eq 2 ]
     [[ "${stderr}" == *"no-such-version is no commit"* ]]
+}
+
+@test "after-notices: a line's heredocs are read only where the path and the content stand in the line" {
+    run python3 - "${GUARD_ROOT}/scripts/_internal" <<'PY'
+import sys
+sys.path.insert(0, sys.argv[1])
+from after_notices_heredocs import heredoc_writes
+def found(line):
+    return [(each.path, each.content) for each in heredoc_writes(line, "/w", "/h")]
+assert found("cat <<'E' > ~/a\none\nE\n") == [("/h/a", "one\n")]
+assert found("cd /x && cat > f <<-'E'\n\tone\n\tE\n") == [("/x/f", "one\n")]
+assert found("echo \"cat > f <<'E'\"") == []
+assert found("python3 - <<'P'\ncat > f <<'E'\nx\nE\nP\n") == []
+assert found("cd \"$D\" && cat > f <<'E'\nx\nE\n") == []
+assert found("cd \"$D\" && cat > /f <<'E'\nx\nE\n") == [("/f", "x\n")]
+assert found("ssh m 'cat > f' <<'E'\nx\nE\n") == []
+assert found("cat > a <<'E' | wc\nx\nE\ntee a b <<'E'\nx\nE\n") == [("/w/a", "x\n")]
+PY
+    [ "${status}" -eq 0 ]
 }
 
 @test "after-notices: settings and paths of texts are moved into the copy, and the lists of folders name both" {
@@ -208,6 +270,32 @@ real_machine() {
     [ "${status}" -eq 0 ]
     [ "$(line replayed)" = "replayed=1 stopped=1 failed=0 errors=0" ]
     [ "$(snapshot)" = "${before}" ]
+}
+
+@test "after-notices: the version's scan judges with the tables as they are, walking and rebuilding nothing" {
+    real_machine
+    python3 "${GUARD_ROOT}/scanners/corpus/corpus-scan.py" --walk
+    mkdir -p "${T}/tree"
+    git -C "${GUARD_ROOT}" archive HEAD | tar -x -C "${T}/tree"
+    python3 - "${GUARD_ROOT}/scripts/_internal" "${T}/tree" "${T}/copy" <<'PY'
+import sys, pathlib
+sys.path.insert(0, sys.argv[1])
+import frozen_tables
+frozen_tables.freeze(pathlib.Path(sys.argv[2]))
+frozen_tables.copy_tables(pathlib.Path(sys.argv[3]))
+PY
+    # the prints kept per document are read where they are, not copied
+    [ -z "$(find "${T}/copy" -path '*/docs/*.bin')" ]
+    # other folders than the tables were made for, in settings newer than they are
+    mkdir -p "${H}/org/clients/later"
+    printf 'company ~/org\nclient  ~/org/clients/acme\nlater   ~/org/clients/later\n' > "${GUARD_CONFIG_DIR}/areas.txt"
+    tables() { find "${H}/cache" -type f \( -name '*.bin' -o -name summary.json \) -print0 | sort -z | xargs -0 shasum; }
+    before="$(tables)"
+    printf 'the calibration table reads seventeen at dawn\n' > "${T}/payload"
+    GUARD_CORPUS_CACHE="${T}/copy" run python3 "${T}/tree/scanners/corpus/corpus-scan.py" --text "${T}/payload" --dest-area OUTSIDE
+    [ "${status}" -eq 1 ]
+    [[ "${output}" != *"walking the private documents"* ]]
+    [ "$(tables)" = "${before}" ]
 }
 
 @test "after-notices: this repository's watch after a call runs in the copy, for the files handed on and an area's folders" {

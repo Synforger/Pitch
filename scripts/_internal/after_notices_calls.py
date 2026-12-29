@@ -7,6 +7,7 @@ record for `unmarked`.
 from __future__ import annotations
 
 import json
+import re
 import sys
 from pathlib import Path
 from typing import NamedTuple
@@ -14,21 +15,26 @@ from typing import NamedTuple
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import new_stops_records  # noqa: E402
 from after_notices_edits import PLACE_ARGUMENTS  # noqa: E402
+from after_notices_heredocs import heredoc_writes  # noqa: E402
 from new_stops_records import Call  # noqa: E402
 
-#: The tools that run a command: what such a call wrote is in no record, so it cannot be written again.
+#: The tools that run a command: what such a call wrote is in no record, but for a heredoc put into a file.
 SHELL_TOOLS = ("Bash", "Monitor")
 #: Where the result of a call keeps what the file held before, by the tool that wrote it.
 BEFORE_KEYS = ("originalFile", "originalFileContents", "original_file")
 AFTER_KEY = "updated_file"
+#: How the result of a call the guard refused starts: its reason, after what the client may put ahead of it.
+REFUSAL = re.compile(r"\s*(?:<tool_use_error>)?(?:Error: )?(?:[^\n]{0,80}?hook error: )?(?:area-guard|outgoing|handed):")
 
 
 class Result(NamedTuple):
-    """What the record says of one call once it ran: whether it failed, and the file before and after when kept."""
+    """What the record says of one call once it ran: whether it failed, the file before and after when kept, and
+    whether it was the guard that refused it."""
 
     failed: bool
     before: str | None
     after: str | None
+    refused: bool = False
 
 
 class Conversation(NamedTuple):
@@ -75,8 +81,25 @@ def results_of(record: Path) -> dict[str, Result]:
             after = kept.get(AFTER_KEY) if isinstance(kept.get(AFTER_KEY), str) else None
             for part in content if isinstance(content, list) else ():
                 if isinstance(part, dict) and part.get("type") == "tool_result":
-                    found[str(part.get("tool_use_id") or "")] = Result(bool(part.get("is_error")), before, after)
+                    failed = bool(part.get("is_error"))
+                    refused = failed and REFUSAL.match(_text_of(part.get("content"))) is not None
+                    found[str(part.get("tool_use_id") or "")] = Result(failed, before, after, refused)
     return found
+
+
+def _text_of(content: object) -> str:
+    """The text of a result's content, given as a string or as parts."""
+    if isinstance(content, str):
+        return content
+    parts = content if isinstance(content, list) else []
+    return "".join(str(part.get("text", "")) for part in parts if isinstance(part, dict))
+
+
+def writes_a_file(call: Call, home: str) -> bool:
+    """Whether a call writes a file that can be written again: a file tool's, or a command's heredoc."""
+    if call.tool in PLACE_ARGUMENTS:
+        return True
+    return call.tool in SHELL_TOOLS and bool(heredoc_writes(str(call.arguments.get("command", "")), call.cwd, home))
 
 
 def picked(wanted: list[str], days: float) -> Picked:
@@ -87,10 +110,12 @@ def picked(wanted: list[str], days: float) -> Picked:
                 if new_stops_records.UNMARKED in wanted else set())
     conversations = []
     call_count = shell_count = 0
+    home = str(Path.home())
     for record, calls, recent in new_stops_records.calls_of_days(files, days):
         call_count += len(recent)
-        shell_count += sum(calls[position].tool in SHELL_TOOLS for position in recent)
-        counted = {position for position in recent if calls[position].tool in PLACE_ARGUMENTS}
+        counted = {position for position in recent if writes_a_file(calls[position], home)}
+        # The commands none of whose writes can be written again.
+        shell_count += sum(calls[position].tool in SHELL_TOOLS and position not in counted for position in recent)
         if counted:
             conversations.append(Conversation(
                 calls[:max(counted) + 1], results_of(record), counted, record.resolve() not in unmarked,
