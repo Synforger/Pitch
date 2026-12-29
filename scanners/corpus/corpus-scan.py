@@ -153,7 +153,7 @@ import shlex
 import sys
 import time
 from array import array
-from collections import Counter
+from collections import Counter, namedtuple
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "_common"))
@@ -238,6 +238,10 @@ PUBLIC_RUN = 2_000_000
 # How many times one refresh of the table of public text looks again at the heads of the published
 # repositories: one that moved while it ran is caught up with by it, not by a process of its own.
 CATCH_UP_ROUNDS = 3
+#: How long a published repository's remote may take to say where its default branch is, or to hand its
+#: commits over, and how many remotes are asked at a time.
+REMOTE_ASK_TIMEOUT_S = 30
+REMOTES_ASKED_AT_ONCE = 8
 # How long a refresh just started is given to take the lock of the table before another scan starts one.
 SPAWN_GRACE = 30
 BUILD_LOCK, PUBLIC_LOCK = "build.lock", "background.lock"
@@ -1673,9 +1677,10 @@ def remote_head(repo: str) -> tuple[str, str] | None:
     return (name, commit) if commit else None
 
 
-def published_files(parent: Path, areas: dict[str, list[Path]]):
+def published_files(parent: Path, areas: dict[str, list[Path]], heads: dict[str, str]):
     """(key, stamp, name, read) for every file of every repository under parent, as published on
     its remote: the stamp is the blob's id, and read() gives its text (None when it is not text).
+    `heads` is the commit each repository is read at (`heads_to_read`); one it does not name is not.
 
     Only what the remote's default branch already carries -- never the working
     tree, where the leak being prepared would whitelist itself. A file whose place in the working
@@ -1684,8 +1689,8 @@ def published_files(parent: Path, areas: dict[str, list[Path]]):
     make the client's words public, and nothing copied from them would be caught.
     """
     for repo in published_repos(parent):
-        if head := remote_head(repo):
-            yield from tree_files(repo, head[1], areas)
+        if commit := heads.get(repo):
+            yield from tree_files(repo, commit, areas)
 
 
 def tree_files(repo: str, commit: str, areas: dict[str, list[Path]]):
@@ -1782,12 +1787,12 @@ def in_an_area(path: Path, areas: dict[str, list[Path]]) -> bool:
     return found is not None and found[0] != EXEMPT
 
 
-def public_files(source: Path):
+def public_files(source: Path, heads: dict[str, str]):
     """Every file background.txt makes public, with the stamp its prints were taken at."""
     areas = load_areas()
     for entry in read_lines(source):
         if entry.startswith("published "):
-            yield from published_files(expand(entry.split(None, 1)[1]), areas)
+            yield from published_files(expand(entry.split(None, 1)[1]), areas, heads)
         else:
             yield from walked_files(expand(entry))
 
@@ -1822,7 +1827,13 @@ def read_public_id() -> str:
         return ""
 
 
-def publish_public(table: array, ident: str, heads: dict[str, str] | None = None, *,
+#: The commits of the published repositories a table of public text goes by, each by repository: `seen` is where
+#: the repository's ref of its remote's default branch stood, `read` where its files were read (the same, once
+#: the remote says it holds it).
+PublicHeads = namedtuple("PublicHeads", "seen read")
+
+
+def publish_public(table: array, ident: str, heads: PublicHeads | None = None, *,
                    keep_time: float | None = None) -> None:
     """Put a built table in place, then its name beside it, then the heads it was read at. Stopped
     between the two, the old name stays beside the new table: the areas' tables are then not merged
@@ -1832,11 +1843,87 @@ def publish_public(table: array, ident: str, heads: dict[str, str] | None = None
     atomic_write(public_table(), table.tobytes(), keep_time=keep_time)
     atomic_write(public_id_path(), ident)
     if heads is not None:
-        atomic_write(public_heads_path(), json.dumps(heads, sort_keys=True))
+        write_heads(heads)
 
 
 def public_heads_path() -> Path:
     return PRINTS / "background.heads"
+
+
+def public_read_path() -> Path:
+    return PRINTS / "background.read"
+
+
+def write_heads(heads: PublicHeads) -> None:
+    atomic_write(public_read_path(), json.dumps(heads.read, sort_keys=True))
+    atomic_write(public_heads_path(), json.dumps(heads.seen, sort_keys=True))
+
+
+def kept_read_heads() -> dict[str, str] | None:
+    """The commit each published repository was read at for the table on disk, None when that is not kept.
+    A table from before the two were told apart read what it saw."""
+    for path in (public_read_path(), public_heads_path()):
+        with contextlib.suppress(OSError, ValueError):
+            kept = json.loads(path.read_text(encoding="utf-8"))
+            if isinstance(kept, dict):
+                return kept
+    return None
+
+
+def remote_holds(repo: str, env: dict[str, str]) -> bool | None:
+    """Whether the default branch the remote of `repo` itself reports holds the commit the repository's ref of
+    it stands at; None when the remote does not answer. A ref is a file a command can write, and a push from
+    outside moves it: only what the remote holds is public. A tip not here is fetched first, which moves no
+    ref. The address is the one the repository has for origin, asked from outside it with `env`."""
+    head = remote_head(repo)
+    url = git_in(repo, "remote", "get-url", "origin", text=True).stdout.strip()
+    if not head or not url:
+        return False
+    name, commit = head
+    branch = "refs/heads/" + name.partition("/")[2]
+    try:
+        with tempfile.TemporaryDirectory() as outside:
+            asked = subprocess.run(["git", "ls-remote", url, branch], capture_output=True, text=True,
+                                   env=env, cwd=outside, timeout=REMOTE_ASK_TIMEOUT_S)
+        if asked.returncode != 0:
+            return None
+        tip = next((line.split("\t")[0] for line in asked.stdout.splitlines() if line.endswith("\t" + branch)), "")
+        if not tip or tip == commit:
+            return tip == commit
+        if git_in(repo, "cat-file", "-e", f"{tip}^{{commit}}").returncode != 0:
+            fetched = subprocess.run(["git", "-C", repo, "fetch", "-q", "--no-tags", "--no-write-fetch-head",
+                                      url, tip], capture_output=True, env=env, timeout=REMOTE_ASK_TIMEOUT_S)
+            if fetched.returncode != 0:
+                return None
+    except (subprocess.TimeoutExpired, OSError):
+        return None
+    return git_in(repo, "merge-base", "--is-ancestor", commit, tip).returncode == 0
+
+
+def heads_to_read(source: Path) -> PublicHeads:
+    """Where each published repository stands, and where to read it: the commit its ref stands at when its
+    remote holds it (`remote_holds`, asked only for a commit not read before), else the one read before, else
+    not at all. A repository whose remote did not hold it, or did not answer, is asked again when the table
+    is next brought up to date."""
+    seen = published_heads(source)
+    before = kept_read_heads() or {}
+    asked = [repo for repo, commit in seen.items() if before.get(repo) != commit]
+    held: dict[str, bool | None] = {}
+    if asked:
+        from concurrent.futures import ThreadPoolExecutor
+        env = dest_known().question_environment()
+        with ThreadPoolExecutor(REMOTES_ASKED_AT_ONCE) as pool:
+            held = dict(zip(asked, pool.map(lambda repo: remote_holds(repo, env), asked)))
+    read: dict[str, str] = {}
+    for repo, commit in seen.items():
+        if before.get(repo) == commit or held.get(repo):
+            read[repo] = commit
+            continue
+        say(f"{repo}: its remote {'did not answer' if held[repo] is None else 'does not hold'} the commit its "
+            f"ref stands at: {'read as before' if repo in before else 'not read as public text'}")
+        if repo in before:
+            read[repo] = before[repo]
+    return PublicHeads(seen, read)
 
 
 def published_heads(source: Path) -> dict[str, str]:
@@ -1896,7 +1983,7 @@ def public_is_old(cached: Path) -> bool:
     return public_is_aged(cached) or public_is_behind(guard_places.setting("background.txt"))
 
 
-def build_public(source: Path) -> tuple[array, str]:
+def build_public(source: Path, heads: dict[str, str]) -> tuple[array, str]:
     """Build the table of public text, reading only the files that changed since the last build.
     Returns the table and the name it goes by (`read_public_id`); `publish_public` puts it in place.
 
@@ -1923,7 +2010,7 @@ def build_public(source: Path) -> tuple[array, str]:
     try:
         with os.fdopen(fd, "wb") as out, (open(old_pack, "rb") if old_pack else contextlib.nullcontext()) as before:
             position = 0
-            for key, stamp, name, read in public_files(source):
+            for key, stamp, name, read in public_files(source, heads):
                 chunk, was = array("Q"), known.get(key)
                 if was and was[0] == stamp:
                     before.seek(was[1] * chunk.itemsize)
@@ -1959,7 +2046,7 @@ def build_public(source: Path) -> tuple[array, str]:
     return table, hashlib.blake2b(table.tobytes(), digest_size=8).hexdigest()
 
 
-def extend_public(source: Path, areas: dict[str, list[Path]]) -> tuple[array, str, dict[str, str], array] | None:
+def extend_public(source: Path, areas: dict[str, list[Path]]) -> tuple[array, str, PublicHeads, array] | None:
     """The table of public text with what the published repositories made public since it was
     built added to it: (table, its name, the heads it is read at, the prints it gained).
 
@@ -1970,17 +2057,14 @@ def extend_public(source: Path, areas: dict[str, list[Path]]) -> tuple[array, st
     one with the new prints put in place, however many files the table was built from. None when
     that is not so: no table or no head kept beside it, a head the history does not lead on from."""
     before = read_public_id()
-    try:
-        kept = json.loads(public_heads_path().read_text(encoding="utf-8"))
-    except (OSError, ValueError):
-        return None
+    kept = kept_read_heads()
     table = read_table(public_table())
-    if not before or not table or not isinstance(kept, dict):
+    if not before or not table or kept is None:
         return None
-    heads = published_heads(source)
+    heads = heads_to_read(source)
     printed: set[int] = set()
     seen: set[tuple[str, str]] = set()      # a worktree of a published repository carries the same files
-    for repo, commit in heads.items():
+    for repo, commit in heads.read.items():
         if kept.get(repo) == commit:
             continue
         files = tree_files(repo, commit, areas) if repo not in kept else changed_files(repo, kept[repo], commit, areas)
@@ -2000,7 +2084,7 @@ def extend_public(source: Path, areas: dict[str, list[Path]]) -> tuple[array, st
     return table, hashlib.blake2b(table.tobytes(), digest_size=8).hexdigest(), heads, added
 
 
-def publish_extended(step: tuple[array, str, dict[str, str], array], areas: dict[str, list[Path]],
+def publish_extended(step: tuple[array, str, PublicHeads, array], areas: dict[str, list[Path]],
                      built_at: float) -> None:
     """Put the table `extend_public` gave in place, and take what it gained out of the areas' tables.
     They were merged against the table before it, so each is that table less the new prints: the
@@ -2009,7 +2093,7 @@ def publish_extended(step: tuple[array, str, dict[str, str], array], areas: dict
     table, ident, heads, added = step
     before = read_public_id()
     if not added:
-        atomic_write(public_heads_path(), json.dumps(heads, sort_keys=True))
+        write_heads(heads)
         return
     # The build lock is taken before the new table shows: a scan never finds it beside tables
     # nobody is merging.
@@ -2040,8 +2124,8 @@ def rebuild_public(source: Path, areas: dict[str, list[Path]]) -> None:
     """Build the table of public text anew (`build_public`), and merge the areas' tables anew
     against it when what is public changed."""
     before = read_public_id()
-    heads = published_heads(source)
-    table, ident = build_public(source)
+    heads = heads_to_read(source)
+    table, ident = build_public(source, heads.read)
     if ident == before or not areas or not SUMMARY.is_file():
         publish_public(table, ident, heads)
         return
@@ -2147,8 +2231,8 @@ def current_public(wait: bool = False) -> tuple[array, str]:
             return read_table(cached), read_public_id()
         say("reading the public text (files unchanged since the last time are not read again)...")
         started = time.time()
-        heads = published_heads(source)
-        table, ident = build_public(source)
+        heads = heads_to_read(source)
+        table, ident = build_public(source, heads.read)
         publish_public(table, ident, heads)
         say(f"table of public text built in {time.time() - started:.1f}s: {len(table)} prints")
         return table, ident

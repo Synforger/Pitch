@@ -872,6 +872,15 @@ or an app's data is the area's whether a repository tracks it or not. A Finder a
 not specific to any area and are dropped.
 A published repository is read as its remote holds it: a `git replace` in the
 clone, which changes only what git shows, does not reach the table.
+Its ref of the default branch is a file, which a command or a push from outside
+can stand at a commit the remote never had, so a commit not read before is read
+only once the remote itself says its default branch holds it (`git ls-remote`,
+asked when the table is brought up to date, with the environment a question to a
+remote of a boundary gets; a tip not here is fetched, which moves no ref). Where
+the remote does not answer or does not hold it, the repository is read where it
+was read before, and is asked again when the table is next brought up to date.
+The address asked is the one the repository has for `origin`, and a folder
+`background.txt` lists by itself is read as it lies.
 
 The table of that public text keeps for a week, or until the remote default
 branch of a published repository moves (= words it published since are not in
