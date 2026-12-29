@@ -2444,7 +2444,9 @@ def check(tool: str, args: dict, cwd: str, send_scan: Path,
             why, ordered = order_module().ordered(tool, typed, event)
             if why:
                 return f"outgoing: not sent to {name}: {why}"
-        if unknown:
+        # A body that cannot be read goes where every area this session read may go: nothing of another is in it.
+        fits = functools.cache(lambda: not needs_order and judged.takes_from(name, read_inside()))
+        if unknown and not fits():
             instead = send.remedy or (
                 "Write the body in the command (`-d '...'`), where the shown call holds it" if ordered
                 else "Write the body to a file and send that file instead")
@@ -2460,6 +2462,8 @@ def check(tool: str, args: dict, cwd: str, send_scan: Path,
                 return f"outgoing: not sent to {name}: it cannot be scanned ({why})"
             area = area_of(path)
             held = read_inside()
+            if fits() and (area is None or judged.takes_from(name, {area})):
+                continue
             if held or area:
                 because = (f"this session has read inside {', '.join(sorted(held))}" if held
                            else f"the file sits inside {area}")

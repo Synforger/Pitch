@@ -2746,7 +2746,11 @@ session read (`scanners/destinations/send-scan.py`, which any other entry point 
   files `find -exec` is handed, or what the shell writes to `/dev/tcp/<host>/<port>` —
   cannot be scanned and is
   refused when it goes to a declared destination; write it to a file and send the file
-  instead. A relative file name, in `curl` and in every command below, is looked for in
+  instead. It goes where the destination sits in an area that takes the text of every
+  area the session has read inside (its own, those around it, those its line takes with
+  `+`): nothing of another area is known to the session. So does a file with no text to
+  take out, unless it lies in an area the destination does not take. A send that needs
+  the operator's order is refused as before. A relative file name, in `curl` and in every command below, is looked for in
   every folder the command may stand in: the folder the line starts in, and the folder of each `cd` and
   `pushd` written before it (`_common/command_folder.py`). A `cd` in a subshell, a pipeline, the
   background, a function that is not called, or one that fails or does not run does not move the
