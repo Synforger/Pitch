@@ -121,8 +121,7 @@ script() { printf '%s\n' "$2" > "${REPO}/$1"; }
     local text
     script plain.sh 'ssh demo "ls $1"'
     for text in "sudo bash plain.sh /srv" "bash --posix plain.sh /srv" "bash -p plain.sh /srv" "sh plain.sh /srv" "BASH_ENV=x bash plain.sh /srv"; do
-        command_from fresh "${text}"
-        denied || { echo "not refused: ${text} :: ${output}"; return 1; }
+        kept_from fresh "${text}"
     done
 }
 
