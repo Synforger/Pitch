@@ -282,12 +282,12 @@ def handed_reasons(began: Callable[[], float], notes: list[str]) -> list[str]:
         if judged_before(path, changed_ns):
             continue
         # a file left outside where it belongs is not handed on, whatever it holds
-        if left_outside.entry(path) is not None:
+        if (listed := left_outside.entry(path)) is not None:
             # told once a change, under a record of its own: taken off the list, the file is still unjudged
             told = Path(f"{path}#left-outside")
             if not judged_before(told, changed_ns):
-                found.append(f"not sent to {name}: it was left outside the folder it belongs to; remove it, or "
-                             f"move it into the folder of the work it belongs to")
+                found.append(f"not sent to {name}: it was left outside the folder it belongs to; "
+                             f"{left_outside.remedy(listed)}")
                 remember(told, changed_ns)
             continue
         if copies and cleared_files.matches(path):
