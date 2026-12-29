@@ -37,6 +37,14 @@ my $WIDE_LENGTH = 3;
 my $CHUNK = 1 << 20;
 # How much of a run reaching the end of a chunk is carried into the next one.
 my $CARRY_MAX = 1 << 16;
+# The lines of a large text file are read in several processes, at most $MOST_PROCESSES of them, each
+# with $LINES_A_PROCESS lines or more (about 0.1 s of work); a file too small for two, at
+# $BYTES_A_LINE a line, is read as it comes, and so is one over $SHARED_BYTES_MAX, which is not held
+# in memory whole.
+my $MOST_PROCESSES = 4;
+my $LINES_A_PROCESS = 5_000;
+my $BYTES_A_LINE = 40;
+my $SHARED_BYTES_MAX = 1 << 26;
 # How many archives deep a member is opened (an .aar holds a classes.jar).
 my $NESTED = 3;
 # What a hit in a binary shows: this many characters, starting a little before the match.
@@ -176,10 +184,10 @@ sub first_unpassed {
     return ();
 }
 
-# $every: count every hit, whatever --pass-words names.
+# $every: count every hit, whatever --pass-words names. $n: the number of the line ahead of the first.
 sub scan_lines {
-    my ($label, $next_line, $every) = @_;
-    my $n = 0;
+    my ($label, $next_line, $every, $n) = @_;
+    $n //= 0;
     while (defined(my $line = $next_line->())) {
         $n++;
         my $text = decode("UTF-8", $line);
@@ -191,6 +199,62 @@ sub scan_lines {
         }
         report($label, $n, $SHOW_MATCH ? matched($folded, $begin, $end) : $text);
     }
+}
+
+# The lines of one large file, shared out among forked processes: each takes a stretch of them and reads
+# it as scan_lines reads a whole file, and what they print is put out in the order of the lines. A
+# process that ends any other way than with its answer ends the scan as one that could not be made.
+sub scan_lines_shared {
+    my ($label, $lines) = @_;
+    # Loaded only for a large file: it costs every start as much as a small scan.
+    require IO::Handle;
+    require POSIX;
+    my $count = int(@$lines / $LINES_A_PROCESS);
+    $count = $count > $MOST_PROCESSES ? $MOST_PROCESSES : $count || 1;
+    my $size = int((@$lines + $count - 1) / $count);
+    my $stretch = sub {
+        my ($at, $end) = @_;
+        $end = @$lines if $end > @$lines;
+        scan_lines($label, sub { $at < $end ? $lines->[$at++] : undef }, 0, $at);
+    };
+    local $SIG{CHLD} = "DEFAULT";    # a caller that ignores its children's ends would lose their answers
+    my @parts;    # [the pipe its hits come through, its process], in the order of the lines
+    my $taken = $size;    # the lines with a reader: this process's stretch is the first
+    STDOUT->flush();
+    STDERR->flush();
+    while ($taken < @$lines) {
+        my ($reading, $writing);
+        pipe($reading, $writing) or last;
+        my $child = fork() // last;    # no room for another process: the rest is read here
+        if (!$child) {
+            close($reading);
+            close($_->[0]) for @parts;
+            my $done = eval {
+                open(STDOUT, ">&", $writing) or die "no pipe\n";
+                binmode STDOUT, ":encoding(UTF-8)";
+                $found = 0;
+                $stretch->($taken, $taken + $size);
+                close(STDOUT) or die "not written\n";
+                1;
+            };
+            POSIX::_exit($done ? ($found ? 1 : 0) : 2);
+        }
+        close($writing);
+        push @parts, [$reading, $child];
+        $taken += $size;
+    }
+    $stretch->(0, $size);
+    for (@parts) {
+        my ($reading, $child) = @$_;
+        binmode $reading, ":encoding(UTF-8)";
+        my $hits = do { local $/; <$reading> };
+        close($reading);
+        waitpid($child, 0) == $child or refuse("$label: a process of the scan was lost");
+        refuse("$label: a process of the scan did not finish its part") if $? != 0 && $? != 1 << 8;
+        $found = 1 if $?;
+        print $hits // "";
+    }
+    $stretch->($taken, scalar @$lines) if $taken < @$lines;
 }
 
 sub scan_runs {
@@ -302,6 +366,11 @@ sub scan_path {
     seek($handle, 0, 0);
     if (index($head, "\0") >= 0) {
         return scan_runs($label, sub { local $/ = \$CHUNK; scalar <$handle> });
+    }
+    my $size = -s $handle;
+    if ($size >= 2 * $LINES_A_PROCESS * $BYTES_A_LINE && $size <= $SHARED_BYTES_MAX) {
+        my @lines = <$handle>;
+        return scan_lines_shared($label, \@lines);
     }
     scan_lines($label, sub { scalar <$handle> });
 }

@@ -154,6 +154,7 @@ import sys
 import time
 from array import array
 from collections import Counter
+from collections.abc import Iterator
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "_common"))
@@ -193,6 +194,7 @@ shutil, subprocess, tempfile = later("shutil"), later("subprocess"), later("temp
 unicodedata, zipfile = later("unicodedata"), later("zipfile")
 sqlite_text = later("sqlite_text")
 functools, intake_apart = later("functools"), later("intake_apart")
+shared_out, table_lookup = later("shared_out"), later("table_lookup")
 # The word-list scan: what an outward role's name is checked with (outward_name_refusals).
 ANON_SCAN = Path(__file__).resolve().parents[1] / "words/anon-scan.sh"
 
@@ -235,6 +237,12 @@ MAX_AGE = int(os.environ.get("GUARD_CORPUS_MAX_AGE", str(6 * 3600)))
 BACKGROUND_MAX_AGE = int(os.environ.get("GUARD_CORPUS_PUBLIC_MAX_AGE", str(7 * 24 * 3600)))
 # How many prints of public text are held as one set while the table is put together.
 PUBLIC_RUN = 2_000_000
+# The fewest lines worth a process of their own when the prints of what is sent are made: about 0.1s of
+# work, ten times what the process costs to start.
+LINES_A_PROCESS = 10_000
+# How many prints of what is sent are held before the tables are asked for them: about 30 MB, however
+# long the lines are (a file with no newline is one line of millions of runs).
+PRINTS_A_LOOKUP = 200_000
 # How many times one refresh of the table of public text looks again at the heads of the published
 # repositories: one that moved while it ran is caught up with by it, not by a process of its own.
 CATCH_UP_ROUNDS = 3
@@ -1286,40 +1294,67 @@ def windows(text: str):
     """Every run that counts as a copy: RUN characters mostly Japanese, or LATIN_RUN otherwise.
     A run with no letter and no digit in it is not one (the separator row of a wide table, a rule
     of dashes): it says nothing, and every document that has one holds the same one."""
-    text = normalize(text)
-    for i in range(len(text) - RUN + 1):
-        short = text[i:i + RUN]
-        # A particle after a word of English ("README.md を") is still English.
-        if mostly_japanese(short):
-            yield short
+    return runs(normalize(text))
+
+
+def runs(text: str) -> Iterator[str]:
+    """windows() of a text that is normalized already. Most lines of what is sent are ASCII with no
+    link and no option, so what only the others need is asked first."""
+    japanese = JAPANESE.search(text) is not None
+    if japanese:
+        for i in range(len(text) - RUN + 1):
+            short = text[i:i + RUN]
+            # A particle after a word of English ("README.md を") is still English.
+            if mostly_japanese(short):
+                yield short
+    if len(text) < LATIN_RUN:
+        return
     # The runs that start inside [first, last] lie wholly in a stretch of signs, or start in the
     # head of a link.
-    heads = link_heads(text)
+    heads = link_heads(text) if "://" in text else []
     silent = sorted([(m.start(), m.end() - LATIN_RUN) for m in SIGNS.finditer(text)]
                     + [(start, end - 1) for start, end in heads])
     # How many characters before each position belong to a command's options or to the head of a link.
-    common = [0] * (len(text) + 1)
-    spans = [*(m.span() for m in OPTION.finditer(text)), *heads]
-    for start, end in spans:
-        for k in range(start, end):
-            common[k + 1] = 1
-    for k in range(len(text)):
-        common[k + 1] += common[k]
+    spans = [m.span() for m in OPTION.finditer(text)] if "-" in text else []
+    spans += heads
+    common = None
+    if spans:
+        common = [0] * (len(text) + 1)
+        for start, end in spans:
+            for k in range(start, end):
+                common[k + 1] = 1
+        for k in range(len(text)):
+            common[k + 1] += common[k]
     at = 0
     for i in range(len(text) - LATIN_RUN + 1):
         while at < len(silent) and silent[at][1] < i:
             at += 1
         if at < len(silent) and silent[at][0] <= i:
             continue
-        if (common[i + LATIN_RUN] - common[i]) * 2 >= LATIN_RUN:
+        if common and (common[i + LATIN_RUN] - common[i]) * 2 >= LATIN_RUN:
             continue
         long = text[i:i + LATIN_RUN]
-        if not mostly_japanese(long[:RUN]):
+        if not (japanese and mostly_japanese(long[:RUN])):
             yield long
 
 
 def fingerprints(text: str) -> set[int]:
     return {digest(w) for w in windows(text)}
+
+
+def prints_whole(text: str) -> bool:
+    """Whether a normalized line is printed whole (line_print): long enough to mean something on its
+    own, with a letter or a digit in it, and no line of a stylesheet (style_lines)."""
+    if len(text) < LATIN_RUN and len(text) < RUN:
+        return False
+    if WORD.search(text) is None or is_style_line(text):
+        return False
+    return len(text) >= LATIN_RUN or mostly_japanese(text)
+
+
+def whole_print(text: str, kind: str) -> int:
+    """The print of a normalized line that is printed whole, as a row or as a line of code."""
+    return digest(f"\0{kind}\0" + text)
 
 
 def line_print(line: str, kind: str = "line") -> int | None:
@@ -1330,11 +1365,17 @@ def line_print(line: str, kind: str = "line") -> int | None:
     A line with no letter and no digit in it (a banner of signs, an empty row) is no print, nor a
     line of a stylesheet (style_lines): every page sets its tables and headings the same way."""
     text = normalize(line)
-    if WORD.search(text) is None or is_style_line(text):
-        return None
-    if len(text) >= LATIN_RUN or (len(text) >= RUN and mostly_japanese(text)):
-        return digest(f"\0{kind}\0" + text)
-    return None
+    return whole_print(text, kind) if prints_whole(text) else None
+
+
+def line_prints(line: str) -> Iterator[int]:
+    """Every print a table is asked for about one line: its runs, and the line whole as a row and as
+    a line of code."""
+    text = normalize(line)
+    yield from map(digest, runs(text))
+    if prints_whole(text):
+        yield whole_print(text, "row")
+        yield whole_print(text, "line")
 
 
 # --- building an area's fingerprints ------------------------------------------
@@ -3178,8 +3219,7 @@ def judged_apart(manifest: intake_apart.Manifest, judged: list[tuple], compared:
     for area, tables, fine, results in judged:
         for at, (_, _, _, found) in enumerate(results):
             if found and found[0] != "shape" and intake_apart.in_a_part(at, manifest.parts):
-                line = without_phrases(compared[at], fine)
-                prints = {line_print(line, kind) for kind in ("row", "line")} - {None} | fingerprints(line)
+                prints = set(line_prints(without_phrases(compared[at], fine)))
                 suspects.setdefault(area, {})[at] = {v for v in prints if any(present(t, v) for t in tables)}
     if not suspects:
         return judged
@@ -3208,6 +3248,41 @@ def judged_apart(manifest: intake_apart.Manifest, judged: list[tuple], compared:
             results[at] = (*results[at][:3], hit(compared[at], tables, fine, public, array("Q", sorted(passed))))
         again.append((area, tables, fine, results))
     return again
+
+
+def lines_held(lines: list[str], allowed: list[tuple[str, ...]], tables: list[array]) -> set[int]:
+    """Which of `lines` hold a print that one of `tables` holds, with any one of the sets of phrases in
+    `allowed` taken out: hit() can find something in no other line. The prints of a line are made once,
+    however many areas and tables are compared (once more for each other text a set of phrases leaves
+    of it), and a line met again is not made again."""
+    if not tables:
+        return set()
+
+    def held_among(part: list[str]) -> list[str]:
+        held: dict[str, None] = {}
+        asked: list[int] = []      # prints not looked up yet, and beside each the line it is of
+        owners: list[str] = []
+
+        def look_up() -> None:
+            found = table_lookup.held(set(asked), tables)
+            if found:
+                held.update(dict.fromkeys(itertools.compress(owners, map(found.__contains__, asked))))
+            asked.clear()
+            owners.clear()
+
+        for line in part:
+            for text in dict.fromkeys(without_phrases(line, phrases) for phrases in allowed):
+                prints = line_prints(text)
+                while some := list(itertools.islice(prints, PRINTS_A_LOOKUP - len(asked))):
+                    asked += some
+                    owners += itertools.repeat(line, len(some))
+                    if len(asked) == PRINTS_A_LOOKUP:
+                        look_up()
+        look_up()
+        return list(held)
+
+    held = set(shared_out.over(held_among, list(dict.fromkeys(lines)), LINES_A_PROCESS))
+    return {at for at, line in enumerate(lines) if line in held}
 
 
 def keep_blocks(results: list, lines_in_a_row: int) -> list:
@@ -3486,14 +3561,20 @@ def main(argv: list[str] | None = None) -> int:
                     without_own_paths(line, written_from(group, sender), own_roots, left_out, area_roots), own_ids)
                 for group, _, line in lines]
     judged = []
+    held_tables = {name: [t for t in prints.get(name, []) if len(t)] for name in checked}
+    fines = {name: allowed + [normalize(p) for p in kept_allowed(name, areas)] for name in checked}
+    # The lines any area could hit, found in one pass for all of them: hit() is asked about no other.
+    suspects = lines_held(compared, list(dict.fromkeys(map(tuple, fines.values()))),
+                          [t for tables in held_tables.values() for t in tables])
     for name in checked:
         shapes = patterns(name, areas)
-        tables = [t for t in prints.get(name, []) if len(t)]
-        fine = allowed + [normalize(p) for p in kept_allowed(name, areas)]
+        tables, fine = held_tables[name], fines[name]
+        could_hit = suspects if tables else set()
         results = []
-        for (group, where, line), text, shape_text in zip(lines, compared, shaped):
-            match = next((m.group(0) for p in shapes if (m := p.search(shape_text))), None)
-            found_here = ("shape", match) if match else (hit(text, tables, fine, public, relayed) if tables else None)
+        for at, ((group, where, line), text, shape_text) in enumerate(zip(lines, compared, shaped)):
+            match = next((m.group(0) for p in shapes if (m := p.search(shape_text))), None) if shapes else None
+            found_here = ("shape", match) if match else (
+                hit(text, tables, fine, public, relayed) if at in could_hit else None)
             results.append((group, where, line, found_here))
         judged.append((name, tables, fine, results))
     if args.apart and judged:
