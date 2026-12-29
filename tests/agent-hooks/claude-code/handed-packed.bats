@@ -120,6 +120,15 @@ data() {
     refused_as_documents notes.whl res.bundle bundle.zip
 }
 
+@test "handed packed: a name alone makes no program: an empty .so, or text named like one, changes nothing" {
+    data "${W}/empty/data.json"
+    mkdir -p "${W}/empty/lib" && : > "${W}/empty/lib/x.so"
+    mk_zip "${W}/empty.zip" "${W}/empty"
+    data "${W}/named/lib/x.dll"
+    mk_zip "${W}/named.zip" "${W}/named"
+    refused_as_documents empty.zip named.zip
+}
+
 @test "handed packed: a tar or a wheel that holds a program is one distribution" {
     data "${W}/files/strings.json"
     program "${W}/files/tool" "a build of its own"

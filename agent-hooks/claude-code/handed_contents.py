@@ -39,7 +39,8 @@ INSTALLERS = frozenset({".pkg", ".mpkg"})
 DOCUMENTS = frozenset({".md", ".markdown", ".txt", ".csv", ".tsv", ".rtf", ".html", ".htm", ".eml"})
 CLOSED = frozenset({".7z", ".rar", ".zst", ".cab", ".msi", ".xip", ".ppt", ".doc", ".xls", ".msg", ".key",
                     ".pages", ".numbers", ".odt", ".odp", ".ods"})
-# A zip holding one of these is a program as it is distributed: what lies beside it is part of it.
+# A zip holding a program under one of these names is a program as it is distributed: what lies beside
+# it is part of it.
 PROGRAM_SUFFIXES = frozenset({".exe", ".dll", ".dylib", ".so", ".node"})
 # Mach-O (thin, both byte orders, and universal), ELF, PE, WebAssembly, a static library.
 PROGRAM_MAGICS = (b"\xfe\xed\xfa\xce", b"\xfe\xed\xfa\xcf", b"\xce\xfa\xed\xfe", b"\xcf\xfa\xed\xfe",

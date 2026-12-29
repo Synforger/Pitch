@@ -867,7 +867,7 @@ def read_zip(source, corpus, inside: str, depth: int, seen: dict, texts: list[st
         if seen["members"] > seen["limits"].members:
             raise OverLimit(f"of more than {ZIP_MEMBERS} files")
         opened_within(infos, seen)
-        bundles = seen["gate"] and packaged_within([member_names(info)[:2][-1] for info in infos])
+        bundles = seen["gate"] and packaged_within(archive, infos)
         outside, kept = beside_entries(archive)
         if outside:
             seen["whole"] = OUTSIDE_ZIP
@@ -906,20 +906,27 @@ def read_zip(source, corpus, inside: str, depth: int, seen: dict, texts: list[st
 
 class Packaged(NamedTuple):
     """Which members of a zip are part of a program."""
-    folders: tuple[str, ...]    # its app bundles, each as `path/`
-    distributed: bool           # it holds a program beside its other files: all of it is one distribution
+    folders: tuple[str, ...]    # its app bundles that hold a program, each as `path/`
+    distributed: bool           # it holds a library or an executable: all of it is one distribution
 
 
-def packaged_within(names: list[str]) -> Packaged:
+def packaged_within(archive, infos: list) -> Packaged:
+    """Which of `infos`, the members of the zip `archive`, are part of a program: a name alone never
+    says so, a member has to open as a program does."""
     import handed_contents
+    names = [member_names(info)[:2][-1] for info in infos]
     found = set()
     for name in names:
         for info in handed_contents.BUNDLE_INFOS:
             folder = name.removesuffix(info)
             if folder != name and folder.endswith(tuple(f"{suffix}/" for suffix in handed_contents.BUNDLE_SUFFIXES)):
                 found.add(folder)
-    distributed = any(Path(name).suffix.lower() in handed_contents.PROGRAM_SUFFIXES for name in names)
-    return Packaged(tuple(found), distributed)
+    opens = handed_contents.member_is_program
+    folders = tuple(folder for folder in found
+                    if any(name.startswith(folder) and opens(archive, info) for name, info in zip(names, infos)))
+    distributed = any(Path(name).suffix.lower() in handed_contents.PROGRAM_SUFFIXES and opens(archive, info)
+                      for name, info in zip(names, infos))
+    return Packaged(folders, distributed)
 
 
 def read_member(archive, info, name: str, corpus, depth: int, seen: dict, texts: list[str],

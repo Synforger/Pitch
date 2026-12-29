@@ -3076,8 +3076,11 @@ file is likewise read as that file.
 - a format that cannot be opened here (`.7z`, `.rar`, `.zst`, `.cab`, `.msi`,
   `.xip`), a disk image or package that does not open, and a document that cannot
   be read (`.ppt`, `.doc`, `.xls`, `.key`, `.pages`) are refused
-- a zip is read as above, and in one that holds a program or an app bundle the
-  files that are part of it are looked through the same way
+- a zip is read as above. In one that holds a library or an executable (`.exe`,
+  `.dll`, `.dylib`, `.so`, `.node`) that opens as a program does, every file is
+  looked through the same way; in one that holds an app bundle with a program in
+  it, the files of that bundle are. An empty file or a text under one of those
+  names changes nothing
 
 **What is too large for a check.** A check that runs before or after a call stops
 at its limits: a zip of more than 2000 files, one that opens to more than 64 MB
