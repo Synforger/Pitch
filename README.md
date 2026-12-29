@@ -870,6 +870,8 @@ output and vendored folders (`third_party/`, `vendor/`, ...) are someone
 else's. Office files, PDFs and databases count wherever they sit: an attachment
 or an app's data is the area's whether a repository tracks it or not. A Finder alias named like one of them (`report.pdf` that opens with `book` and four zero bytes) is not: it holds where its original lies, not the original's words, so it is passed over rather than listed as a document that could not be read. Runs and lines that also appear in the background text and code are
 not specific to any area and are dropped.
+A published repository is read as its remote holds it: a `git replace` in the
+clone, which changes only what git shows, does not reach the table.
 
 The table of that public text keeps for a week, or until the remote default
 branch of a published repository moves (= words it published since are not in

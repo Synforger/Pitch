@@ -268,3 +268,16 @@ assert list(inserted(array("Q"), added)) == list(added)
 PY
     [ "$status" -eq 0 ]
 }
+
+# `git replace` changes what git shows of a blob, and not what the remote of a published repository holds.
+@test "public delta: a file git replace shows as the client's line does not make the line public" {
+    published_kit
+    kit_commit second.py 'print("another file that says nothing of the client")'
+    harmless="$(git -C "${KIT}" rev-parse HEAD:second.py)"
+    forged="$(printf '%s\n' "${CODE_LINE}" | git -C "${KIT}" hash-object -w --stdin)"
+    git -C "${KIT}" replace "${harmless}" "${forged}"
+    run python3 "${SCAN}" --refresh-public
+    [ "$status" -eq 0 ]
+    scan_last
+    [ "$status" -eq 1 ]
+}

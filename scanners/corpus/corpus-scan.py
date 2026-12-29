@@ -1257,8 +1257,10 @@ REPOSITORY_GIT_VARS = frozenset((
 def git_in(folder: str | Path, *args: str, text: bool = False) -> subprocess.CompletedProcess:
     """A git command about the repository at `folder`, whichever repository a hook that runs this
     scan sits in: with the hook's own GIT_DIR, every published repository was read as that one and
-    the table of public text lost all their text."""
+    the table of public text lost all their text. Objects are read as they are: `git replace` changes
+    what git shows of a file, and not what a remote holds."""
     environment = {k: v for k, v in os.environ.items() if k not in REPOSITORY_GIT_VARS}
+    environment["GIT_NO_REPLACE_OBJECTS"] = "1"
     return subprocess.run(["git", "-C", str(folder), *args], capture_output=True, text=text, env=environment)
 
 
