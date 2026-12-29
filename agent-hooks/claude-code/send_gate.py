@@ -35,6 +35,7 @@ sys.path[:0] = [str(HERE.parents[1] / "_common"), str(HERE)]
 import send_tickets  # noqa: E402
 from credentials import SECRET_NAME  # noqa: E402
 from gated_words import GATED, SCRIPT_SHELL, runs_script  # noqa: E402
+from programs import registry  # noqa: E402
 
 REFUSED = 126
 #: The most an input may hold: what is larger is not read by the guard either (outgoing.MAX_FILE).
@@ -94,7 +95,7 @@ def taken_in(tool: str, words: list[str]) -> bytes:
     """What the program would read on its standard input. scp reads none; rsync reads one only where a word asks."""
     if tool == "rsync" and any(word == "-" or word.endswith("=-") for word in words):
         raise Refused("rsync is told to read a list on its standard input: write it to a file and name the file")
-    if tool != "ssh":
+    if tool != "ssh" or reads_nothing(words):
         return b""
     try:
         fed: BinaryIO = os.fdopen(os.dup(0), "rb")
@@ -109,11 +110,28 @@ def taken_in(tool: str, words: list[str]) -> bytes:
     return held
 
 
+def reads_nothing(words: list[str]) -> bool:
+    """Whether ssh is told to leave its standard input alone (`-n`, `-f`), which a loop around it may still read."""
+    valued = registry.letters_of("ssh", "sends", "short_options_with_value")
+    at = 0
+    while at < len(words) and words[at].startswith("-") and words[at] != "--":
+        for place, letter in enumerate(words[at][1:], 1):
+            if letter in "nf":
+                return True
+            if letter in valued:
+                at += place == len(words[at]) - 1       # its value is the next word
+                break
+        at += 1
+    return False
+
+
 def ask_for_secrets(words: list[str], fed: bytes) -> None:
-    """Refuse a send that carries the value of a variable whose name says it holds a secret."""
+    """Refuse a send that carries the value of a variable whose name says it holds a secret. The path of a file that
+    is there (`SSH_KEY=~/.ssh/id`) is none."""
     going = "\n".join(words).encode("utf-8", "surrogateescape") + b"\n" + fed
     for name, value in os.environ.items():
-        if SECRET_NAME.search(name) and len(value) >= SHORTEST_SECRET and os.fsencode(value) in going:
+        if SECRET_NAME.search(name) and len(value) >= SHORTEST_SECRET and os.fsencode(value) in going \
+                and not os.path.exists(os.path.expanduser(value)):
             raise Refused(f"it carries the value of ${name}, whose name says it is a secret")
 
 

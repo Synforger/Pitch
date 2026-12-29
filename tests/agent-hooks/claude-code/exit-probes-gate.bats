@@ -73,6 +73,16 @@ setup_gate() { demo_machine; recorders; }
     kept
 }
 
+@test "gate: an ssh told to leave its input alone leaves it to the loop, and the path of a key is no secret" {
+    setup_gate
+    printf 'one\ntwo\nthree\n' > "${REPO}/names"
+    at_gate read "while read -r n; do ssh -Tn -p 22 demo \"ls \$n\"; done < names" && sent "[ls one]" && sent "[ls two]" && sent "[ls three]"
+    at_gate read "while read -r n; do scp a.cpp \"demo:/srv/\$n\"; done < names" && sent "[demo:/srv/three]"
+    printf 'x\n' > "${H}/id_key"
+    export SSH_KEY="${H}/id_key"
+    at_gate read "T=x; ssh -i \"\$SSH_KEY\" demo \"ls \$T\"" && sent "[ls x]"
+}
+
 # script <name> <text> — a shell script in the folder the commands are typed in.
 script() { printf '%s\n' "$2" > "${REPO}/$1"; }
 
