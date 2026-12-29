@@ -9326,14 +9326,14 @@ def main() -> int:
                  f"{openings_note(target, marks, areas)}")
             return 0
 
-    if telling:
-        if why := left_file_refusal(touched, marks, session):
-            deny(why)
-            return 0
-        if touched:
-            import left_outside
-            # A session takes back what it left: reading it, to move or remove it, reads nothing of that area.
-            touched = [place for place in touched if not left_outside.own(real(place), session)]
+    # The record outlives the setting: what was listed while writes were told stays listed with `stop`.
+    if why := left_file_refusal(touched, marks, session):
+        deny(why)
+        return 0
+    if telling and touched:
+        import left_outside
+        # A session takes back what it left: reading it, to move or remove it, reads nothing of that area.
+        touched = [place for place in touched if not left_outside.own(real(place), session)]
 
     calls_read = functools.cache(lambda: service_calls(tool, args, cwd, tabs))
     # Before the areas: a read handed to other groups is refused as it stands, neither narrowed nor marked.
