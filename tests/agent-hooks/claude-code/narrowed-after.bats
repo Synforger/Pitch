@@ -178,9 +178,12 @@ unchecked() {
 
 @test "narrowed after: a call the guard did not narrow is left alone" {
     search toolu_1
-    # another call, with a result that names a channel of a client
+    # another call, with a result that names a channel of a client. The entry guard runs before each, as it does for
+    # every call: it keeps the start, without which the settings made in setup are taken to have changed during the call.
+    [ -z "$(before "${READ_CHANNEL}" "{\"channel_id\": \"${CHANNEL_OPEN}\"}" toolu_2)" ]
     after "${READ_CHANNEL}" toolu_2 "$(result "${CHANNEL_A}")"
     passed
+    [ -z "$(before Bash '{"command": "true"}' toolu_3)" ]
     after Bash toolu_3 '{}'
     passed
     [ "$(marks)" = "company" ]
