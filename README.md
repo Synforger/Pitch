@@ -1299,7 +1299,10 @@ step earlier, before each tool call, from the same `areas.txt`:
   the relative names its shell code writes (an absolute or home path it names
   counts). A script changed since, one the repository does not hold, one the
   same command writes to and code written into the command are no such script,
-  and a folder the command hands the code counts either way. A script the command writes and then
+  and a folder the command hands the code counts either way. One handed to such a script is read
+  under the folders its walks are named after, and not as a whole, where the code spells the last
+  name of every folder it walks (`root / "plans"`, `f"{tier}/journal"`) and starts no program: a
+  search of one tier reads no area in the folders beside those. A script the command writes and then
   runs is read as what it has written, and its relative strings count as those of code written
   into the command do (`cat > r.py <<'PY' … open('projects/a/plan.txt') … PY` and `python3 r.py`); one
   already in a file is not, as said above. Where a
@@ -1323,11 +1326,16 @@ step earlier, before each tool call, from the same `areas.txt`:
   in code, also reads everything under the folders its names match, followed on the
   disk one level after another as long as there are 64 of them or fewer
   (`~/.claude/projects/-a` for `~/.claude*/projects/*a/*.jsonl`), and what the
-  symlinks it matches lead to. Where its names cannot be followed so (`**`, `..`, a
+  symlinks it matches lead to; a program that follows links (below) follows those under
+  all of these too. Where its names cannot be followed so (`**`, `..`, a
   `[…]` or another sign of a shell's patterns, more than 20,000 entries or 64
   symlinks on its way), it reads everything under the folder before its first glob
   character (`~`). A pattern globbed from the home folder in code
   (`Path.home().glob("*/a.md")`) is such a glob.
+  What a command or its code builds on from a folder a loop or a glob matched is not followed, since
+  what the variable holds is the run's: `grep -r x "$d/../.."`, `"$d/link/"` through a link into an
+  area, `d / ".."`. It takes a line written to climb out, and what is read so is still judged at every
+  way out.
 
   A session connected to an editor is handed files with no tool call: the lines the
   operator selected, or the path of the file in front, come in with the operator's next
@@ -1946,7 +1954,9 @@ step earlier, before each tool call, from the same `areas.txt`:
   ref, pass. So does one of the URL the repository has for origin, however it is spelled (`https://`, `ssh://`,
   `git@host:`, a host name of ssh's settings, read with `ssh -G`), with no `-c` but an empty `credential.helper`.
 - **A transcript holds what its session read.** Every session's transcript sits under the
-  same folders, wherever the session worked, and holds the words of each file it read. A
+  same folders, wherever the session worked, and holds the words of each file it read; one
+  Claude Code put aside (`<id>.orphaned-*.jsonl`, `<id>.jsonl.superseded-*`) is that
+  session's transcript still. A
   call that reads one (`Read`, `Grep`, a command that names it, or a recursive read of a
   folder that holds it) reads inside the areas that session read inside (its marks, a
   child's inherited ones too): a session that may not read there is refused before it

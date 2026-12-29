@@ -20,12 +20,15 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "_common"))
 import guard_places  # noqa: E402
 
+#: What follows a session's id in the name of its record: the record itself, and the two names Claude Code
+#: puts one aside under.
+RECORD_NAMES = r"(?:\.jsonl|\.orphaned-[^/]*\.jsonl|\.jsonl\.superseded-[^/]*|/.+)"
 RECORD = re.compile(r"\.claude[^/]*/projects/[^/]+/(?P<session>[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-"
-                    r"[0-9a-f]{4}-[0-9a-f]{12})(?:\.jsonl|/.+)", re.IGNORECASE)
-RECORDS = ".claude*/projects/*/*.jsonl"
+                    r"[0-9a-f]{4}-[0-9a-f]{12})" + RECORD_NAMES, re.IGNORECASE)
+RECORDS = ".claude*/projects/*/*.jsonl*"
 #: The records of one config folder. Named step by step, so a `projects` that is a link is followed:
 #: several config folders may share one, and `rglob` steps into no link below the folder it starts at.
-OF_ONE = "projects/*/*.jsonl"
+OF_ONE = "projects/*/*.jsonl*"
 #: What the way to a record is spelled with: a config folder, the folder of its records, a record's ending.
 CONFIG_OPENING = ".claude"
 PROJECTS = "projects"
@@ -37,7 +40,7 @@ COPIES_UNDER_ROOT = "state/guard/record-copies"
 COPIES_UNDER_HOME = ".local/state/guard-dispatcher/record-copies"
 #: A record, or what lies beside it, below the folder of the copies, at whatever depth its folder put it.
 COPIED_RECORD = re.compile(r"(?:.+/)?(?P<session>[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})"
-                           r"(?:\.jsonl|/.+)", re.IGNORECASE)
+                           + RECORD_NAMES, re.IGNORECASE)
 
 
 def record_folders(home: Path) -> list[Path]:
@@ -125,7 +128,7 @@ def sessions_under(folder: Path, homes: Iterable[Path]) -> set[str]:
             continue
         # Matched on the names alone: every day holds every record, so a question per file would add up.
         depth = len(copies.parts)
-        found |= {copied["session"].lower() for record in start.rglob("*.jsonl")
+        found |= {copied["session"].lower() for record in start.rglob("*.jsonl*")
                   if (copied := COPIED_RECORD.fullmatch("/".join(record.parts[depth:])))}
         if inside := session_of(folder, homes):
             found.add(inside)
@@ -133,7 +136,7 @@ def sessions_under(folder: Path, homes: Iterable[Path]) -> set[str]:
         if folder == home or folder in home.parents:
             records = home.glob(RECORDS)
         elif home in folder.parents and folder.relative_to(home).parts[0].startswith(".claude"):
-            records = set(folder.rglob("*.jsonl")) | set(folder.glob(OF_ONE))
+            records = set(folder.rglob("*.jsonl*")) | set(folder.glob(OF_ONE))
         else:
             continue
         found |= {session for record in records if (session := session_of(record, [home]))}
