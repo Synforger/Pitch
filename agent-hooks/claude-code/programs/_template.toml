@@ -168,6 +168,7 @@ add_file_options = ["--add-file"]                       # tar: the options whose
 default_mode = "write"                                  # a program with no mode word: "write" (`zip`) or "unpack" (`unzip`)
 archive_operand = "first"                               # `zip`: the archive is the first operand
 read_options = ["-T"]                                   # options of such a program that only read the archive (`zip -T`, `unzip -l`)
+attached_value_options = ["-d"]                         # such a program's options whose value may follow in the same word (`unzip -dout`)
 options_with_value = ["-b"]                             # such a program's options that take the next word
 
 # --- Reading and walking ----------------------------------------------------------------------------

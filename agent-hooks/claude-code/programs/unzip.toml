@@ -1,9 +1,10 @@
 # unzip: opens an archive into the folder it stands in, or into the one `-d` names
 names = ["unzip"]
 
-# It opens the archive unless an option only lists, prints, tests or shows what it holds (`-l`, `-p`, `-t`, `-v`,
-# `-Z` for zipinfo, `-z` for the archive's comment).
+# It opens the archive unless an option only lists, prints, tests or shows what it holds (`-l`, `-p`, `-c`, `-t`,
+# `-v`, `-Z` for zipinfo with its `-Z1` and `-Z2`, `-z` for the archive's comment).
 [[archive]]
 default_mode = "unpack"
-read_options = ["-l", "-p", "-t", "-v", "-Z", "-z"]
+read_options = ["-l", "-p", "-c", "-t", "-v", "-Z", "-Z1", "-Z2", "-z"]
 folder_options = ["-d"]
+attached_value_options = ["-d", "-P"]    # what follows them in the same word is their value, not more options

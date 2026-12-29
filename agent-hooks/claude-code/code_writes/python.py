@@ -63,7 +63,7 @@ import warnings
 from collections.abc import Callable, Iterator
 
 import text_reads
-from code_writes import table_calls
+from code_writes import handed_values, table_calls
 from programs import registry
 from syntax_trees import own_tree, parsed, walked, walked_of
 
@@ -170,6 +170,13 @@ BEYOND_THE_CODE_CALLS = frozenset({"os.open", "os.write", "__import__", "importl
                                    "runpy.run_path", "runpy.run_module", "exec", "eval"})
 #: Builtins that call the function they are handed first, on what follows it, and write nothing of their own.
 APPLIERS = frozenset({"map", "filter"})
+#: The methods of an archive that give the names it holds.
+MEMBER_LISTINGS = frozenset({"namelist", "infolist"})
+#: The methods of an archive that give its entries, the builtins that give the same entries in another order, and
+#: the fields of an entry that hold data.
+ENTRY_GIVERS = frozenset({"infolist", "getinfo"})
+SAME_ENTRIES = frozenset({"sorted", "list", "tuple", "reversed"})
+ENTRY_FIELDS = frozenset({"filename", "file_size", "compress_size", "date_time"})
 #: Methods that write no file: a string's, a mapping's or a sequence's, a path's that read, a match's,
 #: an open file's (what it writes was opened for writing, which the `open` already gives).
 PURE_METHODS = frozenset({
@@ -858,7 +865,8 @@ class _Reader:
                 if name is None:
                     if node.attr in _receiver_writes() or node.attr == "open" or self._transfers_path(node) or not (
                             node.attr in PURE_METHODS or node.attr in GROWS or node.attr.startswith("is_")
-                            or node.attr in data or _data_attribute(node.attr) or self._used_up(node)):
+                            or node.attr in data or _data_attribute(node.attr) or self._is_entry_field(node)
+                            or self._used_up(node)):
                         return node
                     continue
             else:
@@ -868,6 +876,22 @@ class _Reader:
                     or EXCEPTION_CLASS.fullmatch(last)):
                 return node
         return None
+
+    def _is_entry_field(self, node: ast.Attribute) -> bool:
+        """Whether `node` is a field of data of an archive's entry: read off a name every binding of which gives it
+        entries (`for entry in archive.infolist()`, `entry = archive.getinfo(name)`)."""
+        if node.attr not in ENTRY_FIELDS or not isinstance(node.value, ast.Name):
+            return False
+        given = self._values.get(node.value.id, [])
+        if not given or len(given) != self._counts.get(node.value.id):
+            return False
+        for value in given:
+            while isinstance(value, ast.Call) and self._dotted(value.func) in SAME_ENTRIES and value.args:
+                value = value.args[0]
+            if not (isinstance(value, ast.Call) and isinstance(value.func, ast.Attribute)
+                    and value.func.attr in ENTRY_GIVERS):
+                return False
+        return True
 
     def _never_handed(self) -> set[int]:
         """The nodes that name something without handing it to anything that could call it: a type annotation,
@@ -1424,7 +1448,7 @@ class _Reader:
                     or table_calls.only_reads(f".{method}", call):
                 return []
             return [*args, *table_calls.unpacked_into(f".{method}", call, self._spelled_folder)]
-        if self._defined_call(call) or self._runs_reading_lambda(call):
+        if self._defined_call(call) or self._runs_reading_lambda(call) or self._runs_reading_on_members(call):
             return []
         if name in _opens():
             return table_calls.opened_targets(name, call)
@@ -1465,14 +1489,17 @@ class _Reader:
             else:
                 return self._joined(node)
 
+    @functools.cached_property
+    def _handed_values(self) -> handed_values.HandedValues:
+        return handed_values.HandedValues(self._nodes)
+
     def _member_mode_place(self, receiver: ast.expr) -> int:
         """Where `.open` of `receiver` takes its mode (table_calls.member_mode_place). An archive is known only where
         the code makes it there, or where every binding of its name gives it one; any other receiver is read as a
         path."""
         made = [receiver]
-        if isinstance(receiver, ast.Name):
-            given = self._values.get(receiver.id, [])
-            made = given if given and len(given) == self._counts.get(receiver.id) else made
+        if isinstance(receiver, ast.Name) and not self._reaches_names and not self._takes_all_names:
+            made = self._handed_values.of(receiver.id) or made
         places = set()
         for each in made:
             name = self._dotted(each.func) if isinstance(each, ast.Call) else None
@@ -1674,6 +1701,27 @@ class _Reader:
         return not any(isinstance(node, ast.NamedExpr)      # a name it binds carries a value out unseen
                        or isinstance(node, ast.Call) and not self._only_reads(node)
                        for node in ast.walk(function.body))
+
+    def _runs_reading_on_members(self, call: ast.Call) -> bool:
+        """Whether `call` is APPLIERS handed a function of the code and what an archive lists, where the function,
+        the only one of its name, is one `return` of calls that only read, keep nothing and are handed no function.
+        The names are known only as the code runs, so no target goes unread with them, and what is made of the
+        result is traced back to the archive as before."""
+        if self._dotted(call.func) not in APPLIERS or len(call.args) != 2 or call.keywords:
+            return False
+        function, listed = self._function(call.args[0]), call.args[1]
+        if function is None or function.decorator_list or self._counts.get(function.name) != 1 or not (
+                isinstance(listed, ast.Call) and isinstance(listed.func, ast.Attribute)
+                and listed.func.attr in MEMBER_LISTINGS):
+            return False
+        body = function.body
+        if ast.get_docstring(function) is not None:
+            body = body[1:]
+        return len(body) == 1 and isinstance(body[0], ast.Return) and not any(
+            isinstance(node, (ast.NamedExpr, ast.Lambda)) or self._function(node) is not None
+            or isinstance(node, ast.Call) and (
+                not self._only_reads(node) or isinstance(node.func, ast.Attribute) and node.func.attr in GROWS)
+            for node in ast.walk(body[0]))
 
     def _lambda(self, node: ast.AST) -> ast.Lambda | None:
         """The lambda `node` is, or the one a name stands for that is bound once and given only that."""
