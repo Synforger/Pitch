@@ -2897,9 +2897,15 @@ What each changed file is held to:
 | `copies` | text of a document of an area other than the one the file is in and those around it, as a file handed to people is compared. Compared only where the session has read something that would count |
 | `secret` | a key value found by the key scan (nothing is told where that scan is not installed with the guard), except in a `secrets/` folder, a `.env` file or a file git ignores |
 
+Whose a changed file is, where the guard did not hand it over as a destination, goes by when it changed and
+where the calls then running were (their repository, `cd` targets, handed places and work folder, kept in
+`<session>.seen`; for a call still running, its `expect` record). Only in another session's call there: theirs,
+not told. In one of theirs there and one of this session's: told with `another session was working here too`,
+and not listed. Else this session's. A destination the guard handed over is told and listed as before.
+
 The session is told once of each content of a file, in one notice, a line a file: a tag for each kind at
 its head (`[place]`, `[names]`, `[copies]`, `[secret]`), the path and the lines, never the word, the text,
-the value or an area's name. A file another session's call wrote is not told. A look
+the value or an area's name. A look
 that runs out of time says so, and the next call looks at the files it left.
 
 **Left outside.** A file told as `[place]` is listed (`left_outside.py`, under the marks folder, which no
@@ -2919,10 +2925,13 @@ What this look does not see:
 - in a repository, a file git ignores that the guard did not name, and a commit already pushed when the
   look runs;
 - a folder too large to walk in the time given (said once), outside a repository;
-- a file a command left running wrote while another session working in that folder ran a call;
 - text of a document the session did not read (pasted by the operator, fetched from a service): it is not
   compared here, and is judged where it leaves;
-- a listed file that is renamed or copied to a place that is no wrong place: the list is by path.
+- a listed file that is renamed or copied to a place that is no wrong place: the list is by path;
+- a file the guard did not hand over, changed while this session and another at that place both ran a call: it
+  is told and not listed, so it is committed and handed on; one changed only during another session's call there
+  is not told at all, though a command this session left running may have written it;
+- where another session's running call `cd`s to, until it ends.
 
 
 #### A message to another session

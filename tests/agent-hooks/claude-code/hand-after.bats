@@ -243,6 +243,101 @@ PY
     unlisted "${PUBLIC}/theirs.md"
 }
 
+# another <call id> <folder> — a call of the session s2, standing in the folder, that holds what was written since
+# the last `began`; its own work folder is apart from all of this, as a child tab's is.
+another() {
+    mkdir -p "${H}/elsewhere"
+    GUARD_WORK_FOLDER="${H}/elsewhere" SESSION=s2 EXTRA_MS=5000 after "$1" Bash "$2"
+}
+
+@test "hand-after: a file another session wrote where its call stood is not the reader's, though the reader comes later" {
+    read_in "${ACME}/received/notes.md"
+    began
+    after toolu_1 Bash "${ORG}"
+    began
+    printf '%s\n' "${PARAPHRASE}" > "${PUBLIC}/child.md"
+    another toolu_2 "${PUBLIC}"
+    sleep 1
+    began
+    after toolu_3 Bash "${PUBLIC}"
+    passed
+    unlisted "${PUBLIC}/child.md"
+}
+
+@test "hand-after: a file written while both sessions ran a call there is told with a word and not listed" {
+    read_in "${ACME}/received/notes.md"
+    began
+    after toolu_1 Bash "${ORG}"
+    began
+    printf '%s\n' "${PARAPHRASE}" > "${PUBLIC}/child.md"
+    another toolu_2 "${PUBLIC}"
+    after toolu_3 Bash "${PUBLIC}"
+    reported
+    told_of "${PUBLIC}/child.md" place
+    [[ "${output}" == *"another session was working here too"* ]]
+    [[ "${output}" != *"listed as left outside"* ]]
+    unlisted "${PUBLIC}/child.md"
+}
+
+@test "hand-after: the same while the other session's call has not ended, known by where its last call stood" {
+    read_in "${ACME}/received/notes.md"
+    began
+    another toolu_0 "${PUBLIC}"
+    # that call is long over, before anything this session's look reaches back to
+    sleep 1.5
+    began
+    after toolu_1 Bash "${ORG}"
+    began
+    SESSION=s2 expects toolu_2 "[]" ""
+    printf '%s\n' "${PARAPHRASE}" > "${PUBLIC}/child.md"
+    after toolu_3 Bash "${PUBLIC}"
+    reported
+    [[ "${output}" == *"another session was working here too"* ]]
+    unlisted "${PUBLIC}/child.md"
+}
+
+@test "hand-after: and known by the place the running call was let write" {
+    read_in "${ACME}/received/notes.md"
+    began
+    after toolu_1 Bash "${ORG}"
+    began
+    SESSION=s2 expects toolu_2 "[[\"${PUBLIC}/child.md\", false]]" ""
+    printf '%s\n' "${PARAPHRASE}" > "${PUBLIC}/child.md"
+    after toolu_3 Bash "${PUBLIC}"
+    reported
+    [[ "${output}" == *"another session was working here too"* ]]
+    unlisted "${PUBLIC}/child.md"
+}
+
+@test "hand-after: what a command left running wrote is told and listed, with another session at work elsewhere" {
+    read_in "${ACME}/received/notes.md"
+    mkdir -p "${H}/apart"
+    began
+    after toolu_1 Bash "${PUBLIC}"
+    sleep 1.5
+    began
+    printf '%s\n' "${PARAPHRASE}" > "${PUBLIC}/later.md"
+    another toolu_2 "${H}/apart"
+    sleep 1.5
+    began
+    after toolu_3 Bash "${PUBLIC}"
+    reported
+    [[ "${output}" != *"was working here too"* ]]
+    listed "${PUBLIC}/later.md"
+}
+
+@test "hand-after: a destination the guard handed over is listed, though another session works in the repository" {
+    read_in "${ACME}/received/notes.md"
+    began
+    printf '%s\n' "${PARAPHRASE}" > "${PUBLIC}/a.md"
+    another toolu_2 "${PUBLIC}"
+    expects toolu_3 "[[\"${PUBLIC}/a.md\", false]]" "acme company"
+    after toolu_3 Bash "${PUBLIC}"
+    reported
+    [[ "${output}" != *"was working here too"* ]]
+    listed "${PUBLIC}/a.md"
+}
+
 @test "hand-after: a listed file another session's call changes is no longer the writer's own" {
     read_in "${ACME}/received/notes.md"
     began
