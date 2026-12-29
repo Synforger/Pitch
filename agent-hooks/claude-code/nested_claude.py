@@ -15,9 +15,11 @@ test calls them directly. `area-guard.py` reads the command line into words and 
 
 from __future__ import annotations
 
+import ast
 import json
 import os
 import re
+import shlex
 from pathlib import Path
 
 import guard_registration
@@ -94,6 +96,118 @@ def session_started_by(words: list[str], launchers: frozenset[str] = frozenset()
     if words[0] in launchers or os.path.basename(words[0]) in launchers:
         return words[0]
     return None
+
+
+#: The calls whose first argument is the list of words a command is.
+_TAKE_A_LIST = frozenset(f"subprocess.{name}" for name in ("run", "Popen", "call", "check_call", "check_output"))
+#: The calls of asyncio that run a command: its words one by one, or one string a shell runs.
+_TAKE_WORDS = "asyncio.create_subprocess_exec"
+_TAKE_A_STRING = "asyncio.create_subprocess_shell"
+#: A word of a command line the code does not hold.
+_UNHELD = "_"
+
+
+def python_command_lines(code: str) -> list[str]:
+    """The command lines Python code runs in the spellings the guard's reading of code
+    (code_writes.python.commands_run) does not put together, for the judgement of what starts a session: asyncio's
+    calls, a list of words added up (`+`, `+=`, `append`, `extend`), a program asked of `shutil.which`, and this
+    Python (`sys.executable`) running a file. A name is read as what the lines above it gave it. Code that does not
+    parse runs nothing it can tell."""
+    try:
+        tree = ast.parse(code)
+    except (SyntaxError, ValueError):
+        return []
+    reader = _Commands()
+    nodes = [node for node in ast.walk(tree) if hasattr(node, "lineno")]
+    for node in sorted(nodes, key=lambda node: (node.lineno, node.col_offset)):
+        reader.read(node)
+    return reader.lines
+
+
+class _Commands:
+    """What the lines of one file of Python give its names, and the command lines its calls run."""
+
+    def __init__(self) -> None:
+        self.lines: list[str] = []
+        self._imported: dict[str, str] = {}         # a name an import binds -> what it names
+        self._values: dict[str, str | list[str]] = {}
+
+    def read(self, node: ast.AST) -> None:
+        if isinstance(node, ast.Import):
+            self._imported.update({alias.asname: alias.name for alias in node.names if alias.asname})
+        elif isinstance(node, ast.ImportFrom):
+            self._imported.update({alias.asname or alias.name: f"{node.module}.{alias.name}" for alias in node.names})
+        elif isinstance(node, ast.Assign):
+            for target in node.targets:
+                if isinstance(target, ast.Name):
+                    self._give(target.id, self._words(node.value) or self._word(node.value))
+        elif isinstance(node, ast.AugAssign) and isinstance(node.op, ast.Add) and isinstance(node.target, ast.Name):
+            self._add(node.target.id, self._words(node.value))
+        elif isinstance(node, ast.Call):
+            self._call(node)
+
+    def _give(self, name: str, value: str | list[str] | None) -> None:
+        if value is None:
+            self._values.pop(name, None)
+        else:
+            self._values[name] = value
+
+    def _add(self, name: str, words: list[str] | None) -> None:
+        if isinstance(held := self._values.get(name), list):
+            self._values[name] = [*held, *(words or [_UNHELD])]
+
+    def _call(self, call: ast.Call) -> None:
+        func = call.func
+        if isinstance(func, ast.Attribute) and isinstance(func.value, ast.Name) and call.args:
+            if func.attr == "append":
+                self._add(func.value.id, [self._word(call.args[0]) or _UNHELD])
+            elif func.attr == "extend":
+                self._add(func.value.id, self._words(call.args[0]))
+        name = self._dotted(func)
+        if name in _TAKE_A_LIST:
+            given = call.args[0] if call.args else next((k.value for k in call.keywords if k.arg == "args"), None)
+            self._run(self._words(given))
+        elif name == _TAKE_WORDS:
+            self._run([word for arg in call.args for word in self._spread(arg)])
+        elif name == _TAKE_A_STRING and call.args and (line := self._word(call.args[0])):
+            self.lines.append(line)
+
+    def _run(self, words: list[str] | None) -> None:
+        if words and words[0] != _UNHELD:
+            self.lines.append(shlex.join(words))
+
+    def _dotted(self, node: ast.AST) -> str:
+        if isinstance(node, ast.Name):
+            return self._imported.get(node.id, node.id)
+        if isinstance(node, ast.Attribute) and (base := self._dotted(node.value)):
+            return f"{base}.{node.attr}"
+        return ""
+
+    def _word(self, node: ast.AST | None) -> str | None:
+        """The one word a piece of code stands for, or None when the code does not hold it."""
+        if isinstance(node, ast.Constant):
+            return node.value if isinstance(node.value, str) else None
+        if isinstance(node, ast.Name) and isinstance(held := self._values.get(node.id), str):
+            return held
+        if isinstance(node, ast.Call) and node.args and self._dotted(node.func) in ("shutil.which", "str"):
+            return self._word(node.args[0])
+        return "python3" if self._dotted(node) == "sys.executable" else None
+
+    def _words(self, node: ast.AST | None) -> list[str] | None:
+        """The list of words a piece of code stands for, or None when it is no list this reads."""
+        if isinstance(node, (ast.List, ast.Tuple)):
+            return [word for each in node.elts for word in self._spread(each)]
+        if isinstance(node, ast.BinOp) and isinstance(node.op, ast.Add):
+            left = self._words(node.left)
+            return None if left is None else [*left, *(self._words(node.right) or [_UNHELD])]
+        held = self._values.get(node.id) if isinstance(node, ast.Name) else None
+        return list(held) if isinstance(held, list) else None
+
+    def _spread(self, node: ast.AST) -> list[str]:
+        """The words one element of a list or one argument stands for."""
+        if isinstance(node, ast.Starred):
+            return self._words(node.value) or [_UNHELD]
+        return [self._word(node) or _UNHELD]
 
 
 def only_looks_up(words: list[str]) -> bool:

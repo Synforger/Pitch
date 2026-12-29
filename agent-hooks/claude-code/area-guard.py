@@ -8318,7 +8318,16 @@ def started_claude(command: str, cwd: str, depth: int = 0) -> str | None:
     (`$BIN -p`, a list the code puts together) is not read. The reading is that of `started_by`."""
     return started_by(command, cwd,
                       lambda words: nested_claude.session_started_by(words, agent_launchers()),
-                      trusted=True, skip=nested_claude.only_looks_up, depth=depth)
+                      trusted=True, skip=nested_claude.only_looks_up, lines_of=session_command_lines, depth=depth)
+
+
+def session_command_lines(program: str, code: str) -> list[str]:
+    """code_command_lines, and for Python the command lines it puts together in the other ways a session is started
+    (nested_claude.python_command_lines)."""
+    lines = code_command_lines(program, code)
+    if calls.language_of(program) != "python":
+        return lines
+    return [*lines, *(line for line in nested_claude.python_command_lines(code) if line not in lines)]
 
 
 def started_remote_run(command: str, cwd: str) -> str | None:
@@ -8327,14 +8336,17 @@ def started_remote_run(command: str, cwd: str) -> str | None:
 
 
 def started_by(command: str, cwd: str, starts: Callable[[list[str]], str | None], *, trusted: bool = False,
-               skip: Callable[[list[str]], bool] = lambda words: False, depth: int = 0) -> str | None:
+               skip: Callable[[list[str]], bool] = lambda words: False,
+               lines_of: Callable[[str, str], list[str]] | None = None, depth: int = 0) -> str | None:
     """What of a Bash command `starts` (it is given a simple command's words, from its program on, and says what
     the command starts, or None), spelled as the command spells it, or None. `skip` says a simple command is no
     start as it is written. With `trusted`, a script of an agent's tools that the guard's settings list is not read.
     Every simple command is read past what runs it, inside command substitutions,
     `-c` strings, `eval` and `trap`, and in the command lines a command hands on as text (`ssh`, `tmux
     send-keys`, ...); a shell script it runs from a file and the command lines the code written into the
-    command runs (`subprocess.run(["claude", ...])`, `os.system`) are held to the same."""
+    command runs (`subprocess.run(["claude", ...])`, `os.system`; `lines_of` says which those are) are held to
+    the same."""
+    lines_of = lines_of or code_command_lines
     exempt = set()
     for source, here in ran_scripts_with_arguments(command, cwd) if depth < NESTED else []:
         if trusted and source.file is not None and not source.written_by_command \
@@ -8343,15 +8355,15 @@ def started_by(command: str, cwd: str, starts: Callable[[list[str]], str | None]
             exempt.add((source.program, source.text, here))
             continue
         lines = ["\n".join(line for line in source.text.splitlines() if not line.lstrip().startswith("#"))] \
-            if SHELL_CODE.fullmatch(source.program) else code_command_lines(source.program, source.text)
+            if SHELL_CODE.fullmatch(source.program) else lines_of(source.program, source.text)
         for line in lines:
-            if found := started_by(line, here, starts, trusted=trusted, skip=skip, depth=depth + 1):
+            if found := started_by(line, here, starts, trusted=trusted, skip=skip, lines_of=lines_of, depth=depth + 1):
                 return f"{found}, in a script the command runs"
     for program, code, here in handed_code(command, cwd) if depth < NESTED else []:
         if (program, code, here) in exempt:
             continue
-        for line in code_command_lines(program, code):
-            if found := started_by(line, here, starts, trusted=trusted, skip=skip, depth=depth + 1):
+        for line in lines_of(program, code):
+            if found := started_by(line, here, starts, trusted=trusted, skip=skip, lines_of=lines_of, depth=depth + 1):
                 return f"{found}, in code the command runs"
     line = in_run_order(heredoc_bodies_as_words(shell_heredocs_as_code(command)))
     for words, _, _, _ in read_steps(line, written=command, rough_line=command):
@@ -8365,7 +8377,7 @@ def started_by(command: str, cwd: str, starts: Callable[[list[str]], str | None]
         if SHELL_CODE.fullmatch(tool):
             lines = [*lines, *code_options.first_code(tool, rest[1:])]
         for handed in [*lines, *credentials.handed_lines(rest)] if depth < NESTED else []:
-            if found := started_by(handed, cwd, starts, trusted=trusted, skip=skip, depth=depth + 1):
+            if found := started_by(handed, cwd, starts, trusted=trusted, skip=skip, lines_of=lines_of, depth=depth + 1):
                 return found
     return None
 
