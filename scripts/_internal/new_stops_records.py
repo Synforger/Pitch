@@ -25,7 +25,6 @@ UNMARKED = "unmarked"
 SECONDS_PER_DAY = 86400
 RECORD_SUFFIX = ".jsonl"
 #: Where, in the folder of marks, the guard keeps each session's work folder (`<session>.work`, call_records.py).
-CALLS_FOLDER = "area-writes"
 WORK_FOLDER_SUFFIX = ".work"
 
 
@@ -59,7 +58,7 @@ def marked_sessions() -> set[str]:
 
 def work_folder_of(session: str) -> str | None:
     """The work folder the guard kept for a session, or None when it kept none."""
-    kept = guard_places.marks_folder() / CALLS_FOLDER / f"{session}{WORK_FOLDER_SUFFIX}"
+    kept = guard_places.marks_folder() / f"{session}{WORK_FOLDER_SUFFIX}"
     try:
         return kept.read_text(encoding="utf-8").strip() or None
     except OSError:

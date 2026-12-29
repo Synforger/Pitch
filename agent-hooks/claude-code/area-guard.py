@@ -159,6 +159,7 @@ from fresh_folders import FRESH_FOLDER_NAME, leaves_fresh_folder  # noqa: E402
 import force_push  # noqa: E402
 import git_settings_files  # noqa: E402
 import given_variables  # noqa: E402
+import glob_starts  # noqa: E402
 import guard_places  # noqa: E402
 import ide_attachments  # noqa: E402
 import listed_names  # noqa: E402
@@ -1857,16 +1858,25 @@ def overflows(pattern: str) -> bool:
 
 def globs_past_looking(command: str, cwd: str) -> list[tuple[str, Path]]:
     """Each glob that matches more files than are looked at (GLOB_MATCHES), of those a command
-    names and those its Python code globs by (walked_reads), with the folder it starts in
-    (code_walks.fixed_front)."""
-    named = [(name, real(code_walks.fixed_front(name))) for name in names_of(command, cwd) if overflows(name)]
+    names and those its Python code globs by (walked_reads), once with each folder it reads under
+    (read_under)."""
+    named = [(name, start) for name in names_of(command, cwd) if overflows(name)
+             for start in read_under(name, real(code_walks.fixed_front(name)))]
     return [*named, *walked_reads(command, cwd).overflowing]
 
 
+def read_under(pattern: str, front: Path) -> list[Path]:
+    """What an absolute glob that matches more files than are looked at reads under: the folders its names
+    match and what the links among them lead to (glob_starts), or `front`, the folder it starts in, where
+    they cannot be told."""
+    found = glob_starts.starts(pattern)
+    return [front] if found is None else [resolved(Path(path)) for path in found]
+
+
 def overflowing_globs(command: str, cwd: str) -> list[tuple[Path, list[str]]]:
-    """The folder each of those globs starts in, shaped as recursive_reads gives folders: what lies
+    """The folders those globs read under, shaped as recursive_reads gives folders: what lies
     past the files looked at is read too, so for the areas and the conversation records everything
-    under that folder counts. The files closed to every session are compared with the glob itself
+    under them counts. The files closed to every session are compared with the glob itself
     (command_reaches_closed)."""
     return [(front, []) for front in dict.fromkeys(front for _, front in globs_past_looking(command, cwd))]
 
@@ -1874,8 +1884,8 @@ def overflowing_globs(command: str, cwd: str) -> list[tuple[Path, list[str]]]:
 def record_areas(tool: str, args: dict, cwd: str) -> set[str]:
     """The areas the sessions read inside whose conversation records this call reads (records):
     a record named, or matched by a glob of the code (walked_reads), or every record under a folder
-    read recursively (recursive_reads, walked_reads) or under the start of a glob that matches too
-    much to look at (overflowing_globs)."""
+    read recursively (recursive_reads, walked_reads) or under what a glob that matches too much to
+    look at reads under (overflowing_globs)."""
     homes = {Path.home(), real(Path.home())}
     files: list[Path] = []
     folders: list[Path] = []
@@ -3420,6 +3430,19 @@ def deployed_program(source: calls.Source) -> bool:
     return source.file is not None and not source.written_by_command and deployed_file(source.file)
 
 
+#: The guard's own programs that only read the places their arguments name, by their path in the clone.
+READS_ITS_ARGUMENTS = ("scanners/corpus/corpus-scan.py",)
+
+
+def reads_its_arguments(source: calls.Source, command: str) -> bool:
+    """Whether a file of code the line `command` runs is one of READS_ITS_ARGUMENTS as the deployment placed it
+    (deployed_program). What such a program writes is its own tables, which the environment places: on a line
+    that sets a variable it is not one."""
+    return deployed_program(source) and any(
+        real(source.file) == clone / name for clone in deployed_clones(str(Path.home())) for name in READS_ITS_ARGUMENTS
+    ) and not given_variables.sets_one(command)
+
+
 def committed_script_named(source: calls.Source, names: tuple[str, ...]) -> bool:
     """Whether a file of code a command runs is one of `names` of an agent's tools as that agent committed it
     (agent_tooling), and one the guard's settings list (trusted_scripts): the agent commits to its own master, so
@@ -3699,7 +3722,8 @@ def script_argument_orders(command: str, cwd: str, transcript: str | None, marks
     so does the code of another interpreter that uses its arguments and spells a call that writes. A
     command that hands no such word is read as it always was. `refuses` (a path -> bool) names more
     places a word may name to have the script read so: where a session that has read inside an area
-    may not write. With `deployed_code` False, one of the guard's own programs as its deployment placed
+    may not write. A program that only reads the places its arguments name (reads_its_arguments), run
+    by the line itself, is not asked about those. With `deployed_code` False, one of the guard's own programs as its deployment placed
     it (deployed_program) is not read; with `plain_guesses` False, the guess that a script writes every
     word takes only a word that holds a `/` or names something there now, not a number or an option;
     `fresh_temporary`, `printed_paths` and `put` are handed to named_with_folders; with `put`, only what is
@@ -3713,11 +3737,12 @@ def script_argument_orders(command: str, cwd: str, transcript: str | None, marks
         target = os.path.join(here, os.path.expanduser(word))
         return real(target), Path(os.path.normpath(target))
 
-    def guarded(word: str, here: str, clone_counts: bool) -> bool:
+    def guarded(word: str, here: str, clone_counts: bool, only_read: bool) -> bool:
         resolved, written = spelled(word, here)
         what = kept(resolved, transcript, marks)
         return bool((what and (clone_counts or what[1] != CLONE_WHY)) or holds_transcripts(resolved, RECORDS)
-                    or holds_transcripts(written, RECORDS) or (refuses is not None and refuses(resolved)))
+                    or holds_transcripts(written, RECORDS)
+                    or (refuses is not None and not only_read and refuses(resolved)))
 
     def writes_all(words: tuple[str, ...], here: str) -> None:
         for word in calls.arguments.candidates(words):
@@ -3734,7 +3759,8 @@ def script_argument_orders(command: str, cwd: str, transcript: str | None, marks
         own = deployed_program(source)
         if own and not deployed_code:
             continue
-        if not any(guarded(word, here, not own) for word in calls.arguments.candidates(words)):
+        only_read = own and depth == 0 and reads_its_arguments(source, command)
+        if not any(guarded(word, here, not own, only_read) for word in calls.arguments.candidates(words)):
             continue
         if SHELL_CODE.fullmatch(source.program):
             texts, unreadable = calls.arguments.shell_variants(source)
@@ -3954,8 +3980,8 @@ def bash_marks(command: str, cwd: str, areas) -> list[Path]:
     """What a Bash command reads from: its folder always, the area paths it names unless
     it only checks them or only moves them within their areas (moves_within_areas), the files the
     globs of its Python code match (walked_reads), and each folder it reads every file under -- a
-    recursive read, a walk of its Python code, the start of a glob that matches too much to look at
-    (overflowing_globs) -- with the roots of the areas inside it."""
+    recursive read, a walk of its Python code, what a glob that matches too much to look at reads
+    under (overflowing_globs) -- with the roots of the areas inside it."""
     only_written = path_only(command) or moves_within_areas(command, cwd, areas)
     named = [] if only_written else mentioned_paths(command, areas, cwd)
     walked = walked_reads(command, cwd)
@@ -4725,7 +4751,7 @@ UNDER_HOME = re.compile(r"(?:~|\$HOME|\$\{HOME\})/+(?!\.\.?(?:/|\s|$))(?=[^/\s])
 class WalkedReads(NamedTuple):
     """What the Python code a command runs reads by walking and globbing: the folders it reads every
     file under, shaped as recursive_reads gives them (nothing left out), the files its globs match,
-    and the globs that match more than are looked at, each with the folder it starts in."""
+    and the globs that match more than are looked at, once with each folder they read under."""
 
     folders: tuple[tuple[Path, list[str]], ...]
     files: tuple[Path, ...]
@@ -4768,10 +4794,10 @@ def walked_reads(command: str, cwd: str) -> WalkedReads:
             folders += [] if walk.complete else [path for path in matched if os.path.isdir(path)]
             front = code_walks.fixed_front(pattern)
             if overflows(spelled) and not left_out(front, source):
-                overflowing.append((spelled, real(front, here)))
+                overflowing += [(spelled, start) for start in read_under(spelled, real(front, here))]
         if walk.follows:
-            # The start of a glob past what is looked at is read as it was, for what its links lead to.
-            started = [front for _, front in overflowing[overflowing_before:]]
+            # What a glob past what is looked at reads under is read as it was, for what its links lead to.
+            started = [start for _, start in overflowing[overflowing_before:] if start.is_dir()]
             folders += [real(each) for folder in [*folders[before:], *started]
                         for each in followed_links.targets(folder)]
     return WalkedReads(tuple((folder, []) for folder in dict.fromkeys(folders)), tuple(dict.fromkeys(files)),

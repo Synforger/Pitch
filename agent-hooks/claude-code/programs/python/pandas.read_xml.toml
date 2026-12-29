@@ -1,0 +1,7 @@
+# pandas.read_xml: reads a table from an XML file; a stylesheet is a program it runs, which may write files
+call = "pandas.read_xml"
+
+[[reads]]
+reads_file = true
+only = true
+writes_with = ["stylesheet"]

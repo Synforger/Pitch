@@ -1,0 +1,8 @@
+# tarfile.open: opens an archive, to write it when its mode says so
+call = "tarfile.open"
+
+[[writes]]
+opens = true
+keyword = "name"
+splat_writes = true
+mode_ends = [":", "|"]

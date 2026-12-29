@@ -60,6 +60,13 @@ def sets_any(command: str, names: frozenset[str]) -> bool:
 
 
 @functools.lru_cache(maxsize=None)
+def sets_one(command: str) -> bool:
+    """Whether a command line sets a variable of any name, anywhere `gives_variables` looks, or runs what the
+    reading of assignments cannot follow: then where a program keeps what it writes may be the line's to say."""
+    return any(step.kind in ("opaque", "set") for step in steps(command)) or HIDDEN_ASSIGNMENT.search(command) is not None
+
+
+@functools.lru_cache(maxsize=None)
 def startup_files(command: str) -> tuple[str | None, ...]:
     """The file each BASH_ENV and ENV a command line sets, anywhere `gives_variables` looks, names, as the line
     spells it (`$HOME` and `~/` written out as the home folder). None for one the line does not spell out: a name an

@@ -1,0 +1,5 @@
+# pd.read_hdf: reads a table from an HDF5 file, which may hold pickles that run code as they are read
+call = "pd.read_hdf"
+
+[[reads]]
+reads_file = true

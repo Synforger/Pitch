@@ -1,0 +1,5 @@
+# io.TextIOWrapper: wraps a stream in memory; what writes the stream's file is the call that opened it
+call = "io.TextIOWrapper"
+
+[[reads]]
+only = true

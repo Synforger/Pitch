@@ -1,5 +1,6 @@
-# pptx.Presentation: reads what a file holds, or starts a program that may be handed files
+# pptx.Presentation: reads what a file holds
 call = "pptx.Presentation"
 
 [[reads]]
 reads_file = true
+only = true

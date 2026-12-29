@@ -690,3 +690,65 @@ places.look(str(Path.home()) + "/.ssh/id_rsa")'
     bash_in "${H}" "python3 ${G}/agent-hooks/tables.py"
     denied && [[ "${output}" == *"how the operator signs in"* ]]
 }
+
+# The scan of private documents opens what its arguments name and writes only its own tables
+# (READS_ITS_ARGUMENTS), so a session held to one client asks it about a folder it may not write.
+two_clients_and_the_scan() {
+    A="${H}/org/clients/a"
+    B="${H}/org/clients/b"
+    SCAN=scanners/corpus/corpus-scan.py
+    printf 'company ~/org\na ~/org/clients/a\nb ~/org/clients/b\n' > "${GUARD_CONFIG_DIR}/areas.txt"
+    mkdir -p "${A}" "${B}"
+    printf 'x\n' > "${B}/m.md"
+    deploy "${SCAN}" "$(cat "${GUARD_ROOT}/${SCAN}")"
+    agent Read file_path "${B}/m.md"
+    passed
+}
+
+# held <command> — the call is refused as a write of what lies in client a.
+held() {
+    bash_in "${H}" "$1"
+    { denied && [[ "${output}" == *"cannot write ${A}"* ]]; } || { echo "not held: $1: ${output}"; return 1; }
+}
+
+@test "guard clone: the deployed scan of private documents is asked about a folder the session may not write" {
+    two_clients_and_the_scan
+    local c
+    for c in "python3 ${G}/${SCAN} --where --repo ${A}" "python3 ${G}/${SCAN} --where ${A}" \
+             "cd ${G} && python3 ${SCAN} --where --repo=${A}"; do
+        bash_in "${H}" "${c}"
+        passed || { echo "refused: ${c}: ${output}"; return 1; }
+    done
+}
+
+@test "guard clone: ... and is held where a variable before it says where its tables go" {
+    two_clients_and_the_scan
+    held "GUARD_CORPUS_CACHE=${A} python3 ${G}/${SCAN} --where --repo ${A}"
+    held "env GUARD_CORPUS_CACHE=${A} python3 ${G}/${SCAN} --where --repo ${A}"
+}
+
+@test "guard clone: ... and is held where the line moves its home, or writes there itself" {
+    two_clients_and_the_scan
+    held "export HOME=${A}; python3 ${G}/${SCAN} --where --repo ${A}"
+    held "python3 ${G}/${SCAN} --where --repo ${A} > ${A}/out.txt"
+}
+
+@test "guard clone: ... and is held as other code: a copy of it, another program of the clone, a script that runs it" {
+    two_clients_and_the_scan
+    mkdir -p "${OTHER}/scanners/corpus"
+    cp "${G}/${SCAN}" "${OTHER}/${SCAN}"
+    bash_in "${H}" "python3 ${OTHER}/${SCAN} --where --repo ${A}"
+    denied
+    deploy scanners/corpus/other.py 'import sys
+open(sys.argv[1], "w")'
+    held "python3 ${G}/scanners/corpus/other.py ${A}/x"
+    printf 'export GUARD_CORPUS_CACHE="$1"\npython3 %s --where --repo "$1"\n' "${G}/${SCAN}" > "${OTHER}/run.sh"
+    held "bash ${OTHER}/run.sh ${A}"
+}
+
+@test "guard clone: ... and is held once it is changed by hand in the clone" {
+    two_clients_and_the_scan
+    printf '\n# changed\n' >> "${G}/${SCAN}"
+    bash_in "${H}" "python3 ${G}/${SCAN} --where --repo ${A}"
+    denied
+}

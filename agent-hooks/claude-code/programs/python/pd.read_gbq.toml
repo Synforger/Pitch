@@ -1,0 +1,5 @@
+# pd.read_gbq: runs a statement on BigQuery, which may write it
+call = "pd.read_gbq"
+
+[[reads]]
+reads_file = true

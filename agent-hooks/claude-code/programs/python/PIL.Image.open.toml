@@ -1,0 +1,6 @@
+# PIL.Image.open: reads what a file holds
+call = "PIL.Image.open"
+
+[[reads]]
+reads_file = true
+only = true

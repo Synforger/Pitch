@@ -1,0 +1,6 @@
+# sf.info: reads what a file holds
+call = "sf.info"
+
+[[reads]]
+reads_file = true
+only = true

@@ -1202,8 +1202,13 @@ step earlier, before each tool call, from the same `areas.txt`:
   read: what an installed package walks, and code of another language.
 
   A glob names the first 64 files it matches; one that matches more, in a command or
-  in code, also reads everything under the folder it starts in (`~/a` for
-  `~/a/*/*.md`). A pattern globbed from the home folder in code
+  in code, also reads everything under the folders its names match, followed on the
+  disk one level after another as long as there are 64 of them or fewer
+  (`~/.claude/projects/-a` for `~/.claude*/projects/*a/*.jsonl`), and what the
+  symlinks it matches lead to. Where its names cannot be followed so (`**`, `..`, a
+  `[…]` or another sign of a shell's patterns, more than 20,000 entries or 64
+  symlinks on its way), it reads everything under the folder before its first glob
+  character (`~`). A pattern globbed from the home folder in code
   (`Path.home().glob("*/a.md")`) is such a glob.
 
   A session connected to an editor is handed files with no tool call: the lines the
@@ -1298,7 +1303,19 @@ step earlier, before each tool call, from the same `areas.txt`:
   that write it, the destination of a rename) or a call the guard does not
   know (`shutil.copy`, a library's `save`), following a name
   back to the values it was given: a path handed to `os.path.relpath`, a
-  string's or a set's methods (`isdigit`, `isdisjoint`, `union`), `print` or an `open` that reads is text. A call that runs a
+  string's or a set's methods (`isdigit`, `isdisjoint`, `union`), `print` or an `open` that reads is text. The program
+  table (`agent-hooks/claude-code/programs/python/`) narrows what else counts: `zipfile.ZipFile`,
+  `tarfile.open` and `wave.open` are read as `open` is, by their mode (handed `*args`
+  or `**kwargs`, they count as writing); a call it marks as only reading
+  (`pandas.read_*`, `openpyxl.load_workbook`, `PIL.Image.open`, `numpy.load`
+  without `mmap_mode` or `allow_pickle`, `io.TextIOWrapper`; not `read_pickle`,
+  `read_hdf`, `read_sql*`, `read_gbq` or `read_xml` with a `stylesheet`, which may run code or
+  write) names no file it writes, and neither does
+  the name an archive is asked for one of its members by (`getinfo`, `getmember`,
+  `extractfile`), while what is saved back (`wb.save(p)`) is written. An archive
+  opened into a folder (`extractall`, `extract`, `shutil.unpack_archive`) writes
+  that folder, and the current one when it is handed none or one the code does not
+  spell. A call that runs a
   command (`subprocess.run`, `os.system`) counts what it is handed, as a program
   the guard does not know may write any path it is given, but for the program
   itself (the first word of a list) and the variables it sets (`env=`); its
@@ -2078,7 +2095,10 @@ step earlier, before each tool call, from the same `areas.txt`:
   - a Node, Ruby, Perl or PHP file that takes its arguments (`process.argv`,
     `ARGV`, `$ARGV`, `$argv`) and spells a call that writes or runs a program.
 
-  A script that only reads the word, or writes somewhere else, passes. What
+  A script that only reads the word, or writes somewhere else, passes. So does
+  the guard's own scan of private documents (`corpus-scan.py --where`), as its
+  deployment placed it, asked about a folder the session may not write, on a
+  line that sets no variable: it writes only its own tables. What
   stays outside: a script in another language, a word passed on through an
   environment variable or a file, and a path the script builds from the word.
   The commands in the branches of a `case`, a `for` or an `if` are read as the
@@ -2400,7 +2420,7 @@ too. Reading, listing and opening what is there pass, and so does copying or
 moving it out; this setting changes nothing about `rm`.
 
 Code may hand a name to a call the guard does not know, which may read the file
-or save one (`pandas.read_excel`, a document's `save`). Such a call passes where
+or save one (a reader the table does not list, a document's `save`). Such a call passes where
 the named file or folder is there, and is refused where it is not: a new name is
 taken for something put there.
 
@@ -2610,7 +2630,27 @@ session read (`scanners/destinations/send-scan.py`, which any other entry point 
   information dictionary (title, author, subject, keywords and what an
   application adds), its XMP metadata, the titles of its outline and where its
   links lead, read with `pdfinfo` and `pdftohtml`; a part of these that cannot
-  be read counts as unread, and the rest is still judged. A file
+  be read counts as unread, and the rest is still judged. A `.zip` is opened in memory, nothing written to
+  disk, and each file in it is read as it would be alone, with the names and
+  comments in the zip; a zip inside it is opened too. Text in it that is not
+  UTF-8 is read as cp932 as well. The `.DS_Store` and `._` files macOS adds are
+  read for the strings they keep (names of files, also of ones gone, Finder
+  comments, where a download came from), as UTF-8 and as UTF-16BE. What can be
+  read of a zip is judged, and a file in it that gives no text counts as unread,
+  as does a folder entry (a name ending in `/`) that holds bytes: a refusal
+  names the first three. A zip whose files are all read and hold nothing refused
+  passes from a session that has read inside an area too, as a text file does.
+  A zip counts as unscanned as a whole past a limit: zips
+  nested more than 2 deep, more than 2000 files, more than 64 MB once opened,
+  more than 8 MB of text, or more than 60s of reading (a PDF gets what is left
+  of it, and what was read in time is still judged). It does too when a byte of
+  it, or of a zip inside it, belongs to no part of the zip's structure (bytes
+  before, between or after its entries and records, an entry the central
+  directory does not name, bytes after the deflate stream of an entry); its files
+  are still judged. The extra fields of its entries that hold more than times,
+  ids and sizes are read for their strings. A `.zip` that does not open as a zip,
+  inside another or alone, counts as unread, and what reads as text in it is
+  judged. A file
   whose text cannot be taken out (over 8 MB, or not text, like an image)
   cannot be scanned: it is refused once the session has read inside an area,
   or when the file itself sits inside one, and passes otherwise.
@@ -2788,7 +2828,10 @@ file:~/outbox/acme/*             client-a   copies     # the recipient named
 A file tool's write there is judged before it is made, and a file another call
 changed there is judged after it (`handed.py`), which reports it and leaves it
 where it is. Such a file gets the area's word list and not the private-document
-scan, unless its line ends with `copies`.
+scan, unless its line ends with `copies`. What can be read of a file is judged, a
+zip file by file, and what should give text and does not is reported, a `.zip`
+that does not open as one among it; a file with no words to take out (an image, a
+disk image), alone or in a zip, passes.
 
 **`copies`** holds the file to the private documents and the identifier shapes
 too. The line's area is who the file is handed to: that area's text and that of
@@ -2810,10 +2853,14 @@ holds is refused until the line is fixed. Under such a line:
   has it judged again, which says nothing unless it holds a hit. A file carrying
   a download's quarantine mark is judged too, so another area's document moved
   straight from the downloads is seen
-- a file with no text to take out (an archive, a disk image) is refused,
-  whatever the session has read. Pictures, video and sound (`.png`, `.jpg`,
-  `.heic`, `.mp4`, `.mov`, `.mp3`, `.wav` and the like) pass, and what they show
-  and say is not read
+- a file with no text to take out (a disk image, an archive other than a zip) is
+  refused, whatever the session has read. Pictures, video and sound (`.png`,
+  `.jpg`, `.heic`, `.mp4`, `.mov`, `.mp3`, `.wav` and the like) pass, and what
+  they show and say is not read. A zip is held to the same file by file: it
+  passes when its text does and every file in it that cannot be read is a
+  picture, video or sound; of the files macOS writes of itself (`.DS_Store`, the
+  `._` files) the strings are judged, and none counts as unreadable. A refusal
+  says how many files in it could not be read, never their names
 - a file going into an intake box is not compared with itself where it already
   lies (see *Intake boxes*)
 - a refusal names the file and the line numbers of its text, never the words,

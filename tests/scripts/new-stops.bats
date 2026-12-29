@@ -225,8 +225,12 @@ if os.path.basename(os.environ.get("GUARD_WORK_FOLDER", "")) in ("own", "countin
     print(json.dumps({"hookSpecificOutput": {"permissionDecision": "deny", "permissionDecisionReason": AREA_WHY}}))
 PY
     commit_guard third
-    mkdir -p "${H}/state/area-writes"
-    printf '%s\n' "${H}/own" > "${H}/state/area-writes/a.work"
+    # The guard itself writes the file, so a place only the count knows is no pass.
+    GUARD_WORK_FOLDER="${H}/own" python3 -B -c '
+import sys
+sys.path[:0] = [sys.argv[1] + "/agent-hooks/claude-code", sys.argv[1] + "/_common"]
+import call_records
+call_records.record({}, "a", marked=False)' "${GUARD_ROOT}"
     call 1 "echo one" > "${R}/a.jsonl"
     call 1 "echo two" > "${R}/b.jsonl"
     export GUARD_WORK_FOLDER="${H}/counting"
