@@ -381,3 +381,16 @@ TICKET_REASON='a ticket is written with `tabs ticket`'
         "srm -rf ~/.claude/projects"
     judged passed "srm -rf scripts" "srm scripts/fix.py"
 }
+
+@test "written files: a file made by cat from a file it names is read as that file, as a copy is" {
+    script src.py "${TICKET_CODE}"
+    script note.py "${HARMLESS_CODE}"
+    judged denied \
+        "cp src.py made.py && python3 made.py" \
+        "cat src.py > made.py && python3 made.py" \
+        "cat note.py src.py > made.py; python3 made.py" \
+        "cat ${TOOL}/src.py >> made.py && python3 made.py"
+    judged passed \
+        "cat note.py > made.py && python3 made.py" \
+        "cat src.py > made.txt && python3 note.py"
+}

@@ -10,8 +10,8 @@ line, in order, for:
 - the text `cat` (a heredoc or here-string given to it), `echo` and `printf` print, written to a file
   by `>` or `>>`, or through `tee` (`printf` with `%s`, `%b`, `%d` and `%%`; any other conversion
   leaves the text unread);
-- a file `cp`, `mv` or `install` puts under another name: its content is the source's, read where
-  calls.texts reads (the disk, and what this command writes first);
+- a file `cp`, `mv` or `install` puts under another name, and the files `cat` prints into a file: the content is
+  the source's, read where calls.texts reads (the disk, and what this command writes first);
 - the text a program is fed on standard input: a heredoc, a here-string, or what `cat`, `echo` or
   `printf` print into a pipe to it.
 
@@ -104,12 +104,15 @@ def _written_by(words: list[Word], step: _Step, piped: list[str] | None, ended_b
     program, args = os.path.basename(words[0]), words[1:]
     fed = _fed(step.stdin, piped)
     printed = _printed(program, args, fed, values)
+    catted = _catted(program, args, place, values)
     if fed is not None:
         out.fed.extend((program, text) for text in fed)
     for _, target in step.redirects:
         if (path := _real(target, place.here, values)) is None:
             continue
-        if printed is None:
+        if catted:
+            out.copies.setdefault(path, []).extend(catted)
+        elif printed is None:
             out.unread.append((program if program in ("echo", "printf", "cat") else "redirect", path))
         else:
             out.texts.setdefault(path, []).extend(printed)
@@ -200,6 +203,14 @@ def _printed(program: str, args: list[Word], fed: list[str] | None, values: dict
     if program == "cat" and not [a for a in args if a != "-"]:
         return fed
     return None
+
+
+def _catted(program: str, args: list[Word], place: _Place, values: dict[str, str]) -> list[str]:
+    """The real paths of the files a `cat` prints, when the line names every one of them: its output written to a
+    file puts their content there, as a copy does. None of them for any other command."""
+    names = [a for a in args if not a.startswith("-")] if program == "cat" else []
+    paths = [_real(name, place.here, values) for name in names]
+    return [] if None in paths else [path for path in paths if path is not None]
 
 
 def _echoed(words: list[str]) -> list[str]:
