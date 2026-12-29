@@ -3018,8 +3018,9 @@ holds is refused until the line is fixed. Under such a line:
   has it judged again, which says nothing unless it holds a hit. A file carrying
   a download's quarantine mark is judged too, so another area's document moved
   straight from the downloads is seen
-- **a program or a packed file** is looked through for the names and identifier
-  shapes of other areas, not compared with their documents (see below)
+- **a program, and what comes packed with one**, is looked through for the names
+  and identifier shapes of other areas, not compared with their documents (see
+  below)
 - any other file with no text to take out is refused, whatever the session has
   read. Pictures, video and sound (`.png`,
   `.jpg`, `.heic`, `.mp4`, `.mov`, `.mp3`, `.wav` and the like) pass, and what
@@ -3048,7 +3049,12 @@ its `Info.plist`), an executable or library (Mach-O, ELF, PE, WebAssembly, told
 by its first bytes), a disk image (`.dmg`, `.iso`: mounted read-only where no
 window shows it), an installer package (`.pkg`, unpacked without running its
 scripts), a tar or a `.gz`, and a `.jar`, `.apk` or `.ipa` are handed on when
-what they hold passes this:
+what they hold passes what follows. **What holds no program is not looked through
+this way**: where a tar, a disk image, a package, a `.jar`-like archive or a
+bundle folder holds no file that opens as a program does (by its first bytes,
+never by its name), each file in it is read as it would be alone, its text held
+to the private documents in full and a file with no text refused. A `.gz` of one
+file is likewise read as that file.
 
 - every document inside (Office, PDF, Markdown, text, CSV, a web page, a SQLite
   database) is held to the private documents, the identifier shapes and the word
@@ -3070,8 +3076,11 @@ what they hold passes this:
 - a format that cannot be opened here (`.7z`, `.rar`, `.zst`, `.cab`, `.msi`,
   `.xip`), a disk image or package that does not open, and a document that cannot
   be read (`.ppt`, `.doc`, `.xls`, `.key`, `.pages`) are refused
-- a zip is read as above, and in one that holds a program or an app bundle the
-  files that are part of it are looked through the same way
+- a zip is read as above. In one that holds a library or an executable (`.exe`,
+  `.dll`, `.dylib`, `.so`, `.node`) that opens as a program does, every file is
+  looked through the same way; in one that holds an app bundle with a program in
+  it, the files of that bundle are. An empty file or a text under one of those
+  names changes nothing
 
 **What is too large for a check.** A check that runs before or after a call stops
 at its limits: a zip of more than 2000 files, one that opens to more than 64 MB
