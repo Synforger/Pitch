@@ -2875,6 +2875,9 @@ session read (`scanners/destinations/send-scan.py`, which any other entry point 
   other.
   Anything sent to the loopback host is not a send, unless a line names it
   (see *What stays on this machine* below).
+- **A line that cannot be split** into its commands (a quote or a bracket that does not close as the reader takes it)
+  and that names a program that sends, in the command or in a script it runs, is refused: a shell may read it otherwise
+  and run it. `git` and `gh` are left out, as what they send is judged when it goes.
 - **Against what**: the private-document scan compares the payload with the
   areas its destination sits outside of, exactly as for a push; a destination
   outside every area also gets the word-list scan, as a public repository does,
