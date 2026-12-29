@@ -33,7 +33,6 @@ tests/agent-hooks/claude-code/local-doors.bats 28.9
 tests/agent-hooks/claude-code/marked-writes.bats 35.0
 tests/agent-hooks/claude-code/marks-carry.bats 2.0
 tests/agent-hooks/claude-code/marks-kept.bats 9.5
-tests/agent-hooks/claude-code/meeting-guests.bats 47.6
 tests/agent-hooks/claude-code/monitor-calls.bats 6.7
 tests/agent-hooks/claude-code/narrowed-after.bats 12.4
 tests/agent-hooks/claude-code/nested-claude.bats 62.6
