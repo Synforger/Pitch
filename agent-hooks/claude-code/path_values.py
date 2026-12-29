@@ -29,6 +29,7 @@ it composes to nothing, wherever in the code the rewrite is, since the order is 
 from __future__ import annotations
 
 import ast
+import functools
 import itertools
 import os
 from collections.abc import Callable
@@ -95,12 +96,23 @@ class Element(NamedTuple):
 Given = list[ast.expr | Element | None]
 
 
+def _last_name(value: object) -> Paths:
+    """The last name of a path a string spells, or None where it spells none that can be told."""
+    if not isinstance(value, str):
+        return None
+    names = [name for name in value.split("/") if name not in ("", ".")]
+    if not names or ".." in names or names[-1] == "~" or any(mark in names[-1] for mark in "*?["):
+        return None
+    return frozenset({names[-1]})
+
+
 class PathValues:
     """The paths the expressions of one tree of code stand for (see the module's docstring)."""
 
     def __init__(self, tree: ast.Module, imported: dict[str, str], *, widely: bool = False) -> None:
         """`imported` gives the dotted name each name an import binds stands for. `widely` composes the
         three forms more the module's docstring names."""
+        self._tree = tree
         self._imported = imported
         self._widely = widely
         self._rewrites = _Rewrites(tree, self.dotted)
@@ -122,6 +134,77 @@ class PathValues:
             return None
         # A relative path is read from the folder the code runs in, which this code moves.
         return self._given_up() if self._rewrites.cwd() and not all(os.path.isabs(path) for path in found) else found
+
+    def last_names(self, node: ast.expr) -> Paths:
+        """The names every path `node` stands for ends in, though what stands before them is not told
+        (`root / "plans"`, `f"{tier}/plans"`), or None when the code does not spell one of them."""
+        self._steps = 0
+        return self._ends(node, frozenset()) or None
+
+    def _ends(self, node: ast.expr, following: frozenset[int]) -> Paths:
+        """`last_names`, `following` what is being followed; a value made of itself adds no name."""
+        self._steps += 1
+        if self._steps > MAX_STEPS:
+            return None
+        if isinstance(node, ast.Constant):
+            return _last_name(node.value)
+        if isinstance(node, ast.BinOp) and isinstance(node.op, ast.Div):
+            return self._ends(node.right, following)
+        if isinstance(node, ast.IfExp):
+            return self._ends_of_each([node.body, node.orelse], following)
+        if isinstance(node, ast.JoinedStr):
+            return self._ends_of_fstring(node.values, following)
+        if isinstance(node, ast.Name):
+            return self._ends_of_values(self._given(node), following)
+        if isinstance(node, ast.Call):
+            name = self.dotted(node.func)
+            if (name in PATH_MAKERS or name in JOINS) and node.args:
+                return self._ends(node.args[-1], following)
+            # A function of the code, defined once and never given another value, ends as what it returns does.
+            if isinstance(node.func, ast.Name) and len(self._values.get(node.func.id, [])) == 1:
+                return self._ends_of_values(self._returns.get(node.func.id, []), following)
+        return None
+
+    def _ends_of_values(self, values: Given, following: frozenset[int]) -> Paths:
+        """What every one of the values given a name ends in."""
+        if id(values) in following:
+            return frozenset()
+        if not values or not all(isinstance(value, ast.expr) for value in values):
+            return None
+        return self._ends_of_each(values, following | {id(values)})
+
+    def _ends_of_each(self, nodes: list[ast.expr], following: frozenset[int]) -> Paths:
+        found = [self._ends(node, following) for node in nodes]
+        return None if any(each is None for each in found) else frozenset().union(*found)
+
+    def _ends_of_fstring(self, parts: list[ast.expr], following: frozenset[int]) -> Paths:
+        """What an f-string ends in: the name after its last `/`, or the value standing right after one."""
+        if not parts:
+            return None
+        last = parts[-1]
+        if isinstance(last, ast.Constant):
+            return _last_name(last.value.rsplit("/", 1)[1]) if "/" in last.value else None
+        if last.conversion != NO_CONVERSION or last.format_spec is not None:
+            return None
+        before = parts[-2] if len(parts) > 1 else None
+        if before is not None and not (isinstance(before, ast.Constant) and before.value.endswith("/")):
+            return None
+        return self._ends(last.value, following)
+
+    @functools.cached_property
+    def _returns(self) -> dict[str, Given]:
+        """What each plain function of the code returns (a method, a generator and a decorated or
+        coroutine function give something else than what stands in a `return`)."""
+        methods = {id(each) for node in walked_of(self._tree, ast.ClassDef) for each in node.body}
+        returns: dict[str, Given] = {}
+        for node in walked_of(self._tree, ast.FunctionDef):
+            if id(node) in methods or node.decorator_list:
+                continue
+            inner = list(ast.walk(node))
+            if any(isinstance(each, (ast.Yield, ast.YieldFrom)) for each in inner):
+                continue
+            returns[node.name] = [each.value for each in inner if isinstance(each, ast.Return)]
+        return returns
 
     def dotted(self, node: ast.AST) -> str | None:
         """The dotted name of something read off an imported module (`osp.walk` -> `os.walk`), or None
