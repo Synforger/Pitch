@@ -856,3 +856,32 @@ wrapper() {
         passed || { echo "not passed: ${command} -> ${output}"; return 1; }
     done
 }
+
+# --- a file named through a variable the line sets ---------------------------------------------
+
+@test "script files: a file run through a variable the line sets is read, however it is run" {
+    script scripts/fix.py "${TICKET_FIX}"
+    script scripts/run.sh "python3 ${TOOL}/scripts/fix.py"
+    script scripts/self.py "#!/usr/bin/env python3
+${TICKET_FIX}"
+    chmod +x "${TOOL}/scripts/self.py"
+    local command
+    for command in 'D=scripts; python3 "$D/fix.py"' 'D=scripts; "$D/self.py"' 'D=scripts; source "$D/run.sh"' \
+                   'D=scripts; bash < "$D/run.sh"' 'D=scripts; cat "$D/run.sh" | bash' 'F=scripts/fix.py; python3 $F' \
+                   'cd . && D=scripts && python3 "$D/fix.py"'; do
+        bash_call "${command}"
+        denied "a ticket is written with" || { echo "not denied: ${command} -> ${output}"; return 1; }
+    done
+}
+
+@test "script files: ... and an ordinary script run through such a variable runs" {
+    script scripts/note.py 'print("harmless")'
+    script scripts/run.sh "python3 ${TOOL}/scripts/note.py"
+    local command
+    for command in "D=${TOOL}/scripts; python3 \"\$D/note.py\"" 'D=scripts; bash "$D/run.sh"' \
+                   'D=scripts; python3 "$D/note.py" "$D"' 'D=scripts; python3 "$D/absent.py"'; do
+        bash_call "${command}"
+        passed || { echo "not passed: ${command} -> ${output}"; return 1; }
+    done
+}
+

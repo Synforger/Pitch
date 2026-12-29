@@ -313,3 +313,77 @@ def filled(word: str, values: dict[str, str]) -> str:
         return word
     text = VARIABLE.sub(lambda m: values.get(m.group(1) or m.group(2), m.group(0)), word)
     return word if "$" in text or "`" in text else Word(text, globs=globs(word))
+
+
+# --- a file named through a variable the line sets ---------------------------------------------------
+
+#: The body of a heredoc with its closing line: it sets no variable of the shell that runs the line.
+HEREDOC_BODY = re.compile(r"(<<-?[ \t]*(['\"]?)([A-Za-z_][\w.-]*)\2[^\n]*\n)(?:[^\n]*\n)*?[ \t]*\3[ \t]*(?=\n|$)")
+#: A quoted stretch of a line, double or single: told apart so that only what stands between single quotes goes.
+QUOTED_STRETCH = re.compile(r'"(?:\\.|[^"\\])*"' + r"|'[^']*'")
+#: What opens and what closes a block whose commands may not run, or run over again.
+BLOCK_OPENS = re.compile(r"(?<![\w$.-])(?:case|for|if|select|until|while)(?![\w.-])")
+BLOCK_CLOSES = re.compile(r"(?<![\w$.-])(?:done|esac|fi)(?![\w.-])")
+
+
+def with_line_values(word: str, line: str) -> str:
+    """`word`, the name of a file a command runs, with each variable written out that `line`, the command line it
+    stands in, both uses and sets to one literal value that surely holds there: set by a command of its own at the
+    top of the line, or earlier in the same `&&` chain, and outside every condition and loop. A word the shell fills
+    nothing into (single quotes), and every other variable, stay as written."""
+    if "$" not in word or isinstance(word, Word) and not word.expands:
+        return word
+    line = HEREDOC_BODY.sub(r"\1", line)
+    values = known_values(line)
+
+    def written_out(match: re.Match[str]) -> str:
+        name = match[1] or match[2]
+        return values[name] if name in values and _surely_set(name, line) else match[0]
+
+    return VARIABLE.sub(written_out, word)
+
+
+def _surely_set(name: str, line: str) -> bool:
+    """Whether `line` itself sets `name` before it uses it, where the value set surely holds at that use."""
+    made = next((each for each in LITERAL_ASSIGNMENT.finditer(line) if each[1] == name), None)
+    shown = QUOTED_STRETCH.sub(lambda match: match[0] if match[0][0] == '"' else "''", line)
+    used = re.search(rf"\$\{{?{name}(?!\w)", shown)
+    if made is None or used is None:
+        return False
+    first_use = re.search(rf"\$\{{?{name}(?!\w)", line)
+    before = QUOTED_STRETCH.sub("", line[:made.start()])
+    if len(BLOCK_OPENS.findall(before)) > len(BLOCK_CLOSES.findall(before)):
+        return False
+    chain = not re.search(r"[;|\n]", line[made.end():first_use.start()])
+    return set_before_use(name, line, chained=chain)
+
+
+def set_before_use(name: str, line: str, chained: bool = False) -> bool:
+    """Whether what `line` sets `name` to holds where it is used: it is set by a command of its own at the
+    top of the line, before the first use. One set in a subshell, in a pipe, after `&&` or `||`, or after
+    its use may leave the variable empty there; with `chained`, one set after `&&` counts, for a reader to whom
+    an empty variable is no danger. True when the line does not set it (HOME, PWD)."""
+    made = next((m for m in LITERAL_ASSIGNMENT.finditer(line) if m.group(1) == name), None)
+    if made is None:
+        return True
+    use = re.search(rf"\$\{{?{name}(?!\w)", line)
+    before, after = line[:made.start()].rstrip(" \t"), line[made.end():].lstrip(" \t")
+    return (use is None or made.end() <= use.start()) and nesting(before) == 0 \
+        and (not before or before.endswith((";", "\n", "&&") if chained else (";", "\n"))) \
+        and (not after or after.startswith((";", "\n", "&&", "||")))
+
+
+def nesting(text: str) -> int:
+    """How many subshells, substitutions and groups are open at the end of `text`, quotes left out."""
+    depth, quote = 0, None
+    for char in text:
+        if quote:
+            quote = None if char == quote else quote
+        elif char in "'\"":
+            quote = char
+        elif char in "({":
+            depth += 1
+        elif char in ")}":
+            depth = max(0, depth - 1)
+    return depth
+

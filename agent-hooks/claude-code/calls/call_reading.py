@@ -114,4 +114,5 @@ def _placed(source: Source) -> Source | None:
 
 def read(call: Call) -> CallReading:
     """What the file `call` runs holds, as code; nothing when the call runs no file of code."""
-    return CallReading(call)
+    fed = tuple(program_runs.settled(name) for name in call.fed)
+    return CallReading(call if fed == call.fed else dataclasses.replace(call, fed=fed))
