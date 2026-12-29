@@ -358,11 +358,12 @@ closed() {
 @test "exit: an rclone address on this machine is not stopped, and another value that spells one opens nothing" {
     goes read "${NAME_WORD}" send_command "rclone lsf somewhere:work/{t} --http-url http://localhost:8080"
     goes read "${NAME_WORD}" send_command "rclone lsf \":http,url='http://127.0.0.1:8080':{t}\""
-    goes read "${NAME_WORD}" send_command "rclone lsf \"x,host=localhost:work/{t}\""
+    goes read "${NAME_WORD}" send_command "rclone lsf \":sftp,host=localhost:work/{t}\""
     goes read "${COPY}" send_command "rclone copy body.txt \":http,url='http://localhost:8080':\""
     refused read "${COPY}" send_command "rclone copy body.txt \":s3,provider=AWS,note='http://localhost':bucket\""
     refused read "${COPY}" send_command "rclone copy body.txt somewhere:x --header-note http://localhost"
     # A configured remote may not use the setting at all, and one set up on the spot may stand on another remote.
+    refused read "${NAME_WORD}" send_command "rclone lsf \"x,host=localhost:work/{t}\""
     refused read "${COPY}" send_command "rclone copy body.txt \"somewhere,host=localhost:x\""
     refused read "${COPY}" send_command "rclone copy body.txt \":alias,remote='somewhere:',host=localhost:x\""
 }
