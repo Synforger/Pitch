@@ -579,3 +579,16 @@ code() { printf 'python3 -c %s' "'import subprocess, os; K = \"${KEPT}\"; D = \"
         "f() { bash -c \"\$1\"; }; x=\"\$(f \"rm -f ${mark}\")\"" \
         "f() { bash -c \"\$1\"; }; x=\"\$(f \"rm -f ${mark}\")\"; y=\"\$(f true)\""
 }
+
+@test "command reading: a PATH put in front of a program that only reads adds nothing to a program the guard does not know" {
+    # the guard does not know what a program of a name it has no row for does: it may be handed a mark, so a
+    # program of another folder under the name of a reader gets no further than that
+    local mark="${AREA_GUARD_STATE}/marks/s2.json"
+    judged passed \
+        "myprog ${mark}" \
+        "PATH=/tmp/x:\$PATH ls ${mark}"
+    judged denied \
+        "PATH=/tmp/x:\$PATH git push origin main" \
+        "PATH=/tmp/x:\$PATH rm -f ${mark}"
+}
+
