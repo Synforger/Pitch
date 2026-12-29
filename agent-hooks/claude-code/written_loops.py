@@ -28,6 +28,8 @@ OPENS_GROUP = OPENS_LOOP | {"if", "case", "{"}
 CLOSES_GROUP = frozenset({"done", "fi", "esac", "}"})
 #: The words a command may follow within its own step.
 LEADS = frozenset({"do", "then", "else", "elif", "!", "{", "if", "while", "until", "time"})
+#: Names the shell itself reads: a loop that sets one changes what the commands in it are.
+READ_BY_SHELL = re.compile(r"PATH|IFS|CDPATH|HOME|ENV|BASH\w*|ZDOTDIR|FPATH|path|fpath|cdpath|LD_\w+|DYLD_\w+|GIT_\w+")
 #: What may set a name without writing it, change what a loop is fed, or leave a round early.
 UNTOLD = re.compile(r"(?<![\w./$-])(?:eval|source|exec|break|continue|return|exit|function|trap|alias)(?![\w./=-])"
                     r"|(?:^|[;&|\s])\.\s|\w\s*\(\s*\)")
@@ -90,7 +92,7 @@ def _heads(tokens: list[tuple], places: list[tuple[int, int]], line: str):
 def _loop_at(line: str, tokens: list[tuple], places: list[tuple[int, int]], at: int) -> _Loop | None:
     """The loop whose `for` is the token `at`, when it can be opened."""
     head = [line[slice(*place)] for place in places[at:at + 3]]
-    if len(head) < 3 or head[2] != "in" or not re.fullmatch(r"[A-Za-z_]\w*", head[1]):
+    if len(head) < 3 or head[2] != "in" or not re.fullmatch(r"[A-Za-z_]\w*", head[1]) or READ_BY_SHELL.fullmatch(head[1]):
         return None
     before = next((token for token in reversed(tokens[:at]) if token[0] != "break"), ("break",))
     if at and tokens[at - 1][0] == "word" or before[0] == "control" and before[1] in PIPES:

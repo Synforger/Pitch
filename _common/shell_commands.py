@@ -36,10 +36,11 @@ from typing import NamedTuple
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "agent-hooks" / "claude-code"))
 from programs import registry  # noqa: E402
+from command_inputs import (A_PIPE, GROUPS, LEADS, NUMBERED, PIPES, UNFILLED, Input, descriptors_of, fed_groups,
+                            innermost, joined, piped_from, program_at, read_input)
 
-# Shell keywords that stand before the program they lead into, and the words that begin or end a
-# compound command and run nothing themselves.
-LEADS = frozenset({"if", "then", "else", "elif", "do", "while", "until", "!", "{"})
+# The words that begin or end a compound command and run nothing themselves (those that lead into a program are
+# command_inputs.LEADS).
 HEADERS = frozenset({"for", "select", "case"})
 ENDS = frozenset({"fi", "done", "esac", "}"})
 
@@ -172,14 +173,6 @@ ASSIGNMENT = re.compile(r"[A-Za-z_][A-Za-z0-9_]*\+?=.*", re.S)
 CONTROLS = (";;", "&&", "||", "|&", ";", "|", "&", "(", ")")
 REDIRECTS = ("<<<", "<<-", "<<", "<>", "<&", ">>", ">&", ">|", "&>>", "&>", "<", ">")
 WRITES = frozenset({">", ">>", ">|", "&>", "&>>", "<>"})
-PIPES = frozenset({"|", "|&"})
-# What opens a group of commands at the head of one, by the word that closes it: what the group is fed, each command
-# in it reads. A `( )` is one too.
-GROUPS = {"{": "}", "for": "done", "while": "done", "until": "done", "select": "done", "if": "fi", "case": "esac"}
-# The standard input of a command a pipe feeds.
-A_PIPE = ("unknown", "a pipe")
-# The number of a descriptor written before a redirection (`3< f`), where one other than standard input is meant.
-NUMBERED = re.compile(r"(?<![^\s;&|()<>])0*[1-9]\d*$")
 # Characters that end a word outside quotes.
 WORD_END = frozenset(" \t\n;&|()<>")
 SPECIAL_PARAMETER = frozenset("@*#?$!-0123456789")
@@ -213,26 +206,6 @@ class Word(str):
         return word
 
 
-class Input(tuple):
-    """A standard input, the pair a Command holds, with what its line tells of it for a reader that follows what the
-    line makes (told_inputs.py): the words of the one command that pipes into it, the file it is, as written, and
-    which of the line's tokens its command or group begins at (None inside another line's words, whose tokens are its
-    own). The pair is what bash gives the command; zsh gives it every input written for it, and `also` are the others.
-    `inherited` is whether it was written for a group the command stands in and not for the command."""
-
-    fed_by: tuple[Word, ...]
-    file: str | None
-    start: int | None
-    also: tuple[Input, ...]
-    inherited: bool
-
-    def __new__(cls, kind: str, source: str, *, fed_by: tuple[Word, ...] = (), file: str | None = None,
-                start: int | None = None, also: tuple[Input, ...] = (), inherited: bool = False) -> Input:
-        made = super().__new__(cls, (kind, source))
-        made.fed_by, made.file, made.start, made.also, made.inherited = fed_by, file, start, also, inherited
-        return made
-
-
 class _CommandFields(NamedTuple):
     words: list[Word]
     stdin: tuple[str, str] | None   # ("file", path) / ("text", text) / ("unknown", why)
@@ -242,13 +215,16 @@ class Command(_CommandFields):
     """A simple command: its words and its standard input (a pair, as a reader that only needs those
     unpacks it), and whether it stands inside a substitution (`$( ... )`, backticks, `<( ... )`,
     `>( ... )`), which runs in a shell of its own: what it changes (a `cd`) is not seen by the line
-    around it. What `eval` or `env -S` inside the substitution runs is inside it too."""
+    around it. What `eval` or `env -S` inside the substitution runs is inside it too. `places` says where it stands:
+    the line and which of its tokens the command begins at, after that of the command whose words hold that line."""
 
     in_substitution: bool
+    places: tuple[tuple[str, int], ...]
 
-    def __new__(cls, words: list[Word], stdin: tuple[str, str] | None, *, in_substitution: bool = False) -> Command:
+    def __new__(cls, words: list[Word], stdin: tuple[str, str] | None, *, in_substitution: bool = False,
+                places: tuple[tuple[str, int], ...] = ()) -> Command:
         command = super().__new__(cls, words, stdin)
-        command.in_substitution = in_substitution
+        command.in_substitution, command.places = in_substitution, places
         return command
 
 
@@ -265,44 +241,75 @@ def globs(word: str) -> bool:
 
 
 def simple_commands(line: str, depth: int = 0, values: dict[str, str] | None = None,
-                    *, in_substitution: bool = False, fed: Input | None = None) -> list[Command]:
+                    *, in_substitution: bool = False, around: tuple[tuple[str, int], ...] = (),
+                    fed: Input | None = None) -> list[Command]:
     """Every simple command the line runs, each command line inside it (a substitution, `eval`,
     `env -S`) read in turn, each starting at its program. `values` are the variables the line
     around this one set to a literal before it; `in_substitution` is whether the line is itself
-    inside a substitution (Command.in_substitution); `fed` is the input of the group the line
-    stands in. A command with no input of its own reads that of the innermost group it stands in.
-    Raises ValueError on an unclosed quote or substitution, as the shell refuses to run the line."""
+    inside a substitution (Command.in_substitution), and `around` where the command that holds it stands
+    (Command.places). `fed` is what that command reads: a command with no input of its own reads that of
+    the innermost group it stands in, of the calls of the function it stands in, or `fed`. Raises ValueError
+    on an unclosed quote or substitution, as the shell refuses to run the line."""
     if depth > NESTED:
         return []
-    places: list[tuple[int, int]] = []
-    tokens = _tokens(line, places=places)
-    numbered = frozenset(at for at, token in enumerate(tokens)
-                         if token[0] == "redirect" and NUMBERED.search(line, max(0, places[at][0] - 8), places[at][0]))
-    groups = _fed_groups(tokens, numbered)
+    called: dict[str, list[Input]] = {}
+    # A call may stand after the body it feeds, or in a body another call feeds: the line is read again until no
+    # call brings a function anything it was not read with.
+    for _ in range(NESTED):
+        out, functions = _read_line(line, depth, values, in_substitution, around, fed, called)
+        heard = _fed_to_calls(out, functions)
+        if heard == called:
+            break
+        called = heard
+    return out
+
+
+def _read_line(line: str, depth: int, values: dict[str, str] | None, in_substitution: bool,
+               around: tuple[tuple[str, int], ...], fed: Input | None,
+               called: dict[str, list[Input]]) -> tuple[list[Command], set[str]]:
+    """simple_commands of the line with the calls of its functions feeding them what `called` says, and the names
+    of the functions it defines."""
+    spots: list[tuple[int, int]] = []
+    tokens = _tokens(line, places=spots)
+    numbers = {at: int(found[0]) for at, token in enumerate(tokens) if token[0] == "redirect"
+               and (found := NUMBERED.search(line, max(0, spots[at][0] - 8), spots[at][0]))}
+    groups, bodies = fed_groups(tokens, frozenset(numbers))
+    descriptors = descriptors_of(tokens, numbers)
     out: list[Command] = []
     written = {str(after[1]) for token, after in zip(tokens, tokens[1:])
                if token[0] == "redirect" and token[1] in WRITES and after[0] == "word"}
     values = dict(values or {})
 
-    def placed(pair: tuple[str, str], fed_by: tuple[Word, ...], start: int, *, also: tuple[Input, ...] = (),
-               inherited: bool = False) -> Input:
+    def one(pair: tuple[str, str], fed_by: tuple[Word, ...]) -> Input:
         if pair[0] == "named":
             path = VARIABLE.sub(lambda m: values.get(m.group(1) or m.group(2), m.group(0)), pair[1])
             pair = ("unknown", "a file named as the command runs") if RUNTIME.search(path) else ("file", path)
         file = pair[1] if pair[0] == "file" else None
         if file is not None and file in written:
             pair = ("unknown", "a file the command line writes")
-        told_from = start if depth == 0 and not in_substitution else None
-        return Input(*pair, fed_by=fed_by, file=file, start=told_from, also=also, inherited=inherited)
+        return Input(*pair, fed_by=fed_by, file=file)
 
-    for words, stdin, inner, start, fed_by, others in _commands(tokens, numbered):
-        inherited = fed
-        if found := _group_fed(groups, tokens, start):
-            *first, last = [placed(pair, by, found.first) for pair, by in found.reads]
-            inherited = Input(*last, fed_by=last.fed_by, file=last.file, start=last.start, also=tuple(first),
-                              inherited=True)
+    def placed(reads: list[tuple[tuple[str, str], tuple[Word, ...]]]) -> list[Input]:
+        held = []
+        for pair, fed_by in reads:
+            held += (descriptors.get(int(pair[1])) or [(UNFILLED, ())]) if pair[0] == "descriptor" else [(pair, fed_by)]
+        return [one(pair, fed_by) for pair, fed_by in held]
+
+    for words, stdin, inner, start, fed_by, others in _commands(tokens, frozenset(numbers)):
+        places = (*around, (line, start))
+        at = program_at(tokens, start)
+        group = innermost(groups, at)
+        body = innermost(bodies, at)
+        # What feeds a group around a function's definition does not reach into its body: only its calls do.
+        if body and (group is None or group.first < body.first):
+            feeds = called.get(body.name, [])
+        elif group:
+            feeds = placed(group.reads) + (called.get(body.name, []) if body and group.first == body.first else [])
+        else:
+            feeds = [fed] if fed is not None else []
+        inherited = joined(feeds, inherited=True) if feeds else None
         for code in inner:
-            out += simple_commands(code, depth + 1, values, in_substitution=True, fed=inherited)
+            out += simple_commands(code, depth + 1, values, in_substitution=True, around=places, fed=inherited)
         if words and all(ASSIGNMENT.fullmatch(w) for w in words):
             for word in words:
                 name, _, value = word.partition("=")
@@ -311,112 +318,31 @@ def simple_commands(line: str, depth: int = 0, values: dict[str, str] | None = N
                 else:
                     values[name] = value
         # A pipe feeds the command itself only where it stands right before it: before a group, it feeds the group.
-        direct = bool(words) and words[0] not in GROUPS and _piped_from(tokens, start) is not None
+        direct = bool(words) and words[0] not in GROUPS and piped_from(tokens, start) is not None
         if stdin is not None and (stdin != A_PIPE or direct):
-            also = tuple(placed(pair, by, start) for pair, by in others if pair != A_PIPE or direct)
-            stdin = placed(stdin, fed_by, start, also=also)
+            beside = [(pair, by) for pair, by in others if pair != A_PIPE or direct]
+            stdin = joined(placed([*beside, (stdin, fed_by)]))
         elif inherited is not None:
             stdin = inherited
         elif stdin is not None:
-            stdin = placed(stdin, fed_by, start)
-        out += _run(words, stdin, depth, values, in_substitution)
-    return out
+            stdin = one(stdin, fed_by)
+        out += _run(words, stdin, depth, values, in_substitution, places)
+    return out, {body.name for body in bodies}
 
 
-# --- the inputs of groups ----------------------------------------------------------------------
-
-class _FedGroup(NamedTuple):
-    first: int      # the token the group begins at
-    last: int       # its last token
-    reads: list[tuple[tuple[str, str], tuple[Word, ...]]]   # (input, the words piping it in), bash's one last
-
-
-def _piped_from(tokens: list[tuple], at: int) -> int | None:
-    """The token of the pipe that stands before the token `at`, or None."""
-    before = at - 1
-    while before >= 0 and tokens[before][0] == "break":
-        before -= 1
-    return before if before >= 0 and tokens[before][0] == "control" and tokens[before][1] in PIPES else None
-
-
-def _pipe_into(tokens: list[tuple], at: int) -> list[tuple[tuple[str, str], tuple[Word, ...]]]:
-    """What a pipe before the group that begins at `at` feeds it, with the words of the command that pipes."""
-    if (pipe := _piped_from(tokens, at)) is None:
-        return []
-    first = pipe
-    while first and tokens[first - 1][0] not in ("control", "break"):
-        first -= 1
-    words = tuple(tokens[each][1] for each in range(first, pipe)
-                  if tokens[each][0] == "word" and not (each and tokens[each - 1][0] == "redirect"))
-    return [(A_PIPE, words)]
-
-
-def _redirected(tokens: list[tuple], at: int, numbered: frozenset[int]) \
-        -> tuple[list[tuple[tuple[str, str], tuple[Word, ...]]], int]:
-    """The inputs the redirections from the token `at` on give, and the token after them."""
-    found = []
-    while at < len(tokens) and tokens[at][0] in ("redirect", "inner"):
-        target = tokens[at + 1] if at + 1 < len(tokens) else ("break",)
-        if tokens[at][0] == "redirect" and target[0] in ("word", "heredoc"):
-            if at not in numbered and (read := _input(tokens[at][1], target)):
-                found.append((read, ()))
-            at += 1
-        at += 1
-    return found, at
-
-
-def _fed_groups(tokens: list[tuple], numbered: frozenset[int]) -> list[_FedGroup]:
-    """Each group of commands that is fed: by redirections written after it closes, by a pipe into it, or, from an
-    `exec` that only redirects to the end of its subshell, by that."""
-    out: list[_FedGroup] = []
-    opened: list[tuple[str, int, list]] = []      # (what closes it, where it begins, what a pipe feeds it)
-    execs: list[tuple[int, list, int]] = []       # (where it takes hold, what it feeds, how many are open there)
-    begins = True
-    at = 0
-    while at < len(tokens):
-        kind = tokens[at][0]
-        closes = None
-        if kind == "redirect":
-            at += 2
+def _fed_to_calls(commands: list[Command], functions: set[str]) -> dict[str, list[Input]]:
+    """What the calls of each of `functions` among `commands` are fed."""
+    heard: dict[str, list[Input]] = {}
+    seen = set()
+    for command in commands if functions else []:
+        name = str(command.words[0])
+        if name not in functions or command.stdin is None:
             continue
-        if kind in ("control", "break"):
-            operator = tokens[at][1] if kind == "control" else ""
-            if operator == "(":
-                opened.append((")", at, _pipe_into(tokens, at)))
-            elif operator == ")" and opened and opened[-1][0] == ")":
-                closes = opened.pop()
-            begins = True
-        elif kind == "word":
-            word = str(tokens[at][1])
-            if begins and word in GROUPS:
-                opened.append((GROUPS[word], at, _pipe_into(tokens, at)))
-            elif begins and opened and word == opened[-1][0]:
-                closes = opened.pop()
-            elif begins and word == "exec":
-                reads, after = _redirected(tokens, at + 1, numbered)
-                if reads and (after >= len(tokens) or tokens[after][0] in ("control", "break")):
-                    execs.append((after, reads, sum(closer == ")" for closer, _, _ in opened)))
-            begins = begins and word in LEADS
-        if closes:
-            closer, first, piped = closes
-            reads = piped + _redirected(tokens, at + 1, numbered)[0]
-            if reads:
-                out.append(_FedGroup(first, at, reads))
-            if closer == ")":
-                depth = sum(each == ")" for each, _, _ in opened)
-                out += [_FedGroup(start, at, held) for start, held, open_there in execs if open_there > depth]
-                execs = [each for each in execs if each[2] <= depth]
-        at += 1
-    return out + [_FedGroup(start, len(tokens), held) for start, held, _ in execs]
-
-
-def _group_fed(groups: list[_FedGroup], tokens: list[tuple], start: int) -> _FedGroup | None:
-    """The innermost fed group the command that begins at `start` stands in."""
-    at = start
-    while at < len(tokens) and tokens[at][0] == "word" and tokens[at][1] in LEADS:
-        at += 1
-    return max((group for group in groups if group.first <= at <= group.last), key=lambda group: group.first,
-               default=None)
+        for read in (*command.stdin.also, command.stdin):
+            if (mark := (name, tuple(read), read.fed_by)) not in seen:
+                seen.add(mark)
+                heard.setdefault(name, []).append(Input(*read, fed_by=read.fed_by, file=read.file))
+    return heard
 
 
 def with_inner_first(line: str, depth: int = 0) -> str:
@@ -440,17 +366,18 @@ def with_inner_first(line: str, depth: int = 0) -> str:
 
 
 def _run(words: list[Word], stdin: tuple[str, str] | None, depth: int, values: dict[str, str],
-         in_substitution: bool) -> list[Command]:
+         in_substitution: bool, places: tuple[tuple[str, int], ...]) -> list[Command]:
     """The command these words run, after the command lines and the commands its leading words hand on."""
     program, lines, nested = program_of(words)
     out: list[Command] = []
-    inherited = stdin if isinstance(stdin, Input) and stdin.inherited else None
+    # A line or a command handed on reads what the command that hands it on reads.
+    handed = None if stdin is None else joined([stdin], inherited=True)
     for code in lines:
-        out += simple_commands(code, depth + 1, values, in_substitution=in_substitution, fed=inherited)
+        out += simple_commands(code, depth + 1, values, in_substitution=in_substitution, around=places, fed=handed)
     for inner_words in nested if depth < NESTED else []:
-        out += _run(inner_words, None, depth + 1, values, in_substitution)
+        out += _run(inner_words, handed, depth + 1, values, in_substitution, places)
     if program:
-        out.append(Command(program, stdin, in_substitution=in_substitution))
+        out.append(Command(program, stdin, in_substitution=in_substitution, places=places))
     return out
 
 
@@ -765,7 +692,7 @@ def _commands(tokens: list[tuple], numbered: frozenset[int] = frozenset()) -> li
         elif token[0] == "redirect":
             target = tokens[at + 1] if at + 1 < len(tokens) else None
             if target is not None and target[0] in ("word", "heredoc"):
-                if read := _input(token[1], target):
+                if read := read_input(token[1], target):
                     stdin = read
                     if at not in numbered:
                         given.append(read)
@@ -785,22 +712,6 @@ def _commands(tokens: list[tuple], numbered: frozenset[int] = frozenset()) -> li
         out.append(ended())
     return out
 
-
-def _input(operator: str, target: tuple) -> tuple[str, str] | None:
-    """The standard input a redirection gives its command, or None when it gives none."""
-    if operator in ("<<", "<<-"):
-        body = target[1][0]
-        return ("unknown", "a heredoc") if body is None or body.expands else ("text", str(body))
-    word = target[1]
-    if operator == "<<<":
-        return ("unknown", "a here-string the shell fills in") if word.expands else ("text", str(word))
-    if operator in ("<", "<>"):
-        if word.globs:
-            return ("unknown", "a file name the shell expands")
-        if word.expands and word.startswith(("<(", ">(")):
-            return ("unknown", "what a command of the line prints")
-        return ("named", str(word)) if word.expands else ("file", str(word))
-    return None
 
 
 def _short_option(option: str, takes: frozenset[str]) -> tuple[str, str | None]:

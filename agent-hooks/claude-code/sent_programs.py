@@ -13,7 +13,7 @@ import re
 
 import destination_words
 import given_variables
-from shell_commands import Command, simple_commands
+from shell_commands import Command, Input, simple_commands
 
 #: A word that is one variable and nothing else.
 ONE_VARIABLE = re.compile(r"\$(?:(\w+)|\{(\w+)\})")
@@ -21,11 +21,11 @@ ONE_VARIABLE = re.compile(r"\$(?:(\w+)|\{(\w+)\})")
 SYSTEM_FOLDERS = ("/bin", "/sbin", "/usr", "/opt/homebrew", "/Library")
 
 
-def commands_of(command: str, cwd: str) -> list[Command]:
+def commands_of(command: str, cwd: str, fed: Input | None = None) -> list[Command]:
     """simple_commands of the line, each followed by the command a variable in its program's place stands for.
     What is typed is always kept: a resolved command is one more to read. Raises ValueError as simple_commands
     does."""
-    commands = simple_commands(command)
+    commands = simple_commands(command, fed=fed)
     if "$" not in command:
         return commands
     values = destination_words.known_values(command)
@@ -34,14 +34,14 @@ def commands_of(command: str, cwd: str) -> list[Command]:
         out.append(one)
         found = ONE_VARIABLE.fullmatch(one[0][0])
         if found and (value := values.get(found.group(1) or found.group(2), "").split()):
-            out.append(Command([*value, *one[0][1:]], one[1], in_substitution=one.in_substitution))
+            out.append(Command([*value, *one[0][1:]], one[1], in_substitution=one.in_substitution, places=one.places))
     return out
 
 
-def files_of(command: str, cwd: str) -> list[Command]:
+def files_of(command: str, cwd: str, fed: Input | None = None) -> list[Command]:
     """commands_of, and after each bare name a folder put on PATH holds, the command that runs that file:
     for reading it as the code it is."""
-    commands = commands_of(command, cwd)
+    commands = commands_of(command, cwd, fed)
     if "PATH" not in command or not (folders := put_first(command, cwd)):
         return commands
     out = []
@@ -52,7 +52,7 @@ def files_of(command: str, cwd: str) -> list[Command]:
             continue
         here = next((path for folder in folders if os.path.isfile(path := os.path.join(folder, words[0]))), None)
         if here is not None:
-            out.append(Command([here, *words[1:]], stdin, in_substitution=one.in_substitution))
+            out.append(Command([here, *words[1:]], stdin, in_substitution=one.in_substitution, places=one.places))
     return out
 
 

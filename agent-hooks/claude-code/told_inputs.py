@@ -18,10 +18,12 @@ from pathlib import Path
 from typing import NamedTuple
 
 import path_checks
+import told_values
 from calls import line_writes
 from command_folder import CommandFolder
 from replaced_files import same_file
-from shell_commands import ASSIGNMENT, ENDS, HEADERS, LEADS, PIPES, WRITES, Input, Word, _tokens
+from shell_commands import ASSIGNMENT, ENDS, HEADERS, LEADS, PIPES, WRITES, Command, Input, Word, _tokens, expands
+from written_loops import READ_BY_SHELL
 
 #: Commands that write no file by themselves; what one of them prints goes where the line says.
 QUIET = frozenset({"cat", "cd", "chmod", "date", "diff", "echo", "false", "file", "grep", "head", "hostname", "ls",
@@ -44,39 +46,37 @@ class Told(NamedTuple):
     texts: tuple[str, ...]
 
 
-def told(stdin: tuple | None, line: str, start: CommandFolder, folder: CommandFolder, *, typed: bool) -> tuple | None:
-    """`stdin` of a command of `line`, each of its inputs as ("told", Told) where the line tells it, else as it is.
+def told(command: Command, start: CommandFolder, folder: CommandFolder, *, typed: bool) -> tuple | None:
+    """The standard input of `command`, each of its inputs as ("told", Told) where its line tells it, else as it is.
     The line starts in `start` and the command stands in `folder`. `typed` is whether the line is the call itself:
     only there does a file that is not there, and that nothing before could have made, feed nothing."""
-    if not isinstance(stdin, Input):
+    stdin = command.stdin
+    if not isinstance(stdin, Input) or not command.places:
         return stdin
-    read = _told_one(stdin, line, start, folder, typed)
-    also = tuple(told(each, line, start, folder, typed=typed) for each in stdin.also)
+    read, *also = [_told_one(each, command.places, start, folder, typed) for each in (stdin, *stdin.also)]
     if read is stdin and all(new is old for new, old in zip(also, stdin.also)):
         return stdin
-    return Input(*read, also=also, inherited=stdin.inherited)
+    return Input(*read, also=tuple(also), inherited=stdin.inherited)
 
 
-def _told_one(stdin: Input, line: str, start: CommandFolder, folder: CommandFolder, typed: bool) -> tuple:
-    """One input of a command, as ("told", Told) where the line tells it, else as it is."""
-    if stdin.start is None:
-        return stdin
+def _told_one(stdin: Input, places: tuple[tuple[str, int], ...], start: CommandFolder, folder: CommandFolder,
+              typed: bool) -> tuple:
+    """One input of a command that stands at `places`, as ("told", Told) where its line tells it, else as it is."""
     if stdin.fed_by:
-        names = _cat_names(stdin.fed_by)
+        values = told_values.at(places)
+        names = _cat_names([told_values.filled(word, values) for word in stdin.fed_by])
     elif stdin.file is not None:
         names = [stdin.file]
     else:
         return stdin
-    if not names or (stdin[0] == "file" and _there(names[0], folder)):
+    if not names:
         return stdin
-    tokens = _tokens(line)
-    # A command after this one comes before it too, where a loop runs both again.
-    before = tokens if any(token[0] == "word" and token[1] in REPEATS for token in tokens) else tokens[:stdin.start]
-    if any(map(OTHER_NAME.match, names)) or not quiet(before):
-        return stdin
-    writes = [line_writes.of(line, here) for here in start.paths]
+    writes = [line_writes.of(line, here) for line, _ in places for here in start.paths]
     found = [_content(name, folder, writes) for name in names]
-    if None in found:
+    if stdin[0] == "file" and _there(names[0], folder):
+        # The disk holds it; what the line writes there from its own text is read with it.
+        return ("told", found[0]) if found[0] is not None and found[0].texts else stdin
+    if None in found or any(map(OTHER_NAME.match, names)) or not _stands_told(places):
         return stdin
     if stdin[0] == "file" and not any(each.paths or each.texts for each in found) and not typed:
         return stdin
@@ -86,7 +86,20 @@ def _told_one(stdin: Input, line: str, start: CommandFolder, folder: CommandFold
                         tuple(text for each in found for text in each.texts))
 
 
-def _cat_names(words: tuple[Word, ...]) -> list[str]:
+def _stands_told(places: tuple[tuple[str, int], ...]) -> bool:
+    """Whether nothing before the command at `places` could have put something else into what it reads."""
+    given: dict[str, str] = {}
+    for line, start in places:
+        tokens = _tokens(line)
+        # A command after this one comes before it too, where a loop runs both again.
+        loops = any(token[0] == "word" and token[1] in REPEATS for token in tokens)
+        if not quiet(tokens if loops else tokens[:start], given):
+            return False
+        given = told_values.before(tokens, start, given or {"HOME": os.path.expanduser("~")})
+    return True
+
+
+def _cat_names(words: list[Word]) -> list[str]:
     """The files a `cat` of files written out prints; none for any other command, or one that reads its own input."""
     rest = list(words)
     while rest and rest[0] in LEADS:
@@ -139,9 +152,9 @@ def _content(name: str, folder: CommandFolder, writes: list[line_writes.Writes])
     return Told(tuple(there), tuple(texts))
 
 
-def quiet(tokens: list[tuple], *, inside: bool = False) -> bool:
-    """Whether the commands of these tokens can have written no file but those the line names. `inside` is for a
-    substitution, whose writes nothing else reads."""
+def quiet(tokens: list[tuple], given: dict[str, str], *, inside: bool = False) -> bool:
+    """Whether the commands of these tokens can have written no file but those the line names, `given` the variables
+    told where they begin (told_values). `inside` is for a substitution, whose writes nothing else reads."""
     words: list[Word] = []
     begins = True
     for at, token in enumerate([*tokens, ("break",)]):
@@ -150,12 +163,12 @@ def quiet(tokens: list[tuple], *, inside: bool = False) -> bool:
         begins = token[0] in ("control", "break")
         if token[0] == "word":
             if at and tokens[at - 1][0] == "redirect":
-                if not _told_target(tokens[at - 1][1], token[1], inside):
+                if not _told_target(tokens, at, given, inside):
                     return False
                 continue
             words.append(token[1])
         elif token[0] == "inner":
-            if not quiet(_tokens(token[1]), inside=True):
+            if not quiet(_tokens(token[1]), given, inside=True):
                 return False
         elif token[0] in ("control", "break"):
             if words and token[1:] == ("(",) or not _quiet_command(words):
@@ -164,20 +177,25 @@ def quiet(tokens: list[tuple], *, inside: bool = False) -> bool:
     return True
 
 
-def _told_target(operator: str, target: Word, inside: bool) -> bool:
-    """Whether a redirection writes no file, or one line_writes finds by its name."""
+def _told_target(tokens: list[tuple], at: int, given: dict[str, str], inside: bool) -> bool:
+    """Whether the redirection to the word `at` writes no file, or one line_writes finds by its name."""
+    operator, target = tokens[at - 1][1], tokens[at][1]
     if operator == ">&":
         return target.isdigit() or target == "-"
     if operator not in WRITES or target == NOWHERE:
         return True
-    return not (inside or target.expands or target.globs or target.startswith("!") or OTHER_NAME.match(target))
+    if target.expands:
+        target = told_values.filled(target, told_values.before(tokens, at, given))
+    return not (inside or expands(target) or target.globs or target.startswith("!") or OTHER_NAME.match(target))
 
 
 def _quiet_command(words: list[Word]) -> bool:
     rest = list(words)
     while rest and (rest[0] in LEADS or ASSIGNMENT.fullmatch(rest[0])):
-        if rest.pop(0).startswith("PATH"):
+        if READ_BY_SHELL.fullmatch(rest.pop(0).partition("=")[0].rstrip("+")):
             return False
+    if rest and rest[0] in HEADERS and len(rest) > 1 and READ_BY_SHELL.fullmatch(rest[1]):
+        return False
     if not rest or rest[0] in HEADERS or rest[0] in ENDS:
         return True
     name = os.path.basename(rest[0])

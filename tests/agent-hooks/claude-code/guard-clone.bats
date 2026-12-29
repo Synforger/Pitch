@@ -759,19 +759,32 @@ held() {
     { denied && [[ "${output}" == *"cannot write ${A}"* ]]; } || { echo "not held: $1: ${output}"; return 1; }
 }
 
-@test "guard clone: the deployed scan of private documents is asked about a folder the session may not write" {
+# asked <command line> — it passes. The scan is a long program to read, so a test asks of one line.
+asked() {
     two_clients_and_the_scan
-    local c
-    for c in "python3 ${G}/${SCAN} --where --repo ${A}" "python3 ${G}/${SCAN} --where ${A}" \
-             "cd ${G} && python3 ${SCAN} --where --repo=${A}"; do
-        bash_in "${H}" "${c}"
-        passed || { echo "refused: ${c}: ${output}"; return 1; }
-    done
+    bash_in "${H}" "${1//SCANNED/${A}}"
+    passed || { echo "refused: $1: ${output}"; return 1; }
+}
+
+@test "guard clone: the deployed scan of private documents is asked about a folder the session may not write" {
+    asked "python3 ${G}/scanners/corpus/corpus-scan.py --where --repo SCANNED"
+}
+
+@test "guard clone: ... with the folder as its last word" {
+    asked "python3 ${G}/scanners/corpus/corpus-scan.py --where SCANNED"
+}
+
+@test "guard clone: ... and from the clone itself" {
+    asked "cd ${G} && python3 scanners/corpus/corpus-scan.py --where --repo=SCANNED"
 }
 
 @test "guard clone: ... and is held where a variable before it says where its tables go" {
     two_clients_and_the_scan
     held "GUARD_CORPUS_CACHE=${A} python3 ${G}/${SCAN} --where --repo ${A}"
+}
+
+@test "guard clone: ... and where env gives it that variable" {
+    two_clients_and_the_scan
     held "env GUARD_CORPUS_CACHE=${A} python3 ${G}/${SCAN} --where --repo ${A}"
 }
 

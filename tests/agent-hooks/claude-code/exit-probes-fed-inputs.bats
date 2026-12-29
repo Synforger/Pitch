@@ -89,6 +89,65 @@ runs() {
         "cat body.txt | ( ssh HOST 'cat > n' < a.cpp )"
 }
 
+# --- what flows into a function, a line handed on, or a descriptor -----------------------------
+
+@test "exit: what the calls of a function are fed goes to the sends of its body" {
+    files "${COPY}"
+    stops "f() { ssh HOST 'cat > n'; }; f < body.txt" \
+        "f() { ssh HOST 'cat > n'; }; cat body.txt | f" \
+        "function g { ssh HOST 'cat > n'; }; g < body.txt" \
+        "f() ( ssh HOST 'cat > n' ); f < body.txt" \
+        "f() { ssh HOST 'cat > n'; }; g() { f; }; g < body.txt" \
+        "f() { ssh HOST 'cat > n'; }; x=\$(f < body.txt)"
+}
+
+@test "exit: a line a shell is handed reads what its command reads" {
+    files "${COPY}"
+    stops "bash -c \"ssh HOST 'cat > n'\" < body.txt" \
+        "cat body.txt | bash -c \"ssh HOST 'cat > n'\"" \
+        "{ bash -c \"ssh HOST 'cat > n'\"; } < body.txt" \
+        "sh -c \"ssh HOST 'cat > n'\" < body.txt" \
+        "zsh -c \"ssh HOST 'cat > n'\" < body.txt" \
+        "eval \"ssh HOST 'cat > n'\" < body.txt" \
+        "find . -name a.cpp -exec ssh HOST 'cat > n' \\; < body.txt"
+}
+
+@test "exit: a script file run with an input reads it in its sends" {
+    files "${COPY}"
+    printf "ssh %s 'cat > n'\n" "${NAMED_HOST}" > "${REPO}/y.sh"
+    stops "bash y.sh < body.txt" \
+        "cat body.txt | bash y.sh" \
+        "{ bash y.sh; } < body.txt" \
+        "source y.sh < body.txt"
+    runs "bash y.sh < a.cpp" \
+        "cat a.cpp | bash y.sh"
+}
+
+@test "exit: a group after time, and a descriptor the line fills or does not" {
+    files "${COPY}"
+    stops "time { ssh HOST 'cat > n'; } < body.txt" \
+        "time -p { ssh HOST 'cat > n'; } < body.txt" \
+        "exec 3< body.txt; ssh HOST 'cat > n' <&3" \
+        "{ ssh HOST 'cat > n' <&3; } 3< body.txt" \
+        "ssh HOST 'cat > n' <&4"
+    runs "ssh HOST 'cat > n' 0<&3 3< a.cpp" \
+        "exec 3> out.log; ssh HOST uptime >&3" \
+        "ssh HOST uptime <&-"
+}
+
+@test "exit: a function or a handed line that is fed nothing, or the sender's own words, goes" {
+    files "${COPY}"
+    mkdir -p "${REPO}/sub"
+    runs "f() { ssh HOST uptime; }; f" \
+        "bash -c \"ssh HOST uptime\" < /dev/null" \
+        "{ cd sub && ssh HOST 'cat > n'; } < a.cpp" \
+        "while read h <&3; do ssh -n \$h uptime; done 3< list.txt" \
+        "f() { ssh HOST 'cat > n'; }; f < a.cpp" \
+        "f() { ssh -n HOST uptime; }; f < body.txt" \
+        "bash -c \"ssh -n HOST uptime\" < body.txt" \
+        "bash y.sh"
+}
+
 # --- a file the line puts under the name the send reads ----------------------------------------
 
 @test "exit: a file the line puts under another name is read as what is put there" {

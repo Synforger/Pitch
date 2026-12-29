@@ -156,6 +156,10 @@ GIVEN=('BASH_ENV=_scratch/e.sh' 'env BASH_ENV=_scratch/e.sh' 'ENV=_scratch/e.sh'
         bash_in "${given} bash .tooling/x.sh"; stopped || { echo "passed: ${given} bash"; return 1; }
         bash_in "${given} python3 .tooling/x.py"; stopped || { echo "passed: ${given} python3"; return 1; }
     done
+}
+
+@test "agent tooling: ... and so is one the line gives such a variable before it, or changes the shell for" {
+    looks_script
     local command
     for command in 'export BASH_ENV=_scratch/e.sh; bash .tooling/x.sh' 'declare -x PATH=_scratch/bin:$PATH; bash .tooling/x.sh' \
                    'BASH_ENV=_scratch/e.sh; export BASH_ENV; bash .tooling/x.sh' \

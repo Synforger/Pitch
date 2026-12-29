@@ -91,6 +91,7 @@ where that session has read, not by a line of destinations.txt (`peers.py`, next
 
 from __future__ import annotations
 
+import dataclasses
 import functools
 import importlib.util
 import os
@@ -123,12 +124,14 @@ import placed_copies  # noqa: E402
 import replaced_files  # noqa: E402
 import sent_programs  # noqa: E402
 import told_inputs  # noqa: E402
+import told_values  # noqa: E402
 import written_loops  # noqa: E402
+from calls.function_calls import DEFINES as DEFINES_FUNCTION  # noqa: E402
 from programs import registry  # noqa: E402
 from command_folder import CommandFolder  # noqa: E402
 from service_reads import rclone_reads, rclone_writes  # noqa: E402
 from path_forms import resolved  # noqa: E402
-from shell_commands import NESTED, expands, globs, simple_commands  # noqa: E402
+from shell_commands import NESTED, Command, Input, expands, globs, simple_commands  # noqa: E402
 from shell_lines import with_line_breaks  # noqa: E402
 from substitution_words import with_substitutions_held  # noqa: E402
 
@@ -1298,14 +1301,15 @@ SCRIPT_SUFFIXES = frozenset({".sh", ".bash", ".zsh", ".command", ".py", ".rb", "
 DEV_SOCKET = re.compile(r"""[<>]&?\s*["']?/dev/(?:tcp|udp)/([^/\s"']+)/\d+""")
 
 
-def curl_sends(command: str, cwd: str | CommandFolder, send_scan: Path) -> list[Send]:
+def curl_sends(command: str, cwd: str | CommandFolder, send_scan: Path, fed: Input | None = None) -> list[Send]:
     """The send of each curl / wget in the command that sends a body or a file.
 
     A body known only when the command runs (a substitution or a variable, or standard input
     from a pipe or a heredoc) cannot be scanned; its send carries `unknown`, and when the shell
-    split the substitution off and took the URL with it, the destination is `host:?`."""
+    split the substitution off and took the URL with it, the destination is `host:?`. `fed` is what the command
+    that holds the line reads (simple_commands)."""
     try:
-        commands = sent_programs.commands_of(command, str(cwd))
+        commands = sent_programs.commands_of(command, str(cwd), fed)
     except ValueError:
         return []
     out = []
@@ -1349,6 +1353,11 @@ def curl_sends(command: str, cwd: str | CommandFolder, send_scan: Path) -> list[
                             unknown = source
                         elif kind == "text":
                             body.append(source)
+                        elif kind == "told":
+                            text, files, why = stdin_payload((kind, source), folder, send_scan)
+                            body.append(text)
+                            unreadable += files
+                            unknown = unknown or why
                         elif source != NOTHING_FED:
                             text, files, why = body_text(tool, "-T" if tool == "curl" else "--post-file", source,
                                                          folder, send_scan)
@@ -1663,9 +1672,11 @@ def without_paths(typed: str) -> str:
 
 
 def shell_sends(tool: str, words: list[str], stdin, folder: CommandFolder, send_scan: Path,
-                values: dict[str, str]) -> list[Send]:
+                values: dict[str, str], told: dict[str, str]) -> list[Send]:
     """ssh host [command] / nc host port: the command's words and standard input. `values` are the
-    variables whose value the command line leaves in no doubt: the host is written out."""
+    variables whose value the command line leaves in no doubt: the host is written out. `told` are those it has given
+    a value by the time this command runs (told_values): what ssh runs there is written out with them, the host is not,
+    as a host the line sets twice stays one that is not known."""
     options, positional = split_options(words, valued_letters("ssh" if tool == "ssh" else "nc"))
     flags = {o for o, _ in options}
     if not positional or (tool != "ssh" and ("-l" in flags)):
@@ -1676,7 +1687,7 @@ def shell_sends(tool: str, words: list[str], stdin, folder: CommandFolder, send_
     host_word = destination_words.filled(positional[0], values)
     host = host_word.rsplit("@", 1)[-1]
     text, unreadable, unknown = stdin_payload(stdin, folder, send_scan)
-    carried = positional[1:] if tool == "ssh" else []
+    carried = [told_values.filled(word, told) for word in positional[1:]] if tool == "ssh" else []
     if tool != "ssh" and ({"-e", "-c"} & flags):
         unknown = unknown or "a program nc runs"
     if any(expands(w) for w in carried):
@@ -1981,7 +1992,8 @@ def fed_files(stdin, previous) -> list[str]:
     return []
 
 
-def code_sends(command: str, cwd: str | CommandFolder, send_scan: Path, depth: int = 0) -> list[Send]:
+def code_sends(command: str, cwd: str | CommandFolder, send_scan: Path, depth: int = 0,
+               fed: Input | None = None) -> list[Send]:
     """Code written into the command line: a shell's `-c` string is a command line of its own; an
     interpreter's `-c` / `-e` code, or a heredoc fed to one, sends to each host a URL in it names,
     unless it is Python that stays on this machine. A file of code the command hands to a program
@@ -1995,9 +2007,11 @@ def code_sends(command: str, cwd: str | CommandFolder, send_scan: Path, depth: i
     A `cd` to the git root is a `cd` to the root of the repository the command stands in; in the code
     of a file read, a `cd` only known as it runs may go to the folder of the file or one above it up to
     its repository's root, so those folders are looked in too (CommandFolder.with_script_in).
-    A command line handed to a shell or to ssh's own commands is read in those folders."""
+    A command line handed to a shell or to ssh's own commands is read in those folders. A shell script and a
+    `-c` string read what the command that runs them reads (input_handed_on)."""
+    start = cwd if isinstance(cwd, CommandFolder) else CommandFolder((cwd,))
     try:
-        commands = sent_programs.files_of(command, str(cwd))
+        commands = sent_programs.files_of(command, str(cwd), fed)
     except ValueError:
         return []
     bodies = [m.group(3) for m in HEREDOC.finditer(command)]
@@ -2011,8 +2025,9 @@ def code_sends(command: str, cwd: str | CommandFolder, send_scan: Path, depth: i
             fed = tuple(fed_files(stdin, commands[index - 1] if index else None))
             readings = [calls.read(calls.Call(tuple(words), here, fed)) for here in folder.paths]
             forms = []
+            told = told_values.at(commands[index].places) if any(map(expands, words)) else {}
             for reading in readings:
-                forms += [form for form in ((source.program, source.text)
+                forms += [form for form in ((source.program, script_text(source, told))
                                             for source in (*reading.sources, *reading.imported, *reading.startup))
                           if form not in forms]
             on_disk = [reading.on_disk for reading in readings]
@@ -2029,13 +2044,40 @@ def code_sends(command: str, cwd: str | CommandFolder, send_scan: Path, depth: i
                        if disk is not None and reading.file is not None]
             read_in = folder.with_script_in(scripts) if scripts else folder
         source = str(scripts[0]) if scripts else None
+        handed = input_handed_on(commands[index], start, folder, depth)
         for script in forms:
             # A send two readings of one file both find is one send.
             heard += [send for send in _code_form_sends(words, stdin, script, bodies, read_in, send_scan, depth,
-                                                        command, source)
+                                                        command, source, handed)
                       if send not in heard]
         out += heard
     return out
+
+
+def input_handed_on(one: Command, start: CommandFolder, folder: CommandFolder, depth: int) -> Input | None:
+    """What the code `one` runs from its words or its file reads: the command's own input, where that is not where
+    the code itself comes from (`bash < x.sh`, `bash -s`)."""
+    if one.stdin is None:
+        return None
+    program, operands = one.words[0], one.words[1:]
+    if calls.language_of(os.path.expanduser(program)) is not None \
+            and ("-s" in operands or all(word.startswith("-") for word in operands)):
+        return None
+    read = told_inputs.told(one, start, folder, typed=depth == 0)
+    return Input(*read, fed_by=read.fed_by, file=read.file, also=read.also, inherited=True)
+
+
+def script_text(source: calls.Source, told: dict[str, str]) -> str:
+    """The code of a script as a shell runs it with the words the call hands it (calls.arguments): `$1` and `"$@"` are
+    read as typed. The code as it stands where a word is only known as the call runs, or is no plain word, and where
+    the script takes its words in a way its text does not say or has functions, whose words are their own."""
+    if source.program not in registry.names_with("code", shell_option="-c") or not calls.arguments.POSITIONAL.search(source.text):
+        return source.text
+    words = [told_values.filled(word, told) for word in source.arguments]
+    if not all(calls.arguments.PLAIN_WORD.fullmatch(word) for word in words) or DEFINES_FUNCTION.search(source.text):
+        return source.text
+    texts, unreadable = calls.arguments.shell_variants(dataclasses.replace(source, arguments=tuple(words)))
+    return source.text if unreadable else texts[0]
 
 
 def runs_relative_file(words: list[str], fed: list[str] | None) -> bool:
@@ -2087,7 +2129,7 @@ def opened_by(code: str, python: bool, script: str | None, command: str, folder:
 
 def _code_form_sends(words: list[str], stdin, script: tuple[str, str] | None, bodies: list[str],
                      folder: CommandFolder, send_scan: Path, depth: int, command: str = "",
-                     source: str | None = None) -> list[Send]:
+                     source: str | None = None, handed_on: Input | None = None) -> list[Send]:
     """The sends of one command of code_sends read one way: as the file of code `script` (the program,
     its text) read in the folder the command stands in, or, with no script, as its words are typed."""
     tool = os.path.basename(words[0])
@@ -2095,7 +2137,7 @@ def _code_form_sends(words: list[str], stdin, script: tuple[str, str] | None, bo
     if script is not None:
         program, text = script
         if program in registry.names_with("code", shell_option="-c"):
-            out += sends("Bash", {"command": text}, folder, send_scan, depth=depth + 1)
+            out += sends("Bash", {"command": text}, folder, send_scan, depth=depth + 1, fed=handed_on)
             return out
         if program == "osascript":
             out += [Send(f"app:{name}", text, []) for name in apple_events.applications(text)]
@@ -2108,7 +2150,7 @@ def _code_form_sends(words: list[str], stdin, script: tuple[str, str] | None, bo
             codes = [words[i + 1] for i, w in enumerate(words[:-1]) if w in UNLISTED_CODE_FLAGS]
     if tool in registry.names_with("code", shell_option="-c") and depth < NESTED:
         for code in codes:
-            out += sends("Bash", {"command": code}, folder, send_scan, depth=depth + 1)
+            out += sends("Bash", {"command": code}, folder, send_scan, depth=depth + 1, fed=handed_on)
         return out
     if tool in ("ssh", "scp", "sftp", "rsync") and depth < NESTED:
         for code in local_commands(tool, words[1:]):
@@ -2181,26 +2223,29 @@ def publish_sends(tool: str, words: list[str], folder: CommandFolder, send_scan:
     return [Send(f"host:{host}", "\n".join(texts), unreadable, unknown)] if files else []
 
 
-def other_sends(command: str, cwd: str | CommandFolder, send_scan: Path, depth: int = 0) -> list[Send]:
+def other_sends(command: str, cwd: str | CommandFolder, send_scan: Path, depth: int = 0,
+                fed: Input | None = None) -> list[Send]:
     """The sends of network commands other than curl / wget. A command with no reader here is
     not seen (see the README). A script in a file is read by code_sends. A file a command names
     is looked for in the folder it stands in after the `cd`s before it (CommandFolder). An
     input that is made as the line runs, but that the line tells, is read (told_inputs)."""
     start = cwd if isinstance(cwd, CommandFolder) else CommandFolder((cwd,))
     try:
-        commands = sent_programs.commands_of(command, str(cwd))
+        commands = sent_programs.commands_of(command, str(cwd), fed)
     except ValueError:
         return []
     out = []
     values = destination_words.known_values(command)
-    for (words, stdin), folder in zip(commands, CommandFolder.along(commands, cwd)):
+    for one, folder in zip(commands, CommandFolder.along(commands, cwd)):
+        words = one.words
         tool = os.path.basename(words[0])
         args = words[1:]
-        stdin = told_inputs.told(stdin, command, start, folder, typed=depth == 0)
+        stdin = told_inputs.told(one, start, folder, typed=depth == 0)
         if tool in ("scp", "rsync"):
             out += copy_sends(tool, args, folder, send_scan, values)
         elif tool in ("ssh", "nc", "ncat", "netcat"):
-            out += shell_sends("ssh" if tool == "ssh" else "nc", args, stdin, folder, send_scan, values)
+            told = told_values.at(one.places) if tool == "ssh" and any(map(expands, args)) else {}
+            out += shell_sends("ssh" if tool == "ssh" else "nc", args, stdin, folder, send_scan, values, told)
         elif tool in ("mail", "mailx", "sendmail"):
             out += mail_sends(tool, args, stdin, folder, send_scan)
         elif tool in ("http", "https", "xh", "xhs"):
@@ -2279,9 +2324,10 @@ def file_send(tool: str, args: dict, cwd: str, send_scan: Path) -> Send | None:
 
 
 def sends(tool: str, args: dict, cwd: str | CommandFolder, send_scan: Path, tabs: dict | None = None,
-          depth: int = 0) -> list[Send]:
+          depth: int = 0, fed: Input | None = None) -> list[Send]:
     """Every send the call makes. A Bash call nested in another (a shell's `-c` string, a script file)
-    comes with the folder the outer command stood in. A loop over words written out is read round by round."""
+    comes with the folder the outer command stood in and with what that command reads (`fed`). A loop over words
+    written out is read round by round."""
     if tool in PEER_SENDERS:
         return peer_send(args)
     if tool in FILE_WRITES:
@@ -2292,8 +2338,8 @@ def sends(tool: str, args: dict, cwd: str | CommandFolder, send_scan: Path, tabs
         rounds = written_loops.opened(command)
         start = cwd if isinstance(cwd, CommandFolder) else CommandFolder((cwd,))
         with replaced_files.reading(rounds, start.paths):
-            return (curl_sends(rounds, cwd, send_scan) + other_sends(rounds, cwd, send_scan, depth)
-                    + code_sends(command, cwd, send_scan, depth))
+            return (curl_sends(rounds, cwd, send_scan, fed) + other_sends(rounds, cwd, send_scan, depth, fed)
+                    + code_sends(command, cwd, send_scan, depth, fed))
     s = tool_send(tool, args, cwd, send_scan, tabs)
     return [s] if s is not None else []
 
