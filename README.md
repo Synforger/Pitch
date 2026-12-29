@@ -2766,6 +2766,10 @@ session read (`scanners/destinations/send-scan.py`, which any other entry point 
   last two are read only when every command before the send is one that writes no file by itself, and
   then a `<` from a file that is not there, in the line as typed, feeds nothing (`told_inputs.py`).
 
+  Braces that zsh takes stuck to a word are read as it runs them: `{ssh h …` at the head of a command opens a
+  group and `key}` closes an open one (`{}`, `{a,b}`, `${T}` and a quoted brace stay words), also where bash would
+  take them for words.
+
   What flows in from outside a send is read in one place. Each command with no input of its own reads what the
   innermost group it stands in is fed (`{ … }`, `( … )`, `for` / `while` / `until` / `select`, `if`, `case`, by a
   redirection after it closes or a pipe before it, and what follows an `exec < file` in the same subshell); a line
@@ -2784,10 +2788,8 @@ session read (`scanners/destinations/send-scan.py`, which any other entry point 
   `read` and its like are handed, nor one the shell writes itself (`REPLY`, `PWD`). After a step that may
   set any name (`source`, `eval`, a function, `read $N`, `declare -n`), behind `command` or `A=1` too,
   nothing is told, and in a loop the steps after the send count as before it (`told_values.py`). The host
-  is not read so: one the line sets twice stays not known. A shell script's `$1` and `"$@"` are read as the
-  plain words the call hands it; from the first word that is not plain or not told on, they stay not known.
-  A script that has functions or takes its words by `set --`, `getopts` or a `shift` in a block is read as
-  it stands.
+  is not read so: one the line sets twice stays not known. A script's own variables are read the same way;
+  the words it is handed (`$1`, `"$@"`) are not, so a send that carries them is refused.
   A relative file name, in `curl` and in every command below, is looked for in
   every folder the command may stand in: the folder the line starts in, and the folder of each `cd` and
   `pushd` written before it (`_common/command_folder.py`). A `cd` in a subshell, a pipeline, the

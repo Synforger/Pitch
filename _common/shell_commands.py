@@ -36,7 +36,7 @@ from typing import NamedTuple
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "agent-hooks" / "claude-code"))
 from programs import registry  # noqa: E402
-from command_inputs import (A_PIPE, GROUPS, LEADS, NUMBERED, PIPES, UNFILLED, Input, descriptors_of, fed_groups,
+from command_inputs import (A_PIPE, GROUPS, HEADS, LEADS, NUMBERED, PIPES, UNFILLED, Input, descriptors_of, fed_groups,
                             innermost, joined, piped_from, program_at, read_input)
 
 # The words that begin or end a compound command and run nothing themselves (those that lead into a program are
@@ -194,15 +194,19 @@ BODY_ESCAPE = frozenset("$`\\\n")
 class Word(str):
     """A word of a command as the program gets it, with whether this machine's shell fills part of
     it in as the command runs (a variable or a substitution outside single quotes), and whether it
-    is a pattern the shell expands into the names of the files that match it."""
+    is a pattern the shell expands into the names of the files that match it. `bare` is the word with a
+    NUL for each character that is quoted or filled in (empty for a word no line spells): a word of the
+    shell's grammar, or the name of an assignment, is one only where it is bare."""
 
     expands: bool
     globs: bool
+    bare: str
 
-    def __new__(cls, text: str, *, expands: bool = False, globs: bool = False) -> Word:
+    def __new__(cls, text: str, *, expands: bool = False, globs: bool = False, bare: str = "") -> Word:
         word = super().__new__(cls, text)
         word.expands = expands
         word.globs = globs
+        word.bare = bare
         return word
 
 
@@ -409,6 +413,7 @@ def _split(line: str) -> tuple[tuple[tuple, ...], tuple[tuple[int, str], ...], t
     pending: list[tuple[bool, str, bool, list]] = []   # (tabs stripped, delimiter, quoted, body)
     at, size = 0, len(line)
     word_end = -1
+    head, target, braces = True, False, 0   # a command begins here; a redirection's word comes; the `{` open
     opened: int | None = None     # where the simple command being read starts
     fed: int | None = None        # where the command starts that opened the first heredoc still waiting for its body
 
@@ -436,6 +441,7 @@ def _split(line: str) -> tuple[tuple[tuple, ...], tuple[tuple[int, str], ...], t
             pending = []
             tokens += [*(("inner", code) for code in inner), ("break",)]   # the bodies' command is still open
             inner.clear()
+            head, target = True, False
         elif char == "#":
             end = line.find("\n", at)
             at = size if end < 0 else end
@@ -444,6 +450,8 @@ def _split(line: str) -> tuple[tuple[tuple, ...], tuple[tuple[int, str], ...], t
             tokens += [("word", Word(line[at:end + 1], expands=True)), ("inner", line[at + 2:end])]
             hold([line[at + 2:end]])
             at = end + 1
+            head = head and target          # a redirection's word leaves the head where it was
+            target = False
         elif (op := next((r for r in REDIRECTS if line.startswith(r, at)), None)) and \
                 (char != "&" or op.startswith("&>")):
             if tokens and tokens[-1][0] == "word" and word_end == at and tokens[-1][1].isdigit():
@@ -461,18 +469,64 @@ def _split(line: str) -> tuple[tuple[tuple, ...], tuple[tuple[int, str], ...], t
                 tokens += [("redirect", op), ("heredoc", body)]
             else:
                 tokens.append(("redirect", op))
+                target = True
         elif op := next((c for c in CONTROLS if line.startswith(c, at)), None):
             tokens.append(("control", op))
             at += len(op)
             opened = None
+            head, target = True, False
         else:
             word, at = _word(line, at, inner)
-            tokens += [("word", word), *(("inner", code) for code in inner)]
+            parts, braces = _braced(word, head and not target, braces)
+            front, back = begun, at - sum(closes for _, closes in parts)
+            for part, closes in parts:
+                if closes and next((token[0] for token in reversed(tokens) if token[0] != "inner"), "") == "word":
+                    tokens.append(("break",))       # what a `}` closes ends before it
+                    places.append((back, back))
+                tokens.append(("word", part))
+                if len(parts) == 1:
+                    places.append((begun, at))
+                elif closes:
+                    places.append((back, back + 1))
+                    back += 1
+                else:
+                    places.append((front, front + 1) if part == "{" else (front, back))
+                    front += 1
+                if not target:
+                    # `function f {` and `repeat 3 {`: the head stands past the word after theirs.
+                    head = part in HEADS or tokens[-2:-1] in ([("word", "function")], [("word", "repeat")])
+            tokens += [("inner", code) for code in inner]
+            target = False
             hold(inner)
             inner.clear()
             word_end = at
         places += [(begun, at)] * (len(tokens) - len(places))
     return tuple(tokens), tuple(sorted(held, key=lambda each: each[0])), tuple(places)
+
+
+def _braced(word: Word, head: bool, opened: int) -> tuple[list[tuple[Word, bool]], int]:
+    """(each word zsh reads in `word`, whether it closes a group) and the `{` open after it. zsh takes braces that
+    stick to a word: a `{` before one at the head of a command opens a group (`{ssh`), and a `}` after one, with no `{`
+    of its own, closes an open group (`key}`). `{}`, and a word that may be a brace expansion (`{a,b}`, `{1..3}`),
+    stay whole. A line bash reads another way is so read as zsh runs it, which shows the commands it holds."""
+    bare, text = word.bare, str(word)
+    lead = 0
+    if head and bare != "{}" and "," not in bare and ".." not in bare:
+        lead = len(bare) - len(bare.lstrip("{"))
+    bare, text = bare[lead:], text[lead:]
+    opened += lead
+    if not bare:
+        return [(Word("{", bare="{"), False)] * lead, opened
+    if head and bare == "{}":
+        return [(word, False)], opened
+    trail = max(0, min(len(bare) - len(bare.rstrip("}")), bare.count("}") - bare.count("{"), opened))
+    if not lead and not trail:
+        return [(word, False)], opened
+    parts = [(Word("{", bare="{"), False)] * lead
+    if rest := text[:len(text) - trail]:
+        kept = bare[:len(bare) - trail]
+        parts.append((Word(rest, expands=word.expands, globs=bool(GLOB.search(kept)), bare=kept), False))
+    return parts + [(Word("}", bare="}"), True)] * trail, opened - trail
 
 
 def _word(line: str, at: int, inner: list[str]) -> tuple[Word, int]:
@@ -508,7 +562,8 @@ def _word(line: str, at: int, inner: list[str]) -> tuple[Word, int]:
             continue
         text.append(part)
         bare.append("\0" * len(part))
-    return Word("".join(text), expands=runtime, globs=bool(GLOB.search("".join(bare)))), at
+    unquoted = "".join(bare)
+    return Word("".join(text), expands=runtime, globs=bool(GLOB.search(unquoted)), bare=unquoted), at
 
 
 def _double(line: str, at: int, inner: list[str]) -> tuple[str, bool, int]:
@@ -740,8 +795,10 @@ def program_of(words: list[Word]) -> tuple[list[Word], list[str], list[list[Word
     """(the words from the program on, the command lines its words hand on to run, the commands
     they hand on as words): past keywords, assignments and the programs that run the next words.
     A compound command's header or end runs nothing; `eval`, `trap` and `env -S` hand on a command
-    line, and `find -exec` the words up to its `;`."""
+    line, and `find -exec` the words up to its `;`. zsh runs what follows a test (`if [[ -f a ]] cmd`)
+    and the group after an `always`: the test is a command handed on as words."""
     lines: list[str] = []
+    tests: list[list[Word]] = []
     replace: str | None = None
     fed = False
     at = 0
@@ -750,6 +807,12 @@ def program_of(words: list[Word]) -> tuple[list[Word], list[str], list[list[Word
         name = os.path.basename(word)
         if word in LEADS or ASSIGNMENT.fullmatch(word):
             at += 1
+        elif word == "[[" and "]]" in words[at:-1]:
+            end = words.index("]]", at) + 1
+            tests.append(words[at:end])
+            at = end
+        elif word == "}" and words[at + 1:at + 3] == ["always", "{"]:
+            at += 3
         elif word == "function":
             at += 2   # `function f { ...; }`: the name, then what the function runs
         elif word == "coproc":
@@ -804,20 +867,20 @@ def program_of(words: list[Word]) -> tuple[list[Word], list[str], list[list[Word
             break
     rest = words[at:]
     if not rest or rest[0] in HEADERS or rest[0] in ENDS:
-        return [], lines, []
+        return [], lines, tests
     name = os.path.basename(rest[0])
     if name in ("eval", "trap"):
         code = rest[1:] if name == "eval" else _trap_action(rest[1:])
         if code and not any(expands(w) for w in code):
-            return ([] if name == "eval" else rest), [*lines, " ".join(code)], []
-        return rest, lines, []
+            return ([] if name == "eval" else rest), [*lines, " ".join(code)], tests
+        return rest, lines, tests
     if name in _joins():
         return _joined(name, rest)
     if fed:
         # xargs adds what it reads to the words, or writes it where its replace string stands.
         rest = [Word(w, expands=True) if replace and replace in w else w for w in rest]
         rest += [] if replace else [Word("", expands=True)]
-    return rest, lines, [command for _, command in option_runs(name, rest) if command]
+    return rest, lines, [*tests, *(command for _, command in option_runs(name, rest) if command)]
 
 
 def _trap_action(args: list[Word]) -> list[Word]:

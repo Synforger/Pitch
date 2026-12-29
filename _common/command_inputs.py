@@ -14,6 +14,8 @@ if TYPE_CHECKING:
 # The words a command follows within its own step, and the operators that pipe.
 LEADS = frozenset({"if", "then", "else", "elif", "do", "while", "until", "!", "{"})
 PIPES = frozenset({"|", "|&"})
+# The words after which a command begins within its own step: `{` there opens a group.
+HEADS = LEADS | {"time", "-p", "coproc", "always", "]]"}
 # What opens a group of commands at the head of one, by the word that closes it: what the group is fed, each command
 # in it reads. A `( )` is one too.
 GROUPS = {"{": "}", "for": "done", "while": "done", "until": "done", "select": "done", "if": "fi", "case": "esac"}
@@ -67,8 +69,9 @@ class Body(NamedTuple):
 def program_at(tokens: list[tuple], start: int) -> int:
     """The token of the program of the command that begins at `start`, past the words that lead it."""
     at = start
-    while at < len(tokens) and tokens[at][0] == "word" and tokens[at][1] in LEADS | {"time", "-p", "function"}:
-        at += 2 if tokens[at][1] == "function" else 1
+    while at < len(tokens) and tokens[at][0] == "word" \
+            and (tokens[at][1] in HEADS | {"function", "repeat"} or tokens[at:at + 2] == [("word", "}"), ("word", "always")]):
+        at += 2 if tokens[at][1] in ("function", "repeat") else 1
     return at
 
 
@@ -142,6 +145,8 @@ def fed_groups(tokens: list[tuple], numbered: frozenset[int]) -> tuple[list[FedG
     bodies: list[Body] = []
     opened: list[tuple[str, int, list]] = []      # (what closes it, where it begins, what a pipe feeds it)
     execs: list[tuple[int, list, int]] = []       # (where it takes hold, what it feeds, how many are open there)
+    ended: list[tuple[str, int, list]] = []       # the `{ }` closed, in order: a `}` left over closes the last again
+    always: int | None = None                     # where the group begins that an `always` follows
     begins = True
     at = 0
     while at < len(tokens):
@@ -160,16 +165,26 @@ def fed_groups(tokens: list[tuple], numbered: frozenset[int]) -> tuple[list[FedG
         elif kind == "word":
             word = str(tokens[at][1])
             if begins and word in GROUPS:
-                opened.append((GROUPS[word], at, _pipe_into(tokens, at)))
+                # What follows `{ … } always {` is one with the group before it.
+                opened.append((GROUPS[word], at if always is None else always, _pipe_into(tokens, at)))
+                always = None
             elif begins and opened and word == opened[-1][0]:
                 closes = opened.pop()
+                if word == "}":
+                    ended.append(closes)
+                    if tokens[at + 1:at + 2] == [("word", "always")]:
+                        always, closes = closes[1], None
+            elif begins and word == "}" and ended:
+                # bash takes a `}` that is not at a command's head for a word, where zsh closes the group there: the
+                # group may then end at this one, so what feeds it here feeds it too.
+                closes = ended.pop()
             elif begins and word == "exec":
                 reads, after = _redirected(tokens, at + 1, numbered)
                 if reads and (after >= len(tokens) or tokens[after][0] in ("control", "break")):
                     execs.append((after, reads, sum(closer == ")" for closer, _, _ in opened)))
             # `time { … }` and `function f { … }` open their group past a word of their own.
-            begins = begins and (word in LEADS or word in ("time", "coproc", "-p")) \
-                or bool(at) and tokens[at - 1] == ("word", "function")
+            begins = begins and word in HEADS or word == "always" \
+                or tokens[at - 1:at] in ([("word", "function")], [("word", "repeat")])
         if closes:
             closer, first, piped = closes
             reads = piped + _redirected(tokens, at + 1, numbered)[0]

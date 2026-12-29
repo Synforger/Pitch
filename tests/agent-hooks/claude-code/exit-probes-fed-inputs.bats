@@ -148,6 +148,31 @@ runs() {
         "bash y.sh"
 }
 
+# --- braces zsh takes stuck to a word ---------------------------------------------------------
+
+@test "exit: a group zsh opens or closes against a word is read, with what feeds it" {
+    files "${COPY}"
+    stops "{ssh HOST 'cat > n' < body.txt}" \
+        "{ ssh HOST 'cat > n' < body.txt}" \
+        "{ssh HOST 'cat > n'} < body.txt" \
+        "{ true } always { ssh HOST 'cat > n' < body.txt }" \
+        "{ ssh HOST 'cat > n' } always { true } < body.txt" \
+        "repeat 2 {ssh HOST 'cat > n'} < body.txt" \
+        "f() {ssh HOST 'cat > n'}; f < body.txt" \
+        "cat body.txt | {ssh HOST 'cat > n'}" \
+        "{ echo }; ssh HOST 'cat > n'; } < body.txt"
+}
+
+@test "exit: ... the sender's own words go through them, and braces that are words stay words" {
+    files "${COPY}"
+    runs "{ssh HOST 'cat > n' < a.cpp}" \
+        "{ ssh HOST 'cat > n' < a.cpp}" \
+        "{ true } always { ssh HOST 'cat > n' < a.cpp }" \
+        "{ awk '{print}' a.cpp; ssh HOST 'cat > {a,b}' < a.cpp; }" \
+        "{ find . -name a.cpp -exec ssh HOST 'cat > n' {} \\; < a.cpp; }" \
+        "ssh HOST uptime; echo {a} a}b \${T} {1..3}"
+}
+
 # --- a file the line puts under the name the send reads ----------------------------------------
 
 @test "exit: a file the line puts under another name is read as what is put there" {
