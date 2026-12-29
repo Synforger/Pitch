@@ -855,3 +855,15 @@ closing_repo() {
         denied "switch" || { echo "not refused: ${command}: ${output}"; return 1; }
     done
 }
+
+@test "area-guard: a tool that makes records under a throwaway folder of its own writes no session's transcript" {
+    session_files
+    printf '%s\n' 'import pathlib, tempfile' 'd = pathlib.Path(tempfile.mkdtemp()) / ".claude" / "projects" / "-x"' \
+        'd.mkdir(parents=True)' '(d / "s.jsonl").write_text("{}")' > "${H}/measure.py"
+    bash_in "${H}" "python3 measure.py"
+    passed || { echo "refused: ${output}"; return 1; }
+    bash_in "${H}" 'T=$(mktemp -d); mkdir -p "$T/.claude/projects/-x"; echo {} > "$T/.claude/projects/-x/s.jsonl"'
+    passed || { echo "refused: ${output}"; return 1; }
+    bash_in "${H}" "echo '{}' > ${TRANSCRIPT}"
+    denied "transcript" || { echo "not refused: ${output}"; return 1; }
+}
