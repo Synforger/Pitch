@@ -137,6 +137,8 @@ BLOCK = "block"
 UNMARKED = "unmarked"
 UNDECLARED = "undeclared"
 ORDER = "order"
+# The tool that notifies the operator's own devices.
+OPERATOR_NOTICE = "PushNotification"
 # The names of the host this machine is.
 LOOPBACK = frozenset({"localhost", "127.0.0.1", "::1", "0.0.0.0"})
 # On a `file:` line alone: the third word that holds its files to the private documents too, and the
@@ -417,8 +419,10 @@ def where(name: str) -> str:
 
 
 def stays_here(name: str) -> bool:
-    """Whether a name no line places is something on this machine: a local endpoint, an application an
-    `osascript` drives, or the loopback host."""
+    """Whether a name no line places reaches no one but this machine and its operator: a local endpoint, an
+    application an `osascript` drives, the loopback host, or a notification to the operator's own devices."""
+    if name == OPERATOR_NOTICE:
+        return True
     kind, _, rest = name.lower().partition(":")
     if kind in ("local", "app"):
         return True
@@ -533,10 +537,6 @@ def judge(name: str, payload: Path, reading: bool = False, handles: Path | None 
                 print(f"    {line}", file=sys.stderr)
             print(f"    {words_hint()}", file=sys.stderr)
             return 1, f"not sent to {name} ({place}): it carries a flagged identifier (word list){unnamed}"
-    if name.lower().startswith(FILE) and (found := other_boundaries(
-            [] if destination == OUTSIDE else [destination], payload.read_text(encoding="utf-8", errors="replace"))):
-        return 1, (f"not sent to {name} ({place}): it carries a name or a shape of a boundary other than the one "
-                   f"it is handed to, on line {', '.join(map(str, found[:SHOWN_HITS]))}")
     if (held and not reading) or name.lower().startswith(FILE):
         # 人に届く前に operator が中身を見る (= 指示の枠に出した呼び、 operator が送る下書き、 operator が
         # 渡す file)。 資料の写しは operator の目が守り、 ここで照合しない (= 禁止語は上で照合済み)。

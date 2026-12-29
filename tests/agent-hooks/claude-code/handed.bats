@@ -541,7 +541,7 @@ with zipfile.ZipFile(sys.argv[1], "w") as archive:
     passed
 }
 
-@test "handed copies: a line without copies compares no documents, and still takes no shape of another boundary" {
+@test "handed copies: a line without copies judges a file as before" {
     recipients
     destinations 'file:~/org/*handout/* company'
     printf '%s\nAC-1234\n' "${ACME_TEXT}" > "${H}/repos/tool/a.md"
@@ -552,8 +552,7 @@ with zipfile.ZipFile(sys.argv[1], "w") as archive:
     passed
     cp "${H}/repos/tool/a.md" "${H}/repos/tool/disk.dmg" "${H}/org/clients/beta/handout/"
     GUARD_HANDED_SETTLE_S=0 after
-    reported
-    [[ "${output}" == *"handout/a.md"* && "${output}" != *"disk.dmg"* ]]
+    passed
 }
 
 @test "handed copies: an @here file no area holds, and a declaration written wrong, are refused" {

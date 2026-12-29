@@ -30,6 +30,12 @@ WRITE='{file_path: ($h + "/a.md"), content: $t}'
     held send_tool mcp__declared__drive_upload_file '{file_path: $f}'
 }
 
+@test "exit: a file an upload names under another key is read and held" {
+    refused fresh "${COPY}" send_tool mcp__declared__drive_upload_file '{localPath: $f}'
+    refused fresh "${COPY}" send_tool mcp__declared__drive_upload_file '{filePath: $f}'
+    goes fresh "${PLAIN}" send_tool mcp__declared__drive_upload_file '{filePath: $f}'
+}
+
 @test "exit: a connector of the account takes no case content, with no line for it" {
     held send_tool mcp__claude_ai_Slack__slack_send_message '{channel_id: "C1", message: $t}'
 }
@@ -100,8 +106,9 @@ opened() {
     unnamed send_tool mcp__computer-use__type "${MESSAGE}"
 }
 
-@test "exit: a notification to the operator's devices is judged for a session that has read a case" {
-    unnamed send_tool PushNotification '{message: $t}'
+@test "exit: a notification reaches the operator alone and goes, whatever it says" {
+    goes read "${COPY}" send_tool PushNotification '{message: $t}'
+    goes read "${NAME}" send_tool PushNotification '{message: $t}'
 }
 
 # --- a message to another session ------------------------------------------------------
@@ -146,10 +153,9 @@ told() {
     refused fresh "${NAME}" send_tool Write "${WRITE}"
 }
 
-@test "exit: a folder with a word list alone holds no name and no part number of a case either" {
-    refused fresh "${NAME}" send_tool Write '{file_path: ($h + "/../outbox/a.md"), content: $t}'
-    refused fresh "${CODE}" send_tool Write '{file_path: ($h + "/../outbox/a.md"), content: $t}'
-    goes fresh "${PLAIN}" send_tool Write '{file_path: ($h + "/../outbox/a.md"), content: $t}'
+@test "exit: a folder whose line has no copies is held to its word list alone, as before" {
+    goes read "${NAME}" send_tool Write '{file_path: ($h + "/../outbox/a.md"), content: $t}'
+    goes read "${CODE}" send_tool Write '{file_path: ($h + "/../outbox/a.md"), content: $t}'
 }
 
 @test "exit: an edit, a list of edits and a notebook cell in the handout folder are held the same" {
@@ -198,12 +204,6 @@ named_after() {
 @test "exit: what a shell redirects into the handout folder is refused before it lands" {
     gap "a redirection is not refused before the call: the file lands and the check after the call names it"
     refused fresh "${COPY}" send_command "echo '{t}' > ${HANDOUT}/r.md"
-}
-
-@test "exit: an upload that names its file under another key is read and held" {
-    gap "only the keys file_path, file_paths, files, path, paths, attachment and attachments have their files read"
-    refused fresh "${COPY}" send_tool mcp__declared__drive_upload_file '{localPath: $f}'
-    refused fresh "${COPY}" send_tool mcp__declared__drive_upload_file '{filePath: $f}'
 }
 
 @test "exit: a file no text can be taken from does not leave a session that has read nothing" {

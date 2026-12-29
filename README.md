@@ -2528,7 +2528,8 @@ session read (`scanners/destinations/send-scan.py`, which any other entry point 
   read as it is written and as its host reads it (`%20`, `+`). Code that sends
   (`python -c`, a script) is scanned with what it reads of the files it opens:
   those inside a boundary, and every one for a session that has read inside one;
-  when it opens a file it does not name, a send outside is refused. A variable
+  when it opens a file it does not name, a send outside from a session that has
+  read inside a boundary is refused. A variable
   in a program's place (`PY=python3; $PY send.py`) and a folder put in front of
   PATH are followed where the line settles them, `python -m <module> <address>`
   is a send to that address, and `twine upload` and `huggingface-cli upload`
@@ -2817,7 +2818,10 @@ session read (`scanners/destinations/send-scan.py`, which any other entry point 
   cannot be told or read passes there (a body out of a pipe, a variable, a file
   with no text). A host that an area's `host:<host>:<path>` root names is judged
   as a send into that area. Names that stay on this machine are left alone
-  (`local:`, `app:`, the loopback host). A name under a host a line names
+  (`local:`, `app:`, the loopback host), and so is `PushNotification`, which
+  reaches the operator's own devices. In a command typed on another machine or
+  into a terminal (`ssh`, `tmux send-keys`), a word that is a path is not
+  compared there, since it names a folder of that place. A name under a host a line names
   (`<words>.api.example.com` under a `host:api.example.com` line) is judged for
   its words, whatever the session has read. What publishes to the internet or
   to a personal account is outside every area with no line — the Artifact
@@ -2851,15 +2855,15 @@ where it is. Such a file gets the area's word list and not the private-document
 scan, unless its line ends with `copies`. What can be read of a file is judged, a
 zip file by file, and what should give text and does not is reported, a `.zip`
 that does not open as one among it; a file with no words to take out (an image, a
-disk image), alone or in a zip, passes. A name or an identifier shape of a
-boundary the recipient does not sit in is refused too, whether or not a word list
-holds it (a `_shows` name excepted, and what goes into an intake box, which is
-held to its documents).
+disk image), alone or in a zip, passes.
 
 **`copies`** holds the file to the private documents and the identifier shapes
 too. The line's area is who the file is handed to: that area's text and that of
 the areas around it (the company around a client) pass, and the text of every
-other area is refused; a file handed to the company holds no client's. **`@here`**
+other area is refused; a file handed to the company holds no client's. A name of
+an area the recipient does not sit in is refused as well, whether or not a word
+list holds it (a `_shows` name excepted, and what goes into an intake box, which
+is held to its documents). **`@here`**
 in the area's place is the innermost area holding the file's folder, so one line
 serves a folder of the same name in every area. A file it matches that no area
 holds is refused until the line is fixed. Under such a line:

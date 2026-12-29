@@ -129,10 +129,17 @@ closed() {
     goes fresh "${PLAIN}" send_command "python3 -c \"${PY_SEND}('${NAMED_URL}', data=open('body.txt','rb').read())\""
 }
 
-@test "exit: Python that opens a file it does not name sends nothing to a named host" {
-    local line="python3 -c \"import sys; ${PY_SEND}('%s', data=open(sys.argv[1],'rb').read())\" body.txt"
-    refused fresh "${PLAIN}" send_command "$(printf "${line}" "${NAMED_URL}")"
-    goes read "${PLAIN}" send_command "$(printf "${line}" "${OTHER_URL_BASE}")"
+@test "exit: a script handed a file sends it to a named host only when no case's file is behind it" {
+    printf '%s\n' "import sys, urllib.request as u" "u.urlopen('${NAMED_URL}', data=open(sys.argv[1],'rb').read())" \
+        > "${REPO}/report.py"
+    refused fresh "${PLAIN}" send_command "python3 report.py ${CASE}/received/notes.md"
+    refused read "${PLAIN}" send_command "python3 report.py body.txt"
+    goes fresh "${PLAIN}" send_command "python3 report.py body.txt"
+}
+
+@test "exit: a script that opens a file it does not name sends to a host no line names" {
+    local line="python3 -c \"import sys; ${PY_SEND}('${OTHER_URL_BASE}', data=open(sys.argv[1],'rb').read())\" body.txt"
+    goes read "${PLAIN}" send_command "${line}"
 }
 
 # --- headers, the user agent and cookies ---------------------------------------------------
@@ -202,6 +209,12 @@ closed() {
     goes read "${PLAIN}" send_command "twine upload body.txt"
 }
 
+@test "exit: an option's value is not taken for the file huggingface-cli sends" {
+    refused read "${COPY}" send_command "huggingface-cli upload --repo-type dataset someone/model body.txt"
+    refused read "${COPY}" send_command "hf upload someone/model --revision main --commit-message notes body.txt"
+    goes read "${PLAIN}" send_command "hf upload --token made-up someone/model body.txt"
+}
+
 @test "exit: this machine's own address takes a case's content" {
     goes read "${COPY}" send_command "curl -d '{t}' http://localhost:8080/x"
     goes read "${COPY}" send_command "curl -d '{t}' http://127.0.0.1:8080/x"
@@ -211,6 +224,24 @@ closed() {
     printf 'client host:build.example.net:/srv/case\n' >> "${GUARD_CONFIG_DIR}/areas.txt"
     goes read "${COPY}" send_command "ssh build.example.net 'echo {t}'"
     refused read "quarterly planning keeps the bench schedule" send_command "ssh build.example.net 'echo {t}'"
+}
+
+# --- a command typed on a machine or into a terminal -----------------------------------------
+
+@test "exit: a path typed on a machine no line names is a folder there, not a word sent" {
+    goes read "cd /srv/builds/${NAME_WORD} && make" send_command "ssh build.example.net '{t}'"
+    goes read "cd /srv/${NAME_WORD}/ZB-4471 && ls" send_command "ssh build.example.net '{t}'"
+    goes read "cd ~/org/clients/${NAME_WORD}" send_command "tmux -L exit-probe send-keys -t work '{t}' Enter"
+}
+
+@test "exit: what else is typed there is still held: a name, a copy, a sentence that holds a slash" {
+    refused read "${NAME}" send_command "ssh build.example.net 'echo {t}'"
+    refused read "${COPY}" send_command "tmux -L exit-probe send-keys -t work 'echo {t}' Enter"
+    refused read "${COPY_JA}/A" send_command "ssh build.example.net 'echo {t}'"
+}
+
+@test "exit: what a heredoc types on a machine no line names is held, paths included" {
+    refused read "cd /srv/builds/${NAME_WORD}" send_command "$(printf "ssh build.example.net <<'EOF'\n{t}\nEOF")"
 }
 
 # --- the run on another machine ---------------------------------------------------------

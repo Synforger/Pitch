@@ -175,7 +175,8 @@ ID_KEY = re.compile(r"(?:^|[_-])(?i:ids?)$|[a-z0-9]I[Dd]s?$")
 # What such a name looks like: one word of printable ASCII. A sentence holds a space, or Japanese.
 HANDLE = re.compile(r"[!-~]+")
 # Keys of a tool's input that name local files whose contents are uploaded.
-FILE_KEYS = {"file_path", "file_paths", "files", "path", "paths", "attachment", "attachments"}
+FILE_KEYS = {"file_path", "file_paths", "files", "path", "paths", "attachment", "attachments", "localPath",
+             "filePath"}
 MAX_FILE = 8 * 1024 * 1024
 # git's own test of a binary: a NUL in this many bytes at the head of the file.
 TEXT_PROBE = 8192
@@ -481,6 +482,7 @@ class Send(NamedTuple):
     heads: str = ""                      # the headers, user agent and cookies written for it: not its body
     opens: tuple[Path, ...] = ()         # the files the code that sends opens to read
     untold: bool = False                 # that code also opens a file it does not name
+    spoken: str | None = None            # a command typed there without its path words: what an unnamed place reads
 
 
 @functools.lru_cache(maxsize=None)
@@ -1507,6 +1509,18 @@ def copy_sends(tool: str, words: list[str], folder: CommandFolder, send_scan: Pa
     return [Send(f"host:{host}:{landing}" if landing else f"host:{host}", "\n".join(texts), unreadable, unknown)]
 
 
+# A word that starts as a path does (`/x`, `~/x`, `./x`, `$D/x`, `name/x`, `--dir=/x`, `2>/x`). A sentence in
+# another script that only holds a `/` is no path.
+PATH_WORD = re.compile(r"""^[0-9<>&("'`]*(?:~|\.{1,2}|\$\{?\w+\}?|[\w.+@=:,-]*)/""", re.ASCII)
+
+
+def without_paths(typed: str) -> str:
+    """A command line without the words that are paths: typed on another machine or into a terminal, they
+    name folders there. An address (`://`) stays."""
+    return "\n".join(" ".join(word for word in line.split() if "://" in word or not PATH_WORD.match(word))
+                     for line in typed.splitlines())
+
+
 def shell_sends(tool: str, words: list[str], stdin, folder: CommandFolder, send_scan: Path,
                 values: dict[str, str]) -> list[Send]:
     """ssh host [command] / nc host port: the command's words and standard input. `values` are the
@@ -1527,19 +1541,20 @@ def shell_sends(tool: str, words: list[str], stdin, folder: CommandFolder, send_
         return []
     # ssh sends its remote command as one line, its words joined by spaces.
     payload = "\n".join([" ".join(carried), text]) if carried else text
+    spoken = "\n".join([without_paths(" ".join(carried)), text]) if carried else None
     if expands(host):
-        return [Send(UNREAD, payload, unreadable, unknown or MACHINE_UNKNOWN)]
+        return [Send(UNREAD, payload, unreadable, unknown or MACHINE_UNKNOWN, spoken=spoken)]
     # A command that names folders of areas on that machine is judged as sent into them; one that
     # names none, by the machine's own line.
     roots = remote_roots(send_scan) if tool == "ssh" else []
     corpus = corpus_module(send_scan) if roots else None
     places = sorted({f"host:{host}:{p}" for p in ABS_PATH.findall(payload)
                      if corpus and corpus.remote_area(host, p, roots)}) or [f"host:{host}"]
-    sends = [Send(place, payload, unreadable, unknown) for place in places]
+    sends = [Send(place, payload, unreadable, unknown, spoken=spoken) for place in places]
     for jump in jump_hosts.of(options) if tool == "ssh" else []:       # the connection is made to each jump host too
         jump = destination_words.filled(jump, values)
-        sends.append(Send(UNREAD, payload, unreadable, unknown or MACHINE_UNKNOWN) if expands(jump)
-                     else Send(f"host:{jump}", payload, unreadable, unknown))
+        sends.append(Send(UNREAD, payload, unreadable, unknown or MACHINE_UNKNOWN, spoken=spoken) if expands(jump)
+                     else Send(f"host:{jump}", payload, unreadable, unknown, spoken=spoken))
     return sends
 
 
@@ -1752,7 +1767,8 @@ def tmux_command(server: list[str], words: list[str]) -> list[Send]:
         elif not w.startswith("-") or keys:
             keys.append(w)
         k += 1
-    return [Send(f"tmux:{tmux_session(server, target)}", "\n".join(keys), [])]
+    typed = "\n".join(keys)
+    return [Send(f"tmux:{tmux_session(server, target)}", typed, [], spoken=without_paths(typed))]
 
 
 # The options read as handing code to a program whose row of the table lists none (`deno`).
@@ -1954,23 +1970,24 @@ TWINE_VALUED = frozenset({"-r", "--repository", "--repository-url", "-u", "--use
                           "-c", "--comment", "-i", "--identity", "--sign-with", "--cert", "--client-cert",
                           "--config-file"})
 HF_PROGRAMS = ("huggingface-cli", "hf")
+HF_VALUED = frozenset({"--repo-type", "--revision", "--token", "--commit-message", "--commit-description",
+                       "--include", "--exclude", "--delete", "--every"})
 
 
 def publish_sends(tool: str, words: list[str], folder: CommandFolder, send_scan: Path) -> list[Send]:
     """`twine upload <files>` and `huggingface-cli upload <repo> <path>`: the files named, to the index."""
     if words[:1] != ["upload"]:
         return []
-    host, files, at = "huggingface.co", [], 1
-    if tool == "twine":
-        host = "upload.pypi.org"
+    host, valued = ("upload.pypi.org", TWINE_VALUED) if tool == "twine" else ("huggingface.co", HF_VALUED)
+    files, at = [], 1
     while at < len(words):
         word = words[at]
         flag, eq, inline = word.partition("=")
         if word.startswith("-"):
-            value = inline if eq else (words[at + 1] if flag in TWINE_VALUED and at + 1 < len(words) else "")
+            value = inline if eq else (words[at + 1] if flag in valued and at + 1 < len(words) else "")
             if flag == "--repository-url" and value:
                 host = urlsplit(value).hostname or host
-            at += 2 if flag in TWINE_VALUED and not eq else 1
+            at += 2 if flag in valued and not eq else 1
             continue
         files.append(word)
         at += 1
@@ -2203,7 +2220,8 @@ def check(tool: str, args: dict, cwd: str, send_scan: Path,
 
     def unlisted(send: Send) -> str | None:
         """A send to a destination no line names."""
-        texts = [send.payload, decoded_addresses(send.payload), send.heads, unquote(send.heads)]
+        said = send.payload if send.spoken is None else send.spoken
+        texts = [said, decoded_addresses(said), send.heads, unquote(send.heads)]
         # A name under a host a line names is a word sent to that host: it is judged as the line judges.
         if above := judged.named_above(send.dest):
             if why := scanned(above[0], above[1], "--reading"):
@@ -2246,7 +2264,7 @@ def check(tool: str, args: dict, cwd: str, send_scan: Path,
                 else "Write the body to a file and send that file instead")
             return (f"outgoing: not sent to {name}: its body is only known when the command runs ({unknown}), "
                     f"so it cannot be scanned. {instead}")
-        if send.untold and where in (judged.OUTSIDE, judged.BLOCK):
+        if send.untold and where in (judged.OUTSIDE, judged.BLOCK) and read_inside():
             return (f"outgoing: not sent to {name}: what goes is only known when the command runs (the code reads "
                     f"a file it does not name), so it cannot be scanned. Write the file's path out in the code")
         opened: list[str] = []
