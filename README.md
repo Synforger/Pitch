@@ -2678,6 +2678,14 @@ session read (`scanners/destinations/send-scan.py`, which any other entry point 
   `%w[...]`, `qx{...}`, `%x(...)`); such Python that spells a git commit or push
   in pieces counts as running one. Not seen: a command made in a way that reading
   does not follow (a value another module returns, `getattr`).
+  A file of code that such a line starts counts as sending only where it says
+  both where and what: a call handed an address written out, or made on a client
+  that was, that is handed a body too (`urlopen(url, data=...)`,
+  `requests.post(url, json=...)`), or a command it runs that sends (`curl -d
+  @notes.txt`). An address it merely holds, which would count for a file typed on
+  the command line, is no send there, so a tool that starts another script of
+  its own goes on. Not seen in such a file: a send through a library that takes no
+  address written out (an SDK's client, `http.client`, a socket).
 - **What is scanned**: every string of the tool call and the contents of the
   local files it uploads (Claude Code's WebFetch and WebSearch included: the
   URL, the prompt and the query reach the service; so are its RemoteTrigger,

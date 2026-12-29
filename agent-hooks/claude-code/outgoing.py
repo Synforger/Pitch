@@ -1930,7 +1930,8 @@ def fed_files(stdin, previous) -> list[str]:
     return []
 
 
-def code_sends(command: str, cwd: str | CommandFolder, send_scan: Path, depth: int = 0) -> list[Send]:
+def code_sends(command: str, cwd: str | CommandFolder, send_scan: Path, depth: int = 0,
+               from_code: bool = False) -> list[Send]:
     """Code written into the command line: a shell's `-c` string is a command line of its own; an
     interpreter's `-c` / `-e` code, or a heredoc fed to one, sends to each host a URL in it names,
     unless it is Python that stays on this machine. A file of code the command hands to a program
@@ -1944,7 +1945,10 @@ def code_sends(command: str, cwd: str | CommandFolder, send_scan: Path, depth: i
     A `cd` to the git root is a `cd` to the root of the repository the command stands in; in the code
     of a file read, a `cd` only known as it runs may go to the folder of the file or one above it up to
     its repository's root, so those folders are looked in too (CommandFolder.with_script_in).
-    A command line handed to a shell or to ssh's own commands is read in those folders."""
+    A command line handed to a shell or to ssh's own commands is read in those folders.
+
+    With `from_code`, the command line is one that code runs: the code it starts counts as sending only where it says
+    both where and what (handed_to_addresses.sends_a_body), and not for an address it merely holds."""
     try:
         commands = sent_programs.files_of(command, str(cwd))
     except ValueError:
@@ -1981,7 +1985,7 @@ def code_sends(command: str, cwd: str | CommandFolder, send_scan: Path, depth: i
         for script in forms:
             # A send two readings of one file both find is one send.
             heard += [send for send in _code_form_sends(words, stdin, script, bodies, read_in, send_scan, depth,
-                                                        command, source)
+                                                        command, source, from_code)
                       if send not in heard]
         out += heard
     return out
@@ -2036,7 +2040,7 @@ def opened_by(code: str, python: bool, script: str | None, command: str, folder:
 
 def _code_form_sends(words: list[str], stdin, script: tuple[str, str] | None, bodies: list[str],
                      folder: CommandFolder, send_scan: Path, depth: int, command: str = "",
-                     source: str | None = None) -> list[Send]:
+                     source: str | None = None, from_code: bool = False) -> list[Send]:
     """The sends of one command of code_sends read one way: as the file of code `script` (the program,
     its text) read in the folder the command stands in, or, with no script, as its words are typed."""
     tool = os.path.basename(words[0])
@@ -2044,7 +2048,7 @@ def _code_form_sends(words: list[str], stdin, script: tuple[str, str] | None, bo
     if script is not None:
         program, text = script
         if program in registry.names_with("code", shell_option="-c"):
-            out += sends("Bash", {"command": text}, folder, send_scan, depth=depth + 1)
+            out += sends("Bash", {"command": text}, folder, send_scan, depth=depth + 1, from_code=from_code)
             return out
         if program == "osascript":
             out += [Send(f"app:{name}", text, []) for name in apple_events.applications(text)]
@@ -2057,11 +2061,11 @@ def _code_form_sends(words: list[str], stdin, script: tuple[str, str] | None, bo
             codes = [words[i + 1] for i, w in enumerate(words[:-1]) if w in UNLISTED_CODE_FLAGS]
     if tool in registry.names_with("code", shell_option="-c") and depth < NESTED:
         for code in codes:
-            out += sends("Bash", {"command": code}, folder, send_scan, depth=depth + 1)
+            out += sends("Bash", {"command": code}, folder, send_scan, depth=depth + 1, from_code=from_code)
         return out
     if tool in ("ssh", "scp", "sftp", "rsync") and depth < NESTED:
         for code in local_commands(tool, words[1:]):
-            out += sends("Bash", {"command": code}, folder, send_scan, depth=depth + 1)
+            out += sends("Bash", {"command": code}, folder, send_scan, depth=depth + 1, from_code=from_code)
         return out
     if tool not in registry.names_with("code", sends_in_code=True) and not tool.startswith("python"):
         return out
@@ -2072,6 +2076,8 @@ def _code_form_sends(words: list[str], stdin, script: tuple[str, str] | None, bo
     elif stdin and stdin[1] == "a heredoc":
         codes += bodies
     for code in codes:
+        if from_code and not (tool.startswith("python") and handed_to_addresses.sends_a_body(code)):
+            continue
         if tool.startswith("python"):
             why = code_writes.python.reaches_out(code)
             if why is None:
@@ -2225,7 +2231,7 @@ def file_send(tool: str, args: dict, cwd: str, send_scan: Path) -> Send | None:
 
 
 def sends(tool: str, args: dict, cwd: str | CommandFolder, send_scan: Path, tabs: dict | None = None,
-          depth: int = 0) -> list[Send]:
+          depth: int = 0, from_code: bool = False) -> list[Send]:
     """Every send the call makes. A Bash call nested in another (a shell's `-c` string, a script file)
     comes with the folder the outer command stood in."""
     if tool in PEER_SENDERS:
@@ -2236,7 +2242,7 @@ def sends(tool: str, args: dict, cwd: str | CommandFolder, send_scan: Path, tabs
     if tool == "Bash":
         command = args.get("command", "")
         return (curl_sends(command, cwd, send_scan) + other_sends(command, cwd, send_scan)
-                + code_sends(command, cwd, send_scan, depth))
+                + code_sends(command, cwd, send_scan, depth, from_code))
     s = tool_send(tool, args, cwd, send_scan, tabs)
     return [s] if s is not None else []
 
@@ -2460,7 +2466,8 @@ def check(tool: str, args: dict, cwd: str, send_scan: Path,
         return why
     # A script the code starts in a folder it does not hold is left unread, and that alone is no send: the line
     # the agent typed runs the code, not the script.
-    made = [send for line, here in run_by_code for send in sends("Bash", {"command": line}, here, send_scan)
+    made = [send for line, here in run_by_code
+            for send in sends("Bash", {"command": line}, here, send_scan, from_code=True)
             if not (send.dest == UNREAD and send.unknown == FOLDER_UNKNOWN)]
     for send in [*sends(tool, args, cwd, send_scan, tabs), *made]:
         if not send.held_only and (why := refusal(send)):
