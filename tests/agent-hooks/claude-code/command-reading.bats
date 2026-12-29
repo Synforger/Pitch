@@ -556,3 +556,16 @@ code() { printf 'python3 -c %s' "'import subprocess, os; K = \"${KEPT}\"; D = \"
         "PY=/opt/tool; \$PY starts.py"
 }
 
+@test "command reading: an option among other letters hands the code, or a module, and the word after it is no file" {
+    printf 'open("%s", "a").write("x")\n' "${KEPT}" > "${REPO}/writes.tool"
+    judged denied \
+        "bash -lc 'rm -f ${KEPT}'" \
+        "sh -ce 'rm -f ${KEPT}'" \
+        "python3 -Ec 'open(\"${KEPT}\", \"a\").write(\"x\")'" \
+        "python3 -Wignore writes.tool" \
+        "python3 -B writes.tool"
+    judged passed \
+        "python3 -Em writes.tool" \
+        "python3 -Bm writes.tool" \
+        "python3 -Ec 'print(1)' writes.tool"
+}

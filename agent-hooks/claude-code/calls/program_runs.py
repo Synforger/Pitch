@@ -28,6 +28,7 @@ import os
 import re
 import shlex
 
+import code_options
 from calls import syntax_only, texts
 from calls.languages import kind_row, language_of
 from calls.line import Line, current
@@ -81,7 +82,9 @@ def _after_options(kind: str, args: list[str]) -> tuple[str, str, list[str]] | N
         option = word.split("=", 1)[0]
         if word in given or option in given:
             return None
-        if kind == "shell" and re.fullmatch(r"[-+][A-Za-z]*c[A-Za-z]*", word):
+        if kind == "python" and code_options.bundle_holds(word, given, valued):
+            return None                 # `-Ec`, `-Bm`: the code or the module follows, and no file
+        if kind == "shell" and code_options.stands("bash", [word]):
             return None                 # `-c` among other letters (`-lc`): the code is a word
         if kind == "shell" and re.fullmatch(r"-[A-Za-z]*s[A-Za-z]*", word):
             on_stdin = True             # `-s`: the code comes on standard input, and more options may follow

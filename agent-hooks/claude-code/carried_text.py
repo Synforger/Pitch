@@ -13,6 +13,7 @@ import re
 from collections.abc import Mapping
 from typing import Any
 
+import code_options
 from programs import registry
 
 
@@ -41,8 +42,6 @@ def _carries(entry: Mapping[str, Any], words: list[str]) -> bool:
 NOTE_TARGET = re.compile(r".*\.(?:md|txt)|/dev/null")
 #: The options of Python that change nothing of what its code does, and `-`, which has it read its code from its input.
 PYTHON_PLAIN_OPTIONS = frozenset({"-", "-B", "-E", "-I", "-S", "-q", "-s", "-u"})
-#: The option of Python that hands it its code, alone or among other letters (`-uc`).
-PYTHON_CODE_OPTION = re.compile(r"-[A-Za-z]*c")
 
 
 def keeps_nothing(target: str) -> bool:
@@ -59,7 +58,7 @@ def inline_python(words: list[str]) -> list[str] | None:
     code: list[str] = []
     rest = iter(words[1:])
     for word in rest:
-        if PYTHON_CODE_OPTION.fullmatch(word):
+        if any(not handed.attached for handed in code_options.code_words("python", [word, ""])):
             if (given := next(rest, None)) is None:
                 return None
             code.append(given)
