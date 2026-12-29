@@ -1284,6 +1284,10 @@ step earlier, before each tool call, from the same `areas.txt`:
   symlinks on its way), it reads everything under the folder before its first glob
   character (`~`). A pattern globbed from the home folder in code
   (`Path.home().glob("*/a.md")`) is such a glob.
+  What a command or its code builds on from a folder a loop or a glob matched is not followed, since
+  what the variable holds is the run's: `grep -r x "$d/../.."`, `"$d/link/"` through a link into an
+  area, `d / ".."`. It takes a line written to climb out, and what is read so is still judged at every
+  way out.
 
   A session connected to an editor is handed files with no tool call: the lines the
   operator selected, or the path of the file in front, come in with the operator's next
