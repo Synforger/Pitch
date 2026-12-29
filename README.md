@@ -1845,6 +1845,13 @@ step earlier, before each tool call, from the same `areas.txt`:
   only reads or names the files it is handed (`cat`, `grep`, `wc`, `diff`, `stat`, `ls`, …) or a
   copy, whose destination is judged as above. Fed on the standard input (`< orders.txt`) it is read. An `echo` or
   a `printf` on a line that sends no output anywhere (no pipe, redirect or substitution) only shows the word.
+- **A change of the settings is told after the call.** A script handed a setting through a variable, a loop or
+  another program is not read that far before the call, so after every call (`handed.py`, `settings_watch.py`), with
+  either setting of `hand-writes.txt` and whatever the session read, the settings folder is walked: a file changed
+  while the call ran (the 10 seconds before it included, for a hook that starts late; once a session), or a folder a file appeared in or went from, is told to a session that may not write it, to
+  have the guard's tab put it back. What a session that may write it changed, and what a file tool wrote, is noted
+  and told to no other. The operator's edit by hand is told to a session whose call ran as it was saved; what a
+  command left running writes after its call ends is not told.
 - **The guard's clone is written only by the guard's own deployment.** The clone a machine runs the guard from
   (the folder over where `~/.git-hooks/scripts` leads; a worktree of it is a folder of its own) is written by no
   agent, marked or not: not by Edit / Write, a redirection, `cp`, `rm`, code that opens a file for writing, a
