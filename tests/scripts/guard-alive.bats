@@ -112,6 +112,39 @@ deploy_clone() {
     [ "${status}" -eq 0 ] || { echo "${output}"; return 1; }
 }
 
+@test "guard alive: a look after the call that catches its own error, and so ends well, is cut" {
+    local part="${CLONE}/agent-hooks/claude-code/hand_after.py"
+    printf 'tell\n' > "${GUARD_CONFIG_DIR}/hand-writes.txt"
+    cp "${part}" "${T}/whole"
+    printf '\ndef _broken(*_, **__): raise RuntimeError("broken")\n_repository = _broken\n' >> "${part}"
+    deploy_clone "a look that breaks inside"
+    alive
+    cut_for "the after-call hook could not look: hand-after: the files this call changed could not be looked at"
+    cp "${T}/whole" "${part}"
+    deploy_clone "mended"
+    alive
+    [ "${status}" -eq 0 ] || { echo "${output}"; return 1; }
+}
+
+@test "guard alive: a part the after-call hook loads only for a file left to be handed on is cut when broken" {
+    local part="${CLONE}/agent-hooks/claude-code/outgoing.py"
+    cp "${part}" "${T}/whole"
+    printf '\nraise RuntimeError("broken")\n' >> "${part}"
+    deploy_clone "a part that does not load"
+    alive
+    cut_for "the after-call hook did not run to its end (exit 1): RuntimeError: broken"
+    cp "${T}/whole" "${part}"
+    deploy_clone "mended"
+    alive
+    [ "${status}" -eq 0 ] || { echo "${output}"; return 1; }
+}
+
+@test "guard alive: an after-call command that ends well having looked at nothing is cut" {
+    edit_settings '.hooks.PostToolUse[].hooks[].command = "true # .git-hooks/agent-hooks/claude-code/handed.py"'
+    alive
+    cut_for "the after-call hook did not tell of the probe's file: it said nothing"
+}
+
 @test "guard alive: asking the after-call hook keeps nothing in the marks and takes no file for judged" {
     mkdir -p "${H}/handout"
     printf 'file:~/handout/* outside\n' > "${GUARD_CONFIG_DIR}/destinations.txt"
