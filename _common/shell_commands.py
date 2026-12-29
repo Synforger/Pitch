@@ -208,17 +208,14 @@ class Word(str):
 
 class Input(tuple):
     """A standard input, the pair a Command holds, with what its line tells of it for a reader that follows what the
-    line makes (told_inputs.py): the words of the one command that pipes into it, the file it is, as written, and
-    which of the line's tokens its command begins at (None inside another line's words, whose tokens are its own)."""
+    line makes (told_inputs.py): the words of the one command that pipes into it, and the file it is, as written."""
 
     fed_by: tuple[Word, ...]
     file: str | None
-    start: int | None
 
-    def __new__(cls, kind: str, source: str, *, fed_by: tuple[Word, ...] = (), file: str | None = None,
-                start: int | None = None) -> Input:
+    def __new__(cls, kind: str, source: str, *, fed_by: tuple[Word, ...] = (), file: str | None = None) -> Input:
         made = super().__new__(cls, (kind, source))
-        made.fed_by, made.file, made.start = fed_by, file, start
+        made.fed_by, made.file = fed_by, file
         return made
 
 
@@ -231,13 +228,16 @@ class Command(_CommandFields):
     """A simple command: its words and its standard input (a pair, as a reader that only needs those
     unpacks it), and whether it stands inside a substitution (`$( ... )`, backticks, `<( ... )`,
     `>( ... )`), which runs in a shell of its own: what it changes (a `cd`) is not seen by the line
-    around it. What `eval` or `env -S` inside the substitution runs is inside it too."""
+    around it. What `eval` or `env -S` inside the substitution runs is inside it too. `places` says where it stands:
+    the line and which of its tokens the command begins at, after that of the command whose words hold that line."""
 
     in_substitution: bool
+    places: tuple[tuple[str, int], ...]
 
-    def __new__(cls, words: list[Word], stdin: tuple[str, str] | None, *, in_substitution: bool = False) -> Command:
+    def __new__(cls, words: list[Word], stdin: tuple[str, str] | None, *, in_substitution: bool = False,
+                places: tuple[tuple[str, int], ...] = ()) -> Command:
         command = super().__new__(cls, words, stdin)
-        command.in_substitution = in_substitution
+        command.in_substitution, command.places = in_substitution, places
         return command
 
 
@@ -254,11 +254,12 @@ def globs(word: str) -> bool:
 
 
 def simple_commands(line: str, depth: int = 0, values: dict[str, str] | None = None,
-                    *, in_substitution: bool = False) -> list[Command]:
+                    *, in_substitution: bool = False, around: tuple[tuple[str, int], ...] = ()) -> list[Command]:
     """Every simple command the line runs, each command line inside it (a substitution, `eval`,
     `env -S`) read in turn, each starting at its program. `values` are the variables the line
     around this one set to a literal before it; `in_substitution` is whether the line is itself
-    inside a substitution (Command.in_substitution). Raises ValueError on an unclosed quote or
+    inside a substitution (Command.in_substitution), and `around` where the command that holds it stands
+    (Command.places). Raises ValueError on an unclosed quote or
     substitution, as the shell refuses to run the line."""
     if depth > NESTED:
         return []
@@ -268,8 +269,9 @@ def simple_commands(line: str, depth: int = 0, values: dict[str, str] | None = N
                if token[0] == "redirect" and token[1] in WRITES and after[0] == "word"}
     values = dict(values or {})
     for words, stdin, inner, start, fed_by in _commands(tokens):
+        places = (*around, (line, start))
         for code in inner:
-            out += simple_commands(code, depth + 1, values, in_substitution=True)
+            out += simple_commands(code, depth + 1, values, in_substitution=True, around=places)
         if words and all(ASSIGNMENT.fullmatch(w) for w in words):
             for word in words:
                 name, _, value = word.partition("=")
@@ -283,9 +285,9 @@ def simple_commands(line: str, depth: int = 0, values: dict[str, str] | None = N
         file = stdin[1] if stdin and stdin[0] == "file" else None
         if file is not None and file in written:
             stdin = ("unknown", "a file the command line writes")
-        if stdin and depth == 0 and not in_substitution:
-            stdin = Input(*stdin, fed_by=fed_by, file=file, start=start)
-        out += _run(words, stdin, depth, values, in_substitution)
+        if stdin:
+            stdin = Input(*stdin, fed_by=fed_by, file=file)
+        out += _run(words, stdin, depth, values, in_substitution, places)
     return out
 
 
@@ -310,16 +312,16 @@ def with_inner_first(line: str, depth: int = 0) -> str:
 
 
 def _run(words: list[Word], stdin: tuple[str, str] | None, depth: int, values: dict[str, str],
-         in_substitution: bool) -> list[Command]:
+         in_substitution: bool, places: tuple[tuple[str, int], ...]) -> list[Command]:
     """The command these words run, after the command lines and the commands its leading words hand on."""
     program, lines, nested = program_of(words)
     out: list[Command] = []
     for code in lines:
-        out += simple_commands(code, depth + 1, values, in_substitution=in_substitution)
+        out += simple_commands(code, depth + 1, values, in_substitution=in_substitution, around=places)
     for inner_words in nested if depth < NESTED else []:
-        out += _run(inner_words, None, depth + 1, values, in_substitution)
+        out += _run(inner_words, None, depth + 1, values, in_substitution, places)
     if program:
-        out.append(Command(program, stdin, in_substitution=in_substitution))
+        out.append(Command(program, stdin, in_substitution=in_substitution, places=places))
     return out
 
 

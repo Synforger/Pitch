@@ -205,29 +205,6 @@ closed() {
 
 # --- a body made as the line runs, that the line tells ---------------------------------------------
 
-# demo_machine — a company machine that takes the first case, another case beside it, a key in a file, plain files.
-demo_machine() {
-    OTHER_CASE="${H}/org/clients/quuxly"
-    KEYS="${H}/keys"
-    mkdir -p "${OTHER_CASE}" "${KEYS}"
-    printf 'the night shift swaps the green lamp before the kiln cools down\n' > "${OTHER_CASE}/notes.md"
-    printf 'second %s\n' "${OTHER_CASE}" >> "${GUARD_CONFIG_DIR}/areas.txt"
-    printf '%s\n' "host:demo company +client" "$(cat "${GUARD_CONFIG_DIR}/destinations.txt")" > "${BATS_TEST_TMPDIR}/lines"
-    mv "${BATS_TEST_TMPDIR}/lines" "${GUARD_CONFIG_DIR}/destinations.txt"
-    printf '%s\n' "${KEY}" > "${KEYS}/token"
-    printf 'int main() { return 0; }\n' | tee "${REPO}/a.cpp" > "${REPO}/b.cpp"
-}
-
-# each <passed|denied> <session> <command line>...
-each() {
-    local wanted="$1" session="$2" line
-    shift 2
-    for line in "$@"; do
-        command_from "${session}" "${line}"
-        "${wanted}" || { echo "not ${wanted} [${session}]: ${line} :: ${output}"; return 1; }
-    done
-}
-
 @test "exit: a body goes that a loop over words written out, or a plain cat, tells" {
     demo_machine
     each passed read "for f in a.cpp b.cpp; do ssh demo \"cat > \$f\" < \$f; done" \

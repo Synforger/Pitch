@@ -91,6 +91,7 @@ where that session has read, not by a line of destinations.txt (`peers.py`, next
 
 from __future__ import annotations
 
+import dataclasses
 import functools
 import importlib.util
 import os
@@ -122,7 +123,9 @@ import path_checks  # noqa: E402
 import placed_copies  # noqa: E402
 import sent_programs  # noqa: E402
 import told_inputs  # noqa: E402
+import told_values  # noqa: E402
 import written_loops  # noqa: E402
+from calls.function_calls import DEFINES as DEFINES_FUNCTION  # noqa: E402
 from programs import registry  # noqa: E402
 from command_folder import CommandFolder  # noqa: E402
 from service_reads import rclone_reads, rclone_writes  # noqa: E402
@@ -1988,8 +1991,9 @@ def code_sends(command: str, cwd: str | CommandFolder, send_scan: Path, depth: i
             fed = tuple(fed_files(stdin, commands[index - 1] if index else None))
             readings = [calls.read(calls.Call(tuple(words), here, fed)) for here in folder.paths]
             forms = []
+            told = told_values.at(commands[index].places) if any(map(expands, words)) else {}
             for reading in readings:
-                forms += [form for form in ((source.program, source.text)
+                forms += [form for form in ((source.program, script_text(source, told))
                                             for source in (*reading.sources, *reading.imported, *reading.startup))
                           if form not in forms]
             on_disk = [reading.on_disk for reading in readings]
@@ -2013,6 +2017,19 @@ def code_sends(command: str, cwd: str | CommandFolder, send_scan: Path, depth: i
                       if send not in heard]
         out += heard
     return out
+
+
+def script_text(source: calls.Source, told: dict[str, str]) -> str:
+    """The code of a script as a shell runs it with the words the call hands it (calls.arguments): `$1` and `"$@"` are
+    read as typed. The code as it stands where a word is only known as the call runs, or is no plain word, and where
+    the script takes its words in a way its text does not say or has functions, whose words are their own."""
+    if source.program not in registry.names_with("code", shell_option="-c") or not calls.arguments.POSITIONAL.search(source.text):
+        return source.text
+    words = [told_values.filled(word, told) for word in source.arguments]
+    if not all(calls.arguments.PLAIN_WORD.fullmatch(word) for word in words) or DEFINES_FUNCTION.search(source.text):
+        return source.text
+    texts, unreadable = calls.arguments.shell_variants(dataclasses.replace(source, arguments=tuple(words)))
+    return source.text if unreadable else texts[0]
 
 
 def runs_relative_file(words: list[str], fed: list[str] | None) -> bool:
@@ -2170,10 +2187,14 @@ def other_sends(command: str, cwd: str | CommandFolder, send_scan: Path, depth: 
         return []
     out = []
     values = destination_words.known_values(command)
-    for (words, stdin), folder in zip(commands, CommandFolder.along(commands, cwd)):
+    for one, folder in zip(commands, CommandFolder.along(commands, cwd)):
+        words = one.words
         tool = os.path.basename(words[0])
         args = words[1:]
-        stdin = told_inputs.told(stdin, command, start, folder, typed=depth == 0)
+        stdin = told_inputs.told(one, start, folder, typed=depth == 0)
+        if tool == "ssh" and any(map(expands, args)):
+            told = told_values.at(one.places)
+            args = [told_values.filled(word, told) for word in args]
         if tool in ("scp", "rsync"):
             out += copy_sends(tool, args, folder, send_scan, values)
         elif tool in ("ssh", "nc", "ncat", "netcat"):
