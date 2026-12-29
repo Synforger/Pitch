@@ -8740,8 +8740,10 @@ def written_ticket_place(tool: str, args: dict, cwd: str, written: str, areas) -
 def hand_write_guard(marks: set[str], areas, session: str) -> hand_writes.Guard:
     """What hand_writes asks of the guard for this session."""
     import left_outside   # only a machine whose hand writes are told keeps that record
+    home = work_folder()
     return hand_writes.Guard(
-        readable=reach(areas),
+        working_in=areas_holding(home, areas) - {EXEMPT} if home is not None else frozenset(),
+        may_write=lambda place: may_write(place, marks, areas),
         may_remove=lambda place: may_remove(place, marks, areas),
         held_to_intake=lambda place: held_to_intake(place, marks, areas) is not None,
         shut=lambda place: bool(shutting_marks(place, marks, areas)),

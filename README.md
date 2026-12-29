@@ -2473,7 +2473,7 @@ A session that read inside an area is still refused before the call:
 
 | What | Certain places only |
 |---|---|
-| a write into the folder of an area the session does not read (its work folder says what it reads; with none named, what it read and the areas around that) | yes |
+| a write into the folder of another area: not one the session read, nor one around what it read, nor one its work folder lies in (what the work folder may only read is another's). What `stop` lets through by a declaration still passes | yes |
 | a write into a common folder outside the intake boxes (*Intake boxes*) | yes |
 | a write into an area's folder by a session that read two areas that do not hold each other | yes |
 | a write into a synced folder, which leaves the machine as it is written: `~/Library/Mobile Documents`, `~/Library/CloudStorage`, `~/Dropbox` | yes |
@@ -2492,9 +2492,8 @@ read by name by a session that lacks a mark of the session that left it. The ses
 that left it reads it, moves it, trashes it and removes it.
 
 What a `tell` machine does not stop before the call, and only sees after it: a guessed
-place that would be refused as a certain one; words of an area written into its own
-folder; and a write into the folder of an area the work folder reads by a session
-that has so far read only another one.
+place that would be refused as a certain one, and words of an area written into its
+own folder.
 
 #### Intake boxes
 

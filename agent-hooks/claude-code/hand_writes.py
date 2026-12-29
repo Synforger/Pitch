@@ -34,7 +34,7 @@ TAKING_AWAY = frozenset({REMOVE, TRASH})
 LEAVING_FOLDERS = ("Library/Mobile Documents", "Library/CloudStorage", "Dropbox")
 
 #: Why a write is refused under `tell` (why_stopped), and what the refusal says of it.
-UNREAD_BOUNDARY = ", which lies in a boundary this session does not read"
+OTHER_BOUNDARY = ", which lies in a boundary this session has not read and does not work in"
 OUTSIDE_BOXES = ", a common folder outside the intake boxes"
 BETWEEN_TWO = ", the folder of one boundary, while it read two that do not hold each other"
 LEAVES_MACHINE = ", which leaves this machine as it is written"
@@ -53,7 +53,8 @@ class Write(NamedTuple):
 class Guard(NamedTuple):
     """What the judgement asks of the guard, for one session."""
 
-    readable: set[str] | None                   # the areas its work folder reads, None with no work folder named
+    working_in: frozenset[str]                  # the areas its work folder lies in, none with no work folder named
+    may_write: Callable[[Path], bool]           # area-guard.py may_write, for the session's marks
     may_remove: Callable[[Path], bool]          # area-guard.py may_remove, for the session's marks
     held_to_intake: Callable[[Path], bool]      # whether the intake boxes hold the session back there
     shut: Callable[[Path], bool]                # whether the line of the innermost marks closes the folder there
@@ -88,8 +89,9 @@ def why_stopped(write: Write, marks: set[str], areas: area_roles.Areas, guard: G
 
     Taking away: refused where the guard refuses the removal, however the place was read, but for a file the
     session itself left there. Writing: refused only where the call itself says the place, and that place leaves
-    the machine, is a common folder outside the intake boxes, lies in an area the session does not read, or lies
-    in one of two areas it read side by side."""
+    the machine, is a common folder outside the intake boxes, lies in one of two areas it read side by side, or
+    lies in another area: one that the session has not read, that is not around what it read and that its work
+    folder does not lie in. What a declaration opens (may_write) is not another area's."""
     read = marks - {area_roles.EXEMPT, area_roles.NO_AREA}
     if not read:
         return None
@@ -106,10 +108,10 @@ def why_stopped(write: Write, marks: set[str], areas: area_roles.Areas, guard: G
         return None
     if len(area_roles.innermost_marks_for_write(read, areas)) > 1 and guard.shut(write.path):
         return BETWEEN_TWO
-    readable = guard.readable
-    if readable is None:        # no work folder says what it reads: what it read, and the areas around that
-        readable = read | {name for name, _ in areas for mark in read if area_roles.outer(name, mark, areas)}
-    return UNREAD_BOUNDARY if owners - readable else None
+    # Not all the work folder may read: what was read here would be shown to the tabs of a folder it only reads.
+    around = {name for name, _ in areas for mark in read if area_roles.outer(name, mark, areas)}
+    others = owners - read - around - guard.working_in
+    return OTHER_BOUNDARY if others and not guard.may_write(write.path) else None
 
 
 def decide(write: Write, marks: set[str], areas: area_roles.Areas, guard: Guard) -> str:

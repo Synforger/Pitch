@@ -212,7 +212,7 @@ refused_as_ever() {
 @test "hand writes: tell stops a write the call names into a boundary the session does not read" {
     mode tell
     reads s1 "${A}/memo.md"
-    write s1 "${B}/plain/new.txt"; denied "a boundary this session does not read"
+    write s1 "${B}/plain/new.txt"; denied "a boundary this session has not read"
     edit s1 "${B}/memo.md"; denied
     each denied s1 ": > ${B}/memo.md" "cp ${SCRATCH}/plain.txt ${B}/memo.md" "bash -c 'echo x > ${B}/new.txt'" \
         "D=${B}; echo x > \$D/new.txt" "mv ${SCRATCH}/plain.txt ${B}/plain/"
@@ -220,14 +220,52 @@ refused_as_ever() {
     [ ! -s "${EXPECTS}" ]
 }
 
-@test "hand writes: ... the work folder saying what it reads, its own folder is not another's" {
+# reads_all — a boundary of its own for a tier that gathers the company: a session working there may read both
+# clients.
+reads_all() {
+    DESK="${H}/org/desk"
+    mkdir -p "${DESK}"
+    printf 'desk ~/org/desk\n' >> "${GUARD_CONFIG_DIR}/areas.txt"
+    printf 'a b\n' > "${DESK}/guard-reads.txt"
+    export GUARD_WORK_FOLDER="${DESK}"
+}
+
+@test "hand writes: tell stops a session that may read every area, once it read client a, at client b's folder" {
+    reads_all
     mode tell
-    export GUARD_WORK_FOLDER="${A}"
-    reads s1 "${COMMON%/common}/clients/a/memo.md"
+    reads s1 "${A}/memo.md"
+    write s1 "${B}/plain/new.txt"; denied "has not read and does not work in"
+    edit s1 "${B}/memo.md"; denied
+    each denied s1 "echo x > ${B}/plain/new.txt" "cp ${SCRATCH}/plain.txt ${B}/memo.md"
+}
+
+@test "hand writes: ... and lets it write the boundary its work folder lies in" {
+    reads_all
+    mode tell
+    reads s1 "${A}/memo.md"
+    write s1 "${DESK}/new.txt"; passed
+    each passed s1 "echo x > ${A}/plain/new.txt" "echo x > ${COMMON}/new.txt" "echo x > ${DESK}/note.txt"
+}
+
+@test "hand writes: tell lets a session of a client that read the company alone write the client's folder" {
     printf 'company text\n' > "${COMMON}/memo.md"
-    reads s2 "${COMMON}/memo.md"
-    write s2 "${A}/plain/new.txt"; passed
+    export GUARD_WORK_FOLDER="${A}"
+    reads s1 "${COMMON}/memo.md"
+    write s1 "${A}/plain/new.txt"; denied
+    mode tell
+    write s1 "${A}/plain/new.txt"; passed
+    each passed s1 "echo x > ${A}/plain/note.txt"
     write s1 "${B}/plain/new.txt"; denied
+}
+
+@test "hand writes: tell lets through what a _carries line opens, as stop does" {
+    local held="${B}/held"
+    git init -q "${held}"
+    printf '_carries b a\n' >> "${GUARD_CONFIG_DIR}/areas.txt"
+    reads s1 "${A}/memo.md"
+    write s1 "${held}/new.txt"; passed
+    mode tell
+    write s1 "${held}/new.txt"; passed
 }
 
 @test "hand writes: tell stops a session that read two clients at either client's folder, and nowhere else" {
