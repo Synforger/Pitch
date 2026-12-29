@@ -225,3 +225,11 @@ after() {
     at_gate read "D=\$HOME; scp \"\$D/plain.cpp\" ${NAMED_HOST}:/tmp/" && sent "int main"
     at_gate read "D=\$PWD; scp \"\$D/a.cpp\" ${NAMED_HOST}:/tmp/" && sent "int main"
 }
+
+@test "gate: a loop over words written out needs no gate where nothing in the line can set its name" {
+    setup_gate
+    command_from read "cd ${REPO} && for f in a.cpp b.cpp; do echo \$f; scp \$f demo:/tmp/ && sleep 1; done"
+    passed
+    kept_from read "N=f; for f in a.cpp; do read -r \$N <<< ${CASE}/received/notes.md; scp \$f ${NAMED_HOST}:/tmp/; done" \
+        "for _ in a.cpp; do echo ${CASE}/received/notes.md; scp \$_ ${NAMED_HOST}:/tmp/; done"
+}

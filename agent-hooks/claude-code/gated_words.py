@@ -20,6 +20,7 @@ from __future__ import annotations
 import os
 import re
 
+import written_loops
 from programs import registry
 from shell_commands import ASSIGNMENT, LEADS, NESTED, PIPES, Word, _commands, _tokens, expands, globs, program_of, simple_commands
 
@@ -38,6 +39,12 @@ STARTS_HERE = frozenset({"caffeinate", "command", "env", "exec", "find", "gtimeo
 #: The programs whose output holds the text they read as it stands: what one of them pipes into a send can be scanned.
 KEEPS_TEXT = frozenset({"awk", "cat", "column", "comm", "cut", "date", "diff", "echo", "find", "git", "grep", "head", "jq",
                         "join", "ls", "paste", "printf", "rg", "sed", "seq", "sort", "tail", "tr", "uniq", "wc"})
+#: Commands that set no variable of the shell that runs them, whatever words they are handed: programs of their own,
+#: and of the shell's only `cd` and `echo`. `printf -v` sets one.
+SETS_NOTHING = GATED | KEEPS_TEXT - {"printf"} | {"basename", "cd", "dirname", "mkdir", "sleep", "true"}
+LOOP_NAME = re.compile(r"\bfor\s+(\S+)")
+#: A name the shell gives no value of its own, as it does `_` and `PWD`.
+PLAIN_NAME = re.compile(r"[a-z][a-z0-9_]*")
 #: The programs that write a text in another form, in which no scan knows it again: a line that runs one is not left to
 #: the gate. What the second set makes is read inside when it is sent as a file, so only its output is meant there.
 HIDES_TEXT = frozenset({"age", "base32", "base64", "basenc", "gpg", "hexdump", "od", "openssl", "rev", "uuencode", "xxd"})
@@ -96,12 +103,25 @@ def _fed_as_it_is(tokens: list[tuple], commands: list[tuple], at: int) -> bool:
 
 def filled_in(line: str) -> bool:
     """Whether a gated program the line runs is handed a word the shell fills in. What the text of the line says such a
-    word is may not be what the shell makes of it (`N=T; read -r $N`), so the gate is asked for it all the same."""
+    word is may not be what the shell makes of it (`N=T; read -r $N`), so the gate is asked for it all the same. A loop
+    over words written out is told by its text where nothing in the line could set its name: each round would wait for
+    the gate, and the text of every round is judged already."""
     try:
-        return any(os.path.basename(run[0]) in GATED and any(map(expands, run[1:]))
-                   for command in simple_commands(line) for run in _runs(command.words, 0))
+        return _handed_a_variable(line) and not _told_by_its_loops(line)
     except ValueError:
-        return False
+        return True
+
+
+def _handed_a_variable(line: str) -> bool:
+    return any(os.path.basename(run[0]) in GATED and any(map(expands, run[1:]))
+               for command in simple_commands(line) for run in _runs(command.words, 0))
+
+
+def _told_by_its_loops(line: str) -> bool:
+    rounds = written_loops.opened(line)
+    return rounds != line and all(map(PLAIN_NAME.fullmatch, LOOP_NAME.findall(line))) and not _handed_a_variable(rounds) \
+        and all(os.path.basename(run[0]) in SETS_NOTHING
+                for command in simple_commands(rounds) for run in _runs(command.words, 0))
 
 
 def runs_script(words: list[str]) -> bool:
