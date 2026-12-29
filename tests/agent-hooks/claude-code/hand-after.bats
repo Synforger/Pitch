@@ -403,10 +403,84 @@ another() {
     printf '%s\n' 'file:~/handout/* company' '* outside' > "${GUARD_CONFIG_DIR}/destinations.txt"
     git init -q "${H}/handout"
     git -C "${H}/handout" remote add origin "${OTHER_URL}"
+    printf 'an older list\n' > "${H}/handout/old.md"
+    git -C "${H}/handout" add old.md
+    git -C "${H}/handout" commit -q -m "a list"
+    sleep 1.5    # past what a look takes for the call's own time
     read_in "${ACME}/received/notes.md"
     began
     printf '%s\n' "${PARAPHRASE}" > "${H}/handout/a.md"
+    printf '%s\n' "${PARAPHRASE}" >> "${H}/handout/old.md"
     after toolu_1 Bash "${H}/handout"
     reported
-    [[ "${output}" == *"not sent to file:~/handout/a.md: it was left outside"* ]] || { echo "${output}"; false; }
+    [[ "${output}" == *"not sent to file:~/handout/a.md: it was left outside the folder it belongs to; remove it"* ]] || { echo "${output}"; false; }
+    [[ "${output}" == *"not sent to file:~/handout/old.md: it was left outside the folder it belongs to; put back"* ]] || { echo "${output}"; false; }
+}
+
+# written_later <file> — what a command left running writes, once its own call is over, and then a call elsewhere.
+written_later() {
+    sleep 1.5
+    printf '%s\n' "${PARAPHRASE}" > "$1"
+    sleep 1.5
+    began
+    after toolu_later Bash "${OUT}" true
+}
+# held <file> — told and listed by its place
+held() {
+    reported
+    told_of "$1" place
+    listed "$1"
+}
+
+@test "hand-after: left running: the place a command ending in & was let write is read by the later looks" {
+    read_in "${ACME}/received/notes.md"
+    began
+    expects toolu_1 "[[\"${PUBLIC}/bg.txt\", false]]" "acme company"
+    after toolu_1 Bash "${OUT}" "(sleep 3; echo x > ${PUBLIC}/bg.txt) >/dev/null 2>&1 &"
+    passed
+    written_later "${PUBLIC}/bg.txt"
+    held "${PUBLIC}/bg.txt"
+    # and by the looks after that one
+    written_later "${PUBLIC}/bg.txt.2"
+    passed
+    began
+    expects toolu_2 "[]" "acme company"
+    after toolu_2 Bash "${OUT}" true
+    passed
+}
+
+@test "hand-after: left running: so is the folder a background command stood in, and a watch's" {
+    local background tool folder form
+    read_in "${ACME}/received/notes.md"
+    for form in "1 Bash ${PUBLIC}" "0 Monitor ${BOLT}"; do
+        read -r background tool folder <<< "${form}"
+        began
+        BACKGROUND="${background}" after "toolu_${tool}" "${tool}" "${folder}" "python3 gen.py"
+        passed
+        written_later "${folder}/${tool}.md"
+        held "${folder}/${tool}.md"
+    done
+}
+
+@test "hand-after: left running: a command that ends with its call leaves no place behind" {
+    read_in "${ACME}/received/notes.md"
+    began
+    after toolu_1 Bash "${PUBLIC}" "make && echo 'R&D' 2>&1 &>/dev/null |& curl 'http://localhost/?a=1&b=2'"
+    passed
+    written_later "${PUBLIC}/theirs.md"
+    passed
+    unlisted "${PUBLIC}/theirs.md"
+}
+
+@test "hand-after: the repository of many files of one folder is asked of git once, not once a file" {
+    read_in "${ACME}/received/notes.md"
+    mkdir -p "${H}/shim"
+    printf '#!/bin/sh\ncase "$*" in *--show-toplevel*) echo asked >> "%s" ;; esac\nexec "%s" "$@"\n' \
+        "${H}/asked" "$(command -v git)" > "${H}/shim/git"
+    chmod +x "${H}/shim/git"
+    began
+    for number in $(seq 1 30); do printf '%s %s\n' "${PARAPHRASE}" "${number}" > "${PUBLIC}/${number}.md"; done
+    PATH="${H}/shim:${PATH}" after toolu_1 Bash "${PUBLIC}"
+    reported
+    [ "$(wc -l < "${H}/asked")" -lt 10 ] || { echo "asked $(wc -l < "${H}/asked") times"; false; }
 }

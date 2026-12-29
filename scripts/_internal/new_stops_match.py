@@ -91,6 +91,16 @@ def matched_line(*, record_count: int, command_count: int, matched_count: int, r
             f"replaying {sum(replay_counts)} calls, judging takes about {minutes:.1f} min")
 
 
+def kept_line(*, kept_count: int, total_count: int) -> str:
+    """How many of the judgements of a conversation by a version are read from earlier runs."""
+    return f"new-stops: {kept_count} of {total_count} judgements of a conversation by a version are kept and read again"
+
+
+def progress_line(*, done_count: int, conversation_count: int) -> str:
+    """How many conversations both versions have judged, of those the count replays."""
+    return f"judged {done_count} of {conversation_count} conversations"
+
+
 def pair_text(pairs: Iterable[tuple[str, str]]) -> str:
     """How many calls each pair (verdict before, verdict after) holds: `pass->stop=3 stop->stop=1`."""
     counts = collections.Counter(pairs)

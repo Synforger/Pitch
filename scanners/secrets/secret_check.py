@@ -13,6 +13,7 @@ from typing import NamedTuple
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE / "_internal"))
+import empty_assignments  # noqa: E402
 import gitleaks_run  # noqa: E402
 import secret_allow  # noqa: E402
 
@@ -43,7 +44,7 @@ class Finding(NamedTuple):
 def findings(parts: list[Part]) -> list[Finding]:
     """Every key in the parts that secret-allow.txt does not let through. Raises CannotScan."""
     parts = [part for part in parts if part.data.strip()]
-    if not parts or not (hits := gitleaks_run.hits([part.data for part in parts])):
+    if not parts or not (hits := gitleaks_run.hits([empty_assignments.blanked(part.data) for part in parts])):
         return []
     allowed = secret_allow.load()
     found: dict[tuple[str, int, str], Finding] = {}

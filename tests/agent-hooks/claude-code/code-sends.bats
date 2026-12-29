@@ -1,0 +1,129 @@
+#!/usr/bin/env bats
+# agent-hooks/claude-code/code_git.py (with area-guard.py code_sends) — where `hand-writes.txt` says `tell`, a commit
+# or a push that code runs is judged as one typed on the command line. With `stop` it is refused as a write of that
+# code, as before.
+#
+# The fixtures of hand-after.bats: a session that read inside client acme, a public repository outside every boundary,
+# and a repository of acme's own.
+
+load ../../_internal/helpers
+load _internal/verdicts
+load _internal/hand-after
+
+setup() {
+    hand_setup
+    unset GIT_CONFIG_GLOBAL GUARD_WORK_FOLDER
+    # The machine's git hooks: a commit is judged by where it goes only where the global hooksPath holds one.
+    mkdir -p "${H}/hooks"
+    printf '#!/bin/sh\n' > "${H}/hooks/pre-push"
+    printf '[core]\n\thooksPath = %s\n' "${H}/hooks" > "${H}/.gitconfig"
+    OWN="${ACME}/work"
+    git init -q "${OWN}"
+    read_in "${ACME}/received/notes.md"
+}
+
+shell() {
+    local event
+    event="$(jq -n --arg x "$1" --arg c "${OUT}" \
+        '{session_id: "s1", tool_name: "Bash", tool_input: {command: $x}, cwd: $c, tool_use_id: "toolu_1",
+          hook_event_name: "PreToolUse"}')"
+    run hook_entry "${HOOK}" <<< "${event}"
+}
+py() { printf 'python3 - <<"EOF"\n%s\nEOF' "$1"; }
+
+# each <verdict> <word of the refusal> <command>... — every command gets the verdict.
+each() {
+    local verdict="$1" word="$2" command wrong=()
+    shift 2
+    for command in "$@"; do
+        shell "${command}"
+        "${verdict}" "${word}" > /dev/null || wrong+=("${command} -> ${output}")
+    done
+    [ "${#wrong[@]}" -eq 0 ] || { printf 'not %s: %s\n' "${verdict}" "${wrong[@]}"; return 1; }
+}
+
+@test "code-sends: a push that Python code runs into a public repository is refused, however it names the folder" {
+    each denied "cannot send to" \
+        "$(py "import subprocess; subprocess.run(['git', '-C', '${PUBLIC}', 'push'])")" \
+        "$(py "import os, subprocess; os.chdir('${PUBLIC}'); subprocess.run(['git', 'push'])")" \
+        "$(py "from pathlib import Path; import subprocess
+subprocess.run(['git', 'push'], cwd=Path.home() / 'repos' / 'public')")" \
+        "cd ${PUBLIC} && $(py "import os; os.system('git push')")" \
+        "$(py "from subprocess import run as r
+base = ['git', '-C', '${PUBLIC}']
+r(base + ['push'])")"
+}
+
+@test "code-sends: a commit that Python code runs into a public repository is refused, through loops and helpers" {
+    each denied "cannot send to" \
+        "$(py "import subprocess; subprocess.check_call(['git', '-C', '${PUBLIC}', 'commit', '-am', 'later'])")" \
+        "$(py "import subprocess
+for words in (['add', '.'], ['commit', '-m', 'q']):
+    subprocess.run(['git', '-C', '${PUBLIC}', *words])")" \
+        "$(py "import subprocess
+def git(*words):
+    subprocess.run(['git', '-C', '${PUBLIC}', *words])
+git('status')
+git('commit', '-m', 'q')")" \
+        "$(py "import subprocess
+for repo in ('${OWN}', '${PUBLIC}'):
+    subprocess.run(f'git -C {repo} commit -am q', shell=True)")"
+}
+
+@test "code-sends: a file of code, the code it starts and another interpreter's code are read the same way" {
+    printf 'import subprocess, sys\nsubprocess.run(["git", "-C", sys.argv[1], "push"])\n' > "${OUT}/send.py"
+    each denied "cannot send to" \
+        "python3 ${OUT}/send.py ${PUBLIC}" \
+        "$(py "import subprocess; subprocess.run(['bash', '-c', 'cd ${PUBLIC} && git push'])")" \
+        "node -e \"require('child_process').execSync('git -C ${PUBLIC} push')\"" \
+        "node -e \"require('child_process').spawnSync('git', ['-C', '${PUBLIC}', 'push'])\"" \
+        "ruby -e \"system('git', '-C', '${PUBLIC}', 'push')\"" \
+        "cd ${PUBLIC} && node -e \"require('child_process').execSync('git push')\""
+}
+
+@test "code-sends: a folder or an address the code does not hold is refused, and the refusal says to write it out" {
+    each denied "folder only known as it runs" \
+        "$(py "import subprocess; subprocess.run(['git', '-C', input(), 'push'])")" \
+        "$(py "import subprocess
+class Repo:
+    def push(self):
+        subprocess.run(['git', '-C', self.path, 'push'])
+Repo().push()")" \
+        "$(py "import subprocess
+top = subprocess.check_output(['git', 'rev-parse', '--show-toplevel'], text=True)
+subprocess.run(['git', 'commit', '-am', 'q'], cwd=top.strip())")"
+    each denied "address only known as it runs" \
+        "$(py "import subprocess; subprocess.run(['git', '-C', '${OWN}', 'push', input()])")"
+}
+
+@test "code-sends: code that only reads, or commits in the session's own repository, goes on" {
+    printf 'import subprocess\nfrom pathlib import Path\nROOT = Path(__file__).resolve().parent\nsubprocess.run(["git", "-C", str(ROOT), "commit", "-am", "q"])\n' > "${OWN}/save.py"
+    each passed "" \
+        "$(py "import subprocess
+for words in (['status'], ['log', '--oneline'], ['diff']):
+    subprocess.run(['git', '-C', '${PUBLIC}', *words])")" \
+        "$(py "import subprocess; subprocess.run(['git', '-C', '${OWN}', 'commit', '-am', 'q'])")" \
+        "python3 ${OWN}/save.py" \
+        "$(py "print('git -C ${PUBLIC} push')")"
+}
+
+@test "code-sends: a repository the code makes in a temporary folder, and a function nothing calls, go on" {
+    each passed "" \
+        "$(py "import subprocess, tempfile
+from pathlib import Path
+with tempfile.TemporaryDirectory() as folder:
+    subprocess.run(['git', 'init', str(Path(folder) / 'r')])
+    subprocess.run(['git', 'commit', '--allow-empty', '-m', 'q'], cwd=Path(folder) / 'r')")" \
+        "$(py "import subprocess
+def git(repo, *words):
+    subprocess.run(['git', '-C', repo, *words])
+def save(repo):
+    git(repo, 'commit', '-am', 'q')
+print('nothing to save')")"
+}
+
+@test "code-sends: with no hand-writes.txt the push is refused as a write of the code, as before" {
+    rm "${GUARD_CONFIG_DIR}/hand-writes.txt"
+    each denied "cannot write" \
+        "$(py "import subprocess; subprocess.run(['git', '-C', '${PUBLIC}', 'push'])")"
+}

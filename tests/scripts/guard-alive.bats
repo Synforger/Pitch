@@ -93,6 +93,72 @@ cut_for() {
     cut_for "the guard refuses without judging"
 }
 
+# deploy_clone <message> — the clone's tree as it is becomes what origin/develop holds.
+deploy_clone() {
+    commit_clone "$1"
+    git -C "${CLONE}" update-ref refs/remotes/origin/develop HEAD
+}
+
+@test "guard alive: a broken after-call hook is cut, and stands again once it is mended" {
+    local part="${CLONE}/agent-hooks/claude-code/cleared_files.py"   # the entry guard does not load it
+    cp "${part}" "${T}/whole"
+    printf 'raise RuntimeError("broken")\n' >> "${part}"
+    deploy_clone "a broken after-call check"
+    alive
+    cut_for "the after-call hook did not run to its end (exit 1): RuntimeError: broken"
+    cp "${T}/whole" "${part}"
+    deploy_clone "mended"
+    alive
+    [ "${status}" -eq 0 ] || { echo "${output}"; return 1; }
+}
+
+@test "guard alive: a look after the call that catches its own error, and so ends well, is cut" {
+    local part="${CLONE}/agent-hooks/claude-code/hand_after.py"
+    printf 'tell\n' > "${GUARD_CONFIG_DIR}/hand-writes.txt"
+    cp "${part}" "${T}/whole"
+    printf '\ndef _broken(*_, **__): raise RuntimeError("broken")\n_repository = _broken\n' >> "${part}"
+    deploy_clone "a look that breaks inside"
+    alive
+    cut_for "the after-call hook could not look: hand-after: the files this call changed could not be looked at"
+    cp "${T}/whole" "${part}"
+    deploy_clone "mended"
+    alive
+    [ "${status}" -eq 0 ] || { echo "${output}"; return 1; }
+}
+
+@test "guard alive: a part the after-call hook loads only for a file left to be handed on is cut when broken" {
+    local part="${CLONE}/agent-hooks/claude-code/outgoing.py"
+    cp "${part}" "${T}/whole"
+    printf '\nraise RuntimeError("broken")\n' >> "${part}"
+    deploy_clone "a part that does not load"
+    alive
+    cut_for "the after-call hook did not run to its end (exit 1): RuntimeError: broken"
+    cp "${T}/whole" "${part}"
+    deploy_clone "mended"
+    alive
+    [ "${status}" -eq 0 ] || { echo "${output}"; return 1; }
+}
+
+@test "guard alive: an after-call command that ends well having looked at nothing is cut" {
+    edit_settings '.hooks.PostToolUse[].hooks[].command = "true # .git-hooks/agent-hooks/claude-code/handed.py"'
+    alive
+    cut_for "the after-call hook did not tell of the probe's file: it said nothing"
+}
+
+@test "guard alive: asking the after-call hook keeps nothing in the marks and takes no file for judged" {
+    mkdir -p "${H}/handout"
+    printf 'file:~/handout/* outside\n' > "${GUARD_CONFIG_DIR}/destinations.txt"
+    printf 'tell\n' > "${GUARD_CONFIG_DIR}/hand-writes.txt"
+    printf 'a\n' > "${H}/handout/a.txt"
+    mkdir -p "${AREA_GUARD_STATE}/handed"
+    printf '["%s"]' "${H}/handout/a.txt" > "${AREA_GUARD_STATE}/handed/held.json"
+    find "${AREA_GUARD_STATE}" -type f | sort > "${T}/before"
+    GUARD_WORK_FOLDER="${H}/handout" alive
+    [ "${status}" -eq 0 ] || { echo "${output}"; return 1; }
+    diff "${T}/before" <(find "${AREA_GUARD_STATE}" -type f | sort)
+    [ "$(cat "${AREA_GUARD_STATE}/handed/held.json")" = "[\"${H}/handout/a.txt\"]" ]
+}
+
 @test "guard alive: a clone that does not hold origin/develop's code is cut at the clone version" {
     printf '# changed\n' >> "${CLONE}/agent-hooks/claude-code/records.py"
     commit_clone "a change that is not on develop"
