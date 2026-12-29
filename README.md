@@ -2586,6 +2586,9 @@ Claude Code's calls) and has each judged the way a push is judged, whatever the
 session read (`scanners/destinations/send-scan.py`, which any other entry point can call:
 `send-scan.py --dest NAME --text FILE`, or `--where NAME`):
 
+- **What the session has read** counts what the call itself reads: a command
+  that copies a boundary's file and sends the copy is a send of a session that
+  has read there.
 - **What is scanned**: every string of the tool call and the contents of the
   local files it uploads (Claude Code's WebFetch and WebSearch included: the
   URL, the prompt and the query reach the service; so are its RemoteTrigger,
@@ -2595,7 +2598,16 @@ session read (`scanners/destinations/send-scan.py`, which any other entry point 
   not a file there and encoded contents are refused); for `curl` / `wget`, the
   body and the files it sends
   (`-d`, `--data*`, `--json`, `-F`, `-T`, `--post-*`, or `-X POST|PUT|PATCH`),
-  including what they read from standard input (`@-`, `-T -`) when it comes
+  and the headers, user agent, referer and cookies written for it. An address is
+  read as it is written and as its host reads it (`%20`, `+`). Code that sends
+  (`python -c`, a script) is scanned with what it reads of the files it opens:
+  those inside a boundary, and every one for a session that has read inside one;
+  when it opens a file it does not name, a send outside from a session that has
+  read inside a boundary is refused. A variable
+  in a program's place (`PY=python3; $PY send.py`) and a folder put in front of
+  PATH are followed where the line settles them, `python -m <module> <address>`
+  is a send to that address, and `twine upload` and `huggingface-cli upload`
+  send the files they name. The body includes what they read from standard input (`@-`, `-T -`) when it comes
   from `< file`, a here-string or a heredoc. A body only known when the command runs —
   a `$(…)` or backtick substitution, a variable this machine's shell fills in, standard
   input from a pipe, a heredoc whose delimiter is not quoted and that holds a `$`, a
@@ -2871,9 +2883,21 @@ session read (`scanners/destinations/send-scan.py`, which any other entry point 
   however it is spelled, and nothing is placed in an area by it. A root on
   another machine is still matched as it is written.
 
-  **A destination no line names is undeclared and passes, unscanned**: the
-  guard stops what it knows leaves an area, and a build machine or an internal
-  service is not stopped for being unlisted. What publishes to the internet or
+  **A destination no line names is undeclared.** From a session that has read
+  inside no boundary it passes, unscanned: a build machine or an internal
+  service is not stopped for being unlisted. From a session that has read inside
+  one (what the call itself reads counts), what goes there is scanned as a send
+  outside every area, and only a hit refuses it: a copy of a boundary's
+  document, one of its identifier shapes, or a word of the word list. What
+  cannot be told or read passes there (a body out of a pipe, a variable, a file
+  with no text). A host that an area's `host:<host>:<path>` root names is judged
+  as a send into that area. Names that stay on this machine are left alone
+  (`local:`, `app:`, the loopback host), and so is `PushNotification`, which
+  reaches the operator's own devices. In a command typed on another machine or
+  into a terminal (`ssh`, `tmux send-keys`), a word that is a path is not
+  compared there, since it names a folder of that place. A name under a host a line names
+  (`<words>.api.example.com` under a `host:api.example.com` line) is judged for
+  its words, whatever the session has read. What publishes to the internet or
   to a personal account is outside every area with no line — the Artifact
   tools, built in or over MCP (`mcp__claude-artifacts__*`), WebFetch,
   WebSearch, claude.ai's connectors (`mcp__claude_ai_*`), RemoteTrigger,
@@ -2912,7 +2936,10 @@ being handed on.
 **`copies`** holds the file to the private documents and the identifier shapes
 too. The line's area is who the file is handed to: that area's text and that of
 the areas around it (the company around a client) pass, and the text of every
-other area is refused; a file handed to the company holds no client's. **`@here`**
+other area is refused; a file handed to the company holds no client's. A name of
+an area the recipient does not sit in is refused as well, whether or not a word
+list holds it (a `_shows` name excepted, and what goes into an intake box, which
+is held to its documents). **`@here`**
 in the area's place is the innermost area holding the file's folder, so one line
 serves a folder of the same name in every area. A file it matches that no area
 holds is refused until the line is fixed. Under such a line:
@@ -3796,6 +3823,20 @@ What the guard is for is in *What it watches*; these lie outside it.
 
 ### Not covered — gaps inside the purpose
 
+- What a send carries in another spelling is not read: base64, a copy joined
+  with `-` or another sign, an address taken from the environment.
+- `dig`, `ping`, `telnet` and `open` are not read as sends, nor are
+  `npm publish` and `docker push`, whose files are picked as they run.
+- A script `cat` writes and the same line runs is run unread. A file that code
+  other than Python opens by a name it puts together, or that Python reads
+  through a library (`pandas.read_csv`), is not added to what it sends.
+- To a destination no line names, a session that has read inside no boundary
+  sends anything (computer-use typing among it), and one that has sends what
+  cannot be told before the run (a pipe, a variable) and files with no text.
+  What an `osascript` hands an application is this machine's (`app:`) and is
+  not scanned unless a line names it.
+- A redirection or a program's output into a `file:` folder is told after the
+  call, not refused before it.
 - A file that is sent is not read for the text of a note a PDF holds off its
   pages (a sticky note, the comment on a highlight) or the name of who wrote
   it, since no poppler tool prints them; a note drawn on the page is read with
