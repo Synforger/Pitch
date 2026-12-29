@@ -5300,16 +5300,12 @@ def program_folders(command: str, cwd: str) -> dict[str, list[str]]:
 
 
 @functools.lru_cache(maxsize=None)     # code that runs itself asks for one line over and over
-def code_sends(command: str, cwd: str, depth: int = 0) -> tuple[list[tuple[Path, list[str], str]], list[str]]:
-    """(the git sends of the commands that code run by `command` runs, each as (the repository, the arguments naming
-    its destination, the command line it was read from), what leaves the folder or the address of one untold): each
-    line is read by send_places, as a typed line is, from the folder the code runs it in (code_git). gh is not among
-    them."""
-    found: list[tuple[Path, list[str], str]] = []
-    unread: list[str] = []
+def code_lines(command: str, cwd: str, depth: int = 0) -> tuple[tuple[str, str], ...]:
+    """(the command line, the folder the code is run from) for each command that code run by `command` runs, and each
+    that those run in turn (code_git). A line the code runs from another folder starts with a `cd` to it."""
     if depth >= NESTED:
-        return found, unread
-    import code_git   # only a session with marks that runs code, where hand writes are told
+        return ()
+    import code_git   # only a session with marks that runs code
     runs: list[tuple[code_git.Run, str]] = []
     for code, words, here, source in python_runs(command, cwd):
         filled = code_writes.python.with_arguments(code, words) if words else code
@@ -5319,19 +5315,24 @@ def code_sends(command: str, cwd: str, depth: int = 0) -> tuple[list[tuple[Path,
     for program, code, start in others:
         said = [*(code_git.Run(line, None) for line in code_command_lines(program, code)), *code_git.listed_runs(code)]
         runs += [(run, here) for here in dict.fromkeys(stands.get(program) or [start]) for run in said]
+    found: list[tuple[str, str]] = []
     for run, here in runs:
-        line, folder = run.line, here
-        if run.folder is not None:
-            folder = os.path.expanduser(run.folder)
-            if not folder.startswith(("/", "$")):
-                folder = os.path.join(here, folder)
-            line = f"cd {shlex.quote(folder)} && {line}"
+        line = code_git.command_line(run, here)
+        found.append((line, here))
+        found += code_lines(line, here, depth + 1)
+    return tuple(dict.fromkeys(found))
+
+
+def code_sends(command: str, cwd: str) -> tuple[list[tuple[Path, list[str], str]], list[str]]:
+    """(the commits, pushes and gh sends of the commands that code run by `command` runs, each as (the repository, the
+    arguments naming its destination, the command line it was read from), what leaves the folder or the address of one
+    untold): each line (code_lines) is read by send_places, as a typed line is."""
+    found: list[tuple[Path, list[str], str]] = []
+    unread: list[str] = []
+    for line, here in code_lines(command, cwd):
         sends, unreadable, *_ = send_places(line, here)
-        found += [(target, args, line) for target, args in sends if args[:1] != ["--gh-argv-inline"]]
+        found += [(target, args, line) for target, args in sends]
         unread += unreadable
-        inner, untold = code_sends(line, here, depth + 1)
-        found += inner
-        unread += untold
     return found, unread
 
 
@@ -9301,7 +9302,8 @@ def main() -> int:
         reason = outgoing_module().check(
             tool, args, cwd, SEND_SCAN, frozenset(marks), private_area, tabs, event, STATE, shown=shown,
             call_reads=lambda: areas_of_read({"tool_name": tool, "tool_input": args, "cwd": cwd}, areas)
-            if areas else set())
+            if areas else set(),
+            run_by_code=code_lines(args.get("command", ""), cwd) if marks and tool == "Bash" else ())
     except Exception as error:  # noqa: BLE001 — a check that breaks sends nothing
         where = error.__traceback__
         while where.tb_next:
@@ -9365,13 +9367,12 @@ def main() -> int:
                      f"write or remove {target}, which lies in another area (areas: {AREAS}). Do it in another session"
                      + placed(session, "removes", command, cwd, target))
                 return 0
-        # What code commits or pushes: `stop` refuses it as a write of that code; where hand writes are told that
-        # write runs, so it is judged here as a send.
-        from_code, untold = code_sends(command, cwd) if telling and marks else ([], [])
+        # What code commits, pushes or sends with gh is judged here as a typed line's.
+        from_code, untold = code_sends(command, cwd) if marks else ([], [])
         if untold:
             what = "address" if isinstance(untold[0], UnreadAddress) else "folder"
             deny(f"area-guard: this session has read inside {', '.join(sorted(marks))}, and code this command runs "
-                 f"commits or pushes {'to' if what == 'address' else 'from'} a{'n' if what == 'address' else ''} "
+                 f"sends {'to' if what == 'address' else 'from'} a{'n' if what == 'address' else ''} "
                  f"{what} only known as it runs, so where it lands cannot be told: write the {what} out in the code "
                  f"(`git -C /path/to/repo ...`, `cwd=\"/path/to/repo\"`, `git push origin <branch>`)")
             return 0

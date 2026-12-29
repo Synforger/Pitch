@@ -2254,7 +2254,7 @@ def decoded_addresses(text: str) -> str:
 def check(tool: str, args: dict, cwd: str, send_scan: Path,
           marks: frozenset[str] = frozenset(), area_of=lambda path: None, tabs: dict | None = None,
           event: dict | None = None, state: Path | None = None, *, shown: dict | None = None,
-          call_reads=frozenset) -> str | None:
+          call_reads=frozenset, run_by_code: tuple[tuple[str, str], ...] = ()) -> str | None:
     """The one-line refusal for this call, or None when every send in it passes.
 
     A file whose text cannot be taken out (too large, or not text) cannot be scanned. It is
@@ -2269,7 +2269,10 @@ def check(tool: str, args: dict, cwd: str, send_scan: Path,
     A send to a destination declared with `order` is first held to the operator's order, read
     from the hook's `event` (its transcript); once everything else has passed it takes one of
     the order's shown blocks, kept under `state`. The order is held against `shown`, the call as it
-    is typed, where `args` is the call as the guard reads it."""
+    is typed, where `args` is the call as the guard reads it.
+
+    `run_by_code` are the command lines code of a marked session's call runs, each with the folder it is run from
+    (area-guard.py code_lines): their sends are judged as those of a typed line."""
     judged = send_scan_module(send_scan)
     typed = args if shown is None else shown
     # What the session has read, counting this call: worked out only for a call that sends.
@@ -2404,7 +2407,8 @@ def check(tool: str, args: dict, cwd: str, send_scan: Path,
     if tool == "Bash" and (why := placed_copies.refusal(args.get("command", ""), cwd, judged, split_options,
                                                         lambda path: file_text(path, send_scan), held_unread)):
         return why
-    for send in sends(tool, args, cwd, send_scan, tabs):
+    made = [send for line, here in run_by_code for send in sends("Bash", {"command": line}, here, send_scan)]
+    for send in [*sends(tool, args, cwd, send_scan, tabs), *made]:
         if why := refusal(send):
             return why + (f"\n  ({send.because})" if send.because else "")
     return None
