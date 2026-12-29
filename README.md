@@ -154,7 +154,7 @@ for a place: `python3 _common/guard_places.py marks`).
 |---|---|
 | `~/.config/guard/areas.txt`, `areas/`, `ignore.txt`, `patterns/` | `<root>/config/guard/boundaries/` (same names) |
 | `~/.config/guard/background.txt` | `<root>/config/guard/boundaries/public.txt` |
-| `~/.config/guard/agent-writes.txt`, `agent-off`, `guard-owners.txt`, `handoff.txt`, `work-folders.txt`, `closed.txt`, `no-put.txt`, `intake.txt`, `trusted-scripts.txt` | `<root>/config/guard/entry/` |
+| `~/.config/guard/agent-writes.txt`, `agent-off`, `guard-owners.txt`, `handoff.txt`, `work-folders.txt`, `closed.txt`, `no-put.txt`, `intake.txt`, `hand-writes.txt`, `trusted-scripts.txt` | `<root>/config/guard/entry/` |
 | `~/.config/guard/allow.txt`, `destinations.txt`, `routes.txt`, `orders.txt`, `public-names.txt` | `<root>/config/guard/exit/` |
 | `~/.config/anon-words/` (the word lists) | `<root>/config/guard/exit/words/` |
 | `~/.config/guard-dispatcher/weekly-audit.conf`, `known/` | `<root>/config/guard/audit/` |
@@ -345,6 +345,9 @@ documents themselves. Everything it reads is configured on this machine only:
 ~/.config/guard/intake.txt              <boundary> <folder> per line: the boxes through which the
                                         work of the areas inside a boundary reaches its common
                                         folders (see *Intake boxes*)
+~/.config/guard/hand-writes.txt         one line, `stop` or `tell`: whether a write on this
+                                        machine is refused before the call or looked at after it
+                                        (see *Writes on this machine*)
 ~/.config/guard/trusted-scripts.txt     <sha256> <file name> per line, a `#` after a blank starts a
                                         reason: the scripts of an agent's tools the settings guard and
                                         the guard of a session's start do not read, as the text the
@@ -2441,6 +2444,57 @@ Passes, though it puts something there:
 - what an app, a browser or a tool other than the file tools and commands saves.
 
 Refused, though it only reads: Python that moves into a listed folder with `os.chdir`.
+
+#### Writes on this machine
+
+Most writes can be taken back, and reading out of a command where it writes is a guess:
+it refuses commands that only read and misses commands that write. `hand-writes.txt`,
+among the guard's entry settings, says what the guard does about that
+(a sample is `configs/hand-writes.example.txt`):
+
+```
+# hand-writes.txt
+tell
+```
+
+`stop`, or no file, is what the rest of this document describes: every write a
+session that read inside an area may not make is refused before the call. A file
+that does not hold one line that is `stop` or `tell` is read as `stop`, and a refusal
+says why. It is a guard setting: only the guard's own tab writes it.
+
+With `tell`, a write runs and is handed to the check after the call, with the
+places the call names and whether there is one it does not say. A place is
+**certain** when the call itself says it: a file tool's path, or a word or a
+redirection of the command line (a shell's `-c` string and a heredoc fed to a shell
+included). A place read out of Python or another language's code, out of a script
+the command runs, or out of a value the line does not show is a **guess**.
+
+A session that read inside an area is still refused before the call:
+
+| What | Certain places only |
+|---|---|
+| a write into the folder of an area the session does not read (its work folder says what it reads; with none named, what it read and the areas around that) | yes |
+| a write into a common folder outside the intake boxes (*Intake boxes*) | yes |
+| a write into an area's folder by a session that read two areas that do not hold each other | yes |
+| a write into a synced folder, which leaves the machine as it is written: `~/Library/Mobile Documents`, `~/Library/CloudStorage`, `~/Dropbox` | yes |
+| removing or moving away a file of another area | no: a guess is refused too |
+| a write a command makes into a handoff folder the session may not otherwise write (only a file tool's write can be scanned first) | no |
+
+Nothing else changes: commits, pushes and other sends; reads (but for the files named
+below); the folders nothing is put into, the closed files, the guard's settings, the marks, the transcripts, key
+files and hooks; the check of a tab's own folders for a child; and the answer of
+`area-guard.py may-write`. A run for another machine is always judged as `stop`.
+The words of an area's list are not held against a write here: they are judged where
+text leaves, and in a handoff folder.
+
+A file that the check after the call lists as left where it does not belong is not
+read by name by a session that lacks a mark of the session that left it. The session
+that left it reads it, moves it, trashes it and removes it.
+
+What a `tell` machine does not stop before the call, and only sees after it: a guessed
+place that would be refused as a certain one; words of an area written into its own
+folder; and a write into the folder of an area the work folder reads by a session
+that has so far read only another one.
 
 #### Intake boxes
 
