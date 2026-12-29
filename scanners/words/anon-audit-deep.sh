@@ -379,7 +379,7 @@ if [ -n "${RANGE}" ]; then
         hits="$(dest_known_failed patch)"
     fi
 else
-    hits=$(git log "${HISTORY_REVS[@]}" -p 2>/dev/null | scan_perl)
+    hits=$(git -c core.quotepath=off log "${HISTORY_REVS[@]}" -p 2>/dev/null | scan_perl)
 fi
 n=$(count_hits "git history blob" "${hits}")
 total=$((total + n))
