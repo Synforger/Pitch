@@ -431,6 +431,34 @@ print(subprocess.run(command, capture_output=True, text=True).returncode)' \
     done
 }
 
+@test "guard clone: a module that runs a program of the clone on Python reads it: importing the module writes nothing" {
+    ask_setup
+    mkdir -p "${H}/tool/pkg"
+    : > "${H}/tool/pkg/__init__.py"
+    printf '%s\n' 'import subprocess' 'import sys' 'from pathlib import Path' \
+        'PEERS = Path.home() / ".git-hooks/agent-hooks/claude-code/area-guard.py"' \
+        'def known(who):' \
+        '    return subprocess.run([sys.executable, str(PEERS), "--to", who], capture_output=True, timeout=30).returncode' \
+        > "${H}/tool/pkg/tabs.py"
+    printf '%s\n' 'from pkg.tabs import known' 'print(1)' > "${H}/tool/read.py"
+    local c
+    for c in "python3 read.py" $'python3 - <<\'PY\'\nfrom pkg.tabs import known\nprint(known("x"))\nPY'; do
+        agent Bash command "${c}" "${H}/tool"
+        passed || { echo "refused: ${c}: ${output}"; return 1; }
+    done
+    # the program's words after the file, another program and code on the line are still written
+    local body
+    for body in "subprocess.run(['cp', 'x', '${G}/agent-hooks/cache.json'])" \
+                "subprocess.run([sys.executable, 'x.py', '${G}/agent-hooks/cache.json'])" \
+                "subprocess.run([sys.executable, '-c', 'pass', '${G}/agent-hooks/cache.json'])" \
+                "subprocess.run(['rm', '${G}/agent-hooks/cache.json'])" \
+                "open('${G}/agent-hooks/cache.json', 'w')"; do
+        printf '%s\n' 'import subprocess' 'import sys' "${body}" > "${H}/tool/write.py"
+        agent Bash command "python3 write.py" "${H}/tool"
+        refused_as_clone || { echo "not refused: ${body}: ${output}"; return 1; }
+    done
+}
+
 # fall_behind — merge a change of the hook into origin/develop and fetch it, as the startup check's fetch does, while the
 # clone is not yet deployed (guard-update.sh has not moved it): origin/develop is ahead of the clone's develop.
 fall_behind() {

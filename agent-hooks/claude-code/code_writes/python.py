@@ -340,6 +340,10 @@ def _not_the_guard_hook(source: str) -> bool:
 is_the_guard_hook = _not_the_guard_hook
 
 
+#: The names Python goes by as a program.
+PYTHON_NAMES = re.compile(r"python(?:3(?:\.\d+)?)?")
+
+
 def _may_write(words: list[str], own_environment: bool) -> bool:
     """The check the guard replaces: any command may write what it is handed."""
     return False
@@ -1460,6 +1464,8 @@ class _Reader:
             first = call.args[0] if call.args else None
             words = first.elts[1:] if isinstance(first, (ast.List, ast.Tuple)) and first.elts \
                 else [first] if first is not None else []
+            if self._runs_a_python_file(first):
+                words = words[1:]
             if (not operands and not self._names_a_writer) \
                     or self._runs_reading_list(call, known_writes_only=known_writes_only):
                 return []
@@ -1472,6 +1478,21 @@ class _Reader:
         if known_writes_only or name is None:
             return args
         return [*args, *table_calls.unpacked_into(name, call, self._spelled_folder)]
+
+    def _runs_a_python_file(self, command: ast.expr) -> bool:
+        """Whether `command`, the list a call runs, starts Python on a file: the word after the program is that
+        file, which Python reads and does not write (what it writes is read in the file). The program is
+        `sys.executable` or a name of Python spelled out, and the word after it is no option."""
+        if not isinstance(command, (ast.List, ast.Tuple)) or len(command.elts) < 2:
+            return False
+        program, script = command.elts[0], command.elts[1]
+        if self._dotted(program) != "sys.executable":
+            word = self._value(program)
+            if not (isinstance(word, ast.Constant) and isinstance(word.value, str)
+                    and PYTHON_NAMES.fullmatch(word.value.rpartition("/")[2])):
+                return False
+        word = self._value(script)
+        return not (isinstance(word, ast.Constant) and isinstance(word.value, str) and word.value.startswith("-"))
 
     def _spelled_folder(self, node: ast.expr) -> str | None:
         """The one string `node` stands for as a path: written there, given to a name once, made a path or a string of,

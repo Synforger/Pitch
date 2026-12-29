@@ -1855,7 +1855,9 @@ step earlier, before each tool call, from the same `areas.txt`:
   not yet deployed leaves the clone behind, and the tools that run the hook (`may-read`) must go on meanwhile. A file
   changed by hand there, or committed in the clone beyond `origin/develop`, is read as any other code). What the
   command line itself writes into the clone, a redirection of that
-  program's output included, is still refused. A name holding a variable set to `$(mktemp …)` is a new
+  program's output included, is still refused. The file a list in Python code starts Python on
+  (`subprocess.run([sys.executable, script, …])`) is read by that Python and is not counted as written; the words
+  after it are. A name holding a variable set to `$(mktemp …)` is a new
   temporary file or folder, not a file of the clone (`2> "$tmp"` after `tmp=$(mktemp)`), and so is a name
   made under such a folder that does not leave it by `..`, unless the command names `TMPDIR` (one that
   `mktemp` makes where the command stands, from a template with no `/`, is a file of that folder); any other
