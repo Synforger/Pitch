@@ -16,7 +16,7 @@ import sys
 sys.path.insert(0, sys.argv[1])
 import left_outside
 
-left_outside.note(sys.argv[2], sys.argv[3], [sys.argv[4]])
+left_outside.note(sys.argv[2], sys.argv[3], [sys.argv[4]], born_here=True, was_there=False, untold=False)
 PY
 }
 # changed_by <file> <session> — a call of the session changed the file, as hand_after.py says it.

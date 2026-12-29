@@ -3118,6 +3118,10 @@ command stands in and one it `cd`s to or names with `git -C`, and the session's 
 repository that is what git does not hold as it is: changed, new, or committed during the window and at no
 remote. So the look does not rest on the guard having read the command right.
 
+A call that may go on after it returns (a command the tool runs in the background or that holds `&`, `nohup` or
+`setsid`, a Monitor watch) leaves those places with its session, the newest 64, and every later look reads them
+too, so that what is written after the call ended is told.
+
 What each changed file is held to:
 
 | Kind | Told when |
@@ -3133,6 +3137,10 @@ where the calls then running were (their repository, `cd` targets, handed places
 `<session>.seen`; for a call still running, its `expect` record). Only in another session's call there: theirs,
 not told. In one of theirs there and one of this session's: told with `another session was working here too`,
 and not listed. Else this session's. A file the guard handed over by its own path is told and listed as before.
+A change that lies in no call of this session (another hand between two calls, a command left running) is told
+with `changed outside this session's calls, so who changed it cannot be told`, and the file is not the session's
+to remove. A call whose look never came (refused at the permission prompt, broken off) is no call of the session
+here: only one that began after the call being looked at is taken to be still running.
 
 The session is told once of each content of a file, in one notice, a line a file: a tag for each kind at
 its head (`[place]`, `[names]`, `[copies]`, `[secret]`), the path and the lines, never the word, the text,
@@ -3143,8 +3151,14 @@ that runs out of time says so, and the next call looks at the files it left.
 session writes). A listed file is not handed on to people, whatever it holds; the commit hooks ask
 `left_outside.py --check <path>...` (1 when one is listed), and the entry guard asks `entry` and `own`
 before another session reads it by name. The list outlives the setting: a file listed under `tell` stays
-listed, and stays unread by those sessions, once `hand-writes.txt` says `stop` again or is gone. A file is the own of the conversation that left it, and of the later
-conversations of its tab, while it holds what was listed; changed by another tab, it is nobody's own. The record goes when the file is removed, or is back to what git
+listed, and stays unread by those sessions, once `hand-writes.txt` says `stop` again or is gone. A file is
+the own of the conversation that left it, and of the later
+conversations of its tab, only where one of their calls made it: it was created during such a call, and the
+path held no file before (a place the guard named, or a commit made earlier, says so), and every change since
+lies in a call of theirs. Only its own may
+remove it; of any other the session is told to put back what it changed. It stays own while it holds what was
+listed; changed by another tab, it is nobody's own. A file moved or copied with its times keeps the creation
+time it had, so it is not the mover's to remove. The record goes when the file is removed, or is back to what git
 holds (tracked, clean, and not the listed content). A wrong entry is taken off by the guard's own tab:
 `left_outside.py --clear <path>`. The session's work folder, the agents' folders and the settings are
 never listed.
@@ -3153,6 +3167,8 @@ What this look does not see:
 
 - a write outside the places the guard named, the command's repository, its `cd` targets and the work
   folder (a script that builds its destination inside itself);
+- what a process started from inside code writes later, where no later call stands there (the command holds no
+  `&`, `nohup` or `setsid` to tell it by);
 - inside a folder of an area the session may not read, a file the guard did not name a place for;
 - in a repository, a file git ignores that the guard did not name, and a commit already pushed when the
   look runs;
@@ -3160,6 +3176,8 @@ What this look does not see:
 - text of a document the session did not read (pasted by the operator, fetched from a service): it is not
   compared here, and is judged where it leaves;
 - a listed file that is renamed or copied to a place that is no wrong place: the list is by path;
+- a file under no place the guard named, replaced by renaming a new one over it (an editor in place run from
+  code): it reads as made by the call;
 - a file the guard did not hand over, changed while this session and another at that place both ran a call: it
   is told and not listed, so it is committed and handed on; one changed only during another session's call there
   is not told at all, though a command this session left running may have written it;

@@ -62,7 +62,8 @@ PY
 }
 # began — a call starts now; what is written from here on is the call's.
 began() { sleep 0.3; CALL_STARTED="$(python3 -c 'import time; print(time.time())')"; }
-# after [call id] [tool] [cwd] [command] — the check after the call that `began`.
+# after [call id] [tool] [cwd] [command] — the check after the call that `began`; BACKGROUND=1 for a command the
+# tool runs in the background.
 after() {
     local event ms check stamp
     # where each look starts is set as a look before this call would have left it: a hook slow to start on a
@@ -76,9 +77,10 @@ after() {
     ms="$(python3 -c 'import sys, time; print(int((time.time() - float(sys.argv[1])) * 1000) + int(sys.argv[2]))' \
         "${CALL_STARTED}" "${EXTRA_MS:-100}")"
     event="$(jq -n --arg id "${1:-toolu_1}" --arg t "${2:-Bash}" --arg c "${3:-${OUT}}" --arg x "${4:-make}" \
-        --argjson d "${ms}" --arg s "${SESSION:-s1}" \
-        '{session_id: $s, tool_name: $t, tool_input: {command: $x}, tool_response: {}, tool_use_id: $id, cwd: $c,
-          hook_event_name: "PostToolUse", duration_ms: $d}')"
+        --argjson d "${ms}" --arg s "${SESSION:-s1}" --argjson b "${BACKGROUND:-0}" \
+        '{session_id: $s, tool_name: $t, tool_input: ({command: $x} + if $b == 1 then {run_in_background: true}
+          else {} end), tool_response: {}, tool_use_id: $id, cwd: $c, hook_event_name: "PostToolUse",
+          duration_ms: $d}')"
     run python3 "${AFTER}" <<< "${event}"
 }
 passed() {
