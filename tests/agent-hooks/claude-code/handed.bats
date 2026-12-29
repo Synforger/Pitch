@@ -524,6 +524,27 @@ with zipfile.ZipFile(sys.argv[1], "w") as archive:
     passed
 }
 
+@test "handed copies: a public template's words carry nothing of another client written beside them" {
+    recipients
+    local shared="本資料は当社の標準様式に基づいて作成した提案書です。"
+    local theirs="夜明けの較正表は十七番の炉の温度を基準に読み替える。"
+    printf '%s\n%s\n' "${shared}" "${theirs}" > "${H}/org/clients/acme/received/deck.md"
+    mkdir -p "${H}/templates"
+    printf '%s\n' "${shared}" > "${H}/templates/template.md"
+    printf '%s\n' "${H}/templates" > "${GUARD_CONFIG_DIR}/background.txt"
+    mk_office "${H}/repos/tool/shared.pptx" "${shared}"
+    bash_call "cp shared.pptx ${H}/org/clients/beta/handout/"
+    passed
+    # in a paragraph of their own, run on in the template's paragraph, and the client's name
+    local at=0 body
+    for body in "${shared}</a:t><a:t>${theirs}" "${shared}${theirs}" "${shared}</a:t><a:t>acme"; do
+        at=$((at + 1))
+        mk_office "${H}/repos/tool/mixed${at}.pptx" "${body}"
+        bash_call "cp mixed${at}.pptx ${H}/org/clients/beta/handout/"
+        denied
+    done
+}
+
 @test "handed copies: another client's sentence that has reached the company's folder is still stopped" {
     recipients
     printf '%s\n' "${ACME_TEXT}" > "${H}/org/common/sample.md"
