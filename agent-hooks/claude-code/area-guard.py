@@ -3263,6 +3263,7 @@ SETTINGS_WHY = "what the guard lets through is judged from it"
 OPENINGS_NAME = "openings.txt"
 ADDS_ONLY = "an agent only adds openings to it, with an Edit or a Write"
 TRANSCRIPT_WHY = "an order for a send is judged from it"
+COPIES_WHY = "a record that is lost is put back from it"
 UNREAD_LIST_WHY = ("the call takes away each file it packs and the list that names them cannot be read (the standard input, "
                    "a name the line does not spell, a file that is not there yet, or one with an option in it), so the "
                    "files it takes away are not known, and the settings and the transcripts may be among them: name the "
@@ -3503,6 +3504,8 @@ def kept(path: Path, transcript: str | None, marks: set[str] | None = None) -> t
     for home in {Path.home(), real(Path.home())}:
         if home in path.parents and TRANSCRIPT.fullmatch(path.relative_to(home).as_posix()):
             return "a session's transcript", TRANSCRIPT_WHY
+    if records.in_copies(path, {Path.home(), real(Path.home())}):
+        return "a copy of the conversation records", COPIES_WHY
     # Last: an agent adds include lines itself, so one only ever holds a file that nothing else holds.
     if only_takes_openings(path):
         return f"a file openings.txt includes ({path.name})", f"{SETTINGS_WHY}, and {ADDS_ONLY}"
@@ -3688,8 +3691,12 @@ def holds_transcripts(path: Path, reach: str) -> bool:
     """Whether an order that takes `path` away, replaces it or fills it (FolderOrder) touches the
     transcripts: the folder of transcripts (`~/.claude*/projects`, a folder in it, but for a
     project's `memory`), and as far as `reach` goes the config folder (`~/.claude-work`) and the
-    home with every folder above it, which hold them too."""
-    for home in {Path.home(), real(Path.home())}:
+    home with every folder above it, which hold them too. So do the copies of the transcripts
+    (records.in_copies), and, for an order that reaches above the home, the folders above those."""
+    homes = {Path.home(), real(Path.home())}
+    if records.in_copies(path, homes) or (reach == ABOVE_HOME and records.holds_copies(path, homes)):
+        return True
+    for home in homes:
         if path == home or path in home.parents:
             if reach == ABOVE_HOME:
                 return True

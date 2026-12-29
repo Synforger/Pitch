@@ -40,6 +40,8 @@ purpose, and a gap is counted against it (see *Scan guarantee*).
 | repair | `scanners/words/anon-fix.sh` | rewrites unpushed history in place (`git filter-repo`) so neither the leak nor the repair scar is published |
 | health | `scripts/doctor.sh` | reports unarmed repos, hooksPath overrides, word-list drift, a tier's `boundary.txt` under an old folder name (`projects`, `subprojects`, `orgs`), which is not read |
 | client health | `scripts/client-checks.sh --root <platform root>` | one line per judgement missing from the configuration of a client that relays messages and tickets (`agent_message_check`, `ticket_write_check`, ...), or not running `peers.py` with the options it needs; reads only, exit 1 when a line is printed, exit 0 on a machine without the client |
+| alive | `scripts/guard-alive.sh` | asks the registered entry hook about a call it must refuse, and looks at the switch, the deployed clone and what `doctor.sh` finds; one line, red when the guard is cut |
+| records | `scripts/record-copies.sh` | clones the conversation records once a day, keeps fourteen days, and ends red when someone removed one |
 
 Content scanning is **default-on for every repository** — the only way
 out is an explicit `exempt` opt-out. Identity and branch-flow
@@ -3312,6 +3314,49 @@ What an order has let through is kept beside the session's marks
 (`~/.cache/area-guard/<session>.orders/`), since the transcript does not hold
 a call until it has run.
 
+## When the guard is cut, or a record is lost
+
+Two things cannot be stopped before they happen for good: the guard being
+switched off or left behind, and a conversation record being removed. These two
+scripts make them noticed, and the record recoverable. Neither runs on its own:
+call them from whatever patrols the machine, with the same
+`AGENT_PLATFORM_ROOT` the sessions have.
+
+`scripts/guard-alive.sh` takes each Claude Code config folder's `settings.json`,
+runs the entry hook's command it registers, with that file's `env`, on a Write
+into the folder of the guard's marks (a call refused to every session on every
+machine; the hook is only asked, nothing is written), and expects the guard's
+own refusal. A guard that
+broke refuses too, in other words, and is told as cut. It also tells the
+operator's switch (`agent-off`), a deployed clone whose guard code is not what
+`origin/develop` holds (as last fetched; a clone that is only behind, with no
+change of its own in the guard, is what each merge makes until the clone's
+update takes it, and is told once it has been behind for an hour), and every
+finding `doctor.sh` marks
+(the hooks' registration, git's `core.hooksPath`). It prints one line and exits
+1 when anything is cut, with since when this check has seen it cut and when it
+last saw the guard stand.
+
+`scripts/record-copies.sh` clones (`cp -c`; a reflink on Linux) every
+`~/.claude*/projects`, the one of `CLAUDE_CONFIG_DIR`, and each folder named on
+a line of `record-folders.txt` in the settings folder, into
+`<platform root>/state/guard/record-copies/<date>/` (under
+`~/.local/state/guard-dispatcher/` without a platform), readable by its owner
+alone. It copies once a day, one run at a time (a run that finds another copying
+says so and ends 0), and keeps the newest fourteen days. A clone shares
+its blocks with the original, so a day costs what the originals later lose or
+rewrite. A record that was in the day before and is nowhere now counts as
+*aged out* when it is older than the days Claude Code keeps records
+(`cleanupPeriodDays` of its config folder's `settings.json`, 30 when unset), as
+*removed* when it is younger, and the run ends red for any removed one. A record
+that only moved between folders is not gone. A file that was made and removed
+between two runs is in no copy.
+
+The copies hold the words of the records, so the entry guard holds them the
+same way: reading one is reading inside the areas its session read inside, and
+no session writes, removes or moves a copy or a folder that holds the copies.
+To put a lost record back, the operator copies it out of a day's folder by hand.
+
 ## Scan guarantee
 
 The contract a machine-wide install provides, stated precisely — both
@@ -3723,7 +3768,8 @@ scripts/            setting up and checking a machine: bootstrap-machine.sh,
                     weekly-audit.sh, install-weekly-audit.sh, self-test.sh
                     (whether a checkout's entry guard still judges calls),
                     hook-verdicts.sh and new-stops.sh (what a change of the
-                    entry guard would stop)
+                    entry guard would stop), guard-alive.sh and record-copies.sh
+                    (noticing a cut guard, keeping the records recoverable)
 tests/              bats suite, the same tree as the parts it tests
   _internal/        helpers.bash, the fixtures every test loads
 docs/               documents for contributors: internals/verification.md
