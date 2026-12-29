@@ -119,3 +119,26 @@ script() { printf '%s\n' "$2" > "${REPO}/$1"; }
         kept_from fresh "${text}"
     done
 }
+
+# after <command line> — what the hook that runs after a call says of this one.
+after() {
+    HOOK="${GUARD_ROOT}/agent-hooks/claude-code/handed.py" \
+        try fresh Bash "$(jq -n --arg c "$1" '{command: $c}')" PostToolUse
+}
+
+@test "gate: a command that ran without the gate put into it is told once it has run, and no other is" {
+    setup_gate
+    local typed="T=/srv; ssh demo \"ls \$T\"" line
+    command_from fresh "${typed}"
+    after "${typed}"
+    [[ "${output}" == *"ran without"* ]] || { echo "not told: ${output}"; return 1; }
+    after "${typed}"                                    # once
+    passed
+    at_gate fresh "${typed}" && sent "[ls /srv]"        # the gate ran, whatever the call shows
+    after "${typed}"
+    passed
+    command_from fresh "false && T=/srv; false && ssh demo \"ls \$T\""      # it did not reach the send
+    line="$(jq -er '.hookSpecificOutput.updatedInput.command' <<< "${output}")"
+    after "${line}"
+    passed
+}

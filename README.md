@@ -2718,6 +2718,8 @@ session read (`scanners/destinations/send-scan.py`, which any other entry point 
   asks the guard about the script with the words it is handed, and starts it with functions named `ssh`, `scp` and
   `rsync` that come back to the gate (`BASH_ENV`). A script that runs one of them past a function (`exec ssh`,
   `nohup ssh`, `unset -f ssh`, a function of its own by that name), or a shell other than `bash`, is refused as before.
+  Once the command has run, the agent is told where the gate was not in it after all (`gate_after.py`): what it sent
+  was judged by nobody.
 - **Where a file is looked for**: a relative file name, in `curl` and in every command below, is looked for in
   every folder the command may stand in: the folder the line starts in, and the folder of each `cd` and
   `pushd` written before it (`_common/command_folder.py`). A `cd` in a subshell, a pipeline, the

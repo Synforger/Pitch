@@ -9001,13 +9001,16 @@ PLAIN_WORD = re.compile(r"[\w@%+=:,./-]+", re.ASCII)
 RUNS_SEND_GATE = re.compile(r"(?:^|[\s;&|(])(?:\S*python[\d.]*\s+(?:-\S+\s+)*)?[\"']?[^\s\"';&|]*send_gate\.py[\"']?\s+[^\s;&|]*send-gate/")
 
 
-def put_behind_gate(arguments: dict, session: str, *, scripts: bool) -> None:
+def put_behind_gate(arguments: dict, session: str, call: str | None, *, scripts: bool) -> None:
     """Let a command run with the send gate ahead of each send whose words are only known then (send_gate.py), and
     of each script that makes one."""
+    import gate_after
     import gated_words
     import send_tickets
     try:
-        ahead = (sys.executable, "-I", str(SEND_GATE), str(send_tickets.leave(session)))
+        ticket = send_tickets.leave(session)
+        gate_after.leave(session, call, ticket)
+        ahead = (sys.executable, "-I", str(SEND_GATE), str(ticket))
     except OSError as error:
         ahead, why = (), f" ({type(error).__name__})"
     else:
@@ -9378,7 +9381,7 @@ def main() -> int:
             session_state.add(STATE, session, tabs=opened)
     if not areas:
         if gated:
-            put_behind_gate(given, session, scripts=gated[0].scripts)
+            put_behind_gate(given, session, event.get("tool_use_id"), scripts=gated[0].scripts)
         expect_after(set())
         return 0
     touched: list[Path] = []
@@ -9559,7 +9562,7 @@ def main() -> int:
     if narrowed:
         replace_input(narrowed.arguments)
     if gated:
-        put_behind_gate(given, session, scripts=gated[0].scripts)
+        put_behind_gate(given, session, event.get("tool_use_id"), scripts=gated[0].scripts)
     expect_after(marks | new)
     return 0
 

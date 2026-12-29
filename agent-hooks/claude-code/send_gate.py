@@ -32,6 +32,7 @@ from typing import BinaryIO, NoReturn
 
 HERE = Path(__file__).resolve().parent
 sys.path[:0] = [str(HERE.parents[1] / "_common"), str(HERE)]
+import gate_after  # noqa: E402
 import send_tickets  # noqa: E402
 from credentials import SECRET_NAME  # noqa: E402
 from gated_words import GATED, SCRIPT_SHELL, runs_script  # noqa: E402
@@ -58,6 +59,8 @@ def main(argv: list[str]) -> int:
         if len(argv) < 3 or argv[1] not in GATED | {SCRIPT_SHELL}:
             raise Refused("it is run by the guard alone, as part of a call it let run")
         ticket = send_tickets.read(Path(argv[0]))
+        if ticket is not None:
+            gate_after.ran(Path(argv[0]))
         if ticket is None or argv[1] not in ticket.programs:
             raise Refused("the guard's note about this call is gone, so the send cannot be judged: run the call again")
         if argv[1] == SCRIPT_SHELL:
