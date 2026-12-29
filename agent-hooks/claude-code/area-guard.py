@@ -9001,8 +9001,9 @@ PLAIN_WORD = re.compile(r"[\w@%+=:,./-]+", re.ASCII)
 RUNS_SEND_GATE = re.compile(r"(?:^|[\s;&|(])(?:\S*python[\d.]*\s+(?:-\S+\s+)*)?[\"']?[^\s\"';&|]*send_gate\.py[\"']?\s+[^\s;&|]*send-gate/")
 
 
-def put_behind_gate(arguments: dict, session: str) -> None:
-    """Let a command run with the send gate ahead of each send whose words are only known then (send_gate.py)."""
+def put_behind_gate(arguments: dict, session: str, *, scripts: bool) -> None:
+    """Let a command run with the send gate ahead of each send whose words are only known then (send_gate.py), and
+    of each script that makes one."""
     import gated_words
     import send_tickets
     try:
@@ -9011,7 +9012,8 @@ def put_behind_gate(arguments: dict, session: str) -> None:
         ahead, why = (), f" ({type(error).__name__})"
     else:
         why = ""
-    line = gated_words.placed(arguments["command"], ahead) if ahead and all(map(PLAIN_WORD.fullmatch, ahead)) else None
+    line = gated_words.placed(arguments["command"], ahead, scripts=scripts) \
+        if ahead and all(map(PLAIN_WORD.fullmatch, ahead)) else None
     if line is None:
         deny(f"outgoing: not sent: what goes is only known when the command runs, and the send gate cannot be put "
              f"into it here{why}. Write the values out in the command")
@@ -9349,14 +9351,13 @@ def main() -> int:
     if tool == "Bash" and not at_gate and RUNS_SEND_GATE.search(args.get("command", "")):
         deny("area-guard: the send gate is run by the guard alone: type the send itself")
         return 0
-    # Why the call would have been refused, had the send gate not been there to judge it as it runs.
-    gated: list[str] = []
+    gated: list = []        # how the send gate is put in, where only the running line can tell what goes
     may_gate = event.get("tool_name") == "Bash" and keeps and not at_gate and given.get("command") == args.get("command")
     tabs = state.setdefault("tabs", {})
     try:
         reason = outgoing_module().check(
             tool, args, cwd, SEND_SCAN, frozenset(marks), private_area, tabs, event, STATE, shown=shown,
-            gated=gated if may_gate else None,
+            gated=gated if may_gate else None, behind=event.get("send_gate") == "script",
             call_reads=lambda: areas_of_read({"tool_name": tool, "tool_input": args, "cwd": cwd}, areas)
             if areas else set())
     except Exception as error:  # noqa: BLE001 — a check that breaks sends nothing
@@ -9377,7 +9378,7 @@ def main() -> int:
             session_state.add(STATE, session, tabs=opened)
     if not areas:
         if gated:
-            put_behind_gate(given, session)
+            put_behind_gate(given, session, scripts=gated[0].scripts)
         expect_after(set())
         return 0
     touched: list[Path] = []
@@ -9558,7 +9559,7 @@ def main() -> int:
     if narrowed:
         replace_input(narrowed.arguments)
     if gated:
-        put_behind_gate(given, session)
+        put_behind_gate(given, session, scripts=gated[0].scripts)
     expect_after(marks | new)
     return 0
 

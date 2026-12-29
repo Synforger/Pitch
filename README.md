@@ -2712,8 +2712,12 @@ session read (`scanners/destinations/send-scan.py`, which any other entry point 
   the hook leaves among the marks (`send_tickets.py`), so no variable the line sets changes it. A value of a variable
   whose name says it is a secret is refused whatever it looks like. The command is refused as before where the program
   is not typed plainly (`/usr/bin/ssh`, `"$S"`, an item of an array), is started elsewhere or as another user (`sudo`),
-  stands in a line inside a quoted word (`bash -c '...'`) or in a script file, where a command of the line prints a
-  password or a token, and for a destination that needs the operator's order.
+  or stands in a line inside a quoted word (`bash -c '...'`), where a command of the line prints a password or a
+  token, and for a destination that needs the operator's order.
+  A script in a file is let run the same way: the gate stands before the `bash` that runs it (`bash run.sh words`),
+  asks the guard about the script with the words it is handed, and starts it with functions named `ssh`, `scp` and
+  `rsync` that come back to the gate (`BASH_ENV`). A script that runs one of them past a function (`exec ssh`,
+  `nohup ssh`, `unset -f ssh`, a function of its own by that name), or a shell other than `bash`, is refused as before.
 - **Where a file is looked for**: a relative file name, in `curl` and in every command below, is looked for in
   every folder the command may stand in: the folder the line starts in, and the folder of each `cd` and
   `pushd` written before it (`_common/command_folder.py`). A `cd` in a subshell, a pipeline, the

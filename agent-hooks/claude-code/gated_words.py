@@ -9,16 +9,29 @@ The gate has to be what the shell runs, so a line is given back only where that 
 program is typed plainly, the words ahead of it are the shell's own or of programs that start the next word on this
 machine as this user (STARTS_HERE), and the line reads as it did but for the words put in. A program named in a
 line inside a quoted word (`bash -c '...'`, `eval`) is not reached: its send stays as it is judged without the gate.
+
+A script in a file is not rewritten. The gate is put ahead of the `bash` that runs it (`scripts`), and gives that bash
+functions of the programs' names; `called` asks whether each program of the script's text is one a function takes the
+place of: it is the first word of its command, and the text does nothing to a function of its name.
 """
 
 from __future__ import annotations
 
 import os
+import re
 
 from programs import registry
-from shell_commands import NESTED, Word, _commands, _tokens, program_of
+from shell_commands import ASSIGNMENT, LEADS, NESTED, Word, _commands, _tokens, expands, globs, program_of
 
 GATED = frozenset({"ssh", "scp", "rsync"})
+SCRIPT_SHELL = "bash"
+#: The options of a bash that runs a script which leave it reading the file the gate gives it (`--posix`, `-p` do not).
+PLAIN_OPTION = re.compile(r"-[euvx]+")
+SET_OPTIONS = frozenset({"errexit", "nounset", "pipefail", "xtrace", "verbose"})
+_NAMES = "|".join(sorted(GATED))
+#: What takes a function of a gated program's name away, or puts another in its place.
+UNDOES_FUNCTIONS = re.compile(rf"\b(?:unset|alias|function|declare|typeset|enable)\b[^\n;&|]*(?:\b(?:{_NAMES})\b|[$`])"
+                              rf"|(?<![\w./-])(?:{_NAMES})\s*\(\s*\)|\bset\s+-o\s+posix\b")
 #: The programs that start the word after their own as this user, on this machine.
 STARTS_HERE = frozenset({"caffeinate", "command", "env", "exec", "find", "gtimeout", "nice", "nohup", "stdbuf", "time",
                          "timeout", "xargs"})
@@ -28,11 +41,14 @@ class _Unplaced(Exception):
     """A gated program stands where nothing can be put ahead of it for certain."""
 
 
-def placed(line: str, ahead: tuple[str, ...]) -> str | None:
-    """The line with the words `ahead` before each gated program that is handed something; None where it runs none, or
-    one of them cannot be placed. The words are put in as they are: they hold nothing a shell reads."""
+def placed(line: str, ahead: tuple[str, ...], *, scripts: bool = False, called: bool = False) -> str | None:
+    """The line with the words `ahead` before each gated program that is handed something, and with `scripts` before
+    each bash that runs a script in a file; None where it runs none, or one of them cannot be placed. The words are
+    put in as they are: they hold nothing a shell reads. `called` takes only programs a function takes the place of."""
+    if called and UNDOES_FUNCTIONS.search(line):
+        return None
     try:
-        starts = sorted(set(_starts(line, 0, 0)))
+        starts = sorted(set(_starts(line, 0, 0, scripts, called)))
         if not starts:
             return None
         put = " ".join(ahead) + " "
@@ -46,7 +62,22 @@ def placed(line: str, ahead: tuple[str, ...]) -> str | None:
         return None
 
 
-def _starts(line: str, base: int, depth: int) -> list[int]:
+def runs_script(words: list[str]) -> bool:
+    """Whether a command is a bash that runs a script in a file the line names, and that reads what BASH_ENV names."""
+    if words[:1] != [SCRIPT_SHELL]:
+        return False
+    at = 1
+    while at < len(words) and words[at].startswith("-"):
+        if words[at] == "-o" and words[at + 1:at + 2] and words[at + 1] in SET_OPTIONS:
+            at += 2
+        elif PLAIN_OPTION.fullmatch(words[at]):
+            at += 1
+        else:
+            return False
+    return at < len(words) and bool(words[at]) and not expands(words[at]) and not globs(words[at])
+
+
+def _starts(line: str, base: int, depth: int, scripts: bool, called: bool) -> list[int]:
     """Where each gated program of the line begins, counted from `base`, those of the lines inside it too."""
     if depth > NESTED:
         return []
@@ -56,19 +87,19 @@ def _starts(line: str, base: int, depth: int) -> list[int]:
     found = []
     for words, *_ in _commands(tokens):
         for run in _runs(words, 0):
-            if os.path.basename(run[0]) not in GATED or len(run) < 2:
+            if not (os.path.basename(run[0]) in GATED and len(run) > 1 or scripts and runs_script(run)):
                 continue        # `case $x in ssh)` reads as the word alone: nothing is handed to it
             at = at_word.get(id(run[0]))
-            if at is None or line[slice(*places[at])] not in GATED or _is_listed(tokens, at) \
-                    or not _starts_here(words, run[0]):
+            if at is None or line[slice(*places[at])] not in GATED | {SCRIPT_SHELL} or _is_listed(tokens, at) \
+                    or not (_is_first(words, run[0]) if called else _starts_here(words, run[0])):
                 raise _Unplaced
             found.append(base + places[at][0])
     for token, (start, end) in zip(tokens, places):
         if token[0] != "inner":
             continue
         if line[start:end].count(token[1]) == 1:
-            found += _starts(token[1], base + start + line[start:end].index(token[1]), depth + 1)
-        elif _starts(token[1], 0, depth + 1):
+            found += _starts(token[1], base + start + line[start:end].index(token[1]), depth + 1, scripts, called)
+        elif _starts(token[1], 0, depth + 1, scripts, called):
             raise _Unplaced
     return found
 
@@ -91,13 +122,18 @@ def _is_listed(tokens: list[tuple], at: int) -> bool:
     return listed or follows[:2] == ("control", "(")
 
 
+def _before(words: list[Word], program: Word) -> list[Word]:
+    return words[:next((at for at, word in enumerate(words) if word is program), len(words))]
+
+
+def _is_first(words: list[Word], program: Word) -> bool:
+    """Whether the shell itself looks `program` up: nothing but its grammar and assignments stand before it."""
+    return all(word in LEADS or word == "time" or ASSIGNMENT.fullmatch(word) for word in _before(words, program))
+
+
 def _starts_here(words: list[Word], program: Word) -> bool:
     """Whether each program that hands on the words up to `program` starts it here, as this user."""
-    before = []
-    for word in words:
-        if word is program:
-            break
-        before.append(os.path.basename(word))
+    before = map(os.path.basename, _before(words, program))
     runners = registry.names_with("runs_rest", form=None) | registry.names_with("code")
     return not (runners & set(before)) - STARTS_HERE
 

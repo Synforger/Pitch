@@ -72,3 +72,40 @@ setup_gate() { demo_machine; recorders; }
     cd "${REPO}" && run bash -c "${line}"
     kept
 }
+
+# script <name> <text> — a shell script in the folder the commands are typed in.
+script() { printf '%s\n' "$2" > "${REPO}/$1"; }
+
+@test "gate: what a script sends goes with what its words and variables came to" {
+    setup_gate
+    script one.sh $'#!/bin/bash\nset -euo pipefail\nD="$(cd "$(dirname "$0")" && pwd)"\nssh "$1" "cat > /srv/$2" < "$D/$2"'
+    script many.sh $'die() { echo "$1" >&2; exit 1; }\nfor f in "$@"; do scp "$f" "demo:/srv/$(basename "$f")" || die "$f"; done'
+    at_gate read "bash one.sh demo a.cpp" && sent "ssh [demo] [cat > /srv/a.cpp]" && sent "int main"
+    at_gate read "F=a.cpp; bash many.sh \"\$F\" b.cpp" && sent "scp [b.cpp] [demo:/srv/b.cpp]" && sent "scp [a.cpp]"
+}
+
+@test "gate: ... and is judged as it goes, in a script the script runs too" {
+    setup_gate
+    script one.sh $'ssh "$1" "cat > n" < "$2"'
+    script many.sh $'for f in "$@"; do scp "$f" demo:/tmp/; done'
+    script outer.sh $'D=$(pwd)\nbash one.sh demo "$1"; ssh demo "ls $D"'
+    script named.sh $'N="$(cat list)"\nssh demo "echo $N"'
+    printf '%s\n' "${KEY}" > "${REPO}/list"
+    kept_from fresh "bash one.sh demo ${KEYS}/token" "F=${KEYS}/token; bash one.sh demo \"\$F\"" "bash many.sh ${KEYS}/*" \
+        "bash named.sh" "bash outer.sh ${KEYS}/token"
+}
+
+@test "gate: a script that would run a sender past the gate is refused as before" {
+    setup_gate
+    local text
+    for text in 'exec ssh demo "ls $1"' 'nohup ssh demo "ls $1"' 'unset -f ssh; ssh demo "ls $1"' '/usr/bin/ssh demo "ls $1"' \
+        'ssh() { command ssh "$@"; }; ssh demo "ls $1"' 'n=ssh; unset $n; ssh demo "ls $1"' "bash -c 'ssh demo \"ls \$1\"' _ x"; do
+        script odd.sh "${text}"
+        command_from fresh "bash odd.sh /srv"
+        denied || { echo "not refused: ${text} :: ${output}"; return 1; }
+    done
+    script plain.sh 'ssh demo "ls $1"'
+    for text in "sudo bash plain.sh /srv" "bash --posix plain.sh /srv" "bash -p plain.sh /srv" "sh plain.sh /srv" "BASH_ENV=x bash plain.sh /srv"; do
+        kept_from fresh "${text}"
+    done
+}

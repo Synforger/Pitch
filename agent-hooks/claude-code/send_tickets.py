@@ -18,7 +18,7 @@ from typing import NamedTuple
 import area_marks
 import guard_places
 from credentials import SECRET_NAME
-from gated_words import GATED
+from gated_words import GATED, SCRIPT_SHELL
 
 FOLDER = "send-gate"
 NAME = re.compile(r"[0-9a-f]{32}")
@@ -27,7 +27,7 @@ NAME = re.compile(r"[0-9a-f]{32}")
 class Ticket(NamedTuple):
     session: str
     environment: dict[str, str]
-    programs: dict[str, str]    # where each gated program is, by its name
+    programs: dict[str, str]    # where each gated program and the shell of scripts is, by its name
 
 
 def leave(session: str) -> Path:
@@ -38,7 +38,7 @@ def leave(session: str) -> Path:
     folder.mkdir(parents=True, exist_ok=True)
     area_marks.remove_stale(folder)
     environment = {key: value for key, value in os.environ.items() if not SECRET_NAME.search(key)}
-    programs = {tool: found for tool in sorted(GATED) if (found := shutil.which(tool))}
+    programs = {tool: found for tool in sorted(GATED | {SCRIPT_SHELL}) if (found := shutil.which(tool))}
     path = folder / secrets.token_hex(16)
     with open(os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600), "w", encoding="utf-8") as out:
         json.dump(Ticket(session, environment, programs)._asdict(), out)
@@ -55,3 +55,15 @@ def read(path: Path) -> Ticket | None:
         return Ticket(**json.loads(path.read_text(encoding="utf-8")))
     except (OSError, ValueError, TypeError):
         return None
+
+
+def functions(note: Path, gate: list[str]) -> Path:
+    """The file beside the ticket at `note` that gives a bash a function for each gated program, which runs `gate`."""
+    import shlex
+    path = note.with_suffix(".bash")
+    ahead = shlex.join(gate)
+    lines = [f'{tool}() {{ {ahead} {tool} "$@"; }}' for tool in sorted(GATED)]
+    written = path.with_name(f"{path.name}.{os.getpid()}")
+    written.write_text("\n".join([*lines, f"readonly -f {' '.join(sorted(GATED))}", ""]), encoding="utf-8")
+    os.replace(written, path)
+    return path
