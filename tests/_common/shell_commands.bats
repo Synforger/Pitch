@@ -238,6 +238,8 @@ EOF"
     [ "$(words_of 2)" = "scp|f|h:" ]
     read_line $'git commit -m "$(cat <<\'E\'\nit\'s :)\nE\n)"; scp f h:'
     [ "$(words_of 3)" = "scp|f|h:" ] || { echo "${output}"; return 1; }
+    read_line $'diff <(echo $\'it\\\'s (\') b; scp f h:; echo "\'"'
+    [ "$(words_of 3)" = "scp|f|h:" ] || { echo "${output}"; return 1; }
     run python3 "${READER}" "echo \"\${x:-'}\"; scp f h:; echo \"'}\""      # zsh runs the scp, bash reads it as text
     [ "${status}" -ne 0 ]
 }

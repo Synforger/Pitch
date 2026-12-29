@@ -437,8 +437,7 @@ def read_heredocs(command: str) -> Iterator[Heredoc]:
         line_end = command.find("\n", m.end())
         if line_end < 0:
             return
-        tabs = r"\t*" if m.group(1) else ""
-        end = re.compile(rf"^{tabs}{re.escape(m.group(3))}[ \t]*$", re.M).search(command, line_end + 1)
+        end = shell_lines.closing_line(command, line_end + 1, m.group(3), bool(m.group(1)))
         body_end = end.start() if end else len(command)
         before = "".join(outside)
         word_at = substitution_runner(command[pos:m.start()])

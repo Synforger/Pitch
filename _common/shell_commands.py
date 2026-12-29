@@ -497,12 +497,8 @@ def _dollar(line: str, at: int, inner: list[str], quoted: bool) -> tuple[str, bo
         _fills_in(line[at + 2:end], inner)   # `${x:-$(cmd)}`: the substitution in a default runs
         return line[at:end + 1], True, end + 1
     if follows == "'" and not quoted:
-        end = at + 2
-        while end < len(line) and line[end] != "'":
-            end += 2 if line[end] == "\\" else 1
-        if end >= len(line):
-            raise ValueError("No closing quotation")
-        return line[at + 2:end], False, end + 1
+        end = _ansi_end(line, at)
+        return line[at + 2:end - 1], False, end
     if follows == '"' and not quoted:
         part, filled, end = _double(line, at + 2, inner)
         return part, filled, end
@@ -514,6 +510,16 @@ def _dollar(line: str, at: int, inner: list[str], quoted: bool) -> tuple[str, bo
     if follows and follows in SPECIAL_PARAMETER:
         return line[at:at + 2], True, at + 2
     return "$", False, at + 1
+
+
+def _ansi_end(line: str, at: int) -> int:
+    """Where the `$'...'` at `at` ends (past its closing quote): a backslash in it keeps the character behind it."""
+    end = at + 2
+    while end < len(line) and line[end] != "'":
+        end += 2 if line[end] == "\\" else 1
+    if end >= len(line):
+        raise ValueError("No closing quotation")
+    return end + 1
 
 
 def _backticks(line: str, at: int, inner: list[str]) -> tuple[str, int]:
@@ -558,6 +564,9 @@ def _closing(line: str, at: int, opening: str = "(", closing: str = ")", *, code
         char = line[at]
         if char == "\\":
             at += 2
+            continue
+        if quotes and line.startswith("$'", at):
+            at = _ansi_end(line, at)
             continue
         if char == "'" and quotes:
             end = line.find("'", at + 1)
@@ -739,7 +748,7 @@ def program_of(words: list[Word]) -> tuple[list[Word], list[str], list[list[Word
     at = 0
     while at < len(words):
         word = words[at]
-        if getattr(word, "found", False):
+        if getattr(word, "found", False) and registry.row(word[1:]):      # one with no row is judged as it is spelled
             word = Word(word[1:], expands=expands(word))
             words = [*words[:at], word, *words[at + 1:]]
         name = os.path.basename(word)

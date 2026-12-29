@@ -17,6 +17,7 @@ from __future__ import annotations
 import re
 import shlex
 
+from programs import registry
 from shell_commands import arithmetic_end
 
 # A heredoc's opening: `<<` or `<<-`, an optional quote and the delimiter (not a `<<<` here-string).
@@ -26,6 +27,8 @@ HEREDOC = re.compile(r"<<(-?)[ \t]*(['\"]?)([A-Za-z_][\w.-]*)\2")
 CONTINUES = set("&|(;")
 # What a comment may follow: it begins a word.
 BEFORE_WORD = set(" \t\n;&|()")
+# A program as zsh finds it by its name (`=rm`), up to the end of the word.
+FOUND_BY_ZSH = re.compile(r"=([A-Za-z0-9_.+-]+)(?=[\s;&|()<>]|$)")
 
 
 def with_line_breaks(command: str) -> str:
@@ -33,7 +36,7 @@ def with_line_breaks(command: str) -> str:
 
     A break inside quotes, one escaped with a backslash (the line goes on), one after a control
     operator (`&&`, `|`) and the lines of a heredoc's body are not. A comment is left out up to its
-    line break, as the shell leaves it out."""
+    line break, as the shell leaves it out, and so is the `=` zsh finds a program by (`=rm`)."""
     out: list[str] = []
     pending: list[tuple[bool, str]] = []        # the heredocs opened on this line: (tabs stripped, delimiter)
     at, size = 0, len(command)
@@ -62,6 +65,9 @@ def with_line_breaks(command: str) -> str:
         elif char in "($[" and (end := arithmetic_at(command, at)):
             out.append(command[at:end])      # a `<<` in it is a shift
             at = end
+        elif char == "=" and (at == 0 or command[at - 1] in BEFORE_WORD) and (m := FOUND_BY_ZSH.match(command, at)) \
+                and registry.row(m.group(1)):
+            at += 1     # the program itself is what runs
         elif char == "<" and (m := HEREDOC.match(command, at)) and not command.startswith("<<<", at) \
                 and (at == 0 or command[at - 1] != "<"):
             pending.append((bool(m.group(1)), m.group(3)))
@@ -92,12 +98,18 @@ def arithmetic_at(command: str, at: int) -> int | None:
         return None
 
 
+def closing_line(command: str, at: int, delimiter: str, stripped: bool) -> re.Match[str] | None:
+    """The closing line of a heredoc whose body starts at `at`: the delimiter alone, or, where no line is that, the
+    delimiter with the bracket that ends the substitution around it (`$(cat <<EOF ... EOF)`)."""
+    start = (r"^\t*" if stripped else "^") + re.escape(delimiter)
+    return re.compile(rf"{start}[ \t]*$", re.M).search(command, at) or re.compile(rf"{start}(?=\))", re.M).search(command, at)
+
+
 def _body_end(command: str, at: int, pending: list[tuple[bool, str]], out: list[str]) -> int:
     """Copy the bodies of the heredocs opened on the line before `at`, each through its closing line,
     as words of that line's command; return where the line after the last closing line begins."""
     for stripped, delimiter in pending:
-        tabs = r"\t*" if stripped else ""
-        close = re.compile(rf"^{tabs}{re.escape(delimiter)}[ \t]*$", re.M).search(command, at)
+        close = closing_line(command, at, delimiter, stripped)
         if close is None:
             out.append(" " + as_words(command[at:]))
             return len(command)
