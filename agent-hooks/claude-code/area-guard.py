@@ -7422,16 +7422,18 @@ def guards_reached(command: str, cwd: str) -> str | None:
     they are spelled: MARKS_REWRITE, the switch, or HOOKS_REMOVED; None when it reaches none. The
     lines of `bypass` read the spelling; a link to the folder of marks, or a name relative to the
     folder the command stands in, spells none of them (`named_with_folders` gives each path as it
-    leads). The spelled and the led-to path are both held against the place. Only the command line is
-    read (at the depth where named_with_folders follows no file the line runs and no line inside it), as
-    the spellings are: every Bash call is judged so, and reading the code of each file a line runs costs
-    seconds for a large one."""
+    leads). The spelled and the led-to path are both held against the place. The switch and the hooks are
+    read from the command line alone (at the depth where named_with_folders follows no file the line runs
+    and no line inside it), as the spellings are. The marks are read from the files of code the line runs
+    too: with a mark gone, no line holds what the session read back from a way out. The guard's own
+    deployed programs keep their state there as their work, and are not read."""
     written, removed, _ = named_with_folders(command, cwd, NESTED)
     folders = {*(Path(os.path.abspath(p)) for p in (STATE, guard_places.word_tables_folder())),
                real(STATE), WORD_TABLES}
     switches = {Path(os.path.abspath(OFF)), real(OFF)}
     hooks = {real(Path.home() / ".git-hooks"), real(Path.home() / ".git-hooks" / "agent-hooks")}
-    for path in [*written, *removed]:
+    of_files = named_with_folders(command, cwd, deployed_code=False)
+    for path in [*written, *removed, *of_files[0], *of_files[1]]:
         if any(holds(folder, path) for folder in folders):
             return MARKS_REWRITE
     for path in written:

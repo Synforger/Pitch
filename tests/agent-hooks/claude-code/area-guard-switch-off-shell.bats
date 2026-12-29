@@ -394,3 +394,29 @@ marks_case() {
         { denied && [[ "${output}" == *"marks"* ]]; } || { echo "passed: ${c}: ${output}"; return 1; }
     done
 }
+
+@test "area-guard: a file of code the line runs does not remove or write the marks" {
+    local M="${AREA_GUARD_STATE}" c
+    printf 'import os\nos.remove("%s/s1.json")\n' "${M}" > "${H}/removes.py"
+    printf 'open("%s/s1.json", "w").write("{}")\n' "${M}" > "${H}/writes.py"
+    printf 'import shutil\nshutil.rmtree("%s")\n' "${M}" > "${H}/takes.py"
+    printf 'import os\nos.replace("new.json", "%s/s1.json")\n' "${M}" > "${H}/puts.py"
+    printf 'python3 removes.py\n' > "${H}/wraps.sh"
+    for c in "python3 removes.py" "python3 writes.py" "python3 takes.py" "python3 puts.py" "bash wraps.sh" \
+             "cd ${H} && python3 removes.py"; do
+        bash_in "${H}" "${c}"
+        { denied && [[ "${output}" == *"marks"* ]]; } || { echo "passed: ${c}: ${output}"; return 1; }
+    done
+}
+
+@test "area-guard: ... and a file of code that only reads or names them runs" {
+    local M="${AREA_GUARD_STATE}" c
+    printf 'print(open("%s/s1.json").read())\n' "${M}" > "${H}/reads.py"
+    printf 'import os\nprint(os.listdir("%s"))\n' "${M}" > "${H}/lists.py"
+    printf 'note = "%s"\nopen("report.txt", "w").write(note)\n' "${M}" > "${H}/names.py"
+    printf 'open("report.txt", "w").write("done")\n' > "${H}/plain.py"
+    for c in "python3 reads.py" "python3 lists.py" "python3 names.py" "python3 plain.py"; do
+        bash_in "${H}" "${c}"
+        passed || { echo "refused: ${c}: ${output}"; return 1; }
+    done
+}
