@@ -332,6 +332,18 @@ reads_all() {
     each passed s1 "python3 -c \"print 'x'; open('${A}/plain/old.txt')\""
 }
 
+@test "hand writes: tell stops a guessed write inside another boundary's .git" {
+    git init -q "${A}/repo"
+    git init -q "${B}/repo"
+    printf 'printf x > %s/repo/.git/config\n' "${B}" > "${SCRATCH}/config.sh"
+    mode tell
+    reads s1 "${A}/memo.md"
+    each denied s1 "python3 -c \"open('${B}/repo/.git/config','a').write('x')\"" \
+        "python3 -c \"open('${B}/repo/.git/hooks/pre-commit','w').write('x')\"" "bash config.sh"
+    each passed s1 "python3 -c \"open('${A}/repo/.git/hooks/pre-commit','w').write('x')\"" \
+        "python3 -c \"open('${B}/repo/new.txt','w').write('x')\""
+}
+
 @test "hand writes: ... and lets code write its work folder, and a file the session itself left" {
     reads_all
     printf 'old\n' > "${DESK}/old.txt"
