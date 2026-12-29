@@ -420,3 +420,19 @@ marks_case() {
         passed || { echo "refused: ${c}: ${output}"; return 1; }
     done
 }
+
+@test "area-guard: python that goes up from a path to the folder that holds the settings, a transcript or a mark is refused" {
+    session_files
+    local g="${GUARD_CONFIG_DIR}/patterns" t="$(dirname "${TRANSCRIPT}")/memory" m="${AREA_GUARD_STATE}/x.d" below c
+    for below in "${g}" "${t}" "${m}"; do
+        for c in "from pathlib import Path; shutil.rmtree(Path(\"${below}\").parent)" \
+                 "shutil.rmtree(os.path.dirname(\"${below}\"))" \
+                 "shutil.rmtree(\"${below}.json\"[:-5] + \"/..\")"; do
+            bash_in "${H}" "python3 -c 'import os, shutil; ${c}'"
+            denied || { echo "passed: ${below}: ${c}"; return 1; }
+        done
+    done
+    bash_in "${H}" "python3 -c 'from pathlib import Path; import shutil; shutil.rmtree(Path(\"${H}/w/docs\").parent / \"other\")'"
+    passed || { echo "refused: ${output}"; return 1; }
+}
+
