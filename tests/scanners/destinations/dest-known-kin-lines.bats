@@ -266,6 +266,42 @@ patch_paths() {
     [ "$(wc -l < "${log}")" -eq 2 ]
 }
 
+# push_cut <cut> <remote sha> — pre-push of <cut> as the destination's ref, from where the remote says it stands.
+push_cut() {
+    run bash -c "printf 'refs/heads/x %s refs/heads/x %s\n' '$1' '$2' | bash '${GUARD_ROOT}/git-hooks/pre-push' origin git@github.com:acme/app.git"
+}
+
+# A history cut out of another, sent in pieces: after the first, a push only goes further.
+@test "dest-known: a push that only goes further and is refused is judged again without what the boundary holds" {
+    kin_remote acme/lib $'repo:acme/* client'
+    cut="$(cut_commit "$(tree_of notes/shared.txt "${COMPANY_TEXT}")" "${seed}")"
+    push_cut "${cut}" "${seed}"
+    [ "$status" -eq 0 ] || { echo "${output}"; return 1; }
+    [[ "$output" == *"holds 1 commits of refs/heads/x under another hash: judging it again without their 1 lines and 0 paths"* ]]
+}
+
+@test "dest-known: a line the cut made new still refuses a push that only goes further" {
+    kin_remote acme/lib $'repo:acme/* client'
+    printf '%s\n' "${NEW_COMPANY_TEXT}" >> "${WORK}/meetings/plan.md"
+    cut="$(cut_commit "$(tree_of notes/shared.txt "${COMPANY_TEXT}" "${NEW_COMPANY_TEXT}")" "${seed}")"
+    push_cut "${cut}" "${seed}"
+    [ "$status" -eq 1 ]
+}
+
+@test "dest-known: a clean push that only goes further puts no question to the boundary's remote" {
+    kin_remote acme/lib $'repo:acme/* client'
+    log="${BATS_TEST_TMPDIR}/asked"
+    printf '#!/bin/sh\ncase "$*" in *acme/lib*) echo asked >> "%s"; exec "%s/git-upload-pack" "%s" ;; *) exit 1 ;; esac\n' \
+        "${log}" "$(git --exec-path)" "${bare}" > "${BATS_TEST_TMPDIR}/bin/ssh"
+    git config user.email "${ALLOWED_EMAIL}"
+    printf 'nothing shared\n' > plain.txt
+    git add plain.txt
+    commit_bypassing_hooks "add a plain line"
+    push_cut "$(git rev-parse HEAD)" "${seed}"
+    [ "$status" -eq 0 ] || { echo "${output}"; return 1; }
+    [ ! -e "${log}" ]
+}
+
 @test "dest-known: a public destination compares every line, whatever repo: line puts it in the boundary" {
     kin_remote acme/lib $'repo:acme/* client'
     seed_visibility acme/app public

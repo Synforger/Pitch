@@ -41,7 +41,8 @@ rewrite they stopped it one after another, for the same reason.
                   none asks again: the document scan leaves out the lines the original commit adds
                   too, the word scans (patch, messages, authors) and the identity check leave out
                   the matched commits, and the patch and the history leave out the paths the
-                  original commit touches too. A push that is no rewrite does not ask for this.
+                  original commit touches too. A push that is no rewrite asks for this only when a check
+                  refused it, and is then judged once more (`left` says what that leaves out).
 
 pre-push fetches the destination once, for a rewrite only, and hands every check the folder
 `build` wrote. An empty folder argument means the destination is known to hold nothing more than
@@ -71,6 +72,9 @@ its remote-tracking refs say.
                                             of the revs a remote of <destination>'s boundary holds
                                             under another hash: its sha -> {"lines", "paths"} that
                                             remote's commit adds and touches; print the file's path
+    dest-known.py left <dir> <rev>...       "<commits> <lines> <paths>": the commits of revs the file
+                                            GUARD_DEST_KIN names matches, and the added lines and the
+                                            paths of them that are left out for it
 """
 from __future__ import annotations
 
@@ -434,6 +438,18 @@ def history(folder: Path | None, revs: list[str]
     return rows, skipped
 
 
+def left_out(folder: Path | None, revs: list[str]) -> tuple[int, int, int]:
+    """(commits, added lines, paths) of revs that what `kin` wrote (GUARD_DEST_KIN) takes out of the checks."""
+    kin = kin_file() or {}
+    commits_matched = lines = paths = 0
+    for sha, _, added, touched in added_by(patch_log(*revs), held(folder, OBJECTS)):
+        if sha in kin:
+            commits_matched += 1
+            lines += sum(line in kin[sha].lines for _, line in added)
+            paths += sum(path in kin[sha].paths for path in touched)
+    return commits_matched, lines, paths
+
+
 def build(folder: Path, refs: list[str]) -> None:
     folder.mkdir(parents=True, exist_ok=True)
     objects = git("rev-list", "--objects", *refs).splitlines()
@@ -501,7 +517,7 @@ def write_kin(destination: str, revs: list[str]) -> None:
 
 
 def main(argv: list[str]) -> int:
-    commands = {"range", "ranges", "build", "patch", "messages", "authors", "addresses", "kin"}
+    commands = {"range", "ranges", "build", "patch", "messages", "authors", "addresses", "kin", "left"}
     needs = {"range": 4, "addresses": 3, "kin": 3}
     if not argv or argv[0] not in commands or len(argv) < needs.get(argv[0], 2):
         sys.stderr.write(__doc__ or "")
@@ -519,6 +535,9 @@ def main(argv: list[str]) -> int:
             sys.stdout.write(f"{'rewritten' if decided[0] else 'follows'}\n{decided[1]}\n")
         return 0
     folder, rest = (Path(argv[1]) if argv[1] else None), argv[2:]
+    if command == "left":
+        sys.stdout.write("%d %d %d\n" % left_out(folder, rest))
+        return 0
     if command == "build":
         if folder is None:
             sys.stderr.write("build needs a folder\n")

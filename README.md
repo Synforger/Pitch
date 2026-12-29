@@ -3746,8 +3746,12 @@ contract:
   whole history sent again counts as one): `dest-known.py kin` writes, for each
   commit of the range a remote of the boundary holds under another hash, the
   lines the original adds and the paths it touches into a file, and every check of that ref reads the
-  file named in `GUARD_DEST_KIN` and asks nothing more. A push that is no
-  rewrite does not put the question through it. The document scan leaves out
+  file named in `GUARD_DEST_KIN` and asks nothing more. A push that only goes
+  further puts no question, so a clean one asks no remote; when a check refuses
+  one of its refs, the question is put then, and if a remote of the boundary
+  holds commits of the ref under another hash it is judged once more without
+  what they add (a history cut out and sent in pieces), with one line saying how
+  many commits, lines and paths that leaves out. The document scan leaves out
   of such a commit a line the original adds too (only the lines the original
   added, read in one `git log --no-walk` call), and the
   `clean (...)` line says how many it left out. The deep word audit leaves out

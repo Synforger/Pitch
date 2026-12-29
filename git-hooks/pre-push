@@ -166,8 +166,8 @@ load_dest() {
 }
 # load_kin <revspec> — the commits of the range a remote of the destination's boundary holds under another
 # hash (a history cut out of it), written once into a file that every check of this ref reads
-# (GUARD_DEST_KIN): the question to the remote is put here and nowhere else. Only a rewrite asks. Sets
-# kin_file; fails when the question cannot be put, and the push is refused.
+# (GUARD_DEST_KIN): the question to the remote is put here and nowhere else. A rewrite asks, and a push that
+# only goes further asks when a check refused it. Sets kin_file; fails when the question cannot be put.
 load_kin() {
     local revs_of_range
     [ -z "${kin_file}" ] || rm -f "${kin_file}"
@@ -265,6 +265,65 @@ if [ "$(grep -c . <<< "${ref_lines}")" -gt 1 ]; then
     rm -f "${at_once_log}"
 fi
 
+# ref_checks — every check of what one ref sends (${revspec}, ${dest_env}, ${kin_env}). 0 = clean, 1 = refused
+# by the secret, identity or document check, 2 = refused by the deep audit; each says why.
+ref_checks() {
+    secret_scan "${revspec}" "${dest_env}" "${kin_env}" || return 1
+
+    # Identity check over the outgoing commits: every author and committer
+    # must be the expected public identity for this machine's enforced org.
+    # Only enforced-identity scopes — `other` repos keep their own authors.
+    #
+    # GitHub-hosted bot accounts are exempt by shape (= a merged dependabot PR
+    # puts one into the history, and promoting that history would otherwise
+    # fail a check with nothing left to protect). See
+    # dispatcher::history_identity_exempt_re for why it is matched, not listed.
+    #
+    # Only commits no remote holds yet were made here: a colleague's commit or a workflow's, fetched
+    # from the org and now pushed on to another remote (a machine over ssh), has its own right author.
+    if [ "${enforce_identity}" = "1" ]; then
+        read -ra revs <<< "${revspec}"
+        if ! bad_ids="$(outgoing_ids)"; then
+            printf '[pre-push] dest-known.py could not read the authors of %s — refusing the push\n' "${revspec}" >&2
+            exit 1
+        fi
+        if [ -n "${bad_ids}" ] && [ "${dest_loaded}" = 0 ]; then
+            # someone unknown here: the destination may have carried them all along
+            load_dest
+            if [ -n "${dest_known}" ] && ! bad_ids="$(outgoing_ids)"; then
+                printf '[pre-push] dest-known.py could not read the authors of %s — refusing the push\n' "${revspec}" >&2
+                exit 1
+            fi
+        fi
+        if [ -n "${bad_ids}" ]; then
+            printf '[pre-push] unexpected author/committer in outgoing range %s:\n' "${revspec}" >&2
+            printf '%s\n' "${bad_ids}" | sed 's/^/    /' >&2
+            printf '           allowed identities:\n' >&2
+            printf '%s\n' "${allowed_emails}" | sed 's/^/    /' >&2
+            printf '           plus GitHub bot accounts (= <id>+<name>[bot]@users.noreply.github.com)\n' >&2
+            return 1
+        fi
+    fi
+
+    # Text copied out of a private document is on no word list; compare the
+    # outgoing lines with the documents of every area the destination is
+    # outside of (= a public GitHub repo is outside all of them, wherever its
+    # clone lives).
+    # GUARD_CORPUS_SKIP=1 is the audited escape hatch for a single push.
+    if [ "${GUARD_CORPUS_SKIP:-0}" != "1" ]; then
+        corpus="$(dispatcher::locate_scanner "corpus-scan.py" || true)"
+        if [ -z "${corpus}" ]; then
+            printf '[pre-push] corpus-scan.py could not be resolved — re-run install.sh from a healthy checkout\n' >&2
+            exit 1
+        fi
+        GUARD_DEST_KNOWN="${dest_env}" GUARD_DEST_KIN="${kin_env}" python3 "${corpus}" --range "${revspec}" --dest "${push_url}" || return 1
+    fi
+
+    [ "${corpus_only}" = "1" ] && return 0
+    printf '[pre-push] anon-audit-deep --range %s (ref %s)\n' "${revspec}" "${local_ref}" >&2
+    GUARD_DEST_KNOWN="${dest_env}" GUARD_DEST_KIN="${kin_env}" bash "${scanner}" --range "${revspec}" --dest "${push_url}" || return 2
+}
+
 # Tips of the refs this push has already scanned clean, as ^<sha>. A new ref
 # counts them as published: every tag of a history pushed to an empty remote
 # would otherwise re-scan that whole history once per tag.
@@ -327,71 +386,31 @@ while read -r local_ref local_sha remote_ref remote_sha; do
         kin_env="${kin_file}"
     fi
 
-    if ! secret_scan "${revspec}" "${dest_env}" "${kin_env}"; then
+    status=0
+    ref_checks || status=$?
+    # A push that only goes further puts no question to the boundary's other remotes, and a history cut out of
+    # one of them, sent in pieces, then meets the lines the original holds. Asked only when a check refused it:
+    # when one of them holds commits of this ref under another hash, the ref is judged once more without them.
+    if [ "${status}" -ne 0 ] && [ "${change}" = follows ] && load_kin "${revspec}"; then
+        read -ra sent <<< "${revspec}"
+        if ! left="$(GUARD_DEST_KIN="${kin_file}" python3 "${dest_tool}" left "" "${sent[@]}")"; then
+            left="0 0 0"
+        fi
+        read -r left_commits left_lines left_paths <<< "${left}"
+        if [ "${left_commits}" != 0 ]; then
+            printf '[pre-push] a remote of the boundary holds %s commits of %s under another hash: judging it again without their %s lines and %s paths\n' \
+                "${left_commits}" "${local_ref}" "${left_lines}" "${left_paths}" >&2
+            kin_env="${kin_file}"
+            status=0
+            ref_checks || status=$?
+        fi
+    fi
+    if [ "${status}" -eq 1 ]; then
         any_leak=1
         continue
     fi
 
-    # Identity check over the outgoing commits: every author and committer
-    # must be the expected public identity for this machine's enforced org.
-    # Only enforced-identity scopes — `other` repos keep their own authors.
-    #
-    # GitHub-hosted bot accounts are exempt by shape (= a merged dependabot PR
-    # puts one into the history, and promoting that history would otherwise
-    # fail a check with nothing left to protect). See
-    # dispatcher::history_identity_exempt_re for why it is matched, not listed.
-    #
-    # Only commits no remote holds yet were made here: a colleague's commit or a workflow's, fetched
-    # from the org and now pushed on to another remote (a machine over ssh), has its own right author.
-    if [ "${enforce_identity}" = "1" ]; then
-        read -ra revs <<< "${revspec}"
-        if ! bad_ids="$(outgoing_ids)"; then
-            printf '[pre-push] dest-known.py could not read the authors of %s — refusing the push\n' "${revspec}" >&2
-            exit 1
-        fi
-        if [ -n "${bad_ids}" ] && [ "${dest_loaded}" = 0 ]; then
-            # someone unknown here: the destination may have carried them all along
-            load_dest
-            if [ -n "${dest_known}" ] && ! bad_ids="$(outgoing_ids)"; then
-                printf '[pre-push] dest-known.py could not read the authors of %s — refusing the push\n' "${revspec}" >&2
-                exit 1
-            fi
-        fi
-        if [ -n "${bad_ids}" ]; then
-            printf '[pre-push] unexpected author/committer in outgoing range %s:\n' "${revspec}" >&2
-            printf '%s\n' "${bad_ids}" | sed 's/^/    /' >&2
-            printf '           allowed identities:\n' >&2
-            printf '%s\n' "${allowed_emails}" | sed 's/^/    /' >&2
-            printf '           plus GitHub bot accounts (= <id>+<name>[bot]@users.noreply.github.com)\n' >&2
-            any_leak=1
-            continue
-        fi
-    fi
-
-    # Text copied out of a private document is on no word list; compare the
-    # outgoing lines with the documents of every area the destination is
-    # outside of (= a public GitHub repo is outside all of them, wherever its
-    # clone lives).
-    # GUARD_CORPUS_SKIP=1 is the audited escape hatch for a single push.
-    if [ "${GUARD_CORPUS_SKIP:-0}" != "1" ]; then
-        corpus="$(dispatcher::locate_scanner "corpus-scan.py" || true)"
-        if [ -z "${corpus}" ]; then
-            printf '[pre-push] corpus-scan.py could not be resolved — re-run install.sh from a healthy checkout\n' >&2
-            exit 1
-        fi
-        if ! GUARD_DEST_KNOWN="${dest_env}" GUARD_DEST_KIN="${kin_env}" python3 "${corpus}" --range "${revspec}" --dest "${push_url}"; then
-            any_leak=1
-            continue
-        fi
-    fi
-
-    if [ "${corpus_only}" = "1" ]; then
-        [ "${any_leak}" -eq 0 ] && scanned+=("^${local_sha}")
-        continue
-    fi
-
-    printf '[pre-push] anon-audit-deep --range %s (ref %s)\n' "${revspec}" "${local_ref}" >&2
-    if ! GUARD_DEST_KNOWN="${dest_env}" GUARD_DEST_KIN="${kin_env}" bash "${scanner}" --range "${revspec}" --dest "${push_url}"; then
+    if [ "${status}" -eq 2 ]; then
         # Try to self-heal only when the operator opted in — a silent
         # filter-repo pass on every push would be too surprising, and it
         # can't undo a mis-scoped rewrite.
