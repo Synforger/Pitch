@@ -878,14 +878,21 @@ def handed_kept(name: str) -> bool:
     return any((path := folder / name).exists() or path.is_symlink() for _, folder in area_folders())
 
 
+#: A group's folders: (folder, the folders below it that are no part of the group), one for each folder.
+GroupFolders = list[tuple[Path, tuple[Path, ...]]]
+#: Opens a word of a group line that takes a folder out of it.
+TAKEN_OUT = "!"
+
+
 def kept_handed(name: str, areas: dict[str, list[Path]]) -> list[tuple[Path, str, tuple[tuple[str, str], ...],
-                                                                      dict[str, list[Path]]]]:
+                                                                      dict[str, GroupFolders]]]:
     """(file, destination pattern, conditions, {group: folders}) of the lines each area keeps in
     `name` (READERS or SENDERS): the groups of sessions that may make such a call. A line is
-    `group <name> <folder>...` (the sessions working in or below a folder of the area) or
+    `group <name> <folder>... [!<folder>...]` (the sessions working in or below a folder of the area,
+    less those in or below a `!` folder, which lies below one of the line's folders) or
     `<destination> <group>[,<group>...] [<argument>=<shape>]...`, the destination and the conditions
     as in `reads.txt`, the groups those of the same file. A group line with a folder outside the area,
-    a line catching every destination, or a line that does not read is skipped and named. A line
+    with `!` folders alone, or with one that is below none of its folders, a line catching every destination, or a line that does not read is skipped and named. A line
     whose destination and conditions read and whose groups do not is named and kept with no group:
     nobody is let in by it, so a slip does not open it to everyone. OSError or UnicodeDecodeError
     for a file that is there and cannot be read."""
@@ -893,23 +900,29 @@ def kept_handed(name: str, areas: dict[str, list[Path]]) -> list[tuple[Path, str
         path = folder / name
         if (path.exists() or path.is_symlink()) and not path.is_file():
             raise OSError(f"{path} is not a file")
-    groups: dict[Path, dict[str, list[Path]]] = {}
+    groups: dict[Path, dict[str, GroupFolders]] = {}
     handed: list[tuple[Path, str, list[str]]] = []      # (file, line, its words) of the destination lines
     for owner, path, line in kept_lines(name, areas):
         words = line.split("#", 1)[0].split()
         if words[0] != GROUP:
             handed.append((path, line, words))
             continue
-        if len(words) < 3 or not GROUP_NAME.fullmatch(words[1]) or \
-                not all(word.startswith(("/", "~", "$")) for word in words[2:]):
-            skip(path, line, f"is not `{GROUP} <name> <folder>...`, each folder an absolute or ~ path")
+        named = [word for word in words[2:] if not word.startswith(TAKEN_OUT)]
+        out_words = [word[len(TAKEN_OUT):] for word in words[2:] if word.startswith(TAKEN_OUT)]
+        if not named or not GROUP_NAME.fullmatch(words[1]) or \
+                not all(word.startswith(("/", "~", "$")) for word in named + out_words):
+            skip(path, line, f"is not `{GROUP} <name> <folder>... [{TAKEN_OUT}<folder>...]`, each folder an "
+                             f"absolute or ~ path")
             continue
-        folders, roots = [expand(word) for word in words[2:]], areas[owner]
-        if outside := [word for word, folder in zip(words[2:], folders)
+        folders, roots = [expand(word) for word in named], areas[owner]
+        taken = tuple(expand(word) for word in out_words)
+        if outside := [word for word, folder in zip(named, folders)
                        if folder not in roots and not inside(folder, roots)]:
             skip(path, line, f"{outside[0]} is not inside {owner}")
+        elif stray := [word for word, folder in zip(out_words, taken) if not inside(folder, folders)]:
+            skip(path, line, f"{TAKEN_OUT}{stray[0]} is below none of the folders of the line")
         else:
-            groups.setdefault(path, {}).setdefault(words[1], []).extend(folders)
+            groups.setdefault(path, {}).setdefault(words[1], []).extend((folder, taken) for folder in folders)
     out = []
     for path, line, words in handed:
         pattern, rest = words[0], words[1:]

@@ -585,9 +585,11 @@ mcp__*Slack*__slack_read_*   research,gatherer  channel_id=C0123ABCD    # a chan
 rclone:<remote>              research,gatherer  path=<remote>:lab/*
 ```
 
-- `group <name> <folder>...` names the sessions working in one of those folders, or
-  below it. The folders lie inside the area that keeps the line, and the name holds
-  within that file only.
+- `group <name> <folder>... [!<folder>...]` names the sessions working in one of
+  those folders, or below it. A `!` folder and what lies below it is no part of the
+  line's folders (`group direct ~/org !~/org/dept/hub`); it lies below one of them,
+  and a line of `!` folders alone is not read. The folders lie inside the area that
+  keeps the line, and the name holds within that file only.
 - `<destination> <group>[,<group>...] [<argument>=<shape>]...` names who may make
   that read: a session in any one of the groups. The destination, the conditions,
   `@<list>`, and the lines with no conditions taking the rest are as in `reads.txt`

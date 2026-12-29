@@ -352,3 +352,13 @@ LINES
     call Bash '{"command": "rclone cat --drive-root-folder-id 1AaLabFolder fakedrive:notes.txt"}' s2
     refused
 }
+
+@test "service readers: a ! folder of a group line is read by its sessions no more" {
+    printf '%s\n' 'group  direct  ~/org  !~/org/research' 'mcp__*Slack*__*  direct' > "${READERS}"
+    as "${G}"
+    channel "${ASSIGNED}"
+    passed
+    as "${R}"
+    channel "${ASSIGNED}" s2
+    refused
+}

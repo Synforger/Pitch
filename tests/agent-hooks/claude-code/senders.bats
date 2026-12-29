@@ -215,3 +215,25 @@ not_refused() { [[ "${output}" != *"is not handed to a group"* ]]; }
     call Write "{\"file_path\": \"${MINUTES}/a.md\", \"content\": \"a\"}"
     refused
 }
+
+@test "senders: a ! folder and what lies below it is no part of the group, and a stray one breaks the line" {
+    printf '%s\n' 'group  direct  ~/org  !~/org/research' 'mcp__*Slack*__*  direct' > "${SENDERS}"
+    mkdir -p "${R}/deeper"
+    as "${G}"
+    call "${DRAFT}" '{"message": "a note"}'
+    not_refused
+    for folder in "${R}" "${R}/deeper"; do
+        as "${folder}"
+        call "${DRAFT}" '{"message": "a note"}'
+        refused
+    done
+    as "${G}"
+    for line in 'group  direct  !~/org/research' 'group  direct  ~/org/hub  !~/org/research' \
+            'group  direct  ~/org/hub  !~/org/hub'; do
+        printf '%s\n' "${line}" 'mcp__*Slack*__*  direct' > "${SENDERS}"
+        call "${DRAFT}" '{"message": "a note"}'
+        refused
+    done
+    run python3 "${SCAN}" --settings
+    [[ "${output}" == *"is below none of the folders of the line"* ]]
+}

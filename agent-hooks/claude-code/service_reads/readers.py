@@ -16,12 +16,14 @@ from pathlib import Path
 from types import ModuleType
 from typing import NamedTuple
 
-from path_forms import holds_as_written
+from path_forms import holds, holds_as_written
 from service_reads import list_files, rules
 from service_reads.drive_lists import DriveLists
 
+#: A group's folders as the scan reads them: (folder, the folders below it that are no part of the group).
+GroupFolders = list[tuple[Path, tuple[Path, ...]]]
 #: A line as the scan reads it (`kept_handed`): (file, destination pattern, conditions, {group: folders}).
-HandedLine = tuple[Path, str, tuple[tuple[str, str], ...], dict[str, list[Path]]]
+HandedLine = tuple[Path, str, tuple[tuple[str, str], ...], dict[str, GroupFolders]]
 #: (destination, arguments) of each thing a call does that a line may name.
 Calls = list[tuple[str, dict]]
 
@@ -88,16 +90,18 @@ def refusal(corpus: ModuleType, areas_file: Path, calls: Callable[[], Calls], fo
         reason += f" Groups that may {handing.verb} it: {', '.join(shown)}."
     if lists.unverified:
         reason += f" (it cannot be checked: {'; '.join(lists.unverified)})"
-    asked = ask({each for groups in refusing for name in shown for each in groups.get(name, [])})
+    asked = ask({each for groups in refusing for name in shown for each, _ in groups.get(name, [])})
     return f"{reason} {asked}" if asked else reason
 
 
-def _admits(groups: dict[str, list[Path]], folder: Path) -> bool:
-    """Whether `folder` is in one of the groups. Letter for letter, as this widens what is let through."""
-    return any(holds_as_written(each, folder) for folders in groups.values() for each in folders)
+def _admits(groups: dict[str, GroupFolders], folder: Path) -> bool:
+    """Whether `folder` is in one of the groups. A group's folder is met letter for letter, as that widens
+    what is let through, and a folder taken out of it in whatever case it is written."""
+    return any(holds_as_written(each, folder) and not any(holds(out, folder) for out in taken)
+               for folders in groups.values() for each, taken in folders)
 
 
-def _groups_of(refusing: list[dict[str, list[Path]]]) -> list[str]:
+def _groups_of(refusing: list[dict[str, GroupFolders]]) -> list[str]:
     """The groups to name for the lines that refused: those every one of them lists, else all they list."""
     shared = [name for name in refusing[0] if all(name in groups for groups in refusing)]
     return shared or list(dict.fromkeys(name for groups in refusing for name in groups))
