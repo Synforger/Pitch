@@ -99,7 +99,7 @@ import os
 import re
 import shlex
 import sys
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from pathlib import Path
 from types import SimpleNamespace
 from typing import NamedTuple
@@ -111,6 +111,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "scanners/secrets"))
 import apple_events  # noqa: E402
 import calls  # noqa: E402
+from beside import Beside  # noqa: E402
 import code_opens  # noqa: E402
 import code_options  # noqa: E402
 import code_writes  # noqa: E402
@@ -2586,13 +2587,23 @@ def check(tool: str, args: dict, cwd: str, send_scan: Path,
                 return why
             return None
         import secret_check   # loaded only when a call sends, as the modules below are
-        # A secret key is looked for ahead of where the send goes, a destination no line declares
-        # too: no place makes a key safe to send. A message to a session is looked through by peers.py.
-        status, why = secret_check.send_why(name, "\n".join(filter(None, (payload, handles))),
-                                            args.get("command") if tool == "Bash" else None, cwd)
-        # A reading call is no send: it is stopped for a key that is found, not when nothing could look.
-        if status == 1 or (status and not reading):
-            return f"outgoing: not sent to {name}: {why}"
+        # A secret key is looked for wherever the send goes, a destination no line declares too: no place makes a key
+        # safe to send. The look runs beside the rest, and a key it finds is what is told, whatever the rest says. A
+        # message to a session is looked through by peers.py.
+        keys = Beside(lambda: secret_check.send_why(name, "\n".join(filter(None, (payload, handles))),
+                                                    args.get("command") if tool == "Bash" else None, cwd))
+
+        def key_found() -> str | None:
+            status, why = keys.answer()
+            # A reading call is no send: it is stopped for a key that is found, not when nothing could look.
+            return f"outgoing: not sent to {name}: {why}" if status == 1 or (status and not reading) else None
+
+        why = refused_there(send, key_found)
+        return key_found() or why
+
+    def refused_there(send: Send, key_found: Callable[[], str | None]) -> str | None:
+        """Why the place a send goes to does not take it. An order is spent only on one that carries no key."""
+        name, payload, unreadable, unknown, reading, handles = send[:6]
         try:
             where, needs_order = judged.find(name)
         except judged.Broken as broken:
@@ -2636,7 +2647,7 @@ def check(tool: str, args: dict, cwd: str, send_scan: Path,
         text = "\n".join([payload, *filter(None, beside)])
         if why := scanned(name, text, *(["--reading"] if reading else []), handles=handles):
             return why
-        if ordered is not None:
+        if ordered is not None and not key_found():
             why = order_module().spend(ordered, event, state) if state is not None \
                 else "the guard has nowhere to keep what the order lets through"
             if why:

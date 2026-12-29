@@ -4,6 +4,7 @@
 
 load ../../_internal/helpers
 load ../../_internal/transcript
+load ../../_internal/secret-keys
 load _internal/outgoing
 
 # --- a time-out is told apart from a real hit ---------------------------------------
@@ -35,9 +36,10 @@ spec = importlib.util.spec_from_file_location('send_scan', '${GUARD_ROOT}/scanne
 m = importlib.util.module_from_spec(spec); spec.loader.exec_module(m)
 from pathlib import Path
 
-def fake_run(cmd, **kw):
-    raise subprocess.TimeoutExpired(cmd=cmd, timeout=kw.get('timeout'))
-subprocess.run = fake_run
+class Late:
+    def __init__(self, *given): pass
+    def answer(self): raise subprocess.TimeoutExpired(cmd='corpus-scan', timeout=1)
+m.DocumentScan = Late
 print(m.judge('anything', Path('${BATS_TEST_TMPDIR}/payload.txt')))
 "
     [[ "$output" == *"did not finish within 120s"* ]]
@@ -53,10 +55,12 @@ spec = importlib.util.spec_from_file_location('send_scan', '${GUARD_ROOT}/scanne
 m = importlib.util.module_from_spec(spec); spec.loader.exec_module(m)
 from pathlib import Path
 
-def fake_run(cmd, **kw):
-    return subprocess.CompletedProcess(cmd, 2, '', '[corpus] walking the private documents...\\n'
-                                       '[corpus] NOT JUDGED — the tables are being built apart from this scan\\n')
-subprocess.run = fake_run
+class Unjudged:
+    def __init__(self, *given): pass
+    def answer(self):
+        return 2, ('[corpus] walking the private documents...\\n'
+                   '[corpus] NOT JUDGED — the tables are being built apart from this scan\\n')
+m.DocumentScan = Unjudged
 print(m.judge('anything', Path('${BATS_TEST_TMPDIR}/payload.txt')))
 "
     [[ "$output" == *"could not judge it (NOT JUDGED — the tables are being built apart from this scan)"* ]]
@@ -393,6 +397,17 @@ PY
     said "送信して"
     slack C0123ABCD "The build is green."
     denied
+}
+
+@test "order: a send that carries a secret key is refused for the key and spends nothing of its order" {
+    held
+    mk_key
+    said "tell them"
+    show C0123ABCD "The token is ${FAKE_KEY}."
+    said "送信して"
+    slack C0123ABCD "The token is ${FAKE_KEY}."
+    denied && stopped_for_key
+    [ -z "$(find "${AREA_GUARD_STATE}" -path '*.orders/*' -type f)" ]
 }
 
 @test "order: one shown block lets one send through; a refused call gives the block back" {
