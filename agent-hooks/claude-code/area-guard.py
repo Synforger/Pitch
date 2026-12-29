@@ -2638,9 +2638,12 @@ def archive_use(tool: str, args: list[str]) -> ArchiveUse:
                 return ()
             return itertools.takewhile(lambda option: option not in attached, (f"-{c}" for c in word[1:]))
 
-        reading = any(a in reads or any(option in reads for option in options_in(a)) for a in args)
-        mode = "read" if reading else default
+        def given(options: frozenset[str]) -> bool:
+            return any(a in options or any(option in options for option in options_in(a)) for a in args)
+
         operands = _operands(args, listed("options_with_value"))
+        reading = given(reads) or len(operands) <= 1 and given(listed("test_options"))
+        mode = "read" if reading else default
         # one an option names (`zip -O out.zip in.zip`) is written as the program's output options say
         named = any(word.partition("=")[0] in registry.words_of(tool, "writes", "output_options") for word in args)
         archive = operands[0] if mode == "write" and listed("archive_operand") and operands and not named else None
