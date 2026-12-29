@@ -9,8 +9,10 @@ hook may start that long after the call ends), once to each session, and the ses
 it: its tab owns the guard or the operator's grant hands it the file, or the call is a file tool writing that very
 file, which the guard judged before it was made. What such a session wrote is noted (`settings-noted.json` among the
 marks), so that no other session whose call ran meanwhile is told of it. A folder in which a file appeared or went,
-with no changed file to name, is told as itself. The operator's own edit by hand is told to a session whose call ran
-as it was saved.
+with no changed file to name, is told as itself. A change is not told as this call's: the operator's own edit by hand,
+and what a call of the guard's tab that is still running wrote, are told to a session whose call ran as they were
+saved, so the line says what to do in either case. The folders the machine's own jobs write (MACHINE_WRITTEN) are not
+looked at.
 
 The walk is the whole cost of a call that changed nothing: area-guard.py is loaded only for a change.
 """
@@ -36,6 +38,11 @@ NOTED = "settings-noted.json"
 NO_WRITE_TOOLS = frozenset({"Read", "Grep", "Glob", "AskUserQuestion", "TodoWrite", "ToolSearch", "Skill"})
 FILE_TOOLS = frozenset({"Write", "Edit", "MultiEdit", "NotebookEdit"})
 PASSED_OVER = frozenset({".DS_Store"})
+# The folders of the settings folder that a job of the machine rewrites with no call of a session: the weekly audit
+# keeps what it has seen under `audit/`.
+MACHINE_WRITTEN = frozenset({"audit"})
+# What a line that tells a change ends with: it may be another's.
+REMEDY = "if this call changed it, have the guard's tab put it back; if it did not, do nothing"
 # How much earlier than its duration gives, a call is taken to have begun: a loaded machine starts the hook that
 # late, and a change the call made early must not fall outside what is looked at.
 LEAD_S = float(os.environ.get("GUARD_SETTINGS_LEAD_S", "10"))
@@ -55,11 +62,11 @@ def reasons(event: dict, session: str) -> list[str]:
         told = _not_the_sessions_to_write(event, session, changed)
     except Exception as error:  # noqa: BLE001 -- a judgement that breaks tells the change
         return [f"settings-watch: {', '.join(map(str, sorted(changed)))} changed while this call ran, and whose change it is "
-                f"could not be told ({type(error).__name__}: {error}): show it to the guard's tab"]
+                f"could not be told ({type(error).__name__}: {error}): {REMEDY}"]
     if not told:
         return []
     return [f"settings-watch: {', '.join(map(str, told))} changed while this call ran, and this session does not "
-            f"write the guard's settings: have the guard's tab put it back"]
+            f"write the guard's settings: {REMEDY}"]
 
 
 def changed_since(folder: Path, since_ns: int) -> dict[Path, int]:
@@ -77,7 +84,8 @@ def changed_since(folder: Path, since_ns: int) -> dict[Path, int]:
                     if entry.name in PASSED_OVER:
                         continue
                     if entry.is_dir(follow_symlinks=False):
-                        waiting.append(entry.path)
+                        if here != os.fspath(folder) or entry.name not in MACHINE_WRITTEN:
+                            waiting.append(entry.path)
                         continue
                     changed = 0
                     for follow in (False, True):    # a link put in place, and what it leads to

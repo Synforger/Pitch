@@ -71,7 +71,7 @@ forms() {
     while IFS= read -r command; do
         calls "${command}" || return 1
         told "${AREAS_FILE}" || { echo "${command}"; return 1; }
-        [[ "${output}" == *"have the guard's tab put it back"* ]]
+        [[ "${output}" == *"have the guard's tab put it back"* && "${output}" == *"if it did not, do nothing"* ]]
     done < <(forms "${AREAS_FILE}")
 }
 
@@ -138,4 +138,13 @@ forms() {
     printf 'x\n' >> "${OUT}/note.txt"
     ended Write "{\"file_path\": \"${OUT}/note.txt\"}"
     told "${AREAS_FILE}"
+}
+
+@test "settings watch: what the weekly audit writes is not looked at" {
+    mkdir -p "${GUARD_CONFIG_DIR}/audit/known"
+    settled
+    began
+    printf 'seen\n' > "${GUARD_CONFIG_DIR}/audit/known/x.known"
+    ended
+    silent
 }

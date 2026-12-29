@@ -1851,9 +1851,11 @@ step earlier, before each tool call, from the same `areas.txt`:
   another program is not read that far before the call, so after every call (`handed.py`, `settings_watch.py`), with
   either setting of `hand-writes.txt` and whatever the session read, the settings folder is walked: a file changed
   while the call ran (the 10 seconds before it included, for a hook that starts late; once a session), or a folder a file appeared in or went from, is told to a session that may not write it, to
-  have the guard's tab put it back. What a session that may write it changed, and what a file tool wrote, is noted
-  and told to no other. The operator's edit by hand is told to a session whose call ran as it was saved; what a
-  command left running writes after its call ends is not told.
+  have the guard's tab put it back if this call changed it, and to do nothing if it did not. What a session that
+  may write it changed, and what a file tool wrote, is noted and told to no other. The operator's edit by hand, and
+  what a call of the guard's tab that is still running wrote, are told to a session whose call ran as they were
+  saved; what a command left running writes after its call ends is not told. `audit/` is not looked at: the weekly
+  audit rewrites what it keeps there (the findings already seen) with no call of a session.
 - **The guard's clone is written only by the guard's own deployment.** The clone a machine runs the guard from
   (the folder over where `~/.git-hooks/scripts` leads; a worktree of it is a folder of its own) is written by no
   agent, marked or not: not by Edit / Write, a redirection, `cp`, `rm`, code that opens a file for writing, a
