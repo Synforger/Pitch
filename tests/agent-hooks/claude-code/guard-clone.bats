@@ -351,6 +351,22 @@ EOF
 python3 ${G}/scanners/corpus/corpus-scan.py --repo ${H}/org/notes"; passed
 }
 
+@test "guard clone: what a script of the guard's own runs by its place marks no session, and a changed one does" {
+    mkdir -p "${H}/org"
+    printf 'x\n' > "${H}/org/notes.md"
+    deploy scripts/_internal/count.py "print(len(open('${H}/org/notes.md').read()))"
+    deploy scripts/count.sh 'exec python3 "$(cd -P "$(dirname "${BASH_SOURCE[0]}")" && pwd)/_internal/count.py" "$@"'
+    bash_in "${H}" "bash ${G}/scripts/count.sh --days 8"
+    passed
+    run cat "${AREA_GUARD_STATE}/s1.json"
+    [[ "${output}" != *company* ]]
+    printf '# changed by hand\n' >> "${G}/scripts/count.sh"
+    bash_in "${H}" "bash ${G}/scripts/count.sh --days 8"
+    passed
+    run cat "${AREA_GUARD_STATE}/s1.json"
+    [[ "${output}" == *company* ]]
+}
+
 @test "guard clone: a file of the clone that origin/develop does not hold as it is, is read as any code" {
     deploy scripts/doctor.sh "echo '{}' > ${G}/agent-hooks/cache.json"
     printf '# changed by hand\n' >> "${G}/scripts/doctor.sh"

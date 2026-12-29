@@ -3553,6 +3553,9 @@ def deployed_file(path: Path) -> bool:
     return False
 
 
+calls.call_reading.is_deployed = deployed_file
+
+
 @functools.lru_cache(maxsize=None)
 def held_as_origin(clone: Path) -> frozenset[str]:
     """The files of a clone that hold what its `refs/remotes/origin/develop` holds. The clone is asked for all

@@ -15,6 +15,12 @@ from calls.languages import language_of
 from calls.source import Source
 
 
+def is_deployed(path: Path) -> bool:
+    """Whether a file is the guard's own as its deployment placed it. area-guard.py, which asks git about the
+    clone, puts its answer in place of this one; no file is where it is not asked."""
+    return False
+
+
 class CallReading:
     """The answer of `read`: each part is looked for when it is first asked."""
 
@@ -102,12 +108,14 @@ class CallReading:
 
 def _placed(source: Source) -> Source | None:
     """A shell script read once more with its own place and words written out (arguments.with_own_place), where
-    that reads otherwise. A script of an agent's tools as that agent committed it is read as it is alone."""
+    that reads otherwise. A script of an agent's tools as that agent committed it, and one of the guard's own as its
+    deployment placed it (is_deployed), are read as they are alone."""
     if language_of(source.program) != "shell" or source.file is None:
         return None
     text = arguments.with_own_place(source.text, source.file, source.arguments)
     if text == source.text \
-            or agent_tooling.is_committed_script(source.file, source.text, guard_places.agents_folder()):
+            or agent_tooling.is_committed_script(source.file, source.text, guard_places.agents_folder()) \
+            or (not source.written_by_command and is_deployed(source.file)):
         return None
     return dataclasses.replace(source, text=text)
 
