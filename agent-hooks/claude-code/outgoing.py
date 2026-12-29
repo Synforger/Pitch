@@ -243,6 +243,8 @@ RUNTIME_WORD = "a substitution or a variable"
 # sends cannot be told, so it is refused whatever the destinations declare.
 UNREAD_HOST = "?"
 UNREAD_PAGE = f"browser:{UNREAD_HOST}"
+#: What stands for the destination of a command line the reader cannot split (unread_line).
+UNREAD_LINE = "line:?"
 MACHINE_UNKNOWN = "the machine it names is only known when the command runs"
 
 
@@ -1980,6 +1982,23 @@ def file_send(tool: str, args: dict, cwd: str, send_scan: Path) -> Send | None:
     return Send(name, "\n".join(texts), unreadable)
 
 
+def unread_line(command: str) -> bool:
+    """Whether a command line that names a program that sends cannot be split into its commands. The shell may run such
+    a line all the same, as the readers take a quote or a bracket otherwise than it does. git and gh are left out: what
+    they send is judged as it goes, by the guard's git hooks and its gh."""
+    try:
+        simple_commands(command)
+    except ValueError:
+        return bool(_names_a_sender().search(command))
+    return False
+
+
+@functools.cache
+def _names_a_sender() -> re.Pattern:
+    names = registry.names_with("sends") - {"git", "gh"}
+    return re.compile(rf"(?<![\w-])(?:{'|'.join(map(re.escape, sorted(names)))})(?![\w-])")
+
+
 def sends(tool: str, args: dict, cwd: str | CommandFolder, send_scan: Path, tabs: dict | None = None,
           depth: int = 0) -> list[Send]:
     """Every send the call makes. A Bash call nested in another (a shell's `-c` string, a script file)
@@ -1991,6 +2010,8 @@ def sends(tool: str, args: dict, cwd: str | CommandFolder, send_scan: Path, tabs
         return [s] if s is not None else []
     if tool == "Bash":
         command = args.get("command", "")
+        if unread_line(command):
+            return [Send(UNREAD_LINE, "", [])]
         return (curl_sends(command, cwd, send_scan) + other_sends(command, cwd, send_scan)
                 + code_sends(command, cwd, send_scan, depth))
     s = tool_send(tool, args, cwd, send_scan, tabs)
@@ -2044,6 +2065,10 @@ def check(tool: str, args: dict, cwd: str, send_scan: Path,
         if name == UNREAD_PAGE:
             return ("outgoing: not sent: the address this call opens cannot be read, so where it sends cannot "
                     "be told. Write an address that can be read")
+        if name == UNREAD_LINE:
+            return ("outgoing: not sent: this command, or a script it runs, cannot be split into its commands (a quote or "
+                    "a bracket that does not close as it is read), so what it sends cannot be told. Write the send as a "
+                    "command of its own, without that quote")
         if name.startswith(SESSION):
             if why := to_session(name[len(SESSION):], payload, event):
                 return why

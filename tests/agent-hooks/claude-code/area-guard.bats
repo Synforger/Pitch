@@ -1104,3 +1104,13 @@ widen_forms() {
     seed_visibility acme/pipeline private
     bash_in "${CASE_REPO}" "git push"; passed
 }
+
+@test "area-guard: a write behind a shift, a heredoc closed with its bracket or a =name of zsh is seen" {
+    hub_repo "company"
+    read_case
+    local c
+    for c in $'(( m = 1 << n ))\necho x' $'m=$(( 1 << n ))\necho x' $'m=$[1<<n]\necho x' $'m=$(cat <<n\nit\'s\nn); echo x' '=env echo x'; do
+        bash_in "${H}" "${c} > ${HUB}/a.md"
+        denied || { echo "passed: ${c}: ${output}"; return 1; }
+    done
+}
