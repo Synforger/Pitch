@@ -372,6 +372,18 @@ def placed(name: str) -> tuple[str, bool, tuple[str, ...], bool]:
     return target, line.ordered, line.taken, line.copies
 
 
+def takes_from(name: str, read_inside: set[str]) -> bool:
+    """Whether `name` sits in an area that takes the text of every area in `read_inside`: its own, that of the
+    areas around it and of those its line takes. What such a session sends there cannot be out of place, read or
+    not. False for a name outside every area, blocked, or that no line places."""
+    try:
+        target, _, taken, _ = placed(name)
+        areas = area_roots()
+    except Broken:
+        return False
+    return target in area_names() and set(read_inside) <= {target, *taken, *around_areas(target, areas)}
+
+
 def area_holding(name: str) -> str:
     """The area `@here` stands for: the innermost one holding the folder of the file `name`."""
     module = corpus_module()
