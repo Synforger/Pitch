@@ -403,12 +403,17 @@ another() {
     printf '%s\n' 'file:~/handout/* company' '* outside' > "${GUARD_CONFIG_DIR}/destinations.txt"
     git init -q "${H}/handout"
     git -C "${H}/handout" remote add origin "${OTHER_URL}"
+    printf 'an older list\n' > "${H}/handout/old.md"
+    git -C "${H}/handout" add old.md
+    git -C "${H}/handout" commit -q -m "a list"
     read_in "${ACME}/received/notes.md"
     began
     printf '%s\n' "${PARAPHRASE}" > "${H}/handout/a.md"
+    printf '%s\n' "${PARAPHRASE}" >> "${H}/handout/old.md"
     after toolu_1 Bash "${H}/handout"
     reported
-    [[ "${output}" == *"not sent to file:~/handout/a.md: it was left outside"* ]] || { echo "${output}"; false; }
+    [[ "${output}" == *"not sent to file:~/handout/a.md: it was left outside the folder it belongs to; remove it"* ]] || { echo "${output}"; false; }
+    [[ "${output}" == *"not sent to file:~/handout/old.md: it was left outside the folder it belongs to; put back"* ]] || { echo "${output}"; false; }
 }
 
 # written_later <file> — what a command left running writes, once its own call is over, and then a call elsewhere.
