@@ -14,6 +14,7 @@ does not.
 from __future__ import annotations
 
 import ast
+import functools
 import re
 from typing import NamedTuple
 
@@ -50,6 +51,10 @@ NAMES_A_FILE = code_opens.OPENERS | code_opens.PATH_MAKERS | {"os.path.join", "o
 PATH = re.compile(r"(?:~|\.{1,2})?/\S*|(?!\S*://)[!-~]*/[!-~]*")
 #: How many expressions are followed in one piece of code.
 FOLLOWED_AT_MOST = 2000
+#: Arguments that hold what a request carries; calls whose second argument does; calls on a client whose first does.
+BODY_KEYWORDS = frozenset({"data", "json", "files", "body", "content", "params"})
+BODY_SECOND = frozenset({"urlopen", "Request", "post", "put", "patch"})
+BODY_FIRST = frozenset({"send", "sendall", "send_json", "send_str", "send_text", "send_bytes"})
 
 
 class Handed(NamedTuple):
@@ -71,6 +76,26 @@ def handed(code: str, *, python: bool, typed: bool) -> Handed:
         except (SyntaxError, ValueError, RecursionError):
             return Handed(code, code) if typed else NOTHING
     return Handed(code, code) if typed and OTHER_CALLS_OUT.search(code) else NOTHING
+
+
+@functools.lru_cache(maxsize=None)
+def sends_a_body(code: str) -> bool:
+    """Whether Python `code` has a call that says both where it sends and what: one handed an address, or made on a
+    client that was, that is handed a body too."""
+    if not PYTHON_CALLS_OUT.search(code):
+        return False
+    try:
+        return _Reader(parsed(code)).sends_a_body()
+    except (SyntaxError, ValueError, RecursionError):
+        return False
+
+
+def _has_body(call: ast.Call) -> bool:
+    name = _last_name(call.func)
+    return any(each.arg in BODY_KEYWORDS and not (isinstance(each.value, ast.Constant) and each.value.value is None)
+               for each in call.keywords) \
+        or name in BODY_SECOND and len(call.args) > 1 or name == "request" and len(call.args) > 2 \
+        or name in BODY_FIRST and bool(call.args)
 
 
 class _Value(NamedTuple):
@@ -126,6 +151,9 @@ class _Reader:
                     pending += [(_Value(each.value, function), is_file)
                                 for each in walked_of(function, ast.Return, ast.Yield) if each.value is not None]
         return Handed("\n".join(texts), "\n".join(lines))
+
+    def sends_a_body(self) -> bool:
+        return any(_has_body(call.node) and self._reaches_out(call) for call in self._calls)
 
     def _values(self, name: str, scope: Function | None) -> list[_Value]:
         """What a name read in `scope` is given: in the innermost function around it that binds the name."""
