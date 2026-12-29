@@ -164,3 +164,9 @@ forms() {
     ended
     [[ "${output}" == *'"decision": "block"'*"${AREAS_FILE}"* ]] || { echo "not told of ${AREAS_FILE}: ${output}"; return 1; }
 }
+
+@test "settings watch: a start that cannot be kept leaves the entry guard's verdict as it is" {
+    mkdir -p "${AREA_GUARD_STATE}"
+    printf 'no folder\n' > "${AREA_GUARD_STATE}/settings-started"
+    began
+}

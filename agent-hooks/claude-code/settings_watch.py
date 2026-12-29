@@ -58,10 +58,13 @@ def started(event: dict) -> None:
     if record is None or event.get("tool_name") in NO_WRITE_TOOLS:
         return
     try:
-        record.write_bytes(b"")
-    except FileNotFoundError:
-        record.parent.mkdir(parents=True, exist_ok=True)
-        record.write_bytes(b"")
+        try:
+            record.write_bytes(b"")
+        except FileNotFoundError:
+            record.parent.mkdir(parents=True, exist_ok=True)
+            record.write_bytes(b"")
+    except OSError:
+        pass      # without a record the call is taken back its duration; the verdict given stands
 
 
 def _start_file(event: dict) -> Path | None:
