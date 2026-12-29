@@ -2914,7 +2914,9 @@ of it:
 ~/.git-hooks/scripts/hand-over.sh <file or folder> <folder a `copies` line holds>
 ```
 
-It takes a copy beside the folder, looks through all of the copy with no limit,
+In an agent's session it first asks the entry guard whether the session may
+write into that folder (`may-write`, below), since a script's own writes are not
+read from the command. It takes a copy beside the folder, looks through all of the copy with no limit,
 and renames it into the folder only when everything passes and the source has not
 changed meanwhile; interrupted, it leaves nothing there. A refusal names each file
 inside and the kind of what it holds, never the words. It writes nothing over a

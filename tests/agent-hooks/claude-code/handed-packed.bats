@@ -89,22 +89,28 @@ both() {
     both "cannot be scanned" closed.tar.gz
 }
 
-@test "handed packed: a disk image is mounted, unseen, and read; one that cannot be mounted is refused" {
+# image <name> <string> — a disk image holding an app whose program says <string>.
+image() {
     command -v hdiutil > /dev/null || skip "disk images are read with hdiutil, which only macOS has"
-    app "${W}/image/App.app" "a build made for acme"
-    hdiutil create -quiet -srcfolder "${W}/image" -fs HFS+ -format UDZO "${W}/named.dmg"
+    app "${W}/$1/App.app" "$2"
+    hdiutil create -quiet -srcfolder "${W}/$1" -fs HFS+ -format UDZO "${W}/$1.dmg"
+}
+
+@test "handed packed: a disk image is mounted, unseen, read, and taken off again" {
+    image named "a build made for acme"
     bash_call "cp named.dmg ${OUT}/"
     denied "it carries a name of a boundary"
-    app "${W}/image/App.app" "a build of its own"
-    hdiutil create -quiet -srcfolder "${W}/image" -fs HFS+ -format UDZO "${W}/clean.dmg"
+    run hdiutil info
+    [[ "${output}" != *"${W}"* ]]
+}
+
+@test "handed packed: a clean disk image passes, and one that cannot be mounted is refused" {
+    image clean "a build of its own"
     bash_call "cp clean.dmg ${OUT}/"
     passed
     printf 'koly\0\1\2' > "${W}/broken.dmg"
     bash_call "cp broken.dmg ${OUT}/"
     denied "cannot be scanned (a disk image that cannot be opened)"
-    # nothing is left mounted
-    run hdiutil info
-    [[ "${output}" != *"${W}"* ]]
 }
 
 @test "handed packed: an installer package is unpacked and read" {

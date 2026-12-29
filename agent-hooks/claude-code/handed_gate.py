@@ -33,6 +33,8 @@ PACKED_BYTES = 512 << 20
 KEY_LINE = re.compile(rb"[^\n]{12,}")
 TEXT_BATCH_BYTES = 4 << 20
 KEY_BATCH_BYTES = 8 << 20
+# How many files with a hit a refusal names; it counts the rest.
+SHOWN_FILES = 5
 BOUNDED_DEPTH = 2
 UNBOUNDED_DEPTH = 16
 
@@ -99,11 +101,14 @@ class HandedGate:
     def judge(self) -> list[str]:
         """Why what was read may not be handed on; nothing when it may."""
         self._judge_texts()
-        for (name, label), kinds in self._found.items():
-            if kinds:
-                self._refusals.append(f"not sent to {self.shown(name, label)}: it carries {' and '.join(sorted(kinds))} "
-                                      f"of a boundary other than the one it is handed to, inside it"
-                                      f"{self._judged.wrong_place_hint()}")
+        hits = list(dict.fromkeys(
+            f"not sent to {self.shown(name, label)}: it carries {' and '.join(sorted(kinds))} of a boundary other "
+            f"than the one it is handed to, inside it" for (name, label), kinds in self._found.items() if kinds))
+        if hits:
+            if len(hits) > SHOWN_FILES:
+                hits[SHOWN_FILES:] = [f"and {len(hits) - SHOWN_FILES} more files that carry one"]
+            hits[-1] += self._judged.wrong_place_hint()
+            self._refusals += hits
         self._found = {}
         self._refusals += self._keys.finish()
         found, self._refusals = self._refusals, []
@@ -262,16 +267,9 @@ class HandedGate:
         texts, self._texts, self._text_size = self._texts, {}, 0
         if not texts:
             return
-        with tempfile.TemporaryDirectory(dir=self._scratch.name) as scratch:
-            files, sources, labels = [], {}, {}
-            for number, ((name, label), pieces) in enumerate(texts.items()):
-                payload = Path(scratch) / str(number)
-                payload.write_text("\n".join(pieces), encoding="utf-8", errors="replace")
-                files.append((name, payload))
-                labels[payload] = self.shown(name, label)
-                if label in self._sources:
-                    sources[payload] = self._sources[label]
-            status, why = self._judged.judge_copies(files, sources, labels)
+        status, why = self._judged.judge_texts(
+            [(name, self.shown(name, label), "\n".join(pieces), self._sources.get(label))
+             for (name, label), pieces in texts.items()])
         if status:
             self._refusals.append(why)
 

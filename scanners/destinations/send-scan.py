@@ -638,26 +638,29 @@ def wrong_place_hint() -> str:
     return ""
 
 
-def judge_copies(files: list[tuple[str, Path]], sources: dict[Path, Path] | None = None,
-                 labels: dict[Path, str] | None = None) -> tuple[int, str]:
+def judge_copies(files: list[tuple[str, Path]], sources: dict[Path, Path] | None = None) -> tuple[int, str]:
     """(exit status, the line why) for files a `copies` line holds, each as (destination name, a file
-    holding its text). Those handed to one area are scanned together, so a copied folder costs one
-    scan. `sources` names, by that text file, the file a `cp`, `mv`, `ditto` or `install` takes it from.
-    The line why names the files (by `labels`, by that text file, where it has one) and their line
-    numbers only."""
+    holding its text). `sources` names, by that text file, the file a `cp`, `mv`, `ditto` or `install`
+    takes it from. The line why names the files and their line numbers only."""
+    return judge_texts([(name, name, payload.read_text(encoding="utf-8", errors="replace"),
+                         (sources or {}).get(payload)) for name, payload in files])
+
+
+def judge_texts(texts: list[tuple[str, str, str, Path | None]]) -> tuple[int, str]:
+    """judge_copies for texts at hand, each as (destination name, how the line why names it, the text,
+    the file a copy takes it from). Those handed to one area are scanned together, so a copied folder
+    costs one scan."""
     groups: dict[tuple, list[tuple[str, list[str], Path | None]]] = {}
     # hand-over gives thousands of files of one destination: its lines are read once
     places: dict[str, tuple] = {}
-    for name, payload in files:
+    for name, shown, text, source in texts:
         try:
             if name not in places:
                 places[name] = placed(name)
             target, _, taken, _ = places[name]
         except Broken as broken:
             return 2, f"{broken}; nothing is sent until it is fixed"
-        lines = payload.read_text(encoding="utf-8", errors="replace").splitlines()
-        source = (sources or {}).get(payload)
-        shown = (labels or {}).get(payload, name)
+        lines = text.splitlines()
         groups.setdefault((target, taken, box_globs(name, target)), []).append((shown, lines, source))
     for (target, taken, not_own), members in groups.items():
         status, why = judge_handed(target, taken, members, not_own)

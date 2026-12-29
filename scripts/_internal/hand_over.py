@@ -1,6 +1,9 @@
 """Look through a file or folder to the end, whatever its size, and place it in a folder a `copies`
 line of destinations.txt holds. The entry of `scripts/hand-over.sh`.
 
+In an agent's session it first asks the entry guard whether the session may write there
+(`area-guard.py may-write`): the hook reads the command, not where its words go.
+
 What is placed is a copy taken first and looked through where no line holds it, then renamed into the
 folder, so that the folder never holds a part of it, nor anything that was not looked through. The
 placed files are recorded (cleared_files.py), so that the check after a call leaves them be.
@@ -15,6 +18,7 @@ import os
 import shutil
 import signal
 import stat
+import subprocess
 import sys
 import tempfile
 from collections.abc import Iterator
@@ -30,6 +34,10 @@ import outgoing  # noqa: E402
 from path_forms import resolved  # noqa: E402
 
 SEND_SCAN = ROOT / "scanners/destinations/send-scan.py"
+ENTRY_GUARD = ROOT / "agent-hooks/claude-code/area-guard.py"
+# The id of the agent's session a command runs in, as Claude Code hands it to the command.
+SESSION_VARIABLE = "CLAUDE_CODE_SESSION_ID"
+MAY_WRITE_TIMEOUT_S = 120
 STAGING_PREFIX = ".hand-over-"
 USAGE = "usage: hand-over.sh <file or folder> <folder a `copies` line holds>"
 INTERRUPTIONS = (signal.SIGINT, signal.SIGTERM, signal.SIGHUP)
@@ -80,6 +88,7 @@ def hand_over(source: Path, folder: Path, judged: ModuleType) -> bool:
         raise NotPlaced("the folder lies inside what would be placed there", 2)
     if os.path.lexists(final):
         raise NotPlaced(f"{name} is already there, and nothing is written over", 2)
+    _ask(final)
     before = _state_of(source)
     with _staging(folder, source.name, judged, patterns) as staging:
         staged = staging / source.name
@@ -111,6 +120,16 @@ def _label(name: str, staged: Path, unread_name: str) -> str:
     """The gate's label of what outgoing.Unread names: the whole by its path, a file inside by its
     path from it."""
     return name if unread_name == str(staged) else f"{name}/{unread_name}"
+
+
+def _ask(final: Path) -> None:
+    """Refuse what the agent's session may not write. Outside a session there is nothing to ask."""
+    if not (session := os.environ.get(SESSION_VARIABLE)):
+        return
+    answer = subprocess.run([sys.executable, str(ENTRY_GUARD), "may-write", session, str(final)],
+                            capture_output=True, text=True, timeout=MAY_WRITE_TIMEOUT_S)
+    if answer.returncode != 0:
+        raise NotPlaced(answer.stderr.strip() or "the entry guard does not let this session write there")
 
 
 def _state_of(source: Path) -> dict[str, tuple]:

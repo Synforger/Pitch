@@ -11,6 +11,7 @@ setup() {
     OUT="${H}/org/clients/beta/handout"
     W="${H}/repos/tool"
     HAND_OVER="${GUARD_ROOT}/scripts/hand-over.sh"
+    unset CLAUDE_CODE_SESSION_ID   # the session running the tests is not the one the fixtures speak of
 }
 
 hand_over() { run bash "${HAND_OVER}" "$1" "${2:-${OUT}}"; }
@@ -147,6 +148,16 @@ PY
     hand_over "${W}/pack"
     [ "${status}" -eq 1 ] && [[ "${output}" == *"a link that leads out of the folder"* ]] || { echo "${output}"; return 1; }
     nothing
+}
+
+@test "hand-over: a session that read another client's folder places nothing in this one's" {
+    call Read "$(jq -n --arg f "${H}/org/clients/acme/received/notes.md" '{file_path: $f}')"
+    printf 'words of my own\n' > "${W}/a.md"
+    CLAUDE_CODE_SESSION_ID=s1 hand_over "${W}/a.md"
+    [ "${status}" -eq 1 ] && [[ "${output}" == *"this session has read inside"* ]] || { echo "${output}"; return 1; }
+    nothing
+    CLAUDE_CODE_SESSION_ID=s1 hand_over "${W}/a.md" "${H}/org/clients/acme/handout"
+    [ "${status}" -eq 0 ] || { echo "${output}"; return 1; }
 }
 
 @test "hand-over: the entry guard lets the command run" {

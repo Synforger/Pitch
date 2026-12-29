@@ -296,7 +296,8 @@ def handed_reasons(began: Callable[[], float], notes: list[str]) -> list[str]:
         found += held_back
         passed = [name for name in gate.looked if not any(name in why for why in found)]
         if passed:
-            notes.append(f"handed: inside {', '.join(passed)}, only names and part numbers were looked for in "
+            more = f" and {len(passed) - 1} more" if len(passed) > 1 else ""
+            notes.append(f"handed: inside {passed[0]}{more}, only names and part numbers were looked for in "
                          f"what is no document")
     if not found:
         return []
