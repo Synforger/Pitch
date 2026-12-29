@@ -8994,6 +8994,31 @@ def replace_input(arguments: dict) -> None:
     print(json.dumps({"hookSpecificOutput": {"hookEventName": "PreToolUse", "updatedInput": arguments}}))
 
 
+#: The send gate, and the words it stands behind in a line: a path with any other character is not put into one.
+SEND_GATE = Path(__file__).resolve().with_name("send_gate.py")
+PLAIN_WORD = re.compile(r"[\w@%+=:,./-]+", re.ASCII)
+#: The gate typed by hand: it judges for the session its ticket names, which a call does not choose.
+RUNS_SEND_GATE = re.compile(r"(?:^|[\s;&|(])(?:\S*python[\d.]*\s+(?:-\S+\s+)*)?[\"']?[^\s\"';&|]*send_gate\.py[\"']?\s+[^\s;&|]*send-gate/")
+
+
+def put_behind_gate(arguments: dict, session: str) -> None:
+    """Let a command run with the send gate ahead of each send whose words are only known then (send_gate.py)."""
+    import gated_words
+    import send_tickets
+    try:
+        ahead = (sys.executable, "-I", str(SEND_GATE), str(send_tickets.leave(session)))
+    except OSError as error:
+        ahead, why = (), f" ({type(error).__name__})"
+    else:
+        why = ""
+    line = gated_words.placed(arguments["command"], ahead) if ahead and all(map(PLAIN_WORD.fullmatch, ahead)) else None
+    if line is None:
+        deny(f"outgoing: not sent: what goes is only known when the command runs, and the send gate cannot be put "
+             f"into it here{why}. Write the values out in the command")
+        return
+    replace_input({**arguments, "command": line})
+
+
 #: What a refusal says of path_checks.Unjudged. No path is named: it may carry the name of an area.
 UNJUDGED = ("area-guard: this call names a place the file system cannot answer for (a name too long, or a "
             "folder that may not be looked into), so where it writes cannot be told: name a place that can be read")
@@ -9319,10 +9344,19 @@ def main() -> int:
             hand_after.expect(session, event.get("tool_use_id"), written_places(tool, args, cwd, argument_writes),
                               marks_now - {EXEMPT, NO_AREA})
 
+    given = event.get("tool_input", {})
+    at_gate = bool(event.get("send_gate"))      # the gate asks about one send, its words filled in
+    if tool == "Bash" and not at_gate and RUNS_SEND_GATE.search(args.get("command", "")):
+        deny("area-guard: the send gate is run by the guard alone: type the send itself")
+        return 0
+    # Why the call would have been refused, had the send gate not been there to judge it as it runs.
+    gated: list[str] = []
+    may_gate = event.get("tool_name") == "Bash" and keeps and not at_gate and given.get("command") == args.get("command")
     tabs = state.setdefault("tabs", {})
     try:
         reason = outgoing_module().check(
             tool, args, cwd, SEND_SCAN, frozenset(marks), private_area, tabs, event, STATE, shown=shown,
+            gated=gated if may_gate else None,
             call_reads=lambda: areas_of_read({"tool_name": tool, "tool_input": args, "cwd": cwd}, areas)
             if areas else set())
     except Exception as error:  # noqa: BLE001 — a check that breaks sends nothing
@@ -9342,6 +9376,8 @@ def main() -> int:
         if keeps:
             session_state.add(STATE, session, tabs=opened)
     if not areas:
+        if gated:
+            put_behind_gate(given, session)
         expect_after(set())
         return 0
     touched: list[Path] = []
@@ -9521,6 +9557,8 @@ def main() -> int:
         session_state.add(STATE, session, areas=read_marks | new, narrowed=searches)
     if narrowed:
         replace_input(narrowed.arguments)
+    if gated:
+        put_behind_gate(given, session)
     expect_after(marks | new)
     return 0
 

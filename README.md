@@ -2701,9 +2701,20 @@ session read (`scanners/destinations/send-scan.py`, which any other entry point 
   (`PATH`, `HOME`, `IFS`) is not read round by round. A shell script is read as it stands and once more
   with the words the call hands it written in, so `ssh "$1" ... < "$2"` is judged for that machine and
   that file; a word that is not plain stays not known. A script with functions, `set --`, `getopts` or a
-  `shift` in a block is read as it stands alone. What `ssh` runs there with a variable in it is refused:
-  write the value itself in its place.
-  A relative file name, in `curl` and in every command below, is looked for in
+  `shift` in a block is read as it stands alone.
+- **What only the running line can tell** of an `ssh`, `scp` or `rsync` (`T=/srv; ssh h "ls $T"`, `$(...)` in its
+  words, a pipe into it) is judged right before it goes. Where that is the only reason to refuse a command, the guard
+  hands Claude Code the command with its send gate ahead of each such program (`updatedInput`;
+  `gated_words.py`), and the shell hands the gate the words as it has filled them in. The gate takes in the whole
+  input, asks the guard about the call those words and that input make, as if they had been typed in the folder it
+  stands in, and only then becomes the program (`send_gate.py`). A send that is refused there ends with exit code 126
+  and the reason on the standard error; what stood before it in the line has run. How it is judged comes from a note
+  the hook leaves among the marks (`send_tickets.py`), so no variable the line sets changes it. A value of a variable
+  whose name says it is a secret is refused whatever it looks like. The command is refused as before where the program
+  is not typed plainly (`/usr/bin/ssh`, `"$S"`, an item of an array), is started elsewhere or as another user (`sudo`),
+  stands in a line inside a quoted word (`bash -c '...'`) or in a script file, where a command of the line prints a
+  password or a token, and for a destination that needs the operator's order.
+- **Where a file is looked for**: a relative file name, in `curl` and in every command below, is looked for in
   every folder the command may stand in: the folder the line starts in, and the folder of each `cd` and
   `pushd` written before it (`_common/command_folder.py`). A `cd` in a subshell, a pipeline, the
   background, a function that is not called, or one that fails or does not run does not move the

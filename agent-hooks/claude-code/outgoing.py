@@ -117,6 +117,7 @@ import code_writes  # noqa: E402
 import connected  # noqa: E402
 import curl_options  # noqa: E402
 import destination_words  # noqa: E402
+import gated_words  # noqa: E402
 import handed_to_addresses  # noqa: E402
 import jump_hosts  # noqa: E402
 import local_names  # noqa: E402
@@ -2327,10 +2328,24 @@ def looked_up(send: Send, tool: str, args: dict) -> Send:
     return send if NAMES_A_PLACE.search(f"{send.payload}\n{send.handles}") else send._replace(payload="", handles="")
 
 
+class Untold(str):
+    """A refusal for this alone: what goes is not known before the command runs."""
+
+
+#: What stands for a program behind the send gate as the rest of its line is judged.
+NOT_A_SENDER = "true"
+#: A command that prints a password or a token, which may have no shape the scan for keys knows: what a line that runs
+#: one sends is not left to the gate.
+PRINTS_A_SECRET = re.compile(
+    r"\bfind-(?:generic|internet)-password\b|\bauth\s+(?:\S+\s+)*(?:token|print-\S*token)\b|\bop\s+(?:read|item|document)\b"
+    r"|\bpass\s+(?:show|\S+/)|\bvault\s+(?:read|kv)\b|\bsecretsmanager\b|\bget-(?:session-token|login-password)\b"
+    r"|\bsecrets\s+versions\s+access\b|\bcredential(?:-\w+)?\s+(?:fill|get)\b|\bconfigure\s+get\b")
+
+
 def check(tool: str, args: dict, cwd: str, send_scan: Path,
           marks: frozenset[str] = frozenset(), area_of=lambda path: None, tabs: dict | None = None,
           event: dict | None = None, state: Path | None = None, *, shown: dict | None = None,
-          call_reads=frozenset) -> str | None:
+          call_reads=frozenset, gated: list[str] | None = None) -> str | None:
     """The one-line refusal for this call, or None when every send in it passes.
 
     A file whose text cannot be taken out (too large, or not text) cannot be scanned. It is
@@ -2346,7 +2361,11 @@ def check(tool: str, args: dict, cwd: str, send_scan: Path,
     A send to a destination declared with `order` is first held to the operator's order, read
     from the hook's `event` (its transcript); once everything else has passed it takes one of
     the order's shown blocks, kept under `state`. The order is held against `shown`, the call as it
-    is typed, where `args` is the call as the guard reads it."""
+    is typed, where `args` is the call as the guard reads it.
+
+    A command refused only for what is not known before it runs passes where each such send can be put
+    behind the send gate (gated_words.py), which judges it then: the reason it would have been refused
+    for is added to `gated`, and the caller puts the gate in. With no `gated`, it is refused."""
     judged = send_scan_module(send_scan)
     typed = args if shown is None else shown
     # What the session has read, counting this call: worked out only for a call that sends.
@@ -2451,8 +2470,9 @@ def check(tool: str, args: dict, cwd: str, send_scan: Path,
             instead = send.remedy or (
                 "Write the body in the command (`-d '...'`), where the shown call holds it" if ordered
                 else "Write the body to a file and send that file instead")
-            return (f"outgoing: not sent to {name}: its body is only known when the command runs ({unknown}), "
-                    f"so it cannot be scanned. {instead}")
+            why = (f"outgoing: not sent to {name}: its body is only known when the command runs ({unknown}), "
+                   f"so it cannot be scanned. {instead}")
+            return why if ordered else Untold(why)
         if send.untold and where in (judged.OUTSIDE, judged.BLOCK) and read_inside():
             return (f"outgoing: not sent to {name}: what goes is only known when the command runs (the code reads "
                     f"a file it does not name), so it cannot be scanned. Write the file's path out in the code")
@@ -2481,9 +2501,21 @@ def check(tool: str, args: dict, cwd: str, send_scan: Path,
     if tool == "Bash" and (why := placed_copies.refusal(args.get("command", ""), cwd, judged, split_options,
                                                         lambda path: file_text(path, send_scan), held_unread)):
         return why
+    untold = None
     for send in sends(tool, args, cwd, send_scan, tabs):
         if why := refusal(send):
-            return why + (f"\n  ({send.because})" if send.because else "")
+            said = why + (f"\n  ({send.because})" if send.because else "")
+            if gated is None or tool != "Bash" or not isinstance(why, Untold):
+                return said
+            untold = untold or said
+    if untold is None:
+        return None
+    # What is left once each gated program is another one is judged as it stands.
+    command = args.get("command", "")
+    left = None if PRINTS_A_SECRET.search(command) else gated_words.placed(command, (NOT_A_SENDER,))
+    if left is None or any(refusal(send) for send in sends(tool, {**args, "command": left}, cwd, send_scan, tabs)):
+        return untold
+    gated.append(untold)
     return None
 
 
