@@ -1,0 +1,4 @@
+# hand-writes.txt — one line: what the guard does with a write on this machine.
+#   stop   refuse, before the call, every write a session that read inside an area may not make (no file = this)
+#   tell   refuse only what cannot be taken back, and look at the rest after the call
+stop

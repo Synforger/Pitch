@@ -161,6 +161,7 @@ import git_settings_files  # noqa: E402
 import given_variables  # noqa: E402
 import glob_starts  # noqa: E402
 import guard_places  # noqa: E402
+import hand_writes  # noqa: E402
 import ide_attachments  # noqa: E402
 import listed_names  # noqa: E402
 import local_doors  # noqa: E402
@@ -229,6 +230,7 @@ CLOSED = guard_places.setting("closed.txt")
 NO_PUT = guard_places.setting("no-put.txt")
 # The intake boxes of the boundaries, one `<boundary> <folder>` per line (intake_boxes).
 INTAKE = guard_places.setting("intake.txt")
+HAND_WRITES = guard_places.setting("hand-writes.txt")
 INTAKE_BROKEN = "area-guard: {why}, so every call is refused until it is fixed (a Read or an Edit of it passes)"
 CORPUS = Path(__file__).resolve().parents[2] / "scanners/corpus/corpus-scan.py"
 # The seconds a handoff's private-document scan is given: the scan waits for a walk only in what is
@@ -2140,6 +2142,10 @@ class Branches:
         return words
 VARIABLE = re.compile(r"\$\{([A-Za-z_][A-Za-z0-9_]*)\}|\$([A-Za-z_][A-Za-z0-9_]*)")
 UNKNOWN = re.compile(r"[$`]")
+#: Stands for the folder a `cd` to a value the line does not show goes to, where only certain names are read.
+UNTOLD_FOLDER = "$UNTOLD"
+#: A command line that moves what it takes away to the Trash.
+TRASHES = re.compile(r"(?<![\w./-])trash(?![\w.-])|(?:~|\$HOME|\$\{HOME\})/\.Trash\b")
 #: How the reader of command words writes a path found as the command runs (`find -exec`, `fd -x`,
 #: `xargs -I{}`): a push that goes there, or is made from there, goes where only the run says.
 FOUND_PATH = "{}"
@@ -2738,10 +2744,10 @@ def archive_written(tool: str, args: list[str]) -> str | None:
     return archive_use(tool, args).archive
 
 
-def named(command: str, cwd: str, depth: int = 0) -> tuple[list[Path], list[Path]]:
+def named(command: str, cwd: str, depth: int = 0, *, certain: bool = False) -> tuple[list[Path], list[Path]]:
     """(paths a Bash command names as a place it writes, paths it names as removed): see
-    named_with_folders, which also tells what each order does to a folder."""
-    written, removed, _ = named_with_folders(command, cwd, depth)
+    named_with_folders, which also tells what each order does to a folder and what `certain` leaves out."""
+    written, removed, _ = named_with_folders(command, cwd, depth, certain=certain)
     return list(written), list(removed)
 
 
@@ -2782,8 +2788,8 @@ def below_unspelled(name: str) -> bool:
 @functools.lru_cache(maxsize=None)
 def named_with_folders(command: str, cwd: str, depth: int = 0, *, deployed_code: bool = True,
                        distribution_code: bool = True, fresh_temporary: bool = False, printed_paths: bool = True,
-                       outer: tuple[str, ...] = (), operands: bool = True,
-                       put: bool = False) -> tuple[tuple[Path, ...], tuple[Path, ...], tuple[FolderOrder, ...]]:
+                       outer: tuple[str, ...] = (), operands: bool = True, put: bool = False,
+                       certain: bool = False) -> tuple[tuple[Path, ...], tuple[Path, ...], tuple[FolderOrder, ...]]:
     """(paths a Bash command names as a place it writes, paths it names as removed, the orders that
     replace, empty or fill a folder: see FolderOrder).
 
@@ -2821,10 +2827,15 @@ def named_with_folders(command: str, cwd: str, depth: int = 0, *, deployed_code:
     With `put`, the command is read for the folders nothing is put into (no_put): what a `mkdir` and a `git`
     make counts as written, and code counts only what Python code is known to write.
 
+    With `certain`, only what the command line says itself is given: the words and redirections of its own
+    commands, a shell's `-c` string and a heredoc fed to a shell included. Nothing is read out of a file of
+    code or of another language's code, and a name that holds a value the line does not show, or a relative
+    name after a `cd` to such a value, is left out.
+
     A call of the hook reads each command line from each folder once, and names each path once."""
     return _names_read(command, cwd, depth, deployed_code=deployed_code, distribution_code=distribution_code,
                        fresh_temporary=fresh_temporary, printed_paths=printed_paths, reached=None, outer=outer,
-                       operands=operands, put=put)
+                       operands=operands, put=put, certain=certain)
 
 
 @functools.lru_cache(maxsize=None)
@@ -2845,8 +2856,8 @@ def named_with_links(command: str, cwd: str, depth: int = 0, *, deployed_code: b
 
 def _names_read(command: str, cwd: str, depth: int, *, deployed_code: bool, distribution_code: bool,
                 fresh_temporary: bool, printed_paths: bool, reached: Reached | None,
-                outer: tuple[str, ...] = (), operands: bool = True,
-                put: bool = False) -> tuple[tuple[Path, ...], tuple[Path, ...], tuple[FolderOrder, ...]]:
+                outer: tuple[str, ...] = (), operands: bool = True, put: bool = False,
+                certain: bool = False) -> tuple[tuple[Path, ...], tuple[Path, ...], tuple[FolderOrder, ...]]:
     """What named_with_folders gives, and with `reached` also what the command reaches that those paths do not say,
     put into it (named_with_links). Not cached: the two callers are."""
     written_line = spell_home(in_run_order(command))
@@ -2904,10 +2915,10 @@ def _names_read(command: str, cwd: str, depth: int, *, deployed_code: bool, dist
             return named_with_folders(code, base, depth + 1, deployed_code=deployed_code,
                                       distribution_code=distribution_code, fresh_temporary=fresh_temporary,
                                       printed_paths=printed_paths, outer=(*outer, command), operands=operands,
-                                      put=put)
+                                      put=put, certain=certain)
         return _names_read(code, base, depth + 1, deployed_code=deployed_code, distribution_code=distribution_code,
                            fresh_temporary=fresh_temporary, printed_paths=printed_paths, reached=reached,
-                           outer=(*outer, command), operands=operands, put=put)
+                           outer=(*outer, command), operands=operands, put=put, certain=certain)
 
     def run(tool: str, code: str, base: str, *, from_file: bool = False) -> None:
         """Code handed to a program that runs it. Code read from a file (`python3 fix.py`) is a
@@ -2916,7 +2927,7 @@ def _names_read(command: str, cwd: str, depth: int, *, deployed_code: bool, dist
         guard does not know, that call places it (`setting("areas.txt")`). Its absolute and home
         paths count as in code written into the command. Each is read once, however often the line
         hands it on."""
-        if (tool, code, base, from_file) in handed:
+        if (tool, code, base, from_file) in handed or certain and (from_file or not SHELL_CODE.fullmatch(tool)):
             return
         handed.add((tool, code, base, from_file))
         if SHELL_CODE.fullmatch(tool):
@@ -3001,6 +3012,8 @@ def _names_read(command: str, cwd: str, depth: int, *, deployed_code: bool, dist
         tool = os.path.basename(words[0])
         args = registry.long_forms(tool, "writes", [filled(a) for a in words[1:]])
         if standing.move(tool, args):
+            if certain and tool in ("cd", "pushd") and any(map(UNKNOWN.search, args)):
+                standing.here = os.path.join(standing.here, UNTOLD_FOLDER)     # leaves the names after it out
             return
         for here in standing.of_call(leading, line):
             if reached is not None:
@@ -3104,6 +3117,8 @@ def _names_read(command: str, cwd: str, depth: int, *, deployed_code: bool, dist
                 for match in (glob.glob(each) if GLOB.search(each) else []) or [each]]
 
     def spelled(names: list[tuple[str, str]]) -> list[Path]:
+        if certain:
+            names = [(name, stood) for name, stood in names if not UNKNOWN.search(from_folder(name, stood))]
         return [real(m) for name, stood in distinct(names) for m in matched(name, stood)]
 
     if put:
@@ -3719,7 +3734,7 @@ def script_argument_orders(command: str, cwd: str, transcript: str | None, marks
                            depth: int = 0, *, refuses: Callable[[Path], bool] | None = None,
                            deployed_code: bool = True, plain_guesses: bool = True, fresh_temporary: bool = False,
                            printed_paths: bool = True, removals: bool = True,
-                           put: bool = False) -> tuple[list[Path], list[FolderOrder]]:
+                           put: bool = False, taken: list[Path] | None = None) -> tuple[list[Path], list[FolderOrder]]:
     """(the paths, the orders on a folder) a file of code the command runs writes where its arguments say,
     when one of the words handed to it names what the agent may not write: a thing `kept` judges, or
     the folder of transcripts or one in it (`holds_transcripts`). A script that takes the path from its
@@ -3736,7 +3751,8 @@ def script_argument_orders(command: str, cwd: str, transcript: str | None, marks
     `fresh_temporary`, `printed_paths` and `put` are handed to named_with_folders; with `put`, only what is
     known to be written is given, so no word is guessed at for code of another interpreter or for a shell
     script whose use of its words cannot be read. With `removals` False, what a script removes or moves away
-    is left out of the paths."""
+    is left out of the paths. A `taken` list is given what a script removes or moves away, the words of a shell
+    script that removes something and whose use of them cannot be read included."""
     paths: list[Path] = []
     orders: list[FolderOrder] = []
 
@@ -3771,7 +3787,7 @@ def script_argument_orders(command: str, cwd: str, transcript: str | None, marks
             continue
         if SHELL_CODE.fullmatch(source.program):
             texts, unreadable = calls.arguments.shell_variants(source)
-            wrote = False
+            wrote = took = False
             for text in texts:
                 written, removed, folders = named_with_folders(text, here, deployed_code=deployed_code,
                                                                fresh_temporary=fresh_temporary,
@@ -3779,15 +3795,20 @@ def script_argument_orders(command: str, cwd: str, transcript: str | None, marks
                 paths += [*written, *(removed if removals else ())]
                 orders += folders
                 wrote = wrote or bool(written or removed or folders)
+                took = took or bool(removed)
+                if taken is not None:
+                    taken += removed
                 if depth < NESTED:
                     inner_paths, inner_orders = script_argument_orders(
                         text, here, transcript, marks, depth + 1, refuses=refuses, deployed_code=deployed_code,
                         plain_guesses=plain_guesses, fresh_temporary=fresh_temporary, printed_paths=printed_paths,
-                        removals=removals, put=put)
+                        removals=removals, put=put, taken=taken)
                     paths += inner_paths
                     orders += inner_orders
             if unreadable and wrote and not put:
                 writes_all(words, here)
+                if taken is not None and took:
+                    taken += [spelled(word, here)[0] for word in calls.arguments.candidates(words)]
         elif source.program.startswith("python"):
             if put:
                 names = no_put.python_writes(
@@ -3799,12 +3820,18 @@ def script_argument_orders(command: str, cwd: str, transcript: str | None, marks
                 resolved, written = spelled(name, here)
                 paths.append(resolved)
                 orders.append(FolderOrder(resolved, written, RECORDS))
+            if taken is not None:
+                code = code_writes.python.with_arguments(source.text, list(words))
+                taken += [spelled(name, here)[0] for name in code_paths(
+                    code_writes.python.taken_away_code(code), here, printed_paths=printed_paths)]
             for line in calls.arguments.python_runs(source):
                 written, removed, folders = named_with_folders(line, here, deployed_code=deployed_code,
                                                                fresh_temporary=fresh_temporary,
                                                                printed_paths=printed_paths, put=put)
                 paths += [*written, *(removed if removals else ())]
                 orders += folders
+                if taken is not None:
+                    taken += removed
         elif not put and calls.arguments.writes_where_told(source):
             writes_all(words, here)
     return paths, orders
@@ -6767,6 +6794,24 @@ def holding_fresh(target: Path) -> Path:
     return Path(*target.parts[:target.parts.index(FRESH_FOLDER_NAME)])
 
 
+def code_run(command: str, cwd: str) -> tuple[bool, bool]:
+    """(whether the command runs code, whether that code writes where it does not say): code in the line, a file
+    of code, or code the guard did not read; a target that is not made of what the code holds, another language's
+    code, or a word handed to a script that holds a value the line does not show."""
+    ran = ran_scripts_with_arguments(command, cwd)
+    run_codes = {source.text for source, _ in ran}
+    inline = [(program, code) for program, code, _ in handed_code(command, cwd) if code not in run_codes]
+    unread = runs_unread_code(command, cwd)
+    unsaid = unread \
+        or any(not SHELL_CODE.fullmatch(source.program) and (
+            calls.arguments.python_writes_where_unknown(source) if source.program.startswith("python") else True)
+            for source, _ in ran) \
+        or any(code_writes.python.writes_where_unknown(code) if program.startswith("python") else True
+               for program, code in inline) \
+        or any(UNKNOWN.search(word) for source, _ in ran for word in source.arguments)
+    return bool(ran or inline or unread), unsaid
+
+
 def code_write_marks(command: str, cwd: str, areas) -> list[area_marks.AreaMark]:
     """The folders of areas that keep a word list of their own that this command may write text into,
     for the check after the call (area_after): what code writes is made when it runs, and what a copy
@@ -6789,23 +6834,13 @@ def code_write_marks(command: str, cwd: str, areas) -> list[area_marks.AreaMark]
     without `plain_guesses`)."""
     ran = ran_scripts_with_arguments(command, cwd)
     fresh = names_new_temporary_places(command, cwd)
-    run_codes = {source.text for source, _ in ran}
-    inline = [(program, code) for program, code, _ in handed_code(command, cwd) if code not in run_codes]
-    unread = runs_unread_code(command, cwd)
-    runs_code = bool(ran or inline or unread)
+    runs_code, unknown = code_run(command, cwd)
     lists = guard_places.words_folder()
     # what the code writes where the words handed to it say is a target too (`python3 fix.py <path>`)
     said = script_argument_orders(command, cwd, None, refuses=lambda path: bool(area_word_lists([path], areas)),
                                   fresh_temporary=fresh, printed_paths=False, plain_guesses=False)[0] if ran else []
     written = named_with_folders(command, cwd, fresh_temporary=fresh, printed_paths=False)[0]
     targets = [target for target in map(holding_fresh, [*written, *said]) if not guard_places.in_own_folder(target)]
-    unknown = unread \
-        or any(not SHELL_CODE.fullmatch(source.program) and (
-            calls.arguments.python_writes_where_unknown(source) if source.program.startswith("python") else True)
-            for source, _ in ran) \
-        or any(code_writes.python.writes_where_unknown(code) if program.startswith("python") else True
-               for program, code in inline) \
-        or any(UNKNOWN.search(word) for source, _ in ran for word in source.arguments)
     if not targets and not unknown:
         return []
     home = work_folder() if unknown else None
@@ -8709,6 +8744,92 @@ def written_ticket_place(tool: str, args: dict, cwd: str, written: str, areas) -
     return next((place for place in places for target in targets if ticket_places.holds(place, target)), None)
 
 
+def hand_write_guard(marks: set[str], areas, session: str) -> hand_writes.Guard:
+    """What hand_writes asks of the guard for this session."""
+    import left_outside   # only a machine whose hand writes are told keeps that record
+    home = work_folder()
+    return hand_writes.Guard(
+        working_in=areas_holding(home, areas) - {EXEMPT} if home is not None else frozenset(),
+        may_write=lambda place: may_write(place, marks, areas),
+        may_remove=lambda place: may_remove(place, marks, areas),
+        held_to_intake=lambda place: held_to_intake(place, marks, areas) is not None,
+        shut=lambda place: bool(shutting_marks(place, marks, areas)),
+        put_there=lambda place: left_outside.own(place, session))
+
+
+def hand_write_refusal(write: hand_writes.Write, marks: set[str], areas, guard: hand_writes.Guard) -> str | None:
+    """What refuses this one write of a session with marks while hand writes are told, or None."""
+    if not (why := hand_writes.why_stopped(write, marks, areas, guard)):
+        return None
+    takes = write.kind in hand_writes.TAKING_AWAY
+    return (f"area-guard: this session has read inside {', '.join(sorted(marks))}, so it cannot "
+            f"{'write or remove' if takes else 'write'} {write.path}{why} (areas: {AREAS}). Do it in another session"
+            + ("" if takes else handoff_unset_note() + openings_note(write.path, marks, areas)))
+
+
+def hand_command_refusal(command: str, cwd: str, marks: set[str], areas, session: str, boundaries: list[Path],
+                         written: list[Path], removed: list[Path]) -> str | None:
+    """hand_write_refusal for the places a Bash command writes (`written`) and takes away (`removed`). A write
+    into a handoff folder that the session may not otherwise write is refused as ever: what goes in there is
+    scanned first, which only a file tool's write can be."""
+    guard = hand_write_guard(marks, areas, session)
+    sure = set(named(command, cwd, certain=True)[0])
+    for target in distinct(written):
+        if target in boundaries:       # its key let it through, as a setting's does
+            continue
+        if handoff_of(target) and not may_write(target, marks, areas):
+            why = (f"area-guard: this session has read inside {', '.join(sorted(marks))}, so it cannot "
+                   f"write {target} (areas: {AREAS}). Do it in another session{handoff_unset_note()}")
+        else:
+            kind = hand_writes.OVERWRITE if path_checks.is_file(target, untold=True) else hand_writes.WRITE
+            why = hand_write_refusal(hand_writes.Write(target, kind, target in sure), marks, areas, guard)
+        if why:
+            return why + placed(session, "writes", command, cwd, target, marks)
+    kind = hand_writes.TRASH if TRASHES.search(command) else hand_writes.REMOVE
+    for target in distinct(removed):
+        if target not in boundaries and (why := hand_write_refusal(
+                hand_writes.Write(target, kind, False), marks, areas, guard)):
+            return why + placed(session, "removes", command, cwd, target)
+    return None
+
+
+def left_file_refusal(places: list[Path], marks: set[str], session: str) -> str | None:
+    """Why a call that names one of these files may not read it, or None: the record of files left where they do
+    not belong (left_outside) lists it, another session left it there, and this one has not read every boundary
+    that one had."""
+    import left_outside
+    for place in places:
+        path = real(place)
+        entry = left_outside.entry(path)
+        if entry is not None and not set(entry["marks"]) <= marks and not left_outside.own(path, session):
+            return (f"area-guard: {path} was put there by a tab that read another boundary, so it is not read "
+                    f"until it is fixed. Have the tab that put it there delete it or move it into its own folder "
+                    f"(a wrong entry is taken off by the guard's tab: `left_outside.py --clear {path}`)")
+    return None
+
+
+def written_places(tool: str, args: dict, cwd: str, argument_writes: list[Path]) -> list[tuple[Path | None, bool]]:
+    """(place, whether everything under it is looked at) for what a file tool or a command writes, for the check
+    after the call (hand_after); (None, True) stands for a place the call does not say."""
+    if tool in WRITES:
+        return [(real(args.get("file_path") or args.get("notebook_path") or "", cwd), False)]
+    command = args.get("command", "")
+    targets = distinct([*named(command, cwd)[0], *argument_writes])
+    said = [target for target in targets if not UNKNOWN.search(str(target))]
+    places: list[tuple[Path | None, bool]] = [
+        (target, not path_checks.is_file(target, untold=False)) for target in said]
+    if len(said) < len(targets) or code_run(command, cwd)[1]:
+        places.append((None, True))
+    return places
+
+
+def into_handoff(tool: str, args: dict, cwd: str, written: str) -> bool:
+    """Whether a call writes into a handoff folder of the session."""
+    targets = [Path(written)] if tool in WRITES else \
+        write_targets(args.get("command", ""), cwd) if tool == "Bash" else []
+    return any(map(handoff_of, targets))
+
+
 #: What a refusal of this call ends with (refusal_hints), filled by main.
 HINTS: list[str] = []
 
@@ -8823,6 +8944,10 @@ def main() -> int:
     # boundary would be readable. Its session is one run long, so nothing is kept of it (`keeps`).
     run_for_other = remote_runs.is_run_session(session)
     keeps = not run_for_other
+    mode, unread_mode = hand_writes.load_mode(HAND_WRITES)
+    if unread_mode:
+        HINTS.append(unread_mode)
+    telling = mode == hand_writes.TELL and keeps     # a run for another machine has no check after it
     if run_for_other and work_folder() is None:
         deny(remote_runs.NO_WORK_FOLDER.format(session=session))
         return 0
@@ -9012,10 +9137,13 @@ def main() -> int:
         deny(f"area-guard: an agent does not write {moved}: {OPERATORS_OWN}")
         return 0
 
-    if areas and (why := area_words_refusal(tool, args, cwd, areas)):
+    # Words are judged where they leave. While hand writes are told, only a handoff folder is such a place here.
+    judged_for_words = areas and (not telling or into_handoff(tool, args, cwd, written))
+    if judged_for_words and (why := area_words_refusal(tool, args, cwd, areas)):
         deny(why)
         return 0
-    if areas and tool in WRITES and tool != "Write" and (why := area_whole_edit_refusal(tool, args, cwd, areas)):
+    if judged_for_words and tool in WRITES and tool != "Write" \
+            and (why := area_whole_edit_refusal(tool, args, cwd, areas)):
         deny(why)
         return 0
     if areas and keeps and tool == "Bash":
@@ -9046,6 +9174,14 @@ def main() -> int:
         area = area_of(real(path), areas)
         return area if area != EXEMPT else None
 
+    argument_writes: list[Path] = []
+
+    def expect_after(marks_now: set[str]) -> None:
+        if telling and (tool in WRITES or tool == "Bash"):
+            import hand_after
+            hand_after.expect(session, event.get("tool_use_id"), written_places(tool, args, cwd, argument_writes),
+                              marks_now - {EXEMPT, NO_AREA})
+
     tabs = state.setdefault("tabs", {})
     try:
         reason = outgoing_module().check(tool, args, cwd, SEND_SCAN, frozenset(marks), private_area, tabs,
@@ -9067,6 +9203,7 @@ def main() -> int:
         if keeps:
             session_state.add(STATE, session, tabs=opened)
     if not areas:
+        expect_after(set())
         return 0
     touched: list[Path] = []
     remote: set[str] = set()
@@ -9082,9 +9219,19 @@ def main() -> int:
         def refuses(path: Path) -> bool:
             return not may_write(path, marks, areas)
 
-        argument_writes = script_argument_orders(command, cwd, None, marks, refuses=refuses)[0] if marks else []
+        taken: list[Path] = []
+        argument_writes = script_argument_orders(command, cwd, None, marks, refuses=refuses,
+                                                 taken=taken if telling else None)[0] if marks else []
         written, removed = named(command, cwd) if marks else ([], [])
-        for target in [*written, *argument_writes]:
+        if telling:
+            if marks and (why := hand_command_refusal(command, cwd, marks, areas, session, boundaries,
+                                                      [*written, *argument_writes], [*removed, *taken])):
+                deny(why)
+                return 0
+            written, removed = [], []      # judged: the two loops below are the ones of `stop`
+        else:
+            written = [*written, *argument_writes]
+        for target in written:
             # A boundary.txt that got here was let through by its key, as a setting is.
             if target not in boundaries and not may_write(target, marks, areas):
                 deny(f"area-guard: this session has read inside {', '.join(sorted(marks))}, so it cannot "
@@ -9143,12 +9290,29 @@ def main() -> int:
             if why := handoff_refusal(folder, written_text(tool, args), areas):
                 deny(f"area-guard: {target} is in a handoff folder, but what is written there may not hold "
                      f"a copy of another area's private documents: {why}")
+            else:
+                expect_after(marks)
             return 0
-        if marks and not may_write(target, marks, areas):
+        if telling:
+            kind = hand_writes.OVERWRITE if path_checks.is_file(target, untold=True) else hand_writes.WRITE
+            if marks and (why := hand_write_refusal(hand_writes.Write(target, kind, True), marks, areas,
+                                                    hand_write_guard(marks, areas, session))):
+                deny(why)
+                return 0
+        elif marks and not may_write(target, marks, areas):
             deny(f"area-guard: this session has read inside {', '.join(sorted(marks))}, so it cannot "
                  f"write {target} (areas: {AREAS}). Do it in another session{handoff_unset_note()}"
                  f"{openings_note(target, marks, areas)}")
             return 0
+
+    if telling:
+        if why := left_file_refusal(touched, marks, session):
+            deny(why)
+            return 0
+        if touched:
+            import left_outside
+            # A session takes back what it left: reading it, to move or remove it, reads nothing of that area.
+            touched = [place for place in touched if not left_outside.own(real(place), session)]
 
     calls_read = functools.cache(lambda: service_calls(tool, args, cwd, tabs))
     # Before the areas: a read handed to other groups is refused as it stands, neither narrowed nor marked.
@@ -9204,6 +9368,7 @@ def main() -> int:
         session_state.add(STATE, session, areas=read_marks | new, narrowed=searches)
     if narrowed:
         replace_input(narrowed.arguments)
+    expect_after(marks | new)
     return 0
 
 
