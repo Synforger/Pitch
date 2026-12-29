@@ -3,8 +3,11 @@
 For each Claude Code config folder, the hook command its settings register is handed a call the guard refuses on
 every machine (a Write into the folder of the guard's marks: the hook is only asked, nothing is written), with the
 `env` of those settings, and must refuse it in the guard's own words: a guard that broke refuses too, but says so.
-The command registered for after a call is handed one made-up call as well, and must run to its end: it keeps what
-it looks at in a marks folder thrown away with the probe, so nothing of a real session is taken for seen.
+The command registered for after a call is handed two made-up calls as well, each with a marks folder thrown away
+with the probe, so nothing of a real session is taken for seen. With the settings of the machine it must run to its
+end and say of nothing that it could not look. With a made-up setup (a boundary, its list of one word, a file
+holding it) it must tell of that file, as `hand-writes.txt` of the machine has it: a check that catches its own
+errors ends well all the same.
 Nothing of the code under check is loaded here but the table of places. Beside that: the operator's switch, the
 deployed clone's code against origin/develop, and what doctor.sh finds (the hooks' registration, git's
 core.hooksPath). A clone that is only behind origin/develop, with no change of its own in the guard, is what every
@@ -41,6 +44,14 @@ HOOK_TIMEOUT_S = 60
 #: The hook that looks after a call, as every settings file names it, and the events it is registered for.
 AFTER_HOOK = ".git-hooks/agent-hooks/claude-code/handed.py"
 AFTER_EVENTS = ("PostToolUse", "PostToolUseFailure")
+#: The made-up boundary of the after-call probe, and the one word of its list.
+PROBE_AREA = "probe"
+PROBE_WORD = "zz-guard-alive-probe"
+#: How long before it is asked the made-up call is said to have begun, so that the file laid out for it counts
+#: as written during it, however late the hook starts.
+PROBE_CALL_MS = 60_000
+#: What the after-call check says, ending well, when a look of its own broke or was not made.
+NOT_LOOKED = ("files this call changed could not be looked at", "could not be checked", "not known to be clean")
 #: How long a clone may be behind: its update runs every 10 minutes, and six rounds that took nothing are no lag.
 BEHIND_GRACE_S = 3600
 DOCTOR_TIMEOUT_S = 300
@@ -104,21 +115,77 @@ def probe(command: str, environment: dict[str, str], folder: str) -> str | None:
     return f"the hook let the probe call through (exit {said.returncode})"
 
 
-def probe_after(command: str, event_name: str, environment: dict[str, str], folder: str) -> str | None:
-    """Hand a made-up finished call to one after-call command. None when it runs to its end, else what it did."""
-    event = {"session_id": PROBE_SESSION, "hook_event_name": event_name, "transcript_path": None, "cwd": folder,
+def after_call(command: str, event_name: str, environment: dict[str, str], cwd: str) -> tuple[str | None, str]:
+    """Hand a made-up finished call in `cwd` to one after-call command: (what is cut about how it ran, or None;
+    what it told the agent)."""
+    event = {"session_id": PROBE_SESSION, "hook_event_name": event_name, "transcript_path": None, "cwd": cwd,
              "tool_name": "Bash", "tool_input": {"command": "true"}, "tool_response": {},
-             "tool_use_id": PROBE_SESSION, "duration_ms": 0}
-    # What the check keeps of a call (what it has judged, what it holds back) must not come from a probe.
-    with tempfile.TemporaryDirectory() as marks:
-        apart = {name: value for name, value in environment.items() if name != "GUARD_WORK_FOLDER"}
-        said = run_hook(command, event, {**apart, "AREA_GUARD_STATE": marks}, folder)
-    if said is None:
-        return f"the after-call hook did not answer in {HOOK_TIMEOUT_S} s"
+             "tool_use_id": PROBE_SESSION, "duration_ms": PROBE_CALL_MS}
+    if (said := run_hook(command, event, environment, cwd)) is None:
+        return f"the after-call hook did not answer in {HOOK_TIMEOUT_S} s", ""
     if said.returncode:
         last = (said.stderr.strip().splitlines() or ["it said nothing"])[-1]
-        return f"the after-call hook did not run to its end (exit {said.returncode}): {last[:SHOWN]}"
-    return None
+        return f"the after-call hook did not run to its end (exit {said.returncode}): {last[:SHOWN]}", ""
+    try:
+        reply = json.loads(said.stdout)
+        told = str(reply.get("reason") or reply["hookSpecificOutput"]["additionalContext"])
+    except (ValueError, KeyError, TypeError, AttributeError):
+        told = ""
+    if broke := next((line for line in told.splitlines() if any(words in line for words in NOT_LOOKED)), None):
+        return f"the after-call hook could not look: {broke.strip()[:SHOWN]}", told
+    return None, told
+
+
+def writes_are_told(environment: dict[str, str]) -> bool:
+    """Whether `hand-writes.txt` of the settings these variables lead to says `tell`."""
+    said = subprocess.run([sys.executable, str(GUARD_ROOT / "_common/guard_places.py"), "hand-writes.txt"],
+                          env=environment, capture_output=True, text=True, check=False)
+    try:
+        lines = Path(said.stdout.strip()).read_text(encoding="utf-8").splitlines()
+    except (OSError, UnicodeDecodeError):
+        return False
+    return [line.strip() for line in lines if line.strip() and not line.strip().startswith("#")] == ["tell"]
+
+
+def lay_out_probe(folder: Path, tell: bool) -> tuple[dict[str, str], Path]:
+    """Make a setup of the guard under `folder`: one boundary, its list of one word, a `file:` line naming the
+    boundary's folder, and a file there that holds the word. Returns the variables that lead the hook to it, and
+    the file."""
+    config, words, area = folder / "config", folder / "words", folder / "area"
+    for each in (config, words, area):
+        each.mkdir(parents=True)
+    (config / "areas.txt").write_text(f"{PROBE_AREA} {area}\n", encoding="utf-8")
+    (config / "destinations.txt").write_text(f"file:{area}/* outside\n", encoding="utf-8")
+    (config / "hand-writes.txt").write_text("tell\n" if tell else "stop\n", encoding="utf-8")
+    for name in ("master", PROBE_AREA):
+        (words / f"{name}.txt").write_text(f"{PROBE_WORD}\n", encoding="utf-8")
+    file = area / "probe.md"
+    file.write_text(f"{PROBE_WORD}\n", encoding="utf-8")
+    variables = {"GUARD_CONFIG_DIR": str(config), "ANON_TRUTH_PATH": str(words / "master.txt"),
+                 "AREA_GUARD_STATE": str(folder / "marks"), "GUARD_CORPUS_CACHE": str(folder / "corpus")}
+    return variables, file
+
+
+def probe_after(command: str, event_name: str, environment: dict[str, str], folder: str) -> str | None:
+    """Ask one after-call command about a call with this machine's settings and about one in a made-up setup.
+    None when it looks in both, else what it did."""
+    apart = {name: value for name, value in environment.items() if name != "GUARD_WORK_FOLDER"}
+    tell = writes_are_told(apart)
+    with tempfile.TemporaryDirectory(dir=folder) as made:
+        here = Path(made).resolve()
+        (here / "own").mkdir()
+        (here / "own/probe.md").write_text("probe\n", encoding="utf-8")
+        # What the check keeps of a call (what it has judged, what it holds back) must not come from a probe.
+        fault, _ = after_call(command, event_name, {**apart, "AREA_GUARD_STATE": str(here / "marks")},
+                              str(here / "own"))
+        if fault:
+            return fault
+        variables, file = lay_out_probe(here / "made", tell)
+        fault, told = after_call(command, event_name, {**apart, **variables}, str(file.parent))
+        notice = f"[names] {file}" if tell else f"not sent to file:{file}"
+        if fault or notice in told:
+            return fault
+        return f"the after-call hook did not tell of the probe's file: {' '.join(told.split())[:SHOWN] or 'it said nothing'}"
 
 
 def after_faults(commands: dict[str, list[str]], environment: dict[str, str], folder: str) -> list[str]:
