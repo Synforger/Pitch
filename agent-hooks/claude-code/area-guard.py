@@ -3210,6 +3210,25 @@ def ran_scripts(command: str, cwd: str, depth: int = 0, *, fed_only: bool = Fals
             for source, here in ran_scripts_with_arguments(command, cwd, depth, fed_only=fed_only)]
 
 
+def words_after_substitutions(steps: list[Step]) -> frozenset[int]:
+    """The places among the commands of a line where the words go on past the `)` of a `<( … )` or `>( … )`: they are
+    words of the command that holds it, though the line as written is cut there. None where the line was not read
+    a second time with the substitution in its word (substitution_words), which is where such words are read."""
+    if not any(word.startswith(("<(", ">(")) and word.endswith(")") for words, _, _, _ in steps for word in words):
+        return frozenset()
+    found: list[int] = []
+    opened: list[bool] = []         # of each bracket still open, whether a process substitution opened it
+    for at, (words, _, _, ended_by) in enumerate(steps):
+        for word in words:
+            if re.fullmatch(r"[<>]\(+", word):
+                opened += [True, *[False] * (len(word) - 2)]
+        if ended_by == "(":
+            opened.append(False)
+        elif ended_by == ")" and opened and opened.pop():
+            found.append(at + 1)
+    return frozenset(found)
+
+
 #: A file of code a command runs, as ran_scripts_with_arguments gives it: (the code read -- the program it is
 #: read as, its text, the words it is handed, the file it was read from, None for code read from several --
 #: and the folder it runs in).
@@ -3227,8 +3246,10 @@ def ran_scripts_with_arguments(command: str, cwd: str, depth: int = 0, *,
     steps = read_steps(line, written=written)
     found: list[Ran] = []
     standing = Standing(cwd, line=line)
+    gone_on = words_after_substitutions(steps)
     for index, (words, redirects, _, ended_by) in enumerate(steps):
-        rest, lines, nested = program_words(words)
+        arguments = index in gone_on and words[:1] != [] and not words[0].startswith(("<", ">"))
+        rest, lines, nested = program_words([] if arguments else words)
         places = standing.of_call(words)
         for code in [*lines, *map(shlex.join, nested)] if depth < NESTED else []:
             for here in places:
