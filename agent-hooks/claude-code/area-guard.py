@@ -4986,8 +4986,7 @@ def walked_reads(command: str, cwd: str) -> WalkedReads:
     files: what each glob that goes down into no folder matches, as a glob a command names does
     (glob_paths); one that matches more than are looked at is given besides. The folder the
     code runs in, walked by itself, is left out for the committed code of an agent's own tools
-    (agent_tooling), and a folder such code is handed is read under the folders its walks are named
-    after alone, where the code spells them all (code_walks). Where what the code walks is not all told, the folders a glob matches count as
+    (agent_tooling). Where what the code walks is not all told, the folders a glob matches count as
     folders it names, as named_folders are."""
     folders: list[Path] = []
     files: list[Path] = []
@@ -4999,10 +4998,6 @@ def walked_reads(command: str, cwd: str) -> WalkedReads:
         overflowing_before = len(overflowing)
         handed = [name for word in words for name in (word, word.partition("=")[2])]
         walked = [folder for folder in walk.folders if not left_out(folder, source)]
-        if walk.ends and source is not None \
-                and agent_tooling.is_committed_script(*source, guard_places.agents_folder()):
-            # Such a script goes down into folders of the names its code spells alone, under what it is handed.
-            handed = [os.path.join(name, end) for name in handed if name for end in walk.ends]
         # `os.path.isdir` takes a word too long to be a name for no folder, where `Path.is_dir` raises.
         folders += [real(name, here) for name in [*walked, *handed]
                     if name and os.path.isdir(os.path.join(here, os.path.expanduser(name)))]

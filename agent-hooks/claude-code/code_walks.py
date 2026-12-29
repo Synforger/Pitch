@@ -18,10 +18,6 @@ composed, or a walking call is handed on without being called, what the code wal
 and the caller judges by every folder the code names as well. What such a call is pointed at when
 composed widely (path_values) is given besides.
 
-The names the folders of the walking calls end in are given too, where the code spells every one of them
-(`root / "plans"` under a root it is handed) and starts no program: a walk of such code goes down into
-folders of those names alone, whatever folder it is handed.
-
 The code is read as a syntax tree, so an imported name is the call it stands for (`from os import
 walk`) and another module's function of the same name is not (`ast.walk`). Code that does not parse
 is read by the names it calls. Nothing here touches a file.
@@ -96,8 +92,6 @@ def _folder_argument(function: str) -> tuple[int, str, str | None] | None:
 
 
 GLOB_CHARACTER = re.compile(r"[*?\[]")
-#: The calls that start a program, which may read any folder the code was handed.
-STARTS_PROGRAM = re.compile(r"(subprocess\.|os\.(system|popen|exec|spawn|posix_spawn))")
 #: A call in code that does not parse: the dot of a method, and the name as it stands.
 CALLED = re.compile(r"(\.?)\b([A-Za-z_][\w.]*)\s*\(")
 RECURSIVE_GLOB = re.compile(r"\brecursive\s*=\s*True\b|\*\*[/'\"]")
@@ -108,14 +102,12 @@ HOLDS_HOME = re.compile(r"""\bexpanduser\b|\bexpandvars\b|\.home\s*\(|\bHOME\b|[
 class Walk(NamedTuple):
     """What code walks, as far as it can be composed (a relative path is read from the folder the code
     runs in): the folders it reads every file under, the patterns of the globs that go down into none,
-    whether those are all there is, whether a call of it reads through the symlinks below them, and the
-    names every folder a walking call of it is pointed at ends in (none where one of them is not told)."""
+    whether those are all there is, and whether a call of it reads through the symlinks below them."""
 
     folders: tuple[str, ...]
     patterns: tuple[str, ...]
     complete: bool
     follows: bool = False
-    ends: tuple[str, ...] = ()
 
 
 class Pointed(NamedTuple):
@@ -128,9 +120,8 @@ class Pointed(NamedTuple):
 
 @text_reads.kept("walk_of",
                  encode=lambda walk: None if walk is None else [list(walk.folders), list(walk.patterns), walk.complete,
-                                                                walk.follows, list(walk.ends)],
-                 decode=lambda kept: None if kept is None else
-                 Walk(tuple(kept[0]), tuple(kept[1]), kept[2], kept[3], tuple(kept[4])))
+                                                                walk.follows],
+                 decode=lambda kept: None if kept is None else Walk(tuple(kept[0]), tuple(kept[1]), kept[2], kept[3]))
 def walk_of(code: str) -> Walk | None:
     """What the code walks (see the module's docstring), or None when it walks nothing."""
     tree = _parsed(code)
@@ -175,8 +166,6 @@ def walk_of(code: str) -> Walk | None:
     complete = True
     pointed = 0
     follows = False
-    ends: set[str] = set()
-    ends_told = not any(STARTS_PROGRAM.match(name) for name in functions)
     widely: path_values.PathValues | None = None
     for node, function, method in named:
         if not (function in walking or method in walking_methods):
@@ -184,7 +173,6 @@ def walk_of(code: str) -> Walk | None:
         call = called.get(id(node))
         if call is None:
             complete = False          # handed on as a value: what it is pointed at is not in the code
-            ends_told = False
             continue
         if function in _globs() and not every_level and not _recurses(call):
             continue                  # a glob that gives names, in code whose other glob goes down
@@ -196,40 +184,12 @@ def walk_of(code: str) -> Walk | None:
             found = Pointed(found.folders | more.folders, found.patterns | more.patterns, complete=False)
         pointed += 1
         follows = follows or _goes_through_links(call, function, method, values)
-        ended = _ends_of(call, function, method, values)
-        ends_told = ends_told and ended is not None
-        ends |= ended or set()
         folders += sorted(found.folders)
         patterns += sorted(found.patterns)
         complete = complete and found.complete
     if functions & MOVING:
         complete = complete and all(os.path.isabs(path) for path in [*folders, *patterns])
-    return Walk(tuple(dict.fromkeys(folders)), tuple(dict.fromkeys(patterns)), complete and pointed > 0, follows,
-                tuple(sorted(ends)) if ends_told else ())
-
-
-def _ends_of(call: ast.Call, function: str | None, method: str | None,
-             values: path_values.PathValues) -> frozenset[str] | None:
-    """The names the folder a walking call is pointed at ends in, or None when the code does not spell them."""
-    if function is not None:
-        found = _folder_argument(function)
-        if found is None:
-            return None               # a glob, an archive: what it goes down into is not one argument
-        at, keyword, _ = found
-        folder = call.args[at] if len(call.args) > at else \
-            next((k.value for k in call.keywords if k.arg == keyword), None)
-    else:
-        through_class = values.dotted(call.func) is not None
-        if through_class and not call.args:
-            return None
-        folder = call.args[0] if through_class else call.func.value
-        # A pattern that is not spelled, or that leads out of the folder, goes down elsewhere.
-        if method in ("glob", "rglob"):
-            pattern = call.args[1 if through_class else 0:][:1]
-            spelled = pattern[0].value if pattern and isinstance(pattern[0], ast.Constant) else None
-            if not isinstance(spelled, str) or spelled.startswith("/") or ".." in spelled.split("/"):
-                return None
-    return None if folder is None else values.last_names(folder)
+    return Walk(tuple(dict.fromkeys(folders)), tuple(dict.fromkeys(patterns)), complete and pointed > 0, follows)
 
 
 def _goes_through_links(call: ast.Call, function: str | None, method: str | None,
