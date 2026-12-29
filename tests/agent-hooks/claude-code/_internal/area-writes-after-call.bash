@@ -2,6 +2,9 @@
 # company area, a tool folder with the scripts the calls run, and the helpers that play the entry guard before a call and the
 # check after it. A test file's own `setup` calls after_call_setup.
 
+# shellcheck source=call-start.bash
+source "${GUARD_ROOT}/tests/agent-hooks/claude-code/_internal/call-start.bash"
+
 HOOK="${GUARD_ROOT}/agent-hooks/claude-code/area-guard.py"
 AFTER="${GUARD_ROOT}/agent-hooks/claude-code/handed.py"
 
@@ -117,6 +120,7 @@ after() {
     event="$(jq -n --arg id "${1:-toolu_1}" --argjson d "${2:-1000}" --arg s "${SESSION:-s1}" \
         '{session_id: $s, tool_name: "Bash", tool_input: {command: "x"}, tool_response: {},
           tool_use_id: $id, cwd: "/", hook_event_name: "PostToolUse", duration_ms: $d}')"
+    keep_start "${SESSION:-s1}" "${1:-toolu_1}"
     sleep "${HOOK_START_DELAY_S:-0}"
     run python3 "${AFTER}" <<< "${event}"
 }
@@ -152,6 +156,7 @@ tool_after() {
     event="$(jq -n --arg t "$1" --arg k "${key}" --arg f "$2" --arg e "${3:-PostToolUse}" --arg s "${SESSION:-s1}" \
         '{session_id: $s, tool_name: $t, tool_input: {($k): $f}, tool_response: {},
           tool_use_id: "toolu_tool", cwd: "/", hook_event_name: $e, duration_ms: 100}')"
+    keep_start "${SESSION:-s1}" toolu_tool
     run python3 "${AFTER}" <<< "${event}"
 }
 # ran <command> — what the call does: the command, in the tool folder.

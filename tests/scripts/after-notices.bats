@@ -334,8 +334,9 @@ PY
 import json, sys
 from pathlib import Path
 sys.path[:0] = [str(Path(__file__).resolve().parent), str(Path(__file__).resolve().parents[2] / "_common")]
-import area_marks, guard_places
+import area_marks, guard_places, settings_watch
 event = json.load(sys.stdin)
+settings_watch.started(event)
 path = event["tool_input"]["file_path"]
 if "/org/" in path:
     folder = path[:path.index("/org/") + 4]

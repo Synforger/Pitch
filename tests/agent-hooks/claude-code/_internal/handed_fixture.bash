@@ -5,6 +5,8 @@
 
 # shellcheck source=verdicts.bash
 source "${GUARD_ROOT}/tests/agent-hooks/claude-code/_internal/verdicts.bash"
+# shellcheck source=call-start.bash
+source "${GUARD_ROOT}/tests/agent-hooks/claude-code/_internal/call-start.bash"
 
 HOOK="${GUARD_ROOT}/agent-hooks/claude-code/area-guard.py"
 AFTER="${GUARD_ROOT}/agent-hooks/claude-code/handed.py"
@@ -59,6 +61,7 @@ after() {
     event="$(jq -n --argjson d "${1:-1000}" --arg s "${2:-s1}" \
         '{session_id: $s, tool_name: "Bash", tool_input: {command: "make"}, tool_response: {},
           tool_use_id: "toolu_1", cwd: "/", hook_event_name: "PostToolUse", duration_ms: $d}')"
+    keep_start "${2:-s1}"
     run python3 "${AFTER}" <<< "${event}"
 }
 

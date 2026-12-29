@@ -9,6 +9,7 @@
 
 load ../../_internal/helpers
 load _internal/verdicts
+load _internal/call-start
 
 HOOK="${GUARD_ROOT}/agent-hooks/claude-code/area-guard.py"
 AFTER="${GUARD_ROOT}/agent-hooks/claude-code/handed.py"
@@ -76,6 +77,7 @@ after() {
     local event
     event="$(jq -n --arg s "$1" '{session_id: $s, tool_name: "Bash", tool_input: {command: "make"}, tool_response: {},
         tool_use_id: "toolu_1", cwd: "/", hook_event_name: "PostToolUse", duration_ms: 1000}')"
+    keep_start "$1"
     run python3 "${AFTER}" <<< "${event}"
 }
 reported() { [ "${status}" -eq 0 ] && [[ "${output}" == *'"decision": "block"'* ]]; }
