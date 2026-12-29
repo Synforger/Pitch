@@ -7,7 +7,8 @@ other byte stays where it was.
 
 Only one that cannot hide a key is blanked: the value behind it is shorter than any key gitleaks'
 rule for keys with no shape of their own takes. A longer value is shown as it stands, and so is a name
-that ends in `=` with nothing after it, which may be a key in base32."""
+that ends in `=` with nothing after it, which may be a key in base32. The two stand on one line: a key in
+base32 at the end of a line is no empty assignment, whatever the next line sets."""
 
 from __future__ import annotations
 
@@ -16,7 +17,7 @@ import re
 # generic-api-key of gitleaks takes a value of 10 characters or more.
 SHORTEST_KEY_CHARACTERS = 10
 _NAME = rb"[A-Z_][A-Z0-9_]*="
-EMPTY = re.compile(rb"(?<![\w.$-])" + _NAME + rb"(?:\"\"|'')?(?=\s+" + _NAME
+EMPTY = re.compile(rb"(?<![\w.$-])" + _NAME + rb"(?:\"\"|'')?(?=[ \t]+" + _NAME
                    + rb"[^\s=]\S{0,%d}(?:\s|\Z))" % (SHORTEST_KEY_CHARACTERS - 2))
 
 

@@ -77,6 +77,15 @@ PY
     done
 }
 
+@test "secret-scan: a key in base32 at the end of a line is told, though the next line sets a short value" {
+    local key
+    key="$(python3 -c 'import random; print("".join(random.Random(9).choices("ABCDEFGHIJKLMNOPQRSTUVWXYZ234567", k=31)))')="
+    printf 'JWT_SECRET=%s\nMODE=dev\n' "${key}" > settings.env
+    run python3 "${SCAN}" settings.env
+    [ "$status" -eq 1 ]
+    [[ "${output}" == settings.env:1:\ * ]]
+}
+
 @test "secret-scan: a config, an ignore file, a comment and the environment of the folder turn nothing off" {
     printf '[extend]\nuseDefault = true\n[allowlist]\nregexes = [".*"]\npaths = [".*"]\n' > .gitleaks.toml
     printf 'token = "%s" # gitleaks:allow\n' "${FAKE_KEY}" > keys.txt
