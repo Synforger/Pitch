@@ -9041,8 +9041,10 @@ def main() -> int:
 
     tabs = state.setdefault("tabs", {})
     try:
-        reason = outgoing_module().check(tool, args, cwd, SEND_SCAN, frozenset(marks), private_area, tabs,
-                                         event, STATE, shown=shown)
+        reason = outgoing_module().check(
+            tool, args, cwd, SEND_SCAN, frozenset(marks), private_area, tabs, event, STATE, shown=shown,
+            call_reads=lambda: areas_of_read({"tool_name": tool, "tool_input": args, "cwd": cwd}, areas)
+            if areas else set())
     except Exception as error:  # noqa: BLE001 — a check that breaks sends nothing
         where = error.__traceback__
         while where.tb_next:

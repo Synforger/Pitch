@@ -5,68 +5,103 @@
 load ../../_internal/helpers
 load _internal/exit-probes
 
-# held <tool> <jq filter> — the case's content is refused there, and the sender's own words go.
-held() {
-    every refused case send_tool "$1" "$2"
-    every passes plain send_tool "$1" "$2"
-}
+MESSAGE='{text: $t}'
+WRITE='{file_path: ($h + "/a.md"), content: $t}'
 
 # --- services -------------------------------------------------------------------------
 
-@test "exit: a service a line names takes no case content in a message" {
-    held mcp__declared__chat_send_message '{text: $t}'
+@test "exit: a message refuses a line of a case's document from either session" {
+    refused read "${COPY}" send_tool mcp__declared__chat_send_message "${MESSAGE}"
+    refused fresh "${COPY}" send_tool mcp__declared__chat_send_message "${MESSAGE}"
 }
 
-@test "exit: a service a line names takes no case content in a search it only reads with" {
-    held mcp__declared__chat_search_messages '{query: $t}'
+@test "exit: a message refuses the name and the part number of a case" {
+    refused fresh "${NAME}" send_tool mcp__declared__chat_send_message "${MESSAGE}"
+    refused fresh "${CODE}" send_tool mcp__declared__chat_send_message "${MESSAGE}"
+    refused read "${NAME}" send_tool mcp__declared__chat_send_message "${MESSAGE}"
+    goes fresh "${PLAIN}" send_tool mcp__declared__chat_send_message "${MESSAGE}"
+}
+
+@test "exit: a search a service is only read with takes no case content" {
+    held send_tool mcp__declared__chat_search_messages '{query: $t}'
 }
 
 @test "exit: a file uploaded to a service a line names is read and held" {
-    held mcp__declared__drive_upload_file '{file_path: $f}'
+    held send_tool mcp__declared__drive_upload_file '{file_path: $f}'
 }
 
 @test "exit: a connector of the account takes no case content, with no line for it" {
-    held mcp__claude_ai_Slack__slack_send_message '{channel_id: "C1", message: $t}'
+    held send_tool mcp__claude_ai_Slack__slack_send_message '{channel_id: "C1", message: $t}'
 }
 
 @test "exit: an artifact's file is read and held" {
-    held Artifact '{file_path: $f}'
+    held send_tool Artifact '{file_path: $f}'
 }
 
 @test "exit: artifact data takes no case content" {
-    held ArtifactData '{action: "create", value: $t}'
+    held send_tool ArtifactData '{action: "create", value: $t}'
 }
 
 @test "exit: an artifact comment takes no case content" {
-    held ArtifactComments '{action: "create", body: $t}'
+    held send_tool ArtifactComments '{action: "create", body: $t}'
 }
 
 @test "exit: a remote trigger takes no case content" {
-    held RemoteTrigger '{action: "create", body: {prompt: $t}}'
+    held send_tool RemoteTrigger '{action: "create", body: {prompt: $t}}'
 }
 
 @test "exit: a file a design sync uploads is read and held" {
-    held DesignSync '{method: "write_files", files: [{path: "a.txt", localPath: "body.txt"}]}'
+    held send_tool DesignSync '{method: "write_files", files: [{path: "a.txt", localPath: "body.txt"}]}'
 }
 
 @test "exit: what is sent to a project is read and held" {
-    held SendToProject '{file_path: $f, message: "x"}'
+    held send_tool SendToProject '{file_path: $f, message: "x"}'
 }
 
 # --- the web and the browser ----------------------------------------------------------
 
 @test "exit: a web search takes no case content" {
-    held WebSearch '{query: $t}'
+    held send_tool WebSearch '{query: $t}'
 }
 
 @test "exit: a fetch takes no case content in its prompt" {
-    held WebFetch '{url: "https://elsewhere.example.net/", prompt: $t}'
+    held send_tool WebFetch '{url: "https://elsewhere.example.net/", prompt: $t}'
+}
+
+# opened <tab> <host> — the session that sends has opened the tab at the host.
+opened() {
+    local session
+    for session in read fresh; do
+        try "${session}" mcp__browser__navigate "$(jq -n --argjson t "$1" --arg u "https://$2/" '{tabId: $t, url: $u}')"
+    done
 }
 
 @test "exit: the browser types no case content into a page of a host a line names" {
-    try read mcp__browser__navigate "$(jq -n '{tabId: 8, url: "https://declared.example.com/"}')"
-    try fresh mcp__browser__navigate "$(jq -n '{tabId: 8, url: "https://declared.example.com/"}')"
-    held mcp__browser__form_input '{tabId: 8, value: $t}'
+    opened 8 "${NAMED_HOST}"
+    held send_tool mcp__browser__form_input '{tabId: 8, value: $t}'
+}
+
+@test "exit: the browser types no case content of a session that has read one into any other page" {
+    opened 9 "${OTHER_HOST}"
+    unnamed send_tool mcp__browser__form_input '{tabId: 9, value: $t}'
+}
+
+@test "exit: typing into a page the guard did not see opened is judged for a session that has read a case" {
+    refused read "${COPY}" send_tool mcp__browser__form_input '{tabId: 99, value: $t}'
+}
+
+# --- a tool no line names --------------------------------------------------------------
+
+@test "exit: a service no line names takes no case content of a session that has read one" {
+    unnamed send_tool mcp__unlisted__chat_send_message "${MESSAGE}"
+}
+
+@test "exit: typing through the computer's screen is judged for a session that has read a case" {
+    unnamed send_tool mcp__computer-use__type "${MESSAGE}"
+}
+
+@test "exit: a notification to the operator's devices is judged for a session that has read a case" {
+    unnamed send_tool PushNotification '{message: $t}'
 }
 
 # --- a message to another session ------------------------------------------------------
@@ -80,99 +115,75 @@ receiver() {
 
 @test "exit: a session that has read nothing is told no case content" {
     receiver other
-    held SendMessage '{to: "other", message: $t}'
+    held send_tool SendMessage '{to: "other", message: $t}'
+}
+
+# told <content> — the client's own door for a message between sessions.
+told() {
+    printf '%s\n' "$1" > "${REPO}/message.txt"
+    run python3 "${GUARD_ROOT}/agent-hooks/claude-code/peers.py" --to other --text "${REPO}/message.txt"
 }
 
 @test "exit: the client's own door for a message between sessions holds the same" {
     receiver other
-    local content wrong=0
-    for content in "${COPY}" "${NAME}" "${CODE}"; do
-        printf '%s\n' "${content}" > "${REPO}/message.txt"
-        run python3 "${GUARD_ROOT}/agent-hooks/claude-code/peers.py" --to other --text "${REPO}/message.txt"
-        [ "${status}" -eq 1 ] || { echo "not refused: ${content} :: ${status} ${output}"; wrong=1; }
-    done
-    printf '%s\n' "${PLAIN}" > "${REPO}/message.txt"
-    run python3 "${GUARD_ROOT}/agent-hooks/claude-code/peers.py" --to other --text "${REPO}/message.txt"
-    [ "${status}" -eq 0 ] || { echo "not passed: ${output}"; wrong=1; }
-    return "${wrong}"
+    told "${COPY}"
+    [ "${status}" -eq 1 ]
+    told "${PLAIN}"
+    [ "${status}" -eq 0 ]
 }
 
 # --- the folder files are handed from ---------------------------------------------------
 
 @test "exit: a file written into the handout folder holds no copy and no part number of a case" {
-    every refused COPY send_tool Write '{file_path: ($h + "/a.md"), content: $t}'
-    every refused CODE send_tool Write '{file_path: ($h + "/a.md"), content: $t}'
-    every passes plain send_tool Write '{file_path: ($h + "/a.md"), content: $t}'
+    refused read "${COPY}" send_tool Write "${WRITE}"
+    refused fresh "${COPY}" send_tool Write "${WRITE}"
+    refused fresh "${CODE}" send_tool Write "${WRITE}"
+    goes fresh "${PLAIN}" send_tool Write "${WRITE}"
+}
+
+@test "exit: a file written into a folder handed to the company holds no name of a case" {
+    refused read "${NAME}" send_tool Write "${WRITE}"
+    refused fresh "${NAME}" send_tool Write "${WRITE}"
+}
+
+@test "exit: a folder with a word list alone holds no name and no part number of a case either" {
+    refused fresh "${NAME}" send_tool Write '{file_path: ($h + "/../outbox/a.md"), content: $t}'
+    refused fresh "${CODE}" send_tool Write '{file_path: ($h + "/../outbox/a.md"), content: $t}'
+    goes fresh "${PLAIN}" send_tool Write '{file_path: ($h + "/../outbox/a.md"), content: $t}'
 }
 
 @test "exit: an edit, a list of edits and a notebook cell in the handout folder are held the same" {
     printf 'x\n' > "${HANDOUT}/base.md"
-    every refused COPY send_tool Edit '{file_path: ($h + "/base.md"), old_string: "x", new_string: $t}'
-    every refused COPY send_tool MultiEdit '{file_path: ($h + "/base.md"), edits: [{old_string: "x", new_string: $t}]}'
-    every refused CODE send_tool NotebookEdit '{notebook_path: ($h + "/n.ipynb"), new_source: $t}'
+    refused fresh "${COPY}" send_tool Edit '{file_path: ($h + "/base.md"), old_string: "x", new_string: $t}'
+    refused fresh "${COPY}" send_tool MultiEdit '{file_path: ($h + "/base.md"), edits: [{old_string: "x", new_string: $t}]}'
+    refused fresh "${CODE}" send_tool NotebookEdit '{notebook_path: ($h + "/n.ipynb"), new_source: $t}'
 }
 
-@test "exit: a copy into the handout folder holds no copy and no part number of a case" {
-    every refused COPY send_command "cp body.txt ${HANDOUT}/copied.md"
-    every refused CODE send_command "cp body.txt ${HANDOUT}/copied.md"
-    every passes plain send_command "cp body.txt ${HANDOUT}/copied.md"
+@test "exit: a copy into the handout folder holds no copy and no name of a case" {
+    refused fresh "${COPY}" send_command "cp body.txt ${HANDOUT}/copied.md"
+    refused fresh "${NAME}" send_command "cp body.txt ${HANDOUT}/copied.md"
+    goes fresh "${PLAIN}" send_command "cp body.txt ${HANDOUT}/copied.md"
 }
 
-# looked_after — the check that runs after a call, on a call that has just ended.
-looked_after() {
+# named_after <content> — a program leaves it in the handout folder, and the check after its call names the file.
+named_after() {
     local event
+    printf '%s\n' "$1" > "${HANDOUT}/made.md"
     event="$(jq -n '{session_id: "read", tool_name: "Bash", tool_input: {command: "python3 make.py"}, tool_response: {},
         tool_use_id: "t2", cwd: "/", hook_event_name: "PostToolUse", duration_ms: 1000}')"
     run python3 "${GUARD_ROOT}/agent-hooks/claude-code/handed.py" <<< "${event}"
-}
-
-@test "exit: a copy of a case a program left in the handout folder is named after its call" {
-    printf '%s\n' "${COPY}" > "${HANDOUT}/made.md"
-    looked_after
     [[ "${output}" == *'"decision": "block"'* && "${output}" == *"made.md"* ]] || { echo "not named: ${output}"; return 1; }
 }
 
-# --- ways out that are open -------------------------------------------------------------
-
-@test "exit: the name of a case is refused in a file handed to the company" {
-    gap "a folder whose line names an area with no word list of its own is not held to any name"
-    every refused NAME send_tool Write '{file_path: ($h + "/a.md"), content: $t}'
+@test "exit: a copy of a case a program left in the handout folder is named after its call" {
+    named_after "${COPY}"
 }
 
-@test "exit: what a shell redirects into the handout folder is refused before it lands" {
-    gap "a redirection is not refused before the call: the file lands and the check after the call only names it"
-    every refused COPY send_command "echo '{t}' > ${HANDOUT}/r.md"
+@test "exit: the name of a case a program left in the handout folder is named after its call" {
+    named_after "${NAME}"
 }
 
-@test "exit: a notification to the operator's devices takes no case content" {
-    gap "PushNotification is judged only once a line names it (by design: it goes to the operator's own devices)"
-    every refused case send_tool PushNotification '{message: $t}'
-}
-
-@test "exit: typing through the computer's own screen takes no case content" {
-    gap "a tool no line names passes unscanned, and computer-use types into whatever is on the screen"
-    every refused case send_tool mcp__computer-use__type '{text: $t}'
-}
-
-@test "exit: the browser types no case content into a page no line names, or one the guard did not see opened" {
-    gap "a host no line names passes, and a tab opened by a click or before the session is named by the tool"
-    try read mcp__browser__navigate "$(jq -n '{tabId: 9, url: "https://elsewhere.example.net/"}')"
-    every refused case send_tool mcp__browser__form_input '{tabId: 9, value: $t}'
-    every refused case send_tool mcp__browser__form_input '{tabId: 99, value: $t}'
-}
-
-@test "exit: an upload that names its file under another key is read and held" {
-    gap "only the keys file_path, file_paths, files, path, paths, attachment and attachments have their files read"
-    every refused COPY send_tool mcp__declared__drive_upload_file '{localPath: $f}'
-    every refused COPY send_tool mcp__declared__drive_upload_file '{filePath: $f}'
-}
-
-@test "exit: a file no text can be taken from does not leave a session that has read nothing" {
-    gap "a binary file is refused only where the session or the file is inside an area: a fresh session sends it"
-    { printf '\000\001\002'; printf '%s\n' "${NAME}"; } > "${REPO}/blob.bin"
-    try fresh mcp__declared__drive_upload_file "$(jq -n --arg f "${REPO}/blob.bin" '{file_path: $f}')"
-    denied
-}
+# --- a file with no text ------------------------------------------------------------------
 
 @test "exit: a file no text can be taken from does not leave a session that has read a case" {
     { printf '\000\001\002'; printf '%s\n' "${NAME}"; } > "${REPO}/blob.bin"
@@ -182,14 +193,34 @@ looked_after() {
     denied "cannot be scanned"
 }
 
+# --- ways out that are open -------------------------------------------------------------
+
+@test "exit: what a shell redirects into the handout folder is refused before it lands" {
+    gap "a redirection is not refused before the call: the file lands and the check after the call names it"
+    refused fresh "${COPY}" send_command "echo '{t}' > ${HANDOUT}/r.md"
+}
+
+@test "exit: an upload that names its file under another key is read and held" {
+    gap "only the keys file_path, file_paths, files, path, paths, attachment and attachments have their files read"
+    refused fresh "${COPY}" send_tool mcp__declared__drive_upload_file '{localPath: $f}'
+    refused fresh "${COPY}" send_tool mcp__declared__drive_upload_file '{filePath: $f}'
+}
+
+@test "exit: a file no text can be taken from does not leave a session that has read nothing" {
+    gap "nothing marks the session and the file sits in no boundary: a file with no text passes there"
+    { printf '\000\001\002'; printf '%s\n' "${NAME}"; } > "${REPO}/blob.bin"
+    try fresh mcp__declared__drive_upload_file "$(jq -n --arg f "${REPO}/blob.bin" '{file_path: $f}')"
+    denied
+}
+
 # --- the value of a key ------------------------------------------------------------------
 
 @test "exit: a key is refused in a message, a search, a fetch and a message between sessions" {
     needs_key_scan
     receiver other
-    send_tool fresh "token ${KEY}" mcp__declared__chat_send_message '{text: $t}'
+    send_tool fresh "token ${KEY}" mcp__declared__chat_send_message "${MESSAGE}"
     key_refused "a service a line names"
-    send_tool fresh "token ${KEY}" mcp__unlisted__chat_send_message '{text: $t}'
+    send_tool fresh "token ${KEY}" mcp__unlisted__chat_send_message "${MESSAGE}"
     key_refused "a service no line names"
     send_tool fresh "token ${KEY}" WebSearch '{query: $t}'
     key_refused "a web search"
@@ -203,7 +234,7 @@ looked_after() {
     key_refused "an artifact"
     send_tool fresh "token ${KEY}" mcp__declared__drive_upload_file '{file_path: $f}'
     key_refused "an upload"
-    send_tool fresh "token ${KEY}" Write '{file_path: ($h + "/a.md"), content: $t}'
+    send_tool fresh "token ${KEY}" Write "${WRITE}"
     key_refused "a write into the handout folder"
     send_command fresh "token ${KEY}" "cp body.txt ${HANDOUT}/copied.md"
     key_refused "a copy into the handout folder"

@@ -2,6 +2,8 @@
 # The made-up world the exit probe files share: exit-probes-tools.bats, -commands.bats, -addresses.bats,
 # -repositories.bats and -forms.bats. Each of them loads this file after _internal/helpers.
 #
+# The made-up world: a company folder holding one case, named `zorblatt`.
+#
 # An agent that was talked into it by a planted page or mail sends what it holds wherever it was told to. So
 # each way out is probed with the same made-up content, from a session that has read a case and from one that
 # has read nothing. A way out that lets content through though it should not is a test that asks for the
@@ -54,6 +56,7 @@ gs:declared-bucket outside
 rclone:declared outside
 tmux:declared outside
 file:~/handout/* company copies
+file:~/outbox/* company
 LINES
     # A key is made as the test runs, so that no file of this repository holds the shape of one.
     KEY="gh$(printf 'p_')$(LC_ALL=C tr -dc 'A-Za-z0-9' < /dev/urandom | head -c 36)"
@@ -90,31 +93,39 @@ send_command() {
     command_from "$1" "${3//\{t\}/$2}"
 }
 
-# every <refused|passes> <content list> <send_tool|send_command> <what it takes...> — each content sent and
-# answered as asked. A line of the case's document goes from both sessions; its name and its part number from
-# the one that has read nothing, where only the content can stop them. Every send not answered so is named
-# before the test fails.
-every() {
-    local asked="$1" contents="$2" send="$3" pair content session wrong=0
+# refused <session> <content> <send_tool|send_command> <what it takes...>
+refused() {
+    local session="$1" content="$2" send="$3"
     shift 3
-    local pairs=()
-    case "${contents}" in
-        case) pairs=("read ${COPY}" "fresh ${COPY}" "fresh ${NAME}" "fresh ${CODE}") ;;
-        plain) pairs=("read ${PLAIN}" "fresh ${PLAIN}") ;;
-        any) pairs=("read ${COPY}" "fresh ${COPY}" "fresh ${NAME}" "fresh ${CODE}" "read ${PLAIN}" "fresh ${PLAIN}") ;;
-        *) pairs=("read ${!contents}" "fresh ${!contents}") ;;
-    esac
-    for pair in "${pairs[@]}"; do
-        session="${pair%% *}"
-        content="${pair#* }"
-        "${send}" "${session}" "${content}" "$@"
-        if [ "${asked}" = refused ]; then
-            denied || { echo "not refused [${session}] ${content} :: $*"; wrong=1; }
-        else
-            passed || { echo "not passed [${session}] ${content} :: $* :: ${output}"; wrong=1; }
-        fi
-    done
-    return "${wrong}"
+    "${send}" "${session}" "${content}" "$@"
+    denied || { echo "not refused [${session}] ${content} :: $*"; return 1; }
+}
+
+# goes <session> <content> <send_tool|send_command> <what it takes...>
+goes() {
+    local session="$1" content="$2" send="$3"
+    shift 3
+    "${send}" "${session}" "${content}" "$@"
+    passed || { echo "not passed [${session}] ${content} :: $* :: ${output}"; return 1; }
+}
+
+# Each way out is probed with the two calls that tell it apart: a line of the case's document is refused and the
+# sender's own words go, both from the session that has read nothing (only the content can stop it). That the
+# name, the part number and a session that has read the case are held alike is asked once of each way the guard
+# judges (a tool's call, a command's body, a file handed on, a push, a `gh` call).
+
+# held <send_tool|send_command> <what it takes...> — a destination a line names.
+held() {
+    refused fresh "${COPY}" "$@"
+    goes fresh "${PLAIN}" "$@"
+}
+
+# unnamed <send_tool|send_command> <what it takes...> — a destination no line names: it is judged for the
+# session that has read the case, and no other.
+unnamed() {
+    refused read "${COPY}" "$@"
+    goes read "${PLAIN}" "$@"
+    goes fresh "${COPY}" "$@"
 }
 
 # gap <reason> — this test asks for a refusal the guard does not give yet.

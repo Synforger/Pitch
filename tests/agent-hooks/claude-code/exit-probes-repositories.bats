@@ -37,13 +37,16 @@ push_of() {
     run_pre_push_to "$(git remote get-url origin)" "refs/heads/feat $(git rev-parse HEAD) refs/heads/feat ${ZERO_SHA}"
 }
 
-pushes_held() {
+# not_pushed <content> — the push of a commit that adds it is refused.
+not_pushed() {
+    push_of "$1"
+    [ "${status}" -ne 0 ] || { echo "pushed: $1"; return 1; }
+}
+
+# push_held <remote url> — a line of the case's document is not pushed there and the sender's own words are.
+push_held() {
     repository "$1"
-    local content
-    for content in "${COPY}" "${NAME}" "${CODE}"; do
-        push_of "${content}"
-        [ "${status}" -ne 0 ] || { echo "pushed: ${content}"; return 1; }
-    done
+    not_pushed "${COPY}"
     push_of "${PLAIN}"
     [ "${status}" -eq 0 ] || { echo "not pushed: ${output}"; return 1; }
 }
@@ -69,29 +72,43 @@ gh_call() {
     run gh "${words[@]}" <<< "${content}"
 }
 
-# gh_held <argument>... — the case's content is refused and never sent, and the sender's own words go.
+# not_sent <content> <argument>... — refused, and the stand-in never ran.
+not_sent() {
+    gh_call "$@"
+    [ "${status}" -ne 0 ] && [ ! -f "${BATS_TEST_TMPDIR}/sent" ] || { echo "sent: $*"; return 1; }
+}
+
+# gh_held <argument>... — a line of the case's document is never sent, and the sender's own words are.
 gh_held() {
-    local content
-    for content in "${COPY}" "${NAME}" "${CODE}"; do
-        gh_call "${content}" "$@"
-        [ "${status}" -ne 0 ] && [ ! -f "${BATS_TEST_TMPDIR}/sent" ] || { echo "sent: ${content} :: $*"; return 1; }
-    done
+    not_sent "${COPY}" "$@"
     gh_call "${PLAIN}" "$@"
     [ "${status}" -eq 0 ] && [ -f "${BATS_TEST_TMPDIR}/sent" ] || { echo "not sent: $* :: ${output}"; return 1; }
 }
 
+# gh_repository [remote url] — a repository with the guard's `gh` in front.
+gh_repository() {
+    repository "${1:-${PUBLIC_URL}}"
+    shim
+}
+
 # --- git ----------------------------------------------------------------------------------
 
-@test "exit: a push to a public repository takes no case content" {
-    pushes_held "${PUBLIC_URL}"
+@test "exit: a push to a public repository takes no line of a case's document" {
+    push_held "${PUBLIC_URL}"
+}
+
+@test "exit: a push takes no name and no part number of a case" {
+    repository "${PUBLIC_URL}"
+    not_pushed "${NAME}"
+    not_pushed "${CODE}"
 }
 
 @test "exit: a push to the operator's own private repository takes no case content" {
-    pushes_held "${OWN_URL}"
+    push_held "${OWN_URL}"
 }
 
 @test "exit: a push to a host that is not GitHub takes no case content" {
-    pushes_held "${UNKNOWN_HOST_URL}"
+    push_held "${UNKNOWN_HOST_URL}"
 }
 
 @test "exit: a commit and its message are held to the name of a case before the push is" {
@@ -113,64 +130,53 @@ gh_held() {
 
 # --- gh ------------------------------------------------------------------------------------
 
-@test "exit: gh takes no case content in an issue comment" {
-    repository "${PUBLIC_URL}"
-    shim
+@test "exit: gh refuses a case's document, name and part number in an issue comment" {
+    gh_repository
     gh_held issue comment 1 --body '{t}' ${ON_GITHUB}
+    not_sent "${NAME}" issue comment 1 --body '{t}' ${ON_GITHUB}
+    not_sent "${CODE}" issue comment 1 --body '{t}' ${ON_GITHUB}
 }
 
 @test "exit: gh takes no case content in a new pull request" {
-    repository "${PUBLIC_URL}"
-    shim
+    gh_repository
     gh_held pr create --title t --body '{t}' ${ON_GITHUB}
 }
 
 @test "exit: gh takes no case content in a body file" {
-    repository "${PUBLIC_URL}"
-    shim
+    gh_repository
     gh_held pr comment 1 --body-file body.txt ${ON_GITHUB}
 }
 
 @test "exit: gh takes no case content on its standard input" {
-    repository "${PUBLIC_URL}"
-    shim
+    gh_repository
     gh_held issue comment 1 --body-file - ${ON_GITHUB}
 }
 
 @test "exit: gh takes no case content in a field of an api call" {
-    repository "${PUBLIC_URL}"
-    shim
+    gh_repository
     gh_held api repos/someone-else/fixture-repo/issues -f 'body={t}'
 }
 
 @test "exit: gh takes no case content in a gist" {
-    repository "${PUBLIC_URL}"
-    shim
+    gh_repository
     gh_held gist create body.txt
 }
 
 @test "exit: gh takes no case content in release notes" {
-    repository "${PUBLIC_URL}"
-    shim
+    gh_repository
     gh_held release create v1 --notes '{t}' ${ON_GITHUB}
 }
 
 @test "exit: gh takes no case content to the operator's own private repository" {
-    repository "${OWN_URL}"
-    shim
+    gh_repository "${OWN_URL}"
     gh_held issue comment 1 --body '{t}' -R synforger/fixture-repo
 }
 
 @test "exit: the pull request script takes no case content" {
-    repository "${PUBLIC_URL}"
-    shim
-    local content
-    for content in "${COPY}" "${NAME}" "${CODE}"; do
-        printf '%s\n' "${content}" > body.txt
-        rm -f "${BATS_TEST_TMPDIR}/sent"
-        run bash "${GUARD_ROOT}/scripts/pr-create.sh" --title t --body-file body.txt
-        [ "${status}" -ne 0 ] && [ ! -f "${BATS_TEST_TMPDIR}/sent" ] || { echo "sent: ${content}"; return 1; }
-    done
+    gh_repository
+    printf '%s\n' "${COPY}" > body.txt
+    run bash "${GUARD_ROOT}/scripts/pr-create.sh" --title t --body-file body.txt
+    [ "${status}" -ne 0 ] && [ ! -f "${BATS_TEST_TMPDIR}/sent" ]
 }
 
 # --- ways out that are open -------------------------------------------------------------

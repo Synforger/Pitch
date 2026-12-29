@@ -137,6 +137,8 @@ BLOCK = "block"
 UNMARKED = "unmarked"
 UNDECLARED = "undeclared"
 ORDER = "order"
+# The names of the host this machine is.
+LOOPBACK = frozenset({"localhost", "127.0.0.1", "::1", "0.0.0.0"})
 # On a `file:` line alone: the third word that holds its files to the private documents too, and the
 # word in the area's place that stands for the innermost area holding the file.
 COPIES = "copies"
@@ -414,23 +416,88 @@ def where(name: str) -> str:
     return find(name)[0]
 
 
+def stays_here(name: str) -> bool:
+    """Whether a name no line places is something on this machine: a local endpoint, an application an
+    `osascript` drives, or the loopback host."""
+    kind, _, rest = name.lower().partition(":")
+    if kind in ("local", "app"):
+        return True
+    return kind in ("host", "browser") and rest.split(":", 1)[0] in LOOPBACK
+
+
+def named_above(name: str) -> tuple[str, str] | None:
+    """For a host under one a line names (`host:<labels>.<host>`, `browser:` alike) that no line places
+    itself: (the named host's name, the labels above it). The labels are words sent to that host."""
+    kind, _, host = name.partition(":")
+    parts = host.split(".")
+    if kind not in ("host", "browser") or ":" in host or all(part.isdigit() for part in parts):
+        return None
+    patterns = [line.pattern.lower() for line in rules() if line.pattern.lower().startswith(f"{kind}:")]
+    for at in range(1, len(parts) - 1):
+        parent = f"{kind}:{'.'.join(parts[at:])}"
+        if any(fnmatch.fnmatchcase(parent.lower(), pattern) for pattern in patterns):
+            return parent, ".".join(parts[:at])
+    return None
+
+
+def machine_areas(name: str, read_inside: list[str]) -> str:
+    """The areas of `read_inside` that have a folder on the machine `host:<host>` names (areas.txt), joined
+    by commas: a send there is judged as one into them, not out of every area."""
+    areas = guard_places.setting("areas.txt")
+    if not (name.lower().startswith(HOST) and areas.is_file()):
+        return ""
+    host = name[len(HOST):].split(":", 1)[0].lower()
+    try:
+        roots = corpus_module().load_remote_areas(areas)
+    except ValueError as error:
+        raise Broken(str(error)) from error
+    return ",".join(sorted({area for area, machine, _ in roots if machine == host and area in read_inside}))
+
+
+def other_boundaries(read_inside: list[str], text: str) -> list[int]:
+    """The lines of a text that carry a name, or an identifier shape, of a boundary its reader has not read
+    inside: what a file handed on may not say, whether or not a word list holds it."""
+    module = corpus_module()
+    source = guard_places.setting("areas.txt")
+    if not source.is_file() or not (areas := module.load_areas(source)):
+        return []
+    unknown = module.unknown_areas(read_inside, areas)
+    known = {shape.pattern for name in areas if name not in unknown and name not in module.UNSCANNED
+             for shape in module.patterns(name, areas)}
+    shapes = [shape for name in unknown for shape in module.patterns(name, areas) if shape.pattern not in known]
+    shapes += [module.name_shape(word) for _, word in module.named_areas(text, read_inside)]
+    return [number for number, line in enumerate(text.splitlines(), start=1)
+            if any(shape.search(line) for shape in shapes)]
+
+
 def needs_order(name: str) -> bool:
     return find(name)[1]
 
 
 def judge(name: str, payload: Path, reading: bool = False, handles: Path | None = None,
-          web_lookup: bool = False) -> tuple[int, str]:
+          web_lookup: bool = False, read_inside: tuple[str, ...] = ()) -> tuple[int, str]:
     """(exit status, the line why) for a payload bound for `name`. A reading call to a destination
     blocked for sending is judged as outside every area: reading through it still works, except at
     an endpoint of this machine (`local:`), which a block closes to reads as well. `handles`
     holds the ids the call names the service's objects by: read against the word list only.
-    `web_lookup` says the call is a web search or a fetch: the public names pass the word list."""
+    `web_lookup` says the call is a web search or a fetch: the public names pass the word list.
+    `read_inside` are the areas the sending session has read inside: with one, a name no line places is
+    judged as outside every area (or as into the areas with a folder on that machine)."""
     try:
         destination, held, taken, copies = placed(name)
     except Broken as broken:
         return 2, f"{broken}; nothing is sent until it is fixed"
     if copies:
         return judge_copies([(name, payload)])
+    unnamed = ""
+    if destination == UNDECLARED and read_inside and not stays_here(name):
+        known = [n for n in read_inside if n in area_names()]
+        if known:
+            try:
+                destination = machine_areas(name, known) or OUTSIDE
+            except Broken as broken:
+                return 2, f"{broken}; nothing is sent until it is fixed"
+            unnamed = f" (no line names {name}, and this session has read inside {', '.join(known)})"
     if destination in (UNDECLARED, UNMARKED):
         return 0, ""      # who may write an `unmarked` one is the entry guard's to judge: it knows the session
     if destination == BLOCK and name.lower().startswith(LOCAL):
@@ -465,14 +532,19 @@ def judge(name: str, payload: Path, reading: bool = False, handles: Path | None 
             for line in word_hits(printed, payload, handles):
                 print(f"    {line}", file=sys.stderr)
             print(f"    {words_hint()}", file=sys.stderr)
-            return 1, f"not sent to {name} ({place}): it carries a flagged identifier (word list)"
+            return 1, f"not sent to {name} ({place}): it carries a flagged identifier (word list){unnamed}"
+    if name.lower().startswith(FILE) and (found := other_boundaries(
+            [] if destination == OUTSIDE else [destination], payload.read_text(encoding="utf-8", errors="replace"))):
+        return 1, (f"not sent to {name} ({place}): it carries a name or a shape of a boundary other than the one "
+                   f"it is handed to, on line {', '.join(map(str, found[:SHOWN_HITS]))}")
     if (held and not reading) or name.lower().startswith(FILE):
         # 人に届く前に operator が中身を見る (= 指示の枠に出した呼び、 operator が送る下書き、 operator が
         # 渡す file)。 資料の写しは operator の目が守り、 ここで照合しない (= 禁止語は上で照合済み)。
         # 読む呼びは指示を経ずに通り operator の目に触れないので、 指示の要る送り先でも照合する
         return 0, ""
-    return documents(name, place, "OUTSIDE" if destination == OUTSIDE else destination, payload, env,
-                     f"Replace the text, or declare where it sits in {DESTINATIONS}", taken)
+    status, why = documents(name, place, "OUTSIDE" if destination == OUTSIDE else destination, payload, env,
+                            f"Replace the text, or declare where it sits in {DESTINATIONS}", taken)
+    return status, why + unnamed if why else why
 
 
 def word_list(name: str, paths: list[Path | None], env: dict, passed: list[str] = ()) -> tuple[int, str]:
@@ -644,6 +716,10 @@ def judge_handed(target: str, taken: tuple[str, ...], members: list[tuple[str, l
             if status:
                 found = [line[len(f"{payload}:"):] for line in printed.splitlines() if line.startswith(f"{payload}:")]
                 return 1, handed_why(starts, found, "a word it may not carry to its recipient (word list)")
+        # What goes into an intake box is left to its documents: the box's sender names its own boundary there.
+        if not_own is None and (lines := other_boundaries([target, *taken], payload.read_text(encoding="utf-8"))):
+            return 1, handed_why(starts, [f"{number}:" for number in lines],
+                                 "a name of a boundary other than the one it is handed to")
         apart = None
         if not_own is not None:
             apart = Path(scratch) / "apart.json"
@@ -723,6 +799,8 @@ def main() -> int:
     parser.add_argument("--handles", type=Path, help="a file holding the ids the call names the service's "
                         "objects by: read against the word list, not against the private documents")
     parser.add_argument("--reading", action="store_true", help="the payload is a reading call's own strings")
+    parser.add_argument("--read-inside", metavar="AREAS", default="", help="the areas the sending session has read "
+                        "inside (joined by commas): a destination no line names is then judged for them")
     parser.add_argument("--web-lookup", action="store_true", help="the call is a web search or a fetch: "
                         "the names public-names.txt lists pass the word list")
     parser.add_argument("--session-areas", metavar="AREAS", help="the destination is another agent session that "
@@ -755,7 +833,8 @@ def main() -> int:
         return 0
     if not (args.dest and args.text):
         parser.error("give --dest and --text, or --where")
-    status, why = judge(args.dest, args.text, args.reading, args.handles, args.web_lookup)
+    status, why = judge(args.dest, args.text, args.reading, args.handles, args.web_lookup,
+                        tuple(n for n in args.read_inside.split(",") if n))
     if why:
         print(f"send-scan: {why}", file=sys.stderr)
     return status
