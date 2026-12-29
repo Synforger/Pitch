@@ -197,3 +197,10 @@ after() {
     printf 'one\ntwo\nthree\n' > "${REPO}/names"
     at_gate read "while read -r n; do ssh demo -n \"ls \$n\"; done < names" && sent "[ls two]" && sent "[ls three]"
 }
+
+@test "gate: a machine named by a variable is the one the shell names, not the one the line reads as" {
+    setup_gate
+    at_gate read "M=demo; ssh \$M 'cat > n' < ${CASE}/received/notes.md" && sent "ssh [demo] [cat > n]"
+    kept_from read "T=demo; N=T; read -r \$N <<< ${NAMED_HOST}; ssh \$T 'cat > n' < ${CASE}/received/notes.md" \
+        "T=demo; N=T; read -r \$N <<< ${NAMED_HOST}; scp ${CASE}/received/notes.md \"\$T:/tmp/\""
+}

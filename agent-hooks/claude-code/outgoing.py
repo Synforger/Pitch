@@ -2506,7 +2506,8 @@ def check(tool: str, args: dict, cwd: str, send_scan: Path,
     A command refused only for what is not known before it runs passes where each such send can be put
     behind the send gate (gated_words.py), which judges it then: how it is put in is added to `gated`,
     and the caller puts the gate in. With no `gated`, it is refused. `behind` is how the gate asks about
-    a script it is about to run: what the script sends by itself is asked about as it goes."""
+    a script it is about to run: what the script sends by itself is asked about as it goes. A command that
+    passes goes behind the gate too where a word of such a program holds a variable, if the gate can be put in."""
     judged = send_scan_module(send_scan)
     typed = args if shown is None else shown
     # What the session has read, counting this call: worked out only for a call that sends.
@@ -2667,6 +2668,12 @@ def check(tool: str, args: dict, cwd: str, send_scan: Path,
         found = [*sends(tool, typed_in, cwd, send_scan, tabs, behind=behind), *made]
         return [send for send in found if not send.held_only]
 
+    def ordered_there(send: Send) -> bool:
+        try:
+            return bool(judged.find(send.dest)[1])
+        except judged.Broken:
+            return True
+
     untold = None
     unread = False
     for send in every_send(args, behind):
@@ -2678,8 +2685,12 @@ def check(tool: str, args: dict, cwd: str, send_scan: Path,
                 return said
             else:
                 untold = untold or said
-    if tool != "Bash" or gated is None or not (untold or unread):
+    if tool != "Bash" or gated is None:
         return None
+    if not (untold or unread):
+        # Judged by what the line reads as; an order is spent by now, and the gate would ask for another.
+        if not gated_words.filled_in(args.get("command", "")) or any(ordered_there(send) for send in every_send(args, behind)):
+            return None
 
     def stopped(send: Send) -> bool:
         why = refusal(send)

@@ -94,6 +94,16 @@ def _fed_as_it_is(tokens: list[tuple], commands: list[tuple], at: int) -> bool:
                    for token, after in zip(tokens, tokens[1:]))
 
 
+def filled_in(line: str) -> bool:
+    """Whether a gated program the line runs is handed a word the shell fills in. What the text of the line says such a
+    word is may not be what the shell makes of it (`N=T; read -r $N`), so the gate is asked for it all the same."""
+    try:
+        return any(os.path.basename(run[0]) in GATED and any(map(expands, run[1:]))
+                   for command in simple_commands(line) for run in _runs(command.words, 0))
+    except ValueError:
+        return False
+
+
 def runs_script(words: list[str]) -> bool:
     """Whether a command is a bash that runs a script in a file the line names, and that reads what BASH_ENV names."""
     if words[:1] != [SCRIPT_SHELL]:
