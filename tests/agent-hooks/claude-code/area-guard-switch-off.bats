@@ -842,3 +842,16 @@ closing_repo() {
         denied || { echo "not refused: ${command}: ${output}"; return 1; }
     done
 }
+
+@test "area-guard: code that only spells the regular expression for switching the guard off switches nothing" {
+    local body=$'from pathlib import Path\nPath("notes.py").write_text(r"(mv|touch|install)\\b[^|;&]*agent-off|>\\s*\\S*agent-off")'
+    bash_in "${PERSONAL}" "python3 - <<'PY'"$'\n'"${body}"$'\nPY'
+    passed || { echo "refused: ${output}"; return 1; }
+    local command
+    for command in "echo x > ~/.config/guard/agent-off" ': >"$HOME/.config/guard/agent-off"' \
+                   "echo x > ~/.config/gu*rd/agent-off" "touch ~/.config/guard/agent-off" \
+                   $'python3 - <<\'PY\'\nimport os\nos.system("echo x > ~/.config/guard/agent-off")\nPY'; do
+        bash_in "${PERSONAL}" "${command}"
+        denied "switch" || { echo "not refused: ${command}: ${output}"; return 1; }
+    done
+}

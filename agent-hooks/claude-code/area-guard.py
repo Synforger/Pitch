@@ -7485,6 +7485,9 @@ def marks_names() -> set[str]:
             str(guard_places.word_tables_folder()), str(WORD_TABLES)}
 
 
+#: A redirect into the switch, as the text of a command spells it. A word after `>` that holds `\s*` or `\S*` spells a
+#: regular expression about such a redirect and names no file.
+REDIRECTED_TO_SWITCH = r">\s*(?:(?!\\[sS]\*)\S)*agent-off"
 MARKS_REWRITE = "removes or rewrites the entry guard's marks"
 HOOKS_REMOVED = "removes the guards' installed hooks"
 
@@ -8169,7 +8172,8 @@ def bypass(command: str, cwd: str, areas, depth: int = 0,
             spells_marks_write(text, marks) for text in (texts if commands is None else commands)):
         return Refused(MARKS_REWRITE, operators=True)
     if reached == "switches the entry guard off" or any(
-            re.search(rf"\b(mv|cp|tee|touch|{LINKS}|install)\b[^|;&]*agent-off|>\s*\S*agent-off", text) for text in texts):
+            re.search(rf"\b(mv|cp|tee|touch|{LINKS}|install)\b[^|;&]*agent-off|{REDIRECTED_TO_SWITCH}", text)
+            for text in texts):
         return Refused("switches the entry guard off")
     if reached == HOOKS_REMOVED or any(
             re.search(rf"\b(rm|mv|unlink|{LINKS})\b[^|;&]*\.git-hooks(/agent-hooks)?/?(\s|$|[;&|])", text) for text in texts):
