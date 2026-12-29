@@ -252,8 +252,8 @@ mcp__*Calendar*__*  outsiders
 LINES
     settings
     [[ "${output}" == *"~/agent is not inside company"* ]]
-    [[ "${output}" == *"'group  sloppy     hub' -- is not \`group <name> <folder>...\`"* ]]
-    [[ "${output}" == *"'group  lonely' -- is not \`group <name> <folder>...\`"* ]]
+    [[ "${output}" == *"'group  sloppy     hub' -- is not \`group <name> <folder>... [!<folder>...]\`"* ]]
+    [[ "${output}" == *"'group  lonely' -- is not \`group <name> <folder>... [!<folder>...]\`"* ]]
     [[ "${output}" == *"'*            outsiders' -- catches every destination"* ]]
     [[ "${output}" == *"'mcp__*       outsiders' -- catches every destination"* ]]
     [[ "${output}" == *"'host:*       outsiders' -- catches every destination"* ]]
