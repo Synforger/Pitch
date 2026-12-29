@@ -41,7 +41,7 @@ purpose, and a gap is counted against it (see *Scan guarantee*).
 | repair | `scanners/words/anon-fix.sh` | rewrites unpushed history in place (`git filter-repo`) so neither the leak nor the repair scar is published |
 | health | `scripts/doctor.sh` | reports unarmed repos, hooksPath overrides, word-list drift, a tier's `boundary.txt` under an old folder name (`projects`, `subprojects`, `orgs`), which is not read |
 | client health | `scripts/client-checks.sh --root <platform root>` | one line per judgement missing from the configuration of a client that relays messages and tickets (`agent_message_check`, `ticket_write_check`, ...), or not running `peers.py` with the options it needs; reads only, exit 1 when a line is printed, exit 0 on a machine without the client |
-| alive | `scripts/guard-alive.sh` | asks the registered entry hook about a call it must refuse, and looks at the switch, the deployed clone and what `doctor.sh` finds; one line, red when the guard is cut |
+| alive | `scripts/guard-alive.sh` | asks the registered entry hook about a call it must refuse, runs the after-call hook once, and looks at the switch, the deployed clone and what `doctor.sh` finds; one line, red when the guard is cut |
 | records | `scripts/record-copies.sh` | clones the conversation records once a day, keeps fourteen days, and ends red when someone removed one |
 
 Content scanning is **default-on for every repository** — the only way
@@ -3601,7 +3601,10 @@ runs the entry hook's command it registers, with that file's `env`, on a Write
 into the folder of the guard's marks (a call refused to every session on every
 machine; the hook is only asked, nothing is written), and expects the guard's
 own refusal. A guard that
-broke refuses too, in other words, and is told as cut. It also tells the
+broke refuses too, in other words, and is told as cut. It hands the command
+registered for after a call (`handed.py`) a made-up finished call as well, with a
+marks folder thrown away afterwards, and tells it as cut when it does not run to
+its end; a command that ends well having done nothing is not told. It also tells the
 operator's switch (`agent-off`), a deployed clone whose guard code is not what
 `origin/develop` holds (as last fetched; a clone that is only behind, with no
 change of its own in the guard, is what each merge makes until the clone's
