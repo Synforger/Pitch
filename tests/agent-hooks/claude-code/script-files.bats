@@ -813,3 +813,43 @@ unchecked_scripts() {
     bash_call 'P=(x) && bash docs/notes.md'; denied
     bash_call 'function P= ( bash docs/notes.md ); "P="'; denied
 }
+
+# --- what a script runs by its own place or a word it was handed -------------------------------
+
+# wrapper <name> <line>... — a shell script of the tool repository's scripts folder.
+wrapper() {
+    local name="$1"
+    shift
+    script "scripts/${name}" "$(printf '%s\n' "$@")"
+}
+
+@test "script files: what a script runs by its own place or its argument is read as the call typed" {
+    script scripts/fix.py "${TICKET_FIX}"
+    wrapper here.sh 'HERE="$(cd "$(dirname "$0")" && pwd)"' 'python3 "$HERE/fix.py"'
+    wrapper dirname.sh 'python3 "$(dirname "$0")/fix.py"'
+    wrapper enter.sh 'cd "$(dirname "${BASH_SOURCE[0]}")" || exit 1' 'python3 fix.py'
+    wrapper cut.sh '#!/bin/bash' 'python3 "${0%/*}/fix.py"'
+    wrapper argument.sh 'D="${1:-}"' 'python3 "$D/fix.py"'
+    wrapper word.sh 'python3 "$1/fix.py"'
+    chmod +x "${TOOL}/scripts/cut.sh"
+    local command
+    for command in "bash scripts/here.sh" "bash scripts/dirname.sh" "bash scripts/enter.sh" "scripts/cut.sh" \
+                   "cd ${H} && bash repos/tool/scripts/here.sh" "bash scripts/argument.sh ${TOOL}/scripts" \
+                   "bash scripts/word.sh scripts"; do
+        bash_call "${command}"
+        denied "a ticket is written with" || { echo "not denied: ${command} -> ${output}"; return 1; }
+    done
+}
+
+@test "script files: ... an ordinary script of that kind passes, and a parameter no word was handed stays as written" {
+    script scripts/fix.py "${TICKET_FIX}"
+    script scripts/note.py 'print("harmless")'
+    wrapper note.sh 'HERE="$(cd "$(dirname "$0")" && pwd)"' 'python3 "$HERE/note.py" "$@"'
+    wrapper argument.sh 'D="${1:-}"' 'python3 "$D/fix.py"'
+    wrapper helper.sh 'say() { echo "$1"; }' 'say "$1"' 'python3 "$(dirname "$0")/note.py"'
+    local command
+    for command in "bash scripts/note.sh a b" "bash scripts/argument.sh" "bash scripts/helper.sh ${PLACE}"; do
+        bash_call "${command}"
+        passed || { echo "not passed: ${command} -> ${output}"; return 1; }
+    done
+}

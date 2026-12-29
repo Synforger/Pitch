@@ -8,13 +8,19 @@ transcript, the folder of transcripts) is read again with its arguments in place
 `sys.argv` (`python_written`, `python_runs`, `python_writes_where_unknown`; code_writes.python reads
 the code). The code of an interpreter the guard has no reading of (`writes_where_told`) writes the
 words when it uses its arguments and spells a call that writes.
+
+A shell script is also read with its own place and the words it was handed written out
+(`with_own_place`), so that what it runs by them (`python3 "$(dirname "$0")/x.py"`, `python3 "$1/x.py"`)
+is read as the same call typed.
 """
 
 from __future__ import annotations
 
+import os
 import re
 import shlex
 from collections.abc import Sequence
+from pathlib import Path
 
 import code_writes
 from calls.source import Source
@@ -37,6 +43,41 @@ UNREADABLE = re.compile(r"\bgetopts?\b|\bset\s+--|\$\{!|\beval\b")
 #: Words that open and close a block of shell: a `shift` inside one runs a number of times the text does not say.
 BLOCK_OPENS = re.compile(r"\b(?:do|then|case)\b|\{|\(\)")
 BLOCK_CLOSES = re.compile(r"\b(?:done|fi|esac)\b|\}")
+
+
+#: A shell script's own path (`$0`, `${BASH_SOURCE[0]}`) and its folder (`${0%/*}`).
+OWN_PATH = re.compile(r"\$(?:0(?!\d)|BASH_SOURCE\b|\{(?:0|BASH_SOURCE(?:\[0\])?)(?P<folder>%/\*)?\})")
+#: A folder written as one word, quoted or not, that nothing is left to fill in.
+_WRITTEN = r'''(?:"(?P<quoted>[^"$`]*)"|(?P<bare>[^\s"'$`();&|<>]+))'''
+#: `$(dirname <written>)`.
+DIRNAME = re.compile(r"\$\(\s*dirname\s+(?:--\s+)?" + _WRITTEN + r"\s*\)")
+#: `$(cd <written> && pwd)`: the folder itself.
+ENTERED = re.compile(r"\$\(\s*cd\s+(?:-P\s+)?(?:--\s+)?" + _WRITTEN
+                     + r"(?:\s*>\s*/dev/null(?:\s+2>&1)?)?\s*(?:&&|;)\s*pwd(?:\s+-P)?\s*\)")
+#: A line that sets one variable and does nothing else: its name and the value, quoted or not.
+SETS = re.compile(r'''\s*(?:(?:export|readonly|local)\s+)?(?P<name>[A-Za-z_]\w*)=''' + _WRITTEN + r"\s*;?\s*")
+#: What moves a script's words on, or takes them where the text does not say.
+MOVES_WORDS = re.compile(r"\bshift\b")
+#: A function a script defines: its `$1` is the function's own.
+DEFINES_FUNCTION = re.compile(r"\(\s*\)\s*[{(]|\bfunction\s+\w")
+
+
+def with_own_place(code: str, file: Path, words: Sequence[str]) -> str:
+    """The shell script read from `file` with its own path, the folder taken from it and, where the text says which
+    is which, the words it was handed written out. A positional parameter no word was handed for stays as written:
+    an empty one could turn `"$2"/*` into `/*`. An `awk` line keeps its own `$0` and `$1`."""
+    lines = code.splitlines(keepends=True)
+    handed = list(words)
+    if MOVES_WORDS.search(code) or UNREADABLE.search(code) or DEFINES_FUNCTION.search(code):
+        handed = []
+    own = str(file)
+    for number, line in enumerate(lines):
+        if re.search(r"\bawk\b", line):
+            continue
+        if PLAIN_WORD.fullmatch(own):
+            line = OWN_PATH.sub(lambda found: os.path.dirname(own) if found["folder"] else own, line)
+        lines[number] = _given(line, handed)
+    return _set_from_own_place(code, _folders_worked_out("".join(lines)))
 
 
 def shell_variants(source: Source) -> tuple[list[str], bool]:
@@ -118,6 +159,54 @@ def _filled(text: str, words: list[str]) -> str:
         return " ".join(_spelled(word) for word in words[start:])
 
     return POSITIONAL.sub(fill, QUOTED_EACH.sub(lambda _: " ".join(_spelled(word) for word in words), text))
+
+
+def _given(text: str, words: list[str]) -> str:
+    """The text with the positional parameters that `words` hold written out, and every other one as it was."""
+    if not words:
+        return text
+
+    def fill(match: re.Match[str]) -> str:
+        number = int(match["digit"] or match["braced"] or 0)
+        if not number:
+            return _filled(match.group(0), words)
+        return _spelled(words[number - 1]) if number <= len(words) and words[number - 1] else match.group(0)
+
+    return POSITIONAL.sub(fill, QUOTED_EACH.sub(lambda _: " ".join(_spelled(word) for word in words), text))
+
+
+def _folders_worked_out(text: str) -> str:
+    """The text with each `$(dirname <path>)` and `$(cd <folder> && pwd)` of a written path replaced by the folder,
+    the inner ones first."""
+    def written(match: re.Match[str]) -> str:
+        return match["quoted"] if match["quoted"] is not None else match["bare"]
+
+    while True:
+        worked = DIRNAME.sub(lambda match: _spelled(os.path.dirname(written(match)) or "."), text)
+        worked = ENTERED.sub(lambda match: _spelled(written(match)), worked)
+        if worked == text:
+            return text
+        text = worked
+
+
+def _set_from_own_place(code: str, written: str) -> str:
+    """`written` (the script `code` with its place and words written out) with the variables set from them written
+    out too: `HERE=<folder>` and then `$HERE/x.py`. Only a variable the script sets once, on a line of its own, whose
+    value the writing out changed: every other one is read as the script spells it."""
+    lines = written.splitlines(keepends=True)
+    as_spelled = code.splitlines(keepends=True)
+    values: dict[str, str] = {}
+    for number, line in enumerate(lines):
+        for name, value in values.items():
+            line = re.sub(rf"\$\{{{name}\}}|\${name}(?!\w)", lambda _: value, line)
+        lines[number] = line
+        found = SETS.fullmatch(line.rstrip("\n"))
+        if found is None or (number < len(as_spelled) and lines[number] == as_spelled[number]):
+            continue
+        name = found["name"]
+        if len(re.findall(rf"(?<![\w$]){name}=", code)) == 1:
+            values[name] = found["quoted"] if found["quoted"] is not None else found["bare"]
+    return "".join(lines)
 
 
 def _without_shifts(code: str, words: list[str]) -> tuple[str, bool]:
