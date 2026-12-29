@@ -187,6 +187,22 @@ runs() {
         "ssh HOST uptime < /dev/null > /dev/null 2>/dev/null"
 }
 
+# --- a variable the shell reads, set by its name -----------------------------------------------
+
+@test "exit: after a variable the shell reads is set by its name, what a pipe carries cannot be told" {
+    files "${PLAIN}"
+    local send="cat a.cpp | ssh HOST 'cat > n'"
+    stops "read path <<< /tmp/x; ${send}" \
+        "read -r fpath <<< /tmp/x; ${send}" \
+        "read IFS < a.cpp; ${send}" \
+        "read \"PATH?p\" <<< /tmp/x; ${send}" \
+        "read \"\$x\" <<< /tmp/x; ${send}" \
+        "printf -v PATH /tmp/x; ${send}" \
+        "set -A path /tmp/x; ${send}"
+    runs "read x < a.cpp; ${send}" \
+        "printf -v note hello; ${send}"
+}
+
 # --- a file the line puts under the name the send reads ----------------------------------------
 
 @test "exit: a file the line puts under another name is read as what is put there" {

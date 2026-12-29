@@ -30,6 +30,8 @@ QUIET = frozenset({"cat", "cd", "chmod", "date", "diff", "echo", "false", "file"
                    "md5", "mkdir", "printf", "pwd", "read", "rm", "rmdir", "set", "shasum", "sleep", "ssh", "stat",
                    "tail", "test", "true", "wc", "which", "[", "[[", ":"})
 CAT = frozenset({"cat", "/bin/cat"})
+#: The option after which a program takes the name of a variable it sets.
+NAMED_AFTER = {"printf": "-v", "set": "-A"}
 NOWHERE = "/dev/null"
 READS = frozenset({"<", "<<", "<<-", "<<<", "<>", "<&"})
 REPEATS = frozenset({"for", "while", "until", "select"})
@@ -209,17 +211,28 @@ def _told_target(operator: str, target: Word, inside: bool) -> bool:
     return not (inside or target.expands or target.globs or target.startswith("!") or OTHER_NAME.match(target))
 
 
+def _shell_reads(name: str) -> bool:
+    """Whether the shell reads the variable itself, so that setting it may change what a later command is."""
+    return name.startswith("PATH") or bool(READ_BY_SHELL.fullmatch(name))
+
+
+def _sets_by_name(program: str, args: list[Word]) -> bool:
+    """Whether the command may set a variable the shell reads by handing it the name: `read` (zsh takes a prompt
+    after a `?` in it), `printf -v`, zsh's `set -A`. A name only known as the command runs may be any."""
+    named = args if program == "read" else [word for flag, word in zip(args, args[1:]) if flag == NAMED_AFTER.get(program)]
+    return any(word.expands or _shell_reads(word.partition("?")[0]) for word in named)
+
+
 def _quiet_command(words: list[Word]) -> bool:
     rest = list(words)
     while rest and (rest[0] in LEADS or ASSIGNMENT.fullmatch(rest[0])):
-        name = rest.pop(0).partition("=")[0].rstrip("+")
-        if name.startswith("PATH") or READ_BY_SHELL.fullmatch(name):
+        if _shell_reads(rest.pop(0).partition("=")[0].rstrip("+")):
             return False
-    if rest and rest[0] in HEADERS and len(rest) > 1 and READ_BY_SHELL.fullmatch(rest[1]):
+    if rest and rest[0] in HEADERS and len(rest) > 1 and _shell_reads(rest[1]):
         return False
     if not rest or rest[0] in HEADERS or rest[0] in ENDS:
         return True
     name = os.path.basename(rest[0])
-    if name == "read" and "PATH" in rest[1:]:
+    if (name == "read" or name in NAMED_AFTER) and _sets_by_name(name, rest[1:]):
         return False
     return name in QUIET and not (name == "ssh" and any(SSH_RUNS.fullmatch(word) for word in rest[1:]))
