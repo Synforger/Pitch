@@ -356,11 +356,6 @@ def _arithmetic_text(tokens: list[tuple]) -> str:
         if token[0] == "word":
             text += (" " if previous_word else "") + str(token[1])
             previous_word = True
-        elif token[0] == "redirect" and token[1] == "<<":
-            # the lexer reads `<<` as a heredoc and drops what follows, so `<<=` is not told from a shift: it is read
-            # as the assignment, which keeps a variable shifted in place from going unseen
-            text += "<<="
-            previous_word = False
         elif token[0] in ("control", "redirect"):
             text += str(token[1])
             previous_word = False

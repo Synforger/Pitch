@@ -7,6 +7,7 @@
 # A throwaway HOME holds a company folder with a client inside it and a public repository.
 
 load ../../_internal/helpers
+load _internal/verdicts
 
 HOOK="${GUARD_ROOT}/agent-hooks/claude-code/area-guard.py"
 CLIENT_TEXT="the calibration table reads seventeen at dawn"
@@ -224,7 +225,7 @@ mark() {
 
 @test "path-checks: an input read from a path that cannot be answered for is not sent" {
     mark
-    bash_call "ssh build.example.com 'cat > x' < ${H}/${LONG}"; denied "not there before the command runs"
+    not_told "not there before the command runs" "ssh build.example.com 'cat > x' < ${H}/${LONG}"
 }
 
 @test "path-checks: an edit of a file left for the operator that cannot be answered for is not made" {

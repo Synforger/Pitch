@@ -23,7 +23,8 @@ code of a command wrote into an area's folders are held to that area's word list
 `hand-writes.txt` says `tell`, hand_after.py looks in its place, and more widely. And
 narrowed_after.py for a search the guard let run with channels left out: its result is looked at for
 them. And settings_watch.py for a change of the guard's settings by a session that does not write them, after every
-call. All are told together, in one reply. What the agent has to act on blocks the reply; a look at
+call, and gate_after.py for a command the send gate was put into: whether it ran with it. All are told together, in one
+reply. What the agent has to act on blocks the reply; a look at
 an area's folders that was cut off with nothing found is only a note beside the call's result.
 
 Under a `copies` line a program, a zip or another packed file, or a file of an app bundle, is read by
@@ -68,6 +69,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "scanners/secrets")
 import area_after  # noqa: E402
 import call_changes  # noqa: E402
 import cleared_files  # noqa: E402
+import gate_after  # noqa: E402
 import guard_places  # noqa: E402
 import hand_after  # noqa: E402
 import handed_contents  # noqa: E402
@@ -337,6 +339,7 @@ def main() -> int:
     passed: list[str] = []
     reasons = narrowed_after.reasons(event, session)
     reasons += settings_watch.reasons(event, session)   # whatever the session read and the settings say
+    reasons += gate_after.reasons(event, session)
     if hand_after.active():
         # looked at first: what it lists as left outside, handed_reasons does not hand on
         refused, notes = hand_after.reasons(event, session)

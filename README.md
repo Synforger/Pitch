@@ -2792,9 +2792,29 @@ session read (`scanners/destinations/send-scan.py`, which any other entry point 
   (`PATH`, `HOME`, `IFS`) is not read round by round. A shell script is read as it stands and once more
   with the words the call hands it written in, so `ssh "$1" ... < "$2"` is judged for that machine and
   that file; a word that is not plain stays not known. A script with functions, `set --`, `getopts` or a
-  `shift` in a block is read as it stands alone. What `ssh` runs there with a variable in it is refused:
-  write the value itself in its place.
-  A relative file name, in `curl` and in every command below, is looked for in
+  `shift` in a block is read as it stands alone.
+- **What only the running line can tell** of an `ssh`, `scp` or `rsync` (`T=/srv; ssh h "ls $T"`, `$(...)` in its
+  words, a pipe into it) is judged right before it goes. Where that is the only reason to refuse a command, the guard
+  hands Claude Code the command with its send gate ahead of each such program (`updatedInput`;
+  `gated_words.py`), and the shell hands the gate the words as it has filled them in. The gate takes in the whole
+  input, asks the guard about the call those words and that input make, as if they had been typed in the folder it
+  stands in, and only then becomes the program (`send_gate.py`). A send that is refused there ends the whole line
+  (`stop_line.py`), so that nothing goes on as if the send had failed (`ssh ... || ...`), and the reason is told again
+  once the call has run; what stood before it in the line has run. How it is judged comes from a note
+  the hook leaves among the marks (`send_tickets.py`), so no variable the line sets changes it. A value of a variable
+  whose name says it is a secret, or a password in an address, is refused whatever it looks like, and so is a value
+  handed on beside the command (`SetEnv`, a `LC_*` that names no language; `gate_checks.py`). The command is refused as before where the program
+  is not typed plainly (`/usr/bin/ssh`, `"$S"`, an item of an array), is started elsewhere or as another user (`sudo`),
+  or stands in a line inside a quoted word (`bash -c '...'`), where a command of the line prints a password or a
+  token or reads a `.env`, where one writes a text in another form (`base64`, `gzip` into a pipe) or a pipe is fed by a
+  program that is not known to leave the text as it was, and for a destination that needs the operator's order.
+  A script in a file is let run the same way: the gate stands before the `bash` that runs it (`bash run.sh words`),
+  asks the guard about the script with the words it is handed, and starts it with functions named `ssh`, `scp` and
+  `rsync` that come back to the gate (`BASH_ENV`). A script that runs one of them past a function (`exec ssh`,
+  `nohup ssh`, `unset -f ssh`, a function of its own by that name), or a shell other than `bash`, is refused as before.
+  Once the command has run, the agent is told where the gate was not in it after all (`gate_after.py`): what it sent
+  was judged by nobody.
+- **Where a file is looked for**: a relative file name, in `curl` and in every command below, is looked for in
   every folder the command may stand in: the folder the line starts in, and the folder of each `cd` and
   `pushd` written before it (`_common/command_folder.py`). A `cd` in a subshell, a pipeline, the
   background, a function that is not called, or one that fails or does not run does not move the
@@ -2946,6 +2966,9 @@ session read (`scanners/destinations/send-scan.py`, which any other entry point 
   other.
   Anything sent to the loopback host is not a send, unless a line names it
   (see *What stays on this machine* below).
+- **A line that cannot be split** into its commands (a quote or a bracket that does not close as the reader takes it)
+  and that names a program that sends, in the command or in a script it runs, is refused: a shell may read it otherwise
+  and run it. `git` and `gh` are left out, as what they send is judged when it goes.
 - **Against what**: the private-document scan compares the payload with the
   areas its destination sits outside of, exactly as for a push; a destination
   outside every area also gets the word-list scan, as a public repository does,

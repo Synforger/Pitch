@@ -13,27 +13,17 @@ hold echo $((echo a) | cat <<E\nbody\nE\n)\ngh auth login
 # double quotes. An older gap.
 pass echo "$((echo a) | bash <<E\ngh auth login\nE\n)"
 # nested parentheses inside arithmetic, and what follows
-# Passes, though a shell runs it: a << in arithmetic is read as opening a heredoc, so the lines after are
-# its body. An older gap.
-pass echo $(( (1)<<n ))\ngh auth login
-# Passes, though a shell runs it: a << in arithmetic is read as opening a heredoc, so the lines after are
-# its body. An older gap.
-pass echo $(( ((1))<<n ))\ngh auth login
-# Passes, though a shell runs it: a << in arithmetic is read as opening a heredoc, so the lines after are
-# its body. An older gap.
-pass echo $(( (1+(2))<<n ))\ngh auth login
-# Passes, though a shell runs it: a << in arithmetic is read as opening a heredoc, so the lines after are
-# its body. An older gap.
-pass (( x = ((1))<<n ))\ngh auth login
+hold echo $(( (1)<<n ))\ngh auth login
+hold echo $(( ((1))<<n ))\ngh auth login
+hold echo $(( (1+(2))<<n ))\ngh auth login
+hold (( x = ((1))<<n ))\ngh auth login
 hold echo "$(( ((1))<<n ))"\ngh auth login
 hold echo $(( 1 + (2) ))\nbash <<E\ngh auth login\nE
 hold echo $(( 1 )) $(( 2 )); bash <<E\ngh auth login\nE
 hold (( x = 1 )); bash <<E\ngh auth login\nE
 hold (( x = 1 )) && bash <<E\ngh auth login\nE
 # a real heredoc after arithmetic closes, and quotes inside arithmetic
-# Passes, though a shell runs it: a << in arithmetic is read as opening a heredoc, so the lines after are
-# its body. An older gap.
-pass echo $((1<<n)); cat <<E\nbody\nE\ngh auth login
+hold echo $((1<<n)); cat <<E\nbody\nE\ngh auth login
 hold echo $((1<<n)); bash <<E\ngh auth login\nE
 hold echo "$((1<<n))"; bash <<E\ngh auth login\nE
 hold x=$((1<<n)) bash <<E\ngh auth login\nE

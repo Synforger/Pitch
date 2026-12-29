@@ -117,6 +117,7 @@ import code_writes  # noqa: E402
 import connected  # noqa: E402
 import curl_options  # noqa: E402
 import destination_words  # noqa: E402
+import gated_words  # noqa: E402
 import handed_to_addresses  # noqa: E402
 import jump_hosts  # noqa: E402
 import local_names  # noqa: E402
@@ -260,6 +261,8 @@ VALUE_REMEDY = "Write the value itself in the command, in place of the variable 
 # sends cannot be told, so it is refused whatever the destinations declare.
 UNREAD_HOST = "?"
 UNREAD_PAGE = f"browser:{UNREAD_HOST}"
+#: What stands for the destination of a command line the reader cannot split (unread_line).
+UNREAD_LINE = "line:?"
 MACHINE_UNKNOWN = "the machine it names is only known when the command runs"
 
 
@@ -1994,7 +1997,7 @@ def fed_files(stdin, previous) -> list[str]:
 
 
 def code_sends(command: str, cwd: str | CommandFolder, send_scan: Path, depth: int = 0,
-               from_code: bool = False, fed: Input | None = None) -> list[Send]:
+               from_code: bool = False, fed: Input | None = None, *, behind: bool = False) -> list[Send]:
     """Code written into the command line: a shell's `-c` string is a command line of its own; an
     interpreter's `-c` / `-e` code, or a heredoc fed to one, sends to each host a URL in it names,
     unless it is Python that stays on this machine. A file of code the command hands to a program
@@ -2013,7 +2016,10 @@ def code_sends(command: str, cwd: str | CommandFolder, send_scan: Path, depth: i
     With `from_code`, the command line is one that code runs: the code it starts counts as sending only where it says
     both where and what (handed_to_addresses.sends_a_body), and not for an address it merely holds.
 
-    A shell script and a `-c` string read what the command that runs them reads (`fed`, input_handed_on)."""
+    A shell script and a `-c` string read what the command that runs them reads (`fed`, input_handed_on).
+
+    With `behind`, a script a bash runs from its file is read as the send gate runs it: its own sends are judged as
+    they go."""
     start = cwd if isinstance(cwd, CommandFolder) else CommandFolder((cwd,))
     try:
         commands = sent_programs.files_of(command, str(cwd), fed)
@@ -2047,6 +2053,9 @@ def code_sends(command: str, cwd: str | CommandFolder, send_scan: Path, depth: i
                        if disk is not None and reading.file is not None]
             read_in = folder.with_script_in(scripts) if scripts else folder
         source = str(scripts[0]) if scripts else None
+        if behind and gated_words.runs_script(list(words)):
+            forms = [form if form is None else (form[0], gated_words.placed(form[1], (NOT_A_SENDER,), called=True) or form[1])
+                     for form in forms]
         handed = input_handed_on(commands[index], start, folder, typed=depth == 0 and not from_code)
         for script in forms:
             # A send two readings of one file both find is one send.
@@ -2339,11 +2348,28 @@ def file_send(tool: str, args: dict, cwd: str, send_scan: Path) -> Send | None:
     return Send(name, "\n".join(texts), unreadable)
 
 
+def unread_line(command: str) -> bool:
+    """Whether a command line that names a program that sends cannot be split into its commands. The shell may run such
+    a line all the same, as the readers take a quote or a bracket otherwise than it does. git and gh are left out: what
+    they send is judged as it goes, by the guard's git hooks and its gh."""
+    try:
+        simple_commands(command)
+    except ValueError:
+        return bool(_names_a_sender().search(command))
+    return False
+
+
+@functools.cache
+def _names_a_sender() -> re.Pattern:
+    names = registry.names_with("sends") - {"git", "gh"}
+    return re.compile(rf"(?<![\w-])(?:{'|'.join(map(re.escape, sorted(names)))})(?![\w-])")
+
+
 def sends(tool: str, args: dict, cwd: str | CommandFolder, send_scan: Path, tabs: dict | None = None,
-          depth: int = 0, from_code: bool = False, fed: Input | None = None) -> list[Send]:
+          depth: int = 0, from_code: bool = False, fed: Input | None = None, *, behind: bool = False) -> list[Send]:
     """Every send the call makes. A Bash call nested in another (a shell's `-c` string, a script file)
     comes with the folder the outer command stood in and with what that command reads (`fed`). A loop over words
-    written out is read round by round."""
+    written out is read round by round. `behind`: see code_sends."""
     if tool in PEER_SENDERS:
         return peer_send(args)
     if tool in FILE_WRITES:
@@ -2351,13 +2377,15 @@ def sends(tool: str, args: dict, cwd: str | CommandFolder, send_scan: Path, tabs
         return [s] if s is not None else []
     if tool == "Bash":
         command = args.get("command", "")
+        if unread_line(command):
+            return [Send(UNREAD_LINE, "", [])]
         rounds = written_loops.opened(command)
         typed = depth == 0 and not from_code
         start = cwd if isinstance(cwd, CommandFolder) else CommandFolder((cwd,))
         with replaced_files.reading(rounds, start.paths):
             return (curl_sends(rounds, cwd, send_scan, fed)
                     + other_sends(rounds, cwd, send_scan, typed=typed, fed=fed)
-                    + code_sends(command, cwd, send_scan, depth, from_code, fed))
+                    + code_sends(command, cwd, send_scan, depth, from_code, fed, behind=behind))
     s = tool_send(tool, args, cwd, send_scan, tabs)
     return [s] if s is not None else []
 
@@ -2422,10 +2450,38 @@ def looked_up(send: Send, tool: str, args: dict) -> Send:
     return send if NAMES_A_PLACE.search(f"{send.payload}\n{send.handles}") else send._replace(payload="", handles="")
 
 
+class Gated(NamedTuple):
+    """How the send gate is put into a command: before the programs that send, and before each bash that runs a
+    script too where it is a script's own send that cannot be told."""
+
+    scripts: bool
+
+
+class Untold(str):
+    """A refusal for this alone: what goes is not known before the command runs."""
+
+
+class GoesUntold(Untold):
+    """What would be a refusal at a place a line names, of a send that goes as it stands: the gate has a look at it
+    where it can be put in."""
+
+
+#: What stands for a program behind the send gate as the rest of its line is judged.
+NOT_A_SENDER = "true"
+#: A command that prints a password or a token, which may have no shape the scan for keys knows: what a line that runs
+#: one sends is not left to the gate.
+PRINTS_A_SECRET = re.compile(
+    r"\bfind-(?:generic|internet)-password\b|\bauth\s+(?:\S+\s+)*(?:token|print-\S*token)\b|\bop\s+(?:read|item|document)\b"
+    r"|\bpass\s+(?:show|\S+/)|\bvault\s+(?:read|kv)\b|\bsecretsmanager\b|\bget-(?:session-token|login-password)\b"
+    r"|\bsecrets\s+versions\s+access\b|\bcredential(?:-\w+)?\s+(?:fill|get)\b|\bconfigure\s+get\b"
+    r"|(?:^|[\s/'\"=<(])\.env(?:\.(?!example|sample|template)\w+)?(?![\w.])")
+
+
 def check(tool: str, args: dict, cwd: str, send_scan: Path,
           marks: frozenset[str] = frozenset(), area_of=lambda path: None, tabs: dict | None = None,
           event: dict | None = None, state: Path | None = None, *, shown: dict | None = None,
-          call_reads=frozenset, run_by_code: tuple[tuple[str, str], ...] = ()) -> str | None:
+          call_reads=frozenset, run_by_code: tuple[tuple[str, str], ...] = (),
+          gated: list[Gated] | None = None, behind: bool = False) -> str | None:
     """The one-line refusal for this call, or None when every send in it passes.
 
     A file whose text cannot be taken out (too large, or not text) cannot be scanned. It is
@@ -2444,7 +2500,12 @@ def check(tool: str, args: dict, cwd: str, send_scan: Path,
     is typed, where `args` is the call as the guard reads it.
 
     `run_by_code` are the command lines code of a marked session's call runs, each with the folder it is run from
-    (area-guard.py code_lines): their sends are judged as those of a typed line."""
+    (area-guard.py code_lines): their sends are judged as those of a typed line.
+
+    A command refused only for what is not known before it runs passes where each such send can be put
+    behind the send gate (gated_words.py), which judges it then: how it is put in is added to `gated`,
+    and the caller puts the gate in. With no `gated`, it is refused. `behind` is how the gate asks about
+    a script it is about to run: what the script sends by itself is asked about as it goes."""
     judged = send_scan_module(send_scan)
     typed = args if shown is None else shown
     # What the session has read, counting this call: worked out only for a call that sends.
@@ -2516,6 +2577,10 @@ def check(tool: str, args: dict, cwd: str, send_scan: Path,
         if name == UNREAD_PAGE:
             return ("outgoing: not sent: the address this call opens cannot be read, so where it sends cannot "
                     "be told. Write an address that can be read")
+        if name == UNREAD_LINE:
+            return ("outgoing: not sent: this command, or a script it runs, cannot be split into its commands (a quote or "
+                    "a bracket that does not close as it is read), so what it sends cannot be told. Write the send as a "
+                    "command of its own, without that quote")
         if name.startswith(SESSION):
             if why := to_session(name[len(SESSION):], payload, event):
                 return why
@@ -2535,7 +2600,8 @@ def check(tool: str, args: dict, cwd: str, send_scan: Path,
         if where == judged.UNMARKED:
             return None      # who may write an `unmarked` endpoint is judged with what the call reads (local_doors)
         if where == judged.UNDECLARED:
-            return unlisted(looked_up(send, tool, args))
+            why = unlisted(looked_up(send, tool, args))
+            return why or (GoesUntold(f"outgoing: not sent to {name}: {unknown}") if unknown and gated is not None else None)
         ordered = None
         if needs_order and not reading and not order_module().is_draft(tool):
             if tool == "Bash" and (unreadable or not written_in(payload, typed.get("command") or "")):
@@ -2549,8 +2615,9 @@ def check(tool: str, args: dict, cwd: str, send_scan: Path,
             instead = send.remedy or (
                 "Write the body in the command (`-d '...'`), where the shown call holds it" if ordered
                 else "Write the body to a file and send that file instead")
-            return (f"outgoing: not sent to {name}: its body is only known when the command runs ({unknown}), "
-                    f"so it cannot be scanned. {instead}")
+            why = (f"outgoing: not sent to {name}: its body is only known when the command runs ({unknown}), "
+                   f"so it cannot be scanned. {instead}")
+            return why if ordered else Untold(why)
         if send.untold and where in (judged.OUTSIDE, judged.BLOCK) and read_inside():
             return (f"outgoing: not sent to {name}: what goes is only known when the command runs (the code reads "
                     f"a file it does not name), so it cannot be scanned. Write the file's path out in the code")
@@ -2584,10 +2651,43 @@ def check(tool: str, args: dict, cwd: str, send_scan: Path,
     made = [send for line, here in run_by_code
             for send in sends("Bash", {"command": line}, here, send_scan, from_code=True)
             if not (send.dest == UNREAD and send.unknown == FOLDER_UNKNOWN)]
-    for send in [*sends(tool, args, cwd, send_scan, tabs), *made]:
-        if not send.held_only and (why := refusal(send)):
-            return why + (f"\n  ({send.because})" if send.because else "")
-    return None
+
+    def every_send(typed_in: dict, behind: bool) -> list[Send]:
+        found = [*sends(tool, typed_in, cwd, send_scan, tabs, behind=behind), *made]
+        return [send for send in found if not send.held_only]
+
+    untold = None
+    unread = False
+    for send in every_send(args, behind):
+        if why := refusal(send):
+            said = why + (f"\n  ({send.because})" if send.because else "")
+            if isinstance(why, GoesUntold):
+                unread = True
+            elif gated is None or tool != "Bash" or not isinstance(why, Untold):
+                return said
+            else:
+                untold = untold or said
+    if tool != "Bash" or gated is None or not (untold or unread):
+        return None
+
+    def stopped(send: Send) -> bool:
+        why = refusal(send)
+        return bool(why) and not isinstance(why, GoesUntold)
+
+    # What is left once each gated program is another one is judged as it stands.
+    command = args.get("command", "")
+    if PRINTS_A_SECRET.search(command):
+        return untold
+    for scripts in (False, True):
+        left = gated_words.placed(command, (NOT_A_SENDER,), scripts=scripts)
+        if left is None:
+            continue
+        if scripts:         # the scripts stay in the line, to be read as the gate runs them
+            left = gated_words.placed(command, (NOT_A_SENDER,)) or command
+        if not any(stopped(send) for send in every_send({**args, "command": left}, scripts)):
+            gated.append(Gated(scripts))
+            return None
+    return untold
 
 
 # What handed_gate.HandedGate reads a file with, handed to placed_copies.py, which this file calls and

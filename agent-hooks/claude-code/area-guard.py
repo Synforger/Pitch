@@ -210,6 +210,7 @@ import work_reads  # noqa: E402
 import words_file  # noqa: E402
 import written_words  # noqa: E402
 from shell_commands import _tokens as shell_tokens, env_split, find_runs, option_runs, program_of, runner_option, with_inner_first, xargs_replace  # noqa: E402
+import shell_lines  # noqa: E402
 from shell_lines import CONTINUES, with_line_breaks  # noqa: E402
 from substitution_words import substituted_commands, with_substitutions_held  # noqa: E402
 
@@ -440,18 +441,17 @@ def substitution_runner(before: str) -> int | None:
 
 def read_heredocs(command: str) -> Iterator[Heredoc]:
     """Each heredoc of the command as a Heredoc, in order. Who runs a body is told here alone. A `<<`
-    in a quote or a comment opens none: the lines after it are code (opens_outside_quotes)."""
+    in a quote, a comment or arithmetic opens none: the lines after it are code (opens_outside_quotes)."""
     pos = search_from = 0
     outside: list[str] = []     # the command before `pos`, its heredoc bodies taken out
     while (m := HEREDOC.search(command, search_from)):
-        if not opens_outside_quotes("".join(outside) + command[pos:m.start()]):
+        if not opens_outside_quotes("".join(outside) + command[pos:m.start()], command[m.start():]):
             search_from = m.end()
             continue
         line_end = command.find("\n", m.end())
         if line_end < 0:
             return
-        tabs = r"\t*" if m.group(1) else ""
-        end = re.compile(rf"^{tabs}{re.escape(m.group(3))}[ \t]*$", re.M).search(command, line_end + 1)
+        end = shell_lines.closing_line(command, line_end + 1, m.group(3), bool(m.group(1)))
         body_end = end.start() if end else len(command)
         before = "".join(outside)
         word_at = substitution_runner(command[pos:m.start()])
@@ -1563,15 +1563,17 @@ def split_heredocs(text: str) -> tuple[str, list[tuple[str, str]]]:
 SUBSTITUTION_OPENING = re.compile(r"\$\(|`")
 
 
-def opens_outside_quotes(text: str) -> bool:
+def opens_outside_quotes(text: str, rest: str = "") -> bool:
     """Whether the end of `text` (shell code up to a `<<`) stands where bash reads code: not inside a
-    quote (`'…'`, `"…"`, `$'…'`) or a comment. A `$( … )` opens code again, inside double quotes too."""
-    return open_context(text) in ("", "(")
+    quote (`'…'`, `"…"`, `$'…'`), a comment or arithmetic (`(( 1 << n ))`, whose end may stand in the
+    `rest` of the line). A `$( … )` opens code again, inside double quotes too."""
+    return open_context(text, rest) in ("", "(")
 
 
-def open_context(text: str) -> str:
-    """What is open where `text` (shell code) ends: `'`, `"`, `$'`, `(` (a substitution), `#` (a comment),
-    or "" for code."""
+def open_context(text: str, rest: str = "") -> str:
+    """What is open where `text` (shell code, which goes on in `rest`) ends: `'`, `"`, `$'`, `(` (a substitution),
+    `#` (a comment), `((` (arithmetic), or "" for code."""
+    whole = text + rest
     stack: list[str] = []       # the open contexts: `'`, `"`, `$'`, `(` (a substitution); empty = code
     i = 0
     while i < len(text):
@@ -1584,6 +1586,10 @@ def open_context(text: str) -> str:
                 i += 1
             elif c == top[-1]:
                 stack.pop()
+            elif top == '"' and c == "$" and (end := shell_lines.arithmetic_at(whole, i)):
+                if end > len(text):
+                    return "(("
+                i = end - 1
             elif top == '"' and text.startswith("$(", i):
                 stack.append("(")
                 i += 1
@@ -1595,6 +1601,10 @@ def open_context(text: str) -> str:
                 i += 1
             elif c in "'\"":
                 stack.append(c)
+            elif c in "($[" and (end := shell_lines.arithmetic_at(whole, i)):
+                if end > len(text):
+                    return "(("
+                i = end - 1
             elif text.startswith("$(", i):
                 stack.append("(")
                 i += 1
@@ -2121,7 +2131,7 @@ def moves_within_areas(command: str, cwd: str, areas: area_roles.Areas) -> bool:
 SHELL_CODE = re.compile(SHELLS)
 # Words of the shell that stand before a command and run it (`do rm x`, `then rm x`, `! rm x`, `{ rm x; }`).
 KEYWORDS = {"do", "then", "else", "elif", "if", "while", "until", "!", "{", "}", "time"}
-ASSIGNMENT = re.compile(r"[A-Za-z_][A-Za-z0-9_]*=.*")
+ASSIGNMENT = re.compile(r"[A-Za-z_][A-Za-z0-9_]*(?:\[[^\]]*\])?=.*")
 # A name a declaring builtin takes without a value (`local mark="$D/x" said`): it sets nothing the line could read.
 DECLARED_NAME = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
 # Builtins that set the variables written after them, a variable as a word spells it (`$D`, `${D}`),
@@ -8831,7 +8841,7 @@ def holds_claude_settings(path: str, cwd: str, *, folder: bool = False) -> bool:
     links lead -- that is not in a temporary place; with `folder`, a `.claude*` folder that holds one counts too."""
     target = real(path, cwd)
     named = any(nested_claude.is_claude_settings(Path(each)) for each in (path, str(target)))
-    if folder and not named and target.name.casefold().startswith(".claude") and target.is_dir():
+    if folder and not named and target.name.casefold().startswith(".claude") and path_checks.is_dir(target, untold=False):
         named = any(nested_claude.is_claude_settings(child) for child in target.iterdir())
     return named and not in_temporary_place(target)
 
@@ -9351,6 +9361,36 @@ def replace_input(arguments: dict) -> None:
     print(json.dumps({"hookSpecificOutput": {"hookEventName": "PreToolUse", "updatedInput": arguments}}))
 
 
+#: The send gate, and the words it stands behind in a line: a path with any other character is not put into one.
+SEND_GATE = Path(__file__).resolve().with_name("send_gate.py")
+PLAIN_WORD = re.compile(r"[\w@%+=:,./-]+", re.ASCII)
+#: The gate typed by hand: it judges for the session its ticket names, which a call does not choose.
+RUNS_SEND_GATE = re.compile(r"(?:^|[\s;&|(])(?:\S*python[\d.]*\s+(?:-\S+\s+)*)?[\"']?[^\s\"';&|]*send_gate\.py[\"']?\s+[^\s;&|]*send-gate/")
+
+
+def put_behind_gate(arguments: dict, session: str, call: str | None, *, scripts: bool) -> None:
+    """Let a command run with the send gate ahead of each send whose words are only known then (send_gate.py), and
+    of each script that makes one."""
+    import gate_after
+    import gated_words
+    import send_tickets
+    try:
+        ticket = send_tickets.leave(session)
+        gate_after.leave(session, call, ticket)
+        ahead = (sys.executable, "-I", str(SEND_GATE), str(ticket))
+    except OSError as error:
+        ahead, why = (), f" ({type(error).__name__})"
+    else:
+        why = ""
+    line = gated_words.placed(arguments["command"], ahead, scripts=scripts) \
+        if ahead and all(map(PLAIN_WORD.fullmatch, ahead)) else None
+    if line is None:
+        deny(f"outgoing: not sent: what goes is only known when the command runs, and the send gate cannot be put "
+             f"into it here{why}. Write the values out in the command")
+        return
+    replace_input({**arguments, "command": line})
+
+
 #: What a refusal says of path_checks.Unjudged. No path is named: it may carry the name of an area.
 UNJUDGED = ("area-guard: this call names a place the file system cannot answer for (a name too long, or a "
             "folder that may not be looked into), so where it writes cannot be told: name a place that can be read")
@@ -9694,6 +9734,13 @@ def main() -> int:
             hand_after.expect(session, event.get("tool_use_id"), written_places(tool, args, cwd, argument_writes),
                               marks_now - {EXEMPT, NO_AREA}, cwd=cwd, command=args.get("command"))
 
+    given = event.get("tool_input", {})
+    at_gate = bool(event.get("send_gate"))      # the gate asks about one send, its words filled in
+    if tool == "Bash" and not at_gate and RUNS_SEND_GATE.search(args.get("command", "")):
+        deny("area-guard: the send gate is run by the guard alone: type the send itself")
+        return 0
+    gated: list = []        # how the send gate is put in, where only the running line can tell what goes
+    may_gate = event.get("tool_name") == "Bash" and keeps and not at_gate and given.get("command") == args.get("command")
     tabs = state.setdefault("tabs", {})
     # Ahead of the send check: a send refused here takes none of the operator's order.
     if why := readers.refusal(corpus_module(), AREAS, functools.cache(lambda: sender_calls(tool, args, cwd, tabs)),
@@ -9703,6 +9750,7 @@ def main() -> int:
     try:
         reason = outgoing_module().check(
             tool, args, cwd, SEND_SCAN, frozenset(marks), private_area, tabs, event, STATE, shown=shown,
+            gated=gated if may_gate else None, behind=event.get("send_gate") == "script",
             call_reads=lambda: areas_of_read({"tool_name": tool, "tool_input": args, "cwd": cwd}, areas)
             if areas else set(),
             run_by_code=one_line_a_read(code_lines(args.get("command", ""), cwd))
@@ -9724,6 +9772,8 @@ def main() -> int:
         if keeps:
             session_state.add(STATE, session, tabs=opened)
     if not areas:
+        if gated:
+            put_behind_gate(given, session, event.get("tool_use_id"), scripts=gated[0].scripts)
         expect_after(set())
         return 0
     touched: list[Path] = []
@@ -9903,6 +9953,8 @@ def main() -> int:
         session_state.add(STATE, session, areas=read_marks | new, narrowed=searches)
     if narrowed:
         replace_input(narrowed.arguments)
+    if gated:
+        put_behind_gate(given, session, event.get("tool_use_id"), scripts=gated[0].scripts)
     expect_after(marks | new)
     return 0
 

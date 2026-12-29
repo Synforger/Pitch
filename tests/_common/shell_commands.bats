@@ -53,8 +53,22 @@ count() { grep -c . <<< "${output}"; }
 
 @test "shell_commands: a dollar inside single quotes is a character; outside, or in double quotes, the shell fills it in" {
     read_line "ssh h 'f=x/\$r.log; grep done \$f' \"\$HOME\" \"\\\$lit\" \$'a\\tb' a\$((1+2))"
-    [ "$(words_of 1)" = "ssh|h|f=x/\$r.log; grep done \$f|\$HOME|\$lit|a\\tb|a\$((1+2))" ]
+    [ "$(words_of 1)" = "ssh|h|f=x/\$r.log; grep done \$f|\$HOME|\$lit|a"$'\t'"b|a\$((1+2))" ]
     [ "$(expands_of 1)" = "[false,false,false,true,false,false,true]" ]
+}
+
+@test "shell_commands: what \$'...' makes is read as the shells make it, and is not known where they differ" {
+    read_line "ssh h \$'\\x53\\123\\u0041' \$'\\xe6\\xa0\\xa1\\u6b63' \$'it\\'s'"
+    [ "$(words_of 1)" = "ssh|h|SSA|校正|it's" ]
+    [ "$(expands_of 1)" = "[false,false,false,false,false]" ]
+    read_line "ssh h \$'\\cA' \$'a\\qb' \$'a\\0b' \$'\\xe6' \$'\\ud800'"
+    [ "$(expands_of 1)" = "[false,false,true,true,true,true,true]" ]
+}
+
+@test "shell_commands: a variable with a flag of zsh ahead of its name is one the shell fills in" {
+    read_line "ssh h \$=T \$~T \"x\$^T\" \$+T \$==T '\$=T' 'a\$' \"\$=\" x\$^"
+    [ "$(words_of 1)" = "ssh|h|\$=T|\$~T|x\$^T|\$+T|\$==T|\$=T|a\$|\$=|x\$^" ]
+    [ "$(expands_of 1)" = "[false,false,true,true,true,true,true,false,false,false,false]" ]
 }
 
 @test "shell_commands: keywords, assignments and the programs that run the next words stand before the program" {
@@ -209,4 +223,53 @@ EOF"
         [ "$(inside_of $((n + 1)))" = "${inside[n]}" ] || { echo "command $((n + 1)) in_substitution: $(inside_of $((n + 1)))"; return 1; }
     done
     [ "$(count)" -eq 10 ]
+}
+
+@test "shell_commands: what zsh runs behind a word of its own, behind a test or after always is a command" {
+    local c
+    for c in "repeat 2 scp f h:" "repeat \$N scp f h:" "repeat 2 { scp f h:; }" "noglob scp f h:" "nocorrect scp f h:" "- scp f h:"; do
+        read_line "${c}"
+        [ "$(words_of 1)" = "scp|f|h:" ] || { echo "not read: ${c} -> ${output}"; return 1; }
+    done
+    for c in "if [[ -f a ]] scp f h:" "{ true; } always { scp f h:; }" "[[ -f a ]] && scp f h:"; do
+        read_line "${c}"
+        [ "$(words_of 2)" = "scp|f|h:" ] || { echo "not read: ${c} -> ${output}"; return 1; }
+    done
+    read_line "[[ -f a ]]"
+    [ "$(words_of 1)" = "[[|-f|a|]]" ]
+}
+
+@test "shell_commands: a shift in arithmetic opens no heredoc, and what follows it is read" {
+    local c
+    for c in '(( m = 1 << n ))' '(( m <<= 2 ))' 'for ((i=1; i<9; i<<=1)); do :; done' 'm=$[1<<n]' 'm=$(( 1 << n ))' \
+        'm="$(( 1 << n ))"' 'a[1<<n]=x' 'a=([1<<n]=x)' '(( #a ))'; do
+        read_line "${c}"$'\nscp f h:'
+        [ "$(tail -1 <<< "${output}" | jq -r '.words | join("|")')" = "scp|f|h:" ] || { echo "not read: ${c} -> ${output}"; return 1; }
+    done
+    read_line $'((cat <<n); :)\nbody\nn\nscp f h:'     # two subshells: this one is a heredoc
+    [ "$(words_of 1)" = "cat" ] && [ "$(stdin_of 1)" = '["text","body"]' ]
+    [ "$(words_of 3)" = "scp|f|h:" ]
+    read_line 'x=$((scp f h:) | cat)'                  # and this a substitution
+    [ "$(words_of 1)" = "scp|f|h:" ]
+}
+
+@test "shell_commands: a quote in a comment or a heredoc of a substitution hides nothing behind it" {
+    read_line $'x=$(echo a # it\'s\n); scp f h:; echo "it\'s"'
+    [ "$(words_of 2)" = "scp|f|h:" ]
+    read_line $'git commit -m "$(cat <<\'E\'\nit\'s :)\nE\n)"; scp f h:'
+    [ "$(words_of 3)" = "scp|f|h:" ] || { echo "${output}"; return 1; }
+    read_line $'diff <(echo $\'it\\\'s (\') b; scp f h:; echo "\'"'
+    [ "$(words_of 3)" = "scp|f|h:" ] || { echo "${output}"; return 1; }
+    run python3 "${READER}" "echo \"\${x:-'}\"; scp f h:; echo \"'}\""      # zsh runs the scp, bash reads it as text
+    [ "${status}" -ne 0 ]
+}
+
+@test "shell_commands: an item given a value, a =name of zsh and a group closed with no ; stand before a command" {
+    local c
+    for c in "a[1]=x scp f h:" "=scp f h:" "=env scp f h:"; do
+        read_line "${c}"
+        [ "$(words_of 1)" = "scp|f|h:" ] || { echo "not read: ${c} -> ${output}"; return 1; }
+    done
+    read_line "{ : } always { scp f h: }"
+    grep -q '"scp", "f", "h:"' <<< "${output}"
 }

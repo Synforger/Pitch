@@ -169,6 +169,16 @@ def find_runs() -> frozenset[str]:
 
 PARALLEL_SLOT = re.compile(r"\{[^{}\s]*\}")
 ASSIGNMENT = re.compile(r"[A-Za-z_][A-Za-z0-9_]*\+?=.*", re.S)
+# The same for an item of an array: it may stand before a program too (`a[1]=x cmd`).
+ITEM_ASSIGNMENT = re.compile(r"[A-Za-z_][A-Za-z0-9_]*\[[^\]]*\]\+?=.*", re.S)
+# An item of an array given a value (`a[1<<3]=x`, `a=([1<<3]=x)`) whose place is reckoned with a shift.
+SHIFTED_ITEM = re.compile(r"\[[^\]\n]*<<[^\]\n]*\]\+?=")
+# A program zsh finds by its name behind a `=` (`=ssh`).
+FOUND_BY_ZSH = re.compile(r"=[A-Za-z0-9_.+-]+")
+# What a backslash makes in `$'...'`: a character by its number, or by a letter. Any other the shells take apart.
+ANSI_ESCAPE = re.compile(rb"\\(?:x([0-9A-Fa-f]{1,2})|([0-7]{1,3})|u([0-9A-Fa-f]{1,4})|U([0-9A-Fa-f]{1,8})|(.))", re.S)
+ANSI_LETTERS = {b"a": b"\a", b"b": b"\b", b"e": b"\x1b", b"E": b"\x1b", b"f": b"\f", b"n": b"\n", b"r": b"\r", b"t": b"\t",
+                b"v": b"\v", b"\\": b"\\", b"'": b"'", b'"': b'"', b"?": b"?"}
 # Control operators and redirections, longest first.
 CONTROLS = (";;", "&&", "||", "|&", ";", "|", "&", "(", ")")
 REDIRECTS = ("<<<", "<<-", "<<", "<>", "<&", ">>", ">&", ">|", "&>>", "&>", "<", ">")
@@ -184,6 +194,8 @@ NESTED = 4
 # variable as a word spells it (`$S`, `${S}`).
 RUNTIME = re.compile(r"[`$]")
 VARIABLE = re.compile(r"\$\{([A-Za-z_][A-Za-z0-9_]*)\}|\$([A-Za-z_][A-Za-z0-9_]*)")
+# A variable as zsh alone reads it, with what it does to the value ahead of its name (`$=T`, `$~T`, `$^T`, `$+T`).
+FLAGGED_BY_ZSH = re.compile(r"\$[=~^+]+(?:[A-Za-z_][A-Za-z0-9_]*|[0-9]+)")
 # A pattern the shell expands into file names, in a word's unquoted characters (a quoted or
 # filled-in character is a NUL there); the same, for a word whose quoting is not known.
 GLOB = re.compile(r"[*?]|\[[^\]\0]+\]|\{[^{}\0]*(?:,|\.\.)[^{}\0]*\}")
@@ -193,19 +205,22 @@ BODY_ESCAPE = frozenset("$`\\\n")
 
 class Word(str):
     """A word of a command as the program gets it, with whether this machine's shell fills part of
-    it in as the command runs (a variable or a substitution outside single quotes), and whether it
-    is a pattern the shell expands into the names of the files that match it. `bare` is the word with a
+    it in as the command runs (a variable or a substitution outside single quotes), whether it
+    is a pattern the shell expands into the names of the files that match it, and whether zsh takes
+    it for the path of the program it names (`=ssh`, with no quote). `bare` is the word with a
     NUL for each character that is quoted or filled in (empty for a word no line spells): a word of the
     shell's grammar, or the name of an assignment, is one only where it is bare."""
 
     expands: bool
     globs: bool
+    found: bool
     bare: str
 
-    def __new__(cls, text: str, *, expands: bool = False, globs: bool = False, bare: str = "") -> Word:
+    def __new__(cls, text: str, *, expands: bool = False, globs: bool = False, found: bool = False, bare: str = "") -> Word:
         word = super().__new__(cls, text)
         word.expands = expands
         word.globs = globs
+        word.found = found
         word.bare = bare
         return word
 
@@ -414,6 +429,7 @@ def _split(line: str) -> tuple[tuple[tuple, ...], tuple[tuple[int, str], ...], t
     at, size = 0, len(line)
     word_end = -1
     head, target, braces = True, False, 0   # a command begins here; a redirection's word comes; the `{` open
+    reckoned = 0      # where the arithmetic being read ends: a `<<` in it is a shift, a `#` no comment
     opened: int | None = None     # where the simple command being read starts
     fed: int | None = None        # where the command starts that opened the first heredoc still waiting for its body
 
@@ -442,9 +458,12 @@ def _split(line: str) -> tuple[tuple[tuple, ...], tuple[tuple[int, str], ...], t
             tokens += [*(("inner", code) for code in inner), ("break",)]   # the bodies' command is still open
             inner.clear()
             head, target = True, False
-        elif char == "#":
+        elif char == "#" and at >= reckoned:
             end = line.find("\n", at)
             at = size if end < 0 else end
+        elif at < reckoned and line.startswith("<<", at):
+            tokens.append(("control", "<<"))
+            at += 2
         elif char in "<>" and line[at + 1:at + 2] == "(":
             end = _closing(line, at + 2)
             tokens += [("word", Word(line[at:end + 1], expands=True)), ("inner", line[at + 2:end])]
@@ -471,6 +490,8 @@ def _split(line: str) -> tuple[tuple[tuple, ...], tuple[tuple[int, str], ...], t
                 tokens.append(("redirect", op))
                 target = True
         elif op := next((c for c in CONTROLS if line.startswith(c, at)), None):
+            if op == "(" and at >= reckoned:
+                reckoned = arithmetic_end(line, at) or reckoned
             tokens.append(("control", op))
             at += len(op)
             opened = None
@@ -537,7 +558,11 @@ def _word(line: str, at: int, inner: list[str]) -> tuple[Word, int]:
     size = len(line)
     while at < size and line[at] not in WORD_END:
         char = line[at]
-        if char == "'":
+        if char == "[" and (end := arithmetic_end(line, at)):
+            part = line[at:end]
+            runtime |= _fills_in(part, inner)
+            at = end
+        elif char == "'":
             end = line.find("'", at + 1)
             if end < 0:
                 raise ValueError("No closing quotation")
@@ -563,7 +588,8 @@ def _word(line: str, at: int, inner: list[str]) -> tuple[Word, int]:
         text.append(part)
         bare.append("\0" * len(part))
     unquoted = "".join(bare)
-    return Word("".join(text), expands=runtime, globs=bool(GLOB.search(unquoted)), bare=unquoted), at
+    return Word("".join(text), expands=runtime, globs=bool(GLOB.search(unquoted)),
+                found=bool(FOUND_BY_ZSH.fullmatch(unquoted)), bare=unquoted), at
 
 
 def _double(line: str, at: int, inner: list[str]) -> tuple[str, bool, int]:
@@ -600,25 +626,23 @@ def _double(line: str, at: int, inner: list[str]) -> tuple[str, bool, int]:
 def _dollar(line: str, at: int, inner: list[str], quoted: bool) -> tuple[str, bool, int]:
     """What a `$` at `at` stands for: (its text as written, whether the shell fills it in, where it ends)."""
     follows = line[at + 1:at + 2]
-    if line.startswith("$((", at):
-        end = _closing(line, at + 2)
-        _fills_in(line[at + 3:end - 1], inner)   # a substitution inside the arithmetic runs
-        return line[at:end + 1], True, end + 1
+    if end := arithmetic_end(line, at):
+        _fills_in(line[at + 2:end - 1], inner)   # a substitution inside the arithmetic runs
+        return line[at:end], True, end
     if follows == "(":
         end = _closing(line, at + 2)
         inner.append(line[at + 2:end])
         return line[at:end + 1], True, end + 1
     if follows == "{":
         end = _closing(line, at + 2, opening="{", closing="}")
+        if quoted and end != _closing(line, at + 2, opening="{", closing="}", quotes=False):
+            raise ValueError("A quote in ${...} that one shell takes for a letter and another does not")
         _fills_in(line[at + 2:end], inner)   # `${x:-$(cmd)}`: the substitution in a default runs
         return line[at:end + 1], True, end + 1
     if follows == "'" and not quoted:
-        end = at + 2
-        while end < len(line) and line[end] != "'":
-            end += 2 if line[end] == "\\" else 1
-        if end >= len(line):
-            raise ValueError("No closing quotation")
-        return line[at + 2:end], False, end + 1
+        end = _ansi_end(line, at)
+        made = ansi_text(line[at + 2:end - 1])
+        return (line[at:end], True, end) if made is None else (made, False, end)
     if follows == '"' and not quoted:
         part, filled, end = _double(line, at + 2, inner)
         return part, filled, end
@@ -629,7 +653,43 @@ def _dollar(line: str, at: int, inner: list[str], quoted: bool) -> tuple[str, bo
         return line[at:end], True, end
     if follows and follows in SPECIAL_PARAMETER:
         return line[at:at + 2], True, at + 2
+    if flagged := FLAGGED_BY_ZSH.match(line, at):
+        return flagged.group(), True, flagged.end()
     return "$", False, at + 1
+
+
+def ansi_text(written: str) -> str | None:
+    """The text `$'...'` makes of what is written in it, or None where one shell makes something else of it than
+    another (`\\c`, an unknown letter, a NUL), or no text."""
+    told = True
+
+    def made(escape: re.Match[bytes]) -> bytes:
+        nonlocal told
+        byte, octal, short, long, letter = escape.groups()
+        if letter is not None:
+            told = told and letter in ANSI_LETTERS
+            return ANSI_LETTERS.get(letter, b"")
+        number = int(octal, 8) & 0xFF if octal else int(byte or short or long, 16)
+        told = told and 0 < number <= 0x10FFFF and not 0xD800 <= number < 0xE000
+        if not told:
+            return b""
+        return bytes([number]) if octal or byte else chr(number).encode()
+
+    try:
+        text = ANSI_ESCAPE.sub(made, written.encode()).decode()
+    except UnicodeError:
+        return None
+    return text if told else None
+
+
+def _ansi_end(line: str, at: int) -> int:
+    """Where the `$'...'` at `at` ends (past its closing quote): a backslash in it keeps the character behind it."""
+    end = at + 2
+    while end < len(line) and line[end] != "'":
+        end += 2 if line[end] == "\\" else 1
+    if end >= len(line):
+        raise ValueError("No closing quotation")
+    return end + 1
 
 
 def _backticks(line: str, at: int, inner: list[str]) -> tuple[str, int]:
@@ -643,15 +703,42 @@ def _backticks(line: str, at: int, inner: list[str]) -> tuple[str, int]:
     return line[at:end + 1], end + 1
 
 
-def _closing(line: str, at: int, opening: str = "(", closing: str = ")") -> int:
-    """Where the bracket opened just before `at` closes, past the quotes and brackets inside."""
+def arithmetic_end(line: str, at: int) -> int | None:
+    """Where the arithmetic that opens at `at` ends (past its last bracket): `((...))`, `$((...))`, `$[...]`, or the
+    place of an array's item given a value (SHIFTED_ITEM); None where none opens. A `<<` in it is a shift, and no
+    heredoc. As in the shells, a `((` whose last two brackets do not stand together opens two subshells."""
+    if line.startswith(("((", "$(("), at):
+        start = at + (3 if line[at] == "$" else 2)
+        try:
+            end = _closing(line, start, code=False)
+        except ValueError:
+            return None
+        return end + 2 if line[end + 1:end + 2] == ")" else None
+    if line.startswith("$[", at):
+        return _closing(line, at + 2, opening="[", closing="]") + 1
+    if line.startswith("[", at) and (at == 0 or line[at - 1] in "( \t\n;&|_" or line[at - 1].isalnum()):
+        item = SHIFTED_ITEM.match(line, at)
+        return item.end() if item else None
+    return None
+
+
+def _closing(line: str, at: int, opening: str = "(", closing: str = ")", *, code: bool | None = None,
+             quotes: bool = True) -> int:
+    """Where the bracket opened just before `at` closes, past the quotes and brackets inside. In a `(` with command
+    lines in it (`code`) a comment and the body of a heredoc are passed over too, whatever quote they hold. Without
+    `quotes`, a single quote is a letter."""
+    code = opening == "(" if code is None else code
     depth, size = 1, len(line)
+    pending: list[tuple[bool, str, bool, list]] = []
     while at < size:
         char = line[at]
         if char == "\\":
             at += 2
             continue
-        if char == "'":
+        if quotes and line.startswith("$'", at):
+            at = _ansi_end(line, at)
+            continue
+        if char == "'" and quotes:
             end = line.find("'", at + 1)
             if end < 0:
                 raise ValueError("No closing quotation")
@@ -663,6 +750,29 @@ def _closing(line: str, at: int, opening: str = "(", closing: str = ")") -> int:
         if char == "`":
             _, at = _backticks(line, at, [])
             continue
+        if code and char == "#" and line[at - 1] in " \t\n;&|(":
+            end = line.find("\n", at)
+            if end < 0:
+                raise ValueError(f"No closing {closing}")
+            at = end
+            continue
+        if code and char == "(" and (end := arithmetic_end(line, at)):
+            at = end
+            continue
+        if code and line.startswith("<<", at):
+            opener = next(op for op in ("<<<", "<<-", "<<") if line.startswith(op, at))
+            at += len(opener)
+            if opener != "<<<":
+                while line[at:at + 1] in (" ", "\t"):
+                    at += 1
+                start = at
+                delimiter, at = _word(line, at, [])
+                pending.append((opener == "<<-", str(delimiter), bool(set(line[start:at]) & set("'\"\\")), [None]))
+            continue
+        if char == "\n" and pending:
+            at = _bodies(line, at + 1, pending, [], within=closing)
+            pending = []
+            continue
         if char == opening:
             depth += 1
         elif char == closing:
@@ -673,9 +783,11 @@ def _closing(line: str, at: int, opening: str = "(", closing: str = ")") -> int:
     raise ValueError(f"No closing {closing}")
 
 
-def _bodies(line: str, at: int, pending: list[tuple[bool, str, bool, list]], inner: list[str]) -> int:
+def _bodies(line: str, at: int, pending: list[tuple[bool, str, bool, list]], inner: list[str],
+            within: str = "") -> int:
     """Read the bodies of the heredocs opened on the line that ended before `at`, each through its
-    closing line, into their tokens; return where the line after the last closing line begins."""
+    closing line, into their tokens; return where the line after the last closing line begins. Within
+    a substitution a closing line may hold the bracket `within` that ends it too (`EOF)`)."""
     size = len(line)
     for stripped, delimiter, quoted, body in pending:
         lines: list[str] = []
@@ -683,6 +795,9 @@ def _bodies(line: str, at: int, pending: list[tuple[bool, str, bool, list]], inn
             end = line.find("\n", at)
             end = size if end < 0 else end
             text = line[at:end].lstrip("\t") if stripped else line[at:end]
+            if within and text.startswith(delimiter + within):
+                at = end - len(text) + len(delimiter)
+                break
             at = min(end + 1, size)
             if text.rstrip(" \t") == delimiter:
                 break
@@ -801,11 +916,18 @@ def program_of(words: list[Word]) -> tuple[list[Word], list[str], list[list[Word
     tests: list[list[Word]] = []
     replace: str | None = None
     fed = False
+    # zsh ends a group with a `}` no `;` stands before (`{ : } always { cmd`)
+    for at in range(1, len(words) - 3):
+        if words[at:at + 3] == ["}", "always", "{"]:
+            tests.append(words[at + 3:])
     at = 0
     while at < len(words):
         word = words[at]
+        if getattr(word, "found", False) and known_program(word[1:]):      # one with no row is judged as it is spelled
+            word = Word(word[1:], expands=expands(word))
+            words = [*words[:at], word, *words[at + 1:]]
         name = os.path.basename(word)
-        if word in LEADS or ASSIGNMENT.fullmatch(word):
+        if word in LEADS or ASSIGNMENT.fullmatch(word) or ITEM_ASSIGNMENT.fullmatch(word):
             at += 1
         elif word == "[[" and "]]" in words[at:-1]:
             end = words.index("]]", at) + 1
@@ -897,6 +1019,11 @@ def _read_around(code: list[Word]) -> list[str]:
             runs.append(" ".join(run))
             run = []
     return list(dict.fromkeys([*runs, " ".join(code)])) if runs else []
+
+
+def known_program(name: str) -> bool:
+    """Whether the program table has a row for a program of this name."""
+    return registry.row(name) is not None
 
 
 def _trap_action(args: list[Word]) -> list[Word]:
