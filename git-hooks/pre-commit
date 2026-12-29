@@ -150,6 +150,9 @@ done <<EOF
 ${staged}
 EOF
 
+# Nothing but gitlinks and the like: there is no file to read, and anon-scan given no name reads the whole tree.
+[ -n "${abs_paths}" ] || exit "${local_status}"
+
 if ! ANON_SCAN_PATHS="${abs_paths}" bash "${scanner}"; then
     printf '[pre-commit] the leak is in the STAGED content (paths above mirror the repo layout under %s)\n' "${staging_dir}" >&2
     exit 1

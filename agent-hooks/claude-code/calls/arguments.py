@@ -24,6 +24,8 @@ from programs import registry
 POSITIONAL = re.compile(
     r"\$(?:(?P<digit>[1-9])|\{(?P<braced>[1-9])(?::?(?P<operator>[-=])(?P<default>[^}]*))?\}"
     r"|(?P<all>[@*])|\{(?P<every>[@*])(?::(?P<from>\d+))?\})")
+#: A `$` kept from the shell that reads the text: an odd number of `\\` stands before it.
+ESCAPED_DOLLAR = re.compile(r"(?<!\\)(?:\\\\)*\\\$")
 #: `"$@"`: each word is a word of its own, whatever it holds.
 QUOTED_EACH = re.compile(r'"\$(?:@|\{@\})"')
 #: A word that needs no quoting wherever it stands in a command line.
@@ -46,22 +48,32 @@ def shell_variants(source: Source) -> tuple[list[str], bool]:
     `$1`..`$9` are the n-th word (empty when there is none; `${1:-x}` is `x` then), `$@` and `$*` all of
     them, `${@:n}` those from the n-th. A `shift` on a line of its own at the top of the script moves the
     words on from there. A `shift` inside a block, `getopts`, `set --`, `${!n}` and `eval` take the
-    words where the text does not say: the second value is True."""
+    words where the text does not say: the second value is True.
+
+    A `\\$1` is not this shell's: it is handed on, and the script is written out with it kept. The shell
+    it is handed to is often given the same words (`bash -c "rm \\$1" _ "$1"`), which no reading follows,
+    so the script is also written out with it filled: what is written is not lost, and a send whose
+    folder the other shell names stays untold."""
     code, words = source.text, list(source.arguments)
-    filled, shifted_in_a_block = _without_shifts(code, words)
-    texts = [filled]
-    unreadable = shifted_in_a_block or bool(UNREADABLE.search(code))
-    for loop in FOR_LOOP.finditer(filled):
-        listed = loop.group("list")
-        if listed is not None and not _loops_over_words(listed, words):
-            continue
-        try:
-            items = shlex.split(listed) if listed is not None else list(words)
-        except ValueError:
-            return texts, True
-        variable = re.escape(loop.group("variable"))
-        for item in items:
-            texts.append(re.sub(rf"\$\{{{variable}\}}|\${variable}\b", lambda _: _spelled(item), filled))
+    texts: list[str] = []
+    unreadable = False
+    for keep_escaped in ([True, False] if ESCAPED_DOLLAR.search(code) else [True]):
+        filled, shifted_in_a_block = _without_shifts(code, words, keep_escaped)
+        texts.append(filled)
+        unreadable = shifted_in_a_block or bool(UNREADABLE.search(code))
+        for loop in FOR_LOOP.finditer(filled):
+            listed = loop.group("list")
+            if listed is not None and not _loops_over_words(listed, words):
+                continue
+            try:
+                items = shlex.split(listed) if listed is not None else list(words)
+            except ValueError:
+                return texts, True
+            variable = re.escape(loop.group("variable"))
+            for item in items:
+                texts.append(re.sub(rf"\$\{{{variable}\}}|\${variable}\b",
+                                    lambda found: found[0] if keep_escaped and _escaped(found) else _spelled(item),
+                                    filled))
     return texts, unreadable
 
 
@@ -105,9 +117,18 @@ def _spelled(word: str) -> str:
     return word if PLAIN_WORD.fullmatch(word) else "'" + word.replace("'", "'\\''") + "'"
 
 
-def _filled(text: str, words: list[str]) -> str:
-    """The text with each positional parameter written out from `words`."""
+def _escaped(match: re.Match[str]) -> bool:
+    """Whether the `$` the match starts at is kept from the shell reading the text: an odd number of `\\` before
+    it. It stays for whatever reads it next (`bash -c "cd \\$1"` hands its own shell a `$1`)."""
+    before = match.string[:match.start()]
+    return (len(before) - len(before.rstrip("\\"))) % 2 == 1
+
+
+def _filled(text: str, words: list[str], keep_escaped: bool) -> str:
+    """The text with each positional parameter written out from `words`; with `keep_escaped`, a `\\$1` stays."""
     def fill(match: re.Match[str]) -> str:
+        if keep_escaped and _escaped(match):
+            return match[0]
         number = match["digit"] or match["braced"]
         if number:
             given = words[int(number) - 1] if int(number) <= len(words) else ""
@@ -120,7 +141,7 @@ def _filled(text: str, words: list[str]) -> str:
     return POSITIONAL.sub(fill, QUOTED_EACH.sub(lambda _: " ".join(_spelled(word) for word in words), text))
 
 
-def _without_shifts(code: str, words: list[str]) -> tuple[str, bool]:
+def _without_shifts(code: str, words: list[str], keep_escaped: bool) -> tuple[str, bool]:
     """(the script with each `shift` at its top level applied to what follows it, and whether one sits
     inside a block). The words of each stretch are written out here; the rest of the text is not touched."""
     depth, left, out, inside = 0, list(words), [], False
@@ -130,7 +151,7 @@ def _without_shifts(code: str, words: list[str]) -> tuple[str, bool]:
             left = left[int(shift.group(1) or 1):]
             continue
         inside = inside or bool(re.search(r"\bshift\b", line))
-        out.append(_filled(line, left))
+        out.append(_filled(line, left, keep_escaped))
         depth += len(BLOCK_OPENS.findall(line)) - len(BLOCK_CLOSES.findall(line))
         depth = max(depth, 0)
     return "\n".join(out), inside

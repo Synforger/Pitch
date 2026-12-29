@@ -268,3 +268,63 @@ assert list(inserted(array("Q"), added)) == list(added)
 PY
     [ "$status" -eq 0 ]
 }
+
+# `git replace` changes what git shows of a blob, and not what the remote of a published repository holds.
+@test "public delta: a file git replace shows as the client's line does not make the line public" {
+    published_kit
+    kit_commit second.py 'print("another file that says nothing of the client")'
+    harmless="$(git -C "${KIT}" rev-parse HEAD:second.py)"
+    forged="$(printf '%s\n' "${CODE_LINE}" | git -C "${KIT}" hash-object -w --stdin)"
+    git -C "${KIT}" replace "${harmless}" "${forged}"
+    run python3 "${SCAN}" --refresh-public
+    [ "$status" -eq 0 ]
+    scan_last
+    [ "$status" -eq 1 ]
+}
+
+# A ref under refs/remotes is a file: a command or a push from outside can stand it at a commit the remote never had.
+@test "public delta: a commit the remote does not hold is not read, though the ref of the remote says it" {
+    published_kit
+    (cd "${KIT}" && printf '%s\n' "${CODE_LINE}" > second.py && git add . && commit_bypassing_hooks "add second.py" \
+        && git update-ref "$(git symbolic-ref refs/remotes/origin/HEAD)" HEAD)
+    run python3 "${SCAN}" --refresh-public
+    [ "$status" -eq 0 ]
+    [[ "$output" == *"does not hold the commit its ref stands at: read as before"* ]] || { echo "${output}"; return 1; }
+    scan_last
+    [ "$status" -eq 1 ]
+    # asked once: the table counts as current until the ref moves or its week is over
+    run python3 "${SCAN}" --range HEAD~1..HEAD
+    [[ "$output" != *"behind a published repository"* ]]
+}
+
+@test "public delta: a remote that does not answer leaves its repository read as before, and is asked again" {
+    published_kit
+    kit_commit second.py "${CODE_LINE}"
+    mv "${BATS_TEST_TMPDIR}/remote.git" "${BATS_TEST_TMPDIR}/away.git"
+    run python3 "${SCAN}" --refresh-public
+    [ "$status" -eq 0 ]
+    [[ "$output" == *"did not answer"*"read as before"* ]] || { echo "${output}"; return 1; }
+    scan_last
+    [ "$status" -eq 1 ]
+    mv "${BATS_TEST_TMPDIR}/away.git" "${BATS_TEST_TMPDIR}/remote.git"
+    age_public 8
+    run python3 "${SCAN}" --refresh-public
+    [ "$status" -eq 0 ]
+    scan_last
+    [ "$status" -eq 0 ]
+}
+
+@test "public delta: a remote that has moved on past the ref here still holds what the ref stands at" {
+    published_kit
+    kit_commit second.py "${CODE_LINE}"
+    git clone -q "${BATS_TEST_TMPDIR}/remote.git" "${BATS_TEST_TMPDIR}/other-clone"
+    (cd "${BATS_TEST_TMPDIR}/other-clone" && printf 'print("later")\n' > later.py && git add . \
+        && git -c user.email="${ALLOWED_EMAIL}" -c user.name=Fixture -c commit.gpgsign=false -c core.hooksPath=/dev/null commit -qm later \
+        && git -c core.hooksPath=/dev/null push -q origin HEAD)
+    before="$(git -C "${KIT}" for-each-ref)"
+    run python3 "${SCAN}" --refresh-public
+    [ "$status" -eq 0 ]
+    [ "$(git -C "${KIT}" for-each-ref)" = "${before}" ]     # asking moved no ref
+    scan_last
+    [ "$status" -eq 0 ]
+}

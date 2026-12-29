@@ -959,3 +959,17 @@ commit_lines() {
     scan_last
     [ "$status" -eq 1 ]
 }
+
+# A run is counted one way for Japanese and another for the rest, and ASCII lines skip the Japanese one.
+@test "corpus: in one push, a copied ASCII line and a copied Japanese line are each caught" {
+    mk_repo other
+    mkdir -p docs/deep
+    printf 'expected: %s\n' "${CLIENT_TEXT}" > docs/plain.txt
+    printf 'メモ: %s\n' "${CLIENT_JA}" > docs/deep/ja.txt
+    git add docs
+    commit_bypassing_hooks "add two files"
+    scan_last
+    [ "$status" -eq 1 ]
+    [[ "$output" == *"docs/plain.txt"*"client text"* ]]
+    [[ "$output" == *"docs/deep/ja.txt"*"client text"* ]]
+}

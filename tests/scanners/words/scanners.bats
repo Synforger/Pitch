@@ -522,6 +522,15 @@ PY
     done
 }
 
+@test "anon-scan: in a run of a binary a row that only looks around is found, with letters next to it" {
+    printf '\0\0\0%s\0\0' 'aaaa ---- zqxjkvwmnop ---- bbbb' > "${BATS_TEST_TMPDIR}/blob.bin"
+    for row in '(?=zqxjkvwmnop)' '(?<=zqxjkvwmnop)'; do
+        printf '%s\n' "${row}" > "${ANON_WORDS_FILE}"
+        ANON_SCAN_PATHS="${BATS_TEST_TMPDIR}/blob.bin" run bash "${GUARD_ROOT}/scanners/words/anon-scan.sh"
+        [ "$status" -eq 1 ] || { echo "clean: ${row}: ${output}"; return 1; }
+    done
+}
+
 @test "anon-scan: in a run of a binary a reading of a row that counts is found whatever the order of the rows, at the place another reading does not" {
     mk_repo other
     python3 - "$(pwd)" <<'PY'

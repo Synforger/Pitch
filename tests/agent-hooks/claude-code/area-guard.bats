@@ -298,6 +298,111 @@ stays_outside() {
     bash_in "${H}" "gh api -X POST orgs/acme-co/repos -f name=x -F private=true"; denied
 }
 
+# --- a team's permission on a repository is judged by that repository ---------
+
+@test "area-guard: a team's permission on a boundary's private repository is judged by that repository, from any folder" {
+    declare_owners
+    seed_visibility acme-co/pipeline private
+    read_case
+    local command
+    for command in "gh api -X PUT orgs/acme-co/teams/dev/repos/acme-co/pipeline -f permission=push" \
+                   "gh api --method DELETE /orgs/acme-co/teams/dev/repos/acme-co/pipeline" \
+                   "gh api -X PUT teams/1234/repos/acme-co/pipeline -f permission=pull"; do
+        bash_in "${H}" "${command}"
+        passed || { echo "refused: ${command}: ${output}"; return 1; }
+    done
+}
+
+@test "area-guard: a team's permission on a public or undeclared repository stays a send outside" {
+    declare_owners
+    seed_visibility acme-co/site public
+    seed_visibility someone/tool private
+    read_case
+    local command
+    for command in "gh api -X PUT orgs/acme-co/teams/dev/repos/acme-co/site -f permission=push" \
+                   "gh api -X PUT orgs/acme-co/teams/dev/repos/someone/tool -f permission=push" \
+                   "gh api -X PUT orgs/acme-co/teams/dev/memberships/someone -f role=member"; do
+        bash_in "${H}" "${command}"
+        denied || { echo "passed: ${command}: ${output}"; return 1; }
+    done
+}
+
+# --- a script is read with the words its call hands it -----------------------
+
+# init_script <line...> — a script of the personal repository, run by the calls below.
+init_script() { printf '%s\n' "$@" > "${PERSONAL}/init.sh"; }
+
+# The shape of a setup script: a flag that shifts, a folder taken from $1, a `~` written out, then git there.
+setup_script() {
+    init_script 'set -euo pipefail' \
+        'if [ "${1:-}" = "--force" ]; then' '    FORCE=1' '    shift' 'fi' \
+        'DIR="${1:-}"' 'if [ -z "$DIR" ]; then exit 2; fi' 'DIR="${DIR/#\~/$HOME}"' \
+        'cat > "$DIR/list" <<'"'"'END'"'"'' '$1 stays text' 'END' \
+        'cd "$DIR"' 'git init -q' 'git add -A' 'git commit -qm init'
+}
+
+@test "area-guard: a script that takes its folder from \$1 is read in the folder the call writes out" {
+    setup_script
+    bash_in "${PERSONAL}" "bash init.sh ${H}/scratch/new"; passed
+    bash_in "${PERSONAL}" "bash init.sh"
+    denied || { echo "passed with no argument"; return 1; }
+}
+
+# A script whose shift sits inside a block is also read with the words taken away, where it stands: called from
+# outside the client, a session that read it is held by that reading too.
+@test "area-guard: a script is judged in every folder its words may take it to" {
+    setup_script
+    read_case
+    bash_in "${CASE_REPO}" "bash ${PERSONAL}/init.sh ${CASE_REPO}/new"; passed
+    local command
+    for command in "bash ${PERSONAL}/init.sh ${PERSONAL}" "bash ${PERSONAL}/init.sh --force ${PERSONAL}" \
+                   "bash ${PERSONAL}/init.sh ${PERSONAL} ${CASE_REPO}"; do
+        bash_in "${CASE_REPO}" "${command}"
+        denied || { echo "passed: ${command}: ${output}"; return 1; }
+    done
+}
+
+# `cd ""` stays where it stands: a word the call does not give is read there too, not at HOME alone.
+@test "area-guard: a word the call does not give is read where the script stands" {
+    init_script 'cd "${2:-}"' 'git commit -qm x'
+    read_case
+    bash_in "${PERSONAL}" "bash init.sh ${CASE_REPO}"
+    denied || { echo "passed: ${output}"; return 1; }
+}
+
+@test "area-guard: a \$1 that may not be a word of the call leaves the folder untold" {
+    local body
+    for body in 'go() { cd "$1"; git commit -qm x; }; go "$OTHER"' \
+                'bash -c '"'"'cd "$1" && git commit -qm x'"'"' _ "$OTHER"' \
+                'set -- "$OTHER"; cd "$1"; git commit -qm x' \
+                '. ./more.sh; cd "$1"; git commit -qm x' \
+                'bash -c "cd \$1 && git commit -qm x" _ "$OTHER"' \
+                'cd \$1; git commit -qm x' \
+                'for f in "$@"; do bash -c "cd \$f && git commit -qm x"; done'; do
+        init_script "${body}"
+        bash_in "${PERSONAL}" "bash init.sh ${H}/scratch"
+        denied || { echo "passed: ${body}: ${output}"; return 1; }
+    done
+    # an escaped backslash leaves the `$1` to this shell: the word is put in
+    init_script 'bash -c "cd \\$1 && git commit -qm x"'
+    bash_in "${PERSONAL}" "bash init.sh ${H}/scratch"; passed
+}
+
+# The shell a `\$1` is handed to may be given the same word: what the script removes is not lost.
+@test "area-guard: a script that hands its word on to another shell to remove a setting is refused" {
+    init_script 'bash -c "rm \$1" _ "$1"'
+    bash_in "${PERSONAL}" "bash init.sh ${GUARD_CONFIG_DIR}/areas.txt"
+    denied || { echo "passed: ${output}"; return 1; }
+}
+
+# --- a gh api send whose path names no repository ---------------------------
+
+@test "area-guard: a gh api send that names no repository says to name it in the path" {
+    read_case
+    bash_in "${H}" "gh api -X POST orgs/acme-co/teams/dev/memberships/x -f role=member"
+    denied "name it in the path (\`repos/<owner>/<repo>/...\`)" || { echo "${output}"; return 1; }
+}
+
 # --- each git runs where the command stands at that point -------------------
 
 @test "area-guard: a push after a cd elsewhere is judged by the repository it runs in" {

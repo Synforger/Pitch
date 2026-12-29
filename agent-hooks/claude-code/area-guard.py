@@ -115,6 +115,7 @@ from __future__ import annotations
 import ast
 import collections
 import contextlib
+import dataclasses
 import fnmatch
 import functools
 import glob
@@ -1577,6 +1578,12 @@ SUBSTITUTION_OPENING = re.compile(r"\$\(|`")
 def opens_outside_quotes(text: str) -> bool:
     """Whether the end of `text` (shell code up to a `<<`) stands where bash reads code: not inside a
     quote (`'…'`, `"…"`, `$'…'`) or a comment. A `$( … )` opens code again, inside double quotes too."""
+    return open_context(text) in ("", "(")
+
+
+def open_context(text: str) -> str:
+    """What is open where `text` (shell code) ends: `'`, `"`, `$'`, `(` (a substitution), `#` (a comment),
+    or "" for code."""
     stack: list[str] = []       # the open contexts: `'`, `"`, `$'`, `(` (a substitution); empty = code
     i = 0
     while i < len(text):
@@ -1608,10 +1615,10 @@ def opens_outside_quotes(text: str) -> bool:
             elif c == "#" and (i == 0 or text[i - 1] in " \t\n;&|()"):
                 line_end = text.find("\n", i)
                 if line_end < 0:
-                    return False
+                    return "#"
                 i = line_end
         i += 1
-    return not stack or stack[-1] == "("
+    return stack[-1] if stack else ""
 
 
 def heredoc_bodies_as_words(command: str) -> str:
@@ -5832,6 +5839,69 @@ class UnreadAddress(str):
     the second list of send_places among the words that leave a folder unread."""
 
 
+#: A function, whose words are its own, and a file the script sources, which may set the script's words.
+OWN_ARGUMENTS = re.compile(r"(?m)(?:^|[;&|{(])[ \t]*(?:function[ \t]+\S|[A-Za-z_][\w:.-]*[ \t]*\([ \t]*\)|(?:source|\.)[ \t])")
+#: A `set` that stands as a command, and the words after it.
+SET_COMMAND = re.compile(r"(?m)(?:^|[;&|{(]|\b(?:then|do|else))[ \t]*set[ \t]+([^\n;&|#<>)]*)")
+#: Stands for a `$` another shell reads, while the words of the call are put into a script.
+KEPT_DOLLAR = "\x01"
+
+
+def sets_words(code: str) -> bool:
+    """Whether a `set` of the script gives it words anew (`set a b`, `set -e -- x`), options apart."""
+    for found in SET_COMMAND.finditer(code):
+        words = found.group(1).split()
+        at = 0
+        while at < len(words) and len(words[at]) > 1 and words[at][0] in "-+" and words[at] != "--":
+            at += 2 if words[at].endswith("o") else 1        # `-o pipefail`: the option takes a name
+        if at < len(words):
+            return True
+    return False
+
+
+def handed_texts(source: calls.Source) -> list[str]:
+    """The text of a shell script as send_places reads it: with the words the call hands it in place of `$1`,
+    `$@` and the rest (calls.arguments.shell_variants), once for every number of words a `shift` inside a
+    block may have taken away, so that a send is judged in every folder it may stand in. A `$` in single
+    quotes or in a heredoc is another shell's and stays. The script as it is written where the words cannot
+    be placed for certain: one that needs quoting, words taken where the text does not say
+    (calls.arguments.UNREADABLE, sets_words), or a `$1` that may not be a word of the call (OWN_ARGUMENTS)."""
+    words, code = source.arguments, source.text
+    if not words or not all(calls.arguments.PLAIN_WORD.fullmatch(word) for word in words) \
+            or calls.arguments.UNREADABLE.search(code) or OWN_ARGUMENTS.search(code) or sets_words(code):
+        return [code]
+    bodies = [(found.line_end + 1, found.body_end) for found in read_heredocs(code)]
+    shape = code
+    for start, end in bodies:
+        shape = shape[:start] + re.sub(r"[^\n]", " ", shape[start:end]) + shape[end:]
+    kept = [at for start, end in bodies for at in range(start, end) if code[at] == "$"]
+    kept += [found.start() for found in calls.arguments.POSITIONAL.finditer(shape)
+             if open_context(shape[:found.start()]) in ("'", "$'")]
+    masked = list(code)
+    for at in kept:
+        masked[at] = KEPT_DOLLAR
+    handed = dataclasses.replace(source, text="".join(masked))
+    texts, shifted = calls.arguments.shell_variants(handed)
+    if shifted:
+        texts = [text for taken in range(len(words) + 1)
+                 for text in calls.arguments.shell_variants(dataclasses.replace(handed, arguments=words[taken:]))[0]]
+    # A word the call does not give leaves `""`: `cd ""` stays where it stands, and an unquoted `cd $X` of the
+    # same empty value goes HOME, so both are read.
+    texts += [text.replace('""', '"."') for text in texts if text.count('""') > code.count('""')]
+    return [text.replace(KEPT_DOLLAR, "$") for text in texts]
+
+
+def own_tilde_written_out(name: str, value: str, values: dict[str, str]) -> str:
+    """The value of `X="${X/#\\~/$HOME}"` when X holds a known word: that word, a leading `~` written out.
+    Any other value is given as it is."""
+    found = re.fullmatch(r"\$\{" + re.escape(name) + r"/#\\?~/(.*)\}", value)
+    home = os.environ.get("HOME", "")
+    if not found or name not in values or found.group(1) not in (home, "$HOME", "${HOME}"):
+        return value
+    held = values[name]
+    return home + held[1:] if held.startswith("~") else held
+
+
 @functools.lru_cache(maxsize=None)
 def send_places(command: str, cwd: str, depth: int = 0, given: tuple[tuple[str, str], ...] = (),
                 found_in: str | None = None) -> tuple[
@@ -5945,6 +6015,7 @@ def send_places(command: str, cwd: str, depth: int = 0, given: tuple[tuple[str, 
             # `W=/a/b` alone on its command (or after export / local): later words may spell it $W.
             for word in assigned:
                 name, _, value = word.partition("=")
+                value = own_tilde_written_out(name, value, values)
                 moved = config_home.after_setting(moved, name, value)
                 folder = fresh_folder(value)
                 if folder is not None and name not in once_unknown and name not in values:
@@ -6091,7 +6162,8 @@ def send_places(command: str, cwd: str, depth: int = 0, given: tuple[tuple[str, 
         reading = calls.read(Call(tuple(argv), str(here), environment=handed))
         for source in (*reading.sources, *reading.startup):
             if SHELL_CODE.fullmatch(source.program):
-                inner(source.text, source.environment)
+                for text in handed_texts(source):
+                    inner(text, source.environment)
         script = reading.on_disk
         if script is not None and SHELL_CODE.fullmatch(script.program):
             pass                        # the words run that file: they are not read as a command of their own
@@ -6357,6 +6429,16 @@ def destination(target: Path, dest_args: list[str]) -> tuple[Path | None, str | 
     if not out:
         return target, None
     return (None, None) if out[0] == "OUTSIDE" else (real(out[0]), None)
+
+
+def unnamed_api_hint(dest_args: list[str]) -> str:
+    """What to write when a send was stopped for being a `gh api` call whose path names no repository."""
+    words = [word for word in dest_args[1:] if not word.startswith("-")] \
+        if dest_args[:1] == ["--gh-argv-inline"] else []
+    if words[:1] != ["api"] or any(corpus_module().GH_API_REPO.match(word) for word in words):
+        return ""
+    return (". The path of this `gh api` call names no repository, and the folder it is typed in does not choose "
+            "one: name it in the path (`repos/<owner>/<repo>/...`)")
 
 
 def load_state(session: str) -> dict:
@@ -9513,8 +9595,9 @@ def main() -> int:
                 where = "a public repository or another place outside every area" if place is None \
                     else str(repo_root(place) or place)
                 caveat = f" ({guess_why})" if guess_why else ""
+                hint = unnamed_api_hint(dest_args) if place is None else ""
                 deny(f"area-guard: this session has read inside {', '.join(sorted(marks))}, so it cannot "
-                     f"send to {where}{caveat} (areas: {AREAS}). Do it in another session")
+                     f"send to {where}{caveat} (areas: {AREAS}). Do it in another session{hint}")
                 return 0
     elif tool in WRITES and boundaries:
         # Its key let a boundary.txt through. Where the session may not write otherwise, it writes the

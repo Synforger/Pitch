@@ -114,7 +114,8 @@ Scanners read one PCRE fragment per line from the first of:
 A `gh` send is scanned with the list of the repository it sends to, as a push
 is: `gh-shim/_internal/words_folder.py` reads the git settings of that
 repository's clone. A call that names its repository (`-R`, `--repo`,
-`GH_REPO`, the path of `gh api`) takes the list of that repository's clone
+`GH_REPO`, the path of `gh api`, a team's permission on a repository included)
+takes the list of that repository's clone
 inside an area, wherever the call is typed; one that names none, or names
 only the remotes of the folder it is typed in, takes that folder's list. A
 named repository with no clone inside an area, or with clones that disagree,
@@ -474,7 +475,7 @@ inside the area only:
 | `reads.txt` | a service whose reading calls read inside the area or an area within it; an `exclude` line, how a search is narrowed to leave them out (below) | an area outside it, a pattern that catches every destination, a line that is not `<destination> <area> [<argument>=<shape>]...` or `<destination> exclude <argument>=<term>` |
 | `readers.txt` | which groups of sessions may make a reading call to a service; a group is the folders of the area its sessions work in (below) | a group folder outside the area, a catch-all pattern, a line that does not read; a line whose groups alone do not read lets nobody in |
 | `senders.txt` | which groups of sessions may send, commit, push, upload or write to a destination (below), with the groups of `readers.txt` | what `readers.txt` does not read |
-| `lists/<list>.drive` | a list of Drive files that a `reads.txt`, `readers.txt` or `senders.txt` line of the same area names with `<argument>=@<list>` (below); with a `guests` line, `domains.txt` and `people.txt` beside it say who the company's people are | — (a list that is missing or broken refuses the calls it would have judged) |
+| `lists/<list>.drive` | a list of Drive files that a `reads.txt`, `readers.txt` or `senders.txt` line of the same area names with `<argument>=@<list>` (below) | — (a list that is missing or broken refuses the calls it would have judged) |
 
 `reads.txt` places what a service holds inside an area, so a session that may not
 read there is refused a reading call to the service before it runs, as it is a
@@ -723,87 +724,6 @@ in its cache.
   list. `backend query` and a bare listing give no value. A copy toward a remote is
   a send, judged as before.
 
-**Telling the company's own meetings apart (`guests`).** A list can take a part
-of what its searches find, by who was invited to the meetings: the notes of a
-meeting only the company's people were at can then be placed wider than the notes
-of a meeting with someone from outside. Two lists with the same `remote` and
-`query` lines, one `guests inside` and one `guests outside`, divide the files
-between them, and `reads.txt` places each:
-
-```
-# areas/company/reads.txt
-mcp__*Google_Drive__*   hub       fileId=@meetings-outside
-mcp__*Google_Drive__*   company   fileId=@meetings-inside
-rclone:<remote>         hub       id=@meetings-outside
-rclone:<remote>         company   id=@meetings-inside
-rclone:<remote>         hub       path=@meetings-outside
-rclone:<remote>         company   path=@meetings-inside
-# areas/company/lists/meetings-inside.drive     (meetings-outside.drive: the same, with `guests outside`)
-remote <remote>
-query name contains 'Notes by Gemini'
-guests inside
-# areas/company/domains.txt                     the company's mail domains, aliases too
-example.com
-# areas/company/people.txt                      the addresses of its people
-someone@example.com
-```
-
-- **`guests inside`** takes a file that is attached to one event of the calendar or
-  more, when every one of those events was the company's own. **`guests outside`**
-  takes every other file the queries find, one attached to no event included. Keep
-  the `outside` line: it is what holds everything that cannot be told.
-- **An event is the company's own** when everyone invited is named in `people.txt`
-  at a domain of `domains.txt` (one entry a line, `#` opens a comment). A room or
-  a piece of equipment is not counted. An organizer who is not the token's owner
-  counts as invited, listed or not.
-- **Someone from outside is taken to be there** when the guest list is missing, cut
-  short or has nobody on it, when guests are hidden from the others and the token's
-  owner did not organize the event, when a guest brings others without naming them,
-  and for any address `people.txt` does not name (a group's address looks like a
-  person's, and may hold outsiders).
-- **The calendar read is the primary calendar** of the account the token belongs
-  to. An event that is only on another calendar is not seen: notes attached to no
-  event the account has are outside.
-- **The calendar's table** is kept in the guard's cache and read again when it is
-  older than the Drive's table (a file found since has its events read) or than ten
-  minutes (a guest invited since is seen; until then the earlier guest list
-  counts). When it cannot be read again (no token, Google refuses or does not
-  answer within 20 seconds), or `domains.txt` or `people.txt` is missing, the
-  inside list is empty: every file the queries find is on the outside list, and a
-  refusal says why.
-- A file named by a path is on the inside list only when every file of that name is.
-
-**The calendar token.** The calendar is read with a token that allows nothing but
-reading calendars (`https://www.googleapis.com/auth/calendar.readonly`), kept in
-`~/agent-platform/secrets/guard-dispatcher/google-calendar.json` (under the
-platform's root) with the keys `client_id`, `client_secret` and `refresh_token`.
-The guard only reads it. A person makes it, once, on the machine:
-
-```sh
-python3 scripts/google_calendar_token.py            # sign in once in the browser, keep the token
-python3 scripts/google_calendar_token.py --check    # read the calendar with it, and say how long it took
-```
-
-The script takes the OAuth client of rclone's Drive remote (`client_id` and
-`client_secret` in rclone's config; `--remote <name>` when several differ) and
-receives the sign-in on `127.0.0.1`. It prints:
-
-```
-Sign in with the Google account whose calendar the guard should read:
-  https://accounts.google.com/o/oauth2/v2/auth?client_id=...
-Waiting for the sign-in (300 s)...
-Kept the token: <home>/agent-platform/secrets/guard-dispatcher/google-calendar.json (keys: client_id, client_secret, refresh_token)
-Read the calendar: 120 events with an attached file (180 files), 2.4 s (the guard gives up after 20 s)
-```
-
-The Google Calendar API has to be enabled in the Google Cloud project of that
-client. While it is not, the token is kept and the last lines are:
-
-```
-The calendar could not be read: the Calendar API is not enabled in the Google Cloud project of the OAuth client (accessNotConfigured): <Google's message, with the address where it is enabled>
-Once that is mended, try again with: python3 scripts/google_calendar_token.py --check
-```
-
 The machine's own files come first and win, and the areas' destination lines
 come ahead of the built-in defaults (a connector the defaults put outside every
 area can be placed in the company by the company). A line not read stops nothing
@@ -917,6 +837,17 @@ output and vendored folders (`third_party/`, `vendor/`, ...) are someone
 else's. Office files, PDFs and databases count wherever they sit: an attachment
 or an app's data is the area's whether a repository tracks it or not. A Finder alias named like one of them (`report.pdf` that opens with `book` and four zero bytes) is not: it holds where its original lies, not the original's words, so it is passed over rather than listed as a document that could not be read. Runs and lines that also appear in the background text and code are
 not specific to any area and are dropped.
+A published repository is read as its remote holds it: a `git replace` in the
+clone, which changes only what git shows, does not reach the table.
+Its ref of the default branch is a file, which a command or a push from outside
+can stand at a commit the remote never had, so a commit not read before is read
+only once the remote itself says its default branch holds it (`git ls-remote`,
+asked when the table is brought up to date, with the environment a question to a
+remote of a boundary gets; a tip not here is fetched, which moves no ref). Where
+the remote does not answer or does not hold it, the repository is read where it
+was read before, and is asked again when the table is next brought up to date.
+The address asked is the one the repository has for `origin`, and a folder
+`background.txt` lists by itself is read as it lies.
 
 The table of that public text keeps for a week, or until the remote default
 branch of a published repository moves (= words it published since are not in
@@ -978,7 +909,10 @@ seconds, the scan says how many it reads and about how long that will take, then
 how long they took and which kinds of file took most of it. The time each kind of
 file (its extension) took per document is kept beside the tables
 (`read-rates.json`, the last few hundred of each kind weighing most); with none
-kept yet, only the count is said. A scan that finds a full walk due starts it as a
+kept yet, only the count is said. A scan that finds another process adding the changed
+documents waits for it, up to 10 seconds within the time it has, and goes on from what
+that wrote; past that it says so and judges with the tables as they are. It does not
+wait for a full walk. A scan that finds a full walk due starts it as a
 process of its own and does not wait for it: it goes on with the tables it has just
 brought up to date while the walk finishes, so a send is judged within its time limit
 however long a walk takes. When no tables on disk fit the areas (a fresh
@@ -1724,6 +1658,15 @@ step earlier, before each tool call, from the same `areas.txt`:
   folder written out: the guard cannot tell which repository's hooks and areas the send meets.
   So is a push whose remote or URL is still a variable or a substitution at that point
   (`git push "$URL" main`, a loop's `$remote`): the reason asks for it written out.
+  A shell script the command runs from a file is read with the words the call hands it in place
+  of `$1`, `$@` and `${1:-x}` (`bash init.sh /path` judges its `cd "$DIR"` there), and `X="${X/#\~/$HOME}"`
+  of a known value is followed. A `\$1` is left for the shell it is handed to
+  (`bash -c "cd \$1"`), so a send there stays untold; what such a script writes is read with the
+  word put in as well. Where a `shift` sits inside a block, the script is read once for
+  every number of words it may have taken away, and judged in every folder that gives. The words
+  are not put in where they cannot be placed for certain: a word that needs quoting, a script that
+  defines a function, sources a file, sets its words (`set a b`) or takes them by `getopts`,
+  `eval` or `${!n}`.
   A path found as the command runs counts as such (`find -exec git push {}`, `fd -x git push`,
   `xargs -I{} git -C {} push`): as the address, or as the folder of a commit or a push. The folder
   of `find -execdir` / `-okdir` and of `cd {}` is such a folder, and `xargs` without `-I` adds what it
@@ -3826,7 +3769,8 @@ contract:
   machine of the company is not scanned whole again. What a push sends is decided in
   one place, `scanners/destinations/dest-known.py`: which commits go out, whether the push
   rewrites history, and of a rewrite what the destination already holds. No
-  check reads the history on its own. A rewritten history (a force push, or
+  check reads the history on its own, and pre-push turns `git replace` off
+  for all of them: a push sends the objects as they are. A rewritten history (a force push, or
   a whole history sent again) gets a new hash for every commit, colleagues'
   too, so the destination is fetched once and every check leaves out the
   same things — files whose blob it holds, commit texts it holds, authors
@@ -3863,14 +3807,19 @@ contract:
   The question is put once per ref of a rewrite, and only for a rewrite (a
   whole history sent again counts as one): `dest-known.py kin` writes, for each
   commit of the range a remote of the boundary holds under another hash, the
-  lines the original adds into a file, and every check of that ref reads the
-  file named in `GUARD_DEST_KIN` and asks nothing more. A push that is no
-  rewrite does not put the question through it. The document scan leaves out
-  of such a commit a line the original adds too (path not compared; only the
-  lines the original added, read in one `git log --no-walk` call), and the
+  lines the original adds and the paths it touches into a file, and every check of that ref reads the
+  file named in `GUARD_DEST_KIN` and asks nothing more. A push that only goes
+  further puts no question, so a clean one asks no remote; when a check refuses
+  one of its refs, the question is put then, and if a remote of the boundary
+  holds commits of the ref under another hash it is judged once more without
+  what they add (a history cut out and sent in pieces), with one line saying how
+  many commits, lines and paths that leaves out. The document scan leaves out
+  of such a commit a line the original adds too (only the lines the original
+  added, read in one `git log --no-walk` call), and the
   `clean (...)` line says how many it left out. The deep word audit leaves out
   the same: those lines, the commit's text and its author and committer, which
-  are the original's whatever the cut did to the tree. A line the cut made new
+  are the original's whatever the cut did to the tree, and a path the original
+  touches too. A line or a path the cut made new
   is still compared and scanned. A `GUARD_DEST_KIN` that cannot be read leaves
   out nothing and says so; a question that fails refuses the push.
   Only a destination GitHub answers is private has remotes of its boundary: a
@@ -4126,6 +4075,7 @@ What the guard is for is in *What it watches*; these lie outside it.
   lines of an area's code a sent file must hold to be a hit),
   `GUARD_CORPUS_WALK_WAIT` (seconds a scan waits for the walk or the build it needs when no tables on disk can judge, default 60),
   `GUARD_CORPUS_DUE_WALK_WAIT` (seconds a scan waits for a full walk that is due while tables that fit are on disk, default 0),
+  `GUARD_CORPUS_CATCH_UP_WAIT` (seconds a scan waits for another process's catch-up, default 10),
   `GUARD_VISIBILITY_TTL` (seconds a repository's visibility is remembered).
 - An AI agent is held to none of these: the agent entry guard refuses any
   command that carries them: it is the operator's own to do by hand.
@@ -4337,7 +4287,7 @@ clones (`clonefile(2)`, macOS); where the files cannot be cloned the count of th
 them whole, and the other settings are counted as above. The copies hold prints of private documents: they sit in a
 folder only the owner reads, removed when the run ends, also on an error, Ctrl-C or TERM (a KILL leaves it, as
 `new-stops-private-*` in the folder for temporary files). Only the line of each exported tree that says where the cache
-is is changed, and a version without that line, or with two, is refused. The tables of the Drive lists and the calendar
+is is changed, and a version without that line, or with two, is refused. The tables of the Drive lists
 are not among them: the trial reads and writes those of the machine, as a call does.
 
 #### Counting the notices of the watch after a call

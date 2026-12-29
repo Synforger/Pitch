@@ -339,6 +339,16 @@ passed() { [ "${status}" -eq 0 ] && [ -z "${output}" ]; }
     [ "$(asked)" -eq 4 ]
 }
 
+@test "service reads: a list takes what its searches find, and a guests line breaks it" {
+    drive_lists
+    as "${CLIENT}"
+    call "${DRIVE_READ}" "{\"fileId\": \"${MEETING_A}\"}"
+    denied "this call reads inside hub"
+    printf 'guests inside\n' >> "${GUARD_CONFIG_DIR}/areas/company/lists/meetings.drive"
+    call "${DRIVE_READ}" "{\"fileId\": \"${OTHER_FILE}\"}" s2
+    denied "meetings.drive: line 5 is not \`remote <name>\` or \`query <expression>\`" || { echo "${output}"; return 1; }
+}
+
 @test "service reads: a shortcut on the list holds the file it points to, which the search does not find" {
     drive_lists
     printf '[{"id": "%s", "name": "1on1 - Gemini によるメモ", "mimeType": "application/vnd.google-apps.document"}, {"id": "sc1", "name": "Review - Gemini によるメモ", "mimeType": "application/vnd.google-apps.shortcut", "shortcutDetails": {"targetId": "target9"}}]\n' \
