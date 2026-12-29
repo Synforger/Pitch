@@ -5,7 +5,9 @@ shlex ends a word at the `(` of `$(…)` and at its `)`: in `git -C $(pwd) push`
 the words after the `)` were read as a command of their own, and the call they belong to was not seen. A
 line of that kind is handed over twice: first as written, not a character of it changed, so that whatever
 that reading stops is still stopped (`env $(cat .env) git push` is seen by it alone), and after it, in a
-subshell, with each such substitution quoted. What a substitution runs is read from the first."""
+subshell, with each such substitution quoted. What a substitution runs is read from the first.
+
+A heredoc body bash expands is text but for the substitutions in it, which substituted_commands gives."""
 
 from __future__ import annotations
 
@@ -18,9 +20,34 @@ from shell_commands import _backticks, _closing, _double
 SPLITS = re.compile(r"[\s;&|()<>]")
 #: The command goes on past this place: what stands next, blanks aside, ends no command.
 GOES_ON = re.compile(r"[ \t]*[^ \t;&|)]")
+#: What can put a `)` that closes nothing before the end of a substitution: a label of `case`, a comment, a
+#: `$'…'` string, the body of a heredoc.
+MAY_END_EARLY = re.compile(r"\bcase\b|(?:^|[\s;&|(])#|\$'|<<")
 #: An assignment of what `mktemp` makes, as the copy spells its value.
 MADE = re.compile(r"""(?<![\w$])[A-Za-z_]\w*=(?:"\$\(\s*mktemp\b[^"]*\)"|'(?:\$\(|`)\s*mktemp\b[^']*'"""
                   r"""|\$\(\s*mktemp\b[^()]*\)|`\s*mktemp\b[^`]*`)""")
+
+
+def substituted_commands(body: str) -> list[str]:
+    """The command line of each command substitution bash runs in a heredoc body it expands: `$( … )` and
+    backticks wherever they stand, a quote in the body being a character like any other, a `\\` escaping the
+    next one. Raises ValueError where the end of one cannot be told."""
+    found: list[str] = []
+    at = 0
+    while at < len(body):
+        if body[at] == "\\":
+            at += 2
+        elif body.startswith("$(", at):
+            end = _closing(body, at + 2)
+            found.append(body[at + 2:end])
+            if MAY_END_EARLY.search(found[-1]):
+                raise ValueError("A substitution whose closing bracket cannot be told")
+            at = end + 1
+        elif body[at] == "`":
+            at = _backticks(body, at, found)[1]
+        else:
+            at += 1
+    return found
 
 
 def with_substitutions_held(line: str) -> str:

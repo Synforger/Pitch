@@ -1158,7 +1158,10 @@ step earlier, before each tool call, from the same `areas.txt`:
   each on the folders it is given or on its working directory. A relative
   folder is the one the command stands in when it reaches it, as for a write
   or a send: `cd`, `pushd` / `popd` move it and a `( … )` subshell gives the
-  place back (`cd /b && grep -r x .` walks `/b`). A folder that
+  place back (`cd /b && grep -r x .` walks `/b`). A `for` over words written out (16 at most) is walked once a
+  word, so `cd $S/$d` in its body goes where each word says, unless the body names the variable in any way but
+  `$d` / `${d}` (`read d`, `((d++))`), runs code the words do not show (`eval`, a function the line defines) or
+  leaves a round early (`opened_loops.py`). A folder that
   `grep --exclude-dir` keeps out of the walk is not read.
   `diff <(cd A && find .) <(cd B && find .)` lists under `A` and `B`: a `cd` inside `<( … )` is followed
   where every `<( … )` of the line is `cd <folder> && find …` (piped at most into commands that pass
@@ -1452,7 +1455,10 @@ step earlier, before each tool call, from the same `areas.txt`:
   that holds a `/`, ends in an extension, or names something in the command's
   folder). A word quoted inside a longer string (`` "see `notes.md`" ``) is
   that string's text, and a media type (`application/json`, a header's value)
-  is a path only where a folder of its first name is there to hold a file. A heredoc fed to anything else is text, not commands. A path glued onto the
+  is a path only where a folder of its first name is there to hold a file. A heredoc fed to anything else is text, not commands.
+  Where its delimiter is unquoted and it holds a command substitution, a body that a `cat` writes into a `.md` or
+  `.txt` file, on a line where nothing may run it, is text but for what each substitution runs; any other such body
+  is read as lines of code. A path glued onto the
   home folder (`Path.home() / "a"`, `os.path.join(os.path.expanduser("~"), "a")`,
   `os.environ["HOME"] + "/a"`, `path.join(os.homedir(), "a")`) is a path under
   it, as far as its pieces are plain strings: `Path.home() / "a" / f"{x}.json"`
@@ -1848,7 +1854,17 @@ step earlier, before each tool call, from the same `areas.txt`:
   A setting only the operator writes (`orders.txt`, `agent-writes.txt`, `agent-off`) is also
   refused where a command hands it as a word to a program that may write it: any but one that
   only reads or names the files it is handed (`cat`, `grep`, `wc`, `diff`, `stat`, `ls`, …) or a
-  copy, whose destination is judged as above. Fed on the standard input (`< orders.txt`) it is read.
+  copy, whose destination is judged as above. Fed on the standard input (`< orders.txt`) it is read. An `echo` or
+  a `printf` on a line that sends no output anywhere (no pipe, redirect or substitution) only shows the word.
+- **A change of the settings is told after the call.** A script handed a setting through a variable, a loop or
+  another program is not read that far before the call, so after every call (`handed.py`, `settings_watch.py`), with
+  either setting of `hand-writes.txt` and whatever the session read, the settings folder is walked: a file changed
+  while the call ran (from the start the entry guard kept of it; without one, its duration and a second back), or a folder a file appeared in or went from, is told to a session that may not write it, to
+  have the guard's tab put it back if this call changed it, and to do nothing if it did not. What a session that
+  may write it changed, and what a file tool wrote, is noted and told to no other. The operator's edit by hand, and
+  what a call of the guard's tab that is still running wrote, are told to a session whose call ran as they were
+  saved; what a command left running writes after its call ends is not told. `audit/` is not looked at: the weekly
+  audit rewrites what it keeps there (the findings already seen) with no call of a session.
 - **The guard's clone is written only by the guard's own deployment.** The clone a machine runs the guard from
   (the folder over where `~/.git-hooks/scripts` leads; a worktree of it is a folder of its own) is written by no
   agent, marked or not: not by Edit / Write, a redirection, `cp`, `rm`, code that opens a file for writing, a
@@ -1860,7 +1876,10 @@ step earlier, before each tool call, from the same `areas.txt`:
   not yet deployed leaves the clone behind, and the tools that run the hook (`may-read`) must go on meanwhile. A file
   changed by hand there, or committed in the clone beyond `origin/develop`, is read as any other code). What the
   command line itself writes into the clone, a redirection of that
-  program's output included, is still refused. A name holding a variable set to `$(mktemp …)` is a new
+  program's output included, is still refused. The file a list in Python code starts Python on
+  (`subprocess.run([sys.executable, script, …])`, the program an interpreter the `may-read` form takes) is read by
+  that Python and is not counted as written, unless it is the entry guard, whose lists are held to `may-read`; the
+  words after it are counted. A name holding a variable set to `$(mktemp …)` is a new
   temporary file or folder, not a file of the clone (`2> "$tmp"` after `tmp=$(mktemp)`), and so is a name
   made under such a folder that does not leave it by `..`, unless the command names `TMPDIR` (one that
   `mktemp` makes where the command stands, from a template with no `/`, is a file of that folder); any other
@@ -1871,7 +1890,8 @@ step earlier, before each tool call, from the same `areas.txt`:
   `GIT_WORK_TREE`, `cd`), is judged from closed tables of subcommands: a subcommand in none of them (an
   alias, `fast-import`, one git adds later) is refused, since the guard does not know what it changes, and so
   is any but a reading one given a setting for the call (`-c`, `--config-env`), which may change where it
-  writes. It is refused when it changes what the guard runs from or what the deployment reads: the working
+  writes. A `git archive` reads: to standard output, or into a file that `-o` names outside the clone, spelled out
+  (`--exec` is refused). It is refused when it changes what the guard runs from or what the deployment reads: the working
   tree, the index or HEAD (`checkout`, `switch`, `restore`, `reset`, `merge`, `pull`, `rebase`, `commit`,
   `add`, `clean`, `stash` that writes, `apply`, `bisect`, …), what every worktree shares (`replace`,
   `filter-branch`, `init`); the settings, the remotes and the hooks (`config` that writes, its `set`, `unset`,
@@ -2051,7 +2071,9 @@ step earlier, before each tool call, from the same `areas.txt`:
   and names no more than a plain remote, unless something may give it one first
   (a setting that names a URL or a path, a call in the same command that may add
   a remote, or a program on the command line that the guard cannot answer for);
-  a push to a URL or a path is still refused. A script file the line runs is
+  a push to a URL or a path is still refused. A `sed` that only prints or
+  substitutes, and rewrites nothing but `.md` and `.txt` files outside `.git`,
+  is a program the guard can answer for. A script file the line runs is
   read for its git calls only: another program it runs before the push is not
   judged.
 - **A handoff folder lets a marked session close.** A session that read in two
@@ -2132,7 +2154,9 @@ step earlier, before each tool call, from the same `areas.txt`:
   where the same command writes such a file or puts files where one would be
   looked for (a recursive copy, a move, a glob, an unpacked archive), and where
   one cannot be read (a file that is not text, a file over 512 KiB, one that is compiled only, or more files
-  than any call can judge in time, about 1,370). A package too large to read in one call is read
+  than any call can judge in time, about 1,370). A `.py` file over 512 KiB in a `site-packages` folder that a
+  `*.dist-info/RECORD` there lists with the sha256 of what it holds now is run unread: it is as its package's
+  install wrote it. A package too large to read in one call is read
   over a few: each call reads the files it can in its time and is refused until they are all read (it
   says how many of the files found so far were read, and to run the command again); what was read of
   a file's text is kept under the sha256 of the text, in a folder of the marks for each version of the

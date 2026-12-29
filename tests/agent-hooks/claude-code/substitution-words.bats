@@ -80,3 +80,15 @@ for line in ("ls", "echo \"$(date) x\"", "V=$(date)", "V=$(date) && ls", "echo '
 PY
     [ "${status}" -eq 0 ] || { echo "${output}"; return 1; }
 }
+
+@test "substitution: what follows a process substitution is a word of its command, not a file it runs" {
+    printf 'git config core.hooksPath /dev/null\n' > "${PERSONAL}/skill.md"
+    unheld 'diff <(cd . && cat a.md) ./skill.md'
+    unheld 'cat <(echo hi) ./skill.md'
+    unheld 'diff <(true; cat a.md) <(cat a.md) ./skill.md'
+    held './skill.md'
+    held 'bash ./skill.md'
+    held 'diff <(true; bash ./skill.md) a.md'
+    held 'diff <(cd . && cat a.md) b.md; bash ./skill.md'
+    held 'xargs -a <(cd . && ls) bash ./skill.md'
+}

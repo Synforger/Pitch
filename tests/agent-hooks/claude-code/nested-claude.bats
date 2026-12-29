@@ -593,3 +593,37 @@ code_file() {
     runs_free s1 $'cat <<E | bash\necho claude $(date)\nE'
 }
 
+@test "nested claude: a heredoc body with a substitution, written into a document, is text but for what runs" {
+    mkdir -p "${BATS_TEST_TMPDIR}/platform/agents/helper"
+    export AGENT_PLATFORM_ROOT="${BATS_TEST_TMPDIR}/platform"
+    local command wrong=0
+    for command in $'cat > body.md <<E\n(helper $(git rev-parse --short HEAD))\nE\ngit push' \
+                   $'cat >> body.md <<E\nreport (claude) $(date)\nE' \
+                   $'cd /tmp && cat <<E > note.txt\nclaude, then `date`; helper (claude -p)\nE' \
+                   $'cat > body.md <<E\n\\$(claude -p x) is not run, (claude) $(date)\nE' \
+                   $'cat > body.md <<E\n(security add-generic-password) $(date)\nE'; do
+        bash_in "${PERSONAL}" "${command}"
+        passed || { echo "refused: ${command} -> ${output}"; wrong=1; }
+    done
+    [ "${wrong}" -eq 0 ]
+}
+
+# The substitution stands first in each, which tells a start read in what runs, or in a body read as code, from none.
+@test "nested claude: ... and what a substitution runs, or a body that may be run, is read as before" {
+    mkdir -p "${BATS_TEST_TMPDIR}/platform/agents/helper"
+    export AGENT_PLATFORM_ROOT="${BATS_TEST_TMPDIR}/platform"
+    local command wrong=0
+    for command in $'cat > body.md <<E\n$(claude -p hi)\nE' $'cat > body.md <<E\n`claude -p hi`\nE' \
+                   $'cat > body.md <<E\nx "$(echo $(helper))" y\nE' $'cat > body.md <<E\n\'$(claude -p hi)\'\nE' \
+                   $'cat > body.md <<E\n$(case x in x) claude -p hi;; esac)\nE' \
+                   $'cat > body.md <<E\n$(true # )\nclaude -p hi\n)\nE' $'bash <<E\n$(date)\nclaude -p hi\nE' \
+                   $'cat <<E | bash\n$(date)\nclaude -p hi\nE' $'ssh host <<E\n$(date)\nclaude -p hi\nE' \
+                   $'{ cat <<E; } | bash\n$(date)\nclaude -p hi\nE' $'cat <<E\n$(date)\nclaude -p hi\nE' \
+                   $'cat > run.sh <<E\n$(date)\nclaude -p hi\nE' \
+                   $'cat > body.md <<E\n$(date)\nclaude -p hi\nE\nbash body.md' \
+                   $'cat > body.md <<E\n$(date)\nclaude -p hi\nE\n. ./body.md'; do
+        bash_in "${PERSONAL}" "${command}"
+        denied || { echo "not refused: ${command} -> ${output}"; wrong=1; }
+    done
+    [ "${wrong}" -eq 0 ]
+}

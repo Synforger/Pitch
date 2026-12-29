@@ -184,6 +184,23 @@ refused_as_clone() { denied && [[ "${output}" == *"written only by the guard's o
     done
 }
 
+@test "guard clone: an archive of the clone goes to standard output or to a file outside it, not into it" {
+    local c
+    for c in "git -C ${G} archive HEAD | tar -x -C ${H}/repos" "git -C ${G} archive HEAD > ${H}/out.tar" \
+             "git -C ${G} archive -o ${H}/out.tar HEAD" "git -C ${G} archive --output=${H}/out.tar HEAD" \
+             "cd ${G} && git archive -o ${H}/out.tar HEAD"; do
+        bash_in "${H}" "${c}"
+        passed || { echo "refused: ${c}: ${output}"; return 1; }
+    done
+    for c in "git -C ${G} archive -o out.tar HEAD" "git -C ${G} archive -o ${G}/out.tar HEAD" \
+             "git -C ${G} archive --output=agent-hooks/cache.json HEAD" "cd ${G} && git archive -o ../guard/x.tar HEAD" \
+             "git -C ${G} archive -o \$OUT HEAD" "git -C ${G} archive --remote=x --exec=sh HEAD" \
+             "git -C ${G} archive HEAD > ${G}/out.tar"; do
+        bash_in "${H}" "${c}"
+        refused_as_clone || { echo "not refused as the clone's: ${c}: ${output}"; return 1; }
+    done
+}
+
 @test "guard clone: a worktree's own tree, index and HEAD, another repository and a folder not told are not the clone's" {
     local c
     for c in "git -C ${WT} commit --allow-empty -m x" "git -C ${WT} checkout -b trial" "git -C ${OTHER} commit --allow-empty -m x" \
@@ -428,6 +445,37 @@ print(subprocess.run(command, capture_output=True, text=True).returncode)' \
         done
         bash_in "${H}" "python3 -c '$(sed 's/'"'"'/'"'"'"'"'"'"'"'"'/g' "${H}/tool/ask.py")'"
         passed || { echo "refused as code: ${output}"; echo "${body}"; return 1; }
+    done
+}
+
+@test "guard clone: a module that runs a program of the clone on Python reads it: importing the module writes nothing" {
+    ask_setup
+    deploy agent-hooks/claude-code/peers.py 'import sys; sys.exit(0)'
+    mkdir -p "${H}/tool/pkg"
+    : > "${H}/tool/pkg/__init__.py"
+    printf '%s\n' 'import subprocess' 'import sys' 'from pathlib import Path' \
+        'PEERS = Path.home() / ".git-hooks/agent-hooks/claude-code/peers.py"' \
+        'def known(who):' \
+        '    return subprocess.run([sys.executable, str(PEERS), "--to", who], capture_output=True, timeout=30).returncode' \
+        > "${H}/tool/pkg/tabs.py"
+    printf '%s\n' 'from pkg.tabs import known' 'print(1)' > "${H}/tool/read.py"
+    local c
+    for c in "python3 read.py" $'python3 - <<\'PY\'\nfrom pkg.tabs import known\nprint(known("x"))\nPY'; do
+        agent Bash command "${c}" "${H}/tool"
+        passed || { echo "refused: ${c}: ${output}"; return 1; }
+    done
+    # the program's words after the file, another program and code on the line are still written
+    local body
+    for body in "subprocess.run(['cp', 'x', '${G}/agent-hooks/cache.json'])" \
+                "subprocess.run([sys.executable, 'x.py', '${G}/agent-hooks/cache.json'])" \
+                "subprocess.run([sys.executable, '-c', 'pass', '${G}/agent-hooks/cache.json'])" \
+                "subprocess.run(['rm', '${G}/agent-hooks/cache.json'])" \
+                "subprocess.run(['/tmp/python3', '${G}/agent-hooks/claude-code/peers.py'])" \
+                "subprocess.run([sys.executable, '${G}/agent-hooks/claude-code/area-guard.py', 'child', 'add'])" \
+                "open('${G}/agent-hooks/cache.json', 'w')"; do
+        printf '%s\n' 'import subprocess' 'import sys' "${body}" > "${H}/tool/write.py"
+        agent Bash command "python3 write.py" "${H}/tool"
+        refused_as_clone || { echo "not refused: ${body}: ${output}"; return 1; }
     done
 }
 

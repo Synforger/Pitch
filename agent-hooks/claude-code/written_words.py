@@ -69,7 +69,7 @@ def _plain_script(script: str) -> bool:
     return True
 
 
-def _plain_sed(args: Sequence[str]) -> bool:
+def plain_sed(args: Sequence[str]) -> bool:
     """Whether every script of a `sed` call is read and writes no name (PLAIN_SED_COMMAND)."""
     scripts: list[str] = []
     operands: list[str] = []
@@ -102,7 +102,7 @@ def _cannot_write_its_folder(command: Command, system: frozenset[str]) -> bool:
     if tool == "cd":        # it prints the folder it goes to when told `-` or led by CDPATH
         return "-" not in args and not writes_a_file(redirects) and ended_by not in PIPES
     if tool == "sed":
-        return _plain_sed(args)
+        return plain_sed(args)
     if tool not in CANNOT_TELL_FOLDER:
         return False
     return tool in TAKE_PATTERNS or not any(DOT_PATTERN.search(word) for word in args)

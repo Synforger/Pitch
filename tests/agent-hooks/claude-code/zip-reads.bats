@@ -140,3 +140,17 @@ each_code() {
         $'import pathlib, zipfile\ndef put(p, m):\n    p = pathlib.Path("out.txt") if m else p\n    p.open(m)\nput(zipfile.ZipFile("here.zip"), "w")' \
         $'import zipfile\ndef put(z, n):\n    z.open(n, "w")\nwith zipfile.ZipFile("here.zip") as z:\n    put(z, "a.txt")'
 }
+
+@test "zip reads: zip testing what it just wrote is a write of the archive, testing alone is not" {
+    each_command passed 'zip -T here.zip' 'zip -qT here.zip' 'zip -sf here.zip'
+    each_command denied 'zip -rT new.zip .' 'zip -T new.zip here.zip' 'zip -qrT new.zip .' 'zip new.zip here.zip -T'
+}
+
+# Under `tell` a write read out of code runs and is looked at afterwards, so a read the guard took for a write stops
+# nothing there.
+@test "zip reads: under tell, what a zip holds handed to a call the guard does not know is stopped nowhere" {
+    printf 'tell\n' > "${GUARD_CONFIG_DIR}/hand-writes.txt"
+    each_code passed \
+        $'import zipfile\nimport xml.etree.ElementTree as ET\nz = zipfile.ZipFile("here.zip")\nfor n in z.namelist():\n    ET.fromstring(z.read(n))' \
+        $'import zipfile\ndef size(p):\n    return len(open(p).read())\nprint(list(map(size, ["here.zip"])))'
+}

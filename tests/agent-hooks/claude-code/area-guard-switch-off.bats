@@ -797,3 +797,73 @@ SCRIPT
     call Write "$(jq -n --arg file "${H}/places.py" --arg text "rm -r ${M}" '{file_path: $file, content: $text}')"
     passed || { echo "refused: ${output}"; return 1; }
 }
+
+# A repository whose hooks are off and which has no remote: its close commits, and a push there goes nowhere.
+closing_repo() {
+    git -C "${COMPANY_REPO}" config guard.scope exempt
+    printf '%s\n' 'git add -A -- "$@" && git commit -m close -- "$@"' 'git push' > "${COMPANY_REPO}/close.sh"
+    printf 'description: old\n' > "${COMPANY_REPO}/memo.md"
+}
+
+@test "area-guard: a sed that only rewrites documents stands beside a close that pushes nowhere" {
+    closing_repo
+    local close='bash close.sh -m x memo.md 2>&1 | tail -8' command
+    for command in "sed -i '' 's/^d: .*/d: new/' memo.md && sed -n 1,6p memo.md && git status --short ; ${close}" \
+                   "${close}; sed -n 1,6p memo.md"; do
+        bash_in "${COMPANY_REPO}" "${command}"
+        passed || { echo "refused: ${command}"; return 1; }
+    done
+}
+
+@test "area-guard: ... and a sed that writes git's settings, code or a place it does not spell is still held" {
+    closing_repo
+    local close='bash close.sh -m x memo.md' command
+    ln -s "${COMPANY_REPO}/.git/config" "${COMPANY_REPO}/linked.md"
+    for command in "sed -i '' 's/a/b/' .git/config && ${close}" "cd .git && sed -i '' 's/a/b/' config && cd .. && ${close}" \
+                   "sed -i '' 's/a/b/' linked.md && ${close}" "sed -i '' 's/add/rm/' close.sh && ${close}" \
+                   "sed -i '' 's/a/b/' *.md && ${close}" "sed -i '' 's/a/b/' \"\$F\" && ${close}" \
+                   "sed -i '' -f edit.sed memo.md && ${close}" "sed -n 'w .git/config' memo.md && ${close}"; do
+        bash_in "${COMPANY_REPO}" "${command}"
+        denied || { echo "not refused: ${command}"; return 1; }
+    done
+}
+
+@test "area-guard: echoing the path of a setting only the operator writes is no write of it" {
+    session_files
+    local setting="${GUARD_CONFIG_DIR}/orders.txt" command
+    for command in "echo ${setting}" "printf '%s\n' ${setting}" "echo start; echo ${setting} && true"; do
+        bash_in "${H}" "${command}"
+        passed || { echo "refused: ${command}: ${output}"; return 1; }
+    done
+    for command in "echo x > ${setting}" "rm ${setting}" "mv /etc/hosts ${setting}" "echo ${setting} | xargs rm" \
+                   "rm \$(echo ${setting})" "echo ${setting} > list.txt; xargs rm < list.txt" \
+                   "{ echo ${setting}; } | xargs rm" "echo() { rm \"\$1\"; }; echo ${setting}"; do
+        bash_in "${H}" "${command}"
+        denied || { echo "not refused: ${command}: ${output}"; return 1; }
+    done
+}
+
+@test "area-guard: code that only spells the regular expression for switching the guard off switches nothing" {
+    local body=$'from pathlib import Path\nPath("notes.py").write_text(r"(mv|touch|install)\\b[^|;&]*agent-off|>\\s*\\S*agent-off")'
+    bash_in "${PERSONAL}" "python3 - <<'PY'"$'\n'"${body}"$'\nPY'
+    passed || { echo "refused: ${output}"; return 1; }
+    local command
+    for command in "echo x > ~/.config/guard/agent-off" ': >"$HOME/.config/guard/agent-off"' \
+                   "echo x > ~/.config/gu*rd/agent-off" "touch ~/.config/guard/agent-off" \
+                   $'python3 - <<\'PY\'\nimport os\nos.system("echo x > ~/.config/guard/agent-off")\nPY'; do
+        bash_in "${PERSONAL}" "${command}"
+        denied "switch" || { echo "not refused: ${command}: ${output}"; return 1; }
+    done
+}
+
+@test "area-guard: a tool that makes records under a throwaway folder of its own writes no session's transcript" {
+    session_files
+    printf '%s\n' 'import pathlib, tempfile' 'd = pathlib.Path(tempfile.mkdtemp()) / ".claude" / "projects" / "-x"' \
+        'd.mkdir(parents=True)' '(d / "s.jsonl").write_text("{}")' > "${H}/measure.py"
+    bash_in "${H}" "python3 measure.py"
+    passed || { echo "refused: ${output}"; return 1; }
+    bash_in "${H}" 'T=$(mktemp -d); mkdir -p "$T/.claude/projects/-x"; echo {} > "$T/.claude/projects/-x/s.jsonl"'
+    passed || { echo "refused: ${output}"; return 1; }
+    bash_in "${H}" "echo '{}' > ${TRANSCRIPT}"
+    denied "transcript" || { echo "not refused: ${output}"; return 1; }
+}

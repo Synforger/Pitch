@@ -167,7 +167,8 @@ shortest_list_option = "--files"                         # tar: the shortest sta
 add_file_options = ["--add-file"]                       # tar: the options whose value is one more name to pack (`--add-file=-x`, a name that begins with a dash)
 default_mode = "write"                                  # a program with no mode word: "write" (`zip`) or "unpack" (`unzip`)
 archive_operand = "first"                               # `zip`: the archive is the first operand
-read_options = ["-T"]                                   # options of such a program that only read the archive (`zip -T`, `unzip -l`)
+read_options = ["-T"]                                   # options of such a program that only read the archive (`unzip -l`)
+test_options = ["-T"]                                   # options that test the archive: a read only where no file is named beside it (`zip -T`)
 attached_value_options = ["-d"]                         # such a program's options whose value may follow in the same word (`unzip -dout`)
 options_with_value = ["-b"]                             # such a program's options that take the next word
 

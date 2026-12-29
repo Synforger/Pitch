@@ -273,6 +273,10 @@ class _Reading:
         time, the file is left to the next call."""
         text = texts.disk_text(path)
         if text is None:
+            if path.suffix == ".py" and path.stat().st_size > texts.MAX_BYTES:
+                from calls import installed_files   # loaded for a file too large to read alone
+                if installed_files.is_as_installed(path):
+                    return      # run unread: it holds what its package's install wrote
             self.unreadable.append(f"{path} is not text of at most {texts.MAX_BYTES} bytes")
             return
         if path in self.left_unread:
