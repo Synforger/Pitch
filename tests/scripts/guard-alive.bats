@@ -100,6 +100,46 @@ cut_for() {
     cut_for "clone version: ${CLONE} (develop "
 }
 
+# advance <seconds ago> — origin/develop moves one commit of the guard past the clone, as fetched that long ago.
+advance() {
+    git -C "${CLONE}" checkout -q -B next refs/remotes/origin/develop
+    printf '# newer %s\n' "$1" >> "${CLONE}/agent-hooks/claude-code/records.py"
+    commit_clone "a newer guard"
+    GIT_COMMITTER_DATE="@$(($(date +%s) - $1)) +0000" \
+        git -C "${CLONE}" update-ref refs/remotes/origin/develop HEAD
+    git -C "${CLONE}" checkout -q develop
+}
+
+@test "guard alive: a clone only just left behind by origin/develop still stands" {
+    advance 60
+    alive
+    [ "${status}" -eq 0 ] || { echo "${output}"; return 1; }
+}
+
+@test "guard alive: a clone left behind for more than an hour is cut, counted from when it first fell behind" {
+    advance 7200
+    alive
+    cut_for "clone version: ${CLONE} (develop "
+    cut_for "is behind origin/develop since "
+    advance 60
+    alive
+    cut_for "is behind origin/develop since "
+}
+
+@test "guard alive: a clone behind with a change of its own in the guard is cut at once" {
+    advance 60
+    printf '# by hand\n' >> "${CLONE}/agent-hooks/claude-code/records.py"
+    alive
+    cut_for "differs from origin/develop"
+}
+
+@test "guard alive: a clone behind with no record of when origin/develop moved is cut" {
+    advance 60
+    rm "${CLONE}/.git/logs/refs/remotes/origin/develop"
+    alive
+    cut_for "when it fell behind cannot be told"
+}
+
 @test "guard alive: git's hooksPath taken away is told in doctor's words" {
     git config --global --unset core.hooksPath
     alive

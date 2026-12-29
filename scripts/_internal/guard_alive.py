@@ -5,7 +5,8 @@ every machine (a Write into the folder of the guard's marks: the hook is only as
 `env` of those settings, and must refuse it in the guard's own words: a guard that broke refuses too, but says so.
 Nothing of the code under check is loaded here but the table of places. Beside that: the operator's switch, the
 deployed clone's code against origin/develop, and what doctor.sh finds (the hooks' registration, git's
-core.hooksPath).
+core.hooksPath). A clone that is only behind origin/develop, with no change of its own in the guard, is what every
+merge makes until the clone's update takes it: it is cut only once that has lasted BEHIND_GRACE_S.
 
 Prints one line. 0: all stand. 1: something is cut, with since when and what. The last time it stood is kept in
 `<platform root>/state/guard/guard-alive.json` (under the home where there is no platform).
@@ -20,6 +21,7 @@ import re
 import subprocess
 import sys
 import tempfile
+import time
 from datetime import datetime
 from pathlib import Path
 
@@ -34,6 +36,8 @@ PROBE_FILE = "guard-alive-probe.json"
 #: What the guard says when it refuses the probe (area-guard.py, the refusal of a write of its marks).
 PROBE_REFUSAL = "does not rewrite the entry guard's marks"
 HOOK_TIMEOUT_S = 60
+#: How long a clone may be behind: its update runs every 10 minutes, and six rounds that took nothing are no lag.
+BEHIND_GRACE_S = 3600
 DOCTOR_TIMEOUT_S = 300
 #: The parts of the clone that run as the guard.
 GUARD_PARTS = ("agent-hooks", "git-hooks", "scanners", "_common")
@@ -113,24 +117,50 @@ def switch_fault() -> str | None:
     return f"switch: {switch} has switched the guard off since {stamp(switch.stat().st_mtime)}"
 
 
+def git(clone: Path, *arguments: str) -> subprocess.CompletedProcess[str]:
+    """One reading git call in the clone; nothing it asks takes a lock or writes the index."""
+    return subprocess.run(["git", "--no-optional-locks", "-C", str(clone), *arguments],
+                          capture_output=True, text=True, check=False)
+
+
+def fell_behind_at(clone: Path) -> float | None:
+    """When origin/develop, on this machine, first moved past what the clone holds: the oldest of the latest
+    entries of its reflog that HEAD lacks. Not the newest move, or merges closer together than the grace would
+    hide an update that has stopped. None when the reflog does not tell."""
+    said = git(clone, "reflog", "show", "--date=unix", "--format=%H %gd", "origin/develop")
+    since = None
+    for line in said.stdout.splitlines() if said.returncode == 0 else []:
+        commit, _, moved = line.partition(" ")
+        if git(clone, "merge-base", "--is-ancestor", commit, "HEAD").returncode == 0:
+            break
+        since = float(moved.rpartition("@{")[2].rstrip("}"))
+    return since
+
+
 def clone_fault(home: Path) -> str | None:
-    """The deployed clone's guard code, when it is not what origin/develop holds."""
+    """The deployed clone's guard code, when it is not what origin/develop holds and that is no mere lag."""
     deployed = home / DEPLOYED
     if not deployed.is_dir():
         return f"hook line: {deployed} is missing"
     clone = deployed.resolve().parent
-
-    def git(*arguments: str) -> subprocess.CompletedProcess[str]:
-        return subprocess.run(["git", "-C", str(clone), *arguments], capture_output=True, text=True, check=False)
-
-    differs = git("diff", "--quiet", "origin/develop", "--", *GUARD_PARTS).returncode
+    differs = git(clone, "diff", "--quiet", "origin/develop", "--", *GUARD_PARTS).returncode
     if differs == 0:
         return None
     if differs != 1:
         return f"clone version: {clone} cannot be compared with origin/develop"
-    head = git("rev-parse", "--short", "HEAD").stdout.strip()
-    branch = git("rev-parse", "--abbrev-ref", "HEAD").stdout.strip()
-    return f"clone version: {clone} ({branch} {head}) differs from origin/develop"
+    head = git(clone, "rev-parse", "--short", "HEAD").stdout.strip()
+    branch = git(clone, "rev-parse", "--abbrev-ref", "HEAD").stdout.strip()
+    named = f"clone version: {clone} ({branch} {head})"
+    own = git(clone, "status", "--porcelain", "--", *GUARD_PARTS)
+    behind = git(clone, "merge-base", "--is-ancestor", "HEAD", "origin/develop").returncode == 0
+    if own.returncode or own.stdout.strip() or not behind:
+        return f"{named} differs from origin/develop"
+    since = fell_behind_at(clone)
+    if since is None:
+        return f"{named} is behind origin/develop, and when it fell behind cannot be told"
+    if time.time() - since <= BEHIND_GRACE_S:
+        return None
+    return f"{named} is behind origin/develop since {stamp(since)}"
 
 
 def doctor_faults(folder: str, environment: dict[str, str]) -> list[str]:
@@ -186,7 +216,7 @@ def main(arguments: list[str]) -> int:
     kept = remembered(bool(faults))
     if not faults:
         print(f"guard-alive: standing ({len(settings)} config folders refuse the probe, no switch, "
-              f"the clone is at origin/develop, doctor finds nothing)")
+              f"the clone follows origin/develop, doctor finds nothing)")
         return 0
     stood = kept.get("stood_at", "never, by this check")
     line = f"guard-alive: CUT since {kept['cut_since']} (last seen standing: {stood}): {' | '.join(faults)}"

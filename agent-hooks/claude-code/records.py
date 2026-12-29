@@ -75,8 +75,9 @@ def in_copies(path: Path, homes: Iterable[Path]) -> bool:
 
 
 def holds_copies(path: Path, homes: Iterable[Path]) -> bool:
-    """Whether a folder of copies lies below `path`."""
-    return any(_below(folder, path) for folder in _copies_folders(homes))
+    """Whether a folder of copies that is there lies below `path`: before the first copy there is nothing to
+    take away with a folder above its place."""
+    return any(_below(folder, path) and folder.is_dir() for folder in _copies_folders(homes))
 
 
 def folders_spelled(pieces: Iterable[str], home: Path) -> list[Path]:

@@ -171,6 +171,38 @@ refused_to_change() {
     [[ "${output}" == *"nothing is copied"* ]]
 }
 
+@test "record copies: a second run while one copies leaves it alone, and the first copy comes out whole" {
+    # A `cp` that waits before it copies holds the first run in the middle of its copy.
+    mkdir -p "${H}/slow"
+    cat > "${H}/slow/cp" <<SH
+#!/bin/sh
+touch "${H}/copying"
+n=0
+while [ ! -e "${H}/go" ] && [ \$n -lt 100 ]; do sleep 0.1; n=\$((n + 1)); done
+exec $(command -v cp) "\$@"
+SH
+    chmod +x "${H}/slow/cp"
+    PATH="${H}/slow:${PATH}" "${GUARD_ROOT}/scripts/record-copies.sh" > "${H}/first" 2>&1 3>&- &
+    local first=$! n=0
+    while [ ! -e "${H}/copying" ] && [ "${n}" -lt 100 ]; do sleep 0.1; n=$((n + 1)); done
+    [ -e "${H}/copying" ]
+    copy_records
+    local second_status="${status}" second="${output}"
+    touch "${H}/go"
+    wait "${first}" || { cat "${H}/first"; return 1; }
+    [ "${second_status}" -eq 0 ]
+    [[ "${second}" == *"another run is copying"* ]] || { echo "${second}"; return 1; }
+    [[ "$(cat "${H}/first")" == *"2 records of 2 folders copied"* ]]
+    cmp "${RECORD}" "${COPY}"
+}
+
+@test "record copies: what a run that was cut off left half made goes with the next run" {
+    mkdir -p "${COPIES}/.partial-999999/.claude"
+    copy_records
+    [ "${status}" -eq 0 ]
+    [ ! -e "${COPIES}/.partial-999999" ]
+}
+
 # --- a copy is the record it is -------------------------------------------------
 
 @test "record copies guarded: a session that may not read the client reads no copy of its record" {
@@ -215,6 +247,16 @@ refused_to_change() {
     done
     call Write "$(jq -n --arg file "${COPY}" '{file_path: $file, content: "x"}')"
     refused_for "a copy of the conversation records"
+}
+
+@test "record copies guarded: before any copy is made, the folders above their place are held by nothing new" {
+    mkdir -p "${H}/.local/state" "${H}/agent-platform/state"
+    local command
+    for command in "rm -rf ${H}/.local/state" "rm -rf ${H}/agent-platform/state" \
+                   "mv ${H}/agent-platform/state ${WORK}/state"; do
+        bash_call "${command}"
+        passed || { echo "for: ${command}"; return 1; }
+    done
 }
 
 @test "record copies guarded: a copy a patrol with no platform root wrote under the home is held too" {

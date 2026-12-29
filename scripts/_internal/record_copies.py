@@ -12,11 +12,14 @@ entry guard reads a copy as the record it is. The folders: every `~/.claude*/pro
 A record that was in the day before and is nowhere now is counted by how it went: older than the days Claude Code
 keeps records (`cleanupPeriodDays` of its config folder, 30 when unset) it went by Claude Code's own cleanup,
 younger someone removed it, and the run ends red. One found under another folder has moved.
+
+One run copies at a time: the others say so and end 0 without waiting.
 """
 
 from __future__ import annotations
 
 import argparse
+import fcntl
 import json
 import os
 import re
@@ -40,6 +43,8 @@ CLEANUP_DAYS = 30
 SECONDS_PER_DAY = 86400
 FOLDERS_SETTING = "record-folders.txt"
 RESULT_FILE = "result.json"
+#: Held by the run that copies. The kernel lets it go when that process ends, however it ends.
+LOCK_FILE = ".lock"
 PARTIAL_PREFIX = ".partial-"
 #: Where a folder outside the home goes in a day's copy.
 OUTSIDE_HOME = "_outside_home"
@@ -174,16 +179,27 @@ def main(arguments: list[str]) -> int:
     copies = records.copies_folder(home)
     copies.mkdir(parents=True, exist_ok=True)
     copies.chmod(0o700)
+    with (copies / LOCK_FILE).open("w") as lock:
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            print("record-copies: another run is copying, so this one leaves it to that one")
+            return 0
+        status, line = run_day(copies, home)
+    print(line)
+    return status
+
+
+def run_day(copies: Path, home: Path) -> tuple[int, str]:
+    """Today's answer, for the run that holds the lock: what was left half made goes, and today's copy is
+    made unless it is there. Returns (exit status, the line to print)."""
     for left in copies.glob(f"{PARTIAL_PREFIX}*"):
         shutil.rmtree(left)
     today = date.today().isoformat()
     if (copies / today / RESULT_FILE).is_file():
         kept = json.loads((copies / today / RESULT_FILE).read_text(encoding="utf-8"))
-        status, line = kept["status"], f"{kept['line']} (already made today)"
-    else:
-        status, line = copy_today(copies, home, today)
-    print(line)
-    return status
+        return kept["status"], f"{kept['line']} (already made today)"
+    return copy_today(copies, home, today)
 
 
 if __name__ == "__main__":

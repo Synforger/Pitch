@@ -3329,7 +3329,10 @@ machine; the hook is only asked, nothing is written), and expects the guard's
 own refusal. A guard that
 broke refuses too, in other words, and is told as cut. It also tells the
 operator's switch (`agent-off`), a deployed clone whose guard code is not what
-`origin/develop` holds (as last fetched), and every finding `doctor.sh` marks
+`origin/develop` holds (as last fetched; a clone that is only behind, with no
+change of its own in the guard, is what each merge makes until the clone's
+update takes it, and is told once it has been behind for an hour), and every
+finding `doctor.sh` marks
 (the hooks' registration, git's `core.hooksPath`). It prints one line and exits
 1 when anything is cut, with since when this check has seen it cut and when it
 last saw the guard stand.
@@ -3339,7 +3342,8 @@ last saw the guard stand.
 a line of `record-folders.txt` in the settings folder, into
 `<platform root>/state/guard/record-copies/<date>/` (under
 `~/.local/state/guard-dispatcher/` without a platform), readable by its owner
-alone. It copies once a day and keeps the newest fourteen days. A clone shares
+alone. It copies once a day, one run at a time (a run that finds another copying
+says so and ends 0), and keeps the newest fourteen days. A clone shares
 its blocks with the original, so a day costs what the originals later lose or
 rewrite. A record that was in the day before and is nowhere now counts as
 *aged out* when it is older than the days Claude Code keeps records
