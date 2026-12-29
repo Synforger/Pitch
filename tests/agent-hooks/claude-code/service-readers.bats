@@ -346,11 +346,25 @@ LINES
     refused
     call Bash '{"command": "rclone cat --drive-root-folder-id 1BbOtherFolder fakedrive:notes.txt"}'
     refused
+    call Bash '{"command": "rclone cat fakedrive,root_folder_id=1AaLabFolder:notes.txt"}'
+    passed
+    call Bash '{"command": "RCLONE_DRIVE_ROOT_FOLDER_ID=1AaLabFolder rclone cat fakedrive:notes.txt"}'
+    passed
     as "${G}"
     call Bash '{"command": "rclone cat fakedrive:notes.txt"}' s2
     passed
     call Bash '{"command": "rclone cat --drive-root-folder-id 1AaLabFolder fakedrive:notes.txt"}' s2
     refused
+    # the root said another way, and one that cannot be told, which may be that folder
+    local command
+    for command in "rclone cat fakedrive,root_folder_id=1AaLabFolder:notes.txt" \
+        "RCLONE_DRIVE_ROOT_FOLDER_ID=1AaLabFolder rclone cat fakedrive:notes.txt" \
+        "export RCLONE_CONFIG_FAKEDRIVE_ROOT_FOLDER_ID=1AaLabFolder; rclone cat fakedrive:notes.txt" \
+        "rclone cat --drive-root-folder-id \"\$ROOT\" fakedrive:notes.txt" \
+        "RCLONE_DRIVE_ROOT_FOLDER_ID=\$(cat id) rclone cat fakedrive:notes.txt"; do
+        call Bash "$(jq -n --arg c "${command}" '{command: $c}')" s2
+        refused || { echo "let through: ${command}"; return 1; }
+    done
 }
 
 @test "service readers: a ! folder of a group line is read by its sessions no more" {

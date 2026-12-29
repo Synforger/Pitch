@@ -436,3 +436,13 @@ marks_case() {
     passed || { echo "refused: ${output}"; return 1; }
 }
 
+@test "area-guard: an operator's file only shown or read is still handed on by \$_ and by what a line inside prints" {
+    local g="${GUARD_CONFIG_DIR}" c
+    for c in "echo ${g}/orders.txt; rm \$_" "echo ${g}/agent-off; tee \"\${_}\" <<< x" "ls ${g}/orders.txt; rm \$_" \
+             "bash -c 'echo ${g}/orders.txt' | xargs rm"; do
+        bash_in "${H}" "${c}"; denied || { echo "let through: ${c}"; return 1; }
+    done
+    for c in "echo ${g}/orders.txt" "ls ${g}/orders.txt; echo \"\$_x\""; do
+        bash_in "${H}" "${c}"; passed || { echo "refused: ${c} :: ${output}"; return 1; }
+    done
+}

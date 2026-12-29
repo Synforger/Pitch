@@ -53,7 +53,8 @@ def with_sources(paths: list[Path]) -> tuple[list[Path], str | None]:
     cannot be told, where one of those files cannot be read."""
     out, unknown = list(paths), None
     waiting = [Path(os.path.realpath(path)) for path in paths if path_checks.exists(path, untold=True)]
-    if not waiting or not (put := _put_there()):
+    put, written = _put_there() if waiting else ({}, set())
+    if not put:
         return out, unknown
     seen: set[str] = set()
     while waiting:
@@ -63,6 +64,8 @@ def with_sources(paths: list[Path]) -> tuple[list[Path], str | None]:
                 unknown = REPLACED
             elif source not in seen:
                 seen.add(source)
+                if any(same_file(target, Path(source)) for target in written):
+                    unknown = REPLACED      # the line writes the source too, before the copy or after it
                 if path_checks.exists(Path(source), untold=True):
                     out.append(Path(source))
                 elif not any(same_file(target, Path(source)) for target in put):
@@ -71,9 +74,17 @@ def with_sources(paths: list[Path]) -> tuple[list[Path], str | None]:
     return out, unknown
 
 
-def _put_there() -> dict[str, set[str | None]]:
-    """Real path -> what the judged lines put there: the files whose content it gets, None for one not named."""
+def written_by_line(paths: Iterable[Path]) -> bool:
+    """Whether a judged line writes one of `paths` itself: what it holds by then is not what the disk holds now."""
+    _, written = _put_there()
+    return any(same_file(made, Path(os.path.realpath(path))) for path in paths for made in written)
+
+
+def _put_there() -> tuple[dict[str, set[str | None]], set[str]]:
+    """(real path -> what the judged lines put there: the files whose content it gets, None for one not named; the
+    real paths they write text or a command's output into)."""
     put: dict[str, set[str | None]] = {}
+    written: set[str] = set()
     for command, here in _lines.get():
         for line in lines_of(command):
             writes = line_writes.of(line, here)
@@ -82,4 +93,7 @@ def _put_there() -> dict[str, set[str | None]]:
             for how, made in writes.unread:
                 if how in copiers():
                     put.setdefault(made, set()).add(None)
-    return put
+                else:
+                    written.add(made)
+            written.update(writes.texts)
+    return put, written

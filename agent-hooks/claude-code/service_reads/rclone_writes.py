@@ -12,10 +12,10 @@ from programs import registry
 from service_reads import rclone_reads
 
 
-def writes(words: list[str]) -> list[tuple[str, dict[str, str]]]:
+def writes(words: list[str], line: str = "") -> list[tuple[str, dict]]:
     """(remote, arguments) for each remote path the rclone command `words` changes: `path`, the whole
     `<remote>:<path>` word, closed with a `/` where the command writes into or empties that folder, and
-    `root` when it names a Drive root folder. None when it changes none."""
+    `root` when it, or `line`, the command line it stands in, names a Drive root folder. None when it changes none."""
     rest = words[1:]
     at = next((i for i, word in enumerate(rest) if word in _subcommands()), None)
     if at is None:
@@ -35,9 +35,9 @@ def writes(words: list[str]) -> list[tuple[str, dict[str, str]]]:
     else:
         return []
     folder = key == "changes" and verb in registry.words_of("rclone", "writes", "subcommands", **{folder_key: True})
-    root = rclone_reads.root_argument(words)
-    return [(rclone_reads.remote_of(word), {"path": word.rstrip("/") + "/" if folder else word, **root})
-            for word in targets]
+    root = rclone_reads.root_argument(words, line)
+    named = [(rclone_reads.remote_of(word), rclone_reads.without_settings(word)) for word in targets]
+    return [(remote, {"path": path.rstrip("/") + "/" if folder else path, **root}) for remote, path in named]
 
 
 def _subcommands() -> frozenset[str]:

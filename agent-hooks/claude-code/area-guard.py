@@ -4069,18 +4069,25 @@ def operator_only(path: Path) -> bool:
 CARRIES_OUTPUT = re.compile(r"(?<!\|)\|(?!\|)|>|<\(|\$\(|`")
 
 
+#: The last word of the command before, which any command hands to the next (`echo x; rm $_`).
+LAST_WORD = re.compile(r"\$(?:_(?!\w)|\{_\W)")
+
+
 def only_shows_words(words: list[str], line: str) -> bool:
-    """Whether a command of the line only puts its words on the screen: an `echo` or a `printf` (carried_text) on
-    a line that sends no output anywhere."""
+    """Whether a command of the line as it is typed only puts its words on the screen: an `echo` or a `printf`
+    (carried_text) on a line that sends no output anywhere. What a line inside another prints may be read there."""
     return words[:1] in (["echo"], ["printf"]) and carried_text.carries_text(words) and not CARRIES_OUTPUT.search(line)
 
 
-def operator_file_handed(command: str, cwd: str, depth: int = 0) -> Path | None:
+def operator_file_handed(command: str, cwd: str, depth: int = 0, *, handed_on: bool = False) -> Path | None:
     """A file only the operator writes that a command line hands as a word (alone, or after an option's
     `=`) to a program that may write it -- one that does not only read what it is handed, no copy, and no file of
     code the guard reads, which is read again with the words in place (script_argument_orders) -- wherever it
     runs: a command line handed on, a shell's `-c` string, a heredoc fed to a shell. None when there is
-    none. A file fed on the standard input (`< orders.txt`) is read, not handed."""
+    none. A file fed on the standard input (`< orders.txt`) is read, not handed. Where a word of the line as it is typed
+    is the last one of the command before (`$_`: `handed_on` for the lines inside it), a program that only reads or
+    shows the file hands it on."""
+    handed_on = handed_on or bool(LAST_WORD.search(command))
     written = spell_home(in_run_order(command))
     line, fed = split_heredocs(written)
     steps = read_steps(line, written=written)
@@ -4097,7 +4104,8 @@ def operator_file_handed(command: str, cwd: str, depth: int = 0) -> Path | None:
             # A program that only reads the files it is handed, or names them, may be handed a file only the operator
             # writes; a copy's file is judged as its destination or its source (named).
             reads_only = registry.names_with("reads", only=True) | registry.names_with("writes", operand="last", remote=None)
-            if tool not in reads_only and not only_shows_words(head, line) \
+            shows = tool in reads_only or not depth and only_shows_words(head, line)
+            if (handed_on or not shows) \
                     and calls.read(Call(tuple(head), standing.here)).on_disk is None:
                 for word in head[1:]:
                     for spelled in {each for part in {word, word.partition("=")[2]} - {""}
@@ -4109,7 +4117,7 @@ def operator_file_handed(command: str, cwd: str, depth: int = 0) -> Path | None:
         elif ended_by == ")":
             standing.close()
     for code, here in inner if depth < NESTED else []:
-        if (found := operator_file_handed(code, here, depth + 1)) is not None:
+        if (found := operator_file_handed(code, here, depth + 1, handed_on=handed_on)) is not None:
             return found
     return None
 

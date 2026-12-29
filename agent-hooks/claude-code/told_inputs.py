@@ -109,7 +109,7 @@ def _as_rewritten(stdin: tuple, folder: CommandFolder, writes: list[line_writes.
 
 
 def _put_there(name: str, folder: CommandFolder, writes: list[line_writes.Writes], *, but_copies: bool = False) -> bool:
-    """Whether the line puts into the file `name` what it does not hold itself. With `but_copies`, what
+    """Whether the line puts into the file `name` what it does not hold itself, in part or as a whole. With `but_copies`, what
     replaced_files reads in its place is left out: the sources of a copy, where the line writes no text of its own
     there too."""
     read_there = replaced_files.copiers() if but_copies else frozenset()
@@ -117,6 +117,8 @@ def _put_there(name: str, folder: CommandFolder, writes: list[line_writes.Writes
         real = Path(os.path.realpath(path))
         for each in writes:
             if any(same_file(made, real) for how, made in each.unread if how not in read_there):
+                return True
+            if any(isinstance(text, line_writes.Untold) for made, held in each.texts.items() if same_file(made, real) for text in held):
                 return True
             if any(same_file(made, real) for made in each.copies) \
                     and (not but_copies or any(same_file(made, real) for made in each.texts)):

@@ -4,7 +4,7 @@ Called by outgoing.py, which hands the words of an rclone command and gets back 
 for each remote: its remote, and the argument that names what it reads, `id` for a command that
 takes a Drive file's id (`copyid`, `backend copyid`) and `path` for one that takes a path
 (`cat remote:folder/file`). A command that lists a remote names no file and has no argument. A call
-given `--drive-root-folder-id` has its id as the argument `root` as well.
+that names the folder it starts from (`root_argument`) has its id as the argument `root` as well.
 A direction toward a remote (a copy from this machine) is a write and not read here.
 
 A remote may be given on the spot (`:http,url='https://…':path`) or settings written beside a configured one
@@ -25,6 +25,9 @@ from service_reads import rules
 BACKEND = "backend"
 #: The flag that makes a Drive folder the root of the remote for one call.
 ROOT_OPTION = "--drive-root-folder-id"
+#: The same said in the settings of a remote, and by a variable of the environment, for every Drive or one remote.
+ROOT_SETTING = "root_folder_id"
+ROOT_VARIABLE = re.compile(r"RCLONE_\w*ROOT_FOLDER_ID(?:=([\w-]*)(?=[\s;&|)\"']|$))?")
 
 
 def _takes_id() -> frozenset[str]:
@@ -51,6 +54,9 @@ SETTING = r""",[^,:=]+(?:=(?:'(?:[^']|'')*'|"(?:[^"]|"")*"|[^,:'"][^,:]*)?)?"""
 REMOTE_WORD = re.compile(rf"^(:?[^/:\\\-,][^/:\\,]*)((?:{SETTING})*):(?!//)")
 #: The settings that say where a remote is.
 PLACE_SETTINGS = frozenset({"url", "endpoint", "host"})
+#: The settings that say nothing of where a remote is or what is run for it. Any other may (`ssh`, `socks_proxy`).
+QUIET_SETTINGS = frozenset({"user", "pass", "port", "vendor", "type", "description", "shell_type", "disable_hashcheck",
+                            "no_check_certificate", "provider", "region", "access_key_id", "secret_access_key"})
 LOOPBACK = frozenset({"localhost", "127.0.0.1", "::1", "0.0.0.0"})
 
 
@@ -59,6 +65,12 @@ def remote_of(word: str) -> str | None:
     comma are not part of the name), or None for a local path or a flag."""
     found = REMOTE_WORD.match(word)
     return found.group(1) if found else None
+
+
+def without_settings(word: str) -> str:
+    """`<remote>:<path>` as a line of the readers or the senders spells it, the settings beside the remote left out."""
+    found = REMOTE_WORD.match(word)
+    return f"{found.group(1)}:{word[found.end():]}" if found else word
 
 
 def settings_of(word: str) -> dict[str, str]:
@@ -91,9 +103,9 @@ def named_here(word: str) -> bool:
 
 def stays_on_machine(word: str) -> bool:
     """Whether what the command does with the remote a word names stays on this machine: one set up on the
-    spot whose settings say so. A configured remote is never taken to: its kind of storage may not use the
+    spot whose settings say so, and hold nothing that may say otherwise. A configured remote is never taken to: its kind of storage may not use the
     setting at all, and the guard does not know the kind."""
-    return word.startswith(":") and named_here(word)
+    return word.startswith(":") and named_here(word) and set(settings_of(word)) <= PLACE_SETTINGS | QUIET_SETTINGS
 
 
 def names_place(word: str) -> bool:
@@ -126,21 +138,28 @@ def flag_addresses(words: list[str]) -> tuple[list[str], list[str]]:
     return kept, found
 
 
-def root_argument(words: list[str]) -> dict[str, str]:
-    """{"root": id} for a command given `--drive-root-folder-id` (the last one wins), else {}."""
-    found: dict[str, str] = {}
+def root_argument(words: list[str], line: str = "") -> dict[str, list[str]]:
+    """{"root": ids} for a command that names the folder its remotes start from: by `--drive-root-folder-id`, in the
+    settings of a remote, or by a variable `line`, the command line it stands in, sets. All of them where several do,
+    and rules.ANY_ROOT for one that is not written out. {} where none does."""
+    found: list[str] = []
     for at, word in enumerate(words):
         if word == ROOT_OPTION and at + 1 < len(words):
-            found = {rules.ROOT: words[at + 1]}
+            found.append(words[at + 1])
         elif word.startswith(f"{ROOT_OPTION}="):
-            found = {rules.ROOT: word.partition("=")[2]}
-    return found
+            found.append(word.partition("=")[2])
+        elif (setting := settings_of(word).get(ROOT_SETTING)) is not None:
+            found.append(setting)
+    found += [match[1] or "" for match in ROOT_VARIABLE.finditer(line)]
+    told = [value if re.fullmatch(r"[\w-]+", value) else rules.ANY_ROOT for value in found]
+    return {rules.ROOT: list(dict.fromkeys(told))} if told else {}
 
 
-def reads(words: list[str]) -> list[tuple[str, dict[str, str]]]:
-    """(remote, arguments) for each remote the rclone command `words` reads from; none when it reads none."""
+def reads(words: list[str], line: str = "") -> list[tuple[str, dict]]:
+    """(remote, arguments) for each remote the rclone command `words` reads from; none when it reads none. `line` is the
+    command line it stands in."""
     words = flag_addresses(words)[0]     # an address a flag hands over is no file the command names
-    root = root_argument(words)
+    root = root_argument(words, line)
     return [(remote, {**arguments, **root}) for remote, arguments in _reads(words)]
 
 

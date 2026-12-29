@@ -55,6 +55,8 @@ ESCAPE = re.compile(r"\\(?:([ntra\\e])|(0[0-7]{0,3})|x([0-9a-fA-F]{1,2}))")
 ESCAPED = {"n": "\n", "t": "\t", "r": "\r", "a": "\a", "e": "\x1b", "\\": "\\"}
 #: A variable in a text the shell fills in, and a backslash with what it escapes, which stands as written.
 FILLED_IN = re.compile(r"\\.|\$(?:\{([A-Za-z_]\w*)\}|([A-Za-z_]\w*))", re.S)
+#: What else the shell fills into a text: a substitution, `${X:-y}`, `$1`.
+FILLS = re.compile(r"`|\$[\w({\[@*#?$!-]")
 #: The names a line escapes somewhere (`\$X`), for a here-string, whose word no longer shows which were.
 ESCAPED_NAMES = re.compile(r"\\\$\{?([A-Za-z_]\w*)")
 #: The words that may stand before assignments that are the whole of a command.
@@ -77,6 +79,11 @@ class _Step(NamedTuple):
     words: list[Word]
     redirects: list[tuple[str, Word]]   # (operator, file) of its redirections of standard output
     stdin: str | None | bool            # the text fed in; None when the line holds none; False when it is not known
+
+
+class Untold(str):
+    """A text of the line part of which the shell fills in as it runs, with what the line does not hold (`$(cat key)`).
+    It reads as the line writes it: what runs it as code reads the lines around that part, and what is sent is not told."""
 
 
 class _Body(str):
@@ -239,8 +246,11 @@ def _filled(word: str, values: dict[str, str]) -> str | None:
 
 def _written_out(text: str, values: dict[str, str]) -> str:
     """A text the shell fills in with each variable `values` holds written out: one the line set to a literal. An
-    escaped `$`, a variable the line does not set and a substitution stand as written."""
-    return FILLED_IN.sub(lambda m: values.get(m[1] or m[2], m[0]) if m[1] or m[2] else m[0], text)
+    escaped `$`, a variable the line does not set and a substitution stand as written, and one of the last two makes
+    the text Untold."""
+    left = FILLED_IN.sub(lambda m: m[0] if (m[1] or m[2]) and (m[1] or m[2]) not in values else "", text)
+    out = FILLED_IN.sub(lambda m: values.get(m[1] or m[2], m[0]) if m[1] or m[2] else m[0], text)
+    return Untold(out) if FILLS.search(left) else out
 
 
 def _fed(stdin: str | None | bool, piped: list[str] | None) -> list[str] | None:

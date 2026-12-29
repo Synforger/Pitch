@@ -22,7 +22,8 @@ drive_lists.py): the value fits when it is a file on the list. A call that gives
 outside such a line, as it is outside a line whose condition its value does not fit.
 
 `root=<id>` on an `rclone:` destination is met only by a call that gives that
-`--drive-root-folder-id`: a call with none starts from the remote's own root, not from that folder.
+root, by `--drive-root-folder-id`, in the remote (`drive,root_folder_id=<id>:`) or in the environment: a call
+with none starts from the remote's own root, not from that folder.
 """
 
 from __future__ import annotations
@@ -38,6 +39,8 @@ Line = tuple[str, str, tuple[tuple[str, str], ...]]
 LIST_MARK = "@"
 #: The argument that names the Drive folder an `rclone` call starts from (`--drive-root-folder-id`).
 ROOT = "root"
+#: A root the call names in a way that is not read: it may be any, so it meets every `root=` line and claims none.
+ANY_ROOT = "<a root that cannot be told>"
 #: The characters that make a destination pattern a glob.
 GLOB_MARKS = "*?["
 
@@ -61,7 +64,7 @@ def fits(key: str, given: list[str] | None, shape: str, lists: DriveLists, *, ne
         return given is not None and any(lists.holds(key, shape, value) for value in given)
     if given is None:
         return not needed
-    return any(matches(value, shape) for value in given)
+    return any(value == ANY_ROOT or matches(value, shape) for value in given)
 
 
 def rest_areas(named: list[Line]) -> set[str]:
@@ -87,7 +90,7 @@ def areas_read(lines: list[Line], destination: str, args: dict, lists: DriveList
     # Only a line the call is inside claims a value: one of its conditions alone sets nothing apart.
     claims = [condition for _, conditions in met for condition in conditions]
     claimed = bool(given) and all(
-        any(k == key and fits(key, [value], shape, lists) for k, shape in claims)
+        value != ANY_ROOT and any(k == key and fits(key, [value], shape, lists) for k, shape in claims)
         for key, of_key in given.items() for value in of_key)
     if not claimed:
         found |= rest_areas(named)

@@ -118,6 +118,7 @@ import code_writes  # noqa: E402
 import connected  # noqa: E402
 import curl_options  # noqa: E402
 import destination_words  # noqa: E402
+import gate_checks  # noqa: E402
 import gated_words  # noqa: E402
 import handed_to_addresses  # noqa: E402
 import jump_hosts  # noqa: E402
@@ -1640,6 +1641,10 @@ def _input_payload(stdin, folder: CommandFolder, send_scan: Path) -> tuple[str, 
     return text, unreadable, replaced or unknown
 
 
+#: Why what a copy takes is not known: the send gate reads the file as the copy finds it.
+WRITTEN_BY_LINE = "a file the command line writes before it is copied"
+
+
 def copy_sends(tool: str, words: list[str], folder: CommandFolder, send_scan: Path, values: dict[str, str]) -> list[Send]:
     """scp / rsync: local sources copied to a remote destination (the last path). `values` are the
     variables whose value the command line leaves in no doubt: they are written out in the paths."""
@@ -1654,6 +1659,8 @@ def copy_sends(tool: str, words: list[str], folder: CommandFolder, send_scan: Pa
     local = [source for source in paths[:-1] if remote_host(source) is None]
     for source in local:
         text, files, why = local_payload(source, folder, send_scan)
+        if not why and replaced_files.written_by_line(folder.paths_of(source) or ()):
+            why = WRITTEN_BY_LINE
         texts.append(text)
         unreadable += files
         unknown = unknown or why
@@ -1689,8 +1696,9 @@ def shell_sends(tool: str, words: list[str], stdin, folder: CommandFolder, send_
     flags = {o for o, _ in options}
     if not positional or (tool != "ssh" and ("-l" in flags)):
         return []
-    # `ssh -n` and `-f` read nothing but /dev/null, whatever the group they stand in is fed.
-    if tool == "ssh" and flags & {"-n", "-f"} and getattr(stdin, "inherited", False):
+    # `ssh -n` and `-f` read nothing but /dev/null, whatever the group they stand in is fed: options of ssh, not of
+    # the command it runs there (`ssh h sed -n p`).
+    if tool == "ssh" and gate_checks.reads_nothing(words) and getattr(stdin, "inherited", False):
         stdin = None
     host_word = destination_words.filled(positional[0], values)
     host = host_word.rsplit("@", 1)[-1]
@@ -1849,29 +1857,29 @@ def bucket_sends(tool: str, words: list[str], stdin, folder: CommandFolder, send
                  EXPANDED_NAME if any(globs(p) for p in local) else unknown)]
 
 
-def rclone_read_sends(words: list[str], values: dict[str, str]) -> list[Send]:
+def rclone_read_sends(words: list[str], values: dict[str, str], line: str = "") -> list[Send]:
     """rclone: what it takes from a remote is a reading call to `rclone:<remote>` (service_reads.rclone_reads).
     The path it names is text the call carries, as is an address a flag hands over; the id of a Drive file
     names an object the remote holds. A remote set up on the spot on this machine is not sent to; a configured
-    one whose settings name this machine is still read by its lines, its path carried nowhere else."""
+    one is read by its lines, whatever its settings say. `line` is the command line the words stand in."""
     addresses = rclone_reads.flag_addresses([destination_words.filled(word, values) for word in words])[1]
     out = []
-    for remote, arguments in rclone_reads.reads(words):
+    for remote, arguments in rclone_reads.reads(words, line):
         path = arguments.get("path", "")
         if not addresses and rclone_reads.stays_on_machine(path):
             continue
-        carried = "" if rclone_reads.named_here(path) else path
-        out.append(Send(f"rclone:{remote}", "\n".join(filter(None, [carried, *addresses])), [],
-                        reading=True, handles=arguments.get("id", ""), arguments=arguments))
+        out.append(Send(f"rclone:{remote}", "\n".join(filter(None, [path, *addresses])), [],
+                        reading=True, handles=arguments.get("id", ""),
+                        arguments={**arguments, "path": rclone_reads.without_settings(path)} if path else arguments))
     return out
 
 
-def rclone_write_sends(words: list[str], values: dict[str, str]) -> list[Send]:
+def rclone_write_sends(words: list[str], values: dict[str, str], line: str = "") -> list[Send]:
     """rclone: what it changes on a remote (service_reads.rclone_writes), a variable the line set written
     out, for the senders.txt lines alone (`held_only`): the send itself is bucket_sends'."""
     written = [destination_words.filled(word, values) for word in words]
     return [Send(f"rclone:{remote}", "", [], arguments=arguments, held_only=True)
-            for remote, arguments in rclone_writes.writes(written)]
+            for remote, arguments in rclone_writes.writes(written, line)]
 
 
 def socat_sends(words: list[str]) -> list[Send]:
@@ -2283,7 +2291,7 @@ def other_sends(command: str, cwd: str | CommandFolder, send_scan: Path, *, type
         elif tool in ("aws", "gcloud", "gsutil", "rclone"):
             out += bucket_sends(tool, words, stdin, folder, send_scan)
             if tool == "rclone":
-                out += rclone_read_sends(words, values) + rclone_write_sends(words, values)
+                out += rclone_read_sends(words, values, command) + rclone_write_sends(words, values, command)
         elif tool == "socat":
             out += socat_sends(words)
         elif tool in ("websocat", "wscat"):

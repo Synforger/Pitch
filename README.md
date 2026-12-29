@@ -597,7 +597,9 @@ rclone:<remote>              research,gatherer  path=<remote>:lab/*
   above, the lines of every area's `readers.txt` taken together. An `rclone` call
   gives its `path` as the whole `<remote>:<path>` word.
 - `root=<folder id>` on an `rclone:<remote>` line is met only by a call given that
-  `--drive-root-folder-id` (also as `--drive-root-folder-id=<id>`), so that folders
+  `--drive-root-folder-id` (also as `--drive-root-folder-id=<id>`, in the remote as
+  `<remote>,root_folder_id=<id>:`, and by a variable of the line such as
+  `RCLONE_DRIVE_ROOT_FOLDER_ID`; one that is not written out meets every such line), so that folders
   of one remote can be handed to different groups; everything below the folder is
   then `path=<remote>:*`. A call that reaches the same folder by its path, with no
   such flag, is judged by the other lines.
@@ -1863,7 +1865,9 @@ step earlier, before each tool call, from the same `areas.txt`:
   refused where a command hands it as a word to a program that may write it: any but one that
   only reads or names the files it is handed (`cat`, `grep`, `wc`, `diff`, `stat`, `ls`, …) or a
   copy, whose destination is judged as above. Fed on the standard input (`< orders.txt`) it is read. An `echo` or
-  a `printf` on a line that sends no output anywhere (no pipe, redirect or substitution) only shows the word.
+  a `printf` typed on a line that sends no output anywhere (no pipe, redirect or substitution) only shows the word.
+  Where the line holds `$_`, which hands the last word on to the next command, neither these nor a program that only
+  reads the file is let by.
 - **A change of the settings is told after the call.** A script handed a setting through a variable, a loop or
   another program is not read that far before the call, so after every call (`handed.py`, `settings_watch.py`), with
   either setting of `hand-writes.txt` and whatever the session read, the settings folder is walked: a file changed
@@ -2780,10 +2784,12 @@ session read (`scanners/destinations/send-scan.py`, which any other entry point 
   pipe and a `<`), since zsh gives them all one after another where bash gives the last. `<( … )` as an input
   cannot be told. A file the line puts under another name with `cp`, `mv`, `install`, `ln` or `cat … >` before a
   send reads that name is read as what is put there too (`replaced_files.py`), and the send is refused where that
-  cannot be read. Not read: a descriptor filled on another line than the one that reads it, and a file the line
-  overwrites by `echo`, a heredoc or another program before `scp` or `curl` sends it.
+  cannot be read, or is written by the line itself. A file the line writes before `scp` or `rsync` takes it is not
+  known. Not read: a descriptor filled on another line than the one that reads it, and a file the line
+  overwrites by `echo`, a heredoc or another program before `curl` sends it.
   A file that is there is read with what the line writes into it, and is not known where the line puts
-  something else there (`cat x > $S; ssh h ... < y`). A loop that sets a name the shell reads itself
+  something else there (`cat x > $S; ssh h ... < y`), nor where the shell fills a part of a heredoc or a here-string
+  in with what the line does not hold (`$(cat x)`). A loop that sets a name the shell reads itself
   (`PATH`, `HOME`, `IFS`) is not read round by round. A shell script is read as it stands and once more
   with the words the call hands it written in, so `ssh "$1" ... < "$2"` is judged for that machine and
   that file; a word that is not plain stays not known. A script with functions, `set --`, `getopts` or a
