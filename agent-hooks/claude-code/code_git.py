@@ -426,6 +426,10 @@ class _Python:
         if key == 0 and isinstance(node.value, ast.Call) and isinstance(node.value.func, ast.Attribute) \
                 and node.value.func.attr == "rsplit" and [getattr(arg, "value", None) for arg in node.value.args] == ["/", 1]:
             return _some(_parent(value) for value in self._values(node.value.func.value, env, depth))
+        if isinstance(key, int):        # one word of a list the code holds (`argv[0]`)
+            listed = self._values(node.value, env, depth)
+            if all(isinstance(value, tuple) for value in listed):
+                return _some(value[key] if -len(value) <= key < len(value) else UNTOLD for value in listed)
         return [UNTOLD]
 
     def _call(self, node: ast.Call, env: dict[str, list], depth: int) -> list:

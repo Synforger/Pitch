@@ -219,6 +219,50 @@ holds_an_address() {
         "$(py "import subprocess; subprocess.run(['python3', '${OUT}/curls.py'])")"
 }
 
+# A test script of the shape a repository carries: it makes a folder with mktemp and starts Python that commits
+# there. script <file> <line>... writes one and gives the command that runs it.
+makes_and_commits() {
+    printf '%s\n' 'import subprocess, sys' 'from pathlib import Path' 'def main(argv):' '    root = Path(argv[0])' \
+        "    subprocess.run(['git', 'init', '-q', str(root)])" \
+        "    subprocess.run(['git', '-C', str(root), 'commit', '-qm', 'x'])" 'main(sys.argv[1:])' > "${OUT}/make.py"
+}
+script() {
+    local file="${OUT}/$1"
+    shift
+    printf '%s\n' "$@" > "${file}"
+    printf 'bash %s' "${file}"
+}
+
+@test "code-sends: a folder a shell script makes with mktemp is told to the code it starts" {
+    makes_and_commits
+    local start="python3 ${OUT}/make.py"
+    each passed "" \
+        "$(script test-1.sh 'D=$(mktemp -d)' "${start} \"\$D\"")" \
+        "$(script test-2.sh 'D="$(mktemp -d -t abc)"' "${start} \"\${D}/o\" --git")" \
+        "$(script test-3.sh 'T="$(cd "$(mktemp -d)" && pwd -P)"' 'O="${T}/o"' "${start} \"\${O}\"")"
+}
+
+@test "code-sends: a folder of mktemp that lies in another boundary is refused" {
+    makes_and_commits
+    local start="python3 ${OUT}/make.py"
+    each denied "cannot send to" \
+        "$(script test-4.sh "D=\$(mktemp -d -p ${BOLT})" "${start} \"\$D\"")"
+    each denied "" \
+        "$(script test-5.sh "D=${BOLT}" "${start} \"\$D\"")"
+}
+
+@test "code-sends: a variable that mktemp does not decide alone tells no folder" {
+    makes_and_commits
+    local start="python3 ${OUT}/make.py \"\$D\""
+    each denied "folder only known" \
+        "$(script test-6.sh 'D=$(mktemp -d)' 'D=/elsewhere' "${start}")" \
+        "$(script test-7.sh 'D=$(mktemp -d)' 'read -r D' "${start}")" \
+        "$(script test-8.sh 'for D in "$(mktemp -d)" /elsewhere; do' "${start}" 'done')" \
+        "$(script test-9.sh 'D=$(mktemp -d && echo /elsewhere)' "${start}")" \
+        "$(script test-10.sh 'D=$(mktemp -d -p "$1")' "${start}")" \
+        "$(script test-11.sh 'D=$(mktemp -d)' 'declare -n other=D' 'other=/elsewhere' "${start}")"
+}
+
 @test "code-sends: with stop a push that code starts in a folder it cd'd to is refused too" {
     rm "${GUARD_CONFIG_DIR}/hand-writes.txt"
     each denied "cannot send to" "cd ${PUBLIC} && $(py "import os; os.system('git push')")"

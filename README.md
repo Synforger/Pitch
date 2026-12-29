@@ -2684,7 +2684,9 @@ session read (`scanners/destinations/send-scan.py`, which any other entry point 
   `requests.post(url, json=...)`), or a command it runs that sends (`curl -d
   @notes.txt`). An address it merely holds, which would count for a file typed on
   the command line, is no send there, so a tool that starts another script of
-  its own goes on. Not seen in such a file: a send through a library that takes no
+  its own goes on. A folder a shell script makes with `mktemp -d` is told to the
+  code it starts, where the variable that holds it is set once, by `mktemp`'s
+  output alone or from such a variable (`O="$D/out"`). Not seen in such a file: a send through a library that takes no
   address written out (an SDK's client, `http.client`, a socket).
 - **What is scanned**: every string of the tool call and the contents of the
   local files it uploads (Claude Code's WebFetch and WebSearch included: the

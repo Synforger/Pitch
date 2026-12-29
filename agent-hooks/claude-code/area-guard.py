@@ -5008,16 +5008,23 @@ def named_folders(code: str) -> list[Path]:
     return found
 
 
-def python_runs(command: str, cwd: str, depth: int = 0,
-                source: Source = None) -> Iterator[tuple[str, list[str], str, Source]]:
+def python_runs(command: str, cwd: str, depth: int = 0, source: Source = None,
+                filled: bool = False) -> Iterator[tuple[str, list[str], str, Source]]:
     """(the code, the words it is handed, the folder it runs in, where it was read from) for the
     Python code a command runs, following where the command stands (Standing): a file of code
     (calls.read), a `-c` string, a heredoc or a here-string fed to Python, and the same inside the
     command lines and the shell code the command runs. `source` is where `command` itself was read
-    from: code written into it comes from there."""
+    from: code written into it comes from there. With `filled`, a variable that a shell text decides by `mktemp` alone
+    (mktemp_values) is written out in the words the code is handed."""
     if depth > NESTED:
         return
     written = spell_home(in_run_order(command))
+    values = mktemp_values(written, cwd) if filled else {}
+
+    def handed(words: list[str]) -> list[str]:
+        return [VARIABLE.sub(lambda m: values.get(m.group(1) or m.group(2), m.group(0)), word) for word in words] \
+            if values else words
+
     line, fed = split_heredocs(written)
     bodies = iter([body for _, body in fed])
     steps = read_steps(line, written=written)
@@ -5030,7 +5037,7 @@ def python_runs(command: str, cwd: str, depth: int = 0,
         places = standing.of_call(words)
         for code in [*lines, *map(shlex.join, nested)]:
             for here in places:
-                yield from python_runs(code, here, depth + 1, source)
+                yield from python_runs(code, here, depth + 1, source, filled)
         if rest and not standing.move(os.path.basename(rest[0]), rest[1:]):
             for here in places:
                 files = tuple(fed_files(redirects, steps[index - 1] if index else None))
@@ -5039,23 +5046,23 @@ def python_runs(command: str, cwd: str, depth: int = 0,
                 yield from ((each.text, [], here, (each.file, each.text)) for each in called.imported)
                 for each in called.startup:
                     if SHELL_CODE.fullmatch(each.program):
-                        yield from python_runs(each.text, here, depth + 1, (each.file, each.text))
+                        yield from python_runs(each.text, here, depth + 1, (each.file, each.text), filled)
                 for reading in readings:
                     read_from = None if reading.file is None else (reading.file, reading.text)
                     if SHELL_CODE.fullmatch(reading.program):
-                        yield from python_runs(reading.text, here, depth + 1, read_from)
+                        yield from python_runs(reading.text, here, depth + 1, read_from, filled)
                     elif calls.language_of(reading.program) == "python":
-                        yield reading.text, list(reading.arguments), here, read_from
+                        yield reading.text, handed(list(reading.arguments)), here, read_from
                 tool = os.path.basename(rest[0])
                 inline = code_options.code_words(tool, rest[1:])[:1]
                 if not readings and SHELL_CODE.fullmatch(tool):
                     for code in [*(each.text for each in inline), *given]:
-                        yield from python_runs(code, here, depth + 1, source)
+                        yield from python_runs(code, here, depth + 1, source, filled)
                 elif not readings and calls.language_of(tool) == "python":
                     for each in inline:
-                        yield each.text, rest[each.at + 2:], here, source
+                        yield each.text, handed(rest[each.at + 2:]), here, source
                     for code in given:
-                        yield code, rest[1:], here, source
+                        yield code, handed(rest[1:]), here, source
         if ended_by == "(":
             standing.open()
         elif ended_by == ")":
@@ -5441,7 +5448,8 @@ def lines_of_code(command: str, cwd: str) -> list[tuple[str, str]]:
     """code_lines, of the code `command` runs itself."""
     import code_git   # only a session with marks that runs code
     runs: list[tuple[code_git.Run, str]] = []
-    for code, words, here, source in python_runs(command, cwd):
+    for code, words, here, source in python_runs(command, cwd, filled=True):
+        words = words[1:] if words[:1] == ["-"] else words      # `python3 - a b`: the code's words start at `a`
         if not code_git.is_parsed(code):        # Python that does not parse here, which another Python may still run
             said = code_git.unparsed_runs(code, [text for text, whole in literals(code) if whole], python=True)
         else:
@@ -5744,6 +5752,53 @@ def plain_mktemp(command: str) -> str:
         made = f"$({m.group(2)})"
         return made if os.path.isabs(fresh_folder(made) or "") else m.group(0)
     return RESOLVED_MKTEMP.sub(plain, command)
+
+
+#: A name a shell text gives a value (`D=`, `D+=`), and the value: a whole mktemp substitution, a quoted string or a word.
+GIVEN_VALUE = re.compile(r"""(?<![\w$.{-])([A-Za-z_]\w*)\+?="""
+                         r"""("\$\(\s*mktemp\b[^()`$;&|<>\n]*\)"|\$\(\s*mktemp\b[^()`$;&|<>\n]*\)|"[^"\n]*"|[^\s;&|()<>"']*)""")
+#: Where a command of a shell text starts.
+_AT_COMMAND = r"(?:^|[;&|({]|\b(?:do|then|else|if|while|until)\b)[ \t]*"
+#: The other ways a shell text sets a name, each where a command starts: a loop's, what a `read` and its like name,
+#: `printf -v`, `${D:=x}` and arithmetic.
+SET_OTHERWISE = re.compile(
+    _AT_COMMAND + r"(?:for|select)[ \t]+([A-Za-z_]\w*)"
+    r"|" + _AT_COMMAND + r"(?:[A-Za-z_]\w*=\S*[ \t]+)*(?:read|mapfile|readarray|unset|getopts)\b([^\n;|&)<]*)"
+    r"|\bprintf[ \t]+-v[ \t]+([A-Za-z_]\w*)|\$\{([A-Za-z_]\w*):?=|\(\(([^)\n]*)", re.M)
+#: What may set a variable under another name, so that no count of its own assignments tells: `eval`, a name reference.
+SETS_UNDER_ANOTHER_NAME = re.compile(r"\beval\b|\b(?:declare|local|typeset)[ \t]+-[A-Za-z]*n")
+#: A variable and the words spelled after it (`"${D}/sub"`), and nothing else.
+UNDER_VARIABLE = re.compile(r'"?\$\{?([A-Za-z_]\w*)\}?((?:/[\w.+-]*)*)"?')
+
+
+def mktemp_values(command: str, cwd: str) -> dict[str, str]:
+    """(by name) the new folder a variable of a shell text holds, for a variable the text decides once, by the output
+    of `mktemp -d` alone (plain_mktemp's spelling with its links followed included), and the path under such a folder
+    for one it decides once from that variable and words it spells. The folder is not there yet; it lies where mktemp
+    makes it (fresh_folder). A name set twice, or also by a `read`, a `for` and their like, is none of them, and nor
+    is any where the text runs `eval` or makes a name reference. A file the text reads with `source` is not looked in."""
+    text = "\n".join(line for line in command.splitlines() if not line.lstrip().startswith("#"))
+    text = split_heredocs(plain_mktemp(text))[0]
+    if "mktemp" not in text or SETS_UNDER_ANOTHER_NAME.search(text):
+        return {}
+    otherwise = {name for found in SET_OTHERWISE.finditer(text)
+                 for name in re.findall(r"[A-Za-z_]\w*", " ".join(filter(None, found.groups())))}
+    given = list(GIVEN_VALUE.finditer(text))
+    decided = collections.Counter(found[1] for found in given)
+    values: dict[str, str] = {}
+    for found in given:
+        name, value = found[1], found[2]
+        after = text[found.end():found.end() + 1]
+        if decided[name] != 1 or name in otherwise or (after and after not in " \t\n;&|)"):
+            continue
+        if folder := fresh_folder(value.strip('"')):
+            if os.path.isabs(folder):
+                values[name] = folder
+            elif not re.search(r"\b(?:cd|pushd)\b", text[:found.start()]):
+                values[name] = os.path.normpath(os.path.join(cwd, folder))
+        elif (under := UNDER_VARIABLE.fullmatch(value)) and under[1] in values and ".." not in under[2].split("/"):
+            values[name] = values[under[1]] + under[2]
+    return values
 
 
 def literal_head_folder(value: str) -> str | None:
