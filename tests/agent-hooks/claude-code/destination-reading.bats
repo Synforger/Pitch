@@ -314,11 +314,9 @@ PY
     [ "${lines[1]}" = "host:?" ]
     [ "${lines[2]}" = "host:fine.example:/tmp/x" ]
     [[ "${lines[3]}" == "host:fine.example:"* ]]
-    bash_call 'scp "$F" u@fine.example:/tmp/x'
-    denied
-    [[ "${output}" == *"only known when the command runs"* ]]
+    not_told "only known when the command runs" 'scp "$F" u@fine.example:/tmp/x'
     bash_call 'scp f.txt "u@$H:/tmp/x"'
-    denied
+    gated
 }
 
 @test "destination reading: only a word the shell fills in is filled, and it keeps the quoting it was typed with" {
@@ -332,7 +330,7 @@ PY
     printf 'x\n' > "${H}/repos/tool/f.txt"
     judged passed 'scp "$HOME/clean.txt" u@fine.example:/tmp/x' 'rsync -a "$PWD/f.txt" u@fine.example:/tmp/x'
     # a folder the line moved to, and a name the line sets another way, stay unknown
-    judged denied 'cd .. && scp "$PWD/f.txt" u@fine.example:/tmp/x' \
+    judged gated 'cd .. && scp "$PWD/f.txt" u@fine.example:/tmp/x' \
         'HOME=$(pwd); scp "$HOME/clean.txt" u@fine.example:/tmp/x'
     bash_call 'scp "${HOME}/marked.txt" u@fine.example:/tmp/x'
     denied
@@ -349,7 +347,7 @@ PY
         'D=${HOME}/notes; scp "${D}/clean.txt" u@fine.example:/tmp/x' \
         'D=$PWD; rsync -a "$D/f.txt" u@fine.example:/tmp/x'
     # single quotes keep the name as text, and a folder the line moved to stays unknown
-    judged denied "D='\$HOME'; scp \"\$D/notes/clean.txt\" u@fine.example:/tmp/x" \
+    judged gated "D='\$HOME'; scp \"\$D/notes/clean.txt\" u@fine.example:/tmp/x" \
         'cd .. && D=$PWD; scp "$D/f.txt" u@fine.example:/tmp/x' \
         'HOME=$(pwd); D=$HOME; scp "$D/notes/clean.txt" u@fine.example:/tmp/x'
     bash_call 'D=$HOME/notes; scp "$D/marked.txt" u@fine.example:/tmp/x'

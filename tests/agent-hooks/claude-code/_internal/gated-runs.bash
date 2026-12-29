@@ -6,7 +6,7 @@
 # words, each in brackets, then the input of ssh and the files of scp.
 recorders() {
     SENT="${H}/sent"
-    mkdir -p "${H}/bin"
+    mkdir -p "${H}/bin" "${H}/as-left"
     local tool
     for tool in ssh scp rsync; do
         cat > "${H}/bin/${tool}" <<RECORDER
@@ -44,16 +44,32 @@ kept() {
     [[ "${output}" == *"send-gate: not sent"* ]] || { echo "the gate said nothing: ${output}"; return 1; }
 }
 
-# kept_from <session> <command line>... — each is stopped, by the hook or at the gate, and nothing is handed on.
+# kept_from <session> <command line>... — each is stopped, by the hook or at the gate, and nothing is handed on. One the
+# hook lets go is run by bash and by zsh where it is there (or by GATE_SHELLS), each in the folder as the test left it, and the gate must
+# have stopped a send in one of them: a line that sends nothing by itself says nothing of the gate.
 kept_from() {
-    local session="$1" each line
+    local session="$1" each line shell
     shift
+    cp -R "${REPO}/." "${H}/as-left/"
     for each in "$@"; do
-        rm -f "${SENT}"
+        as_left
         command_from "${session}" "${each}"
         denied && continue
         line="$(jq -er '.hookSpecificOutput.updatedInput.command' <<< "${output}")" || { echo "let run: ${each}"; return 1; }
-        (cd "${REPO}" && bash -c "${line}" < /dev/null > "${H}/printed" 2>&1) || true
-        if [ -s "${SENT}" ]; then echo "sent: ${each} :: $(cat "${SENT}")"; return 1; fi
+        : > "${H}/printed"
+        for shell in ${GATE_SHELLS:-bash zsh}; do
+            command -v "${shell}" > /dev/null || continue
+            as_left
+            rm -f "${SENT}"
+            (cd "${REPO}" && "${shell}" -c "${line}" < /dev/null >> "${H}/printed" 2>&1) || true
+            if [ -s "${SENT}" ]; then echo "sent by ${shell}: ${each} :: $(cat "${SENT}")"; return 1; fi
+        done
+        grep -q "send-gate: not sent" "${H}/printed" || { echo "nothing to stop: ${each} :: $(cat "${H}/printed")"; return 1; }
     done
+}
+
+# as_left — the folder the commands are typed in, as it was when kept_from began.
+as_left() {
+    find "${REPO}" -mindepth 1 -delete
+    cp -R "${H}/as-left/." "${REPO}/"
 }

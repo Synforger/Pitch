@@ -114,9 +114,15 @@ script() { printf '%s\n' "$2" > "${REPO}/$1"; }
         command_from fresh "bash odd.sh /srv"
         denied || { echo "not refused: ${text} :: ${output}"; return 1; }
     done
+}
+
+@test "gate: a script run by another shell, as another user or with a BASH_ENV of its own is refused as before" {
+    setup_gate
+    local text
     script plain.sh 'ssh demo "ls $1"'
     for text in "sudo bash plain.sh /srv" "bash --posix plain.sh /srv" "bash -p plain.sh /srv" "sh plain.sh /srv" "BASH_ENV=x bash plain.sh /srv"; do
-        kept_from fresh "${text}"
+        command_from fresh "${text}"
+        denied || { echo "not refused: ${text} :: ${output}"; return 1; }
     done
 }
 
