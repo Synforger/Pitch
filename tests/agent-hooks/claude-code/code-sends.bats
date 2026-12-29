@@ -158,7 +158,10 @@ runs() {
         "$(runs curl -d "@${OUT}/clean.txt" https://declared.invalid/x)" \
         "$(py "import json, subprocess
 body = {'say': '${PARAPHRASE}'}
-subprocess.run(['curl', '-d', json.dumps(body), 'https://declared.invalid/x'])")"
+subprocess.run(['curl', '-d', json.dumps(body), 'https://declared.invalid/x'])")" \
+        "$(py "import subprocess
+top = subprocess.check_output(['git', 'rev-parse', '--show-toplevel'], text=True)
+subprocess.run(['bash', 'scripts/lint.sh'], cwd=top.strip())")"
 }
 
 @test "code-sends: a session that read no area is judged as before" {

@@ -2407,7 +2407,10 @@ def check(tool: str, args: dict, cwd: str, send_scan: Path,
     if tool == "Bash" and (why := placed_copies.refusal(args.get("command", ""), cwd, judged, split_options,
                                                         lambda path: file_text(path, send_scan), held_unread)):
         return why
-    made = [send for line, here in run_by_code for send in sends("Bash", {"command": line}, here, send_scan)]
+    # A script the code starts in a folder it does not hold is left unread, and that alone is no send: the line
+    # the agent typed runs the code, not the script.
+    made = [send for line, here in run_by_code for send in sends("Bash", {"command": line}, here, send_scan)
+            if not (send.dest == UNREAD and send.unknown == FOLDER_UNKNOWN)]
     for send in [*sends(tool, args, cwd, send_scan, tabs), *made]:
         if why := refusal(send):
             return why + (f"\n  ({send.because})" if send.because else "")
