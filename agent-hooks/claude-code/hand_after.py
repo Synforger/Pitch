@@ -18,8 +18,8 @@ Each changed file is held to four things:
   read something that comparison would count.
 - secret: key values (scanners/secrets/secret-scan.py), but not where keys are kept by rule.
 
-A file git has already at a remote (clean and pushed) is not this session's writing and is left out;
-Of a file the guard did not hand over as a destination, whose it is goes by when it changed and where the
+A file git has already at a remote (clean and pushed) is not this session's writing and is left out.
+Of a file the guard did not hand over by its own path (one below a folder it handed over is none), whose it is goes by when it changed and where the
 calls then running were: only in another session's call at that place, it is theirs and left out; in one of
 theirs there and in one of this session's, it cannot be told, so it is told with a word that says so and not
 listed; else it is this session's. The session is told once of each content of a file, with the path, the lines
@@ -151,7 +151,7 @@ def _git(folder: Path, *words: str, fed: str | None = None) -> str | None:
 class _Found:
     """One changed file: when it last changed, the moment it came to be where it is (its own change time, or
     that of the folder moved in with it), whether it came with a folder, the place of the guard or the walk
-    it was found under, whether the guard handed it over as a destination, whether git named it as changed,
+    it was found under, whether the guard handed over its own path as a destination, whether git named it as changed,
     and whether an earlier look left it."""
 
     def __init__(self, stat: os.stat_result, *, moved_at: float | None = None, named: Path | None = None,
@@ -238,7 +238,8 @@ class _Look:
                 if deep:
                     self._walk(place.parent, deep=False, deadline=deadline, named=place.parent)
             elif place.is_dir():
-                self._walk(place, deep=deep, deadline=deadline, named=place, handed=handed)
+                # a folder handed over says nothing of whose a file below it is
+                self._walk(place, deep=deep, deadline=deadline, named=place)
         deadline = time.monotonic() + BROAD_LIMIT_S
         for folder, work in self._broad():
             if (top := _repository(folder)) is not None:
@@ -289,8 +290,7 @@ class _Look:
             held.handed = held.handed or handed
             held.of_git = held.of_git or of_git
 
-    def _walk(self, folder: Path, *, deep: bool, deadline: float, named: Path | None = None,
-              handed: bool = False) -> None:
+    def _walk(self, folder: Path, *, deep: bool, deadline: float, named: Path | None = None) -> None:
         try:
             waiting = [(str(folder), self._moved(folder.stat()))]
         except OSError:
@@ -308,7 +308,7 @@ class _Look:
                                 stat = entry.stat(follow_symlinks=False)
                                 waiting.append((entry.path, moved_at or self._moved(stat)))
                         elif entry.is_file():
-                            self._add(Path(entry.path), moved_at=moved_at, named=named, handed=handed)
+                            self._add(Path(entry.path), moved_at=moved_at, named=named)
             except OSError:
                 continue
 

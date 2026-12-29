@@ -338,6 +338,22 @@ another() {
     listed "${PUBLIC}/a.md"
 }
 
+@test "hand-after: ... but not what another session wrote below a folder the guard handed over" {
+    read_in "${ACME}/received/notes.md"
+    began
+    printf '%s\n' "${PARAPHRASE}" > "${PUBLIC}/theirs.md"
+    another toolu_2 "${PUBLIC}"
+    sleep 1.5
+    began
+    printf '%s\n' "${PARAPHRASE}" > "${PUBLIC}/own.md"
+    expects toolu_3 "[[\"${PUBLIC}\", true]]" "acme company"
+    after toolu_3 Bash "${PUBLIC}"
+    reported
+    [[ "${output}" != *"theirs.md"* ]]
+    unlisted "${PUBLIC}/theirs.md"
+    listed "${PUBLIC}/own.md"
+}
+
 @test "hand-after: a listed file another session's call changes is no longer the writer's own" {
     read_in "${ACME}/received/notes.md"
     began

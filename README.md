@@ -2897,11 +2897,12 @@ What each changed file is held to:
 | `copies` | text of a document of an area other than the one the file is in and those around it, as a file handed to people is compared. Compared only where the session has read something that would count |
 | `secret` | a key value found by the key scan (nothing is told where that scan is not installed with the guard), except in a `secrets/` folder, a `.env` file or a file git ignores |
 
-Whose a changed file is, where the guard did not hand it over as a destination, goes by when it changed and
+Whose a changed file is, where the guard did not hand over its own path as a destination (a file below a folder
+it handed over is judged so too), goes by when it changed and
 where the calls then running were (their repository, `cd` targets, handed places and work folder, kept in
 `<session>.seen`; for a call still running, its `expect` record). Only in another session's call there: theirs,
 not told. In one of theirs there and one of this session's: told with `another session was working here too`,
-and not listed. Else this session's. A destination the guard handed over is told and listed as before.
+and not listed. Else this session's. A file the guard handed over by its own path is told and listed as before.
 
 The session is told once of each content of a file, in one notice, a line a file: a tag for each kind at
 its head (`[place]`, `[names]`, `[copies]`, `[secret]`), the path and the lines, never the word, the text,
