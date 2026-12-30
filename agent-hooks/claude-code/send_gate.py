@@ -22,6 +22,10 @@ what is piped into a bash, which is taken in whole and put back. The bash reads 
 from the file BASH_ENV names, as does every bash the script starts; a variable that would keep it from reading that file
 is taken away.
 
+A program fed by a pipe that may not leave its text as it was, or may never end, is handed to the gate with
+`--input-unread` (gated_words.placed): the input is not touched, the guard is asked about the words as fed by a
+program it does not know, so a machine a line names is refused and at any other the words alone are judged.
+
 The environment is the line's own, so nothing of it decides how the call is judged: that comes from the ticket
 (send_tickets.py). The program gets the environment as it is; what of it may not go is looked for in gate_checks.py.
 """
@@ -45,13 +49,16 @@ import gate_after  # noqa: E402
 import gate_checks  # noqa: E402
 import send_tickets  # noqa: E402
 import stop_line  # noqa: E402
-from gated_words import GATED, SCRIPT_SHELL, code_at  # noqa: E402
+from gated_words import GATED, INPUT_UNREAD, SCRIPT_SHELL, code_at  # noqa: E402
 
 REFUSED = 126
 #: The most an input may hold: what is larger is not read by the guard either (outgoing.MAX_FILE).
 MOST_BYTES = 8 * 1024 * 1024
 #: The longest the guard is waited for: its own deadline (fail_closed.DEADLINE_S), and a little more.
 WAIT_S = 560.0
+#: What stands for the program that feeds an input left unread: a name no program has, so the guard reads the input as
+#: one it cannot know.
+UNREAD_FEED = "input-the-send-gate-left-unread"
 #: What bash reads as it starts that turns BASH_ENV off, or puts a function in place of those of the gate.
 STARTUP = ("BASH_ENV", "ENV", "POSIXLY_CORRECT", "SHELLOPTS", "BASHOPTS",
            *(f"BASH_FUNC_{name}{end}" for name in sorted(GATED) for end in ("%%", "()")))
@@ -63,28 +70,30 @@ class Refused(Exception):
 
 def main(argv: list[str]) -> int:
     try:
-        if len(argv) < 2 or argv[1] not in GATED | {SCRIPT_SHELL}:
+        input_unread = argv[1:2] == [INPUT_UNREAD]
+        run = argv[1 + input_unread:]
+        if not run or run[0] not in (GATED if input_unread else GATED | {SCRIPT_SHELL}):
             raise Refused("it is run by the guard alone, as part of a call it let run")
         ticket = send_tickets.read(Path(argv[0]))
         if ticket is not None:
             gate_after.ran(Path(argv[0]))
-        if ticket is None or argv[1] not in ticket.programs:
+        if ticket is None or run[0] not in ticket.programs:
             raise Refused("the guard's note about this call is gone, so the send cannot be judged: run the call again")
-        if argv[1] == SCRIPT_SHELL:
-            run_script(ticket, Path(argv[0]), argv[1:])
-        tool, words = argv[1], argv[2:]
-        reads = reads_input(tool, words)
+        if run[0] == SCRIPT_SHELL:
+            run_script(ticket, Path(argv[0]), run)
+        tool, words = run[0], run[1:]
+        reads = reads_input(tool, words) and not input_unread
         path = file_fed() if reads else None
         before = as_it_was(path)
         fed = b"" if not reads else taken_in() if path is None else head_of(path)
         if why := gate_checks.secret_carried(words, fed, os.environ) or gate_checks.carried_aside(words, os.environ):
             raise Refused(why)
-        ask_the_guard(ticket, argv[1:], fed, path=path)
+        ask_the_guard(ticket, run, fed, path=path, input_unread=input_unread)
         if as_it_was(path) != before:
             raise Refused("the file it is fed changed as it was judged: run the call again")
-        if path is None:
+        if path is None and not input_unread:
             give_back(fed)
-        os.execve(ticket.programs[tool], argv[1:], os.environ)
+        os.execve(ticket.programs[tool], run, os.environ)
     except Refused as refused:
         why = str(refused)
     except Exception as error:  # noqa: BLE001 -- a gate that breaks sends nothing
@@ -195,12 +204,16 @@ def taken_in() -> bytes:
     return held
 
 
-def ask_the_guard(ticket: send_tickets.Ticket, words: list[str], fed: bytes, *, path: str | None = None, asks: str = "send") -> None:
-    """Refuse a send, or a script, the guard would refuse had it been typed out, fed from the file at `path` or `fed`."""
+def ask_the_guard(ticket: send_tickets.Ticket, words: list[str], fed: bytes, *, path: str | None = None,
+                  input_unread: bool = False, asks: str = "send") -> None:
+    """Refuse a send, or a script, the guard would refuse had it been typed out, fed from the file at `path`, `fed`,
+    or, with `input_unread`, a program the guard cannot know."""
     line, held = shlex.join(words), None
     environment = {**ticket.environment, "PYTHONDONTWRITEBYTECODE": "1"}
     try:
-        if path is not None:
+        if input_unread:
+            line = f"{UNREAD_FEED} | {line}"
+        elif path is not None:
             line += f" < {shlex.quote(path)}"
         elif fed:
             with tempfile.NamedTemporaryFile("wb", suffix=".txt", delete=False, dir=environment.get("TMPDIR")) as held:
