@@ -229,6 +229,94 @@ ${ANY_OBJECT}"
     [ -e "${MARK}" ]
 }
 
+# listed <folder> — the guard's settings name this repository.
+listed() {
+    export GUARD_CONFIG_DIR="${BATS_TEST_TMPDIR}/guard"
+    mkdir -p "${GUARD_CONFIG_DIR}"
+    printf '# repositories whose own hooks run\n%s   # the notes\n' "$1" > "${GUARD_CONFIG_DIR}/hook-repos.txt"
+}
+
+@test "a line of hook-repos.txt allows the hook of the repository it names, with no origin" {
+    mk_repo no-remote
+    add_hook pre-commit 1
+    listed "$(git rev-parse --show-toplevel)"
+    run_pre_commit
+    [ "$status" -ne 0 ]
+    [ -e "${MARK}" ]
+}
+
+@test "a line of hook-repos.txt allows no repository inside the one it names, or around it" {
+    mk_repo no-remote
+    add_hook pre-commit
+    listed "$(dirname "$(git rev-parse --show-toplevel)")"
+    run_pre_commit
+    [ ! -e "${MARK}" ]
+    listed "$(git rev-parse --show-toplevel)/inner"
+    run_pre_commit
+    [ ! -e "${MARK}" ]
+}
+
+@test "a line of hook-repos.txt that is no full path allows no repository" {
+    mk_repo no-remote
+    add_hook pre-commit
+    local line
+    for line in . "../$(basename "$PWD")" "$(basename "$PWD")"; do
+        listed "${line}"
+        run_pre_commit
+        [ ! -e "${MARK}" ] || { echo "ran for: ${line}"; return 1; }
+    done
+}
+
+@test "a line of hook-repos.txt that cannot be read is passed over, and the others and guard.localHooks still count" {
+    mk_repo no-remote
+    add_hook pre-commit
+    listed "$PWD"
+    printf '~nobody-of-this-name/x\n/a\0b\n/\377\n%s\n' "$PWD" > "${GUARD_CONFIG_DIR}/hook-repos.txt"
+    run_pre_commit
+    [ -e "${MARK}" ]
+    rm "${MARK}"
+    printf '~nobody-of-this-name/x\n/a\0b\n/\377\n' > "${GUARD_CONFIG_DIR}/hook-repos.txt"
+    run_pre_commit
+    [ ! -e "${MARK}" ]
+    git config guard.localHooks true
+    run_pre_commit
+    [ -e "${MARK}" ]
+}
+
+@test "a line of hook-repos.txt names the folder the disk finds under it, whatever its spelling" {
+    local composed=$'caf\xc3\xa9' apart=$'cafe\xcc\x81' line
+    mk_repo no-remote
+    git init -q "${BATS_TEST_TMPDIR}/${composed}"
+    cd "${BATS_TEST_TMPDIR}/${composed}"
+    add_hook pre-commit
+    for line in "${BATS_TEST_TMPDIR}/${composed}" "${BATS_TEST_TMPDIR}/${apart}" "${BATS_TEST_TMPDIR}/CAF${composed#caf}"; do
+        rm -f "${MARK}"
+        listed "${line}"
+        run_pre_commit
+        if [ "${line}" -ef "$PWD" ]; then
+            [ -e "${MARK}" ] || { echo "not run for: ${line}"; return 1; }
+        else    # a disk that tells the two spellings apart
+            [ ! -e "${MARK}" ] || { echo "ran for: ${line}"; return 1; }
+        fi
+    done
+}
+
+@test "a # inside a name of hook-repos.txt is part of the name" {
+    mk_repo no-remote
+    local root="${BATS_TEST_TMPDIR}/plans" named="${BATS_TEST_TMPDIR}/plans#2"
+    git init -q "${root}"
+    git init -q "${named}"
+    listed "${named}"
+    cd "${root}"
+    add_hook pre-commit
+    run_pre_commit
+    [ ! -e "${MARK}" ]
+    cd "${named}"
+    add_hook pre-commit
+    run_pre_commit
+    [ -e "${MARK}" ]
+}
+
 @test "guard.localHooks false does not allow a repository of another owner" {
     mk_repo other
     add_hook pre-commit

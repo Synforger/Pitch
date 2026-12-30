@@ -221,6 +221,21 @@ owners() { printf '%s\n' "$@" > "${GUARD_CONFIG_DIR}/guard-owners.txt"; }
     passed
 }
 
+@test "owner: hook-repos.txt is written by an owner alone, whatever agent-writes.txt grants" {
+    local owner="${H}/tabs/guard"
+    mkdir -p "${owner}" "${H}/tabs/other"
+    owners "${owner}"
+    printf '*\n' > "${GUARD_CONFIG_DIR}/agent-writes.txt"
+    export GUARD_WORK_FOLDER="${H}/tabs/other"
+    write_to "${GUARD_CONFIG_DIR}/hook-repos.txt" "${H}/tabs/other"
+    ask_tab
+    bash_in "${H}" "echo ${H}/tabs/other >> ${GUARD_CONFIG_DIR}/hook-repos.txt"
+    ask_tab
+    export GUARD_WORK_FOLDER="${owner}"
+    write_to "${GUARD_CONFIG_DIR}/hook-repos.txt" "${H}/tabs/other"
+    passed
+}
+
 @test "approval: the marks and a transcript are never rewritten, whatever the operator says" {
     said "clear it"
     bash_in "${H}" "rm -f ~/state/s1.json"
