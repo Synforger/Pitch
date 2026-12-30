@@ -58,8 +58,9 @@ import sys
 import types
 
 
-def expect(session, tool_use_id, places, marks, *, cwd=None, command=None):
+def expect(session, tool_use_id, places, marks, *, cwd=None, command=None, before=(), outside=None):
     record = {"session": session, "call": tool_use_id, "marks": sorted(marks), "cwd": cwd, "command": command,
+              "before": sorted(before),
               "places": [[None if path is None else str(path), deep] for path, deep in places]}
     with open(os.environ["EXPECTS"], "a") as out:
         out.write(json.dumps(record) + "\n")
@@ -208,6 +209,14 @@ refused_as_ever() {
     mode tell
     shell s1 "cd ${REPO} && make"; passed
     jq -es --arg c "${SCRATCH}" --arg x "cd ${REPO} && make" 'last | .cwd == $c and .command == $x' "${EXPECTS}"
+}
+
+@test "hand writes: tell hands on the areas read before a call beside those the call reads itself" {
+    mode tell
+    shell s1 "cat ${A}/memo.md"; passed
+    handed '.session == "s1" and .marks == ["a"] and .before == []'
+    shell s1 "true"; passed
+    handed '.session == "s1" and .marks == ["a"] and .before == ["a"]'
 }
 
 @test "hand writes: tell leaves the words of an area to where they leave" {
