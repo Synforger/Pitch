@@ -91,3 +91,15 @@ all() { local c; for c in "${@:2}"; do reads "$1" "${c}" || { echo "not marked: 
     writes "${GUARD_CONFIG_DIR}" "env -C ${WORK} rm areas.txt"
     [ -z "${output}" ] || { echo "${output}"; return 1; }
 }
+
+# `$PWD` and its like are filled before `env` moves: they name the folder the line stands in.
+@test "walked words: a line that spells the folder it stands in keeps that folder beside env's" {
+    local command env="env -C ${WORK}"
+    for command in "${env} rm \$PWD/areas.txt" "${env} rm \"\$PWD/areas.txt\"" "${env} rm \"\$(pwd)/areas.txt\"" \
+                   "${env} sh -c 'rm \"\$1/areas.txt\"' _ \"\$PWD\"" "D=\$PWD; ${env} rm \$D/areas.txt" \
+                   "${env} cp ${WORK}/plain.md \$PWD/" "${env} rm ~+/areas.txt" \
+                   "${env} bash -c 'cd - ; rm areas.txt'" "${env} bash -c 'cd \$OLDPWD; rm areas.txt'"; do
+        writes "${GUARD_CONFIG_DIR}" "${command}"
+        denied "settings" || { echo "not refused: ${command} :: ${output}"; return 1; }
+    done
+}

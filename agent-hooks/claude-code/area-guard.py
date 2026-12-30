@@ -1403,6 +1403,13 @@ def env_runs_elsewhere(words: list[str]) -> bool:
     return sum(word.partition("=")[0] in chdir_options_of("env") for word in leading[envs[0] + 1:]) == 1
 
 
+def names_folder_left(line: str) -> bool:
+    """Whether the line being read, or the command line judged, spells a folder it stands or stood in (`$PWD`,
+    `$(pwd)`, `~+`, `cd -`): the shell fills `$PWD` before `env` moves. Quoted text and heredocs count too."""
+    judged = calls.line.current()
+    return any(written_words.TELLS_FOLDER.search(text) for text in (line, judged.command if judged else ""))
+
+
 def in_substitution_of(leading: list[str]) -> bool:
     """Whether the words that stand before a program open a `<( ... )` the program is inside of, taken as an
     option's value (`xargs -a <(cd a && ...)`): a `cd` there is the substitution's own, and the line stays."""
@@ -2487,11 +2494,14 @@ class Standing:
     def of_call(self, words: list[str], line: str | None = None) -> list[str]:
         """The folders one call of the command line stands in, the one the line stands in first: the folders its
         options move it to (`env -C DIR`, `git -C DIR`; moved_by_options) stand beside it for that call only, and
-        stand alone where `env` runs the program there (env_runs_elsewhere).
+        stand alone where `env` runs the program there (env_runs_elsewhere) and no word of the line can name the
+        folder it left (names_folder_left).
         The next call stands where the line does, as no `cd` was made. A folder spelled from a variable is
         read from `line` (the command line the reader holds), the one this was made with when none is given."""
-        moved = moved_by_options(words, self.here, self._line if line is None else line)
-        return moved if moved and env_runs_elsewhere(words) else [self.here, *moved]
+        read = self._line if line is None else line
+        moved = moved_by_options(words, self.here, read)
+        alone = moved and env_runs_elsewhere(words) and not names_folder_left(read)
+        return moved if alone else [self.here, *moved]
 
     def open(self, carried: object = None) -> None:
         """A subshell opens: remember the place, and whatever else the reader keeps per subshell."""
