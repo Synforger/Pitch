@@ -21,13 +21,16 @@ from __future__ import annotations
 
 import contextlib
 import contextvars
+import functools
 import os
 import re
 from collections.abc import Iterator
 
 import written_loops
+from destination_words import known_values
 from programs import registry
-from shell_commands import ASSIGNMENT, LEADS, NESTED, PIPES, Word, _commands, _tokens, expands, globs, program_of, simple_commands
+from shell_commands import (ASSIGNMENT, LEADS, NESTED, PIPES, RUNTIME, VARIABLE, Word, _commands, _tokens, expands, globs,
+                            program_of, simple_commands)
 
 GATED = frozenset({"ssh", "scp", "rsync"})
 SCRIPT_SHELL = "bash"
@@ -49,6 +52,8 @@ KEEPS_TEXT = frozenset({"awk", "cat", "column", "comm", "cut", "date", "diff", "
 #: and of the shell's only `cd` and `echo`. `printf -v` sets one.
 SETS_NOTHING = GATED | KEEPS_TEXT - {"printf"} | {"basename", "cd", "dirname", "mkdir", "sleep", "true"}
 LOOP_NAME = re.compile(r"\bfor\s+(\S+)")
+#: A name the text of a line sets, wherever it does.
+SET_NAME = re.compile(r"(?<![\w$.-])([A-Za-z_]\w*)\+?=")
 #: A name the shell gives no value of its own, as it does `_` and `PWD`.
 PLAIN_NAME = re.compile(r"[a-z][a-z0-9_]*")
 #: The programs that write a text in another form, in which no scan knows it again: a line that runs one is not left to
@@ -157,6 +162,56 @@ def _told_by_its_loops(line: str) -> bool:
     return rounds != line and all(map(PLAIN_NAME.fullmatch, LOOP_NAME.findall(line))) and not _handed_a_variable(rounds) \
         and all(os.path.basename(run[0]) in SETS_NOTHING
                 for command in simple_commands(rounds) for run in _runs(command.words, 0))
+
+
+def told(name: Word, line: str, *, inherited: bool = False) -> bool:
+    """Whether the shell is sure to hold for a filled word what the line says: no command of the line can set a
+    variable (SETS_NOTHING, and a bash, which sets none of this shell's), and each variable of the word is set to a
+    literal ahead of every command and nowhere otherwise, or not set by the line at all, which counts for HOME and PWD
+    and, with `inherited`, for any."""
+    if not name.expands or name.globs or RUNTIME.search(VARIABLE.sub("", name)) or (held := _held(line)) is None:
+        return False
+    ahead, values, somewhere = held
+    for found in VARIABLE.finditer(name):
+        variable = found[1] or found[2]
+        if variable in somewhere:
+            if variable not in ahead or variable not in values:
+                return False
+        elif not (inherited or variable in ("HOME", "PWD")):
+            return False
+    return True
+
+
+@functools.lru_cache(maxsize=64)
+def _held(line: str) -> tuple[set[str], dict[str, str], set[str]] | None:
+    """For `told`, read once for a line: the names it sets ahead of everything, the values it leaves in no doubt, and
+    every name it sets anywhere. None where a command of it can set a variable, or it cannot be read."""
+    try:
+        if any(os.path.basename(run[0]) not in SETS_NOTHING | {SCRIPT_SHELL}
+               for command in simple_commands(line) for run in _runs(command.words, 0)):
+            return None
+        return _set_ahead(line), known_values(line), {*SET_NAME.findall(line), *LOOP_NAME.findall(line)}
+    except ValueError:
+        return None
+
+
+def _set_ahead(line: str) -> set[str]:
+    """The names the line sets before it runs anything, each by a command that is assignments alone in this shell."""
+    names: set[str] = set()
+    words: list[Word] = []
+    for token in [*_tokens(line), ("break",)]:
+        if token[0] == "word":
+            words.append(token[1])
+        elif token[0] != "inner":
+            end = token[1] if token[0] == "control" else ";" if token[0] == "break" else ""
+            if words:
+                if end not in (";", "&&") or not all(map(ASSIGNMENT.fullmatch, words)):
+                    break
+                names |= {word.partition("=")[0] for word in words}
+            if end != ";":
+                break
+            words = []
+    return names
 
 
 def runs_script(words: list[str]) -> bool:

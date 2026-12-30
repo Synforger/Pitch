@@ -372,10 +372,22 @@ after() {
     mkdir -p "${REPO}/sub" && echo harmless > "${REPO}/sub/x"
     local told='F=a.cpp; [ -n "$F" ] || F=z.txt' key="${KEYS}/token" held="S=${KEYS}/token; [ -n \"\$S\" ] || S=a.cpp"
     kept_from fresh "${told}; cat ${key} | tee \"\$F\" >/dev/null; ssh demo 'cat > n' < a.cpp" \
-        "${held}; ssh demo 'cat > n' < \"\$S\"" "${held}; cp \"\$S\" b.cpp; ssh demo 'cat > n' < b.cpp" \
+        "${held}; ssh demo 'cat > n' < \"\$S\""
+}
+
+@test "gate: ... and a copy from such a name, or into such a folder" {
+    setup_gate
+    mkdir -p "${REPO}/sub" && echo harmless > "${REPO}/sub/x"
+    local key="${KEYS}/token" held="S=${KEYS}/token; [ -n \"\$S\" ] || S=a.cpp"
+    kept_from fresh "${held}; cp \"\$S\" b.cpp; ssh demo 'cat > n' < b.cpp" \
         "D=sub; cd \"\$D\"; cp ${key} x; cd ..; ssh demo 'cat > n' < sub/x"
-    as_left
-    at_gate read "echo hello > \"\$HOME/log.txt\"; ssh demo 'cat > n' < a.cpp"
+}
+
+@test "gate: ... and a name the line settles needs no gate, while plain work beside one only the run has goes" {
+    setup_gate
+    command_from read "S=log.txt; echo hello > \"\$S\"; echo hi > \"\$HOME/h\"; ssh demo 'cat > n' < a.cpp"
+    passed
+    at_gate read "D=\$(pwd); echo hello > \"\$D/log.txt\"; ssh demo 'cat > n' < a.cpp"
     sent "int main"
 }
 

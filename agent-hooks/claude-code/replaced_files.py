@@ -11,10 +11,12 @@ from __future__ import annotations
 
 import contextlib
 import contextvars
+import functools
 import os
 from collections.abc import Iterable, Iterator
 from pathlib import Path
 
+import gated_words
 import path_checks
 from calls import line_writes
 from path_forms import holds
@@ -85,10 +87,17 @@ def written_by_line(paths: Iterable[Path]) -> bool:
     return any(same_file(made, Path(os.path.realpath(path))) for path in paths for made in written)
 
 
+@functools.lru_cache(maxsize=64)
+def _writes(line: str, here: str) -> line_writes.Writes:
+    """line_writes.of, read once for all that ask it of a line: a line that runs many scripts asks it for each."""
+    return line_writes.of(line, here)
+
+
 def unplaced() -> bool:
-    """Whether a judged line writes, copies or reads a file by a name only the running command tells: it may be any of
-    the files a send reads."""
-    return any(line_writes.of(line, here).unplaced for command, here in _lines.get() for line in lines_of(command))
+    """Whether a judged line writes, copies or reads a file by a name it does not settle (gated_words.told): it may be
+    any of the files a send reads."""
+    return any(not gated_words.told(name, command) for command, here in _lines.get()
+               for line in lines_of(command) for name in _writes(line, here).unplaced)
 
 
 def unplaced_before(places: tuple[tuple[str, int], ...]) -> bool:
@@ -96,17 +105,22 @@ def unplaced_before(places: tuple[tuple[str, int], ...]) -> bool:
     if not places or not _lines.get():
         return False
     line, start = places[-1]
+    here = _lines.get()[-1][1]
+    if not any(_writes(each, here).unplaced for each in lines_of(line)):
+        return False                        # nothing to read the line a second time for
     spots: list[tuple[int, int]] = []
     tokens = _tokens(line, places=spots)
+    ahead = line
     if not any(token[0] == "word" and token[1] in REPEATS for token in tokens):
-        line = line[:spots[start][0]]
-    return any(line_writes.of(each, _lines.get()[-1][1]).unplaced for each in lines_of(line))
+        ahead = line[:spots[start][0]]
+    return any(not gated_words.told(name, line) for each in lines_of(ahead)
+               for name in _writes(each, here).unplaced)
 
 
 def made_unknown(paths: Iterable[Path]) -> bool:
     """Whether a judged line may put into one of `paths` what it does not hold itself: a command's output, a text the
     shell fills in, or a file that is made so."""
-    written = [line_writes.of(line, here) for command, here in _lines.get() for line in lines_of(command)]
+    written = [_writes(line, here) for command, here in _lines.get() for line in lines_of(command)]
     waiting = [os.path.realpath(path) for path in paths]
     seen = set(waiting)
     while waiting:
@@ -127,7 +141,7 @@ def fed_unknown(programs: Iterable[str]) -> bool:
     """Whether a judged line feeds one of `programs` a text part of which the shell fills in as it runs."""
     return any(os.path.basename(program) in programs and isinstance(text, line_writes.Untold)
                for command, here in _lines.get() for line in lines_of(command)
-               for program, text in line_writes.of(line, here).fed)
+               for program, text in _writes(line, here).fed)
 
 
 def _put_there() -> tuple[dict[str, set[str | None]], set[str]]:
