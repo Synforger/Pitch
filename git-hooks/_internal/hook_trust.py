@@ -2,11 +2,13 @@
 `run_local_hook` (dispatcher-common.sh) calls it once per hook that a repository ships.
 
 A repository hook runs with the operator's rights, so it runs only for a repository the machine
-trusts. What the machine trusts comes from the machine's git settings and the repository's remote,
-never from a file the repository's own tree carries:
+trusts. What the machine trusts comes from the machine's git settings, the guard's own settings and
+the repository's remote, never from a file the repository's own tree carries:
 
 - `guard.localHooks` is true (the repository's `.git/config`, or the machine's config, for example
   a `[includeIf "gitdir:..."]` file);
+- a line of the guard's `hook-repos.txt` is the folder of the repository: that one alone, not a
+  repository inside it or beside it;
 - the fetch address of `origin` names a GitHub repository of an owner in the built-in list or in
   `guard.hookOwners` (comma-separated), and a branch of `origin` (`refs/remotes/origin/*`) carries
   the same hook. A branch fetched from someone else and checked out in such a repository, or a hook
@@ -17,8 +19,8 @@ is not trusted. The host of an address is the part after its last `@` up to its 
 `github.com` or, for an ssh address (`ssh://` or `user@host:path`), `github-<alias>`, the name of an
 ssh host entry on this machine. An https address is trusted only on `github.com`.
 
-    hook_trust.py --local-hooks <true|false|unset> --owners <list> --url <fetch address>
-                  --hook-object <object id> --origin-objects <ids, one per line or comma-separated>
+    hook_trust.py --local-hooks <true|false|unset> --repository <folder> --owners <list>
+                  --url <fetch address> --hook-object <object id> --origin-objects <ids, one per line or comma-separated>
 
 The caller gives the object id of the hook in the working tree and the ids the same path has on the
 branches of `origin` (a branch without the path gives a line that is not an id).
@@ -30,8 +32,13 @@ but no branch of `origin` carries this hook.
 from __future__ import annotations
 
 import argparse
+import os
 import re
 import sys
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "_common"))
+import guard_places  # noqa: E402
 
 BUILTIN_OWNERS = ("synforger",)
 GITHUB_HOST = "github.com"
@@ -40,6 +47,7 @@ _ALIAS_HOST = re.compile(r"github-[a-z0-9_-]+")
 _OWNER_NAME = re.compile(r"[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?")
 _REPO_NAME = re.compile(r"[A-Za-z0-9._-]+")
 _UNREADABLE_CHARACTERS = re.compile(r"[\s\\\x00-\x1f\x7f]")
+_COMMENT = re.compile(r"(?:^|\s)#")
 _OBJECT_ID = re.compile(r"[0-9a-f]{40}|[0-9a-f]{64}")
 
 TRUSTED = 0
@@ -73,6 +81,26 @@ def hook_owners(setting: str) -> set[str]:
     """The owners `guard.hookOwners` names: lower-cased, with the built-in ones, empty entries dropped."""
     named = (entry.strip().lower() for entry in re.split(r"[,\n]", setting))
     return {owner for owner in named if owner} | set(BUILTIN_OWNERS)
+
+
+def is_listed(repository: str) -> bool:
+    """Whether a line of `hook-repos.txt` is the folder of this repository. A line that cannot be read names none."""
+    try:
+        text = guard_places.setting("hook-repos.txt").read_text(encoding="utf-8", errors="surrogateescape")
+    except OSError:
+        return False
+    return bool(repository) and any(_is_folder_of(line, repository) for line in text.splitlines())
+
+
+def _is_folder_of(line: str, repository: str) -> bool:
+    """Whether one line (`~` is the home folder, a `#` at its start or behind a blank starts a comment) is a full path
+    to this folder on the disk. A path from the current folder names none: git runs a hook at the root of whatever
+    repository it is in, so `.` would be every one."""
+    folder = os.path.expanduser(_COMMENT.split(line, maxsplit=1)[0].strip())
+    try:
+        return os.path.isabs(folder) and os.path.samefile(folder, repository)
+    except (OSError, ValueError):
+        return False
 
 
 def is_trusted(local_hooks: str, owners_setting: str, url: str) -> bool:
@@ -123,11 +151,14 @@ def _owner_of_path(path: str) -> str | None:
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--local-hooks", choices=("true", "false", "unset"), default="unset")
+    parser.add_argument("--repository", default="")
     parser.add_argument("--owners", default="")
     parser.add_argument("--url", default="")
     parser.add_argument("--hook-object", default="")
     parser.add_argument("--origin-objects", default="")
     arguments = parser.parse_args()
+    if is_listed(arguments.repository):
+        return TRUSTED
     return hook_verdict(
         arguments.local_hooks, arguments.owners, arguments.url, arguments.hook_object, arguments.origin_objects
     )

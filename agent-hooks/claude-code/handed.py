@@ -15,8 +15,8 @@ A file that arrived from outside is judged like any other, and one with no text 
 reported, pictures, video and sound aside.
 
 Which folders are walked is handed_folders.py's to say: a line that names a folder of one name wherever it
-stands does not have the whole tree walked after each call. The walk itself ends after WALK_S, and what it left out
-is said beside the call's result.
+stands does not have the whole tree walked after each call. The walk itself ends after WALK_S; what it left out is said
+beside the call's result, and looked at first after the next call (unwalked_folders.py).
 
 During the call is as call_changes.py reads it, from this check's own stamp. Each change of a file
 is judged once, by the first session to see it (`<marks folder>/handed/`), so another session's file
@@ -81,6 +81,7 @@ import handed_gate  # noqa: E402
 import left_outside  # noqa: E402
 import narrowed_after  # noqa: E402
 import settings_watch  # noqa: E402
+import unwalked_folders  # noqa: E402
 
 SEND_SCAN = Path(__file__).resolve().parents[2] / "scanners/destinations/send-scan.py"
 OUTGOING = Path(__file__).with_name("outgoing.py")
@@ -163,13 +164,16 @@ def keep_held(paths: list[Path]) -> None:
         pass
 
 
-def changed_in(places: list[tuple[Path, float | None]], since: float, *, moved: bool) -> tuple[list[Path], list[Path]]:
-    """(the files under the places that changed since `since`, or since the place's own time where it has one,
-    the places not looked at in full within WALK_S). With `moved`, the files of a folder moved there too."""
+def changed_in(places: dict[Path, float], *, moved: bool) -> tuple[list[Path], dict[Path, unwalked_folders.Left]]:
+    """(the files under the places that changed since the time of each, the places not looked at in full within
+    WALK_S). With `moved`, the files of a folder moved there too."""
     deadline = time.monotonic() + WALK_S
-    found, cut = [], []
-    for folder, own in places:
-        start = since if own is None else min(since, own)
+    found: list[Path] = []
+    cut: dict[Path, unwalked_folders.Left] = {}
+    for folder, start in places.items():
+        if time.monotonic() > deadline:
+            cut[folder] = unwalked_folders.Left(start, begun=False)
+            continue
         changed, whole = call_changes.changed_files_within([(folder, True)], start, deadline=deadline,
                                                            stamp=call_changes.change_ns)
         found += [path for path, _ in changed]
@@ -179,7 +183,7 @@ def changed_in(places: list[tuple[Path, float | None]], since: float, *, moved: 
             except TimeoutError:
                 whole = False
         if not whole:
-            cut.append(folder)
+            cut[folder] = unwalked_folders.Left(start, begun=True)
     return found, cut
 
 
@@ -287,10 +291,16 @@ def handed_reasons(event: dict, began: Callable[[], float], notes: list[str]) ->
     # Every file changed in any way; a line without `copies` then keeps those whose content changed.
     places = handed_folders.places(patterns, event, judged.file_name)
     late = [folder for folder, own in places if own is not None]
-    candidates, cut = changed_in(places, since, moved=has_copies)
+    left = unwalked_folders.load()
+    starts = {folder: min(since if own is None else min(since, own), left[folder].since if folder in left else since)
+              for folder, own in places}
+    candidates, cut = changed_in({folder: starts[folder] for folder in unwalked_folders.in_order(list(starts), left)},
+                                 moved=has_copies)
+    unwalked_folders.keep(left, cut)
     if cut:
         notes.append(f"handed: looking for files left for the operator took more than {WALK_S:g} s and was cut off; "
-                     f"files changed under {', '.join(map(str, cut))} may not have been looked at")
+                     f"files changed under {', '.join(map(str, sorted(cut)))} may not have been looked at; they are looked "
+                     f"at again after the next call")
     for path in dict.fromkeys([*candidates, *held]):
         name = judged.file_name(path)
         if not judged.file_matches(name, patterns):
@@ -300,7 +310,8 @@ def handed_reasons(event: dict, began: Callable[[], float], notes: list[str]) ->
             changed_ns = (call_changes.change_ns if copies else call_changes.content_ns)(path.stat())
         except OSError:
             continue
-        if not copies and path not in held and changed_ns / 1e9 < since and not any(f in path.parents for f in late):
+        asked_since = min([since, *(starts[folder] for folder in path.parents if folder in starts)])
+        if not copies and path not in held and changed_ns / 1e9 < asked_since and not any(f in path.parents for f in late):
             continue
         if judged_before(path, changed_ns):
             continue

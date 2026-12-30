@@ -163,7 +163,7 @@ for a place: `python3 _common/guard_places.py marks`).
 |---|---|
 | `~/.config/guard/areas.txt`, `areas/`, `ignore.txt`, `patterns/` | `<root>/config/guard/boundaries/` (same names) |
 | `~/.config/guard/background.txt` | `<root>/config/guard/boundaries/public.txt` |
-| `~/.config/guard/agent-writes.txt`, `agent-off`, `guard-owners.txt`, `handoff.txt`, `work-folders.txt`, `closed.txt`, `no-put.txt`, `intake.txt`, `hand-writes.txt`, `trusted-scripts.txt` | `<root>/config/guard/entry/` |
+| `~/.config/guard/agent-writes.txt`, `agent-off`, `guard-owners.txt`, `handoff.txt`, `work-folders.txt`, `closed.txt`, `no-put.txt`, `intake.txt`, `hand-writes.txt`, `trusted-scripts.txt`, `hook-repos.txt` | `<root>/config/guard/entry/` |
 | `~/.config/guard/allow.txt`, `destinations.txt`, `routes.txt`, `orders.txt`, `public-names.txt` | `<root>/config/guard/exit/` |
 | `~/.config/anon-words/` (the word lists) | `<root>/config/guard/exit/words/` |
 | `~/.config/guard-dispatcher/weekly-audit.conf`, `known/` | `<root>/config/guard/audit/` |
@@ -293,12 +293,13 @@ machine's scan.
 
 A repository's `.githooks/<hook>` runs with the operator's rights, so the
 dispatcher runs it only for a repository the machine trusts. The decision comes
-from the machine's git settings and the repository's remote, never from a file
-the repository's own tree carries:
+from the machine's git settings, the guard's own settings and the repository's
+remote, never from a file the repository's own tree carries:
 
 | Setting | Trusts |
 |---|---|
 | `guard.localHooks = true` | the repository it is set in (its local git config), or every repository under a folder that an `includeIf "gitdir:…"` file of the machine's config covers |
+| a line of `hook-repos.txt` (`entry/`, among the guard's settings) | the one repository whose folder it is, not one inside it or beside it: for a repository of an area, whose own config the guard's tab does not reach |
 | `guard.hookOwners = a,b` | the repositories whose `origin` fetch address is a GitHub address of owner `a` or `b` (case-insensitive) |
 | built in | the Synforger org |
 
@@ -362,6 +363,8 @@ documents themselves. Everything it reads is configured on this machine only:
                                         reason: the scripts of an agent's tools the settings guard and
                                         the guard of a session's start do not read, as the text the
                                         sha256 names (see *Agent entry guard*)
+~/.config/guard/hook-repos.txt          <folder> per line, as a full path or from `~`: the repositories
+                                        whose own hooks the dispatcher runs (see *Repository hooks*)
 ~/.config/guard/areas/<area>/           the settings an area keeps for itself (see below)
 <tier>/boundary.txt                     a boundary declared in the folder of an agent's tier,
                                         under a platform root (see below)
@@ -2027,8 +2030,8 @@ step earlier, before each tool call, from the same `areas.txt`:
   call itself (`cat <area file> >> allow.txt` is refused: the mark is kept after
   the call). Drawing an area around a send needs reading inside the area first,
   and a session that has done so writes none of them. The grant itself,
-  `orders.txt`, `guard-owners.txt` and `agent-off` are never granted: an agent that wrote those on
-  its own would grant itself, order its own sends, or switch the guard off. They
+  `orders.txt`, `guard-owners.txt`, `hook-repos.txt` and `agent-off` are never granted: an agent that wrote those on
+  its own would grant itself, order its own sends, have a repository's own hooks run, or switch the guard off. They
   are the guard's tab's to change, with one exception: an Edit or a Write of
   `orders.txt` that only adds openings of relayed messages (`>` and `>>` lines,
   comments and blank lines), from a session that has read inside no area. Such
@@ -2086,11 +2089,12 @@ step earlier, before each tool call, from the same `areas.txt`:
   and names no more than a plain remote, unless something may give it one first
   (a setting that names a URL or a path, a call in the same command that may add
   a remote, or a program on the command line that the guard cannot answer for);
-  a push to a URL or a path is still refused. A `sed` that only prints or
-  substitutes, and rewrites nothing but `.md` and `.txt` files outside `.git`,
-  is a program the guard can answer for. A script file the line runs is
-  read for its git calls only: another program it runs before the push is not
-  judged.
+  a push to a URL or a path is still refused. Where only such programs hold the
+  push, the refusal names them and asks for the commit and push on their own.
+  A `sed` that only prints or substitutes, and rewrites nothing but `.md` and
+  `.txt` files outside `.git`, is a program the guard can answer for. A script
+  file the line runs is read for its git calls only: another program it runs
+  before the push is not judged.
 - **A handoff folder lets a marked session close.** A session that read in two
   areas that do not overlap may write inside neither, so it cannot even leave a
   note for the session that redoes its work. `handoff.txt` names, one per line,
@@ -2869,7 +2873,8 @@ session read (`scanners/destinations/send-scan.py`, which any other entry point 
   HTTPie (`http` / `https` / `xh`: request items and uploaded files),
   `websocat` / `wscat` (standard input and the message given to send),
   `aws s3` / `gcloud storage` / `gsutil` / `rclone` (local sources copied to
-  `s3:<bucket>`, `gs:<bucket>` or `rclone:<remote>`). `socat` and `sftp` to
+  `s3:<bucket>`, `gs:<bucket>` or `rclone:<remote>`, wherever the options stand and
+  with a place the line keeps in a variable written out). `socat` and `sftp` to
   another host are refused, since what they send is only known as they run.
   A folder on another machine joins an area with a `host:<host>:<path>` root
   on the area's line in `areas.txt` (`client host:build1:/srv/work/acme`; the
@@ -3167,8 +3172,11 @@ tree around such folders is not walked after each call: the folders are kept in 
 through. A folder a call names is on the list at once. Any other new one is found by a
 look that runs on its own, every six hours or when a call names such a folder through a
 value the line does not show, and its files are told after the next call; where the whole
-tree is small, the look is made at every call. The walk after a call ends after 3 seconds
-whatever the lines say, and a note beside the call's result names the folders it left.
+tree is small, the look is made at every call. A word that only looks like such a folder
+(`grep handout`) asks for a look too, so the looks calls ask for stand apart by 20 times
+what the last one took. The walk after a call ends after 3 seconds whatever the lines
+say. A note beside the call's result names the folders it left, and the next call looks
+at them first, from the time they were left out (`unwalked_folders.py`).
 
 **`copies`** holds the file to the private documents and the identifier shapes
 too. The line's area is who the file is handed to: that area's text and that of
