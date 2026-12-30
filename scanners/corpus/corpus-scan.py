@@ -128,6 +128,8 @@ a public repository leaves the client all the same:
     corpus-scan.py --refresh-public       rebuild the table of public text if it is not current, unless
                                           another process is at it (what a scan starts when it finds
                                           the table past its week)
+    corpus-scan.py --build-public         build the table of public text alone (what a scan that needs it
+                                          now starts, and waits for)
     corpus-scan.py --status               what is configured and how fresh, naming each area and
                                           each document that could not be read, and why (for the
                                           operator)
@@ -2044,7 +2046,9 @@ def build_public(source: Path, heads: dict[str, str]) -> tuple[array, str]:
 
     Each file's prints are kept, with the stamp they were taken at, in one pack beside an index
     (key -> stamp, where its prints start in the pack, how many). A file whose stamp holds is
-    copied from the old pack; only a new or changed one is read and printed. The table is the
+    copied from the old pack; only a new or changed one is read and printed. A blob of a published
+    repository that stands in more than one checkout of it (a linked worktree) is read and kept once,
+    and each of its keys points at that place. The table is the
     union of them all, put together from sorted runs of at most PUBLIC_RUN prints so that the
     whole of it is never held as one set."""
     kept_in = PRINTS / "public"
@@ -2065,7 +2069,13 @@ def build_public(source: Path, heads: dict[str, str]) -> tuple[array, str]:
     try:
         with os.fdopen(fd, "wb") as out, (open(old_pack, "rb") if old_pack else contextlib.nullcontext()) as before:
             position = 0
+            blobs: dict[tuple[str, str], list] = {}      # what a blob's id and name were kept as in this build
             for key, stamp, name, read in public_files(source, heads):
+                # only a published file's key holds a NUL, and only its stamp is the id of what it holds
+                blob = (stamp, name) if "\0" in key else None
+                if blob in blobs:
+                    files[key] = blobs[blob]
+                    continue
                 chunk, was = array("Q"), known.get(key)
                 if was and was[0] == stamp:
                     before.seek(was[1] * chunk.itemsize)
@@ -2079,6 +2089,8 @@ def build_public(source: Path, heads: dict[str, str]) -> tuple[array, str]:
                     pending.update(chunk)
                 out.write(chunk.tobytes())
                 files[key] = [stamp, position, len(chunk)]
+                if blob:
+                    blobs[blob] = files[key]
                 position += len(chunk)
                 if len(pending) >= PUBLIC_RUN:
                     runs.append(array("Q", sorted(pending)))
@@ -2266,7 +2278,9 @@ def current_public(wait: bool = False) -> tuple[array, str]:
     background.txt is rebuilt here and now -- the operator changed what is public and expects the
     next scan to know -- and so is one that does not exist yet, or any that is not current when
     the caller asks to wait (`--refresh`). One process builds at a time; another that needs the
-    table waits for it rather than build beside it."""
+    table waits for it rather than build beside it. The build is a process of its own
+    (`--build-public`): a scan a hook gives up on would else take what it had built with it, and
+    the next one would start over, for as long as no scan has the time for all of it."""
     cached, source = public_table(), guard_places.setting("background.txt")
     if not source.is_file():
         return array("Q"), ""
@@ -2280,11 +2294,20 @@ def current_public(wait: bool = False) -> tuple[array, str]:
                 "being rebuilt apart from the scan (text made public since may still be flagged)")
             rebuild_public_apart()
             return read_table(cached), read_public_id()
+    say("reading the public text (files unchanged since the last time are not read again)...")
+    with contextlib.suppress(OSError):
+        subprocess.Popen([sys.executable, str(Path(__file__).resolve()), "--build-public"], stdin=subprocess.DEVNULL,
+                         stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True).wait()
+    return build_current_public(source, cached)
+
+
+def build_current_public(source: Path, cached: Path) -> tuple[array, str]:
+    """The table of public text, built here unless it is current by the time its lock is free. The areas' tables are
+    left alone: whoever waits for this may hold their lock."""
     with lock_file(wait=True, name=PUBLIC_LOCK):
         # Whoever held the lock may have built it while this process waited.
         if cached.is_file() and not public_is_edited(cached, source) and not public_is_old(cached):
             return read_table(cached), read_public_id()
-        say("reading the public text (files unchanged since the last time are not read again)...")
         started = time.time()
         heads = heads_to_read(source)
         table, ident = build_public(source, heads.read)
@@ -3490,6 +3513,8 @@ def main(argv: list[str] | None = None) -> int:
                         f"machine, so the areas a `{CARRIES}` line lets that repository hold are not checked")
     parser.add_argument("--refresh", action="store_true")
     parser.add_argument("--refresh-public", action="store_true")
+    parser.add_argument("--build-public", action="store_true",
+                        help="build the table of public text alone, for a scan that waits (current_public)")
     parser.add_argument("--walk", action="store_true", help="the full walk a scan found due (walk_apart)")
     parser.add_argument("--budget", type=float, help="the seconds the caller gives this whole scan before it "
                         "gives up on it (send-scan.py): a walk is waited for only in what is left of them")
@@ -3497,6 +3522,11 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--summary", action="store_true")
     args = parser.parse_args(argv)
 
+    if args.build_public:
+        cached, source = public_table(), guard_places.setting("background.txt")
+        if source.is_file():
+            build_current_public(source, cached)
+        return 0
     if args.refresh_public:
         # Started by a scan that found the table past its week or behind a published repository,
         # or by hand. Whoever holds the lock is already at it: this one leaves.
