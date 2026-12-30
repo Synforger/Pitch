@@ -209,7 +209,7 @@ import ticket_places  # noqa: E402
 import work_reads  # noqa: E402
 import words_file  # noqa: E402
 import written_words  # noqa: E402
-from shell_commands import _tokens as shell_tokens, env_split, find_runs, option_runs, program_of, runner_option, with_inner_first, xargs_replace  # noqa: E402
+from shell_commands import _tokens as shell_tokens, begins_word, env_split, find_runs, option_runs, program_of, runner_option, with_inner_first, xargs_replace  # noqa: E402
 import shell_lines  # noqa: E402
 from shell_lines import CONTINUES, with_line_breaks  # noqa: E402
 from substitution_words import substituted_commands, with_substitutions_held  # noqa: E402
@@ -946,7 +946,7 @@ def _without_comments(text: str) -> str:
             quote = None if char == quote else quote
         elif char in "'\"":
             quote = char
-        elif char == "#" and (i == 0 or text[i - 1] in " \t\n;&|()"):
+        elif char == "#" and begins_word(text, i):
             end = text.find("\n", i)
             i = len(text) if end < 0 else end
             continue
@@ -1610,7 +1610,7 @@ def open_context(text: str, rest: str = "") -> str:
                 i += 1
             elif c == ")" and top == "(":
                 stack.pop()
-            elif c == "#" and (i == 0 or text[i - 1] in " \t\n;&|()"):
+            elif c == "#" and begins_word(text, i):
                 line_end = text.find("\n", i)
                 if line_end < 0:
                     return "#"
