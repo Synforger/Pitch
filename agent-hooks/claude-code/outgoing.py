@@ -100,7 +100,7 @@ import os
 import re
 import shlex
 import sys
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Iterator, Sequence
 from pathlib import Path
 from types import SimpleNamespace
 from typing import NamedTuple
@@ -538,6 +538,7 @@ class Send(NamedTuple):
     spoken: str | None = None
     spoken_opens: tuple[Path, ...] | None = None
     held_only: bool = False              # named for the senders.txt lines alone: no send of its own to judge
+    closed: str = ""                     # why no place a line names takes it, whatever it holds
     # Why what goes may not be what was read. It is scanned as it was read, and where that would let it go, it is not told.
     doubt: str = ""
 
@@ -1709,10 +1710,7 @@ def copy_sends(tool: str, words: list[str], folder: CommandFolder, send_scan: Pa
     ssh_options = options
     if tool == "rsync":
         ssh_options = []
-        # RSYNC_RSH names the remote shell only where no -e / --rsh does
-        shells = local_commands(tool, words) \
-            or [shell for name, _, shell in (one.partition("=") for one in assignments) if name == "RSYNC_RSH"]
-        for shell in shells:
+        for shell in local_commands(tool, words, assignments):
             with contextlib.suppress(ValueError):
                 program, *handed = shell_words(shell) or [""]
                 if os.path.basename(program) == "ssh":
@@ -1757,6 +1755,54 @@ def without_paths(typed: str) -> str:
     name folders there. An address (`://`) stays."""
     return "\n".join(" ".join(word for word in line.split() if "://" in word or not PATH_WORD.match(word))
                      for line in typed.splitlines())
+
+
+#: Why a place a line names takes nothing from sftp: what a session does there is only told as it runs.
+SFTP_AS_IT_RUNS = "sftp takes its commands as it runs"
+#: An escape `echo` or `printf` may turn into another character: what it prints is then not what the line writes.
+OTHER_ESCAPE = re.compile(r"\\(?![nt])")
+
+
+def written_into_pipe(stdin: tuple | None) -> tuple | None:
+    """`stdin`, as the text it is where the line writes out all that a pipe feeds: a single `echo` of plain words, or a
+    `printf` of one plain format. A group, a loop or any other program that feeds the pipe leaves it as it was."""
+    feeder = getattr(stdin, "fed_by", ())
+    if stdin != ("unknown", "a pipe") or stdin.also or not feeder:
+        return stdin
+    program, words = feeder[0], feeder[1:]
+    if any(word.expands or word.globs or OTHER_ESCAPE.search(word) for word in feeder) \
+            or not (program == "echo" or program == "printf" and len(words) == 1 and "%" not in words[0]):
+        return stdin
+    return Input("text", " ".join(words))
+
+
+def sftp_sends(words: list[str], stdin: tuple | None, folder: CommandFolder, send_scan: Path, values: dict[str, str],
+               command: str) -> list[Send]:
+    """sftp destination: its commands -- the file `-b` names, else its standard input -- and what ssh takes there beside
+    them (gate_checks.carried_beside, of the line `command`). A place a line names takes none of it (Send.closed); at
+    another, what the line does not tell is left to the send gate. The files its commands upload are not read."""
+    options, machine, _ = gate_checks.sftp_words(words)
+    if machine is None:
+        return []
+    batch = gate_checks.batch_file(options)
+    if batch is None:
+        text, unreadable, unknown = stdin_payload(written_into_pipe(stdin), folder, send_scan)
+    else:
+        name = destination_words.filled(batch, values)
+        text, unreadable, unknown = local_payload(name, folder, send_scan)
+        if not unknown and replaced_files.written_by_line(folder.paths_of(name) or ()):
+            unknown = WRITTEN_BY_LINE
+        unknown = RUNTIME_WORD if expands(name) else unknown
+    beside = gate_checks.carried_beside(options, line_assignments(command, values))
+    remedy = VALUE_REMEDY if not unknown and any(map(expands, beside)) else ""
+    if remedy:
+        unknown = RUNTIME_WORD
+    doubt = UNPLACED if (batch or reads_a_file(stdin)) and replaced_files.unplaced() else ""
+    machine = destination_words.filled(machine, values)
+    host = bracketed.group(1) if (bracketed := BRACKETED_ADDRESS.match(machine)) \
+        else machine.rsplit("@", 1)[-1].split(":", 1)[0]
+    payload = "\n".join([*beside, text]) if beside else text
+    return [Send(f"host:{host}", payload, unreadable, unknown, remedy=remedy, doubt=doubt, closed=SFTP_AS_IT_RUNS)]
 
 
 def shell_sends(tool: str, words: list[str], stdin, folder: CommandFolder, send_scan: Path,
@@ -2130,14 +2176,19 @@ HEREDOC = re.compile(r"<<-?\s*(['\"]?)(\w+)\1[^\n]*\n(.*?)\n\s*\2\s*(?:\n|$)", r
 LOCAL_COMMAND = re.compile(r"(?is)^\s*(?:ProxyCommand|LocalCommand|KnownHostsCommand)\s*[=\s]\s*(.+)$")
 
 
-def local_commands(tool: str, args: list[str]) -> list[str]:
+def local_commands(tool: str, args: list[str], assignments: Sequence[str] = ()) -> list[str]:
     """The command lines ssh, scp, sftp or rsync runs on this machine: an ssh option that runs one
-    (`-o ProxyCommand=...`), and rsync's remote shell (`-e`, `--rsh`), itself a command line."""
+    (`-o ProxyCommand=...`), and rsync's remote shell, itself a command line: `-e` / `--rsh`, and only where neither is
+    there the RSYNC_RSH among the line's `assignments` (`NAME=value`)."""
     if tool == "rsync":
         options, _ = split_options(args, valued_letters("rsync"), valued_long("rsync"))
-        return [v for o, v in options if v and o in ("-e", "--rsh")] + \
+        named = [v for o, v in options if v and o in ("-e", "--rsh")] + \
             [o.split("=", 1)[1] for o, _ in options if o.startswith("--rsh=")]
-    options, _ = split_options(args, valued_letters("scp" if tool in ("scp", "sftp") else "ssh"))
+        return named or [value for name, _, value in (one.partition("=") for one in assignments) if name == "RSYNC_RSH"]
+    if tool == "sftp":
+        options = gate_checks.sftp_words(args)[0]
+    else:
+        options, _ = split_options(args, valued_letters("scp" if tool == "scp" else "ssh"))
     return [m.group(1) for o, v in options if o == "-o" and v and (m := LOCAL_COMMAND.match(v))]
 
 
@@ -2387,7 +2438,8 @@ def _code_form_sends(words: list[str], stdin, script: tuple[str, str] | None, bo
                          fed=handed_on)
         return out
     if tool in ("ssh", "scp", "sftp", "rsync") and depth < NESTED:
-        for code in local_commands(tool, words[1:]):
+        assignments = line_assignments(command, destination_words.known_values(command)) if tool == "rsync" else []
+        for code in local_commands(tool, words[1:], assignments):
             out += sends("Bash", {"command": code}, folder, send_scan, depth=depth + 1, from_code=from_code)
         return out
     if tool not in registry.names_with("code", sends_in_code=True) and not tool.startswith("python"):
@@ -2508,11 +2560,7 @@ def other_sends(command: str, cwd: str | CommandFolder, send_scan: Path, *, type
         elif tool == "tmux":
             out += tmux_sends(args)
         elif tool == "sftp":
-            options, positional = split_options(args, valued_letters("scp"))
-            beside = "\n".join(gate_checks.carried_beside(options, line_assignments(command, values)))
-            hosts = [m.group(1) if (m := BRACKETED_ADDRESS.match(p)) else p.rsplit("@", 1)[-1].split(":", 1)[0]
-                     for p in positional]
-            out += [Send(f"host:{h}", beside, [], "sftp takes its commands as it runs") for h in hosts[:1]]
+            out += sftp_sends(args, stdin, folder, send_scan, values, command)
         elif tool == "osascript":
             out += osascript_sends(args, stdin, command, folder, send_scan)
         elif tool == "twine" or tool in HF_PROGRAMS:
@@ -2880,6 +2928,10 @@ def check(tool: str, args: dict, cwd: str, send_scan: Path,
             why, ordered = order_module().ordered(tool, typed, event)
             if why:
                 return f"outgoing: not sent to {name}: {why}"
+        if send.closed:
+            # Not Untold: the gate could tell no more of it than the line does.
+            return (f"outgoing: not sent to {name}: its body is only known when the command runs ({send.closed}), "
+                    f"so it cannot be scanned. Write the body to a file and send that file instead")
         if unknown:
             instead = send.remedy or (
                 "Write the body in the command (`-d '...'`), where the shown call holds it" if ordered

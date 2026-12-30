@@ -2814,15 +2814,17 @@ session read (`scanners/destinations/send-scan.py`, which any other entry point 
   of its remote shell (`-e`, `--rsh`, else an `RSYNC_RSH` the line sets). A copy from another machine sends these and
   nothing else. A value there that a variable fills in is left to the send gate, which lets only the name of a
   language go. A variable only the environment or a settings file holds is not read.
-- **What only the running line can tell** of an `ssh`, `scp` or `rsync` (`T=/srv; ssh h "ls $T"`, `$(...)` in its
-  words, a pipe into it) is judged right before it goes. Where that is the only reason to refuse a command, the guard
+- **What only the running line can tell** of an `ssh`, `scp`, `sftp` or `rsync` (`T=/srv; ssh h "ls $T"`,
+  `$(...)` in its words, a pipe into it) is judged right before it goes. Where that is the only reason to refuse a command, the guard
   hands Claude Code the command with its send gate ahead of each such program (`updatedInput`;
   `gated_words.py`), and the shell hands the gate the words as it has filled them in. The gate takes in the whole
   input, asks the guard about the call those words and that input make, as if they had been typed in the folder it
   stands in, and only then becomes the program (`send_gate.py`). A command that would pass goes behind the gate too
   where a program that sends to another machine is handed a word with a variable in it, as the shell may hold another value than the line reads
   as; where no gate can be put in, it passes as it did. A loop over words written out needs none where
-  every command of the line is one that cannot set a variable (`gated_words.SETS_NOTHING`). A send that is refused there ends the whole line
+  every command of the line is one that cannot set a variable (`gated_words.SETS_NOTHING`; a loop with an `sftp` in it
+  keeps the gate, since the words of a round do not tell what comes on its input). The `RSYNC_RSH` the line set for an
+  `rsync` is judged at the gate as it came out, with the words. A send that is refused there ends the whole line
   (`stop_line.py`), so that nothing goes on as if the send had failed (`ssh ... || ...`), and the reason is told again
   once the call has run; what stood before it in the line has run. How it is judged comes from a note
   the hook leaves among the marks (`send_tickets.py`), so no variable the line sets changes it. A value of a variable
@@ -2844,8 +2846,9 @@ session read (`scanners/destinations/send-scan.py`, which any other entry point 
   (`> "${WORK}/out"`), and one that so makes another script it then runs is not gated for it. At the gate a script that is
   no file of its own (`/dev/stdin`, a pipe) is refused.
   A script in a file is let run the same way: the gate stands before the `bash` that runs it (`bash run.sh words`),
-  asks the guard about the script with the words it is handed, and starts it with functions named `ssh`, `scp` and
-  `rsync` that come back to the gate (`BASH_ENV`). A script that runs one of them past a function (`exec ssh`,
+  asks the guard about the script with the words it is handed, and starts it with functions named `ssh`, `scp`,
+  `sftp` and `rsync` that come back to the gate (`BASH_ENV`). A script that runs one of them past a function
+  (`exec ssh`,
   `nohup ssh`, `unset -f ssh`, a function of its own by that name), or a shell other than `bash`, is refused as before.
   Once the command has run, the agent is told where the gate was not in it after all (`gate_after.py`): what it sent
   was judged by nobody.
@@ -2898,7 +2901,7 @@ session read (`scanners/destinations/send-scan.py`, which any other entry point 
   substitution, after an assignment, behind a program that runs the next words (`sudo`,
   `env`, `timeout`, `nohup`, `nice`, `xargs`, …), in `eval`, `trap`, `watch` or GNU `parallel`, after `find -exec`,
   or in a command ssh runs on this machine (`-o ProxyCommand=…`, `LocalCommand`, rsync's
-  `-e`) is read like one standing alone.
+  remote shell: `-e`, `--rsh`, else an `RSYNC_RSH` the line sets) is read like one standing alone.
   Other network commands are read the same way: `scp` / `rsync` (the local
   files copied to a remote host, a host in brackets (`[host]:path`) read as the host; a folder
   counts as a file that cannot be scanned), `ssh` / `nc` (the remote command and standard input), `mail` /
@@ -2910,8 +2913,13 @@ session read (`scanners/destinations/send-scan.py`, which any other entry point 
   with a place the line keeps in a variable written out), and `aws s3api` (the file
   given as the body of an object). Where the line does not tell the place
   (`"$DEST"`), what can be read is judged as sent to `s3:?`, `gs:?` or `rclone:?`.
-  `socat` and `sftp` to
-  another host are refused, since what they send is only known as they run.
+  `socat` to
+  another host is refused, since what it sends is only known as it runs, and so is `sftp` to a host a line names. To a
+  host no line names, what `sftp` is handed is judged as what goes: its commands (the file `-b` names, else standard
+  input) and what `ssh` carries beside them; where the line does not tell them, the send gate judges them. Not read:
+  the files the commands upload (`put`), a `!` line of those commands (which `sftp` runs on this machine) as a command
+  of its own, the command of `-D` or `-S`, a `-b` file that is only there as the line runs (`<( … )`), and a jump
+  host of `sftp` (`-J`, `-o ProxyJump`) as a machine of its own.
   A folder on another machine joins an area with a `host:<host>:<path>` root
   on the area's line in `areas.txt` (`client host:build1:/srv/work/acme`; the
   area needs a folder on this machine too, which holds the text scanned). A

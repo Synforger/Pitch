@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""The gate the guard puts ahead of an `ssh`, `scp` or `rsync` whose words are only known as the line runs.
+"""The gate the guard puts ahead of an `ssh`, `scp`, `sftp` or `rsync` whose words are only known as the line runs.
 
     python -I send_gate.py <ticket> ssh h "ls /srv/run"
     python -I send_gate.py <ticket> bash run.sh <words>
@@ -17,8 +17,8 @@ An input that is a file is judged as that file, by its path: where it lies says 
 
 A script is a file that holds the same for whoever opens it: one that is the input, or a pipe, holds nothing here that
 the bash would run, and is refused. A script is asked about once with the words it is handed, all but what it sends by
-itself, and then run by a bash whose `ssh`, `scp` and `rsync` are functions that come back here. So is the string of a `bash -c`, and
-what is piped into a bash, which is taken in whole and put back. The bash reads them
+itself, and then run by a bash whose `ssh`, `scp`, `sftp` and `rsync` are functions that come back here. So is the
+string of a `bash -c`, and what is piped into a bash, which is taken in whole and put back. The bash reads them
 from the file BASH_ENV names, as does every bash the script starts; a variable that would keep it from reading that file
 is taken away.
 
@@ -86,11 +86,17 @@ def main(argv: list[str]) -> int:
         tool, words = run[0], run[1:]
         reads = reads_input(tool, words) and not input_unread
         path = file_fed() if reads else None
+        # An RSYNC_RSH the line set is a command line rsync runs, and it is no word of the program.
+        shell = os.environ.get("RSYNC_RSH") if tool == "rsync" else None
+        shell = None if shell == ticket.environment.get("RSYNC_RSH") else shell
         before = as_it_was(path)
         fed = b"" if not reads else taken_in() if path is None else head_of(path)
-        if why := gate_checks.secret_carried(words, fed, os.environ) or gate_checks.carried_aside(words, os.environ):
+        going = [*words, shell] if shell else words
+        # not against itself: the password in an address it holds is its own
+        kept = {name: value for name, value in os.environ.items() if not (shell and name == "RSYNC_RSH")}
+        if why := gate_checks.secret_carried(going, fed, kept) or gate_checks.carried_aside(words, os.environ):
             raise Refused(why)
-        ask_the_guard(ticket, run, fed, path=path, input_unread=input_unread)
+        ask_the_guard(ticket, run, fed, path=path, input_unread=input_unread, shell=shell)
         if as_it_was(path) != before:
             raise Refused("the file it is fed changed as it was judged: run the call again")
         if path is None and not input_unread:
@@ -165,9 +171,12 @@ def stands_alone(path: str) -> bool:
 
 
 def reads_input(tool: str, words: list[str]) -> bool:
-    """Whether the program reads its standard input. scp never does; rsync does only where a word asks."""
+    """Whether the program reads its standard input. scp never does; rsync does only where a word asks; sftp does
+    unless `-b` names a file for it."""
     if tool == "rsync" and any(word == "-" or word.endswith("=-") for word in words):
         raise Refused("rsync is told to read a list on its standard input: write it to a file and name the file")
+    if tool == "sftp":
+        return gate_checks.batch_file(gate_checks.sftp_words(words)[0]) is None
     return tool == "ssh" and not gate_checks.reads_nothing(words)
 
 
@@ -207,7 +216,7 @@ def taken_in() -> bytes:
         return b""      # closed: there is nothing to read
     with fed:
         if fed.isatty():
-            raise Refused("ssh would read a terminal, and what is typed there cannot be judged")
+            raise Refused("it would read a terminal, and what is typed there cannot be judged")
         held = fed.read(MOST_BYTES + 1)
     if len(held) > MOST_BYTES:
         raise Refused(f"its input is larger than {MOST_BYTES >> 20} MB, which is not scanned: send it as a file (scp)")
@@ -215,10 +224,12 @@ def taken_in() -> bytes:
 
 
 def ask_the_guard(ticket: send_tickets.Ticket, words: list[str], fed: bytes, *, path: str | None = None,
-                  input_unread: bool = False, asks: str = "send") -> None:
+                  input_unread: bool = False, asks: str = "send", shell: str | None = None) -> None:
     """Refuse a send, or a script, the guard would refuse had it been typed out, fed from the file at `path`, `fed`,
-    or, with `input_unread`, a program the guard cannot know."""
+    or, with `input_unread`, a program the guard cannot know. `shell` is the RSYNC_RSH the line set for an rsync."""
     line, held = shlex.join(words), None
+    if shell:
+        line = f"RSYNC_RSH={shlex.quote(shell)} {line}"
     environment = {**ticket.environment, "PYTHONDONTWRITEBYTECODE": "1"}
     try:
         if input_unread:

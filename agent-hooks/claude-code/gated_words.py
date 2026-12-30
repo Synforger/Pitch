@@ -40,7 +40,7 @@ from programs import registry
 from shell_commands import (ASSIGNMENT, LEADS, NESTED, PIPES, RUNTIME, VARIABLE, Word, _commands, _tokens, expands,
                             filled_parts, globs, program_of, simple_commands)
 
-GATED = frozenset({"ssh", "scp", "rsync"})
+GATED = frozenset({"ssh", "scp", "sftp", "rsync"})
 SCRIPT_SHELL = "bash"
 #: The options of a bash that runs a script which leave it reading the file the gate gives it (`--posix`, `-p` do not).
 #: With `n` it runs nothing of the script.
@@ -65,8 +65,9 @@ STARTS_HERE = frozenset({"caffeinate", "command", "env", "exec", "find", "gtimeo
 KEEPS_TEXT = frozenset({"awk", "cat", "column", "comm", "cut", "date", "diff", "echo", "find", "git", "grep", "head", "jq",
                         "join", "ls", "paste", "printf", "rg", "sed", "seq", "sort", "tail", "tr", "uniq", "wc"})
 #: Commands that set no variable of the shell that runs them, whatever words they are handed: programs of their own,
-#: and of the shell's only `cd` and `echo`. `printf -v` sets one.
-SETS_NOTHING = GATED | KEEPS_TEXT - {"printf"} | {"basename", "cd", "dirname", "mkdir", "sleep", "true"}
+#: and of the shell's only `cd` and `echo`. `printf -v` sets one. sftp is left out though it sets none: its commands
+#: come on its input, which the words of a loop's rounds do not tell, so a loop with one in it asks for the gate.
+SETS_NOTHING = GATED - {"sftp"} | KEEPS_TEXT - {"printf"} | {"basename", "cd", "dirname", "mkdir", "sleep", "true"}
 LOOP_NAME = re.compile(r"\bfor\s+(\S+)")
 #: A name the text of a line sets, wherever it does.
 SET_NAME = re.compile(r"(?<![\w$.-])([A-Za-z_]\w*)\+?=")
