@@ -3063,11 +3063,6 @@ def _names_read(command: str, cwd: str, depth: int, *, deployed_code: bool, dist
                         source, base, relative=False, known_writes=source, printed_paths=False)))
                 lines_run(tool, code, base)
                 return
-            if is_python and look_in != "":
-                import imported_constants   # only a call that runs Python
-                filled_in = imported_constants.written_in(code, look_in or base, command)
-                if filled_in != code:       # read besides the code as it is, never in its place
-                    run(tool, filled_in, base, from_file=from_file, look_in=look_in)
             without = {} if operands else {"operands": False}
             parts = code_writes.python.written_code(code, **without) if is_python else code
             known = code_writes.python.written_code(code, known_writes_only=True, **without) \
@@ -3093,6 +3088,11 @@ def _names_read(command: str, cwd: str, depth: int, *, deployed_code: bool, dist
                 link_names.extend((path, base) for path in code_paths(
                     made, base, relative=not from_file, known_writes=made if from_file else "", printed_paths=printed_paths))
             lines_run(tool, code, base)
+            if is_python and look_in != "":
+                import imported_constants   # only a call that runs Python
+                filled_in = imported_constants.written_in(code, look_in or base, command)
+                if filled_in != code:       # read after the code as it is, never in its place
+                    run(tool, filled_in, base, from_file=from_file, look_in=look_in)
 
     def lines_run(tool: str, code: str, base: str) -> None:
         """The command lines code runs, read as lines of their own."""

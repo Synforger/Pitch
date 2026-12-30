@@ -2,9 +2,8 @@
 (named_with_folders): `from consts import P; P.write_text(x)` writes the path consts.py gives P, which the
 code itself does not spell.
 
-Read is `from m import P` (`as` too) and `m.P` after `import m`, where the top of m gives P one string or
-one path that path_values composes, its own imports filled the same way. `from m import P` becomes an
-assignment of P, `m.P` the value. Any other name stays as it is. Modules are read, never imported.
+Read is `from m import P` (`as` too, made an assignment) and `m.P` after `import m`, where the top of m gives P
+one string or path that path_values composes, its imports filled alike. Modules are read, never imported.
 """
 
 from __future__ import annotations
@@ -38,8 +37,11 @@ def written_in(code: str, folder: str, command: str) -> str:
     given = python_imports.startup_variables(command).get("PYTHONPATH", [])
     named = [*(each for value in given for each in value.split(":") if each), *python_imports.imported_names(code)[1]]
     search = [Path(folder), *(texts.resolved(each, folder) for each in named)]
-    filled = _Filling(search).filled(code, Path(folder), 0)
-    return code if filled is None else ast.unparse(filled)
+    try:
+        filled = _Filling(search).filled(code, Path(folder), 0)
+        return code if filled is None else ast.unparse(filled)
+    except (SyntaxError, ValueError, RecursionError):
+        return code
 
 
 class _Filling:
