@@ -89,6 +89,13 @@ goes() {
          'subprocess.run(["bash", "-c", "cat lib/place.py"])'
 }
 
+@test "launched code: a Python found by name, and a shell that only reads what it is handed, write none of those words" {
+    goes 'subprocess.run([shutil.which("python3"), "lib/reads.py"])' \
+         "subprocess.run([\"bash\", \"-c\", 'cat \"\$1\"', \"_\", \"lib/place.py\"])" \
+         "subprocess.run([\"bash\", \"-lc\", 'cat \"\$@\" | head -n 1 && ls \"\$1\"', \"_\", \"lib/place.py\", \"run.py\"])" \
+         "subprocess.check_output([\"sh\", \"-c\", 'git -C \"\$1\" log --oneline', \"_\", \".\"], text=True)"
+}
+
 # A shell that may do more than read keeps every word it is handed as a place it writes, as before.
 @test "launched code: a shell that may write keeps the words it is handed as places it writes" {
     printf 'stop\n' > "${GUARD_CONFIG_DIR}/hand-writes.txt"

@@ -1441,7 +1441,10 @@ step earlier, before each tool call, from the same `areas.txt`:
   `otool`, `readlink`, `realpath`, `stat`), a git subcommand that writes none
   (`rev-parse`, `rev-list`, `cat-file`, `ls-files`, `ls-tree`, `merge-base`,
   `for-each-ref`, `show-ref`) and `diff`, `log`, `show` or `status` with every
-  word written out and no `--output`. What the command gave back
+  word written out and no `--output`. So does such a list that runs a shell on code handed words,
+  when the code is nothing but such commands joined by `;`, `&&`, `||`, `|` and line ends, with no
+  redirect, substitution or variable but `$1` and `$@` (`["bash", "-c", 'cat "$1"', "_", path]`).
+  What the command gave back
   (`.stdout`, `.returncode`) is a value and names no file. A name the code
   rebinds (loops over, takes as a parameter, binds twice) is a call the guard
   does not know, whatever it is spelled; a name one plain assignment alone
