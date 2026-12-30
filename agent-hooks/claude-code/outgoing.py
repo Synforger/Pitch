@@ -91,6 +91,7 @@ where that session has read, not by a line of destinations.txt (`peers.py`, next
 
 from __future__ import annotations
 
+import contextlib
 import dataclasses
 import functools
 import importlib.util
@@ -2185,9 +2186,10 @@ def code_sends(command: str, cwd: str | CommandFolder, send_scan: Path, depth: i
         handed = input_handed_on(commands[index], start, folder, typed=depth == 0 and not from_code)
         for script in forms:
             # A send two readings of one file both find is one send.
-            heard += [send for send in _code_form_sends(words, stdin, script, bodies, read_in, send_scan, depth,
-                                                        command, source, from_code, handed)
-                      if send not in heard]
+            with replaced_files.script(scripts) if script is not None else contextlib.nullcontext():
+                heard += [send for send in _code_form_sends(words, stdin, script, bodies, read_in, send_scan, depth,
+                                                            command, source, from_code, handed)
+                          if send not in heard]
         out += as_it_runs(commands[index], heard, run_files, fed_by_line=fed_by_line,
                           typed=depth == 0 and not from_code, behind=behind)
     return out

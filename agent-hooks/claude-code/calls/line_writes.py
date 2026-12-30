@@ -65,6 +65,8 @@ FILLS = re.compile(r"`|\$[\w({\[@*#?$!-]")
 ESCAPED_NAMES = re.compile(r"\\\$\{?([A-Za-z_]\w*)")
 #: The words that may stand before assignments that are the whole of a command.
 DECLARES = frozenset({"declare", "export", "readonly", "typeset"})
+#: The programs that read a `host:` ahead of a path as the machine it is on.
+REMOTE_COPIES = frozenset({"rsync", "scp"})
 #: The options of `echo` that change what it prints.
 ECHO_OPTIONS = re.compile(r"-[neE]+")
 
@@ -360,7 +362,8 @@ def _file_writes(program: str, args: list[Word], fed: list[str] | None, place: _
         options = registry.words_of(program, "writes", "fetch_options")
         names = [args[at + 1] for at, word in enumerate(args[:-1]) if word in options] \
             or ([] if options else operands[-1:])
-        _note_unplaced(names, place, values, out)
+        _note_unplaced([name for name in names if not (program in REMOTE_COPIES and _on_another_machine(name))],
+                       place, values, out)
         out.unread.extend((program, path) for name in names if (path := _real(name, place.here, values)))
     elif program == "sed" and any(a == "--in-place" or re.fullmatch(r"-[A-Za-z]*i.*", a) for a in args):
         _note_unplaced(operands[1:], place, values, out)
@@ -432,6 +435,13 @@ def _target_folder(args: list[Word], options: frozenset[str]) -> tuple[str, list
 def _named_by_the_run(name: Word) -> bool:
     """Whether the shell fills in which file the word names."""
     return name.expands or name.globs
+
+
+def _on_another_machine(name: Word) -> bool:
+    """Whether the place a program of REMOTE_COPIES writes is one of another machine (`h:/d/`, `[h]:/d/`): a `:` stands
+    before any `/`, in the part the shell fills nothing into, and what its brackets match keeps it there."""
+    head, colon, _ = name.partition(":")
+    return bool(colon) and "/" not in head and not re.search(r"[$`]", head)
 
 
 def _note_unplaced(names: list[Word], place: _Place, values: dict[str, str], out: Writes) -> None:

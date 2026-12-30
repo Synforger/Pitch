@@ -27,6 +27,8 @@ from shell_commands import _tokens
 REPLACED = "a file the command line replaces with one that cannot be read"
 #: Words of a line that may run a command again, so that what is written after it comes before it too.
 REPEATS = frozenset({"for", "while", "until", "select"})
+#: Whether the line that is read is one of a script that lay on the disk before the call.
+_stored: contextvars.ContextVar[bool] = contextvars.ContextVar("replaced_stored", default=False)
 _lines: contextvars.ContextVar[tuple[tuple[str, str], ...]] = contextvars.ContextVar("replaced_lines", default=())
 
 
@@ -38,6 +40,18 @@ def reading(command: str, folders: Iterable[str]) -> Iterator[None]:
         yield
     finally:
         _lines.reset(token)
+
+
+@contextlib.contextmanager
+def script(files: Iterable[Path]) -> Iterator[None]:
+    """Judge the lines of a script read from `files` (none where the line itself holds its text). One that lay on the
+    disk and that no judged line writes is a stored one."""
+    files = list(files)
+    token = _stored.set(bool(files) and not written_by_line(files) and not made_unknown(files))
+    try:
+        yield
+    finally:
+        _stored.reset(token)
 
 
 def lines_of(line: str) -> list[str]:
@@ -101,8 +115,10 @@ def unplaced() -> bool:
 
 
 def unplaced_before(places: tuple[tuple[str, int], ...]) -> bool:
-    """`unplaced`, of what the line of a command runs ahead of it (Command.places)."""
-    if not places or not _lines.get():
+    """`unplaced`, of what the line of a command runs ahead of it (Command.places). Not asked of a stored script: one
+    writes where its own variables say as it runs all the time (`> "${WORK}/out"`), and is judged by the words it is
+    handed."""
+    if _stored.get() or not places or not _lines.get():
         return False
     line, start = places[-1]
     here = _lines.get()[-1][1]
