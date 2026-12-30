@@ -334,6 +334,9 @@ RUNS_SHELL_BODY = re.compile(rf"(?:\S*/)?(?:{SHELLS}|eval|xargs|source|\.)")
 # The ones whose body is code of another language: what the shell never reads as its own words. A file
 # written by `cat` or `tee` is not among them: a later `. file` reads it as shell.
 RUNS_OTHER_LANGUAGE_BODY = re.compile(rf"(?:\S*/)?(?:{INTERPRETERS})")
+# A word the shell may fill with nothing: a variable still spelled after what the line and the environment set is
+# written out, or a substitution in backticks, whose output is not told (the words of `$( … )` split apart from it).
+MAY_BE_NOTHING = re.compile(r"\$[A-Za-z_]\w*|\$\{[A-Za-z_]\w*\}|`[^`]*`")
 # The names a program reads its own standard input by.
 STDIN_FILES = {"/dev/stdin", "/dev/fd/0", "-"}
 # A `cat` inside a command or process substitution, up to where its heredoc opens.
@@ -6116,6 +6119,15 @@ def own_tilde_written_out(name: str, value: str, values: dict[str, str]) -> str:
     return home + held[1:] if held.startswith("~") else held
 
 
+def git_past_nothing(words: list[str]) -> list[str] | None:
+    """`words` from their `git` on, where each word before it may be filled with nothing (MAY_BE_NOTHING), so that
+    the shell takes `git` for the command; None where they are another command."""
+    at = 0
+    while at < len(words) and (not words[at] or MAY_BE_NOTHING.fullmatch(words[at])):
+        at += 1
+    return words[at:] if at and at < len(words) and os.path.basename(words[at]) == "git" else None
+
+
 @functools.lru_cache(maxsize=None)
 def send_places(command: str, cwd: str, depth: int = 0, given: tuple[tuple[str, str], ...] = (),
                 found_in: str | None = None) -> tuple[
@@ -6260,6 +6272,8 @@ def send_places(command: str, cwd: str, depth: int = 0, given: tuple[tuple[str, 
                     if not UNKNOWN.search(value):
                         gives[name] = value
                 argv = argv[1:]
+            elif (after := git_past_nothing(argv)) is not None:
+                argv = after
             # A wrapper's options that take the next word as their value (`env -u NAME`, `sudo -u USER`,
             # `nice -n 10`): that word is no command. `env -C DIR` also runs the command in DIR.
             elif (wrapper := os.path.basename(argv[0])) in registry.runners() \

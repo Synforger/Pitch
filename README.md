@@ -1714,6 +1714,10 @@ step earlier, before each tool call, from the same `areas.txt`:
   where a command goes on past one is read a second time with the substitution kept in its word
   (`substitution_words.py`), beside the reading that cuts at its brackets, so that either one may
   refuse it.
+- A word the shell may fill with nothing in front of a `git` leaves `git` the command: a variable
+  that neither the line nor the environment sets, one set empty, or a substitution in backticks
+  (``` `true` git commit --no-verify ```, `$EMPTY git push`). In front of any other command such a word
+  is read as the program, as before.
 - A commit or a push under a `HOME` or `XDG_CONFIG_HOME` the command moves (`HOME=… git push`,
   `export HOME=…`, `unset HOME`, `env -i`, `env -u HOME`, the same before a shell or a script that
   commits or pushes) is refused as a switch of the guards, unless it runs in a folder the command
