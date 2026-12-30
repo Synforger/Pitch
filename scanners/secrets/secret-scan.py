@@ -28,7 +28,8 @@ def parts_asked(args: argparse.Namespace) -> list[secret_check.Part]:
         import added_lines
         found = added_lines.staged() if args.staged else added_lines.committed(args.commits)
         return [secret_check.Part(f"{added.commit[:10]}:{added.path}" if added.commit else added.path,
-                                  b"\n".join(added.lines), added.path, added.numbers) for added in found]
+                                  b"\n".join(added.lines), added.path, added.numbers)
+                for whole in found for added in added_lines.runs(whole)]
     if not args.files:
         return [secret_check.Part(args.name or STDIN_NAME, sys.stdin.buffer.read())]
     return [secret_check.Part(args.name or str(path), path.read_bytes(), str(path.absolute()))

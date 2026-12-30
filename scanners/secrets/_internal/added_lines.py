@@ -50,6 +50,15 @@ def kept_only(added: Added, keeps: list[bool]) -> Added:
                           lines=[line for line, keep in zip(added.lines, keeps) if keep])
 
 
+def runs(added: Added) -> list[Added]:
+    """`added` cut where its line numbers jump: each piece holds lines that stand together in the new file, so
+    they are read as one text, and lines apart are not. Lines only taken out between two leave no jump."""
+    cuts = [0, *(at for at in range(1, len(added.numbers)) if added.numbers[at] != added.numbers[at - 1] + 1),
+            len(added.numbers)]
+    return [added._replace(numbers=added.numbers[start:end], lines=added.lines[start:end])
+            for start, end in zip(cuts, cuts[1:])]
+
+
 def committed(revs: list[str]) -> list[Added]:
     """What the commits of `revs` add, per commit and file, less what the destination of a rewritten
     history already holds (GUARD_DEST_KNOWN and GUARD_DEST_KIN, as the other checks of a push read them).

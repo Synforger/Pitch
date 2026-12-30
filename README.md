@@ -1017,6 +1017,12 @@ found, 2 nothing could be looked through. Every way out asks it:
 | a message to another session, a ticket | its text |
 | `gh`, `scripts/pr-create.sh` | the arguments, the bodies and the files sent (`gh secret set` is left out: a secret store is where a key belongs) |
 
+Only lines that stand together are read as one text. A run of added lines ends where the file holds a line
+that was not added (an empty one too), and each run, each file and each commit is read apart, so a `curl`
+on one and the `-u` of another command further down are not one key. Lines only taken out between two added
+lines do not part them. A private key's rule has no limit of distance: its `BEGIN` line and its `END` line
+are still found as one, wherever the two stand in what is read.
+
 A push or a send is refused when gitleaks is not installed, with the line to install it. A commit goes on
 and says nothing was looked for, since it has not left the machine, and so does a reading call (a search,
 a fetch), which is stopped only for a key that was found. gitleaks is looked for on `PATH`, that of the
@@ -1037,6 +1043,8 @@ path in the repository for a commit or a push. A line without a reason lets noth
 Not looked through, or not found:
 
 - What stays on this machine: `local:` (the loopback host), a `curl --unix-socket` and `tmux:`.
+- A key split over lines that do not stand together: a commit that adds a name and, past a kept line, its
+  value, or a `curl` and, past a kept line, its `-u`; the two halves in two files or two commits.
 - Headers, the user and cookies of a `curl` (`-H`, `-u`, `-b`), in the command or in a file of credential
   headers: they sign the sender in. A key put in a header of another name, or in a cookie, goes out
   unseen.

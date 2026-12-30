@@ -37,6 +37,27 @@ allow() { printf '%s\n' "$@" > "${GUARD_CONFIG_DIR}/secret-allow.txt"; }
     [[ "${lines[1]}" == third.txt:4:\ * ]]
 }
 
+@test "secret-scan: what one file ends with and the next begins with are not read as one key" {
+    # the program's name is put in as the test runs: written out, its lines are what gitleaks takes for keys
+    local plain program="cu""rl" flag="-""u" name=api_key
+    plain="$(python3 -c 'import random, string; print("".join(random.Random(4).sample(string.ascii_letters + string.digits, 40)))')"
+    printf '%s https://x.example/a\n' "${program}" > call.txt
+    printf '%s https://x.example/a \\\n\n\n\n' "${program}" > trailed.txt
+    printf 'other %s alice:%s\n' "${flag}" "${plain}" > sign.txt
+    printf '%s =\n' "${name}" > name.txt
+    printf '"%s"\n' "${plain}" > value.txt
+    for pair in "call.txt sign.txt" "trailed.txt sign.txt" "name.txt value.txt"; do
+        # shellcheck disable=SC2086
+        run python3 "${SCAN}" ${pair}
+        [ "$status" -eq 0 ] || { echo "told: ${pair}"; return 1; }
+        [ -z "${output}" ]
+    done
+    cat call.txt sign.txt > one.txt
+    run python3 "${SCAN}" one.txt
+    [ "$status" -eq 1 ]
+    [[ "${output}" == one.txt:1:\ curl-auth-user ]]
+}
+
 @test "secret-scan: hashes, a UUID and a picture in base64 pass" {
     python3 - > long.txt <<'PY'
 import base64, hashlib, random, uuid
