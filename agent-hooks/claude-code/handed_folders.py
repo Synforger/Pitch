@@ -16,6 +16,9 @@ folder a call names in full is on the list at once.
 A folder a look finds for the first time was made after the last look began, so its files are told by that
 time, not by the call's. Until a look has found it, what a program put in a folder no call named is not told.
 
+The list is one file for every session, and the calls and looks of several run at once, so each writes what it has
+to say beside what the others wrote since it read the list.
+
 This file only decides where to look: what is a file left for the operator is send-scan.py's to say.
 """
 
@@ -35,6 +38,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "_common"))
 import guard_places  # noqa: E402
+import kept_lists  # noqa: E402
 from path_forms import resolved  # noqa: E402
 
 SEND_SCAN = Path(__file__).resolve().parents[2] / "scanners/destinations/send-scan.py"
@@ -76,11 +80,38 @@ class Kept:
             return None
         return kept if kept.patterns == patterns else None
 
-    def save(self) -> None:
-        KEPT.parent.mkdir(parents=True, exist_ok=True)
-        draft = KEPT.with_name(f"{KEPT.name}.{os.getpid()}")
-        draft.write_text(json.dumps(self.__dict__, ensure_ascii=False), encoding="utf-8")
-        os.replace(draft, KEPT)
+    def save_look(self, found: list[str], before: Kept | None) -> None:
+        """List the folders a look found, `before` being the list it began with, and keep this list."""
+        read = before.folders if before else {}
+        since = before.began if before else None
+        self.folders = {folder: read.get(folder, since) for folder in found}
+        try:
+            KEPT.parent.mkdir(parents=True, exist_ok=True)
+            with kept_lists.locked(KEPT):
+                if now := Kept.load(self.patterns):
+                    # what was told since the look began stays told, and a folder put on the list since then is not
+                    # the look's to drop, as long as it is there
+                    self.folders = {folder: now.folders.get(folder, own) for folder, own in self.folders.items()}
+                    self.folders |= {folder: own for folder, own in now.folders.items()
+                                     if folder not in read and os.path.isdir(folder)}
+                kept_lists.save(KEPT, self.__dict__)
+        except OSError:
+            return
+
+    def save_call(self, named: list[str]) -> None:
+        """Put the folders a call named on the list, and take what it read as still to be told as told. `self` is
+        the list as the call read it: what was written since stays."""
+        try:
+            KEPT.parent.mkdir(parents=True, exist_ok=True)
+            with kept_lists.locked(KEPT):
+                now = Kept.load(self.patterns) or self
+                now.folders = {folder: None if self.folders.get(folder) == own else own
+                               for folder, own in now.folders.items()}
+                for folder in named:
+                    now.folders.setdefault(folder, None)
+                kept_lists.save(KEPT, now.__dict__)
+        except OSError:
+            return
 
 
 def folder_part(pattern: str) -> str:
@@ -122,8 +153,7 @@ def places(patterns: list[str], event: dict, name_of: Callable[[Path], str],
         found |= {Path(folder): since for folder, since in kept.folders.items() if os.path.isdir(folder)}
         told_late = any(since is not None for since in kept.folders.values())
         if told_late or not set(map(str, named)) <= set(kept.folders):
-            kept.folders = dict.fromkeys([*kept.folders, *map(str, named)])
-            kept.save()
+            kept.save_call([str(folder) for folder in named])
     wanted = _matcher(wide)
     for folder in [*named, *(folder for folder in left if folder.is_dir() and wanted(name_of(folder)))]:
         found.setdefault(folder, None)
@@ -152,11 +182,8 @@ def look(patterns: list[str], name_of: Callable[[Path], str], *, before: Kept | 
                             if not entry.name.startswith(".") and entry.is_dir(follow_symlinks=False)]
         except OSError:
             continue
-    known = before.folders if before else {}
-    since = before.began if before else None
-    kept = Kept(patterns, began, time.monotonic() - started,
-                {folder: known[folder] if folder in known else since for folder in folders})
-    kept.save()
+    kept = Kept(patterns, began, time.monotonic() - started)
+    kept.save_look(folders, before)
     return kept
 
 

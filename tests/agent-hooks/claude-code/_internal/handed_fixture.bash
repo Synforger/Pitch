@@ -65,6 +65,19 @@ after() {
     run python3 "${AFTER}" <<< "${event}"
 }
 
+# ran <session> <duration ms> <command> — the event of a Bash call that has run.
+ran() {
+    jq -n --arg s "$1" --argjson d "$2" --arg c "$3" \
+        '{session_id: $s, tool_name: "Bash", tool_input: {command: $c}, tool_response: {},
+          tool_use_id: "toolu_1", cwd: "/", hook_event_name: "PostToolUse", duration_ms: $d}'
+}
+# meanwhile <module> <function> <command> <event> — run the after-call check (`handed`) or the look (`handed_folders`)
+# with <command> run once, when it first comes back from <function>.
+meanwhile() {
+    run python3 "${GUARD_ROOT}/tests/agent-hooks/claude-code/_internal/meanwhile.py" \
+        "${GUARD_ROOT}/agent-hooks/claude-code" "$1" "$2" "$3" <<< "$4"
+}
+
 passed() { [ "${status}" -eq 0 ] && [ -z "${output}" ]; }
 reported() { [ "${status}" -eq 0 ] && [[ "${output}" == *'"decision": "block"'* ]]; }
 

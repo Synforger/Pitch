@@ -78,6 +78,7 @@ import hand_after  # noqa: E402
 import handed_contents  # noqa: E402
 import handed_folders  # noqa: E402
 import handed_gate  # noqa: E402
+import kept_lists  # noqa: E402
 import left_outside  # noqa: E402
 import narrowed_after  # noqa: E402
 import settings_watch  # noqa: E402
@@ -150,16 +151,20 @@ class Unsettled(Exception):
 def held_files() -> list[Path]:
     """The files held for being unreadable while still changing."""
     try:
-        return [Path(p) for p in json.loads((STATE / "handed" / HELD).read_text())]
+        return [Path(p) for p in json.loads((STATE / "handed" / HELD).read_text(encoding="utf-8"))]
     except (OSError, ValueError, TypeError):
         return []
 
 
-def keep_held(paths: list[Path]) -> None:
+def keep_held(read: list[Path], still: list[Path]) -> None:
+    """Keep the files this check still holds (`still`), and those other checks held since it read the list
+    (`read`). A file it read and holds no more is let go."""
     record = STATE / "handed" / HELD
     try:
         record.parent.mkdir(parents=True, exist_ok=True)
-        record.write_text(json.dumps(sorted({str(p) for p in paths})))
+        with kept_lists.locked(record):
+            others = set(held_files()) - set(read)
+            kept_lists.save(record, sorted(str(p) for p in others | set(still)))
     except OSError:
         pass
 
@@ -342,7 +347,7 @@ def handed_reasons(event: dict, began: Callable[[], float], notes: list[str]) ->
             found.append(why)
         remember(path, changed_ns)
     if held or still:
-        keep_held(still)
+        keep_held(held, still)
     if gate is not None:
         with gate:
             held_back = gate.judge()
