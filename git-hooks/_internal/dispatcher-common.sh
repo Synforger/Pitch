@@ -142,6 +142,7 @@ dispatcher::detect_repo_kind() {
 # the repository's remote, never from a file the repository's tree carries (hook_trust.py):
 #   guard.localHooks  true — this repository (its .git/config) or a whole folder of them (an
 #                     includeIf file of the machine's config) is allowed
+#   hook-repos.txt    the guard's own setting: the repositories it names by their folder are allowed
 #   guard.hookOwners  comma-separated GitHub owners whose repositories are allowed, added to the
 #                     built-in Synforger org, for a hook that a branch of origin carries as it is
 # The fetch address of `origin` is the one git itself uses (url.<base>.insteadOf applied).
@@ -160,7 +161,8 @@ dispatcher::local_hooks_trusted() {
     origin_objects="$(git for-each-ref --format="%(refname):.githooks/${hook_name}" refs/remotes/origin/ 2>/dev/null \
         | git cat-file --batch-check='%(objectname)' 2>/dev/null || true)"
     python3 "$(dispatcher::guard_root)/git-hooks/_internal/hook_trust.py" \
-        --local-hooks "${allowed:-unset}" --owners "${owners}" --url "${url}" \
+        --local-hooks "${allowed:-unset}" --repository "$(git rev-parse --show-toplevel 2>/dev/null || true)" \
+        --owners "${owners}" --url "${url}" \
         --hook-object "${hook_object}" --origin-objects "${origin_objects}"
 }
 

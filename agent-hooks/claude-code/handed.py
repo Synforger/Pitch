@@ -289,9 +289,9 @@ def handed_reasons(event: dict, began: Callable[[], float], notes: list[str]) ->
     since = began()
     has_copies = judged.has_copies_lines()
     # Every file changed in any way; a line without `copies` then keeps those whose content changed.
-    places = handed_folders.places(patterns, event, judged.file_name)
-    late = [folder for folder, own in places if own is not None]
     left = unwalked_folders.load()
+    places = handed_folders.places(patterns, event, judged.file_name, left)
+    late = {folder for folder, own in places if own is not None}
     starts = {folder: min(since if own is None else min(since, own), left[folder].since if folder in left else since)
               for folder, own in places}
     candidates, cut = changed_in({folder: starts[folder] for folder in unwalked_folders.in_order(list(starts), left)},
@@ -311,7 +311,8 @@ def handed_reasons(event: dict, began: Callable[[], float], notes: list[str]) ->
         except OSError:
             continue
         asked_since = min([since, *(starts[folder] for folder in path.parents if folder in starts)])
-        if not copies and path not in held and changed_ns / 1e9 < asked_since and not any(f in path.parents for f in late):
+        found_late = any(folder in late for folder in path.parents)
+        if not copies and path not in held and changed_ns / 1e9 < asked_since and not found_late:
             continue
         if judged_before(path, changed_ns):
             continue

@@ -5,7 +5,9 @@ which ends the refusal with each line; no line changes what passes.
 from __future__ import annotations
 
 import re
+from collections.abc import Callable
 
+import substitution_words
 import syntax_checks
 from code_writes import python
 
@@ -17,6 +19,8 @@ _CARRIED_FIND = ("A search by a name that hands its names on (`$(find …)`, a v
                  "under the folder it walks: walk the folder of your own area (`find <that folder> -name …`), "
                  "write the path out, or find the one file with Glob (a listing of names marks nothing) and open "
                  "the path it gives, which is judged by that path alone.")
+_UNQUOTED_SUBSTITUTION = ('The words after an unquoted `$(…)` were read as a command of their own. Where they are '
+                          'only read, wrap the substitution: `"$(…)"`.')
 # A walk that lists names (find, fd, rg --files, git ls-files) taken into a substitution, or piped to xargs.
 _CARRIED_WALK = re.compile(r"(?:\$\(|`)\s*(?:find|fd|rg\s+--files|git\s+ls-files)\b|"
                            r"\b(?:find|fd)\b[^|;&]*\|\s*xargs\b")
@@ -33,6 +37,12 @@ def for_python_file(bodies: list[str]) -> list[str]:
     """For the code a command line feeds Python through heredocs."""
     written = (name for code in bodies for name in python.written_code(code, known_writes_only=True).splitlines())
     return [_PYTHON_FILE] if any(map(_PYTHON_NAME.search, written)) else []
+
+
+def for_unquoted_substitution(line: str, refused: Callable[[str], object]) -> list[str]:
+    """For a command line that was refused: `refused` judges a line, and wrapping each `$( … )` ends that."""
+    quoted = substitution_words.with_substitutions_quoted(line)
+    return [_UNQUOTED_SUBSTITUTION] if quoted != line and not refused(quoted) else []
 
 
 def for_carried_find(line: str) -> list[str]:

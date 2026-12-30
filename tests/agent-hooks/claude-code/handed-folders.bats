@@ -82,10 +82,12 @@ after_command() {
 
 @test "handed folders: a folder named by a value the call does not show has a look started" {
     look
+    # as a loaded machine leaves it: a look of a second is rested from for 20, so the rest is set to none here
+    jq '.took = 1' "${LIST}" > "${LIST}.new" && mv "${LIST}.new" "${LIST}"
     local before
     before="$(jq .began "${LIST}")"
     # shellcheck disable=SC2016  # the command's own variable
-    after_command 'cp a.md "$D/handout/"'
+    GUARD_FOLDERS_RESTS=0 after_command 'cp a.md "$D/handout/"'
     local n
     for n in $(seq 1 50); do [ "$(jq .began "${LIST}")" != "${before}" ] && break; sleep 0.1; done
     [ "$(jq .began "${LIST}")" != "${before}" ]
@@ -218,4 +220,132 @@ PY
     after
     passed
     [ "${SECONDS}" -lt 5 ]
+}
+
+@test "handed folders: a folder left out before the first look was done is told after a call that does not name it" {
+    # a look is marked as running, so none finishes: nothing but the call that names the folder knows of it
+    mkdir -p "${AREA_GUARD_STATE}/handed" "${BETA}/new/handout"
+    touch "${AREA_GUARD_STATE}/handed/folders.running"
+    printf '%s\n' "${ACME_TEXT}" > "${BETA}/new/handout/a.md"
+    GUARD_HANDED_WALK_S=0 after_command "./build --out new/handout/a.md"
+    [[ "${output}" == *"was cut off"* && "${output}" != *'"decision"'* ]]
+    sleep 2
+    GUARD_CALL_SLACK_S=0 after 10
+    reported
+    [[ "${output}" == *"new/handout/a.md"* ]]
+    after
+    passed
+    [ "$(cat "${AREA_GUARD_STATE}/handed/unwalked.json")" = "{}" ]
+}
+
+@test "handed folders: a folder left out that no line names any more is not looked at again" {
+    mkdir -p "${AREA_GUARD_STATE}/handed" "${BETA}/new/handout"
+    touch "${AREA_GUARD_STATE}/handed/folders.running"
+    GUARD_HANDED_WALK_S=0 after_command "./build --out new/handout/a.md"
+    destinations 'file:~/org/*elsewhere/* @here copies'
+    GUARD_HANDED_WALK_S=0 after
+    passed
+    [ "$(cat "${AREA_GUARD_STATE}/handed/unwalked.json")" = "{}" ]
+}
+
+@test "handed folders: two checks that write what they left out at the same time both have it kept" {
+    cat > "${BATS_TEST_TMPDIR}/writer.py" <<'PY'
+import fcntl, os, sys, time
+from pathlib import Path
+sys.path.insert(0, sys.argv[1])
+import unwalked_folders
+role, meet = sys.argv[2], Path(sys.argv[3])
+
+def wait_for(*names):
+    until = time.monotonic() + 20
+    while not any((meet / name).exists() for name in names):
+        if time.monotonic() > until:
+            sys.exit(f"{role}: none of {names} came")
+        time.sleep(0.01)
+
+if role == "a":
+    replace = os.replace
+    def held(*paths):       # a has made what it will write: b comes now, and finishes or is made to wait
+        (meet / "a.inside").touch()
+        wait_for("b.waits", "b.done")
+        replace(*paths)
+    os.replace = held
+else:
+    wait_for("a.inside")
+    unwalked_folders.LOCK_WAIT_S = 30
+    flock = fcntl.flock
+    def seen(*args):
+        try:
+            flock(*args)
+        except BlockingIOError:
+            (meet / "b.waits").touch()
+            raise
+    fcntl.flock = seen
+unwalked_folders.keep({}, {Path(f"/{role}"): unwalked_folders.Left(1.0, False)})
+(meet / f"{role}.done").touch()
+PY
+    local code="${GUARD_ROOT}/agent-hooks/claude-code"
+    python3 "${BATS_TEST_TMPDIR}/writer.py" "${code}" a "${BATS_TEST_TMPDIR}" 3>&- &
+    local first=$!
+    python3 "${BATS_TEST_TMPDIR}/writer.py" "${code}" b "${BATS_TEST_TMPDIR}"
+    wait "${first}"
+    [ "$(jq -c 'keys' "${AREA_GUARD_STATE}/handed/unwalked.json")" = '["/a","/b"]' ]
+}
+
+@test "handed folders: what another check wrote since the walk began is kept beside what this one left out" {
+    run python3 - "${GUARD_ROOT}/agent-hooks/claude-code" <<'PY'
+import sys
+from pathlib import Path
+sys.path.insert(0, sys.argv[1])
+from unwalked_folders import Left, keep, load
+read = {Path(name): Left(5.0, False) for name in ("/walked", "/redone", "/both")}
+keep({}, read)
+# another check, meanwhile: cut off in one of them, and leaves one more out
+keep(read, {**read, Path("/redone"): Left(5.0, True), Path("/both"): Left(4.0, True), Path("/new"): Left(7.0, False)})
+# this one walked two of them in full and was cut off before the third
+keep(read, {Path("/both"): Left(5.0, False)})
+for folder, left in sorted(load().items()):
+    print(folder, left.since, left.begun)
+PY
+    [ "${output}" = $'/both 4.0 True\n/new 7.0 False\n/redone 5.0 True' ]
+}
+
+@test "handed folders: a lock another holds is waited for no longer than its bound" {
+    run python3 - "${GUARD_ROOT}/agent-hooks/claude-code" <<'PY'
+import fcntl, sys, time
+from pathlib import Path
+sys.path.insert(0, sys.argv[1])
+import unwalked_folders
+unwalked_folders.KEPT.parent.mkdir(parents=True)
+with unwalked_folders.KEPT.with_name("unwalked.lock").open("a") as other:
+    fcntl.flock(other, fcntl.LOCK_EX)
+    started = time.monotonic()
+    unwalked_folders.keep({}, {Path("/a"): unwalked_folders.Left(1.0, False)})
+    print(time.monotonic() - started < 5, *unwalked_folders.load())
+PY
+    [ "${output}" = "True /a" ]
+}
+
+@test "handed folders: many folders a look found late do not slow the files changed elsewhere" {
+    # Each changed file is asked whether it lies in such a folder by the folders it is in, not by each of them in turn.
+    destinations 'file:~/org/*handout/* company'
+    python3 - "${H}/org" <<'PY'
+import os, sys
+from pathlib import Path
+for i in range(300):
+    Path(sys.argv[1], f"late{i}", "handout").mkdir(parents=True)
+full = Path(sys.argv[1], "full", "handout")
+full.mkdir(parents=True)
+for j in range(1500):
+    (full / f"{j}.md").touch()
+    os.utime(full / f"{j}.md", (1e9, 1e9))
+PY
+    look
+    jq '.folders |= with_entries(if .key | contains("/late") then .value = now else . end)' "${LIST}" > "${LIST}.new"
+    mv "${LIST}.new" "${LIST}"
+    chmod 600 "${H}"/org/full/handout/*.md     # changed in the call, their content old
+    SECONDS=0
+    after
+    passed
+    [ "${SECONDS}" -lt 6 ]
 }

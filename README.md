@@ -163,7 +163,7 @@ for a place: `python3 _common/guard_places.py marks`).
 |---|---|
 | `~/.config/guard/areas.txt`, `areas/`, `ignore.txt`, `patterns/` | `<root>/config/guard/boundaries/` (same names) |
 | `~/.config/guard/background.txt` | `<root>/config/guard/boundaries/public.txt` |
-| `~/.config/guard/agent-writes.txt`, `agent-off`, `guard-owners.txt`, `handoff.txt`, `work-folders.txt`, `closed.txt`, `no-put.txt`, `intake.txt`, `hand-writes.txt`, `trusted-scripts.txt` | `<root>/config/guard/entry/` |
+| `~/.config/guard/agent-writes.txt`, `agent-off`, `guard-owners.txt`, `handoff.txt`, `work-folders.txt`, `closed.txt`, `no-put.txt`, `intake.txt`, `hand-writes.txt`, `trusted-scripts.txt`, `hook-repos.txt` | `<root>/config/guard/entry/` |
 | `~/.config/guard/allow.txt`, `destinations.txt`, `routes.txt`, `orders.txt`, `public-names.txt` | `<root>/config/guard/exit/` |
 | `~/.config/anon-words/` (the word lists) | `<root>/config/guard/exit/words/` |
 | `~/.config/guard-dispatcher/weekly-audit.conf`, `known/` | `<root>/config/guard/audit/` |
@@ -293,12 +293,13 @@ machine's scan.
 
 A repository's `.githooks/<hook>` runs with the operator's rights, so the
 dispatcher runs it only for a repository the machine trusts. The decision comes
-from the machine's git settings and the repository's remote, never from a file
-the repository's own tree carries:
+from the machine's git settings, the guard's own settings and the repository's
+remote, never from a file the repository's own tree carries:
 
 | Setting | Trusts |
 |---|---|
 | `guard.localHooks = true` | the repository it is set in (its local git config), or every repository under a folder that an `includeIf "gitdir:…"` file of the machine's config covers |
+| a line of `hook-repos.txt` (`entry/`, among the guard's settings) | the one repository whose folder it is, not one inside it or beside it: for a repository of an area, whose own config the guard's tab does not reach |
 | `guard.hookOwners = a,b` | the repositories whose `origin` fetch address is a GitHub address of owner `a` or `b` (case-insensitive) |
 | built in | the Synforger org |
 
@@ -362,6 +363,8 @@ documents themselves. Everything it reads is configured on this machine only:
                                         reason: the scripts of an agent's tools the settings guard and
                                         the guard of a session's start do not read, as the text the
                                         sha256 names (see *Agent entry guard*)
+~/.config/guard/hook-repos.txt          <folder> per line, as a full path or from `~`: the repositories
+                                        whose own hooks the dispatcher runs (see *Repository hooks*)
 ~/.config/guard/areas/<area>/           the settings an area keeps for itself (see below)
 <tier>/boundary.txt                     a boundary declared in the folder of an agent's tier,
                                         under a platform root (see below)
@@ -2028,8 +2031,8 @@ step earlier, before each tool call, from the same `areas.txt`:
   call itself (`cat <area file> >> allow.txt` is refused: the mark is kept after
   the call). Drawing an area around a send needs reading inside the area first,
   and a session that has done so writes none of them. The grant itself,
-  `orders.txt`, `guard-owners.txt` and `agent-off` are never granted: an agent that wrote those on
-  its own would grant itself, order its own sends, or switch the guard off. They
+  `orders.txt`, `guard-owners.txt`, `hook-repos.txt` and `agent-off` are never granted: an agent that wrote those on
+  its own would grant itself, order its own sends, have a repository's own hooks run, or switch the guard off. They
   are the guard's tab's to change, with one exception: an Edit or a Write of
   `orders.txt` that only adds openings of relayed messages (`>` and `>>` lines,
   comments and blank lines), from a session that has read inside no area. Such
@@ -2087,11 +2090,12 @@ step earlier, before each tool call, from the same `areas.txt`:
   and names no more than a plain remote, unless something may give it one first
   (a setting that names a URL or a path, a call in the same command that may add
   a remote, or a program on the command line that the guard cannot answer for);
-  a push to a URL or a path is still refused. A `sed` that only prints or
-  substitutes, and rewrites nothing but `.md` and `.txt` files outside `.git`,
-  is a program the guard can answer for. A script file the line runs is
-  read for its git calls only: another program it runs before the push is not
-  judged.
+  a push to a URL or a path is still refused. Where only such programs hold the
+  push, the refusal names them and asks for the commit and push on their own.
+  A `sed` that only prints or substitutes, and rewrites nothing but `.md` and
+  `.txt` files outside `.git`, is a program the guard can answer for. A script
+  file the line runs is read for its git calls only: another program it runs
+  before the push is not judged.
 - **A handoff folder lets a marked session close.** A session that read in two
   areas that do not overlap may write inside neither, so it cannot even leave a
   note for the session that redoes its work. `handoff.txt` names, one per line,
@@ -3314,7 +3318,7 @@ What each changed file is held to:
 | `place` | the session read inside a boundary, may not write there (the same judgement as before a write), and the file is in another boundary or in a repository that publishes outside every boundary. No word is needed |
 | `names` | a word of the list of an area that holds the file; in a repository outside every area, a word of the list that repository is committed with |
 | `copies` | text of a document of an area other than the one the file is in and those around it, as a file handed to people is compared. Compared only where the session has read something that would count |
-| `secret` | a key value found by the key scan (nothing is told where that scan is not installed with the guard), except in a `secrets/` folder, a `.env` file or a file git ignores |
+| `secret` | a key value found by the key scan (nothing is told where that scan is not installed with the guard), except in a `secrets/` folder, a `.env` file, a file git ignores, or a profile a Chromium browser made (`Default`, `Profile 1` and the like, right below a folder that holds `Local State` and `Last Version`): a new one already holds a dozen values that read as keys. What is committed or sent from there is scanned as ever |
 
 Whose a changed file is, where the guard did not hand over its own path as a destination (a file below a folder
 it handed over is judged so too), goes by when it changed and
@@ -4395,9 +4399,9 @@ what they were: the version's commit, the settings, word lists and tiers' `bound
 folder of `--after-settings` (for the version after alone, so a changed version after reads the judgements of the
 version before again), the `GUARD_*`, `ANON_*` and `AREA_GUARD_*` variables, the platform root, `HOME`,
 `CLAUDE_CONFIG_DIR` and `XDG_CONFIG_HOME` (a terminal that has other ones sees none of it), the interpreter,
-the count's own files, and the calls replayed of the conversation with their folders. A conversation still being
-written is judged again, whole, once it holds a new call to count. Not among them are the other files the guard looks
-at, the tables of private documents, the programs the guard calls and `PATH`: after a change of one of those, remove
+the count's own files, the calls replayed of the conversation with their folders, and the scripts those commands name.
+A conversation still being written is judged again, whole, once it holds a new call to count. Not among them are the
+other files the guard looks at (a script that a script runs), the tables of private documents, the programs the guard calls and `PATH`: after a change of one of those, remove
 the folder to judge again. It holds no command, path or reason, only the owner reads it, and a file written over 14
 days ago is removed by the next run: `<platform root>/cache/guard/new-stops`, or `~/.cache/guard-new-stops`
 without a platform root. A conversation with a call the guard did not answer, and one judged after a setting changed, are not kept.

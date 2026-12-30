@@ -121,6 +121,23 @@ pty.spawn(["git", "push", "--no-verify"])'; do
     bash_in "${PERSONAL}" "git commit -m 'mention -n in text'"; passed
 }
 
+@test "area-guard: a # inside a word opens no comment, so what stands behind it is read" {
+    local before
+    for before in 'echo a\ #x;' 'echo a\;#x;' 'echo a\)#x;' 'echo $(date)#x;' 'echo $((2-(1)))#x;' 'echo $( (true) )#x;' \
+                  'echo <(true)#x;' 'echo $()#x;' $'echo a\\\n#x;' $'# c \\\n# it\'s\n'; do
+        bash_in "${H}" "${before} git config guard.localHooks true"
+        denied 'widens the trust' || { echo "not refused: ${before}: ${output}"; return 1; }
+    done
+}
+
+@test "area-guard: a # that begins a word opens a comment, and what stands in it is not read" {
+    local before
+    for before in 'echo a #' 'echo a;#' 'echo a\\ #' '(true)#' '( (true) )#' '((1))#' $'echo a \\\n#'; do
+        bash_in "${H}" "${before} x; git config guard.localHooks true"
+        passed || { echo "refused: ${before}: ${output}"; return 1; }
+    done
+}
+
 @test "area-guard: turning the hooks off by git config is refused" {
     for command in "git config core.hooksPath .husky" "git config --local guard.scope exempt" \
                    "git config --global guard.exemptPrefix ~/x" "git config guard.localHooks true" \
@@ -826,6 +843,18 @@ closing_repo() {
         bash_in "${COMPANY_REPO}" "${command}"
         denied || { echo "not refused: ${command}"; return 1; }
     done
+}
+
+@test "area-guard: a close held for what stands beside it is refused by the names of those programs" {
+    closing_repo
+    bash_in "${COMPANY_REPO}" "tabs close x; make setup && bash close.sh -m x memo.md; tabs list"
+    denied 'cannot answer for `tabs`, `make` on the same command line' || { echo "${output}"; return 1; }
+    denied 'commits and pushes on its own' || { echo "${output}"; return 1; }
+    denied 'guard.scope = exempt' || { echo "${output}"; return 1; }
+    [[ "${output}" != *"by hand"* ]] || { echo "${output}"; return 1; }
+    # A push that does go somewhere is not one the line can be split out of.
+    bash_in "${COMPANY_REPO}" "make setup && git push git@github.com:o/r.git HEAD"
+    denied 'switch the guards off or around' || { echo "${output}"; return 1; }
 }
 
 @test "area-guard: echoing the path of a setting only the operator writes is no write of it" {
