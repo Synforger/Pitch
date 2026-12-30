@@ -181,6 +181,7 @@ import new_repositories  # noqa: E402
 import path_checks  # noqa: E402
 from calls import Call  # noqa: E402
 from calls.function_calls import defined_names, with_calls_filled  # noqa: E402
+from calls.substituted_scripts import with_scripts_piped  # noqa: E402
 from programs import registry  # noqa: E402
 import push_options  # noqa: E402
 import records  # noqa: E402
@@ -1358,12 +1359,13 @@ def distinct(found: list) -> tuple:
 def in_run_order(command: str) -> str:
     """The command with what runs inside its words written ahead of them (shell_commands), for the
     readers here, which take quoted text as one word: what it writes, sends and switches off. A new
-    folder spelled with its links followed is read as the folder (plain_mktemp), and a call of a
-    function the judged command line defines is followed by its body with the call's words
-    (calls.function_calls)."""
+    folder spelled with its links followed is read as the folder (plain_mktemp), a shell handed
+    `<( ... )` as its script is followed by the pipe that runs the same code (calls.substituted_scripts),
+    and a call of a function the judged command line defines is followed by its body with the call's
+    words (calls.function_calls)."""
     judged = calls.line.current()
     names = None if judged is None else defined_names(judged.command)
-    return with_calls_filled(with_inner_first(plain_mktemp(command)), names)
+    return with_calls_filled(with_scripts_piped(with_inner_first(plain_mktemp(command))), names)
 
 
 def program_words(words: list[str]) -> tuple[list[str], list[str], list[list[str]]]:

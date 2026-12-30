@@ -4432,6 +4432,13 @@ fix.py`), the words handed to it and the file it came from. `calls/arguments.py`
 (`$1`, `$@`, `shift`, `sys.argv[1]`) for a script that writes where its arguments say. What the code does with
 a path, a folder or a host is still judged by the reader that asked.
 
+A shell handed a process substitution as its script (`bash <(cat run.sh) a`, `sh <(…)`, `source <(…)`, `. <(…)`) is
+judged as the pipe that runs the same code (`cat run.sh | bash -s -- a`;
+`agent-hooks/claude-code/calls/substituted_scripts.py`), so
+`<(curl …)` is judged as `curl … | bash` is. A `<( )` handed to a program that is no shell (`diff <(cat a) <(cat b)`)
+is read as before. What the pipe does not read stays unread this way too: the output of anything but a plain `cat`
+of named files or a text the line spells, and `bash < <(…)`.
+
 ### Reading a command line from its syntax tree (side by side)
 
 The guard is moving its reading of Bash command lines to mvdan/sh's syntax tree. `_common/shfmt_tree.py`
