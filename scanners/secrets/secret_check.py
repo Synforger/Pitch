@@ -49,7 +49,8 @@ def findings(parts: list[Part]) -> list[Finding]:
     # Parts that hold lines beside the new ones are read after all the others: what the others are read as is then
     # the same with them as without.
     parts = sorted((part for part in parts if part.data.strip()), key=lambda part: part.new_lines is not None)
-    if not parts or not (hits := gitleaks_run.hits([_shown(part.data) for part in parts])):
+    shown, files = [_shown(part.data) for part in parts], [part.name for part in parts]
+    if not parts or not (hits := gitleaks_run.hits(shown, files)):
         return []
     allowed = secret_allow.load()
     found: dict[tuple[str, int, str], Finding] = {}

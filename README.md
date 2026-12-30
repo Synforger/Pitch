@@ -1020,8 +1020,12 @@ found, 2 nothing could be looked through. Every way out asks it:
 Only lines that stand together are read as one text. A run of added lines ends where the file holds a line
 that was not added (an empty one too), and each run, each file and each commit is read apart, so a `curl`
 on one and the `-u` of another command further down are not one key. Lines only taken out between two added
-lines do not part them. A private key's rule has no limit of distance: its `BEGIN` line and its `END` line
-are still found as one, wherever the two stand in what is read.
+lines do not part them. A private key's rule has no limit of distance, but gitleaks reads its input a piece
+at a time: a `BEGIN` line and an `END` line in blocks apart are found as one only when both fall in one piece,
+which depends on where they lie in what is read.
+
+5,000 lines or more are looked through by up to four gitleaks at once. The input is cut only where the commit
+or the file changes, its order kept, and one gitleaks that fails means nothing was looked through (exit 2).
 
 Lines a trailing backslash joins are also read whole, as the new file holds them: a commit that puts a user or
 a token into a `curl` already there, and leaves its first line, is stopped. Such a key counts only when its
@@ -4118,6 +4122,8 @@ contract:
   comment threads, repo description/topics/homepage, releases, and
   Actions run titles.
   The weekly audit runs it scoped to the week's activity.
+  10,000 lines or more are compared with the word list by up to four processes; a comparison that fails
+  counts as a hit.
   Findings that will not be rewritten (history, PR text) can be accepted as
   known: `scripts/weekly-audit.sh --accept <repo>...` records each
   repository as it stands in `~/.config/guard-dispatcher/known/<repo>.known`
