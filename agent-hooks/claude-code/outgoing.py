@@ -109,6 +109,7 @@ from urllib.parse import unquote, unquote_plus, urlsplit
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "_common"))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "scanners/secrets"))
+import apart_addresses  # noqa: E402
 import apple_events  # noqa: E402
 import calls  # noqa: E402
 from beside import Beside  # noqa: E402
@@ -348,6 +349,34 @@ def connections_here(tool: str, words: list[str], command: str, urls: list[str],
     """The names a line decides, of where a call is told to connect other than its addresses (connected)."""
     return list(dict.fromkeys(name for address in connected.addresses(tool, words, command, urls)
                               for name in lines_here(address, send_scan)))
+
+
+def filled_in_here(urls: list[str], command: str, send_scan: Path) -> list[str]:
+    """The names a line decides, of the URLs of a call that a variable is in (apart_addresses.in_url)."""
+    return list(dict.fromkeys(
+        name for url in urls if expands(url)
+        for address in apart_addresses.in_url(destination_words.with_line_values(url, command), command,
+                                              decided_ports(send_scan))
+        for name in lines_here(address, send_scan)))
+
+
+def socket_sends(host: str, port: str, sent: str, command: str, send_scan: Path) -> list[Send]:
+    """What is written to a raw socket of this machine, where a line decides the port and path it asks for."""
+    addresses = apart_addresses.at_socket(host, port, sent, command, decided_ports(send_scan))
+    return [Send(place, sent, [], because="a request written to a socket counts as asking for each path the line names")
+            for place in dict.fromkeys(name for address in addresses for name in lines_here(address, send_scan))]
+
+
+@functools.cache
+def decided_ports(send_scan: Path) -> tuple[str, ...]:
+    """The port, or the pattern of ports, of each `local:` line; every port when the lines cannot be read, which
+    lines_here then refuses."""
+    judged = destinations_read_once(send_scan)
+    try:
+        patterns = [line.pattern.lower() for line in judged.rules()]
+    except judged.Broken:
+        return ("*",)
+    return tuple(dict.fromkeys(p.removeprefix("local:").partition("/")[0] for p in patterns if p.startswith("local:")))
 
 
 @functools.cache
@@ -1306,7 +1335,7 @@ RELATIVE_PROGRAM = re.compile(r"[\w.+@-]+(?:/[\w.+@-]+)+")
 SCRIPT_SUFFIXES = frozenset({".sh", ".bash", ".zsh", ".command", ".py", ".rb", ".pl", ".php", ".js", ".cjs",
                              ".mjs", ".ts", ".applescript", ".scpt"})
 # Bash's own sockets: a redirection to /dev/tcp/<host>/<port> (or udp) writes to that host.
-DEV_SOCKET = re.compile(r"""[<>]&?\s*["']?/dev/(?:tcp|udp)/([^/\s"']+)/\d+""")
+DEV_SOCKET = re.compile(r"""[<>]&?\s*["']?/dev/(?:tcp|udp)/([^/\s"']+)/(\d+)""")
 
 
 def curl_sends(command: str, cwd: str | CommandFolder, send_scan: Path, fed: Input | None = None) -> list[Send]:
@@ -1417,8 +1446,8 @@ def curl_sends(command: str, cwd: str | CommandFolder, send_scan: Path, fed: Inp
         # The paths a call told to connect elsewhere asks for are those of its addresses as curl expands them.
         expanded = [address for u in urls for globbing in readings
                     for address in addresses_of(u, globbing=globbing)]
-        places += [name for name in connections_here(tool, words, command, expanded, send_scan)
-                   if name not in places]
+        places += [name for name in [*connections_here(tool, words, command, expanded, send_scan),
+                                     *filled_in_here(urls, command, send_scan)] if name not in places]
         # A POST whose path reads (a search, a query) to a service out of this machine: its body
         # and its URL still reach the service and are scanned, but it changes nothing there. An
         # endpoint of this machine is an action here whatever its path says.
@@ -1448,6 +1477,7 @@ def curl_sends(command: str, cwd: str | CommandFolder, send_scan: Path, fed: Inp
 
 SOCKET_ADDRESS = re.compile(r"(?i)^(tcp|tcp4|tcp6|udp|udp4|udp6|ssl|openssl|sctp)[\w-]*:(\[[^\]/]*:[^\]/]*\]|[^:,]+)")
 # An IPv6 host as scp, rsync and sftp take it, its colons in brackets (the brackets kept: see copy_sends).
+SOCAT_PORT = re.compile(r":\d+")
 BRACKETED_ADDRESS = re.compile(r"^(?:[^@/\[]*@)?(\[[^\]/]*:[^\]/]*\])")
 
 
@@ -1780,8 +1810,8 @@ def http_sends(words: list[str], stdin, folder: CommandFolder, send_scan: Path, 
     url, items = positional[0], positional[1:]
     url_read = f"http://localhost{url}" if url.startswith(":") else url
     places = places_of(url_read, send_scan)
-    places += [name for name in connections_here("http", words, command, [url_read], send_scan)
-               if name not in places]
+    places += [name for name in [*connections_here("http", words, command, [url_read], send_scan),
+                                 *filled_in_here([url], command, send_scan)] if name not in places]
     texts, unreadable, unknown_file = [], [], None
     for item in items:
         m = re.match(r"^([^=:@]*)(:=@|=@|@|:=|==|=|:)(.*)$", item)
@@ -1888,8 +1918,14 @@ def rclone_write_sends(words: list[str], values: dict[str, str], line: str = "")
 
 def socat_sends(words: list[str]) -> list[Send]:
     """socat relays whatever it reads to a network address: its payload cannot be named."""
-    hosts = [m.group(2) for w in words[1:] if (m := SOCKET_ADDRESS.match(w))]
-    return [Send(f"host:{h}", "", [], "socat relays whatever it reads") for h in hosts if h not in LOOPBACK]
+    return [Send(f"host:{host}", "", [], "socat relays whatever it reads") for host, _ in socat_ends(words)
+            if host not in LOOPBACK]
+
+
+def socat_ends(words: list[str]) -> list[tuple[str, str]]:
+    """The host and the port of each network address socat is given."""
+    return [(m.group(2), (SOCAT_PORT.match(w[m.end():]) or [""])[0].lstrip(":")) for w in words[1:]
+            if (m := SOCKET_ADDRESS.match(w))]
 
 
 # WebSocket clients: a `ws://` or `wss://` address among the words, and wscat's message to send.
@@ -2217,6 +2253,9 @@ def _code_form_sends(words: list[str], stdin, script: tuple[str, str] | None, bo
         found = [place_of(u, send_scan) for u in URL.findall(code)]
         # An address URL cuts short or does not match counts only where a line decides what it reaches.
         found += [name for u in local_names.in_code(code) for name in lines_here(u, send_scan)]
+        found += [name for u in apart_addresses.in_code(code, python=tool.startswith("python"),
+                                                        decided=decided_ports(send_scan))
+                  for name in lines_here(u, send_scan)]
         if places := list(dict.fromkeys(p for p in found if p)):
             python = tool.startswith("python")
             opens, untold = opened_by(code, python, source, command, folder)
@@ -2287,7 +2326,11 @@ def other_sends(command: str, cwd: str | CommandFolder, send_scan: Path, *, type
         if tool in ("scp", "rsync"):
             out += copy_sends(tool, args, folder, send_scan, values)
         elif tool in ("ssh", "nc", "ncat", "netcat"):
-            out += shell_sends("ssh" if tool == "ssh" else "nc", args, stdin, folder, send_scan, values)
+            told = shell_sends("ssh" if tool == "ssh" else "nc", args, stdin, folder, send_scan, values)
+            out += told
+            if tool != "ssh" and told:
+                end = [destination_words.filled(word, values) for word in split_options(args, valued_letters("nc"))[1][:2]]
+                out += socket_sends(*end, told[0].payload, command, send_scan) if len(end) == 2 else []
         elif tool in ("mail", "mailx", "sendmail"):
             out += mail_sends(tool, args, stdin, folder, send_scan)
         elif tool in ("http", "https", "xh", "xhs"):
@@ -2298,6 +2341,8 @@ def other_sends(command: str, cwd: str | CommandFolder, send_scan: Path, *, type
                 out += rclone_read_sends(words, values, command) + rclone_write_sends(words, values, command)
         elif tool == "socat":
             out += socat_sends(words)
+            for host, port in socat_ends(words):
+                out += socket_sends(host, port, "", command, send_scan)
         elif tool in ("websocat", "wscat"):
             out += ws_sends(args, stdin, folder, send_scan)
         elif tool == "tmux":
@@ -2310,8 +2355,9 @@ def other_sends(command: str, cwd: str | CommandFolder, send_scan: Path, *, type
             out += osascript_sends(args, stdin, command, folder, send_scan)
         elif tool == "twine" or tool in HF_PROGRAMS:
             out += publish_sends(tool, args, folder, send_scan)
-    out += [Send(f"host:{host}", "", [], "what the shell writes to its socket")
-            for host in dict.fromkeys(DEV_SOCKET.findall(command))]
+    for host, port in dict.fromkeys(DEV_SOCKET.findall(command)):
+        out.append(Send(f"host:{host}", "", [], "what the shell writes to its socket"))
+        out += socket_sends(host, port, "", command, send_scan)
     # `host:<host>` or `host:<host>:<path>`: the host is what is checked
     return [s for s in out
             if (s.dest.split(":", 2)[1] if s.dest.startswith("host:") else s.dest.split(":", 1)[-1]) not in LOOPBACK]
@@ -2630,6 +2676,10 @@ def check(tool: str, args: dict, cwd: str, send_scan: Path,
         if where == judged.UNDECLARED:
             why = unlisted(looked_up(send, tool, args))
             return why or (GoesUntold(f"outgoing: not sent to {name}: {unknown}") if unknown and gated is not None else None)
+        if where == judged.BLOCK and name.startswith("local:"):
+            # closed whatever goes there, so what cannot be told of it is not what is said
+            closed = scanned(name, "")
+            return closed and f"outgoing: not sent to {name}: {closed.removeprefix('outgoing: ')}"
         ordered = None
         if needs_order and not reading and not order_module().is_draft(tool):
             if tool == "Bash" and (unreadable or not written_in(payload, typed.get("command") or "")):

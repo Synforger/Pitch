@@ -435,6 +435,50 @@ another() {
     told_of "${ORG}/team/a.txt" names
 }
 
+# Looks of 4 s over files the checks read at 1 MiB in half a second, by a clock that only they move. Prints for each look the
+# files left for the next and those told as too large: `looks <count> <MiB of each file>...`
+looks() {
+    python3 - "${BATS_TEST_DIRNAME}/../../../agent-hooks/claude-code" "${BATS_TEST_TMPDIR}" "$@" <<'PY'
+import sys
+from pathlib import Path
+sys.path.insert(0, sys.argv[1])
+import hand_after
+clock = [0.0]
+hand_after.time = type("Clock", (), {"monotonic": staticmethod(lambda: clock[0])})
+def checks(self, files, deadline):
+    needed = sum(path.stat().st_size for path in files) / (1 << 20) / 2
+    done = clock[0] + needed <= deadline
+    clock[0] = clock[0] + needed if done else deadline
+    return {}, set() if done else set(files)
+hand_after._Judge._group_findings = checks
+files = []
+for at, size in enumerate(sys.argv[4:]):
+    files.append(Path(sys.argv[2]) / f"f{at}")
+    with files[-1].open("wb") as made:
+        made.truncate(int(size) << 20)
+for _ in range(int(sys.argv[3])):
+    judge = object.__new__(hand_after._Judge)
+    judge.too_large = set()
+    _, left = judge.findings(files, clock[0] + 4)
+    print("left", *sorted(path.name for path in left), "large", *sorted(path.name for path in judge.too_large))
+    files = [path for path in files if path in left]
+PY
+}
+
+@test "hand-after: a pile larger than one look is worked off, for what a look finished does not come back" {
+    run looks 2 1 1 1 1 1 1 1 1 1 1
+    [ "${status}" -eq 0 ]
+    [ "${lines[0]}" = "left f8 f9 large" ]
+    [ "${lines[1]}" = "left large" ]
+}
+
+@test "hand-after: a file too large for a whole look is told and not kept, once a look has had the time for it" {
+    run looks 2 2 2 20 1
+    [ "${status}" -eq 0 ]
+    [ "${lines[0]}" = "left f2 large" ]
+    [ "${lines[1]}" = "left large f2" ]
+}
+
 @test "hand-after: a folder the session may not read is not looked into, unless the call was let write there" {
     export GUARD_WORK_FOLDER="${ORG}/team"
     mkdir -p "${ORG}/team/inner"
