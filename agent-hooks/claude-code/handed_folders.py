@@ -1,0 +1,213 @@
+"""Which folders the check after a call walks for the files left for the operator (handed.py).
+
+A `file:` line of destinations.txt may name one folder (`file:~/out/*`) or a folder of one name wherever it
+stands below another (`file:~/org/*handout/*`). For the second kind, only a walk of everything below the
+fixed part tells where those folders are, and a walk after every call of every session costs what the whole
+tree costs. So the folders such lines name are kept in a list (`<marks folder>/handed/folders.json`), and the
+check after a call walks those alone.
+
+The list is made by a look through the tree for folders alone. A look that took no longer than CHEAP_S is
+made again at every call, so a small tree is always read as it stands. A longer one runs on its own in the
+background (`handed_folders.py`), one at a time, once LOOK_EVERY_S has passed or as soon as a call names such a
+folder in a form that cannot be read. A folder a call names in full is on the list at once.
+
+A folder a look finds for the first time was made after the last look began, so its files are told by that
+time, not by the call's. Until a look has found it, what a program put in a folder no call named is not told.
+
+This file only decides where to look: what is a file left for the operator is send-scan.py's to say.
+"""
+
+from __future__ import annotations
+
+import fnmatch
+import importlib.util
+import json
+import os
+import re
+import subprocess
+import sys
+import time
+from collections.abc import Callable
+from dataclasses import dataclass, field
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "_common"))
+import guard_places  # noqa: E402
+from path_forms import resolved  # noqa: E402
+
+SEND_SCAN = Path(__file__).resolve().parents[2] / "scanners/destinations/send-scan.py"
+KEPT = guard_places.marks_folder() / "handed/folders.json"
+RUNNING = KEPT.with_name("folders.running")
+FILE = "file:"
+GLOB = re.compile(r"[*?\[]")
+# A look this short is made at every call. The variables set the bounds for the tests.
+CHEAP_S = float(os.environ.get("GUARD_FOLDERS_CHEAP_S", "0.1"))
+LOOK_EVERY_S = 6 * 3600.0
+# A look still marked as running after this long was cut off with the machine.
+LOOK_LOST_S = 1800.0
+# What ends a path written in a command or in code.
+PATH_ENDS = r"\s'\"`=:;|&<>(),"
+
+
+@dataclass
+class Kept:
+    """The list as the last look left it."""
+
+    patterns: list[str]
+    began: float = 0.0          # when that look began
+    took: float = 0.0
+    folders: dict[str, float | None] = field(default_factory=dict)
+    # each folder, and since when its files are still to be told (None: since the call)
+
+    @classmethod
+    def load(cls, patterns: list[str]) -> Kept | None:
+        """The list made for these patterns, or None."""
+        try:
+            kept = cls(**json.loads(KEPT.read_text(encoding="utf-8")))
+        except (OSError, ValueError, TypeError):
+            return None
+        return kept if kept.patterns == patterns else None
+
+    def save(self) -> None:
+        KEPT.parent.mkdir(parents=True, exist_ok=True)
+        draft = KEPT.with_name(f"{KEPT.name}.{os.getpid()}")
+        draft.write_text(json.dumps(self.__dict__, ensure_ascii=False), encoding="utf-8")
+        os.replace(draft, KEPT)
+
+
+def folder_part(pattern: str) -> str:
+    """The folder a pattern's files lie in, as written: `~/org/*handout` of `file:~/org/*handout/*`."""
+    return os.path.dirname(pattern[len(FILE):])
+
+
+def is_wide(pattern: str) -> bool:
+    return bool(GLOB.search(folder_part(pattern)))
+
+
+def fixed_folder(pattern: str) -> Path:
+    """The folder a pattern reaches into: its path up to the first wildcard."""
+    fixed = GLOB.split(os.path.expanduser(pattern[len(FILE):]), maxsplit=1)[0]
+    # `~/handout/*` reaches into ~/handout, `~/handout/report-*` too, and a pattern with no
+    # wildcard names one file, in its folder
+    return Path(fixed if fixed.endswith("/") else os.path.dirname(fixed) or "/")
+
+
+def places(patterns: list[str], event: dict, name_of: Callable[[Path], str]) -> list[tuple[Path, float | None]]:
+    """(folder to walk, since when its files count, or None for since the call) for every `file:` pattern.
+    `name_of` spells a path as a pattern does (send-scan.py's file_name)."""
+    found: dict[Path, float | None] = {resolved(folder): None for pattern in patterns if not is_wide(pattern)
+                                       if (folder := fixed_folder(pattern)).is_dir()}
+    if not (wide := sorted({pattern for pattern in patterns if is_wide(pattern)})):
+        return sorted(found.items())
+    kept = Kept.load(wide)
+    if kept is None or kept.took <= CHEAP_S:
+        # a first look, or one known to be short; past the bound it is left to one of its own
+        kept = look(wide, name_of, before=kept, until=time.monotonic() + max(CHEAP_S * 2, 0.0)) or kept
+    named, unread = _named(wide, event, name_of)
+    if kept is None or unread or time.time() - kept.began > LOOK_EVERY_S:
+        _look_apart()
+    if kept is not None:
+        found |= {Path(folder): since for folder, since in kept.folders.items() if os.path.isdir(folder)}
+        told_late = any(since is not None for since in kept.folders.values())
+        if told_late or not set(map(str, named)) <= set(kept.folders):
+            kept.folders = dict.fromkeys([*kept.folders, *map(str, named)])
+            kept.save()
+    for folder in named:
+        found.setdefault(folder, None)
+    return sorted(found.items())
+
+
+def look(patterns: list[str], name_of: Callable[[Path], str], *, before: Kept | None,
+         until: float | None) -> Kept | None:
+    """Find every folder the wide patterns name and keep the list. None when `until` (of time.monotonic)
+    passed first: nothing is kept then."""
+    began, started = time.time(), time.monotonic()
+    wanted = _matcher(patterns)
+    roots = {resolved(folder) for pattern in patterns if (folder := fixed_folder(pattern)).is_dir()}
+    waiting = [str(root) for root in roots if not any(other in root.parents for other in roots)]
+    folders: list[str] = []
+    while waiting:
+        if until is not None and time.monotonic() > until:
+            return None
+        folder = waiting.pop()
+        if wanted(name_of(Path(folder))):
+            folders.append(folder)      # walked whole after a call, with all that is below it
+            continue
+        try:
+            with os.scandir(folder) as entries:
+                waiting += [entry.path for entry in entries
+                            if not entry.name.startswith(".") and entry.is_dir(follow_symlinks=False)]
+        except OSError:
+            continue
+    known = before.folders if before else {}
+    since = before.began if before else None
+    kept = Kept(patterns, began, time.monotonic() - started,
+                {folder: known[folder] if folder in known else since for folder in folders})
+    kept.save()
+    return kept
+
+
+def _matcher(patterns: list[str]) -> Callable[[str], bool]:
+    parts = [folder_part(pattern).lower() for pattern in patterns]
+    return lambda name: any(fnmatch.fnmatchcase(name[len(FILE):].lower(), part) for part in parts)
+
+
+def _named(patterns: list[str], event: dict, name_of: Callable[[Path], str]) -> tuple[list[Path], bool]:
+    """(the folders of the patterns the call names in full, whether it names one that cannot be read)."""
+    lasts = {GLOB.split(os.path.basename(folder_part(pattern)))[-1] for pattern in patterns}
+    if not (lasts := {last for last in lasts if last}):
+        return [], False
+    text = "\n".join(_strings(event.get("tool_input")))
+    wanted = _matcher(patterns)
+    found, unread = [], False
+    for written in re.findall(rf"[^{PATH_ENDS}]*(?:{'|'.join(map(re.escape, sorted(lasts)))})(?![^/{PATH_ENDS}])",
+                              text, re.IGNORECASE):
+        folder = resolved(Path(event.get("cwd") or "/") / os.path.expanduser(written))
+        if "$" in written or not folder.is_dir():
+            unread = True
+        elif wanted(name_of(folder)):
+            found.append(folder)
+    return list(dict.fromkeys(found)), unread
+
+
+def _strings(value: object) -> list[str]:
+    if isinstance(value, str):
+        return [value]
+    if isinstance(value, dict):
+        value = list(value.values())
+    return [text for item in value for text in _strings(item)] if isinstance(value, list) else []
+
+
+def _look_apart() -> None:
+    """Start a look on its own, unless one is running. The call does not wait for it."""
+    try:
+        if time.time() - RUNNING.stat().st_mtime < LOOK_LOST_S:
+            return
+        RUNNING.unlink()
+    except OSError:
+        pass
+    try:
+        RUNNING.parent.mkdir(parents=True, exist_ok=True)
+        os.close(os.open(RUNNING, os.O_CREAT | os.O_EXCL | os.O_WRONLY))
+        subprocess.Popen([sys.executable, __file__], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                         stderr=subprocess.DEVNULL, start_new_session=True)
+    except OSError:
+        return
+
+
+def main() -> int:
+    """The look run on its own."""
+    try:
+        os.nice(19)
+        spec = importlib.util.spec_from_file_location("send_scan", SEND_SCAN)
+        judged = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(judged)
+        if wide := sorted({pattern for pattern in judged.file_patterns() if is_wide(pattern)}):
+            look(wide, judged.file_name, before=Kept.load(wide), until=None)
+    finally:
+        RUNNING.unlink(missing_ok=True)
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

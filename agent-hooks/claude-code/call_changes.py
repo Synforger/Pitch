@@ -103,6 +103,8 @@ def changed_files_within(places: list[tuple[Path, bool]], since: float, *, hidde
         # the folders still to look into, the next one last: a folder's own files come before what is under it
         waiting = [str(folder)]
         while waiting:
+            if deadline is not None and time.monotonic() > deadline:
+                return found, False     # asked at each folder too: a tree may hold folders and few files
             files, folders = _listed(waiting.pop(), hidden=hidden)
             for entry in files:
                 if deadline is not None and time.monotonic() > deadline:
