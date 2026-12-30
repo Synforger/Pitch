@@ -232,9 +232,71 @@ dest_known_failed() { printf 'dest-known.py %s failed: nothing was judged\n' "$1
 # 共通 perl scanner (= 全 source で再利用)
 # NFKC で全角 / 互換文字を canonical 形に畳んでから照合する (= 半角 word list
 # を全角表記がすり抜けるのを防ぐ)。 (?i) で大小も畳む。
+# A source of SCAN_SHARE_LINES lines or more is read by SCAN_PROCESSES processes (fewer on a machine with fewer
+# processors): a long list of patterns takes some 45 µs a line, so the push of a long history spent most of its
+# time here. Fewer lines are read by the one process as they come. Measured on 8 processors, four processes
+# overtake one at about 1,000 lines with some ninety patterns and at about 7,000 with as many plain words; at
+# 10,000 lines neither list is slower shared (0.84 s -> 0.31 s, 0.08 s -> 0.06 s).
+SCAN_SHARE_LINES=10000
+SCAN_PROCESSES=4
+# GUARD_TEST_SHARE_LINES is read for the tests alone, and only lowers the number: every line is read either way.
+if [[ "${GUARD_TEST_SHARE_LINES:-}" =~ ^[1-9][0-9]{0,8}$ ]] && [ "${GUARD_TEST_SHARE_LINES}" -lt "${SCAN_SHARE_LINES}" ]; then
+    SCAN_SHARE_LINES="${GUARD_TEST_SHARE_LINES}"
+fi
+
+# Prints the words the lines on standard input hold, `$&` a line. Arguments: the lines from which the work is
+# shared out, and among how many. Each process of a shared scan keeps what it found until its input ends and is
+# waited for alone, so no two write at once; one that fails fails the whole.
+SCAN_PROGRAM='
+my ($share, $most) = splice(@ARGV, 0, 2);
+my $pat = NFKC(decode_utf8($ENV{ANON_PATTERN}));
+my $re = qr{(?i)$pat};
+my @head;
+while (@head < $share) {
+    my $line = <STDIN>;
+    last unless defined $line;
+    push @head, $line;
+}
+if (@head < $share) {
+    for (@head) { print "$&\n" if NFKC($_) =~ /$re/ }
+    exit 0;
+}
+my $processors = `getconf _NPROCESSORS_ONLN`;
+$most = int($processors) if $processors =~ /^[1-9]/ && $processors < $most;
+my (@pids, @writers);
+for (1 .. $most) {
+    pipe(my $read, my $write) or die "pipe: $!\n";
+    my $pid = fork() // die "fork: $!\n";
+    if (!$pid) {
+        close $_ for @writers, $write;
+        binmode $read, ":utf8";
+        my %found;
+        while (my $line = <$read>) { $found{$&} = 1 if NFKC($line) =~ /$re/ }
+        print "$_\n" for keys %found;
+        close STDOUT or exit 1;
+        exit 0;
+    }
+    close $read;
+    binmode $write, ":utf8";
+    push @pids, $pid;
+    push @writers, $write;
+}
+my $given = 0;
+sub give { print { $writers[int($given++ / 500) % @writers] } $_[0] or die "write: $!\n" }
+give($_) for @head;
+while (defined(my $line = <STDIN>)) { give($line) }
+my $failed = 0;
+for my $i (0 .. $#pids) {
+    close $writers[$i] or $failed = 1;
+    waitpid $pids[$i], 0;
+    $failed = 1 if $?;
+}
+exit $failed;
+'
+
 # A scan that failed has judged nothing: it is counted as one hit (= 空の出力を clean と読まない)
 scan_perl() {
-    perl -CSD -MUnicode::Normalize -MEncode -ne 'BEGIN { my $pat = NFKC(decode_utf8($ENV{ANON_PATTERN})); $re = qr{(?i)$pat} } my $n = NFKC($_); if ($n =~ /$re/) { print "$&\n" }' 2>/dev/null | sort -u \
+    perl -CSD -MUnicode::Normalize -MEncode -e "${SCAN_PROGRAM}" "${SCAN_SHARE_LINES}" "${SCAN_PROCESSES}" 2>/dev/null | sort -u \
         || printf 'the word scan failed: nothing was judged\n'
 }
 

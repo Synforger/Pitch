@@ -1197,7 +1197,8 @@ old_run() {
     [ "$(grep -c "=== source 1/11" <<< "${log}")" -eq 1 ]
 }
 
-# --- anon-audit-deep.sh: a word scan of many lines ----------------------------
+# --- anon-audit-deep.sh: the word scan of many lines, shared out ---------------
+# GUARD_TEST_SHARE_LINES, read by the tests alone, lowers the number of lines from which the scan is shared out.
 
 # planted_range — a commit of 2,100 lines that hold listed words at the first and last line, on both sides of
 # the places the shares change hands (every 500 lines), in full width and in Japanese; sets base.
@@ -1222,6 +1223,28 @@ audit_blob() {
     blob="$(printf '%s\n' "${output}" | grep 'git history blob:')"
 }
 
+@test "deep audit: a word scan shared out among processes reports the words one process reports" {
+    planted_range
+    audit_blob
+    [ "$status" -eq 1 ]
+    [[ "${blob}" == *"9 hit(s)"* ]] || { echo "${blob}"; return 1; }
+    alone="${blob}"
+    export GUARD_TEST_SHARE_LINES=1
+    audit_blob
+    [ "$status" -eq 1 ]
+    [ "${blob}" = "${alone}" ] || { printf '%s\n%s\n' "${alone}" "${blob}"; return 1; }
+}
+
+@test "deep audit: the test's share line cannot be set to leave lines unread" {
+    planted_range
+    for value in 999999999999 0 -5 words; do
+        export GUARD_TEST_SHARE_LINES="${value}"
+        audit_blob
+        [ "$status" -eq 1 ] || { echo "${value}"; return 1; }
+        [[ "${blob}" == *"9 hit(s)"* ]] || { echo "${value}: ${blob}"; return 1; }
+    done
+}
+
 @test "deep audit: a word scan whose perl dies is a refusal, not clean" {
     planted_range
     mkdir -p "${BATS_TEST_TMPDIR}/bin"
@@ -1229,6 +1252,23 @@ audit_blob() {
         "'\$&'" "$(command -v perl)" > "${BATS_TEST_TMPDIR}/bin/perl"
     chmod +x "${BATS_TEST_TMPDIR}/bin/perl"
     PATH="${BATS_TEST_TMPDIR}/bin:${PATH}" audit_blob
+    [ "$status" -eq 1 ]
+    [[ "${output}" == *"the word scan failed: nothing was judged"* ]]
+}
+
+@test "deep audit: one failed process of a shared scan refuses the whole, and few lines are read by one process" {
+    mk_repo synforger
+    base="$(git rev-parse HEAD)"
+    printf 'nothing listed here\n' > clean.txt
+    git add clean.txt
+    commit_bypassing_hooks "feat: clean"
+    mkdir -p "${BATS_TEST_TMPDIR}/perl"
+    # ends every forked perl process as a failed one, and no other
+    printf 'package FailForked; my $main = $$; END { $? = 9 if $$ != $main } 1;\n' > "${BATS_TEST_TMPDIR}/perl/FailForked.pm"
+    export PERL5OPT="-I${BATS_TEST_TMPDIR}/perl -MFailForked"
+    audit_blob
+    [ "$status" -eq 0 ] || { echo "${output}"; return 1; }
+    GUARD_TEST_SHARE_LINES=1 audit_blob
     [ "$status" -eq 1 ]
     [[ "${output}" == *"the word scan failed: nothing was judged"* ]]
 }
