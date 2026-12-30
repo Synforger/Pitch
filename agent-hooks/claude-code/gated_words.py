@@ -12,13 +12,18 @@ line inside a quoted word (`bash -c '...'`, `eval`) is not reached: its send sta
 
 A script in a file is not rewritten. The gate is put ahead of the `bash` that runs it (`scripts`), and gives that bash
 functions of the programs' names; `called` asks whether each program of the script's text is one a function takes the
-place of: it is the first word of its command, and the text does nothing to a function of its name.
+place of: it is the first word of its command, and the text does nothing to a function of its name. Where the script a
+bash runs is only known as the line runs, the reading of the call says so (`want`), for outgoing.py to put the gate
+there whatever it could read.
 """
 
 from __future__ import annotations
 
+import contextlib
+import contextvars
 import os
 import re
+from collections.abc import Iterator
 
 import written_loops
 from programs import registry
@@ -54,6 +59,26 @@ PACKS = frozenset({"bzip2", "compress", "cpio", "gzip", "iconv", "lz4", "pigz", 
 
 class _Unplaced(Exception):
     """A gated program stands where nothing can be put ahead of it for certain."""
+
+
+_wanted: contextvars.ContextVar[list[bool] | None] = contextvars.ContextVar("gate_wanted", default=None)
+
+
+@contextlib.contextmanager
+def noting() -> Iterator[list[bool]]:
+    """Collect what `want` is told while a call is read; the list stays empty where nothing asks for the gate."""
+    wanted: list[bool] = []
+    token = _wanted.set(wanted)
+    try:
+        yield wanted
+    finally:
+        _wanted.reset(token)
+
+
+def want() -> None:
+    """Ask for the gate ahead of each bash that runs a script: what one of them runs is only known as the line runs."""
+    if (wanted := _wanted.get()) is not None:
+        wanted.append(True)
 
 
 def placed(line: str, ahead: tuple[str, ...], *, scripts: bool = False, called: bool = False) -> str | None:
@@ -135,11 +160,17 @@ def _told_by_its_loops(line: str) -> bool:
 
 
 def runs_script(words: list[str]) -> bool:
-    """Whether a command is a bash that runs a script in a file, and that reads what BASH_ENV names. A variable may stand
-    in the name of the file (`bash "$D/run.sh"`): the gate is handed what it came to, asks this again of those words,
-    and has the guard read the file that is there."""
+    """Whether a command is a bash that runs a script in a file, and that reads what BASH_ENV names."""
+    return script_at(words) is not None
+
+
+def script_at(words: list[str]) -> int | None:
+    """Where the name of the script stands in the words of a bash that runs one in a file (`runs_script`); None for
+    any other command, a `<( )` included, which is no file and is not there to read ahead of the run. A variable may
+    stand in the name (`bash "$D/run.sh"`): the gate is handed what it came to, asks this again of those words, and has
+    the guard read the file that is there."""
     if words[:1] != [SCRIPT_SHELL]:
-        return False
+        return None
     at = 1
     while at < len(words) and words[at].startswith("-"):
         if words[at] == "-o" and words[at + 1:at + 2] and words[at + 1] in SET_OPTIONS:
@@ -147,8 +178,9 @@ def runs_script(words: list[str]) -> bool:
         elif PLAIN_OPTION.fullmatch(words[at]):
             at += 1
         else:
-            return False
-    return at < len(words) and bool(words[at]) and not globs(words[at])
+            return None
+    name = words[at] if at < len(words) else ""
+    return at if name and not name.startswith(("+", "<(")) and not globs(name) else None
 
 
 def _starts(line: str, base: int, depth: int, scripts: bool, called: bool) -> list[int]:

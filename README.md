@@ -2826,6 +2826,10 @@ session read (`scanners/destinations/send-scan.py`, which any other entry point 
   or stands in a line inside a quoted word (`bash -c '...'`), where a command of the line prints a password or a
   token or reads a `.env`, where one writes a text in another form (`base64`, `gzip` into a pipe) or a pipe is fed by a
   program that is not known to leave the text as it was, and for a destination that needs the operator's order.
+  A file the line writes, copies or reads by a name it only has as it runs (`> "$F"`, `< "$S"`) may be any the line
+  sends, so those sends go behind the gate too; and so does a `bash` whose script the line writes with what it does
+  not hold, names by a filled word, or hands on to be run (`bash outer.sh "$D/x.sh"`). At the gate a script that is
+  no file of its own (`/dev/stdin`, a pipe) is refused.
   A script in a file is let run the same way: the gate stands before the `bash` that runs it (`bash run.sh words`),
   asks the guard about the script with the words it is handed, and starts it with functions named `ssh`, `scp` and
   `rsync` that come back to the gate (`BASH_ENV`). A script that runs one of them past a function (`exec ssh`,
