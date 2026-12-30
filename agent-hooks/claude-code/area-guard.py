@@ -3036,7 +3036,7 @@ def _names_read(command: str, cwd: str, depth: int, *, deployed_code: bool, dist
     arriving: dict[tuple[str, str, str], list[Arrival]] = {}     # what an order of folder_orders may put there
     found: tuple[list[Path], list[Path], list[FolderOrder]] = ([], [], [])
     standing = Standing(cwd)
-    held = HeldValues(commands)
+    held = HeldValues(commands, written_line, fed)
     values = held.values
     fresh_places: set[str] = set()      # the new places `$(mktemp ...)` makes, with fresh_temporary
     link_names: list[tuple[str, str]] = []     # (the name as written, the folder it is read from) of what a link leads to
@@ -3413,12 +3413,14 @@ def ran_scripts_with_arguments(command: str, cwd: str, depth: int = 0, *,
     was read from. A call of the hook reads each command line from each folder once, and names each
     file run the same way once."""
     written = spell_home(in_run_order(command))
-    line, _ = split_heredocs(written)
+    line, bodies = split_heredocs(written)
     steps = read_steps(line, written=written)
     found: list[Ran] = []
     standing = Standing(cwd, line=line)
+    held = HeldValues(steps, written, bodies)
     gone_on = words_after_substitutions(steps)
     for index, (words, redirects, _, ended_by) in enumerate(steps):
+        held.begin(index)
         arguments = index in gone_on and words[:1] != [] and not words[0].startswith(("<", ">"))
         rest, lines, nested = program_words([] if arguments else words)
         places = standing.of_call(words)
@@ -3426,23 +3428,28 @@ def ran_scripts_with_arguments(command: str, cwd: str, depth: int = 0, *,
             for here in places:
                 found += ran_scripts_with_arguments(code, here, depth + 1, fed_only=fed_only)
         if rest and not standing.move(os.path.basename(rest[0]), rest[1:]):
-            tool = os.path.basename(rest[0])
             fed = tuple(fed_files(redirects, steps[index - 1] if index else None))
-            for here in places:
-                reading = calls.read(Call(tuple(rest), here, fed))
-                # `fed_only` keeps the code a program reads from files: it is handed none by its words.
-                if not fed_only or (fed and calls.read(Call(tuple(rest), here)).on_disk is None):
-                    found += [(source, here) for source in reading.sources]
-                if not fed_only:
-                    found += [(source, here) for source in (*reading.imported, *reading.startup)]
-                if reading.on_disk is None and depth < NESTED and SHELL_CODE.fullmatch(tool):
-                    codes = code_options.first_code(os.path.basename(rest[0]), rest[1:])
-                    for code in codes:
-                        found += ran_scripts_with_arguments(code, here, depth + 1, fed_only=fed_only)
+            for call in calls.arguments.handed_calls(held, index, words[:len(words) - len(rest)], rest):
+                tool = os.path.basename(call[0])
+                for here in places:
+                    reading = calls.read(Call(tuple(call), here, fed))
+                    # `fed_only` keeps the code a program reads from files: it is handed none by its words.
+                    if not fed_only or (fed and calls.read(Call(tuple(call), here)).on_disk is None):
+                        found += [(source, here) for source in reading.sources]
+                    if not fed_only:
+                        found += [(source, here) for source in (*reading.imported, *reading.startup)]
+                    if reading.on_disk is None and depth < NESTED and SHELL_CODE.fullmatch(tool):
+                        codes = code_options.first_code(tool, call[1:])
+                        for code in codes:
+                            found += ran_scripts_with_arguments(code, here, depth + 1, fed_only=fed_only)
+        held.read(index)
+        held.end(index)
         if ended_by == "(":
-            standing.open()
+            standing.open(held.snapshot())
         elif ended_by == ")":
-            standing.close()
+            carried = standing.close()
+            if carried is not None:
+                held.restore(carried)
     return distinct(found)
 
 

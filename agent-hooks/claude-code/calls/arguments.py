@@ -22,7 +22,10 @@ import shlex
 from collections.abc import Sequence
 from pathlib import Path
 
+import code_options
 import code_writes
+import opened_loops
+from calls.shell_assignments import HeldValues
 from calls.source import Source
 from programs import registry
 
@@ -80,6 +83,18 @@ def with_own_place(code: str, file: Path, words: Sequence[str]) -> str:
             line = OWN_PATH.sub(lambda found: os.path.dirname(own) if found["folder"] else own, line)
         lines[number] = _given(line, handed)
     return _set_from_own_place(code, _folders_worked_out("".join(lines)))
+
+
+def handed_calls(held: HeldValues, at: int, before: Sequence[str], call: Sequence[str]) -> list[list[str]]:
+    """The calls the command `at` of a line makes of `call`, a program and its words, with what the line spells
+    written out: a word that uses a variable as each value it may hold (the script's own path too), and the words
+    `xargs` (among `before`, what stands ahead of the program) reads from an `echo` or a `printf`. Code handed by
+    an option (`-c`) stays as typed: it is a command line of its own, or a language's."""
+    code = {each.at + 1 for each in code_options.code_words(os.path.basename(call[0]), list(call[1:]))}
+    out: list[list[str]] = []
+    for made in held.xargs_calls(at, before, call) or [list(call)]:
+        out += held.variants(made, keep=code)
+    return out[:opened_loops.MOST_COMMANDS]
 
 
 def shell_variants(source: Source) -> tuple[list[str], bool]:

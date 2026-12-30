@@ -1701,7 +1701,12 @@ step earlier, before each tool call, from the same `areas.txt`:
   shell (`PY=python3; $PY x.py`, `PY=$(which python3)`) is read as that program. A shell script run from a file is
   read once more with its own path (`$0`, `${BASH_SOURCE[0]}`, `$(dirname ...)`) and the words it was handed
   (`$1`) written out, so what it runs by them is read as the same call typed; a parameter no word was handed
-  stays as written, and so do all of them in a script that shifts its words or defines functions. Not filled: a function a script
+  stays as written, and so do all of them in a script that shifts its words or defines functions. The words a
+  file of code is handed, and its path, are read with the values the line holds written out, each as the same word
+  typed: a variable set to a literal, the variable of a `for` over words written out (16 followed), an array set
+  to such words, what `read` takes from an `echo`, a `printf`, a here-string or a heredoc, and what `xargs` takes
+  from an `echo` or a `printf`. A value known only as the command runs (`$(…)`, what `find` pipes on) is not
+  filled. Not filled: a function a script
   file or a sourced file defines, and the calls past the 200th body of one command. What the operator types is not
   judged: the hook sees an agent's calls only.
 - An unquoted `$( … )`, backtick or process substitution stands among its command's words: what
