@@ -60,8 +60,9 @@ ARCHIVE_UNOPENED = "an archive that cannot be opened"
 
 def takes(path: Path, *, alone: bool = False) -> bool:
     """Whether the file is read here (or as a zip is) rather than as one document or one text. `alone`: it
-    is handed on by itself, so an app bundle it lies in now does not go with it."""
-    if path.suffix.lower() == ".zip" or takes_name(path.name) or (not alone and bundled(path)):
+    is handed on by itself, so an app bundle it lies in now does not go with it. A link handed on as a link is
+    read here too: the path written in it and the file it leads to."""
+    if path.is_symlink() or path.suffix.lower() == ".zip" or takes_name(path.name) or (not alone and bundled(path)):
         return True
     try:
         return is_program(head_of(path))
@@ -129,11 +130,23 @@ def member_is_program(archive: zipfile.ZipFile, info: zipfile.ZipInfo) -> bool:
         return False
 
 
-def read(path: Path, label: str, gate, *, packaged: bool, depth: int = 0) -> None:
-    """Hand `gate` (handed_gate.HandedGate) everything the file or folder holds, named `label`."""
+def leads_within(link: Path, folder: Path) -> bool:
+    """Whether the link leads to something under `folder` that no hidden name covers: it is read there as
+    itself."""
+    target, top = os.path.realpath(link), os.path.realpath(folder)
+    return target.startswith(f"{top}{os.sep}") \
+        and not any(part.startswith(".") for part in Path(target[len(top) + 1:]).parts)
+
+
+def read(path: Path, label: str, gate, *, packaged: bool, depth: int = 0, follow: bool = False) -> None:
+    """Hand `gate` (handed_gate.HandedGate) everything the file or folder holds, named `label`. Of a link that
+    is the path written in it, and with `follow` the file it leads to as well: a link to a folder, a device or
+    another link in a ring gives the path alone."""
     try:
         if path.is_symlink():
-            gate.strings(label, io.BytesIO(os.readlink(path).encode("utf-8", "replace")))
+            gate.strings(label, io.BytesIO(os.readlink(path).encode("utf-8", "replace")), inside=False)
+            if follow and path.is_file():
+                _file(Path(os.path.realpath(path)), label, gate, packaged=packaged, depth=depth)
         elif path.is_dir():
             _folder(path, label, gate, packaged=packaged or is_bundle(path), depth=depth)
         elif depth > gate.depth_limit:

@@ -10,17 +10,20 @@ as is a command another command runs (`bash -c`, a script).
 
 A file that is no single document (a program, a zip or another packed file, the files of a folder of an
 app bundle) is read and judged by handed_gate.py, with the readers outgoing.py hands over as READERS.
-A link named as a source is judged by the file it leads to, and a file named by itself as that file
-anywhere else: the app bundle it lies in does not go with it."""
+A link that is copied as what it leads to is judged as that file, and one that lands as a link (`mv`,
+`cp -R`, `rsync -a`) by the path written in it and by the file it leads to. A file named by itself is judged as
+that file anywhere else: the app bundle it lies in does not go with it."""
 
 from __future__ import annotations
 
 import glob
+import itertools
 import os
 import re
 from collections.abc import Callable, Iterator
 from pathlib import Path
 from types import ModuleType
+from typing import NamedTuple
 
 import destination_words
 from command_folder import CommandFolder
@@ -51,6 +54,15 @@ READERS = None
 SplitOptions = Callable[[list[str], frozenset[str], frozenset[str]], tuple[list, list[str]]]
 
 
+class Placed(NamedTuple):
+    """A file or a link a command would put somewhere."""
+    program: str
+    source: Path
+    landing: Path
+    walked: Path | None     # the folder being copied that it was met in; None: the line names it itself
+    as_link: bool           # a link that lands as a link, not as what it leads to
+
+
 def refusal(command: str, cwd: str | CommandFolder, judged: ModuleType, split_options: SplitOptions,
             text_of: Callable[[Path], tuple[str | None, list]], held_unread: Callable[..., str | None]) -> str | None:
     """Why the files the command would place may not be handed on, or None. `judged` is send-scan.py;
@@ -67,17 +79,18 @@ def refusal(command: str, cwd: str | CommandFolder, judged: ModuleType, split_op
     with tempfile.TemporaryDirectory(dir=os.environ.get("TMPDIR") or None) as scratch, \
             handed_gate.HandedGate(judged, READERS) as gate:
         files, sources, parts = [], {}, []
-        for program, source, landing, alone in placed_files(
+        for program, source, landing, walked, as_link in placed_files(
                 command, cwd, split_options, lambda folder: judged.may_hold_files(resolved(folder), patterns)):
-            # the kind and the content are those of the file a link leads to, not of the link
-            read_from = resolved(source) if source.is_symlink() else source
+            # a link copied as what it leads to has that file's kind and content, not its own
+            read_from = resolved(source) if source.is_symlink() and not as_link else source
             landing = resolved(landing)
             name = judged.file_name(landing)
             if not (judged.file_matches(name, patterns) and judged.compares_copies(name)):
                 continue
+            alone = walked is None
             if handed_contents.takes(read_from, alone=alone):
                 told = resolved(source) if program in NAMES_SOURCE else None
-                text, unread = None, gate.add(name, read_from, source=told, alone=alone)
+                text, unread = None, gate.add(name, read_from, source=told, alone=alone, beside=walked)
             else:
                 text, unread = text_of(read_from)
             if why := held_unread(judged, name, read_from, landing, unread):
@@ -99,10 +112,9 @@ def refusal(command: str, cwd: str | CommandFolder, judged: ModuleType, split_op
 
 
 def placed_files(command: str, cwd: str | CommandFolder, split_options: SplitOptions,
-                 is_wanted: Callable[[Path], bool]) -> list[tuple[str, Path, Path, bool]]:
-    """(program, source file, the path it lands at, whether the line names the file itself) for every file a
-    command of the line would copy or move. A folder being copied is walked only when `is_wanted` says so of
-    the folder it lands in."""
+                 is_wanted: Callable[[Path], bool]) -> list[Placed]:
+    """Every file and link a command of the line would copy or move. A folder being copied is walked only when
+    `is_wanted` says so of the folder it lands in."""
     try:
         commands = simple_commands(command)
     except ValueError:
@@ -112,13 +124,12 @@ def placed_files(command: str, cwd: str | CommandFolder, split_options: SplitOpt
     for (words, _), folder in zip(commands, CommandFolder.along(commands, cwd)):
         if program := PLACERS.get(os.path.basename(words[0])):
             args = [destination_words.filled(word, values) for word in words[1:]]
-            found += [(program, *placed)
-                      for placed in _placed_by(program, args, folder, split_options, is_wanted)]
+            found += _placed_by(program, args, folder, split_options, is_wanted)
     return found
 
 
 def _placed_by(program: str, args: list[str], folder: CommandFolder, split_options: SplitOptions,
-               is_wanted: Callable[[Path], bool]) -> list[tuple[Path, Path, bool]]:
+               is_wanted: Callable[[Path], bool]) -> list[Placed]:
     """placed_files for one command."""
     letters, longs = NO_COPY.get(program, ("", set()))
     short = "".join(word[1:] for word in args if word.startswith("-") and not word.startswith("--"))
@@ -140,17 +151,59 @@ def _placed_by(program: str, args: list[str], folder: CommandFolder, split_optio
     if program == "rsync" and REMOTE.match(target):
         return []
     found = []
+    keeps_named, keeps_met = _links_kept(program, args, valued)
     for destination in folder.paths_of(target) or []:
         is_folder = into is not None or target.endswith("/") or len(sources) > 1 or os.path.isdir(destination)
         for word in sources:
             if expands(word) or (program == "rsync" and REMOTE.match(word)):
                 continue
             for source in _sources(word, folder):
-                if source.is_file():
-                    found.append((source, destination / source.name if is_folder else destination, True))
-                elif source.is_dir():
-                    found += [(*inside, False) for inside in _inside(program, word, source, destination, is_wanted)]
+                landing = destination / source.name if is_folder else destination
+                # `link/` names what the link leads to; which of the two `mv` then takes is not counted on
+                as_link = keeps_named and source.is_symlink() \
+                    and (program == "mv" or not word.endswith(("/", "/.")))
+                if as_link:
+                    found.append(Placed(program, source, landing, None, True))
+                elif source.is_file():
+                    found.append(Placed(program, source, landing, None, False))
+                if source.is_dir():     # also a link to a folder: what it holds is judged as before
+                    found += _inside(program, word, source, destination, is_wanted, keeps_met)
     return found
+
+
+def _links_kept(program: str, args: list[str], valued: frozenset[str]) -> tuple[bool, bool]:
+    """(whether a link the line names lands as a link, whether one met in a folder it copies does). Where the
+    programs of one name differ (`cp -r`: GNU keeps a link, BSD copies what it leads to), it lands as a link."""
+    if program in ("mv", "ditto", "install"):
+        return {"mv": (True, True), "ditto": (False, True), "install": (False, False)}[program]
+    letters = {word[1] for word in valued if len(word) == 2}
+    flags = []
+    for word in itertools.takewhile(lambda word: word != "--", args):
+        if word.startswith("--"):
+            flags.append(word.partition("=")[0])
+        elif word.startswith("-"):
+            flags += [f"-{letter}" for letter in itertools.takewhile(lambda one: one not in letters, word[1:])]
+    if program == "rsync":
+        kept = bool({"-l", "-a", "--links", "--archive"} & set(flags)) and not {"-L", "--copy-links"} & set(flags)
+        return kept, kept
+
+    def written(flag: str, *short: str, long: str) -> bool:
+        # GNU takes a long option cut short
+        return flag in short or (len(flag) > 3 and long.startswith(flag))
+
+    # -L, -H and -P (also in -a and -d): the last one written wins
+    follows, recursive = None, False
+    for flag in flags:
+        if written(flag, "-L", long="--dereference"):
+            follows = "all"
+        elif flag == "-H":
+            follows = "named"
+        elif written(flag, "-P", "-d", long="--no-dereference") or written(flag, "-a", long="--archive"):
+            follows = "none"
+        recursive = recursive or written(flag, "-R", "-r", long="--recursive") \
+            or written(flag, "-a", long="--archive")
+    follows = follows or ("none" if recursive else "all")
+    return follows == "none", follows == "none" or (follows == "named" and recursive)
 
 
 def _valued_options(program: str) -> frozenset[str]:
@@ -174,9 +227,9 @@ def _sources(word: str, folder: CommandFolder) -> list[Path]:
     return found
 
 
-def _inside(program: str, word: str, source: Path, destination: Path,
-            is_wanted: Callable[[Path], bool]) -> Iterator[tuple[Path, Path]]:
-    """The files of a folder being copied, and where each lands: under the folder's own name in a
+def _inside(program: str, word: str, source: Path, destination: Path, is_wanted: Callable[[Path], bool],
+            keeps_links: bool) -> Iterator[Placed]:
+    """The files and links of a folder being copied, and where each lands: under the folder's own name in a
     destination that is there, unless the command copies what the folder holds (`ditto`, `src/.`,
     `src/` to cp and rsync)."""
     holds_only = (program == "ditto" or (program in ("cp", "rsync") and word.endswith(("/", "/.")))
@@ -184,8 +237,9 @@ def _inside(program: str, word: str, source: Path, destination: Path,
     root = destination if holds_only or not destination.is_dir() else destination / source.name
     if not is_wanted(root):
         return
-    for where, _, names in os.walk(source):
-        for name in names:
+    for where, folders, names in os.walk(source):
+        for name in (*names, *folders):     # a link to a folder stands among the folders, and is not walked into
             file = Path(where) / name
-            if name != FOLDER_LITTER and file.is_file():
-                yield file, root / file.relative_to(source)
+            as_link = keeps_links and file.is_symlink()
+            if name != FOLDER_LITTER and (as_link or (name in names and file.is_file())):
+                yield Placed(program, file, root / file.relative_to(source), source, as_link)

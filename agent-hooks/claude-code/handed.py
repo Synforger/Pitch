@@ -37,7 +37,7 @@ call, and gate_after.py for a command the send gate was put into: whether it ran
 reply. What the agent has to act on blocks the reply; a look at
 an area's folders that was cut off with nothing found is only a note beside the call's result.
 
-Under a `copies` line a program, a zip or another packed file, or a file of an app bundle, is read by
+Under a `copies` line a program, a zip or another packed file, a file of an app bundle, or a link, is read by
 handed_gate.py (its documents in full, the rest for names and identifiers alone, which is said once it
 passes), and a file `scripts/hand-over.sh` placed is not judged while it holds what was looked through
 (cleared_files.py). Under a line without `copies`, a zip too large to be read here is not reported; one
@@ -330,7 +330,8 @@ def packed_refusal(name: str, path: Path, changed_ns: int, gate: handed_gate.Han
                    judged: ModuleType, outgoing: ModuleType) -> str | None:
     """What of a file the gate reads could not be read, or None; what it holds is told by the gate
     once every file is read. Raises Unsettled as refusal does."""
-    unread = gate.add(name, path)
+    # a link's file that lies beside it, or under, is judged there as itself
+    unread = gate.add(name, path, beside=path.parent)
     why_unread = outgoing.held_unread(judged, name, path, path, unread)
     if why_unread and time.time() - changed_ns / 1e9 < SETTLE_S:
         raise Unsettled

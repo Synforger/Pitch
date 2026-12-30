@@ -3245,9 +3245,13 @@ holds is refused until the line is fixed. Under such a line:
   the line leaves in no doubt (`placed_copies.py`). A file a program writes, a
   source the same line makes, a file from another machine or an archive being
   made, and a command another command runs (`bash -c`, a script) are judged
-  after the call. A source that is a link is judged by the file it leads to, its
-  kind and its content. A file named by itself out of an app bundle is judged as
-  the same file anywhere else
+  after the call. A link copied as what it leads to (`cp`, `install`) is judged
+  as that file. One that lands as a link (`mv`; `cp -P`, `-R`, `-r` or `-a`;
+  `rsync -l` or `-a`; a link in a folder `ditto` copies) is judged by the path
+  written in it and by the file it leads to. The check after a call does both for
+  a link it finds, and it does not find one whose file has not changed during the
+  call. A file named by itself out of an app bundle is judged as the same file
+  anywhere else
 - that later look takes a file as changed when anything about it changed, not
   only its content: one moved there or copied with its old time kept is told,
   and so are the files of a folder moved there whole. Opening or renaming a file
