@@ -20,6 +20,12 @@ CONFIG = Path(__file__).with_name("gitleaks.toml")
 # gitleaks passes over an input whose first bytes are those of an archive, a PDF or a program, and says
 # nothing was found: a line of text ahead of the blocks keeps every one of them read.
 HEADER = b"guard secret scan\n\n"
+# What stands between two blocks, so that no rule reads the end of one and the start of the next as one key. A blank
+# line does not part them: several rules pass line breaks, gitleaks' curl rules as far as 5 lines on. Measured: 4 of
+# these lines still join a curl to the next block and 5 part them; one more than that here. The blank lines around
+# them are where gitleaks may cut a long input. The private-key rule has no bound and reads across.
+LINES_BETWEEN = 6
+BETWEEN = b"\n" + b"#\n" * LINES_BETWEEN + b"\n"
 FOUND_STATUS = 3     # apart from gitleaks' own 1, which it also exits with when it fails
 TIMEOUT_S = 170      # inside the 180 s the send checks are given
 MISSING = "gitleaks is not installed, so nothing can be looked through for secret keys: brew install gitleaks"
@@ -47,8 +53,8 @@ def hits(blocks: list[bytes]) -> list[Hit]:
     for block in blocks:
         ended = block if block.endswith(b"\n") else block + b"\n"
         starts.append(line)
-        stream += ended + b"\n"
-        line += ended.count(b"\n") + 1
+        stream += ended + BETWEEN
+        line += ended.count(b"\n") + BETWEEN.count(b"\n")
     environment = {key: value for key, value in os.environ.items() if not key.startswith("GITLEAKS_")}
     try:
         with tempfile.TemporaryDirectory(prefix="guard-secrets-") as empty:
