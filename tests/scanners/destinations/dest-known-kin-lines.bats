@@ -322,3 +322,35 @@ push_cut() {
     [ "$status" -eq 0 ]
     [[ "$output" == *"colleague@example.com"* ]]
 }
+
+# capped_git <bytes> — a `git` first in PATH that refuses an argument list longer than <bytes>, the way the system
+# refuses one longer than ARG_MAX.
+capped_git() {
+    local real
+    real="$(command -v git)"
+    printf '#!/bin/sh\n[ "$(printf "%%s " "$@" | wc -c)" -le %s ] || { echo "Argument list too long" >&2; exit 126; }\nexec "%s" "$@"\n' \
+        "$1" "${real}" > "${BATS_TEST_TMPDIR}/bin/git"
+    chmod +x "${BATS_TEST_TMPDIR}/bin/git"
+}
+
+@test "dest-known: the commits of a long history go to git on its input, not in its argument list" {
+    kin_remote acme/lib $'repo:acme/* client'
+    held_tree="$(git rev-parse "${held}^{tree}")"
+    tree="$(tree_of notes/shared.txt "${COMPANY_TEXT}")"
+    original="${held}" cut="$(cut_commit "${tree}" "${seed}")"
+    for i in $(seq 1 60); do
+        original="$(CUT_MESSAGE="part ${i}" cut_commit "${held_tree}" "${original}")"
+        cut="$(CUT_MESSAGE="part ${i}" cut_commit "${tree}" "${cut}")"
+        printf 'create refs/tags/t%s %s\n' "${i}" "${original}" >> "${BATS_TEST_TMPDIR}/tags"
+    done
+    git -c core.hooksPath=/dev/null push -q "${bare}" "${original}:refs/heads/develop"
+    git -C "${bare}" update-ref --stdin < "${BATS_TEST_TMPDIR}/tags"
+    # 61 numbers of 40 digits each: the tips the remote reports, and the originals of what is sent
+    capped_git 2000
+    ask_kin "${cut}"
+    [ "$(python3 -c 'import json, sys; print(len(json.load(open(sys.argv[1]))))' "${GUARD_DEST_KIN}")" -eq 61 ]
+    unset GUARD_DEST_KIN
+    run python3 "${GUARD_ROOT}/scanners/destinations/dest-known.py" addresses "" git@github.com:acme/app.git "${seed}..${cut}"
+    [ "$status" -eq 0 ] || { echo "${output}"; return 1; }
+    [[ "$output" != *"colleague@example.com"* ]]
+}

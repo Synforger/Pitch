@@ -89,6 +89,7 @@ import re
 import subprocess
 import sys
 import tempfile
+from collections.abc import Iterable
 from pathlib import Path
 from typing import NamedTuple
 
@@ -105,11 +106,17 @@ IDENTITIES = "identities.txt"
 KIN_VARIABLE = "GUARD_DEST_KIN"
 
 
-def git(*args: str) -> str:
+def git(*args: str, stdin: str | None = None) -> str:
     """What git prints. A path with a letter outside ASCII is printed as it is, where git would write `\\343...`: the
     words are looked for in the paths too."""
-    return subprocess.run(["git", "-c", "core.quotepath=off", *args], capture_output=True, text=True, errors="replace",
-                          check=True).stdout
+    return subprocess.run(["git", "-c", "core.quotepath=off", *args], input=stdin, capture_output=True, text=True,
+                          errors="replace", check=True).stdout
+
+
+def one_a_line(shas: Iterable[str]) -> str:
+    """The numbers of commits as `git --stdin` reads them. A history has more of them than an argument list holds
+    (ARG_MAX), so they never go as arguments."""
+    return "".join(f"{sha}\n" for sha in shas)
 
 
 def is_commit(sha: str) -> bool:
@@ -122,10 +129,10 @@ def text_id(text: str) -> str:
     return hashlib.sha256(text.encode("utf-8", "surrogateescape")).hexdigest()
 
 
-def log_rows(fields: str, *revs: str) -> list[list[str]]:
+def log_rows(fields: str, *revs: str, stdin: str | None = None) -> list[list[str]]:
     """One row per commit of `git log`, a column per git placeholder of `fields` (`%H`, `%B`, ...)."""
     names = fields.split()
-    out = git("log", "--date=raw", "--format=" + "".join(f"%x00{name}" for name in names) + "%x00", *revs).split("\0")
+    out = git("log", "--date=raw", "--format=" + "".join(f"%x00{name}" for name in names) + "%x00", *revs, stdin=stdin).split("\0")
     width = len(names) + 1
     return [out[i:i + len(names)] for i in range(1, len(out) - len(names), width)]
 
@@ -135,11 +142,11 @@ def commits(*revs: str) -> list[tuple[str, str, str, str, str, str]]:
     return [tuple(row) for row in log_rows("%H %B %an %ae %cn %ce", *revs)]  # type: ignore[misc]
 
 
-def stamps(*revs: str) -> list[tuple[str, str, str, tuple[str, ...]]]:
+def stamps(*revs: str, stdin: str | None = None) -> list[tuple[str, str, str, tuple[str, ...]]]:
     """(sha, author address, committer address, who and when and what) of each commit: the last is what
     makes two commits the same one under another hash, the tree apart."""
     return [(sha, ae, ce, (an, ae, ad, cn, ce, cd, text_id(text)))
-            for sha, text, an, ae, ad, cn, ce, cd in log_rows("%H %B %an %ae %ad %cn %ce %cd", *revs)]
+            for sha, text, an, ae, ad, cn, ce, cd in log_rows("%H %B %an %ae %ad %cn %ce %cd", *revs, stdin=stdin)]
 
 
 def held(folder: Path | None, name: str) -> set[str]:
@@ -362,10 +369,11 @@ def added_by(log: str, objects: set[str]) -> list[tuple[str, str, list[tuple[str
     return rows
 
 
-def patch_log(*revs: str) -> str:
+def patch_log(*revs: str, stdin: str | None = None) -> str:
     """The commits of revs with their patches, each as \\0<sha>\\0<text>\\0<patch>. --cc gives a merge the
     same patch `git show` would; --full-index names each blob in full."""
-    return git("log", "--format=%x00%H%x00%B%x00", "-p", "--cc", "--full-index", "--no-color", "--no-ext-diff", *revs)
+    return git("log", "--format=%x00%H%x00%B%x00", "-p", "--cc", "--full-index", "--no-color", "--no-ext-diff", *revs,
+               stdin=stdin)
 
 
 class Kin(NamedTuple):
@@ -385,13 +393,14 @@ def kin_commits(destination: str, revs: list[str]) -> dict[str, Kin]:
     if not urls or not (tips := [tip for url in urls for tip in reported_tips(url)]):
         return {}
     origins: dict[tuple[str, ...], list[str]] = {}
-    for sha, _, _, who in stamps(*tips):
+    for sha, _, _, who in stamps("--stdin", stdin=one_a_line(tips)):
         origins.setdefault(who, []).append(sha)
     matched = {sha: origins[who] for sha, _, _, who in stamps(*revs) if who in origins}
     if not matched:
         return {}
+    originals = one_a_line({o for found in matched.values() for o in found})
     read = {sha: Kin({line for _, line in added}, set(paths))
-            for sha, _, added, paths in added_by(patch_log("--no-walk", *{o for found in matched.values() for o in found}), set())}
+            for sha, _, added, paths in added_by(patch_log("--no-walk", "--stdin", stdin=originals), set())}
     nothing = Kin(set(), set())
     return {sha: Kin(set().union(*(read.get(o, nothing).lines for o in found)),
                      set().union(*(read.get(o, nothing).paths for o in found)))
@@ -503,7 +512,7 @@ def addresses(folder: Path | None, rest: list[str]) -> None:
         kin: set[tuple[str, ...]] = set()
         if sent and (urls := kin_urls(destination)):
             if tips := [tip for url in urls for tip in reported_tips(url)]:
-                kin = {row[3] for row in stamps(*tips)}
+                kin = {row[3] for row in stamps("--stdin", stdin=one_a_line(tips))}
         found = {a for _, ae, ce, who in sent if who not in kin for a in (ae, ce)}
     for address in sorted(found - known):
         sys.stdout.write(f"{address}\n")
