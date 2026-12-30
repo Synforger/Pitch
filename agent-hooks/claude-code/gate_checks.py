@@ -1,14 +1,17 @@
-"""What the send gate asks of a send by itself, beside what the guard asks of the call it makes.
+"""What the send gate asks of a send by itself, beside what the guard asks of the call it makes, and what ssh carries
+beside a command.
 
-Called by send_gate.py with the words the shell has filled in, the input and the environment. Nothing is read or run here.
-Each check answers with why the send does not go, or None.
+The checks are called by send_gate.py with the words the shell has filled in, the input and the environment; each
+answers with why the send does not go, or None. carried_beside is asked by outgoing.py of a send as the line writes it.
+Nothing is read or run here.
 """
 
 from __future__ import annotations
 
 import os
 import re
-from collections.abc import Mapping
+from collections.abc import Iterable, Mapping
+from fnmatch import fnmatchcase
 
 from programs import registry
 
@@ -50,6 +53,27 @@ def carried_aside(words: list[str], environment: Mapping[str, str]) -> str | Non
         if LOCALE_NAME.fullmatch(name) and not LOCALE.fullmatch(value):
             return f"${name} holds something else than the name of a language, and ssh may hand it on"
     return None
+
+
+def carried_beside(options: Iterable[tuple[str, str | None]], assignments: Iterable[str]) -> list[str]:
+    """What ssh takes to the other machine beside the command and its input, of what the line writes: the text of each
+    SetEnv, each variable the line sets that a SendEnv names, and a `LANG` or `LC_*` it sets to something else than the
+    name of a language. `options` are ssh's, each with its value; `assignments` are the line's (`NAME=value`)."""
+    beside, sent_names = [], []
+    for option, value in options:
+        if option == "-o" and value and (found := HANDS_ON.match(value)):
+            rest = value[found.end():].lstrip(" \t=")
+            if found.group().strip().lower() == "setenv":
+                beside.append(rest)
+            else:
+                sent_names += rest.replace('"', "").split()
+    for assignment in assignments:
+        name, _, value = assignment.partition("=")
+        name = name.rstrip("+")
+        if any(fnmatchcase(name, pattern) for pattern in sent_names) \
+                or LOCALE_NAME.fullmatch(name) and not LOCALE.fullmatch(value):
+            beside.append(assignment)
+    return beside
 
 
 def reads_nothing(words: list[str]) -> bool:

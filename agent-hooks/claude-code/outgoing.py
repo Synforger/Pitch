@@ -133,6 +133,7 @@ import sent_programs  # noqa: E402
 import told_inputs  # noqa: E402
 import written_loops  # noqa: E402
 from calls.function_calls import DEFINES as DEFINES_FUNCTION  # noqa: E402
+from calls.shell_assignments import steps as assignment_steps  # noqa: E402
 from programs import registry  # noqa: E402
 from command_folder import CommandFolder  # noqa: E402
 from service_reads import rclone_reads, rclone_writes  # noqa: E402
@@ -1687,16 +1688,36 @@ WRITTEN_BY_LINE = "a file the command line writes before it is copied"
 UNPLACED = "a file the command line names, or writes beside, by a name it only has as it runs"
 
 
-def copy_sends(tool: str, words: list[str], folder: CommandFolder, send_scan: Path, values: dict[str, str]) -> list[Send]:
-    """scp / rsync: local sources copied to a remote destination (the last path). `values` are the
+def line_assignments(command: str, values: dict[str, str]) -> list[str]:
+    """Each `NAME=value` the line gives a variable (ahead of a program, in `env`, in `export`), with the variables of
+    `values` written out."""
+    return [destination_words.VARIABLE.sub(lambda m: values.get(m.group(1) or m.group(2), m.group(0)), step.word)
+            for step in assignment_steps(command) if step.kind == "set" and not step.removes]
+
+
+def copy_sends(tool: str, words: list[str], folder: CommandFolder, send_scan: Path, values: dict[str, str],
+               command: str) -> list[Send]:
+    """scp / rsync: local sources copied to a remote destination (the last path), and what ssh takes there beside them
+    (gate_checks.carried_beside, of the line `command`). A copy from another machine sends that alone. `values` are the
     variables whose value the command line leaves in no doubt: they are written out in the paths."""
     options, paths = split_options(words, valued_letters(tool), valued_long(tool) if tool == "rsync" else frozenset())
     paths = [destination_words.filled(path, values) for path in paths]
     if len(paths) < 2:
         return []
+    # rsync's own letters are not ssh's: its options for ssh are those of the remote shell it is handed
+    ssh_options = options
+    if tool == "rsync":
+        ssh_options = []
+        for shell in local_commands(tool, words):
+            with contextlib.suppress(ValueError):
+                program, *handed = shell_words(shell) or [""]
+                if os.path.basename(program) == "ssh":
+                    ssh_options += split_options(handed, valued_letters("ssh"))[0]
+    beside = gate_checks.carried_beside(ssh_options, line_assignments(command, values))
     unknown_machine = machine_unknown(paths[-1])
     if not unknown_machine and (host := remote_host(paths[-1])) is None:
-        return []
+        sources = dict.fromkeys(filter(None, map(remote_host, paths[:-1]))) if beside else ()
+        return [Send(f"host:{source}", "\n".join(beside), []) for source in sources]
     texts, unreadable, unknown = [], [], None
     local = [source for source in paths[:-1] if remote_host(source) is None]
     for source in local:
@@ -1709,6 +1730,7 @@ def copy_sends(tool: str, words: list[str], folder: CommandFolder, send_scan: Pa
     unknown = EXPANDED_NAME if any(globs(source) for source in local) else unknown
     unknown = unknown or (RUNTIME_WORD if any(expands(source) for source in local) else None)
     doubt = UNPLACED if local and replaced_files.unplaced() else ""
+    texts += beside
     if unknown_machine:
         return [Send(UNREAD, "\n".join(texts), unreadable, unknown or MACHINE_UNKNOWN, doubt=doubt)]
     # The path it lands at decides where it sits when a root on that machine holds it (send-scan)
@@ -1733,9 +1755,10 @@ def without_paths(typed: str) -> str:
 
 
 def shell_sends(tool: str, words: list[str], stdin, folder: CommandFolder, send_scan: Path,
-                values: dict[str, str]) -> list[Send]:
-    """ssh host [command] / nc host port: the command's words and standard input. `values` are the
-    variables whose value the command line leaves in no doubt: the host is written out."""
+                values: dict[str, str], command: str) -> list[Send]:
+    """ssh host [command] / nc host port: the command's words and standard input, and what ssh takes there beside them
+    (gate_checks.carried_beside, of the line `command`). `values` are the variables whose value the command line leaves
+    in no doubt: the host is written out."""
     options, positional = split_options(words, valued_letters("ssh" if tool == "ssh" else "nc"))
     flags = {o for o, _ in options}
     if not positional or (tool != "ssh" and ("-l" in flags)):
@@ -1754,18 +1777,21 @@ def shell_sends(tool: str, words: list[str], stdin, folder: CommandFolder, send_
     remedy = VALUE_REMEDY if not unknown and any(expands(w) for w in carried) else ""
     if remedy:
         unknown = RUNTIME_WORD
-    if not (carried or stdin):
+    beside = gate_checks.carried_beside(options, line_assignments(command, values)) if tool == "ssh" else []
+    if not (carried or stdin or beside):
         return []
     # ssh sends its remote command as one line, its words joined by spaces.
-    payload = "\n".join([" ".join(carried), text]) if carried else text
-    spoken = "\n".join([without_paths(" ".join(carried)), text]) if carried else None
+    line = [" ".join(carried)] if carried else []
+    said = [*line, *beside]
+    payload = "\n".join([*said, text]) if said else text
+    spoken = "\n".join([without_paths("\n".join(said)), text]) if said else None
     if expands(host):
         return [Send(UNREAD, payload, unreadable, unknown or MACHINE_UNKNOWN, remedy=remedy, spoken=spoken, doubt=doubt)]
     # A command that names folders of areas on that machine is judged as sent into them; one that
     # names none, by the machine's own line.
     roots = remote_roots(send_scan) if tool == "ssh" else []
     corpus = corpus_module(send_scan) if roots else None
-    places = sorted({f"host:{host}:{p}" for p in ABS_PATH.findall(payload)
+    places = sorted({f"host:{host}:{p}" for p in ABS_PATH.findall("\n".join([*line, text]))
                      if corpus and corpus.remote_area(host, p, roots)}) or [f"host:{host}"]
     sends = [Send(place, payload, unreadable, unknown, remedy=remedy, spoken=spoken) for place in places]
     for jump in jump_hosts.of(options) if tool == "ssh" else []:       # the connection is made to each jump host too
@@ -2448,9 +2474,9 @@ def other_sends(command: str, cwd: str | CommandFolder, send_scan: Path, *, type
         args = words[1:]
         stdin = told_inputs.told(one, start, folder, typed=typed)
         if tool in ("scp", "rsync"):
-            out += copy_sends(tool, args, folder, send_scan, values)
+            out += copy_sends(tool, args, folder, send_scan, values, command)
         elif tool in ("ssh", "nc", "ncat", "netcat"):
-            told = shell_sends("ssh" if tool == "ssh" else "nc", args, stdin, folder, send_scan, values)
+            told = shell_sends("ssh" if tool == "ssh" else "nc", args, stdin, folder, send_scan, values, command)
             out += told
             if tool != "ssh" and told:
                 end = [destination_words.filled(word, values) for word in split_options(args, valued_letters("nc"))[1][:2]]
