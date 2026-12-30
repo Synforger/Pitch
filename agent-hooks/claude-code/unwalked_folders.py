@@ -10,24 +10,16 @@ at once, so what one writes is put beside what the others wrote since it read th
 
 from __future__ import annotations
 
-import contextlib
-import fcntl
 import json
-import os
 import sys
-import time
-from collections.abc import Iterator
 from pathlib import Path
 from typing import NamedTuple
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "_common"))
 import guard_places  # noqa: E402
+import kept_lists  # noqa: E402
 
 KEPT = guard_places.marks_folder() / "handed/unwalked.json"
-# How long a check waits for another to have written the list. Every call waits for its check, so past this it
-# writes without the lock.
-LOCK_WAIT_S = 0.2
-LOCK_ASK_S = 0.005      # between two tries at a lock another holds
 
 
 class Left(NamedTuple):
@@ -55,32 +47,12 @@ def keep(before: dict[Path, Left], after: dict[Path, Left]) -> None:
         return
     try:
         KEPT.parent.mkdir(parents=True, exist_ok=True)
-        with _locked():
+        with kept_lists.locked(KEPT):
             # an entry still as it was read is this walk's to answer for: kept only if it is in `after`
             kept = {folder: left for folder, left in load().items() if left != before.get(folder)}
             for folder, left in after.items():
                 other = kept.get(folder, left)
                 kept[folder] = Left(min(left.since, other.since), left.begun or other.begun)
-            draft = KEPT.with_name(f"{KEPT.name}.{os.getpid()}")
-            draft.write_text(json.dumps({str(folder): left for folder, left in kept.items()}, ensure_ascii=False),
-                             encoding="utf-8")
-            os.replace(draft, KEPT)
+            kept_lists.save(KEPT, {str(folder): left for folder, left in kept.items()})
     except OSError:
         return
-
-
-@contextlib.contextmanager
-def _locked() -> Iterator[None]:
-    """One check at a time reads and writes the list, for LOCK_WAIT_S at most. The lock is on a file of its own,
-    as session_state.py's is: the list is replaced by each write."""
-    until = time.monotonic() + LOCK_WAIT_S
-    with KEPT.with_name("unwalked.lock").open("a") as lock:
-        while True:
-            try:
-                fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-                break
-            except OSError:
-                if time.monotonic() > until:
-                    break
-                time.sleep(LOCK_ASK_S)
-        yield

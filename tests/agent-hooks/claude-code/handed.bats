@@ -170,6 +170,24 @@ setup() { handed_home; }
     [ "$(cat "${AREA_GUARD_STATE}/handed/held.json")" = "[]" ]
 }
 
+@test "handed: a file another check holds while this one looks stays held" {
+    python3 -c "open('${H}/out/big.log', 'w').write('x' * (9 * 1024 * 1024))"
+    python3 -c "open('${H}/out/other.log', 'w').write('x' * (9 * 1024 * 1024))"
+    after
+    passed
+    # this check has read a list of one file; another check, meanwhile, holds both
+    printf '["%s"]' "${H}/out/big.log" > "${AREA_GUARD_STATE}/handed/held.json"
+    ran s2 10000 make > "${BATS_TEST_TMPDIR}/other.json"
+    keep_start s1
+    keep_start s2 toolu_1 "$(($(date +%s) - 10))"
+    GUARD_CALL_SLACK_S=0 meanwhile handed held_files \
+        "GUARD_CALL_SLACK_S=1 python3 '${AFTER}' < '${BATS_TEST_TMPDIR}/other.json' > /dev/null" "$(ran s1 10 make)"
+    passed
+    GUARD_HANDED_SETTLE_S=0 GUARD_CALL_SLACK_S=0 after 10
+    reported
+    [[ "${output}" == *"out/other.log cannot be scanned"* && "${output}" == *"out/big.log cannot be scanned"* ]]
+}
+
 @test "handed: a file that arrived from outside is not judged until it changes" {
     command -v xattr >/dev/null || skip "no xattr on this system"
     local now; now="$(date +%s)"
