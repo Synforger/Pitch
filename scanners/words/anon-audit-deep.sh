@@ -232,8 +232,10 @@ dest_known_failed() { printf 'dest-known.py %s failed: nothing was judged\n' "$1
 # 共通 perl scanner (= 全 source で再利用)
 # NFKC で全角 / 互換文字を canonical 形に畳んでから照合する (= 半角 word list
 # を全角表記がすり抜けるのを防ぐ)。 (?i) で大小も畳む。
+# A scan that failed has judged nothing: it is counted as one hit (= 空の出力を clean と読まない)
 scan_perl() {
-    perl -CSD -MUnicode::Normalize -MEncode -ne 'BEGIN { my $pat = NFKC(decode_utf8($ENV{ANON_PATTERN})); $re = qr{(?i)$pat} } my $n = NFKC($_); if ($n =~ /$re/) { print "$&\n" }' 2>/dev/null | sort -u
+    perl -CSD -MUnicode::Normalize -MEncode -ne 'BEGIN { my $pat = NFKC(decode_utf8($ENV{ANON_PATTERN})); $re = qr{(?i)$pat} } my $n = NFKC($_); if ($n =~ /$re/) { print "$&\n" }' 2>/dev/null | sort -u \
+        || printf 'the word scan failed: nothing was judged\n'
 }
 
 # scan_lines — like scan_perl, but prints each matching line whole. Sources that cannot be cut

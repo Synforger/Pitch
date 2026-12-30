@@ -1196,3 +1196,39 @@ old_run() {
     [[ "${log}" == *"$(basename "${repo}"): FINDINGS"* ]]
     [ "$(grep -c "=== source 1/11" <<< "${log}")" -eq 1 ]
 }
+
+# --- anon-audit-deep.sh: a word scan of many lines ----------------------------
+
+# planted_range — a commit of 2,100 lines that hold listed words at the first and last line, on both sides of
+# the places the shares change hands (every 500 lines), in full width and in Japanese; sets base.
+planted_range() {
+    mk_repo synforger
+    base="$(git rev-parse HEAD)"
+    printf '%s\n' "${SENTINEL}" 'QZEDGE[0-9]+' '合成の目印語' > "${ANON_WORDS_FILE}"
+    python3 - <<'PY'
+planted = {0: "QZEDGE1", 498: "QZEDGE498", 499: "QZEDGE499", 500: "QZEDGE500", 501: "ＱＺＥＤＧＥ５０１",
+           999: "QZEDGE999", 1000: "QZEDGE1000", 1500: "ここは合成の目印語を含む", 2099: "XLEAKX7q3z"}
+with open("many.txt", "w", encoding="utf-8") as out:
+    for n in range(2100):
+        out.write(f"plain line {n} {planted.get(n, '')}\n")
+PY
+    git add many.txt
+    commit_bypassing_hooks "feat: many lines"
+}
+
+# audit_blob — the deep audit of the planted range; sets status, and blob to what source 2 reports.
+audit_blob() {
+    run bash "${GUARD_ROOT}/scanners/words/anon-audit-deep.sh" --range "${base}..HEAD"
+    blob="$(printf '%s\n' "${output}" | grep 'git history blob:')"
+}
+
+@test "deep audit: a word scan whose perl dies is a refusal, not clean" {
+    planted_range
+    mkdir -p "${BATS_TEST_TMPDIR}/bin"
+    printf '#!/bin/sh\nfor word in "$@"; do case "$word" in *%s*) exit 9 ;; esac; done\nexec "%s" "$@"\n' \
+        "'\$&'" "$(command -v perl)" > "${BATS_TEST_TMPDIR}/bin/perl"
+    chmod +x "${BATS_TEST_TMPDIR}/bin/perl"
+    PATH="${BATS_TEST_TMPDIR}/bin:${PATH}" audit_blob
+    [ "$status" -eq 1 ]
+    [[ "${output}" == *"the word scan failed: nothing was judged"* ]]
+}
