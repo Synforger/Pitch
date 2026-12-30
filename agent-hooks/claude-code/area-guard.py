@@ -8504,16 +8504,21 @@ def spells_send(line: str, depth: int = 0) -> bool:
     return spells_call(line, is_send, depth)
 
 
-def container_send(words: tuple[str, ...]) -> bool:
-    """Whether a `docker run`, `exec` or `compose run` call (or podman's) runs a send inside its container: the command
-    after the image is one (spells_send), or, where an option the table does not know leaves the image's place unknown,
-    the call spells a send anywhere (skip_variables.SENDING)."""
+def container_send(words: tuple[str, ...], here: str, line: str) -> bool:
+    """Whether a call that runs in a container, made in the folder `here` by `line`, runs a send there: the command
+    after the image of a `docker run`, `exec` or `compose run` (or podman's), the command of a service a compose call
+    starts (compose_files). Where an option the table does not know leaves the image's place unknown, a send spelled
+    anywhere in the call is one (skip_variables.SENDING)."""
+    import compose_files
+
     found = container_commands.inside(words)
-    if found is None:
-        return False
-    if found.readable:
-        return bool(found.words) and spells_send(shlex.join(found.words))
-    return bool(skip_variables.SENDING.search(shlex.join(found.words)))
+    if found is not None:
+        if not found.readable:
+            if skip_variables.SENDING.search(shlex.join(found.words)):
+                return True
+        elif found.words and spells_send(shlex.join(found.words)):
+            return True
+    return any(spells_send(text) for text in compose_files.command_lines(words, here, line))
 
 
 def made_or_contained_send(command: str, cwd: str, areas, depth: int, outermost: tuple[str, str],
@@ -8532,7 +8537,7 @@ def made_or_contained_send(command: str, cwd: str, areas, depth: int, outermost:
             for name, script in makefile_recipes.recipes_of(words, here):
                 if reason := bypass(script, here, areas, depth + 1, outermost, given, (*swapped, *made)):
                     return reason._replace(reason=f"{reason.reason}, in a recipe of {name}")
-        elif container_send(words):
+        elif container_send(words, here, spell_home(in_run_order(command))):
             return Refused(CONTAINER_SEND, operators=True)
     return None
 

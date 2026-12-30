@@ -1664,6 +1664,15 @@ step earlier, before each tool call, from the same `areas.txt`:
   Taking a repository's own `core.hooksPath` away (`--unset` in the repository's config) is not
   refused at all: it puts the repository back under the machine's hooks. The same unset in the
   global or system config, or in a file named with `--file`, is refused like any other change.
+- What the files of a container call run is held like the words of the call. A `docker compose up`, `run`, `create` or
+  `start` (and `docker-compose`) is read from the project's files (`-f`, else `compose.yaml`, `compose.yml`,
+  `docker-compose.yml` or `docker-compose.yaml` in the folder or above it, with the override file beside it): the
+  `entrypoint` and `command` of each service it starts, those it depends on too, with `extends` and `include` one file
+  deep, and `${X}` filled from what the line, `.env` or `--env-file` writes out, else from the default.
+  `environment` and `env_file` are not read, as no value that `docker run -e` or `--env-file` gives a container is. A
+  file that is missing, larger than 256 KiB or written in a form the reader does not know (a tag such as `!reset`, an
+  alias of an alias, a `\u` escape) passes as before. Not read: `COMPOSE_FILE`, and what `build`, `healthcheck` and
+  `post_start` of a service run.
 - On every machine, an agent's call that changes how the operator signs in is refused, and no yes of
   the operator's opens it (*A change an agent does not make*), as with switching the guards: a
   password, a PIN, a key, a token or a login (`credentials.py`). That is the machine's

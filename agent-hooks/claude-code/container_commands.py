@@ -1,5 +1,6 @@
-"""The command a `docker run` / `exec` call (podman and docker-compose too) runs inside a container, for the entry guard
-(`area-guard.py`, bypass): the words that stand after the image, the container or the service.
+"""What the words of a `docker` call (podman and docker-compose too) say it runs in a container, for the entry guard
+(`area-guard.py`, bypass): the words after the image, the container or the service of a `run` or `exec`, and what a call
+that starts compose services says of the files to read (compose_files.py).
 
 Judgement of the words of one call: it reads no file and asks no one. Where the image stands is told from the program
 table (programs/docker.toml: the options that take a value and the ones that take none), so a word that is the value
@@ -22,6 +23,19 @@ class Inside(NamedTuple):
 
     words: tuple[str, ...]
     readable: bool      # False: an option the table does not know stands before the image, `words` are all the call's
+
+
+class ComposeCall(NamedTuple):
+    """A compose call that starts services."""
+
+    subcommand: str
+    files: tuple[str, ...]              # the files `-f` names, in order
+    project_directory: str
+    env_files: tuple[str, ...]
+    profiles: tuple[str, ...]
+    operands: tuple[str, ...]           # the services named; of `run`, the service and then its command
+    entrypoint: tuple[str, ...] | None  # what `--entrypoint` names, None where it is not given
+    no_dependencies: bool
 
 
 def programs() -> frozenset[str]:
@@ -130,6 +144,62 @@ def inside(words: Sequence[str]) -> Inside | None:
     if takes_image and not entrypoint_given and at < len(words):
         command = with_image_program(words[at], command)
     return Inside((*entrypoint, *command), True)
+
+
+def _given(words: Sequence[str], at: int, valued: frozenset[str]) -> tuple[str, str]:
+    """(the option at `at` that takes a value, its value), or (the word, "") where it takes none."""
+    word = words[at]
+    after = words[at + 1] if at + 1 < len(words) else ""
+    if word.startswith("--"):
+        name, equals, value = word.partition("=")
+        return (name, value if equals else after) if name in valued else (name, "")
+    for place, letter in enumerate(word[1:], 2):
+        if f"-{letter}" in valued:
+            return f"-{letter}", word[place:] or after
+    return word, ""
+
+
+def compose_call(words: Sequence[str]) -> ComposeCall | None:
+    """The compose call `words` (its program first) when it starts services, else None."""
+    if not words or os.path.basename(words[0]) not in programs():
+        return None
+    subcommand = _subcommand(words)
+    if subcommand is None or not _is_compose(words, subcommand):
+        return None
+    name = words[subcommand.at]
+    if name not in _table("compose_subcommands"):
+        return None
+    run = name in _table("subcommands")
+    valued = _table("options_with_value" if run else "compose_options_with_value")
+    before = [_given(words, at, _table("global_options_with_value"))
+              for at in range(1, subcommand.at) if _is_option(words[at])]
+
+    def said(key: str) -> tuple[str, ...]:
+        return tuple(value for option, value in before if option in _table(key) and value)
+
+    operands: list[str] = []
+    entrypoint: tuple[str, ...] | None = None
+    no_dependencies = False
+    at = subcommand.at + 1
+    while at < len(words):
+        if words[at] == "--":
+            operands += words[at + 1:]
+            break
+        if _is_option(words[at]):
+            option, value = _given(words, at, valued)
+            if option in _table("entrypoint_options"):
+                entrypoint = tuple(_split(value))
+            no_dependencies = no_dependencies or option in _table("no_dependency_options")
+            at, _ = _skip_option(words, at, valued, _table("flag_options"))
+        elif run:           # the words after the service are its command
+            operands += words[at:]
+            break
+        else:
+            operands.append(words[at])
+            at += 1
+    directory = said("project_directory_options")
+    return ComposeCall(name, said("compose_file_options"), directory[-1] if directory else "", said("env_file_options"),
+                       said("profile_options"), tuple(operands), entrypoint, no_dependencies)
 
 
 def _split(text: str) -> list[str]:

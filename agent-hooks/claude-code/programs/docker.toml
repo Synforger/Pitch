@@ -49,6 +49,18 @@ image_subcommands = ["run"]
 image_programs = ["gh", "git"]
 compose_groups = ["compose"]
 
+# A `compose` call of `compose_subcommands` starts services, whose commands its files give (compose_files.py).
+# `compose_options_with_value` take the next word after `up`, `create` and `start`.
+compose_subcommands = ["create", "run", "start", "up"]
+compose_options_with_value = [
+  "--attach", "--exit-code-from", "--no-attach", "--pull", "--scale", "--timeout", "-t", "--wait-timeout",
+]
+compose_file_options = ["--file", "-f"]
+project_directory_options = ["--project-directory"]
+env_file_options = ["--env-file"]
+profile_options = ["--profile"]
+no_dependency_options = ["--no-deps"]
+
 [[changes_credential]]
 service = true
 global_options_with_value = ["--config", "--context", "--host", "-H", "-c"]

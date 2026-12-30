@@ -53,6 +53,14 @@ image_subcommands = ["run"]       # `container = true`: subcommands whose first 
 image_programs = ["git"]          # the programs an image is named after (`alpine/git`), each read as its entrypoint
 compose_groups = ["compose"]      # `container = true`: the words of `groups` after which the word is a service of compose,
 compose = true                    # and a program that is compose by itself (`docker-compose`)
+compose_subcommands = ["up"]      # `container = true`: subcommands of compose that start the services of its files
+                                  # (compose_files.py), and the options after them that take the next word
+compose_options_with_value = ["--scale"]
+compose_file_options = ["-f"]     # `container = true`: options of compose that name a file of the project,
+project_directory_options = ["--project-directory"]  # its folder,
+env_file_options = ["--env-file"]  # the file its variables are read from,
+profile_options = ["--profile"]   # a profile whose services start too,
+no_dependency_options = ["--no-deps"]  # and leave out the services another depends on
 words_taken = 1                   # `form = "leading"`: the words that stand before the command
 verb = "exec"                     # `form = "leading"`: the word before them
 in_this_shell = true              # what it runs, it runs in this shell (`exec`, `eval`, `source`)

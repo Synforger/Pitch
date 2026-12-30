@@ -195,3 +195,145 @@ spelled_makefiles() {
         passed || { echo "refused: ${command}: ${output}"; return 1; }
     done
 }
+
+# compose_stack — a project in `stack` whose services send through a command, an entrypoint, a block, a merge key, the
+# program their image is named after, or a service they depend on, beside services that send nothing.
+compose_stack() {
+    mkdir -p "${PERSONAL}/stack/sub" "${PERSONAL}/empty"
+    cat > "${PERSONAL}/stack/compose.yaml" <<'YAML'
+x-send: &send
+  command: git push origin main   # merged below
+
+services:
+  db:
+    image: postgres:16
+    ports: ["5432:5432", "${PORT:-5433}:5433"]
+    environment:
+      POSTGRES_PASSWORD: example
+      NOTE: 'it''s git push'
+    env_file: [db.env]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready"]
+  push:
+    <<: *send
+    image: img
+  list:
+    image: img
+    entrypoint:
+    - git
+    command: [push, origin, "main"]
+  shell:
+    image: img
+    command: >
+      sh -c "git add . &&
+      git commit -m x"
+  tools:
+    image: alpine/git:2.45
+    command: push
+    profiles: [tools]
+  web:
+    image: img
+    command: echo hi
+    depends_on:
+      - db
+  app:
+    image: img
+    depends_on:
+      push:
+        condition: service_started
+YAML
+}
+
+@test "compose: the entrypoint and command of the services a call starts are read" {
+    compose_stack
+    local command
+    for command in "docker compose up" "docker compose up -d push" "docker-compose create list" \
+                   "docker compose start shell" "docker compose run --rm tools" "docker compose up app" \
+                   "docker compose --profile tools up -d tools" "docker compose up --timeout 5 list"; do
+        bash_in "${PERSONAL}/stack" "${command}"
+        denied "git hooks do not reach" || { echo "not refused: ${command}"; return 1; }
+    done
+}
+
+@test "compose: a call that starts no sending service passes, and one that only reads" {
+    compose_stack
+    local command
+    for command in "docker compose up -d db" "docker compose up web" "docker compose up --no-deps app" \
+                   "docker compose run --rm push echo hi" "docker compose ps" "docker compose config" \
+                   "docker compose logs push" "docker compose build" "docker compose -f missing.yaml up"; do
+        bash_in "${PERSONAL}/stack" "${command}"
+        passed || { echo "refused: ${command}: ${output}"; return 1; }
+    done
+    bash_in "${PERSONAL}/empty" "docker compose up"
+    passed
+}
+
+# compose_files_chosen — projects that tell which files a call reads.
+compose_files_chosen() {
+    local send='services:\n  a:\n    image: img\n    command: git push\n'
+    local quiet='services:\n  a:\n    image: img\n    command: echo hi\n'
+    mkdir -p "${PERSONAL}/legacy" "${PERSONAL}/over" "${PERSONAL}/under" "${PERSONAL}/order" "${PERSONAL}/legacy/sub"
+    printf "${send}" > "${PERSONAL}/legacy/docker-compose.yml"
+    printf "${quiet}" > "${PERSONAL}/over/compose.yaml"
+    printf "${send}" > "${PERSONAL}/over/compose.override.yaml"
+    printf "${send}" > "${PERSONAL}/under/compose.yaml"
+    printf "${quiet}" > "${PERSONAL}/under/compose.override.yaml"
+    printf "${quiet}" > "${PERSONAL}/order/compose.yaml"
+    printf "${send}" > "${PERSONAL}/order/docker-compose.yml"
+}
+
+@test "compose: the files -f names, else the default names from this folder up, with an override" {
+    compose_files_chosen
+    local command
+    for command in "docker compose -f legacy/docker-compose.yml up" "cd legacy/sub && docker compose up" \
+                   "cd over && docker compose up" "docker compose -f order/compose.yaml -f over/compose.override.yaml up" \
+                   "docker compose --project-directory legacy up" "docker-compose --file=legacy/docker-compose.yml run a"; do
+        bash_in "${PERSONAL}" "${command}"
+        denied "git hooks do not reach" || { echo "not refused: ${command}"; return 1; }
+    done
+    for command in "cd under && docker compose up" "cd order && docker compose up" \
+                   "docker compose -f legacy/docker-compose.yml -f over/compose.yaml up"; do
+        bash_in "${PERSONAL}" "${command}"
+        passed || { echo "refused: ${command}: ${output}"; return 1; }
+    done
+}
+
+# compose_filled — files whose commands come from a variable, another service or another file.
+compose_filled() {
+    mkdir -p "${PERSONAL}/fill/parts" "${PERSONAL}/dotenv"
+    printf 'services:\n  a:\n    command: ${VCS:-git} push\n' > "${PERSONAL}/fill/default.yaml"
+    printf 'services:\n  a:\n    command: sh -c "$VCS push $$HOME"\n' > "${PERSONAL}/fill/named.yaml"
+    printf 'services:\n  a:\n    command: $VCS push\n' > "${PERSONAL}/dotenv/compose.yaml"
+    printf '# tools\nexport VCS="git"\n' > "${PERSONAL}/dotenv/.env"
+    printf 'services:\n  a:\n    extends: b\n  b:\n    command: git push\n' > "${PERSONAL}/fill/same.yaml"
+    printf 'services:\n  a:\n    extends:\n      file: parts/base.yaml\n      service: b\n' > "${PERSONAL}/fill/other.yaml"
+    printf 'include:\n  - parts/base.yaml\n' > "${PERSONAL}/fill/include.yaml"
+    printf 'services:\n  b:\n    command: git push\n' > "${PERSONAL}/fill/parts/base.yaml"
+    printf 'include:\n  - ../dotenv/compose.yaml\n' > "${PERSONAL}/fill/outside.yaml"
+    printf 'services:\n  a:\n    command: !reset git push\n' > "${PERSONAL}/fill/tagged.yaml"
+    { printf 'services:\n  a:\n    command: git push\n'; head -c 270000 /dev/zero | tr '\0' '#'; } > "${PERSONAL}/fill/large.yaml"
+}
+
+@test "compose: a variable written out, extends and include one file deep are read" {
+    compose_filled
+    local command
+    for command in "docker compose -f fill/default.yaml up" "VCS=git docker compose -f fill/named.yaml up" \
+                   "export VCS=git; docker compose -f fill/named.yaml run a" "cd dotenv && docker compose up" \
+                   "docker compose -f fill/same.yaml up a" "docker compose -f fill/other.yaml up" \
+                   "docker compose -f fill/include.yaml up"; do
+        bash_in "${PERSONAL}" "${command}"
+        denied "git hooks do not reach" || { echo "not refused: ${command}"; return 1; }
+    done
+}
+
+@test "compose: a variable not written out, a file outside the folder and a file that cannot be read pass" {
+    compose_filled
+    local command
+    for command in "docker compose -f fill/named.yaml up" "VCS=echo docker compose -f fill/default.yaml up" \
+                   "docker compose -f fill/outside.yaml up" "docker compose -f fill/tagged.yaml up" \
+                   "docker compose -f fill/large.yaml up" "docker compose -f - up" \
+                   "docker run -e CMD='git push' img sh -c '\$CMD'"; do
+        bash_in "${PERSONAL}" "${command}"
+        passed || { echo "refused: ${command}: ${output}"; return 1; }
+    done
+}
