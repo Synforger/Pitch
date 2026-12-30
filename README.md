@@ -2880,6 +2880,9 @@ session read (`scanners/destinations/send-scan.py`, which any other entry point 
   machine a line names those are refused, with the advice to send on a line of its own. Where nothing is refused, the
   functions at the line's head (above) judge what a bash among them sends as it runs; what those do not reach is
   listed there.
+  A key written as who signs in at a machine (`-l`, `user@`, `-o User=`, a jump's) or in the path a `scp` or `rsync`
+  lands at is looked for too, and only a key: neither is held to a word list. Not read: the login and path of a copy
+  taken from another machine (`scp <user>@h:<path> .`).
 - **Where a file is looked for**: a relative file name, in `curl` and in every command below, is looked for in
   every folder the command may stand in: the folder the line starts in, and the folder of each `cd` and
   `pushd` written before it (`_common/command_folder.py`). A `cd` in a subshell, a pipeline, the

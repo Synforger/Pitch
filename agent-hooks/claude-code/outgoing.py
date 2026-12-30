@@ -543,7 +543,7 @@ class Send(NamedTuple):
     # What names who signs in at a machine and where a copy lands there: it reaches the machine and is looked at for a
     # key only, as a login's name is no text to hold to a word list.
     addressed: str = ""
-    keys_only: bool = False              # nothing else goes: a bare login, or a copy from another machine
+    keys_only: bool = False              # nothing else goes: a bare login
 
 
 @functools.lru_cache(maxsize=None)
@@ -1740,9 +1740,8 @@ def copy_sends(tool: str, words: list[str], folder: CommandFolder, send_scan: Pa
     signs_in = signed_in_as(ssh_options, ("-J",) if tool == "scp" else ("-l", "-J") if ssh_options is not options else ())
     addressed = "\n".join([*named, *signs_in])
     if not unknown_machine and (host := remote_host(paths[-1])) is None:
-        sources = dict.fromkeys(filter(None, map(remote_host, paths[:-1]))) if beside or addressed else ()
-        return [Send(f"host:{source}", "\n".join(beside), [], untold, addressed=addressed, keys_only=not beside)
-                for source in sources]
+        sources = dict.fromkeys(filter(None, map(remote_host, paths[:-1]))) if beside else ()
+        return [Send(f"host:{source}", "\n".join(beside), [], untold, addressed=addressed) for source in sources]
     texts, unreadable, unknown = [], [], None
     local = [source for source in paths[:-1] if remote_host(source) is None]
     for source in local:

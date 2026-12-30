@@ -203,7 +203,7 @@ as_typed() {
     local host
     for host in demo other; do
         each denied fresh "ssh -l ${KEY} ${host} true" "ssh ${KEY}@${host} true" "ssh ${KEY}@${host}" \
-            "scp a.cpp ${host}:/tmp/${KEY}" "rsync a.cpp ${host}:/tmp/${KEY}" "scp ${host}:/tmp/${KEY} got"
+            "scp a.cpp ${host}:/tmp/${KEY}" "rsync a.cpp ${host}:/tmp/${KEY}"
     done
 }
 
