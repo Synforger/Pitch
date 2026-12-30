@@ -1549,8 +1549,9 @@ step earlier, before each tool call, from the same `areas.txt`:
   a command hands the variable to (`GUARD_X=1 python3 push.py`, `env GUARD_X=1 bash push.sh`: a send the code runs is read with
   the variable in front of it, and code of another language that spells a send is refused; `make push GUARD_X=1` hands it
   to the recipes of the makefile `make` reads, which are read the same way, with those of the files it `include`s, and
-  once more with each variable given a literal value there or by the call (`GIT = git`, `make GIT=git`) put in; a value
-  `$(shell …)` or a function makes is not read); not
+  once more with each variable given a literal value there, by the call or in front of it (`GIT = git`, `make GIT=git`,
+  `GIT=git make`) put in, and with the variables the makefile `export`s set ahead of them; a value `$(shell …)` or a
+  function makes is not read); not
   spelled in a sentence a command only carries: a commit message, a pull request's text, an `echo`),
   `git -c core.hooksPath=…`, a variable that swaps the git or the program it connects with
   (`PATH`, `GIT_SSH_COMMAND`, `GIT_SSH`, `GIT_SSH_VARIANT`, `GIT_EXEC_PATH`, `GIT_PROXY_COMMAND`, `GIT_SSL_NO_VERIFY`,

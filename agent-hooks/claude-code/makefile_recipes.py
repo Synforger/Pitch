@@ -7,12 +7,13 @@ folder the call runs in. The target is not solved: every recipe line of the file
 
 `include`, `-include` and `sinclude` are followed to a file named as written, or to the files a pattern names in the
 folder the call runs in. A variable given a literal value, by the makefile, a file it includes or a word of the call
-(`make GIT=git`), is put where the recipes name it: they are read once as written and once with those values. Where a
-branch (`ifdef`) sets a variable again, each of its values is read.
+(`make GIT=git`) or a variable set in front of it (`GIT=git make`), is put where the recipes name it: they are read once
+as written and once with those values. Where a branch (`ifdef`) sets a variable again, each of its values is read. A
+variable the makefile exports is read once more as `export`ed ahead of the recipes.
 
 Not read: a variable whose value `$(shell ...)`, `!=` or another function makes, a substitution (`$(X:.c=.o)`), a name
-made of another variable (`$($(X))`), `define`, a variable of one target, one the environment gives, the folders of `-I`
-and MAKEFILES, a pattern with a folder of its own (`mk/*.mk`), and pattern rules.
+made of another variable (`$($(X))`), `define`, a variable of one target, one the environment held before the line, the
+folders of `-I` and MAKEFILES, a pattern with a folder of its own (`mk/*.mk`), and pattern rules.
 """
 
 from __future__ import annotations
@@ -21,6 +22,7 @@ import glob
 import itertools
 import os
 import re
+import shlex
 from collections.abc import Sequence
 from pathlib import Path
 
@@ -222,7 +224,7 @@ def _read(path: Path) -> str | None:
 
 
 def _load(path: Path, here: str, variables: Variables, given: frozenset[str], texts: list[tuple[str, str]],
-          seen: set[Path]) -> None:
+          seen: set[Path], exported: set[str], assigned: set[str]) -> None:
     """Add a makefile and, in the order it includes them, the files it includes to `texts` as (name, text), and the
     variables they set to `variables`."""
     text = _read(path)
@@ -245,8 +247,16 @@ def _load(path: Path, here: str, variables: Variables, given: frozenset[str], te
             for named in COMMENT.sub("", found.group(1)).split():
                 for reading in _readings(named, variables):
                     for included in _included(reading, here):
-                        _load(included, here, variables, given, texts, seen)
+                        _load(included, here, variables, given, texts, seen, exported, assigned)
         else:
+            if found := EXPORTS.match(line):
+                rest = found.group(1) or ""
+                one = ASSIGNMENT.match(rest)
+                exported.update([one.group(1)] if one else COMMENT.sub("", rest).split() or ["*"])
+            elif line.startswith(".EXPORT_ALL_VARIABLES"):
+                exported.add("*")
+            if found := ASSIGNMENT.match(line):
+                assigned.add(found.group(1))
             _assign(line, variables, given, depth > 0)
 
 def _filled(script: str, variables: Variables) -> str:
@@ -263,19 +273,38 @@ def _filled(script: str, variables: Variables) -> str:
     return "\n".join(lines)
 
 
-def recipes_of(words: Sequence[str], here: str) -> list[tuple[str, str]]:
+def _exports(variables: Variables, exported: set[str], assigned: set[str]) -> str:
+    """The `export` lines for the variables the makefile sets and exports (`*`: all it sets), one for each value."""
+    names = assigned if "*" in exported else assigned & exported
+    return "".join(f"export {name}={shlex.quote(value)}\n" for name in sorted(names) if name.isidentifier()
+                   for value in (_readings(f"$({name})", variables) if name in variables else [""]))
+
+
+def _set_around(line: str) -> Variables:
+    """The variables the line sets, which its `make` may get in its environment."""
+    from calls import shell_assignments
+
+    return {name: (value,) for step in shell_assignments.steps(line) if step.kind == "set" and not step.removes
+            for name, equals, value in [step.word.partition("=")] if equals}
+
+
+def recipes_of(words: Sequence[str], here: str, line: str) -> list[tuple[str, str]]:
     """(the makefile's name, its recipes as a script) for each makefile a `make` call reads whose recipes hold a line,
     the files it includes among them; a file that cannot be read is left out. A file whose recipes name variables with
-    known values comes a second time with them put in."""
+    known values comes a second time with them put in, and, where the makefile exports variables, once more with them
+    ahead of it. `line` is the command line that makes the call."""
     given: Variables = {}
     for word in words[1:]:
         if found := ASSIGNMENT.match(word):
             given[found.group(1)] = (found.group(3),)
-    variables = dict(given)
+    variables = {**_set_around(line), **given}
+    exported: set[str] = set()
+    assigned: set[str] = set()
     texts: list[tuple[str, str]] = []
     seen: set[Path] = set()
     for path in makefiles(words, here):
-        _load(path, here, variables, frozenset(given), texts, seen)
+        _load(path, here, variables, frozenset(given), texts, seen, exported, assigned)
+    ahead = _exports(variables, exported, assigned)
     found_scripts: list[tuple[str, str]] = []
     for name, text in texts:
         script = recipe_script(text)
@@ -285,4 +314,6 @@ def recipes_of(words: Sequence[str], here: str) -> list[tuple[str, str]]:
         filled = _filled(script, variables)
         if filled != script:
             found_scripts.append((name, filled))
+        if ahead:
+            found_scripts.append((name, ahead + filled))
     return found_scripts

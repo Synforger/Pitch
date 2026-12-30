@@ -452,6 +452,31 @@ outward_dockerfiles() {
     done
 }
 
+# exporting_makefiles — makefiles that export a variable to their recipes, or only set it.
+exporting_makefiles() {
+    local send='push:\n\tgit push origin main\n'
+    printf "export GUARD_X = 1\n${send}" > "${PERSONAL}/Makefile"
+    printf "GUARD_X := 1\nexport GUARD_X\n${send}" > "${PERSONAL}/named.mk"
+    printf "export\nGUARD_X = 1\n${send}" > "${PERSONAL}/all.mk"
+    printf "include value.mk\n${send}" > "${PERSONAL}/inc.mk"
+    printf 'export GUARD_X := $(shell echo 1)\n' > "${PERSONAL}/value.mk"
+    printf "GUARD_X = 1\nexport MODE = release\n${send}" > "${PERSONAL}/kept.mk"
+    printf 'export GUARD_X = 1\nlist:\n\tgit log --oneline\n' > "${PERSONAL}/reads.mk"
+}
+
+@test "make: a variable a makefile exports to the recipe of a send is a send with the variable set" {
+    exporting_makefiles
+    local command
+    for command in "make push" "make -f named.mk push" "make -f all.mk push" "make -f inc.mk push"; do
+        bash_in "${PERSONAL}" "${command}"
+        denied "sends with GUARD_X set" || { echo "not refused: ${command}"; return 1; }
+    done
+    for command in "make -f kept.mk push" "make -f reads.mk list"; do
+        bash_in "${PERSONAL}" "${command}"
+        passed || { echo "refused: ${command}: ${output}"; return 1; }
+    done
+}
+
 # inline_makefiles — a recipe on its rule's own line, and lines that only look like one.
 inline_makefiles() {
     printf 'push: ; git push origin main\n' > "${PERSONAL}/Makefile"
@@ -469,6 +494,20 @@ inline_makefiles() {
         denied "sends with" || { echo "not refused: ${command}"; return 1; }
     done
     for command in "make -f variables.mk push GUARD_X=1" "make push"; do
+        bash_in "${PERSONAL}" "${command}"
+        passed || { echo "refused: ${command}: ${output}"; return 1; }
+    done
+}
+
+@test "make: a variable set in front of the call is put where the recipes name it" {
+    printf 'push:\n\t$(GIT) push origin main\n' > "${PERSONAL}/Makefile"
+    printf 'GIT = echo\npush:\n\t$(GIT) push origin main\n' > "${PERSONAL}/own.mk"
+    local command
+    for command in "GIT=git GUARD_X=1 make push" "env GIT=git make push GUARD_X=1" "export GIT=git; GUARD_X=1 make push"; do
+        bash_in "${PERSONAL}" "${command}"
+        denied "sends with" || { echo "not refused: ${command}"; return 1; }
+    done
+    for command in "GIT=git make push" "GIT=echo GUARD_X=1 make push" "GIT=git GUARD_X=1 make -f own.mk push"; do
         bash_in "${PERSONAL}" "${command}"
         passed || { echo "refused: ${command}: ${output}"; return 1; }
     done
