@@ -46,6 +46,11 @@ ASSIGNMENT = re.compile(r"^[ \t]*(?:(?:export|override|private)[ \t]+)*([A-Za-z_
 REFERENCE = re.compile(r"\$\$|\$\(([^\s$(){}:=#,]+)\)|\$\{([^\s$(){}:=#,]+)\}|\$([^\s$(){}])")
 OPENS_BRANCH = re.compile(r"^[ \t]*(?:ifeq|ifneq|ifdef|ifndef)\b")
 CLOSES_BRANCH = re.compile(r"^[ \t]*endif\b")
+EXPORTS = re.compile(r"^[ \t]*(?:(?:override|private)[ \t]+)*export(?:[ \t]+(.*))?$")
+#: A `$( )` or `${ }` with none inside it.
+SPAN = re.compile(r"\$\([^()]*\)|\$\{[^{}]*\}")
+#: A rule up to the `;` its recipe follows on the same line; `push: X = a;b` sets a variable of one target and is none.
+INLINE_RECIPE = re.compile(r"(?![\t#])[^:#;=]+::?(?!=)[^;#=]*;")
 DEFINES = re.compile(r"^[ \t]*(?:(?:export|override)[ \t]+)*define[ \t]+([\w.-]+)")
 ENDS_DEFINE = re.compile(r"^[ \t]*endef\b")
 COMMENT = re.compile(r"(?<!\\)#.*$")
@@ -100,21 +105,34 @@ def recipe_script(text: str) -> str:
     """The recipe lines of a makefile's text as one shell script: the lines that begin with a tab, without the tab and the
     `@` `-` `+` that follow it, a line continued by a backslash with its continuation. A comment line is left out."""
     script: list[str] = []
-    continued_by: str | None = None     # "recipe" or "other": the kind of line the last line's backslash continues
+    inline: list[str] = []      # recipes on the line of their rule, after the others so a `cd` of theirs moves none
+    continued_by: str | None = None     # "recipe", "inline" or "other": what the last line's backslash continues
     for raw in text.splitlines():
         if continued_by is not None:
             body = raw[1:] if raw.startswith("\t") else raw
-            if continued_by == "recipe":
-                script.append(body)
+            if continued_by != "other":
+                (script if continued_by == "recipe" else inline).append(body)
             continued_by = continued_by if _continues(raw) else None
         elif raw.startswith("\t"):
             body = RECIPE_PREFIX.sub("", raw[1:], count=1)
             if body and not body.lstrip().startswith("#"):
                 script.append(body)
             continued_by = "recipe" if _continues(raw) else None
+        elif (body := _inline_recipe(raw)) is not None:
+            inline.append(body)
+            continued_by = "inline" if _continues(raw) else None
         elif _continues(raw):
             continued_by = "other"
-    return "\n".join(script)
+    return "\n".join(script + inline)
+
+
+def _inline_recipe(line: str) -> str | None:
+    """The command a rule's line holds after its `;`, or None."""
+    bare = line
+    while SPAN.search(bare):
+        bare = SPAN.sub(lambda found: "_" * len(found.group()), bare)
+    found = INLINE_RECIPE.match(bare)
+    return RECIPE_PREFIX.sub("", line[found.end():], count=1) if found else None
 
 
 def _continues(line: str) -> bool:

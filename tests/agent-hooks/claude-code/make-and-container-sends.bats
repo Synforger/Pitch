@@ -451,3 +451,25 @@ outward_dockerfiles() {
         denied "git hooks do not reach" || { echo "not refused: ${command}"; return 1; }
     done
 }
+
+# inline_makefiles — a recipe on its rule's own line, and lines that only look like one.
+inline_makefiles() {
+    printf 'push: ; git push origin main\n' > "${PERSONAL}/Makefile"
+    printf 'all: push\npush: $(DEPS:.c=.o) ; @git push\n' > "${PERSONAL}/deps.mk"
+    printf 'push: ; git add . && \\\n\tgit push\n' > "${PERSONAL}/long.mk"
+    printf 'push: GIT = a ; git push\npush: export X := 1;git push\nX = a: ; git push\n# push: ; git push\npush: ; echo git push\n' \
+        > "${PERSONAL}/variables.mk"
+}
+
+@test "make: a recipe on the line of its rule is read, and a variable of one target is no recipe" {
+    inline_makefiles
+    local command
+    for command in "make push GUARD_X=1" "GUARD_X=1 make -f deps.mk push" "make -f long.mk push GUARD_X=1"; do
+        bash_in "${PERSONAL}" "${command}"
+        denied "sends with" || { echo "not refused: ${command}"; return 1; }
+    done
+    for command in "make -f variables.mk push GUARD_X=1" "make push"; do
+        bash_in "${PERSONAL}" "${command}"
+        passed || { echo "refused: ${command}: ${output}"; return 1; }
+    done
+}
