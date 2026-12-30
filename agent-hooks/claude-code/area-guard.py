@@ -2764,6 +2764,18 @@ def _run_together(args: list[str], valued: frozenset[str],
     return options, operands
 
 
+def archive_beside(tool: str, args: list[str]) -> tuple[list[str], list[str]]:
+    """(what a call of an archive program writes besides the archive, the command lines it runs), from the values of
+    the options its row lists (`also_written`, `command_options`): zip's log file, the folder it builds the archive
+    in and the command it tests one with."""
+    also, commands = (registry.words_of(tool, "archive", key) for key in ("also_written", "command_options"))
+    if not also and not commands:
+        return [], []
+    options, _ = _run_together(args, registry.words_of(tool, "archive", "options_with_value"),
+                               registry.words_of(tool, "archive", "two_letter_options"))
+    return tuple([value for name, value in options if name in names and value] for names in (also, commands))
+
+
 def archive_use(tool: str, args: list[str]) -> ArchiveUse:
     """What a call of an archive program (the table's `archive` rows: tar, zip, unzip) does, told in this one place.
     tar's mode is a letter or a long option (`write_modes`: `-c`, `-r`, `-u`, `--create`, ...; `unpack_modes`:
@@ -3290,9 +3302,12 @@ def _names_read(command: str, cwd: str, depth: int, *, deployed_code: bool, dist
                 written.extend((p, here) for p in paths if path_checks.is_file(Path(real(p, here)), untold=True))
             elif tool == "dd":
                 written.extend((a[3:], here) for a in args if a.startswith("of="))
-            written.extend((value, here) for value in [*output_options(tool, args), *downloaded(tool, args)])
+            beside, commands_run = archive_beside(tool, args)
+            written.extend((value, here) for value in [*output_options(tool, args), *downloaded(tool, args), *beside])
             for handed_text in code_options.code_words(tool, args):
                 run(tool, handed_text.text, here)
+            for command_line in commands_run:
+                run("sh", command_line, here)
             if stdin is not None:
                 run(tool, stdin, here)
             if depth < NESTED:

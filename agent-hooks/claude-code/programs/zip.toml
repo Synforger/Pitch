@@ -30,6 +30,9 @@ test_companions = [
   "--encrypt", "--from-date", "--junk-paths", "--no-dir-entries", "--password", "--quiet", "--recurse-paths",
   "--recurse-patterns", "--show-files", "--suffixes", "--symlinks", "--temp-path", "--verbose", "-sf",
 ]
+# What a call writes besides the archive (the folder it builds it in, its log), and the command it tests one with.
+also_written = ["-b", "--logfile-path", "--temp-path", "-lf"]
+command_options = ["-TT", "--unzip-command"]
 # Options run together are read letter by letter, up to one that takes a value (`-rP word a.zip`): these are the
 # ones spelled with two characters, so that `-db` is not read as `-d` and `-b`.
 two_letter_options = [

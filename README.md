@@ -1351,7 +1351,8 @@ step earlier, before each tool call, from the same `areas.txt`:
   `--delete`, with or without a dash: `cf`, `czf`; its `-f` / `--file`) and the one `zip` names first (every call of
   it but `-sf`, and `-T` on an archive named alone with no option that writes it: `-f`, `-u`, `-z`, `-@`, `--out` and
   any option the table does not list beside the test make it a write; options run together are read letter by
-  letter, so that the value in `zip -rP word a.zip` is no archive), the folder `tar -x` and `unzip` open an archive into (`tar -t` reads, and so does `unzip`
+  letter, so that the value in `zip -rP word a.zip` is no archive; the log `-lf` names and the folder `-b` builds
+  the archive in are written too, and the command of `-TT` is read as one), the folder `tar -x` and `unzip` open an archive into (`tar -t` reads, and so does `unzip`
   with an option that only lists, tests or prints: `-l`, `-v`, `-t`, `-p`, `-c`, `-z`, `-Z` with its `-Z1` and `-Z2`;
   a letter in the value of `-d` or `-P` written in the same word is no such option), the file an option names as output: `--output`,
   `--output-file`, `--log-file` and the like for any program, and the short ones of a

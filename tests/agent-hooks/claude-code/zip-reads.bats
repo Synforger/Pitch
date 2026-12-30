@@ -170,6 +170,15 @@ each_code() {
         "cd ${CASE} && zip -qO new.zip ${TOOL}/here.zip" "cd ${CASE} && zip ${TOOL}/here.zip -Onew.zip"
 }
 
+@test "zip reads: the log zip writes, the folder it builds in and the command it tests with are judged too" {
+    each_command denied \
+        "cd ${CASE} && zip -lf ${TOOL}/log.txt x.zip memo.md" "cd ${CASE} && zip -qlf ${TOOL}/log.txt x.zip memo.md" \
+        "cd ${CASE} && zip --logfile-path ${TOOL}/log.txt x.zip memo.md" "cd ${CASE} && zip -b ${TOOL} x.zip memo.md" \
+        "cd ${CASE} && zip -qb ${TOOL} x.zip memo.md" "cd ${CASE} && zip -T -TT 'touch ${TOOL}/new.txt' x.zip"
+    each_command passed "cd ${CASE} && zip -lf log.txt x.zip memo.md" "cd ${CASE} && zip -qb /tmp x.zip memo.md" \
+        "cd ${CASE} && zip -T -TT 'unzip -tqq' x.zip"
+}
+
 @test "zip reads: XML read out of what a zip holds is no write, and a path taken from it still is one" {
     each_code passed \
         $'import zipfile\nimport xml.etree.ElementTree as ET\nz = zipfile.ZipFile("here.zip")\nfor n in z.namelist():\n    ET.fromstring(z.read(n))' \
