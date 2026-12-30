@@ -143,6 +143,61 @@ each_held() {
         "rclone check body.txt declared:x --transfers 4"
 }
 
+# A place the line does not tell may be a bucket: what goes is scanned as for a place no line names.
+@test "exit: a copy whose place is a variable the line does not tell is scanned" {
+    unnamed send_command 'aws s3 cp body.txt "$UNKNOWN"'
+    unnamed send_command 'gsutil cp body.txt "$B"'
+    unnamed send_command 'rclone copy body.txt "$R" --transfers 4'
+}
+
+@test "exit: a copy whose place is a variable takes no key, however the variable is written" {
+    local line
+    for line in 'aws s3 cp body.txt "${B}/x" --profile work' 'gcloud storage cp body.txt "$(cat where)"' \
+        'rclone copy --header "X: y" body.txt "$R"' 'rclone rcat "$R" < body.txt' 'cat body.txt | aws s3 cp - "$B"'; do
+        refused fresh "${KEY}" send_command "${line}"
+        goes fresh "${PLAIN}" send_command "${line}"
+    done
+}
+
+@test "exit: a copy from a bucket to a place in a variable, and one of files in variables, goes" {
+    printf '%s\n' "${KEY}" > "${REPO}/body.txt"
+    each passed read \
+        'aws s3 cp s3://declared-bucket/x "$OUT"' \
+        'aws s3 cp s3://declared-bucket/x body.txt --profile "$P"' \
+        'rclone copy declared:x "$OUT"' \
+        'aws s3 cp "$SRC" "$DST"'
+}
+
+# `aws s3api` hands a file over as the value of an option, not as a path of a copy.
+@test "exit: aws s3api takes no case content in the body of an object" {
+    held send_command "aws s3api put-object --bucket declared-bucket --key k --body body.txt"
+    held send_command "aws --profile work s3api put-object --bucket=declared-bucket --key k --body=body.txt"
+}
+
+@test "exit: every aws s3api command that uploads a file takes no key in it" {
+    local line
+    for line in \
+        'aws s3api upload-part --bucket declared-bucket --key k --part-number 1 --upload-id u --body body.txt' \
+        'aws s3api put-object-annotation --bucket declared-bucket --key k --annotation-name n --annotation-payload body.txt' \
+        'aws s3api write-get-object-response --request-route r --request-token t --body=body.txt' \
+        'B=declared-bucket; aws s3api put-object --bucket "$B" --key k --body body.txt' \
+        'aws s3api put-object --bucket "$UNKNOWN" --key k --body body.txt'; do
+        refused fresh "${KEY}" send_command "${line}"
+        goes fresh "${PLAIN}" send_command "${line}"
+    done
+}
+
+@test "exit: aws s3api puts an object in a bucket the line does not tell as one in a place no line names" {
+    unnamed send_command 'aws s3api put-object --bucket "$UNKNOWN" --key k --body body.txt'
+}
+
+@test "exit: an aws s3api command that uploads no file goes" {
+    printf '%s\n' "${KEY}" > "${REPO}/body.txt"
+    each passed read \
+        "aws s3api get-object --bucket declared-bucket --key k body.txt" \
+        "aws s3api head-object --bucket declared-bucket --key body.txt"
+}
+
 @test "exit: tmux types no case content into a session a line names" {
     held send_command "tmux -L exit-probe send-keys -t declared '{t}' Enter";
 }

@@ -5,6 +5,19 @@ names = ["aws"]
 service = true
 global_options_with_value = ["--profile", "--region"]
 
+# The `s3api` commands that upload a file, by the option that names it: a streaming blob of the AWS CLI reference is
+# the path of a file (outgoing.py object_sends). `copies`: the row reads a copy to a bucket, and does not put the
+# program among those a line that cannot be split is refused for.
+[[sends]]
+copies = true
+subcommands = ["put-object", "upload-part", "write-get-object-response"]
+file_body_options = ["--body"]
+
+[[sends]]
+copies = true
+subcommands = ["put-object-annotation"]
+file_body_options = ["--annotation-payload"]
+
 # `s3 cp --recursive`, `s3 mv --recursive` and `s3 sync` send what the symlinks of a folder lead to.
 [[walks]]
 operand = "all_but_last"
