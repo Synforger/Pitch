@@ -9358,6 +9358,13 @@ def deny(reason: str) -> None:
         "permissionDecisionReason": " ".join([reason, *HINTS])}}, ensure_ascii=False))
 
 
+def hint_to_wrap(command: str, refused: Callable[[str], object]) -> None:
+    """End the refusal of a command with how to wrap its substitutions, where that ends what `refused` judges and no
+    word of the command may run text."""
+    if not MAY_RUN_TEXT.search(command):
+        HINTS.extend(refusal_hints.for_unquoted_substitution(command, refused))
+
+
 def placed(session: str, stop: str, command: str, cwd: str, *about: object) -> str:
     """The `(from <file>:<line>: <text>)` a refusal already decided ends with: where the code or the command line
     met it (hit_places), or "". Nothing that goes wrong here may take the refusal away."""
@@ -9573,6 +9580,7 @@ def main() -> int:
                  f"held to where it goes: write the remote or the URL out (`git push origin <branch>`), or set the "
                  f"variable to it earlier in the same command (`R=origin; git push $R <branch>`)")
             return 0
+        hint_to_wrap(args["command"], lambda to: send_places(to, cwd)[1] or started_claude(to, cwd))
         deny(f"area-guard: this command sends from a folder only known as it runs ({unread[0]}): write the "
              f"folder out (`cd /path/to/repo && git ...` or `git -C /path/to/repo ...`), or set the variable "
              f"to it earlier in the same command (`W=/path/to/repo; cd $W`)")
@@ -9612,8 +9620,7 @@ def main() -> int:
     # A Claude Code session of the agent's own has hooks, settings and an environment of its own, and a
     # settings file it writes can switch the hooks off: neither is the agent's to make, with or without areas.
     if tool == "Bash" and (started := started_claude(args.get("command", ""), cwd)):
-        if not MAY_RUN_TEXT.search(args["command"]):
-            HINTS.extend(refusal_hints.for_unquoted_substitution(args["command"], lambda to: started_claude(to, cwd)))
+        hint_to_wrap(args["command"], lambda to: started_claude(to, cwd))
         deny(f"area-guard: an agent does not start Claude Code ({started}): {nested_claude.SESSION_WHY}"
              + placed(session, "starts", args.get("command", ""), cwd))
         return 0
