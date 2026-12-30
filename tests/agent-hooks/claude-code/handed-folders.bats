@@ -127,8 +127,10 @@ after_command() {
     mkdir -p "${AREA_GUARD_STATE}/handed" "${BETA}/.kept/handout"      # no look walks into a hidden folder
     touch "${AREA_GUARD_STATE}/handed/folders.running"
     keep_start s1
+    # marked as running again after it, so that the call starts no second look, which would drop the hidden folder
     meanwhile handed handed_folders._named \
-        "python3 '${GUARD_ROOT}/agent-hooks/claude-code/handed_folders.py'" "$(ran s1 1000 "ls ${BETA}/.kept/handout")"
+        "python3 '${GUARD_ROOT}/agent-hooks/claude-code/handed_folders.py'
+         touch '${AREA_GUARD_STATE}/handed/folders.running'" "$(ran s1 1000 "ls ${BETA}/.kept/handout")"
     passed
     [ "$(jq '.began > 0' "${LIST}")" = true ]
     [ "$(jq '.folders | length' "${LIST}")" -eq 4 ]
