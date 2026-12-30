@@ -89,9 +89,12 @@ feature_names() {
     printf '["oauth-%s","%s","interleaved-thinking-%s"]\n' "${day}" "${plain}" "${day}" > 4.json
     # a pass phrase of the same shape, set by its name and with such a name behind it
     printf 'password = "correct-horse-battery-%s", "interleaved-thinking-%s"\n' "${day}" "${day}" > 5.json
-    run python3 "${SCAN}" 1.json 2.json 3.json 4.json 5.json
+    # the same pass phrase as an argument, behind the word that names it and with such a name behind it
+    printf '["--password","correct-horse-battery-%s","interleaved-thinking-%s"]\n' "${day}" "${day}" > 6.json
+    printf 'login(password, "correct-horse-battery-%s", "interleaved-thinking-%s")\n' "${day}" "${day}" > 7.json
+    run python3 "${SCAN}" 1.json 2.json 3.json 4.json 5.json 6.json 7.json
     [ "$status" -eq 1 ]
-    for n in 1 2 3 4 5; do [[ "${output}" == *"${n}.json:1:"* ]] || { echo "not told: ${n}"; return 1; }; done
+    for n in 1 2 3 4 5 6 7; do [[ "${output}" == *"${n}.json:1:"* ]] || { echo "not told: ${n}"; return 1; }; done
 }
 
 @test "secret-scan: a key behind an emptied token is told, whatever name it is given" {
