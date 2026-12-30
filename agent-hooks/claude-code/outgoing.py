@@ -137,7 +137,7 @@ from programs import registry  # noqa: E402
 from command_folder import CommandFolder  # noqa: E402
 from service_reads import rclone_reads, rclone_writes  # noqa: E402
 from path_forms import resolved  # noqa: E402
-from shell_commands import NESTED, Command, Input, expands, globs, simple_commands  # noqa: E402
+from shell_commands import NESTED, Command, Input, Word, expands, globs, simple_commands  # noqa: E402
 from shell_lines import with_line_breaks  # noqa: E402
 from substitution_words import with_substitutions_held  # noqa: E402
 
@@ -2120,7 +2120,7 @@ def fed_files(stdin, previous) -> list[str]:
 
 
 def code_sends(command: str, cwd: str | CommandFolder, send_scan: Path, depth: int = 0,
-               from_code: bool = False, fed: Input | None = None, *, behind: bool = False) -> list[Send]:
+               from_code: bool = False, fed: Input | None = None, *, behind: str = "") -> list[Send]:
     """Code written into the command line: a shell's `-c` string is a command line of its own; an
     interpreter's `-c` / `-e` code, or a heredoc fed to one, sends to each host a URL in it names,
     unless it is Python that stays on this machine. A file of code the command hands to a program
@@ -2141,8 +2141,9 @@ def code_sends(command: str, cwd: str | CommandFolder, send_scan: Path, depth: i
 
     A shell script and a `-c` string read what the command that runs them reads (`fed`, input_handed_on).
 
-    With `behind`, a script a bash runs from its file is read as the send gate runs it: its own sends are judged as
-    they go."""
+    With `behind`, the code a bash runs is read as the send gate runs it: its own sends are judged as they go. "asked"
+    is the gate asking about one bash, and "placed" a line the gate is put into, where only the bashes it goes ahead of
+    are read so (gated_words.takes_gate)."""
     start = cwd if isinstance(cwd, CommandFolder) else CommandFolder((cwd,))
     try:
         commands = sent_programs.files_of(command, str(cwd), fed)
@@ -2180,9 +2181,11 @@ def code_sends(command: str, cwd: str | CommandFolder, send_scan: Path, depth: i
                        if disk is not None and reading.file is not None]
             read_in = folder.with_script_in(scripts) if scripts else folder
         source = str(scripts[0]) if scripts else None
-        if behind and gated_words.runs_script(list(words)):
+        if behind and gated_words.runs_script(list(words)) and (behind == "asked" or gated_words.takes_gate(
+                words, stdin, gated_words.piped_words(commands, index), command)):
             forms = [form if form is None else (form[0], gated_words.placed(form[1], (NOT_A_SENDER,), called=True) or form[1])
                      for form in forms]
+            words = behind_the_gate(words)      # a `-c` string is read from the words, not from a source
         handed = input_handed_on(commands[index], start, folder, typed=depth == 0 and not from_code)
         for script in forms:
             # A send two readings of one file both find is one send.
@@ -2195,12 +2198,24 @@ def code_sends(command: str, cwd: str | CommandFolder, send_scan: Path, depth: i
     return out
 
 
+def behind_the_gate(words: list[str]) -> list[str]:
+    """The words of a bash behind the send gate, the programs of its `-c` string standing where nothing is sent."""
+    code = gated_words.code_at(words)
+    if code.held != "string":
+        return words
+    text = gated_words.placed(str(words[code.at]), (NOT_A_SENDER,), called=True)
+    if text is None:
+        return words
+    word = Word(text, expands=expands(words[code.at]))
+    return [*words[:code.at], word, *words[code.at + 1:]]
+
+
 #: Why the sends of a script are not told: what the run holds is not what was read.
 SCRIPT_UNTOLD = "code the command line writes, or fills in, with what it only has as it runs"
 
 
 def as_it_runs(one: Command, heard: list[Send], files: list[Path], *, fed_by_line: bool, typed: bool,
-               behind: bool) -> list[Send]:
+               behind: str) -> list[Send]:
     """`heard`, the sends read in the code the command `one` runs, as the run may make them. A script the line writes
     with what it does not hold, or may write before it is run, and a shell's input the shell around it fills in, are
     not told. The send gate is asked for (gated_words.want) ahead of a bash whose script only the running line names or
@@ -2208,13 +2223,13 @@ def as_it_runs(one: Command, heard: list[Send], files: list[Path], *, fed_by_lin
     words = one.words
     gateable = words[0] == gated_words.SCRIPT_SHELL
     if typed:
-        at = gated_words.script_at(words)
-        named = words[at] if at is not None and expands(words[at]) \
-            and not gated_words.told(words[at], one.places[0][0], inherited=True) else ""
+        code = gated_words.code_at(words)
+        named = words[code.at] if code is not None and code.held == "file" and expands(words[code.at]) \
+            and not gated_words.told(words[code.at], one.places[0][0], inherited=True) else ""
     else:       # a script runs as code a word it was handed (`bash "$1"`)
         runs = calls.language_of(words[0]) is not None or words[0] in ("source", ".")
         operand = next((word for word in words[1:] if not word.startswith("-")), "") if runs else ""
-        named = next((word for word in (words[0], operand) if UNTOLD_WORD in word), "")
+        named = next((word for word in (words[0], operand) if gated_words.UNTOLD_WORD in word), "")
     if named:
         gated_words.want()
     written = files and (replaced_files.made_unknown(files)
@@ -2242,8 +2257,7 @@ def input_handed_on(one: Command, start: CommandFolder, folder: CommandFolder, *
     return Input(*read, fed_by=read.fed_by, file=read.file, also=read.also, inherited=True)
 
 
-# How handed_forms spells a word it cannot tell, and how many `$1`, `$2` ... a script can write.
-UNTOLD_WORD = "untold_word_"
+# How many `$1`, `$2` ... a script can write.
 POSITIONALS = 9
 
 
@@ -2258,9 +2272,9 @@ def handed_forms(source: calls.Source) -> list[tuple[str, str]]:
     plain = [str(word) for word in itertools.takewhile(
         lambda word: calls.arguments.PLAIN_WORD.fullmatch(word) and not expands(word) and not globs(word), source.arguments)]
     if len(plain) < len(source.arguments):
-        plain += [f"{UNTOLD_WORD}{at}" for at in range(len(plain), max(len(source.arguments), POSITIONALS))]
+        plain += [f"{gated_words.UNTOLD_WORD}{at}" for at in range(len(plain), max(len(source.arguments), POSITIONALS))]
     texts, unreadable = calls.arguments.shell_variants(dataclasses.replace(source, arguments=tuple(plain)))
-    return [] if unreadable else [(source.program, re.sub(rf"{UNTOLD_WORD}\d+", r"${\g<0>}", texts[0]))]
+    return [] if unreadable else [(source.program, re.sub(rf"{gated_words.UNTOLD_WORD}\d+", r"${\g<0>}", texts[0]))]
 
 
 def runs_relative_file(words: list[str], fed: list[str] | None) -> bool:
@@ -2541,7 +2555,7 @@ def _names_a_sender() -> re.Pattern:
 
 
 def sends(tool: str, args: dict, cwd: str | CommandFolder, send_scan: Path, tabs: dict | None = None,
-          depth: int = 0, from_code: bool = False, fed: Input | None = None, *, behind: bool = False) -> list[Send]:
+          depth: int = 0, from_code: bool = False, fed: Input | None = None, *, behind: str = "") -> list[Send]:
     """Every send the call makes. A Bash call nested in another (a shell's `-c` string, a script file)
     comes with the folder the outer command stood in and with what that command reads (`fed`). A loop over words
     written out is read round by round. `behind`: see code_sends."""
@@ -2558,11 +2572,37 @@ def sends(tool: str, args: dict, cwd: str | CommandFolder, send_scan: Path, tabs
         typed = depth == 0 and not from_code
         start = cwd if isinstance(cwd, CommandFolder) else CommandFolder((cwd,))
         with replaced_files.reading(rounds, start.paths):
-            return (curl_sends(rounds, cwd, send_scan, fed)
-                    + other_sends(rounds, cwd, send_scan, typed=typed, fed=fed)
-                    + code_sends(command, cwd, send_scan, depth, from_code, fed, behind=behind))
+            found = (curl_sends(rounds, cwd, send_scan, fed)
+                     + other_sends(rounds, cwd, send_scan, typed=typed, fed=fed)
+                     + code_sends(command, cwd, send_scan, depth, from_code, fed, behind=behind))
+        return found + (filled_sends(command, cwd, send_scan, fed, behind) if typed else [])
     s = tool_send(tool, args, cwd, send_scan, tabs)
     return [s] if s is not None else []
+
+
+#: What to do instead of handing filled words to code the gate cannot stand ahead of.
+OUTSIDE_THE_CODE = ("Run the command that sends on a line of its own, outside the quoted code, the eval or the script "
+                    "that holds it")
+
+
+def filled_sends(command: str, cwd: str | CommandFolder, send_scan: Path, fed: Input | None, behind: str) -> list[Send]:
+    """The sends of the code a typed line hands on that carry what its shell fills in: the line is read once more with
+    an unknown word in each such place (gated_words.marked), and a send that holds one is not told."""
+    text = gated_words.marked(command, behind_gate=behind == "placed")
+    if text is None:
+        return []
+    with calls.judged_as(text, str(cwd)), gated_words.noting():
+        found = sends("Bash", {"command": text}, cwd, send_scan, fed=fed, behind=behind)
+    mark = gated_words.UNTOLD_WORD
+    out = []
+    for send in found:
+        files = [str(path) for path in (*send.opens, *(path for path, _ in send.unreadable))]
+        if any(mark in each for each in (send.dest, send.payload, send.heads, send.handles, *files)):
+            # A name with the word in it is no file: what stands there is only there as the line runs.
+            out.append(send._replace(doubt=SCRIPT_UNTOLD, remedy=send.remedy or OUTSIDE_THE_CODE,
+                                     opens=tuple(path for path in send.opens if mark not in str(path)),
+                                     unreadable=[each for each in send.unreadable if mark not in str(each[0])]))
+    return out
 
 
 def to_session(to: str, payload: str, event: dict | None) -> str | None:
@@ -2847,7 +2887,7 @@ def check(tool: str, args: dict, cwd: str, send_scan: Path,
             for send in sends("Bash", {"command": line}, here, send_scan, from_code=True)
             if not (send.dest == UNREAD and send.unknown == FOLDER_UNKNOWN)]
 
-    def every_send(typed_in: dict, behind: bool) -> list[Send]:
+    def every_send(typed_in: dict, behind: str) -> list[Send]:
         found = [*sends(tool, typed_in, cwd, send_scan, tabs, behind=behind), *made]
         return [send for send in found if not send.held_only]
 
@@ -2860,7 +2900,7 @@ def check(tool: str, args: dict, cwd: str, send_scan: Path,
     untold = None
     unread: dict[str, str] = {}      # what would be said of each place no line names that is sent what cannot be told
     with gated_words.noting() as wanted:
-        going = every_send(args, behind)
+        going = every_send(args, "asked" if behind else "")
     for send in going:
         if why := refusal(send):
             said = why + (f"\n  ({send.because})" if send.because else "")
@@ -2903,7 +2943,7 @@ def check(tool: str, args: dict, cwd: str, send_scan: Path,
             continue
         if scripts:         # the scripts stay in the line, to be read as the gate runs them
             left = gated_words.placed(command, (NOT_A_SENDER,)) or command
-        if not any(stopped(send) for send in every_send({**args, "command": left}, scripts)):
+        if not any(stopped(send) for send in every_send({**args, "command": left}, "placed" if scripts else "")):
             gated.append(Gated(scripts))
             return None
     return untold

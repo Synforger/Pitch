@@ -2823,7 +2823,7 @@ session read (`scanners/destinations/send-scan.py`, which any other entry point 
   whose name says it is a secret, or a password in an address, is refused whatever it looks like, and so is a value
   handed on beside the command (`SetEnv`, a `LC_*` that names no language; `gate_checks.py`). The command is refused as before where the program
   is not typed plainly (`/usr/bin/ssh`, `"$S"`, an item of an array), is started elsewhere or as another user (`sudo`),
-  or stands in a line inside a quoted word (`bash -c '...'`), where a command of the line prints a password or a
+  or stands in a line inside a quoted word the gate does not reach (below), where a command of the line prints a password or a
   token or reads a `.env`, where one writes a text in another form (`base64`, `gzip` into a pipe) or a pipe is fed by a
   program that is not known to leave the text as it was, and for a destination that needs the operator's order.
   A file the line writes, copies or reads by a name it only has as it runs (`> "$F"`, `< "$S"`) may be any the line
@@ -2839,6 +2839,15 @@ session read (`scanners/destinations/send-scan.py`, which any other entry point 
   `nohup ssh`, `unset -f ssh`, a function of its own by that name), or a shell other than `bash`, is refused as before.
   Once the command has run, the agent is told where the gate was not in it after all (`gate_after.py`): what it sent
   was judged by nobody.
+- **What a shell fills into code another shell runs** is a value there, never the name the line writes
+  (`T=$(cat k); bash -c "ssh h 'echo $T'"`). The code a line hands on (the words of an `eval` or of a shell, what
+  `echo` and `printf` print into a pipe or a file) is read once more with an unknown word in each such place
+  (`gated_words.marked`), but for variables the line settles; a send that holds the word is not told. The gate stands
+  ahead of a `bash -c`, and of a bash `echo` or `printf` pipes into, where such code sends, and judges the sends as the
+  run makes them. It cannot stand ahead of `eval`, `source`, `sh -c`, `zsh -c`, `bash -lc` or `/bin/bash -c`: for a
+  machine a line names those are refused, with the advice to send on a line of its own. Not read: for a machine no
+  line names, what goes through `eval`, `source` and those other spellings passes as it did, unjudged; code held in a
+  variable (`C="..."; eval "$C"`); and a variable of the environment that code in single quotes names for itself.
 - **Where a file is looked for**: a relative file name, in `curl` and in every command below, is looked for in
   every folder the command may stand in: the folder the line starts in, and the folder of each `cd` and
   `pushd` written before it (`_common/command_folder.py`). A `cd` in a subshell, a pipeline, the

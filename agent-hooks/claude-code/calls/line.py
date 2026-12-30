@@ -7,7 +7,9 @@ runs is read once as the disk holds it and once with what the line writes there.
 
 from __future__ import annotations
 
+import contextlib
 import functools
+from collections.abc import Iterator
 
 from calls import line_writes
 
@@ -33,6 +35,18 @@ def judging(command: str, here: str) -> None:
     the files it runs. One call of a hook judges one command line."""
     global _judged
     _judged = Line(command, here)
+
+
+@contextlib.contextmanager
+def judged_as(command: str, here: str) -> Iterator[None]:
+    """Judge `command` for a while, in the place of the line that is being judged: another reading of that line."""
+    global _judged
+    before = _judged
+    _judged = Line(command, here)
+    try:
+        yield
+    finally:
+        _judged = before
 
 
 def current() -> Line | None:

@@ -3,6 +3,8 @@
 
     python -I send_gate.py <ticket> ssh h "ls /srv/run"
     python -I send_gate.py <ticket> bash run.sh <words>
+    python -I send_gate.py <ticket> bash -c <code>
+    <code> | python -I send_gate.py <ticket> bash
 
 area-guard.py writes it into the line (gated_words.placed), in the place of a refusal, so the shell hands it every word
 as it has filled it in. It takes in the whole of the standard input, asks the guard about the call those words and that
@@ -15,7 +17,8 @@ An input that is a file is judged as that file, by its path: where it lies says 
 
 A script is a file that holds the same for whoever opens it: one that is the input, or a pipe, holds nothing here that
 the bash would run, and is refused. A script is asked about once with the words it is handed, all but what it sends by
-itself, and then run by a bash whose `ssh`, `scp` and `rsync` are functions that come back here. The bash reads them
+itself, and then run by a bash whose `ssh`, `scp` and `rsync` are functions that come back here. So is the string of a `bash -c`, and
+what is piped into a bash, which is taken in whole and put back. The bash reads them
 from the file BASH_ENV names, as does every bash the script starts; a variable that would keep it from reading that file
 is taken away.
 
@@ -42,7 +45,7 @@ import gate_after  # noqa: E402
 import gate_checks  # noqa: E402
 import send_tickets  # noqa: E402
 import stop_line  # noqa: E402
-from gated_words import GATED, SCRIPT_SHELL, script_at  # noqa: E402
+from gated_words import GATED, SCRIPT_SHELL, code_at  # noqa: E402
 
 REFUSED = 126
 #: The most an input may hold: what is larger is not read by the guard either (outgoing.MAX_FILE).
@@ -60,7 +63,7 @@ class Refused(Exception):
 
 def main(argv: list[str]) -> int:
     try:
-        if len(argv) < 3 or argv[1] not in GATED | {SCRIPT_SHELL}:
+        if len(argv) < 2 or argv[1] not in GATED | {SCRIPT_SHELL}:
             raise Refused("it is run by the guard alone, as part of a call it let run")
         ticket = send_tickets.read(Path(argv[0]))
         if ticket is not None:
@@ -80,11 +83,7 @@ def main(argv: list[str]) -> int:
         if as_it_was(path) != before:
             raise Refused("the file it is fed changed as it was judged: run the call again")
         if path is None:
-            with tempfile.TemporaryFile() as again:
-                again.write(fed)
-                again.flush()
-                again.seek(0)
-                os.dup2(again.fileno(), 0)
+            give_back(fed)
         os.execve(ticket.programs[tool], argv[1:], os.environ)
     except Refused as refused:
         why = str(refused)
@@ -98,19 +97,32 @@ def main(argv: list[str]) -> int:
 
 
 def run_script(ticket: send_tickets.Ticket, note: Path, words: list[str]) -> NoReturn:
-    """Become the bash that runs the script, with its programs that send behind the gate."""
-    at = script_at(words)
-    if at is None:
-        raise Refused("it is no bash that runs a script from its file")
-    if not stands_alone(words[at]):
-        raise Refused(f"the script {words[at]} is no file of its own that can be read ahead of its run (it is the "
+    """Become the bash that runs the code -- a script file, a `-c` string or its input -- with its programs that send
+    behind the gate."""
+    code = code_at(words)
+    if code is None:
+        raise Refused("it is no bash that runs a script, a string or its input")
+    if code.held == "file" and not stands_alone(words[code.at]):
+        raise Refused(f"the script {words[code.at]} is no file of its own that can be read ahead of its run (it is the "
                       f"input, a pipe or a device, or it is not there): write it to a file and name that file")
     if os.environ.get("BASH_ENV"):
         raise Refused("BASH_ENV names a file of its own, which the gate would take the place of")
-    ask_the_guard(ticket, words, b"", asks="script")
+    fed = taken_in() if code.held == "input" else b""
+    ask_the_guard(ticket, words, fed, asks="script")
+    if code.held == "input":
+        give_back(fed)
     environment = {name: value for name, value in os.environ.items() if name not in STARTUP}
     environment["BASH_ENV"] = str(send_tickets.functions(note, [sys.executable, "-I", str(HERE / "send_gate.py"), str(note)]))
     os.execve(ticket.programs[SCRIPT_SHELL], words, environment)
+
+
+def give_back(fed: bytes) -> None:
+    """Put what was taken in of the standard input in its place, for the program that runs next."""
+    with tempfile.TemporaryFile() as again:
+        again.write(fed)
+        again.flush()
+        again.seek(0)
+        os.dup2(again.fileno(), 0)
 
 
 def stands_alone(path: str) -> bool:

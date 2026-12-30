@@ -550,8 +550,16 @@ def _braced(word: Word, head: bool, opened: int) -> tuple[list[tuple[Word, bool]
     return parts + [(Word("}", bare="}"), True)] * trail, opened - trail
 
 
-def _word(line: str, at: int, inner: list[str]) -> tuple[Word, int]:
-    """The word that starts at `at`, and where it ends."""
+def filled_parts(word: str) -> list[tuple[int, int]]:
+    """Where in a word, as a line writes it, the shell fills a part in as the command runs: (start, end) of each
+    variable and substitution outside single quotes."""
+    spots: list[tuple[int, int]] = []
+    _word(word, 0, [], spots)
+    return spots
+
+
+def _word(line: str, at: int, inner: list[str], spots: list[tuple[int, int]] | None = None) -> tuple[Word, int]:
+    """The word that starts at `at`, and where it ends; `spots` gets where each filled part of it stands."""
     text: list[str] = []
     bare: list[str] = []   # the unquoted characters, each other one a NUL (GLOB)
     runtime = False
@@ -560,7 +568,10 @@ def _word(line: str, at: int, inner: list[str]) -> tuple[Word, int]:
         char = line[at]
         if char == "[" and (end := arithmetic_end(line, at)):
             part = line[at:end]
-            runtime |= _fills_in(part, inner)
+            if _fills_in(part, inner):
+                runtime = True
+                if spots is not None:
+                    spots.append((at, end))
             at = end
         elif char == "'":
             end = line.find("'", at + 1)
@@ -569,17 +580,23 @@ def _word(line: str, at: int, inner: list[str]) -> tuple[Word, int]:
             part = line[at + 1:end]
             at = end + 1
         elif char == '"':
-            part, filled, at = _double(line, at + 1, inner)
+            part, filled, at = _double(line, at + 1, inner, spots)
             runtime |= filled
         elif char == "\\":
             part = line[at + 1:at + 2] if line[at + 1:at + 2] != "\n" else ""
             at += 2
         elif char == "$":
+            start = at
             part, filled, at = _dollar(line, at, inner, quoted=False)
             runtime |= filled
+            if filled and spots is not None:
+                spots.append((start, at))
         elif char == "`":
+            start = at
             part, at = _backticks(line, at, inner)
             runtime = True
+            if spots is not None:
+                spots.append((start, at))
         else:
             text.append(char)
             bare.append(char)
@@ -592,7 +609,7 @@ def _word(line: str, at: int, inner: list[str]) -> tuple[Word, int]:
                 found=bool(FOUND_BY_ZSH.fullmatch(unquoted)), bare=unquoted), at
 
 
-def _double(line: str, at: int, inner: list[str]) -> tuple[str, bool, int]:
+def _double(line: str, at: int, inner: list[str], spots: list[tuple[int, int]] | None = None) -> tuple[str, bool, int]:
     """The text of a double-quoted string whose body starts at `at`, whether the shell fills part
     of it in, and where it ends (past the closing quote)."""
     text: list[str] = []
@@ -610,13 +627,19 @@ def _double(line: str, at: int, inner: list[str]) -> tuple[str, bool, int]:
                 text.append(line[at:at + 2])
             at += 2
         elif char == "$":
+            start = at
             part, filled, at = _dollar(line, at, inner, quoted=True)
             text.append(part)
             runtime |= filled
+            if filled and spots is not None:
+                spots.append((start, at))
         elif char == "`":
+            start = at
             part, at = _backticks(line, at, inner)
             text.append(part)
             runtime = True
+            if spots is not None:
+                spots.append((start, at))
         else:
             text.append(char)
             at += 1

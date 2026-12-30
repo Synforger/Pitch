@@ -15,6 +15,10 @@ functions of the programs' names; `called` asks whether each program of the scri
 place of: it is the first word of its command, and the text does nothing to a function of its name. Where the script a
 bash runs is only known as the line runs, the reading of the call says so (`want`), for outgoing.py to put the gate
 there whatever it could read.
+
+The same goes for a `bash -c` and a pipe into a `bash` where the shell around fills what the line does not settle into
+code that sends (`takes_gate`). Such code, and that of an `eval` or a script, is read once more with an unknown word in
+each filled place (`marked`), as the shell that runs it gets a value there and not the variable's name.
 """
 
 from __future__ import annotations
@@ -25,12 +29,13 @@ import functools
 import os
 import re
 from collections.abc import Iterator
+from typing import NamedTuple
 
 import written_loops
 from destination_words import known_values
 from programs import registry
-from shell_commands import (ASSIGNMENT, LEADS, NESTED, PIPES, RUNTIME, VARIABLE, Word, _commands, _tokens, expands, globs,
-                            program_of, simple_commands)
+from shell_commands import (ASSIGNMENT, LEADS, NESTED, PIPES, RUNTIME, VARIABLE, Word, _commands, _tokens, expands,
+                            filled_parts, globs, program_of, simple_commands)
 
 GATED = frozenset({"ssh", "scp", "rsync"})
 SCRIPT_SHELL = "bash"
@@ -38,6 +43,12 @@ SCRIPT_SHELL = "bash"
 #: With `n` it runs nothing of the script.
 PLAIN_OPTION = re.compile(r"-[enuvx]+")
 SET_OPTIONS = frozenset({"errexit", "nounset", "pipefail", "xtrace", "verbose"})
+#: The options of a bash that runs the string handed to it (`-c`, `-ec`).
+STRING_OPTION = re.compile(r"-[enuvx]*c[enuvx]*")
+#: How a word the reading cannot tell is spelled (outgoing.handed_forms, `marked`), and where `marked` starts counting:
+#: past the `$1`, `$2` ... handed_forms writes.
+UNTOLD_WORD = "untold_word_"
+MARKS_FROM = 100
 _NAMES = "|".join(sorted(GATED))
 #: What takes a function of a gated program's name away, or puts another in its place.
 UNDOES_FUNCTIONS = re.compile(rf"\b(?:unset|alias|function|declare|typeset|enable)\b[^\n;&|]*(?:\b(?:{_NAMES})\b|[$`])"
@@ -184,11 +195,20 @@ def filled_in(line: str) -> bool:
         return True
 
 
-def handed(line: str) -> list[str]:
-    """Every word a gated program the line runs is handed, the machine's name among them."""
+def handed(line: str, depth: int = 0) -> list[str]:
+    """Every word a gated program the line runs is handed, the machine's name among them; those in the code of a bash
+    the gate goes ahead of too."""
     try:
-        return [str(word) for command in simple_commands(line) for run in _runs(command.words, 0)
-                if os.path.basename(run[0]) in GATED for word in run[1:]]
+        commands = list(simple_commands(line))
+        found = [str(word) for command in commands for run in _runs(command.words, 0)
+                 if os.path.basename(run[0]) in GATED for word in run[1:]]
+        for place, command in enumerate(commands):
+            for run in _runs(command.words, 0):
+                piped = piped_words(commands, place)
+                if depth < NESTED and takes_gate(run, command.stdin, piped, line) and (code := code_at(run)).held != "file":
+                    for word in run[code.at:] if code.held == "string" else piped:
+                        found += handed(str(word), depth + 1)
+        return found
     except ValueError:
         return []
 
@@ -294,28 +314,139 @@ def _set_ahead(line: str) -> set[str]:
     return names
 
 
+class Code(NamedTuple):
+    """What a bash runs: where its file's name or its string stands in the words (their end for its input), and which
+    of the three it is."""
+
+    at: int
+    held: str           # "file", "string" (`-c`), "input" (its standard input)
+
+
 def runs_script(words: list[str]) -> bool:
-    """Whether a command is a bash that runs a script in a file, and that reads what BASH_ENV names."""
-    return script_at(words) is not None
+    """Whether a command is a bash that runs code the gate can stand ahead of, and that reads what BASH_ENV names."""
+    return code_at(words) is not None
 
 
-def script_at(words: list[str]) -> int | None:
-    """Where the name of the script stands in the words of a bash that runs one in a file (`runs_script`); None for
-    any other command, a `<( )` included, which is no file and is not there to read ahead of the run. A variable may
-    stand in the name (`bash "$D/run.sh"`): the gate is handed what it came to, asks this again of those words, and has
-    the guard read the file that is there."""
+def code_at(words: list[str]) -> Code | None:
+    """What a bash runs, by its words; None for any other command, a `<( )` included, which is no file and is not there
+    to read ahead of the run. A variable may stand in a file's name (`bash "$D/run.sh"`): the gate is handed what it
+    came to, asks this again of those words, and has the guard read the file that is there."""
     if words[:1] != [SCRIPT_SHELL]:
         return None
-    at = 1
+    at, string = 1, False
     while at < len(words) and words[at].startswith("-"):
         if words[at] == "-o" and words[at + 1:at + 2] and words[at + 1] in SET_OPTIONS:
             at += 2
         elif PLAIN_OPTION.fullmatch(words[at]):
             at += 1
+        elif STRING_OPTION.fullmatch(words[at]):
+            at, string = at + 1, True
         else:
             return None
-    name = words[at] if at < len(words) else ""
-    return at if name and not name.startswith(("+", "<(")) and not globs(name) else None
+    if at >= len(words):
+        return None if string else Code(at, "input")
+    if string:
+        return Code(at, "string")
+    name = words[at]
+    return Code(at, "file") if name and not name.startswith(("+", "<(")) and not globs(name) else None
+
+
+def piped_words(commands: list, at: int) -> list[Word]:
+    """The words of the commands whose output is piped into the command at `at` (each a pair of words and input)."""
+    words: list[Word] = []
+    while at > 0 and commands[at][1] == ("unknown", "a pipe"):
+        at -= 1
+        words += commands[at][0]
+    return words
+
+
+def takes_gate(words: list[Word], stdin, piped: list[Word], line: str) -> bool:
+    """Whether the gate goes ahead of this command: a bash that runs a script file; one whose `-c` string, or what is
+    piped into it, names a program that sends and is filled in by the shell around it with what the line does not
+    settle -- the sends of that code are then judged as the run makes them."""
+    code = code_at(words)
+    if code is None:
+        return False
+    if code.held == "file":
+        return True
+    # of a pipe, only the texts the line holds: what another program prints into a bash is not scanned before it runs
+    if code.held == "input" and not {"echo", "printf"} & {os.path.basename(word) for word in piped}:
+        return False
+    held = words[code.at:] if code.held == "string" else piped
+    return any(_holds_sender(word) for word in held) \
+        and any(word.expands and not told(word, line) for word in held if isinstance(word, Word))
+
+
+@functools.cache
+def _senders() -> re.Pattern:
+    names = registry.names_with("sends") - {"git", "gh"} | GATED
+    return re.compile(rf"(?<![\w-])(?:{'|'.join(map(re.escape, sorted(names)))})(?![\w-])")
+
+
+def _holds_sender(text: str) -> bool:
+    return bool(_senders().search(text))
+
+
+@functools.cache
+def _hands_code_on() -> frozenset[str]:
+    """The programs whose words may come to be run as code: what an `eval` or a shell's `-c` runs, and what is printed
+    into a pipe or a file that a shell reads."""
+    return frozenset({"eval", "echo", "printf"}) | registry.names_with("code", shell_option="-c")
+
+
+def marked(line: str, *, behind_gate: bool = False) -> str | None:
+    """The line with an unknown word (UNTOLD_WORD) in the place of each part the shell fills into a word that may come
+    to be run as code and names a program that sends, so that the code is read as the shell that runs it gets it:
+    `bash -c "ssh h 'echo $T'"` hands that shell what `T` holds, not the name `$T`. A part whose variables the line
+    settles (`told`) stays as written. None where there is no such part. `behind_gate` leaves the words of a bash the
+    gate goes ahead of, and what is piped into it: the gate judges those as they come out."""
+    if "$" not in line and "`" not in line or not _holds_sender(line):
+        return None
+    try:
+        spots = sorted(_filled_code(line, line, 0, 0, behind_gate))
+    except ValueError:
+        return None
+    out, done = [], 0
+    for count, (start, end) in enumerate(spots):
+        if start >= done:       # one inside another went with the outer one
+            out += [line[done:start], f"{UNTOLD_WORD}{MARKS_FROM + count}"]
+            done = end
+    return "".join(out) + line[done:] if done else None
+
+
+def _filled_code(whole: str, line: str, base: int, depth: int, behind_gate: bool) -> list[tuple[int, int]]:
+    """For `marked`: where the filled parts of the code words stand in `line`, counted from `base`, those of the lines
+    inside it too."""
+    if depth > NESTED:
+        return []
+    places: list[tuple[int, int]] = []
+    tokens = _tokens(line, places=places)
+    at_word = {id(token[1]): at for at, token in enumerate(tokens) if token[0] == "word"}
+    commands = _commands(tokens)
+    gated: set[int] = set()
+    for place, (words, stdin, *_) in enumerate(commands if behind_gate else []):
+        piped = piped_words(commands, place)
+        for run in _runs(words, 0):
+            if takes_gate(run, stdin, piped, whole):
+                gated |= {id(word) for word in [*run, *(piped if code_at(run).held == "input" else [])]}
+    found = []
+    for words, *_ in commands:
+        names = [os.path.basename(word) for word in words]
+        first = next((at for at, name in enumerate(names) if name in _hands_code_on()), None)
+        if first is None or GATED & set(names[:first]) or not any(map(_holds_sender, words[first + 1:])):
+            continue
+        for word in words[first + 1:]:
+            at = at_word.get(id(word))
+            if at is None or not word.expands or id(word) in gated:
+                continue
+            start, end = places[at]
+            found += [(base + start + begin, base + start + stop) for begin, stop in filled_parts(line[start:end])
+                      if not told(Word(line[start + begin:start + stop], expands=True), whole)]
+    for token, (start, end) in zip(tokens, places):
+        if token[0] == "inner" and line[start:end].count(token[1]) == 1:
+            at = base + start + line[start:end].index(token[1])
+            found += _filled_code(whole, token[1], at, depth + 1, behind_gate)
+    return found
 
 
 def _starts(line: str, base: int, depth: int, scripts: bool, called: bool) -> list[int]:
@@ -329,7 +460,8 @@ def _starts(line: str, base: int, depth: int, scripts: bool, called: bool) -> li
     commands = _commands(tokens)
     for place, (words, stdin, *_) in enumerate(commands):
         for run in _runs(words, 0):
-            if not (os.path.basename(run[0]) in GATED and len(run) > 1 or scripts and runs_script(run)):
+            if not (os.path.basename(run[0]) in GATED and len(run) > 1
+                    or scripts and takes_gate(run, stdin, piped_words(commands, place), line)):
                 continue        # `case $x in ssh)` reads as the word alone: nothing is handed to it
             if "]]" in run or stdin == ("unknown", "a pipe") and not _fed_as_it_is(tokens, commands, place):
                 raise _Unplaced        # it is a word of a test (`[[ $a || ssh == b ]]`), or fed what is not scanned
