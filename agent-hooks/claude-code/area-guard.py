@@ -890,16 +890,26 @@ def inside(path: Path, name: str, areas) -> bool:
     return any(n == name and len(r.parts) > cut for n, r in held)
 
 
+#: While `main` judges a call: the repository git named for each folder asked about, None for a folder in none.
+#: Empty otherwise, and then git is asked every time, as a folder may become a repository between two askings.
+ROOTS: list[dict[Path, Path | None]] = []
+
+
 def repo_root(path: Path) -> Path | None:
     """The git repository `path` lies in, or None when it lies in none; path_checks.Unjudged when the
     file system cannot say, as no repository is the answer under which anything may be written."""
     d = path if path_checks.kind(path) == path_checks.FOLDER else path.parent
     while path_checks.kind(d) is None and d != d.parent:
         d = d.parent
+    if ROOTS and d in ROOTS[-1]:
+        return ROOTS[-1][d]
     import subprocess   # loaded where it is used, here and below: most calls ask git nothing
     r = subprocess.run(["git", "-C", str(d), "rev-parse", "--show-toplevel"],
                        capture_output=True, text=True)
-    return real(r.stdout.strip()) if r.returncode == 0 else None
+    root = real(r.stdout.strip()) if r.returncode == 0 else None
+    if ROOTS:
+        ROOTS[-1][d] = root
+    return root
 
 
 #: A variable set to a folder mktemp makes, at the head of a command: `T="$(mktemp -d)"`.
@@ -9607,6 +9617,18 @@ def judged_without_cdpath_too(judge: Callable[[], int]) -> Callable[[], int]:
     return both
 
 
+def forgetting_roots(judge: Callable[[], int]) -> Callable[[], int]:
+    """`judge`, with what it kept of the repositories (ROOTS) dropped as it returns: the call it judged may make
+    one."""
+    @functools.wraps(judge)
+    def forgetting() -> int:
+        try:
+            return judge()
+        finally:
+            ROOTS.clear()
+    return forgetting
+
+
 def refusing_unjudged(judge: Callable[[], int]) -> Callable[[], int]:
     """`judge`, the hook's own judgement, with a call whose places cannot be told refused."""
     @functools.wraps(judge)
@@ -9622,6 +9644,7 @@ def refusing_unjudged(judge: Callable[[], int]) -> Callable[[], int]:
 @noting_start
 @judged_without_cdpath_too
 @refusing_unjudged
+@forgetting_roots
 def main() -> int:
     if len(sys.argv) > 1:
         try:
@@ -9637,6 +9660,7 @@ def main() -> int:
     event = json.load(sys.stdin)
     if OFF.exists():
         return 0
+    ROOTS.append({})
     JUDGED.append(event)
     tool, args, cwd = event.get("tool_name", ""), event.get("tool_input", {}), event.get("cwd", os.getcwd())
     session = event.get("session_id", "unknown")
