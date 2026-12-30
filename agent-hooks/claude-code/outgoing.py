@@ -37,8 +37,10 @@ judgement in `scanners/destinations/send-scan.py`, which decides as for a push (
   Apple events to each application it names, `app:<name>` in lower case (`tell application
   "Calendar"`, `Application("com.apple.iCal")`); its payload is the script.
 
-Only a destination declared in destinations.txt (or outside by send-scan's defaults) is judged: an
-undeclared one passes, with nothing scanned or refused (see send-scan.py).
+A secret key in what a send carries stops it wherever it goes, declared or not, except for what stays
+on this machine (`local:`, `tmux:`; scanners/secrets/secret_check.py). Past that, only a destination
+declared in destinations.txt (or outside by send-scan's defaults) is judged: an undeclared one passes,
+with nothing else scanned or refused (see send-scan.py).
 
 A destination declared with `order` takes a send only on the operator's order (`order.py`, next to
 this file): the call must be one the agent showed and the operator then ordered. A reading call
@@ -76,7 +78,8 @@ payload is the text written, and for an edit the file's text too. Other calls wr
 a command line does not tell (a program writes its own output), so the files they leave are
 judged after the call (handed.py, next to this file). Where the line ends with `copies`, the files a
 `cp`, `mv`, `ditto`, `rsync` or `install` would put there are judged before the command runs too
-(placed_copies.py).
+(placed_copies.py). There a program, a disk image, an installer, an archive or a file of an app bundle
+is read by handed_gate.py: its documents in full, the rest for names and identifiers alone.
 
 An `rclone` command that takes files or a listing from a remote is a reading call to `rclone:<remote>`
 (service_reads/rclone_reads.py): the id or the path it names is the argument a line of an area's
@@ -88,36 +91,50 @@ where that session has read, not by a line of destinations.txt (`peers.py`, next
 
 from __future__ import annotations
 
+import dataclasses
 import functools
 import importlib.util
+import itertools
 import os
 import re
 import shlex
 import sys
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from pathlib import Path
+from types import SimpleNamespace
 from typing import NamedTuple
-from urllib.parse import unquote_plus, urlsplit
+from urllib.parse import unquote, unquote_plus, urlsplit
 
 # This file is loaded by path (area-guard.py, handed.py): the parts beside it are found from here.
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "_common"))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "scanners/secrets"))
 import apple_events  # noqa: E402
 import calls  # noqa: E402
+from beside import Beside  # noqa: E402
+import code_opens  # noqa: E402
 import code_options  # noqa: E402
 import code_writes  # noqa: E402
 import connected  # noqa: E402
 import curl_options  # noqa: E402
 import destination_words  # noqa: E402
+import gate_checks  # noqa: E402
+import gated_words  # noqa: E402
+import handed_to_addresses  # noqa: E402
 import jump_hosts  # noqa: E402
 import local_names  # noqa: E402
 import path_checks  # noqa: E402
 import placed_copies  # noqa: E402
+import replaced_files  # noqa: E402
+import sent_programs  # noqa: E402
+import told_inputs  # noqa: E402
+import written_loops  # noqa: E402
+from calls.function_calls import DEFINES as DEFINES_FUNCTION  # noqa: E402
 from programs import registry  # noqa: E402
 from command_folder import CommandFolder  # noqa: E402
-from service_reads import rclone_reads  # noqa: E402
+from service_reads import rclone_reads, rclone_writes  # noqa: E402
 from path_forms import resolved  # noqa: E402
-from shell_commands import NESTED, expands, globs, simple_commands  # noqa: E402
+from shell_commands import NESTED, Command, Input, expands, globs, simple_commands  # noqa: E402
 from shell_lines import with_line_breaks  # noqa: E402
 from substitution_words import with_substitutions_held  # noqa: E402
 
@@ -173,7 +190,8 @@ ID_KEY = re.compile(r"(?:^|[_-])(?i:ids?)$|[a-z0-9]I[Dd]s?$")
 # What such a name looks like: one word of printable ASCII. A sentence holds a space, or Japanese.
 HANDLE = re.compile(r"[!-~]+")
 # Keys of a tool's input that name local files whose contents are uploaded.
-FILE_KEYS = {"file_path", "file_paths", "files", "path", "paths", "attachment", "attachments"}
+FILE_KEYS = {"file_path", "file_paths", "files", "path", "paths", "attachment", "attachments", "localPath",
+             "filePath"}
 MAX_FILE = 8 * 1024 * 1024
 # git's own test of a binary: a NUL in this many bytes at the head of the file.
 TEXT_PROBE = 8192
@@ -239,6 +257,8 @@ SHELL_BREAK = {"&&", "||", ";", "|", "&", "|&", ";;", "(", ")"}
 UNREAD = "host:?"
 UNREAD_WHY = "an address with more hosts than can be listed, or with a host that cannot be read"
 RUNTIME_WORD = "a substitution or a variable"
+# What to do about one in the command ssh runs there: the body is no file that could be sent instead.
+VALUE_REMEDY = "Write the value itself in the command, in place of the variable or the substitution"
 # What stands for the host of a browser call's address that cannot be read. Where such a call
 # sends cannot be told, so it is refused whatever the destinations declare.
 UNREAD_HOST = "?"
@@ -478,6 +498,14 @@ class Send(NamedTuple):
     arguments: dict = {}                 # a reading call's arguments by name, matched by reads.txt (read only)
     because: str = ""                    # why the guard counts it as a send, when the call does not say it
     remedy: str = ""                     # what to do about an `unknown` body, when a command's advice is not it
+    heads: str = ""                      # the headers, user agent and cookies written for it: not its body
+    opens: tuple[Path, ...] = ()         # the files the code that sends opens to read
+    untold: bool = False                 # that code also opens a file it does not name
+    # What a place no line names is judged by, where that is less than the payload: a command typed there without
+    # its path words, or what code hands to the addresses it calls, with the files it hands them.
+    spoken: str | None = None
+    spoken_opens: tuple[Path, ...] | None = None
+    held_only: bool = False              # named for the senders.txt lines alone: no send of its own to judge
 
 
 @functools.lru_cache(maxsize=None)
@@ -512,6 +540,28 @@ class Unread(NamedTuple):
     name: str       # the file, or the path inside a zip of the file in it
     why: str
     wordless: bool  # a kind that holds no words, such as an image
+    over: str = ""  # past a limit of what is read here: "zip" (of a whole zip) or "file"
+
+
+class Limits(NamedTuple):
+    """How far a zip is read."""
+    members: float
+    bytes: float
+    text: float
+    seconds: float
+    depth: int
+
+
+# hand-over reads to the end; how deep it goes is still bounded, for a zip that holds itself
+UNBOUNDED = Limits(float("inf"), float("inf"), float("inf"), float("inf"), 16)
+
+
+def bounded() -> Limits:
+    """The limits of a check that runs before or after a call."""
+    return Limits(ZIP_MEMBERS, ZIP_BYTES, ZIP_TEXT, ZIP_SECONDS, ZIP_DEPTH)
+
+
+HAND_OVER = Path(__file__).resolve().parents[2] / "scripts/hand-over.sh"
 
 
 class NoText(Exception):
@@ -544,7 +594,8 @@ def file_text(path: Path, send_scan: Path) -> tuple[str | None, list[Unread]]:
     except NoText as none:
         if broken:
             return None, [Unread(str(path), BROKEN_ZIP, False)]
-        return None, [Unread(str(path), str(none), str(none) == NOT_TEXT)]
+        return None, [Unread(str(path), str(none), str(none) == NOT_TEXT,
+                             over="file" if str(none).startswith("larger than") else "")]
     except Exception:  # noqa: BLE001 — whatever stops the reading, the file counts as unscanned
         return None, [Unread(str(path), NOT_TAKEN_OUT, False)]
     if broken:
@@ -580,14 +631,27 @@ def count_unread(path: Path, unread: list[Unread]) -> str:
     return f"{len(unread)} of the files in it could not be read"
 
 
-def held_unread(judged, name: str, source: Path, landing: Path, unread: list[Unread]) -> str | None:
-    """Why `source`, handed on at `landing` under a `copies` line, is refused for what of it cannot
-    be read, or None: pictures, video and sound pass, each known by its own name. A folder in a zip
-    that holds bytes is none of them, whatever it is called."""
-    held = [one for one in unread
+def held_of(judged, name: str, source: Path, landing: Path, unread: list[Unread]) -> list[Unread]:
+    """What of `unread` keeps `source`, handed on at `landing` under a `copies` line, from being handed
+    on: pictures, video and sound pass, each known by its own name. A folder in a zip that holds bytes
+    is none of them, whatever it is called."""
+    return [one for one in unread
             if one.name.endswith("/")
             or judged.refuses_unread(name, landing if one.name == str(source) else Path(one.name))]
-    return count_unread(source, held) if held else None
+
+
+def held_unread(judged, name: str, source: Path, landing: Path, unread: list[Unread]) -> str | None:
+    """Why `source`, handed on at `landing` under a `copies` line, is refused for what of it cannot
+    be read (held_of), or None."""
+    held = held_of(judged, name, source, landing, unread)
+    if not held:
+        return None
+    instead = ""
+    if any(one.over for one in held):
+        stable = Path.home() / ".git-hooks/scripts/hand-over.sh"
+        instead = (f"; hand it over with `{stable if stable.is_file() else HAND_OVER} <file or folder> <folder>`, "
+                   f"which looks through all of it")
+    return count_unread(source, held) + instead
 
 
 def parts_unread(parts: list[str]) -> str:
@@ -618,27 +682,35 @@ def read_as(suffix: str, source: Path | bytes, corpus, until: float | None = Non
     return data.decode("utf-8", "replace"), []
 
 
-def zip_text(path: Path, corpus) -> tuple[str | None, list[Unread]]:
+def zip_text(path: Path, corpus, gate=None, *, packaged: bool = False,
+             depth: int = 0) -> tuple[str | None, list[Unread]]:
     """(text, unread) of a zip: the names and comments in it and the text of every file that gives
     one, and the files that do not. A zip past a limit, or with bytes outside its structure, is one
-    unread thing as a whole; what was read of it in time, or beside those bytes, is still in text."""
+    unread thing as a whole; what was read of it in time, or beside those bytes, is still in text.
+
+    With a `gate` (handed_gate.HandedGate) the texts go to it, not to the text returned, and the
+    members of a packed kind are read by it. `packaged`: the zip is part of a program as distributed."""
     import time
+    limits = UNBOUNDED if gate is not None and gate.unlimited else bounded()
     # `text` counts the first reading of everything, `added` the readings beside those; `whole` says why
     # the zip as a whole is unread when the reading of it goes on.
-    seen = {"members": 0, "bytes": 0, "text": 0, "added": 0, "whole": None, "until": time.monotonic() + ZIP_SECONDS}
-    texts: list[str] = []
+    seen = {"members": 0, "bytes": 0, "text": 0, "added": 0, "whole": None, "until": time.monotonic() + limits.seconds,
+            "limits": limits, "gate": gate, "packaged": packaged}
+    texts = [] if gate is None else gate.zip_collector(gate.zip_label)
+    seen["texts"] = texts
     unread: list[Unread] = []
     try:
-        read_zip(path, corpus, "", 0, seen, texts, unread)
+        read_zip(path, corpus, "", depth, seen, texts, unread)
         in_time(seen)   # the reading of the last file counts too
     except OverTime as past:
         seen["whole"] = str(past)
     except OverLimit as past:
-        return None, [Unread(str(path), f"a zip {past}", False)]
+        return None, [Unread(str(path), f"a zip {past}", False, over="zip")]
     if seen["whole"]:
         # ahead of its files, which stay listed: under a `copies` line each is held by its own name
-        unread.insert(0, Unread(str(path), f"a zip {seen['whole']}", False))
-    return "\n".join(texts), unread
+        over = "zip" if seen["whole"] not in (OUTSIDE_ZIP, OVERNAMED) else ""
+        unread.insert(0, Unread(str(path), f"a zip {seen['whole']}", False, over=over))
+    return "\n".join(texts) if gate is None else "", unread
 
 
 def in_time(seen: dict) -> None:
@@ -651,7 +723,7 @@ def in_time(seen: dict) -> None:
 def opened_within(infos: list, seen: dict) -> None:
     """Count what these members of a zip open to, before any of them is read."""
     seen["bytes"] += sum(info.file_size for info in infos)
-    if seen["bytes"] > ZIP_BYTES:
+    if seen["bytes"] > seen["limits"].bytes:
         raise OverLimit(f"that opens to more than {ZIP_BYTES // (1024 * 1024)} MB")
 
 
@@ -664,9 +736,9 @@ def said(text: str, seen: dict, texts: list[str], *, added: bool = False) -> Non
     size = len(text.encode("utf-8", "replace"))
     seen["added" if added else "text"] += size
     too_much = f"that says more than {ZIP_TEXT // (1024 * 1024)} MB of text"
-    if seen["text"] > ZIP_TEXT:
+    if seen["text"] > seen["limits"].text:
         raise OverLimit(too_much)
-    if seen["text"] + seen["added"] > ZIP_TEXT:
+    if seen["text"] + seen["added"] > seen["limits"].text:
         seen["whole"] = too_much
         if added:
             seen["added"] -= size
@@ -806,9 +878,10 @@ def read_zip(source, corpus, inside: str, depth: int, seen: dict, texts: list[st
     with zipfile.ZipFile(source) as archive:
         infos = archive.infolist()
         seen["members"] += len(infos)
-        if seen["members"] > ZIP_MEMBERS:
+        if seen["members"] > seen["limits"].members:
             raise OverLimit(f"of more than {ZIP_MEMBERS} files")
         opened_within(infos, seen)
+        bundles = seen["gate"] and packaged_within(archive, infos)
         outside, kept = beside_entries(archive)
         if outside:
             seen["whole"] = OUTSIDE_ZIP
@@ -817,18 +890,27 @@ def read_zip(source, corpus, inside: str, depth: int, seen: dict, texts: list[st
         for info in infos:
             in_time(seen)
             names = member_names(info)
+            if seen["gate"]:
+                # apart from what the file says, whose own lines a refusal counts
+                seen["texts"].at(f"{inside}{names[min(1, len(names) - 1)]} (its name)")
             for text in (*names, info.comment.decode("utf-8", "replace")):
                 said(text, seen, texts)
             said(cp932_reading(info.comment), seen, texts, added=True)
             # the second reading of an unmarked name is the one its writer meant
             name = inside + names[min(1, len(names) - 1)]
+            if seen["gate"]:
+                seen["texts"].at(name)
             if info.is_dir():
                 # a folder holds nothing: an empty deflate stream takes two bytes
                 if info.file_size or info.compress_size > 2:
                     unread.append(Unread(name, "a folder that holds bytes", False))
                     continue
-            elif not read_member(archive, info, name, corpus, depth, seen, texts, unread):
-                continue
+            else:
+                packaged = bool(bundles) and (bundles.distributed
+                                              or name.removeprefix(inside).startswith(bundles.folders))
+                if not read_member(archive, info, name, corpus, depth, seen, texts, unread,
+                                   packaged=packaged or seen["packaged"]):
+                    continue
             # after the file is judged, so that the time this takes never keeps one from being read
             if not fills_its_entry(archive, info, seen):
                 seen["whole"] = OUTSIDE_ZIP
@@ -836,8 +918,35 @@ def read_zip(source, corpus, inside: str, depth: int, seen: dict, texts: list[st
             said(text, seen, texts, added=True)
 
 
+class Packaged(NamedTuple):
+    """Which members of a zip are part of a program."""
+    folders: tuple[str, ...]    # its app bundles that hold a program, each as `path/`
+    distributed: bool           # it holds a library or an executable: all of it is one distribution
+
+
+def packaged_within(archive, infos: list) -> Packaged:
+    """Which of `infos`, the members of the zip `archive`, are part of a program: a name alone never
+    says so, a member has to open as a program does."""
+    import handed_contents
+    names = [member_names(info)[:2][-1] for info in infos]
+    found = set()
+    for name in names:
+        for info in handed_contents.BUNDLE_INFOS:
+            folder = name.removesuffix(info)
+            if folder != name and folder.endswith(tuple(f"{suffix}/" for suffix in handed_contents.BUNDLE_SUFFIXES)):
+                found.add(folder)
+    opens = handed_contents.member_is_program
+    folders = tuple(folder for folder in found
+                    if any(name.startswith(folder) and not handed_contents.is_fetched(name.removeprefix(folder))
+                           and opens(archive, info) for name, info in zip(names, infos)))
+    distributed = any(Path(name).suffix.lower() in handed_contents.PROGRAM_SUFFIXES
+                      and not handed_contents.is_fetched(name) and opens(archive, info)
+                      for name, info in zip(names, infos))
+    return Packaged(folders, distributed)
+
+
 def read_member(archive, info, name: str, corpus, depth: int, seen: dict, texts: list[str],
-                unread: list[Unread]) -> bool:
+                unread: list[Unread], *, packaged: bool = False) -> bool:
     """read_zip for one file of the zip, `name` its path from the zip that is sent. Whether its compressed
     bytes could be opened."""
     import io
@@ -848,6 +957,14 @@ def read_member(archive, info, name: str, corpus, depth: int, seen: dict, texts:
         # bit 0: encrypted. Other methods than these two open a chunk to any size.
         if info.flag_bits & 1 or info.compress_type not in (zipfile.ZIP_STORED, zipfile.ZIP_DEFLATED):
             raise NoText(NOT_TAKEN_OUT)
+        if gate := seen["gate"]:
+            with archive.open(info) as stream:
+                head = stream.read(TEXT_PROBE)
+            if gate.reads_member(info.filename, head, info.file_size, packaged=packaged):
+                with archive.open(info) as stream:
+                    gate.member(stream, info.filename, f"{gate.zip_label}/{name}", packaged=packaged,
+                                depth=depth + 1)
+                return True
         data = archive.read(info)
         if written_by_macos(info.filename, data):
             for text in written_strings(data, seen):
@@ -855,7 +972,7 @@ def read_member(archive, info, name: str, corpus, depth: int, seen: dict, texts:
             return True
         if suffix == ".zip":
             if zipfile.is_zipfile(io.BytesIO(data)):
-                if depth >= ZIP_DEPTH:
+                if depth >= seen["limits"].depth:
                     raise OverLimit(f"nested more than {ZIP_DEPTH} deep")
                 read_zip(io.BytesIO(data), corpus, f"{name}/", depth + 1, seen, texts, unread)
                 return True
@@ -1082,13 +1199,30 @@ def fetched_host(args: dict, send_scan: Path) -> str | None:
         return None
 
 
+# What Claude in Chrome's tools are told of an action for the operator's screen: the extension only asks for it,
+# and no page is handed it.
+SCREEN_NOTE = "action_summary"
+CHROME = "mcp__claude-in-chrome__"
+
+
+def without_note(args: dict) -> dict:
+    """The input of a Claude in Chrome tool without the note of its action, or of each action of a batch. One
+    deeper, inside a value the action is given, is not that note."""
+    kept = {key: value for key, value in args.items() if key != SCREEN_NOTE}
+    if isinstance(actions := kept.get("actions"), list):
+        kept["actions"] = [{**each, "input": {k: v for k, v in each["input"].items() if k != SCREEN_NOTE}}
+                           if isinstance(each, dict) and isinstance(each.get("input"), dict) else each
+                           for each in actions]
+    return kept
+
+
 def tool_send(tool: str, args: dict, cwd: str, send_scan: Path, tabs: dict | None = None) -> Send | None:
     """The send of a tool call that sends, else None."""
     if not (tool.startswith("mcp__") or tool in HOST_SENDERS):
         return None
     name = fetched_host(args, send_scan) if tool == "WebFetch" else None
     name = name or destination_of(tool, args, tabs)
-    texts, handles = carried(args)
+    texts, handles = carried(without_note(args) if tool.startswith(CHROME) else args)
     named = "\n".join(handles)
     if reads_only(tool, args):
         # A search term, a query or a URL still reaches the service; the files named are not uploaded.
@@ -1111,9 +1245,11 @@ def body_text(tool: str, flag: str, value: str, folder: CommandFolder,
         if (paths := folder.paths_of(ref)) is None:
             return "", [], FOLDER_UNKNOWN
         texts, unreadable = [], []
-        for path in [path for path in paths if path_checks.exists(path, untold=True)] or paths:
+        paths, replaced = replaced_files.with_sources(
+            [path for path in paths if path_checks.exists(path, untold=True)] or paths)
+        for path in paths:
             add_file(path, send_scan, texts, unreadable)
-        return "\n".join(texts), unreadable, None
+        return "\n".join(texts), unreadable, replaced
     if (tool, flag) in {("curl", "-T"), ("curl", "--upload-file"), ("wget", "--post-file"), ("wget", "--body-file")}:
         return contents(value)
     if flag == "--data-raw" or tool == "wget":
@@ -1136,10 +1272,16 @@ def form_file(ref: str) -> str:
     return ref.split(";", 1)[0]
 
 
+# The input that feeds a command nothing.
+NOTHING_FED = "/dev/null"
 # Body values that send the command's standard input.
 STDIN_REFS = {"@-", "-", "<-"}
 # Why a file named by a pattern is not known.
 EXPANDED_NAME = "a file name the shell expands"
+# The options whose value goes to the host beside the body: a header, the user agent, a cookie, the referer.
+HEAD_OPTIONS = {"curl": frozenset({"-H", "--header", "--proxy-header", "-A", "--user-agent", "-b", "--cookie",
+                                   "-e", "--referer"}),
+                "wget": frozenset({"--header", "-U", "--user-agent", "--referer"})}
 
 
 def _file_body_options() -> frozenset[str]:
@@ -1166,14 +1308,15 @@ SCRIPT_SUFFIXES = frozenset({".sh", ".bash", ".zsh", ".command", ".py", ".rb", "
 DEV_SOCKET = re.compile(r"""[<>]&?\s*["']?/dev/(?:tcp|udp)/([^/\s"']+)/\d+""")
 
 
-def curl_sends(command: str, cwd: str | CommandFolder, send_scan: Path) -> list[Send]:
+def curl_sends(command: str, cwd: str | CommandFolder, send_scan: Path, fed: Input | None = None) -> list[Send]:
     """The send of each curl / wget in the command that sends a body or a file.
 
     A body known only when the command runs (a substitution or a variable, or standard input
     from a pipe or a heredoc) cannot be scanned; its send carries `unknown`, and when the shell
-    split the substitution off and took the URL with it, the destination is `host:?`."""
+    split the substitution off and took the URL with it, the destination is `host:?`. `fed` is what the command
+    that holds the line reads (simple_commands)."""
     try:
-        commands = simple_commands(command)
+        commands = sent_programs.commands_of(command, str(cwd), fed)
     except ValueError:
         return []
     out = []
@@ -1185,6 +1328,7 @@ def curl_sends(command: str, cwd: str | CommandFolder, send_scan: Path) -> list[
         method_flags = ("-X", "--request") if tool == "curl" else ("--method",)
         takes_value = body_flags | (curl_options.valued() if tool == "curl" else frozenset(method_flags))
         j, body, unreadable, urls, method, unknown = 1, [], [], [], None, None
+        heads: list[str] = []
         patterns_off = next_transfer = False
         if tool == "curl":
             config = curl_options.default_config(words)
@@ -1196,6 +1340,14 @@ def curl_sends(command: str, cwd: str | CommandFolder, send_scan: Path) -> list[
             flag, eq, inline = w.partition("=") if w.startswith("--") else (w, "", "")
             takes = flag in takes_value and not eq
             value = inline if eq else (words[j + 1] if takes and j + 1 < len(words) else None)
+            if flag in HEAD_OPTIONS[tool]:
+                # wget's are not among the words that take a value, so theirs is read here and left where it is.
+                head = value if tool == "curl" else inline if eq else "".join(words[j + 1:j + 2])
+                # A value that names a file (`-H @f`, `-b jar`) is not what goes: the file's text is, as a body's.
+                names_a_file = tool == "curl" and head is not None and (
+                    head.startswith("@") or (flag in ("-b", "--cookie") and "=" not in head))
+                if head and not names_a_file:
+                    heads.append(head)
             if flag in body_flags and value is not None:
                 ref = value.split("=", 1)[1] if flag in ("-F", "--form") and "=" in value else value
                 if expands(value):
@@ -1203,17 +1355,22 @@ def curl_sends(command: str, cwd: str | CommandFolder, send_scan: Path) -> list[
                 elif globs(value) and (flag in _file_body_options() or ref[:1] in ("@", "<")):
                     unknown = EXPANDED_NAME
                 elif ref in STDIN_REFS or (tool == "wget" and value == "-"):
-                    kind, source = stdin or ("text", "")
-                    if kind == "unknown":
-                        unknown = source
-                    elif kind == "text":
-                        body.append(source)
-                    else:
-                        text, files, why = body_text(tool, "-T" if tool == "curl" else "--post-file", source,
-                                                     folder, send_scan)
-                        body.append(text)
-                        unreadable += files
-                        unknown = unknown or why
+                    for kind, source in (stdin or ("text", ""), *getattr(stdin, "also", ())):
+                        if kind == "unknown":
+                            unknown = source
+                        elif kind == "text":
+                            body.append(source)
+                        elif kind == "told":
+                            text, files, why = stdin_payload((kind, source), folder, send_scan)
+                            body.append(text)
+                            unreadable += files
+                            unknown = unknown or why
+                        elif source != NOTHING_FED:
+                            text, files, why = body_text(tool, "-T" if tool == "curl" else "--post-file", source,
+                                                         folder, send_scan)
+                            body.append(text)
+                            unreadable += files
+                            unknown = unknown or why
                 else:
                     text, files, why = body_text(tool, flag, value, folder, send_scan)
                     body.append(text)
@@ -1270,14 +1427,16 @@ def curl_sends(command: str, cwd: str | CommandFolder, send_scan: Path) -> list[
             # A fetch: its URL -- the path and the query -- still reaches the host.
             # Decoded as well: `+` and `%20` hide the words a query carries.
             text = "\n".join(urls + [unquote_plus(u) for u in urls])
-            out += [Send(p, text, [], UNREAD_WHY if p == UNREAD else None, reading=True) for p in places]
+            out += [Send(p, text, [], UNREAD_WHY if p == UNREAD else None, reading=True, heads="\n".join(heads))
+                    for p in places]
             continue
         if unknown and not places:
-            out.append(Send("host:?", "", unreadable, unknown))
+            out.append(Send("host:?", "", unreadable, unknown, heads="\n".join(heads)))
         for place in places:
             carried = body + (urls + [unquote_plus(u) for u in urls] if reads else [])
             out.append(Send(place, "\n".join(carried), unreadable,
-                            UNREAD_WHY if place == UNREAD and not unknown else unknown, reading=reads))
+                            UNREAD_WHY if place == UNREAD and not unknown else unknown, reading=reads,
+                            heads="\n".join(heads)))
     return out
 
 
@@ -1345,11 +1504,15 @@ BRACKETED_HOST = re.compile(r"^(?:[^@/\[\]]+@)?\[([^\[\]]+)\]:(.*)$", re.S)
 
 def remote_host(arg: str) -> str | None:
     """The host of a remote path (`user@host:path`, `user@[host]:path`, `host::module`, `scp://`/`rsync://`
-    URLs), or None for a local path."""
+    URLs), or None for a local path. A `:` inside an expansion of the shell (`${d:-/tmp}/x`) is not the path's."""
     if destination_words.SCHEME.match(arg):
         return next((reading.host for reading in destination_words.read(arg) or []), None)
     if bracketed := BRACKETED_HOST.match(arg):
         return bracketed.group(1)
+    if expands(arg):
+        shown, colon, _ = destination_words.without_expansions(arg).partition(":")
+        if not colon or "/" in shown:
+            return None
     head, colon, _ = arg.partition(":")
     if not colon or "/" in head or not head:
         return None
@@ -1422,7 +1585,9 @@ def local_payload(ref: str, folder: CommandFolder,
     the file before it sends it."""
     if (paths := folder.paths_of(ref)) is None:
         return "", [], FOLDER_UNKNOWN
-    return paths_payload(paths, send_scan)
+    paths, replaced = replaced_files.with_sources(paths)
+    text, unreadable, unknown = paths_payload(paths, send_scan)
+    return text, unreadable, replaced or unknown
 
 
 def paths_payload(paths: list[Path], send_scan: Path) -> tuple[str, list[tuple[Path, str]], str | None]:
@@ -1446,18 +1611,38 @@ def paths_payload(paths: list[Path], send_scan: Path) -> tuple[str, list[tuple[P
 
 def stdin_payload(stdin, folder: CommandFolder, send_scan: Path) -> tuple[str, list[tuple[Path, str]], str | None]:
     """(text, unreadable, unknown) for a command's standard input, a file's name read from each folder
-    the command may stand in."""
+    the command may stand in. zsh gives a command every input written for it, so what the others hold
+    (Input.also) goes with the one bash gives."""
     if stdin is None:
         return "", [], None
+    read = [_input_payload(each, folder, send_scan) for each in (stdin, *getattr(stdin, "also", ()))]
+    return ("\n".join(text for text, _, _ in read), [each for _, files, _ in read for each in files],
+            next((unknown for _, _, unknown in read if unknown), None))
+
+
+def _input_payload(stdin, folder: CommandFolder, send_scan: Path) -> tuple[str, list[tuple[Path, str]], str | None]:
+    """stdin_payload of one input."""
     kind, source = stdin
     if kind == "unknown":
         return "", [], source
     if kind == "text":
         return source, [], None
+    if kind == "told":
+        paths, replaced = replaced_files.with_sources(list(source.paths))
+        text, unreadable, unknown = paths_payload(paths, send_scan) if paths else ("", [], None)
+        return "\n".join([text, *source.texts]), unreadable, replaced or unknown
+    if source == NOTHING_FED:
+        return "", [], None
     if (paths := folder.paths_of(source)) is None:
         return "", [], FOLDER_UNKNOWN
     # The shell cannot open a file that is not there, unless the command line makes it before this command runs.
-    return paths_payload([path for path in paths if path_checks.exists(path, untold=False)], send_scan)
+    paths, replaced = replaced_files.with_sources([path for path in paths if path_checks.exists(path, untold=False)])
+    text, unreadable, unknown = paths_payload(paths, send_scan)
+    return text, unreadable, replaced or unknown
+
+
+#: Why what a copy takes is not known: the send gate reads the file as the copy finds it.
+WRITTEN_BY_LINE = "a file the command line writes before it is copied"
 
 
 def copy_sends(tool: str, words: list[str], folder: CommandFolder, send_scan: Path, values: dict[str, str]) -> list[Send]:
@@ -1474,6 +1659,8 @@ def copy_sends(tool: str, words: list[str], folder: CommandFolder, send_scan: Pa
     local = [source for source in paths[:-1] if remote_host(source) is None]
     for source in local:
         text, files, why = local_payload(source, folder, send_scan)
+        if not why and replaced_files.written_by_line(folder.paths_of(source) or ()):
+            why = WRITTEN_BY_LINE
         texts.append(text)
         unreadable += files
         unknown = unknown or why
@@ -1489,6 +1676,18 @@ def copy_sends(tool: str, words: list[str], folder: CommandFolder, send_scan: Pa
     return [Send(f"host:{host}:{landing}" if landing else f"host:{host}", "\n".join(texts), unreadable, unknown)]
 
 
+# A word that starts as a path does (`/x`, `~/x`, `./x`, `$D/x`, `name/x`, `--dir=/x`, `2>/x`). A sentence in
+# another script that only holds a `/` is no path.
+PATH_WORD = re.compile(r"""^[0-9<>&("'`]*(?:~|\.{1,2}|\$\{?\w+\}?|[\w.+@=:,-]*)/""", re.ASCII)
+
+
+def without_paths(typed: str) -> str:
+    """A command line without the words that are paths: typed on another machine or into a terminal, they
+    name folders there. An address (`://`) stays."""
+    return "\n".join(" ".join(word for word in line.split() if "://" in word or not PATH_WORD.match(word))
+                     for line in typed.splitlines())
+
+
 def shell_sends(tool: str, words: list[str], stdin, folder: CommandFolder, send_scan: Path,
                 values: dict[str, str]) -> list[Send]:
     """ssh host [command] / nc host port: the command's words and standard input. `values` are the
@@ -1497,31 +1696,37 @@ def shell_sends(tool: str, words: list[str], stdin, folder: CommandFolder, send_
     flags = {o for o, _ in options}
     if not positional or (tool != "ssh" and ("-l" in flags)):
         return []
+    # `ssh -n` and `-f` read nothing but /dev/null, whatever the group they stand in is fed: options of ssh, not of
+    # the command it runs there (`ssh h sed -n p`).
+    if tool == "ssh" and gate_checks.reads_nothing(words) and getattr(stdin, "inherited", False):
+        stdin = None
     host_word = destination_words.filled(positional[0], values)
     host = host_word.rsplit("@", 1)[-1]
     text, unreadable, unknown = stdin_payload(stdin, folder, send_scan)
     carried = positional[1:] if tool == "ssh" else []
     if tool != "ssh" and ({"-e", "-c"} & flags):
         unknown = unknown or "a program nc runs"
-    if any(expands(w) for w in carried):
-        unknown = unknown or "a substitution or a variable"
+    remedy = VALUE_REMEDY if not unknown and any(expands(w) for w in carried) else ""
+    if remedy:
+        unknown = RUNTIME_WORD
     if not (carried or stdin):
         return []
     # ssh sends its remote command as one line, its words joined by spaces.
     payload = "\n".join([" ".join(carried), text]) if carried else text
+    spoken = "\n".join([without_paths(" ".join(carried)), text]) if carried else None
     if expands(host):
-        return [Send(UNREAD, payload, unreadable, unknown or MACHINE_UNKNOWN)]
+        return [Send(UNREAD, payload, unreadable, unknown or MACHINE_UNKNOWN, remedy=remedy, spoken=spoken)]
     # A command that names folders of areas on that machine is judged as sent into them; one that
     # names none, by the machine's own line.
     roots = remote_roots(send_scan) if tool == "ssh" else []
     corpus = corpus_module(send_scan) if roots else None
     places = sorted({f"host:{host}:{p}" for p in ABS_PATH.findall(payload)
                      if corpus and corpus.remote_area(host, p, roots)}) or [f"host:{host}"]
-    sends = [Send(place, payload, unreadable, unknown) for place in places]
+    sends = [Send(place, payload, unreadable, unknown, remedy=remedy, spoken=spoken) for place in places]
     for jump in jump_hosts.of(options) if tool == "ssh" else []:       # the connection is made to each jump host too
         jump = destination_words.filled(jump, values)
-        sends.append(Send(UNREAD, payload, unreadable, unknown or MACHINE_UNKNOWN) if expands(jump)
-                     else Send(f"host:{jump}", payload, unreadable, unknown))
+        sends.append(Send(UNREAD, payload, unreadable, unknown or MACHINE_UNKNOWN, remedy=remedy, spoken=spoken)
+                     if expands(jump) else Send(f"host:{jump}", payload, unreadable, unknown, remedy=remedy, spoken=spoken))
     return sends
 
 
@@ -1600,7 +1805,8 @@ def http_sends(words: list[str], stdin, folder: CommandFolder, send_scan: Path, 
 
 
 def bucket_sends(tool: str, words: list[str], stdin, folder: CommandFolder, send_scan: Path) -> list[Send]:
-    """aws s3 / gcloud storage / gsutil / rclone: local sources copied to a bucket or a remote."""
+    """aws s3 / gcloud storage / gsutil / rclone: local sources copied to a bucket or a remote. An rclone
+    write to an address given on the spot carries the word it goes to and the address too."""
     verbs = {"cp", "mv", "sync", "rsync", "copy", "copyto", "move", "moveto", "rcat"}
     rest = words[1:]
     if tool == "aws":
@@ -1613,7 +1819,13 @@ def bucket_sends(tool: str, words: list[str], stdin, folder: CommandFolder, send
         rest = rest[1:]
     if not rest or rest[0] not in verbs:
         return []
-    verb, (_, paths) = rest[0], split_options(rest[1:], set())
+    verb, after = rest[0], rest[1:]
+    addresses: list[str] = []
+    if tool == "rclone":
+        after, addresses = rclone_reads.flag_addresses(after)     # `--s3-endpoint <url>` is no path it copies
+    _, paths = split_options(after, set())
+    if addresses and len(paths) < (1 if verb == "rcat" else 2):
+        _, paths = split_options(rest[1:], set())   # the flag took no value: the word after it is a place
     if not paths:
         return []
     target = paths[-1]
@@ -1624,9 +1836,15 @@ def bucket_sends(tool: str, words: list[str], stdin, folder: CommandFolder, send
         dest = f"rclone:{target.split(':', 1)[0]}"
     else:
         return []   # a download to this machine
+    where: list[str] = []
+    if tool == "rclone":
+        if not addresses and rclone_reads.stays_on_machine(target):
+            return []
+        if addresses or rclone_reads.names_place(target):
+            where = [target, *addresses]
     if verb == "rcat":
         text, unreadable, unknown = stdin_payload(stdin, folder, send_scan)
-        return [Send(dest, text, unreadable, unknown)]
+        return [Send(dest, "\n".join(filter(None, [text, *where])), unreadable, unknown)]
     texts, unreadable, unknown = [], [], None
     local = [source for source in paths[:-1]
              if not re.match(r"^(s3|gs)://", source) and not (tool == "rclone" and remote_host(source))]
@@ -1635,15 +1853,33 @@ def bucket_sends(tool: str, words: list[str], stdin, folder: CommandFolder, send
         texts.append(t)
         unreadable += files
         unknown = unknown or why
-    return [Send(dest, "\n".join(texts), unreadable, EXPANDED_NAME if any(globs(p) for p in local) else unknown)]
+    return [Send(dest, "\n".join([*texts, *where]), unreadable,
+                 EXPANDED_NAME if any(globs(p) for p in local) else unknown)]
 
 
-def rclone_read_sends(words: list[str]) -> list[Send]:
+def rclone_read_sends(words: list[str], values: dict[str, str], line: str = "") -> list[Send]:
     """rclone: what it takes from a remote is a reading call to `rclone:<remote>` (service_reads.rclone_reads).
-    The path it names is text the call carries; the id of a Drive file names an object the remote holds."""
-    return [Send(f"rclone:{remote}", arguments.get("path", ""), [], reading=True, handles=arguments.get("id", ""),
-                 arguments=arguments)
-            for remote, arguments in rclone_reads.reads(words)]
+    The path it names is text the call carries, as is an address a flag hands over; the id of a Drive file
+    names an object the remote holds. A remote set up on the spot on this machine is not sent to; a configured
+    one is read by its lines, whatever its settings say. `line` is the command line the words stand in."""
+    addresses = rclone_reads.flag_addresses([destination_words.filled(word, values) for word in words])[1]
+    out = []
+    for remote, arguments in rclone_reads.reads(words, line):
+        path = arguments.get("path", "")
+        if not addresses and rclone_reads.stays_on_machine(path):
+            continue
+        out.append(Send(f"rclone:{remote}", "\n".join(filter(None, [path, *addresses])), [],
+                        reading=True, handles=arguments.get("id", ""),
+                        arguments={**arguments, "path": rclone_reads.without_settings(path)} if path else arguments))
+    return out
+
+
+def rclone_write_sends(words: list[str], values: dict[str, str], line: str = "") -> list[Send]:
+    """rclone: what it changes on a remote (service_reads.rclone_writes), a variable the line set written
+    out, for the senders.txt lines alone (`held_only`): the send itself is bucket_sends'."""
+    written = [destination_words.filled(word, values) for word in words]
+    return [Send(f"rclone:{remote}", "", [], arguments=arguments, held_only=True)
+            for remote, arguments in rclone_writes.writes(written, line)]
 
 
 def socat_sends(words: list[str]) -> list[Send]:
@@ -1734,11 +1970,14 @@ def tmux_command(server: list[str], words: list[str]) -> list[Send]:
         elif not w.startswith("-") or keys:
             keys.append(w)
         k += 1
-    return [Send(f"tmux:{tmux_session(server, target)}", "\n".join(keys), [])]
+    typed = "\n".join(keys)
+    return [Send(f"tmux:{tmux_session(server, target)}", typed, [], spoken=without_paths(typed))]
 
 
 # The options read as handing code to a program whose row of the table lists none (`deno`).
 UNLISTED_CODE_FLAGS = frozenset({"-c", "-e", "--eval", "-E", "-r"})
+# An address as far as a space or a quote ends it: its path and its query hold what a reading call says.
+ADDRESS = re.compile(r"(?i)\b(?:https?|wss?|ftp)://[^\s'\"`<>\\]+")
 URL = re.compile(r"(?i)\b(?:https?|wss?|ftp)://[A-Za-z0-9.-]+(?::\d+)?(?:/[^\s'\"`\\)<>]*)?")
 HEREDOC = re.compile(r"<<-?\s*(['\"]?)(\w+)\1[^\n]*\n(.*?)\n\s*\2\s*(?:\n|$)", re.S)
 
@@ -1763,14 +2002,15 @@ def fed_files(stdin, previous) -> list[str]:
     or the files of a plain `cat` piped into it (`previous` is the command before, as simple_commands
     gives it)."""
     if stdin and stdin[0] == "file":
-        return [stdin[1]]
+        return [stdin[1], *(source for kind, source in getattr(stdin, "also", ()) if kind == "file")]
     if stdin == ("unknown", "a pipe") and previous is not None and previous[0] \
             and os.path.basename(str(previous[0][0])) == "cat":
         return [str(word) for word in previous[0][1:] if not str(word).startswith("-")]
     return []
 
 
-def code_sends(command: str, cwd: str | CommandFolder, send_scan: Path, depth: int = 0) -> list[Send]:
+def code_sends(command: str, cwd: str | CommandFolder, send_scan: Path, depth: int = 0,
+               from_code: bool = False, fed: Input | None = None, *, behind: bool = False) -> list[Send]:
     """Code written into the command line: a shell's `-c` string is a command line of its own; an
     interpreter's `-c` / `-e` code, or a heredoc fed to one, sends to each host a URL in it names,
     unless it is Python that stays on this machine. A file of code the command hands to a program
@@ -1784,9 +2024,18 @@ def code_sends(command: str, cwd: str | CommandFolder, send_scan: Path, depth: i
     A `cd` to the git root is a `cd` to the root of the repository the command stands in; in the code
     of a file read, a `cd` only known as it runs may go to the folder of the file or one above it up to
     its repository's root, so those folders are looked in too (CommandFolder.with_script_in).
-    A command line handed to a shell or to ssh's own commands is read in those folders."""
+    A command line handed to a shell or to ssh's own commands is read in those folders.
+
+    With `from_code`, the command line is one that code runs: the code it starts counts as sending only where it says
+    both where and what (handed_to_addresses.sends_a_body), and not for an address it merely holds.
+
+    A shell script and a `-c` string read what the command that runs them reads (`fed`, input_handed_on).
+
+    With `behind`, a script a bash runs from its file is read as the send gate runs it: its own sends are judged as
+    they go."""
+    start = cwd if isinstance(cwd, CommandFolder) else CommandFolder((cwd,))
     try:
-        commands = simple_commands(command)
+        commands = sent_programs.files_of(command, str(cwd), fed)
     except ValueError:
         return []
     bodies = [m.group(3) for m in HEREDOC.finditer(command)]
@@ -1795,14 +2044,14 @@ def code_sends(command: str, cwd: str | CommandFolder, send_scan: Path, depth: i
         forms: list[tuple[str, str] | None] = [None]
         heard: list[Send] = []
         read_in = folder
+        scripts: list[Path] = []
         if depth < NESTED:
             fed = tuple(fed_files(stdin, commands[index - 1] if index else None))
             readings = [calls.read(calls.Call(tuple(words), here, fed)) for here in folder.paths]
             forms = []
             for reading in readings:
-                forms += [form for form in ((source.program, source.text)
-                                            for source in (*reading.sources, *reading.imported, *reading.startup))
-                          if form not in forms]
+                forms += [form for source in (*reading.sources, *reading.imported, *reading.startup)
+                          for form in ((source.program, source.text), *handed_forms(source)) if form not in forms]
             on_disk = [reading.on_disk for reading in readings]
             # The words are read as they are typed unless the disk holds the file they run in every folder.
             if None in on_disk:
@@ -1816,12 +2065,52 @@ def code_sends(command: str, cwd: str | CommandFolder, send_scan: Path, depth: i
             scripts = [reading.file for reading, disk in zip(readings, on_disk)
                        if disk is not None and reading.file is not None]
             read_in = folder.with_script_in(scripts) if scripts else folder
+        source = str(scripts[0]) if scripts else None
+        if behind and gated_words.runs_script(list(words)):
+            forms = [form if form is None else (form[0], gated_words.placed(form[1], (NOT_A_SENDER,), called=True) or form[1])
+                     for form in forms]
+        handed = input_handed_on(commands[index], start, folder, typed=depth == 0 and not from_code)
         for script in forms:
             # A send two readings of one file both find is one send.
-            heard += [send for send in _code_form_sends(words, stdin, script, bodies, read_in, send_scan, depth)
+            heard += [send for send in _code_form_sends(words, stdin, script, bodies, read_in, send_scan, depth,
+                                                        command, source, from_code, handed)
                       if send not in heard]
         out += heard
     return out
+
+
+def input_handed_on(one: Command, start: CommandFolder, folder: CommandFolder, *, typed: bool) -> Input | None:
+    """What the code `one` runs from its words or its file reads: the command's own input, where that is not where
+    the code itself comes from (`bash < x.sh`, `bash -s`)."""
+    if one.stdin is None:
+        return None
+    program, operands = one.words[0], one.words[1:]
+    if calls.language_of(os.path.expanduser(program)) is not None \
+            and ("-s" in operands or all(word.startswith("-") for word in operands)):
+        return None
+    read = told_inputs.told(one, start, folder, typed=typed)
+    return Input(*read, fed_by=read.fed_by, file=read.file, also=read.also, inherited=True)
+
+
+# How handed_forms spells a word it cannot tell, and how many `$1`, `$2` ... a script can write.
+UNTOLD_WORD = "untold_word_"
+POSITIONALS = 9
+
+
+def handed_forms(source: calls.Source) -> list[tuple[str, str]]:
+    """A shell script once more, with the words the call hands it written in (calls.arguments): read beside the script
+    as it stands, whose `ssh "$1" ... < "$2"` names no host and no file. A word only known as the call runs, or that is
+    no plain word, stays one the script fills in, with every word after it, as it may stand for several. None for a
+    script with functions, whose words are their own, or that takes its words in a way its text does not say."""
+    if source.program not in registry.names_with("code", shell_option="-c") \
+            or not calls.arguments.POSITIONAL.search(source.text) or DEFINES_FUNCTION.search(source.text):
+        return []
+    plain = [str(word) for word in itertools.takewhile(
+        lambda word: calls.arguments.PLAIN_WORD.fullmatch(word) and not expands(word) and not globs(word), source.arguments)]
+    if len(plain) < len(source.arguments):
+        plain += [f"{UNTOLD_WORD}{at}" for at in range(len(plain), max(len(source.arguments), POSITIONALS))]
+    texts, unreadable = calls.arguments.shell_variants(dataclasses.replace(source, arguments=tuple(plain)))
+    return [] if unreadable else [(source.program, re.sub(rf"{UNTOLD_WORD}\d+", r"${\g<0>}", texts[0]))]
 
 
 def runs_relative_file(words: list[str], fed: list[str] | None) -> bool:
@@ -1840,8 +2129,41 @@ def runs_relative_file(words: list[str], fed: list[str] | None) -> bool:
     return RELATIVE_PROGRAM.fullmatch(program) is not None and Path(program).suffix in SCRIPT_SUFFIXES
 
 
+MODULE_FLAG = re.compile(r"-[A-Za-z]*m")
+
+
+def module_sends(words: list[str], send_scan: Path) -> list[Send]:
+    """`python -m <module> <address>`: the module is not read, and the address it is handed reaches its host."""
+    at = next((i for i, word in enumerate(words) if MODULE_FLAG.fullmatch(word)), None)
+    if at is None:
+        return []
+    urls = [u for word in words[at + 2:] for u in URL.findall(word)]
+    text = " ".join(words[at + 1:])
+    return [Send(place, text, [], reading=True, because="a module run with -m is handed this address")
+            for place in dict.fromkeys(place_of(u, send_scan) for u in urls) if place]
+
+
+def opened_by(code: str, python: bool, script: str | None, command: str, folder: CommandFolder,
+              part: str | None = None) -> tuple[tuple[Path, ...], bool]:
+    """The files the sending code opens to read, in the folders it may run in, and whether it opens one it does
+    not name. A file that is not there counts only where the command line names it outside the code (it is made
+    on the way: `cp case.txt made.txt && python3 -c ...`). `part` is the part of the code to ask it of."""
+    found = code_opens.opened(code if part is None else part, python=python, script=script)
+    paths = []
+    for name in found.paths:
+        spelled = os.path.expanduser(name)
+        there = [Path(spelled)] if os.path.isabs(spelled) else [Path(here) / spelled for here in folder.paths]
+        real = [path for path in there if path_checks.is_file(path, untold=True)]
+        inside = code.count(os.path.basename(spelled)) if code in command else 0
+        made = python and command.count(os.path.basename(spelled)) > inside
+        paths += real or (there if made else [])
+    return tuple(dict.fromkeys(paths)), found.untold
+
+
 def _code_form_sends(words: list[str], stdin, script: tuple[str, str] | None, bodies: list[str],
-                     folder: CommandFolder, send_scan: Path, depth: int) -> list[Send]:
+                     folder: CommandFolder, send_scan: Path, depth: int, command: str = "",
+                     source: str | None = None, from_code: bool = False,
+                     handed_on: Input | None = None) -> list[Send]:
     """The sends of one command of code_sends read one way: as the file of code `script` (the program,
     its text) read in the folder the command stands in, or, with no script, as its words are typed."""
     tool = os.path.basename(words[0])
@@ -1849,7 +2171,8 @@ def _code_form_sends(words: list[str], stdin, script: tuple[str, str] | None, bo
     if script is not None:
         program, text = script
         if program in registry.names_with("code", shell_option="-c"):
-            out += sends("Bash", {"command": text}, folder, send_scan, depth=depth + 1)
+            out += sends("Bash", {"command": text}, folder, send_scan, depth=depth + 1, from_code=from_code,
+                         fed=handed_on)
             return out
         if program == "osascript":
             out += [Send(f"app:{name}", text, []) for name in apple_events.applications(text)]
@@ -1862,19 +2185,24 @@ def _code_form_sends(words: list[str], stdin, script: tuple[str, str] | None, bo
             codes = [words[i + 1] for i, w in enumerate(words[:-1]) if w in UNLISTED_CODE_FLAGS]
     if tool in registry.names_with("code", shell_option="-c") and depth < NESTED:
         for code in codes:
-            out += sends("Bash", {"command": code}, folder, send_scan, depth=depth + 1)
+            out += sends("Bash", {"command": code}, folder, send_scan, depth=depth + 1, from_code=from_code,
+                         fed=handed_on)
         return out
     if tool in ("ssh", "scp", "sftp", "rsync") and depth < NESTED:
         for code in local_commands(tool, words[1:]):
-            out += sends("Bash", {"command": code}, folder, send_scan, depth=depth + 1)
+            out += sends("Bash", {"command": code}, folder, send_scan, depth=depth + 1, from_code=from_code)
         return out
     if tool not in registry.names_with("code", sends_in_code=True) and not tool.startswith("python"):
         return out
+    if script is None and tool.startswith("python"):
+        out += module_sends(words, send_scan)
     if stdin and stdin[0] == "text":
         codes.append(stdin[1])
     elif stdin and stdin[1] == "a heredoc":
         codes += bodies
     for code in codes:
+        if from_code and not (tool.startswith("python") and handed_to_addresses.sends_a_body(code)):
+            continue
         if tool.startswith("python"):
             why = code_writes.python.reaches_out(code)
             if why is None:
@@ -1885,24 +2213,73 @@ def _code_form_sends(words: list[str], stdin, script: tuple[str, str] | None, bo
         found = [place_of(u, send_scan) for u in URL.findall(code)]
         # An address URL cuts short or does not match counts only where a line decides what it reaches.
         found += [name for u in local_names.in_code(code) for name in lines_here(u, send_scan)]
-        for place in dict.fromkeys(p for p in found if p):
-            out.append(Send(place, code, [], because=because))
+        if places := list(dict.fromkeys(p for p in found if p)):
+            python = tool.startswith("python")
+            opens, untold = opened_by(code, python, source, command, folder)
+            handed = handed_to_addresses.handed(code, python=python, typed=script is None)
+            handed_opens, _ = opened_by(code, python, source, command, folder, handed.code)
+            out += [Send(place, code, [], because=because, opens=opens, untold=untold, spoken=handed.text,
+                         spoken_opens=handed_opens) for place in places]
     return out
 
 
-def other_sends(command: str, cwd: str | CommandFolder, send_scan: Path) -> list[Send]:
+# The publishing programs whose command line names the files that go; the others (`npm publish`, `docker push`)
+# pick them as they run.
+TWINE_VALUED = frozenset({"-r", "--repository", "--repository-url", "-u", "--username", "-p", "--password",
+                          "-c", "--comment", "-i", "--identity", "--sign-with", "--cert", "--client-cert",
+                          "--config-file"})
+HF_PROGRAMS = ("huggingface-cli", "hf")
+HF_VALUED = frozenset({"--repo-type", "--revision", "--token", "--commit-message", "--commit-description",
+                       "--include", "--exclude", "--delete", "--every"})
+
+
+def publish_sends(tool: str, words: list[str], folder: CommandFolder, send_scan: Path) -> list[Send]:
+    """`twine upload <files>` and `huggingface-cli upload <repo> <path>`: the files named, to the index."""
+    if words[:1] != ["upload"]:
+        return []
+    host, valued = ("upload.pypi.org", TWINE_VALUED) if tool == "twine" else ("huggingface.co", HF_VALUED)
+    files, at = [], 1
+    while at < len(words):
+        word = words[at]
+        flag, eq, inline = word.partition("=")
+        if word.startswith("-"):
+            value = inline if eq else (words[at + 1] if flag in valued and at + 1 < len(words) else "")
+            if flag == "--repository-url" and value:
+                host = urlsplit(value).hostname or host
+            at += 2 if flag in valued and not eq else 1
+            continue
+        files.append(word)
+        at += 1
+    if tool != "twine":
+        files = files[1:2]      # after the repository's name: the local path (the one after names it there)
+    texts, unreadable, unknown = [], [], None
+    for name in files:
+        text, unread, why = local_payload(name, folder, send_scan)
+        texts.append(text)
+        unreadable += unread
+        unknown = unknown or why or (EXPANDED_NAME if globs(name) else None)
+    return [Send(f"host:{host}", "\n".join(texts), unreadable, unknown)] if files else []
+
+
+def other_sends(command: str, cwd: str | CommandFolder, send_scan: Path, *, typed: bool = False,
+                fed: Input | None = None) -> list[Send]:
     """The sends of network commands other than curl / wget. A command with no reader here is
     not seen (see the README). A script in a file is read by code_sends. A file a command names
-    is looked for in the folder it stands in after the `cd`s before it (CommandFolder)."""
+    is looked for in the folder it stands in after the `cd`s before it (CommandFolder). An
+    input that is made as the line runs, but that the line tells, is read (told_inputs); `typed` is
+    whether the line is the call itself, and not one a script or code runs."""
+    start = cwd if isinstance(cwd, CommandFolder) else CommandFolder((cwd,))
     try:
-        commands = simple_commands(command)
+        commands = sent_programs.commands_of(command, str(cwd), fed)
     except ValueError:
         return []
     out = []
     values = destination_words.known_values(command)
-    for (words, stdin), folder in zip(commands, CommandFolder.along(commands, cwd)):
+    for one, folder in zip(commands, CommandFolder.along(commands, cwd)):
+        words = one.words
         tool = os.path.basename(words[0])
         args = words[1:]
+        stdin = told_inputs.told(one, start, folder, typed=typed)
         if tool in ("scp", "rsync"):
             out += copy_sends(tool, args, folder, send_scan, values)
         elif tool in ("ssh", "nc", "ncat", "netcat"):
@@ -1914,7 +2291,7 @@ def other_sends(command: str, cwd: str | CommandFolder, send_scan: Path) -> list
         elif tool in ("aws", "gcloud", "gsutil", "rclone"):
             out += bucket_sends(tool, words, stdin, folder, send_scan)
             if tool == "rclone":
-                out += rclone_read_sends(words)
+                out += rclone_read_sends(words, values, command) + rclone_write_sends(words, values, command)
         elif tool == "socat":
             out += socat_sends(words)
         elif tool in ("websocat", "wscat"):
@@ -1927,6 +2304,8 @@ def other_sends(command: str, cwd: str | CommandFolder, send_scan: Path) -> list
             out += [Send(f"host:{h}", "", [], "sftp takes its commands as it runs") for h in hosts[:1]]
         elif tool == "osascript":
             out += osascript_sends(args, stdin, command, folder, send_scan)
+        elif tool == "twine" or tool in HF_PROGRAMS:
+            out += publish_sends(tool, args, folder, send_scan)
     out += [Send(f"host:{host}", "", [], "what the shell writes to its socket")
             for host in dict.fromkeys(DEV_SOCKET.findall(command))]
     # `host:<host>` or `host:<host>:<path>`: the host is what is checked
@@ -2000,9 +2379,10 @@ def _names_a_sender() -> re.Pattern:
 
 
 def sends(tool: str, args: dict, cwd: str | CommandFolder, send_scan: Path, tabs: dict | None = None,
-          depth: int = 0) -> list[Send]:
+          depth: int = 0, from_code: bool = False, fed: Input | None = None, *, behind: bool = False) -> list[Send]:
     """Every send the call makes. A Bash call nested in another (a shell's `-c` string, a script file)
-    comes with the folder the outer command stood in."""
+    comes with the folder the outer command stood in and with what that command reads (`fed`). A loop over words
+    written out is read round by round. `behind`: see code_sends."""
     if tool in PEER_SENDERS:
         return peer_send(args)
     if tool in FILE_WRITES:
@@ -2012,8 +2392,13 @@ def sends(tool: str, args: dict, cwd: str | CommandFolder, send_scan: Path, tabs
         command = args.get("command", "")
         if unread_line(command):
             return [Send(UNREAD_LINE, "", [])]
-        return (curl_sends(command, cwd, send_scan) + other_sends(command, cwd, send_scan)
-                + code_sends(command, cwd, send_scan, depth))
+        rounds = written_loops.opened(command)
+        typed = depth == 0 and not from_code
+        start = cwd if isinstance(cwd, CommandFolder) else CommandFolder((cwd,))
+        with replaced_files.reading(rounds, start.paths):
+            return (curl_sends(rounds, cwd, send_scan, fed)
+                    + other_sends(rounds, cwd, send_scan, typed=typed, fed=fed)
+                    + code_sends(command, cwd, send_scan, depth, from_code, fed, behind=behind))
     s = tool_send(tool, args, cwd, send_scan, tabs)
     return [s] if s is not None else []
 
@@ -2043,22 +2428,163 @@ def written_in(payload: str, command: str) -> bool:
     return all(line.strip() in command for line in payload.splitlines() if line.strip())
 
 
+def decoded_addresses(text: str) -> str:
+    """Each address in the text as the host reads it (`%20` and `+` hide the words a path or a query spells),
+    one a line, where that differs from how it is written."""
+    out: dict[str, None] = {}
+    for url in ADDRESS.findall(text):
+        for read in (unquote(url), unquote_plus(url)):
+            if read != url:
+                out[read] = None
+    return "\n".join(out)
+
+
+# Text that names a place of the network: a reading call handed one goes there, with all it is written with.
+# An rclone remote written with settings of its own (`drive,host=x:path`) may name one.
+NAMES_A_PLACE = re.compile(r"://|^\s*(?:[\w.-]+\.[a-z]{2,}|\d{1,3}(?:\.\d{1,3}){3}|\[[\da-f:]+\])(?::\d+)?[/?#]"
+                           r"|^:?[^:/\n]*,[^:\n]*=", re.I | re.M)
+
+
+def names_url(value) -> bool:
+    """Whether a tool's input has a `url` argument, at any depth."""
+    if isinstance(value, dict):
+        return any(k == "url" or names_url(v) for k, v in value.items())
+    return isinstance(value, list) and any(names_url(v) for v in value)
+
+
+def looked_up(send: Send, tool: str, args: dict) -> Send:
+    """A reading call to a destination no line names, with what is judged of it. The path looked at in an
+    rclone remote and the words looked for on the page a browser tab shows reach nobody else, so they are
+    not; a call that names an address is judged whole. A connected service is not known to be the operator's
+    own (one that searches public pages reads as well): a line names the ones that are."""
+    on_a_page = tool.startswith("mcp__") and bool(tab_ids(args)) and not names_url(args)
+    if not send.reading or not (on_a_page or send.dest.startswith("rclone:")):
+        return send
+    return send if NAMES_A_PLACE.search(f"{send.payload}\n{send.handles}") else send._replace(payload="", handles="")
+
+
+class Gated(NamedTuple):
+    """How the send gate is put into a command: before the programs that send, and before each bash that runs a
+    script too where it is a script's own send that cannot be told."""
+
+    scripts: bool
+
+
+class Untold(str):
+    """A refusal for this alone: what goes is not known before the command runs."""
+
+
+class GoesUntold(Untold):
+    """What would be a refusal at a place a line names, of a send that goes as it stands: the gate has a look at it
+    where it can be put in."""
+
+
+#: What stands for a program behind the send gate as the rest of its line is judged.
+NOT_A_SENDER = "true"
+#: A command that prints a password or a token, which may have no shape the scan for keys knows: what a line that runs
+#: one sends is not left to the gate.
+PRINTS_A_SECRET = re.compile(
+    r"\bfind-(?:generic|internet)-password\b|\bauth\s+(?:\S+\s+)*(?:token|print-\S*token)\b|\bop\s+(?:read|item|document)\b"
+    r"|\bpass\s+(?:show|\S+/)|\bvault\s+(?:read|kv)\b|\bsecretsmanager\b|\bget-(?:session-token|login-password)\b"
+    r"|\bsecrets\s+versions\s+access\b|\bcredential(?:-\w+)?\s+(?:fill|get)\b|\bconfigure\s+get\b"
+    r"|(?:^|[\s/'\"=<(])\.env(?:\.(?!example|sample|template)\w+)?(?![\w.])")
+
+
 def check(tool: str, args: dict, cwd: str, send_scan: Path,
           marks: frozenset[str] = frozenset(), area_of=lambda path: None, tabs: dict | None = None,
-          event: dict | None = None, state: Path | None = None, *, shown: dict | None = None) -> str | None:
+          event: dict | None = None, state: Path | None = None, *, shown: dict | None = None,
+          call_reads=frozenset, run_by_code: tuple[tuple[str, str], ...] = (),
+          gated: list[Gated] | None = None, behind: bool = False) -> str | None:
     """The one-line refusal for this call, or None when every send in it passes.
 
     A file whose text cannot be taken out (too large, or not text) cannot be scanned. It is
-    refused when the session has read inside an area (`marks`) or the file itself sits inside
-    one (`area_of`); a file a session that read nothing private sends from outside the areas —
-    an image it made — passes. A send to an undeclared destination passes before any of this.
+    refused when the session has read inside an area (`marks`, and what `call_reads` says this call
+    reads itself) or the file itself sits inside one (`area_of`); a file a session that read nothing
+    private sends from outside the areas — an image it made — passes.
+
+    A send to an undeclared destination passes before any of this from a session that has read inside
+    no area. From one that has, its text is scanned as a send outside (send-scan.py): only a hit
+    refuses it, and what cannot be read or told passes. What a reading call looks for in an
+    rclone remote or on a tab's page is not judged (looked_up).
 
     A send to a destination declared with `order` is first held to the operator's order, read
     from the hook's `event` (its transcript); once everything else has passed it takes one of
     the order's shown blocks, kept under `state`. The order is held against `shown`, the call as it
-    is typed, where `args` is the call as the guard reads it."""
+    is typed, where `args` is the call as the guard reads it.
+
+    `run_by_code` are the command lines code of a marked session's call runs, each with the folder it is run from
+    (area-guard.py code_lines): their sends are judged as those of a typed line.
+
+    A command refused only for what is not known before it runs passes where each such send can be put
+    behind the send gate (gated_words.py), which judges it then: how it is put in is added to `gated`,
+    and the caller puts the gate in. With no `gated`, it is refused. `behind` is how the gate asks about
+    a script it is about to run: what the script sends by itself is asked about as it goes. A command that
+    passes goes behind the gate too where a word of such a program holds a variable, if the gate can be put in."""
     judged = send_scan_module(send_scan)
     typed = args if shown is None else shown
+    # What the session has read, counting this call: worked out only for a call that sends.
+    read_inside = functools.cache(lambda: frozenset(marks) | frozenset(call_reads()))
+
+    def scanned(name: str, text: str, *flags: str, handles: str = "") -> str | None:
+        """send-scan's answer on a text bound for `name`: the refusal, or None."""
+        import subprocess
+        import tempfile   # loaded only when a call sends: most hook calls never get here
+        written = []
+        for one in (text, handles) if handles else (text,):
+            with tempfile.NamedTemporaryFile("w", suffix=".txt", delete=False, encoding="utf-8",
+                                             dir=os.environ.get("TMPDIR") or None) as fh:
+                fh.write(one)
+                written.append(fh.name)
+        try:
+            r = subprocess.run(["python3", str(send_scan), "--dest", name, "--text", written[0],
+                                *(["--handles", written[1]] if handles else []), *flags,
+                                *(["--web-lookup"] if tool in WEB_LOOKUPS else [])],
+                               capture_output=True, text=True, timeout=180)
+        except subprocess.TimeoutExpired:
+            return (f"outgoing: not sent to {name}: the send scan did not finish within 180s -- "
+                    f"refused because it could not be judged in time, not because of what it found")
+        except OSError:
+            return f"outgoing: not sent to {name}: the send scan could not run"
+        finally:
+            for path in written:
+                os.unlink(path)
+        if r.returncode == 0:
+            return None
+        why = (r.stderr.strip().splitlines() or ["the send scan refused it"])[-1]
+        if name == tool and tab_ids(args):
+            why += (". The guard does not know which page this tab shows: open it with a navigate call "
+                    "in this session first, so the page's host names the destination")
+        hits = [line.strip() for line in r.stderr.splitlines() if line.startswith("    ")]
+        return "outgoing: " + why.removeprefix("send-scan: ") + "".join(f"\n  {hit}" for hit in hits)
+
+    def with_opened(send: Send, texts: list[str]) -> list[tuple[Path, str]]:
+        """Adds to `texts` what the sending code reads of the files it opens -- every one of a session that
+        has read inside an area, else those inside one -- and gives the ones with no text."""
+        unreadable: list[tuple[Path, str]] = []
+        for path in send.opens:
+            if not (read_inside() or area_of(path)):
+                continue
+            if path_checks.is_file(path, untold=True):
+                add_file(path, send_scan, texts, unreadable)
+            else:
+                unreadable.append((path, FILE_ABSENT))
+        return unreadable
+
+    def unlisted(send: Send) -> str | None:
+        """A send to a destination no line names."""
+        said = send.payload if send.spoken is None else send.spoken
+        texts = [said, decoded_addresses(said), send.heads, unquote(send.heads)]
+        # A name under a host a line names is a word sent to that host: it is judged as the line judges.
+        if above := judged.named_above(send.dest):
+            if why := scanned(above[0], above[1], "--reading"):
+                return why + f"\n  ({send.dest} lies under {above[0]}, which a line names)"
+        if not read_inside() or judged.stays_here(send.dest):
+            return None
+        with_opened(send if send.spoken_opens is None else send._replace(opens=send.spoken_opens), texts)
+        if not any(texts):
+            return None
+        return scanned(send.dest, "\n".join(filter(None, texts)), "--read-inside", ",".join(sorted(read_inside())),
+                       handles=send.handles)
 
     def refusal(send: Send) -> str | None:
         name, payload, unreadable, unknown, reading, handles = send[:6]
@@ -2073,12 +2599,33 @@ def check(tool: str, args: dict, cwd: str, send_scan: Path,
             if why := to_session(name[len(SESSION):], payload, event):
                 return why
             return None
+        import secret_check   # loaded only when a call sends, as the modules below are
+        # A secret key is looked for wherever the send goes, a destination no line declares too: no place makes a key
+        # safe to send. The look runs beside the rest, and a key it finds is what is told, whatever the rest says. A
+        # message to a session is looked through by peers.py.
+        keys = Beside(lambda: secret_check.send_why(name, "\n".join(filter(None, (payload, handles))),
+                                                    args.get("command") if tool == "Bash" else None, cwd))
+
+        def key_found() -> str | None:
+            status, why = keys.answer()
+            # A reading call is no send: it is stopped for a key that is found, not when nothing could look.
+            return f"outgoing: not sent to {name}: {why}" if status == 1 or (status and not reading) else None
+
+        why = refused_there(send, key_found)
+        return key_found() or why
+
+    def refused_there(send: Send, key_found: Callable[[], str | None]) -> str | None:
+        """Why the place a send goes to does not take it. An order is spent only on one that carries no key."""
+        name, payload, unreadable, unknown, reading, handles = send[:6]
         try:
             where, needs_order = judged.find(name)
         except judged.Broken as broken:
             return f"outgoing: not sent to {name}: {broken}; nothing is sent until it is fixed"
-        if where in (judged.UNDECLARED, judged.UNMARKED):
+        if where == judged.UNMARKED:
             return None      # who may write an `unmarked` endpoint is judged with what the call reads (local_doors)
+        if where == judged.UNDECLARED:
+            why = unlisted(looked_up(send, tool, args))
+            return why or (GoesUntold(f"outgoing: not sent to {name}: {unknown}") if unknown and gated is not None else None)
         ordered = None
         if needs_order and not reading and not order_module().is_draft(tool):
             if tool == "Bash" and (unreadable or not written_in(payload, typed.get("command") or "")):
@@ -2092,46 +2639,28 @@ def check(tool: str, args: dict, cwd: str, send_scan: Path,
             instead = send.remedy or (
                 "Write the body in the command (`-d '...'`), where the shown call holds it" if ordered
                 else "Write the body to a file and send that file instead")
-            return (f"outgoing: not sent to {name}: its body is only known when the command runs ({unknown}), "
-                    f"so it cannot be scanned. {instead}")
+            why = (f"outgoing: not sent to {name}: its body is only known when the command runs ({unknown}), "
+                   f"so it cannot be scanned. {instead}")
+            return why if ordered else Untold(why)
+        if send.untold and where in (judged.OUTSIDE, judged.BLOCK) and read_inside():
+            return (f"outgoing: not sent to {name}: what goes is only known when the command runs (the code reads "
+                    f"a file it does not name), so it cannot be scanned. Write the file's path out in the code")
+        opened: list[str] = []
+        unreadable = [*unreadable, *with_opened(send, opened)]
         for path, why in unreadable:
             if judged.refuses_unread(name, path):
                 return f"outgoing: not sent to {name}: it cannot be scanned ({why})"
             area = area_of(path)
-            if marks or area:
-                because = (f"this session has read inside {', '.join(sorted(marks))}" if marks
+            held = read_inside()
+            if held or area:
+                because = (f"this session has read inside {', '.join(sorted(held))}" if held
                            else f"the file sits inside {area}")
                 return f"outgoing: not sent to {name}: {path} cannot be scanned ({why}), and {because}"
-        import subprocess
-        import tempfile   # loaded only when a call sends: most hook calls never get here
-        written = []
-        for text in (payload, handles) if handles else (payload,):
-            with tempfile.NamedTemporaryFile("w", suffix=".txt", delete=False, encoding="utf-8",
-                                             dir=os.environ.get("TMPDIR") or None) as fh:
-                fh.write(text)
-                written.append(fh.name)
-        try:
-            r = subprocess.run(["python3", str(send_scan), "--dest", name, "--text", written[0],
-                                *(["--handles", written[1]] if handles else []),
-                                *(["--reading"] if reading else []),
-                                *(["--web-lookup"] if tool in WEB_LOOKUPS else [])],
-                               capture_output=True, text=True, timeout=180)
-        except subprocess.TimeoutExpired:
-            return (f"outgoing: not sent to {name}: the send scan did not finish within 180s -- "
-                    f"refused because it could not be judged in time, not because of what it found")
-        except OSError:
-            return f"outgoing: not sent to {name}: the send scan could not run"
-        finally:
-            for path in written:
-                os.unlink(path)
-        if r.returncode != 0:
-            why = (r.stderr.strip().splitlines() or ["the send scan refused it"])[-1]
-            if name == tool and tab_ids(args):
-                why += (". The guard does not know which page this tab shows: open it with a navigate call "
-                        "in this session first, so the page's host names the destination")
-            hits = [line.strip() for line in r.stderr.splitlines() if line.startswith("    ")]
-            return "outgoing: " + why.removeprefix("send-scan: ") + "".join(f"\n  {hit}" for hit in hits)
-        if ordered is not None:
+        beside = [decoded_addresses(payload), send.heads, unquote(send.heads), *opened]
+        text = "\n".join([payload, *filter(None, beside)])
+        if why := scanned(name, text, *(["--reading"] if reading else []), handles=handles):
+            return why
+        if ordered is not None and not key_found():
             why = order_module().spend(ordered, event, state) if state is not None \
                 else "the guard has nowhere to keep what the order lets through"
             if why:
@@ -2141,7 +2670,65 @@ def check(tool: str, args: dict, cwd: str, send_scan: Path,
     if tool == "Bash" and (why := placed_copies.refusal(args.get("command", ""), cwd, judged, split_options,
                                                         lambda path: file_text(path, send_scan), held_unread)):
         return why
-    for send in sends(tool, args, cwd, send_scan, tabs):
+    # A script the code starts in a folder it does not hold is left unread, and that alone is no send: the line
+    # the agent typed runs the code, not the script.
+    made = [send for line, here in run_by_code
+            for send in sends("Bash", {"command": line}, here, send_scan, from_code=True)
+            if not (send.dest == UNREAD and send.unknown == FOLDER_UNKNOWN)]
+
+    def every_send(typed_in: dict, behind: bool) -> list[Send]:
+        found = [*sends(tool, typed_in, cwd, send_scan, tabs, behind=behind), *made]
+        return [send for send in found if not send.held_only]
+
+    def ordered_there(send: Send) -> bool:
+        try:
+            return bool(judged.find(send.dest)[1])
+        except judged.Broken:
+            return True
+
+    untold = None
+    unread = False
+    going = every_send(args, behind)
+    for send in going:
         if why := refusal(send):
-            return why + (f"\n  ({send.because})" if send.because else "")
-    return None
+            said = why + (f"\n  ({send.because})" if send.because else "")
+            if isinstance(why, GoesUntold):
+                unread = True
+            elif gated is None or tool != "Bash" or not isinstance(why, Untold):
+                return said
+            else:
+                untold = untold or said
+    if tool != "Bash" or gated is None:
+        return None
+    if not (untold or unread):
+        # Judged by what the line reads as. A copy on this machine is no send, and an order is spent by now: the gate
+        # would ask for another.
+        if not going or not gated_words.filled_in(args.get("command", "")) or any(map(ordered_there, going)):
+            return None
+
+    def stopped(send: Send) -> bool:
+        why = refusal(send)
+        return bool(why) and not isinstance(why, GoesUntold)
+
+    # What is left once each gated program is another one is judged as it stands.
+    command = args.get("command", "")
+    if PRINTS_A_SECRET.search(command):
+        return untold
+    for scripts in (False, True):
+        left = gated_words.placed(command, (NOT_A_SENDER,), scripts=scripts)
+        if left is None:
+            continue
+        if scripts:         # the scripts stay in the line, to be read as the gate runs them
+            left = gated_words.placed(command, (NOT_A_SENDER,)) or command
+        if not any(stopped(send) for send in every_send({**args, "command": left}, scripts)):
+            gated.append(Gated(scripts))
+            return None
+    return untold
+
+
+# What handed_gate.HandedGate reads a file with, handed to placed_copies.py, which this file calls and
+# which cannot import it back.
+placed_copies.READERS = SimpleNamespace(
+    Unread=Unread, NoText=NoText, read_as=read_as, zip_text=zip_text, parts_unread=parts_unread,
+    cp932_reading=cp932_reading, written_by_macos=written_by_macos, written_strings=written_strings,
+    MAX_FILE=MAX_FILE, NOT_TEXT=NOT_TEXT, NOT_TAKEN_OUT=NOT_TAKEN_OUT, BROKEN_ZIP=BROKEN_ZIP)

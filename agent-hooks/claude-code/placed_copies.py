@@ -1,11 +1,15 @@
 """The files a `cp`, `mv`, `ditto`, `rsync` or `install` of a command line would put on this machine,
 judged before it runs when they land in a file left for the operator that a `copies` line holds
-(send-scan.py). Called by outgoing.py on every Bash call.
+(send-scan.py). Called by outgoing.py on every Bash call. The source of each is told along, so that a
+file going into an intake box is not compared with the file it is copied from.
 
 Only what can be told before the command runs is judged here: a source that is there now, named by
 words whose value the line leaves in no doubt. A file a program writes, a source the same line makes
 first, one on another machine or inside an archive being made is judged after the call (handed.py),
-as is a command another command runs (`bash -c`, a script)."""
+as is a command another command runs (`bash -c`, a script).
+
+A file that is no single document (a program, a zip or another packed file, a file of an app bundle) is
+read and judged by handed_gate.py, with the readers outgoing.py hands over as READERS."""
 
 from __future__ import annotations
 
@@ -34,8 +38,13 @@ NO_COPY = {"rsync": ("n", {"--dry-run", "--list-only"}), "ditto": ("cx", set()),
            "install": ("d", {"--directory"})}
 # A path on another machine, as rsync reads one: a `:` before the first `/`.
 REMOTE = re.compile(r"^[^/]*:")
+# The programs whose source is told to the check as the file that is being put: an intake box does not
+# compare what goes in with it.
+NAMES_SOURCE = frozenset({"cp", "mv", "ditto", "install"})
 # Written by the Finder into every folder it shows: names of the files beside it, no one's content.
 FOLDER_LITTER = ".DS_Store"
+
+READERS = None
 
 SplitOptions = Callable[[list[str], frozenset[str], frozenset[str]], tuple[list, list[str]]]
 
@@ -48,16 +57,24 @@ def refusal(command: str, cwd: str | CommandFolder, judged: ModuleType, split_op
     if not judged.has_copies_lines():
         return None
     import tempfile   # loaded only when there is a `copies` line: most hook calls never get here
+
+    import handed_contents
+    import handed_gate
+    import secret_check
     patterns = judged.file_patterns()
-    with tempfile.TemporaryDirectory(dir=os.environ.get("TMPDIR") or None) as scratch:
-        files = []
-        for source, landing in placed_files(command, cwd, split_options,
-                                            lambda folder: judged.may_hold_files(resolved(folder), patterns)):
+    with tempfile.TemporaryDirectory(dir=os.environ.get("TMPDIR") or None) as scratch, \
+            handed_gate.HandedGate(judged, READERS) as gate:
+        files, sources, parts = [], {}, []
+        for program, source, landing in placed_files(command, cwd, split_options,
+                                                     lambda folder: judged.may_hold_files(resolved(folder), patterns)):
             landing = resolved(landing)
             name = judged.file_name(landing)
             if not (judged.file_matches(name, patterns) and judged.compares_copies(name)):
                 continue
-            text, unread = text_of(source)
+            if handed_contents.takes(source):
+                text, unread = None, gate.add(name, source, source=resolved(source) if program in NAMES_SOURCE else None)
+            else:
+                text, unread = text_of(source)
             if why := held_unread(judged, name, source, landing, unread):
                 return f"outgoing: not sent to {name}: what would be placed there cannot be scanned ({why})"
             if text is None:
@@ -65,13 +82,20 @@ def refusal(command: str, cwd: str | CommandFolder, judged: ModuleType, split_op
             payload = Path(scratch) / str(len(files))
             payload.write_text(text, encoding="utf-8", errors="replace")
             files.append((name, payload))
-        status, why = judged.judge_copies(files)
-    return f"outgoing: {why}" if status else None
+            parts.append(secret_check.Part(name, text.encode("utf-8", "replace"), str(landing)))
+            if program in NAMES_SOURCE:
+                sources[payload] = resolved(source)
+        found, keys = secret_check.why_parts(parts)
+        if found:
+            return f"outgoing: not sent to {parts[0].name if len(parts) == 1 else 'the folder'}: {keys}"
+        status, why = judged.judge_copies(files, sources)
+        found = [why] if status else gate.judge()
+    return f"outgoing: {'; '.join(found)}" if found else None
 
 
 def placed_files(command: str, cwd: str | CommandFolder, split_options: SplitOptions,
-                 is_wanted: Callable[[Path], bool]) -> list[tuple[Path, Path]]:
-    """(source file, the path it lands at) for every file a command of the line would copy or move.
+                 is_wanted: Callable[[Path], bool]) -> list[tuple[str, Path, Path]]:
+    """(program, source file, the path it lands at) for every file a command of the line would copy or move.
     A folder being copied is walked only when `is_wanted` says so of the folder it lands in."""
     try:
         commands = simple_commands(command)
@@ -82,7 +106,8 @@ def placed_files(command: str, cwd: str | CommandFolder, split_options: SplitOpt
     for (words, _), folder in zip(commands, CommandFolder.along(commands, cwd)):
         if program := PLACERS.get(os.path.basename(words[0])):
             args = [destination_words.filled(word, values) for word in words[1:]]
-            found += _placed_by(program, args, folder, split_options, is_wanted)
+            found += [(program, source, landing)
+                      for source, landing in _placed_by(program, args, folder, split_options, is_wanted)]
     return found
 
 

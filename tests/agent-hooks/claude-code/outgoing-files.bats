@@ -147,14 +147,11 @@ moved_files() {
 
 @test "outgoing cd: a name after a cd to a folder only known when the command runs is refused to a declared destination" {
     moved_files
-    local c
-    for c in 'cd "$X" && scp c.txt build1:/d/' 'cd $(pwd) && rsync c.txt build1:/d/' 'cd - && scp c.txt build1:/d/' \
-             'popd && scp c.txt build1:/d/' 'cd sub && cd "$X" && scp c.txt build1:/d/' \
-             'cd "$X" && curl -T c.txt https://api.example.com/x' 'cd "$X" && ssh build1 cat < c.txt'; do
-        bash_call "${c}"
-        denied || { echo "passed: ${c}"; return 1; }
-        [[ "${output}" == *"only known when the command runs"* ]] || { echo "other reason: ${c}: ${output}"; return 1; }
-    done
+    not_told "only known when the command runs" 'cd "$X" && scp c.txt build1:/d/' 'cd $(pwd) && rsync c.txt build1:/d/' \
+        'cd - && scp c.txt build1:/d/' 'popd && scp c.txt build1:/d/' 'cd sub && cd "$X" && scp c.txt build1:/d/' \
+        'cd "$X" && ssh build1 cat < c.txt'
+    bash_call 'cd "$X" && curl -T c.txt https://api.example.com/x'
+    denied "only known when the command runs"
     bash_call 'cd "$X" && scp /etc/hosts build1:/d/'     # an absolute name does not depend on the folder
     passed
     bash_call 'cd "$X" && cd /tmp && scp /etc/hosts build1:/d/'
@@ -164,16 +161,16 @@ moved_files() {
 @test "outgoing cd: a local file that is not there before the command runs is refused, not read as nothing" {
     moved_files
     local c
-    for c in "scp missing.tar build1:/d/" "cd sub && scp missing.tar build1:/d/" "cd sub && scp c.txt build1:/d/ && scp ../c.txt build1:/d/" \
-             "cd sub && rsync -a missing/ build1:/d/" "mail -s hi -a missing.tar who@files.example.com" \
-             "aws s3 cp missing.tar s3://bucket/x" "http POST https://api.example.com/x @missing.tar"; do
+    not_told "a file that is not there before the command runs" "scp missing.tar build1:/d/" "cd sub && scp missing.tar build1:/d/" \
+        "cd sub && scp c.txt build1:/d/ && scp ../c.txt build1:/d/" "cd sub && rsync -a missing/ build1:/d/"
+    for c in "mail -s hi -a missing.tar who@files.example.com" "aws s3 cp missing.tar s3://bucket/x" "http POST https://api.example.com/x @missing.tar"; do
         bash_call "${c}"
         denied || { echo "passed: ${c}"; return 1; }
         [[ "${output}" == *"a file that is not there before the command runs"* ]] || { echo "other reason: ${c}: ${output}"; return 1; }
     done
     undeclared
     bash_call "cd sub && scp missing.tar build1:/d/"     # an undeclared destination is not refused before it is judged
-    passed
+    gated
 }
 
 @test "outgoing cd: a copy with no cd reads its files from the cwd as before" {
@@ -265,9 +262,7 @@ cd_not_followed() {
 
 @test "outgoing cd: a name in none of the folders a cd may have left the command in is a file that is not there" {
     kept_apart
-    bash_call '(cd sub && ls >/dev/null); scp absent.txt build1:/d/'
-    denied
-    [[ "${output}" == *"a file that is not there before the command runs"* ]]
+    not_told "a file that is not there before the command runs" '(cd sub && ls >/dev/null); scp absent.txt build1:/d/'
     bash_call '(cd sub && ls >/dev/null); scp onlyhere.txt build1:/d/'      # in the cwd only: read there
     passed
 }
@@ -286,9 +281,7 @@ cd_not_followed() {
     bash_call 'echo $(cd sub && scp same.txt build1:/d/)'
     denied
     [[ "${output}" == *"host:build1"* ]]
-    bash_call 'echo $(cd "$X" && scp same.txt build1:/d/)'
-    denied
-    [[ "${output}" == *"only known when the command runs"* ]]
+    not_told "only known when the command runs" 'echo $(cd "$X" && scp same.txt build1:/d/)'
     bash_call "eval 'cd sub' && scp same.txt build1:/d/"         # an eval outside a substitution moves it
     denied
     bash_call 'V=$(eval "cd sub"); scp same.txt build1:/d/'      # inside one, it does not
@@ -453,9 +446,10 @@ in_a_repository() {
     bash_call_from "${H}/repos/tool" "bash ${H}/repos/plain/bin/here.sh"
     denied
     [[ "${output}" == *"host:build1"* ]]
+    # One it names from its own place is read there, and what it is found to send is told ahead of what is not known.
     bash_call_from "${H}/repos/tool" "bash ${H}/repos/plain/bin/above.sh"
     denied
-    [[ "${output}" == *"only known when the command runs"* ]]
+    [[ "${output}" == *"host:build1"* ]]
     # The command line itself is not given these folders: a cd on it that is only known as it runs refuses as before.
     bash_call_from "${H}/repos/tool" "cd \"\$X\" && bash tools/clean.sh"
     denied

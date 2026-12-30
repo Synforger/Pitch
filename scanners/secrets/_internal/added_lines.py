@@ -1,0 +1,121 @@
+"""The lines a commit would add: those staged, or those of the commits a push sends.
+
+What the repository's own settings could hide is read all the same: a file its attributes call binary
+is shown as text, no textconv or external diff runs, and replaced objects are not followed. Which
+commits a push sends, and what of a rewritten history the destination already holds, are decided in
+scanners/destinations/dest-known.py; this file only takes the lines with their numbers.
+"""
+from __future__ import annotations
+
+import importlib.util
+import os
+import re
+import subprocess
+from pathlib import Path
+from types import ModuleType
+from typing import NamedTuple
+
+DEST_KNOWN = Path(__file__).resolve().parents[2] / "destinations/dest-known.py"
+COMMIT_MARK = b"guard-secret-commit "     # no line of a patch's content starts so: each has a sign ahead
+GIT = ("git", "-c", "core.quotepath=off", "-c", "diff.suppressBlankEmpty=false")
+PATCH = ("--text", "--no-textconv", "--no-ext-diff", "--no-color", "--no-relative", "--full-index", "-U0",
+         "--src-prefix=a/", "--dst-prefix=b/", "--submodule=short", "--find-renames")
+NEW_START = re.compile(rb" \+(\d+)")
+
+
+class Added(NamedTuple):
+    commit: str | None        # None for what is staged
+    path: str
+    blob: bytes               # the file's new blob
+    numbers: list[int]        # the line number of each line, in the new file
+    lines: list[bytes]
+
+
+def staged() -> list[Added]:
+    """What the staged changes add, per file. In a merge, only the lines no parent has, as `committed`
+    reads a merge: the other side's lines are committed already."""
+    found = parse(run_git("diff", "--cached", *PATCH, "--diff-filter=ACMRT"))
+    merge_head = Path(run_git("rev-parse", "--git-path", "MERGE_HEAD").decode().strip())
+    for head in merge_head.read_text().split() if merge_head.is_file() else []:
+        against = {(added.path, number) for added in parse(run_git("diff", "--cached", head, *PATCH,
+                                                                   "--diff-filter=ACMRT"))
+                   for number in added.numbers}
+        found = [kept_only(added, [(added.path, number) in against for number in added.numbers]) for added in found]
+    return [added for added in found if added.lines]
+
+
+def kept_only(added: Added, keeps: list[bool]) -> Added:
+    """`added` with the lines `keeps` marks."""
+    return added._replace(numbers=[number for number, keep in zip(added.numbers, keeps) if keep],
+                          lines=[line for line, keep in zip(added.lines, keeps) if keep])
+
+
+def committed(revs: list[str]) -> list[Added]:
+    """What the commits of `revs` add, per commit and file, less what the destination of a rewritten
+    history already holds (GUARD_DEST_KNOWN and GUARD_DEST_KIN, as the other checks of a push read them).
+    A merge adds the lines none of its parents had."""
+    found = parse(run_git("log", "--root", "--cc", "--no-show-signature",
+                          f"--format={COMMIT_MARK.decode()}%H", *PATCH, *revs, "--"))
+    known = os.environ.get("GUARD_DEST_KNOWN")
+    if not (known or os.environ.get("GUARD_DEST_KIN")):
+        return found
+    dest = dest_known_module()
+    held = dest.held(Path(known) if known else None, dest.OBJECTS)
+    kin = dest.read_kin() or {}
+    out = []
+    for added in found:
+        if added.blob.decode("ascii", "replace") in held:
+            continue
+        original = kin.get(added.commit or "", set())
+        out.append(kept_only(added, [line.rstrip(b"\r").decode("utf-8", "replace") not in original
+                                     for line in added.lines]))
+    return [added for added in out if added.lines]
+
+
+def run_git(*args: str) -> bytes:
+    environment = {**os.environ, "GIT_NO_REPLACE_OBJECTS": "1"}
+    return subprocess.run([*GIT, *args], capture_output=True, check=True, env=environment).stdout
+
+
+def dest_known_module() -> ModuleType:
+    spec = importlib.util.spec_from_file_location("dest_known", DEST_KNOWN)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def parse(patch: bytes) -> list[Added]:
+    """The added lines of a `git diff` or `git log -p` output made with `PATCH`, combined diffs too."""
+    out: list[Added] = []
+    commit: str | None = None
+    current: Added | None = None
+    blob = b""
+    signs = 0          # how many sign columns the hunk being read has; 0 outside a hunk
+    number = 0
+    for line in patch.split(b"\n"):
+        if line.startswith(COMMIT_MARK):
+            commit, current, signs = line[len(COMMIT_MARK):].decode("ascii", "replace"), None, 0
+        elif line.startswith((b"diff --git ", b"diff --cc ", b"diff --combined ")):
+            current, blob, signs = None, b"", 0
+        elif line.startswith(b"@@"):
+            signs = len(line) - len(line.lstrip(b"@")) - 1
+            start = NEW_START.search(line)
+            number = int(start.group(1)) if start else 1
+        elif signs:
+            columns = line[:signs]
+            if not columns or columns.startswith(b"\\") or b"-" in columns:
+                continue
+            if current is not None and columns == b"+" * signs:
+                current.numbers.append(number)
+                current.lines.append(line[signs:])
+            number += 1
+        elif line.startswith(b"index ") and b".." in line:
+            blob = (line.split(b"..", 1)[1].split() or [b""])[0]
+        elif line.startswith(b"+++ "):
+            name = line[4:].rstrip(b"\t")
+            if name.startswith(b'"') and name.endswith(b'"'):
+                name = name[1:-1]
+            if name.startswith(b"b/"):
+                current = Added(commit, name[2:].decode("utf-8", "replace"), blob, [], [])
+                out.append(current)
+    return [added for added in out if added.lines]

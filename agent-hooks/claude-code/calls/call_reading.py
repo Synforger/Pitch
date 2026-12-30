@@ -3,15 +3,22 @@ writes it (see calls.readings and calls.program_runs)."""
 
 from __future__ import annotations
 
+import dataclasses
 import functools
 from pathlib import Path
 
 import agent_tooling
 import guard_places
-from calls import line, program_runs, python_imports, readings, startup_files, texts
+from calls import arguments, line, program_runs, python_imports, readings, startup_files, texts
 from calls.call import Call
 from calls.languages import language_of
 from calls.source import Source
+
+
+def is_deployed(path: Path) -> bool:
+    """Whether a file is the guard's own as its deployment placed it. area-guard.py, which asks git about the
+    clone, puts its answer in place of this one; no file is where it is not asked."""
+    return False
 
 
 class CallReading:
@@ -38,8 +45,8 @@ class CallReading:
         line writes or feeds, where that reads otherwise. None when the call runs no file of code."""
         written = readings.reading_of(self._call, line.current())
         reading = written if written != self._on_disk_reading else None
-        found = [self.on_disk, self._source(reading, written=True)]
-        return tuple(source for source in found if source is not None)
+        found = [source for source in (self.on_disk, self._source(reading, written=True)) if source is not None]
+        return (*found, *(placed for source in found if (placed := _placed(source)) is not None))
 
     @functools.cached_property
     def imports(self) -> python_imports.Imported:
@@ -99,6 +106,21 @@ class CallReading:
                       self._call.environment)
 
 
+def _placed(source: Source) -> Source | None:
+    """A shell script read once more with its own place and words written out (arguments.with_own_place), where
+    that reads otherwise. A script of an agent's tools as that agent committed it, and one of the guard's own as its
+    deployment placed it (is_deployed), are read as they are alone."""
+    if language_of(source.program) != "shell" or source.file is None:
+        return None
+    text = arguments.with_own_place(source.text, source.file, source.arguments)
+    if text == source.text \
+            or agent_tooling.is_committed_script(source.file, source.text, guard_places.agents_folder()) \
+            or (not source.written_by_command and is_deployed(source.file)):
+        return None
+    return dataclasses.replace(source, text=text)
+
+
 def read(call: Call) -> CallReading:
     """What the file `call` runs holds, as code; nothing when the call runs no file of code."""
-    return CallReading(call)
+    fed = tuple(program_runs.settled(name) for name in call.fed)
+    return CallReading(call if fed == call.fed else dataclasses.replace(call, fed=fed))

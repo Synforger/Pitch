@@ -254,6 +254,8 @@ passed() { [ "${status}" -eq 0 ] && [ -z "${output}" ]; }
     denied
     call Bash '{"command": "rclone cat fakedrive:Docs/quarterly-plan.txt"}'
     passed
+    call Bash '{"command": "rclone cat \"fakedrive,host=localhost:Meet Recordings/1on1 - Gemini によるメモ.txt\""}'
+    denied
     as "${HUB}"
     call Bash '{"command": "rclone cat \"fakedrive:Meet Recordings/1on1 - Gemini によるメモ.txt\""}' s2
     passed
@@ -337,6 +339,16 @@ passed() { [ "${status}" -eq 0 ] && [ -z "${output}" ]; }
     call "${DRIVE_READ}" "{\"fileId\": \"${OTHER_FILE}\"}"
     passed
     [ "$(asked)" -eq 4 ]
+}
+
+@test "service reads: a list takes what its searches find, and a guests line breaks it" {
+    drive_lists
+    as "${CLIENT}"
+    call "${DRIVE_READ}" "{\"fileId\": \"${MEETING_A}\"}"
+    denied "this call reads inside hub"
+    printf 'guests inside\n' >> "${GUARD_CONFIG_DIR}/areas/company/lists/meetings.drive"
+    call "${DRIVE_READ}" "{\"fileId\": \"${OTHER_FILE}\"}" s2
+    denied "meetings.drive: line 5 is not \`remote <name>\` or \`query <expression>\`" || { echo "${output}"; return 1; }
 }
 
 @test "service reads: a shortcut on the list holds the file it points to, which the search does not find" {

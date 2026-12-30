@@ -7,49 +7,9 @@
 # and `out/`, the folder the operator hands files on from.
 
 load ../../_internal/helpers
-load _internal/verdicts
+load _internal/handed_fixture
 
-HOOK="${GUARD_ROOT}/agent-hooks/claude-code/area-guard.py"
-AFTER="${GUARD_ROOT}/agent-hooks/claude-code/handed.py"
-CLIENT_TEXT="the calibration table reads seventeen at dawn"
-
-setup() {
-    setup_words
-    H="$(cd -P "${BATS_TEST_TMPDIR}" && pwd)/home"
-    mkdir -p "${H}/org/clients/acme/received" "${H}/out" "${H}/repos/tool" "${GUARD_CONFIG_DIR}"
-    printf '%s\n' "${CLIENT_TEXT}" > "${H}/org/clients/acme/received/notes.md"
-    export HOME="${H}"
-    export AREA_GUARD_STATE="${H}/state"
-    export GUARD_CORPUS_MAX_AGE=0
-    printf 'company ~/org\nclient  ~/org/clients/acme\n' > "${GUARD_CONFIG_DIR}/areas.txt"
-    # the operator's list flags a real name and a handle; the company's list only the handle
-    export ANON_TRUTH_PATH="${H}/.config/anon-words/master.txt"
-    mkdir -p "${H}/.config/anon-words"
-    printf '%s\n' "${SENTINEL}" "Taro Example" > "${ANON_WORDS_FILE}"
-    cp "${ANON_WORDS_FILE}" "${ANON_TRUTH_PATH}"
-    printf '%s\n' "${SENTINEL}" > "${H}/.config/anon-words/company.txt"
-    printf '%s\n' 'file:~/out/* company' '* outside' > "${GUARD_CONFIG_DIR}/destinations.txt"
-}
-
-# call <tool> <input json> — run the entry guard on one tool call.
-call() {
-    local event
-    event="$(jq -n --arg t "$1" --argjson i "$2" --arg c "${H}/repos/tool" \
-        '{session_id: "s1", tool_name: $t, tool_input: $i, cwd: $c, hook_event_name: "PreToolUse"}')"
-    run hook_entry "${HOOK}" <<< "${event}"
-}
-write() { call Write "$(jq -n --arg f "$1" --arg c "$2" '{file_path: $f, content: $c}')"; }
-# after [duration ms] [session] — run the after-call check on a Bash call that took that long.
-after() {
-    local event
-    event="$(jq -n --argjson d "${1:-1000}" --arg s "${2:-s1}" \
-        '{session_id: $s, tool_name: "Bash", tool_input: {command: "make"}, tool_response: {},
-          tool_use_id: "toolu_1", cwd: "/", hook_event_name: "PostToolUse", duration_ms: $d}')"
-    run python3 "${AFTER}" <<< "${event}"
-}
-
-passed() { [ "${status}" -eq 0 ] && [ -z "${output}" ]; }
-reported() { [ "${status}" -eq 0 ] && [[ "${output}" == *'"decision": "block"'* ]]; }
+setup() { handed_home; }
 
 @test "handed: a file tool's write into a file left for the operator takes the destination's word list" {
     write "${H}/out/a.md" "Taro Example wrote this"
@@ -74,10 +34,10 @@ reported() { [ "${status}" -eq 0 ] && [[ "${output}" == *'"decision": "block"'* 
 @test "handed: a file left for the operator is not compared with the private documents" {
     printf '%s\n' 'file:~/out/* company' 'mcp__*drive* company' '* outside' > "${GUARD_CONFIG_DIR}/destinations.txt"
     # the same text sent to a service of the company is the client's, and refused
-    call mcp__acme__drive_upload_file "$(jq -n --arg t "${CLIENT_TEXT}" '{text: $t}')"
+    call mcp__acme__drive_upload_file "$(jq -n --arg t "${ACME_TEXT}" '{text: $t}')"
     denied
     [[ "${output}" == *"private area"* ]]
-    write "${H}/out/c.md" "${CLIENT_TEXT}"
+    write "${H}/out/c.md" "${ACME_TEXT}"
     passed
 }
 
@@ -281,28 +241,6 @@ reported() { [ "${status}" -eq 0 ] && [[ "${output}" == *'"decision": "block"'* 
 #
 # recipients — a company with the clients `acme` and `beta`, a document of each and one of the company,
 # an identifier shape of acme's, and one line for the `handout/` folder of every area.
-ACME_TEXT="the calibration table reads seventeen at dawn"
-BETA_TEXT="the loading bay opens once the second bell has rung"
-HOUSE_TEXT="every deck of the house closes on this same printed sentence"
-recipients() {
-    mkdir -p "${H}/org/clients/beta/received" "${H}/org/common" "${GUARD_CONFIG_DIR}/patterns" \
-        "${H}/org/clients/acme/handout" "${H}/org/clients/beta/handout" "${H}/org/handout"
-    printf '%s\n' "${BETA_TEXT}" > "${H}/org/clients/beta/received/notes.md"
-    printf '%s\n' "${HOUSE_TEXT}" > "${H}/org/common/closing.md"
-    printf 'company ~/org\nacme    ~/org/clients/acme\nbeta    ~/org/clients/beta\n' > "${GUARD_CONFIG_DIR}/areas.txt"
-    printf '%s\n' 'AC-[0-9]{4}' > "${GUARD_CONFIG_DIR}/patterns/acme.txt"
-    destinations 'file:~/org/*handout/* @here copies'
-}
-destinations() { printf '%s\n' "$@" '* outside' > "${GUARD_CONFIG_DIR}/destinations.txt"; }
-bash_call() { call Bash "$(jq -n --arg c "$1" '{command: $c}')"; }
-# deck <path> <text> — a presentation that holds <text> in a property no page shows.
-deck() {
-    mk_office_part "$1" docProps/app.xml \
-        "<Properties><TitlesOfParts><vt:lpstr>$2</vt:lpstr></TitlesOfParts></Properties>"
-}
-# unnamed — the refusal or report says nothing of what was found: not the text, not the other area.
-unnamed() { [[ "${output}" != *"calibration"* && "${output}" != *"AC-1234"* && "${output}" != *"acme"* ]]; }
-
 @test "handed copies: another client's text in a copied deck stops the copy before, and one written by code is told after" {
     recipients
     deck "${H}/repos/tool/deck.pptx" "${ACME_TEXT}"
@@ -403,7 +341,7 @@ ${ACME_TEXT}"
     bash_call "cp pack.zip ${H}/org/clients/beta/handout/"
     denied "cannot be scanned (a zip that cannot be opened)"
     bash_call "cp disk.dmg ${H}/org/clients/beta/handout/"
-    denied "cannot be scanned (not a text file)"
+    denied "cannot be scanned (a disk image that cannot be opened)"
     cp "${H}/repos/tool/pack.zip" "${H}/repos/tool/disk.dmg" "${H}/org/clients/beta/handout/"
     GUARD_HANDED_SETTLE_S=0 after
     reported
@@ -584,6 +522,27 @@ with zipfile.ZipFile(sys.argv[1], "w") as archive:
     printf '%s\n' "${H}/templates" > "${GUARD_CONFIG_DIR}/background.txt"
     bash_call "cp house.pptx ${H}/org/clients/beta/handout/"
     passed
+}
+
+@test "handed copies: a public template's words carry nothing of another client written beside them" {
+    recipients
+    local shared="本資料は当社の標準様式に基づいて作成した提案書です。"
+    local theirs="夜明けの較正表は十七番の炉の温度を基準に読み替える。"
+    printf '%s\n%s\n' "${shared}" "${theirs}" > "${H}/org/clients/acme/received/deck.md"
+    mkdir -p "${H}/templates"
+    printf '%s\n' "${shared}" > "${H}/templates/template.md"
+    printf '%s\n' "${H}/templates" > "${GUARD_CONFIG_DIR}/background.txt"
+    mk_office "${H}/repos/tool/shared.pptx" "${shared}"
+    bash_call "cp shared.pptx ${H}/org/clients/beta/handout/"
+    passed
+    # in a paragraph of their own, run on in the template's paragraph, and the client's name
+    local at=0 body
+    for body in "${shared}</a:t><a:t>${theirs}" "${shared}${theirs}" "${shared}</a:t><a:t>acme"; do
+        at=$((at + 1))
+        mk_office "${H}/repos/tool/mixed${at}.pptx" "${body}"
+        bash_call "cp mixed${at}.pptx ${H}/org/clients/beta/handout/"
+        denied
+    done
 }
 
 @test "handed copies: another client's sentence that has reached the company's folder is still stopped" {

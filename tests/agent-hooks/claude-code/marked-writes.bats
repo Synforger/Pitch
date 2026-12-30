@@ -1,6 +1,7 @@
 #!/usr/bin/env bats
 # agent-hooks/claude-code/area-guard.py — a session that read inside one area is held to that area and
-# the areas around it when it writes a folder that no git repository holds.
+# the areas around it when it writes a folder that no git repository holds, and one that read two areas
+# side by side writes into neither.
 #
 # A throwaway HOME holds a company with two clients (`a` and `b`), the operator's notes (_exempt) and
 # a folder in no area. None of the folders written here has a `.git`. A session marks itself by reading
@@ -74,12 +75,17 @@ form_call() {
     call "${session}" Bash "$(jq -n --arg c "${shell}" '{command: $c}')"
 }
 
-# every_form <verdict> <read file or -> <dir> — every form, each in a session that read the file (or none).
+# every_form <verdict> <read files or -> <dir> — every form, each in a session that read the files (`:`
+# between two) or none.
 every_form() {
-    local verdict="$1" read_file="$2" dir="$3" form session wrong=()
+    local verdict="$1" read_files="$2" dir="$3" form session read_file files wrong=()
+    IFS=: read -ra files <<< "${read_files}"
     for form in "${FORMS[@]}"; do
-        session="${form}-${verdict}-${dir//\//_}"
-        [ "${read_file}" = - ] || mark "${session}" "${read_file}"
+        session="${form}-${verdict}-${dir//\//_}-${read_files//\//_}"
+        session="s$(printf '%s' "${session}" | cksum | tr -d ' ')"
+        for read_file in "${files[@]}"; do
+            [ "${read_file}" = - ] || mark "${session}" "${read_file}"
+        done
         form_call "${session}" "${form}" "${dir}"
         "${verdict}" || wrong+=("${form}")
     done
@@ -113,4 +119,187 @@ every_form() {
 
 @test "marked writes: a session that read nothing in an area writes client a's folder" {
     every_form passed - "${CLIENT_A}/plain"
+}
+
+# --- two areas side by side, and an area that holds only a folder made for one of them ------------
+
+# two_clients — `h` is a boundary inside the company with a folder of client a's in it (`h/to-a`), and
+# BOTH and ALL name the files a session reads to be held to a and b, and to the company too. Its tests
+# take two shell forms and one file tool: a session here reads up to three files before each form, the
+# line under test is the one every form reaches, and a test has 17 seconds.
+two_clients() {
+    FORMS=(cp redirect Write)
+    HOLDING="${H}/org/h"
+    mkdir -p "${HOLDING}/own" "${HOLDING}/to-a" "${CLIENT_A}/handout" "${HOLDING}/handout"
+    printf 'old\n' | tee "${HOLDING}/own/existing.txt" "${HOLDING}/to-a/existing.txt" \
+        "${CLIENT_A}/handout/existing.txt" "${HOLDING}/handout/existing.txt" > /dev/null
+    printf 'a text\n' > "${CLIENT_A}/memo.md"
+    printf 'h ~/org/h\na ~/org/h/to-a\n' >> "${GUARD_CONFIG_DIR}/areas.txt"
+    BOTH="${CLIENT_A}/memo.md:${CLIENT_B}/memo.md"
+    ALL="${H}/org/received/memo.md:${BOTH}"
+}
+
+@test "marked writes: a session that read clients a and b writes into neither" {
+    two_clients
+    every_form denied "${BOTH}" "${CLIENT_A}/plain"
+    every_form denied "${BOTH}" "${CLIENT_B}/plain"
+}
+
+@test "marked writes: ... nor into either once it has read the company too" {
+    two_clients
+    every_form denied "${ALL}" "${CLIENT_A}/plain"
+    every_form denied "${ALL}" "${CLIENT_B}/plain"
+}
+
+@test "marked writes: ... nor into the area holding a folder of a's, that folder included" {
+    two_clients
+    every_form denied "${BOTH}" "${HOLDING}/to-a"
+    every_form denied "${BOTH}" "${HOLDING}/own"
+}
+
+@test "marked writes: ... but writes the company's folder and a folder in no area" {
+    two_clients
+    every_form passed "${BOTH}" "${H}/org/received"
+    every_form passed "${BOTH}" "${OUTSIDE}"
+}
+
+@test "marked writes: ... and the company's folder and the exempt notes once it has read the company too" {
+    two_clients
+    every_form passed "${ALL}" "${H}/org/received"
+    every_form passed "${ALL}" "${NOTES}/plain"
+}
+
+@test "marked writes: its refusal says which declarations keep a folder writable, and one for another area's does not" {
+    two_clients
+    mark both "${CLIENT_A}/memo.md"; mark both "${CLIENT_B}/memo.md"
+    form_call both Write "${CLIENT_A}/plain"
+    denied "this session has read inside a, b"
+    [[ "${output}" == *'stays writable where a `_carries` line of the area holding it names b'* ]]
+    mark one "${CLIENT_B}/memo.md"
+    form_call one Write "${CLIENT_A}/plain"
+    denied "this session has read inside b"
+    [[ "${output}" != *"_carries"* ]]
+}
+
+@test "marked writes: a session that read client a alone writes a's folders and the company's as before" {
+    two_clients
+    every_form passed "${CLIENT_A}/memo.md" "${CLIENT_A}/plain"
+    every_form passed "${CLIENT_A}/memo.md" "${H}/org/received"
+}
+
+@test "marked writes: ... and not client b's, as before" {
+    two_clients
+    every_form denied "${CLIENT_A}/memo.md" "${CLIENT_B}/plain"
+}
+
+@test "marked writes: ... and one that read only the company writes the company's and no client's, as before" {
+    two_clients
+    every_form passed "${H}/org/received/memo.md" "${H}/org/received"
+    every_form denied "${H}/org/received/memo.md" "${CLIENT_A}/plain"
+}
+
+@test "marked writes: ... and one that read nothing writes the holding area and the folder in it, as before" {
+    two_clients
+    every_form passed - "${HOLDING}/own"
+    every_form passed - "${HOLDING}/to-a"
+}
+
+@test "marked writes: a session that read client a does not write the area that only holds a folder of a's" {
+    two_clients
+    every_form denied "${CLIENT_A}/memo.md" "${HOLDING}/own"
+    every_form passed "${CLIENT_A}/memo.md" "${HOLDING}/to-a"
+}
+
+@test "marked writes: a root of client a's outside every boundary leaves the company's folders writable" {
+    two_clients
+    mkdir -p "${H}/projects/a-side"
+    printf 'old\n' > "${H}/projects/a-side/existing.txt"
+    printf 'a ~/projects/a-side\n' >> "${GUARD_CONFIG_DIR}/areas.txt"
+    every_form passed "${CLIENT_A}/memo.md" "${H}/org/received"
+    every_form passed "${BOTH}" "${H}/org/received"
+}
+
+@test "marked writes: a _carries line naming both clients lets their session write that area's folder" {
+    two_clients
+    printf '_carries h a b\n' >> "${GUARD_CONFIG_DIR}/areas.txt"
+    every_form passed "${BOTH}" "${HOLDING}/own"
+    every_form denied "${BOTH}" "${CLIENT_A}/plain"
+}
+
+@test "marked writes: ... and one naming only one of the two does not" {
+    two_clients
+    printf '_carries h a\n' >> "${GUARD_CONFIG_DIR}/areas.txt"
+    every_form denied "${BOTH}" "${HOLDING}/own"
+    every_form passed "${CLIENT_A}/memo.md" "${HOLDING}/own"
+}
+
+# copies_lines — a `handout` folder of each client, and one of the holding area, takes copies lines.
+copies_lines() {
+    printf 'file:~/org/clients/*/handout/* @here copies\nfile:~/org/h/handout/* @here copies\n' \
+        > "${GUARD_CONFIG_DIR}/destinations.txt"
+}
+
+@test "marked writes: a copies line lets the session of two clients write the folder it names" {
+    two_clients
+    copies_lines
+    every_form passed "${BOTH}" "${CLIENT_A}/handout"
+    mark into "${CLIENT_A}/memo.md"; mark into "${CLIENT_B}/memo.md"
+    call into Bash "$(jq -n --arg c "cp ${OUTSIDE}/existing.txt ${CLIENT_A}/handout/" '{command: $c}')"
+    passed
+}
+
+@test "marked writes: ... and not the folder beside it" {
+    two_clients
+    copies_lines
+    every_form denied "${BOTH}" "${CLIENT_A}/plain"
+    every_form denied "${BOTH}" "${HOLDING}/own"
+}
+
+@test "marked writes: ... and opens no folder that was closed to the session before" {
+    two_clients
+    copies_lines
+    every_form denied "${CLIENT_B}/memo.md" "${CLIENT_A}/handout"
+}
+
+# --- areas that hold each other, and an area with a root inside its own ----------------------------
+
+# company_inside_a — a folder of the company's own lies inside client a, so each of the two holds a root
+# of the other.
+company_inside_a() {
+    two_clients
+    mkdir -p "${CLIENT_A}/from-tabs"
+    printf 'company ~/org/clients/a/from-tabs\n' >> "${GUARD_CONFIG_DIR}/areas.txt"
+}
+
+@test "marked writes: a company folder inside client a does not open either client to a session that read both" {
+    company_inside_a
+    every_form denied "${ALL}" "${CLIENT_A}/plain"
+    every_form denied "${ALL}" "${CLIENT_B}/plain"
+}
+
+@test "marked writes: ... which still writes the company's folder" {
+    company_inside_a
+    every_form passed "${ALL}" "${H}/org/received"
+}
+
+@test "marked writes: ... and a session that read client a alone writes as before" {
+    company_inside_a
+    every_form passed "${CLIENT_A}/memo.md" "${CLIENT_A}/plain"
+    every_form passed "${CLIENT_A}/memo.md" "${H}/org/received"
+    every_form denied "${CLIENT_A}/memo.md" "${CLIENT_B}/plain"
+}
+
+@test "marked writes: ... and one that read the company and client a writes as before" {
+    company_inside_a
+    local read="${H}/org/received/memo.md:${CLIENT_A}/memo.md"
+    every_form passed "${read}" "${CLIENT_A}/plain"
+    every_form passed "${read}" "${H}/org/received"
+    every_form denied "${read}" "${CLIENT_B}/plain"
+}
+
+@test "marked writes: a root of client a's inside another of its own does not open client b to a session that read both" {
+    two_clients
+    printf 'a ~/org/clients/a/plain\n' >> "${GUARD_CONFIG_DIR}/areas.txt"
+    every_form denied "${BOTH}" "${CLIENT_B}/plain"
+    every_form denied "${BOTH}" "${CLIENT_A}/plain"
 }

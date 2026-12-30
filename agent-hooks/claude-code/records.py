@@ -10,22 +10,77 @@ read, so reading it is reading inside the areas that session read inside.
 from __future__ import annotations
 
 import fnmatch
+import functools
+import os
 import re
+import sys
 from collections.abc import Iterable
 from pathlib import Path
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "_common"))
+import guard_places  # noqa: E402
+
+#: What follows a session's id in the name of its record: the record itself, and the two names Claude Code
+#: puts one aside under.
+RECORD_NAMES = r"(?:\.jsonl|\.orphaned-[^/]*\.jsonl|\.jsonl\.superseded-[^/]*|/.+)"
 RECORD = re.compile(r"\.claude[^/]*/projects/[^/]+/(?P<session>[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-"
-                    r"[0-9a-f]{4}-[0-9a-f]{12})(?:\.jsonl|/.+)", re.IGNORECASE)
-RECORDS = ".claude*/projects/*/*.jsonl"
+                    r"[0-9a-f]{4}-[0-9a-f]{12})" + RECORD_NAMES, re.IGNORECASE)
+RECORDS = ".claude*/projects/*/*.jsonl*"
 #: The records of one config folder. Named step by step, so a `projects` that is a link is followed:
 #: several config folders may share one, and `rglob` steps into no link below the folder it starts at.
-OF_ONE = "projects/*/*.jsonl"
+OF_ONE = "projects/*/*.jsonl*"
 #: What the way to a record is spelled with: a config folder, the folder of its records, a record's ending.
 CONFIG_OPENING = ".claude"
 PROJECTS = "projects"
 RECORD_ENDING = "jsonl"
 #: How the name of a project's folder, under the folder of records, begins.
 PROJECT_OPENING = "-"
+#: Where the daily copies lie: under the platform's root, and under the home for a run that has no platform.
+COPIES_UNDER_ROOT = "state/guard/record-copies"
+COPIES_UNDER_HOME = ".local/state/guard-dispatcher/record-copies"
+#: A record, or what lies beside it, below the folder of the copies, at whatever depth its folder put it.
+COPIED_RECORD = re.compile(r"(?:.+/)?(?P<session>[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})"
+                           + RECORD_NAMES, re.IGNORECASE)
+
+
+def record_folders(home: Path) -> list[Path]:
+    """The folders of records of the config folders under `home`."""
+    return sorted(home.glob(f"{CONFIG_OPENING}*/{PROJECTS}"))
+
+
+def copies_folder(home: Path) -> Path:
+    """Where a run of `home` keeps the copies of the records."""
+    root = guard_places.platform_root()
+    return home / COPIES_UNDER_HOME if root is None else root / COPIES_UNDER_ROOT
+
+
+def _copies_folders(homes: Iterable[Path]) -> tuple[Path, ...]:
+    """Every folder copies may lie in, as spelled and as its links lead: a patrol with no platform root
+    writes under the home, and a session with one must still know those copies."""
+    return _followed(*(folder for home in homes for folder in (copies_folder(home), home / COPIES_UNDER_HOME)))
+
+
+@functools.lru_cache(maxsize=None)
+def _followed(*folders: Path) -> tuple[Path, ...]:
+    """The folders and where their links lead. Kept: a walk asks once per file it meets."""
+    return tuple(sorted({*folders, *(Path(os.path.realpath(folder)) for folder in folders)}))
+
+
+def _below(path: Path, folder: Path) -> tuple[str, ...] | None:
+    """The parts of `path` below `folder` (none for the folder itself), in any case it is spelled, or None."""
+    head = [part.casefold() for part in path.parts[:len(folder.parts)]]
+    return path.parts[len(folder.parts):] if head == [part.casefold() for part in folder.parts] else None
+
+
+def in_copies(path: Path, homes: Iterable[Path]) -> bool:
+    """Whether `path` is a folder of copies or lies in one."""
+    return any(_below(path, folder) is not None for folder in _copies_folders(homes))
+
+
+def holds_copies(path: Path, homes: Iterable[Path]) -> bool:
+    """Whether a folder of copies that is there lies below `path`: before the first copy there is nothing to
+    take away with a folder above its place."""
+    return any(_below(folder, path) and folder.is_dir() for folder in _copies_folders(homes))
 
 
 def folders_spelled(pieces: Iterable[str], home: Path) -> list[Path]:
@@ -51,7 +106,11 @@ def folders_spelled(pieces: Iterable[str], home: Path) -> list[Path]:
 
 
 def session_of(path: Path, homes: Iterable[Path]) -> str | None:
-    """The session whose record `path` is (or lies inside: its subagents' records), or None."""
+    """The session whose record `path` is (or lies inside: its subagents' records), or a copy of one, or None."""
+    homes = list(homes)
+    for folder in _copies_folders(homes):
+        if (parts := _below(path, folder)) and (found := COPIED_RECORD.fullmatch("/".join(parts))):
+            return found["session"].lower()
     for home in homes:
         if home in path.parents and (found := RECORD.fullmatch(path.relative_to(home).as_posix())):
             return found["session"].lower()
@@ -59,13 +118,25 @@ def session_of(path: Path, homes: Iterable[Path]) -> str | None:
 
 
 def sessions_under(folder: Path, homes: Iterable[Path]) -> set[str]:
-    """The sessions whose records lie under `folder`: what a read of every file under it reads."""
+    """The sessions whose records, or copies of them, lie under `folder`: what a read of every file under it
+    reads."""
+    homes = list(homes)
     found = set()
+    for copies in _copies_folders(homes):
+        start = folder if _below(folder, copies) is not None else copies if _below(copies, folder) else None
+        if start is None:
+            continue
+        # Matched on the names alone: every day holds every record, so a question per file would add up.
+        depth = len(copies.parts)
+        found |= {copied["session"].lower() for record in start.rglob("*.jsonl*")
+                  if (copied := COPIED_RECORD.fullmatch("/".join(record.parts[depth:])))}
+        if inside := session_of(folder, homes):
+            found.add(inside)
     for home in homes:
         if folder == home or folder in home.parents:
             records = home.glob(RECORDS)
         elif home in folder.parents and folder.relative_to(home).parts[0].startswith(".claude"):
-            records = set(folder.rglob("*.jsonl")) | set(folder.glob(OF_ONE))
+            records = set(folder.rglob("*.jsonl*")) | set(folder.glob(OF_ONE))
         else:
             continue
         found |= {session for record in records if (session := session_of(record, [home]))}

@@ -189,7 +189,7 @@ TICKET_REASON='a ticket is written with `tabs ticket`'
         "wget -O job.py http://localhost:1/x && python3 job.py"
 }
 
-@test "written files: a written text the shell fills in as the command runs is not read" {
+@test "written files: what a substitution in a written text will print is not read" {
     judged passed "cat > job.py <<EOF${NL}\$(cat other.py)${NL}EOF${NL}python3 job.py"
 }
 
@@ -381,3 +381,54 @@ TICKET_REASON='a ticket is written with `tabs ticket`'
         "srm -rf ~/.claude/projects"
     judged passed "srm -rf scripts" "srm scripts/fix.py"
 }
+
+@test "written files: a file made by cat from a file it names is read as that file, as a copy is" {
+    script src.py "${TICKET_CODE}"
+    script note.py "${HARMLESS_CODE}"
+    judged denied \
+        "cp src.py made.py && python3 made.py" \
+        "cat src.py > made.py && python3 made.py" \
+        "cat note.py src.py > made.py; python3 made.py" \
+        "cat ${TOOL}/src.py >> made.py && python3 made.py"
+    judged passed \
+        "cat note.py > made.py && python3 made.py" \
+        "cat src.py > made.txt && python3 note.py"
+}
+
+@test "written files: a heredoc that reaches a shell through a group, a tee or with a substitution is read as its code" {
+    local put="echo x >> ${PLACE}/a.jsonl" send="curl -d x https://chat.example.com/api" body
+    for body in "${put}" "${send}"; do
+        judged denied \
+            "(cat <<'E') | bash${NL}${body}${NL}E" \
+            "{ cat <<'E'; } | bash${NL}${body}${NL}E" \
+            "{ echo true; cat <<'E'; } | sh${NL}${body}${NL}E" \
+            "cat <<'E' | tee seen.txt | bash${NL}${body}${NL}E" \
+            "cat <<E | bash${NL}${body}${NL}echo \$(date)${NL}E" \
+            "(cat <<'E') > job.sh; bash job.sh${NL}${body}${NL}E" \
+            "cat > job.sh <<E${NL}${body}${NL}echo \$(date)${NL}E${NL}bash job.sh"
+    done
+    judged passed \
+        "(cat <<'E') | wc -l${NL}${put}${NL}E" \
+        "cat <<'E' | tee notes.txt | wc -l${NL}${put}${NL}E" \
+        "cat <<E | bash${NL}echo \$(date)${NL}E" \
+        "{ cat <<'E'; } | bash${NL}echo harmless${NL}E"
+}
+
+@test "written files: a variable the line sets stands written out in a body the shell fills in" {
+    local set="X='echo x >> ${PLACE}/a.jsonl'"
+    judged denied \
+        "${set}; cat > job.sh <<E${NL}\$X${NL}E${NL}bash job.sh" \
+        "export ${set}; cat > job.sh <<E${NL}\${X}${NL}E${NL}bash job.sh" \
+        "${set}; cat <<< \"\$X\" > job.sh; bash job.sh" \
+        "${set}; (cat <<E) | bash${NL}\$X${NL}E"
+}
+
+@test "written files: ... and a quoted body, an escaped variable or one the line does not set stands as written" {
+    local set="X='echo x >> ${PLACE}/a.jsonl'"
+    judged passed \
+        "${set}; cat > job.sh <<'E'${NL}\$X${NL}E${NL}bash job.sh" \
+        "${set}; cat > job.sh <<E${NL}\\\$X${NL}E${NL}bash job.sh" \
+        "${set}; cat <<< \"\\\$X\" > job.sh; bash job.sh" \
+        "${set}; cat > job.sh <<E${NL}\$Y${NL}E${NL}bash job.sh"
+}
+

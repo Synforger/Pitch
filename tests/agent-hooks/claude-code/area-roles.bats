@@ -171,3 +171,36 @@ print(guard.may_remove(org / 'y/old.txt', {'company', 'client-z'}, areas),
       guard.may_remove(org / 'y/old.txt', {'company'}, areas))"
     [ "${output}" = "False True" ]
 }
+
+@test "area roles: a write is around a mark only where the area holds every root of the mark that lies in another" {
+    run python3 -c "
+import sys; sys.path[:0] = ['${GUARD_ROOT}/agent-hooks/claude-code', '${GUARD_ROOT}/_common']
+from pathlib import Path
+import area_roles
+org = Path('/org')
+areas = [('company', org), ('client-z', org / 'z'), ('client-z', org / 'h/to-z'), ('client-z', Path('/side/z')),
+         ('holding', org / 'h'), ('client-y', org / 'y')]
+print(area_roles.wraps_for_write('company', 'client-z', areas), area_roles.wraps_for_write('holding', 'client-z', areas),
+      area_roles.outer('holding', 'client-z', areas), area_roles.wraps_for_write('company', 'company', areas),
+      sorted(area_roles.innermost_marks({'company', 'client-z', 'client-y'}, areas)),
+      sorted(area_roles.unmet_marks(org / 'h/to-z/f', {'client-z', 'client-y'}, areas)),
+      sorted(area_roles.unmet_marks(org / 'h/f', {'company', 'client-z'}, areas)),
+      sorted(area_roles.unmet_marks(org / 'f', {'client-z', 'client-y'}, areas)))"
+    [ "${output}" = "True False True False ['client-y', 'client-z'] ['client-y'] ['client-z'] []" ]
+}
+
+@test "area roles: of two marks that hold each other a write takes the one with the shallower root as the outer" {
+    run python3 -c "
+import sys; sys.path[:0] = ['${GUARD_ROOT}/agent-hooks/claude-code', '${GUARD_ROOT}/_common']
+from pathlib import Path
+import area_roles
+org = Path('/org')
+mutual = [('company', org), ('company', org / 'z/from-tabs'), ('client-z', org / 'z'), ('client-y', org / 'y')]
+level = [('x', Path('/x')), ('x', Path('/y/in')), ('y', Path('/y')), ('y', Path('/x/in'))]
+print(sorted(area_roles.innermost_marks_for_write({'company', 'client-z', 'client-y'}, mutual)),
+      sorted(area_roles.innermost_marks_for_write({'company', 'client-z'}, mutual)),
+      sorted(area_roles.innermost_marks({'company', 'client-z', 'client-y'}, mutual)),
+      sorted(area_roles.innermost_marks_for_write({'x', 'y'}, level)),
+      sorted(area_roles.innermost_marks_for_write({'company'}, mutual)))"
+    [ "${output}" = "['client-y', 'client-z'] ['client-z'] ['client-y'] ['x', 'y'] ['company']" ]
+}

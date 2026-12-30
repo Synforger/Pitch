@@ -1,0 +1,542 @@
+#!/usr/bin/env bats
+# agent-hooks/claude-code/hand_after.py (with handed.py, which runs it) — where `hand-writes.txt` says `tell`, what a
+# call left on this machine is held after the call to its place, the names, the copies and the key values.
+
+load ../../_internal/helpers
+load _internal/verdicts
+load _internal/hand-after
+
+setup() { hand_setup; }
+
+@test "hand-after: with no hand-writes.txt, or with stop, nothing more is looked at than before" {
+    read_in "${ACME}/received/notes.md"
+    rm "${GUARD_CONFIG_DIR}/hand-writes.txt"
+    began
+    printf '%s\n' "${PARAPHRASE}" > "${PUBLIC}/a.md"
+    after toolu_1 Bash "${PUBLIC}"
+    passed
+    printf 'stop\n' > "${GUARD_CONFIG_DIR}/hand-writes.txt"
+    began
+    printf '%s again\n' "${PARAPHRASE}" > "${PUBLIC}/a.md"
+    after toolu_2 Bash "${PUBLIC}"
+    passed
+    unlisted "${PUBLIC}/a.md"
+}
+
+@test "hand-after: place: a paraphrase left in a public repository is told and listed, though it holds no word" {
+    read_in "${ACME}/received/notes.md"
+    began
+    printf '%s\n' "${PARAPHRASE}" > "${PUBLIC}/a.md"
+    expects toolu_1 "[[\"${PUBLIC}/a.md\", false]]" "acme company"
+    after
+    reported
+    told_of "${PUBLIC}/a.md" place
+    listed "${PUBLIC}/a.md"
+    [[ "${output}" != *"${PARAPHRASE}"* ]]
+    # the file stays where it is
+    grep -q "${PARAPHRASE}" "${PUBLIC}/a.md"
+}
+
+@test "hand-after: place: another client's folder, a boundary with no word list, is another boundary" {
+    read_in "${ACME}/received/notes.md"
+    began
+    printf '%s\n' "${PARAPHRASE}" > "${BOLT}/a.md"
+    expects toolu_1 "[[\"${BOLT}/a.md\", false]]" "acme company"
+    after
+    reported
+    told_of "${BOLT}/a.md" place
+    listed "${BOLT}/a.md"
+}
+
+@test "hand-after: names: a word of the list of the area that holds the file is told with its line" {
+    began
+    printf 'settings\nsigned %s\n' "${SENTINEL}" > "${ORG}/team/a.txt"
+    expects toolu_1 "[[\"${ORG}/team/a.txt\", false]]" "company"
+    after
+    reported
+    told_of "${ORG}/team/a.txt" names:2
+    # neither the word, nor the name of the list
+    [[ "${output}" != *"${SENTINEL}"* ]]
+    [[ "${output}" != *"company.txt"* ]]
+    # its own boundary is no wrong place
+    unlisted "${ORG}/team/a.txt"
+}
+
+@test "hand-after: names: a file that cannot be read is told, not passed as clean" {
+    began
+    printf 'x\n' > "${ORG}/team/a.txt"
+    chmod 000 "${ORG}/team/a.txt"
+    expects toolu_1 "[[\"${ORG}/team/a.txt\", false]]" "company"
+    after
+    chmod 644 "${ORG}/team/a.txt"
+    reported
+    told_of "${ORG}/team/a.txt" names
+    [[ "${output}" == *"not known to be clean"* ]]
+}
+
+@test "hand-after: copies: text of another area's document is told with its line, without the text" {
+    read_in "${ACME}/received/notes.md"
+    began
+    printf 'heading\n%s\n' "${CLIENT_TEXT}" > "${BOLT}/a.md"
+    expects toolu_1 "[[\"${BOLT}/a.md\", false]]" "acme company"
+    after
+    reported
+    told_of "${BOLT}/a.md" place copies:2
+    [[ "${output}" != *"seventeen"* ]]
+}
+
+@test "hand-after: secret: a key value is told with its line, and not where keys are kept by rule" {
+    mkdir -p "${BATS_TEST_TMPDIR}/guard"
+    cp -R "${GUARD_ROOT}/agent-hooks" "${GUARD_ROOT}/git-hooks" "${GUARD_ROOT}/_common" "${GUARD_ROOT}/scanners" \
+        "${BATS_TEST_TMPDIR}/guard/"
+    mkdir -p "${BATS_TEST_TMPDIR}/guard/scanners/secrets"
+    # a stand-in for the key scan: its contract is `<file>:<line>: <kind>`, exit 1 on a hit
+    cat > "${BATS_TEST_TMPDIR}/guard/scanners/secrets/secret-scan.py" <<'PY'
+import sys
+
+hits = [f"{name}:{number}: api key" for name in sys.argv[1:]
+        for number, line in enumerate(open(name, errors="replace"), 1) if "FAKE" + "KEY" in line]
+print("\n".join(hits))
+sys.exit(1 if hits else 0)
+PY
+    AFTER="${BATS_TEST_TMPDIR}/guard/agent-hooks/claude-code/handed.py"
+    local value
+    value="FAKE""KEY-$(date +%s)"
+    printf 'ignored.txt\n' > "${PUBLIC}/.gitignore"
+    mkdir -p "${PUBLIC}/secrets"
+    began
+    printf 'one\nkey=%s\n' "${value}" > "${PUBLIC}/config.txt"
+    printf 'key=%s\n' "${value}" > "${PUBLIC}/secrets/held.txt"
+    printf 'key=%s\n' "${value}" > "${PUBLIC}/.env"
+    printf 'key=%s\n' "${value}" > "${PUBLIC}/ignored.txt"
+    after toolu_1 Bash "${PUBLIC}"
+    reported
+    told_of "${PUBLIC}/config.txt" secret:2
+    [[ "${output}" != *"${value}"* ]]
+    [[ "${output}" != *"held.txt"* && "${output}" != *".env"* && "${output}" != *"ignored.txt"* ]]
+}
+
+@test "hand-after: a file tool's write is found in the repository the call stands in, with no place handed over" {
+    began
+    printf 'signed %s\n' "${SENTINEL}" > "${PUBLIC}/a.md"
+    after toolu_1 Write "${PUBLIC}"
+    reported
+    told_of "${PUBLIC}/a.md" names
+}
+
+@test "hand-after: a command's writes are found in the work folder and in the repository it cds to" {
+    export GUARD_WORK_FOLDER="${ORG}/team"
+    began
+    printf 'signed %s\n' "${SENTINEL}" > "${ORG}/team/a.txt"
+    printf 'signed %s\n' "${SENTINEL}" > "${PUBLIC}/b.txt"
+    after toolu_1 Bash "${OUT}" "cd ${PUBLIC} && python3 gen.py"
+    reported
+    told_of "${ORG}/team/a.txt" names
+    told_of "${PUBLIC}/b.txt" names
+}
+
+@test "hand-after: with the places empty, the work folder and the call's repository are still read" {
+    export GUARD_WORK_FOLDER="${ORG}/team"
+    began
+    printf 'signed %s\n' "${SENTINEL}" > "${ORG}/team/a.txt"
+    printf 'signed %s\n' "${SENTINEL}" > "${PUBLIC}/b.txt"
+    expects toolu_1 "[]" ""
+    after toolu_1 Bash "${PUBLIC}"
+    reported
+    told_of "${ORG}/team/a.txt" names
+    told_of "${PUBLIC}/b.txt" names
+}
+
+@test "hand-after: a write where it belongs says nothing and lists nothing" {
+    export GUARD_WORK_FOLDER="${ACME}"
+    read_in "${ACME}/received/notes.md"
+    began
+    printf 'heading\n%s\n' "${CLIENT_TEXT}" > "${ACME}/a.md"
+    printf '%s\n' "${PARAPHRASE}" > "${OUT}/scratch.md"
+    expects toolu_1 "[[\"${ACME}/a.md\", false], [\"${OUT}/scratch.md\", false]]" "acme company"
+    after toolu_1 Bash "${OUT}"
+    passed
+    unlisted "${ACME}/a.md"
+    unlisted "${OUT}/scratch.md"
+}
+
+@test "hand-after: the session's own work folder is not listed, a repository apart inside it is" {
+    read_in "${ACME}/received/notes.md"
+    export GUARD_WORK_FOLDER="${H}/repos"
+    began
+    printf '%s\n' "${PARAPHRASE}" > "${H}/repos/own.md"
+    printf '%s\n' "${PARAPHRASE}" > "${PUBLIC}/a.md"
+    expects toolu_1 "[[\"${H}/repos/own.md\", false], [\"${PUBLIC}/a.md\", false]]" "acme company"
+    after
+    reported
+    listed "${PUBLIC}/a.md"
+    unlisted "${H}/repos/own.md"
+}
+
+@test "hand-after: where git cannot list what stands before a call, no file there counts as the call's to remove" {
+    read_in "${ACME}/received/notes.md"
+    began
+    python3 - "${GUARD_ROOT}/agent-hooks/claude-code" "${PUBLIC}" <<'PY'
+import sys
+
+sys.path.insert(0, sys.argv[1])
+import hand_after
+
+hand_after._status = lambda top, within: None
+hand_after.expect("s1", "toolu_1", [], ["acme", "company"], cwd=sys.argv[2])
+PY
+    printf '%s\n' "${PARAPHRASE}" > "${PUBLIC}/a.md"
+    after toolu_1 Bash "${PUBLIC}"
+    reported
+    told_of "${PUBLIC}/a.md" place
+    [[ "${output}" == *"Do not remove"* && "${output}" != *"Remove each"* ]] || { echo "${output}"; false; }
+}
+
+@test "hand-after: of a folder cut off before a call no name is kept, and only a file named there that was not is the call's" {
+    local named="${BOLT}/named.md" other="${BOLT}/other.md" record
+    printf 'held before\n' > "${BOLT}/keep.md"
+    read_in "${ACME}/received/notes.md"
+    # the walks before a call have a limit of their own, apart from the look's
+    GUARD_HAND_LIST_LIMIT_S=0 expects toolu_1 "[]" "acme company" "${BOLT}"
+    record="$(python3 -c 'import sys; sys.path.insert(0, sys.argv[1]); import hand_after
+print(hand_after._expected_file("s1", "toolu_1"))' "${GUARD_ROOT}/agent-hooks/claude-code")"
+    jq -e --arg f "${BOLT}" '.unlisted | index($f) != null' "${record}"
+    began
+    # a walk cut off after it met a file
+    python3 - "${GUARD_ROOT}/agent-hooks/claude-code" "${BOLT}" "${named}" <<'PY'
+import sys
+
+sys.path.insert(0, sys.argv[1])
+import hand_after
+
+
+def cut(folder, **_):
+    yield folder / "keep.md", None
+    raise hand_after._CutOff
+
+
+hand_after._files_below = cut
+hand_after.expect("s1", "toolu_1", [(sys.argv[3], False)], ["acme", "company"], cwd=sys.argv[2])
+PY
+    jq -e --arg f "${BOLT}/keep.md" '.there | index($f) == null' "${record}"
+    printf '%s\n' "${PARAPHRASE}" > "${named}"
+    printf '%s again\n' "${PARAPHRASE}" > "${other}"
+    after toolu_1 Bash "${BOLT}"
+    reported
+    # the named one is known to be new; of the other nothing is known
+    [[ "$(jq -r .reason <<< "${output}")" == *"Remove each"*"${named}"*"Do not remove"*"${other}"* ]] \
+        || { echo "${output}"; false; }
+}
+
+@test "hand-after: one content of a file is told once, and listed again after it was removed and rewritten" {
+    read_in "${ACME}/received/notes.md"
+    began
+    printf '%s\n' "${PARAPHRASE}" > "${PUBLIC}/a.md"
+    after toolu_1 Bash "${PUBLIC}"
+    reported
+    began
+    printf '%s\n' "${PARAPHRASE}" > "${PUBLIC}/a.md"
+    after toolu_2 Bash "${PUBLIC}"
+    passed
+    rm "${PUBLIC}/a.md"
+    unlisted "${PUBLIC}/a.md"
+    began
+    printf '%s\n' "${PARAPHRASE}" > "${PUBLIC}/a.md"
+    after toolu_3 Bash "${PUBLIC}"
+    passed
+    listed "${PUBLIC}/a.md"
+}
+
+@test "hand-after: a folder of older files moved in is found" {
+    read_in "${ACME}/received/notes.md"
+    mkdir -p "${OUT}/prepared/deep"
+    printf '%s\n' "${PARAPHRASE}" > "${OUT}/prepared/deep/old.md"
+    began
+    mv "${OUT}/prepared" "${PUBLIC}/moved"
+    after toolu_1 Bash "${PUBLIC}"
+    reported
+    listed "${PUBLIC}/moved/deep/old.md"
+}
+
+@test "hand-after: what git already holds at a remote is not the session's writing" {
+    read_in "${ACME}/received/notes.md"
+    printf '%s\n' "${PARAPHRASE}" > "${PUBLIC}/a.md"
+    git -C "${PUBLIC}" add a.md
+    git -C "${PUBLIC}" -c user.email="${ALLOWED_EMAIL}" -c user.name=t commit -qm one
+    git -C "${PUBLIC}" update-ref refs/remotes/origin/main HEAD
+    began
+    touch "${PUBLIC}/a.md"
+    expects toolu_1 "[[\"${PUBLIC}\", true]]" "acme company"
+    after toolu_1 Bash "${PUBLIC}"
+    passed
+    unlisted "${PUBLIC}/a.md"
+}
+
+@test "hand-after: a file committed in the call and at no remote is found" {
+    read_in "${ACME}/received/notes.md"
+    began
+    printf '%s\n' "${PARAPHRASE}" > "${PUBLIC}/a.md"
+    git -C "${PUBLIC}" add a.md
+    git -C "${PUBLIC}" -c user.email="${ALLOWED_EMAIL}" -c user.name=t commit -qm one
+    after toolu_1 Bash "${PUBLIC}"
+    reported
+    listed "${PUBLIC}/a.md"
+}
+
+@test "hand-after: a file another session's call wrote in its work folder is not told and not listed" {
+    read_in "${ACME}/received/notes.md"
+    began
+    after toolu_1 Bash "${PUBLIC}"
+    passed
+    began
+    printf '%s\n' "${PARAPHRASE}" > "${PUBLIC}/theirs.md"
+    GUARD_WORK_FOLDER="${PUBLIC}" SESSION=s2 EXTRA_MS=5000 after toolu_2 Bash "${PUBLIC}"
+    sleep 0.5
+    began
+    after toolu_3 Bash "${PUBLIC}"
+    passed
+    unlisted "${PUBLIC}/theirs.md"
+}
+
+# another <call id> <folder> — a call of the session s2, standing in the folder, that holds what was written since
+# the last `began`; its own work folder is apart from all of this, as a child tab's is.
+another() {
+    mkdir -p "${H}/elsewhere"
+    GUARD_WORK_FOLDER="${H}/elsewhere" SESSION=s2 EXTRA_MS=5000 after "$1" Bash "$2"
+}
+
+@test "hand-after: a file another session wrote where its call stood is not the reader's, though the reader comes later" {
+    read_in "${ACME}/received/notes.md"
+    began
+    after toolu_1 Bash "${ORG}"
+    began
+    printf '%s\n' "${PARAPHRASE}" > "${PUBLIC}/child.md"
+    another toolu_2 "${PUBLIC}"
+    sleep 1
+    began
+    after toolu_3 Bash "${PUBLIC}"
+    passed
+    unlisted "${PUBLIC}/child.md"
+}
+
+@test "hand-after: a file written while both sessions ran a call there is told with a word and not listed" {
+    read_in "${ACME}/received/notes.md"
+    began
+    after toolu_1 Bash "${ORG}"
+    began
+    printf '%s\n' "${PARAPHRASE}" > "${PUBLIC}/child.md"
+    another toolu_2 "${PUBLIC}"
+    after toolu_3 Bash "${PUBLIC}"
+    reported
+    told_of "${PUBLIC}/child.md" place
+    [[ "${output}" == *"another session was working here too"* ]]
+    [[ "${output}" != *"listed as left outside"* ]]
+    unlisted "${PUBLIC}/child.md"
+}
+
+@test "hand-after: the same while the other session's call has not ended, known by where its last call stood" {
+    read_in "${ACME}/received/notes.md"
+    began
+    another toolu_0 "${PUBLIC}"
+    # that call is long over, before anything this session's look reaches back to
+    sleep 1.5
+    began
+    after toolu_1 Bash "${ORG}"
+    began
+    SESSION=s2 expects toolu_2 "[]" ""
+    printf '%s\n' "${PARAPHRASE}" > "${PUBLIC}/child.md"
+    after toolu_3 Bash "${PUBLIC}"
+    reported
+    [[ "${output}" == *"another session was working here too"* ]]
+    unlisted "${PUBLIC}/child.md"
+}
+
+@test "hand-after: and known by the place the running call was let write" {
+    read_in "${ACME}/received/notes.md"
+    began
+    after toolu_1 Bash "${ORG}"
+    began
+    SESSION=s2 expects toolu_2 "[[\"${PUBLIC}/child.md\", false]]" ""
+    printf '%s\n' "${PARAPHRASE}" > "${PUBLIC}/child.md"
+    after toolu_3 Bash "${PUBLIC}"
+    reported
+    [[ "${output}" == *"another session was working here too"* ]]
+    unlisted "${PUBLIC}/child.md"
+}
+
+@test "hand-after: what a command left running wrote is told and listed, with another session at work elsewhere" {
+    read_in "${ACME}/received/notes.md"
+    mkdir -p "${H}/apart"
+    began
+    after toolu_1 Bash "${PUBLIC}"
+    sleep 1.5
+    began
+    printf '%s\n' "${PARAPHRASE}" > "${PUBLIC}/later.md"
+    another toolu_2 "${H}/apart"
+    sleep 1.5
+    began
+    after toolu_3 Bash "${PUBLIC}"
+    reported
+    [[ "${output}" != *"was working here too"* ]]
+    listed "${PUBLIC}/later.md"
+}
+
+@test "hand-after: a destination the guard handed over is listed, though another session works in the repository" {
+    read_in "${ACME}/received/notes.md"
+    began
+    printf '%s\n' "${PARAPHRASE}" > "${PUBLIC}/a.md"
+    another toolu_2 "${PUBLIC}"
+    expects toolu_3 "[[\"${PUBLIC}/a.md\", false]]" "acme company"
+    after toolu_3 Bash "${PUBLIC}"
+    reported
+    [[ "${output}" != *"was working here too"* ]]
+    listed "${PUBLIC}/a.md"
+}
+
+@test "hand-after: ... but not what another session wrote below a folder the guard handed over" {
+    read_in "${ACME}/received/notes.md"
+    began
+    printf '%s\n' "${PARAPHRASE}" > "${PUBLIC}/theirs.md"
+    another toolu_2 "${PUBLIC}"
+    sleep 1.5
+    began
+    printf '%s\n' "${PARAPHRASE}" > "${PUBLIC}/own.md"
+    expects toolu_3 "[[\"${PUBLIC}\", true]]" "acme company"
+    after toolu_3 Bash "${PUBLIC}"
+    reported
+    [[ "${output}" != *"theirs.md"* ]]
+    unlisted "${PUBLIC}/theirs.md"
+    listed "${PUBLIC}/own.md"
+}
+
+@test "hand-after: a listed file another session's call changes is no longer the writer's own" {
+    read_in "${ACME}/received/notes.md"
+    began
+    printf '%s\n' "${PARAPHRASE}" > "${PUBLIC}/a.md"
+    after toolu_1 Bash "${PUBLIC}"
+    reported
+    began
+    printf 'a line of another\n' >> "${PUBLIC}/a.md"
+    SESSION=s2 after toolu_2 Bash "${PUBLIC}"
+    run jq -r '.mixed' "${AREA_GUARD_STATE}"/left-outside/*.json
+    [ "${output}" = true ]
+}
+
+@test "hand-after: a look cut off is said, and the next call looks at what was left" {
+    began
+    printf 'signed %s\n' "${SENTINEL}" > "${ORG}/team/a.txt"
+    expects toolu_1 "[[\"${ORG}/team/a.txt\", false]]" "company"
+    GUARD_AREA_CHECK_LIMIT_S=0 after
+    noted
+    [[ "${output}" == *"looked at after the next call"* ]]
+    began
+    after toolu_2
+    reported
+    told_of "${ORG}/team/a.txt" names
+}
+
+@test "hand-after: a folder the session may not read is not looked into, unless the call was let write there" {
+    export GUARD_WORK_FOLDER="${ORG}/team"
+    mkdir -p "${ORG}/team/inner"
+    printf 'inner ~/org/team/inner\n' >> "${GUARD_CONFIG_DIR}/areas.txt"
+    printf '%s\n' "${SENTINEL}" > "${H}/.config/anon-words/inner.txt"
+    began
+    printf 'signed %s\n' "${SENTINEL}" > "${ORG}/team/inner/theirs.txt"
+    after toolu_1 Bash "${OUT}"
+    passed
+    began
+    printf 'signed %s\n' "${SENTINEL}" > "${ORG}/team/inner/named.txt"
+    expects toolu_2 "[[\"${ORG}/team/inner/named.txt\", false]]" "company"
+    after toolu_2 Bash "${OUT}"
+    reported
+    told_of "${ORG}/team/inner/named.txt" names
+    [[ "${output}" != *"theirs.txt"* ]]
+}
+
+@test "hand-after: a listed file is not handed on, whatever it holds" {
+    mkdir -p "${H}/handout"
+    printf '%s\n' 'file:~/handout/* company' '* outside' > "${GUARD_CONFIG_DIR}/destinations.txt"
+    git init -q "${H}/handout"
+    git -C "${H}/handout" remote add origin "${OTHER_URL}"
+    printf 'an older list\n' > "${H}/handout/old.md"
+    git -C "${H}/handout" add old.md
+    # committed well before the call: a commit of the second the file was made in counts as the call's own
+    GIT_COMMITTER_DATE="2020-01-01T00:00:00Z" git -C "${H}/handout" commit -q -m "a list"
+    sleep 1.5    # past what a look takes for the call's own time
+    read_in "${ACME}/received/notes.md"
+    began
+    printf '%s\n' "${PARAPHRASE}" > "${H}/handout/a.md"
+    printf '%s\n' "${PARAPHRASE}" >> "${H}/handout/old.md"
+    after toolu_1 Bash "${H}/handout"
+    reported
+    [[ "${output}" == *"not sent to file:~/handout/a.md: it was left outside the folder it belongs to; remove it"* ]] || { echo "${output}"; false; }
+    [[ "${output}" == *"not sent to file:~/handout/old.md: it was left outside the folder it belongs to; put back"* ]] || { echo "${output}"; false; }
+}
+
+# written_later <file> — what a command left running writes, once its own call is over, and then a call elsewhere.
+written_later() {
+    sleep 1.5
+    printf '%s\n' "${PARAPHRASE}" > "$1"
+    sleep 1.5
+    began
+    after toolu_later Bash "${OUT}" true
+}
+# held <file> — told and listed by its place
+held() {
+    reported
+    told_of "$1" place
+    listed "$1"
+}
+
+@test "hand-after: left running: the place a command ending in & was let write is read by the later looks" {
+    read_in "${ACME}/received/notes.md"
+    began
+    expects toolu_1 "[[\"${PUBLIC}/bg.txt\", false]]" "acme company"
+    after toolu_1 Bash "${OUT}" "(sleep 3; echo x > ${PUBLIC}/bg.txt) >/dev/null 2>&1 &"
+    passed
+    written_later "${PUBLIC}/bg.txt"
+    held "${PUBLIC}/bg.txt"
+    # and by the looks after that one
+    written_later "${PUBLIC}/bg.txt.2"
+    passed
+    began
+    expects toolu_2 "[]" "acme company"
+    after toolu_2 Bash "${OUT}" true
+    passed
+}
+
+@test "hand-after: left running: so is the folder a background command stood in, and a watch's" {
+    local background tool folder form
+    read_in "${ACME}/received/notes.md"
+    for form in "1 Bash ${PUBLIC}" "0 Monitor ${BOLT}"; do
+        read -r background tool folder <<< "${form}"
+        began
+        BACKGROUND="${background}" after "toolu_${tool}" "${tool}" "${folder}" "python3 gen.py"
+        passed
+        written_later "${folder}/${tool}.md"
+        held "${folder}/${tool}.md"
+    done
+}
+
+@test "hand-after: left running: a command that ends with its call leaves no place behind" {
+    read_in "${ACME}/received/notes.md"
+    began
+    after toolu_1 Bash "${PUBLIC}" "make && echo 'R&D' 2>&1 &>/dev/null |& curl 'http://localhost/?a=1&b=2'"
+    passed
+    written_later "${PUBLIC}/theirs.md"
+    passed
+    unlisted "${PUBLIC}/theirs.md"
+}
+
+@test "hand-after: the repository of many files of one folder is asked of git once, not once a file" {
+    read_in "${ACME}/received/notes.md"
+    mkdir -p "${H}/shim"
+    printf '#!/bin/sh\ncase "$*" in *--show-toplevel*) echo asked >> "%s" ;; esac\nexec "%s" "$@"\n' \
+        "${H}/asked" "$(command -v git)" > "${H}/shim/git"
+    chmod +x "${H}/shim/git"
+    began
+    for number in $(seq 1 30); do printf '%s %s\n' "${PARAPHRASE}" "${number}" > "${PUBLIC}/${number}.md"; done
+    PATH="${H}/shim:${PATH}" after toolu_1 Bash "${PUBLIC}"
+    reported
+    [ "$(wc -l < "${H}/asked")" -lt 10 ] || { echo "asked $(wc -l < "${H}/asked") times"; false; }
+}

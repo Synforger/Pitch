@@ -51,6 +51,24 @@ setup() {
     [ "$status" -eq 1 ]
 }
 
+# A commit that stages only a submodule has no file to read: the tracked files of the tree are not what it adds.
+@test "pre-commit: a commit of a gitlink alone does not scan the tree it sits in" {
+    mk_repo synforger
+    echo "contains ${SENTINEL} here" > old.txt && git add old.txt && commit_bypassing_hooks "seed: old"
+    # a submodule's commit is no object of this repository
+    git update-index --add --cacheinfo "160000,1111111111111111111111111111111111111111,vendored"
+    run_pre_commit
+    [ "$status" -eq 0 ]
+}
+
+@test "pre-commit: a flagged file staged beside a gitlink is blocked" {
+    mk_repo synforger
+    git update-index --add --cacheinfo "160000,1111111111111111111111111111111111111111,vendored"
+    echo "contains ${SENTINEL} here" > leak.txt && git add leak.txt
+    run_pre_commit
+    [ "$status" -eq 1 ]
+}
+
 @test "pre-commit: wrong user.email is blocked" {
     mk_repo synforger
     git config user.email "someone@example.com"
@@ -231,6 +249,19 @@ in_agent_folder() {
     base="$(git rev-parse HEAD)"
     echo "${SENTINEL}" > leak.txt && git add leak.txt && commit_bypassing_hooks "feat: sneaky"
     head="$(git rev-parse HEAD)"
+    run_pre_push "refs/heads/feature/x ${head} refs/heads/feature/x ${base}"
+    [ "$status" -eq 1 ]
+}
+
+# `git replace` changes what git shows of a commit and not what a push sends.
+@test "pre-push: a commit git replace shows as clean is judged by what it sends" {
+    mk_repo synforger
+    base="$(git rev-parse HEAD)"
+    echo "${SENTINEL}" > leak.txt && git add leak.txt && commit_bypassing_hooks "feat: sneaky"
+    head="$(git rev-parse HEAD)"
+    echo "harmless" > leak.txt && git add leak.txt
+    clean="$(git commit-tree "$(git write-tree)" -p "${base}" -m "feat: tidy")"
+    git replace "${head}" "${clean}"
     run_pre_push "refs/heads/feature/x ${head} refs/heads/feature/x ${base}"
     [ "$status" -eq 1 ]
 }
@@ -665,12 +696,13 @@ print(json.dumps(module.question_environment(), sort_keys=True))"
     [ "$status" -eq 1 ]
 }
 
-@test "pre-push: the remotes of the boundary are asked once per ref of a rewrite, and by no push that is none" {
+@test "pre-push: the remotes of the boundary are asked once per ref of a rewrite, and by another push only when refused" {
     hook="${GUARD_ROOT}/git-hooks/pre-push"
-    # `kin` (the question) is put in two places, the at-once pass and the ref-by-ref pass, each only inside the
-    # branch that starts with the rewrite test
-    [ "$(grep -cF 'load_kin "${revspec}"' "${hook}")" -eq 2 ]
+    # `kin` (the question) is put in three places: the at-once pass and the ref-by-ref pass, each inside the
+    # branch that starts with the rewrite test, and once more for a ref a check refused that only goes further
+    [ "$(grep -cF 'load_kin "${revspec}"' "${hook}")" -eq 3 ]
     [ "$(grep -B4 -F 'load_kin "${revspec}"' "${hook}" | grep -cF '"${change}" = rewritten')" -eq 2 ]
+    grep -qF 'if [ "${status}" -ne 0 ] && [ "${change}" = follows ] && load_kin "${revspec}"; then' "${hook}"
     run grep -nF 'dest_tool}" kin ' "${hook}"
     [ "$status" -eq 0 ]
     [ "$(printf '%s\n' "${output}" | wc -l)" -eq 1 ]

@@ -20,6 +20,37 @@ lists = ["query"]
 subcommands_copy_to = "last"
 subcommands = ["copy", "copyto", "move", "moveto", "sync"]
 
+# What a subcommand changes on a remote, for the senders.txt lines (service_reads/rclone_writes.py):
+# `changes`: "last", the remote it copies into; "all", every remote path it is handed. `into_folder`: the
+# path is a folder it writes into or empties. `backend_changes`: the same for `rclone backend <command>`.
+[[writes]]
+changes = "last"
+into_folder = true
+subcommands = ["copy", "sync"]
+
+[[writes]]
+changes = "last"
+subcommands = ["copyid", "copyto", "copyurl"]
+
+[[writes]]
+changes = "all"
+into_folder = true
+subcommands = ["bisync", "cleanup", "dedupe", "delete", "mkdir", "move", "purge", "rmdir", "rmdirs"]
+
+[[writes]]
+changes = "all"
+subcommands = ["deletefile", "link", "moveid", "moveto", "rcat", "settier", "touch"]
+
+[[writes]]
+subcommand = "backend"
+backend_changes = "last"
+subcommands = ["copyid"]
+
+[[writes]]
+subcommand = "backend"
+backend_changes = "all"
+subcommands = ["moveid", "rescue", "set", "shortcut", "untrash"]
+
 [[changes_credential]]
 service = true
 

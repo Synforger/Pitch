@@ -1,7 +1,7 @@
 """What a count does when it is asked to stop: end by removing what it made.
 
-Used by `new_stops.py`, which listens for the signals, and new_stops_settings.py, which removes copies of private
-documents' prints and does not let that be cut short.
+Used by `new_stops.py` and after_notices.py, which listen for the signals, and new_stops_settings.py, which removes
+copies of private documents' prints and does not let that be cut short.
 """
 from __future__ import annotations
 

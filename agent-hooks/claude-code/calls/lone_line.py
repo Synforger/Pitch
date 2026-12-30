@@ -63,7 +63,7 @@ def _each_command(text: str, depth: int = 0) -> Iterator[tuple[list[Word], tuple
     """(the words, the standard input) of each simple command of `text`, those inside a substitution first."""
     if depth > NESTED:
         raise ValueError("nested too deep to be read")
-    for words, stdin, inner in _commands(_tokens(text)):
+    for words, stdin, inner, *_ in _commands(_tokens(text)):
         for code in inner:
             yield from _each_command(code, depth + 1)
         yield words, stdin

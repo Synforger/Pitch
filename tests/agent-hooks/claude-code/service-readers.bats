@@ -252,8 +252,8 @@ mcp__*Calendar*__*  outsiders
 LINES
     settings
     [[ "${output}" == *"~/agent is not inside company"* ]]
-    [[ "${output}" == *"'group  sloppy     hub' -- is not \`group <name> <folder>...\`"* ]]
-    [[ "${output}" == *"'group  lonely' -- is not \`group <name> <folder>...\`"* ]]
+    [[ "${output}" == *"'group  sloppy     hub' -- is not \`group <name> <folder>... [!<folder>...]\`"* ]]
+    [[ "${output}" == *"'group  lonely' -- is not \`group <name> <folder>... [!<folder>...]\`"* ]]
     [[ "${output}" == *"'*            outsiders' -- catches every destination"* ]]
     [[ "${output}" == *"'mcp__*       outsiders' -- catches every destination"* ]]
     [[ "${output}" == *"'host:*       outsiders' -- catches every destination"* ]]
@@ -329,4 +329,50 @@ LINES
     denied "an agent does not write or remove"
     call Bash "{\"command\": \"echo 'group gatherer ~/org' >> ${READERS}\"}"
     denied "an agent does not write or remove"
+}
+
+@test "service readers: a root= condition is met only by the call that gives that Drive root folder" {
+    printf '%s\n' \
+        'group  gatherer   ~/org/hub' \
+        'group  research   ~/org/research' \
+        'rclone:fakedrive  gatherer' \
+        'rclone:fakedrive  research  root=1AaLabFolder path=fakedrive:*' > "${READERS}"
+    as "${R}"
+    call Bash '{"command": "rclone cat --drive-root-folder-id 1AaLabFolder fakedrive:notes.txt"}'
+    passed
+    call Bash '{"command": "rclone cat fakedrive:deep/notes.txt --drive-root-folder-id=1AaLabFolder"}'
+    passed
+    call Bash '{"command": "rclone cat fakedrive:notes.txt"}'
+    refused
+    call Bash '{"command": "rclone cat --drive-root-folder-id 1BbOtherFolder fakedrive:notes.txt"}'
+    refused
+    call Bash '{"command": "rclone cat fakedrive,root_folder_id=1AaLabFolder:notes.txt"}'
+    passed
+    call Bash '{"command": "RCLONE_DRIVE_ROOT_FOLDER_ID=1AaLabFolder rclone cat fakedrive:notes.txt"}'
+    passed
+    as "${G}"
+    call Bash '{"command": "rclone cat fakedrive:notes.txt"}' s2
+    passed
+    call Bash '{"command": "rclone cat --drive-root-folder-id 1AaLabFolder fakedrive:notes.txt"}' s2
+    refused
+    # the root said another way, and one that cannot be told, which may be that folder
+    local command
+    for command in "rclone cat fakedrive,root_folder_id=1AaLabFolder:notes.txt" \
+        "RCLONE_DRIVE_ROOT_FOLDER_ID=1AaLabFolder rclone cat fakedrive:notes.txt" \
+        "export RCLONE_CONFIG_FAKEDRIVE_ROOT_FOLDER_ID=1AaLabFolder; rclone cat fakedrive:notes.txt" \
+        "rclone cat --drive-root-folder-id \"\$ROOT\" fakedrive:notes.txt" \
+        "RCLONE_DRIVE_ROOT_FOLDER_ID=\$(cat id) rclone cat fakedrive:notes.txt"; do
+        call Bash "$(jq -n --arg c "${command}" '{command: $c}')" s2
+        refused || { echo "let through: ${command}"; return 1; }
+    done
+}
+
+@test "service readers: a ! folder of a group line is read by its sessions no more" {
+    printf '%s\n' 'group  direct  ~/org  !~/org/research' 'mcp__*Slack*__*  direct' > "${READERS}"
+    as "${G}"
+    channel "${ASSIGNED}"
+    passed
+    as "${R}"
+    channel "${ASSIGNED}" s2
+    refused
 }

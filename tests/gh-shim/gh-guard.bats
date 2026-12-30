@@ -189,6 +189,14 @@ words_by_destination() {
     [ "$status" -ne 0 ]
 }
 
+@test "gh-guard: an api call on a team's permission is scanned with the list of the repository it names" {
+    words_by_destination
+    cd "${PERSONAL}"
+    run gh api -X PUT orgs/acmecorpx/teams/dev/repos/acmecorpx/tool -f permission=push
+    [ "$status" -eq 0 ]
+    ran
+}
+
 @test "gh-guard: a call typed in a company clone that names another repository is scanned with the whole list" {
     words_by_destination
     cd "${COMPANY_CLONE}"

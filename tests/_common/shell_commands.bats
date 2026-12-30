@@ -45,10 +45,30 @@ count() { grep -c . <<< "${output}"; }
     [ "$(expands_of 5)" = "[false,true,true]" ]
 }
 
+@test "shell_commands: an empty quoted word stays a word, inside a group too" {
+    read_line "read -d '' PATH; { printf '%s' \"\" x; }"
+    [ "$(words_of 1)" = "read|-d||PATH" ]
+    [ "$(words_of 2)" = "printf|%s||x" ]
+}
+
 @test "shell_commands: a dollar inside single quotes is a character; outside, or in double quotes, the shell fills it in" {
     read_line "ssh h 'f=x/\$r.log; grep done \$f' \"\$HOME\" \"\\\$lit\" \$'a\\tb' a\$((1+2))"
-    [ "$(words_of 1)" = "ssh|h|f=x/\$r.log; grep done \$f|\$HOME|\$lit|a\\tb|a\$((1+2))" ]
+    [ "$(words_of 1)" = "ssh|h|f=x/\$r.log; grep done \$f|\$HOME|\$lit|a"$'\t'"b|a\$((1+2))" ]
     [ "$(expands_of 1)" = "[false,false,false,true,false,false,true]" ]
+}
+
+@test "shell_commands: what \$'...' makes is read as the shells make it, and is not known where they differ" {
+    read_line "ssh h \$'\\x53\\123\\u0041' \$'\\xe6\\xa0\\xa1\\u6b63' \$'it\\'s'"
+    [ "$(words_of 1)" = "ssh|h|SSA|校正|it's" ]
+    [ "$(expands_of 1)" = "[false,false,false,false,false]" ]
+    read_line "ssh h \$'\\cA' \$'a\\qb' \$'a\\0b' \$'\\xe6' \$'\\ud800'"
+    [ "$(expands_of 1)" = "[false,false,true,true,true,true,true]" ]
+}
+
+@test "shell_commands: a variable with a flag of zsh ahead of its name is one the shell fills in" {
+    read_line "ssh h \$=T \$~T \"x\$^T\" \$+T \$==T '\$=T' 'a\$' \"\$=\" x\$^"
+    [ "$(words_of 1)" = "ssh|h|\$=T|\$~T|x\$^T|\$+T|\$==T|\$=T|a\$|\$=|x\$^" ]
+    [ "$(expands_of 1)" = "[false,false,true,true,true,true,true,false,false,false,false]" ]
 }
 
 @test "shell_commands: keywords, assignments and the programs that run the next words stand before the program" {

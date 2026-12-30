@@ -110,6 +110,9 @@ a public repository leaves the client all the same:
     corpus-scan.py --range <from>..<to> [--dest <url>]   a push (pre-push passes the push URL;
                                           several bases come as "<to> ^<from> ^<from>")
     corpus-scan.py --text <file> --gh-argv <file>        one gh payload (gh-guard)
+    corpus-scan.py --text <file> --dest-area <area> --apart <manifest>
+                                          files going into an intake box (send-scan.py): each is not
+                                          compared with itself where it already lies (intake_apart)
     corpus-scan.py --text <file> --repo <dir> --commit   what a commit adds to the repository at <dir>
                                           (pre-commit): it stays on this machine, so the areas a
                                           `_carries` line lets that repository hold are not checked
@@ -150,7 +153,8 @@ import shlex
 import sys
 import time
 from array import array
-from collections import Counter
+from collections import Counter, namedtuple
+from collections.abc import Iterator
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "_common"))
@@ -189,6 +193,8 @@ bisect, hashlib, heapq, html = later("bisect"), later("hashlib"), later("heapq")
 shutil, subprocess, tempfile = later("shutil"), later("subprocess"), later("tempfile")
 unicodedata, zipfile = later("unicodedata"), later("zipfile")
 sqlite_text = later("sqlite_text")
+functools, intake_apart = later("functools"), later("intake_apart")
+shared_out, table_lookup = later("shared_out"), later("table_lookup")
 # The word-list scan: what an outward role's name is checked with (outward_name_refusals).
 ANON_SCAN = Path(__file__).resolve().parents[1] / "words/anon-scan.sh"
 
@@ -231,12 +237,26 @@ MAX_AGE = int(os.environ.get("GUARD_CORPUS_MAX_AGE", str(6 * 3600)))
 BACKGROUND_MAX_AGE = int(os.environ.get("GUARD_CORPUS_PUBLIC_MAX_AGE", str(7 * 24 * 3600)))
 # How many prints of public text are held as one set while the table is put together.
 PUBLIC_RUN = 2_000_000
+# The fewest lines worth a process of their own when the prints of what is sent are made: about 0.1s of
+# work, ten times what the process costs to start.
+LINES_A_PROCESS = 10_000
+# How many prints of what is sent are held before the tables are asked for them: about 30 MB, however
+# long the lines are (a file with no newline is one line of millions of runs).
+PRINTS_A_LOOKUP = 200_000
 # How many times one refresh of the table of public text looks again at the heads of the published
 # repositories: one that moved while it ran is caught up with by it, not by a process of its own.
 CATCH_UP_ROUNDS = 3
+#: How long a published repository's remote may take to say where its default branch is, or to hand its
+#: commits over, and how many remotes are asked at a time.
+REMOTE_ASK_TIMEOUT_S = 30
+REMOTES_ASKED_AT_ONCE = 8
 # How long a refresh just started is given to take the lock of the table before another scan starts one.
 SPAWN_GRACE = 30
 BUILD_LOCK, PUBLIC_LOCK = "build.lock", "background.lock"
+#: Held beside BUILD_LOCK by a catch-up alone, which tells a waiting scan it is not a walk that has the tables.
+CATCH_UP_LOCK = "catch-up.lock"
+#: How long a scan waits for another process's catch-up: one was seen to take about 4 s, and this is 2.5 times that.
+CATCH_UP_WAIT = float(os.environ.get("GUARD_CORPUS_CATCH_UP_WAIT", "10"))
 CACHE = guard_places.corpus_folder()
 EXEMPT = "_exempt"
 NO_AREA = "_outside"
@@ -369,7 +389,9 @@ GITHUB_URL = [
     re.compile(r"^(?:ssh://)?git@github[\w.-]*[:/]([\w.-]+)/([\w.-]+?)(?:\.git)?/?$", re.I),
     re.compile(r"^([\w.-]+)/([\w.-]+)$"),
 ]
-GH_API_REPO = re.compile(r"^/?repos/([\w.-]+)/([\w.-]+)")
+#: The `<owner>/<name>` an endpoint of `gh api` names: `repos/<owner>/<name>...`, or a team's permission on a
+#: repository (`orgs/<org>/teams/<team>/repos/<owner>/<name>`, `teams/<id>/repos/<owner>/<name>`).
+GH_API_REPO = re.compile(r"^/?(?:(?:orgs/[\w.-]+/teams/[\w.-]+|teams/\d+)/)?repos/([\w.-]+)/([\w.-]+)")
 COMMENT_MARKS = re.compile(r"^\s*(?:#+|//+|/\*+|\*+|--|;+|%+|<!--|'''|\"\"\")\s*|\s*(?:\*/|-->)\s*$")
 
 
@@ -417,6 +439,28 @@ def lock_file(wait: bool, name: str = BUILD_LOCK):
             fcntl.flock(fh.fileno(), fcntl.LOCK_UN)
 
 
+@contextlib.contextmanager
+def catch_up_lock(deadline: float | None):
+    """BUILD_LOCK for a catch-up; False when it could not be had. Another catch-up holding it is waited for,
+    up to CATCH_UP_WAIT within the time the scan has (`deadline`): it is reading the documents this scan would
+    judge with. A walk holding it takes far longer and is not waited for."""
+    until = time.time() + CATCH_UP_WAIT
+    if deadline is not None:
+        until = min(until, deadline - LOOKUP_ROOM)
+    while True:
+        with lock_file(wait=False) as acquired:
+            if acquired:
+                with lock_file(wait=True, name=CATCH_UP_LOCK):
+                    yield True
+                return
+        with lock_file(wait=False, name=CATCH_UP_LOCK) as no_catch_up:
+            pass
+        if no_catch_up or time.time() >= until:
+            break
+        time.sleep(BUILD_POLL)
+    yield False
+
+
 def unreadable_reason(entry) -> str | None:
     """The reason an old-format entry (a bare path, from before this had one) or a new one
     ([path, reason]) carries, or None."""
@@ -452,11 +496,11 @@ def read_lines(path: Path) -> list[str]:
 
 # Settings an area keeps for itself (`areas/<area>/` beside the machine's own files), written by
 # the session the operator hands them to (`agent-writes.txt`): areas.txt, destinations.txt,
-# allow.txt, ignore.txt, patterns/, reads.txt and readers.txt. A line there works inside the area
-# only: a sub-area within its folders, a destination placed in it or blocked, a phrase fine to send
-# of its text, a shape of its identifiers, a folder of it that holds none of its documents, a service
+# allow.txt, ignore.txt, patterns/, reads.txt, readers.txt and senders.txt. A line there works
+# inside the area only: a sub-area within its folders, a destination placed in it or blocked, a
+# phrase fine to send of its text, a shape of its identifiers, a folder of it that holds none of its documents, a service
 # whose reading calls read inside it or an area within it, or are made only by groups of sessions
-# working in its folders. A line that would reach
+# working in its folders, as are the sends and writes of senders.txt. A line that would reach
 # outside the area is skipped and named (`--settings`), so a slip of the area's keeper stops
 # nothing else. The machine's own files come first and win.
 AREA_SETTINGS = guard_places.setting("areas")
@@ -859,51 +903,66 @@ def kept_excludes(areas: dict[str, list[Path]]) -> list[tuple[str, frozenset[str
     return out
 
 
-#: The file of an area's settings that hands reading calls to groups of sessions.
+#: The files of an area's settings that hand calls to groups of sessions: the reading calls to a
+#: service, and what sends, commits or writes.
 READERS = "readers.txt"
-#: Opens a line of READERS that names a group of sessions by the folders they work in.
+SENDERS = "senders.txt"
+#: Opens a line of those files that names a group of sessions by the folders they work in.
 GROUP = "group"
-#: A group's name, as a line of READERS lists it among others joined by commas.
+#: A group's name, as such a line lists it among others joined by commas.
 GROUP_NAME = re.compile(r"[^\s,=]+")
 
 
-def readers_kept() -> bool:
-    """Whether any area keeps a READERS: asked first, so that a machine with none pays nothing for it."""
-    return any((path := folder / READERS).exists() or path.is_symlink() for _, folder in area_folders())
+def handed_kept(name: str) -> bool:
+    """Whether any area keeps a file `name`: asked first, so that a machine with none pays nothing for it."""
+    return any((path := folder / name).exists() or path.is_symlink() for _, folder in area_folders())
 
 
-def kept_readers(areas: dict[str, list[Path]]) -> list[tuple[Path, str, tuple[tuple[str, str], ...],
-                                                            dict[str, list[Path]]]]:
+#: A group's folders: (folder, the folders below it that are no part of the group), one for each folder.
+GroupFolders = list[tuple[Path, tuple[Path, ...]]]
+#: Opens a word of a group line that takes a folder out of it.
+TAKEN_OUT = "!"
+
+
+def kept_handed(name: str, areas: dict[str, list[Path]]) -> list[tuple[Path, str, tuple[tuple[str, str], ...],
+                                                                      dict[str, GroupFolders]]]:
     """(file, destination pattern, conditions, {group: folders}) of the lines each area keeps in
-    `readers.txt`: the groups of sessions that may make a reading call to a service. A line is
-    `group <name> <folder>...` (the sessions working in or below a folder of the area) or
+    `name` (READERS or SENDERS): the groups of sessions that may make such a call. A line is
+    `group <name> <folder>... [!<folder>...]` (the sessions working in or below a folder of the area,
+    less those in or below a `!` folder, which lies below one of the line's folders) or
     `<destination> <group>[,<group>...] [<argument>=<shape>]...`, the destination and the conditions
     as in `reads.txt`, the groups those of the same file. A group line with a folder outside the area,
-    a line catching every destination, or a line that does not read is skipped and named. A line
+    with `!` folders alone, or with one that is below none of its folders, a line catching every destination, or a line that does not read is skipped and named. A line
     whose destination and conditions read and whose groups do not is named and kept with no group:
     nobody is let in by it, so a slip does not open it to everyone. OSError or UnicodeDecodeError
-    for a `readers.txt` that is there and cannot be read."""
+    for a file that is there and cannot be read."""
     for _, folder in area_folders():
-        path = folder / READERS
+        path = folder / name
         if (path.exists() or path.is_symlink()) and not path.is_file():
             raise OSError(f"{path} is not a file")
-    groups: dict[Path, dict[str, list[Path]]] = {}
+    groups: dict[Path, dict[str, GroupFolders]] = {}
     handed: list[tuple[Path, str, list[str]]] = []      # (file, line, its words) of the destination lines
-    for owner, path, line in kept_lines(READERS, areas):
+    for owner, path, line in kept_lines(name, areas):
         words = line.split("#", 1)[0].split()
         if words[0] != GROUP:
             handed.append((path, line, words))
             continue
-        if len(words) < 3 or not GROUP_NAME.fullmatch(words[1]) or \
-                not all(word.startswith(("/", "~", "$")) for word in words[2:]):
-            skip(path, line, f"is not `{GROUP} <name> <folder>...`, each folder an absolute or ~ path")
+        named = [word for word in words[2:] if not word.startswith(TAKEN_OUT)]
+        out_words = [word[len(TAKEN_OUT):] for word in words[2:] if word.startswith(TAKEN_OUT)]
+        if not named or not GROUP_NAME.fullmatch(words[1]) or \
+                not all(word.startswith(("/", "~", "$")) for word in named + out_words):
+            skip(path, line, f"is not `{GROUP} <name> <folder>... [{TAKEN_OUT}<folder>...]`, each folder an "
+                             f"absolute or ~ path")
             continue
-        folders, roots = [expand(word) for word in words[2:]], areas[owner]
-        if outside := [word for word, folder in zip(words[2:], folders)
+        folders, roots = [expand(word) for word in named], areas[owner]
+        taken = tuple(expand(word) for word in out_words)
+        if outside := [word for word, folder in zip(named, folders)
                        if folder not in roots and not inside(folder, roots)]:
             skip(path, line, f"{outside[0]} is not inside {owner}")
+        elif stray := [word for word, folder in zip(out_words, taken) if not inside(folder, folders)]:
+            skip(path, line, f"{TAKEN_OUT}{stray[0]} is below none of the folders of the line")
         else:
-            groups.setdefault(path, {}).setdefault(words[1], []).extend(folders)
+            groups.setdefault(path, {}).setdefault(words[1], []).extend((folder, taken) for folder in folders)
     out = []
     for path, line, words in handed:
         pattern, rest = words[0], words[1:]
@@ -1017,7 +1076,8 @@ def skipped_settings() -> list[str]:
     kept_destinations(areas)
     kept_reads(areas)
     kept_excludes(areas)
-    kept_readers(areas)
+    kept_handed(READERS, areas)
+    kept_handed(SENDERS, areas)
     kept_roles(areas)
     outward_roles(areas)
     for name in areas:
@@ -1251,8 +1311,10 @@ REPOSITORY_GIT_VARS = frozenset((
 def git_in(folder: str | Path, *args: str, text: bool = False) -> subprocess.CompletedProcess:
     """A git command about the repository at `folder`, whichever repository a hook that runs this
     scan sits in: with the hook's own GIT_DIR, every published repository was read as that one and
-    the table of public text lost all their text."""
+    the table of public text lost all their text. Objects are read as they are: `git replace` changes
+    what git shows of a file, and not what a remote holds."""
     environment = {k: v for k, v in os.environ.items() if k not in REPOSITORY_GIT_VARS}
+    environment["GIT_NO_REPLACE_OBJECTS"] = "1"
     return subprocess.run(["git", "-C", str(folder), *args], capture_output=True, text=text, env=environment)
 
 
@@ -1282,40 +1344,67 @@ def windows(text: str):
     """Every run that counts as a copy: RUN characters mostly Japanese, or LATIN_RUN otherwise.
     A run with no letter and no digit in it is not one (the separator row of a wide table, a rule
     of dashes): it says nothing, and every document that has one holds the same one."""
-    text = normalize(text)
-    for i in range(len(text) - RUN + 1):
-        short = text[i:i + RUN]
-        # A particle after a word of English ("README.md を") is still English.
-        if mostly_japanese(short):
-            yield short
+    return runs(normalize(text))
+
+
+def runs(text: str) -> Iterator[str]:
+    """windows() of a text that is normalized already. Most lines of what is sent are ASCII with no
+    link and no option, so what only the others need is asked first."""
+    japanese = JAPANESE.search(text) is not None
+    if japanese:
+        for i in range(len(text) - RUN + 1):
+            short = text[i:i + RUN]
+            # A particle after a word of English ("README.md を") is still English.
+            if mostly_japanese(short):
+                yield short
+    if len(text) < LATIN_RUN:
+        return
     # The runs that start inside [first, last] lie wholly in a stretch of signs, or start in the
     # head of a link.
-    heads = link_heads(text)
+    heads = link_heads(text) if "://" in text else []
     silent = sorted([(m.start(), m.end() - LATIN_RUN) for m in SIGNS.finditer(text)]
                     + [(start, end - 1) for start, end in heads])
     # How many characters before each position belong to a command's options or to the head of a link.
-    common = [0] * (len(text) + 1)
-    spans = [*(m.span() for m in OPTION.finditer(text)), *heads]
-    for start, end in spans:
-        for k in range(start, end):
-            common[k + 1] = 1
-    for k in range(len(text)):
-        common[k + 1] += common[k]
+    spans = [m.span() for m in OPTION.finditer(text)] if "-" in text else []
+    spans += heads
+    common = None
+    if spans:
+        common = [0] * (len(text) + 1)
+        for start, end in spans:
+            for k in range(start, end):
+                common[k + 1] = 1
+        for k in range(len(text)):
+            common[k + 1] += common[k]
     at = 0
     for i in range(len(text) - LATIN_RUN + 1):
         while at < len(silent) and silent[at][1] < i:
             at += 1
         if at < len(silent) and silent[at][0] <= i:
             continue
-        if (common[i + LATIN_RUN] - common[i]) * 2 >= LATIN_RUN:
+        if common and (common[i + LATIN_RUN] - common[i]) * 2 >= LATIN_RUN:
             continue
         long = text[i:i + LATIN_RUN]
-        if not mostly_japanese(long[:RUN]):
+        if not (japanese and mostly_japanese(long[:RUN])):
             yield long
 
 
 def fingerprints(text: str) -> set[int]:
     return {digest(w) for w in windows(text)}
+
+
+def prints_whole(text: str) -> bool:
+    """Whether a normalized line is printed whole (line_print): long enough to mean something on its
+    own, with a letter or a digit in it, and no line of a stylesheet (style_lines)."""
+    if len(text) < LATIN_RUN and len(text) < RUN:
+        return False
+    if WORD.search(text) is None or is_style_line(text):
+        return False
+    return len(text) >= LATIN_RUN or mostly_japanese(text)
+
+
+def whole_print(text: str, kind: str) -> int:
+    """The print of a normalized line that is printed whole, as a row or as a line of code."""
+    return digest(f"\0{kind}\0" + text)
 
 
 def line_print(line: str, kind: str = "line") -> int | None:
@@ -1326,11 +1415,17 @@ def line_print(line: str, kind: str = "line") -> int | None:
     A line with no letter and no digit in it (a banner of signs, an empty row) is no print, nor a
     line of a stylesheet (style_lines): every page sets its tables and headings the same way."""
     text = normalize(line)
-    if WORD.search(text) is None or is_style_line(text):
-        return None
-    if len(text) >= LATIN_RUN or (len(text) >= RUN and mostly_japanese(text)):
-        return digest(f"\0{kind}\0" + text)
-    return None
+    return whole_print(text, kind) if prints_whole(text) else None
+
+
+def line_prints(line: str) -> Iterator[int]:
+    """Every print a table is asked for about one line: its runs, and the line whole as a row and as
+    a line of code."""
+    text = normalize(line)
+    yield from map(digest, runs(text))
+    if prints_whole(text):
+        yield whole_print(text, "row")
+        yield whole_print(text, "line")
 
 
 # --- building an area's fingerprints ------------------------------------------
@@ -1637,9 +1732,10 @@ def remote_head(repo: str) -> tuple[str, str] | None:
     return (name, commit) if commit else None
 
 
-def published_files(parent: Path, areas: dict[str, list[Path]]):
+def published_files(parent: Path, areas: dict[str, list[Path]], heads: dict[str, str]):
     """(key, stamp, name, read) for every file of every repository under parent, as published on
     its remote: the stamp is the blob's id, and read() gives its text (None when it is not text).
+    `heads` is the commit each repository is read at (`heads_to_read`); one it does not name is not.
 
     Only what the remote's default branch already carries -- never the working
     tree, where the leak being prepared would whitelist itself. A file whose place in the working
@@ -1648,8 +1744,8 @@ def published_files(parent: Path, areas: dict[str, list[Path]]):
     make the client's words public, and nothing copied from them would be caught.
     """
     for repo in published_repos(parent):
-        if head := remote_head(repo):
-            yield from tree_files(repo, head[1], areas)
+        if commit := heads.get(repo):
+            yield from tree_files(repo, commit, areas)
 
 
 def tree_files(repo: str, commit: str, areas: dict[str, list[Path]]):
@@ -1746,12 +1842,12 @@ def in_an_area(path: Path, areas: dict[str, list[Path]]) -> bool:
     return found is not None and found[0] != EXEMPT
 
 
-def public_files(source: Path):
+def public_files(source: Path, heads: dict[str, str]):
     """Every file background.txt makes public, with the stamp its prints were taken at."""
     areas = load_areas()
     for entry in read_lines(source):
         if entry.startswith("published "):
-            yield from published_files(expand(entry.split(None, 1)[1]), areas)
+            yield from published_files(expand(entry.split(None, 1)[1]), areas, heads)
         else:
             yield from walked_files(expand(entry))
 
@@ -1786,7 +1882,13 @@ def read_public_id() -> str:
         return ""
 
 
-def publish_public(table: array, ident: str, heads: dict[str, str] | None = None, *,
+#: The commits of the published repositories a table of public text goes by, each by repository: `seen` is where
+#: the repository's ref of its remote's default branch stood, `read` where its files were read (the same, once
+#: the remote says it holds it).
+PublicHeads = namedtuple("PublicHeads", "seen read")
+
+
+def publish_public(table: array, ident: str, heads: PublicHeads | None = None, *,
                    keep_time: float | None = None) -> None:
     """Put a built table in place, then its name beside it, then the heads it was read at. Stopped
     between the two, the old name stays beside the new table: the areas' tables are then not merged
@@ -1796,11 +1898,87 @@ def publish_public(table: array, ident: str, heads: dict[str, str] | None = None
     atomic_write(public_table(), table.tobytes(), keep_time=keep_time)
     atomic_write(public_id_path(), ident)
     if heads is not None:
-        atomic_write(public_heads_path(), json.dumps(heads, sort_keys=True))
+        write_heads(heads)
 
 
 def public_heads_path() -> Path:
     return PRINTS / "background.heads"
+
+
+def public_read_path() -> Path:
+    return PRINTS / "background.read"
+
+
+def write_heads(heads: PublicHeads) -> None:
+    atomic_write(public_read_path(), json.dumps(heads.read, sort_keys=True))
+    atomic_write(public_heads_path(), json.dumps(heads.seen, sort_keys=True))
+
+
+def kept_read_heads() -> dict[str, str] | None:
+    """The commit each published repository was read at for the table on disk, None when that is not kept.
+    A table from before the two were told apart read what it saw."""
+    for path in (public_read_path(), public_heads_path()):
+        with contextlib.suppress(OSError, ValueError):
+            kept = json.loads(path.read_text(encoding="utf-8"))
+            if isinstance(kept, dict):
+                return kept
+    return None
+
+
+def remote_holds(repo: str, env: dict[str, str]) -> bool | None:
+    """Whether the default branch the remote of `repo` itself reports holds the commit the repository's ref of
+    it stands at; None when the remote does not answer. A ref is a file a command can write, and a push from
+    outside moves it: only what the remote holds is public. A tip not here is fetched first, which moves no
+    ref. The address is the one the repository has for origin, asked from outside it with `env`."""
+    head = remote_head(repo)
+    url = git_in(repo, "remote", "get-url", "origin", text=True).stdout.strip()
+    if not head or not url:
+        return False
+    name, commit = head
+    branch = "refs/heads/" + name.partition("/")[2]
+    try:
+        with tempfile.TemporaryDirectory() as outside:
+            asked = subprocess.run(["git", "ls-remote", url, branch], capture_output=True, text=True,
+                                   env=env, cwd=outside, timeout=REMOTE_ASK_TIMEOUT_S)
+        if asked.returncode != 0:
+            return None
+        tip = next((line.split("\t")[0] for line in asked.stdout.splitlines() if line.endswith("\t" + branch)), "")
+        if not tip or tip == commit:
+            return tip == commit
+        if git_in(repo, "cat-file", "-e", f"{tip}^{{commit}}").returncode != 0:
+            fetched = subprocess.run(["git", "-C", repo, "fetch", "-q", "--no-tags", "--no-write-fetch-head",
+                                      url, tip], capture_output=True, env=env, timeout=REMOTE_ASK_TIMEOUT_S)
+            if fetched.returncode != 0:
+                return None
+    except (subprocess.TimeoutExpired, OSError):
+        return None
+    return git_in(repo, "merge-base", "--is-ancestor", commit, tip).returncode == 0
+
+
+def heads_to_read(source: Path) -> PublicHeads:
+    """Where each published repository stands, and where to read it: the commit its ref stands at when its
+    remote holds it (`remote_holds`, asked only for a commit not read before), else the one read before, else
+    not at all. A repository whose remote did not hold it, or did not answer, is asked again when the table
+    is next brought up to date."""
+    seen = published_heads(source)
+    before = kept_read_heads() or {}
+    asked = [repo for repo, commit in seen.items() if before.get(repo) != commit]
+    held: dict[str, bool | None] = {}
+    if asked:
+        from concurrent.futures import ThreadPoolExecutor
+        env = dest_known().question_environment()
+        with ThreadPoolExecutor(REMOTES_ASKED_AT_ONCE) as pool:
+            held = dict(zip(asked, pool.map(lambda repo: remote_holds(repo, env), asked)))
+    read: dict[str, str] = {}
+    for repo, commit in seen.items():
+        if before.get(repo) == commit or held.get(repo):
+            read[repo] = commit
+            continue
+        say(f"{repo}: its remote {'did not answer' if held[repo] is None else 'does not hold'} the commit its "
+            f"ref stands at: {'read as before' if repo in before else 'not read as public text'}")
+        if repo in before:
+            read[repo] = before[repo]
+    return PublicHeads(seen, read)
 
 
 def published_heads(source: Path) -> dict[str, str]:
@@ -1860,7 +2038,7 @@ def public_is_old(cached: Path) -> bool:
     return public_is_aged(cached) or public_is_behind(guard_places.setting("background.txt"))
 
 
-def build_public(source: Path) -> tuple[array, str]:
+def build_public(source: Path, heads: dict[str, str]) -> tuple[array, str]:
     """Build the table of public text, reading only the files that changed since the last build.
     Returns the table and the name it goes by (`read_public_id`); `publish_public` puts it in place.
 
@@ -1887,7 +2065,7 @@ def build_public(source: Path) -> tuple[array, str]:
     try:
         with os.fdopen(fd, "wb") as out, (open(old_pack, "rb") if old_pack else contextlib.nullcontext()) as before:
             position = 0
-            for key, stamp, name, read in public_files(source):
+            for key, stamp, name, read in public_files(source, heads):
                 chunk, was = array("Q"), known.get(key)
                 if was and was[0] == stamp:
                     before.seek(was[1] * chunk.itemsize)
@@ -1923,7 +2101,7 @@ def build_public(source: Path) -> tuple[array, str]:
     return table, hashlib.blake2b(table.tobytes(), digest_size=8).hexdigest()
 
 
-def extend_public(source: Path, areas: dict[str, list[Path]]) -> tuple[array, str, dict[str, str], array] | None:
+def extend_public(source: Path, areas: dict[str, list[Path]]) -> tuple[array, str, PublicHeads, array] | None:
     """The table of public text with what the published repositories made public since it was
     built added to it: (table, its name, the heads it is read at, the prints it gained).
 
@@ -1934,17 +2112,14 @@ def extend_public(source: Path, areas: dict[str, list[Path]]) -> tuple[array, st
     one with the new prints put in place, however many files the table was built from. None when
     that is not so: no table or no head kept beside it, a head the history does not lead on from."""
     before = read_public_id()
-    try:
-        kept = json.loads(public_heads_path().read_text(encoding="utf-8"))
-    except (OSError, ValueError):
-        return None
+    kept = kept_read_heads()
     table = read_table(public_table())
-    if not before or not table or not isinstance(kept, dict):
+    if not before or not table or kept is None:
         return None
-    heads = published_heads(source)
+    heads = heads_to_read(source)
     printed: set[int] = set()
     seen: set[tuple[str, str]] = set()      # a worktree of a published repository carries the same files
-    for repo, commit in heads.items():
+    for repo, commit in heads.read.items():
         if kept.get(repo) == commit:
             continue
         files = tree_files(repo, commit, areas) if repo not in kept else changed_files(repo, kept[repo], commit, areas)
@@ -1964,7 +2139,7 @@ def extend_public(source: Path, areas: dict[str, list[Path]]) -> tuple[array, st
     return table, hashlib.blake2b(table.tobytes(), digest_size=8).hexdigest(), heads, added
 
 
-def publish_extended(step: tuple[array, str, dict[str, str], array], areas: dict[str, list[Path]],
+def publish_extended(step: tuple[array, str, PublicHeads, array], areas: dict[str, list[Path]],
                      built_at: float) -> None:
     """Put the table `extend_public` gave in place, and take what it gained out of the areas' tables.
     They were merged against the table before it, so each is that table less the new prints: the
@@ -1973,7 +2148,7 @@ def publish_extended(step: tuple[array, str, dict[str, str], array], areas: dict
     table, ident, heads, added = step
     before = read_public_id()
     if not added:
-        atomic_write(public_heads_path(), json.dumps(heads, sort_keys=True))
+        write_heads(heads)
         return
     # The build lock is taken before the new table shows: a scan never finds it beside tables
     # nobody is merging.
@@ -2004,8 +2179,8 @@ def rebuild_public(source: Path, areas: dict[str, list[Path]]) -> None:
     """Build the table of public text anew (`build_public`), and merge the areas' tables anew
     against it when what is public changed."""
     before = read_public_id()
-    heads = published_heads(source)
-    table, ident = build_public(source)
+    heads = heads_to_read(source)
+    table, ident = build_public(source, heads.read)
     if ident == before or not areas or not SUMMARY.is_file():
         publish_public(table, ident, heads)
         return
@@ -2111,8 +2286,8 @@ def current_public(wait: bool = False) -> tuple[array, str]:
             return read_table(cached), read_public_id()
         say("reading the public text (files unchanged since the last time are not read again)...")
         started = time.time()
-        heads = published_heads(source)
-        table, ident = build_public(source)
+        heads = heads_to_read(source)
+        table, ident = build_public(source, heads.read)
         publish_public(table, ident, heads)
         say(f"table of public text built in {time.time() - started:.1f}s: {len(table)} prints")
         return table, ident
@@ -2518,7 +2693,7 @@ def found_changes(roots: list[Path], since: float, index: dict) -> tuple[list[Pa
     return changed, removed
 
 
-def catch_up(areas: dict[str, list[Path]], summary: dict) -> dict | None:
+def catch_up(areas: dict[str, list[Path]], summary: dict, deadline: float | None = None) -> dict | None:
     """Add the documents changed since the last look to per-area delta tables. Past MAX_DELTA of
     them the summary says a full walk is due (`walk_due`). None = a full walk is needed first (a
     root Spotlight could not answer for, and no folder list yet to fall back to: found_changes). A
@@ -2529,10 +2704,14 @@ def catch_up(areas: dict[str, list[Path]], summary: dict) -> dict | None:
     One the stat fallback finds gone is also dropped from the index at once (it can name no folder
     to have missed a new document in).
 
-    Skipped, unchanged, when another process already holds the build lock: its own update (or
-    the fuller one under way) is used instead of two processes walking or writing together."""
-    with lock_file(wait=False) as acquired:
+    Another process's catch-up is waited for a while (catch_up_lock), and what it wrote is gone on from.
+    Skipped, and said, when the build lock is still held: its own update (or the fuller one under way)
+    is used instead of two processes walking or writing together."""
+    with catch_up_lock(deadline) as acquired:
+        # Read again under the lock: the process just waited for has written it anew.
+        summary = built_summary() or summary
         if not acquired:
+            say("another process is still bringing the tables up to date: this scan judges with them as they are")
             return summary
         began = time.time()
         index = json.loads(INDEX.read_text()) if INDEX.is_file() else {}
@@ -2763,7 +2942,7 @@ def load(areas: dict[str, list[Path]], refresh: bool, deadline: float | None = N
             # answer meanwhile.
             summary = walk_apart(summary, walk_wait(deadline))
         else:
-            summary = catch_up(areas, summary)
+            summary = catch_up(areas, summary, deadline)
             if summary is not None and (summary.get("walk_due") or time.time() - summary["built"] >= MAX_AGE):
                 summary = walk_apart(summary, min(DUE_WALK_WAIT, walk_wait(deadline)),
                                      unwaited="a full walk is due" if not DUE_WALK_WAIT else
@@ -3068,6 +3247,14 @@ def dest_known():
     return module
 
 
+def send_scan():
+    """scanners/destinations/send-scan.py, where a destination and an intake box are told apart."""
+    spec = importlib.util.spec_from_file_location("send_scan", Path(__file__).resolve().parents[1] / "destinations/send-scan.py")
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
 def outgoing(span: str) -> tuple[list[tuple[str, str]], int]:
     """((where, line) for every added line and message line in a push range
     (`<from>..<to>`, or `<to> ^<from> [^<from>...]` when it has several bases), the count of lines left out
@@ -3085,6 +3272,18 @@ def outgoing(span: str) -> tuple[list[tuple[str, str]], int]:
     return lines, skipped
 
 
+def without_phrases(line: str, allowed: list[str]) -> str:
+    """`line` with the phrases that are fine to send taken out of it."""
+    # normalize() is idempotent, so the line is folded again only after a phrase came out of it.
+    folded = False
+    for phrase in allowed:
+        if not folded:
+            line, folded = normalize(line), True
+        if phrase in line:
+            line, folded = line.replace(phrase, " "), False
+    return line
+
+
 def hit(line: str, tables: list[array], allowed: list[str] = (), public: array = array("Q"),
         relayed: array = array("Q")) -> tuple[str, str] | None:
     """("line", text) when a sent line is a whole line of an area's code or data, ("run", run) when
@@ -3100,13 +3299,7 @@ def hit(line: str, tables: list[array], allowed: list[str] = (), public: array =
     as it is: a public file gives only whole lines of its code (public_prints), so a run of it that an
     area's prose also holds -- the tool's error message pasted into the area's notes -- is not cleared
     from the area's table, and the line moving to another file of the same tool would carry it."""
-    # normalize() is idempotent, so the line is folded again only after a phrase came out of it.
-    folded = False
-    for phrase in allowed:
-        if not folded:
-            line, folded = normalize(line), True
-        if phrase in line:
-            line, folded = line.replace(phrase, " "), False
+    line = without_phrases(line, allowed)
     if (whole := line_print(line)) is not None and present(public, whole):
         return None
 
@@ -3124,6 +3317,106 @@ def hit(line: str, tables: list[array], allowed: list[str] = (), public: array =
     run = next((w for w in windows(line) if len(CONTENT.findall(w)) >= RUN_CONTENT
                 and any(present(t, digest(w)) for t in tables) and not present(relayed, digest(w))), None)
     return ("run", run) if run else None
+
+
+def sent_lines(path: Path) -> list[str] | None:
+    """The lines a document would carry if it were sent, what no page of it shows included, or None when
+    they cannot be read."""
+    try:
+        if path.suffix.lower() in OFFICE:
+            units = office_sent_units(path)
+        elif path.suffix.lower() == ".pdf":
+            units = pdf_sent_units(path)[0]
+        elif path.stat().st_size <= MAX_FILE:
+            units = text_units(path)
+        else:
+            return None
+    except (OSError, ValueError, zipfile.BadZipFile, subprocess.SubprocessError):
+        return None
+    return "\n".join(units).splitlines()
+
+
+def shown_lines(path: Path) -> set[str]:
+    """The lines a document's pages show, as its area's prints are made from them."""
+    found = unit_reader(path, True)
+    try:
+        return set("\n".join(found[1]()).splitlines()) if found else set()
+    except (OSError, ValueError, zipfile.BadZipFile, subprocess.SubprocessError):
+        return set()
+
+
+def judged_apart(manifest: intake_apart.Manifest, judged: list[tuple], compared: list[str],
+                 areas: dict[str, list[Path]], public: array, relayed: array) -> list[tuple]:
+    """`judged` ((area, its tables, its allowed phrases, its results) for each area compared) with each hit line
+    of a file going into an intake box judged again, without what only that very file holds (intake_apart)."""
+    suspects: dict[str, dict[int, set[int]]] = {}
+    for area, tables, fine, results in judged:
+        for at, (_, _, _, found) in enumerate(results):
+            if found and found[0] != "shape" and intake_apart.in_a_part(at, manifest.parts):
+                prints = set(line_prints(without_phrases(compared[at], fine)))
+                suspects.setdefault(area, {})[at] = {v for v in prints if any(present(t, v) for t in tables)}
+    if not suspects:
+        return judged
+    wanted = set().union(*(prints for hits in suspects.values() for prints in hits.values()))
+    # Every document of every area, those not compared too: one that says the same as the file may be nobody's
+    # own work wherever it lies. Read as they are, not through read_table: a print no document holds is no hit,
+    # so a document whose prints cannot be read must fail the scan rather than count as holding none.
+    holders = [intake_apart.Document(Path(key), entry[2], held)
+               for key, entry in json.loads(INDEX.read_text()).items()
+               if (held := wanted.intersection(array("Q", (DOCS / f"{entry[1]}.bin").read_bytes())))]
+
+    def area_of(path: Path) -> str | None:
+        found = area_root(areas, path)
+        return found[0] if found else None
+
+    reading = intake_apart.Reading({area for area, _, _, _ in judged}, area_of,
+                                   [root for roots in areas.values() for root in roots],
+                                   functools.cache(sent_lines), functools.cache(shown_lines))
+    lines = [line for _, _, line, _ in judged[0][3]]
+    excused = intake_apart.excused(lines, suspects, manifest, holders, reading)
+    again = []
+    for area, tables, fine, results in judged:
+        results = list(results)
+        for at, passed in excused.get(area, {}).items():
+            passed = passed | {value for value in suspects[area][at] if present(relayed, value)}
+            results[at] = (*results[at][:3], hit(compared[at], tables, fine, public, array("Q", sorted(passed))))
+        again.append((area, tables, fine, results))
+    return again
+
+
+def lines_held(lines: list[str], allowed: list[tuple[str, ...]], tables: list[array]) -> set[int]:
+    """Which of `lines` hold a print that one of `tables` holds, with any one of the sets of phrases in
+    `allowed` taken out: hit() can find something in no other line. The prints of a line are made once,
+    however many areas and tables are compared (once more for each other text a set of phrases leaves
+    of it), and a line met again is not made again."""
+    if not tables:
+        return set()
+
+    def held_among(part: list[str]) -> list[str]:
+        held: dict[str, None] = {}
+        asked: list[int] = []      # prints not looked up yet, and beside each the line it is of
+        owners: list[str] = []
+
+        def look_up() -> None:
+            found = table_lookup.held(set(asked), tables)
+            if found:
+                held.update(dict.fromkeys(itertools.compress(owners, map(found.__contains__, asked))))
+            asked.clear()
+            owners.clear()
+
+        for line in part:
+            for text in dict.fromkeys(without_phrases(line, phrases) for phrases in allowed):
+                prints = line_prints(text)
+                while some := list(itertools.islice(prints, PRINTS_A_LOOKUP - len(asked))):
+                    asked += some
+                    owners += itertools.repeat(line, len(some))
+                    if len(asked) == PRINTS_A_LOOKUP:
+                        look_up()
+        look_up()
+        return list(held)
+
+    held = set(shared_out.over(held_among, list(dict.fromkeys(lines)), LINES_A_PROCESS))
+    return {at for at, line in enumerate(lines) if line in held}
 
 
 def keep_blocks(results: list, lines_in_a_row: int) -> list:
@@ -3183,6 +3476,8 @@ def main(argv: list[str] | None = None) -> int:
                         "they nest into one, and the text of each when they do not")
     parser.add_argument("--takes", help="areas within --dest-area whose text the place takes too, joined by "
                         "commas (the `+<area>` words of a destination line, send-scan.py)")
+    parser.add_argument("--apart", type=Path, help="with --text, the manifest of its files that go into an intake "
+                        "box, as [first line, last line, the file a copy takes it from] (send-scan.py)")
     parser.add_argument("--where", action="store_true", help=f"print where the destination lives, or {OUTSIDE}")
     parser.add_argument("--force-order", action="store_true",
                         help=f"print `{ORDER}` when a push that rewrites history to --dest needs the "
@@ -3242,7 +3537,7 @@ def main(argv: list[str] | None = None) -> int:
         say(f"NOT CHECKED — no areas defined in {guard_places.setting('areas.txt')} on this machine")
         return 0
     if args.settings:
-        skipped = skipped_settings()
+        skipped = skipped_settings() + send_scan().unusable_boxes()
         for note in skipped:
             print(f"not read: {note}")
         for a, b in mutually_around(areas):
@@ -3389,7 +3684,8 @@ def main(argv: list[str] | None = None) -> int:
     own_ids = own_conversation_ids([line for _, _, line in lines], Path.home())
     # The words the sessions of the areas this goes to relayed are those areas' own, wherever a receiver copied them.
     relayed = relayed_text.load(n for n in own if n not in UNSCANNED)
-    shaped = [without_own_conversation_ids(without_own_paths(line, written_from(group, sender), own_roots), own_ids)
+    folder_of = functools.cache(lambda group: written_from(group, sender))     # a file's lines share one folder
+    shaped = [without_own_conversation_ids(without_own_paths(line, folder_of(group), own_roots), own_ids)
               for group, _, line in lines]
     # A place of an `_exempt` folder or of a public clone that no area holds is nobody's text, whoever the
     # line goes to: its path is no copy of an area's documents. An identifier shape in it is still an
@@ -3397,18 +3693,29 @@ def main(argv: list[str] | None = None) -> int:
     left_out = areas.get(EXEMPT, []) + public_roots(guard_places.setting("background.txt"))
     area_roots = [root for n, rs in areas.items() if n not in UNSCANNED for root in rs]
     compared = [without_own_conversation_ids(
-                    without_own_paths(line, written_from(group, sender), own_roots, left_out, area_roots), own_ids)
+                    without_own_paths(line, folder_of(group), own_roots, left_out, area_roots), own_ids)
                 for group, _, line in lines]
-    found = []
+    judged = []
+    held_tables = {name: [t for t in prints.get(name, []) if len(t)] for name in checked}
+    fines = {name: allowed + [normalize(p) for p in kept_allowed(name, areas)] for name in checked}
+    # The lines any area could hit, found in one pass for all of them: hit() is asked about no other.
+    suspects = lines_held(compared, list(dict.fromkeys(map(tuple, fines.values()))),
+                          [t for tables in held_tables.values() for t in tables])
     for name in checked:
         shapes = patterns(name, areas)
-        tables = [t for t in prints.get(name, []) if len(t)]
-        fine = allowed + [normalize(p) for p in kept_allowed(name, areas)]
+        tables, fine = held_tables[name], fines[name]
+        could_hit = suspects if tables else set()
         results = []
-        for (group, where, line), text, shape_text in zip(lines, compared, shaped):
-            match = next((m.group(0) for p in shapes if (m := p.search(shape_text))), None)
-            found_here = ("shape", match) if match else (hit(text, tables, fine, public, relayed) if tables else None)
+        for at, ((group, where, line), text, shape_text) in enumerate(zip(lines, compared, shaped)):
+            match = next((m.group(0) for p in shapes if (m := p.search(shape_text))), None) if shapes else None
+            found_here = ("shape", match) if match else (
+                hit(text, tables, fine, public, relayed) if at in could_hit else None)
             results.append((group, where, line, found_here))
+        judged.append((name, tables, fine, results))
+    if args.apart and judged:
+        judged = judged_apart(intake_apart.load_manifest(args.apart), judged, compared, areas, public, relayed)
+    found = []
+    for name, _, _, results in judged:
         for _, where, line, what in keep_blocks(results, CODE_LINES):
             if what:
                 label = "shape" if what[0] == "shape" else "text"

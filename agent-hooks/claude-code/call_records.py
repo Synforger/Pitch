@@ -9,6 +9,10 @@ folder has the change time of that call and lies in that folder: it is named, wi
 for the reader to judge whose it is. What a command left running wrote after its own call has ended has a
 change time in no recorded call. Reading and writing the sessions' files only.
 
+hand_after.py keeps a third thing of the calls it looks after: where each looked (`record_seen`, `seen_calls`),
+in `<session>.seen`, a line `<start> <end> <the folders and files, as JSON>`, so that a file is taken as another
+session's only where that session's call was.
+
 The records of a session are two files beside its marks. `<session>.calls` has a line
 `<start> <end> <m|u>` in seconds for each call, `m` when the call left a mark and `u` when it left none (a
 line of two words is a call that left none). `<session>.work`
@@ -22,6 +26,7 @@ which this one cannot know, so a look drops none of them.
 from __future__ import annotations
 
 import bisect
+import json
 import os
 import time
 from collections import namedtuple
@@ -44,6 +49,9 @@ PAD_S = min(call_changes.SLACK_S, 0.25)
 # digits, a space, `m` or `u` and a newline, up to the year 2286), so the file stays under 16 KB.
 RECORDS_KEPT = int(os.environ.get("GUARD_CALLS_KEPT", "500"))
 LINE_BYTES = 32
+# The size a line of `<session>.seen` is reckoned at: its times and a few paths. Past RECORDS_KEPT times this the
+# file is cut back to its last RECORDS_KEPT lines.
+SEEN_LINE_BYTES = 256
 WORK_FOLDER = "GUARD_WORK_FOLDER"
 
 
@@ -64,6 +72,61 @@ def record(event: dict, session: str, *, marked: bool) -> None:
             _save(path, _read(path)[-RECORDS_KEPT:])
     except OSError:
         pass
+
+
+def record_seen(session: str, started: float, ended: float, places: list[str]) -> None:
+    """Keep that a call of the session, looked after by hand_after.py, ran over this time and at these places."""
+    path = call_changes.STATE / f"{session}.seen"
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        with path.open("a") as opened:
+            opened.write(f"{started:.3f} {ended:.3f} {json.dumps(places)}\n")
+        if path.stat().st_size > RECORDS_KEPT * SEEN_LINE_BYTES:
+            kept = path.read_text().splitlines()[-RECORDS_KEPT:]
+            scratch = path.with_name(f"{path.name}.{os.getpid()}")
+            scratch.write_text("".join(f"{line}\n" for line in kept))
+            scratch.replace(path)
+    except OSError:
+        pass
+
+
+def seen_calls(since: float) -> dict[str, list[tuple[float, float, str]]]:
+    """(when it began, when it ended, its places as written) of each call `record_seen` kept that ended since
+    `since`, by session. The places stay text: a caller reads them only of a call whose time matters to it."""
+    found: dict[str, list[tuple[float, float, str]]] = {}
+    try:
+        entries = list(os.scandir(call_changes.STATE))
+    except OSError:
+        return found
+    for entry in entries:
+        if not entry.name.endswith(".seen"):
+            continue
+        try:
+            if entry.stat().st_mtime < since:
+                continue
+            lines = Path(entry.path).read_text().splitlines()
+        except OSError:
+            continue
+        calls = found.setdefault(entry.name[:-len(".seen")], [])
+        for line in lines:
+            words = line.split(" ", 2)
+            try:
+                started, ended = float(words[0]), float(words[1])
+                if ended >= since:
+                    calls.append((started, ended, words[2]))
+            except (IndexError, ValueError):
+                continue
+    return found
+
+
+def last_seen(session: str) -> str:
+    """The places, as written, of the last call `record_seen` kept of the session, however long ago it ran;
+    "[]" when it kept none."""
+    try:
+        lines = (call_changes.STATE / f"{session}.seen").read_text().splitlines()
+        return lines[-1].split(" ", 2)[2]
+    except (OSError, IndexError):
+        return "[]"
 
 
 #: What the records tell: whether a time falls in a call of the session that left no mark, and for a

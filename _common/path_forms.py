@@ -30,6 +30,9 @@ TAKING_OUT = ("_exempt", "_outside")
 #: How many paths' compared names are kept. The roots and the paths one judgement names are far
 #: fewer; a walk of the documents names hundreds of thousands, which are not worth keeping.
 NAMES_KEPT = 4096
+#: Where macOS mounts the volume that holds what is written. Its folders stand at the root too (`/Users`,
+#: `/private`) by firmlinks, which `realpath` does not fold into one spelling as it does a link.
+DATA_VOLUME = "/System/Volumes/Data"
 
 
 def composed(path: str | os.PathLike) -> Path:
@@ -76,10 +79,25 @@ def named_by(lines: list[tuple[str, Path]]) -> Callable[[Path], bool]:
     return lambda path: path in as_written or _compared_names(path) in in_either_case
 
 
+def _from_root(real: str) -> str:
+    """A real path spelled from the root, where it is spelled under the data volume and what of it
+    is there stands at the root too."""
+    if not real.casefold().startswith(f"{DATA_VOLUME.casefold()}/"):
+        return real
+    short = real[len(DATA_VOLUME):]
+    there, at_root = real, short
+    while not os.path.lexists(there):
+        there, at_root = os.path.dirname(there), os.path.dirname(at_root)
+    try:
+        return short if os.path.samefile(there, at_root) else real
+    except OSError:
+        return real
+
+
 def resolved(path: str | os.PathLike) -> Path:
     """The real path (links followed), spelled composed when the composed spelling reaches a file
     or folder too (a file system that tells the two spellings apart keeps the stored one)."""
-    real = os.path.realpath(path)
+    real = _from_root(os.path.realpath(path))
     nfc = unicodedata.normalize("NFC", real)
     if nfc == real or os.path.lexists(nfc) or not os.path.lexists(real):
         return Path(nfc)

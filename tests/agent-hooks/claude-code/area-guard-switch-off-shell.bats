@@ -394,3 +394,55 @@ marks_case() {
         { denied && [[ "${output}" == *"marks"* ]]; } || { echo "passed: ${c}: ${output}"; return 1; }
     done
 }
+
+@test "area-guard: a file of code the line runs does not remove or write the marks" {
+    local M="${AREA_GUARD_STATE}" c
+    printf 'import os\nos.remove("%s/s1.json")\n' "${M}" > "${H}/removes.py"
+    printf 'open("%s/s1.json", "w").write("{}")\n' "${M}" > "${H}/writes.py"
+    printf 'import shutil\nshutil.rmtree("%s")\n' "${M}" > "${H}/takes.py"
+    printf 'import os\nos.replace("new.json", "%s/s1.json")\n' "${M}" > "${H}/puts.py"
+    printf 'python3 removes.py\n' > "${H}/wraps.sh"
+    for c in "python3 removes.py" "python3 writes.py" "python3 takes.py" "python3 puts.py" "bash wraps.sh" \
+             "cd ${H} && python3 removes.py"; do
+        bash_in "${H}" "${c}"
+        { denied && [[ "${output}" == *"marks"* ]]; } || { echo "passed: ${c}: ${output}"; return 1; }
+    done
+}
+
+@test "area-guard: ... and a file of code that only reads or names them runs" {
+    local M="${AREA_GUARD_STATE}" c
+    printf 'print(open("%s/s1.json").read())\n' "${M}" > "${H}/reads.py"
+    printf 'import os\nprint(os.listdir("%s"))\n' "${M}" > "${H}/lists.py"
+    printf 'note = "%s"\nopen("report.txt", "w").write(note)\n' "${M}" > "${H}/names.py"
+    printf 'open("report.txt", "w").write("done")\n' > "${H}/plain.py"
+    for c in "python3 reads.py" "python3 lists.py" "python3 names.py" "python3 plain.py"; do
+        bash_in "${H}" "${c}"
+        passed || { echo "refused: ${c}: ${output}"; return 1; }
+    done
+}
+
+@test "area-guard: python that goes up from a path to the folder that holds the settings, a transcript or a mark is refused" {
+    session_files
+    local g="${GUARD_CONFIG_DIR}/patterns" t="$(dirname "${TRANSCRIPT}")/memory" m="${AREA_GUARD_STATE}/x.d" below c
+    for below in "${g}" "${t}" "${m}"; do
+        for c in "from pathlib import Path; shutil.rmtree(Path(\"${below}\").parent)" \
+                 "shutil.rmtree(os.path.dirname(\"${below}\"))" \
+                 "shutil.rmtree(\"${below}.json\"[:-5] + \"/..\")"; do
+            bash_in "${H}" "python3 -c 'import os, shutil; ${c}'"
+            denied || { echo "passed: ${below}: ${c}"; return 1; }
+        done
+    done
+    bash_in "${H}" "python3 -c 'from pathlib import Path; import shutil; shutil.rmtree(Path(\"${H}/w/docs\").parent / \"other\")'"
+    passed || { echo "refused: ${output}"; return 1; }
+}
+
+@test "area-guard: an operator's file only shown or read is still handed on by \$_ and by what a line inside prints" {
+    local g="${GUARD_CONFIG_DIR}" c
+    for c in "echo ${g}/orders.txt; rm \$_" "echo ${g}/agent-off; tee \"\${_}\" <<< x" "ls ${g}/orders.txt; rm \$_" \
+             "bash -c 'echo ${g}/orders.txt' | xargs rm"; do
+        bash_in "${H}" "${c}"; denied || { echo "let through: ${c}"; return 1; }
+    done
+    for c in "echo ${g}/orders.txt" "ls ${g}/orders.txt; echo \"\$_x\""; do
+        bash_in "${H}" "${c}"; passed || { echo "refused: ${c} :: ${output}"; return 1; }
+    done
+}

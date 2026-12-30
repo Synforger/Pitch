@@ -28,6 +28,8 @@ import os
 import re
 import shlex
 
+import code_options
+import destination_words
 from calls import syntax_only, texts
 from calls.languages import kind_row, language_of
 from calls.line import Line, current
@@ -37,9 +39,25 @@ from programs import registry
 STDIN = "-"
 
 
+def settled(word: str) -> str:
+    """The name of a file a command runs, with the variables the command line being judged settles written out
+    (destination_words.with_line_values): `D=t; python3 "$D/x.py"` runs `t/x.py`."""
+    judged = current()
+    return word if judged is None else destination_words.with_line_values(word, judged.command)
+
+
 def run_of(words: list[str], here: str, line: Line | None) -> tuple[str, str, list[str]] | None:
-    """(kind, the file as written, the words after it) the command runs, or None. `line` is the command
-    line being judged, which may write the `#!` line of a file it runs."""
+    """(kind, the file, the words after it) the command runs, or None; the file as written, but for what the line
+    settles of it (`settled`). `line` is the command line being judged, which may write the `#!` line of a file
+    it runs."""
+    if words and "/" in words[0]:
+        words = [settled(words[0]), *words[1:]]
+    found = _run_of(words, here, line)
+    return None if found is None else (found[0], settled(found[1]), found[2])
+
+
+def _run_of(words: list[str], here: str, line: Line | None) -> tuple[str, str, list[str]] | None:
+    """run_of, the names as the words spell them."""
     if not words:
         return None
     program, args = words[0], words[1:]
@@ -81,7 +99,9 @@ def _after_options(kind: str, args: list[str]) -> tuple[str, str, list[str]] | N
         option = word.split("=", 1)[0]
         if word in given or option in given:
             return None
-        if kind == "shell" and re.fullmatch(r"[-+][A-Za-z]*c[A-Za-z]*", word):
+        if kind == "python" and code_options.bundle_holds(word, given, valued):
+            return None                 # `-Ec`, `-Bm`: the code or the module follows, and no file
+        if kind == "shell" and code_options.stands("bash", [word]):
             return None                 # `-c` among other letters (`-lc`): the code is a word
         if kind == "shell" and re.fullmatch(r"-[A-Za-z]*s[A-Za-z]*", word):
             on_stdin = True             # `-s`: the code comes on standard input, and more options may follow

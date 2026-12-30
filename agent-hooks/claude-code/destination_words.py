@@ -12,6 +12,7 @@ address they expand to; the shell's own expansions (`${…}`, `$(…)`) and a lo
 
 from __future__ import annotations
 
+import functools
 import itertools
 import math
 import os
@@ -313,3 +314,111 @@ def filled(word: str, values: dict[str, str]) -> str:
         return word
     text = VARIABLE.sub(lambda m: values.get(m.group(1) or m.group(2), m.group(0)), word)
     return word if "$" in text or "`" in text else Word(text, globs=globs(word))
+
+
+# --- a file named through a variable the line sets ---------------------------------------------------
+
+#: The body of a heredoc with its closing line: it sets no variable of the shell that runs the line.
+HEREDOC_BODY = re.compile(r"(<<-?[ \t]*(['\"]?)([A-Za-z_][\w.-]*)\2[^\n]*\n)(?:[^\n]*\n)*?[ \t]*\3[ \t]*(?=\n|$)")
+#: A quoted stretch of a line, double or single: told apart so that only what stands between single quotes goes.
+QUOTED_STRETCH = re.compile(r'"(?:\\.|[^"\\])*"' + r"|'[^']*'")
+#: What opens and what closes a block whose commands may not run, or run over again.
+BLOCK_OPENS = re.compile(r"(?<![\w$.-])(?:case|for|if|select|until|while)(?![\w.-])")
+BLOCK_CLOSES = re.compile(r"(?<![\w$.-])(?:done|esac|fi)(?![\w.-])")
+#: An assignment as it is typed: a value bare or in double quotes, variables and all, or in single quotes.
+TYPED_ASSIGNMENT = re.compile(
+    r"(?:^|(?<=[;&|(\n]))[ \t]*(?:(?:export|local|readonly)[ \t]+)?([A-Za-z_]\w*)="
+    r"('[^'\n]*'|\"[^\"`\\\n]*\"|[^\s;&|<>()`\"'\\]*)(?=[ \t]*(?:[;&|)\n]|$))")
+
+
+def with_line_values(word: str, line: str) -> str:
+    """`word`, the name of a file a command runs, with each variable written out that `line`, the command line it
+    stands in, both uses and sets to one value that surely holds there: set by a command of its own at the top of
+    the line, or earlier in the same `&&` chain, and outside every condition and loop. The value is a literal, one
+    from the home folder (`~/x`, outside quotes), or one built from variables settled the same way before it. A word
+    the shell fills nothing into (single quotes), and every other variable, stay as written."""
+    if "$" not in word or isinstance(word, Word) and not word.expands:
+        return word
+    line = HEREDOC_BODY.sub(r"\1", line)
+    spelled = _values_spelled_out(line)
+    values = known_values(spelled)
+
+    def written_out(match: re.Match[str]) -> str:
+        name = match[1] or match[2]
+        return values[name] if name in values and _surely_set(name, line, spelled) else match[0]
+
+    return VARIABLE.sub(written_out, word)
+
+
+@functools.lru_cache(maxsize=32)
+def _values_spelled_out(line: str) -> str:
+    """`line` with each value set from `~/` or from variables written as what it stands for, as far as the line
+    settles that: `A=t; B=$A/x` reads as `A=t; B=t/x`. `~/` is `$HOME/`, and HOME and PWD stand for what
+    known_values gives them."""
+    spelled, done = "", 0
+    for made in TYPED_ASSIGNMENT.finditer(line):
+        value = made[2]
+        if value.startswith("'"):
+            continue
+        if value.startswith("~/"):
+            value = "$HOME" + value[1:]
+        if "$" in value:
+            so_far = spelled + line[done:]
+            values = known_values(so_far)
+
+            def written_out(match: re.Match[str]) -> str:
+                name = match[1] or match[2]
+                holds = name in values and (not _set_at(line, name) or _surely_set(name, line, so_far))
+                return values[name] if holds else match[0]
+
+            value = VARIABLE.sub(written_out, value)
+        spelled += line[done:made.start(2)] + value
+        done = made.end(2)
+    return spelled + line[done:]
+
+
+def _surely_set(name: str, line: str, spelled: str) -> bool:
+    """Whether `line` itself sets `name` before it uses it, where the value set surely holds at that use.
+    `spelled` is the line with its built values written out (_values_spelled_out)."""
+    made = next((each for each in TYPED_ASSIGNMENT.finditer(line) if each[1] == name), None)
+    shown = QUOTED_STRETCH.sub(lambda match: match[0] if match[0][0] == '"' else "''", line)
+    used = re.search(rf"\$\{{?{name}(?!\w)", shown)
+    if made is None or used is None:
+        return False
+    first_use = re.search(rf"\$\{{?{name}(?!\w)", line)
+    before = QUOTED_STRETCH.sub("", line[:made.start()])
+    if len(BLOCK_OPENS.findall(before)) > len(BLOCK_CLOSES.findall(before)):
+        return False
+    chain = not re.search(r"[;|\n]", line[made.end():first_use.start()])
+    return set_before_use(name, spelled, chained=chain)
+
+
+def set_before_use(name: str, line: str, chained: bool = False) -> bool:
+    """Whether what `line` sets `name` to holds where it is used: it is set by a command of its own at the
+    top of the line, before the first use. One set in a subshell, in a pipe, after `&&` or `||`, or after
+    its use may leave the variable empty there; with `chained`, one set after `&&` counts, for a reader to whom
+    an empty variable is no danger. True when the line does not set it (HOME, PWD)."""
+    made = next((m for m in LITERAL_ASSIGNMENT.finditer(line) if m.group(1) == name), None)
+    if made is None:
+        return True
+    use = re.search(rf"\$\{{?{name}(?!\w)", line)
+    before, after = line[:made.start()].rstrip(" \t"), line[made.end():].lstrip(" \t")
+    return (use is None or made.end() <= use.start()) and nesting(before) == 0 \
+        and (not before or before.endswith((";", "\n", "&&") if chained else (";", "\n"))) \
+        and (not after or after.startswith((";", "\n", "&&", "||")))
+
+
+def nesting(text: str) -> int:
+    """How many subshells, substitutions and groups are open at the end of `text`, quotes left out."""
+    depth, quote = 0, None
+    for char in text:
+        if quote:
+            quote = None if char == quote else quote
+        elif char in "'\"":
+            quote = char
+        elif char in "({":
+            depth += 1
+        elif char in ")}":
+            depth = max(0, depth - 1)
+    return depth
+

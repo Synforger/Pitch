@@ -7,8 +7,9 @@ With `AGENT_PLATFORM_ROOT` set, everything sits under that root, in a folder per
 
     <root>/config/guard/boundaries/   areas.txt, areas/, public.txt, ignore.txt, patterns/
     <root>/config/guard/entry/        agent-writes.txt, agent-off, guard-owners.txt, handoff.txt, work-folders.txt, closed.txt,
-                                      no-put.txt, trusted-scripts.txt
-    <root>/config/guard/exit/         allow.txt, destinations.txt, routes.txt, orders.txt, openings.txt,
+                                      no-put.txt, intake.txt, hand-writes.txt,
+                                      trusted-scripts.txt
+    <root>/config/guard/exit/         allow.txt, secret-allow.txt, destinations.txt, routes.txt, orders.txt, openings.txt,
                                       public-names.txt, words/
     <root>/config/guard/audit/        weekly-audit.conf, known/
     <root>/state/guard/marks/         what each session has read
@@ -54,8 +55,11 @@ SETTINGS = {
     "work-folders.txt": "entry/work-folders.txt",
     "closed.txt": "entry/closed.txt",
     "no-put.txt": "entry/no-put.txt",
+    "intake.txt": "entry/intake.txt",
+    "hand-writes.txt": "entry/hand-writes.txt",
     "trusted-scripts.txt": "entry/trusted-scripts.txt",
     "allow.txt": "exit/allow.txt",
+    "secret-allow.txt": "exit/secret-allow.txt",
     "destinations.txt": "exit/destinations.txt",
     "local-names.txt": "exit/local-names.txt",
     "routes.txt": "exit/routes.txt",

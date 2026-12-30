@@ -20,5 +20,6 @@ output_options = ["-O", "--output-file"]
 [[archive]]
 default_mode = "write"
 archive_operand = "first"
-read_options = ["-T", "--test", "-sf", "--show-files"]
+read_options = ["-sf", "--show-files"]
+test_options = ["-T", "--test"]     # read only where no file is named beside the archive (`zip -rT a.zip dir` writes)
 options_with_value = ["-b", "--temp-path", "-n", "--suffixes", "-t", "-tt", "-P", "--password", "-O", "--output-file", "-x", "-i", "--exclude", "--include", "-Z", "-fz"]

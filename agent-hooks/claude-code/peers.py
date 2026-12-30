@@ -11,6 +11,9 @@ is judged against them by `scanners/destinations/send-scan.py` (`--session-areas
 - into a session that has read less: the text of the areas it has not read is refused, as for a
   push. A message in words of the sender's own passes.
 
+A message that carries a secret key passes into no session, whatever either has read
+(scanners/secrets/secret_check.py).
+
 So the same rule covers every pair of sessions, in both directions, with no line to write.
 
 Claude Code keeps one file per running session under each config directory
@@ -104,10 +107,12 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "_common"))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "scanners/secrets"))
 import area_roles  # noqa: E402
 import guard_places  # noqa: E402
 from path_forms import resolved  # noqa: E402
 import relayed_text  # noqa: E402
+import secret_check  # noqa: E402
 import ticket_places  # noqa: E402
 import work_reads  # noqa: E402
 from children import registry  # noqa: E402
@@ -195,6 +200,12 @@ def scan(name: str, payload: Path, areas: list[str], takes: list[str] = ()) -> t
     """(exit status, the line why) for a message to the destination `name`, whose session has read
     inside `areas` and which takes the text of the areas `takes` among them although they lie around
     the one it sits in: the send scan's judgement of the text in `payload`."""
+    try:
+        status, why = secret_check.why(name, payload.read_bytes())
+    except OSError:
+        status, why = 0, ""     # the send scan reports a file it cannot read
+    if status:
+        return status, f"not sent to {name}: {why}"
     try:
         r = subprocess.run(["python3", str(SEND_SCAN), "--dest", name, "--text", str(payload),
                             "--session-areas", ",".join(areas), "--session-takes", ",".join(takes)],

@@ -18,6 +18,16 @@ HOOK_REFUSAL = "deny"
 SHOWN_CHARACTERS = 80
 #: Stands for a refusal whose reason fits no kind.
 NO_KIND = "-"
+#: Kinds told by words of the reason, the first that fits: a session that read inside an area writing or sending
+#: outside it (`carry`), the handoff folder, a word list, a send, a place closed to all, the guard's own lines.
+FINER_KINDS = (
+    ("handoff", ("passes only as a handoff", "is in a handoff folder")),
+    ("carry", ("has read inside",)),
+    ("words", ("word list",)),
+    ("send", ("not sent to", "blocked for sending")),
+    ("closed", ("closed to every session",)),
+    ("own", ("an agent does not",)),
+)
 NOTHING_MATCHED = "no command matched"
 NOTHING_COMPARED = "nothing to compare"
 #: The seconds one version's judgement of one call is reckoned to take.
@@ -27,6 +37,11 @@ SHELL_TOOL = "Bash"
 #: The argument of each file tool that names the place it works on.
 PLACE_ARGUMENTS = {"Read": "file_path", "Edit": "file_path", "Write": "file_path", "MultiEdit": "file_path",
                    "NotebookEdit": "notebook_path", "Grep": "path", "Glob": "path"}
+
+
+def finer_kind(reason: str) -> str:
+    """The kind of a reason by what it says, for one hook_verdicts.py gives no kind; '' when none fits."""
+    return next((kind for kind, said in FINER_KINDS if any(words in reason for words in said)), "")
 
 
 def compile_pattern(text: str) -> re.Pattern[str]:
@@ -74,6 +89,16 @@ def matched_line(*, record_count: int, command_count: int, matched_count: int, r
     minutes = judgements_in_a_row * SECONDS_PER_JUDGEMENT / SECONDS_PER_MINUTE
     return (f"matched {matched_count} of {command_count} commands in {record_count} records; "
             f"replaying {sum(replay_counts)} calls, judging takes about {minutes:.1f} min")
+
+
+def kept_line(*, kept_count: int, total_count: int) -> str:
+    """How many of the judgements of a conversation by a version are read from earlier runs."""
+    return f"new-stops: {kept_count} of {total_count} judgements of a conversation by a version are kept and read again"
+
+
+def progress_line(*, done_count: int, conversation_count: int) -> str:
+    """How many conversations both versions have judged, of those the count replays."""
+    return f"judged {done_count} of {conversation_count} conversations"
 
 
 def pair_text(pairs: Iterable[tuple[str, str]]) -> str:

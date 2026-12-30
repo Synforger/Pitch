@@ -380,6 +380,7 @@ print(first is reader._tree.body[0], reader._function_at(node) is first)'
         "f() { eval \"\$1\"; }; f \"rm -f ${mark}\"" \
         "f() {"$'\n'"  rm -f \"\$1\" # gone"$'\n'"}"$'\n'"f ${mark} && echo done" \
         "f() ( rm -f \"\$1\" ); f ${mark}" \
+        "f() { cd \"\$1\"; }; f ${marks}; rm -f notes.txt" \
         "D=${marks}; f() { rm -f \"\$1\"; }; f \"\$D/s2.json\"" \
         "bash -c 'f() { rm -f \"\$1\"; }; f ${mark}'" \
         "cat > s.sh <<'END'"$'\n''f() { rm -f "$1"; }'$'\n'"f ${mark}"$'\n'"END"$'\n'"bash s.sh"
@@ -387,7 +388,7 @@ print(first is reader._tree.body[0], reader._function_at(node) is first)'
         "f() { echo \"\$1\"; }; f hello" \
         "f() { rm -f \"\$1\"; }; f notes.txt" \
         "f() { rm -f \"\$1\"; }; cat ${mark}" \
-        "f() { cd \"\$1\"; }; f ${marks}; rm -f notes.txt"
+        "f() ( cd \"\$1\" ); f ${marks}; rm -f notes.txt"
 }
 
 @test "command reading: a word with an apostrophe handed to a function is put in a string of its body without a double quote" {
@@ -400,7 +401,7 @@ print("\x27\"\x27\"" in filled, "\x27it\x27\\\x27\x27s\x27" in filled)'
 @test "command reading: a word the call spells in double quotes is put in a string of the function's body without its own quotes" {
     folders_read 'code = "stop() { echo \"stopped: $1\" >&2; }\nstop \"it\x27s $(echo x) $y\"\n"
 filled = guard.with_calls_filled(code).splitlines()[1]
-print(filled.endswith("; (  echo \"stopped: it\x27s $(echo x) $y\" >&2;  )"))'
+print(filled.endswith("; { :;  echo \"stopped: it\x27s $(echo x) $y\" >&2;  }"))'
     [ "${output}" = "True" ]
 }
 
@@ -522,3 +523,72 @@ code() { printf 'python3 -c %s' "'import subprocess, os; K = \"${KEPT}\"; D = \"
             || { echo "printed for: ${command}"; cat "${BATS_TEST_TMPDIR}/${n}.printed"; return 1; }
     done
 }
+
+@test "command reading: the cd and the variables of a { } function hold for what follows its call" {
+    judged denied \
+        "f() { cd \"\$1\"; }; f ${GUARD_CONFIG_DIR}; rm -f orders.txt" \
+        "f() { pushd \"\$1\"; }; f ${GUARD_CONFIG_DIR} && rm -f orders.txt" \
+        "function f { cd \"\$1\"; }; f ${GUARD_CONFIG_DIR}; rm -f orders.txt" \
+        "f() { export D=\"\$1\"; }; f ${GUARD_CONFIG_DIR}; rm -f \"\$D/orders.txt\"" \
+        "f() { D=\"\$1\"; }; f ${GUARD_CONFIG_DIR}; rm -f \"\$D/orders.txt\"" \
+        "go() { for d in \"\$@\"; do cd \"\$d\"; done; }; go ${REPO} ${GUARD_CONFIG_DIR}; rm -f orders.txt"
+}
+
+@test "command reading: ... and those of a ( ) function, or a variable a body declares its own, do not" {
+    judged passed \
+        "f() ( cd \"\$1\" ); f ${GUARD_CONFIG_DIR}; rm -f orders.txt" \
+        "f() { local D=\"\$1\"; }; D=${REPO}; f ${GUARD_CONFIG_DIR}; rm -f \"\$D/orders.txt\"" \
+        "f() { cd \"\$1\"; python3 -c 'print(1)'; }; f ${REPO}; rm -f orders.txt"
+}
+
+@test "command reading: a program held in a variable the line sets to an interpreter or a shell is read as that program" {
+    printf 'import subprocess\nsubprocess.run(["claude", "-p", "hi"])\n' > "${REPO}/starts.py"
+    printf 'print("harmless")\n' > "${REPO}/note.py"
+    judged denied \
+        "PY=python3; \$PY starts.py" \
+        "export PY=\"python3\"; \"\${PY}\" starts.py" \
+        "PY=\$(which python3); \$PY starts.py" \
+        "PY=python3; PYTHONPATH=. \$PY -c 'import starts'" \
+        "SH=bash; \$SH -c 'claude -p hi'"
+    judged passed \
+        "PY=python3; \$PY note.py" \
+        "PY=python3; echo \$PY starts.py" \
+        "PY=/opt/tool; \$PY starts.py"
+}
+
+@test "command reading: an option among other letters hands the code, or a module, and the word after it is no file" {
+    printf 'open("%s", "a").write("x")\n' "${KEPT}" > "${REPO}/writes.tool"
+    judged denied \
+        "bash -lc 'rm -f ${KEPT}'" \
+        "sh -ce 'rm -f ${KEPT}'" \
+        "python3 -Ec 'open(\"${KEPT}\", \"a\").write(\"x\")'" \
+        "python3 -Wignore writes.tool" \
+        "python3 -B writes.tool"
+    judged passed \
+        "python3 -Em writes.tool" \
+        "python3 -Bm writes.tool" \
+        "python3 -Ec 'print(1)' writes.tool"
+}
+
+@test "command reading: a call of a function inside a substitution is filled, one call or two" {
+    local mark="${AREA_GUARD_STATE}/marks/s2.json"
+    judged denied \
+        "f() { rm -f \"\$1\"; }; x=\"\$(f ${mark})\"" \
+        "f() { rm -f \"\$1\"; }; x=\`f ${mark}\`" \
+        "f() { rm -f \"\$1\"; }; cat <(f ${mark})" \
+        "f() { bash -c \"\$1\"; }; x=\"\$(f \"rm -f ${mark}\")\"" \
+        "f() { bash -c \"\$1\"; }; x=\"\$(f \"rm -f ${mark}\")\"; y=\"\$(f true)\""
+}
+
+@test "command reading: a PATH put in front of a program that only reads adds nothing to a program the guard does not know" {
+    # the guard does not know what a program of a name it has no row for does: it may be handed a mark, so a
+    # program of another folder under the name of a reader gets no further than that
+    local mark="${AREA_GUARD_STATE}/marks/s2.json"
+    judged passed \
+        "myprog ${mark}" \
+        "PATH=/tmp/x:\$PATH ls ${mark}"
+    judged denied \
+        "PATH=/tmp/x:\$PATH git push origin main" \
+        "PATH=/tmp/x:\$PATH rm -f ${mark}"
+}
+

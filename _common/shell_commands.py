@@ -36,10 +36,11 @@ from typing import NamedTuple
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "agent-hooks" / "claude-code"))
 from programs import registry  # noqa: E402
+from command_inputs import (A_PIPE, GROUPS, HEADS, LEADS, NUMBERED, PIPES, UNFILLED, Input, descriptors_of, fed_groups,
+                            innermost, joined, piped_from, program_at, read_input)
 
-# Shell keywords that stand before the program they lead into, and the words that begin or end a
-# compound command and run nothing themselves.
-LEADS = frozenset({"if", "then", "else", "elif", "do", "while", "until", "!", "{"})
+# The words that begin or end a compound command and run nothing themselves (those that lead into a program are
+# command_inputs.LEADS).
 HEADERS = frozenset({"for", "select", "case"})
 ENDS = frozenset({"fi", "done", "esac", "}"})
 
@@ -174,11 +175,14 @@ ITEM_ASSIGNMENT = re.compile(r"[A-Za-z_][A-Za-z0-9_]*\[[^\]]*\]\+?=.*", re.S)
 SHIFTED_ITEM = re.compile(r"\[[^\]\n]*<<[^\]\n]*\]\+?=")
 # A program zsh finds by its name behind a `=` (`=ssh`).
 FOUND_BY_ZSH = re.compile(r"=[A-Za-z0-9_.+-]+")
+# What a backslash makes in `$'...'`: a character by its number, or by a letter. Any other the shells take apart.
+ANSI_ESCAPE = re.compile(rb"\\(?:x([0-9A-Fa-f]{1,2})|([0-7]{1,3})|u([0-9A-Fa-f]{1,4})|U([0-9A-Fa-f]{1,8})|(.))", re.S)
+ANSI_LETTERS = {b"a": b"\a", b"b": b"\b", b"e": b"\x1b", b"E": b"\x1b", b"f": b"\f", b"n": b"\n", b"r": b"\r", b"t": b"\t",
+                b"v": b"\v", b"\\": b"\\", b"'": b"'", b'"': b'"', b"?": b"?"}
 # Control operators and redirections, longest first.
 CONTROLS = (";;", "&&", "||", "|&", ";", "|", "&", "(", ")")
 REDIRECTS = ("<<<", "<<-", "<<", "<>", "<&", ">>", ">&", ">|", "&>>", "&>", "<", ">")
 WRITES = frozenset({">", ">>", ">|", "&>", "&>>", "<>"})
-PIPES = frozenset({"|", "|&"})
 # Characters that end a word outside quotes.
 WORD_END = frozenset(" \t\n;&|()<>")
 SPECIAL_PARAMETER = frozenset("@*#?$!-0123456789")
@@ -190,6 +194,8 @@ NESTED = 4
 # variable as a word spells it (`$S`, `${S}`).
 RUNTIME = re.compile(r"[`$]")
 VARIABLE = re.compile(r"\$\{([A-Za-z_][A-Za-z0-9_]*)\}|\$([A-Za-z_][A-Za-z0-9_]*)")
+# A variable as zsh alone reads it, with what it does to the value ahead of its name (`$=T`, `$~T`, `$^T`, `$+T`).
+FLAGGED_BY_ZSH = re.compile(r"\$[=~^+]+(?:[A-Za-z_][A-Za-z0-9_]*|[0-9]+)")
 # A pattern the shell expands into file names, in a word's unquoted characters (a quoted or
 # filled-in character is a NUL there); the same, for a word whose quoting is not known.
 GLOB = re.compile(r"[*?]|\[[^\]\0]+\]|\{[^{}\0]*(?:,|\.\.)[^{}\0]*\}")
@@ -201,17 +207,21 @@ class Word(str):
     """A word of a command as the program gets it, with whether this machine's shell fills part of
     it in as the command runs (a variable or a substitution outside single quotes), whether it
     is a pattern the shell expands into the names of the files that match it, and whether zsh takes
-    it for the path of the program it names (`=ssh`, with no quote)."""
+    it for the path of the program it names (`=ssh`, with no quote). `bare` is the word with a
+    NUL for each character that is quoted or filled in (empty for a word no line spells): a word of the
+    shell's grammar, or the name of an assignment, is one only where it is bare."""
 
     expands: bool
     globs: bool
     found: bool
+    bare: str
 
-    def __new__(cls, text: str, *, expands: bool = False, globs: bool = False, found: bool = False) -> Word:
+    def __new__(cls, text: str, *, expands: bool = False, globs: bool = False, found: bool = False, bare: str = "") -> Word:
         word = super().__new__(cls, text)
         word.expands = expands
         word.globs = globs
         word.found = found
+        word.bare = bare
         return word
 
 
@@ -224,13 +234,16 @@ class Command(_CommandFields):
     """A simple command: its words and its standard input (a pair, as a reader that only needs those
     unpacks it), and whether it stands inside a substitution (`$( ... )`, backticks, `<( ... )`,
     `>( ... )`), which runs in a shell of its own: what it changes (a `cd`) is not seen by the line
-    around it. What `eval` or `env -S` inside the substitution runs is inside it too."""
+    around it. What `eval` or `env -S` inside the substitution runs is inside it too. `places` says where it stands:
+    the line and which of its tokens the command begins at, after that of the command whose words hold that line."""
 
     in_substitution: bool
+    places: tuple[tuple[str, int], ...]
 
-    def __new__(cls, words: list[Word], stdin: tuple[str, str] | None, *, in_substitution: bool = False) -> Command:
+    def __new__(cls, words: list[Word], stdin: tuple[str, str] | None, *, in_substitution: bool = False,
+                places: tuple[tuple[str, int], ...] = ()) -> Command:
         command = super().__new__(cls, words, stdin)
-        command.in_substitution = in_substitution
+        command.in_substitution, command.places = in_substitution, places
         return command
 
 
@@ -247,22 +260,75 @@ def globs(word: str) -> bool:
 
 
 def simple_commands(line: str, depth: int = 0, values: dict[str, str] | None = None,
-                    *, in_substitution: bool = False) -> list[Command]:
+                    *, in_substitution: bool = False, around: tuple[tuple[str, int], ...] = (),
+                    fed: Input | None = None) -> list[Command]:
     """Every simple command the line runs, each command line inside it (a substitution, `eval`,
     `env -S`) read in turn, each starting at its program. `values` are the variables the line
     around this one set to a literal before it; `in_substitution` is whether the line is itself
-    inside a substitution (Command.in_substitution). Raises ValueError on an unclosed quote or
-    substitution, as the shell refuses to run the line."""
+    inside a substitution (Command.in_substitution), and `around` where the command that holds it stands
+    (Command.places). `fed` is what that command reads: a command with no input of its own reads that of
+    the innermost group it stands in, of the calls of the function it stands in, or `fed`. Raises ValueError
+    on an unclosed quote or substitution, as the shell refuses to run the line."""
     if depth > NESTED:
         return []
-    tokens = _tokens(line)
+    called: dict[str, list[Input]] = {}
+    # A call may stand after the body it feeds, or in a body another call feeds: the line is read again until no
+    # call brings a function anything it was not read with.
+    for _ in range(NESTED):
+        out, functions = _read_line(line, depth, values, in_substitution, around, fed, called)
+        heard = _fed_to_calls(out, functions)
+        if heard == called:
+            break
+        called = heard
+    return out
+
+
+def _read_line(line: str, depth: int, values: dict[str, str] | None, in_substitution: bool,
+               around: tuple[tuple[str, int], ...], fed: Input | None,
+               called: dict[str, list[Input]]) -> tuple[list[Command], set[str]]:
+    """simple_commands of the line with the calls of its functions feeding them what `called` says, and the names
+    of the functions it defines."""
+    spots: list[tuple[int, int]] = []
+    tokens = _tokens(line, places=spots)
+    numbers = {at: int(found[0]) for at, token in enumerate(tokens) if token[0] == "redirect"
+               and (found := NUMBERED.search(line, max(0, spots[at][0] - 8), spots[at][0]))}
+    groups, bodies = fed_groups(tokens, frozenset(numbers))
+    descriptors = descriptors_of(tokens, numbers)
     out: list[Command] = []
     written = {str(after[1]) for token, after in zip(tokens, tokens[1:])
                if token[0] == "redirect" and token[1] in WRITES and after[0] == "word"}
     values = dict(values or {})
-    for words, stdin, inner in _commands(tokens):
+
+    def one(pair: tuple[str, str], fed_by: tuple[Word, ...]) -> Input:
+        if pair[0] == "named":
+            path = VARIABLE.sub(lambda m: values.get(m.group(1) or m.group(2), m.group(0)), pair[1])
+            pair = ("unknown", "a file named as the command runs") if RUNTIME.search(path) else ("file", path)
+        file = pair[1] if pair[0] == "file" else None
+        if file is not None and file in written and file != "/dev/null":
+            pair = ("unknown", "a file the command line writes")
+        return Input(*pair, fed_by=fed_by, file=file)
+
+    def placed(reads: list[tuple[tuple[str, str], tuple[Word, ...]]]) -> list[Input]:
+        held = []
+        for pair, fed_by in reads:
+            held += (descriptors.get(int(pair[1])) or [(UNFILLED, ())]) if pair[0] == "descriptor" else [(pair, fed_by)]
+        return [one(pair, fed_by) for pair, fed_by in held]
+
+    for words, stdin, inner, start, fed_by, others in _commands(tokens, frozenset(numbers)):
+        places = (*around, (line, start))
+        at = program_at(tokens, start)
+        group = innermost(groups, at)
+        body = innermost(bodies, at)
+        # What feeds a group around a function's definition does not reach into its body: only its calls do.
+        if body and (group is None or group.first < body.first):
+            feeds = called.get(body.name, [])
+        elif group:
+            feeds = placed(group.reads) + (called.get(body.name, []) if body and group.first == body.first else [])
+        else:
+            feeds = [fed] if fed is not None else []
+        inherited = joined(feeds, inherited=True) if feeds else None
         for code in inner:
-            out += simple_commands(code, depth + 1, values, in_substitution=True)
+            out += simple_commands(code, depth + 1, values, in_substitution=True, around=places, fed=inherited)
         if words and all(ASSIGNMENT.fullmatch(w) for w in words):
             for word in words:
                 name, _, value = word.partition("=")
@@ -270,13 +336,32 @@ def simple_commands(line: str, depth: int = 0, values: dict[str, str] | None = N
                     values.pop(name.rstrip("+"), None)
                 else:
                     values[name] = value
-        if stdin and stdin[0] == "named":
-            path = VARIABLE.sub(lambda m: values.get(m.group(1) or m.group(2), m.group(0)), stdin[1])
-            stdin = ("unknown", "a file named as the command runs") if RUNTIME.search(path) else ("file", path)
-        if stdin and stdin[0] == "file" and stdin[1] in written:
-            stdin = ("unknown", "a file the command line writes")
-        out += _run(words, stdin, depth, values, in_substitution)
-    return out
+        # A pipe feeds the command itself only where it stands right before it: before a group, it feeds the group.
+        direct = bool(words) and words[0] not in GROUPS and piped_from(tokens, start) is not None
+        if stdin is not None and (stdin != A_PIPE or direct):
+            beside = [(pair, by) for pair, by in others if pair != A_PIPE or direct]
+            stdin = joined(placed([*beside, (stdin, fed_by)]))
+        elif inherited is not None:
+            stdin = inherited
+        elif stdin is not None:
+            stdin = one(stdin, fed_by)
+        out += _run(words, stdin, depth, values, in_substitution, places)
+    return out, {body.name for body in bodies}
+
+
+def _fed_to_calls(commands: list[Command], functions: set[str]) -> dict[str, list[Input]]:
+    """What the calls of each of `functions` among `commands` are fed."""
+    heard: dict[str, list[Input]] = {}
+    seen = set()
+    for command in commands if functions else []:
+        name = str(command.words[0])
+        if name not in functions or command.stdin is None:
+            continue
+        for read in (*command.stdin.also, command.stdin):
+            if (mark := (name, tuple(read), read.fed_by)) not in seen:
+                seen.add(mark)
+                heard.setdefault(name, []).append(Input(*read, fed_by=read.fed_by, file=read.file))
+    return heard
 
 
 def with_inner_first(line: str, depth: int = 0) -> str:
@@ -300,16 +385,18 @@ def with_inner_first(line: str, depth: int = 0) -> str:
 
 
 def _run(words: list[Word], stdin: tuple[str, str] | None, depth: int, values: dict[str, str],
-         in_substitution: bool) -> list[Command]:
+         in_substitution: bool, places: tuple[tuple[str, int], ...]) -> list[Command]:
     """The command these words run, after the command lines and the commands its leading words hand on."""
     program, lines, nested = program_of(words)
     out: list[Command] = []
+    # A line or a command handed on reads what the command that hands it on reads.
+    handed = None if stdin is None else joined([stdin], inherited=True)
     for code in lines:
-        out += simple_commands(code, depth + 1, values, in_substitution=in_substitution)
+        out += simple_commands(code, depth + 1, values, in_substitution=in_substitution, around=places, fed=handed)
     for inner_words in nested if depth < NESTED else []:
-        out += _run(inner_words, None, depth + 1, values, in_substitution)
+        out += _run(inner_words, handed, depth + 1, values, in_substitution, places)
     if program:
-        out.append(Command(program, stdin, in_substitution=in_substitution))
+        out.append(Command(program, stdin, in_substitution=in_substitution, places=places))
     return out
 
 
@@ -341,8 +428,10 @@ def _split(line: str) -> tuple[tuple[tuple, ...], tuple[tuple[int, str], ...], t
     pending: list[tuple[bool, str, bool, list]] = []   # (tabs stripped, delimiter, quoted, body)
     at, size = 0, len(line)
     word_end = -1
+    head, target, braces = True, False, 0   # a command begins here; a redirection's word comes; the `{` open
     reckoned = 0      # where the arithmetic being read ends: a `<<` in it is a shift, a `#` no comment
     opened: int | None = None     # where the simple command being read starts
+    fed: int | None = None        # where the command starts that opened the first heredoc still waiting for its body
 
     def hold(codes: list[str]) -> None:
         if opened is not None:
@@ -361,11 +450,14 @@ def _split(line: str) -> tuple[tuple[tuple, ...], tuple[tuple[int, str], ...], t
         begun = at
         if char == "\n":
             at = _bodies(line, at + 1, pending, inner) if pending else at + 1
+            # a body's substitutions run before the command that opened it, whatever follows on that line
+            opened = opened if fed is None else fed
             hold(inner)
-            opened = None
+            opened = fed = None
             pending = []
             tokens += [*(("inner", code) for code in inner), ("break",)]   # the bodies' command is still open
             inner.clear()
+            head, target = True, False
         elif char == "#" and at >= reckoned:
             end = line.find("\n", at)
             at = size if end < 0 else end
@@ -377,6 +469,8 @@ def _split(line: str) -> tuple[tuple[tuple, ...], tuple[tuple[int, str], ...], t
             tokens += [("word", Word(line[at:end + 1], expands=True)), ("inner", line[at + 2:end])]
             hold([line[at + 2:end]])
             at = end + 1
+            head = head and target          # a redirection's word leaves the head where it was
+            target = False
         elif (op := next((r for r in REDIRECTS if line.startswith(r, at)), None)) and \
                 (char != "&" or op.startswith("&>")):
             if tokens and tokens[-1][0] == "word" and word_end == at and tokens[-1][1].isdigit():
@@ -390,23 +484,70 @@ def _split(line: str) -> tuple[tuple[tuple, ...], tuple[tuple[int, str], ...], t
                 delimiter, at = _word(line, at, [])
                 body: list = [None]
                 pending.append((op == "<<-", str(delimiter), bool(set(line[start:at]) & set("'\"\\")), body))
+                fed = opened if fed is None else fed
                 tokens += [("redirect", op), ("heredoc", body)]
             else:
                 tokens.append(("redirect", op))
+                target = True
         elif op := next((c for c in CONTROLS if line.startswith(c, at)), None):
             if op == "(" and at >= reckoned:
                 reckoned = arithmetic_end(line, at) or reckoned
             tokens.append(("control", op))
             at += len(op)
             opened = None
+            head, target = True, False
         else:
             word, at = _word(line, at, inner)
-            tokens += [("word", word), *(("inner", code) for code in inner)]
+            parts, braces = _braced(word, head and not target, braces)
+            front, back = begun, at - sum(closes for _, closes in parts)
+            for part, closes in parts:
+                if closes and next((token[0] for token in reversed(tokens) if token[0] != "inner"), "") == "word":
+                    tokens.append(("break",))       # what a `}` closes ends before it
+                    places.append((back, back))
+                tokens.append(("word", part))
+                if len(parts) == 1:
+                    places.append((begun, at))
+                elif closes:
+                    places.append((back, back + 1))
+                    back += 1
+                else:
+                    places.append((front, front + 1) if part == "{" else (front, back))
+                    front += 1
+                if not target:
+                    # `function f {` and `repeat 3 {`: the head stands past the word after theirs.
+                    head = part in HEADS or tokens[-2:-1] in ([("word", "function")], [("word", "repeat")])
+            tokens += [("inner", code) for code in inner]
+            target = False
             hold(inner)
             inner.clear()
             word_end = at
         places += [(begun, at)] * (len(tokens) - len(places))
-    return tuple(tokens), tuple(held), tuple(places)
+    return tuple(tokens), tuple(sorted(held, key=lambda each: each[0])), tuple(places)
+
+
+def _braced(word: Word, head: bool, opened: int) -> tuple[list[tuple[Word, bool]], int]:
+    """(each word zsh reads in `word`, whether it closes a group) and the `{` open after it. zsh takes braces that
+    stick to a word: a `{` before one at the head of a command opens a group (`{ssh`), and a `}` after one, with no `{`
+    of its own, closes an open group (`key}`). `{}`, and a word that may be a brace expansion (`{a,b}`, `{1..3}`),
+    stay whole. A line bash reads another way is so read as zsh runs it, which shows the commands it holds."""
+    bare, text = word.bare, str(word)
+    lead = 0
+    if head and bare != "{}" and "," not in bare and ".." not in bare:
+        lead = len(bare) - len(bare.lstrip("{"))
+    bare, text = bare[lead:], text[lead:]
+    opened += lead
+    if lead and not bare:
+        return [(Word("{", bare="{"), False)] * lead, opened
+    if head and bare == "{}":
+        return [(word, False)], opened
+    trail = max(0, min(len(bare) - len(bare.rstrip("}")), bare.count("}") - bare.count("{"), opened))
+    if not lead and not trail:
+        return [(word, False)], opened
+    parts = [(Word("{", bare="{"), False)] * lead
+    if rest := text[:len(text) - trail]:
+        kept = bare[:len(bare) - trail]
+        parts.append((Word(rest, expands=word.expands, globs=bool(GLOB.search(kept)), bare=kept), False))
+    return parts + [(Word("}", bare="}"), True)] * trail, opened - trail
 
 
 def _word(line: str, at: int, inner: list[str]) -> tuple[Word, int]:
@@ -448,7 +589,7 @@ def _word(line: str, at: int, inner: list[str]) -> tuple[Word, int]:
         bare.append("\0" * len(part))
     unquoted = "".join(bare)
     return Word("".join(text), expands=runtime, globs=bool(GLOB.search(unquoted)),
-                found=bool(FOUND_BY_ZSH.fullmatch(unquoted))), at
+                found=bool(FOUND_BY_ZSH.fullmatch(unquoted)), bare=unquoted), at
 
 
 def _double(line: str, at: int, inner: list[str]) -> tuple[str, bool, int]:
@@ -500,7 +641,8 @@ def _dollar(line: str, at: int, inner: list[str], quoted: bool) -> tuple[str, bo
         return line[at:end + 1], True, end + 1
     if follows == "'" and not quoted:
         end = _ansi_end(line, at)
-        return line[at + 2:end - 1], False, end
+        made = ansi_text(line[at + 2:end - 1])
+        return (line[at:end], True, end) if made is None else (made, False, end)
     if follows == '"' and not quoted:
         part, filled, end = _double(line, at + 2, inner)
         return part, filled, end
@@ -511,7 +653,33 @@ def _dollar(line: str, at: int, inner: list[str], quoted: bool) -> tuple[str, bo
         return line[at:end], True, end
     if follows and follows in SPECIAL_PARAMETER:
         return line[at:at + 2], True, at + 2
+    if flagged := FLAGGED_BY_ZSH.match(line, at):
+        return flagged.group(), True, flagged.end()
     return "$", False, at + 1
+
+
+def ansi_text(written: str) -> str | None:
+    """The text `$'...'` makes of what is written in it, or None where one shell makes something else of it than
+    another (`\\c`, an unknown letter, a NUL), or no text."""
+    told = True
+
+    def made(escape: re.Match[bytes]) -> bytes:
+        nonlocal told
+        byte, octal, short, long, letter = escape.groups()
+        if letter is not None:
+            told = told and letter in ANSI_LETTERS
+            return ANSI_LETTERS.get(letter, b"")
+        number = int(octal, 8) & 0xFF if octal else int(byte or short or long, 16)
+        told = told and 0 < number <= 0x10FFFF and not 0xD800 <= number < 0xE000
+        if not told:
+            return b""
+        return bytes([number]) if octal or byte else chr(number).encode()
+
+    try:
+        text = ANSI_ESCAPE.sub(made, written.encode()).decode()
+    except UnicodeError:
+        return None
+    return text if told else None
 
 
 def _ansi_end(line: str, at: int) -> int:
@@ -661,14 +829,30 @@ def _fills_in(text: str, inner: list[str]) -> bool:
 
 # --- commands ----------------------------------------------------------------------------------
 
-def _commands(tokens: list[tuple]) -> list[tuple[list[Word], tuple[str, str] | None, list[str]]]:
-    """The tokens as (words, standard input, the command lines inside them), one per simple command."""
-    out: list[tuple[list[Word], tuple[str, str] | None, list[str]]] = []
+def _commands(tokens: list[tuple], numbered: frozenset[int] = frozenset()) -> list[tuple[
+        list[Word], tuple[str, str] | None, list[str], int, tuple[Word, ...],
+        list[tuple[tuple[str, str], tuple[Word, ...]]]]]:
+    """The tokens as (words, standard input, the command lines inside them, the token it begins at, the words of the
+    command that pipes into it, the other inputs written for it with the words piping each), one per simple command.
+    The standard input is the one bash gives; zsh gives the others too. A redirection in `numbered` is of another
+    descriptor and is none of the others. A group that pipes into it (`( ... ) |`, `done |`) gives no words, or those
+    of its last word: never those of one command in it."""
+    out: list = []
     words: list[Word] = []
     inner: list[str] = []
     stdin = None
+    given: list[tuple[str, str]] = []
     piped = False
-    at = 0
+    feeder: tuple[Word, ...] = ()
+    start = at = 0
+
+    def ended() -> tuple:
+        alone = stdin is None and piped
+        others = [(read, ()) for read in given if read is not stdin]
+        if piped and stdin is not None:
+            others.insert(0, (A_PIPE, feeder))
+        return words, A_PIPE if alone else stdin, inner, start, feeder if alone else (), others
+
     while at < len(tokens):
         token = tokens[at]
         if token[0] == "word":
@@ -678,37 +862,26 @@ def _commands(tokens: list[tuple]) -> list[tuple[list[Word], tuple[str, str] | N
         elif token[0] == "redirect":
             target = tokens[at + 1] if at + 1 < len(tokens) else None
             if target is not None and target[0] in ("word", "heredoc"):
+                if read := read_input(token[1], target):
+                    stdin = read
+                    if at not in numbered:
+                        given.append(read)
                 at += 1
-                stdin = _input(token[1], target) or stdin
         elif token[0] == "break" and not words and stdin is None:
-            pass   # a line break after an operator that waits for the command after it
+            start = at + 1   # a line break after an operator that waits for the command after it
         else:
             operator = token[1] if token[0] == "control" else ";"
             if words or stdin is not None:
-                out.append((words, stdin or (("unknown", "a pipe") if piped else None), inner))
-                piped, inner = operator in PIPES, []
+                out.append(ended())
+                piped, inner, feeder = operator in PIPES, [], tuple(words)
             elif operator in PIPES:
-                piped = True
-            words, stdin = [], None
+                piped, feeder = True, ()
+            words, stdin, given, start = [], None, [], at + 1
         at += 1
     if words or stdin is not None or inner:
-        out.append((words, stdin or (("unknown", "a pipe") if piped else None), inner))
+        out.append(ended())
     return out
 
-
-def _input(operator: str, target: tuple) -> tuple[str, str] | None:
-    """The standard input a redirection gives its command, or None when it gives none."""
-    if operator in ("<<", "<<-"):
-        body = target[1][0]
-        return ("unknown", "a heredoc") if body is None or body.expands else ("text", str(body))
-    word = target[1]
-    if operator == "<<<":
-        return ("unknown", "a here-string the shell fills in") if word.expands else ("text", str(word))
-    if operator in ("<", "<>"):
-        if word.globs:
-            return ("unknown", "a file name the shell expands")
-        return ("named", str(word)) if word.expands else ("file", str(word))
-    return None
 
 
 def _short_option(option: str, takes: frozenset[str]) -> tuple[str, str | None]:
@@ -812,6 +985,13 @@ def program_of(words: list[Word]) -> tuple[list[Word], list[str], list[list[Word
             # not (`env 'BASH_FUNC_f%%=() { :; }' cmd`): the program is the word after them.
             while name == "env" and at < len(words) and "=" in words[at][1:]:
                 at += 1
+            # A word filled in may come to assignments (`env $(cat .env) cmd`): what stands behind it is read as the
+            # program too.
+            behind = at
+            while name == "env" and behind < len(words) and (expands(words[behind]) or replace and replace in words[behind]):
+                behind += 1
+            if at < behind < len(words):
+                tests.append(words[behind:])
         else:
             break
     rest = words[at:]
@@ -822,6 +1002,8 @@ def program_of(words: list[Word]) -> tuple[list[Word], list[str], list[list[Word
         code = rest[1:] if name == "eval" else _trap_action(rest[1:])
         if code and not any(expands(w) for w in code):
             return ([] if name == "eval" else rest), [*lines, " ".join(code)], tests
+        if name == "eval":
+            lines = [*lines, *_read_around(code)]
         return rest, lines, tests
     if name in _joins():
         return _joined(name, rest)
@@ -830,6 +1012,20 @@ def program_of(words: list[Word]) -> tuple[list[Word], list[str], list[list[Word
         rest = [Word(w, expands=True) if replace and replace in w else w for w in rest]
         rest += [] if replace else [Word("", expands=True)]
     return rest, lines, [*tests, *(command for _, command in option_runs(name, rest) if command)]
+
+
+def _read_around(code: list[Word]) -> list[str]:
+    """The lines to read of an `eval` some of whose words are only known as it runs: each run of the words that can
+    be read, as a line of its own, since a word filled in may end a command before it (`eval "$C" 'ssh h …'`); and
+    all of them as they stand, where the words filled in are only part of a command. Nothing where no word can be read."""
+    runs, run = [], []
+    for word in (*code, None):
+        if word is not None and not expands(word):
+            run.append(str(word))
+        elif run:
+            runs.append(" ".join(run))
+            run = []
+    return list(dict.fromkeys([*runs, " ".join(code)])) if runs else []
 
 
 def known_program(name: str) -> bool:

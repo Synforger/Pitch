@@ -556,3 +556,74 @@ apply_refused() {
     bash_in "${PERSONAL}" "echo '{\"disableAllHooks\": true}' > ${AGENT}/templates/claude-settings.json && bash ${AGENT}/.tooling/distribute/sync-claude-settings.sh --apply"
     denied "does not write ${AGENT}/templates/claude-settings.json in the command that runs the distribution script"
 }
+
+# --- the command lines Python code puts together ------------------------------------------------
+
+# code_file <name> <line>... — a file of Python in the folder the session works in.
+code_file() {
+    local name="$1"
+    shift
+    printf '%s\n' "$@" > "${PERSONAL}/${name}"
+}
+
+@test "nested-claude: python that puts the command together as it runs starts no session either" {
+    code_file added.py 'import subprocess' 'cmd = ["claude"]' 'cmd += ["-p", "hi"]' 'subprocess.run(cmd)'
+    code_file joined.py 'import subprocess' 'subprocess.run(["claude"] + ["-p", "hi"])'
+    code_file asked.py 'import shutil, subprocess' 'exe = shutil.which("claude")' 'subprocess.run([exe, "-p", "hi"])'
+    code_file awaited.py 'import asyncio' 'async def main():' \
+        '    await asyncio.create_subprocess_exec("claude", "-p", "hi")' 'asyncio.run(main())'
+    code_file passed_on.py 'import subprocess, sys' 'subprocess.run([sys.executable, "added.py"])'
+    starts_refused s1 "python3 added.py" "python3 joined.py" "python3 asked.py" "python3 awaited.py" \
+        "python3 passed_on.py"
+}
+
+@test "nested-claude: ... and python that puts together another command runs" {
+    code_file note.py 'print("harmless")'
+    code_file plain.py 'import asyncio, shutil, subprocess, sys' 'cmd = ["git"]' 'cmd += ["status"]' \
+        'subprocess.run(cmd)' 'subprocess.run([shutil.which("git") or "git"] + ["log", "-1"])' \
+        'subprocess.run([sys.executable, "note.py", "claude"])' \
+        'subprocess.run([shutil.which("claude"), "--version"])' 'async def main():' \
+        '    await asyncio.create_subprocess_exec("ls", "claude")' 'asyncio.run(main())'
+    runs_free s1 "python3 plain.py"
+}
+
+@test "nested-claude: a session in a heredoc that reaches a shell through a group, a tee or with a substitution is refused" {
+    starts_refused s1 $'(cat <<\'E\') | bash\nclaude -p hi\nE' $'{ cat <<\'E\'; } | bash\nclaude -p hi\nE' \
+        $'cat <<\'E\' | tee x | bash\nclaude -p hi\nE' $'cat <<E | bash\nclaude -p hi\necho $(date)\nE'
+    runs_free s1 $'cat <<E | bash\necho claude $(date)\nE'
+}
+
+@test "nested claude: a heredoc body with a substitution, written into a document, is text but for what runs" {
+    mkdir -p "${BATS_TEST_TMPDIR}/platform/agents/helper"
+    export AGENT_PLATFORM_ROOT="${BATS_TEST_TMPDIR}/platform"
+    local command wrong=0
+    for command in $'cat > body.md <<E\n(helper $(git rev-parse --short HEAD))\nE\ngit push' \
+                   $'cat >> body.md <<E\nreport (claude) $(date)\nE' \
+                   $'cd /tmp && cat <<E > note.txt\nclaude, then `date`; helper (claude -p)\nE' \
+                   $'cat > body.md <<E\n\\$(claude -p x) is not run, (claude) $(date)\nE' \
+                   $'cat > body.md <<E\n(security add-generic-password) $(date)\nE'; do
+        bash_in "${PERSONAL}" "${command}"
+        passed || { echo "refused: ${command} -> ${output}"; wrong=1; }
+    done
+    [ "${wrong}" -eq 0 ]
+}
+
+# The substitution stands first in each, which tells a start read in what runs, or in a body read as code, from none.
+@test "nested claude: ... and what a substitution runs, or a body that may be run, is read as before" {
+    mkdir -p "${BATS_TEST_TMPDIR}/platform/agents/helper"
+    export AGENT_PLATFORM_ROOT="${BATS_TEST_TMPDIR}/platform"
+    local command wrong=0
+    for command in $'cat > body.md <<E\n$(claude -p hi)\nE' $'cat > body.md <<E\n`claude -p hi`\nE' \
+                   $'cat > body.md <<E\nx "$(echo $(helper))" y\nE' $'cat > body.md <<E\n\'$(claude -p hi)\'\nE' \
+                   $'cat > body.md <<E\n$(case x in x) claude -p hi;; esac)\nE' \
+                   $'cat > body.md <<E\n$(true # )\nclaude -p hi\n)\nE' $'bash <<E\n$(date)\nclaude -p hi\nE' \
+                   $'cat <<E | bash\n$(date)\nclaude -p hi\nE' $'ssh host <<E\n$(date)\nclaude -p hi\nE' \
+                   $'{ cat <<E; } | bash\n$(date)\nclaude -p hi\nE' $'cat <<E\n$(date)\nclaude -p hi\nE' \
+                   $'cat > run.sh <<E\n$(date)\nclaude -p hi\nE' \
+                   $'cat > body.md <<E\n$(date)\nclaude -p hi\nE\nbash body.md' \
+                   $'cat > body.md <<E\n$(date)\nclaude -p hi\nE\n. ./body.md'; do
+        bash_in "${PERSONAL}" "${command}"
+        denied || { echo "not refused: ${command} -> ${output}"; wrong=1; }
+    done
+    [ "${wrong}" -eq 0 ]
+}

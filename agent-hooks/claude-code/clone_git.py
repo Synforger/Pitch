@@ -109,8 +109,8 @@ ARCHIVE_VALUED = frozenset({"--format", "--prefix", "-o", "--output", "--remote"
 ARCHIVE_CHANGES = frozenset({"-o", "--output", "--exec"})
 
 
-def clone_git_change(sub: str, rest: tuple[str, ...], *, worktree: bool = False,
-                     configured: bool = False) -> str | None:
+def clone_git_change(sub: str, rest: tuple[str, ...], *, worktree: bool = False, configured: bool = False,
+                     lands_outside: Callable[[str], bool] = lambda path: False) -> str | None:
     """What `git <sub> <rest>` changes of what the guard runs from or what its deployment reads, or None, run in a
     deployed clone of the guard, or with `worktree` in a worktree of one.
 
@@ -122,7 +122,8 @@ def clone_git_change(sub: str, rest: tuple[str, ...], *, worktree: bool = False,
     branch another worktree has out, is still refused. Any other ref may be made and removed (`branch x`,
     `branch -D x`, `tag t`, a fetch into `refs/remotes/pr/5`), GIT_READS read and GIT_WRITES_ELSEWHERE pass. A
     subcommand in no table changes what the guard does not know (UNKNOWN_CHANGE), and with `configured` (a
-    setting given for the call: `-c`, `--config-env`) any but GIT_READS may change what its words do not say."""
+    setting given for the call: `-c`, `--config-env`) any but GIT_READS may change what its words do not say.
+    `lands_outside` says of the file `git archive -o` names that it lies outside the clone."""
     flags = {word.partition("=")[0] for word in rest if word.startswith("-")}
     words = [word for word in rest if not word.startswith("-")]
     deployed = SHARED_DEPLOYED_REFS if worktree else DEPLOYED_REFS
@@ -144,9 +145,11 @@ def clone_git_change(sub: str, rest: tuple[str, ...], *, worktree: bool = False,
         changes = not (first in reads or flags & reads) and (first is not None or sub == "stash")
         return part if changes and (shared or not worktree) else None
     if sub == "archive":
-        # to standard output an archive only reads (`git archive <commit> | tar -x -C <elsewhere>`)
+        # to standard output an archive only reads (`git archive <commit> | tar -x -C <elsewhere>`), and so it
+        # does into a file that lies outside (`lands_outside`)
         options, _ = git_words(rest, ARCHIVE_VALUED)
-        written = sorted(options.keys() & ARCHIVE_CHANGES)
+        written = sorted(option for option in options.keys() & ARCHIVE_CHANGES
+                         if option == "--exec" or not lands_outside(options[option] or ""))
         return f"what {written[0]} does" if written else None
     if sub == "apply":
         writes = not flags & {"--check", "--stat", "--numstat", "--summary"}

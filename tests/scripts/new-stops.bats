@@ -60,6 +60,25 @@ fill_records() {
     { call 5 "echo STOPME one"; echo 'not json'; printf '{"type":"user"}\n'; } > "${R}/b.jsonl"
 }
 
+# mode_of <path>...: the permission bits of each path, on Linux (-c) and on macOS (-f)
+mode_of() {
+    stat -c %a "$@" 2>/dev/null || stat -f %Lp "$@"
+}
+
+@test "new-stops: a refusal of no kind of its own is told by its words, the handoff folder before what was read" {
+    run python3 - "${GUARD_ROOT}/scripts/_internal" <<'PY'
+import sys
+sys.path.insert(0, sys.argv[1])
+from new_stops_match import finer_kind
+assert finer_kind("this session has read inside x, so it cannot write it") == "carry"
+assert finer_kind("this session has read inside x, so a commit in y passes only as a handoff") == "handoff"
+assert finer_kind("what is written may not hold a word of x's word list") == "words"
+assert finer_kind("not sent to x: it carries text") == "send"
+assert finer_kind("something else") == ""
+PY
+    [ "${status}" -eq 0 ]
+}
+
 @test "new-stops: the pairs of verdicts are counted, and each change is told by number, verdicts and kind of reason" {
     fill_records
     new_stops --match 'STOPME|RELEASE|ALWAYS' --records "${R}"
@@ -361,7 +380,7 @@ made_up_handoff() {
     real_guard --match journal --after-settings "${T}/swap"
     [ "${status}" -eq 0 ]
     [ "$(printf '%s\n' "${output}" | sed -n 2p)" = "stop->pass=1 stop->stop=1" ]
-    [ "$(printf '%s\n' "${output}" | sed -n 3p)" = $'1\tstop\tpass\t-' ]
+    [ "$(printf '%s\n' "${output}" | sed -n 3p)" = $'1\tstop\tpass\thandoff' ]
     [ "$(cache_state)" = "${kept}" ]
     [ -z "$(ls -A "${T}/tmp")" ]
 }
@@ -410,7 +429,7 @@ swapped_for_itself() {
     COUNT_PID=$!
     for index in $(seq 1 100); do ls -d "${T}/tmp"/new-stops-private-*/cache-1 > /dev/null 2>&1 && break; sleep 0.1; done
     ls -d "${T}/tmp"/new-stops-private-*/cache-1
-    [ "$(stat -f %Lp "${T}/tmp"/new-stops-private-*)" = "700" ]
+    [ "$(mode_of "${T}/tmp"/new-stops-private-*)" = "700" ]
     sleep 1
     kill -TERM "${COUNT_PID}"
     local status=0
@@ -509,4 +528,203 @@ except subprocess.TimeoutExpired:
     walk.kill()
     print("still running")' "${GUARD_ROOT}/scripts/_internal" "${T}/tree"
     [ "${output}" = "ended True" ]
+}
+
+# The judgements a count keeps. Two versions of a stand-in that writes down every call it is asked about, so that a test
+# tells a judgement read again from one made again: `one` refuses RELEASE, `two` refuses STOPME. A command holding HALT,
+# while ${JUDGE_HALT} exists, ends the count as a signal to its whole group would: the count is told to stop and the
+# hook dies without a word. BROKEN makes the hook fail, TOUCH makes it change a setting of the machine.
+
+# logging_guard <label> <words the stand-in refuses>
+logging_guard() {
+    cat > "${G}/agent-hooks/claude-code/area-guard.py" <<PY
+"""A stand-in for the entry guard that writes down the calls it is asked about."""
+import json, os, signal, sys, time
+TRANSCRIPT_WHY = "a conversation record holds more than it shows"
+SETTINGS_WHY = "these are the guard's settings"
+AREA_WHY = "this session reads only inside its area"
+command = json.load(sys.stdin)["tool_input"]["command"]
+with open(os.environ["JUDGE_LOG"], "a") as log:
+    log.write("$1 " + command + "\n")
+if "HALT" in command and os.path.exists(os.environ["JUDGE_HALT"]):
+    time.sleep(1)
+    os.kill(os.getppid(), signal.SIGTERM)
+    os.kill(os.getpid(), signal.SIGKILL)
+if "BROKEN" in command:
+    print("no answer")
+    sys.exit(1)
+if "TOUCH" in command:
+    os.makedirs(os.path.expanduser("~/.config/guard"), exist_ok=True)
+    with open(os.path.expanduser("~/.config/guard/closed.txt"), "a") as closed:
+        closed.write("# touched\n")
+if any(word in command for word in "$2".split()):
+    print(json.dumps({"hookSpecificOutput": {"permissionDecision": "deny", "permissionDecisionReason": AREA_WHY}}))
+PY
+}
+
+# kept_versions — the versions `one` and `two`, and three records of 3, 2 and 1 calls.
+kept_versions() {
+    export JUDGE_LOG="${T}/judged.log" JUDGE_HALT="${T}/halt"
+    logging_guard one RELEASE
+    commit_guard one
+    logging_guard two STOPME
+    commit_guard two
+    { call 1 "echo STOPME a1"; call 1 "echo a2"; call 1 "echo a3"; } > "${R}/a.jsonl"
+    { call 1 "echo RELEASE b1"; call 1 "echo b2"; } > "${R}/b.jsonl"
+    call 1 "echo HALT STOPME c1" > "${R}/c.jsonl"
+    KEPT="${H}/.cache/guard-new-stops"
+}
+
+# counted [version after] [arguments] — count with one call judged at a time; the log starts empty.
+counted() {
+    local after="${1:-two}"
+    [ "$#" -eq 0 ] || shift
+    : > "${JUDGE_LOG}"
+    run --separate-stderr bash "${NEW_STOPS}" one "${after}" --repo "${G}" --match . --records "${R}" --workers 1 "$@"
+}
+
+# judged <label> — how many calls the version of that label was asked about in the last count.
+judged() { grep -c "^$1 " "${JUDGE_LOG}" || true; }
+
+# asked <calls of `one`> <calls of the version after> [its label] — how many each was asked about. A function, since a
+# `[ ] && [ ]` in the middle of a test does not fail it.
+asked() { [ "$(judged one)" -eq "$1" ] && [ "$(judged "${3:-two}")" -eq "$2" ]; }
+
+@test "new-stops: a count stopped in the middle and started again prints what one run through prints, judging only the rest" {
+    kept_versions
+    : > "${JUDGE_HALT}"
+    counted
+    [ "${status}" -eq 143 ]
+    [ -z "${output}" ]
+    rm "${JUDGE_HALT}"
+    counted two --partial
+    [ "${status}" -eq 0 ]
+    [ "$(printf '%s\n' "${output}" | sed -n 1,3p)" = $'judged 2 of 3 conversations\nrecords 3 / commands 6 / matched 5\npass->pass=3 pass->stop=1 stop->pass=1' ]
+    [ ! -s "${JUDGE_LOG}" ]
+    counted
+    [ "${status}" -eq 0 ]
+    asked 1 1
+    [[ "${stderr}" == *"4 of 6 judgements of a conversation by a version are kept"* ]]
+    local resumed="${output}"
+    rm -r "${KEPT}"
+    counted
+    [ "${output}" = "${resumed}" ]
+    asked 6 6
+    [ "$(printf '%s\n' "${output}" | sed -n 2p)" = "pass->pass=3 pass->stop=2 stop->pass=1" ]
+}
+
+@test "new-stops: another version after is judged, and the judgements of the version before are read again" {
+    kept_versions
+    counted
+    logging_guard three "STOPME b2"
+    commit_guard three
+    counted three
+    [ "${status}" -eq 0 ]
+    asked 0 6 three
+    [ "$(printf '%s\n' "${output}" | sed -n 2p)" = "pass->pass=2 pass->stop=3 stop->pass=1" ]
+}
+
+@test "new-stops: a changed setting, word list or tier's boundary of the machine leaves no kept judgement in use" {
+    kept_versions
+    counted
+    counted
+    [ "$(wc -l < "${JUDGE_LOG}")" -eq 0 ]
+    mkdir -p "${H}/.config/guard" "${H}/.config/anon-words"
+    printf '# a line\n' > "${H}/.config/guard/closed.txt"
+    counted
+    asked 6 6
+    printf 'madeupword\n' > "${H}/.config/anon-words/master.txt"
+    counted
+    asked 6 6
+    export AGENT_PLATFORM_ROOT="${T}/platform"
+    mkdir -p "${AGENT_PLATFORM_ROOT}/agents/a/tiers/x"
+    counted
+    counted
+    [ "$(wc -l < "${JUDGE_LOG}")" -eq 0 ]
+    printf 'closed\n' > "${AGENT_PLATFORM_ROOT}/agents/a/tiers/x/boundary.txt"
+    counted
+    asked 6 6
+}
+
+@test "new-stops: a conversation whose replayed calls changed is judged again, and only that one" {
+    kept_versions
+    counted
+    call 1 "echo b3" >> "${R}/b.jsonl"
+    counted
+    asked 3 3
+    [ "$(grep -c 'b[123]$' "${JUDGE_LOG}")" -eq 6 ]
+    # As many calls as before, one of them another.
+    { call 1 "echo RELEASE b1"; call 1 "echo b2 changed"; call 1 "echo b3"; } > "${R}/b.jsonl"
+    counted
+    asked 3 3
+    [ "$(grep -c 'changed$' "${JUDGE_LOG}")" -eq 2 ]
+}
+
+@test "new-stops: a changed folder of --after-settings has the version after alone judged again" {
+    mkdir -p "${G}/_common" "${T}/swap"
+    printf 'from pathlib import Path\nSETTINGS = {"closed.txt": "entry/closed.txt"}\ndef setting(name: str) -> Path:\n    return Path("/nowhere") / name\n' > "${G}/_common/guard_places.py"
+    kept_versions
+    printf 'first\n' > "${T}/swap/closed.txt"
+    counted two --after-settings "${T}/swap"
+    [ "${status}" -eq 0 ]
+    counted two --after-settings "${T}/swap"
+    [ "$(wc -l < "${JUDGE_LOG}")" -eq 0 ]
+    printf 'second\n' > "${T}/swap/closed.txt"
+    counted two --after-settings "${T}/swap"
+    asked 0 6
+}
+
+@test "new-stops: what is kept holds verdicts and kinds alone, in a folder and files only the owner reads" {
+    kept_versions
+    counted
+    [ "$(mode_of "${KEPT}")" = "700" ]
+    [ "$(ls "${KEPT}" | wc -l)" -eq 6 ]
+    [ "$(mode_of "${KEPT}"/*.json | sort -u)" = "600" ]
+    run python3 -c 'import json, pathlib, sys
+print(sorted({word for file in pathlib.Path(sys.argv[1]).iterdir() for row in json.loads(file.read_text()) for word in row}))' "${KEPT}"
+    [ "${output}" = "['', 'area', 'pass', 'stop']" ]
+}
+
+@test "new-stops: a kept file cut short is judged again, and what was written over 14 days ago is removed" {
+    kept_versions
+    counted
+    local file
+    for file in "${KEPT}"/*.json; do printf '[["pass",' > "${file}"; done
+    counted
+    asked 6 6
+    local old="${KEPT}/$(printf '0%.0s' $(seq 64)).json"
+    : > "${old}"; : > "${KEPT}/left.part"; : > "${KEPT}/note.txt"
+    touch -t 202001010000 "${old}" "${KEPT}/left.part" "${KEPT}/note.txt"
+    counted
+    [ ! -e "${old}" ]
+    [ ! -e "${KEPT}/left.part" ]
+    [ -e "${KEPT}/note.txt" ]
+}
+
+@test "new-stops: a conversation with a hook that did not answer, and one judged while a setting changed, are not kept" {
+    kept_versions
+    call 1 "echo BROKEN" > "${R}/c.jsonl"
+    counted
+    [ "${status}" -eq 0 ]
+    counted
+    asked 1 1
+    rm -r "${KEPT}"
+    call 1 "echo TOUCH" > "${R}/a.jsonl"
+    rm "${R}/b.jsonl" "${R}/c.jsonl"
+    counted
+    [ "${status}" -eq 0 ]
+    [ -z "$(ls -A "${KEPT}")" ]
+}
+
+@test "new-stops: --workers says how many calls are judged at once, and takes no number below one" {
+    fill_records
+    new_stops --match STOPME --records "${R}" --workers 1 --count-only
+    [ "${stderr}" = "matched 2 of 5 commands in 2 records; replaying 2 calls, judging takes about 0.0 min" ]
+    jq -nc --arg at "$(stamp 1)" --arg cwd "${H}" 'range(1; 241) | {timestamp: $at, cwd: $cwd,
+        message: {content: [{type: "tool_use", name: "Bash", input: {command: "echo STOPME \(.)"}}]}}' > "${R}/a.jsonl"
+    rm "${R}/b.jsonl"
+    new_stops --match STOPME --records "${R}" --count-only --workers 1
+    [[ "${stderr}" == *"about 4.0 min" ]]
+    new_stops --match STOPME --records "${R}" --workers 0
+    [ "${status}" -eq 2 ]
 }

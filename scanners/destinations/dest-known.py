@@ -40,7 +40,9 @@ rewrite they stopped it one after another, for the same reason.
                   found into a file (GUARD_DEST_KIN); every check of the push reads that file and
                   none asks again: the document scan leaves out the lines the original commit adds
                   too, the word scans (patch, messages, authors) and the identity check leave out
-                  the matched commits. A push that is no rewrite does not ask for this.
+                  the matched commits, and the patch and the history leave out the paths the
+                  original commit touches too. A push that is no rewrite asks for this only when a check
+                  refused it, and is then judged once more (`left` says what that leaves out).
 
 pre-push fetches the destination once, for a rewrite only, and hands every check the folder
 `build` wrote. An empty folder argument means the destination is known to hold nothing more than
@@ -54,7 +56,7 @@ its remote-tracking refs say.
     dest-known.py build <dir> <ref>...      write what the refs hold into <dir>
     dest-known.py patch <dir> <rev>...      "+++ b/<path>" for every file a commit touches and
                                             "+<line>" for every line it adds to a file whose blob
-                                            <dir> does not hold
+                                            <dir> does not hold, less what `kin` wrote
     dest-known.py messages <dir> <rev>...   "<sha> <subject>\\n<body>" of the commits whose text
                                             <dir> does not hold
     dest-known.py authors <dir> <rev>...    "<name> <<address>> / <name> <<address>>" of the
@@ -68,8 +70,11 @@ its remote-tracking refs say.
     dest-known.py kin <destination> <rev>...
                                             write, into a new file, a JSON object of every commit
                                             of the revs a remote of <destination>'s boundary holds
-                                            under another hash: its sha -> the lines that remote's
-                                            commit adds; print the file's path
+                                            under another hash: its sha -> {"lines", "paths"} that
+                                            remote's commit adds and touches; print the file's path
+    dest-known.py left <dir> <rev>...       "<commits> <lines> <paths>": the commits of revs the file
+                                            GUARD_DEST_KIN names matches, and the added lines and the
+                                            paths of them that are left out for it
 """
 from __future__ import annotations
 
@@ -85,6 +90,7 @@ import subprocess
 import sys
 import tempfile
 from pathlib import Path
+from typing import NamedTuple
 
 ZERO = "0" * 40
 CORPUS = Path(__file__).resolve().parents[1] / "corpus" / "corpus-scan.py"
@@ -362,13 +368,19 @@ def patch_log(*revs: str) -> str:
     return git("log", "--format=%x00%H%x00%B%x00", "-p", "--cc", "--full-index", "--no-color", "--no-ext-diff", *revs)
 
 
-def kin_lines(destination: str, revs: list[str]) -> dict[str, set[str]]:
+class Kin(NamedTuple):
+    """What the commit a remote of the boundary holds adds and touches, for one commit sent under another hash."""
+    lines: set[str]
+    paths: set[str]
+
+
+def kin_commits(destination: str, revs: list[str]) -> dict[str, Kin]:
     """For each commit of revs a remote of the destination's boundary holds under another hash (the same who,
-    when and what, as `addresses` compares), the lines that remote's commit adds: sha -> lines. Nothing when
+    when and what, as `addresses` compares), what that remote's commit adds and touches: sha -> Kin. Nothing when
     the boundary has no other remote, none answers, or the commit it holds is not here.
 
-    Only the commits that match are read, in one git call; a line a cut-out commit adds that the original
-    did not (a `--replace-text` made it) is not among them."""
+    Only the commits that match are read, in one git call; a line or a path a cut-out commit has that the
+    original did not (a `--replace-text` or a `--path-rename` made it) is not among them."""
     urls = kin_urls(destination)
     if not urls or not (tips := [tip for url in urls for tip in reported_tips(url)]):
         return {}
@@ -378,23 +390,33 @@ def kin_lines(destination: str, revs: list[str]) -> dict[str, set[str]]:
     matched = {sha: origins[who] for sha, _, _, who in stamps(*revs) if who in origins}
     if not matched:
         return {}
-    read = {sha: {line for _, line in added}
-            for sha, _, added, _ in added_by(patch_log("--no-walk", *{o for found in matched.values() for o in found}), set())}
-    return {sha: set().union(*(read.get(o, set()) for o in found)) for sha, found in matched.items()}
+    read = {sha: Kin({line for _, line in added}, set(paths))
+            for sha, _, added, paths in added_by(patch_log("--no-walk", *{o for found in matched.values() for o in found}), set())}
+    nothing = Kin(set(), set())
+    return {sha: Kin(set().union(*(read.get(o, nothing).lines for o in found)),
+                     set().union(*(read.get(o, nothing).paths for o in found)))
+            for sha, found in matched.items()}
 
 
-def read_kin() -> dict[str, set[str]] | None:
-    """What `kin` wrote, as sha -> lines the original commit adds, from the file GUARD_DEST_KIN names; None
-    when the variable is not set. A file that cannot be read says nothing is matched (every line, text and
-    author is judged), and says so: an unreadable answer is never taken for a clean one."""
+def kin_file() -> dict[str, Kin] | None:
+    """What `kin` wrote, from the file GUARD_DEST_KIN names; None when the variable is not set. A file that
+    cannot be read says nothing is matched (every line, path, text and author is judged), and says so: an
+    unreadable answer is never taken for a clean one."""
     path = os.environ.get(KIN_VARIABLE)
     if not path:
         return None
     try:
-        return {sha: set(lines) for sha, lines in json.loads(Path(path).read_text()).items()}
-    except (OSError, ValueError, AttributeError, TypeError):
+        return {sha: Kin(set(found["lines"]), set(found["paths"]))
+                for sha, found in json.loads(Path(path).read_text()).items()}
+    except (OSError, ValueError, AttributeError, TypeError, KeyError):
         sys.stderr.write(f"dest-known.py: {KIN_VARIABLE} ({path}) cannot be read: nothing is left out for it\n")
         return {}
+
+
+def read_kin() -> dict[str, set[str]] | None:
+    """kin_file as sha -> the lines the original commit adds, for a check that reads lines only."""
+    matched = kin_file()
+    return None if matched is None else {sha: kin.lines for sha, kin in matched.items()}
 
 
 def history(folder: Path | None, revs: list[str]
@@ -402,19 +424,32 @@ def history(folder: Path | None, revs: list[str]
     """(rows, skipped): rows are (sha, text, added lines as (path, line), paths) of each commit of revs, as
     it is sent: a text <folder> holds comes as None, and a file whose blob it holds adds no line. A line a
     commit adds that the commit a remote of its boundary holds under another hash adds too (what `kin`
-    wrote) is left out as well, and `skipped` counts those lines.
+    wrote) is left out as well, and `skipped` counts those lines; so is a path that commit touches too.
 
     One git call for the whole range."""
     objects, texts = held(folder, OBJECTS), held(folder, MESSAGES)
-    kin = read_kin() or {}
+    kin = kin_file() or {}
     rows, skipped = [], 0
     for sha, text, added, paths in added_by(patch_log(*revs), objects):
         if sha in kin:
-            kept = [(path, line) for path, line in added if line not in kin[sha]]
+            kept = [(path, line) for path, line in added if line not in kin[sha].lines]
             skipped += len(added) - len(kept)
             added = kept
+            paths = [path for path in paths if path not in kin[sha].paths]
         rows.append((sha, None if text_id(text) in texts else text, added, paths))
     return rows, skipped
+
+
+def left_out(folder: Path | None, revs: list[str]) -> tuple[int, int, int]:
+    """(commits, added lines, paths) of revs that what `kin` wrote (GUARD_DEST_KIN) takes out of the checks."""
+    kin = kin_file() or {}
+    commits_matched = lines = paths = 0
+    for sha, _, added, touched in added_by(patch_log(*revs), held(folder, OBJECTS)):
+        if sha in kin:
+            commits_matched += 1
+            lines += sum(line in kin[sha].lines for _, line in added)
+            paths += sum(path in kin[sha].paths for path in touched)
+    return commits_matched, lines, paths
 
 
 def build(folder: Path, refs: list[str]) -> None:
@@ -430,7 +465,7 @@ def build(folder: Path, refs: list[str]) -> None:
 
 def patch(folder: Path | None, revs: list[str]) -> None:
     for _, _, added, paths in history(folder, revs)[0]:
-        # the path is sent with the push whatever the blob holds
+        # a path goes with the push whatever its blob holds, so only one a remote of the boundary has is left out
         for path in paths:
             sys.stdout.write(f"+++ b/{path}\n")
         for _, line in added:
@@ -438,7 +473,7 @@ def patch(folder: Path | None, revs: list[str]) -> None:
 
 
 def messages(folder: Path | None, revs: list[str]) -> None:
-    known, kin = held(folder, MESSAGES), read_kin() or {}
+    known, kin = held(folder, MESSAGES), kin_file() or {}
     for sha, text, *_ in commits(*revs):
         # a matched commit has the text of the original: the text is part of what matched
         if text_id(text) not in known and sha not in kin:
@@ -447,7 +482,7 @@ def messages(folder: Path | None, revs: list[str]) -> None:
 
 
 def authors(folder: Path | None, revs: list[str]) -> None:
-    known, kin = held(folder, IDENTITIES), read_kin() or {}
+    known, kin = held(folder, IDENTITIES), kin_file() or {}
     for sha, _, an, ae, cn, ce in commits(*revs):
         # a matched commit has the author and committer of the original: they are part of what matched
         if sha not in kin and (f"{an} <{ae}>" not in known or f"{cn} <{ce}>" not in known):
@@ -461,9 +496,9 @@ def addresses(folder: Path | None, rest: list[str]) -> None:
     destination, revs = rest[0], rest[1:]
     known = held(folder, ADDRESSES)
     sent = stamps(*revs, "--not", "--remotes")
-    kin_file = read_kin()
-    if kin_file is not None:
-        found = {a for sha, ae, ce, _ in sent if sha not in kin_file for a in (ae, ce)}
+    matched = kin_file()
+    if matched is not None:
+        found = {a for sha, ae, ce, _ in sent if sha not in matched for a in (ae, ce)}
     else:
         kin: set[tuple[str, ...]] = set()
         if sent and (urls := kin_urls(destination)):
@@ -475,16 +510,16 @@ def addresses(folder: Path | None, rest: list[str]) -> None:
 
 
 def write_kin(destination: str, revs: list[str]) -> None:
-    """Write kin_lines(destination, revs) into a new file and print its path (the caller removes it)."""
-    found = kin_lines(destination, revs)
+    """Write kin_commits(destination, revs) into a new file and print its path (the caller removes it)."""
+    found = kin_commits(destination, revs)
     handle, path = tempfile.mkstemp(prefix="guard-dest-kin-", suffix=".json")
     with os.fdopen(handle, "w") as out:
-        json.dump({sha: sorted(lines) for sha, lines in found.items()}, out)
+        json.dump({sha: {"lines": sorted(kin.lines), "paths": sorted(kin.paths)} for sha, kin in found.items()}, out)
     sys.stdout.write(f"{path}\n")
 
 
 def main(argv: list[str]) -> int:
-    commands = {"range", "ranges", "build", "patch", "messages", "authors", "addresses", "kin"}
+    commands = {"range", "ranges", "build", "patch", "messages", "authors", "addresses", "kin", "left"}
     needs = {"range": 4, "addresses": 3, "kin": 3}
     if not argv or argv[0] not in commands or len(argv) < needs.get(argv[0], 2):
         sys.stderr.write(__doc__ or "")
@@ -502,6 +537,9 @@ def main(argv: list[str]) -> int:
             sys.stdout.write(f"{'rewritten' if decided[0] else 'follows'}\n{decided[1]}\n")
         return 0
     folder, rest = (Path(argv[1]) if argv[1] else None), argv[2:]
+    if command == "left":
+        sys.stdout.write("%d %d %d\n" % left_out(folder, rest))
+        return 0
     if command == "build":
         if folder is None:
             sys.stderr.write("build needs a folder\n")

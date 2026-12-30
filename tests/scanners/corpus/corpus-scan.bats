@@ -630,6 +630,61 @@ gh_shim() {
     [[ "$output" != *"walking the private documents"* ]]
 }
 
+# hold_locks <seconds> <name...> — another process holds these locks of the scanner for that long.
+hold_locks() {
+    local seconds="$1" folder
+    shift
+    folder="$(prints_dir)"
+    python3 -c 'import fcntl, sys, time
+held = [open(f"{sys.argv[2]}/{name}", "a+") for name in sys.argv[4:]]
+for handle in held:
+    fcntl.flock(handle, fcntl.LOCK_EX)
+open(sys.argv[3], "w").close()
+time.sleep(float(sys.argv[1]))' "${seconds}" "${folder}" "${BATS_TEST_TMPDIR}/held" "$@" 3>&- &
+    LOCK_PID=$!
+    until [ -e "${BATS_TEST_TMPDIR}/held" ]; do sleep 0.1; done
+}
+
+# fresh_document — tables are built, then the client writes a sentence that a commit of ${BATS_TEST_TMPDIR} carries.
+fresh_document() {
+    export GUARD_CORPUS_MAX_AGE=3600
+    spotlight_stub ""
+    mk_repo other
+    commit_line "nothing private"
+    PATH="${STUB}:${PATH}" scan_last
+    [ "$status" -eq 0 ]
+    printf 'the dye lot for the spring run arrives on the ninth\n' > "${CLIENT}/received/late.md"
+    SPOTLIGHT_REPORTS="$(python3 -c 'import os,sys;print(os.path.realpath(sys.argv[1]))' "${CLIENT}/received/late.md")"
+    export SPOTLIGHT_REPORTS
+    commit_line "the dye lot for the spring run arrives on the ninth"
+}
+
+@test "corpus: another process's catch-up is waited for, and the document it was reading is seen" {
+    fresh_document
+    export GUARD_CORPUS_CATCH_UP_WAIT=60
+    hold_locks 3 build.lock catch-up.lock
+    PATH="${STUB}:${PATH}" scan_last
+    [ "$status" -eq 1 ] || { echo "${output}"; return 1; }
+}
+
+@test "corpus: a catch-up that outlasts the wait is said, and the scan goes on with the tables as they are" {
+    fresh_document
+    export GUARD_CORPUS_CATCH_UP_WAIT=1
+    hold_locks 60 build.lock catch-up.lock
+    PATH="${STUB}:${PATH}" scan_last
+    [ "$status" -eq 0 ] || { echo "${output}"; return 1; }
+    [[ "$output" == *"still bringing the tables up to date"* ]]
+}
+
+@test "corpus: a walk holding the lock is not waited for" {
+    fresh_document
+    export GUARD_CORPUS_CATCH_UP_WAIT=600
+    hold_locks 60 build.lock
+    PATH="${STUB}:${PATH}" scan_last
+    [ "$status" -eq 0 ] || { echo "${output}"; return 1; }
+    [[ "$output" == *"still bringing the tables up to date"* ]]
+}
+
 @test "corpus: a sentence taken out of a document is no longer the area's text once the change is seen" {
     export GUARD_CORPUS_MAX_AGE=3600
     spotlight_stub ""
