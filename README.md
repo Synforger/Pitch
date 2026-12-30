@@ -1,14 +1,16 @@
-# guard-dispatcher
+# Pitch
 
 Machine-wide git hooks dispatcher for anonymous, AI-driven development.
 One install arms every git repository on the machine with identity-leak
 scanning at the commit, push, and PR boundaries — no per-repo setup, no
 way to forget a repo.
 
+The Claude Code plugin, and the folders and scheduled jobs it keeps on a machine, are named `guard-dispatcher`.
+
 ## Why
 
 Per-repo hooks fail open: a fresh clone, a new repo, or a forgotten
-`core.hooksPath` silently runs no checks at all. guard-dispatcher moves
+`core.hooksPath` silently runs no checks at all. Pitch moves
 the enforcement point up to git's global `core.hooksPath`, so a missing
 setup surfaces as a failed commit instead of a silent gap. This matters
 most when AI agents drive the development loop: agents commit and push
@@ -52,8 +54,8 @@ enforcement are additionally applied to repositories selected by
 ## Install
 
 ```sh
-git clone https://github.com/Synforger/guard-dispatcher.git
-cd guard-dispatcher
+git clone https://github.com/Synforger/Pitch.git
+cd Pitch
 bash scripts/bootstrap-machine.sh
 ```
 
@@ -97,7 +99,7 @@ skill tells an agent who may write the guard's settings, what goes into which
 file, and how to check a change:
 
 ```sh
-claude plugin marketplace add Synforger/guard-dispatcher
+claude plugin marketplace add Synforger/Pitch
 claude plugin install guard-dispatcher@guard-dispatcher
 ```
 
@@ -3157,6 +3159,15 @@ that does not open as one among it; a file with no words to take out (an image, 
 disk image), alone or in a zip, passes. A zip too large to be read here (below) is
 not reported under a line without `copies`: a large download may lie there without
 being handed on.
+
+A line may name a folder of one name wherever it stands (`file:~/org/*handout/*`). The
+tree around such folders is not walked after each call: the folders are kept in a list
+(`<marks folder>/handed/folders.json`, `handed_folders.py`), and only those are looked
+through. A folder a call names is on the list at once. Any other new one is found by a
+look that runs on its own, every six hours or when a call names such a folder through a
+value the line does not show, and its files are told after the next call; where the whole
+tree is small, the look is made at every call. The walk after a call ends after 3 seconds
+whatever the lines say, and a note beside the call's result names the folders it left.
 
 **`copies`** holds the file to the private documents and the identifier shapes
 too. The line's area is who the file is handed to: that area's text and that of
