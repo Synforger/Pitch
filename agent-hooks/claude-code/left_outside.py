@@ -2,12 +2,14 @@
 
 hand_after.py puts a file here when a session that read inside a boundary wrote it outside that
 boundary: into another boundary, or into a repository that publishes outside every boundary. What is
-listed is not committed (git-hooks, `--check`), not handed on (handed.py) and not read by another
-session that names it (area-guard.py). A file is the own of the tab that left it, which may then remove and
-read it, only where one of that tab's calls made it: a file that was there before is to be put back as it
-was, not removed.
+listed is not committed (git-hooks, `--check`), not pushed (git-hooks, `--check-sent`), not handed on
+(handed.py) and not read by another session that names it (area-guard.py). A file is the own of the tab that
+left it, which may then remove and read it, only where one of that tab's calls made it: a file that was there
+before is to be put back as it was, not removed.
 
     python3 left_outside.py --check <path>...   exit 1 when any of them is listed, else 0
+    python3 left_outside.py --check-sent <rev>...   the same of the files the commits of `git log <rev>...` touch,
+        in the work tree it is run in; exit 1 as well where git cannot say which they are
     python3 left_outside.py --clear <path>      take a wrong entry off; the guard's own tab only
 
 A record goes when its file is gone, or when the file is back to what git holds: tracked, neither
@@ -33,7 +35,9 @@ from path_forms import resolved  # noqa: E402
 LEDGER = guard_places.marks_folder() / "left-outside"
 # The tab a conversation runs in, where a client says it.
 TAB = "PWA_SID"
-USAGE = "usage: left_outside.py --check <path>... | --clear <path>"
+USAGE = "usage: left_outside.py --check <path>... | --check-sent <rev>... | --clear <path>"
+# What git sets for a hook. With them a `git -C <folder>` takes that folder for the top of the work tree.
+HOOK_VARIABLES = ("GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_PREFIX", "GIT_COMMON_DIR")
 # statx(2): "relative to the current folder", the mask bit of the creation time, the size of its answer and where
 # the creation time lies in it.
 AT_FDCWD = -100
@@ -198,6 +202,44 @@ def _back_in_git(real: Path, listed: str | None) -> bool:
     return status.returncode == 0 and not status.stdout and _digest(real) != listed
 
 
+def _sent(revs: list[str]) -> list[Path] | None:
+    """The files the commits of `revs` touch, where each lies in this work tree (none in a bare repository, which
+    has no file of its own to list); None where git cannot say. A merge commit is asked for what differs from
+    every parent."""
+    import subprocess
+
+    def git(*words: str) -> str | None:
+        r = subprocess.run(["git", "-c", "core.fsmonitor=false", *words], capture_output=True)
+        return os.fsdecode(r.stdout) if r.returncode == 0 else None
+
+    if (bare := git("rev-parse", "--is-bare-repository")) is None:
+        return None
+    if bare.strip() == "true":
+        return []
+    top = git("rev-parse", "--show-toplevel")
+    names = git("log", "--root", "--no-renames", "--no-show-signature", "--diff-merges=cc", "--name-only", "-z",
+                "--pretty=format:", *revs, "--")
+    if top is None or names is None:
+        return None
+    return [Path(top.rstrip("\n"), name) for name in dict.fromkeys(n.lstrip("\n") for n in names.split("\0")) if name]
+
+
+def _check_sent(revs: list[str]) -> int:
+    if empty():
+        return 0
+    if (files := _sent(revs)) is None:
+        print("left_outside: git could not say which files the commits to be sent touch, so nothing says none of "
+              "them was left outside", file=sys.stderr)
+        return 1
+    for name in HOOK_VARIABLES:
+        os.environ.pop(name, None)
+    listed = [(path, found) for path in files if (found := entry(path)) is not None]
+    for path, found in listed:
+        print(f"left_outside: {path}, which the commits to be sent touch, was left outside the folder it belongs to: "
+              f"{remedy(found)}; and take what holds it out of those commits", file=sys.stderr)
+    return 1 if listed else 0
+
+
 def _clear(path: str) -> int:
     import importlib.util
     spec = importlib.util.spec_from_file_location("area_guard", Path(__file__).with_name("area-guard.py"))
@@ -221,6 +263,8 @@ def main(argv: list[str]) -> int:
             print(f"left_outside: {path} was left outside the folder it belongs to: {remedy(found)}",
                   file=sys.stderr)
         return 1 if listed else 0
+    if len(argv) >= 2 and argv[0] == "--check-sent":
+        return _check_sent(argv[1:])
     if len(argv) == 2 and argv[0] == "--clear":
         return _clear(argv[1])
     print(USAGE, file=sys.stderr)

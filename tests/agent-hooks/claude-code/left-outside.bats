@@ -163,3 +163,91 @@ records() { find "${AREA_GUARD_STATE}/left-outside" -name '*.json' | wc -l | tr 
     run hook_entry "${HOOK}" <<< "${event}"
     denied
 }
+
+# commits <message> — commit everything in the repository this is run in.
+commits() {
+    git add -A
+    git -c user.email="${ALLOWED_EMAIL}" -c user.name=t commit -qm "$1"
+}
+# sends [branch...] — pre-push, for a push of HEAD to each branch (one, `feat`, when none is named) on the public remote.
+sends() {
+    local head branch lines=()
+    head="$(git rev-parse HEAD)"
+    for branch in "${@:-feat}"; do
+        lines+=("refs/heads/${branch} ${head} refs/heads/${branch} ${ZERO_SHA}")
+    done
+    run_pre_push_to "${OTHER_URL}" "${lines[@]}"
+}
+# held_from_push <path> — the last push was refused for that listed file.
+held_from_push() {
+    [ "${status}" -ne 0 ] \
+        && [[ "${output}" == *"left_outside: $1, which the commits to be sent touch, was left outside"* ]] \
+        || { echo "status=${status} output=${output}"; return 1; }
+}
+
+@test "left-outside: pre-push refuses what was written and committed in one call of a marked session" {
+    read_in "${ACME}/received/notes.md"
+    began
+    printf '%s\n' "${PARAPHRASE}" > "${PUBLIC}/memo.txt"
+    cd "${PUBLIC}"
+    commits add
+    after toolu_1 Bash "${PUBLIC}"
+    listed "${PUBLIC}/memo.txt"
+    sends
+    held_from_push "${PUBLIC}/memo.txt"
+}
+
+@test "left-outside: pre-push refuses commits that touch a listed file, of one ref or several, in an exempt repository too" {
+    cd "${PUBLIC}"
+    printf 'b\n' > b.md
+    commits b
+    printf 'a\n' > a.md
+    note "${PUBLIC}/a.md"
+    sends
+    [ "${status}" -eq 0 ] || { echo "${output}"; return 1; }
+    commits a
+    sends
+    held_from_push "${PUBLIC}/a.md"
+    [[ "${output}" != *"b.md"* ]]
+    sends feat other
+    held_from_push "${PUBLIC}/a.md"
+    git config guard.scope exempt
+    sends
+    held_from_push "${PUBLIC}/a.md"
+}
+
+@test "left-outside: pre-push sees a listed file that only a merge commit brought in" {
+    cd "${PUBLIC}"
+    printf 'base\n' > base.md
+    commits base
+    git checkout -q -b side
+    printf 'side\n' > side.md
+    commits side
+    git checkout -q -
+    printf 'main\n' > main.md
+    commits main
+    git update-ref refs/remotes/origin/main HEAD
+    git update-ref refs/remotes/origin/side side
+    git merge -q --no-commit side
+    printf 'a\n' > a.md
+    note "${PUBLIC}/a.md"
+    commits merge
+    sends
+    held_from_push "${PUBLIC}/a.md"
+}
+
+@test "left-outside: pre-push from a linked worktree, with the GIT_DIR git gives its hook, reads each file where it lies" {
+    cd "${PUBLIC}"
+    printf 'plain\n' > a.md
+    commits base
+    git worktree add -q "${H}/repos/tree" -b linked
+    cd "${H}/repos/tree"
+    mkdir sub
+    printf 'left here\n' > sub/a.md
+    note "${H}/repos/tree/sub/a.md"
+    commits sub
+    # the file is changed again and not committed: it is still not what git holds
+    printf 'plain\n' > sub/a.md
+    GIT_DIR="$(git rev-parse --absolute-git-dir)" sends
+    held_from_push "${H}/repos/tree/sub/a.md"
+}
