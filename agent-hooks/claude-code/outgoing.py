@@ -2673,7 +2673,9 @@ def check(tool: str, args: dict, cwd: str, send_scan: Path,
             why = unlisted(looked_up(send, tool, args))
             return why or (GoesUntold(f"outgoing: not sent to {name}: {unknown}") if unknown and gated is not None else None)
         if where == judged.BLOCK and name.startswith("local:"):
-            return scanned(name, "")     # closed whatever goes there, so what cannot be told of it is not what is said
+            # closed whatever goes there, so what cannot be told of it is not what is said
+            closed = scanned(name, "")
+            return closed and f"outgoing: not sent to {name}: {closed.removeprefix('outgoing: ')}"
         ordered = None
         if needs_order and not reading and not order_module().is_draft(tool):
             if tool == "Bash" and (unreadable or not written_in(payload, typed.get("command") or "")):
