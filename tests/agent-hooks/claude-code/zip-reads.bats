@@ -206,6 +206,8 @@ each_code() {
         $'import operator, pathlib\ndef run(k):\n    return sorted([pathlib.Path("out.txt")], key=k)\nks = [operator.methodcaller("unlink")]\nlist(map(run, ks))' \
         $'def put(p):\n    open(p, "w")\ndef run(k):\n    return sorted(["out.txt"], key=k)\ndef go(fs=[put]):\n    list(map(run, fs))\ngo()\ngo(["a"])' \
         $'def put(p):\n    open(p, "w")\ndef run(k):\n    return sorted(["out.txt"], key=k)\ndef range(x):\n    return [put]\nlist(map(run, range(1)))' \
+        $'import operator, pathlib\nk = operator.methodcaller("touch")\ndef run(p):\n    return sorted([pathlib.Path(p)], key=k)\nlist(map(run, ["out.txt"]))' \
+        $'import functools, operator, pathlib\nk = operator.methodcaller("unlink")\ndef run(p):\n    return functools.reduce(k, [pathlib.Path(p), 0])\nlist(map(run, ["out.txt"]))' \
         $'def put(p):\n    return len(open(p, "w").read())\nprint(list(map(put, ["out.txt"])))' \
         $'def same(p):\n    return p\nfor p in map(same, ["out.txt"]):\n    open(p, "w")' \
         $'def where(p):\n    return "out.txt"\nopen(list(map(where, [1]))[0], "w")' \

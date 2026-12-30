@@ -1736,12 +1736,18 @@ class _Reader:
     def _runs_reading_function(self, call: ast.Call) -> bool:
         """Whether `call` is APPLIERS handed a function of the code and data to run it on (_is_data), where the
         function, the only one of its name, is one `return` of calls that only read, keep nothing and are handed no
-        function. What it is run on is only read, and what is made of the result is traced to it as before."""
+        function. What it is run on is only read, and what is made of the result is traced to it as before. Run on
+        anything but what an archive lists, its body also names nothing of the code that it could call
+        (_names_what_it_could_call)."""
         if self._dotted(call.func) not in APPLIERS or len(call.args) != 2 or call.keywords:
             return False
         function, values = self._function(call.args[0]), call.args[1]
         if function is None or function.decorator_list or self._counts.get(function.name) != 1 \
                 or not self._is_data(values, frozenset()):
+            return False
+        lists_members = isinstance(values, ast.Call) and isinstance(values.func, ast.Attribute) \
+            and values.func.attr in MEMBER_LISTINGS
+        if not lists_members and self._names_what_it_could_call(function):
             return False
         body = function.body
         if ast.get_docstring(function) is not None:
@@ -1763,6 +1769,18 @@ class _Reader:
             or isinstance(node, ast.Name) and isinstance(node.ctx, ast.Load)
             and (node.id in self._functions or node.id in self._classes))
             for node in self._nodes)
+
+    def _names_what_it_could_call(self, function: ast.FunctionDef | ast.AsyncFunctionDef) -> bool:
+        """Whether the body of `function` reads a name the code binds other than a parameter, a name of its own, an
+        imported module or the object of an attribute (`z.read(n)`): a value made elsewhere that a pure call may run
+        (`sorted(paths, key=k)`, where `k` came from `operator.methodcaller`)."""
+        nodes = [node for statement in function.body for node in ast.walk(statement)]
+        own = {each.arg for each in (*function.args.posonlyargs, *function.args.args)}
+        own |= {node.id for node in nodes if isinstance(node, ast.Name) and isinstance(node.ctx, ast.Store)}
+        held = {id(node.value) for node in nodes if isinstance(node, ast.Attribute)}
+        return any(isinstance(node, ast.Name) and isinstance(node.ctx, ast.Load) and id(node) not in held
+                   and node.id not in own and node.id not in self._modules and self._counts.get(node.id)
+                   for node in nodes)
 
     def _is_data(self, node: ast.AST, met: frozenset[str]) -> bool:
         """Whether `node` shows that it holds nothing that may be called, which a function run on it could call
