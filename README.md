@@ -1349,7 +1349,9 @@ step earlier, before each tool call, from the same `areas.txt`:
   redirection, `tee`, `touch`, `truncate`, the destination of `cp` / `mv` /
   `install` / `ln`, `sed -i`, `dd of=`, the archive `tar` makes, adds to or changes (`-c`, `-r`, `-u`, `-A`,
   `--delete`, with or without a dash: `cf`, `czf`; its `-f` / `--file`) and the one `zip` names first (every call of
-  it but `-T` and `-sf`), the folder `tar -x` and `unzip` open an archive into (`tar -t` reads, and so does `unzip`
+  it but `-sf`, and `-T` on an archive named alone with no option that writes it: `-f`, `-u`, `-z`, `-@`, `--out` and
+  any option the table does not list beside the test make it a write; options run together are read letter by
+  letter, so that the value in `zip -rP word a.zip` is no archive), the folder `tar -x` and `unzip` open an archive into (`tar -t` reads, and so does `unzip`
   with an option that only lists, tests or prints: `-l`, `-v`, `-t`, `-p`, `-c`, `-z`, `-Z` with its `-Z1` and `-Z2`;
   a letter in the value of `-d` or `-P` written in the same word is no such option), the file an option names as output: `--output`,
   `--output-file`, `--log-file` and the like for any program, and the short ones of a
@@ -1436,7 +1438,9 @@ step earlier, before each tool call, from the same `areas.txt`:
   `for i in z.infolist()`, `i = z.getinfo(n)`). The `.open` of a name is a zip's, which takes a member's name and
   then its mode, where every value the name may hold is a zip made in the code, also as a parameter of a function
   that is only called, with that argument shown by every call. `map` or `filter` of a function that is one `return`
-  of calls that only read, run on `.namelist()` or `.infolist()`, writes nothing. Python that does not parse, that hands on other than by calling it a
+  of calls that only read, run on values shown to be data (what an archive lists, texts and numbers written out,
+  `range`, `os.listdir`, `glob`, `.splitlines()` and the like), writes nothing, and nor does reading XML out of a text (`xml.etree.ElementTree.fromstring`, `XML`, `fromstringlist`,
+  `xml.dom.minidom.parseString`). Python that does not parse, that hands on other than by calling it a
   function the guard does not know, or a method of a value that is neither
   pure nor data (`key=shutil.copy`, `starmap(shutil.copy, …)`,
   `key=p.write_text`), and every other interpreter's code (`node -e`, `ruby -e`), counts
