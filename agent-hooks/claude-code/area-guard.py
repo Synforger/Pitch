@@ -8504,12 +8504,27 @@ def spells_send(line: str, depth: int = 0) -> bool:
     return spells_call(line, is_send, depth)
 
 
+def fed_to(line: str, words: tuple[str, ...]) -> tuple[list[str], list[str]]:
+    """(the texts, the files) the line feeds the standard input of the call `words`: the heredocs of its program, its
+    here-string and the file `<` names."""
+    bare, bodies = split_heredocs(line)
+    texts = [body for program, body in bodies if program == os.path.basename(words[0])]
+    files: list[str] = []
+    for step, redirects, here_string, _ in read_steps(bare, written=line):
+        if tuple(program_words(step)[0]) == words:
+            texts += [here_string] if here_string else []
+            files += [target for operator, target in redirects if operator == "<"]
+    return texts, files
+
+
 def container_send(words: tuple[str, ...], here: str, line: str) -> bool:
     """Whether a call that runs in a container, made in the folder `here` by `line`, runs a send there: the command
     after the image of a `docker run`, `exec` or `compose run` (or podman's), the command of a service a compose call
-    starts (compose_files). Where an option the table does not know leaves the image's place unknown, a send spelled
-    anywhere in the call is one (skip_variables.SENDING)."""
+    starts (compose_files), or a RUN line of the Dockerfile a build reads (dockerfile_runs). Where an option the table
+    does not know leaves the image's place unknown, a send spelled anywhere in the call is one
+    (skip_variables.SENDING)."""
     import compose_files
+    import dockerfile_runs
 
     found = container_commands.inside(words)
     if found is not None:
@@ -8518,7 +8533,10 @@ def container_send(words: tuple[str, ...], here: str, line: str) -> bool:
                 return True
         elif found.words and spells_send(shlex.join(found.words)):
             return True
-    return any(spells_send(text) for text in compose_files.command_lines(words, here, line))
+    written = compose_files.command_lines(words, here, line)
+    if container_commands.build_call(words):
+        written += dockerfile_runs.command_lines(words, here, *fed_to(line, words))
+    return any(spells_send(text) for text in written)
 
 
 def made_or_contained_send(command: str, cwd: str, areas, depth: int, outermost: tuple[str, str],

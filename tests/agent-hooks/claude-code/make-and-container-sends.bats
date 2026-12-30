@@ -337,3 +337,82 @@ compose_filled() {
         passed || { echo "refused: ${command}: ${output}"; return 1; }
     done
 }
+
+# dockerfiles — a Dockerfile per way a RUN line spells a send, in `build`, and one that sends nothing, in `plain`.
+dockerfiles() {
+    mkdir -p "${PERSONAL}/build" "${PERSONAL}/plain" "${PERSONAL}/pod"
+    cat > "${PERSONAL}/build/Dockerfile" <<'DOCKERFILE'
+# syntax=docker/dockerfile:1
+FROM alpine AS base
+RUN apk add git
+RUN cd /w && \
+    # a comment inside the line
+    git push origin main
+DOCKERFILE
+    printf 'FROM alpine\nRUN ["git", "commit", "-m", "x"]\n' > "${PERSONAL}/build/exec.Dockerfile"
+    printf 'FROM alpine\nrun --mount=type=cache,target=/c --network=host git push\n' > "${PERSONAL}/build/flags.Dockerfile"
+    printf 'FROM alpine\nRUN <<EOF\nset -e\ngit push\nEOF\n' > "${PERSONAL}/build/heredoc.Dockerfile"
+    printf 'FROM alpine\nRUN bash <<-"END"\n\tgit push\n\tEND\n' > "${PERSONAL}/build/fed.Dockerfile"
+    printf 'FROM alpine\nRUN git push\n' > "${PERSONAL}/pod/Containerfile"
+    cat > "${PERSONAL}/build/stages.Dockerfile" <<'DOCKERFILE'
+FROM alpine AS sends
+RUN git push
+FROM alpine AS dev
+RUN echo dev
+FROM sends AS release
+RUN echo release
+FROM alpine AS copies
+COPY --from=sends /a /a
+FROM alpine
+RUN echo last
+DOCKERFILE
+    cat > "${PERSONAL}/plain/Dockerfile" <<'DOCKERFILE'
+FROM alpine
+ENV NOTE="git push"
+RUN git clone https://example.com/x.git && echo git push
+# RUN git push
+COPY <<EOF /notes
+git push
+EOF
+RUN cat <<EOF > /help
+git push
+EOF
+CMD git push
+ENTRYPOINT ["git", "push"]
+DOCKERFILE
+}
+
+@test "build: a send on a RUN line of the Dockerfile is refused" {
+    dockerfiles
+    local command
+    for command in "docker build build" "docker build -t x -f build/exec.Dockerfile ." \
+                   "docker buildx build --file=build/flags.Dockerfile ." "docker image build -f build/heredoc.Dockerfile ." \
+                   "DOCKER_BUILDKIT=1 docker build -f build/fed.Dockerfile ." "podman build pod" \
+                   "docker build --target release -f build/stages.Dockerfile ." \
+                   "docker build --target=copies -f build/stages.Dockerfile ."; do
+        bash_in "${PERSONAL}" "${command}"
+        denied "git hooks do not reach" || { echo "not refused: ${command}"; return 1; }
+    done
+}
+
+@test "build: a Dockerfile the line feeds on standard input is read" {
+    dockerfiles
+    local command
+    for command in "docker build - < build/Dockerfile" "docker build -t x -f - . < build/exec.Dockerfile" \
+                   $'docker build -f - . <<EOF\nFROM alpine\nRUN git push\nEOF' $'podman build - <<< "FROM alpine\nRUN git push"'; do
+        bash_in "${PERSONAL}" "${command}"
+        denied "git hooks do not reach" || { echo "not refused: ${command}"; return 1; }
+    done
+}
+
+@test "build: a Dockerfile with no send on a line that runs passes, and a stage that is not built" {
+    dockerfiles
+    local command
+    for command in "docker build plain" "docker build ." "docker build --target dev -f build/stages.Dockerfile ." \
+                   "docker build -f build/stages.Dockerfile ." "docker build https://example.com/x.git" \
+                   "docker build -f missing.Dockerfile ." "cat build/Dockerfile" \
+                   $'docker build - <<EOF\nFROM alpine\nRUN git clone x\nEOF'; do
+        bash_in "${PERSONAL}" "${command}"
+        passed || { echo "refused: ${command}: ${output}"; return 1; }
+    done
+}

@@ -1,6 +1,6 @@
 """What the words of a `docker` call (podman and docker-compose too) say it runs in a container, for the entry guard
 (`area-guard.py`, bypass): the words after the image, the container or the service of a `run` or `exec`, and what a call
-that starts compose services says of the files to read (compose_files.py).
+that starts compose services or builds an image says of the files to read (compose_files.py, dockerfile_runs.py).
 
 Judgement of the words of one call: it reads no file and asks no one. Where the image stands is told from the program
 table (programs/docker.toml: the options that take a value and the ones that take none), so a word that is the value
@@ -36,6 +36,14 @@ class ComposeCall(NamedTuple):
     operands: tuple[str, ...]           # the services named; of `run`, the service and then its command
     entrypoint: tuple[str, ...] | None  # what `--entrypoint` names, None where it is not given
     no_dependencies: bool
+
+
+class BuildCall(NamedTuple):
+    """A call that builds an image from a Dockerfile."""
+
+    dockerfile: str     # what `-f` names, or ""
+    context: str
+    target: str
 
 
 def programs() -> frozenset[str]:
@@ -80,9 +88,10 @@ class _Subcommand(NamedTuple):
 
 
 def _subcommand(words: Sequence[str]) -> _Subcommand | None:
-    """The first word that is no option and no word of `groups` (`container`, `compose`), or None when there is none."""
+    """The first word that is no option and no word of `groups` (`container`, `compose`) or `build_groups` (`buildx`), or
+    None when there is none."""
     valued, flags = _table("global_options_with_value"), _table("global_flag_options")
-    groups = _table("groups")
+    groups = _table("groups") | _table("build_groups")
     known, at, passed = True, 1, []
     while at < len(words) and words[at] != "--":
         if _is_option(words[at]):
@@ -120,7 +129,8 @@ def inside(words: Sequence[str]) -> Inside | None:
     if not words or os.path.basename(words[0]) not in programs():
         return None
     subcommand = _subcommand(words)
-    if subcommand is None or words[subcommand.at] not in _table("subcommands"):
+    if subcommand is None or words[subcommand.at] not in _table("subcommands") \
+            or subcommand.groups & _table("build_groups"):
         return None
     at, known = subcommand.at, subcommand.known
     takes_image = words[at] in _table("image_subcommands") and not _is_compose(words, subcommand)
@@ -200,6 +210,28 @@ def compose_call(words: Sequence[str]) -> ComposeCall | None:
     directory = said("project_directory_options")
     return ComposeCall(name, said("compose_file_options"), directory[-1] if directory else "", said("env_file_options"),
                        said("profile_options"), tuple(operands), entrypoint, no_dependencies)
+
+
+def build_call(words: Sequence[str]) -> BuildCall | None:
+    """The build the call `words` (its program first) asks for, else None."""
+    if not words or os.path.basename(words[0]) not in programs():
+        return None
+    subcommand = _subcommand(words)
+    if subcommand is None or _is_compose(words, subcommand) or words[subcommand.at] not in _table("build_subcommands"):
+        return None
+    valued = _table("build_options_with_value")
+    dockerfile = target = context = ""
+    at = subcommand.at + 1
+    while at < len(words):
+        if _is_option(words[at]):
+            option, value = _given(words, at, valued)
+            dockerfile = value if option in _table("build_file_options") else dockerfile
+            target = value if option in _table("target_options") else target
+            at, _ = _skip_option(words, at, valued, frozenset())
+        else:
+            context = words[at]     # the last word that is no option, past the value of one the table does not know
+            at += 1
+    return BuildCall(dockerfile, context, target) if context else None
 
 
 def _split(text: str) -> list[str]:

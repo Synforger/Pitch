@@ -61,6 +61,11 @@ project_directory_options = ["--project-directory"]  # its folder,
 env_file_options = ["--env-file"]  # the file its variables are read from,
 profile_options = ["--profile"]   # a profile whose services start too,
 no_dependency_options = ["--no-deps"]  # and leave out the services another depends on
+build_groups = ["buildx"]         # `container = true`: words that may stand before a subcommand that builds an image
+build_subcommands = ["build"]     # from a Dockerfile (dockerfile_runs.py), its options that take the next word,
+build_options_with_value = ["-f"]
+build_file_options = ["-f"]       # those that name the Dockerfile,
+target_options = ["--target"]     # and the stage the build ends at
 words_taken = 1                   # `form = "leading"`: the words that stand before the command
 verb = "exec"                     # `form = "leading"`: the word before them
 in_this_shell = true              # what it runs, it runs in this shell (`exec`, `eval`, `source`)

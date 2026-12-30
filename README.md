@@ -1672,7 +1672,10 @@ step earlier, before each tool call, from the same `areas.txt`:
   `environment` and `env_file` are not read, as no value that `docker run -e` or `--env-file` gives a container is. A
   file that is missing, larger than 256 KiB or written in a form the reader does not know (a tag such as `!reset`, an
   alias of an alias, a `\u` escape) passes as before. Not read: `COMPOSE_FILE`, and what `build`, `healthcheck` and
-  `post_start` of a service run.
+  `post_start` of a service run. A `docker build` (buildx's and podman's too) is read from its Dockerfile (`-f`, else
+  `Dockerfile` or `Containerfile` of the context), or from what the line feeds it on standard input (a heredoc, a
+  here-string, `<`): the `RUN` lines of the stages it builds. Not read: a context that is an address, a Dockerfile with
+  an `escape` directive, the values of `ENV` and `ARG`, what a pipe feeds, and `docker compose build`.
 - On every machine, an agent's call that changes how the operator signs in is refused, and no yes of
   the operator's opens it (*A change an agent does not make*), as with switching the guards: a
   password, a PIN, a key, a token or a login (`credentials.py`). That is the machine's
