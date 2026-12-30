@@ -1956,7 +1956,9 @@ step earlier, before each tool call, from the same `areas.txt`:
   clone or a worktree of it (a path, a `file://` URL, or a remote whose URL is one) is refused whatever ref it
   writes. Every other ref is made and removed (`branch <name>`, `branch -D <merged branch>`,
   `tag <name> <commit>`, `tag -d`, `update-ref` on another ref, `fetch origin pull/5/head:refs/remotes/pr/5`),
-  and `push`, `worktree add -b` / `remove`, `gc`, `prune`, `repack`, `notes`, `reflog` and `maintenance run`
+  and `push`, `worktree add -b` / `remove`, `gc`, `prune`, `repack`, `notes`, `reflog`, `maintenance run` and
+  `merge-tree` (it adds at most objects; one given a strategy option, `-X`, which may run a filter of the
+  repository's settings, is refused)
   pass, as do the shape `guard-update.sh` takes (a fetch, `checkout [-q] -B develop origin/develop`, a
   fast-forward or reset to `origin/develop`) and every read (`status`, `log`, `diff`, `show`, `rev-parse`,
   `ls-files`, `ls-remote`, `for-each-ref`, `config --get`, `config get`, `config list`, `branch --list`).

@@ -184,6 +184,29 @@ refused_as_clone() { denied && [[ "${output}" == *"written only by the guard's o
     done
 }
 
+@test "guard clone: a merge-tree passes in the clone and in a worktree of it, but with a strategy option or a setting" {
+    local c
+    for c in "git -C ${G} merge-tree develop origin/develop develop" "git -C ${G} merge-tree --write-tree develop HEAD" \
+             "git -C ${G} merge-tree --name-only --merge-base=develop develop HEAD" \
+             "cd ${WT} && git merge-tree --write-tree develop feature" \
+             "git -C ${WT} merge-tree develop feature develop"; do
+        bash_in "${H}" "${c}"
+        passed || { echo "refused: ${c}: ${output}"; return 1; }
+    done
+    # a strategy option may run the clean and smudge filters (`renormalize`), in any spelling git takes; a setting
+    # given for the call may name a merge driver; a merge and a read-tree change the tree and the index as before
+    for c in "git -C ${G} merge-tree -X renormalize develop HEAD" "git -C ${G} merge-tree -Xrenormalize develop HEAD" \
+             "git -C ${G} merge-tree -zXrenormalize develop HEAD" \
+             "git -C ${G} merge-tree --strategy-option=renormalize develop HEAD" \
+             "git -C ${G} merge-tree --strat renormalize develop HEAD" \
+             "git -C ${WT} merge-tree --write-tree -X renormalize develop feature" \
+             "git -C ${G} -c merge.default=x -c merge.x.driver=sh merge-tree develop HEAD" \
+             "git -C ${G} merge develop" "git -C ${G} read-tree HEAD"; do
+        bash_in "${H}" "${c}"
+        refused_as_clone || { echo "not refused as the clone's: ${c}: ${output}"; return 1; }
+    done
+}
+
 @test "guard clone: an archive of the clone goes to standard output or to a file outside it, not into it" {
     local c
     for c in "git -C ${G} archive HEAD | tar -x -C ${H}/repos" "git -C ${G} archive HEAD > ${H}/out.tar" \

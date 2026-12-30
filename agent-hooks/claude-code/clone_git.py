@@ -34,8 +34,12 @@ GIT_READS = frozenset({
     "diff-index", "diff-files", "show-branch", "show-index", "get-tar-commit-id", "patch-id"})
 #: Subcommands that write, but nothing the deployment reads: what they send away, objects and their packs, the
 #: notes and the reflogs. `maintenance` passes only as `maintenance run` (its other words register settings).
+#: `merge-tree` adds at most the objects of the merge it reports (but see STRATEGY_OPTION).
 GIT_WRITES_ELSEWHERE = frozenset({"push", "gc", "prune", "notes", "reflog", "pack-refs", "repack", "prune-packed",
-                                  "commit-graph", "multi-pack-index"})
+                                  "commit-graph", "multi-pack-index", "merge-tree"})
+#: The long name of the option of `merge-tree` that may run a program: `-X renormalize` runs the clean and smudge
+#: filters. git takes it shortened (`--strat`) as well.
+STRATEGY_OPTION = "--strategy-option"
 #: What a subcommand of git changes in the working tree, the index and HEAD it runs with, whatever its words.
 GIT_CHANGES_TREE = frozenset({
     "checkout", "switch", "restore", "reset", "clean", "commit", "merge", "rebase", "cherry-pick", "revert", "am",
@@ -120,7 +124,8 @@ def clone_git_change(sub: str, rest: tuple[str, ...], *, worktree: bool = False,
     that writes) or the remotes. The deployment's own steps (deploys) pass. In a worktree, its own working tree,
     index and HEAD are its own to change; a checkout that makes or resets a branch of DEPLOYED_REFS, or takes the
     branch another worktree has out, is still refused. Any other ref may be made and removed (`branch x`,
-    `branch -D x`, `tag t`, a fetch into `refs/remotes/pr/5`), GIT_READS read and GIT_WRITES_ELSEWHERE pass. A
+    `branch -D x`, `tag t`, a fetch into `refs/remotes/pr/5`), GIT_READS read and GIT_WRITES_ELSEWHERE pass, a
+    `merge-tree` with a strategy option excepted. A
     subcommand in no table changes what the guard does not know (UNKNOWN_CHANGE), and with `configured` (a
     setting given for the call: `-c`, `--config-env`) any but GIT_READS may change what its words do not say.
     `lands_outside` says of the file `git archive -o` names that it lies outside the clone."""
@@ -131,6 +136,8 @@ def clone_git_change(sub: str, rest: tuple[str, ...], *, worktree: bool = False,
         return None
     if configured:
         return "what a setting given for this call (-c, --config-env) makes it do"
+    if sub == "merge-tree" and gives_strategy_option(rest):
+        return "what a program its strategy option (-X) may run does"
     if not worktree and deploys(sub, rest):
         return None
     if sub in GIT_WRITES_ELSEWHERE or (sub == "maintenance" and words[:1] == ["run"]):
@@ -175,6 +182,19 @@ def clone_git_change(sub: str, rest: tuple[str, ...], *, worktree: bool = False,
     if sub in ("update-ref", "symbolic-ref"):
         return named_ref_change(sub, rest, deployed)
     return UNKNOWN_CHANGE
+
+
+def gives_strategy_option(rest: tuple[str, ...]) -> bool:
+    """Whether the words of a `git merge-tree` give it a strategy option: `-X`, in a cluster of letters too, or
+    STRATEGY_OPTION, whole or shortened."""
+    for word in rest:
+        name = word.partition("=")[0]
+        if name.startswith("--"):
+            if len(name) > 2 and STRATEGY_OPTION.startswith(name):
+                return True
+        elif name.startswith("-") and "X" in word:
+            return True
+    return False
 
 
 def deploys(sub: str, rest: tuple[str, ...]) -> bool:
