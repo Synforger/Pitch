@@ -33,6 +33,24 @@ push_of() {
     done
 }
 
+@test "pre-commit and pre-push: an integer constant in hexadecimal is committed and pushed" {
+    mk_repo synforger
+    echo base > base.txt
+    git add base.txt
+    commit_bypassing_hooks "base"
+    base="$(git rev-parse HEAD)"
+    mk_constant
+    printf '%s\n' "${CONSTANT_LINE}" > hash.cpp
+    git add hash.cpp
+    run_pre_commit
+    [ "$status" -eq 0 ]
+    [[ "${output}" != *"secret"* ]]
+    commit_bypassing_hooks "hash"
+    push_of "${base}"
+    [ "$status" -eq 0 ]
+    [[ "${output}" != *"secret"* ]]
+}
+
 @test "pre-commit: what the repository holds turns nothing off" {
     mk_repo synforger
     printf '*.dat binary\n*.dat -diff\n' > .gitattributes

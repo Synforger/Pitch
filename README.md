@@ -1046,6 +1046,10 @@ Not looked through, or not found:
   whose text cannot be taken out (a compressed or binary file, such as a `.p12` keystore).
 - Commit messages, tag texts and branch names: only the lines a commit adds are read by the key rules.
 - A key of no known shape, such as a short password, and one encoded or split up on purpose.
+- A number written as code writes an integer: `0x`, 16 hexadecimal digits at the most (what 64 bits hold)
+  and nothing behind them but the suffix of an integer type (`U`, `L`, `ULL`, `n`, `u64`, `_u64` and the
+  like). A hash or a generator sets published constants to variables it calls keys. A secret of this shape
+  passes too. A longer number is told, and so is one with a quote ahead of it.
 
 A key written into code that a command runs, or into a URL it reads, is stopped like any other.
 

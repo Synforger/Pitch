@@ -123,6 +123,55 @@ feature_names() {
     done
 }
 
+@test "secret-scan: an integer constant in hexadecimal, 16 digits at the most, is no key" {
+    local name=key suffix digits="cbf2""9ce4""8422""2325"
+    mk_constant
+    printf '%s\n' "${CONSTANT_LINE}" > constants.cpp
+    for suffix in ULL ull UL LU uLL LLU llu u64 _u64 _usize i64; do
+        printf 'std::uint64_t %s = 0x%s%s;\n' "${name}" "${digits}" "${suffix}" >> constants.cpp
+    done
+    for count in 8 15 16; do
+        mk_hex "${count}"
+        printf 'std::uint64_t %s = 0x%sULL;\nstd::uint64_t %s = 0X%sULL;\n' "${name}" "${HEX}" "${name}" "${HEX}" >> constants.cpp
+    done
+    printf "bash -c 'x; %s=0x%sULL'\n" "${name}" "${HEX}" >> constants.cpp
+    printf '%s = 0x%sULL, secret = 0x%sn;\n' "${name}" "${HEX}" "${digits}" >> constants.cpp
+    run python3 "${SCAN}" constants.cpp
+    [ "$status" -eq 0 ] || { echo "${output%% \[*}"; return 1; }
+    [ -z "${output}" ]
+}
+
+@test "secret-scan: a longer number, a quoted one and one that is more than a number are still told" {
+    local name=key line sixteen
+    mk_hex 16
+    sixteen="${HEX}"
+    mk_hex 17
+    for line in "${name} = 0x${HEX}ULL;" \
+        "${name} = \"0x${sixteen}ULL\";" "${name} = '0x${sixteen}ULL';" "${name} = \" 0x${sixteen}ULL\";" \
+        "${name} = \`0x${sixteen}ULL\`" "${name} = 0x${sixteen}ULLx;" "${name} = 0x${sixteen}ULL-1;" \
+        "${name} = Zm9vYmFyYmF6/0x${sixteen}" "${name} = Zm9vYmFyYmF6+0x${sixteen}" \
+        "${name} = Zm9vYmFyYmF6.0x${sixteen}" "${name} = ${sixteen}${sixteen}"; do
+        printf 'first\n%s\n' "${line}" > one.cpp
+        run python3 "${SCAN}" one.cpp
+        [ "$status" -eq 1 ] || { echo "not told: ${line}"; return 1; }
+        [[ "${output}" == one.cpp:2:\ * ]]
+    done
+}
+
+@test "secret-scan: a key beside an integer constant, or behind one that stands in its name, is told" {
+    local name=key plain
+    plain="$(python3 -c 'import random, string; print("".join(random.Random(4).sample(string.ascii_letters + string.digits, 40)))')"
+    mk_constant
+    mk_hex 16
+    printf '%s token = "%s"\n' "${CONSTANT_LINE}" "${FAKE_KEY}" > 1.cpp
+    printf '%s token = "%s"\n' "${CONSTANT_LINE}" "${plain}" > 2.cpp
+    printf 'secret 0x%s = "%s"\n' "${HEX}" "${plain}" > 3.cpp
+    printf '%s = 0x%sULL %s\n' "${name}" "${HEX}" "${FAKE_KEY}" > 4.cpp
+    run python3 "${SCAN}" 1.cpp 2.cpp 3.cpp 4.cpp
+    [ "$status" -eq 1 ]
+    for n in 1 2 3 4; do [[ "${output}" == *"${n}.cpp:1:"* ]] || { echo "not told: ${n}"; return 1; }; done
+}
+
 @test "secret-scan: a config, an ignore file, a comment and the environment of the folder turn nothing off" {
     printf '[extend]\nuseDefault = true\n[allowlist]\nregexes = [".*"]\npaths = [".*"]\n' > .gitleaks.toml
     printf 'token = "%s" # gitleaks:allow\n' "${FAKE_KEY}" > keys.txt
