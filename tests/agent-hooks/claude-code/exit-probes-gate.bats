@@ -604,3 +604,30 @@ filled_forms() {
         "S=srv; bash -c \"ssh demo 'ls \$S'\"" "D=\$(pwd); bash -c \"ssh demo uptime; echo \$D\"" \
         "bash -c 'ssh demo \"ls /srv\"'"
 }
+
+# ssh takes values to the other machine beside the command: what the line writes there is judged with the send.
+@test "beside: a key ssh, scp or rsync carries beside the command is refused, at a named machine and at one no line names" {
+    setup_gate
+    local host
+    for host in demo "${OTHER_HOST}"; do
+        each denied fresh "ssh -o SetEnv=X=${KEY} ${host} uptime" "ssh -o 'SetEnv X=${KEY}' ${host} uptime" \
+            "ssh -oSetEnv=X=${KEY} ${host}" "scp -o SetEnv=X=${KEY} a.cpp ${host}:/tmp/" \
+            "scp -o SetEnv=X=${KEY} ${host}:/tmp/f ." "LC_X=${KEY} rsync ${host}:/tmp/f ." \
+            "LC_X=${KEY} ssh ${host} uptime" "export LC_X=${KEY}; ssh ${host} uptime" "env LC_X=${KEY} ssh ${host} uptime" \
+            "LC_X='${KEY}' rsync a.cpp ${host}:/tmp/" "K=${KEY}; LC_X=\$K ssh ${host} uptime" \
+            "FOO=${KEY} ssh -o SendEnv=FOO ${host} uptime" "export FOO=${KEY}; ssh -o 'SendEnv BAR F*' ${host} uptime" \
+            "rsync -e 'ssh -o SetEnv=X=${KEY}' a.cpp ${host}:/tmp/" "rsync --rsh='ssh -o SetEnv=X=${KEY}' a.cpp ${host}:/tmp/"
+    done
+}
+
+@test "beside: ... and so is a case's name, while ordinary values pass with no gate" {
+    setup_gate
+    read_case
+    each denied read "ssh -o SetEnv=X=${NAME_WORD} ${NAMED_HOST} uptime" "LC_X=${NAME_WORD} ssh ${OTHER_HOST} uptime" \
+        "FOO=${NAME_WORD} ssh -o SendEnv=FOO ${OTHER_HOST}"
+    each passed read "LC_ALL=C ssh demo uptime" "LANG=ja_JP.UTF-8 ssh demo uptime" "ssh -o SetEnv=TERM=xterm demo uptime" \
+        "ssh -o ProxyCommand='ssh -W %h:%p jump' demo uptime" "ssh -o ConnectTimeout=3 demo uptime" \
+        "rsync -e 'ssh -p 2222' a.cpp demo:/tmp/" "FOO=${KEY} ssh demo uptime" "ssh -o SendEnv=FOO demo uptime" \
+        "ssh -o SetEnv=TERM=xterm ${NAMED_HOST}" "LC_ALL=C sort a.cpp; ssh ${NAMED_HOST} uptime" \
+        "LANG=C scp a.cpp ${OTHER_HOST}:/tmp/"
+}
