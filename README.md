@@ -3167,8 +3167,11 @@ tree around such folders is not walked after each call: the folders are kept in 
 through. A folder a call names is on the list at once. Any other new one is found by a
 look that runs on its own, every six hours or when a call names such a folder through a
 value the line does not show, and its files are told after the next call; where the whole
-tree is small, the look is made at every call. The walk after a call ends after 3 seconds
-whatever the lines say, and a note beside the call's result names the folders it left.
+tree is small, the look is made at every call. A word that only looks like such a folder
+(`grep handout`) asks for a look too, so the looks calls ask for stand apart by 20 times
+what the last one took. The walk after a call ends after 3 seconds whatever the lines
+say. A note beside the call's result names the folders it left, and the next call looks
+at them first, from the time they were left out (`unwalked_folders.py`).
 
 **`copies`** holds the file to the private documents and the identifier shapes
 too. The line's area is who the file is handed to: that area's text and that of

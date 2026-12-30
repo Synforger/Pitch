@@ -135,3 +135,87 @@ except TimeoutError:
 PY
     [ "${output}" = $'False\ncut' ]
 }
+
+@test "handed folders: a line whose folder name ends in a wildcard has a folder a call names listed at once" {
+    destinations 'file:~/org/*handout*/* @here copies' 'file:~/org/*渡す物*/* @here copies'
+    look
+    local name
+    for name in handout-0112 渡す物_案; do
+        mkdir -p "${BETA}/${name}"
+        printf '%s\n' "${ACME_TEXT}" > "${BETA}/${name}/a.md"
+        after_command "./build --out ${BETA}/${name}/a.md"
+        reported
+        [[ "${output}" == *"${name}/a.md"* ]]
+    done
+    [ "$(jq '.folders | length' "${LIST}")" -ge 5 ]
+}
+
+@test "handed folders: words that only look like such a folder start one look in a while, and none is forgotten" {
+    look
+    # the last look took 10 s, and began 60 s ago: the next one a call's words ask for is 200 s after it began
+    aged() { jq --arg ago "$1" '.took = 10 | .began = (now - ($ago | tonumber))' "${LIST}" > "${LIST}.new" && mv "${LIST}.new" "${LIST}"; }
+    aged 60
+    local before
+    before="$(jq .began "${LIST}")"
+    after_command "grep -rn handout notes.md"
+    after_command "echo handout"
+    sleep 1
+    [ "$(jq .began "${LIST}")" = "${before}" ]
+    # what was asked for then is made once the rest is over, though this call names no such folder
+    aged 201
+    before="$(jq .began "${LIST}")"
+    touch "${AREA_GUARD_STATE}/handed/folders.asked"
+    after_command "true"
+    local n
+    for n in $(seq 1 50); do [ "$(jq .began "${LIST}")" != "${before}" ] && break; sleep 0.1; done
+    [ "$(jq .began "${LIST}")" != "${before}" ]
+}
+
+@test "handed folders: what a walk cut off left is told after the next call, whichever folder it lies in" {
+    destinations 'file:~/one/* company copies' 'file:~/two/* company copies'
+    mkdir -p "${H}/one" "${H}/two"
+    printf 'built by %s\n' "${SENTINEL}" > "${H}/one/a.md"
+    printf 'built by %s\n' "${SENTINEL}" > "${H}/two/b.md"
+    GUARD_HANDED_WALK_S=0 after
+    [[ "${output}" == *"was cut off"* && "${output}" != *'"decision"'* ]]
+    # a call that began after the files were written still has them told
+    sleep 2
+    GUARD_CALL_SLACK_S=0 after 10
+    reported
+    [[ "${output}" == *"one/a.md"* && "${output}" == *"two/b.md"* ]]
+    after
+    passed
+}
+
+@test "handed folders: a folder too large to be walked in time goes last the next time" {
+    run python3 - "${GUARD_ROOT}/agent-hooks/claude-code" <<'PY'
+import sys
+from pathlib import Path
+sys.path.insert(0, sys.argv[1])
+from unwalked_folders import Left, in_order
+folders = [Path(name) for name in ("/a", "/b", "/c", "/d")]
+print(*in_order(folders, {Path("/a"): Left(1.0, True), Path("/c"): Left(1.0, False), Path("/d"): Left(1.0, False)}))
+PY
+    [ "${output}" = "/c /d /b /a" ]
+}
+
+@test "handed folders: many changed files in many listed folders are looked at in time" {
+    # As a chmod of a tree leaves them: changed in the call, their content old. Each file is held to the folders it is
+    # in, not to every folder listed (200 of them took 10 s).
+    destinations 'file:~/org/*handout/* company'
+    python3 - "${H}/org" <<'PY'
+import os, sys
+from pathlib import Path
+for i in range(200):
+    folder = Path(sys.argv[1], f"many{i}", "handout")
+    folder.mkdir(parents=True)
+    for j in range(12):
+        (folder / f"{j}.md").touch()
+        os.utime(folder / f"{j}.md", (1e9, 1e9))
+PY
+    look
+    SECONDS=0
+    after
+    passed
+    [ "${SECONDS}" -lt 5 ]
+}
