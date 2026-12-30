@@ -320,6 +320,43 @@ SH
     [ ! -e "${COPIES}/.partial-999999" ]
 }
 
+# kept_as <day> — make today's copy and set it aside as that day's.
+kept_as() {
+    copy_records
+    mv "${COPIES}/${TODAY}" "${COPIES}/$1"
+}
+
+@test "record copies: a record removed while its folder could not be read is counted against the day that last read it" {
+    local shut="${H}/.claude/projects/-work"
+    kept_as 2000-01-01
+    chmod 000 "${shut}"
+    kept_as 2000-01-02
+    kept_as 2000-01-03
+    chmod 700 "${shut}"
+    rm "${RECORD}"
+    copy_records
+    [ "${status}" -eq 1 ] || { echo "${output}"; return 1; }
+    [[ "${output}" == *"gone since 2000-01-03: 1 removed"* && "${output}" != *"NOT all"* ]] \
+        || { echo "${output}"; return 1; }
+    mv "${COPIES}/${TODAY}" "${COPIES}/2000-01-04"
+    copy_records
+    [ "${status}" -eq 0 ] || { echo "${output}"; return 1; }
+}
+
+@test "record copies: a folder that no kept day could read is named as not compared with" {
+    local shut="${H}/.claude/projects/-work"
+    chmod 000 "${shut}"
+    kept_as 2000-01-01
+    chmod 700 "${shut}"
+    copy_records
+    [ "${status}" -eq 1 ] || { echo "${output}"; return 1; }
+    [[ "${output}" == *"NOT all: 1 folders not compared, as no kept day read them: .claude/projects/-work/"* ]] \
+        || { echo "${output}"; return 1; }
+    mv "${COPIES}/${TODAY}" "${COPIES}/2000-01-02"
+    copy_records
+    [ "${status}" -eq 0 ] || { echo "${output}"; return 1; }
+}
+
 # --- a copy is the record it is -------------------------------------------------
 
 @test "record copies guarded: a session that may not read the client reads no copy of its record" {

@@ -16,7 +16,8 @@ younger someone removed it, and the run ends red. One found under another folder
 What cannot be read is left out and the rest goes on: a record or a folder of records that does not let itself be
 read, and an earlier day whose result.json cannot be read (the day before it is compared with). The line names
 them, the run ends red, and result.json keeps what was left out as `skipped`, so that such a record still counts
-as there on that day.
+as there on that day. Once a folder that could not be read is read again, what lies in it is compared with the
+newest kept day that read it; a folder no kept day read is named.
 
 One run copies at a time: the others say so and end 0 without waiting.
 """
@@ -184,19 +185,54 @@ def read_result(day: Path) -> dict | None:
     return result if well_formed else None
 
 
-def gone_since(earlier: tuple[Path, dict], now: tuple[Path, dict], home: Path) -> dict[str, int]:
+def shut_in(result: dict) -> list[tuple[str, str]]:
+    """The folders `result` says could not be read, as (the copied folder, the path in it)."""
+    return [(left["place"], left["name"]) for left in result.get("skipped", []) if is_folder(left["name"])]
+
+
+def lies_in(shut: list[tuple[str, str]], place: str, within: str) -> bool:
+    """Whether the path `within` the copied folder `place` is, or lies below, one of the folders of `shut`."""
+    return any(place == closed and within.startswith(folder) for closed, folder in shut)
+
+
+def last_read(compared: dict, older: list[Path], now: dict) -> tuple[dict[str, tuple[str, str, float]], list[str]]:
+    """For the folders that could not be read on the day compared with, and can be now: (the records the newest
+    of the `older` days that read each holds there, as `counted` gives them; the folders none of them read)."""
+    unknown = [(place, folder) for place, folder in shut_in(compared) if not lies_in(shut_in(now), place, folder)]
+    found: dict[str, tuple[str, str, float]] = {}
+    for day in reversed(older):
+        if not unknown:
+            break
+        if (result := read_result(day)) is None:
+            continue
+        shut, records_there = shut_in(result), counted(day, result)
+        still_unknown = []
+        for place, folder in unknown:
+            if place not in result["folders"] or lies_in(shut, place, folder) or not (day / place / folder).is_dir():
+                still_unknown.append((place, folder))
+                continue
+            for name, (there, within, written) in records_there.items():
+                if there == place and within.startswith(folder):
+                    found.setdefault(name, (there, within, written))
+            still_unknown += [(place, below) for closed, below in shut if closed == place and below.startswith(folder)]
+        unknown = still_unknown
+    return found, [f"{place}/{folder}" for place, folder in unknown]
+
+
+def gone_since(earlier: tuple[Path, dict], now: tuple[Path, dict], home: Path,
+               read_before: dict[str, tuple[str, str, float]]) -> dict[str, int]:
     """How the records of the day `earlier` that are not where they were went: `removed`, `aged` out, `moved`. A
-    day is given as (its folder, its result). Of a record below a folder that could not be read on the later day,
-    nothing is known."""
-    before, after = counted(*earlier), counted(*now)
-    shut = [(left["place"], left["name"]) for left in now[1].get("skipped", []) if is_folder(left["name"])]
+    day is given as (its folder, its result); `read_before` are records `earlier` could not read (`last_read`). Of a
+    record below a folder that could not be read on the later day, nothing is known."""
+    before, after = {**read_before, **counted(*earlier)}, counted(*now)
+    shut = shut_in(now[1])
     tally = {"removed": 0, "aged": 0, "moved": 0}
     moment = time.time()
     for name, (place, within, written) in before.items():
         if name in after:
             tally["moved"] += after[name][0] != place
             continue
-        if any(place == closed and within.startswith(folder) for closed, folder in shut):
+        if lies_in(shut, place, within):
             continue
         age_days = (moment - written) / SECONDS_PER_DAY
         tally["aged" if age_days >= cleanup_days(home, place) else "removed"] += 1
@@ -243,12 +279,13 @@ def copy_today(copies: Path, home: Path, today: str) -> tuple[int, str]:
         skipped += [left_out(place, source, name) for name in unread]
     count = len(counted(partial, {"folders": list(folders)}))
     result = {"folders": list(folders), "skipped": skipped}
-    status, gone, passed_over = 0, "no earlier copy to compare with", []
-    for day in reversed(earlier):
+    status, gone, passed_over, not_compared = 0, "no earlier copy to compare with", [], []
+    for at, day in reversed(list(enumerate(earlier))):
         if (before := read_result(day)) is None:
             passed_over.insert(0, day.name)
             continue
-        tally = gone_since((day, before), (partial, result), home)
+        read_before, not_compared = last_read(before, earlier[:at], result)
+        tally = gone_since((day, before), (partial, result), home, read_before)
         status = 1 if tally["removed"] else 0
         gone = (f"gone since {day.name}: {tally['removed']} removed, {tally['aged']} aged out "
                 f"(Claude Code's own cleanup), {tally['moved']} moved")
@@ -260,6 +297,8 @@ def copy_today(copies: Path, home: Path, today: str) -> tuple[int, str]:
         missed.append(f"{len(names)} left out as unreadable: {named(names)}")
     if passed_over:
         missed.append(f"{len(passed_over)} days passed over as their result cannot be read: {named(passed_over)}")
+    if not_compared:
+        missed.append(f"{len(not_compared)} folders not compared, as no kept day read them: {named(not_compared)}")
     if missed:
         status, line = 1, f"{line}; NOT all: {'; '.join(missed)}"
     (partial / RESULT_FILE).write_text(json.dumps({**result, "status": status, "line": line}), encoding="utf-8")
