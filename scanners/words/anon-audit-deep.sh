@@ -296,9 +296,17 @@ exit $failed;
 
 # A scan that failed has judged nothing: it prints this line, counted as one hit (= 空の出力を clean と読まない)
 SCAN_FAILED='the word scan failed: nothing was judged'
+# UNREAD_MARK is a file, made for a run that writes a record, that every scan which did not read all it was given
+# writes to: the scans run inside $( ), where a variable set would be lost.
+UNREAD_MARK=""
+mark_unread() { [ -z "${UNREAD_MARK}" ] || printf 'x' >> "${UNREAD_MARK}"; }
+scan_failed() {
+    mark_unread
+    printf '%s\n' "${SCAN_FAILED}"
+}
 scan_perl() {
     perl -CSD -MUnicode::Normalize -MEncode -e "${SCAN_PROGRAM}" "${SCAN_SHARE_LINES}" "${SCAN_PROCESSES}" 2>/dev/null | sort -u \
-        || printf '%s\n' "${SCAN_FAILED}"
+        || scan_failed
 }
 
 # scan_lines — like scan_perl, but prints each matching line whole. Sources that cannot be cut
@@ -306,7 +314,7 @@ scan_perl() {
 # carries a known word is still a new line.
 scan_lines() {
     perl -CSD -MUnicode::Normalize -MEncode -ne 'BEGIN { my $pat = NFKC(decode_utf8($ENV{ANON_PATTERN})); $re = qr{(?i)$pat} } my $n = NFKC($_); chomp $n; if ($n =~ /$re/) { print "$n\n" }' 2>/dev/null | sort -u \
-        || printf '%s\n' "${SCAN_FAILED}"
+        || scan_failed
 }
 # scan_untimed — what a source without a time cut reports: whole lines once known findings are in play.
 scan_untimed() {
@@ -362,6 +370,9 @@ known_header() {
 RECORD_TMP=""
 NEXT_TMP=""
 UNREACHED=0
+if [ -n "${NEXT}${RECORD}" ]; then
+    UNREAD_MARK="$(mktemp -t audit-unread.XXXXXX)" || exit 2
+fi
 if [ -n "${NEXT}" ]; then
     mkdir -p "$(dirname "${NEXT}")" || exit 2
     NEXT_TMP="$(mktemp -t audit-next.XXXXXX)" || exit 2
@@ -420,12 +431,17 @@ if [ -z "${RANGE}" ]; then
     printf '\n=== source 1/11: tracked files (= anon-scan.sh) ===\n' >&2
     known_tree="$( { [ -n "${KNOWN}" ] && sed -n 's/^tree //p' "${KNOWN}" | head -1; } || true)"
     scan_err="$(mktemp -t audit-scan.XXXXXX)" || exit 2
-    if scanned="$(bash "${SCRIPT_DIR}/anon-scan.sh" 2>"${scan_err}")"; then
+    # anon-scan.sh: 0 nothing found; 1 a word, or a file that could not be read; 2 the scan did not finish
+    scan_status=0
+    scanned="$(bash "${SCRIPT_DIR}/anon-scan.sh" 2>"${scan_err}")" || scan_status=$?
+    if [ "${scan_status}" -eq 0 ]; then
         log_ok "tracked files: clean"
-    elif [ -n "${known_tree}" ] && ! grep -q "NOT scanned" "${scan_err}" \
-            && [ -z "$(printf '%s\n' "${scanned}" | python3 "${SCRIPT_DIR}/_internal/known_tree.py" "${known_tree}")" ]; then
+    elif [ "${scan_status}" -eq 1 ] && [ -n "${known_tree}" ] && ! grep -q "NOT scanned" "${scan_err}" \
+            && left="$(printf '%s\n' "${scanned}" | python3 "${SCRIPT_DIR}/_internal/known_tree.py" "${known_tree}")" \
+            && [ -z "${left}" ]; then
         log_ok "tracked files: clean (every hit stood in the tree at ${known_tree:0:12})"
     else
+        if [ "${scan_status}" -ne 1 ] || grep -q "NOT scanned" "${scan_err}"; then mark_unread; fi
         log_fail "tracked files: leak found (run bash anon-scan.sh for details)"
         total=$((total + 1))
     fi
@@ -674,14 +690,27 @@ ${api_out}"
 fi
 
 printf '\n' >&2
-if [ -n "${RECORD_TMP}" ]; then
-    mv "${RECORD_TMP}" "${RECORD}" && log_ok "known findings recorded: ${RECORD}"
+# What a run did not read stays to be read: a word scan that did not read everything leaves both records as they
+# were, and a GitHub source that was not reached leaves the next one.
+unread=""
+if [ -n "${UNREAD_MARK}" ]; then
+    [ ! -s "${UNREAD_MARK}" ] || unread="the word scan did not read everything"
+    rm -f "${UNREAD_MARK}"
 fi
-if [ -n "${NEXT_TMP}" ] && [ "${UNREACHED}" -eq 0 ]; then
+if [ -n "${RECORD_TMP}" ]; then
+    if [ -z "${unread}" ]; then
+        mv "${RECORD_TMP}" "${RECORD}" && log_ok "known findings recorded: ${RECORD}"
+    else
+        rm -f "${RECORD_TMP}"
+        log_warn "${unread}: the known findings were not recorded"
+    fi
+fi
+if [ -n "${NEXT_TMP}" ] && [ "${UNREACHED}" -eq 0 ] && [ -z "${unread}" ]; then
     mv "${NEXT_TMP}" "${NEXT}" && log_ok "what this run looked at is known to the next: ${NEXT}"
 elif [ -n "${NEXT_TMP}" ]; then
     rm -f "${NEXT_TMP}"
-    log_warn "a GitHub source was not reached: the known findings stay as they were"
+    [ "${UNREACHED}" -eq 0 ] || log_warn "a GitHub source was not reached: the known findings stay as they were"
+    [ -z "${unread}" ] || log_warn "${unread}: the known findings stay as they were"
 fi
 if [ "${total}" -eq 0 ]; then
     if [ -n "${RANGE}" ]; then

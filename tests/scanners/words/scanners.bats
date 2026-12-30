@@ -1284,6 +1284,8 @@ audit_blob() {
     chmod +x "${BATS_TEST_TMPDIR}/bin/perl"
     local failed="branch names: 1 hit(s) = the word scan failed: nothing was judged"
     local next="${BATS_TEST_TMPDIR}/known/next.known"
+    audit --record-known "$(known_file)"                  # a record made by a run that read everything
+    [ "$status" -eq 0 ] || { echo "${output}"; return 1; }
     PATH="${BATS_TEST_TMPDIR}/bin:${PATH}"
     for flag in "--record-known $(known_file)" "--known $(known_file)" "--next-known ${next}"; do
         # shellcheck disable=SC2086 — a flag and its file
@@ -1291,6 +1293,71 @@ audit_blob() {
         [ "$status" -eq 1 ] || { echo "${flag}: ${output}"; return 1; }
         [[ "${output}" == *"${failed}"* ]] || { echo "${flag}: ${output}"; return 1; }
     done
-    run grep -h 'the word scan failed' "$(known_file)" "${next}"
+    [ ! -e "${next}" ]
+    run grep -h 'the word scan failed' "$(known_file)"
     [ -z "${output}" ]
+}
+
+# --- anon-audit-deep.sh: a run that did not read everything writes no record ---
+
+# broken_perl <word> — puts in ${BROKEN} a PATH whose perl fails every start that has <word> among its arguments.
+broken_perl() {
+    mkdir -p "${BATS_TEST_TMPDIR}/broken"
+    printf '#!/bin/sh\nfor word in "$@"; do case "$word" in *%s*) exit 9 ;; esac; done\nexec "%s" "$@"\n' \
+        "'$1'" "$(command -v perl)" > "${BATS_TEST_TMPDIR}/broken/perl"
+    chmod +x "${BATS_TEST_TMPDIR}/broken/perl"
+    BROKEN="${BATS_TEST_TMPDIR}/broken:${PATH}"
+}
+
+# record_survives_a_failed_run <flag> — a record written by <flag> stands as it was after a run whose history scan
+# failed, and what that run did not read is still red against it.
+record_survives_a_failed_run() {
+    mk_repo synforger
+    export STUB_SENTINEL=""
+    setup_gh_stub
+    broken_perl '$&'
+    local record="${BATS_TEST_TMPDIR}/known/$1.known"
+    # none before: none after
+    PATH="${BROKEN}" audit "$1" "${record}"
+    [ "$status" -eq 1 ] || { echo "${output}"; return 1; }
+    [ ! -e "${record}" ] || { echo "written by a failed run"; return 1; }
+    audit "$1" "${record}"
+    [ "$status" -eq 0 ] || { echo "${output}"; return 1; }
+    cp "${record}" "${record}.before"
+    leak_in_history new
+    PATH="${BROKEN}" audit "$1" "${record}"
+    [ "$status" -eq 1 ]
+    cmp "${record}" "${record}.before" || { echo "replaced by a failed run"; return 1; }
+    [[ "${output}" == *"the word scan did not read everything"* ]] || { echo "${output}"; return 1; }
+    audit --known "${record}"
+    [ "$status" -eq 1 ]
+    [[ "${output}" == *"git history blob"* ]]
+}
+
+@test "deep audit: a failed history scan leaves the next-known record as it was" {
+    record_survives_a_failed_run --next-known
+}
+
+@test "deep audit: a failed history scan leaves the recorded known findings as they were" {
+    record_survives_a_failed_run --record-known
+}
+
+@test "deep audit: tracked files that were not read leave no record, and a scan of them that stops is not clean" {
+    mk_repo synforger
+    export STUB_SENTINEL=""
+    setup_gh_stub
+    local record="${BATS_TEST_TMPDIR}/known/repo.known" next="${BATS_TEST_TMPDIR}/known/next.known"
+    audit --record-known "${record}"
+    [ "$status" -eq 0 ] || { echo "${output}"; return 1; }
+    # the scan of the tracked files stops before it has read them, with a record that names a tree
+    broken_perl scan_files.pl
+    PATH="${BROKEN}" audit --known "${record}" --next-known "${next}"
+    [ "$status" -eq 1 ] || { echo "${output}"; return 1; }
+    [ ! -e "${next}" ]
+    # a file that cannot be read
+    chmod 000 seed.txt
+    audit --next-known "${next}"
+    chmod 644 seed.txt
+    [ "$status" -eq 1 ] || { echo "${output}"; return 1; }
+    [ ! -e "${next}" ]
 }

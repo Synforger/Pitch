@@ -4138,6 +4138,9 @@ contract:
   known when its line stood in the same file at the recorded commit, or the
   file is unchanged since; a record that names no commit scans the files whole
   (`anon-audit-deep.sh --known FILE` / `--record-known FILE`).
+  A run whose word scan did not read everything (a `perl` that failed, a tracked
+  file that could not be read) writes no record, `--next-known` or
+  `--record-known`: what it did not read stays to be read.
   A finding stays reported, week after week, until the operator decides to
   accept it: one no one has looked at is not taken as seen. With
   `ACCEPT_REPORTED=1` in `weekly-audit.conf`, each weekly run instead writes the
