@@ -202,3 +202,15 @@ cat \$x" "local x=${pick}; python3 run.py \$x" "x=${pick}; ./echo \$x" "x=${pick
     from "${from_here}" passed "d=base; cat \"\$d/../note.md\"" "for d in base; do cat \"\$d/../note.md\"; done" \
         "echo base | while read d; do cat \"\$d/../note.md\"; done"
 }
+
+@test "walks inside: a value the line holds is kept past a source and an eval" {
+    beside_an_area
+    printf 'x\n' > "${H}/data/plain/note.md"
+    printf 'export A_B=1\n' > "${H}/data/plain/env.sh"
+    from "${H}/data/plain" denied "d=base; . ./env.sh; cat \"\$d/../../held/memo.md\"" \
+        "d=base; source env.sh && grep -r x \"\$d/../../held\"" \
+        "d=base; eval \"\$(echo A=1)\"; cat \"\$d/../../held/memo.md\"" \
+        "d=base; eval \"\$(echo A=1)\"; grep -r x \"\$d/../../held\""
+    from "${H}/data/plain" passed ". ./env.sh; d=base; cat \"\$d/../note.md\"" \
+        "d=base; . ./env.sh; grep -r x \"\$d/..\""
+}

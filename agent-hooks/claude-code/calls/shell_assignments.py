@@ -749,7 +749,8 @@ class HeldValues:
 
     def read(self, at: int) -> None:
         """Hold what the command `at` sets: an assignment on its own or after `export` and the like, an array, the
-        variable of a `for` loop, the names `read` takes; a name written another way is held no more."""
+        variable of a `for` loop, the names `read` takes; a name written another way is held no more. What `.`,
+        `source` and `eval` set is not read, so what was held before them is held after them."""
         words, _, _, ended_by = self.commands[at]
         bare = _bare(words)
         ahead = sum(1 for _ in itertools.takewhile(ASSIGNMENT.fullmatch, bare))
@@ -776,10 +777,6 @@ class HeldValues:
             self.hold(at, bare[1], items, maybe=False)
         elif head == "read":
             self._read_builtin(at, bare[1:])
-        elif head in SOURCING or head == "eval":
-            self.values.clear()
-            self.also.clear()
-            self.arrays.clear()
         elif head in ("unset", "printf", "mapfile", "readarray", "getopts", "let"):
             for step in _builtin_steps(head, [Word(word) for word in bare[1:]], 0):
                 if step.kind == "set":

@@ -1390,3 +1390,21 @@ write('${PERSONAL}/out.txt')" \
     done
     [ "${wrong}" -eq 0 ]
 }
+
+@test "area guard: a value the line holds is kept past a source and an eval" {
+    read_case
+    printf 'import sys\nfor p in sys.argv[1:]:\n    open(p, "w").write("x")\n' > "${CASE}/w.py"
+    printf 'export A_B=1\n' > "${CASE}/env.sh"
+    local out="${PERSONAL}/note.md" form wrong=0
+    printf 'x\n' > "${out}"
+    for form in ". ./env.sh" "source env.sh" "eval \"\$(echo A=1)\""; do
+        bash_in "${CASE}" "P=${out}; ${form}; python3 w.py \"\$P\""
+        denied || { echo "not denied, handed to a script: ${form}: ${output}"; wrong=1; }
+        bash_in "${CASE}" "P=${out}; ${form}; echo x > \"\$P\""
+        denied || { echo "not denied, written: ${form}: ${output}"; wrong=1; }
+    done
+    # a value set after the source is the one the line holds
+    bash_in "${CASE}" ". ./env.sh; P=out.md; python3 w.py \"\$P\""
+    passed || { echo "not passed: ${output}"; wrong=1; }
+    [ "${wrong}" -eq 0 ]
+}
