@@ -19,14 +19,19 @@ import re
 SHORTEST_KEY_CHARACTERS = 10
 # C and C++ (`ULL`), JavaScript (`n`), Rust (`_u64`)
 _SUFFIX = rb"(?:[uU](?:ll|LL|[lL])?|(?:ll|LL|[lL])[uU]?|n|_?[ui](?:8|16|32|64|128|size))?"
-CONSTANT = re.compile(rb"(?P<quote>[\"'`][ \t]*)?(?<![\w.+/$-])(?P<number>0[xX][0-9a-fA-F]{1,16}" + _SUFFIX
-                      + rb")(?![\w.+/=-])")
+# It starts by the letters `0x` themselves, so that only the places that hold them are tried.
+CONSTANT = re.compile(rb"0[xX](?<![\w.+/$-]0[xX])[0-9a-fA-F]{1,16}" + _SUFFIX + rb"(?![\w.+/=-])")
+QUOTES = b"\"'`"
+BLANKS = b" \t"
 
 
 def blanked(data: bytes) -> bytes:
     """The data with each such number replaced by as many spaces."""
     def spaces(found: re.Match[bytes]) -> bytes:
-        if found["quote"] or len(found["number"]) < SHORTEST_KEY_CHARACTERS:
+        ahead = found.start() - 1
+        while ahead >= 0 and data[ahead] in BLANKS:
+            ahead -= 1
+        if (ahead >= 0 and data[ahead] in QUOTES) or len(found[0]) < SHORTEST_KEY_CHARACTERS:
             return found[0]
         return b" " * len(found[0])
     return CONSTANT.sub(spaces, data)
