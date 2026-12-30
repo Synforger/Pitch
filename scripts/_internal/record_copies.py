@@ -30,6 +30,7 @@ import json
 import os
 import re
 import shutil
+import stat
 import subprocess
 import sys
 import time
@@ -123,10 +124,6 @@ def clone(source: Path, target: Path) -> tuple[list[str], str | None]:
     lost = [name for name in before if not os.path.lexists(target / name)
             and (os.path.lexists(source / name) or unreadable(source / name))]
     closed = [name for name in lost if unreadable(source / name)]
-    # a folder arrives with the mode of the original, and one its owner cannot list keeps the day from being removed
-    for folder in [*(target / name for name in shut), *((target / name).parent for name in closed)]:
-        with contextlib.suppress(OSError):
-            folder.chmod(0o700)
     if len(closed) < len(lost):
         return [], f"{len(lost)} files of {source} were not copied: {said.stderr.strip()[:200]}"
     return [*shut, *closed], None
@@ -217,6 +214,18 @@ def named(names: list[str]) -> str:
     return ", ".join([*names[:SHOWN_NAMES], *more])
 
 
+def remove(folder: Path) -> None:
+    """Remove a copy. A folder in it arrives with the mode of its original, and one its owner may not write or
+    search would keep the whole copy."""
+    for current, folders, _ in os.walk(folder):
+        for name in folders:    # before the walk goes into them
+            path = os.path.join(current, name)
+            if not os.path.islink(path):
+                with contextlib.suppress(OSError):
+                    os.chmod(path, os.stat(path).st_mode | stat.S_IRWXU)
+    shutil.rmtree(folder)
+
+
 def copy_today(copies: Path, home: Path, today: str) -> tuple[int, str]:
     """Make today's copy and drop the days past KEPT_DAYS. Returns (exit status, the line to print)."""
     folders = record_folders(home)
@@ -229,7 +238,7 @@ def copy_today(copies: Path, home: Path, today: str) -> tuple[int, str]:
     for place, source in folders.items():
         unread, failed = clone(source, partial / place)
         if failed:
-            shutil.rmtree(partial)
+            remove(partial)
             return 1, f"record-copies: no copy today: {failed}"
         skipped += [left_out(place, source, name) for name in unread]
     count = len(counted(partial, {"folders": list(folders)}))
@@ -256,7 +265,7 @@ def copy_today(copies: Path, home: Path, today: str) -> tuple[int, str]:
     (partial / RESULT_FILE).write_text(json.dumps({**result, "status": status, "line": line}), encoding="utf-8")
     partial.rename(copies / today)
     for old in days_of(copies)[:-KEPT_DAYS]:
-        shutil.rmtree(old)
+        remove(old)
     return status, line
 
 
@@ -281,7 +290,7 @@ def run_day(copies: Path, home: Path) -> tuple[int, str]:
     """Today's answer, for the run that holds the lock: what was left half made goes, and today's copy is
     made unless it is there. Returns (exit status, the line to print)."""
     for left in copies.glob(f"{PARTIAL_PREFIX}*"):
-        shutil.rmtree(left)
+        remove(left)
     today = date.today().isoformat()
     if (copies / today / RESULT_FILE).is_file():
         kept = read_result(copies / today)

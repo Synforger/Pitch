@@ -299,6 +299,27 @@ SH
     [ ! -e "${COPIES}/${TODAY}" ]
 }
 
+@test "record copies: what an earlier version copied with a folder its owner may not write is still removed" {
+    local day shut
+    for day in 1999-01-01 .partial-999999; do
+        shut="${COPIES}/${day}/.claude/projects/-shut"
+        mkdir -p "${shut}"
+        printf '{}\n' > "${shut}/x.jsonl"
+        chmod 500 "${shut}"
+    done
+    printf '{"folders": [".claude/projects"], "status": 0, "line": ""}\n' > "${COPIES}/1999-01-01/result.json"
+    for day in $(seq -w 1 14); do
+        mkdir -p "${COPIES}/2000-01-${day}"
+        printf '{"folders": [], "status": 0, "line": ""}\n' > "${COPIES}/2000-01-${day}/result.json"
+    done
+    copy_records
+    local copied="${status}" said="${output}"
+    find "${COPIES}" -type d -name -shut -exec chmod 700 {} +
+    [ "${copied}" -eq 0 ] || { echo "${said}"; return 1; }
+    [ ! -e "${COPIES}/1999-01-01" ]
+    [ ! -e "${COPIES}/.partial-999999" ]
+}
+
 # --- a copy is the record it is -------------------------------------------------
 
 @test "record copies guarded: a session that may not read the client reads no copy of its record" {
