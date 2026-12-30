@@ -97,6 +97,16 @@ setup_gate() { demo_machine; recorders; }
     sent "[ls x]"
 }
 
+@test "gate: the program the gate becomes ends on a closed pipe as one the line starts itself" {
+    setup_gate
+    printf '#!/bin/bash\nyes 2> /dev/null | head -n 1 > /dev/null; echo "ended ${PIPESTATUS[0]}" >> "%s"\n' "${SENT}" > "${H}/bin/ssh"
+    at_gate read "T=x; ssh demo \"ls \$T\""
+    sent "ended 141"
+    printf 'yes 2> /dev/null | head -n 1 > /dev/null; echo "ended ${PIPESTATUS[0]}"; ssh demo "ls $1"\n' > "${REPO}/pipe.sh"
+    at_gate read "T=x; bash pipe.sh \"\$T\""
+    [[ "${output}" == *"ended 141"* ]] || { echo "the script: ${output}"; return 1; }
+}
+
 # script <name> <text> — a shell script in the folder the commands are typed in.
 script() { printf '%s\n' "$2" > "${REPO}/$1"; }
 

@@ -36,10 +36,12 @@ import fcntl
 import json
 import os
 import shlex
+import signal
 import stat
 import subprocess
 import sys
 import tempfile
+from collections.abc import Mapping
 from pathlib import Path
 from typing import BinaryIO, NoReturn
 
@@ -93,7 +95,7 @@ def main(argv: list[str]) -> int:
             raise Refused("the file it is fed changed as it was judged: run the call again")
         if path is None and not input_unread:
             give_back(fed)
-        os.execve(ticket.programs[tool], run, os.environ)
+        become(ticket.programs[tool], run, os.environ)
     except Refused as refused:
         why = str(refused)
     except Exception as error:  # noqa: BLE001 -- a gate that breaks sends nothing
@@ -122,7 +124,15 @@ def run_script(ticket: send_tickets.Ticket, note: Path, words: list[str]) -> NoR
         give_back(fed)
     environment = {name: value for name, value in os.environ.items() if name not in STARTUP}
     environment["BASH_ENV"] = str(send_tickets.functions(note, [sys.executable, "-I", str(HERE / "send_gate.py"), str(note)]))
-    os.execve(ticket.programs[SCRIPT_SHELL], words, environment)
+    become(ticket.programs[SCRIPT_SHELL], words, environment)
+
+
+def become(program: str, words: list[str], environment: Mapping[str, str]) -> NoReturn:
+    """Become the program, with the signals Python set aside as it started given back: they are handed on ignored, and
+    a program writing into a pipe that was closed would then go on for ever."""
+    for signal_ignored in (signal.SIGPIPE, signal.SIGXFSZ):
+        signal.signal(signal_ignored, signal.SIG_DFL)
+    os.execve(program, words, environment)
 
 
 def give_back(fed: bytes) -> None:
