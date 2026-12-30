@@ -363,8 +363,8 @@ documents themselves. Everything it reads is configured on this machine only:
                                         reason: the scripts of an agent's tools the settings guard and
                                         the guard of a session's start do not read, as the text the
                                         sha256 names (see *Agent entry guard*)
-~/.config/guard/hook-repos.txt          <folder> per line: the repositories whose own hooks the
-                                        dispatcher runs (see *Repository hooks*)
+~/.config/guard/hook-repos.txt          <folder> per line, as a full path or from `~`: the repositories
+                                        whose own hooks the dispatcher runs (see *Repository hooks*)
 ~/.config/guard/areas/<area>/           the settings an area keeps for itself (see below)
 <tier>/boundary.txt                     a boundary declared in the folder of an agent's tier,
                                         under a platform root (see below)

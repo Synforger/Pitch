@@ -32,6 +32,7 @@ but no branch of `origin` carries this hook.
 from __future__ import annotations
 
 import argparse
+import os
 import re
 import sys
 from pathlib import Path
@@ -46,6 +47,7 @@ _ALIAS_HOST = re.compile(r"github-[a-z0-9_-]+")
 _OWNER_NAME = re.compile(r"[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?")
 _REPO_NAME = re.compile(r"[A-Za-z0-9._-]+")
 _UNREADABLE_CHARACTERS = re.compile(r"[\s\\\x00-\x1f\x7f]")
+_COMMENT = re.compile(r"(?:^|\s)#")
 _OBJECT_ID = re.compile(r"[0-9a-f]{40}|[0-9a-f]{64}")
 
 TRUSTED = 0
@@ -82,13 +84,23 @@ def hook_owners(setting: str) -> set[str]:
 
 
 def is_listed(repository: str) -> bool:
-    """Whether `hook-repos.txt` names the folder of this repository (`~` is the home folder, `#` starts a comment)."""
+    """Whether a line of `hook-repos.txt` is the folder of this repository. A line that cannot be read names none."""
     try:
-        lines = guard_places.setting("hook-repos.txt").read_text(encoding="utf-8").splitlines()
-    except (OSError, UnicodeDecodeError):
+        text = guard_places.setting("hook-repos.txt").read_text(encoding="utf-8", errors="surrogateescape")
+    except OSError:
         return False
-    named = {Path(line).expanduser().resolve() for text in lines if (line := text.split("#", 1)[0].strip())}
-    return bool(repository) and Path(repository).resolve() in named
+    return bool(repository) and any(_is_folder_of(line, repository) for line in text.splitlines())
+
+
+def _is_folder_of(line: str, repository: str) -> bool:
+    """Whether one line (`~` is the home folder, a `#` at its start or behind a blank starts a comment) is a full path
+    to this folder on the disk. A path from the current folder names none: git runs a hook at the root of whatever
+    repository it is in, so `.` would be every one."""
+    folder = os.path.expanduser(_COMMENT.split(line, maxsplit=1)[0].strip())
+    try:
+        return os.path.isabs(folder) and os.path.samefile(folder, repository)
+    except (OSError, ValueError):
+        return False
 
 
 def is_trusted(local_hooks: str, owners_setting: str, url: str) -> bool:
