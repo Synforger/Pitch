@@ -188,6 +188,37 @@ intake_box() {
     [[ "$(jq -r .reason <<< "${output}")" != *"] ${BOX}/page.md"* ]]
 }
 
+# link_in_box — a link in the box to a copy, in no area, of another page of the client.
+link_in_box() {
+    printf 'the ferry leaves the pier when the lamp turns amber\n' > "${ACME}/made/ferry.md"
+    cp "${ACME}/made/ferry.md" "${OUT}/ferry.md"
+    ln -s "${OUT}/ferry.md" "${BOX}/z.md"
+}
+
+@test "hand-after: copies: a link in an intake box to a copy that lies in no area is told" {
+    intake_box
+    read_in "${ACME}/received/notes.md"
+    began
+    link_in_box
+    expects toolu_1 "[[\"${BOX}\", true]]" "acme company"
+    after
+    reported
+    told_of "${BOX}/z.md" copies:1
+}
+
+@test "hand-after: copies: ... also where a file that is let into the box lies beside it" {
+    intake_box
+    read_in "${ACME}/received/notes.md"
+    began
+    cp "${ACME}/made/page.md" "${BOX}/a.md"
+    link_in_box
+    expects toolu_1 "[[\"${BOX}\", true]]" "acme company"
+    after
+    reported
+    told_of "${BOX}/z.md" copies:1
+    [[ "$(jq -r .reason <<< "${output}")" != *"] ${BOX}/a.md"* ]]
+}
+
 # key_scan_stand_in — the check after a call runs from a copy of the guard whose key scan finds a made-up key.
 key_scan_stand_in() {
     mkdir -p "${BATS_TEST_TMPDIR}/guard"

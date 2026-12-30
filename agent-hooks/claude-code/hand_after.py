@@ -1012,12 +1012,12 @@ class _Judge:
     def _by_box(send, groups: dict) -> list[tuple[str, tuple[str, ...], tuple[str, ...] | None, list[Path]]]:
         """The groups of `_copies`, those that go into an intake box apart: (the area, the areas its line takes, what
         judge_handed is told of the box, the files). A file in a box is not compared with itself where it already
-        lies. The folder a file is in decides the box, so each folder is asked about once."""
+        lies. The folder a file is in, its links followed, decides the box, so each such folder is asked about once."""
         apart: dict[tuple, list[Path]] = {}
         boxes: dict[tuple[str, Path], tuple[str, ...] | None] = {}
         for (target, taken), files in groups.items():
             for path in files:
-                if (at := (target, path.parent)) not in boxes:
+                if (at := (target, resolved(path).parent)) not in boxes:
                     boxes[at] = send.box_globs(send.file_name(path), target)
                 apart.setdefault((target, taken, boxes[at]), []).append(path)
         return [(*key, files) for key, files in apart.items()]
