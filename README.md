@@ -3097,7 +3097,10 @@ session read (`scanners/destinations/send-scan.py`, which any other entry point 
   outside every area, and only a hit refuses it: a copy of a boundary's
   document, one of its identifier shapes, or a word of the word list. What
   cannot be told or read passes there (a body out of a pipe, a variable, a file
-  with no text). The path a reading call looks at in an rclone remote, and the
+  with no text). One thing stays from every session: what `ssh`, `scp` or `rsync`
+  hands such a machine and cannot be told, in a line that prints a key
+  (`gh auth token`, `pass show`) or writes a text in another form (`base64`),
+  since the send gate is put into no such line. The path a reading call looks at in an rclone remote, and the
   words it looks for on the page a browser tab shows, reach nobody else and pass
   there; one that names an address (for rclone, also one a flag or a setting of
   the remote gives) is scanned whole. A search of a connected
@@ -3325,6 +3328,9 @@ The session is told once of each content of a file, in one notice, a line a file
 its head (`[place]`, `[names]`, `[copies]`, `[secret]`), the path and the lines, never the word, the text,
 the value or an area's name. A look
 that runs out of time says so, and the next call looks at the files it left.
+The files are taken in groups of 2 MiB, each looked at to its end before the next, so what a look finished does not come
+back and a pile is worked off over the next calls. A file larger than that is begun only with three quarters of the look's
+time left; one not finished then is told as too large, and is looked at again only once it changes.
 The top folders of the machine (`/Library`, `/usr`), where a call names several at once, as a `/*` in the text of the
 code it runs does, are looked at last, for the time of the broad folders (`GUARD_HAND_BROAD_LIMIT_S`), and told as one.
 
@@ -3584,10 +3590,18 @@ client's documentation should list them.
 - `local:<port><path>` is a `curl` / `wget` / HTTPie call, a WebSocket
   client's (`websocat` / `wscat`), code written into the command (an
   `http://` or `ws://` address in it), or a WebFetch when a `local:` line
-  names its address, bound for the loopback host. A script file's own calls,
-  and a raw socket (`nc`, `/dev/tcp`), which names no path, are not seen.
-  Neither is a browser tool's page, nor an MCP server on the port: those are
-  named by the page's host and by the tool.
+  names its address, bound for the loopback host. A browser tool's page and
+  an MCP server on the port are not seen: those are named by the page's host
+  and by the tool.
+- An address written in parts is that endpoint too: a URL a variable is in,
+  strings code adds up, a host, a port and a path code hands apart, a request
+  written to a raw socket (`nc`, `socat`, `/dev/tcp`). How the parts go
+  together is not worked out (`agent-hooks/claude-code/apart_addresses.py`):
+  every host of this machine is paired with every port and path written
+  beside it, and a pair counts only where a `local:` line decides it. So code
+  that calls such a port for something else, and holds a closed path as a
+  string, is refused too: put the two in calls of their own. A part that is
+  worked out as the call runs (read from a file, decoded) is not seen.
 - `tmux:<session>` is `tmux send-keys` / `send-prefix` / `paste-buffer` /
   `pipe-pane`. The session is the one tmux itself resolves the target to (a
   pane id, a prefix, the pane the command runs in); a target tmux cannot
