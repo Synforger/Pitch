@@ -1471,7 +1471,7 @@ step earlier, before each tool call, from the same `areas.txt`:
   folder). A word quoted inside a longer string (`` "see `notes.md`" ``) is
   that string's text, and a media type (`application/json`, a header's value)
   is a path only where a folder of its first name is there to hold a file. A heredoc fed to anything else is text, not
-  commands, unless the line runs what it holds (`heredoc_runs.py`), and then it is read as the lines of a shell: what
+  commands, unless the line runs what it holds (`heredoc_runs.py`), and then it is read once more as the lines of a shell: what
   the program prints goes, through any commands, groups and functions, into one that runs its input
   (`cat <<E | grep -v x | bash`, `> >(bash)`, `| at now`, `| xargs sh -c`) or is handed to `eval`; it is kept in a
   variable and the line runs a word it does not spell (`v=$(cat <<E …); eval "$v"`, `read -r cmd <<E …; $cmd`); or it

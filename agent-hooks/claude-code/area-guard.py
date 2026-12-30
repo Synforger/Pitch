@@ -354,6 +354,7 @@ class Heredoc(NamedTuple):
     program: str    # the program it feeds; `sh` when `runner` runs the body as shell
     runner: str     # what runs the body as shell though the program fed is not named one, or ""
     runs_at: int    # for a runner, where the body is read as run: its opening, or the word ahead of `$(cat`
+    runs_as: str = ""   # how the line runs the body besides feeding it (heredoc_runs.how_run), or ""
 
 
 def marked_command(line: str) -> list[str] | None:
@@ -444,7 +445,8 @@ def substitution_runner(before: str) -> int | None:
 
 def read_heredocs(command: str) -> Iterator[Heredoc]:
     """Each heredoc of the command as a Heredoc, in order. Who runs a body is told here alone: the program it is fed
-    (opened_heredocs), or else what the line does with what goes through that program (heredoc_runs)."""
+    (opened_heredocs), and, where that is no shell, what the line does with what goes through it (heredoc_runs).
+    The second is added to the first (`runs_as`): the body is still read as what the program is fed."""
     opened = list(opened_heredocs(command))
     if not opened:
         return
@@ -458,8 +460,14 @@ def read_heredocs(command: str) -> Iterator[Heredoc]:
         program = os.path.basename(found.program)
         if (how := ran.get(number)) and not SHELL_CODE.fullmatch(program) and calls.language_of(program) is None \
                 and not heredoc_runs.runs_other_language(command[found.line_end + 1:found.body_end]):
-            found = found._replace(program="sh", runner=how, runs_at=found.opening_start)
+            found = found._replace(runs_as=how)
         yield found
+
+
+def run_code(command: str, found: Heredoc) -> str:
+    """The body of a heredoc the line runs, as the command lines it runs (Heredoc.runs_as)."""
+    body = command[found.line_end + 1:found.body_end]
+    return CRON_TIME.sub("", body) if found.runs_as == "crontab" else heredoc_runs.code_of(found.runs_as, body)
 
 
 def opened_heredocs(command: str) -> Iterator[tuple[Heredoc, int]]:
@@ -499,17 +507,9 @@ def heredocs(command: str) -> Iterator[tuple[int, int, str]]:
 
 
 def body_of(command: str, found: Heredoc) -> str:
-    """A heredoc's body as what reads it takes it: a crontab's lines without the times they begin with, and the
-    command lines of a makefile or a file of settings the line has run (heredoc_runs.code_of). The substitutions
-    of an unquoted body run as the body is made, so such a body is kept whole beside them."""
+    """A heredoc's body as what reads it takes it: a crontab's lines without the times they begin with."""
     body = command[found.line_end + 1:found.body_end]
-    if found.runner == "crontab":
-        return CRON_TIME.sub("", body)
-    if found.runner not in ("recipes", "scripts", "strings"):
-        return body
-    code = heredoc_runs.code_of(found.runner, body)
-    opening = HEREDOC.match(command, found.opening_start)
-    return f"{code}\n{body}" if not opening.group(2) and SUBSTITUTION_OPENING.search(body) else code
+    return CRON_TIME.sub("", body) if found.runner == "crontab" else body
 
 
 def strip_other_language_heredocs(command: str) -> str:
@@ -633,14 +633,16 @@ def strip_heredocs(command: str, *, shell_only: bool = False) -> str:
     """The command without the bodies of its heredocs, unless the program they feed runs them as
     code (a shell, python, ...; with `shell_only`, a shell). A commit message or a file's text written
     through a heredoc is not the command's own words: read as words, `-n` in a message was a
-    `git commit -n`."""
+    `git commit -n`. The code of each body the line runs (Heredoc.runs_as) follows on lines of its own."""
     runs = RUNS_SHELL_BODY if shell_only else RUNS_BODY
-    out, pos = [], 0
-    for line_end, body_end, program in heredocs(command):
-        out.append(command[pos:body_end] if runs.fullmatch(program) else command[pos:line_end + 1])
-        pos = body_end
+    out, run, pos = [], [], 0
+    for found in read_heredocs(command):
+        out.append(command[pos:found.body_end] if runs.fullmatch(found.program) else command[pos:found.line_end + 1])
+        pos = found.body_end
+        if found.runs_as:
+            run.append("\n" + run_code(command, found))
     out.append(command[pos:])
-    return "".join(out)
+    return "".join(out + run)
 
 
 def shell_words(command: str, *, shell_only: bool = False) -> list[str]:
@@ -1580,14 +1582,17 @@ def read_steps(line: str, *, written: str, rough_line: str | None = None) -> lis
 
 
 def split_heredocs(text: str) -> tuple[str, list[tuple[str, str]]]:
-    """(the command line without the bodies of its heredocs, each body with the program it feeds)."""
-    line, fed, pos = [], [], 0
+    """(the command line without the bodies of its heredocs, each body with the program it feeds; then, once more as
+    `sh`, the code of each body the line runs: Heredoc.runs_as)."""
+    line, fed, run, pos = [], [], [], 0
     for found in read_heredocs(text):
         line.append(text[pos:found.line_end + 1])
         fed.append((os.path.basename(found.program), body_of(text, found)))
+        if found.runs_as:
+            run.append(("sh", run_code(text, found)))
         pos = found.body_end
     line.append(text[pos:])
-    return "".join(line), fed
+    return "".join(line), fed + run
 
 
 #: What bash runs in a heredoc body it expands (an unquoted delimiter): a command substitution.
@@ -1702,9 +1707,16 @@ def shell_heredocs_as_code(command: str) -> str:
     when it reaches it, as a `-c` string is. A body another runs as shell (read_heredocs) is
     written as an `sh -c` of its own: after the command fed (`at now ; sh -c '...'`), or ahead of
     the word that runs a substituted `cat`, outside the quotes around it (`sh -c '...'; eval
-    "$(cat ...)"`). The terminator line stays and reads as a word."""
-    out, kept_to = [], 0
+    "$(cat ...)"`). The terminator line stays and reads as a word.
+
+    A body the line runs besides feeding it (Heredoc.runs_as) is written once more, as an `sh -c` after the whole
+    command, which stays as it is."""
+    out, run, kept_to = [], [], 0
     for found in read_heredocs(command):
+        if found.runs_as:
+            if found.body_end == len(command):     # no line closes it: close it, or what follows is read as its body
+                run.insert(0, "\n" + HEREDOC.match(command, found.opening_start).group(3))
+            run.append("\nsh -c " + shlex.quote(run_code(command, found)))
         if not SHELL_CODE.fullmatch(os.path.basename(found.program)):
             continue
         code = "-c " + shlex.quote(body_of(command, found))
@@ -1718,7 +1730,7 @@ def shell_heredocs_as_code(command: str) -> str:
         out.append(command[found.opening_end:found.line_end + 1])
         kept_to = found.body_end
     out.append(command[kept_to:])
-    return "".join(out)
+    return "".join(out + run)
 
 
 # A command substitution written inside a word: `$( ... )` (one level of parentheses inside) or

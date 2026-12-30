@@ -1,6 +1,6 @@
 """Whether a command line runs the body of a heredoc it feeds to a program that does not run it itself
-(`cat <<E | grep -v x | bash`), and as what code. area-guard.py (read_heredocs) asks it, and reads such a body as
-the code of a shell. Nothing here touches a file.
+(`cat <<E | grep -v x | bash`), and as what code. area-guard.py (read_heredocs) asks it, and reads such a body once
+more as the code of a shell. Nothing here touches a file.
 
 A body runs where
 - what it is fed to prints into a command that runs its input (a shell, `at`, `ssh` with no command of its own),
