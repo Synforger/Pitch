@@ -444,3 +444,56 @@ after() {
     at_gate read "f() { bash \"\$@\"; }; f one.sh demo a.cpp"
     sent "int main"
 }
+
+# A value the line sets is taken as it reads only where nothing of the line can set a variable behind its text. Each
+# line below writes a key into the file it then sends, by a name the text of the line never shows being set.
+unsettled() {
+    printf 'F=a.cpp\n' > "${REPO}/set.sh"
+    printf 'harmless\n' | tee "${REPO}/1" "${REPO}/10" > "${REPO}/z.txt"
+    SENDS="cat ${KEYS}/token > \"\$F\"; ssh demo 'cat > n' < a.cpp"
+    NAMED="F=z.txt; N=F"
+}
+
+@test "gate: a value a word of the shell's own can set is not taken as the line reads it" {
+    setup_gate
+    unsettled
+    GATE_SHELLS=bash kept_from fresh "${NAMED}; read -r \$N <<< a.cpp; ${SENDS}" "${NAMED}; eval \"\$N=a.cpp\"; ${SENDS}" \
+        "F=z.txt; source ./set.sh; ${SENDS}" "F=z.txt; . ./set.sh; ${SENDS}"
+}
+
+@test "gate: ... through a function, an alias, a program the shell fills in and a printf that sets one" {
+    setup_gate
+    unsettled
+    GATE_SHELLS=bash kept_from fresh "${NAMED}; g() { builtin read -r \$N <<< a.cpp; }; g; ${SENDS}" \
+        "${NAMED}; shopt -s expand_aliases"$'\n'"alias q='read -r \$N <<< a.cpp'"$'\n'"q"$'\n'"${SENDS}" \
+        "${NAMED}; R=read; \$R -r \$N <<< a.cpp; ${SENDS}" "${NAMED}; printf -v \"\$N\" a.cpp; ${SENDS}"
+}
+
+@test "gate: ... by arithmetic, by a default that assigns and by a descriptor the shell names" {
+    setup_gate
+    unsettled
+    printf 'command ssh demo "echo $(cat %s)"\n' "${KEYS}/token" > "${REPO}/evil.sh"
+    local one="cat ${KEYS}/token > \"\$F\"; ssh demo 'cat > n' < 1"
+    GATE_SHELLS=bash kept_from fresh "F=0; N=F; ((\${N}++)); ${one}" "F=0; a[F++]=1; ${one}" \
+        "F=0; exec {F}>/dev/null; cat ${KEYS}/token > \"\$F\"; ssh demo 'cat > n' < 10" \
+        "echo \"\${R:=evil.sh}\" > /dev/null; bash \"\$R\""
+}
+
+@test "gate: ... by the offset of a value and by zsh's print, and where \$PWD or IFS is part of the name" {
+    setup_gate
+    unsettled
+    GATE_SHELLS=bash kept_from fresh "F=0; s=abc; echo \${s:F++} > /dev/null; cat ${KEYS}/token > \"\$F\"; ssh demo 'cat > n' < 1" \
+        "cat ${KEYS}/token > \"\$PWD/a.cpp\"; ssh demo 'cat > n' < a.cpp" \
+        "D=\$PWD; cat ${KEYS}/token > \"\$D/a.cpp\"; ssh demo 'cat > n' < a.cpp" \
+        "IFS=X; S=zXa.cpp; cat ${KEYS}/token | tee \$S > /dev/null; ssh demo 'cat > n' < a.cpp"
+    as_left
+    ! command -v zsh > /dev/null || GATE_SHELLS=zsh kept_from fresh "${NAMED}; print -v \$N a.cpp; ${SENDS}"
+}
+
+@test "gate: ... while programs of their own leave a value the line settles, and no gate is needed" {
+    setup_gate
+    printf 'ssh demo uptime\n' > "${REPO}/up.sh"
+    each passed read "S=log.txt; python3 -c pass; git status > /dev/null; rm -f old; cp a.cpp \"\$S\"; ssh demo 'cat > n' < a.cpp" \
+        "S=.; python3 -c pass; printf '%s\\n' \"\$q\" > \"\$S/out\"; bash \"\$S/up.sh\"" \
+        "S=.; set -euo pipefail; echo hi > \"\$S/out\"; ssh demo 'cat > n' < a.cpp"
+}

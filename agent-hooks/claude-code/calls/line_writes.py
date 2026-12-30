@@ -137,7 +137,7 @@ def of(command: str, cwd: str, home: str | None = None) -> Writes:
                 printed = _written_by(words, step, piped, place, values, out)
         elif closed is not None:            # `( … ) > file`, `{ …; } | sh`: the group's output goes on as one
             printed = None if step.redirects else closed
-            _note_unplaced([target for _, target in step.redirects], place, out)
+            _note_unplaced([target for _, target in step.redirects], place, values, out)
             for _, target in step.redirects:
                 if (path := _real(target, place.here, values)) is not None:
                     out.texts.setdefault(path, []).extend(closed)
@@ -170,9 +170,9 @@ def _written_by(words: list[Word], step: _Step, piped: list[str] | None, place: 
     catted = _catted(program, args, place, values)
     if fed is not None:
         out.fed.extend((program, text) for text in fed)
-    _note_unplaced([target for _, target in step.redirects], place, out)
+    _note_unplaced([target for _, target in step.redirects], place, values, out)
     if catted and any(target != os.devnull for _, target in step.redirects):
-        _note_unplaced(args, place, out)
+        _note_unplaced(args, place, values, out)
     for _, target in step.redirects:
         if (path := _real(target, place.here, values)) is None:
             continue
@@ -345,7 +345,7 @@ def _file_writes(program: str, args: list[Word], fed: list[str] | None, place: _
     source; and those whose text the line does not hold."""
     operands = [a for a in args if not a.startswith("-") or a == "-"]
     if program == "tee" or program in registry.names_with("writes", copies_content=True):
-        _note_unplaced(args, place, out)
+        _note_unplaced(args, place, values, out)
     if program == "tee":
         for name in operands:
             if (path := _real(name, place.here, values)) is not None:
@@ -360,10 +360,10 @@ def _file_writes(program: str, args: list[Word], fed: list[str] | None, place: _
         options = registry.words_of(program, "writes", "fetch_options")
         names = [args[at + 1] for at, word in enumerate(args[:-1]) if word in options] \
             or ([] if options else operands[-1:])
-        _note_unplaced(names, place, out)
+        _note_unplaced(names, place, values, out)
         out.unread.extend((program, path) for name in names if (path := _real(name, place.here, values)))
     elif program == "sed" and any(a == "--in-place" or re.fullmatch(r"-[A-Za-z]*i.*", a) for a in args):
-        _note_unplaced(operands[1:], place, out)
+        _note_unplaced(operands[1:], place, values, out)
         out.unread.extend(("sed", path) for name in operands[1:] if (path := _real(name, place.here, values)))
 
 
@@ -434,11 +434,15 @@ def _named_by_the_run(name: Word) -> bool:
     return name.expands or name.globs
 
 
-def _note_unplaced(names: list[Word], place: _Place, out: Writes) -> None:
+def _note_unplaced(names: list[Word], place: _Place, values: dict[str, str], out: Writes) -> None:
     """Keep the names of files written or copied whose place the line does not tell: filled in as it runs, or
-    relative to a folder that is."""
-    out.unplaced.extend(name for name in names
-                        if _named_by_the_run(name) or place.lost and not os.path.isabs(os.path.expanduser(name)))
+    relative to a folder that is. One whose value this reading does not hold is kept as a bare word, which no reader
+    takes for settled: nothing of what is written there is read."""
+    for name in names:
+        if _named_by_the_run(name):
+            out.unplaced.append(name if _filled(name, values) is not None else Word(name))
+        elif place.lost and not os.path.isabs(os.path.expanduser(name)):
+            out.unplaced.append(name)
 
 
 def _real(name: str, here: str, values: dict[str, str]) -> str | None:

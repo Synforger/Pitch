@@ -54,6 +54,31 @@ SETS_NOTHING = GATED | KEEPS_TEXT - {"printf"} | {"basename", "cd", "dirname", "
 LOOP_NAME = re.compile(r"\bfor\s+(\S+)")
 #: A name the text of a line sets, wherever it does.
 SET_NAME = re.compile(r"(?<![\w$.-])([A-Za-z_]\w*)\+?=")
+#: Every word bash or zsh takes as its own: `compgen -b` and `compgen -k` of bash, `${(k)builtins}` and `$reswords` of
+#: zsh. A program of another name is run apart and sets nothing of the shell's; one of these may, but for those below.
+SHELL_OWN = frozenset("""
+! - . : [ [[ ]] alias autoload bg bind bindkey break builtin bye caller case cd chdir command compadd comparguments
+compcall compctl compdescribe compfiles compgen compgroups complete compopt compquote compset comptags comptry
+compvalues continue coproc declare dirs disable disown do done echo echotc echoti elif else emulate enable end esac
+eval exec exit export false fc fg fi float for foreach function functions getln getopts hash help history if in integer
+jobs kill let limit local log logout mapfile nocorrect noglob popd print printf private pushd pushln pwd r read
+readarray readonly rehash repeat return sched select set setopt shift shopt source suspend test then time times trap
+true ttyctl type typeset ulimit umask unalias unfunction unhash unlimit unset unsetopt until vared wait whence where
+which while zcompile zformat zle zmodload zparseopts zregexparse zstyle { }
+""".split())
+#: Those of SHELL_OWN that set no variable a line names, whatever words they are handed. `printf`, `set` and `wait` do
+#: with some words (_may_set).
+LEAVES_VARIABLES = frozenset("""
+! : [ { } break case cd chdir continue do done echo elif else end esac exit false fi for if in jobs kill pwd return
+shift shopt test then time true type ulimit umask until while
+""".split())
+#: What sets a variable in the grammar, with no word of the shell's own where a program stands: arithmetic, a default
+#: that assigns, a redirection that names its descriptor (`{S}>x`), and the headers no command is read from.
+SETS_BY_GRAMMAR = re.compile(r"\(\(|\$\[|\$\{[A-Za-z_]\w*(?:\[[^\]]*\])?:?="
+                             r"|(?<!\$)\{[A-Za-z_]\w*\}[<>]"
+                             r"|(?:^|[;&|\n(){}]|\b(?:then|do|else)\b)\s*(?:function|select|coproc)\b")
+#: `$HOME`, the one variable a value the line sets may be built from and still be what the line reads.
+HOME_REFERENCE = re.compile(r"\$(?:HOME(?!\w)|\{HOME\})")
 #: A name the shell gives no value of its own, as it does `_` and `PWD`.
 PLAIN_NAME = re.compile(r"[a-z][a-z0-9_]*")
 #: The programs that write a text in another form, in which no scan knows it again: a line that runs one is not left to
@@ -165,19 +190,20 @@ def _told_by_its_loops(line: str) -> bool:
 
 
 def told(name: Word, line: str, *, inherited: bool = False) -> bool:
-    """Whether the shell is sure to hold for a filled word what the line says: no command of the line can set a
-    variable (SETS_NOTHING, and a bash, which sets none of this shell's), and each variable of the word is set to a
-    literal ahead of every command and nowhere otherwise, or not set by the line at all, which counts for HOME and PWD
-    and, with `inherited`, for any."""
+    """Whether the shell is sure to hold for a filled word what the line says: nothing of the line can set a variable
+    behind its text (`_held`), and each variable of the word is set to a literal ahead of every command and nowhere
+    otherwise, or not set by the line at all, which counts for HOME and, with `inherited`, for any."""
     if not name.expands or name.globs or RUNTIME.search(VARIABLE.sub("", name)) or (held := _held(line)) is None:
         return False
     ahead, values, somewhere = held
     for found in VARIABLE.finditer(name):
         variable = found[1] or found[2]
+        if _counted(variable, line):
+            return False
         if variable in somewhere:
             if variable not in ahead or variable not in values:
                 return False
-        elif not (inherited or variable in ("HOME", "PWD")):
+        elif not (inherited or variable == "HOME"):
             return False
     return True
 
@@ -185,18 +211,54 @@ def told(name: Word, line: str, *, inherited: bool = False) -> bool:
 @functools.lru_cache(maxsize=64)
 def _held(line: str) -> tuple[set[str], dict[str, str], set[str]] | None:
     """For `told`, read once for a line: the names it sets ahead of everything, the values it leaves in no doubt, and
-    every name it sets anywhere. None where a command of it can set a variable, or it cannot be read."""
+    every name it sets anywhere. None where a command or the grammar of it can set a variable whose name it need not
+    show (`read`, `eval`, `source`, a function, a program the shell fills in), where it changes how words are cut
+    (`IFS`), or where it cannot be read."""
+    somewhere = {*SET_NAME.findall(line), *LOOP_NAME.findall(line)}
+    if "IFS" in somewhere or SETS_BY_GRAMMAR.search(line):
+        return None
     try:
-        if any(os.path.basename(run[0]) not in SETS_NOTHING | {SCRIPT_SHELL}
-               for command in simple_commands(line) for run in _runs(command.words, 0)):
+        if _defines_function(line) \
+                or any(_may_set(run) for command in simple_commands(line) for run in _runs(command.words, 0)):
             return None
-        return _set_ahead(line), known_values(line), {*SET_NAME.findall(line), *LOOP_NAME.findall(line)}
+        return _set_ahead(line), known_values(line), somewhere
     except ValueError:
         return None
 
 
+def _may_set(run: list[Word]) -> bool:
+    """Whether a command may set a variable of the shell that runs the line: a program the shell fills in may be any,
+    and a word of the shell's own may but for those that are known not to."""
+    if run[0].expands or run[0].globs:
+        return True
+    name, words = os.path.basename(run[0]), run[1:]
+    if name == "printf":        # `-v name`, or a first word that may be `-v`
+        return any(word.startswith("-v") for word in words) or any(word.expands for word in words[:1])
+    if name == "set":           # zsh's `set -A name`
+        return any(word.expands or re.match(r"[-+]\w*A", word) for word in words)
+    if name == "wait":          # `-p name`
+        return any(word.expands or word.startswith("-") for word in words)
+    return name in SHELL_OWN and name not in LEAVES_VARIABLES
+
+
+def _defines_function(line: str) -> bool:
+    """Whether the line, or a line inside it, defines a function (`name ()`). Raises ValueError as _tokens does."""
+    tokens = _tokens(line)
+    return any(word[0] == "word" and opens[:2] == ("control", "(") and closes[:2] == ("control", ")")
+               for word, opens, closes in zip(tokens, tokens[1:], tokens[2:])) \
+        or any(token[0] == "inner" and _defines_function(token[1]) for token in tokens)
+
+
+def _counted(variable: str, line: str) -> bool:
+    """Whether the line writes the name as arithmetic writes one where no command shows it (an array's index, the
+    offset of a `${x:...}`): `S++`, `--S`, `S-=1`. `S=` and `S+=` are assignments, which `known_values` counts."""
+    return bool(re.search(rf"(?<![\w$.-]){variable}\s*(?:\+\+|--|(?:[-*/%&|^]|<<|>>)=)"
+                          rf"|[\[(:]\s*(?:\+\+|--)\s*{variable}\b", line))
+
+
 def _set_ahead(line: str) -> set[str]:
-    """The names the line sets before it runs anything, each by a command that is assignments alone in this shell."""
+    """The names the line sets before it runs anything, each by a command that is assignments alone in this shell, to
+    a value the shell takes as the line writes it (`$HOME` in it too)."""
     names: set[str] = set()
     words: list[Word] = []
     for token in [*_tokens(line), ("break",)]:
@@ -207,7 +269,8 @@ def _set_ahead(line: str) -> set[str]:
             if words:
                 if end not in (";", "&&") or not all(map(ASSIGNMENT.fullmatch, words)):
                     break
-                names |= {word.partition("=")[0] for word in words}
+                names |= {word.partition("=")[0] for word in words
+                          if not (word.expands and RUNTIME.search(HOME_REFERENCE.sub("", word)))}
             if end != ";":
                 break
             words = []
