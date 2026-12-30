@@ -1469,8 +1469,9 @@ step earlier, before each tool call, from the same `areas.txt`:
   that string's text, and a media type (`application/json`, a header's value)
   is a path only where a folder of its first name is there to hold a file. A heredoc fed to anything else is text, not commands.
   Where its delimiter is unquoted and it holds a command substitution, a body that a `cat` writes into a `.md` or
-  `.txt` file, on a line where nothing may run it, is text but for what each substitution runs; any other such body
-  is read as lines of code. A path glued onto the
+  `.txt` file, on a line where nothing may run it, is text but for what each substitution runs; so is one that `cat`
+  only prints, on a line with no file redirection, pipe or substitution that keeps its names (`kept_names.py`); any
+  other such body is read as lines of code. A path glued onto the
   home folder (`Path.home() / "a"`, `os.path.join(os.path.expanduser("~"), "a")`,
   `os.environ["HOME"] + "/a"`, `path.join(os.homedir(), "a")`) is a path under
   it, as far as its pieces are plain strings: `Path.home() / "a" / f"{x}.json"`
@@ -4268,7 +4269,8 @@ agent-hooks/        entry points an AI agent calls before each tool:
                     local_doors.py, the endpoints of this machine given to
                     someone, order.py, the operator's order for a send, push_options.py,
                     how a `git push` is read for a force, substitution_words.py, a substitution
-                    kept in its command's words, new_repositories.py, whether a
+                    kept in its command's words, kept_names.py, whether a line leaves a
+                    program's name meaning what it says, new_repositories.py, whether a
                     command's git stays in the repositories it makes, config_home.py,
                     whether a command moves where git reads the operator's settings,
                     nested_claude.py, whether a command starts a Claude Code session of its own

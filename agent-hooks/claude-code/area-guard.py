@@ -150,6 +150,7 @@ import closed_files  # noqa: E402
 import no_put  # noqa: E402
 import opened_loops  # noqa: E402
 import intake_boxes  # noqa: E402
+import kept_names  # noqa: E402
 import clone_git  # noqa: E402
 import code_options  # noqa: E402
 import code_walks  # noqa: E402
@@ -1628,14 +1629,34 @@ MAY_RUN_TEXT = re.compile(r"(?<![\w.-])(?:bash|sh|zsh|dash|ksh|source|eval|xargs
                           r"|(?:^|[;&|({\n])[ \t]*\.[ \t]")
 
 
-def writes_a_document(command: str, heredoc: Heredoc) -> bool:
-    """Whether a heredoc's body only ends up in a document (DOCUMENT_SUFFIXES): a `cat` writes it there and
-    nothing on the line may run it."""
+#: Where the body of a heredoc ends up when it is text and nothing more (text_only_body).
+DOCUMENT, SCREEN = "document", "screen"
+#: What hands the output of a command on to another: a pipe, a substitution, a process substitution.
+HANDS_OUTPUT_ON = re.compile(r"(?<!\|)\|(?!\|)|\$\(|`|[<>]\(")
+#: A redirection that leaves the output on the screen or throws it away: a descriptor copied (`2>&1`), `/dev/null`.
+NO_FILE_REDIRECT = re.compile(r"\d*>&[0-9-](?![\w./-])|(?:\d|&)?>>?[ \t]*/dev/null(?![\w./-])")
+
+
+def text_only_body(command: str, heredoc: Heredoc) -> str | None:
+    """DOCUMENT or SCREEN when a heredoc's body is text and nothing more, else None. DOCUMENT: a `cat` writes it
+    into a document (DOCUMENT_SUFFIXES). SCREEN: a `cat` prints it, with no file redirection on the line and
+    nothing that hands output on, on a line that keeps its names (kept_names). Neither where a word of the line
+    may run text. What is written into another file is not text: who reads it later is not in the line."""
+    line = split_heredocs(command)[0]
+    if MAY_RUN_TEXT.search(line):
+        return None
     line_start = command.rfind("\n", 0, heredoc.opening_start) + 1
     found = CAT_INTO_FILE.search(command[line_start:heredoc.line_end])
     targets = [target.strip("\"'") for target in found.groups() if target] if found else []
-    return len(targets) == 1 and Path(targets[0]).suffix.casefold() in DOCUMENT_SUFFIXES \
-        and not MAY_RUN_TEXT.search(split_heredocs(command)[0])
+    if len(targets) == 1 and Path(targets[0]).suffix.casefold() in DOCUMENT_SUFFIXES:
+        return DOCUMENT
+    if HANDS_OUTPUT_ON.search(line) or ">" in NO_FILE_REDIRECT.sub("", line):
+        return None
+    try:
+        steps = split_steps(line)
+    except ValueError:
+        return None
+    return SCREEN if kept_names.only_cat_is_fed(steps) and kept_names.keeps_names(line, steps) else None
 
 
 def heredoc_bodies_as_words(command: str) -> str:
@@ -1644,22 +1665,28 @@ def heredoc_bodies_as_words(command: str) -> str:
     `)`, `;` or `|` inside it does not end a command of the line. The terminator line stays.
 
     Where a heredoc's delimiter is unquoted and its body holds a command substitution, bash runs what the
-    substitution says. A body that only ends up in a document (writes_a_document) is text but for that: the
-    command line of each substitution stands ahead of the command, on lines of their own. Any other such
-    command is returned as it stands, body and all read as lines of code; so is one where the end of a
-    substitution cannot be found. A `<<` in a quote or a comment is no heredoc (read_heredocs)."""
+    substitution says. A body that is text but for that (text_only_body) is still one word, and the command line
+    of each substitution is written on lines of its own: ahead of the whole command for a document, after the
+    opening line, in a subshell, for what is printed. Any other such command is returned as it stands, body and
+    all read as lines of code; so is one where the end of a substitution cannot be found. A `<<` in a quote or a
+    comment is no heredoc (read_heredocs)."""
     out, ran, pos = [], [], 0
     for heredoc in read_heredocs(command):
         opening = HEREDOC.match(command, heredoc.opening_start)
         body = command[heredoc.line_end + 1:heredoc.body_end]
+        after = ""
         if opening and not opening.group(2) and SUBSTITUTION_OPENING.search(body):
-            if not writes_a_document(command, heredoc):
+            if not (text := text_only_body(command, heredoc)):
                 return command
             try:
-                ran += substituted_commands(body)
+                substitutions = substituted_commands(body)
             except ValueError:
                 return command
-        out.append(command[pos:heredoc.line_end] + " " + shlex.quote(body) + "\n")
+            if text == DOCUMENT:
+                ran += substitutions
+            else:
+                after = "".join(f"({line}\n)\n" for line in substitutions)
+        out.append(command[pos:heredoc.line_end] + " " + shlex.quote(body) + "\n" + after)
         pos = heredoc.body_end
     out.append(command[pos:])
     return "".join([*(line + "\n" for line in ran), *out])
