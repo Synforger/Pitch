@@ -454,3 +454,105 @@ goes() { [ "${status}" -eq 0 ] || { echo "status=${status} output=${output}"; re
         || { echo "status=${status} output=${output}"; return 1; }
     listed "${H}/repos/tree/sub/a.md"
 }
+
+# hooked — `git commit` in PUBLIC and its linked worktrees runs the guard's pre-commit.
+hooked() {
+    printf '#!/bin/sh\nexec bash "%s/git-hooks/pre-commit" "$@"\n' "${GUARD_ROOT}" > "${PUBLIC}/.git/hooks/pre-commit"
+    chmod +x "${PUBLIC}/.git/hooks/pre-commit"
+}
+# held_from_commit <path as git names it> — pre-commit refused for that listed file.
+held_from_commit() {
+    [ "${status}" -ne 0 ] && [[ "${output}" == *"left_outside: $1 was left outside"* ]] \
+        || { echo "status=${status} output=${output}"; return 1; }
+}
+
+@test "left-outside: pre-commit reads the index being committed, where git was given one of its own" {
+    unset GUARD_WORK_FOLDER
+    cd "${PUBLIC}"
+    mkdir sub
+    printf 'as before\n' > sub/a.md
+    based
+    local index
+    # named from / and named from the folder the hook runs in
+    for index in "${PUBLIC}/.git/other-index" .git/other-index; do
+        printf 'left words\n' > sub/a.md
+        note "${PUBLIC}/sub/a.md"
+        GIT_INDEX_FILE="${index}" git read-tree HEAD
+        GIT_INDEX_FILE="${index}" git add sub/a.md
+        printf 'as before\n' > sub/a.md
+        GIT_INDEX_FILE="${index}" run_pre_commit
+        held_from_commit sub/a.md
+        rm "${PUBLIC}/.git/other-index"
+    done
+}
+
+@test "left-outside: git commit of one path passes beside a listed file, through the index git makes for it" {
+    unset GUARD_WORK_FOLDER
+    cd "${PUBLIC}"
+    based
+    hooked
+    printf 'left words\n' > held.md
+    note "${PUBLIC}/held.md"
+    printf 'more\n' >> a.md
+    run git -c user.email="${ALLOWED_EMAIL}" -c user.name=t commit -qm one a.md
+    [ "${status}" -eq 0 ] || { echo "${output}"; return 1; }
+}
+
+@test "left-outside: a push refused for a listed path says that putting an uncommitted content back lets it go" {
+    cd "${PUBLIC}"
+    printf 'one\n' > f.md
+    commits base
+    git update-ref refs/remotes/origin/main HEAD
+    printf 'two\n' > f.md
+    commits right
+    printf 'left words\n' > f.md
+    note "${PUBLIC}/f.md"
+    sends
+    held_from_push "${PUBLIC}/f.md"
+    [[ "${output}" == *"not committed yet, putting the file back as git holds it lets the push go"* ]] \
+        || { echo "${output}"; return 1; }
+    printf 'two\n' > f.md
+    sends
+    goes
+}
+
+@test "left-outside: a push asks each repository once which blobs it holds, however many records sleep" {
+    git init -q "${H}/repos/other"
+    local name
+    for name in "${H}/repos/other" "${PUBLIC}"; do
+        cd "${name}"
+        based
+        left_in b.md 'left in b'
+        left_in c.md 'left in c'
+        rm b.md c.md
+        commits removed
+        unlisted "${name}/b.md"
+        unlisted "${name}/c.md"
+    done
+    mkdir -p "${H}/counting"
+    printf '#!/bin/sh\necho "$@" >> "%s"\nexec "%s" "$@"\n' "${H}/asked" "$(command -v git)" > "${H}/counting/git"
+    chmod +x "${H}/counting/git"
+    PATH="${H}/counting:${PATH}" run python3 "${LEFT}" --check-sent HEAD
+    [ "${status}" -eq 1 ]
+    [ "$(grep -c 'cat-file' "${H}/asked")" -eq 2 ] || { grep -c 'cat-file' "${H}/asked"; return 1; }
+    [ "$(records)" -eq 4 ]
+}
+
+@test "left-outside: a push wakes the asleep records whose files hold a listed content again, and no other" {
+    cd "${PUBLIC}"
+    based
+    left_in b.md 'left in b'
+    left_in c.md 'left in c'
+    rm b.md c.md
+    commits removed
+    unlisted "${PUBLIC}/b.md"
+    unlisted "${PUBLIC}/c.md"
+    printf 'left in b\n' > b.md
+    printf 'something else\n' > c.md
+    sends
+    [ "${status}" -ne 0 ]
+    printf 'and then changed\n' > b.md
+    listed "${PUBLIC}/b.md"
+    printf 'left in c\n' > d.md
+    unlisted "${PUBLIC}/c.md"
+}

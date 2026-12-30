@@ -122,10 +122,11 @@ def empty() -> bool:
         return False
 
 
-def entry(path: str | os.PathLike) -> dict | None:
+def entry(path: str | os.PathLike, *, hook_index: tuple[Path, str] | None = None) -> dict | None:
     """The record of the file (`path`, `session`, `tab`, `marks`, `digest`, `mixed`, `made`, `born`, `at`,
     `common`, `blobs`, `asleep`), or None when it is not listed. A record whose file is gone or back to what git
-    holds is put to sleep here where git holds a listed content, and removed where it holds none."""
+    holds is put to sleep here where git holds a listed content, and removed where it holds none. A commit hook
+    gives `hook_index` (`_hook_index`): the files of its repository are then asked of the index being committed."""
     real = resolved(path)
     record = _record(real)
     if (found := _read(record)) is None:
@@ -135,7 +136,7 @@ def entry(path: str | os.PathLike) -> dict | None:
             return None
         _save(real, found := {**found, "asleep": False})
         return found
-    if real.is_file() and not _back_in_git(real, found):
+    if real.is_file() and not _back_in_git(real, found, hook_index):
         return found
     if found.get("blobs") and _holds(found["common"], found["blobs"]) is not False:
         _save(real, {**found, "asleep": True})
@@ -218,11 +219,14 @@ def _in_settings(real: Path) -> bool:
 
 
 def _git(*words: str, fed: str | None = None, limit_s: float | None = GIT_LIMIT_S,
-         hook_variables: bool = False) -> str | None:
+         hook_variables: bool = False, index: str | None = None) -> str | None:
     """What git prints, or None where it cannot say. What git sets for a hook is passed on only with
-    `hook_variables`, so that without it a `-C` or `--git-dir` alone names the repository."""
+    `hook_variables`, so that without it a `-C` or `--git-dir` alone names the repository; `index` is the index
+    file to read in place of that repository's own."""
     import subprocess
     env = {name: value for name, value in os.environ.items() if hook_variables or name not in HOOK_VARIABLES}
+    if index is not None:
+        env["GIT_INDEX_FILE"] = index
     try:
         r = subprocess.run(["git", "--no-optional-locks", "-c", "core.fsmonitor=false", *words], env=env,
                            input=None if fed is None else os.fsencode(fed), capture_output=True, timeout=limit_s)
@@ -247,17 +251,24 @@ def _repository_of(real: Path) -> tuple[str, str | None] | None:
     return str(resolved(out.splitlines()[1])), _blob(real)
 
 
-def _holds(common: str, blobs: list[str]) -> bool | None:
-    """Whether the repository of the git folder `common` has any of the blobs: False where it is gone, None
-    where git cannot say."""
+def _present(common: str, blobs: Iterable[str]) -> set[str] | None:
+    """Those of the blobs the repository of the git folder `common` has: none where it is gone, None where git
+    cannot say."""
     try:
         os.stat(common)
     except (FileNotFoundError, NotADirectoryError):
-        return False
+        return set()
     except OSError:
         return None
     out = _git("--git-dir", common, "cat-file", "--batch-check", fed="".join(f"{blob}\n" for blob in blobs))
-    return None if out is None else any(not line.endswith(" missing") for line in out.splitlines())
+    return None if out is None else {line.split()[0] for line in out.splitlines() if not line.endswith(" missing")}
+
+
+def _holds(common: str, blobs: list[str]) -> bool | None:
+    """Whether the repository of the git folder `common` has any of the blobs: False where it is gone, None
+    where git cannot say."""
+    present = _present(common, blobs)
+    return None if present is None else bool(present)
 
 
 def _holds_listed(real: Path, found: dict) -> bool:
@@ -265,10 +276,46 @@ def _holds_listed(real: Path, found: dict) -> bool:
     return _digest(real) == found.get("digest") or bool(found.get("blobs")) and _blob(real) in found["blobs"]
 
 
-def _back_in_git(real: Path, found: dict) -> bool:
-    """Whether the file is tracked, clean in the work tree and the index, and holds no listed content."""
-    status = _git("-C", str(real.parent), "status", "--porcelain", "--ignored", "--untracked-files=all", "--",
-                  real.name)
+def _holding_listed(records: list[dict]) -> set[str]:
+    """The paths of those of the records whose file holds a content the record lists, as `_holds_listed` says of
+    one; the files of one folder are asked of git at once."""
+    holding: set[str] = set()
+    by_folder: dict[Path, list[tuple[Path, dict]]] = {}
+    for found in records:
+        real = resolved(found["path"])
+        if not real.is_file():
+            continue
+        if _digest(real) == found.get("digest"):
+            holding.add(found["path"])
+        else:
+            by_folder.setdefault(real.parent, []).append((real, found))
+    for folder, files in by_folder.items():
+        out = _git("-C", str(folder), "hash-object", "--", *(real.name for real, _ in files))
+        blobs = out.split() if out is not None else [_blob(real) for real, _ in files]
+        holding |= {found["path"] for (_, found), blob in zip(files, blobs) if blob in found["blobs"]}
+    return holding
+
+
+def _hook_index() -> tuple[Path, str] | None:
+    """(the git folder, the index file from `/`) of the commit a hook asks about, where git named an index for
+    it; else None. A name from the folder the hook runs in means another file below `git -C`."""
+    if not (index := os.environ.get("GIT_INDEX_FILE")):
+        return None
+    if (git_dir := _git("rev-parse", "--absolute-git-dir", hook_variables=True)) is None:
+        return None
+    return resolved(git_dir.strip()), os.path.abspath(index)
+
+
+def _back_in_git(real: Path, found: dict, hook_index: tuple[Path, str] | None) -> bool:
+    """Whether the file is tracked, clean in the work tree and the index, and holds no listed content. The index
+    is that of `hook_index` for a file of its git folder, else the one of the file's own repository."""
+    folder, index = str(real.parent), None
+    if hook_index is not None:
+        git_dir = _git("-C", folder, "rev-parse", "--absolute-git-dir")
+        if git_dir is not None and resolved(git_dir.strip()) == hook_index[0]:
+            index = hook_index[1]
+    status = _git("-C", folder, "status", "--porcelain", "--ignored", "--untracked-files=all", "--", real.name,
+                  index=index)
     return status == "" and not _holds_listed(real, found)
 
 
@@ -289,19 +336,31 @@ def _pushed() -> tuple[str, str, str | None] | None:
 
 
 def _sweep() -> list[dict]:
-    """Every record that still stands for something. An asleep one git holds no blob of, and one of a repository
-    that is gone with its file, are removed here."""
-    standing = []
+    """Every record that still stands for something: one whose file is gone falls asleep, an asleep one whose file
+    holds a listed content wakes, and an asleep one git holds no blob of is removed. Each repository is asked
+    once which of the blobs it has."""
+    standing, dormant = [], []
     for record in LEDGER.glob("*.json"):
         if (found := _read(record)) is None:
             continue
         if found.get("asleep") or found.get("blobs") and not os.path.isfile(found["path"]):
-            entry(found["path"])   # wakes it where its file holds a listed content again
-            if (found := _read(record)) is None:
-                continue
-            if found.get("asleep") and _holds(found["common"], found["blobs"]) is False:
-                record.unlink(missing_ok=True)
-                continue
+            dormant.append((record, found))
+        else:
+            standing.append(found)
+    woken = _holding_listed([found for _, found in dormant if found.get("asleep")])
+    wanted: dict[str, set[str]] = {}
+    for _, found in dormant:
+        wanted.setdefault(found["common"], set()).update(found["blobs"])
+    present = {common: _present(common, sorted(blobs)) for common, blobs in wanted.items()}
+    for record, found in dormant:
+        held = present[found["common"]]
+        if found["path"] in woken:
+            _save(Path(found["path"]), found := {**found, "asleep": False})
+        elif held is not None and not held & set(found["blobs"]):
+            record.unlink(missing_ok=True)
+            continue
+        elif not found.get("asleep"):
+            _save(Path(found["path"]), found := {**found, "asleep": True})
         standing.append(found)
     return standing
 
@@ -327,7 +386,8 @@ def _check_sent(revs: list[str]) -> int:
     listed = [(path, found) for path in files if (found := entry(path)) is not None]
     for path, found in listed:
         print(f"left_outside: {path}, which the commits to be sent touch, was left outside the folder it belongs to: "
-              f"{remedy(found)}; and take what holds it out of those commits", file=sys.stderr)
+              f"{remedy(found)}. If what is listed is not committed yet, putting the file back as git holds it lets "
+              f"the push go; else take what holds it out of those commits", file=sys.stderr)
     said = {found["path"] for _, found in listed}
     held = {blob: found["path"] for found in _sweep() if found.get("common") == common
             for blob in found.get("blobs", [])}
@@ -359,7 +419,8 @@ def _clear(path: str) -> int:
 
 def main(argv: list[str]) -> int:
     if len(argv) >= 2 and argv[0] == "--check":
-        listed = [(path, found) for path in argv[1:] if (found := entry(path)) is not None]
+        index = None if empty() else _hook_index()
+        listed = [(path, found) for path in argv[1:] if (found := entry(path, hook_index=index)) is not None]
         for path, found in listed:
             print(f"left_outside: {path} was left outside the folder it belongs to: {remedy(found)}",
                   file=sys.stderr)
