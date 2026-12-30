@@ -354,6 +354,33 @@ plain_commit() {
     [[ "$output" == *"company text"* ]]
 }
 
+# asked_of <rev> — `kin` over what <rev> sends; sets left (how many commits it matched) and said (its stderr).
+asked_of() {
+    local answer
+    answer="$(python3 "${GUARD_ROOT}/scanners/destinations/dest-known.py" kin git@github.com:acme/app.git "${seed}..$1" \
+        2> "${BATS_TEST_TMPDIR}/said")"
+    left="$(python3 -c 'import json, sys; print(len(json.load(open(sys.argv[1]))))' "${answer}")"
+    said="$(cat "${BATS_TEST_TMPDIR}/said")"
+    rm -f "${answer}"
+}
+
+@test "dest-known: a destination GitHub does not say is private leaves nothing out and says so, a public one is silent" {
+    kin_remote acme/lib $'repo:acme/* client'
+    cut="$(cut_commit "$(tree_of notes/shared.txt "${COMPANY_TEXT}")" "${seed}")"
+    seed_visibility acme/app unknown
+    asked_of "${cut}"
+    [ "${left}" -eq 0 ]
+    [[ "${said}" == *"could not tell whether git@github.com:acme/app.git is private"* ]] || { echo "${said}"; return 1; }
+    seed_visibility acme/app public
+    asked_of "${cut}"
+    [ "${left}" -eq 0 ]
+    [[ "${said}" != *"could not tell"* ]]
+    seed_visibility acme/app private
+    asked_of "${cut}"
+    [ "${left}" -eq 1 ]
+    [[ "${said}" != *"could not tell"* ]]
+}
+
 @test "dest-known: the identity check takes no author of a remote of the boundary for a public destination" {
     kin_remote acme/lib $'repo:acme/* client'
     cut="$(cut_commit "$(tree_of notes/shared.txt "${COMPANY_TEXT}")" "${seed}")"

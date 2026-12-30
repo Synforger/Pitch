@@ -232,9 +232,15 @@ def kin_urls(destination: str) -> list[str]:
     # A `repo:` line names a boundary, but a public repository is outside every boundary whatever a line says
     # (corpus-scan's destination): only a destination GitHub answers is private has remotes of its boundary.
     slug = corpus_scan().github_repo(target)
-    if not urls or slug is None or corpus_scan().visibility(slug) != "private":
+    if not urls or slug is None:
         return []
-    return urls
+    seen = corpus_scan().visibility(slug)
+    if seen == "private":
+        return urls
+    if seen != "public":       # no answer about it, which is not the same as public: the one who pushes is told
+        sys.stderr.write(f"dest-known.py: could not tell whether {without_userinfo(target)} is private, so nothing "
+                         "a remote of its boundary holds is left out: every line, text and author is judged\n")
+    return []
 
 
 # What the question to a remote keeps of the environment. A push line can carry any variable, and it

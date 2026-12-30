@@ -4076,7 +4076,7 @@ contract:
   it leaves every line judged.
   Only a destination GitHub answers is private has remotes of its boundary: a
   public one is outside every boundary whatever a `repo:` line says, and one
-  whose visibility is unknown is taken the same way, so nothing a private
+  whose visibility is unknown is taken the same way, with one line on stderr saying it could not be told, so nothing a private
   remote holds is left out of a push to it, for the identity check either.
   Pinned in `tests/git-hooks/hooks.bats` (a check added without what the destination
   holds fails it) and `tests/scanners/corpus/corpus-scan.bats`.
