@@ -203,6 +203,102 @@ SH
     [ ! -e "${COPIES}/.partial-999999" ]
 }
 
+# --- what cannot be read is left out, and said ------------------------------------
+
+@test "record copies: a record that cannot be read is left out and named, the others are copied, and the run ends red" {
+    chmod 000 "${OTHER}"
+    copy_records
+    chmod 600 "${OTHER}"
+    [ "${status}" -eq 1 ] || { echo "${output}"; return 1; }
+    [[ "${output}" == *"1 records of 2 folders copied"* ]] || { echo "${output}"; return 1; }
+    [[ "${output}" == *"NOT all: 1 left out as unreadable: .claude-work/projects/-other/${OTHER_ID}.jsonl"* ]] \
+        || { echo "${output}"; return 1; }
+    cmp "${RECORD}" "${COPY}"
+    [ "$(jq -r '.skipped[0].name' "${COPIES}/${TODAY}/result.json")" = "-other/${OTHER_ID}.jsonl" ]
+    copy_records
+    [ "${status}" -eq 1 ]
+    [[ "${output}" == *"NOT all"*"(already made today)"* ]]
+}
+
+@test "record copies: a record left out as unreadable is not gone that day, and is once it is removed" {
+    copy_records
+    as_of_yesterday
+    chmod 000 "${OTHER}"
+    copy_records
+    chmod 600 "${OTHER}"
+    [[ "${output}" == *"0 removed, 0 aged out"* ]] || { echo "${output}"; return 1; }
+    mv "${COPIES}/${TODAY}" "${COPIES}/2000-01-02"
+    rm "${OTHER}"
+    copy_records
+    [ "${status}" -eq 1 ]
+    [[ "${output}" == *"gone since 2000-01-02: 1 removed"* ]] || { echo "${output}"; return 1; }
+}
+
+@test "record copies: a folder that cannot be read is named, its records are not counted as removed, and its day is pruned" {
+    local shut="${H}/.claude/projects/-shut" day
+    mkdir "${shut}"
+    printf '{}\n' > "${shut}/2b1c2d3e-4f50-4a6b-8c7d-9e0f1a2b3c4d.jsonl"
+    copy_records
+    as_of_yesterday
+    chmod 000 "${shut}"
+    copy_records
+    chmod 700 "${shut}"
+    [ "${status}" -eq 1 ] || { echo "${output}"; return 1; }
+    [[ "${output}" == *"0 removed"*"NOT all: 1 left out as unreadable: .claude/projects/-shut/"* ]] \
+        || { echo "${output}"; return 1; }
+    mv "${COPIES}/${TODAY}" "${COPIES}/1999-01-01"
+    for day in $(seq -w 2 15); do
+        mkdir -p "${COPIES}/2000-01-${day}"
+        printf '{"folders": [], "status": 0, "line": ""}\n' > "${COPIES}/2000-01-${day}/result.json"
+    done
+    copy_records
+    [ "${status}" -eq 0 ] || { echo "${output}"; return 1; }
+    [ ! -e "${COPIES}/1999-01-01" ]
+}
+
+@test "record copies: a day whose result cannot be read is passed over and named, and the day before it is compared with" {
+    copy_records
+    as_of_yesterday
+    mkdir -p "${COPIES}/2000-01-02" "${COPIES}/2000-01-03"
+    printf '{' > "${COPIES}/2000-01-02/result.json"
+    printf '[]' > "${COPIES}/2000-01-03/result.json"
+    rm "${RECORD}"
+    copy_records
+    [ "${status}" -eq 1 ] || { echo "${output}"; return 1; }
+    [ -d "${COPIES}/${TODAY}" ]
+    [[ "${output}" == *"gone since 2000-01-01: 1 removed"* ]] || { echo "${output}"; return 1; }
+    [[ "${output}" == *"NOT all: 2 days passed over as their result cannot be read: 2000-01-02, 2000-01-03"* ]] \
+        || { echo "${output}"; return 1; }
+    mv "${COPIES}/${TODAY}" "${COPIES}/2000-01-04"
+    copy_records
+    [ "${status}" -eq 0 ] || { echo "${output}"; return 1; }
+    [[ "${output}" != *"NOT all"* ]]
+}
+
+@test "record copies: today's result that cannot be read is said, and ends red" {
+    copy_records
+    printf '{' > "${COPIES}/${TODAY}/result.json"
+    copy_records
+    [ "${status}" -eq 1 ]
+    [[ "${output}" == *"${TODAY}/result.json cannot be read"* && "${output}" != *"Traceback"* ]] \
+        || { echo "${output}"; return 1; }
+}
+
+@test "record copies: a readable record that did not arrive still means no copy today" {
+    mkdir -p "${H}/short"
+    cat > "${H}/short/cp" <<SH
+#!/bin/sh
+$(command -v cp) "\$@"
+for last; do :; done
+rm -f "\${last}/-work/${RECORD_ID}.jsonl"
+SH
+    chmod +x "${H}/short/cp"
+    PATH="${H}/short:${PATH}" copy_records
+    [ "${status}" -eq 1 ]
+    [[ "${output}" == *"no copy today"* ]] || { echo "${output}"; return 1; }
+    [ ! -e "${COPIES}/${TODAY}" ]
+}
+
 # --- a copy is the record it is -------------------------------------------------
 
 @test "record copies guarded: a session that may not read the client reads no copy of its record" {

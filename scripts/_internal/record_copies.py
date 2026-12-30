@@ -13,12 +13,18 @@ A record that was in the day before and is nowhere now is counted by how it went
 keeps records (`cleanupPeriodDays` of its config folder, 30 when unset) it went by Claude Code's own cleanup,
 younger someone removed it, and the run ends red. One found under another folder has moved.
 
+What cannot be read is left out and the rest goes on: a record or a folder of records that does not let itself be
+read, and an earlier day whose result.json cannot be read (the day before it is compared with). The line names
+them, the run ends red, and result.json keeps what was left out as `skipped`, so that such a record still counts
+as there on that day.
+
 One run copies at a time: the others say so and end 0 without waiting.
 """
 
 from __future__ import annotations
 
 import argparse
+import contextlib
 import fcntl
 import json
 import os
@@ -54,6 +60,8 @@ SESSION = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{
 RECORD_NAME = f".{records.RECORD_ENDING}"
 #: A project's own notes among its records, which a session removes as its work: copied, never counted.
 MEMORY = "memory"
+#: How many of the names of what was left out the line holds; result.json holds them all.
+SHOWN_NAMES = 8
 
 
 def record_folders(home: Path) -> dict[str, Path]:
@@ -77,27 +85,65 @@ def record_folders(home: Path) -> dict[str, Path]:
     return found
 
 
-def files_under(folder: Path) -> list[str]:
-    """Every file and link under `folder`, as paths relative to it."""
+def files_under(folder: Path, shut: list[str] | None = None) -> list[str]:
+    """Every file and link under `folder`, as paths relative to it. A folder that cannot be listed is added to
+    `shut`, as such a path with a `/` at its end, empty for `folder` itself."""
+    def not_listed(error: OSError) -> None:
+        if shut is not None and isinstance(error, PermissionError):
+            within = Path(error.filename).relative_to(folder).as_posix()
+            shut.append("" if within == "." else f"{within}/")
+
     found = []
-    for current, folders, files in os.walk(folder):
+    for current, folders, files in os.walk(folder, onerror=not_listed):
         links = [name for name in folders if os.path.islink(os.path.join(current, name))]
         found += [Path(current, name).relative_to(folder).as_posix() for name in [*files, *links]]
     return found
 
 
-def clone(source: Path, target: Path) -> str | None:
-    """Clone the folder `source` to `target`. None when every file that stayed in `source` is in `target`, else
-    what `cp` said. A file that went away while it was copied is no failure."""
-    before = files_under(source)
+def unreadable(file: Path) -> bool:
+    """Whether the file may not be opened. It is not read."""
+    try:
+        os.close(os.open(file, os.O_RDONLY | os.O_NONBLOCK))
+    except PermissionError:
+        return True
+    except OSError:
+        return False
+    return False
+
+
+def clone(source: Path, target: Path) -> tuple[list[str], str | None]:
+    """Clone the folder `source` to `target`. Returns (what could not be read and so is not in `target`: files as
+    paths in `source`, folders with a `/` at their end; what `cp` said where a file that can be read did not arrive,
+    else None). A file that went away while it was copied is neither."""
+    shut: list[str] = []
+    before = files_under(source, shut)
     target.mkdir(parents=True)
     how = ["cp", "-c", "-R", "-p"] if sys.platform == "darwin" else ["cp", "-a", "--reflink=auto"]
     said = subprocess.run([*how, f"{source}/.", str(target)], capture_output=True, text=True, check=False)
-    lost = [name for name in before
-            if not os.path.lexists(target / name) and os.path.lexists(source / name)]
-    if not lost:
-        return None
-    return f"{len(lost)} files of {source} were not copied: {said.stderr.strip()[:200]}"
+    lost = [name for name in before if not os.path.lexists(target / name)
+            and (os.path.lexists(source / name) or unreadable(source / name))]
+    closed = [name for name in lost if unreadable(source / name)]
+    # a folder arrives with the mode of the original, and one its owner cannot list keeps the day from being removed
+    for folder in [*(target / name for name in shut), *((target / name).parent for name in closed)]:
+        with contextlib.suppress(OSError):
+            folder.chmod(0o700)
+    if len(closed) < len(lost):
+        return [], f"{len(lost)} files of {source} were not copied: {said.stderr.strip()[:200]}"
+    return [*shut, *closed], None
+
+
+def left_out(place: str, source: Path, name: str) -> dict:
+    """What result.json keeps of one thing that was not copied, with the time a record was last written."""
+    try:
+        written = (source / name).lstat().st_mtime
+    except OSError:
+        written = time.time()
+    return {"place": place, "name": name, "mtime": written}
+
+
+def is_folder(name: str) -> bool:
+    """Whether a name of `skipped` is that of a folder."""
+    return not name or name.endswith("/")
 
 
 def cleanup_days(home: Path, place: str) -> int:
@@ -110,31 +156,52 @@ def cleanup_days(home: Path, place: str) -> int:
     return days if isinstance(days, int) and days >= 1 else CLEANUP_DAYS
 
 
-def counted(day: Path) -> dict[str, tuple[str, Path]]:
-    """The records of a day's copy, each by what names it wherever it lies (from its session's id on), with the
-    copied folder it is in and its file."""
+def counted(day: Path, result: dict) -> dict[str, tuple[str, str, float]]:
+    """The records of a day, each by what names it wherever it lies (from its session's id on), with the copied
+    folder it is in, its path there and when it was last written. Those `result` says were left out as unreadable
+    are among them: they were there that day."""
+    records_there = [(place, name, None) for place in result["folders"] for name in files_under(day / place)]
+    records_there += [(left["place"], left["name"], left["mtime"]) for left in result.get("skipped", [])
+                      if not is_folder(left["name"])]
     found = {}
-    places = json.loads((day / RESULT_FILE).read_text(encoding="utf-8"))["folders"]
-    for place in places:
-        for name in files_under(day / place):
-            parts = name.split("/")
-            if RECORD_NAME not in parts[-1] or (len(parts) > 2 and parts[1] == MEMORY):
-                continue
-            start = next((at for at, part in enumerate(parts) if SESSION.match(part)), 0)
-            found["/".join(parts[start:])] = (place, day / place / name)
+    for place, name, written in records_there:
+        parts = name.split("/")
+        if RECORD_NAME not in parts[-1] or (len(parts) > 2 and parts[1] == MEMORY):
+            continue
+        start = next((at for at, part in enumerate(parts) if SESSION.match(part)), 0)
+        if written is None:
+            written = (day / place / name).lstat().st_mtime
+        found["/".join(parts[start:])] = (place, name, written)
     return found
 
 
-def gone_since(earlier: Path, now: Path, home: Path) -> dict[str, int]:
-    """How the records of `earlier` that are not where they were went: `removed`, `aged` out, `moved`."""
-    before, after = counted(earlier), counted(now)
+def read_result(day: Path) -> dict | None:
+    """What the day's result.json says, or None where it cannot be read as one."""
+    try:
+        result = json.loads((day / RESULT_FILE).read_text(encoding="utf-8"))
+        well_formed = all(isinstance(place, str) for place in result["folders"]) and all(
+            isinstance(left["place"], str) and isinstance(left["name"], str) and isinstance(left["mtime"], float)
+            for left in result.get("skipped", []))
+    except (OSError, ValueError, KeyError, TypeError):
+        return None
+    return result if well_formed else None
+
+
+def gone_since(earlier: tuple[Path, dict], now: tuple[Path, dict], home: Path) -> dict[str, int]:
+    """How the records of the day `earlier` that are not where they were went: `removed`, `aged` out, `moved`. A
+    day is given as (its folder, its result). Of a record below a folder that could not be read on the later day,
+    nothing is known."""
+    before, after = counted(*earlier), counted(*now)
+    shut = [(left["place"], left["name"]) for left in now[1].get("skipped", []) if is_folder(left["name"])]
     tally = {"removed": 0, "aged": 0, "moved": 0}
     moment = time.time()
-    for name, (place, file) in before.items():
+    for name, (place, within, written) in before.items():
         if name in after:
             tally["moved"] += after[name][0] != place
             continue
-        age_days = (moment - file.lstat().st_mtime) / SECONDS_PER_DAY
+        if any(place == closed and within.startswith(folder) for closed, folder in shut):
+            continue
+        age_days = (moment - written) / SECONDS_PER_DAY
         tally["aged" if age_days >= cleanup_days(home, place) else "removed"] += 1
     return tally
 
@@ -142,6 +209,12 @@ def gone_since(earlier: Path, now: Path, home: Path) -> dict[str, int]:
 def days_of(copies: Path) -> list[Path]:
     """The folders of the days that are whole, oldest first."""
     return sorted(day for day in copies.iterdir() if DAY.fullmatch(day.name) and (day / RESULT_FILE).is_file())
+
+
+def named(names: list[str]) -> str:
+    """The first names, and how many more there are."""
+    more = [f"and {len(names) - SHOWN_NAMES} more"] if len(names) > SHOWN_NAMES else []
+    return ", ".join([*names[:SHOWN_NAMES], *more])
 
 
 def copy_today(copies: Path, home: Path, today: str) -> tuple[int, str]:
@@ -152,21 +225,35 @@ def copy_today(copies: Path, home: Path, today: str) -> tuple[int, str]:
         return 1, f"record-copies: no folder of conversation records under {home}, so nothing is copied"
     partial = copies / f"{PARTIAL_PREFIX}{os.getpid()}"
     partial.mkdir(mode=0o700)
+    skipped = []
     for place, source in folders.items():
-        if failed := clone(source, partial / place):
+        unread, failed = clone(source, partial / place)
+        if failed:
             shutil.rmtree(partial)
             return 1, f"record-copies: no copy today: {failed}"
-    result = partial / RESULT_FILE
-    result.write_text(json.dumps({"folders": list(folders)}), encoding="utf-8")
-    count = len(counted(partial))
-    status, gone = 0, "no earlier copy to compare with"
-    if earlier:
-        tally = gone_since(earlier[-1], partial, home)
+        skipped += [left_out(place, source, name) for name in unread]
+    count = len(counted(partial, {"folders": list(folders)}))
+    result = {"folders": list(folders), "skipped": skipped}
+    status, gone, passed_over = 0, "no earlier copy to compare with", []
+    for day in reversed(earlier):
+        if (before := read_result(day)) is None:
+            passed_over.insert(0, day.name)
+            continue
+        tally = gone_since((day, before), (partial, result), home)
         status = 1 if tally["removed"] else 0
-        gone = (f"gone since {earlier[-1].name}: {tally['removed']} removed, {tally['aged']} aged out "
+        gone = (f"gone since {day.name}: {tally['removed']} removed, {tally['aged']} aged out "
                 f"(Claude Code's own cleanup), {tally['moved']} moved")
+        break
     line = f"record-copies: {today}: {count} records of {len(folders)} folders copied; {gone}"
-    result.write_text(json.dumps({"folders": list(folders), "status": status, "line": line}), encoding="utf-8")
+    missed = []
+    if skipped:
+        names = [f"{left['place']}/{left['name']}" for left in skipped]
+        missed.append(f"{len(names)} left out as unreadable: {named(names)}")
+    if passed_over:
+        missed.append(f"{len(passed_over)} days passed over as their result cannot be read: {named(passed_over)}")
+    if missed:
+        status, line = 1, f"{line}; NOT all: {'; '.join(missed)}"
+    (partial / RESULT_FILE).write_text(json.dumps({**result, "status": status, "line": line}), encoding="utf-8")
     partial.rename(copies / today)
     for old in days_of(copies)[:-KEPT_DAYS]:
         shutil.rmtree(old)
@@ -197,7 +284,10 @@ def run_day(copies: Path, home: Path) -> tuple[int, str]:
         shutil.rmtree(left)
     today = date.today().isoformat()
     if (copies / today / RESULT_FILE).is_file():
-        kept = json.loads((copies / today / RESULT_FILE).read_text(encoding="utf-8"))
+        kept = read_result(copies / today)
+        if kept is None or not isinstance(kept.get("status"), int) or not isinstance(kept.get("line"), str):
+            return 1, (f"record-copies: today's copy is there, but {copies / today / RESULT_FILE} cannot be read, so "
+                       f"what was said of today is not known")
         return kept["status"], f"{kept['line']} (already made today)"
     return copy_today(copies, home, today)
 
