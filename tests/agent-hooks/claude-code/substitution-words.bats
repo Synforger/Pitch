@@ -92,3 +92,17 @@ PY
     held 'diff <(cd . && cat a.md) b.md; bash ./skill.md'
     held 'xargs -a <(cd . && ls) bash ./skill.md'
 }
+
+@test "substitution: a start read in the words after an unquoted substitution says to wrap it" {
+    local call hint='wrap the substitution'
+    printf 'claude -p hi\n' > "${PERSONAL}/notes.md"
+    held 'git log -1; tail -n +$(grep -c x ./notes.md) ./notes.md | awk 1'
+    [[ "${output}" == *"${hint}"* ]]
+    unheld 'git log -1; tail -n +"$(grep -c x ./notes.md)" ./notes.md | awk 1'
+    # A start that wrapping does not end, and a line with a word that may run what is read, get no such line.
+    for call in 'claude -p hi; tail -n $(echo 1) ./notes.md' 'tail -n $(echo 1) ./notes.md; $(claude -p hi) x' \
+        'tail -n $(echo 9) ./notes.md | bash'; do
+        held "${call}"
+        [[ "${output}" != *"${hint}"* ]] || { echo "hinted: ${call}"; return 1; }
+    done
+}

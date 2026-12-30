@@ -9612,6 +9612,8 @@ def main() -> int:
     # A Claude Code session of the agent's own has hooks, settings and an environment of its own, and a
     # settings file it writes can switch the hooks off: neither is the agent's to make, with or without areas.
     if tool == "Bash" and (started := started_claude(args.get("command", ""), cwd)):
+        if not MAY_RUN_TEXT.search(args["command"]):
+            HINTS.extend(refusal_hints.for_unquoted_substitution(args["command"], lambda to: started_claude(to, cwd)))
         deny(f"area-guard: an agent does not start Claude Code ({started}): {nested_claude.SESSION_WHY}"
              + placed(session, "starts", args.get("command", ""), cwd))
         return 0

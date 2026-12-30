@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import re
 import shlex
+from collections.abc import Callable
 
 from shell_commands import _backticks, _closing, _double
 
@@ -64,9 +65,19 @@ def with_substitutions_held(line: str) -> str:
     return line if held is None else f"{line} ; ( {MADE.sub(':', held)} )"
 
 
-def _held(line: str) -> str | None:
-    """`line` with each unquoted substitution that shlex would split quoted into its word, or None when no
-    command goes on past one of them."""
+def with_substitutions_quoted(line: str) -> str:
+    """`line` as its writer would wrap it: each unquoted `$( … )` that shlex would split in double quotes, where a
+    command goes on past one. As it is otherwise, and where its quotes and brackets cannot be followed."""
+    try:
+        held = _held(line, lambda span: f'"{span}"' if span.startswith("$(") else span)
+    except ValueError:
+        return line
+    return line if held is None else held
+
+
+def _held(line: str, quoted: Callable[[str], str] = shlex.quote) -> str | None:
+    """`line` with each unquoted substitution that shlex would split quoted into its word (`quoted`), or None when
+    no command goes on past one of them."""
     out: list[str] = []
     done = at = 0
     goes_on = False
@@ -88,7 +99,7 @@ def _held(line: str) -> str | None:
             at += 1
         span = line[start:at]
         if span[:1] in ("$", "<", ">", "`") and span[1:2] != "'" and SPLITS.search(span[1:]):
-            out += [line[done:start], shlex.quote(span)]
+            out += [line[done:start], quoted(span)]
             done = at
             goes_on = goes_on or GOES_ON.match(line, at) is not None
     return "".join([*out, line[done:]]) if goes_on else None
