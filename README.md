@@ -1674,7 +1674,8 @@ step earlier, before each tool call, from the same `areas.txt`:
   alias of an alias, a `\u` escape) passes as before. Not read: `COMPOSE_FILE`, and what `build`, `healthcheck` and
   `post_start` of a service run. A `docker build` (buildx's and podman's too) is read from its Dockerfile (`-f`, else
   `Dockerfile` or `Containerfile` of the context), or from what the line feeds it on standard input (a heredoc, a
-  here-string, `<`): the `RUN` lines of the stages it builds. Not read: a context that is an address, a Dockerfile with
+  here-string, `<`): the `RUN` lines of the stages it builds. A `RUN` line is refused for what leaves the image, a
+  `git push` or a `gh` call that sends; its `git commit` and a `gh` call that only reads pass. Not read: a context that is an address, a Dockerfile with
   an `escape` directive, the values of `ENV` and `ARG`, what a pipe feeds, and `docker compose build`.
 - On every machine, an agent's call that changes how the operator signs in is refused, and no yes of
   the operator's opens it (*A change an agent does not make*), as with switching the guards: a

@@ -1,5 +1,5 @@
-"""The shell lines the RUN instructions of a Dockerfile run, for the entry guard (`area-guard.py`, bypass): a RUN line runs
-as a command typed in the container does.
+"""The shell lines the RUN instructions of a Dockerfile run, for the entry guard (`area-guard.py`, bypass), which holds
+them to what leaves the image being built (leaves_the_image).
 
 The Dockerfile of a `docker build` (buildx's and podman's too) is the one `-f` names, else Dockerfile or Containerfile of
 the context folder; where the call reads standard input, it is what the line feeds it (a heredoc, a here-string, `<`).

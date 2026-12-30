@@ -349,7 +349,7 @@ RUN cd /w && \
     # a comment inside the line
     git push origin main
 DOCKERFILE
-    printf 'FROM alpine\nRUN ["git", "commit", "-m", "x"]\n' > "${PERSONAL}/build/exec.Dockerfile"
+    printf 'FROM alpine\nRUN ["git", "push", "origin"]\n' > "${PERSONAL}/build/exec.Dockerfile"
     printf 'FROM alpine\nrun --mount=type=cache,target=/c --network=host git push\n' > "${PERSONAL}/build/flags.Dockerfile"
     printf 'FROM alpine\nRUN <<EOF\nset -e\ngit push\nEOF\n' > "${PERSONAL}/build/heredoc.Dockerfile"
     printf 'FROM alpine\nRUN bash <<-"END"\n\tgit push\n\tEND\n' > "${PERSONAL}/build/fed.Dockerfile"
@@ -414,5 +414,40 @@ DOCKERFILE
                    $'docker build - <<EOF\nFROM alpine\nRUN git clone x\nEOF'; do
         bash_in "${PERSONAL}" "${command}"
         passed || { echo "refused: ${command}: ${output}"; return 1; }
+    done
+}
+
+# outward_dockerfiles — one Dockerfile per RUN line, named after what the line does.
+outward_dockerfiles() {
+    mkdir -p "${PERSONAL}/out"
+    local name
+    for name in "commit=git init && git add . && git commit -m x" "download=gh release download v1 -R o/r" \
+                "read=gh release view v1 && gh auth status && gh repo clone o/r && gh --version" \
+                "get=gh api repos/o/r/releases && gh api -X GET search/issues -f q=x && gh api --method=GET repos/o/r" \
+                "push=git commit -m x && git push" "create=gh release create v1" "post=gh api repos/o/r/issues -f title=x" \
+                "delete=gh api -X DELETE repos/o/r" "shell=bash -c 'git push'" "unknown=gh extension install o/x"; do
+        printf 'FROM alpine\nRUN %s\n' "${name#*=}" > "${PERSONAL}/out/${name%%=*}"
+    done
+}
+
+@test "build: a RUN line is refused for a push and for a gh call that writes" {
+    outward_dockerfiles
+    local name
+    for name in push create post delete shell unknown; do
+        bash_in "${PERSONAL}" "docker build -f out/${name} ."
+        denied "git hooks do not reach" || { echo "not refused: ${name}"; return 1; }
+    done
+}
+
+@test "build: a RUN line that commits in the image or only reads through gh passes, and a container does not" {
+    outward_dockerfiles
+    local name command
+    for name in commit download read get; do
+        bash_in "${PERSONAL}" "docker build -f out/${name} ."
+        passed || { echo "refused: ${name}: ${output}"; return 1; }
+    done
+    for command in "docker run img git commit -m x" "docker run img gh release download v1"; do
+        bash_in "${PERSONAL}" "${command}"
+        denied "git hooks do not reach" || { echo "not refused: ${command}"; return 1; }
     done
 }

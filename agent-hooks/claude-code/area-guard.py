@@ -6466,12 +6466,7 @@ def send_places(command: str, cwd: str, depth: int = 0, given: tuple[tuple[str, 
                         forcing.append((repo, url, *deleted))
         elif name == "gh":
             args = [a for a in args if a != ADDED_WORD]
-            rest = [a for a in args if not a.startswith("-")]
-            if rest[:1] == ["api"]:   # GET by default; it sends only with a body or a method
-                sends = any(re.match(r"-[XfF]|--(method|field|raw-field|input)(=|$)", a) for a in args)
-            else:
-                reading = registry.words_of("gh", "sends", "except_subcommands")
-                sends = len(rest) >= 2 and rest[0] != "search" and rest[1] not in reading
+            sends = gh_sends(args)
             if sends:
                 new.add_outside("a gh call that sends")
             if sends and (lost or standing.unread_name or in_found):
@@ -8499,6 +8494,30 @@ def is_send(words: list[str]) -> bool:
     return program == "gh" or (program == "git" and git_subcommand(words) in ("commit", "push"))
 
 
+def gh_sends(args: list[str]) -> bool:
+    """Whether the words after `gh` send: `api` with a body or a method, else a subcommand that is none of the reading
+    ones (programs/gh.toml)."""
+    rest = [a for a in args if not a.startswith("-")]
+    if rest[:1] == ["api"]:   # GET by default; it sends only with a body or a method
+        return any(re.match(r"-[XfF]|--(method|field|raw-field|input)(=|$)", a) for a in args)
+    reading = registry.words_of("gh", "sends", "except_subcommands")
+    return len(rest) >= 2 and rest[0] != "search" and rest[1] not in reading
+
+
+def leaves_the_image(words: list[str]) -> bool:
+    """Whether a command of a RUN line writes outside the image it builds: a `git push`, or a gh call that sends
+    (gh_sends), one of `api` that names GET as its method not among them. A commit stays in the image."""
+    program = os.path.basename(words[0]) if words else ""
+    if program != "gh":
+        return program == "git" and git_subcommand(words) == "push"
+    args = words[1:]
+    methods = [value for option, value in zip(args, args[1:]) if option in ("-X", "--method")]
+    methods += [a.removeprefix("--method=").removeprefix("-X") for a in args
+                if a.startswith("--method=") or (a.startswith("-X") and a != "-X")]
+    got = [a for a in args if not a.startswith("-")][:1] == ["api"] and {m.upper() for m in methods} == {"GET"}
+    return not got and gh_sends(args)
+
+
 def spells_send(line: str, depth: int = 0) -> bool:
     """Whether a command line has a command that is a `git commit`, a `git push` or a `gh` call (spells_call)."""
     return spells_call(line, is_send, depth)
@@ -8520,8 +8539,8 @@ def fed_to(line: str, words: tuple[str, ...]) -> tuple[list[str], list[str]]:
 def container_send(words: tuple[str, ...], here: str, line: str) -> bool:
     """Whether a call that runs in a container, made in the folder `here` by `line`, runs a send there: the command
     after the image of a `docker run`, `exec` or `compose run` (or podman's), the command of a service a compose call
-    starts (compose_files), or a RUN line of the Dockerfile a build reads (dockerfile_runs). Where an option the table
-    does not know leaves the image's place unknown, a send spelled anywhere in the call is one
+    starts (compose_files). Of a RUN line of the Dockerfile a build reads (dockerfile_runs), only what leaves the image
+    is one (leaves_the_image). Where an option the table does not know leaves the image's place unknown, a send spelled anywhere in the call is one
     (skip_variables.SENDING)."""
     import compose_files
     import dockerfile_runs
@@ -8533,10 +8552,12 @@ def container_send(words: tuple[str, ...], here: str, line: str) -> bool:
                 return True
         elif found.words and spells_send(shlex.join(found.words)):
             return True
-    written = compose_files.command_lines(words, here, line)
-    if container_commands.build_call(words):
-        written += dockerfile_runs.command_lines(words, here, *fed_to(line, words))
-    return any(spells_send(text) for text in written)
+    if any(spells_send(text) for text in compose_files.command_lines(words, here, line)):
+        return True
+    if not container_commands.build_call(words):
+        return False
+    lines = dockerfile_runs.command_lines(words, here, *fed_to(line, words))
+    return any(spells_call(text, leaves_the_image) for text in lines)
 
 
 def made_or_contained_send(command: str, cwd: str, areas, depth: int, outermost: tuple[str, str],
