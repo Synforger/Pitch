@@ -512,3 +512,39 @@ inline_makefiles() {
         passed || { echo "refused: ${command}: ${output}"; return 1; }
     done
 }
+
+@test "make: a name the line sets twice is read with each of its values" {
+    printf 'push:\n\t$(GIT) push origin main\n' > "${PERSONAL}/Makefile"
+    printf 'push:\n\t$(GIT) \\\n\t  push origin main\n' > "${PERSONAL}/split.mk"
+    local command
+    for command in "GIT=git GUARD_X=1 make push; GIT=echo true" "GIT=git GUARD_X=1 make push && export GIT=echo" \
+                   "GIT=echo true; GIT=git GUARD_X=1 make push" "GIT=git GUARD_X=1 make -f split.mk push; GIT=echo true"; do
+        bash_in "${PERSONAL}" "${command}"
+        denied "sends with" || { echo "not refused: ${command}"; return 1; }
+    done
+    bash_in "${PERSONAL}" "GIT=echo GUARD_X=1 make push"
+    passed
+}
+
+@test "make: with -e a variable set in front of the call wins over the makefile" {
+    printf 'GIT = echo\npush:\n\t$(GIT) push origin main\n' > "${PERSONAL}/own.mk"
+    cp "${PERSONAL}/own.mk" "${PERSONAL}/e.mk"
+    local command
+    for command in "make -e -f own.mk" "make --environment-overrides -f own.mk" "make -ke -f own.mk"; do
+        bash_in "${PERSONAL}" "GIT=git GUARD_X=1 ${command} push"
+        denied "sends with" || { echo "not refused: ${command}"; return 1; }
+    done
+    for command in "make -f own.mk" "make -f e.mk" "make -fe.mk" "make -Otarget -f own.mk"; do
+        bash_in "${PERSONAL}" "GIT=git GUARD_X=1 ${command} push"
+        passed || { echo "refused: ${command}: ${output}"; return 1; }
+    done
+}
+
+@test "make: an exported PATH is not read, and another variable that swaps what a send runs is" {
+    printf 'export PATH := $(CURDIR)/bin:$(PATH)\npush:\n\tgit push origin main\n' > "${PERSONAL}/Makefile"
+    printf 'export GIT_SSH_COMMAND = ssh -i key\npush:\n\tgit push origin main\n' > "${PERSONAL}/ssh.mk"
+    bash_in "${PERSONAL}" "make push"
+    passed
+    bash_in "${PERSONAL}" "make -f ssh.mk push"
+    denied "GIT_SSH_COMMAND" || { echo "not refused: ssh.mk"; return 1; }
+}

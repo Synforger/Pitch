@@ -8,12 +8,14 @@ folder the call runs in. The target is not solved: every recipe line of the file
 `include`, `-include` and `sinclude` are followed to a file named as written, or to the files a pattern names in the
 folder the call runs in. A variable given a literal value, by the makefile, a file it includes or a word of the call
 (`make GIT=git`) or a variable set in front of it (`GIT=git make`), is put where the recipes name it: they are read once
-as written and once with those values. Where a branch (`ifdef`) sets a variable again, each of its values is read. A
-variable the makefile exports is read once more as `export`ed ahead of the recipes.
+as written and once with those values. Where a branch (`ifdef`) sets a variable again, or the line sets it twice, each
+of its values is read; with `make -e` a value of the line stands over the makefile's. A variable the makefile exports is
+read once more as `export`ed ahead of the recipes.
 
 Not read: a variable whose value `$(shell ...)`, `!=` or another function makes, a substitution (`$(X:.c=.o)`), a name
 made of another variable (`$($(X))`), `define`, a variable of one target, one the environment held before the line, the
-folders of `-I` and MAKEFILES, a pattern with a folder of its own (`mk/*.mk`), and pattern rules.
+folders of `-I` and MAKEFILES, an exported PATH, `e` in MAKEFLAGS, a pattern with a folder of its own (`mk/*.mk`), and
+pattern rules.
 """
 
 from __future__ import annotations
@@ -41,6 +43,10 @@ MOST_VALUES = 4
 MOST_READINGS = 8
 #: A value longer than this once its own variables are put in is left as the variable's name.
 LONGEST_VALUE = 4096
+#: The long option that lets the environment win over the makefile (`-e`), which make also takes cut short.
+ENVIRONMENT_WINS = "--environment-overrides"
+#: A backslash that continues a line in the next.
+CONTINUED = re.compile(r"(?<!\\)\\\n")
 INCLUDE = re.compile(r"^ *(?:-include|sinclude|include)[ \t]+(.*)$")
 ASSIGNMENT = re.compile(r"^[ \t]*(?:(?:export|override|private)[ \t]+)*([A-Za-z_][\w.-]*)[ \t]*"
                         r"(:::=|::=|:=|\+=|\?=|!=|=)[ \t]*(.*)$")
@@ -174,13 +180,14 @@ def _readings(text: str, variables: Variables, known: dict[str, tuple[str, ...]]
             continue
         if name not in known:
             read = [each for value in variables[name] for each in _readings(value, variables, known, seen | {name})]
-            known[name] = tuple(dict.fromkeys(read))[:MOST_READINGS]
+            known[name] = tuple(dict.fromkeys(read))[:max(MOST_READINGS, len(variables[name]))]
         if any(len(value) > LONGEST_VALUE for value in known[name]):
             continue
         parts += [(text[at:found.start()],), known[name]]
         at = found.end()
     parts.append((text[at:],))
-    return ["".join(each) for each in itertools.islice(itertools.product(*parts), MOST_READINGS)]
+    most = max(MOST_READINGS, *map(len, parts))
+    return ["".join(each) for each in itertools.islice(itertools.product(*parts), most)]
 
 
 def _assign(line: str, variables: Variables, given: frozenset[str], in_branch: bool) -> None:
@@ -259,33 +266,60 @@ def _load(path: Path, here: str, variables: Variables, given: frozenset[str], te
                 assigned.add(found.group(1))
             _assign(line, variables, given, depth > 0)
 
+
 def _filled(script: str, variables: Variables) -> str:
-    """A script with the variables of each line put in, as far as LARGEST_MAKEFILE_BYTES."""
+    """A script with the variables of each line put in, as far as LARGEST_MAKEFILE_BYTES; a line a backslash continues
+    is joined first, so each reading of it stays one command."""
+    whole = CONTINUED.sub("", script).split("\n")
     lines: list[str] = []
     size = 0
     known: dict[str, tuple[str, ...]] = {}
-    for line in script.split("\n"):
+    for line in whole:
         for reading in _readings(line, variables, known):
             lines.append(reading)
             size += len(reading)
         if size > LARGEST_MAKEFILE_BYTES:
             break
-    return "\n".join(lines)
+    return script if lines == whole else "\n".join(lines)
 
 
 def _exports(variables: Variables, exported: set[str], assigned: set[str]) -> str:
     """The `export` lines for the variables the makefile sets and exports (`*`: all it sets), one for each value."""
-    names = assigned if "*" in exported else assigned & exported
+    names = (assigned if "*" in exported else assigned & exported) - {"PATH"}     # ordinary in a makefile
     return "".join(f"export {name}={shlex.quote(value)}\n" for name in sorted(names) if name.isidentifier()
                    for value in (_readings(f"$({name})", variables) if name in variables else [""]))
 
 
 def _set_around(line: str) -> Variables:
-    """The variables the line sets, which its `make` may get in its environment."""
+    """The variables the line sets, which its `make` may get in its environment: each with every value the line gives
+    it, in whatever order."""
     from calls import shell_assignments
 
-    return {name: (value,) for step in shell_assignments.steps(line) if step.kind == "set" and not step.removes
-            for name, equals, value in [step.word.partition("=")] if equals}
+    found: dict[str, dict[str, None]] = {}
+    for step in shell_assignments.steps(line):
+        name, equals, value = step.word.partition("=")
+        if step.kind == "set" and equals and not step.removes:
+            found.setdefault(name, {})[value] = None
+    return {name: tuple(values) for name, values in found.items()}
+
+
+def _environment_wins(words: Sequence[str]) -> bool:
+    """Whether a `make` call is told to let its environment win over the makefile: `-e`, alone or in a bundle of
+    letters, or ENVIRONMENT_WINS."""
+    options = frozenset().union(*(registry.words_of("make", "reads", key)
+                                  for key in ("file_options", "options_with_value", "chdir_options")))
+    valued = {option[1] for option in options if len(option) == 2} | {"O"}      # `-Otarget` holds an `e` of its value
+    for word in words[1:]:
+        if word.startswith("--"):
+            if len(word) > 3 and ENVIRONMENT_WINS.startswith(word):
+                return True
+        elif word.startswith("-"):
+            for letter in word[1:]:
+                if letter == "e":
+                    return True
+                if letter in valued:
+                    break
+    return False
 
 
 def recipes_of(words: Sequence[str], here: str, line: str) -> list[tuple[str, str]]:
@@ -297,7 +331,10 @@ def recipes_of(words: Sequence[str], here: str, line: str) -> list[tuple[str, st
     for word in words[1:]:
         if found := ASSIGNMENT.match(word):
             given[found.group(1)] = (found.group(3),)
-    variables = {**_set_around(line), **given}
+    around = _set_around(line)
+    if _environment_wins(words):
+        given = {**around, **given}
+    variables = {**around, **given}
     exported: set[str] = set()
     assigned: set[str] = set()
     texts: list[tuple[str, str]] = []

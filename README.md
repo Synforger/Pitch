@@ -1547,11 +1547,11 @@ step earlier, before each tool call, from the same `areas.txt`:
   shell, a text that spells a send after the setting (`alias p='GUARD_X=1 git push'`, `ssh host '…'`, `eval "$(echo …)"`,
   a pipe into a shell), code that puts it in its own environment (`os.environ[…]`, `process.env.X`, `$ENV{X}`), code
   a command hands the variable to (`GUARD_X=1 python3 push.py`, `env GUARD_X=1 bash push.sh`: a send the code runs is read with
-  the variable in front of it, and code of another language that spells a send is refused; `make push GUARD_X=1` hands it
-  to the recipes of the makefile `make` reads, which are read the same way, with those of the files it `include`s, and
-  once more with each variable given a literal value there, by the call or in front of it (`GIT = git`, `make GIT=git`,
-  `GIT=git make`) put in, and with the variables the makefile `export`s set ahead of them; a value `$(shell …)` or a
-  function makes is not read); not
+  the variable in front of it, and code of another language that spells a send is refused; `make push GUARD_X=1` hands
+  it to the recipes of the makefile `make` reads, which are read the same way, with those of the files it `include`s,
+  and once more with each variable given a literal value there, by the call or in front of it (`GIT = git`, `make
+  GIT=git`, `GIT=git make`; with `make -e` that one stands over the makefile's) put in, and with the variables the
+  makefile `export`s (`PATH` aside) set ahead of them; a value `$(shell …)` or a function makes is not read); not
   spelled in a sentence a command only carries: a commit message, a pull request's text, an `echo`),
   `git -c core.hooksPath=…`, a variable that swaps the git or the program it connects with
   (`PATH`, `GIT_SSH_COMMAND`, `GIT_SSH`, `GIT_SSH_VARIANT`, `GIT_EXEC_PATH`, `GIT_PROXY_COMMAND`, `GIT_SSL_NO_VERIFY`,
@@ -1669,15 +1669,15 @@ step earlier, before each tool call, from the same `areas.txt`:
   `start` (and `docker-compose`) is read from the project's files (`-f`, else `compose.yaml`, `compose.yml`,
   `docker-compose.yml` or `docker-compose.yaml` in the folder or above it, with the override file beside it): the
   `entrypoint` and `command` of each service it starts, those it depends on too, with `extends` and `include` one file
-  deep, and `${X}` filled from what the line, `.env` or `--env-file` writes out, else from the default.
-  `environment` and `env_file` are not read, as no value that `docker run -e` or `--env-file` gives a container is. A
-  file that is missing, larger than 256 KiB or written in a form the reader does not know (a tag such as `!reset`, an
-  alias of an alias, a `\u` escape) passes as before. Not read: `COMPOSE_FILE`, and what `build`, `healthcheck` and
-  `post_start` of a service run. A `docker build` (buildx's and podman's too) is read from its Dockerfile (`-f`, else
-  `Dockerfile` or `Containerfile` of the context), or from what the line feeds it on standard input (a heredoc, a
-  here-string, `<`): the `RUN` lines of the stages it builds. A `RUN` line is refused for what leaves the image, a
-  `git push` or a `gh` call that sends; its `git commit` and a `gh` call that only reads pass. Not read: a context that is an address, a Dockerfile with
-  an `escape` directive, the values of `ENV` and `ARG`, what a pipe feeds, and `docker compose build`.
+  deep, and `${X}` filled from what the line, `.env` or `--env-file` writes out, else from the default. `environment`
+  and `env_file` are not read, as no value that `docker run -e` or `--env-file` gives a container is. A file that is
+  missing, larger than 256 KiB or written in a form the reader does not know (a tag such as `!reset`, an alias of an
+  alias, a `\u` escape) passes as before. Not read: `COMPOSE_FILE`, and what `build`, `healthcheck` and `post_start` of
+  a service run. A `docker build` (buildx's and podman's too) is read from its Dockerfile (`-f`, else `Dockerfile` or
+  `Containerfile` of the context), or from what the line feeds it on standard input (a heredoc, a here-string, `<`): the
+  `RUN` lines of the stages it builds. A `RUN` line is refused for what leaves the image, a `git push` or a `gh` call
+  that sends; its `git commit` and a `gh` call that only reads pass. Not read: a context that is an address, a
+  Dockerfile with an `escape` directive, the values of `ENV` and `ARG`, what a pipe feeds, and `docker compose build`.
 - On every machine, an agent's call that changes how the operator signs in is refused, and no yes of
   the operator's opens it (*A change an agent does not make*), as with switching the guards: a
   password, a PIN, a key, a token or a login (`credentials.py`). That is the machine's

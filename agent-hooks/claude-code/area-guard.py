@@ -8540,8 +8540,8 @@ def container_send(words: tuple[str, ...], here: str, line: str) -> bool:
     """Whether a call that runs in a container, made in the folder `here` by `line`, runs a send there: the command
     after the image of a `docker run`, `exec` or `compose run` (or podman's), the command of a service a compose call
     starts (compose_files). Of a RUN line of the Dockerfile a build reads (dockerfile_runs), only what leaves the image
-    is one (leaves_the_image). Where an option the table does not know leaves the image's place unknown, a send spelled anywhere in the call is one
-    (skip_variables.SENDING)."""
+    is one (leaves_the_image). Where an option the table does not know leaves the image's place unknown, a send spelled
+    anywhere in the call is one (skip_variables.SENDING)."""
     import compose_files
     import dockerfile_runs
 
