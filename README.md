@@ -1050,7 +1050,8 @@ Not looked through, or not found:
   nothing behind them but the suffix of an integer type (`U`, `L`, `ULL`, `n`, `u64`, `_u64` and the like),
   with `=`, `{`, `(`, `[` or `,` ahead of it; behind a `=` or a `,`, one with no suffix only where a blank
   stands between. A hash or a generator sets published constants to variables it calls keys. A secret of this shape
-  passes too (`password = 0x...;`). Told as before: a longer number, a quoted one, one behind `:` or a word,
+  passes too (`password = 0x...;`), and so does a longer key split over several such variables (a 256-bit one
+  as four lines `secret_key_0 = 0x...`). Told as before: a longer number, a quoted one, one behind `:` or a word,
   and `NAME=0x...` or `name,0x...` with no suffix.
 
 A key written into code that a command runs, or into a URL it reads, is stopped like any other.
