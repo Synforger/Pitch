@@ -229,6 +229,33 @@ ${ANY_OBJECT}"
     [ -e "${MARK}" ]
 }
 
+# listed <folder> — the guard's settings name this repository.
+listed() {
+    export GUARD_CONFIG_DIR="${BATS_TEST_TMPDIR}/guard"
+    mkdir -p "${GUARD_CONFIG_DIR}"
+    printf '# repositories whose own hooks run\n%s   # the notes\n' "$1" > "${GUARD_CONFIG_DIR}/hook-repos.txt"
+}
+
+@test "a line of hook-repos.txt allows the hook of the repository it names, with no origin" {
+    mk_repo no-remote
+    add_hook pre-commit 1
+    listed "$(git rev-parse --show-toplevel)"
+    run_pre_commit
+    [ "$status" -ne 0 ]
+    [ -e "${MARK}" ]
+}
+
+@test "a line of hook-repos.txt allows no repository inside the one it names, or around it" {
+    mk_repo no-remote
+    add_hook pre-commit
+    listed "$(dirname "$(git rev-parse --show-toplevel)")"
+    run_pre_commit
+    [ ! -e "${MARK}" ]
+    listed "$(git rev-parse --show-toplevel)/inner"
+    run_pre_commit
+    [ ! -e "${MARK}" ]
+}
+
 @test "guard.localHooks false does not allow a repository of another owner" {
     mk_repo other
     add_hook pre-commit

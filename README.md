@@ -163,7 +163,7 @@ for a place: `python3 _common/guard_places.py marks`).
 |---|---|
 | `~/.config/guard/areas.txt`, `areas/`, `ignore.txt`, `patterns/` | `<root>/config/guard/boundaries/` (same names) |
 | `~/.config/guard/background.txt` | `<root>/config/guard/boundaries/public.txt` |
-| `~/.config/guard/agent-writes.txt`, `agent-off`, `guard-owners.txt`, `handoff.txt`, `work-folders.txt`, `closed.txt`, `no-put.txt`, `intake.txt`, `hand-writes.txt`, `trusted-scripts.txt` | `<root>/config/guard/entry/` |
+| `~/.config/guard/agent-writes.txt`, `agent-off`, `guard-owners.txt`, `handoff.txt`, `work-folders.txt`, `closed.txt`, `no-put.txt`, `intake.txt`, `hand-writes.txt`, `trusted-scripts.txt`, `hook-repos.txt` | `<root>/config/guard/entry/` |
 | `~/.config/guard/allow.txt`, `destinations.txt`, `routes.txt`, `orders.txt`, `public-names.txt` | `<root>/config/guard/exit/` |
 | `~/.config/anon-words/` (the word lists) | `<root>/config/guard/exit/words/` |
 | `~/.config/guard-dispatcher/weekly-audit.conf`, `known/` | `<root>/config/guard/audit/` |
@@ -293,12 +293,13 @@ machine's scan.
 
 A repository's `.githooks/<hook>` runs with the operator's rights, so the
 dispatcher runs it only for a repository the machine trusts. The decision comes
-from the machine's git settings and the repository's remote, never from a file
-the repository's own tree carries:
+from the machine's git settings, the guard's own settings and the repository's
+remote, never from a file the repository's own tree carries:
 
 | Setting | Trusts |
 |---|---|
 | `guard.localHooks = true` | the repository it is set in (its local git config), or every repository under a folder that an `includeIf "gitdir:…"` file of the machine's config covers |
+| a line of `hook-repos.txt` (`entry/`, among the guard's settings) | the one repository whose folder it is, not one inside it or beside it: for a repository of an area, whose own config the guard's tab does not reach |
 | `guard.hookOwners = a,b` | the repositories whose `origin` fetch address is a GitHub address of owner `a` or `b` (case-insensitive) |
 | built in | the Synforger org |
 
@@ -362,6 +363,8 @@ documents themselves. Everything it reads is configured on this machine only:
                                         reason: the scripts of an agent's tools the settings guard and
                                         the guard of a session's start do not read, as the text the
                                         sha256 names (see *Agent entry guard*)
+~/.config/guard/hook-repos.txt          <folder> per line: the repositories whose own hooks the
+                                        dispatcher runs (see *Repository hooks*)
 ~/.config/guard/areas/<area>/           the settings an area keeps for itself (see below)
 <tier>/boundary.txt                     a boundary declared in the folder of an agent's tier,
                                         under a platform root (see below)
