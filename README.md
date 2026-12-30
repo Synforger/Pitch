@@ -1470,8 +1470,8 @@ step earlier, before each tool call, from the same `areas.txt`:
   is a path only where a folder of its first name is there to hold a file. A heredoc fed to anything else is text, not commands.
   Where its delimiter is unquoted and it holds a command substitution, a body that a `cat` writes into a `.md` or
   `.txt` file, on a line where nothing may run it, is text but for what each substitution runs; so is one that `cat`
-  only prints, on a line with no file redirection, pipe or substitution that keeps its names (`kept_names.py`); any
-  other such body is read as lines of code. A path glued onto the
+  only prints, on a line with no file redirection, pipe or substitution whose every command only reads or is a builtin
+  that changes no name (`kept_names.py`); any other such body is read as lines of code. A path glued onto the
   home folder (`Path.home() / "a"`, `os.path.join(os.path.expanduser("~"), "a")`,
   `os.environ["HOME"] + "/a"`, `path.join(os.homedir(), "a")`) is a path under
   it, as far as its pieces are plain strings: `Path.home() / "a" / f"{x}.json"`

@@ -1640,8 +1640,8 @@ NO_FILE_REDIRECT = re.compile(r"\d*>&[0-9-](?![\w./-])|(?:\d|&)?>>?[ \t]*/dev/nu
 def text_only_body(command: str, heredoc: Heredoc) -> str | None:
     """DOCUMENT or SCREEN when a heredoc's body is text and nothing more, else None. DOCUMENT: a `cat` writes it
     into a document (DOCUMENT_SUFFIXES). SCREEN: a `cat` prints it, with no file redirection on the line and
-    nothing that hands output on, on a line that keeps its names (kept_names). Neither where a word of the line
-    may run text. What is written into another file is not text: who reads it later is not in the line."""
+    nothing that hands output on, on a line of readers and harmless builtins (kept_names). Neither where a word of
+    the line may run text. What is written into another file is not text: who reads it later is not in the line."""
     line = split_heredocs(command)[0]
     if MAY_RUN_TEXT.search(line):
         return None
@@ -1656,7 +1656,7 @@ def text_only_body(command: str, heredoc: Heredoc) -> str | None:
         steps = split_steps(line)
     except ValueError:
         return None
-    return SCREEN if kept_names.only_cat_is_fed(steps) and kept_names.keeps_names(line, steps) else None
+    return SCREEN if heredoc.program == "cat" and kept_names.keeps_names(line, steps) else None
 
 
 def heredoc_bodies_as_words(command: str) -> str:

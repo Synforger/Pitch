@@ -71,6 +71,13 @@ all_pass() {
         $'script -q r.sh \\\n'"cat ${BODY}"$'\n./r.sh'
 }
 
+@test "kept-names: beside a program that may put another cat ahead of it, the body is read as code" {
+    all_refused "does not start Claude Code" \
+        "cp ./runner ~/.local/bin/cat; cat ${BODY}" \
+        "ln -sf ./runner ~/.local/bin/cat && cat ${BODY}" \
+        "cp ./runner /opt/homebrew/bin/cat; cat ${BODY}"
+}
+
 @test "kept-names: on a line that may change what cat names, the body is read as code" {
     all_refused "does not start Claude Code" \
         "cat() { ssh host; }; cat ${BODY}" \
@@ -83,6 +90,10 @@ all_pass() {
         "BASH_CMDS[cat]=/x; cat ${BODY}" \
         ": \${BASH_CMDS[cat]:=/x}; cat ${BODY}" \
         "printf -v PATH b; cat ${BODY}" \
+        "(( head = 0, PATH = 1 )); cat ${BODY}" \
+        "echo \$[PATH=1]; cat ${BODY}" \
+        "true {PATH}>/dev/null; cat ${BODY}" \
+        "printf {-v,PATH} b; cat ${BODY}" \
         "for PATH in b; do cat ${BODY}"$'\ndone' \
         "coproc cat ${BODY}" \
         "cat ${BODY}"$'\nenable -f x cat'
