@@ -182,6 +182,13 @@ def _broad_folders(cwd: str | None, command: object) -> list[tuple[Path, bool]]:
     return list(kept.items())
 
 
+def _is_top(folder: Path) -> bool:
+    """Whether a real path is the root of the machine or one of the folders right below it (`/Library`; `/tmp` and
+    `/var` of macOS are `/private/tmp` and `/private/var`)."""
+    names = folder.parts[1:]
+    return len(names) <= (2 if names[:1] == ("private",) else 1)
+
+
 def _git(folder: Path, *words: str, fed: str | None = None) -> str | None:
     """What git prints in `folder`, or None when it cannot say. check-ignore's "none of them" is an answer."""
     import subprocess   # loaded where it is used: most calls find no changed file
@@ -305,6 +312,8 @@ class _Look:
         self.event, self.session = event, session
         self.found: dict[Path, _Found] = {}
         self.cut_folders: list[Path] = []
+        # the top folders of the machine, where the guard named several of them at once
+        self.all_over: set[Path] = set()
         # when the call began, where an `expect` record says it
         self.expected_at: float | None = None
         # the files that were there before the call, in lower case (a file system without case), and the folders
@@ -392,15 +401,12 @@ class _Look:
     def _gather(self, places: list[tuple[Path, bool, bool]]) -> None:
         """Fill `found`: the guard's places first, then the folders the command stands in and the session
         works in, the places of the calls that may still be running, and what earlier looks left."""
-        deadline = time.monotonic() + area_after.WALK_LIMIT_S
-        for place, deep, handed in places:
-            if place.is_file():
-                self._add(place, named=place, handed=handed)
-                if deep:
-                    self._walk(place.parent, deep=False, deadline=deadline, named=place.parent)
-            elif place.is_dir():
-                # a folder handed over says nothing of whose a file below it is
-                self._walk(place, deep=deep, deadline=deadline, named=place)
+        # A text `/*` in the code a call runs is read as a place, and comes to every top folder of the machine: no
+        # look reads those through, so they wait behind the other places and have only the time of the broad ones.
+        tops = [place for place in places if place[1] and _is_top(place[0])]
+        self.all_over = {place for place, _, _ in tops} if len(tops) > 1 else set()
+        self._look_at([place for place in places if place[0] not in self.all_over], area_after.WALK_LIMIT_S)
+        self._look_at([place for place in places if place[0] in self.all_over], BROAD_LIMIT_S)
         deadline = time.monotonic() + BROAD_LIMIT_S
         for folder, work in self._broad():
             self._read_folder(folder, whole=not work, deadline=deadline)
@@ -416,6 +422,18 @@ class _Look:
                     self.found[path] = _Found(path.stat(), carried=True)
                 elif kept_ns is not None:
                     self.found[path].carried = True
+
+    def _look_at(self, places: list[tuple[Path, bool, bool]], limit_s: float) -> None:
+        """Look at places the guard named, for `limit_s` all together."""
+        deadline = time.monotonic() + limit_s
+        for place, deep, handed in places:
+            if place.is_file():
+                self._add(place, named=place, handed=handed)
+                if deep:
+                    self._walk(place.parent, deep=False, deadline=deadline, named=place.parent)
+            elif place.is_dir():
+                # a folder handed over says nothing of whose a file below it is
+                self._walk(place, deep=deep, deadline=deadline, named=place)
 
     def _read_folder(self, folder: Path, *, whole: bool, deadline: float) -> None:
         """Look into a folder the guard did not hand over: as git names the changes where it is in a repository
@@ -593,7 +611,7 @@ class _Look:
             parts.append(f"{len(files) - len(left)} of {len(files)} changed files were looked at in full; the rest "
                          f"is looked at after the next call. Not yet looked at in:"
                          + "".join(f"\n  {folder}" for folder in folders[:area_after.SHOWN_FILES]))
-        for folder in dict.fromkeys(self.cut_folders):
+        for folder in dict.fromkeys(Path("/") if folder in self.all_over else folder for folder in self.cut_folders):
             key = area_marks.AreaMark(CARRIED, str(folder), "", [(folder, True)], ())
             if not area_marks.cut_off_told(self.session, key):
                 area_marks.remember_cut_off(self.session, key)
