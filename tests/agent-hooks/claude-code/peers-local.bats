@@ -2,6 +2,8 @@
 # agent-hooks/claude-code/peers: local services, tmux and ticket places.
 # The fixtures are in _internal/peers.bash, shared with peers.bats.
 
+bats_require_minimum_version 1.5.0
+
 load ../../_internal/helpers
 load _internal/peers
 
@@ -699,6 +701,74 @@ carries_setup() {
     covers "${ID_BOTH}" "${HUB_PLACE}"; [ "${status}" -eq 1 ]
     covers "${ID_COMPANY}" "${HUB_PLACE}"; [ "${status}" -eq 1 ]
     covers "${ID_PLAIN}" "${HUB_PLACE}"; [ "${status}" -eq 1 ]
+}
+
+# shown <session> <folder>... — asks once about all the folders
+shown() { run --separate-stderr python3 "${PEERS}" --to "$1" --shown-folders < <(printf '%s\n' "${@:2}"); }
+
+@test "peers.py --shown-folders: a folder in no area is shown, one in an area only to a session that has read inside it" {
+    tickets_setup
+    local tool="${H}/repos/tool" company="${H}/org/notes" client="${H}/org/clients/acme/日本 語"
+    mkdir -p "${tool}" "${company}" "${client}"
+    shown "${ID_PLAIN}" "${tool}" "${company}" "${client}"
+    [ "${status}" -eq 0 ]; [ "${output}" = "${tool}" ]
+    shown "${ID_COMPANY}" "${client}" "${company}" "${tool}"
+    [ "${status}" -eq 0 ]; [ "${output}" = "${company}"$'\n'"${tool}" ]
+    shown "${ID_CLIENT}" "${client}" "${company}" "${tool}"
+    [ "${status}" -eq 0 ]; [ "${output}" = "${client}"$'\n'"${company}"$'\n'"${tool}" ]
+    # the root of an area is inside it
+    shown "${ID_PLAIN}" "${H}/org/clients/acme"
+    [ "${status}" -eq 0 ]; [ -z "${output}" ]
+}
+
+@test "peers.py --shown-folders: an empty session and one nobody carries have read no area" {
+    tickets_setup
+    local session
+    for session in "" "no-session-has-this-name" "77777777-7777-4777-8777-777777777777"; do
+        shown "${session}" "${H}/org/clients/acme" "${H}/repos/tool"
+        [ "${status}" -eq 0 ]; [ "${output}" = "${H}/repos/tool" ]
+    done
+    shown "" "${H}/org"
+    [ "${status}" -eq 0 ]; [ -z "${output}" ]
+}
+
+@test "peers.py --shown-folders: the folder is judged by its real path and given back as it was written" {
+    tickets_setup
+    mkdir -p "${H}/org/clients/acme" "${H}/repos/tool"
+    ln -s "${H}/org/clients/acme" "${H}/repos/way-in"
+    ln -s "${H}/repos/tool" "${H}/repos/way-out"
+    shown "${ID_PLAIN}" "${H}/repos/way-in" "${H}/repos/way-out/" "${H}/repos/way-in/../acme"
+    [ "${status}" -eq 0 ]; [ "${output}" = "${H}/repos/way-out/" ]
+}
+
+@test "peers.py --shown-folders: the folder a session works in shows it nothing more" {
+    tickets_setup
+    jq -n --arg i "99999999-9999-4999-8999-999999999999" --argjson p "$$" --arg c "${H}/org/clients/acme" \
+        '{pid: $p, sessionId: $i, name: "started", cwd: $c}' > "${H}/.claude/sessions/started.json"
+    shown "99999999-9999-4999-8999-999999999999" "${H}/org/clients/acme"
+    [ "${status}" -eq 0 ]; [ -z "${output}" ]
+}
+
+@test "peers.py --shown-folders: what cannot be judged exits 2, shows nothing and names no area" {
+    tickets_setup
+    shown "${ID_PLAIN}" "${H}/repos/tool" "repos/tool"
+    [ "${status}" -eq 2 ]; [ -z "${output}" ]
+    run --separate-stderr python3 "${PEERS}" --to "${ID_PLAIN}" --shown-folders < <(printf '/a\xff\n')
+    [ "${status}" -eq 2 ]; [ -z "${output}" ]
+    printf '%s\n' "client 'an unclosed quote" >> "${GUARD_CONFIG_DIR}/areas.txt"
+    shown "${ID_PLAIN}" "${H}/repos/tool"
+    [ "${status}" -eq 2 ]; [ -z "${output}" ]
+    [[ "${stderr}" == "peers: the folders could not be judged "* ]]
+    [[ "${stderr}" != *client* && "${stderr}" != *company* ]]
+}
+
+@test "peers.py --shown-folders: the answer is UTF-8 whatever the locale" {
+    tickets_setup
+    LC_ALL=C PYTHONIOENCODING=ascii shown "" "${H}/repos/道具"
+    [ "${status}" -eq 0 ]; [ "${output}" = "${H}/repos/道具" ]
+    # where Python cannot name the folder to the system either (Linux, with its UTF-8 mode off), it is not judged
+    LC_ALL=C PYTHONUTF8=0 PYTHONIOENCODING=ascii shown "" "${H}/repos/道具"
+    if [ "${status}" -eq 0 ]; then [ "${output}" = "${H}/repos/道具" ]; else [ "${status}" -eq 2 ] && [ -z "${output}" ]; fi
 }
 
 @test "peers.py --places: every place there is, and with --session only those the session may read" {

@@ -3513,6 +3513,7 @@ peers.py --place-for <session> [--typed-in <session>] [--folder <working folder>
 peers.py --to-place <folder> --text <file> [--typed-in <session>]
 peers.py --to <session> --covers-place <folder> [--folder <working folder>]
 peers.py --places [--session <session>]                 # every folder tickets sit in
+peers.py --to <session> --shown-folders < <folders>     # which of many folders a session may be shown
 ```
 
 A ticket opened by a session that has read inside no area sits in
@@ -3542,6 +3543,15 @@ judges a message written into it as `--to` judges one to a session, and
 marks or by what its working folder reaches (`--folder`, or the folder its
 running record says it started in). `--places` lists every folder, one per
 line, and with `--session` only those that session may read.
+
+`--shown-folders` answers for many folders in one call, for a client that lists
+what runs in them: absolute paths in UTF-8 on stdin, one per line, and on
+stdout those the session may be shown, as they were given. A folder in no area
+is shown; one inside areas only when the session has read inside all of them
+(or inside an area within them), whatever folder it works in. An empty
+`--to ''` stands for a reader that has read none. Exit 0 is an answer, with no
+line when none may be shown; exit 2 means it could not be judged, and then
+nothing is on stdout and no area is named.
 
 The entry guard holds three lines for them. An agent's Write, Edit or
 NotebookEdit into one of those folders, and a shell command that writes or
