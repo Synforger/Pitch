@@ -1630,7 +1630,11 @@ step earlier, before each tool call, from the same `areas.txt`:
   of Python that removes or writes one; reading or naming one passes), but for the guard's own deployed programs.
   A command line that Python code runs (code written into the command or handed to it in a
   file: `subprocess`, `os.system`, `os.exec*`, `os.spawn*`, with the variables an `env=` mapping
-  sets) is held to the same. So is a call that runs a command (or one made by name: `exec`,
+  sets) is held to the same. There the interpreter the code runs under (`sys.executable`,
+  `shutil.which("python3")`) at the head of a command is `python3`, so the file it starts is read
+  and what that file writes is judged, and the code of a shell handed words (`["bash", "-c", code,
+  name, word, …]`, each word spelled there) is read with the words in place of `$1` and `$@`.
+  So is a call that runs a command (or one made by name: `exec`,
   `getattr`, `__import__`) whose arguments hold git and a skip however the code builds them (`" ".join`,
   `+`, an f-string, a name given such strings), and git run while the code sets a skip variable for
   the whole program (`os.environ[…]`, `os.putenv`). Another language's code is not read for the
