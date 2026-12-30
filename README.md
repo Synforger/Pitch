@@ -2914,9 +2914,10 @@ session read (`scanners/destinations/send-scan.py`, which any other entry point 
   given as the body of an object). Where the line does not tell the place
   (`"$DEST"`), what can be read is judged as sent to `s3:?`, `gs:?` or `rclone:?`.
   `socat` to
-  another host is refused, since what it sends is only known as it runs, and so is `sftp` to a host a line names. To a
-  host no line names, what `sftp` is handed is judged as what goes: its commands (the file `-b` names, else standard
-  input) and what `ssh` carries beside them; where the line does not tell them, the send gate judges them. Not read:
+  another host is refused, since what it sends is only known as it runs, and so is `sftp` with no `-b` to a host a
+  line names. Otherwise what `sftp` is handed is judged as what goes: its commands (the file `-b` names, else standard
+  input) and what `ssh` carries beside them; where the line does not tell them, the send gate judges them. A host that
+  is blocked for sending takes neither. Not read:
   the files the commands upload (`put`), a `!` line of those commands (which `sftp` runs on this machine) as a command
   of its own, the command of `-D` or `-S`, a `-b` file that is only there as the line runs (`<( … )`), and a jump
   host of `sftp` (`-J`, `-o ProxyJump`) as a machine of its own.

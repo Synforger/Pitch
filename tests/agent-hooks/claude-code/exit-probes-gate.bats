@@ -948,11 +948,22 @@ RECORDER
 @test "sftp: ... and to a place a line names it is refused ahead of the run, as before" {
     sftp_gate
     local line
-    for line in "sftp demo" "sftp -b cmds demo" "echo ls | sftp demo" "H=demo; sftp \$H" \
+    for line in "sftp demo" "echo ls | sftp demo" "H=demo; sftp \$H" \
         "T=/srv; ssh demo \"ls \$T\"; sftp demo"; do
         command_from fresh "${line}"
         denied "sftp takes its commands as it runs" || { echo "not refused: ${line} :: ${output}"; return 1; }
     done
+}
+
+@test "sftp: with -b what it takes can be read, so a place a line names takes it" {
+    sftp_gate
+    printf 'mkdir %s\n' "${KEY}" > "${REPO}/keyed"
+    each passed fresh "sftp -b cmds demo" "echo ls | sftp -b - demo" "LC_ALL=C sftp -b cmds demo"
+    each denied fresh "sftp -b keyed demo" "sftp -b cmds blocked.example" "echo ls | sftp -b - blocked.example" \
+        "python3 -c 'print(1)' | sftp -b - demo"
+    at_gate read "F=cmds; sftp -b \$F demo"
+    sent "sftp [-b] [cmds] [demo]"
+    kept_from fresh "T=\$(cat ${KEYS}/token); echo \"ls \$T\" | sftp -b - demo"
 }
 
 @test "sftp: one the gate goes ahead of gets its words and input as they are, and ends with its own code" {

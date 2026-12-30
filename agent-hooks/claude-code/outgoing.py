@@ -1757,7 +1757,7 @@ def without_paths(typed: str) -> str:
                      for line in typed.splitlines())
 
 
-#: Why a place a line names takes nothing from sftp: what a session does there is only told as it runs.
+#: Why a place a line names takes nothing from an sftp with no `-b`: what a session does there is only told as it runs.
 SFTP_AS_IT_RUNS = "sftp takes its commands as it runs"
 #: An escape `echo` or `printf` may turn into another character: what it prints is then not what the line writes.
 OTHER_ESCAPE = re.compile(r"\\(?![nt])")
@@ -1779,8 +1779,9 @@ def written_into_pipe(stdin: tuple | None) -> tuple | None:
 def sftp_sends(words: list[str], stdin: tuple | None, folder: CommandFolder, send_scan: Path, values: dict[str, str],
                command: str) -> list[Send]:
     """sftp destination: its commands -- the file `-b` names, else its standard input -- and what ssh takes there beside
-    them (gate_checks.carried_beside, of the line `command`). A place a line names takes none of it (Send.closed); at
-    another, what the line does not tell is left to the send gate. The files its commands upload are not read."""
+    them (gate_checks.carried_beside, of the line `command`). With no `-b` a place a line names takes none of it
+    (Send.closed). Otherwise it is judged by what it holds, and what the line does not tell is left to the send gate.
+    The files its commands upload are not read."""
     options, machine, _ = gate_checks.sftp_words(words)
     if machine is None:
         return []
@@ -1802,7 +1803,8 @@ def sftp_sends(words: list[str], stdin: tuple | None, folder: CommandFolder, sen
     host = bracketed.group(1) if (bracketed := BRACKETED_ADDRESS.match(machine)) \
         else machine.rsplit("@", 1)[-1].split(":", 1)[0]
     payload = "\n".join([*beside, text]) if beside else text
-    return [Send(f"host:{host}", payload, unreadable, unknown, remedy=remedy, doubt=doubt, closed=SFTP_AS_IT_RUNS)]
+    closed = "" if any(option == "-b" for option, _ in options) else SFTP_AS_IT_RUNS
+    return [Send(f"host:{host}", payload, unreadable, unknown, remedy=remedy, doubt=doubt, closed=closed)]
 
 
 def shell_sends(tool: str, words: list[str], stdin, folder: CommandFolder, send_scan: Path,
