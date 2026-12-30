@@ -251,3 +251,206 @@ held_from_push() {
     GIT_DIR="$(git rev-parse --absolute-git-dir)" sends
     held_from_push "${H}/repos/tree/sub/a.md"
 }
+
+# left_in <name> <content> — a content listed in the repository this is run in, and committed.
+left_in() {
+    printf '%s\n' "$2" > "$1"
+    note "${PWD}/$1"
+    commits left
+}
+# based — the repository this is run in has a commit, with a.md holding `as before`.
+based() {
+    printf 'as before\n' > a.md
+    commits base
+}
+# held_for_content <sent path> <listed path> — the last push was refused for what a sent file carries.
+held_for_content() {
+    [ "${status}" -ne 0 ] \
+        && [[ "${output}" == *"left_outside: $1, which the commits to be sent hold, carries what was left outside the folder it belongs to as $2"* ]] \
+        || { echo "status=${status} output=${output}"; return 1; }
+}
+# goes — the last push passed.
+goes() { [ "${status}" -eq 0 ] || { echo "status=${status} output=${output}"; return 1; }; }
+
+@test "left-outside: pre-push refuses a listed content a later commit removes, and no file reads as listed for it" {
+    cd "${PUBLIC}"
+    printf 'base\n' > base.md
+    commits base
+    left_in b.md 'left here'
+    rm b.md
+    commits removed
+    unlisted "${PUBLIC}/b.md"
+    [ "$(records)" -eq 1 ]
+    sends
+    held_for_content b.md "${PUBLIC}/b.md"
+}
+
+@test "left-outside: pre-push refuses a listed content a later commit puts back, which is listed again with the file" {
+    cd "${PUBLIC}"
+    based
+    left_in a.md 'left here'
+    printf 'as before\n' > a.md
+    commits back
+    sends
+    held_for_content a.md "${PUBLIC}/a.md"
+    unlisted "${PUBLIC}/a.md"
+    printf 'left here\n' > a.md
+    listed "${PUBLIC}/a.md"
+    printf 'left here\nand more\n' > a.md
+    listed "${PUBLIC}/a.md"
+}
+
+@test "left-outside: a listed content never committed and put back leaves no record, and the push goes" {
+    cd "${PUBLIC}"
+    based
+    printf 'left here\n' > a.md
+    note "${PUBLIC}/a.md"
+    printf 'as before\n' > a.md
+    unlisted "${PUBLIC}/a.md"
+    [ "$(records)" -eq 0 ]
+    sends
+    goes
+}
+
+@test "left-outside: an amended commit sends nothing of what it replaced, and its record goes once git drops the blob" {
+    cd "${PUBLIC}"
+    based
+    left_in a.md 'left here'
+    printf 'clean now\n' > a.md
+    git add a.md
+    git -c user.email="${ALLOWED_EMAIL}" -c user.name=t commit -q --amend -m clean
+    sends
+    goes
+    [ "$(records)" -eq 1 ]
+    git reflog expire --expire=now --all
+    git gc -q --prune=now
+    sends
+    goes
+    [ "$(records)" -eq 0 ]
+}
+
+@test "left-outside: pre-push from another worktree refuses a listed content, also once its own worktree is gone" {
+    cd "${PUBLIC}"
+    based
+    git worktree add -q "${H}/repos/tree" -b linked
+    cd "${H}/repos/tree"
+    left_in b.md 'left here'
+    cd "${PUBLIC}"
+    local line
+    line="refs/heads/linked $(git rev-parse linked) refs/heads/linked ${ZERO_SHA}"
+    run_pre_push_to "${OTHER_URL}" "${line}"
+    held_for_content b.md "${H}/repos/tree/b.md"
+    git worktree remove --force "${H}/repos/tree"
+    run_pre_push_to "${OTHER_URL}" "${line}"
+    held_for_content b.md "${H}/repos/tree/b.md"
+}
+
+@test "left-outside: a push from a bare repository refuses what was listed in one of its work trees" {
+    cd "${PUBLIC}"
+    based
+    git clone -q --bare "${PUBLIC}" "${H}/repos/bare.git"
+    git -C "${H}/repos/bare.git" worktree add -q "${H}/repos/tree" -b linked
+    cd "${H}/repos/tree"
+    left_in b.md 'left here'
+    local line
+    line="refs/heads/linked $(git rev-parse HEAD) refs/heads/linked ${ZERO_SHA}"
+    cd "${H}/repos/bare.git"
+    run_pre_push_to "${OTHER_URL}" "${line}"
+    held_for_content b.md "${H}/repos/tree/b.md"
+}
+
+@test "left-outside: listed again while git does not answer, the contents kept before stay held" {
+    cd "${PUBLIC}"
+    based
+    left_in b.md 'left here'
+    printf 'more\n' >> b.md
+    mkdir -p "${H}/broken"
+    printf '#!/bin/sh\nexit 128\n' > "${H}/broken/git"
+    chmod +x "${H}/broken/git"
+    PATH="${H}/broken:${PATH}" note "${PUBLIC}/b.md"
+    rm b.md
+    commits removed
+    sends
+    held_for_content b.md "${PUBLIC}/b.md"
+}
+
+@test "left-outside: an empty listed file holds no other empty file back" {
+    cd "${PUBLIC}"
+    based
+    : > b.md
+    note "${PUBLIC}/b.md"
+    : > c.md
+    git add c.md
+    git -c user.email="${ALLOWED_EMAIL}" -c user.name=t commit -qm other
+    sends
+    goes
+    commits listed
+    rm b.md
+    commits removed
+    sends
+    goes
+    [ "$(records)" -eq 0 ]
+}
+
+@test "left-outside: in a repository with a filter, what pre-push holds is what git stores" {
+    cd "${PUBLIC}"
+    git config filter.up.clean 'tr a-z A-Z'
+    printf '*.md filter=up\n' > .gitattributes
+    based
+    left_in b.md 'left here'
+    rm b.md
+    commits removed
+    sends
+    held_for_content b.md "${PUBLIC}/b.md"
+}
+
+@test "left-outside: the guard's tab takes off a record that reads as not listed, and the push goes" {
+    cd "${PUBLIC}"
+    based
+    left_in b.md 'left here'
+    rm b.md
+    commits removed
+    unlisted "${PUBLIC}/b.md"
+    printf '%s\n' "${ORG}/team" > "${GUARD_CONFIG_DIR}/guard-owners.txt"
+    GUARD_WORK_FOLDER="${ORG}/team" AGENT_CHILD= run python3 "${LEFT}" --clear "${PUBLIC}/b.md"
+    [ "${status}" -eq 0 ]
+    [ "$(records)" -eq 0 ]
+    sends
+    goes
+}
+
+@test "left-outside: a push drops the records of a repository that is gone" {
+    git init -q "${H}/repos/gone"
+    cd "${H}/repos/gone"
+    left_in b.md 'left here'
+    rm b.md
+    unlisted "${H}/repos/gone/b.md"
+    [ "$(records)" -eq 1 ]
+    cd "${PUBLIC}"
+    rm -rf "${H}/repos/gone"
+    based
+    sends
+    goes
+    [ "$(records)" -eq 0 ]
+}
+
+@test "left-outside: git commit in a linked worktree runs the hook, which reads each listed file where it lies" {
+    unset GUARD_WORK_FOLDER
+    cd "${PUBLIC}"
+    printf 'plain\n' > a.md
+    commits base
+    printf '#!/bin/sh\nexec bash "%s/git-hooks/pre-commit" "$@"\n' "${GUARD_ROOT}" > .git/hooks/pre-commit
+    chmod +x .git/hooks/pre-commit
+    git worktree add -q "${H}/repos/tree" -b linked
+    cd "${H}/repos/tree"
+    mkdir sub
+    printf 'left here\n' > sub/a.md
+    note "${H}/repos/tree/sub/a.md"
+    git add sub/a.md
+    # what is staged is the listed content; the work tree holds what the root's a.md holds
+    printf 'plain\n' > sub/a.md
+    run git -c user.email="${ALLOWED_EMAIL}" -c user.name=t commit -qm sub
+    [ "${status}" -ne 0 ] && [[ "${output}" == *"left_outside: sub/a.md was left outside"* ]] \
+        || { echo "status=${status} output=${output}"; return 1; }
+    listed "${H}/repos/tree/sub/a.md"
+}

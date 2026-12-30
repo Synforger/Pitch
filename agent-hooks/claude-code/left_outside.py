@@ -8,15 +8,18 @@ left it, which may then remove and read it, only where one of that tab's calls m
 before is to be put back as it was, not removed.
 
     python3 left_outside.py --check <path>...   exit 1 when any of them is listed, else 0
-    python3 left_outside.py --check-sent <rev>...   the same of the files the commits of `git log <rev>...` touch,
-        in the work tree it is run in; exit 1 as well where git cannot say which they are
+    python3 left_outside.py --check-sent <rev>...   exit 1 when what the commits of <rev>... send holds a listed
+        content of this repository, from any of its work trees, or touches a listed file of the one it is run in;
+        and where git cannot say
     python3 left_outside.py --clear <path>      take a wrong entry off; the guard's own tab only
 
-A record goes when its file is gone, or when the file is back to what git holds: tracked, neither
-the work tree nor the index differs from HEAD, and its content is not the content that was listed (a
-listed file that was committed stays listed). The records sit under the marks folder, which no
-session writes. Imported by the entry guard on every call, so what only a listed file asks for (hashlib, subprocess) is
-imported where it is used.
+A file is no longer listed when it is gone, or back to what git holds: tracked, neither the work tree nor the
+index differs from HEAD, and its content is none that was listed (a listed file that was committed stays
+listed). Its record goes then, unless the repository it lies in holds a blob of a listed content, staged or
+committed: the record then stays asleep, so that no push sends that content. An asleep record lists nothing, but
+for its own file holding a listed content again; a push drops it once git holds none of its blobs, or the
+repository is gone. The records sit under the marks folder, which no session writes. Imported by the entry guard
+on every call, so what only a listed file asks for (hashlib, subprocess) is imported where it is used.
 """
 
 from __future__ import annotations
@@ -38,6 +41,10 @@ TAB = "PWA_SID"
 USAGE = "usage: left_outside.py --check <path>... | --check-sent <rev>... | --clear <path>"
 # What git sets for a hook. With them a `git -C <folder>` takes that folder for the top of the work tree.
 HOOK_VARIABLES = ("GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_PREFIX", "GIT_COMMON_DIR")
+GIT_LIMIT_S = 10
+# The blob of no bytes, by sha1 and by sha256: any empty file is that blob, so it stands for no content.
+EMPTY_BLOBS = frozenset({"e69de29bb2d1d6434b8b29ae775ad8c2e48c5391",
+                         "473a0f4c3be8a93681a267e3b1e9a7dcda1185436fe141f7749120a303721813"})
 # statx(2): "relative to the current folder", the mask bit of the creation time, the size of its answer and where
 # the creation time lies in it.
 AT_FDCWD = -100
@@ -58,7 +65,17 @@ def note(path: str | os.PathLike, session: str, marks: Iterable[str], *, born_he
     digest = _digest(real)
     if digest is None or guard_places.in_own_folder(real) or _in_settings(real):
         return False
-    before = _read(_record(real))
+    held = _read(_record(real))
+    # an asleep record lists nothing: the file is listed anew, unless it holds a listed content again
+    before = None if held is None or held.get("asleep") and not _holds_listed(real, held) else held
+    repository = _repository_of(real)
+    # where git does not answer, what was kept of the file stays
+    common = repository[0] if repository else held.get("common") if held is not None else None
+    blobs = list(held.get("blobs", [])) if held is not None and held.get("common") == common else []
+    if repository and repository[1] and repository[1] not in EMPTY_BLOBS and repository[1] not in blobs:
+        blobs.append(repository[1])
+    # what was read before the content an asleep record stands for stays with it
+    kept_marks = set(held["marks"]) if held is not None and before is None else set()
     mixed = before is not None and (bool(before.get("mixed")) or not _same_writer(before, session))
     created = born(real)
     if before is None:
@@ -69,8 +86,9 @@ def note(path: str | os.PathLike, session: str, marks: Iterable[str], *, born_he
         made = bool(before.get("made")) and not mixed and not untold \
             and (born_here or created == before.get("born"))
     _save(real, {"path": str(real), "session": session, "tab": os.environ.get(TAB),
-                 "marks": sorted(set(marks) | set(before["marks"] if mixed else ())), "digest": digest,
-                 "mixed": mixed, "made": made, "born": created, "at": time.time()})
+                 "marks": sorted(set(marks) | kept_marks | set(before["marks"] if mixed else ())), "digest": digest,
+                 "mixed": mixed, "made": made, "born": created, "at": time.time(), "common": common,
+                 "blobs": blobs})
     return made
 
 
@@ -105,16 +123,25 @@ def empty() -> bool:
 
 
 def entry(path: str | os.PathLike) -> dict | None:
-    """The record of the file (`path`, `session`, `tab`, `marks`, `digest`, `mixed`, `made`, `born`, `at`), or
-    None when it is not listed. A record whose file is gone or back to what git holds is removed here."""
+    """The record of the file (`path`, `session`, `tab`, `marks`, `digest`, `mixed`, `made`, `born`, `at`,
+    `common`, `blobs`, `asleep`), or None when it is not listed. A record whose file is gone or back to what git
+    holds is put to sleep here where git holds a listed content, and removed where it holds none."""
     real = resolved(path)
     record = _record(real)
     if (found := _read(record)) is None:
         return None
-    if not real.is_file() or _back_in_git(real, found.get("digest")):
+    if found.get("asleep"):
+        if not (real.is_file() and _holds_listed(real, found)):
+            return None
+        _save(real, found := {**found, "asleep": False})
+        return found
+    if real.is_file() and not _back_in_git(real, found):
+        return found
+    if found.get("blobs") and _holds(found["common"], found["blobs"]) is not False:
+        _save(real, {**found, "asleep": True})
+    else:
         record.unlink(missing_ok=True)
-        return None
-    return found
+    return None
 
 
 def own(path: str | os.PathLike, session: str) -> bool:
@@ -190,54 +217,128 @@ def _in_settings(real: Path) -> bool:
     return folder == real or folder in real.parents
 
 
-def _back_in_git(real: Path, listed: str | None) -> bool:
-    """Whether the file is tracked, clean in the work tree and the index, and not the listed content."""
-    import subprocess   # loaded where it is used: most reads meet no record
-    try:
-        status = subprocess.run(["git", "--no-optional-locks", "-C", str(real.parent), "-c", "core.fsmonitor=false",
-                                 "status", "--porcelain", "--ignored", "--untracked-files=all", "--", real.name],
-                                capture_output=True, text=True, timeout=10)
-    except (OSError, subprocess.TimeoutExpired):
-        return False
-    return status.returncode == 0 and not status.stdout and _digest(real) != listed
-
-
-def _sent(revs: list[str]) -> list[Path] | None:
-    """The files the commits of `revs` touch, where each lies in this work tree (none in a bare repository, which
-    has no file of its own to list); None where git cannot say. A merge commit is asked for what differs from
-    every parent."""
+def _git(*words: str, fed: str | None = None, limit_s: float | None = GIT_LIMIT_S,
+         hook_variables: bool = False) -> str | None:
+    """What git prints, or None where it cannot say. What git sets for a hook is passed on only with
+    `hook_variables`, so that without it a `-C` or `--git-dir` alone names the repository."""
     import subprocess
-
-    def git(*words: str) -> str | None:
-        r = subprocess.run(["git", "-c", "core.fsmonitor=false", *words], capture_output=True)
-        return os.fsdecode(r.stdout) if r.returncode == 0 else None
-
-    if (bare := git("rev-parse", "--is-bare-repository")) is None:
+    env = {name: value for name, value in os.environ.items() if hook_variables or name not in HOOK_VARIABLES}
+    try:
+        r = subprocess.run(["git", "--no-optional-locks", "-c", "core.fsmonitor=false", *words], env=env,
+                           input=None if fed is None else os.fsencode(fed), capture_output=True, timeout=limit_s)
+    except (OSError, subprocess.TimeoutExpired):
         return None
-    if bare.strip() == "true":
-        return []
-    top = git("rev-parse", "--show-toplevel")
-    names = git("log", "--root", "--no-renames", "--no-show-signature", "--diff-merges=cc", "--name-only", "-z",
-                "--pretty=format:", *revs, "--")
-    if top is None or names is None:
+    return os.fsdecode(r.stdout) if r.returncode == 0 else None
+
+
+def _blob(real: Path) -> str | None:
+    """The id git would store the content of the file under, the filters of its path applied."""
+    out = _git("-C", str(real.parent), "hash-object", "--", real.name)
+    return None if out is None else out.strip()
+
+
+def _repository_of(real: Path) -> tuple[str, str | None] | None:
+    """(the git folder all work trees of the file's repository share, the blob of its content), or None for a
+    file in no work tree."""
+    out = _git("-C", str(real.parent), "rev-parse", "--is-inside-work-tree", "--path-format=absolute",
+               "--git-common-dir")
+    if out is None or out.splitlines()[0] != "true":
         return None
-    return [Path(top.rstrip("\n"), name) for name in dict.fromkeys(n.lstrip("\n") for n in names.split("\0")) if name]
+    return str(resolved(out.splitlines()[1])), _blob(real)
+
+
+def _holds(common: str, blobs: list[str]) -> bool | None:
+    """Whether the repository of the git folder `common` has any of the blobs: False where it is gone, None
+    where git cannot say."""
+    try:
+        os.stat(common)
+    except (FileNotFoundError, NotADirectoryError):
+        return False
+    except OSError:
+        return None
+    out = _git("--git-dir", common, "cat-file", "--batch-check", fed="".join(f"{blob}\n" for blob in blobs))
+    return None if out is None else any(not line.endswith(" missing") for line in out.splitlines())
+
+
+def _holds_listed(real: Path, found: dict) -> bool:
+    """Whether the file holds a content the record lists."""
+    return _digest(real) == found.get("digest") or bool(found.get("blobs")) and _blob(real) in found["blobs"]
+
+
+def _back_in_git(real: Path, found: dict) -> bool:
+    """Whether the file is tracked, clean in the work tree and the index, and holds no listed content."""
+    status = _git("-C", str(real.parent), "status", "--porcelain", "--ignored", "--untracked-files=all", "--",
+                  real.name)
+    return status == "" and not _holds_listed(real, found)
+
+
+def _pushed() -> tuple[str, str, str | None] | None:
+    """(the git folder, the one all its work trees share, the top of the work tree or None in a bare repository)
+    of the repository a push is sent from, or None where git cannot say. Asked with what git set for the hook,
+    which names that repository also where its git folder lies apart."""
+    out = _git("rev-parse", "--is-bare-repository", "--absolute-git-dir", "--path-format=absolute",
+               "--git-common-dir", hook_variables=True)
+    if out is None:
+        return None
+    bare, git_dir, common = out.splitlines()
+    if bare == "true":
+        return git_dir, str(resolved(common)), None
+    if (top := _git("rev-parse", "--show-toplevel", hook_variables=True)) is None:
+        return None
+    return git_dir, str(resolved(common)), top.rstrip("\n")
+
+
+def _sweep() -> list[dict]:
+    """Every record that still stands for something. An asleep one git holds no blob of, and one of a repository
+    that is gone with its file, are removed here."""
+    standing = []
+    for record in LEDGER.glob("*.json"):
+        if (found := _read(record)) is None:
+            continue
+        if found.get("asleep") or found.get("blobs") and not os.path.isfile(found["path"]):
+            entry(found["path"])   # wakes it where its file holds a listed content again
+            if (found := _read(record)) is None:
+                continue
+            if found.get("asleep") and _holds(found["common"], found["blobs"]) is False:
+                record.unlink(missing_ok=True)
+                continue
+        standing.append(found)
+    return standing
 
 
 def _check_sent(revs: list[str]) -> int:
+    """Exit status of `--check-sent`. A merge commit is asked for the files that differ from every parent."""
     if empty():
         return 0
-    if (files := _sent(revs)) is None:
-        print("left_outside: git could not say which files the commits to be sent touch, so nothing says none of "
-              "them was left outside", file=sys.stderr)
+    cannot = ("left_outside: git could not say what the commits to be sent hold, so nothing says none of it was "
+              "left outside")
+    if (pushed := _pushed()) is None:
+        print(cannot, file=sys.stderr)
         return 1
-    for name in HOOK_VARIABLES:
-        os.environ.pop(name, None)
+    git_dir, common, top = pushed
+    names = "" if top is None else _git("--git-dir", git_dir, "log", "--root", "--no-renames", "--no-show-signature",
+                                        "--diff-merges=cc", "--name-only", "-z", "--pretty=format:", *revs, "--",
+                                        limit_s=None)
+    objects = _git("--git-dir", git_dir, "rev-list", "--objects", *revs, "--", limit_s=None)
+    if names is None or objects is None:
+        print(cannot, file=sys.stderr)
+        return 1
+    files = [Path(top, name) for name in dict.fromkeys(n.lstrip("\n") for n in names.split("\0")) if name]
     listed = [(path, found) for path in files if (found := entry(path)) is not None]
     for path, found in listed:
         print(f"left_outside: {path}, which the commits to be sent touch, was left outside the folder it belongs to: "
               f"{remedy(found)}; and take what holds it out of those commits", file=sys.stderr)
-    return 1 if listed else 0
+    said = {found["path"] for _, found in listed}
+    held = {blob: found["path"] for found in _sweep() if found.get("common") == common
+            for blob in found.get("blobs", [])}
+    carried = {held[blob]: sent for blob, _, sent in (line.partition(" ") for line in objects.splitlines())
+               if blob in held}
+    for path, sent in carried.items():
+        if path not in said:
+            print(f"left_outside: {sent}, which the commits to be sent hold, carries what was left outside the folder "
+                  f"it belongs to as {path}: take the commit that holds it out of what is sent (the guard's tab takes "
+                  f"a wrong entry off: `left_outside.py --clear {path}`)", file=sys.stderr)
+    return 1 if listed or carried else 0
 
 
 def _clear(path: str) -> int:

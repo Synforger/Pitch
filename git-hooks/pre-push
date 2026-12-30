@@ -14,8 +14,8 @@
 #      outgoing commit range + scan the ref name. Default-on. Missing
 #      scanner = hard fail. A push of several refs is first checked once
 #      over all they send together; only a red sends it ref by ref.
-#      On every repo, `exempt` too, refuse commits that touch a file left outside the folder it belongs
-#      to (agent-hooks/claude-code/left_outside.py), as pre-commit keeps it out of a commit.
+#      On every repo, `exempt` too, refuse commits that hold a content left outside the folder it belongs
+#      to, or touch a file that was (agent-hooks/claude-code/left_outside.py --check-sent).
 #   0. Before all of that: a push to a repository whose destinations.txt line ends with `order` is
 #      stopped when it rewrites or deletes a default branch (_internal/force_push.py), whoever pushes.
 #   3. Protected-branch and author-identity enforcement stay scoped to
@@ -88,8 +88,8 @@ secret_scan() {
     return 1
 }
 
-# left_outside_check <revspec> — a file on the list of those left outside the folder they belong to
-# (left_outside.py) that the commits touch stops the push, in every repository.
+# left_outside_check <revspec> — a commit that holds a content listed as left outside the folder it belongs to,
+# or touches a listed file (left_outside.py), stops the push, in every repository.
 left_outside="$(dispatcher::guard_root)/agent-hooks/claude-code/left_outside.py"
 left_outside_check() {
     local sent
