@@ -82,6 +82,12 @@ def declared() -> tuple[tuple[str, int, int], ...]:
     return tuple(found)
 
 
+def reaches_here(host: str) -> bool:
+    """Whether a host is this machine's, or one a line of local-names.txt brings to it, whatever the port."""
+    host = host.lower().rstrip(".")
+    return bool(host) and (_is_this_machine(host) or any(_same_host(host, named) for named, _, _ in declared()))
+
+
 def _same_host(host: str, named: str) -> bool:
     """Whether two spellings name one host: an address by its number. A host outside ASCII may be any name."""
     if not host.isascii() or host == named:
