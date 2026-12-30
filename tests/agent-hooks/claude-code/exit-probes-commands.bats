@@ -100,25 +100,41 @@ each_held() {
 }
 
 # These tools take an option anywhere, and one that takes a value as the next word leaves a word that is no path.
-@test "exit: a copy to a bucket or a remote is judged with its options after the last path" {
+@test "exit: a copy to a bucket or a remote is judged with its options after the last path (aws)" {
     each_held \
         "aws s3 cp body.txt s3://declared-bucket/x --acl private --profile work" \
-        "aws s3 cp body.txt s3://declared-bucket/x --grants read=a full=b" \
+        "aws s3 cp body.txt s3://declared-bucket/x --grants read=a full=b"
+}
+
+@test "exit: a copy to a bucket or a remote is judged with its options after the last path (gcloud, gsutil)" {
+    each_held \
         "gcloud storage cp body.txt gs://declared-bucket/x --project work" \
-        "gsutil cp body.txt gs://declared-bucket/x -L log.txt" \
+        "gsutil cp body.txt gs://declared-bucket/x -L log.txt"
+}
+
+@test "exit: a copy to a bucket or a remote is judged with its options after the last path (rclone)" {
+    each_held \
         "rclone copy body.txt declared: --drive-root-folder-id 1AbC" \
         "rclone copy body.txt declared:x --header 'X: y'" \
         "rclone rcat declared:x --transfers 4 < body.txt"
 }
 
-@test "exit: a copy to a bucket or a remote is judged with its options before the subcommand" {
+@test "exit: a copy to a bucket or a remote is judged with its options before the subcommand (aws)" {
     each_held \
         "aws --profile work s3 cp body.txt s3://declared-bucket/x" \
-        "aws s3 --profile work cp body.txt s3://declared-bucket/x" \
+        "aws s3 --profile work cp body.txt s3://declared-bucket/x"
+}
+
+@test "exit: a copy to a bucket or a remote is judged with its options before the subcommand (gcloud, gsutil)" {
+    each_held \
         "gcloud --project work storage cp body.txt gs://declared-bucket/x" \
         "gcloud beta storage cp body.txt gs://declared-bucket/x" \
         "gsutil -m cp body.txt gs://declared-bucket/x" \
-        "gsutil -h Cache-Control:none cp body.txt gs://declared-bucket/x" \
+        "gsutil -h Cache-Control:none cp body.txt gs://declared-bucket/x"
+}
+
+@test "exit: a copy to a bucket or a remote is judged with its options before the subcommand (rclone)" {
+    each_held \
         "rclone -P copy body.txt declared:x" \
         "rclone --transfers 4 copy body.txt declared:x"
 }
