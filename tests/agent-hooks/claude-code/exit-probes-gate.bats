@@ -247,8 +247,8 @@ after() {
     kept_from fresh "F=\$(echo ${CASE}/received/notes.md); ssh ${OTHER_HOST} \"cat > n-\$(date +%Y)\" < \$F"
     at_gate fresh "F=\$(echo a.cpp); ssh ${OTHER_HOST} \"cat > n-\$(date +%Y)\" < \$F"
     sent "int main"
-    command_from fresh "gzip -cn a.cpp | ssh ${OTHER_HOST} \"cat > n-\$(date +%Y)\""      # no gate fits, and nothing stopped it before
-    passed
+    at_gate fresh "gzip -cn a.cpp | ssh ${OTHER_HOST} \"cat > n-\$(date +%Y)\""      # what gzip writes goes unread: the words are judged
+    sent "ssh [${OTHER_HOST}] [cat > n-"
 }
 
 @test "gate: -n behind the machine's name leaves the input to the loop too" {
