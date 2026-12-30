@@ -80,9 +80,10 @@ def code_words(tool: str, args: Sequence[str]) -> list[HandedCode]:
     options = _options_of(tool)
     if options is None:
         return []
-    if options.subcommands:
-        return _subcommand_words(args, options)
-    return _shell_words(args, options) if options.shell else _interpreter_words(args, options)
+    if options.shell:
+        return _shell_words(args, options)
+    found = _interpreter_words(args, options)
+    return sorted([*found, *_subcommand_words(args, options)]) if options.subcommands else found
 
 
 def bundle_holds(word: str, handing: frozenset[str], valued: frozenset[str]) -> bool:
