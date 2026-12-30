@@ -93,12 +93,19 @@ PY
     held 'xargs -a <(cd . && ls) bash ./skill.md'
 }
 
-@test "substitution: a start read in the words after an unquoted substitution says to wrap it" {
+@test "substitution: a start read in the words after an unquoted substitution says to wrap it, as a send read there does" {
     local call hint='wrap the substitution'
     printf 'claude -p hi\n' > "${PERSONAL}/notes.md"
     held 'git log -1; tail -n +$(grep -c x ./notes.md) ./notes.md | awk 1'
     [[ "${output}" == *"${hint}"* ]]
     unheld 'git log -1; tail -n +"$(grep -c x ./notes.md)" ./notes.md | awk 1'
+    # The words read as a command may also be a send, which is refused before a start is looked for.
+    printf 'cd "$(cat where)" && git push origin main\n' > "${PERSONAL}/sends.md"
+    held 'git log -1; tail -n +$(grep -c x ./sends.md) ./sends.md | awk 1'
+    [[ "${output}" == *"only known as it runs"*"${hint}"* ]]
+    unheld 'git log -1; tail -n +"$(grep -c x ./sends.md)" ./sends.md | awk 1'
+    held 'cd "$(cat where)" && git push origin $(git branch --show-current) main'
+    [[ "${output}" != *"${hint}"* ]]
     # A start that wrapping does not end, and a line with a word that may run what is read, get no such line.
     for call in 'claude -p hi; tail -n $(echo 1) ./notes.md' 'tail -n $(echo 1) ./notes.md; $(claude -p hi) x' \
         'tail -n $(echo 9) ./notes.md | bash'; do
