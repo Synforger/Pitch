@@ -128,7 +128,8 @@ def clone_git_change(sub: str, rest: tuple[str, ...], *, worktree: bool = False,
     `branch -D x`, `tag t`, a fetch into `refs/remotes/pr/5`), GIT_READS read and GIT_WRITES_ELSEWHERE pass, a
     `merge-tree` with a strategy option excepted. A
     subcommand in no table changes what the guard does not know (UNKNOWN_CHANGE), and with `configured` (a
-    setting given for the call: `-c`, `--config-env`, a variable of git's settings) any but GIT_READS may change what its words do not say.
+    setting given for the call: `-c`, `--config-env`, a variable of git's settings) any but GIT_READS may change
+    what its words do not say.
     `lands_outside` says of the file `git archive -o` names that it lies outside the clone."""
     flags = {word.partition("=")[0] for word in rest if word.startswith("-")}
     words = [word for word in rest if not word.startswith("-")]
