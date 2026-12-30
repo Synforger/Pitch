@@ -156,7 +156,8 @@ def placed(line: str, ahead: tuple[str, ...], *, scripts: bool = False, called: 
             out += [line[done:start], put]
             done = start
         text = "".join(out) + line[done:]
-        return text if _read(text, ahead) == _read(line, ()) else None
+        # the line may say the words itself (`true`), so they are left out of both readings
+        return text if _read(text, ahead) == _read(line, ahead) else None
     except (_Unplaced, ValueError):
         return None
 

@@ -525,6 +525,48 @@ unsettled() {
         "D=\$(pwd); printf 'command ssh demo \"echo \$(cat ${KEYS}/token)\"' > \"\$D/check.sh\"; bash check.sh"
 }
 
+# The place of the gate is checked with `true` in place of it (outgoing.NOT_A_SENDER), and a line often has a `true` of
+# its own. true_forms <set> <machine> — <set> sets T; each line sends what it holds and says `true` somewhere.
+true_forms() {
+    FORMS=("$1; ssh $2 \"echo \$T\" || true" "$1; true; ssh $2 \"echo \$T\"" "$1; true && ssh $2 \"echo \$T\" || true"
+        "$1; ssh $2 \"true && echo \$T\"" "$1; while true; do ssh $2 \"echo \$T\"; break; done"
+        "$1; bash -c \"true && ssh $2 echo \$T\"" "$1; bash -c \"ssh $2 'echo \$T'\" || true")
+}
+
+@test "gate: a true of the line's own does not leave the gate out, at a machine a line names" {
+    setup_gate
+    true_forms "T=\$(cat ${KEYS}/token)" demo
+    kept_from fresh "${FORMS[@]}"
+}
+
+@test "gate: ... nor at one no line names, with a true of its own" {
+    setup_gate
+    true_forms "T=\$(cat ${KEYS}/token)" other
+    kept_from fresh "${FORMS[@]}"
+}
+
+@test "gate: ... and with no key in it, a line with a true goes to a machine a line names" {
+    setup_gate
+    true_forms "T=\$(echo plain-words)" demo
+    local line
+    for line in "${FORMS[@]}"; do
+        at_gate read "${line}"
+        sent "ssh [demo] ["
+        sent "plain-words]"
+    done
+}
+
+@test "gate: ... and with no key in it, a line with a true goes to one no line names" {
+    setup_gate
+    true_forms "T=\$(echo plain-words)" other
+    local line
+    for line in "${FORMS[@]}"; do
+        at_gate read "${line}"
+        sent "ssh [other] ["
+        sent "plain-words]"
+    done
+}
+
 # What this shell fills into code another shell runs is a value to that shell, never the name the line writes: the code
 # is read once more with an unknown word in its place (gated_words.marked), and the gate stands ahead of a bash that
 # runs it. `demo` is a machine a line names; `other` is one no line names.
