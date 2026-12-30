@@ -3311,6 +3311,8 @@ The session is told once of each content of a file, in one notice, a line a file
 its head (`[place]`, `[names]`, `[copies]`, `[secret]`), the path and the lines, never the word, the text,
 the value or an area's name. A look
 that runs out of time says so, and the next call looks at the files it left.
+The top folders of the machine (`/Library`, `/usr`), where a call names several at once, as a `/*` in the text of the
+code it runs does, are looked at last, for the time of the broad folders (`GUARD_HAND_BROAD_LIMIT_S`), and told as one.
 
 **Left outside.** A file told as `[place]` is listed (`left_outside.py`, under the marks folder, which no
 session writes). A listed file is not handed on to people, whatever it holds; the commit hooks ask
