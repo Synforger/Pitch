@@ -2831,8 +2831,8 @@ session read (`scanners/destinations/send-scan.py`, which any other entry point 
   or stands in a line inside a quoted word the gate does not reach (below), where a command of the line prints a password or a
   token or reads a `.env`, where one writes a text in another form (`base64`, `gzip` into a pipe), and for a
   destination that needs the operator's order. So is one where a pipe is fed by a program that is not known to leave the
-  text as it was (`python3 x.py |`, `true |`) or that may never end (`tail -f`); where nothing refuses that command and
-  no line names a place of its sends, the program so fed gets a gate that leaves its input alone (`--input-unread`):
+  text as it was (`python3 x.py |`, `true |`) or that may never end (`tail -f`); where nothing refuses that command
+  ahead of the run, the program so fed gets a gate that leaves its input alone (`--input-unread`):
   the words and the environment are judged, the input is neither read nor held back, and a machine a line names, told
   only as the line runs, is refused.
   A file the line writes, copies or reads by a name it only has as it runs (`> "$F"`, `< "$S"`) may be any the line

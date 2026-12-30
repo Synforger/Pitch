@@ -2973,18 +2973,12 @@ def check(tool: str, args: dict, cwd: str, send_scan: Path,
 
     if PRINTS_A_SECRET.search(command) or gated_words.hides_text(command):
         return untold or kept_back()
-
-    def at_no_named_place(send: Send) -> bool:
-        try:
-            return judged.find(send.dest)[0] == judged.UNDECLARED
-        except judged.Broken:
-            return False
-
     # Where the gate is wanted ahead of a script it is put there if it can be, else ahead of the programs alone.
     ways = [(scripts, ()) for scripts in ((True, False) if wanted else (False, True))]
-    # Where nothing is refused ahead of the run and no line names a place of the line's sends, a program fed what is
-    # not scanned may have the gate too: it leaves that input alone and judges the words.
-    if not untold and all(map(at_no_named_place, going)):
+    # Where nothing is refused ahead of the run, no machine a line names is fed what is not scanned, and a program so
+    # fed may have the gate too: it leaves that input alone and judges the words. An order spent by now is not asked for
+    # again.
+    if not untold and not any(map(ordered_there, going)):
         ways += [(scripts, (gated_words.INPUT_UNREAD,)) for scripts, _ in ways]
     for scripts, leaving in ways:
         left = gated_words.placed(command, (NOT_A_SENDER,), scripts=scripts, unread=leaving)

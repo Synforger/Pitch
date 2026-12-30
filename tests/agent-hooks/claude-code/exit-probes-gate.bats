@@ -590,6 +590,15 @@ piped_forms() {
     kept_from fresh "${FORMS[@]:5}"
 }
 
+@test "piped: ... nor where the line sends to a machine a line names as well, which goes as before" {
+    setup_gate
+    local set="T=\$(cat ${KEYS}/token)"
+    kept_from fresh "${set}; true | ssh other \"echo \$T\"; ssh demo uptime" "${set}; curl -s https://${NAMED_HOST}/ | ssh other \"echo \$T\""
+    at_gate read "T=\$(echo plain-words); ssh demo uptime; true | ssh other \"echo \$T\""
+    sent "ssh [demo] [uptime]"
+    sent "ssh [other] [echo plain-words]"
+}
+
 @test "piped: ... and with no key, the words and what the program prints go as they are" {
     setup_gate
     piped_forms "T=\$(echo plain-words)" other
