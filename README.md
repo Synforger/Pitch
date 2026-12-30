@@ -3425,8 +3425,8 @@ that touch a listed file of the work tree it is run in (a merge commit for what 
 While anything is listed, a push whose commits git cannot list is refused. One push is refused that sends
 nothing listed: of an earlier commit not yet pushed that touches a listed file, while the listed content written
 over it is not committed; putting the file back lets it go. `pre-commit` asks the index being committed
-(`GIT_INDEX_FILE`) about the files of its repository. The empty blob stands for no content. An asleep record goes at a push once git holds none of its blobs (`git gc` after an amend) or the
-repository is gone, and by `--clear`. A content that was staged or changed again before the look that listed
+(`GIT_INDEX_FILE`) about the files of its repository. The empty blob stands for no content. An asleep record
+goes at a push once git holds none of its blobs (`git gc` after an amend) or the repository is gone, and by `--clear`. A content that was staged or changed again before the look that listed
 the file is not kept.
 
 What this look does not see:
