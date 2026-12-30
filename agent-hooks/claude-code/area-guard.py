@@ -1838,9 +1838,13 @@ def said(command: str, cwd: str, depth: int = 0) -> Iterator[Said]:
                     for each in with_braces(word))
         commands = []
     waiting = list(fed)         # a heredoc's body is read where the command it feeds stands
-    for (words, redirects, here_string, ended_by), labels in zip(commands, labels_from(commands)):
+    held = HeldValues(commands, command, fed)
+    for index, ((words, redirects, here_string, ended_by), labels) in enumerate(zip(commands, labels_from(commands))):
+        held.begin(index)
         here = standing.here
         yield from (Said(each, here, WORD) for _, target in redirects for each in with_braces(target))
+        yield from (Said(each, here, WORD) for _, target in redirects for shown in held.variants([target])
+                    for filled in shown if filled != target for each in with_braces(filled))
         rest, lines, nested = program_words(words)
         tool = os.path.basename(rest[0]) if rest else ""
         first = len(words) - len(rest) + 1      # where the tool's own arguments begin
@@ -1854,6 +1858,10 @@ def said(command: str, cwd: str, depth: int = 0) -> Iterator[Said]:
                                       for entry in registry.entries(tool, "reads"))
         moved = {first + place: folder for place, folder in packed_from(tool, rest[1:], here, line)}
         stands = standing.of_call(words)
+        # the words that use a value the line holds, once more as what they stand for
+        for shown in held.variants(words, keep=list(handed_at)):
+            yield from (Said(each, stood, WORD) for word in shown if word not in words
+                        for stood in stands for each in with_braces(word))
         for at, word in enumerate(words):
             if at in handed_at and not handed_at[at].attached:      # the code after `-c` / `-e`: read as what it is
                 for stood in stands:
@@ -1880,10 +1888,16 @@ def said(command: str, cwd: str, depth: int = 0) -> Iterator[Said]:
                     yield from handed(*body, stood)
         if rest:
             standing.move(tool, rest[1:])
+        held.read(index)
+        if rest:
+            held.called(index, rest[0])
+        held.end(index)
         if ended_by == "(":
-            standing.open()
+            standing.open(held.snapshot())
         elif ended_by == ")":
-            standing.close()
+            carried = standing.close()
+            if carried is not None:
+                held.restore(carried)
     for program, body in waiting:
         yield from handed(program, body, str(real(cwd)))
 
@@ -2183,6 +2197,8 @@ DECLARED_NAME = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
 DECLARES = {"export", "local", "declare", "typeset", "readonly"}
 #: Those of them that make the variable a function body's own (but for `declare -g`).
 OWN_DECLARES = frozenset({"local", "declare", "typeset"})
+#: The builtins Standing follows to another folder.
+MOVES = frozenset({"cd", "popd", "pushd"})
 # A test of one variable being set (`[ -n "${X:-}" ]`, `[[ -z $X ]]`, `test -n "$X"`): (the test, the name).
 VARIABLE_TEST = re.compile(r"\$(?:\{([A-Za-z_]\w*)(?::?-)?\}|([A-Za-z_]\w*))")
 
@@ -4772,21 +4788,34 @@ def _line_walked(line: str, written: str, cwd: str, depth: int, listings: bool) 
     found: list[tuple[Path, list[str]]] = []
     standing = Standing(cwd, line=line)
     made = made_walks.made_by(line, cwd)
+    held = HeldValues(steps, written)
     apart: list[tuple[int, str]] = []       # (the step to read on from, the folder the line may still stand in)
     before, conditional, ended = standing.here, False, ""
     for index, (words, _, _, ended_by) in enumerate(steps):
+        held.begin(index)
         here = standing.here
         made = made_walks.with_links(made, program_words(words)[0], here)
         found += _walked(words, steps, index, standing, depth, line, listings, made)
+        for shown in held.variants(words):     # once more with the values the line holds written out
+            rest = program_words(shown)[0]
+            if shown != words and rest and os.path.basename(rest[0]) not in MOVES:
+                filled = [*steps[:index], (shown, *steps[index][1:]), *steps[index + 1:]]
+                found += _walked(shown, filled, index, standing, depth, line, listings, made)
+        held.read(index)
+        if rest := program_words(words)[0]:
+            held.called(index, rest[0])
+        held.end(index)
         conditional = conditional or (ended in CONDITIONAL and standing.here != here)
         ended = ended_by
         if ended_by not in CONDITIONAL | {"|", "|&"}:
             if conditional and standing.here != before:
                 apart.append((index + 1, before))
             if ended_by == "(":
-                standing.open()
+                standing.open(held.snapshot())
             elif ended_by == ")":
-                standing.close()
+                carried = standing.close()
+                if carried is not None:
+                    held.restore(carried)
             before, conditional = standing.here, False
     for start, folder in apart:
         standing = Standing(folder, line=line)

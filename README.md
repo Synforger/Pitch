@@ -1204,7 +1204,10 @@ step earlier, before each tool call, from the same `areas.txt`:
   place back (`cd /b && grep -r x .` walks `/b`). A `for` over words written out (16 at most) is walked once a
   word, so `cd $S/$d` in its body goes where each word says, unless the body names the variable in any way but
   `$d` / `${d}` (`read d`, `((d++))`), runs code the words do not show (`eval`, a function the line defines) or
-  leaves a round early (`opened_loops.py`). A folder that
+  leaves a round early (`opened_loops.py`). What a command names to read, and what
+  it walks, is judged with the values the line holds written out too (`d=a; cat "$d/../x"`, the name `read` takes
+  from an `echo`, an element of an array). A path that Python code composes (`Path(d) / ".."`) is read only where
+  the code walks it. A folder that
   `grep --exclude-dir` keeps out of the walk is not read.
   `diff <(cd A && find .) <(cd B && find .)` lists under `A` and `B`: a `cd` inside `<( … )` is followed
   where every `<( … )` of the line is `cd <folder> && find …` (piped at most into commands that pass

@@ -187,3 +187,18 @@ cat \$x" "local x=${pick}; python3 run.py \$x" "x=${pick}; ./echo \$x" "x=${pick
     from "${data}" denied "for d in one two; do while read d; do ${body}; done < list; done" \
         "again() { d=..; }; for d in one two; do again; ${body}; done"
 }
+
+@test "walks inside: a read that climbs into an area by a value the line holds is read as typed" {
+    beside_an_area
+    printf 'x\n' > "${H}/data/plain/note.md"
+    local from_here="${H}/data/plain"
+    from "${from_here}" denied "d=base; cat \"\$d/../../held/memo.md\"" \
+        "for d in base; do cat \"\$d/../../held/memo.md\"; done" \
+        "d=base; grep -r x \"\$d/../../held\"" \
+        "d=base; echo \"\$d/../../held/memo.md\" | xargs cat" \
+        "echo base | while read d; do cat \"\$d/../../held/memo.md\"; done" \
+        "A=(base); cat \"\${A[0]}/../../held/memo.md\"" \
+        "d=x; f() { local d=base; cat \"\$d/../../held/memo.md\"; }; f"
+    from "${from_here}" passed "d=base; cat \"\$d/../note.md\"" "for d in base; do cat \"\$d/../note.md\"; done" \
+        "echo base | while read d; do cat \"\$d/../note.md\"; done"
+}
