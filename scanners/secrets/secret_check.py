@@ -16,6 +16,7 @@ sys.path.insert(0, str(HERE / "_internal"))
 import dated_names  # noqa: E402
 import empty_assignments  # noqa: E402
 import gitleaks_run  # noqa: E402
+import integer_constants  # noqa: E402
 import secret_allow  # noqa: E402
 
 CannotScan = gitleaks_run.CannotScan
@@ -45,7 +46,7 @@ class Finding(NamedTuple):
 def findings(parts: list[Part]) -> list[Finding]:
     """Every key in the parts that secret-allow.txt does not let through. Raises CannotScan."""
     parts = [part for part in parts if part.data.strip()]
-    if not parts or not (hits := gitleaks_run.hits([dated_names.blanked(empty_assignments.blanked(part.data)) for part in parts])):
+    if not parts or not (hits := gitleaks_run.hits([_shown(part.data) for part in parts])):
         return []
     allowed = secret_allow.load()
     found: dict[tuple[str, int, str], Finding] = {}
@@ -59,6 +60,11 @@ def findings(parts: list[Part]) -> list[Finding]:
         line = part.numbers[min(hit.first_line, len(part.numbers)) - 1] if part.numbers else hit.first_line
         found.setdefault((part.name, line, hit.rule), Finding(part.name, line, hit.rule, print_))
     return list(found.values())
+
+
+def _shown(data: bytes) -> bytes:
+    """What of the data the scanner is shown: what only reads as a key is blanked, byte for byte."""
+    return integer_constants.blanked(dated_names.blanked(empty_assignments.blanked(data)))
 
 
 def why_parts(parts: list[Part]) -> tuple[int, str]:
