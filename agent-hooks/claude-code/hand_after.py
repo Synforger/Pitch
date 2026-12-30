@@ -909,7 +909,7 @@ class _Judge:
             if not (path in self._ignored or "secrets" in parts or path.name == ".env"
                     or path.name.startswith(".env.") or browser_profiles.in_profile(path, top)):
                 secrets.append(path)
-            if own_folder or exempt:
+            if own_folder or exempt or area_after.is_worktree_pointer(path):
                 continue
             listed = False
             for name, _ in self.areas:

@@ -39,7 +39,8 @@ not change. One a command left running put there between two calls is told as be
 A file in an agent's own folder (`<platform root>/agents/`, its notes) or in the platform's settings
 (`<platform root>/config/`, read by the tools) is not held to the list, as before a write: those
 folders are not walked (guard_places.own_folders). Each change of a file is judged once per
-area (area_marks).
+area (area_marks). The one-line `.git` file of a worktree is not held to the list either
+(is_worktree_pointer, which hand_after.py asks too).
 
 A binary file of BIG_FILE_BYTES or more whose first bytes name a form that keeps no text in it as it
 is (UNREADABLE_FORMS: a video, a sound, an image, a compressed stream; also a NumPy array whose dtype is
@@ -55,6 +56,7 @@ from __future__ import annotations
 
 import os
 import re
+import stat
 import subprocess
 import sys
 import time
@@ -80,6 +82,9 @@ NOTHING_SCANNED = "anon-scan: nothing scanned"
 # runs out of time wastes at most that much of work in the batch it stops in.
 SCAN_BATCH_FILES = 100
 SHOWN_FILES = 8
+# The whole of a worktree's `.git` file: git writes one line. The size is twice the longest path of a system.
+POINTER = re.compile(rb"gitdir: [^\r\n]+\n?")
+POINTER_BYTES = 8192
 # What a file's line says of a file changed while another session working in the area ran a call.
 OTHER_SESSION_NOTE = "changed while another session working in this area ran a call"
 # How long the places of one mark may be walked, and how long the whole look (the walk and the scan
@@ -185,7 +190,7 @@ def _judged(session: str, mark: AreaMark, changed: list[tuple[Path, int]], walke
     heavy: set[Path] = set()
     for path, changed_ns in {**carried, **mine}.items():
         kind = weight(path)
-        if kind == UNREADABLE:
+        if kind == UNREADABLE or is_worktree_pointer(path):
             remember(mark.area, path, changed_ns)
             mine.pop(path, None)
             carried.pop(path, None)
@@ -251,6 +256,22 @@ def weight(path: Path) -> str:
     if any(all(head[at:at + len(magic)] == magic for at, magic in form) for form, _ in UNREADABLE_FORMS):
         return UNREADABLE
     return HEAVY
+
+
+def is_worktree_pointer(path: Path) -> bool:
+    """Whether the file is the `.git` that `git worktree add` leaves at the root of a worktree: a plain file of one
+    line, `gitdir: <path>`. No commit and no push takes it, and the worktree is broken once it is removed, so no
+    word of a list is looked for in it."""
+    if path.name != ".git":
+        return False
+    try:
+        if not stat.S_ISREG(path.lstat().st_mode):
+            return False
+        with path.open("rb") as held:
+            content = held.read(POINTER_BYTES + 1)
+    except OSError:
+        return False
+    return len(content) <= POINTER_BYTES and POINTER.fullmatch(content) is not None
 
 
 def _numeric_array(head: bytes) -> bool:

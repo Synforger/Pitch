@@ -62,6 +62,36 @@ setup() { hand_setup; }
     unlisted "${ORG}/team/a.txt"
 }
 
+@test "hand-after: names: the one-line .git file of a worktree is not held to the word list" {
+    local main="${H}/${SENTINEL}/main"
+    git init -q "${main}"
+    git -C "${main}" -c user.name=t -c user.email=t@example.invalid commit -q --allow-empty -m base
+    began
+    git -C "${main}" worktree add -q "${ORG}/team/wt"
+    grep -q "^gitdir: .*${SENTINEL}" "${ORG}/team/wt/.git"
+    expects toolu_1 "[[\"${ORG}/team/wt\", true]]" "company"
+    after
+    passed
+}
+
+@test "hand-after: names: a .git file of more than that line, a link of that name and another name are held to it" {
+    local team="${ORG}/team"
+    mkdir -p "${team}/two" "${team}/bare" "${team}/link" "${team}/other"
+    began
+    printf 'gitdir: /x/y\nsigned %s\n' "${SENTINEL}" > "${team}/two/.git"
+    printf 'signed %s\n' "${SENTINEL}" > "${team}/bare/.git"
+    printf 'gitdir: /x/%s\n' "${SENTINEL}" > "${OUT}/pointer"
+    ln -s "${OUT}/pointer" "${team}/link/.git"
+    printf 'gitdir: /x/%s\n' "${SENTINEL}" > "${team}/other/pointer.git"
+    expects toolu_1 "[[\"${team}/two\", true], [\"${team}/bare\", true], [\"${team}/link\", true], [\"${team}/other\", true]]" "company"
+    after
+    reported
+    told_of "${team}/two/.git" names:2
+    told_of "${team}/bare/.git" names:1
+    told_of "${team}/link/.git" names:1
+    told_of "${team}/other/pointer.git" names:1
+}
+
 @test "hand-after: names: a file that cannot be read is told, not passed as clean" {
     began
     printf 'x\n' > "${ORG}/team/a.txt"
@@ -119,6 +149,17 @@ PY
     told_of "${PUBLIC}/config.txt" secret:2
     [[ "${output}" != *"${value}"* ]]
     [[ "${output}" != *"held.txt"* && "${output}" != *".env"* && "${output}" != *"ignored.txt"* ]]
+}
+
+@test "hand-after: secret: the .git file of a worktree is still looked through for keys" {
+    key_scan_stand_in
+    mkdir -p "${ORG}/team/wt"
+    began
+    printf 'gitdir: /x/%s\n' "FAKE""KEY-1" > "${ORG}/team/wt/.git"
+    expects toolu_1 "[[\"${ORG}/team/wt\", true]]" "company"
+    after
+    reported
+    told_of "${ORG}/team/wt/.git" secret:1
 }
 
 @test "hand-after: secret: what a browser writes in a profile of its own is not told, and what lies beside it is" {

@@ -81,6 +81,26 @@ setup() { after_call_setup; }
     passed
 }
 
+@test "after-call: the one-line .git file of a worktree is not held to the area's list, and one with more is" {
+    printf 'import sys\nfrom pathlib import Path\n\nPath(sys.argv[1]).write_text(Path(sys.argv[2]).read_text())\n' \
+        > "${TOOL}/put.py"
+    printf 'gitdir: /x/%s/.git/worktrees/wt\n' "${SENTINEL}" > "${TOOL}/pointer.txt"
+    printf 'gitdir: /x/y\nsigned %s\n' "${SENTINEL}" > "${TOOL}/more.txt"
+    mkdir -p "${H}/org/team/wt"
+    command="python3 put.py ${H}/org/team/wt/.git pointer.txt"
+    before "${command}"
+    passed
+    ran "${command}"
+    after
+    passed
+    command="python3 put.py ${H}/org/team/wt/.git more.txt"
+    before "${command}" toolu_2
+    ran "${command}"
+    after toolu_2
+    reported
+    [[ "${output}" == *"${H}/org/team/wt/.git"* ]]
+}
+
 @test "after-call: a file written outside every area is not looked at" {
     command="python3 build.py ${H}/out/settings.txt notes-dirty.txt"
     before "${command}"
