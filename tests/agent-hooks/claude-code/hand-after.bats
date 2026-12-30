@@ -791,3 +791,53 @@ held() {
     [ "$(grep -o 'was cut off' <<< "${output}" | wc -l)" -eq 1 ]
     [[ "${output}" == *"changed under / was cut off"* ]]
 }
+
+# spelled_call <cwd> <command> — a session ($SESSION) that read in bolt alone makes the call as it goes: the check
+# before it lets it run, it runs, the check after it.
+spelled_call() {
+    read_in "${BOLT}/n.md" "${SESSION}" || return 1
+    began
+    run hook_entry "${HOOK}" <<< "$(jq -n --arg x "$2" --arg c "$1" --arg s "${SESSION}" '{session_id: $s, tool_name: "Bash",
+        tool_use_id: "toolu_1", tool_input: {command: $x}, cwd: $c, hook_event_name: "PreToolUse"}')"
+    [ -z "${output}" ] || { echo "refused: ${output}"; return 1; }
+    (cd "$1" && bash -c "$2" < /dev/null)
+    after toolu_1 Bash "$1" "$2"
+}
+
+@test "hand-after: a folder the line spells a path of, in another boundary, is looked at: what is written and removed there" {
+    printf 'b\n' > "${BOLT}/n.md"
+    printf 'import sys\nfor p in sys.argv[1:]:\n    open(p, "w").write("changed\\n")\n' > "${OUT}/w.py"
+    printf 'keep\n' > "${ACME}/f.txt"
+    SESSION=s1 spelled_call "${OUT}" "P=\$(echo ${ACME}/f.txt); python3 w.py \"\$P\""
+    reported
+    told_of "${ACME}/f.txt" place
+    printf 'keep\n' > "${ACME}/g.txt"
+    SESSION=s2 spelled_call "${OUT}" "find ${ACME} -name 'g*' | xargs rm"
+    reported
+    [[ "${output}" == *"[removed] ${ACME}/g.txt"* ]]
+    git init -q "${ACME}/repo"
+    printf 'keep\n' > "${ACME}/repo/kept.txt"
+    git -C "${ACME}/repo" add kept.txt
+    git -C "${ACME}/repo" -c user.name=t -c user.email=t@example.invalid -c core.hooksPath=/dev/null commit -qm one
+    SESSION=s3 spelled_call "${OUT}" "P=\$(echo ${ACME}/repo/kept.txt); rm \"\$P\""
+    reported
+    [[ "${output}" == *"[removed] ${ACME}/repo/kept.txt"* ]]
+}
+
+@test "hand-after: ... and a removal where the session may remove, or by one that read nothing, says nothing" {
+    printf 'b\n' > "${BOLT}/n.md"
+    printf 'keep\n' > "${OUT}/g.txt"
+    SESSION=s1 spelled_call "${OUT}" "find ${OUT} -name 'g*' | xargs rm"
+    passed
+    printf 'keep\n' > "${BOLT}/g.txt"
+    SESSION=s2 spelled_call "${OUT}" "find ${BOLT} -name 'g*' | xargs rm"
+    passed
+    # a session that read nothing is held to no place
+    printf 'keep\n' > "${ACME}/g.txt"
+    began
+    run hook_entry "${HOOK}" <<< "$(jq -n --arg x "find ${ACME} -name 'g*' | xargs rm" --arg c "${OUT}" '{session_id: "s9",
+        tool_name: "Bash", tool_use_id: "toolu_1", tool_input: {command: $x}, cwd: $c, hook_event_name: "PreToolUse"}')"
+    rm "${ACME}/g.txt"
+    SESSION=s9 after toolu_1 Bash "${OUT}"
+    passed
+}

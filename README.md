@@ -3373,6 +3373,12 @@ command stands in and one it `cd`s to or names with `git -C`, and the session's 
 repository that is what git does not hold as it is: changed, new, or committed during the window and at no
 remote. So the look does not rest on the guard having read the command right.
 
+It also looks at the folders the command line spells a path of (as a script's argument, in the list of a loop,
+inside a string) that are another boundary's or a public repository to the session as it was before the call: 4 at
+most, listed for 0.03 s before the call and walked for 0.03 s after it (`GUARD_HAND_NAMED_LIMIT_S`), a repository
+as git names it. A file that stood there, or in the command's folder where that is such a place, and is gone after
+the call is told as removed; one the session left there itself is not.
+
 Before the call, `hand_after.expect` keeps the names of the files that stand where that look will read: in a
 repository those git does not call clean (untracked and added ones among them), in a folder that is no
 repository and in a repository nested in one, its files. A program that replaces a file by renaming another over

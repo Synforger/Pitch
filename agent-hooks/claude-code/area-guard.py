@@ -9440,6 +9440,14 @@ def left_file_refusal(tool: str, args: dict, cwd: str, places: list[Path], marks
     return None
 
 
+def told_outside(place: Path, marks: set[str], areas) -> bool:
+    """Whether the check after a call (hand_after) tells a session with these marks what changes at `place`: a
+    boundary's folder it may not write, or a repository in none that publishes outside every boundary."""
+    if area_of(place, areas) not in (None, EXEMPT, NO_AREA):
+        return not may_write(place, marks, areas)
+    return any((folder / ".git").exists() for folder in (place, *place.parents)) and publishes_outside(place, areas)
+
+
 def written_places(tool: str, args: dict, cwd: str, argument_writes: list[Path]) -> list[tuple[Path | None, bool]]:
     """(place, whether everything under it is looked at) for what a file tool or a command writes, for the check
     after the call (hand_after); (None, True) stands for a place the call does not say."""
@@ -9875,8 +9883,10 @@ def main() -> int:
     def expect_after(marks_now: set[str]) -> None:
         if telling and (tool in WRITES or tool == "Bash"):
             import hand_after
+            before = marks - {EXEMPT, NO_AREA}        # without what this call's own words mark
             hand_after.expect(session, event.get("tool_use_id"), written_places(tool, args, cwd, argument_writes),
-                              marks_now - {EXEMPT, NO_AREA}, cwd=cwd, command=args.get("command"))
+                              marks_now - {EXEMPT, NO_AREA}, cwd=cwd, command=args.get("command"), before=before,
+                              outside=lambda place: told_outside(place, before, areas))
 
     given = event.get("tool_input", {})
     at_gate = bool(event.get("send_gate"))      # the gate asks about one send, its words filled in
