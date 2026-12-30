@@ -754,6 +754,27 @@ SCRIPT
     done
 }
 
+# look_script <line of the loop> — a command that writes a .py by a heredoc and runs it: it walks the settings' folder
+# with rglob, does the line for each file and prints how many it saw.
+look_script() {
+    printf '%s\n' "cat > ${PERSONAL}/look.py <<'PY'" 'from pathlib import Path' "root = Path('${GUARD_CONFIG_DIR}')" \
+        'found = [path for path in root.rglob("*") if path.is_file()]' 'for path in found:' "    $1" \
+        'print(len(found), "files under", root)' 'PY' "python3 ${PERSONAL}/look.py"
+}
+
+@test "area-guard: python written to a file that only walks the settings and prints what it saw runs; one that writes there is held" {
+    session_files
+    local line
+    for line in 'print(path)' 'print(path.relative_to(root), path.stat().st_size)' 'print(f"{path}: {len(path.read_text())}")'; do
+        bash_in "${H}" "$(look_script "${line}")"
+        passed || { echo "refused: ${line}: ${output}"; return 1; }
+    done
+    for line in 'path.write_text("x")' 'path.unlink()' 'open(path, "a").write("x")' '(root / "orders.txt").write_text(path.name)'; do
+        bash_in "${H}" "$(look_script "${line}")"
+        denied || { echo "passed: ${line}: ${output}"; return 1; }
+    done
+}
+
 @test "area-guard: code in the command names every path it hands to a call it does not know" {
     session_files
     local c g="${GUARD_CONFIG_DIR}"
