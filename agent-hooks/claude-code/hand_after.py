@@ -18,7 +18,8 @@ Each changed file is held to four things:
   that repository is committed with.
 - copies: text of the documents of other areas (send-scan.py `judge_handed`), where the session has
   read something that comparison would count.
-- secret: key values (scanners/secrets/secret-scan.py), but not where keys are kept by rule.
+- secret: key values (scanners/secrets/secret-scan.py), but not where keys are kept by rule, nor in a browser's
+  own profile (browser_profiles.py).
 
 A file git has already at a remote (clean and pushed) is not this session's writing and is left out.
 Of a file the guard did not hand over by its own path (one below a folder it handed over is none), whose it is goes by when it changed and where the
@@ -57,6 +58,7 @@ from types import ModuleType
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "_common"))
 import area_after  # noqa: E402
 import area_marks  # noqa: E402
+import browser_profiles  # noqa: E402
 import call_changes  # noqa: E402
 import call_records  # noqa: E402
 import guard_places  # noqa: E402
@@ -905,7 +907,7 @@ class _Judge:
                 continue
             parts = path.parts[:-1]
             if not (path in self._ignored or "secrets" in parts or path.name == ".env"
-                    or path.name.startswith(".env.")):
+                    or path.name.startswith(".env.") or browser_profiles.in_profile(path, top)):
                 secrets.append(path)
             if own_folder or exempt:
                 continue

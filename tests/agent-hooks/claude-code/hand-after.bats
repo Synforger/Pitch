@@ -85,7 +85,8 @@ setup() { hand_setup; }
     [[ "${output}" != *"seventeen"* ]]
 }
 
-@test "hand-after: secret: a key value is told with its line, and not where keys are kept by rule" {
+# key_scan_stand_in — the check after a call runs from a copy of the guard whose key scan finds a made-up key.
+key_scan_stand_in() {
     mkdir -p "${BATS_TEST_TMPDIR}/guard"
     cp -R "${GUARD_ROOT}/agent-hooks" "${GUARD_ROOT}/git-hooks" "${GUARD_ROOT}/_common" "${GUARD_ROOT}/scanners" \
         "${BATS_TEST_TMPDIR}/guard/"
@@ -100,6 +101,10 @@ print("\n".join(hits))
 sys.exit(1 if hits else 0)
 PY
     AFTER="${BATS_TEST_TMPDIR}/guard/agent-hooks/claude-code/handed.py"
+}
+
+@test "hand-after: secret: a key value is told with its line, and not where keys are kept by rule" {
+    key_scan_stand_in
     local value
     value="FAKE""KEY-$(date +%s)"
     printf 'ignored.txt\n' > "${PUBLIC}/.gitignore"
@@ -114,6 +119,35 @@ PY
     told_of "${PUBLIC}/config.txt" secret:2
     [[ "${output}" != *"${value}"* ]]
     [[ "${output}" != *"held.txt"* && "${output}" != *".env"* && "${output}" != *"ignored.txt"* ]]
+}
+
+@test "hand-after: secret: what a browser writes in a profile of its own is not told, and what lies beside it is" {
+    key_scan_stand_in
+    local key="FAKE""KEY-1" browser="${PUBLIC}/shots/browser" half="${PUBLIC}/shots/half"
+    began
+    mkdir -p "${browser}/Default/shared_proto_db" "${half}/Default"
+    touch "${browser}/Local State" "${browser}/Last Version" "${half}/Local State"
+    printf 'key=%s\n' "${key}" | tee "${browser}/Default/Preferences" "${browser}/Default/shared_proto_db/000003.log" \
+        "${browser}/top.txt" "${half}/Default/Preferences" "${PUBLIC}/shots/beside.txt" > /dev/null
+    after toolu_1 Bash "${PUBLIC}"
+    reported
+    told_of "${browser}/top.txt" secret:1
+    told_of "${half}/Default/Preferences" secret:1
+    told_of "${PUBLIC}/shots/beside.txt" secret:1
+    [[ "${output}" != *"browser/Default"* ]]
+}
+
+@test "hand-after: secret: a repository is no browser's profile, whatever files stand at its top or above it" {
+    key_scan_stand_in
+    local key="FAKE""KEY-1"
+    began
+    mkdir -p "${PUBLIC}/src"
+    touch "${PUBLIC}/Local State" "${PUBLIC}/Last Version" "${H}/repos/Local State" "${H}/repos/Last Version"
+    printf 'key=%s\n' "${key}" | tee "${PUBLIC}/src/config.txt" "${PUBLIC}/top.txt" > /dev/null
+    after toolu_1 Bash "${PUBLIC}"
+    reported
+    told_of "${PUBLIC}/src/config.txt" secret:1
+    told_of "${PUBLIC}/top.txt" secret:1
 }
 
 @test "hand-after: a file tool's write is found in the repository the call stands in, with no place handed over" {
