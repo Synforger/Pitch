@@ -3114,16 +3114,17 @@ def _names_read(command: str, cwd: str, depth: int, *, deployed_code: bool, dist
                            fresh_temporary=fresh_temporary, printed_paths=printed_paths, reached=reached,
                            outer=(*outer, command), operands=operands, put=put, certain=certain)
 
-    def run(tool: str, code: str, base: str, *, from_file: bool = False, look_in: str | None = None) -> None:
+    def run(tool: str, code: str, base: str, *, from_file: bool = False, look_in: str | None = None,
+            file: str | None = None) -> None:
         """Code handed to a program that runs it. Code read from a file (`python3 fix.py`) is a
         program the command only starts: a relative path in it is a file of the command's folder
         only where it reaches a call known to write it (`open(name, "w")`); handed to a call the
         guard does not know, that call places it (`setting("areas.txt")`). Its absolute and home
         paths count as in code written into the command. Each is read once, however often the line
         hands it on."""
-        if (tool, code, base, from_file) in handed or certain and (from_file or not SHELL_CODE.fullmatch(tool)):
+        if (tool, code, base, from_file, file) in handed or certain and (from_file or not SHELL_CODE.fullmatch(tool)):
             return
-        handed.add((tool, code, base, from_file))
+        handed.add((tool, code, base, from_file, file))
         if SHELL_CODE.fullmatch(tool):
             if depth >= NESTED:
                 return
@@ -3137,7 +3138,7 @@ def _names_read(command: str, cwd: str, depth: int, *, deployed_code: bool, dist
                 if is_python:
                     written.extend((path, base) for path in no_put.python_writes(code, lambda source: code_paths(
                         source, base, relative=False, known_writes=source, printed_paths=False)))
-                lines_run(tool, code, base)
+                lines_run(tool, code, base, file)
                 return
             without = {} if operands else {"operands": False}
             parts = code_writes.python.written_code(code, **without) if is_python else code
@@ -3163,20 +3164,29 @@ def _names_read(command: str, cwd: str, depth: int, *, deployed_code: bool, dist
             if reached is not None and is_python and (made := code_writes.python.linked_code(code)):
                 link_names.extend((path, base) for path in code_paths(
                     made, base, relative=not from_file, known_writes=made if from_file else "", printed_paths=printed_paths))
-            lines_run(tool, code, base)
+            lines_run(tool, code, base, file)
             if is_python and look_in != "":
                 import imported_constants   # only a call that runs Python
                 filled_in = imported_constants.written_in(code, look_in or base, command)
                 if filled_in != code:       # read after the code as it is, never in its place
-                    run(tool, filled_in, base, from_file=from_file, look_in=look_in)
+                    run(tool, filled_in, base, from_file=from_file, look_in=look_in, file=file)
 
-    def lines_run(tool: str, code: str, base: str) -> None:
-        """The command lines code runs, read as lines of their own."""
-        for line in code_command_lines(tool, code) if depth < NESTED else []:
-            inner = inner_names(line, base)
-            found[0].extend(inner[0])
-            found[1].extend(inner[1])
-            found[2].extend(inner[2])
+    def lines_run(tool: str, code: str, base: str, file: str | None) -> None:
+        """The command lines code runs, read as lines of their own, and the files Python starts with a Python
+        (code_git.starts_read), `file` being the one the code was read from."""
+        if depth >= NESTED:
+            return
+        lines = [(line, base) for line in code_command_lines(tool, code)]
+        starting = contextlib.nullcontext([])
+        if tool.startswith("python"):
+            import code_git   # only a call that runs Python
+            starting = code_git.starts_read(code, file, base)
+        with starting as starts:
+            for line, folder in [*lines, *(start for start in starts if start not in lines)]:
+                inner = inner_names(line, folder)
+                found[0].extend(inner[0])
+                found[1].extend(inner[1])
+                found[2].extend(inner[2])
 
     def one(words: list[str], stdin: str | None, fed: list[str], piped: list[str] | None = None) -> None:
         declares = bool(words) and words[0] in DECLARES
@@ -3293,7 +3303,8 @@ def _names_read(command: str, cwd: str, depth: int, *, deployed_code: bool, dist
                             and (distribution_code or not committed_settings_script(source)):
                         # a module the call imports ("") is read as it stands
                         look_in = "" if source in reading.imported else str(source.file.parent) if source.file else None
-                        run(source.program, source.text, here, from_file=True, look_in=look_in)
+                        run(source.program, source.text, here, from_file=True, look_in=look_in,
+                            file=str(source.file) if source.file else None)
 
     # The command line is read in order, following where it stands, as sends_of does for a send:
     # `cd`, `pushd` / `popd` move it and a `( ... )` subshell gives the place back, so

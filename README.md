@@ -1638,7 +1638,11 @@ step earlier, before each tool call, from the same `areas.txt`:
   file: `subprocess`, `os.system`, `os.exec*`, `os.spawn*`, with the variables an `env=` mapping
   sets) is held to the same. There the interpreter the code runs under (`sys.executable`,
   `shutil.which("python3")`) at the head of a command is `python3`, so the file it starts is read
-  and what that file writes is judged, and the code of a shell handed words (`["bash", "-c", code,
+  and what that file writes is judged. A file started with a Python is also read where the code
+  spells its path from what it holds (`str(P)`, `P / "x.py"`, `os.path.join`, `__file__`, an
+  f-string, `cwd=`); one only the run tells (an argument, a variable of the environment, a walk) is
+  not. Such a file is not followed where it is one already being read there (a script that starts
+  itself) or names the entry guard. The code of a shell handed words (`["bash", "-c", code,
   name, word, …]`, each word spelled there) is read with the words in place of `$1` and `$@`.
   So is a call that runs a command (or one made by name: `exec`,
   `getattr`, `__import__`) whose arguments hold git and a skip however the code builds them (`" ".join`,

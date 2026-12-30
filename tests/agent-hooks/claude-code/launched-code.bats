@@ -110,3 +110,51 @@ goes() {
         denied || { echo "not refused: ${line} :: ${output}"; return 1; }
     done
 }
+
+@test "launched code: a started file is read however the code's words spell its path" {
+    local here='HERE = Path(__file__).parent; '
+    held 'P = Path("lib/place.py"); subprocess.run([sys.executable, str(P)])' \
+         'subprocess.run(["python3", str(Path("lib") / "place.py")])' \
+         'subprocess.run([sys.executable, os.path.join("lib", "place.py")])' \
+         "${here}"'subprocess.run([sys.executable, str(HERE / "lib" / "place.py")])' \
+         'subprocess.run([sys.executable, os.path.join(os.path.dirname(__file__), "lib", "place.py")])' \
+         'N = "place"; subprocess.run([sys.executable, f"lib/{N}.py"])' \
+         'subprocess.run([sys.executable, "place.py"], cwd="lib")' \
+         "${here}"'subprocess.run([sys.executable, "place.py"], cwd=HERE / "lib")' \
+         'P = Path("lib/place.py"); subprocess.run([sys.executable, "-W", "ignore", str(P), sys.argv[0]])'
+}
+
+@test "launched code: a start whose file or folder only the run tells, or whose file writes no such place, passes" {
+    goes 'subprocess.run([sys.executable, sys.argv[1]])' \
+         'subprocess.run([sys.executable, os.environ["T"]])' \
+         'subprocess.run([sys.executable, "place.py"], cwd=sys.argv[1])' \
+         $'for p in Path("lib").glob("*.py"):\n    subprocess.run([sys.executable, str(p)])' \
+         'subprocess.run([sys.executable, "-m", "pytest"])' \
+         'subprocess.run([sys.executable, __file__])' \
+         'P = Path("lib/reads.py"); subprocess.run([sys.executable, str(P)])' \
+         'P = Path("lib/own.py"); subprocess.run([sys.executable, str(P)])'
+}
+
+# Read again at every level, three starts of itself would be read 3, 9 and 27 times over.
+@test "launched code: a file that starts itself is read once" {
+    local start='subprocess.run([sys.executable, str(Path(__file__).resolve()), "--%s"])\n'
+    {
+        printf 'import os, subprocess, sys\nfrom pathlib import Path\n'
+        for n in $(seq 1500); do printf 'open(os.path.join("out", "%s"), "w").write(str(%s))\n' "${n}" "${n}"; done
+        printf "${start}" a b c
+    } > "${PUBLIC}/self.py"
+    local event began="${SECONDS}"
+    event="$(jq -n --arg c "${PUBLIC}" \
+        '{session_id: "s1", tool_name: "Bash", tool_input: {command: "python3 self.py"}, cwd: $c,
+          hook_event_name: "PreToolUse"}')"
+    run hook_entry "${HOOK}" <<< "${event}"
+    [ "${status}" -eq 0 ] && [ -z "${output}" ] || { echo "${output}"; return 1; }
+    [ $((SECONDS - began)) -lt 15 ] || { echo "took $((SECONDS - began)) s"; return 1; }
+}
+
+# The tools that ask the hook (`may-write`) stay unread here: typed, such a tool is taken for writing the hook.
+@test "launched code: a started file that names the entry guard is not followed" {
+    printf 'import subprocess, sys\nsubprocess.run([sys.executable, "%s", "may-write", "s", "p"])\n' "${HOOK}" \
+        > "${PUBLIC}/lib/ask.py"
+    goes 'P = Path("lib/ask.py"); subprocess.run([sys.executable, str(P)])'
+}
