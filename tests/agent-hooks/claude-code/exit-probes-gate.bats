@@ -673,3 +673,51 @@ filled_forms() {
         "ssh -o SetEnv=TERM=xterm ${NAMED_HOST}" "LC_ALL=C sort a.cpp; ssh ${NAMED_HOST} uptime" \
         "LANG=C scp a.cpp ${OTHER_HOST}:/tmp/"
 }
+
+# ssh takes its options before the machine's name and behind it, up to the command: a letter ssh also has, in the
+# command, is the command's own.
+@test "words: a key behind a letter ssh also has, in the command, is refused" {
+    setup_gate
+    local host
+    for host in demo "${OTHER_HOST}"; do
+        each denied fresh "ssh ${host} grep -e ${KEY} f" "ssh ${host} sort -o ${KEY} f" "ssh ${host} sed -i ${KEY} f" \
+            "ssh ${host} mkdir -p ${KEY}" "ssh -p 22 ${host} grep -e ${KEY} f" "ssh ${host} -p 22 grep -e ${KEY} f" \
+            "ssh -tt ${host} grep -e ${KEY} f" "ssh ${host} -- grep -e ${KEY} f" "ssh -- ${host} -e ${KEY}" \
+            "ssh -vo ConnectTimeout=3 ${host} grep -e ${KEY} f"
+    done
+}
+
+@test "words: ... a folder of a case named behind such a letter is read, and ordinary commands pass as before" {
+    setup_gate
+    printf 'client host:demo:/srv/quux\n' >> "${GUARD_CONFIG_DIR}/areas.txt"
+    local host
+    for host in demo "${OTHER_HOST}"; do
+        each passed fresh "ssh ${host} grep -e word f" "ssh ${host} tail -n 5 f" "ssh ${host} sed -n 1,5p f" \
+            "ssh ${host} -p 22 uptime" "ssh -tt ${host} top" "ssh -n ${host} uptime"
+    done
+    each passed seen "ssh ${OTHER_HOST} echo ${NAME_WORD}" "ssh demo cat -p /srv/quux/notes.md"
+    each denied seen "ssh ${OTHER_HOST} echo ${NAME_WORD}"
+}
+
+# rsync takes its remote shell from RSYNC_RSH where it is handed none, and sftp hands on what ssh does.
+@test "doors: a key in RSYNC_RSH, or beside an sftp, is refused" {
+    setup_gate
+    local host line
+    for host in demo "${OTHER_HOST}"; do
+        for line in "RSYNC_RSH='ssh -o SetEnv=X=${KEY}' rsync a.cpp ${host}:/tmp/" \
+            "export RSYNC_RSH='ssh -o SetEnv=X=${KEY}'; rsync a.cpp ${host}:/tmp/" \
+            "env RSYNC_RSH='ssh -o SetEnv=X=${KEY}' rsync ${host}:/tmp/f ." \
+            "echo ls | sftp -o SetEnv=X=${KEY} ${host}" "LC_X=${KEY} sftp ${host}" \
+            "export FOO=${KEY}; sftp -o SendEnv=FOO ${host}"; do
+            command_from fresh "${line}"
+            denied "secret key" || { echo "not refused for the key: ${line} :: ${output}"; return 1; }
+        done
+    done
+}
+
+@test "doors: ... while an -e of rsync's own wins over RSYNC_RSH, and ordinary ones pass" {
+    setup_gate
+    each passed fresh "RSYNC_RSH='ssh -p 22' rsync a.cpp demo:/tmp/" "echo ls | sftp ${OTHER_HOST}" \
+        "RSYNC_RSH='ssh -o SetEnv=X=${KEY}' rsync -e 'ssh -p 22' a.cpp demo:/tmp/" \
+        "LC_ALL=C sftp ${OTHER_HOST}" "sftp -o SetEnv=TERM=xterm ${OTHER_HOST}"
+}

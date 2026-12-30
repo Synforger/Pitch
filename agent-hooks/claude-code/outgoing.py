@@ -1602,11 +1602,11 @@ def remote_paths(command: str, cwd: str, send_scan: Path) -> list[tuple[str, str
             paths = [destination_words.filled(a, values) for a in paths]
             found += [(h, p) for a in paths if (h := remote_host(a)) and (p := remote_path(a))]
         elif tool == "ssh":
-            _, positional = split_options(args, valued_letters("ssh"))
-            if positional:
+            _, machine, carried = gate_checks.ssh_words(args)
+            if machine is not None:
                 text = stdin_payload(stdin, folder, send_scan)[0]
-                host = destination_words.filled(positional[0], values).rsplit("@", 1)[-1]
-                said = "\n".join([*positional[1:], text])
+                host = destination_words.filled(machine, values).rsplit("@", 1)[-1]
+                said = "\n".join([*carried, text])
                 found += [(host, p) for p in ABS_PATH.findall(said) + HOME_PATH.findall(said)]
     return found
 
@@ -1704,16 +1704,20 @@ def copy_sends(tool: str, words: list[str], folder: CommandFolder, send_scan: Pa
     paths = [destination_words.filled(path, values) for path in paths]
     if len(paths) < 2:
         return []
-    # rsync's own letters are not ssh's: its options for ssh are those of the remote shell it is handed
+    assignments = line_assignments(command, values)
+    # rsync's own letters are not ssh's: its options for ssh are those of its remote shell
     ssh_options = options
     if tool == "rsync":
         ssh_options = []
-        for shell in local_commands(tool, words):
+        # RSYNC_RSH names the remote shell only where no -e / --rsh does
+        shells = local_commands(tool, words) \
+            or [shell for name, _, shell in (one.partition("=") for one in assignments) if name == "RSYNC_RSH"]
+        for shell in shells:
             with contextlib.suppress(ValueError):
                 program, *handed = shell_words(shell) or [""]
                 if os.path.basename(program) == "ssh":
                     ssh_options += split_options(handed, valued_letters("ssh"))[0]
-    beside = gate_checks.carried_beside(ssh_options, line_assignments(command, values))
+    beside = gate_checks.carried_beside(ssh_options, assignments)
     unknown_machine = machine_unknown(paths[-1])
     if not unknown_machine and (host := remote_host(paths[-1])) is None:
         sources = dict.fromkeys(filter(None, map(remote_host, paths[:-1]))) if beside else ()
@@ -1759,19 +1763,22 @@ def shell_sends(tool: str, words: list[str], stdin, folder: CommandFolder, send_
     """ssh host [command] / nc host port: the command's words and standard input, and what ssh takes there beside them
     (gate_checks.carried_beside, of the line `command`). `values` are the variables whose value the command line leaves
     in no doubt: the host is written out."""
-    options, positional = split_options(words, valued_letters("ssh" if tool == "ssh" else "nc"))
+    if tool == "ssh":
+        options, machine, carried = gate_checks.ssh_words(words)
+    else:
+        options, positional = split_options(words, valued_letters("nc"))
+        machine, carried = positional[0] if positional else None, []
     flags = {o for o, _ in options}
-    if not positional or (tool != "ssh" and ("-l" in flags)):
+    if machine is None or (tool != "ssh" and ("-l" in flags)):
         return []
     # `ssh -n` and `-f` read nothing but /dev/null, whatever the group they stand in is fed: options of ssh, not of
     # the command it runs there (`ssh h sed -n p`).
     if tool == "ssh" and gate_checks.reads_nothing(words) and getattr(stdin, "inherited", False):
         stdin = None
-    host_word = destination_words.filled(positional[0], values)
+    host_word = destination_words.filled(machine, values)
     host = host_word.rsplit("@", 1)[-1]
     text, unreadable, unknown = stdin_payload(stdin, folder, send_scan)
     doubt = UNPLACED if tool == "ssh" and reads_a_file(stdin) and replaced_files.unplaced() else ""
-    carried = positional[1:] if tool == "ssh" else []
     if tool != "ssh" and ({"-e", "-c"} & flags):
         unknown = unknown or "a program nc runs"
     remedy = VALUE_REMEDY if not unknown and any(expands(w) for w in carried) else ""
@@ -2500,9 +2507,11 @@ def other_sends(command: str, cwd: str | CommandFolder, send_scan: Path, *, type
         elif tool == "tmux":
             out += tmux_sends(args)
         elif tool == "sftp":
+            options, positional = split_options(args, valued_letters("scp"))
+            beside = "\n".join(gate_checks.carried_beside(options, line_assignments(command, values)))
             hosts = [m.group(1) if (m := BRACKETED_ADDRESS.match(p)) else p.rsplit("@", 1)[-1].split(":", 1)[0]
-                     for p in split_options(args, valued_letters("scp"))[1]]
-            out += [Send(f"host:{h}", "", [], "sftp takes its commands as it runs") for h in hosts[:1]]
+                     for p in positional]
+            out += [Send(f"host:{h}", beside, [], "sftp takes its commands as it runs") for h in hosts[:1]]
         elif tool == "osascript":
             out += osascript_sends(args, stdin, command, folder, send_scan)
         elif tool == "twine" or tool in HF_PROGRAMS:

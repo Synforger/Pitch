@@ -76,25 +76,42 @@ def carried_beside(options: Iterable[tuple[str, str | None]], assignments: Itera
     return beside
 
 
-def reads_nothing(words: list[str]) -> bool:
-    """Whether ssh, handed these words, is told to leave its standard input alone (`-n`, `-f`), which a loop around it
-    may still read. ssh takes options behind the machine's name too, up to the command."""
+def ssh_words(words: list[str]) -> tuple[list[tuple[str, str | None]], str | None, list[str]]:
+    """(options, machine, command) of the words handed to ssh, each option with its value as outgoing.split_options
+    tells them, and each letter of a bundle an option of its own. ssh takes options behind the machine's name too; the
+    command starts at the next word that is no option, or behind a `--`, and every word of it is the command's. Behind a
+    `--` that stands before the name, no word is an option."""
     valued = registry.letters_of("ssh", "sends", "short_options_with_value")
-    at, machine = 0, False
+    options: list[tuple[str, str | None]] = []
+    machine, at = None, 0
     while at < len(words):
         word = words[at]
-        if word == "--" or not word.startswith("-"):
-            if machine:
-                return False        # the command starts here
-            at += word == "--"
-            machine = True
+        if word == "--":
+            at += 1
+            if machine is None and at < len(words):
+                machine, at = words[at], at + 1
+            break
+        if not word.startswith("-") or word == "-":
+            if machine is not None:
+                break
+            machine = word
             at += 1
             continue
         for place, letter in enumerate(word[1:], 1):
-            if letter in "nf":
-                return True
-            if letter in valued:
-                at += place == len(word) - 1       # its value is the next word
-                break
+            if letter not in valued:
+                options.append((f"-{letter}", None))
+                continue
+            value = word[place + 1:] or None
+            if value is None and at + 1 < len(words):
+                at += 1
+                value = words[at]
+            options.append((f"-{letter}", value))
+            break
         at += 1
-    return False
+    return options, machine, words[at:]
+
+
+def reads_nothing(words: list[str]) -> bool:
+    """Whether ssh, handed these words, is told to leave its standard input alone (`-n`, `-f`), which a loop around it
+    may still read."""
+    return any(option in ("-n", "-f") for option, _ in ssh_words(words)[0])
