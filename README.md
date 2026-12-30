@@ -3587,10 +3587,18 @@ client's documentation should list them.
 - `local:<port><path>` is a `curl` / `wget` / HTTPie call, a WebSocket
   client's (`websocat` / `wscat`), code written into the command (an
   `http://` or `ws://` address in it), or a WebFetch when a `local:` line
-  names its address, bound for the loopback host. A script file's own calls,
-  and a raw socket (`nc`, `/dev/tcp`), which names no path, are not seen.
-  Neither is a browser tool's page, nor an MCP server on the port: those are
-  named by the page's host and by the tool.
+  names its address, bound for the loopback host. A browser tool's page and
+  an MCP server on the port are not seen: those are named by the page's host
+  and by the tool.
+- An address written in parts is that endpoint too: a URL a variable is in,
+  strings code adds up, a host, a port and a path code hands apart, a request
+  written to a raw socket (`nc`, `socat`, `/dev/tcp`). How the parts go
+  together is not worked out (`agent-hooks/claude-code/apart_addresses.py`):
+  every host of this machine is paired with every port and path written
+  beside it, and a pair counts only where a `local:` line decides it. So code
+  that calls such a port for something else, and holds a closed path as a
+  string, is refused too: put the two in calls of their own. A part that is
+  worked out as the call runs (read from a file, decoded) is not seen.
 - `tmux:<session>` is `tmux send-keys` / `send-prefix` / `paste-buffer` /
   `pipe-pane`. The session is the one tmux itself resolves the target to (a
   pane id, a prefix, the pane the command runs in); a target tmux cannot
