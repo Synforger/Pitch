@@ -3038,7 +3038,7 @@ def _names_read(command: str, cwd: str, depth: int, *, deployed_code: bool, dist
                            fresh_temporary=fresh_temporary, printed_paths=printed_paths, reached=reached,
                            outer=(*outer, command), operands=operands, put=put, certain=certain)
 
-    def run(tool: str, code: str, base: str, *, from_file: bool = False) -> None:
+    def run(tool: str, code: str, base: str, *, from_file: bool = False, look_in: str | None = None) -> None:
         """Code handed to a program that runs it. Code read from a file (`python3 fix.py`) is a
         program the command only starts: a relative path in it is a file of the command's folder
         only where it reaches a call known to write it (`open(name, "w")`); handed to a call the
@@ -3063,6 +3063,11 @@ def _names_read(command: str, cwd: str, depth: int, *, deployed_code: bool, dist
                         source, base, relative=False, known_writes=source, printed_paths=False)))
                 lines_run(tool, code, base)
                 return
+            if is_python and look_in != "":
+                import imported_constants   # only a call that runs Python
+                filled_in = imported_constants.written_in(code, look_in or base, command)
+                if filled_in != code:       # read besides the code as it is, never in its place
+                    run(tool, filled_in, base, from_file=from_file, look_in=look_in)
             without = {} if operands else {"operands": False}
             parts = code_writes.python.written_code(code, **without) if is_python else code
             known = code_writes.python.written_code(code, known_writes_only=True, **without) \
@@ -3210,7 +3215,9 @@ def _names_read(command: str, cwd: str, depth: int, *, deployed_code: bool, dist
                 for source in (*reading.sources, *reading.imported, *reading.startup):
                     if (deployed_code or not deployed_program(source)) \
                             and (distribution_code or not committed_settings_script(source)):
-                        run(source.program, source.text, here, from_file=True)
+                        # a module the call imports ("") is read as it stands
+                        look_in = "" if source in reading.imported else str(source.file.parent) if source.file else None
+                        run(source.program, source.text, here, from_file=True, look_in=look_in)
 
     # The command line is read in order, following where it stands, as sends_of does for a send:
     # `cd`, `pushd` / `popd` move it and a `( ... )` subshell gives the place back, so

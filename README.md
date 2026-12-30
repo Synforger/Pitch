@@ -1382,7 +1382,9 @@ step earlier, before each tool call, from the same `areas.txt`:
   know (`shutil.copy`, a library's `save`), following a name
   back to the values it was given (a path Python takes away that it makes of another, by `.parent`, `dirname`,
   `with_name`, a cut or a replacement of its text, is read as the path it makes): a path handed to `os.path.relpath`, a
-  string's or a set's methods (`isdigit`, `isdisjoint`, `union`), `print` or an `open` that reads is text. The program
+  string's or a set's methods (`isdigit`, `isdisjoint`, `union`), `print` or an `open` that reads is text. In the code
+  the command runs, a constant taken from a local module (`from m import P`, `m.P` after `import m`) is also read as
+  the one string or path the top of that module gives it. The program
   table (`agent-hooks/claude-code/programs/python/`) narrows what else counts: `zipfile.ZipFile`,
   `tarfile.open` and `wave.open` are read as `open` is, by their mode (handed `*args`
   or `**kwargs`, they count as writing); a call it marks as only reading
