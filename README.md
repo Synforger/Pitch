@@ -1639,6 +1639,10 @@ step earlier, before each tool call, from the same `areas.txt`:
   Writing `guard.scope corpus` into the own config of a repository inside an agent's own folder
   passes: it is what the hooks read there anyway (`git config guard.scope corpus` in that
   folder, or `git -C <folder> config ...`; a command that moves with `cd` is judged as any other).
+  A `git config` of a guard key is held the same in a command line the line hands to a shell
+  (`bash -c`, `sh -c`, `eval`, `trap`, `find -exec sh -c`, `ssh <host> …`, one inside another, four
+  deep), and `guard.scope corpus` passes there only through a plain `eval` or a shell's `-c` of a
+  line that moves to no folder. A sentence nothing runs (`echo '…'`, a commit message) is none.
   The skips are read on the words of each git call as the shell splits them, not on the text of the
   line: quoted, followed by `;`, `&&` or `|`, inside a shell's `-c` string or `eval`. `--no-verify` is
   also matched shortened, as git accepts it (`--no-verif`), and `-c` / `--config-env` that set

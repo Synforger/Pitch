@@ -178,6 +178,29 @@ pty.spawn(["git", "push", "--no-verify"])'; do
     done
 }
 
+@test "area-guard: a guard key written in a command line handed to a shell is refused, as one typed is" {
+    local set="git config core.hooksPath /dev/null" command
+    for command in "bash -c '${set}'" "sh -c '${set}'" "zsh -c '${set}'" "eval '${set}'" "sudo sh -ec '${set}'" \
+                   "bash -c \"bash -c '${set}'\"" "bash -c 'x=\$(${set})'" "trap '${set}' EXIT" \
+                   "find . -exec sh -c '${set}' \\;" "ssh host '${set}'" $'bash <<\'EOF\'\n'"bash -c '${set}'"$'\nEOF' \
+                   "bash -c 'git config --global guard.scope exempt'" "eval 'git config guard.exemptPrefix ~/x'"; do
+        bash_in "${PERSONAL}" "${command}"
+        denied "a git config that switches the hooks off" || { echo "not refused: ${command}: ${output}"; return 1; }
+    done
+    bash_in "${PERSONAL}" "bash -c 'git config guard.localHooks true'"
+    denied "a git config that widens the trust"
+}
+
+@test "area-guard: a guard key only read, or only named in a text nothing runs, passes inside a shell too" {
+    local set="git config core.hooksPath /dev/null" command
+    for command in "bash -c 'git config --get core.hooksPath'" "eval 'git config core.hooksPath'" \
+                   "bash -c 'git config --unset core.hooksPath'" "echo '${set}'" "bash -c \"echo '${set}'\"" \
+                   "git commit -m \"bash -c '${set}'\"" $'cat > notes.md <<\'EOF\'\n'"bash -c '${set}'"$'\nEOF'; do
+        bash_in "${PERSONAL}" "${command}"
+        passed || { echo "refused: ${command}: ${output}"; return 1; }
+    done
+}
+
 @test "area-guard: taking a repository's own hooksPath away passes, and the machine's hooks cover it again" {
     for command in "git config --unset core.hooksPath" "git config --local --unset core.hooksPath" \
                    "git config --unset-all core.hooksPath" "git config unset core.hooksPath" \
