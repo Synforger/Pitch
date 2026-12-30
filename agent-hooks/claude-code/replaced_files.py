@@ -1,17 +1,22 @@
-"""The files a command line puts under another name before a send may read that name (`cp key a.cpp; ssh h < a.cpp`).
+"""The files a command line puts under another name before a send may read that name (`cp key a.cpp; ssh h < a.cpp`),
+and whether what a file holds by then can be told at all.
 
 A send's files are read from the disk as the hook finds it, which is before the line runs. `reading` says which line
-is judged, and `with_sources` adds to the files a send reads those the line puts in their place (outgoing.py).
+is judged, and `with_sources` adds to the files a send reads those the line puts in their place. `unplaced`,
+`made_unknown` and `fed_unknown` say where the disk and the line together still do not tell what is sent or run
+(outgoing.py).
 """
 
 from __future__ import annotations
 
 import contextlib
 import contextvars
+import functools
 import os
 from collections.abc import Iterable, Iterator
 from pathlib import Path
 
+import gated_words
 import path_checks
 from calls import line_writes
 from path_forms import holds
@@ -20,6 +25,10 @@ from shell_commands import _tokens
 
 #: Why what a send reads is not known.
 REPLACED = "a file the command line replaces with one that cannot be read"
+#: Words of a line that may run a command again, so that what is written after it comes before it too.
+REPEATS = frozenset({"for", "while", "until", "select"})
+#: Whether the line that is read is one of a script that lay on the disk before the call.
+_stored: contextvars.ContextVar[bool] = contextvars.ContextVar("replaced_stored", default=False)
 _lines: contextvars.ContextVar[tuple[tuple[str, str], ...]] = contextvars.ContextVar("replaced_lines", default=())
 
 
@@ -31,6 +40,18 @@ def reading(command: str, folders: Iterable[str]) -> Iterator[None]:
         yield
     finally:
         _lines.reset(token)
+
+
+@contextlib.contextmanager
+def script(files: Iterable[Path]) -> Iterator[None]:
+    """Judge the lines of a script read from `files` (none where the line itself holds its text). One that lay on the
+    disk and that no judged line writes is a stored one."""
+    files = list(files)
+    token = _stored.set(bool(files) and not written_by_line(files) and not made_unknown(files))
+    try:
+        yield
+    finally:
+        _stored.reset(token)
 
 
 def lines_of(line: str) -> list[str]:
@@ -78,6 +99,65 @@ def written_by_line(paths: Iterable[Path]) -> bool:
     """Whether a judged line writes one of `paths` itself: what it holds by then is not what the disk holds now."""
     _, written = _put_there()
     return any(same_file(made, Path(os.path.realpath(path))) for path in paths for made in written)
+
+
+@functools.lru_cache(maxsize=64)
+def _writes(line: str, here: str) -> line_writes.Writes:
+    """line_writes.of, read once for all that ask it of a line: a line that runs many scripts asks it for each."""
+    return line_writes.of(line, here)
+
+
+def unplaced() -> bool:
+    """Whether a judged line writes, copies or reads a file by a name it does not settle (gated_words.told): it may be
+    any of the files a send reads."""
+    return any(not gated_words.told(name, command) for command, here in _lines.get()
+               for line in lines_of(command) for name in _writes(line, here).unplaced)
+
+
+def unplaced_before(places: tuple[tuple[str, int], ...]) -> bool:
+    """`unplaced`, of what the line of a command runs ahead of it (Command.places). Not asked of a stored script: one
+    writes where its own variables say as it runs all the time (`> "${WORK}/out"`), and is judged by the words it is
+    handed."""
+    if _stored.get() or not places or not _lines.get():
+        return False
+    line, start = places[-1]
+    here = _lines.get()[-1][1]
+    if not any(_writes(each, here).unplaced for each in lines_of(line)):
+        return False                        # nothing to read the line a second time for
+    spots: list[tuple[int, int]] = []
+    tokens = _tokens(line, places=spots)
+    ahead = line
+    if not any(token[0] == "word" and token[1] in REPEATS for token in tokens):
+        ahead = line[:spots[start][0]]
+    return any(not gated_words.told(name, line) for each in lines_of(ahead)
+               for name in _writes(each, here).unplaced)
+
+
+def made_unknown(paths: Iterable[Path]) -> bool:
+    """Whether a judged line may put into one of `paths` what it does not hold itself: a command's output, a text the
+    shell fills in, or a file that is made so."""
+    written = [_writes(line, here) for command, here in _lines.get() for line in lines_of(command)]
+    waiting = [os.path.realpath(path) for path in paths]
+    seen = set(waiting)
+    while waiting:
+        made = Path(waiting.pop())
+        for writes in written:
+            if any(same_file(target, made) for _, target in writes.unread) \
+                    or any(isinstance(text, line_writes.Untold) for target, texts in writes.texts.items()
+                           if same_file(target, made) for text in texts):
+                return True
+            for target, sources in writes.copies.items():
+                if same_file(target, made):
+                    waiting += [source for source in sources if source not in seen]
+                    seen.update(sources)
+    return False
+
+
+def fed_unknown(programs: Iterable[str]) -> bool:
+    """Whether a judged line feeds one of `programs` a text part of which the shell fills in as it runs."""
+    return any(os.path.basename(program) in programs and isinstance(text, line_writes.Untold)
+               for command, here in _lines.get() for line in lines_of(command)
+               for program, text in _writes(line, here).fed)
 
 
 def _put_there() -> tuple[dict[str, set[str | None]], set[str]]:

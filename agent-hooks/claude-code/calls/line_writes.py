@@ -27,6 +27,10 @@ A file is a key of its real path; its texts are all the texts the command writes
 `>>` give the same: the readers read what the file holds and what is written, since a write may fail
 and the old file then runs.
 
+A file the line writes, copies or reads by a name the shell fills in (`> "$F"`, `cp "$S" x`, `< "$S"`, a relative name
+after a `cd` to such a folder) is listed as unplaced: which file that is may not be what the line reads as. Whether
+the line settles it all the same is for its reader to ask (gated_words.told).
+
 What is written without text in the line (`curl -o`, `wget -O`, `rsync`, `ditto`, `ln`, `sed -i`, a
 copy of something this cannot name, a redirection of any other command's output, `tee` of a pipe it
 cannot read) is listed as unread, with how it writes: those files run as the disk holds them.
@@ -61,6 +65,8 @@ FILLS = re.compile(r"`|\$[\w({\[@*#?$!-]")
 ESCAPED_NAMES = re.compile(r"\\\$\{?([A-Za-z_]\w*)")
 #: The words that may stand before assignments that are the whole of a command.
 DECLARES = frozenset({"declare", "export", "readonly", "typeset"})
+#: The programs that read a `host:` ahead of a path as the machine it is on.
+REMOTE_COPIES = frozenset({"rsync", "scp"})
 #: The options of `echo` that change what it prints.
 ECHO_OPTIONS = re.compile(r"-[neE]+")
 
@@ -73,6 +79,7 @@ class Writes(NamedTuple):
     fed: list[tuple[str, str]]         # (program, the text it is fed on standard input)
     delimiters: frozenset[str]         # the words that close the command's heredocs
     unread: list[tuple[str, str]]      # (how it is written, real path)
+    unplaced: list[Word]               # the names it writes, copies or reads by that are filled in as it runs
 
 
 class _Step(NamedTuple):
@@ -97,11 +104,14 @@ class _HereString(str):
 def of(command: str, cwd: str, home: str | None = None) -> Writes:
     """The writes of a command line, standing in `cwd` (see the module's docstring). An unclosed
     quote leaves nothing read: the shell refuses to run such a line."""
-    out = Writes({}, {}, [], frozenset(m.group(3) for m in HEREDOC.finditer(command)), [])
+    out = Writes({}, {}, [], frozenset(m.group(3) for m in HEREDOC.finditer(command)), [], [])
     try:
         tokens = _tokens(command)
     except ValueError:
         return out
+    out.unplaced.extend(after[1] for token, after in zip(tokens, tokens[1:])
+                        if token[0] == "redirect" and token[1] in ("<", "<>") and after[0] == "word"
+                        and _named_by_the_run(after[1]))
     place = _Place(cwd, command)
     values = {"HOME": home or str(Path.home())}
     saved: list[dict[str, str]] = []
@@ -129,6 +139,7 @@ def of(command: str, cwd: str, home: str | None = None) -> Writes:
                 printed = _written_by(words, step, piped, place, values, out)
         elif closed is not None:            # `( … ) > file`, `{ …; } | sh`: the group's output goes on as one
             printed = None if step.redirects else closed
+            _note_unplaced([target for _, target in step.redirects], place, values, out)
             for _, target in step.redirects:
                 if (path := _real(target, place.here, values)) is not None:
                     out.texts.setdefault(path, []).extend(closed)
@@ -161,6 +172,9 @@ def _written_by(words: list[Word], step: _Step, piped: list[str] | None, place: 
     catted = _catted(program, args, place, values)
     if fed is not None:
         out.fed.extend((program, text) for text in fed)
+    _note_unplaced([target for _, target in step.redirects], place, values, out)
+    if catted and any(target != os.devnull for _, target in step.redirects):
+        _note_unplaced(args, place, values, out)
     for _, target in step.redirects:
         if (path := _real(target, place.here, values)) is None:
             continue
@@ -332,6 +346,8 @@ def _file_writes(program: str, args: list[Word], fed: list[str] | None, place: _
     """The files a program writes by its own operands: `tee`'s, from its input; a copy's, from its
     source; and those whose text the line does not hold."""
     operands = [a for a in args if not a.startswith("-") or a == "-"]
+    if program == "tee" or program in registry.names_with("writes", copies_content=True):
+        _note_unplaced(args, place, values, out)
     if program == "tee":
         for name in operands:
             if (path := _real(name, place.here, values)) is not None:
@@ -346,8 +362,11 @@ def _file_writes(program: str, args: list[Word], fed: list[str] | None, place: _
         options = registry.words_of(program, "writes", "fetch_options")
         names = [args[at + 1] for at, word in enumerate(args[:-1]) if word in options] \
             or ([] if options else operands[-1:])
+        _note_unplaced([name for name in names if not (program in REMOTE_COPIES and _on_another_machine(name))],
+                       place, values, out)
         out.unread.extend((program, path) for name in names if (path := _real(name, place.here, values)))
     elif program == "sed" and any(a == "--in-place" or re.fullmatch(r"-[A-Za-z]*i.*", a) for a in args):
+        _note_unplaced(operands[1:], place, values, out)
         out.unread.extend(("sed", path) for name in operands[1:] if (path := _real(name, place.here, values)))
 
 
@@ -413,6 +432,29 @@ def _target_folder(args: list[Word], options: frozenset[str]) -> tuple[str, list
     return None
 
 
+def _named_by_the_run(name: Word) -> bool:
+    """Whether the shell fills in which file the word names."""
+    return name.expands or name.globs
+
+
+def _on_another_machine(name: Word) -> bool:
+    """Whether the place a program of REMOTE_COPIES writes is one of another machine (`h:/d/`, `[h]:/d/`): a `:` stands
+    before any `/`, in the part the shell fills nothing into, and what its brackets match keeps it there."""
+    head, colon, _ = name.partition(":")
+    return bool(colon) and "/" not in head and not re.search(r"[$`]", head)
+
+
+def _note_unplaced(names: list[Word], place: _Place, values: dict[str, str], out: Writes) -> None:
+    """Keep the names of files written or copied whose place the line does not tell: filled in as it runs, or
+    relative to a folder that is. One whose value this reading does not hold is kept as a bare word, which no reader
+    takes for settled: nothing of what is written there is read."""
+    for name in names:
+        if _named_by_the_run(name):
+            out.unplaced.append(name if _filled(name, values) is not None else Word(name))
+        elif place.lost and not os.path.isabs(os.path.expanduser(name)):
+            out.unplaced.append(name)
+
+
 def _real(name: str, here: str, values: dict[str, str]) -> str | None:
     """The real path a file name written in the command names from `here`, or None when it is only known as the command runs."""
     filled = _filled(name, values)
@@ -430,6 +472,7 @@ class _Place:
 
     def __init__(self, cwd: str, line: str) -> None:
         self.here = self.previous = os.path.realpath(cwd)
+        self.lost = False       # whether a `cd` went to a folder only known as the command runs
         self._line = line
         self._moves: collections.Counter[str] = collections.Counter()    # the `cd`s to each word so far
         self._dirs: list[str] = []
@@ -440,6 +483,7 @@ class _Place:
         if program in ("cd", "pushd"):
             target = next((a for a in args if not a.startswith("-") or a == "-"), None)
             if target is not None and (RUNTIME.search(target) or target.expands):
+                self.lost = True
                 return True
             if program == "pushd":
                 self._dirs.append(self.here)

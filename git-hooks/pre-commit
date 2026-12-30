@@ -133,15 +133,23 @@ fi
 # extension exclusions keep working and findings print a recognisable path.
 staging_dir="$(mktemp -d -t guard-staged.XXXXXX)"
 names="${staging_dir}.names"
-trap 'rm -rf "${staging_dir}" "${names}"' EXIT
+renamed="${staging_dir}.renamed"
+trap 'rm -rf "${staging_dir}" "${names}" "${renamed}"' EXIT
 
 # The names come NUL-separated: git quotes a name with a letter outside ASCII, or a quote in it, otherwise, and a
 # quoted name is no file.
 abs_paths=""
+apart=0
 git diff --cached --name-only --diff-filter=ACMRT -z > "${names}"
 while IFS= read -r -d '' rel; do
     copy="${staging_dir}/${rel//$'\n'/_}"      # the scanner takes one name a line
-    mkdir -p "${copy%/*}"
+    # Two names of the index may be one name here (the newline replaced, or a file system that takes `A` for `a`):
+    # no copy is written over another.
+    if [ -e "${copy}" ] || ! mkdir -p "${copy%/*}" 2>/dev/null; then
+        apart=$((apart + 1))
+        copy="${renamed}/${apart}/${rel//$'\n'/_}"
+        mkdir -p "${copy%/*}"
+    fi
     if ! git show ":0:${rel}" > "${copy}" 2>/dev/null; then
         rm -f "${copy}"
         # A gitlink (submodule) has no blob to read. Anything else that cannot be read is not let through unread.

@@ -179,6 +179,28 @@ in_agent_folder() {
     done
 }
 
+# The copy the scanner reads is named after the file: two names that differ only where the copy's cannot keep them
+# apart must still be two copies.
+@test "pre-commit: a file named with a newline and one named like its copy are both scanned" {
+    local flagged
+    for flagged in $'a\nb' a_b; do
+        rm -rf "${BATS_TEST_TMPDIR}/named" && mkdir "${BATS_TEST_TMPDIR}/named" && cd "${BATS_TEST_TMPDIR}/named"
+        mk_repo synforger
+        echo harmless > $'a\nb' && echo harmless > a_b
+        echo "contains ${SENTINEL} here" > "${flagged}"
+        git add $'a\nb' a_b
+        run_pre_commit
+        [ "$status" -eq 1 ] && [[ "$output" == *"STAGED content"* ]] || { echo "let through: ${flagged} :: ${output}"; return 1; }
+    done
+    # put into the index alone: a file system that takes `A` for `a` cannot hold both
+    rm -rf "${BATS_TEST_TMPDIR}/named" && mkdir "${BATS_TEST_TMPDIR}/named" && cd "${BATS_TEST_TMPDIR}/named"
+    mk_repo synforger
+    git update-index --add --cacheinfo "100644,$(echo "contains ${SENTINEL} here" | git hash-object -w --stdin),Case.txt"
+    git update-index --add --cacheinfo "100644,$(echo harmless | git hash-object -w --stdin),case.txt"
+    run_pre_commit
+    [ "$status" -eq 1 ] && [[ "$output" == *"STAGED content"* ]] || { echo "let through: Case.txt :: ${output}"; return 1; }
+}
+
 @test "pre-commit: staged content that cannot be read is not let through, and a submodule and a removal are" {
     mk_repo synforger
     echo harmless > ok.txt

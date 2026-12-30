@@ -13,9 +13,11 @@ once the call has run (gate_after.py).
 
 An input that is a file is judged as that file, by its path: where it lies says whose it is. Any other is taken in whole.
 
-A script is asked about once with the words it is handed, all but what it sends by itself, and then run by a bash whose
-`ssh`, `scp` and `rsync` are functions that come back here. The bash reads them from the file BASH_ENV names, as does
-every bash the script starts; a variable that would keep it from reading that file is taken away.
+A script is a file that holds the same for whoever opens it: one that is the input, or a pipe, holds nothing here that
+the bash would run, and is refused. A script is asked about once with the words it is handed, all but what it sends by
+itself, and then run by a bash whose `ssh`, `scp` and `rsync` are functions that come back here. The bash reads them
+from the file BASH_ENV names, as does every bash the script starts; a variable that would keep it from reading that file
+is taken away.
 
 The environment is the line's own, so nothing of it decides how the call is judged: that comes from the ticket
 (send_tickets.py). The program gets the environment as it is; what of it may not go is looked for in gate_checks.py.
@@ -40,7 +42,7 @@ import gate_after  # noqa: E402
 import gate_checks  # noqa: E402
 import send_tickets  # noqa: E402
 import stop_line  # noqa: E402
-from gated_words import GATED, SCRIPT_SHELL, runs_script  # noqa: E402
+from gated_words import GATED, SCRIPT_SHELL, script_at  # noqa: E402
 
 REFUSED = 126
 #: The most an input may hold: what is larger is not read by the guard either (outgoing.MAX_FILE).
@@ -97,14 +99,38 @@ def main(argv: list[str]) -> int:
 
 def run_script(ticket: send_tickets.Ticket, note: Path, words: list[str]) -> NoReturn:
     """Become the bash that runs the script, with its programs that send behind the gate."""
-    if not runs_script(words):
+    at = script_at(words)
+    if at is None:
         raise Refused("it is no bash that runs a script from its file")
+    if not stands_alone(words[at]):
+        raise Refused(f"the script {words[at]} is no file of its own that can be read ahead of its run (it is the "
+                      f"input, a pipe or a device, or it is not there): write it to a file and name that file")
     if os.environ.get("BASH_ENV"):
         raise Refused("BASH_ENV names a file of its own, which the gate would take the place of")
     ask_the_guard(ticket, words, b"", asks="script")
     environment = {name: value for name, value in os.environ.items() if name not in STARTUP}
     environment["BASH_ENV"] = str(send_tickets.functions(note, [sys.executable, "-I", str(HERE / "send_gate.py"), str(note)]))
     os.execve(ticket.programs[SCRIPT_SHELL], words, environment)
+
+
+def stands_alone(path: str) -> bool:
+    """Whether the guard, another process, reads at `path` what a bash started here would: a regular file that is none
+    of those this process holds open (`/dev/stdin`, `/dev/fd/3`), which the guard is not handed."""
+    try:
+        if not stat.S_ISREG(os.stat(path).st_mode):     # a pipe is not opened: that waits for its other end
+            return False
+        with open(path, "rb") as script:        # opened, a name of a descriptor is the file it holds
+            found = os.fstat(script.fileno())
+            held = [int(name) for name in os.listdir("/dev/fd") if int(name) != script.fileno()]
+    except OSError:
+        return False
+    for number in held:
+        try:
+            if os.path.samestat(os.fstat(number), found):
+                return False
+        except OSError:
+            continue        # the one the listing itself used, closed by now
+    return True
 
 
 def reads_input(tool: str, words: list[str]) -> bool:

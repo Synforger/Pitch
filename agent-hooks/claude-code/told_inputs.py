@@ -21,7 +21,7 @@ import path_checks
 import replaced_files
 from calls import line_writes
 from command_folder import CommandFolder
-from replaced_files import lines_of, same_file
+from replaced_files import REPEATS, lines_of, same_file
 from shell_commands import ASSIGNMENT, ENDS, HEADERS, LEADS, PIPES, WRITES, Command, Input, Word, _tokens
 from written_loops import READ_BY_SHELL
 
@@ -34,7 +34,6 @@ CAT = frozenset({"cat", "/bin/cat"})
 NAMED_AFTER = {"printf": "-v", "set": "-A"}
 NOWHERE = "/dev/null"
 READS = frozenset({"<", "<<", "<<-", "<<<", "<>", "<&"})
-REPEATS = frozenset({"for", "while", "until", "select"})
 #: A name the shell may read as another: `~name/x`, `~-/x`, and `=name` in zsh.
 OTHER_NAME = re.compile(r"~[^/]|=")
 #: Options of ssh that run a command here, write a log, or read settings that may do either.

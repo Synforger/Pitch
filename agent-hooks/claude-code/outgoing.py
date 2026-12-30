@@ -91,6 +91,7 @@ where that session has read, not by a line of destinations.txt (`peers.py`, next
 
 from __future__ import annotations
 
+import contextlib
 import dataclasses
 import functools
 import importlib.util
@@ -536,6 +537,8 @@ class Send(NamedTuple):
     spoken: str | None = None
     spoken_opens: tuple[Path, ...] | None = None
     held_only: bool = False              # named for the senders.txt lines alone: no send of its own to judge
+    # Why what goes may not be what was read. It is scanned as it was read, and where that would let it go, it is not told.
+    doubt: str = ""
 
 
 @functools.lru_cache(maxsize=None)
@@ -1672,8 +1675,16 @@ def _input_payload(stdin, folder: CommandFolder, send_scan: Path) -> tuple[str, 
     return text, unreadable, replaced or unknown
 
 
+def reads_a_file(stdin) -> bool:
+    """Whether any of a command's inputs is a file that holds something."""
+    return stdin is not None and any(kind in ("file", "told") and source != NOTHING_FED
+                                     for kind, source in (stdin, *getattr(stdin, "also", ())))
+
+
 #: Why what a copy takes is not known: the send gate reads the file as the copy finds it.
 WRITTEN_BY_LINE = "a file the command line writes before it is copied"
+#: The same, where which file it is comes from the run: the gate reads the one that is sent.
+UNPLACED = "a file the command line names, or writes beside, by a name it only has as it runs"
 
 
 def copy_sends(tool: str, words: list[str], folder: CommandFolder, send_scan: Path, values: dict[str, str]) -> list[Send]:
@@ -1697,14 +1708,16 @@ def copy_sends(tool: str, words: list[str], folder: CommandFolder, send_scan: Pa
         unknown = unknown or why
     unknown = EXPANDED_NAME if any(globs(source) for source in local) else unknown
     unknown = unknown or (RUNTIME_WORD if any(expands(source) for source in local) else None)
+    doubt = UNPLACED if local and replaced_files.unplaced() else ""
     if unknown_machine:
-        return [Send(UNREAD, "\n".join(texts), unreadable, unknown or MACHINE_UNKNOWN)]
+        return [Send(UNREAD, "\n".join(texts), unreadable, unknown or MACHINE_UNKNOWN, doubt=doubt)]
     # The path it lands at decides where it sits when a root on that machine holds it (send-scan)
     landing = remote_path(paths[-1])
     if bracketed := BRACKETED_ADDRESS.match(paths[-1]):
         # its colons are not the one before a path: the whole address is the machine, and no root is named so
         host, landing = bracketed.group(1), None
-    return [Send(f"host:{host}:{landing}" if landing else f"host:{host}", "\n".join(texts), unreadable, unknown)]
+    place = f"host:{host}:{landing}" if landing else f"host:{host}"
+    return [Send(place, "\n".join(texts), unreadable, unknown, doubt=doubt)]
 
 
 # A word that starts as a path does (`/x`, `~/x`, `./x`, `$D/x`, `name/x`, `--dir=/x`, `2>/x`). A sentence in
@@ -1734,6 +1747,7 @@ def shell_sends(tool: str, words: list[str], stdin, folder: CommandFolder, send_
     host_word = destination_words.filled(positional[0], values)
     host = host_word.rsplit("@", 1)[-1]
     text, unreadable, unknown = stdin_payload(stdin, folder, send_scan)
+    doubt = UNPLACED if tool == "ssh" and reads_a_file(stdin) and replaced_files.unplaced() else ""
     carried = positional[1:] if tool == "ssh" else []
     if tool != "ssh" and ({"-e", "-c"} & flags):
         unknown = unknown or "a program nc runs"
@@ -1746,7 +1760,7 @@ def shell_sends(tool: str, words: list[str], stdin, folder: CommandFolder, send_
     payload = "\n".join([" ".join(carried), text]) if carried else text
     spoken = "\n".join([without_paths(" ".join(carried)), text]) if carried else None
     if expands(host):
-        return [Send(UNREAD, payload, unreadable, unknown or MACHINE_UNKNOWN, remedy=remedy, spoken=spoken)]
+        return [Send(UNREAD, payload, unreadable, unknown or MACHINE_UNKNOWN, remedy=remedy, spoken=spoken, doubt=doubt)]
     # A command that names folders of areas on that machine is judged as sent into them; one that
     # names none, by the machine's own line.
     roots = remote_roots(send_scan) if tool == "ssh" else []
@@ -1758,7 +1772,7 @@ def shell_sends(tool: str, words: list[str], stdin, folder: CommandFolder, send_
         jump = destination_words.filled(jump, values)
         sends.append(Send(UNREAD, payload, unreadable, unknown or MACHINE_UNKNOWN, remedy=remedy, spoken=spoken)
                      if expands(jump) else Send(f"host:{jump}", payload, unreadable, unknown, remedy=remedy, spoken=spoken))
-    return sends
+    return [send._replace(doubt=doubt) for send in sends]
 
 
 def mail_sends(tool: str, words: list[str], stdin, folder: CommandFolder, send_scan: Path) -> list[Send]:
@@ -2141,6 +2155,8 @@ def code_sends(command: str, cwd: str | CommandFolder, send_scan: Path, depth: i
         heard: list[Send] = []
         read_in = folder
         scripts: list[Path] = []
+        run_files: list[Path] = []
+        fed_by_line = False
         if depth < NESTED:
             fed = tuple(fed_files(stdin, commands[index - 1] if index else None))
             readings = [calls.read(calls.Call(tuple(words), here, fed)) for here in folder.paths]
@@ -2149,6 +2165,8 @@ def code_sends(command: str, cwd: str | CommandFolder, send_scan: Path, depth: i
                 forms += [form for source in (*reading.sources, *reading.imported, *reading.startup)
                           for form in ((source.program, source.text), *handed_forms(source)) if form not in forms]
             on_disk = [reading.on_disk for reading in readings]
+            run_files = [reading.file for reading in readings if reading.file is not None]
+            fed_by_line = any(reading.file is None and reading.sources for reading in readings)
             # The words are read as they are typed unless the disk holds the file they run in every folder.
             if None in on_disk:
                 forms.append(None)
@@ -2168,11 +2186,47 @@ def code_sends(command: str, cwd: str | CommandFolder, send_scan: Path, depth: i
         handed = input_handed_on(commands[index], start, folder, typed=depth == 0 and not from_code)
         for script in forms:
             # A send two readings of one file both find is one send.
-            heard += [send for send in _code_form_sends(words, stdin, script, bodies, read_in, send_scan, depth,
-                                                        command, source, from_code, handed)
-                      if send not in heard]
-        out += heard
+            with replaced_files.script(scripts) if script is not None else contextlib.nullcontext():
+                heard += [send for send in _code_form_sends(words, stdin, script, bodies, read_in, send_scan, depth,
+                                                            command, source, from_code, handed)
+                          if send not in heard]
+        out += as_it_runs(commands[index], heard, run_files, fed_by_line=fed_by_line,
+                          typed=depth == 0 and not from_code, behind=behind)
     return out
+
+
+#: Why the sends of a script are not told: what the run holds is not what was read.
+SCRIPT_UNTOLD = "code the command line writes, or fills in, with what it only has as it runs"
+
+
+def as_it_runs(one: Command, heard: list[Send], files: list[Path], *, fed_by_line: bool, typed: bool,
+               behind: bool) -> list[Send]:
+    """`heard`, the sends read in the code the command `one` runs, as the run may make them. A script the line writes
+    with what it does not hold, or may write before it is run, and a shell's input the shell around it fills in, are
+    not told. The send gate is asked for (gated_words.want) ahead of a bash whose script only the running line names or
+    holds."""
+    words = one.words
+    gateable = words[0] == gated_words.SCRIPT_SHELL
+    if typed:
+        at = gated_words.script_at(words)
+        named = words[at] if at is not None and expands(words[at]) \
+            and not gated_words.told(words[at], one.places[0][0], inherited=True) else ""
+    else:       # a script runs as code a word it was handed (`bash "$1"`)
+        runs = calls.language_of(words[0]) is not None or words[0] in ("source", ".")
+        operand = next((word for word in words[1:] if not word.startswith("-")), "") if runs else ""
+        named = next((word for word in (words[0], operand) if UNTOLD_WORD in word), "")
+    if named:
+        gated_words.want()
+    written = files and (replaced_files.made_unknown(files)
+                         or gateable and replaced_files.unplaced_before(one.places))
+    filled = fed_by_line and calls.language_of(words[0]) == "shell" \
+        and replaced_files.fed_unknown(registry.names_with("code", shell_option="-c"))
+    if not (written or filled):
+        return heard
+    if gateable:
+        gated_words.want()
+    remedy = "Run it in a call of its own, after the one that writes what it holds"
+    return [send._replace(doubt=SCRIPT_UNTOLD, remedy=send.remedy or remedy) for send in heard]
 
 
 def input_handed_on(one: Command, start: CommandFolder, folder: CommandFolder, *, typed: bool) -> Input | None:
@@ -2733,7 +2787,8 @@ def check(tool: str, args: dict, cwd: str, send_scan: Path,
             return None      # who may write an `unmarked` endpoint is judged with what the call reads (local_doors)
         if where == judged.UNDECLARED:
             why = unlisted(looked_up(send, tool, args))
-            return why or (GoesUntold(f"outgoing: not sent to {name}: {unknown}") if unknown and gated is not None else None)
+            untold_to = unknown or send.doubt
+            return why or (GoesUntold(f"outgoing: not sent to {name}: {untold_to}") if untold_to and gated is not None else None)
         if where == judged.BLOCK and name.startswith("local:"):
             # closed whatever goes there, so what cannot be told of it is not what is said
             closed = scanned(name, "")
@@ -2772,6 +2827,10 @@ def check(tool: str, args: dict, cwd: str, send_scan: Path,
         text = "\n".join([payload, *filter(None, beside)])
         if why := scanned(name, text, *(["--reading"] if reading else []), handles=handles):
             return why
+        if send.doubt and not key_found():
+            why = (f"outgoing: not sent to {name}: what goes is only known when the command runs ({send.doubt}), so it "
+                   f"cannot be scanned. {send.remedy or VALUE_REMEDY}")
+            return why if ordered else Untold(why)
         if ordered is not None and not key_found():
             why = order_module().spend(ordered, event, state) if state is not None \
                 else "the guard has nowhere to keep what the order lets through"
@@ -2800,7 +2859,8 @@ def check(tool: str, args: dict, cwd: str, send_scan: Path,
 
     untold = None
     unread: dict[str, str] = {}      # what would be said of each place no line names that is sent what cannot be told
-    going = every_send(args, behind)
+    with gated_words.noting() as wanted:
+        going = every_send(args, behind)
     for send in going:
         if why := refusal(send):
             said = why + (f"\n  ({send.because})" if send.because else "")
@@ -2815,7 +2875,8 @@ def check(tool: str, args: dict, cwd: str, send_scan: Path,
     if not (untold or unread):
         # Judged by what the line reads as. A copy on this machine is no send, and an order is spent by now: the gate
         # would ask for another.
-        if not going or not gated_words.filled_in(args.get("command", "")) or any(map(ordered_there, going)):
+        if any(map(ordered_there, going)) \
+                or not (wanted or going and gated_words.filled_in(args.get("command", ""))):
             return None
 
     def stopped(send: Send) -> bool:
@@ -2835,7 +2896,8 @@ def check(tool: str, args: dict, cwd: str, send_scan: Path,
 
     if PRINTS_A_SECRET.search(command) or gated_words.hides_text(command):
         return untold or kept_back()
-    for scripts in (False, True):
+    # Where the gate is wanted ahead of a script it is put there if it can be, else ahead of the programs alone.
+    for scripts in ((True, False) if wanted else (False, True)):
         left = gated_words.placed(command, (NOT_A_SENDER,), scripts=scripts)
         if left is None:
             continue
