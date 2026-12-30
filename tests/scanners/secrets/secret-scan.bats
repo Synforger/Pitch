@@ -137,13 +137,15 @@ feature_names() {
     printf "bash -c 'x; %s=0x%sULL'\n" "${name}" "${HEX}" >> constants.cpp
     printf 'run --%s=0x%sULL\n%s:=0x%sULL\n' "${name}" "${HEX}" "${name}" "${HEX}" >> constants.cpp
     printf '%s = 0x%sULL, secret = 0x%sn;\n' "${name}" "${HEX}" "${digits}" >> constants.cpp
+    printf '{"text":"%s = 0x%sULL%sn"}\n' "${name}" "${HEX}" '\\' >> constants.cpp
     run python3 "${SCAN}" constants.cpp
     [ "$status" -eq 0 ] || { echo "${output%% \[*}"; return 1; }
     [ -z "${output}" ]
 }
 
 @test "secret-scan: a longer number, a quoted one and one that is more than a number are still told" {
-    local name=key line sixteen
+    # the program's name is put in as the test runs: written out, its `-u` lines are what gitleaks takes for keys
+    local name=key line sixteen program="cu""rl"
     mk_hex 16
     sixteen="${HEX}"
     mk_hex 17
@@ -153,6 +155,8 @@ feature_names() {
         "${name} = Zm9vYmFyYmF6/0x${sixteen}" "${name} = Zm9vYmFyYmF6+0x${sixteen}" \
         "${name} = Zm9vYmFyYmF6.0x${sixteen}" "${name} = Zm9vYmFyYmF6=0x${sixteen}" \
         "${name}: \"Zm9vYmFyYmF6=0x${sixteen}\"" "${name}=Zm9vYmFyYmF6=0x${sixteen}" \
+        "${program} -u 0x${sixteen}:Zm9vYmFyYmF6cXV4MTI https://x.example" \
+        "${program} -u alice:0x${sixteen} https://x.example" \
         "${name} = ${sixteen}${sixteen}"; do
         printf 'first\n%s\n' "${line}" > one.cpp
         run python3 "${SCAN}" one.cpp
