@@ -63,7 +63,7 @@ def placed(line: str, ahead: tuple[str, ...], *, scripts: bool = False, called: 
     if called and UNDOES_FUNCTIONS.search(line):
         return None
     try:
-        if _hides_text(line):
+        if hides_text(line):
             return None
         starts = sorted(set(_starts(line, 0, 0, scripts, called)))
         if not starts:
@@ -79,7 +79,7 @@ def placed(line: str, ahead: tuple[str, ...], *, scripts: bool = False, called: 
         return None
 
 
-def _hides_text(line: str) -> bool:
+def hides_text(line: str) -> bool:
     """Whether a command of the line writes a text in a form no scan knows it in."""
     for command in simple_commands(line):
         program = os.path.basename(command.words[0]) if command.words else ""
@@ -111,6 +111,15 @@ def filled_in(line: str) -> bool:
         return _handed_a_variable(line) and not _told_by_its_loops(line)
     except ValueError:
         return True
+
+
+def handed(line: str) -> list[str]:
+    """Every word a gated program the line runs is handed, the machine's name among them."""
+    try:
+        return [str(word) for command in simple_commands(line) for run in _runs(command.words, 0)
+                if os.path.basename(run[0]) in GATED for word in run[1:]]
+    except ValueError:
+        return []
 
 
 def _handed_a_variable(line: str) -> bool:
