@@ -182,7 +182,7 @@ def starts_read(code: str, file: str | None, base: str) -> Iterator[list[tuple[s
     try:
         starts = []
         for line, folder, script in python_starts(code, file):
-            folder = os.path.join(base, folder)
+            folder = os.path.join(base, folder) if folder else base     # as the lines read beside it
             path = os.path.realpath(os.path.join(folder, script))
             if path not in _STARTING and not _names_the_entry_guard(path):
                 starts.append((line, folder))
