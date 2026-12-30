@@ -1044,7 +1044,8 @@ Not looked through, or not found:
 
 - What stays on this machine: `local:` (the loopback host), a `curl --unix-socket` and `tmux:`.
 - A key split over lines that do not stand together: a commit that adds a name and, past a kept line, its
-  value, or a `curl` and, past a kept line, its `-u`; the two halves in two files or two commits.
+  value, or a `curl` and, past a kept line, its `-u` or the token of its `-H`; the two halves in two files or
+  two commits.
 - Headers, the user and cookies of a `curl` (`-H`, `-u`, `-b`), in the command or in a file of credential
   headers: they sign the sender in. A key put in a header of another name, or in a cookie, goes out
   unseen.
