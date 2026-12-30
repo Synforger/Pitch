@@ -181,6 +181,7 @@ import new_repositories  # noqa: E402
 import path_checks  # noqa: E402
 from calls import Call  # noqa: E402
 from calls.function_calls import defined_names, with_calls_filled  # noqa: E402
+from calls.shell_assignments import HeldValues  # noqa: E402
 from programs import registry  # noqa: E402
 import push_options  # noqa: E402
 import records  # noqa: E402
@@ -2180,6 +2181,8 @@ DECLARED_NAME = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
 # Builtins that set the variables written after them, a variable as a word spells it (`$D`, `${D}`),
 # and what makes a value one this command line cannot know.
 DECLARES = {"export", "local", "declare", "typeset", "readonly"}
+#: Those of them that make the variable a function body's own (but for `declare -g`).
+OWN_DECLARES = frozenset({"local", "declare", "typeset"})
 # A test of one variable being set (`[ -n "${X:-}" ]`, `[[ -z $X ]]`, `test -n "$X"`): (the test, the name).
 VARIABLE_TEST = re.compile(r"\$(?:\{([A-Za-z_]\w*)(?::?-)?\}|([A-Za-z_]\w*))")
 
@@ -3033,7 +3036,8 @@ def _names_read(command: str, cwd: str, depth: int, *, deployed_code: bool, dist
     arriving: dict[tuple[str, str, str], list[Arrival]] = {}     # what an order of folder_orders may put there
     found: tuple[list[Path], list[Path], list[FolderOrder]] = ([], [], [])
     standing = Standing(cwd)
-    values: dict[str, str] = {}
+    held = HeldValues(commands)
+    values = held.values
     fresh_places: set[str] = set()      # the new places `$(mktemp ...)` makes, with fresh_temporary
     link_names: list[tuple[str, str]] = []     # (the name as written, the folder it is read from) of what a link leads to
     unread_names: list[tuple[str, str]] = []   # (the name as written, the folder it is read from) of Reached.may_take
@@ -3145,16 +3149,30 @@ def _names_read(command: str, cwd: str, depth: int, *, deployed_code: bool, dist
             found[1].extend(inner[1])
             found[2].extend(inner[2])
 
-    def one(words: list[str], stdin: str | None, fed: list[str], piped: list[str] | None = None) -> None:
-        declares = bool(words) and words[0] in DECLARES
-        if words and all(ASSIGNMENT.fullmatch(w) or (declares and DECLARED_NAME.fullmatch(w))
-                         for w in words[declares:]):
+    def one(words: list[str], stdin: str | None, fed: list[str], piped: list[str] | None = None,
+            at: int = 0) -> bool:
+        """Read one command: True where it set variables or moved, which is read once."""
+        set_words = words
+        if words[:1] == ["{"] and words[1:2] and words[1] in OWN_DECLARES:      # a body's first command
+            set_words = words[1:]
+        declares = bool(set_words) and set_words[0] in DECLARES
+        if set_words and all(ASSIGNMENT.fullmatch(w) or (declares and DECLARED_NAME.fullmatch(w))
+                             for w in set_words[declares:]):
             # `D=/a/b` alone on its command (or after export / local): later words may spell it $D.
             # A value this line cannot know (a substitution, a variable set elsewhere) is forgotten.
-            for word in words[declares:]:
-                if "=" not in word:
+            own = declares and set_words[0] in OWN_DECLARES and "-g" not in set_words
+            for word in set_words[declares:]:
+                if word.startswith(("-", "+")):
                     continue
-                name, _, value = word.partition("=")
+                name, equals, value = word.partition("=")
+                if not equals:
+                    if own:     # `local D`: the body's own D, holding nothing the line spells
+                        held.writing(at, name, own=True)
+                        values.pop(name, None)
+                        held.settle(name)
+                    continue
+                others = held.other_fillings(value, filled)
+                held.writing(at, name, own=own)
                 value = filled(value)
                 if fresh_temporary and (fresh := fresh_folder(value, files_too=True)) is not None:
                     values[name] = fresh        # `T=$(mktemp)`: a new file or folder where mktemp makes it
@@ -3172,7 +3190,8 @@ def _names_read(command: str, cwd: str, depth: int, *, deployed_code: bool, dist
                     values.pop(name, None)
                 else:
                     values[name] = value
-            return
+                held.settle(name, [other for other in others if not UNKNOWN.search(other)])
+            return True
         leading = words
         words, lines, nested = program_words(words)
         if piped and any(os.path.basename(word) == "xargs" for word in leading[:len(leading) - len(words)]):
@@ -3180,15 +3199,15 @@ def _names_read(command: str, cwd: str, depth: int, *, deployed_code: bool, dist
         for code in lines:
             run("bash", code, standing.here)
         for inner in nested:
-            one(inner, None, [])
+            one(inner, None, [], at=at)
         if not words:
-            return
+            return False
         tool = os.path.basename(words[0])
         args = registry.long_forms(tool, "writes", [filled(a) for a in words[1:]])
         if standing.move(tool, args):
             if certain and tool in ("cd", "pushd") and any(map(UNKNOWN.search, args)):
                 standing.here = os.path.join(standing.here, UNTOLD_FOLDER)     # leaves the names after it out
-            return
+            return True
         for here in standing.of_call(leading, line):
             if reached is not None:
                 link_names.extend(link_made(tool, args, here))
@@ -3261,6 +3280,7 @@ def _names_read(command: str, cwd: str, depth: int, *, deployed_code: bool, dist
                         # a module the call imports ("") is read as it stands
                         look_in = "" if source in reading.imported else str(source.file.parent) if source.file else None
                         run(source.program, source.text, here, from_file=True, look_in=look_in)
+        return False
 
     # The command line is read in order, following where it stands, as sends_of does for a send:
     # `cd`, `pushd` / `popd` move it and a `( ... )` subshell gives the place back, so
@@ -3270,18 +3290,23 @@ def _names_read(command: str, cwd: str, depth: int, *, deployed_code: bool, dist
     # read from where the command started.
     waiting = list(fed)
     for index, (words, redirects, stdin, ended_by) in enumerate(commands):
-        written.extend((filled(target), standing.here) for operator, target in redirects if ">" in operator)
-        one(words, stdin, fed_files(redirects, commands[index - 1] if index else None),
-            echoed(commands[index - 1]) if index else [])
+        held.begin(index)
+        texts = [*words, *(target for _, target in redirects)]
+        for _ in held.each_value(texts):    # once, and again for each other value a name it uses may hold
+            written.extend((filled(target), standing.here) for operator, target in redirects if ">" in operator)
+            if one(words, stdin, fed_files(redirects, commands[index - 1] if index else None),
+                   echoed(commands[index - 1]) if index else [], index):
+                break
         for operator, _ in redirects:
             if operator in ("<<", "<<-") and waiting:
                 run(*waiting.pop(0), standing.here)
+        held.end(index)
         if ended_by == "(":
-            standing.open(dict(values))
+            standing.open(held.snapshot())
         elif ended_by == ")":
             carried = standing.close()
             if carried is not None:
-                values = carried
+                held.restore(carried)
     for program, body in waiting:
         run(program, body, str(real(cwd)))
 

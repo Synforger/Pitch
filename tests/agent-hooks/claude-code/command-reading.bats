@@ -592,3 +592,15 @@ code() { printf 'python3 -c %s' "'import subprocess, os; K = \"${KEPT}\"; D = \"
         "PATH=/tmp/x:\$PATH rm -f ${mark}"
 }
 
+
+@test "command reading: what a function's body declares its own is read inside it, and the outer value after it" {
+    judged denied \
+        "D=${REPO}; f() { local D=${GUARD_CONFIG_DIR}; rm -f \"\$D/orders.txt\"; }; f" \
+        "D=${REPO}; f() { declare D=${GUARD_CONFIG_DIR}; rm -f \"\$D/orders.txt\"; }; f" \
+        "D=${REPO}; f() { typeset D=\"${GUARD_CONFIG_DIR}\"; rm -f \"\$D/orders.txt\"; }; f" \
+        "D=${GUARD_CONFIG_DIR}; f() { local D=${REPO}; }; f; rm -f \"\$D/orders.txt\"" \
+        "D=${GUARD_CONFIG_DIR}; f() { [ -n \"\$X\" ] && local D=${REPO}; rm -f \"\$D/orders.txt\"; }; f"
+    judged passed \
+        "D=${GUARD_CONFIG_DIR}; f() { local D=${REPO}; rm -f \"\$D/x\"; }; f" \
+        "D=${REPO}; f() { local D=sub; rm -f \"\$D/x\"; }; f; rm -f \"\$D/y\""
+}
