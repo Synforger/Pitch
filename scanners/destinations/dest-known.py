@@ -42,8 +42,8 @@ rewrite they stopped it one after another, for the same reason.
                   too, the word scans (patch, messages, authors) and the identity check leave out
                   the matched commits, and the patch and the history leave out the paths the
                   original commit touches too. A push that only goes further asks the same way when a
-                  remote besides the destination is declared in the boundary (`beside`: a history cut out
-                  and sent in pieces), and otherwise only when a check refused it, and is then judged once
+                  remote besides the destination is declared in the boundary (a history cut out and sent in
+                  pieces: `range` and `ranges` say so in a third line, `beside`), and otherwise only when a check refused it, and is then judged once
                   more (`left` says what that leaves out).
 
 pre-push fetches the destination once, for a rewrite only, and hands every check the folder
@@ -52,7 +52,9 @@ its remote-tracking refs say.
 
     dest-known.py range <remote> <local sha> <remote sha> [^<tip>...]
                                             "rewritten" or "follows", then the revspec of the
-                                            commits that go out; nothing when none do
+                                            commits that go out; nothing when none do. A third line,
+                                            "beside", when a push that only goes further has a remote
+                                            of another repository in the destination's boundary
     dest-known.py ranges <remote>           the same for every ref line pre-push reads (on stdin)
                                             together: one revspec of all they send
     dest-known.py build <dir> <ref>...      write what the refs hold into <dir>
@@ -218,10 +220,14 @@ def boundary_remotes(destination: str) -> tuple[str, list[str]]:
     return target, sorted({address for address in url.values() if declared_place(address) == place})
 
 
-def beside_another(destination: str) -> bool:
+def beside_another(remote: str) -> bool:
     """Whether a repository other than the destination is a remote declared in its boundary: a history cut out
-    of that one is what a push that only goes further may be sending in pieces."""
-    target, urls = boundary_remotes(destination)
+    of that one is what a push that only goes further may be sending in pieces. Looked at only when a remote is
+    checked against the same areas (same_boundary, which the range already asked), so a push from a repository
+    with no such remote does nothing more."""
+    if not same_boundary(remote):
+        return False
+    target, urls = boundary_remotes(remote)
     return any(corpus_scan().github_repo(address) != corpus_scan().github_repo(target) for address in urls)
 
 
@@ -552,7 +558,7 @@ def write_kin(destination: str, revs: list[str]) -> None:
 
 
 def main(argv: list[str]) -> int:
-    commands = {"range", "ranges", "build", "patch", "messages", "authors", "addresses", "kin", "left", "beside"}
+    commands = {"range", "ranges", "build", "patch", "messages", "authors", "addresses", "kin", "left"}
     needs = {"range": 4, "addresses": 3, "kin": 3}
     if not argv or argv[0] not in commands or len(argv) < needs.get(argv[0], 2):
         sys.stderr.write(__doc__ or "")
@@ -561,10 +567,6 @@ def main(argv: list[str]) -> int:
     if command == "kin":
         write_kin(argv[1], argv[2:])
         return 0
-    if command == "beside":
-        if beside_another(argv[1]):
-            sys.stdout.write("beside\n")
-        return 0
     if command in ("range", "ranges"):
         if command == "range":
             decided = push_range(argv[1], argv[2], argv[3], argv[4:])
@@ -572,6 +574,8 @@ def main(argv: list[str]) -> int:
             decided = push_ranges(argv[1], sys.stdin.read().splitlines())
         if decided:
             sys.stdout.write(f"{'rewritten' if decided[0] else 'follows'}\n{decided[1]}\n")
+            if not decided[0] and beside_another(argv[1]):
+                sys.stdout.write("beside\n")
         return 0
     folder, rest = (Path(argv[1]) if argv[1] else None), argv[2:]
     if command == "left":

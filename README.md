@@ -4058,8 +4058,8 @@ contract:
   lines the original adds and the paths it touches into a file; every check of that ref reads the
   file named in `GUARD_DEST_KIN` and asks nothing more. A rewrite (a
   whole history sent again counts as one) asks, and so does a push that only goes
-  further when a remote besides the destination is declared in the boundary
-  (a history cut out and sent in pieces). With no such remote a push that only
+  further when a remote besides the destination is declared in the boundary and
+  checked against the same areas (a history cut out and sent in pieces). With no such remote a push that only
   goes further puts no question ahead, so a clean one asks no remote beyond what
   the identity check asks; when a check refuses one of its refs, the question is
   put then, and if a remote of the boundary holds commits of the ref under

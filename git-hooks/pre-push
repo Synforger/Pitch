@@ -167,24 +167,14 @@ load_dest() {
 # load_kin <revspec> — the commits of the range a remote of the destination's boundary holds under another
 # hash (a history cut out of it), written once into a file that every check of this ref reads
 # (GUARD_DEST_KIN): the question to the remote is put here and nowhere else. A rewrite asks, and so does a
-# push that only goes further, ahead of the checks (ask_ahead) or when one refused it. Sets kin_file; fails
-# when the question cannot be put.
+# push that only goes further, ahead of the checks when dest-known.py says a remote of the boundary stands
+# `beside` the destination, or when a check refused it. Sets kin_file; fails when the question cannot be put.
 load_kin() {
     local revs_of_range
     [ -z "${kin_file}" ] || rm -f "${kin_file}"
     kin_file=""
     read -ra revs_of_range <<< "$1"
     kin_file="$(python3 "${dest_tool}" kin "${push_url:-${remote_name}}" "${revs_of_range[@]}")" || { kin_file=""; return 1; }
-}
-# ask_ahead <revspec> — of a push that only goes further: with a remote besides the destination declared in its
-# boundary (dest-known.py `beside`: a history cut out of that one, sent in pieces), the question is put ahead of
-# the checks, as for a rewrite, and kin_env is set. With no other remote nothing is run. A question that cannot
-# be put leaves kin_env empty, and every line is judged.
-ask_ahead() {
-    git remote | grep -qvxF "${remote_name}" || return 0
-    [ "$(python3 "${dest_tool}" beside "${push_url:-${remote_name}}")" = beside ] || return 0
-    load_kin "$1" || return 0
-    kin_env="${kin_file}"
 }
 # refused_protected <remote ref> <remote sha> — whether the push-flow rule refuses this ref: PR
 # merges happen server-side, so a direct local push to main/develop is a process violation. The
@@ -234,7 +224,7 @@ at_once() {
 
     plan="$(printf '%s\n' "${ref_lines}" | python3 "${dest_tool}" ranges "${remote_name}")" || return 1
     [ -z "${plan}" ] && return 0
-    { read -r change; read -r revspec; } <<< "${plan}"
+    { read -r change; read -r revspec; read -r beside || true; } <<< "${plan}"
     dest_env=""
     kin_env=""
     if [ "${change}" = rewritten ]; then
@@ -242,8 +232,8 @@ at_once() {
         dest_env="${dest_known}"
         load_kin "${revspec}" || return 1
         kin_env="${kin_file}"
-    else
-        ask_ahead "${revspec}"
+    elif [ "${beside}" = beside ] && load_kin "${revspec}"; then
+        kin_env="${kin_file}"
     fi
     secret_scan "${revspec}" "${dest_env}" "${kin_env}" || return 1
 
@@ -386,7 +376,7 @@ while read -r local_ref local_sha remote_ref remote_sha; do
         exit 1
     fi
     [ -z "${plan}" ] && continue
-    { read -r change; read -r revspec; } <<< "${plan}"
+    { read -r change; read -r revspec; read -r beside || true; } <<< "${plan}"
     dest_env=""
     kin_env=""
     if [ "${change}" = rewritten ]; then
@@ -397,8 +387,10 @@ while read -r local_ref local_sha remote_ref remote_sha; do
             exit 1
         fi
         kin_env="${kin_file}"
-    else
-        ask_ahead "${revspec}"
+    elif [ "${beside}" = beside ] && load_kin "${revspec}"; then
+        # a history cut out of another remote and sent in pieces: asked ahead of the checks. A question that
+        # cannot be put leaves every line judged.
+        kin_env="${kin_file}"
     fi
 
     status=0
