@@ -1881,12 +1881,22 @@ def object_sends(words: list[str], folder: CommandFolder, send_scan: Path, value
                  EXPANDED_NAME if any(map(globs, sources)) else unknown)]
 
 
+def copy_options(tool: str) -> bucket_copies.Options:
+    """How `tool` reads the options of a copy (the `[[sends]]` rows of its file of the program table)."""
+    rows = registry.entries(tool, "sends")
+    return bucket_copies.Options(registry.words_of(tool, "sends", "options_with_value"),
+                                 registry.words_of(tool, "sends", "flag_options"),
+                                 takes_dashes=any(row.get("values_take_dashes") for row in rows),
+                                 ahead_only=any(row.get("options_ahead_only") for row in rows))
+
+
 def bucket_sends(tool: str, words: list[str], stdin, folder: CommandFolder, send_scan: Path,
                  values: dict[str, str]) -> list[Send]:
     """aws s3 / gcloud storage / gsutil / rclone: local sources copied to a bucket or a remote (bucket_copies.py says
     which word is which), a place the line keeps in a variable (`values`) written out. An rclone write to an address
     given on the spot carries the word it goes to and the address too. A word that begins with a variable or a
-    substitution the line does not tell may be the place as well: what can be read is sent to `<kind>:?`."""
+    substitution the line does not tell may be the place as well: what can be read is sent to `<kind>:?`. The value
+    of a listed option is no source; it is read as text, as it may go with what is copied (a header, metadata)."""
     def place(word: str) -> str | None:
         return bucket_place(tool, destination_words.filled(word, values))
 
@@ -1900,6 +1910,15 @@ def bucket_sends(tool: str, words: list[str], stdin, folder: CommandFolder, send
         written = destination_words.filled(word, values)
         return expands(written) and written.startswith(("$", "`"))
 
+    def is_written(word: str) -> bool:
+        # whole in the line, and nothing the tool opens: `aws` reads `file://x` as the content of x. `filled` drops the
+        # mark of an expansion that holds no `$` or backtick (`<(cat x)`), so that one is asked of the word as typed.
+        if expands(word) and not re.search(r"[$`]", word):
+            return False
+        written = destination_words.filled(word, values)
+        return not (expands(written) or globs(written) or written.startswith(("file://", "fileb://"))
+                    or place(word) is not None)
+
     at = bucket_copies.verb_at(tool, words)
     if at is None:
         return []
@@ -1909,7 +1928,9 @@ def bucket_sends(tool: str, words: list[str], stdin, folder: CommandFolder, send
         _, before = rclone_reads.flag_addresses(words[1:at])
         after, addresses = rclone_reads.flag_addresses(after)     # `--s3-endpoint <url>` is no path it copies
         addresses = before + addresses
-    given = bucket_copies.paths(after)
+    # an address flag is taken out of the words above, so which word an option stands before is no longer as typed
+    options = bucket_copies.Options() if addresses else copy_options(tool)
+    given = bucket_copies.paths(after, options, is_written)
     if addresses and len(given) < (1 if fed else 2):
         given = bucket_copies.paths(words[at + 1:])   # the flag took no value: the word after it is a place
     out = []
@@ -1930,8 +1951,12 @@ def bucket_sends(tool: str, words: list[str], stdin, folder: CommandFolder, send
             text, unreadable, unknown = stdin_payload(stdin, folder, send_scan)
             texts.append(text)
         else:
-            local = [path.word for path in given[:target_at]
-                     if not re.match(r"^(s3|gs)://", path.word) and not (tool == "rclone" and remote_host(path.word))]
+            before = [path for path in given[:target_at]
+                      if not re.match(r"^(s3|gs)://", path.word) and not (tool == "rclone" and remote_host(path.word))]
+            # a value is set aside only beside a file: with none there, one of these words may be what goes (`gsutil cp -I`)
+            beside = [path for path in before if not path.aside]
+            local = [path.word for path in beside or before]
+            texts += [destination_words.filled(path.word, values) for path in before if beside and path.aside]
             for source in local:
                 # `-` is the standard input: read where the place is untold, so that what it carries is looked at
                 t, files, why = (stdin_payload(stdin, folder, send_scan) if unnamed and source == "-"
