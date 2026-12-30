@@ -82,10 +82,12 @@ after_command() {
 
 @test "handed folders: a folder named by a value the call does not show has a look started" {
     look
+    # as a loaded machine leaves it: a look of a second is rested from for 20, so the rest is set to none here
+    jq '.took = 1' "${LIST}" > "${LIST}.new" && mv "${LIST}.new" "${LIST}"
     local before
     before="$(jq .began "${LIST}")"
     # shellcheck disable=SC2016  # the command's own variable
-    after_command 'cp a.md "$D/handout/"'
+    GUARD_FOLDERS_RESTS=0 after_command 'cp a.md "$D/handout/"'
     local n
     for n in $(seq 1 50); do [ "$(jq .began "${LIST}")" != "${before}" ] && break; sleep 0.1; done
     [ "$(jq .began "${LIST}")" != "${before}" ]
