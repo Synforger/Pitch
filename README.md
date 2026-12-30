@@ -2029,8 +2029,8 @@ step earlier, before each tool call, from the same `areas.txt`:
   call itself (`cat <area file> >> allow.txt` is refused: the mark is kept after
   the call). Drawing an area around a send needs reading inside the area first,
   and a session that has done so writes none of them. The grant itself,
-  `orders.txt`, `guard-owners.txt` and `agent-off` are never granted: an agent that wrote those on
-  its own would grant itself, order its own sends, or switch the guard off. They
+  `orders.txt`, `guard-owners.txt`, `hook-repos.txt` and `agent-off` are never granted: an agent that wrote those on
+  its own would grant itself, order its own sends, have a repository's own hooks run, or switch the guard off. They
   are the guard's tab's to change, with one exception: an Edit or a Write of
   `orders.txt` that only adds openings of relayed messages (`>` and `>>` lines,
   comments and blank lines), from a session that has read inside no area. Such

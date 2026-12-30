@@ -232,7 +232,9 @@ GRANT = guard_places.setting("agent-writes.txt")
 # The folders whose sessions own the guard (the guard's tab): one work folder per line. An owner changes what
 # is the guard's tab's to change (owner_refusal), and this file too, so only an owner may write it.
 OWNERS = guard_places.setting("guard-owners.txt")
-OPERATOR_ONLY = (GRANT.name, "orders.txt", OFF.name, OWNERS.name)
+# The repositories whose own hooks run (hook_trust.py): the same trust as `guard.localHooks`, so no grant covers it.
+HOOK_REPOS = guard_places.setting("hook-repos.txt")
+OPERATOR_ONLY = (GRANT.name, "orders.txt", OFF.name, OWNERS.name, HOOK_REPOS.name)
 # The files no session reads or writes, one path or glob per line (closed_files).
 CLOSED = guard_places.setting("closed.txt")
 # The folders no session puts anything into, one path per line (no_put).
