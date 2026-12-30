@@ -9,3 +9,9 @@ form = "subcommand"
 subcommands = ["dlx", "exec"]
 options_with_value = ["--cwd", "--package", "-p"]
 chdir_options = ["--cwd"]
+
+# A package.json the same line writes and this call runs the scripts of (heredoc_runs.py): `yarn <script>` runs one.
+[[code_file]]
+runs_written = true
+default_files = ["package.json"]
+read_as_text = "scripts"

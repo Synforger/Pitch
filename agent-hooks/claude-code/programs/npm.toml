@@ -12,3 +12,10 @@ options_with_value = ["--package", "--prefix", "--userconfig", "--workspace", "-
 
 [[code]]
 option = ["--call", "-c"]
+
+# A package.json the same line writes and this call runs the scripts of: its heredoc is read as them (heredoc_runs.py).
+[[code_file]]
+runs_written = true
+subcommands = ["run", "run-script", "test", "start", "restart", "stop", "install", "ci"]
+default_files = ["package.json"]
+read_as_text = "scripts"

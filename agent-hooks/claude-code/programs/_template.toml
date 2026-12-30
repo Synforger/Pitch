@@ -89,6 +89,17 @@ read_as = "python3"               # the program name the readers read the code a
 in_this_shell = true
 reads_text = true
 
+# A program that runs a file without the command naming it as a script (`make`, `npm run`, `crontab x`): a heredoc the
+# same line writes into that file is read as what it runs (heredoc_runs.py). `subcommands`, `options_with_value` and
+# `file_options` are as above and below; `operand = "all"` takes the operands as the files.
+[[code_file]]
+runs_written = true
+folder_options = ["-C"]           # options that name the folder the files are looked for in
+default_files = ["Makefile"]      # the files it runs when the call names none
+default_folders = [".git/hooks"]  # folders whose files it runs
+read_as_text = "recipes"          # how the text is read: "recipes" (a makefile), "scripts" (a package.json), "strings"
+                                  # (each quoted string too), "crontab" (without the times); absent: as shell
+
 # The program reads the code from its standard input (not used by a reader yet).
 # stdin_code = "sh"
 

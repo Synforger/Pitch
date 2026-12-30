@@ -54,3 +54,25 @@ TEXT=$'do not run:\nclaude -p hi\nE'
         $'mapfile -t a <<E\n'"${body}"$'\nprintf \'%s\\n\' "${a[@]}"' \
         $'while read -r l; do echo "$l"; done <<E\n'"${body}" $'cat <<E | grep x\n'"${body}"$'\neval "$SOMETHING"'
 }
+
+@test "heredoc-runs: a file the line writes and a later command runs is read as what it runs" {
+    local recipes=$'all:\n\t'"${RUN}"$'\nE' body="${TEXT}"
+    starts_refused s1 $'cat > Makefile <<E\n'"${recipes}"$'\nmake -s' $'tee Makefile <<E\n'"${recipes}"$'\nmake all' \
+        $'mkdir -p d; cat > d/Makefile <<E\n'"${recipes}"$'\nmake -C d' $'cat > x.mk <<E\n'"${recipes}"$'\nmake -f x.mk' \
+        $'cat > package.json <<E\n{"scripts": {"x": "'"${RUN}"$'"}}\nE\nnpm run -s x' \
+        $'cat > t <<E\n* * * * * '"${RUN}"$'\nE\ncrontab t' $'cat <<E | crontab -\n* * * * * '"${RUN}"$'\nE' \
+        $'cat > t <<E\nrun-shell \''"${RUN}"$'\'\nE\ntmux source-file t' $'cat > t.txt <<E\n'"${body}"$'\nat -f t.txt now' \
+        $'cat > t <<E\n'"${body}"$'\nssh host < t' $'cat > t.txt <<E\n'"${body}"$'\ncat t.txt | ssh host' \
+        $'cat > .git/hooks/pre-commit <<E\n#!/bin/sh\n'"${RUN}"$'\nE\ngit commit -qm x' \
+        $'cat > .husky/pre-commit <<E\n'"${RUN}"$'\nE\ngit commit -m x' $'sed s/a/a/ > r.sh <<E\n'"${body}"$'\nbash r.sh' \
+        $'cat > t <<E\n'"${recipes}"$'\ncp t Makefile && make' $'f() { make; }\ncat > Makefile <<E\n'"${recipes}"$'\nf'
+}
+
+@test "heredoc-runs: a file the line writes and no later command runs stays text" {
+    local body="${TEXT}"
+    runs_free s1 $'cat > body.md <<\'E\'\n'"${body}"$'\ngh pr create --title t --body-file body.md' \
+        $'cat > notes.md <<E\n'"${body}"$'\nmake lint' $'cat > notes.md <<E\n'"${body}"$'\nnpm test' \
+        $'cat > notes.md <<E\n'"${body}"$'\ngit commit -q -m x' $'cat > notes.md <<E\n'"${body}"$'\nat -f job.sh now' \
+        $'cat > t.txt <<E\n'"${body}"$'\nbash run.sh t.txt' \
+        $'cat > .git/hooks/pre-commit <<E\n#!/bin/sh\necho ok\nE\ngit commit -qm x'
+}

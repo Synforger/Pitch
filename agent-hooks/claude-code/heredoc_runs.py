@@ -6,10 +6,13 @@ A body runs where
 - what it is fed to prints into a command that runs its input (a shell, `at`, `ssh` with no command of its own),
   however many commands, groups and functions stand between, or is handed to one as a word (`eval`);
 - it is kept in a variable, and the same line runs a word it does not spell out (`eval "$v"`, `$cmd`);
+- it is written to a file that a later command of the line runs (`make`, `crontab x`, `ssh h < x`, a git hook).
+  The programs that run a file are the `[[code_file]]` rows with `runs_written` in the program table.
 """
 
 from __future__ import annotations
 
+import json
 import os
 import re
 from collections.abc import Callable, Sequence
@@ -137,6 +140,95 @@ def runs_handed(node: line_flow.Node, word: str) -> bool:
     return name in shells() and ("-c" in program or word.startswith("<("))
 
 
+def files_run(node: line_flow.Node, stdin_runner: Runner) -> list[tuple[str, str]]:
+    """(the file, how its text is read) for each file a command runs without the line naming it as a script:
+    what its row of the program table names, and what is redirected or `cat` into a command that runs its input."""
+    found: list[tuple[str, str]] = []
+    program = node.program
+    if not program:
+        return found
+    name, args = node.name, program[1:]
+    if how := input_runner(node.words, stdin_runner):
+        found += [(target, how) for operator, target in node.redirects if operator == "<"]
+        at = node.pipeline.index(node)
+        if at and node.pipeline[at - 1].name == "cat":
+            found += [(word, how) for word in node.pipeline[at - 1].program[1:] if not word.startswith("-")]
+    for row in registry.entries(name, "code_file"):
+        if row.get("runs_written"):
+            found += [(file, row.get("read_as_text", "flow")) for file in _row_files(row, args)]
+    return found
+
+
+def _row_files(row: dict, args: list[str]) -> list[str]:
+    operands, named, folder = [], [], ""
+    at = 0
+    while at < len(args):
+        word, at = args[at], at + 1
+        if word in row.get("file_options", ()):
+            named += args[at:at + 1]
+            at += 1
+        elif word in row.get("folder_options", ()):
+            folder, at = (args[at] if at < len(args) else ""), at + 1
+        elif word in row.get("options_with_value", ()):
+            at += 1
+        elif not word.startswith("-"):
+            operands.append(word)
+    if wanted := row.get("subcommands"):
+        if not operands or operands[0] not in wanted:
+            return []
+        operands = operands[1:]
+    files = named or (operands if row.get("operand") == "all" else list(row.get("default_files", ())))
+    files += [hooks + "/*" for hooks in row.get("default_folders", ())]
+    return [os.path.join(folder, file) for file in files]
+
+
+def _same_file(written: str, run: str) -> bool:
+    written, run = os.path.normpath(written), os.path.normpath(run)
+    if run.endswith(os.sep + "*"):
+        folder = os.path.dirname(written)
+        return folder == run[:-2] or folder.endswith(os.sep + run[:-2])
+    return written == run
+
+
+def _in_function(node: line_flow.Node) -> bool:
+    """Whether a command stands in the body of a function: it runs when the function is called."""
+    while node.parent is not None:
+        node = node.parent
+        if isinstance(node, line_flow.Group) and node.function:
+            return True
+    return False
+
+
+def _written_and_run(flow: line_flow.Flow, start: line_flow.Node, nodes: Sequence[line_flow.Node],
+                     stdin_runner: Runner) -> str:
+    """How the body is read where a file it is written to is run later on the line, or ""."""
+    if not flow.files:
+        return ""
+    written_files = list(flow.files)
+    # A script `cat` or `tee` writes is read as the file a shell is handed (calls.line_writes); what passed through
+    # another program is not.
+    filtered = any(node.name not in ("cat", "tee") for node in flow.receivers)
+    renamers = registry.names_with("writes", copies_content=True) | registry.names_with("moves")
+    for node in nodes:
+        if isinstance(node, line_flow.Group) or (node.order <= start.order and not _in_function(node)):
+            continue
+        run = files_run(node, stdin_runner)
+        program = node.program
+        if filtered and program and (node.name in (*shells(), "source", ".") or "/" in program[0]):
+            script = program_runs.run_of(list(program), "", None) if node.name in shells() else None
+            run.append((script[1] if script else program[1] if node.name in ("source", ".") and program[1:]
+                        else program[0], "flow"))
+        for file, how in run:
+            if any(_same_file(written, file) for written in written_files):
+                return how
+        if node.name in renamers:
+            operands = [word for word in program[1:] if not word.startswith("-")]
+            if len(operands) > 1 and any(_same_file(written, each) for written in written_files
+                                         for each in operands[:-1]):
+                written_files.append(operands[-1])
+    return ""
+
+
 def how_run(line: str, stdin_runner: Runner) -> dict[int, str]:
     """For each mark of `line` whose body the line runs, how the body is read ("flow", "crontab", "recipes",
     "scripts", "strings"). `line` is the command line with a mark where each heredoc opened and no bodies. A line
@@ -162,7 +254,7 @@ def how_run(line: str, stdin_runner: Runner) -> dict[int, str]:
             if not how and (flow.kept or any(node.name in KEEPERS for node in flow.receivers)):
                 unspelled = runs_unspelled(nodes, stdin_runner) if unspelled is None else unspelled
                 how = "flow" if unspelled else ""
-            if how:
+            if how := how or _written_and_run(flow, start, nodes, stdin_runner):
                 found[int(mark.group(1))] = how
     return found
 
@@ -181,6 +273,12 @@ def code_of(how: str, body: str) -> str:
     """The command lines of a body that is read as `how` says."""
     if how == "recipes":
         return makefile_recipes.recipe_script(body)
+    if how == "scripts":
+        try:
+            scripts = json.loads(body)["scripts"]
+            return "\n".join(str(each) for each in scripts.values())
+        except (ValueError, KeyError, TypeError, AttributeError):
+            how = "strings"
     if how == "strings":
         strings = [double.replace('\\"', '"') or single for double, single in QUOTED_STRING.findall(body)]
         return "\n".join([body, *strings])

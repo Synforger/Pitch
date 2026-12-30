@@ -7,3 +7,11 @@ names = ["make", "gmake"]
 chdir_options = ["-C", "--directory"]
 file_options = ["-f", "--file", "--makefile"]
 options_with_value = ["-I", "--include-dir", "-o", "--old-file", "--assume-old", "-W", "--what-if", "--new-file", "--assume-new", "-E", "--eval"]
+
+# A makefile the same line writes and this call reads is run: its heredoc is read as its recipes (heredoc_runs.py).
+[[code_file]]
+runs_written = true
+file_options = ["-f", "--file", "--makefile"]
+folder_options = ["-C", "--directory"]
+default_files = ["GNUmakefile", "makefile", "Makefile"]
+read_as_text = "recipes"
