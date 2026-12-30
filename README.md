@@ -1023,6 +1023,11 @@ on one and the `-u` of another command further down are not one key. Lines only 
 lines do not part them. A private key's rule has no limit of distance: its `BEGIN` line and its `END` line
 are still found as one, wherever the two stand in what is read.
 
+Lines a trailing backslash joins are also read whole, as the new file holds them: a commit that puts a user or
+a token into a `curl` already there, and leaves its first line, is stopped. Such a key counts only when its
+value stands on a line the commit adds, so changing another line of a command beside a key that was there
+passes. Nothing else joins lines: not an empty line, the indents of YAML or an open bracket.
+
 A push or a send is refused when gitleaks is not installed, with the line to install it. A commit goes on
 and says nothing was looked for, since it has not left the machine, and so does a reading call (a search,
 a fetch), which is stopped only for a key that was found. gitleaks is looked for on `PATH`, that of the
@@ -1043,9 +1048,11 @@ path in the repository for a commit or a push. A line without a reason lets noth
 Not looked through, or not found:
 
 - What stays on this machine: `local:` (the loopback host), a `curl --unix-socket` and `tmux:`.
-- A key split over lines that do not stand together: a commit that adds a name and, past a kept line, its
-  value, or a `curl` and, past a kept line, its `-u` or the token of its `-H`; the two halves in two files or
-  two commits.
+- A key split over lines that neither stand together nor are joined by a trailing backslash: a commit that
+  adds a name and, past a kept line, its value; the two halves in two files or two commits.
+- In a command of several lines: the `-u` or `-H` of a `curl` more than 5 lines below the `curl` (the rules of
+  gitleaks reach no further), and a key put into a `curl` that already holds another in the file (one is told
+  per `curl`, and it may be the one that was there).
 - Headers, the user and cookies of a `curl` (`-H`, `-u`, `-b`), in the command or in a file of credential
   headers: they sign the sender in. A key put in a header of another name, or in a cookie, goes out
   unseen.

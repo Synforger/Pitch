@@ -3,7 +3,7 @@
 Nothing the scanned repository or folder holds can turn a rule off: the config is the guard's own
 (gitleaks.toml beside this file), `gitleaks:allow` comments are ignored, and gitleaks runs in an empty
 folder that is also where it looks for a `.gitleaksignore`. The value of a hit is redacted by gitleaks
-and never read here.
+and never read here: the lines it stands on are read from where gitleaks put the mark in its place.
 """
 from __future__ import annotations
 
@@ -28,6 +28,8 @@ LINES_BETWEEN = 6
 BETWEEN = b"\n" + b"#\n" * LINES_BETWEEN + b"\n"
 FOUND_STATUS = 3     # apart from gitleaks' own 1, which it also exits with when it fails
 TIMEOUT_S = 170      # inside the 180 s the send checks are given
+REDACTED = "REDACTED"      # what gitleaks puts where the value stood, in the text a rule matched
+DECODED = "decoded:"       # the tag of a hit in what gitleaks decoded: its text is not the lines of the block
 MISSING = "gitleaks is not installed, so nothing can be looked through for secret keys: brew install gitleaks"
 
 
@@ -40,6 +42,8 @@ class Hit(NamedTuple):
     first_line: int   # in that block, from 1
     last_line: int
     rule: str
+    value_first: int  # the lines the value stands on, or all those of the hit when they cannot be told
+    value_last: int
 
 
 def hits(blocks: list[bytes]) -> list[Hit]:
@@ -66,7 +70,7 @@ def hits(blocks: list[bytes]) -> list[Hit]:
         if run.returncode not in (0, FOUND_STATUS):
             raise CannotScan(f"gitleaks failed (exit {run.returncode})")
         rows = json.loads(run.stdout or b"[]")
-        found = [(int(row["StartLine"]), int(row["EndLine"]), str(row["RuleID"])) for row in rows]
+        found = [(int(row["StartLine"]), int(row["EndLine"]), str(row["RuleID"]), *_value_lines(row)) for row in rows]
     except subprocess.TimeoutExpired:
         raise CannotScan(f"gitleaks did not finish within {TIMEOUT_S} s") from None
     except (OSError, ValueError, KeyError, TypeError) as error:
@@ -74,7 +78,19 @@ def hits(blocks: list[bytes]) -> list[Hit]:
     if run.returncode == FOUND_STATUS and not found:
         raise CannotScan("gitleaks reported a key and did not say where")
     out = []
-    for first, last, rule in found:
+    for first, last, rule, value_first, value_last in found:
         block = max(bisect.bisect_right(starts, first) - 1, 0)
-        out.append(Hit(block, max(first - starts[block] + 1, 1), max(last - starts[block] + 1, 1), rule))
+        inside = [max(line - starts[block] + 1, 1) for line in (first, last, value_first, value_last)]
+        out.append(Hit(block, inside[0], inside[1], rule, inside[2], inside[3]))
     return out
+
+
+def _value_lines(row: dict) -> tuple[int, int]:
+    """The first and last line of the value of one finding, in the input."""
+    first, last = int(row["StartLine"]), int(row["EndLine"])
+    text = str(row["Match"])
+    if REDACTED not in text or any(str(tag).startswith(DECODED) for tag in row.get("Tags") or []):
+        return first, last
+    ahead = text[:text.index(REDACTED)].count("\n")
+    behind = text[text.rindex(REDACTED):].count("\n")
+    return (first + ahead, last - behind) if first + ahead <= last - behind else (first, last)
