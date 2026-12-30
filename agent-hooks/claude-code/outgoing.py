@@ -2703,9 +2703,11 @@ def looked_up(send: Send, tool: str, args: dict) -> Send:
 
 class Gated(NamedTuple):
     """How the send gate is put into a command: before the programs that send, and before each bash that runs a
-    script too where it is a script's own send that cannot be told."""
+    script too where it is a script's own send that cannot be told. With `input_unread`, a program fed what is not
+    scanned gets a gate that leaves that input alone."""
 
     scripts: bool
+    input_unread: bool = False
 
 
 class Untold(str):
@@ -2973,14 +2975,20 @@ def check(tool: str, args: dict, cwd: str, send_scan: Path,
     if PRINTS_A_SECRET.search(command) or gated_words.hides_text(command):
         return untold or kept_back()
     # Where the gate is wanted ahead of a script it is put there if it can be, else ahead of the programs alone.
-    for scripts in ((True, False) if wanted else (False, True)):
-        left = gated_words.placed(command, (NOT_A_SENDER,), scripts=scripts)
+    ways = [(scripts, ()) for scripts in ((True, False) if wanted else (False, True))]
+    # Where nothing is refused ahead of the run, no machine a line names is fed what is not scanned, and a program so
+    # fed may have the gate too: it leaves that input alone and judges the words. An order spent by now is not asked for
+    # again.
+    if not untold and not any(map(ordered_there, going)):
+        ways += [(scripts, (gated_words.INPUT_UNREAD,)) for scripts, _ in ways]
+    for scripts, leaving in ways:
+        left = gated_words.placed(command, (NOT_A_SENDER,), scripts=scripts, unread=leaving)
         if left is None:
             continue
         if scripts:         # the scripts stay in the line, to be read as the gate runs them
-            left = gated_words.placed(command, (NOT_A_SENDER,)) or command
+            left = gated_words.placed(command, (NOT_A_SENDER,), unread=leaving) or command
         if not any(stopped(send) for send in every_send({**args, "command": left}, "placed" if scripts else "")):
-            gated.append(Gated(scripts))
+            gated.append(Gated(scripts, bool(leaving)))
             return None
     return untold
 

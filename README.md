@@ -2830,8 +2830,12 @@ session read (`scanners/destinations/send-scan.py`, which any other entry point 
   handed on beside the command (`SetEnv`, a `LC_*` that names no language; `gate_checks.py`). The command is refused as before where the program
   is not typed plainly (`/usr/bin/ssh`, `"$S"`, an item of an array), is started elsewhere or as another user (`sudo`),
   or stands in a line inside a quoted word the gate does not reach (below), where a command of the line prints a password or a
-  token or reads a `.env`, where one writes a text in another form (`base64`, `gzip` into a pipe) or a pipe is fed by a
-  program that is not known to leave the text as it was, and for a destination that needs the operator's order.
+  token or reads a `.env`, where one writes a text in another form (`base64`, `gzip` into a pipe), and for a
+  destination that needs the operator's order. So is one where a pipe is fed by a program that is not known to leave the
+  text as it was (`python3 x.py |`, `true |`) or that may never end (`tail -f`); where nothing refuses that command
+  ahead of the run, the program so fed gets a gate that leaves its input alone (`--input-unread`):
+  the words and the environment are judged, the input is neither read nor held back, and a machine a line names, told
+  only as the line runs, is refused.
   A file the line writes, copies or reads by a name it only has as it runs (`> "$F"`, `< "$S"`) may be any the line
   sends, so those sends go behind the gate too (not where the value is written ahead of every command of the line and
   none of them can set a variable); and so does a `bash` whose script the line writes with what it does

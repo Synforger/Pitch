@@ -16,6 +16,9 @@ place of: it is the first word of its command, and the text does nothing to a fu
 bash runs is only known as the line runs, the reading of the call says so (`want`), for outgoing.py to put the gate
 there whatever it could read.
 
+A program fed by a pipe that may not leave its text as it was, or may never end, gets the gate only where the caller
+asks for one that leaves the input alone (INPUT_UNREAD), and so judges the words alone.
+
 The same goes for a `bash -c` and a pipe into a `bash` where the shell around fills what the line does not settle into
 code that sends (`takes_gate`). Such code, and that of an `eval` or a script, is read once more with an unknown word in
 each filled place (`marked`), as the shell that runs it gets a value there and not the variable's name.
@@ -49,6 +52,8 @@ STRING_OPTION = re.compile(r"-[enuvx]*c[enuvx]*")
 #: past the `$1`, `$2` ... handed_forms writes.
 UNTOLD_WORD = "untold_word_"
 MARKS_FROM = 100
+#: The word that tells the gate, ahead of a program's name, to leave its standard input alone (send_gate.py).
+INPUT_UNREAD = "--input-unread"
 _NAMES = "|".join(sorted(GATED))
 #: What takes a function of a gated program's name away, or puts another in its place.
 UNDOES_FUNCTIONS = re.compile(rf"\b(?:unset|alias|function|declare|typeset|enable)\b[^\n;&|]*(?:\b(?:{_NAMES})\b|[$`])"
@@ -138,26 +143,28 @@ def want() -> None:
         wanted.append(True)
 
 
-def placed(line: str, ahead: tuple[str, ...], *, scripts: bool = False, called: bool = False) -> str | None:
+def placed(line: str, ahead: tuple[str, ...], *, scripts: bool = False, called: bool = False,
+           unread: tuple[str, ...] = ()) -> str | None:
     """The line with the words `ahead` before each gated program that is handed something, and with `scripts` before
     each bash that runs a script in a file; None where it runs none, or one of them cannot be placed. The words are
-    put in as they are: they hold nothing a shell reads. `called` takes only programs a function takes the place of."""
+    put in as they are: they hold nothing a shell reads. `called` takes only programs a function takes the place of.
+    With `unread`, a gated program fed what is not scanned is placed too, with those words behind `ahead`."""
     if called and UNDOES_FUNCTIONS.search(line):
         return None
     try:
         if hides_text(line):
             return None
-        starts = sorted(set(_starts(line, 0, 0, scripts, called)))
+        starts = sorted(set(_starts(line, 0, 0, scripts, called, bool(unread))))
         if not starts:
             return None
-        put = " ".join(ahead) + " "
+        put, left_alone = " ".join(ahead) + " ", " ".join((*ahead, *unread)) + " "
         out, done = [], 0
-        for start in starts:
-            out += [line[done:start], put]
+        for start, input_unread in starts:
+            out += [line[done:start], left_alone if input_unread else put]
             done = start
         text = "".join(out) + line[done:]
         # the line may say the words itself (`true`), so they are left out of both readings
-        return text if _read(text, ahead) == _read(line, ahead) else None
+        return text if _read(text.replace(left_alone, put), ahead) == _read(line, ahead) else None
     except (_Unplaced, ValueError):
         return None
 
@@ -450,8 +457,9 @@ def _filled_code(whole: str, line: str, base: int, depth: int, behind_gate: bool
     return found
 
 
-def _starts(line: str, base: int, depth: int, scripts: bool, called: bool) -> list[int]:
-    """Where each gated program of the line begins, counted from `base`, those of the lines inside it too."""
+def _starts(line: str, base: int, depth: int, scripts: bool, called: bool, unread: bool) -> list[tuple[int, bool]]:
+    """Where each gated program of the line begins, counted from `base`, those of the lines inside it too, each with
+    whether its input is to be left alone (only with `unread`)."""
     if depth > NESTED:
         return []
     places: list[tuple[int, int]] = []
@@ -464,19 +472,20 @@ def _starts(line: str, base: int, depth: int, scripts: bool, called: bool) -> li
             if not (os.path.basename(run[0]) in GATED and len(run) > 1
                     or scripts and takes_gate(run, stdin, piped_words(commands, place), line)):
                 continue        # `case $x in ssh)` reads as the word alone: nothing is handed to it
-            if "]]" in run or stdin == ("unknown", "a pipe") and not _fed_as_it_is(tokens, commands, place):
+            fed_unscanned = stdin == ("unknown", "a pipe") and not _fed_as_it_is(tokens, commands, place)
+            if "]]" in run or fed_unscanned and not (unread and os.path.basename(run[0]) in GATED):
                 raise _Unplaced        # it is a word of a test (`[[ $a || ssh == b ]]`), or fed what is not scanned
             at = at_word.get(id(run[0]))
             if at is None or line[slice(*places[at])] not in GATED | {SCRIPT_SHELL} or _is_listed(tokens, at) \
                     or not (_is_first(words, run[0]) if called else _starts_here(words, run[0])):
                 raise _Unplaced
-            found.append(base + places[at][0])
+            found.append((base + places[at][0], fed_unscanned))
     for token, (start, end) in zip(tokens, places):
         if token[0] != "inner":
             continue
         if line[start:end].count(token[1]) == 1:
-            found += _starts(token[1], base + start + line[start:end].index(token[1]), depth + 1, scripts, called)
-        elif _starts(token[1], 0, depth + 1, scripts, called):
+            found += _starts(token[1], base + start + line[start:end].index(token[1]), depth + 1, scripts, called, unread)
+        elif _starts(token[1], 0, depth + 1, scripts, called, unread):
             raise _Unplaced
     return found
 
