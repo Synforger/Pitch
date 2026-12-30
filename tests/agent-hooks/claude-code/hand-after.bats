@@ -137,6 +137,21 @@ PY
     [[ "${output}" != *"browser/Default"* ]]
 }
 
+@test "hand-after: secret: a browser given a folder work is kept in leaves the work there told" {
+    key_scan_stand_in
+    local key="FAKE""KEY-1" work="${PUBLIC}/work"
+    began
+    mkdir -p "${work}/Profile 1" "${work}/other/deep" "${work}/Default Settings"
+    touch "${work}/Local State" "${work}/Last Version"
+    printf 'key=%s\n' "${key}" | tee "${work}/Profile 1/Preferences" "${work}/other/deep/open.txt" \
+        "${work}/Default Settings/a.txt" > /dev/null
+    after toolu_1 Bash "${PUBLIC}"
+    reported
+    told_of "${work}/other/deep/open.txt" secret:1
+    told_of "${work}/Default Settings/a.txt" secret:1
+    [[ "${output}" != *"Profile 1"* ]]
+}
+
 @test "hand-after: secret: a repository is no browser's profile, whatever files stand at its top or above it" {
     key_scan_stand_in
     local key="FAKE""KEY-1"
