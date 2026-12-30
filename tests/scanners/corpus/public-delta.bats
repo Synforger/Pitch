@@ -328,3 +328,65 @@ PY
     scan_last
     [ "$status" -eq 0 ]
 }
+
+@test "public delta: a full build reads a file once, however many worktrees of a published repository carry it" {
+    published_kit
+    git -C "${KIT}" worktree add -q "${BATS_TEST_TMPDIR}/mine/tree-a" -b side-a
+    git -C "${KIT}" worktree add -q "${BATS_TEST_TMPDIR}/mine/tree-b" -b side-b
+    touch "${GUARD_CONFIG_DIR}/background.txt"
+    run python3 "${SCAN}" --refresh-public
+    [ "$status" -eq 0 ]
+    python3 - "$(prints_dir)/public" <<'PY'
+import json
+import sys
+from pathlib import Path
+
+index = json.loads(Path(sys.argv[1], "index.json").read_text())
+held = {key: value for key, value in index["files"].items() if key.endswith("\0stays.py")}
+assert len(held) == 3, held
+assert len({tuple(value) for value in held.values()}) == 1, held
+kept = {tuple(value) for value in index["files"].values()}
+assert Path(sys.argv[1], index["pack"]).stat().st_size == 8 * sum(count for _, _, count in kept)
+PY
+    # the next build finds each of them where the first one put it
+    touch "${GUARD_CONFIG_DIR}/background.txt"
+    name="$(public_name)"
+    run python3 "${SCAN}" --refresh-public
+    [ "$status" -eq 0 ]
+    [ "$(public_name)" = "${name}" ]
+}
+
+@test "public delta: a full build goes on to its end when the scan that waits for it is stopped" {
+    published_kit
+    kit_commit second.py "${CODE_LINE}"
+    touch "${GUARD_CONFIG_DIR}/background.txt"
+    python3 - "${SCAN}" "$(prints_dir)" "${GUARD_CONFIG_DIR}/background.txt" <<'PY'
+import fcntl
+import subprocess
+import sys
+import time
+from pathlib import Path
+
+scan, prints, setting = sys.argv[1], Path(sys.argv[2]), Path(sys.argv[3])
+table = prints / "background.bin"
+
+
+def is_built():
+    return table.stat().st_mtime > setting.stat().st_mtime
+
+
+with open(prints / "background.lock", "a+") as lock:
+    fcntl.flock(lock, fcntl.LOCK_EX)        # nothing is built while this holds it
+    waiting = subprocess.Popen([sys.executable, scan, "--range", "HEAD~1..HEAD"], start_new_session=True,
+                               stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True)
+    assert any("reading the public text" in line for line in waiting.stderr)
+    time.sleep(1)                           # the build it started is on its way to the lock
+    waiting.kill()
+    waiting.wait()
+    assert not is_built()
+until = time.time() + 30
+while not is_built() and time.time() < until:
+    time.sleep(0.1)
+assert is_built()
+PY
+}
