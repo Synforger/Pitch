@@ -22,15 +22,16 @@ Each changed file is held to four things:
   own profile (browser_profiles.py).
 
 A folder the command line spells a path of (or the folder of a file it spells), where it is another boundary's, is
-looked at too, wherever the word stands: as a script's argument, in the list of a loop, inside a string. A file that stood before the call there, or in the folder the command stands
-in where that is such a place, and is gone after it, is told as removed.
+looked at too, wherever the word stands: as a script's argument, in the list of a loop, inside a string. A file
+that stood before the call there, or in the folder the command stands in where that is such a place, and is gone
+after it, is told as removed.
 
 A file git has already at a remote (clean and pushed) is not this session's writing and is left out.
-Of a file the guard did not hand over by its own path (one below a folder it handed over is none), whose it is goes by when it changed and where the
-calls then running were: only in another session's call at that place, it is theirs and left out; in one of
-theirs there and in one of this session's, it cannot be told, so it is told with a word that says so and not
-listed; else it is looked at as this session's. A change that lies in no call of this session is told with a word
-that says who changed it cannot be told.
+Of a file the guard did not hand over by its own path (one below a folder it handed over is none), whose it is
+goes by when it changed and where the calls then running were: only in another session's call at that place, it is
+theirs and left out; in one of theirs there and in one of this session's, it cannot be told, so it is told with a
+word that says so and not listed; else it is looked at as this session's. A change that lies in no call of this
+session is told with a word that says who changed it cannot be told.
 
 A file is this session's to remove only where one of its calls made it: it was created during such a call, the
 path held no file before (as `expect` saw it, or a commit made earlier), and every change since lies in a call of
@@ -147,13 +148,13 @@ def active() -> bool:
 def expect(session: str, tool_use_id: str | None, places: Iterable[tuple[str | os.PathLike | None, bool]],
            marks: Iterable[str], *, cwd: str | None = None, command: str | None = None,
            before: Iterable[str] = (), outside: Callable[[Path], bool] | None = None) -> None:
-    """Keep the places the call is let write, as (path, all below it) pairs, a path of None for a
-    destination that could not be read, the areas the session has read inside, this call included, and the
-    files that stand before the call where its look will read: the places, `cwd` and the folders `command`
-    changes to from there, and the work folder. `before` are the areas the session had read before this call, and
-    `outside` says whether a folder is another boundary's to such a session (area-guard's told_outside): the folders `command` spells a path of that are, are looked at, and what is gone from them or
-    from `cwd` afterwards is told. What the call itself names does not open its removal: that is judged by `before`,
-    as the check before the call judges it."""
+    """Keep the places the call is let write, as (path, all below it) pairs, a path of None for a destination that
+    could not be read, the areas the session has read inside, this call included, and the files that stand before
+    the call where its look will read: the places, `cwd` and the folders `command` changes to from there, and the
+    work folder. `before` are the areas the session had read before this call, and `outside` says whether a folder
+    is another boundary's to such a session (area-guard's told_outside): the folders `command` spells a path of
+    that are, are looked at, and what is gone from them or from `cwd` afterwards is told. What the call itself
+    names does not open its removal: that is judged by `before`, as the check before the call judges it."""
     if not active():
         return
     record = _expected_file(session, tool_use_id)
