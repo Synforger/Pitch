@@ -85,6 +85,16 @@ boundaries of that folder:
     peers.py --places [--session SESSION]
                                           every folder tickets sit in, one per line; with --session
                                           only those SESSION may read
+
+A client that lists what runs in many folders asks once which of them the viewer may be shown:
+
+    peers.py --to SESSION --shown-folders < FOLDERS
+                                          FOLDERS is absolute paths in UTF-8, one per line; prints
+                                          those SESSION may be shown, as they were given and in their
+                                          order: a folder in no area, and one whose areas SESSION has
+                                          all read inside. An empty SESSION has read none. Exit 0 with
+                                          the answer (no line when none may be shown), 2 cannot judge
+                                          (nothing is printed on stdout, and no area is named)
 """
 
 from __future__ import annotations
@@ -514,6 +524,33 @@ def covers_place(to: str, folder: Path, work_folder: Path | None) -> bool:
     return True
 
 
+def shown_folders(to: str, folders: list[str]) -> list[str]:
+    """Those of `folders` every session `to` names may be shown, as they were given: a folder no area
+    holds, and one held only by areas the session knows by its marks. A session nobody carries, and
+    the empty name, have read none. Where the session works does not count, as a viewer's own folder
+    says nothing of what it has read."""
+    named_areas = corpus_module().load_areas()
+    unknown = set().union(*[corpus_module().unknown_areas(marks(session) if session else [], named_areas)
+                            for session in (receivers(to) if to else []) or [None]])
+    hidden_roots = {root for name in unknown for root in named_areas[name]}
+    return [folder for folder in folders if not hidden_roots & {resolved(folder), *resolved(folder).parents}]
+
+
+def answer_shown_folders(to: str) -> int:
+    """Write the folders of stdin that `to` may be shown to stdout; the exit status. Nothing is written
+    before all are judged, and what failed is said by its kind alone: its text may name an area."""
+    try:
+        folders = [line for line in sys.stdin.buffer.read().decode("utf-8").split("\n") if line]
+        if not all(os.path.isabs(folder) for folder in folders):
+            raise ValueError("a folder that is not absolute")
+        shown = shown_folders(to, folders)
+    except (OSError, ValueError) as error:
+        print(f"peers: the folders could not be judged ({type(error).__name__})", file=sys.stderr)
+        return ticket_places.CANNOT_JUDGE
+    sys.stdout.buffer.write("".join(f"{folder}\n" for folder in shown).encode("utf-8"))
+    return 0
+
+
 def places(session: str | None) -> list[Path]:
     """Every folder a ticket sits in; with `session`, those whose boundaries it may read."""
     found = ticket_places.all_places(area_pairs(corpus_module().load_areas()))
@@ -550,6 +587,8 @@ def argument_parser() -> argparse.ArgumentParser:
     parser.add_argument("--covers-place", metavar="FOLDER", type=Path, help="exit 0 when the --to session may "
                         "read every boundary of this ticket folder, 1 when not")
     parser.add_argument("--places", action="store_true", help="print every folder tickets sit in")
+    parser.add_argument("--shown-folders", action="store_true", help="print those of the folders on stdin (one "
+                        "per line) that the --to session may be shown; an empty --to has read no area")
     return parser
 
 
@@ -574,6 +613,10 @@ def main() -> int:
         if not args.to:
             parser.error("--covers-place needs --to")
         return 0 if covers_place(args.to, args.covers_place, args.folder) else 1
+    if args.shown_folders:
+        if args.to is None:
+            parser.error("--shown-folders needs --to")
+        return answer_shown_folders(args.to)
     if args.to_place:
         if args.text is None:
             parser.error("--to-place needs --text")
