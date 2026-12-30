@@ -36,15 +36,15 @@ rewrite they stopped it one after another, for the same reason.
                   (GIT_SSH_COMMAND, GIT_SSH, GIT_EXEC_PATH, GIT_PROXY_COMMAND, *_PROXY, HOME) can
                   send a question for a name somewhere else. A remote that does not answer holds
                   nothing for this.
-                  The question is put once per ref of a rewrite, by `kin`, which writes what it
-                  found into a file (GUARD_DEST_KIN); every check of the push reads that file and
-                  none asks again: the document scan leaves out the lines the original commit adds
-                  too, the word scans (patch, messages, authors) and the identity check leave out
-                  the matched commits, and the patch and the history leave out the paths the
-                  original commit touches too. A push that only goes further asks the same way when a
-                  remote besides the destination is declared in the boundary (a history cut out and sent in
-                  pieces: `range` and `ranges` say so in a third line, `beside`), and otherwise only when a check refused it, and is then judged once
-                  more (`left` says what that leaves out).
+                  The question is put once per ref of a rewrite, by `kin`, which writes what it found into a
+                  file (GUARD_DEST_KIN); every check of the push reads that file and none asks again: the
+                  document scan leaves out the lines the original commit adds too, the word scans (patch,
+                  messages, authors) and the identity check leave out the matched commits, and the patch and
+                  the history leave out the paths the original commit touches too. A push that only goes
+                  further asks the same way when a remote besides the destination is declared in the boundary
+                  (a history cut out and sent in pieces: `range` and `ranges` say so in a third line,
+                  `beside`), and otherwise only when a check refused it, and is then judged once more (`left`
+                  says what that leaves out).
 
 pre-push fetches the destination once, for a rewrite only, and hands every check the folder
 `build` wrote. An empty folder argument means the destination is known to hold nothing more than
@@ -136,7 +136,8 @@ def text_id(text: str) -> str:
 def log_rows(fields: str, *revs: str, stdin: str | None = None) -> list[list[str]]:
     """One row per commit of `git log`, a column per git placeholder of `fields` (`%H`, `%B`, ...)."""
     names = fields.split()
-    out = git("log", "--date=raw", "--format=" + "".join(f"%x00{name}" for name in names) + "%x00", *revs, stdin=stdin).split("\0")
+    placeholders = "".join(f"%x00{name}" for name in names) + "%x00"
+    out = git("log", "--date=raw", f"--format={placeholders}", *revs, stdin=stdin).split("\0")
     width = len(names) + 1
     return [out[i:i + len(names)] for i in range(1, len(out) - len(names), width)]
 

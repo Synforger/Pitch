@@ -1272,3 +1272,25 @@ audit_blob() {
     [ "$status" -eq 1 ]
     [[ "${output}" == *"the word scan failed: nothing was judged"* ]]
 }
+
+@test "deep audit: a failed scan of names refuses, and is never written down as a known finding" {
+    mk_repo synforger
+    export STUB_SENTINEL=""
+    setup_gh_stub
+    mkdir -p "${BATS_TEST_TMPDIR}/bin"
+    # fails the scan that prints whole lines, the one a source known by the line is read with, and no other perl
+    printf '#!/bin/sh\nfor word in "$@"; do case "$word" in *"%s"*) exit 9 ;; esac; done\nexec "%s" "$@"\n' \
+        'chomp $n' "$(command -v perl)" > "${BATS_TEST_TMPDIR}/bin/perl"
+    chmod +x "${BATS_TEST_TMPDIR}/bin/perl"
+    local failed="branch names: 1 hit(s) = the word scan failed: nothing was judged"
+    local next="${BATS_TEST_TMPDIR}/known/next.known"
+    PATH="${BATS_TEST_TMPDIR}/bin:${PATH}"
+    for flag in "--record-known $(known_file)" "--known $(known_file)" "--next-known ${next}"; do
+        # shellcheck disable=SC2086 — a flag and its file
+        audit ${flag}
+        [ "$status" -eq 1 ] || { echo "${flag}: ${output}"; return 1; }
+        [[ "${output}" == *"${failed}"* ]] || { echo "${flag}: ${output}"; return 1; }
+    done
+    run grep -h 'the word scan failed' "$(known_file)" "${next}"
+    [ -z "${output}" ]
+}

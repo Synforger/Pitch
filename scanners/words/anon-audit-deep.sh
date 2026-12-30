@@ -294,17 +294,19 @@ for my $i (0 .. $#pids) {
 exit $failed;
 '
 
-# A scan that failed has judged nothing: it is counted as one hit (= 空の出力を clean と読まない)
+# A scan that failed has judged nothing: it prints this line, counted as one hit (= 空の出力を clean と読まない)
+SCAN_FAILED='the word scan failed: nothing was judged'
 scan_perl() {
     perl -CSD -MUnicode::Normalize -MEncode -e "${SCAN_PROGRAM}" "${SCAN_SHARE_LINES}" "${SCAN_PROCESSES}" 2>/dev/null | sort -u \
-        || printf 'the word scan failed: nothing was judged\n'
+        || printf '%s\n' "${SCAN_FAILED}"
 }
 
 # scan_lines — like scan_perl, but prints each matching line whole. Sources that cannot be cut
 # by time (names, metadata, releases) are known by the line, so a new branch or release that
 # carries a known word is still a new line.
 scan_lines() {
-    perl -CSD -MUnicode::Normalize -MEncode -ne 'BEGIN { my $pat = NFKC(decode_utf8($ENV{ANON_PATTERN})); $re = qr{(?i)$pat} } my $n = NFKC($_); chomp $n; if ($n =~ /$re/) { print "$n\n" }' 2>/dev/null | sort -u
+    perl -CSD -MUnicode::Normalize -MEncode -ne 'BEGIN { my $pat = NFKC(decode_utf8($ENV{ANON_PATTERN})); $re = qr{(?i)$pat} } my $n = NFKC($_); chomp $n; if ($n =~ /$re/) { print "$n\n" }' 2>/dev/null | sort -u \
+        || printf '%s\n' "${SCAN_FAILED}"
 }
 # scan_untimed — what a source without a time cut reports: whole lines once known findings are in play.
 scan_untimed() {
@@ -387,12 +389,13 @@ fi
 
 # known_filter <source> <hits> — the hits not accepted as known for that source. While
 # recording, every hit is written down as known instead, and none is left. Every hit also goes
-# into the next record.
+# into the next record. The line of a failed scan (SCAN_FAILED) is no finding: it is never written
+# down and never taken out.
 known_filter() {
     local label="$1" hits="$2" h
     if [ -n "${NEXT_TMP}" ]; then
         printf '%s\n' "${hits}" | while IFS= read -r h; do
-            [ -n "${h}" ] && printf 'hit %s\t%s\n' "${label}" "${h}" >> "${NEXT_TMP}"
+            [ -n "${h}" ] && [ "${h}" != "${SCAN_FAILED}" ] && printf 'hit %s\t%s\n' "${label}" "${h}" >> "${NEXT_TMP}"
         done
     fi
     if [ -z "${KNOWN}" ]; then
@@ -401,7 +404,9 @@ known_filter() {
     fi
     printf '%s\n' "${hits}" | while IFS= read -r h; do
         [ -n "${h}" ] || continue
-        if [ -n "${RECORD_TMP}" ]; then
+        if [ "${h}" = "${SCAN_FAILED}" ]; then
+            printf '%s\n' "${h}"
+        elif [ -n "${RECORD_TMP}" ]; then
             printf 'hit %s\t%s\n' "${label}" "${h}" >> "${RECORD_TMP}"
         elif ! grep -qxF "$(printf 'hit %s\t%s' "${label}" "${h}")" "${KNOWN}"; then
             printf '%s\n' "${h}"
