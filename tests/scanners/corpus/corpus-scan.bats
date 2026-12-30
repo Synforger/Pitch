@@ -669,6 +669,7 @@ fresh_document() {
 
 @test "corpus: a catch-up that outlasts the wait is said, and the scan goes on with the tables as they are" {
     fresh_document
+    export GUARD_CORPUS_MAX_DELTA=0
     export GUARD_CORPUS_CATCH_UP_WAIT=1
     hold_locks 60 build.lock catch-up.lock
     PATH="${STUB}:${PATH}" scan_last
@@ -678,11 +679,59 @@ fresh_document() {
 
 @test "corpus: a walk holding the lock is not waited for" {
     fresh_document
+    export GUARD_CORPUS_MAX_DELTA=0
     export GUARD_CORPUS_CATCH_UP_WAIT=600
     hold_locks 60 build.lock
     PATH="${STUB}:${PATH}" scan_last
     [ "$status" -eq 0 ] || { echo "${output}"; return 1; }
     [[ "$output" == *"still bringing the tables up to date"* ]]
+}
+
+# tables_bytes — the index and every table of the areas, as one digest: what a scan that has no lock leaves alone.
+tables_bytes() { (cd "$(prints_dir)" && find . -name '*.bin' -o -name '*.json' | sort | xargs shasum) | shasum; }
+
+@test "corpus: with the lock held, the scan reads a document just written itself and writes it to no table" {
+    fresh_document
+    export GUARD_CORPUS_CATCH_UP_WAIT=1
+    local before held
+    before="$(tables_bytes)"
+    # another catch-up (both locks) and a walk (the build lock alone)
+    for held in "build.lock catch-up.lock" "build.lock"; do
+        rm -f "${BATS_TEST_TMPDIR}/held"
+        # shellcheck disable=SC2086 — two lock names
+        hold_locks 60 ${held}
+        PATH="${STUB}:${PATH}" scan_last
+        [ "$status" -eq 1 ] || { echo "${held}: ${output}"; return 1; }
+        [[ "$output" != *"still bringing the tables up to date"* ]]
+        [ "$(tables_bytes)" = "${before}" ]
+        kill "${LOCK_PID}"
+    done
+}
+
+@test "corpus: with the lock held, past the documents or the time it may take, the scan judges with the tables and says so" {
+    fresh_document
+    export GUARD_CORPUS_CATCH_UP_WAIT=1
+    hold_locks 60 build.lock
+    GUARD_CORPUS_MAX_DELTA=0 PATH="${STUB}:${PATH}" scan_last
+    [ "$status" -eq 0 ] || { echo "${output}"; return 1; }
+    [[ "$output" == *"still bringing the tables up to date"* ]]
+    # no time is left beside what the judging keeps
+    GUARD_CORPUS_LOOKUP_ROOM=600 PATH="${STUB}:${PATH}" \
+        run python3 "${GUARD_ROOT}/scanners/corpus/corpus-scan.py" --range HEAD~1..HEAD --budget 60
+    [ "$status" -eq 0 ] || { echo "${output}"; return 1; }
+    [[ "$output" == *"still bringing the tables up to date"* ]]
+}
+
+@test "corpus: with the lock held, a document that cannot be read is said, and the ones beside it judge" {
+    fresh_document
+    export GUARD_CORPUS_CATCH_UP_WAIT=1
+    printf 'not a zip archive\n' > "${CLIENT}/received/broken.docx"
+    SPOTLIGHT_REPORTS="$(python3 -c 'import os,sys;print(os.path.realpath(sys.argv[1]))' "${CLIENT}/received/broken.docx")
+${SPOTLIGHT_REPORTS}"
+    hold_locks 60 build.lock
+    PATH="${STUB}:${PATH}" scan_last
+    [ "$status" -eq 1 ] || { echo "${output}"; return 1; }
+    [[ "$output" == *"still bringing the tables up to date"* ]] || { echo "${output}"; return 1; }
 }
 
 @test "corpus: a sentence taken out of a document is no longer the area's text once the change is seen" {

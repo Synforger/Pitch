@@ -943,7 +943,12 @@ goes on with the tables on disk when it is not done. Only one process at a
 time walks or writes the fingerprints; the rest use what is already on disk
 rather than wait or walk beside it, and every file is written whole (a
 temporary file, then renamed into place) so a reader never opens a half-written
-one. A document that could not be read is listed by `--status`, with why —
+one. A scan that cannot have the lock reads the documents changed since the last
+look itself and judges with them as well, writing no table; past `MAX_DELTA` of
+them, or past the time it has, it says so and judges with the tables as they are;
+it says so too where one of those documents cannot be read, and judges with the
+others.
+A document that could not be read is listed by `--status`, with why —
 timed out, its extractor is not installed, or its exit code — and `--summary`
 / `doctor.sh` show the same grouped by why, without naming any of them.
 
