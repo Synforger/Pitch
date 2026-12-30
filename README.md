@@ -2868,7 +2868,8 @@ session read (`scanners/destinations/send-scan.py`, which any other entry point 
   HTTPie (`http` / `https` / `xh`: request items and uploaded files),
   `websocat` / `wscat` (standard input and the message given to send),
   `aws s3` / `gcloud storage` / `gsutil` / `rclone` (local sources copied to
-  `s3:<bucket>`, `gs:<bucket>` or `rclone:<remote>`). `socat` and `sftp` to
+  `s3:<bucket>`, `gs:<bucket>` or `rclone:<remote>`, wherever the options stand and
+  with a place the line keeps in a variable written out). `socat` and `sftp` to
   another host are refused, since what they send is only known as they run.
   A folder on another machine joins an area with a `host:<host>:<path>` root
   on the area's line in `areas.txt` (`client host:build1:/srv/work/acme`; the

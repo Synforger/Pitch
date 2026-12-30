@@ -113,6 +113,7 @@ import apart_addresses  # noqa: E402
 import apple_events  # noqa: E402
 import calls  # noqa: E402
 from beside import Beside  # noqa: E402
+import bucket_copies  # noqa: E402
 import code_opens  # noqa: E402
 import code_options  # noqa: E402
 import code_writes  # noqa: E402
@@ -1834,57 +1835,60 @@ def http_sends(words: list[str], stdin, folder: CommandFolder, send_scan: Path, 
                  UNREAD_WHY if place == UNREAD and not unknown else unknown) for place in places]
 
 
-def bucket_sends(tool: str, words: list[str], stdin, folder: CommandFolder, send_scan: Path) -> list[Send]:
-    """aws s3 / gcloud storage / gsutil / rclone: local sources copied to a bucket or a remote. An rclone
-    write to an address given on the spot carries the word it goes to and the address too."""
-    verbs = {"cp", "mv", "sync", "rsync", "copy", "copyto", "move", "moveto", "rcat"}
-    rest = words[1:]
-    if tool == "aws":
-        if rest[:1] != ["s3"]:
-            return []
-        rest = rest[1:]
-    elif tool == "gcloud":
-        if rest[:1] != ["storage"]:
-            return []
-        rest = rest[1:]
-    if not rest or rest[0] not in verbs:
+def bucket_place(tool: str, word: str) -> str | None:
+    """The destination a path of a copy names (`s3:<bucket>`, `rclone:<remote>`), or None for one on this machine."""
+    if scheme := re.match(r"^(s3|gs)://([^/]+)", word):
+        return f"{scheme.group(1)}:{scheme.group(2)}"
+    if tool == "rclone" and ":" in word and not word.startswith(("/", ".", "~")):
+        return f"rclone:{word.split(':', 1)[0]}"
+    return None
+
+
+def bucket_sends(tool: str, words: list[str], stdin, folder: CommandFolder, send_scan: Path,
+                 values: dict[str, str]) -> list[Send]:
+    """aws s3 / gcloud storage / gsutil / rclone: local sources copied to a bucket or a remote (bucket_copies.py says
+    which word is which), a place the line keeps in a variable (`values`) written out. An rclone write to an address
+    given on the spot carries the word it goes to and the address too."""
+    def place(word: str) -> str | None:
+        return bucket_place(tool, destination_words.filled(word, values))
+
+    at = bucket_copies.verb_at(tool, words)
+    if at is None:
         return []
-    verb, after = rest[0], rest[1:]
+    fed, after = words[at] == "rcat", words[at + 1:]
     addresses: list[str] = []
     if tool == "rclone":
+        _, before = rclone_reads.flag_addresses(words[1:at])
         after, addresses = rclone_reads.flag_addresses(after)     # `--s3-endpoint <url>` is no path it copies
-    _, paths = split_options(after, set())
-    if addresses and len(paths) < (1 if verb == "rcat" else 2):
-        _, paths = split_options(rest[1:], set())   # the flag took no value: the word after it is a place
-    if not paths:
-        return []
-    target = paths[-1]
-    scheme = re.match(r"^(s3|gs)://([^/]+)", target)
-    if scheme:
-        dest = f"{scheme.group(1)}:{scheme.group(2)}"
-    elif tool == "rclone" and ":" in target and not target.startswith(("/", ".", "~")):
-        dest = f"rclone:{target.split(':', 1)[0]}"
-    else:
-        return []   # a download to this machine
-    where: list[str] = []
-    if tool == "rclone":
-        if not addresses and rclone_reads.stays_on_machine(target):
-            return []
-        if addresses or rclone_reads.names_place(target):
-            where = [target, *addresses]
-    if verb == "rcat":
-        text, unreadable, unknown = stdin_payload(stdin, folder, send_scan)
-        return [Send(dest, "\n".join(filter(None, [text, *where])), unreadable, unknown)]
-    texts, unreadable, unknown = [], [], None
-    local = [source for source in paths[:-1]
-             if not re.match(r"^(s3|gs)://", source) and not (tool == "rclone" and remote_host(source))]
-    for source in local:
-        t, files, why = local_payload(source, folder, send_scan)
-        texts.append(t)
-        unreadable += files
-        unknown = unknown or why
-    return [Send(dest, "\n".join([*texts, *where]), unreadable,
-                 EXPANDED_NAME if any(globs(p) for p in local) else unknown)]
+        addresses = before + addresses
+    given = bucket_copies.paths(after)
+    if addresses and len(given) < (1 if fed else 2):
+        given = bucket_copies.paths(words[at + 1:])   # the flag took no value: the word after it is a place
+    out = []
+    for target_at in bucket_copies.targets(given, lambda word: place(word) is not None, fed=fed):
+        target = destination_words.filled(given[target_at].word, values)
+        where: list[str] = []
+        if tool == "rclone":
+            if not addresses and rclone_reads.stays_on_machine(target):
+                continue
+            if addresses or rclone_reads.names_place(target):
+                where = [target, *addresses]
+        dest = place(given[target_at].word)
+        if fed:
+            text, unreadable, unknown = stdin_payload(stdin, folder, send_scan)
+            out.append(Send(dest, "\n".join(filter(None, [text, *where])), unreadable, unknown))
+            continue
+        texts, unreadable, unknown = [], [], None
+        local = [path.word for path in given[:target_at]
+                 if not re.match(r"^(s3|gs)://", path.word) and not (tool == "rclone" and remote_host(path.word))]
+        for source in local:
+            t, files, why = local_payload(source, folder, send_scan)
+            texts.append(t)
+            unreadable += files
+            unknown = unknown or why
+        out.append(Send(dest, "\n".join([*texts, *where]), unreadable,
+                        EXPANDED_NAME if any(globs(p) for p in local) else unknown))
+    return out
 
 
 def rclone_read_sends(words: list[str], values: dict[str, str], line: str = "") -> list[Send]:
@@ -2332,7 +2336,7 @@ def other_sends(command: str, cwd: str | CommandFolder, send_scan: Path, *, type
         elif tool in ("http", "https", "xh", "xhs"):
             out += http_sends(args, stdin, folder, send_scan, command)
         elif tool in ("aws", "gcloud", "gsutil", "rclone"):
-            out += bucket_sends(tool, words, stdin, folder, send_scan)
+            out += bucket_sends(tool, words, stdin, folder, send_scan, values)
             if tool == "rclone":
                 out += rclone_read_sends(words, values, command) + rclone_write_sends(words, values, command)
         elif tool == "socat":
