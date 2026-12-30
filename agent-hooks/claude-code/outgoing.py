@@ -1704,16 +1704,20 @@ def copy_sends(tool: str, words: list[str], folder: CommandFolder, send_scan: Pa
     paths = [destination_words.filled(path, values) for path in paths]
     if len(paths) < 2:
         return []
-    # rsync's own letters are not ssh's: its options for ssh are those of the remote shell it is handed
+    assignments = line_assignments(command, values)
+    # rsync's own letters are not ssh's: its options for ssh are those of its remote shell
     ssh_options = options
     if tool == "rsync":
         ssh_options = []
-        for shell in local_commands(tool, words):
+        # RSYNC_RSH names the remote shell only where no -e / --rsh does
+        shells = local_commands(tool, words) \
+            or [shell for name, _, shell in (one.partition("=") for one in assignments) if name == "RSYNC_RSH"]
+        for shell in shells:
             with contextlib.suppress(ValueError):
                 program, *handed = shell_words(shell) or [""]
                 if os.path.basename(program) == "ssh":
                     ssh_options += split_options(handed, valued_letters("ssh"))[0]
-    beside = gate_checks.carried_beside(ssh_options, line_assignments(command, values))
+    beside = gate_checks.carried_beside(ssh_options, assignments)
     unknown_machine = machine_unknown(paths[-1])
     if not unknown_machine and (host := remote_host(paths[-1])) is None:
         sources = dict.fromkeys(filter(None, map(remote_host, paths[:-1]))) if beside else ()
@@ -2503,9 +2507,11 @@ def other_sends(command: str, cwd: str | CommandFolder, send_scan: Path, *, type
         elif tool == "tmux":
             out += tmux_sends(args)
         elif tool == "sftp":
+            options, positional = split_options(args, valued_letters("scp"))
+            beside = "\n".join(gate_checks.carried_beside(options, line_assignments(command, values)))
             hosts = [m.group(1) if (m := BRACKETED_ADDRESS.match(p)) else p.rsplit("@", 1)[-1].split(":", 1)[0]
-                     for p in split_options(args, valued_letters("scp"))[1]]
-            out += [Send(f"host:{h}", "", [], "sftp takes its commands as it runs") for h in hosts[:1]]
+                     for p in positional]
+            out += [Send(f"host:{h}", beside, [], "sftp takes its commands as it runs") for h in hosts[:1]]
         elif tool == "osascript":
             out += osascript_sends(args, stdin, command, folder, send_scan)
         elif tool == "twine" or tool in HF_PROGRAMS:
