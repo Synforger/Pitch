@@ -3398,9 +3398,7 @@ code it runs does, are looked at last, for the time of the broad folders (`GUARD
 **Left outside.** A file told as `[place]` is listed (`left_outside.py`, under the marks folder, which no
 session writes). A listed file is not handed on to people, whatever it holds; the commit hooks ask
 `left_outside.py --check <path>...` (1 when one is listed); `pre-push` asks `left_outside.py --check-sent
-<rev>...` in every repository and refuses commits that touch a listed file, naming it (a merge commit for what
-differs from every parent; a range git cannot list is refused while anything is listed); and the entry guard
-asks `entry` and `own`
+<rev>...` in every repository (below); and the entry guard asks `entry` and `own`
 before another session reads it by name: by a reading tool, or by a command that names it (`cat`,
 `grep <word> <file>`, `cp`, code that opens it), inside a boundary or outside every one. A command that only asks
 about the file or lists it, one that only takes it away (`rm`, `trash`) and the guard's `left_outside.py` read
@@ -3412,10 +3410,22 @@ path held no file before (the list taken before the call, or a commit made earli
 lies in a call of theirs. Only its own may
 remove it; of any other the session is told to put back what it changed. It stays own while it holds what was
 listed; changed by another tab, it is nobody's own. A file moved or copied with its times keeps the creation
-time it had, so it is not the mover's to remove. The record goes when the file is removed, or is back to what git
-holds (tracked, clean, and not the listed content). A wrong entry is taken off by the guard's own tab:
+time it had, so it is not the mover's to remove. A file is no longer listed when it is removed, or is back to
+what git holds (tracked, clean, and none of the listed contents). A wrong entry is taken off by the guard's own tab:
 `left_outside.py --clear <path>`. The session's work folder, the agents' folders and the settings are
 never listed.
+
+**Not pushed.** With each listed content of a file in a repository, the record keeps the id git stores it
+under (`git hash-object`, the filters of the path applied) and the git folder all work trees of that repository
+share. Where that repository holds such a blob, staged or committed, a file removed or put back leaves its
+record asleep: it lists nothing for reading, committing or handing on, until the file holds a listed content
+again. `pre-push` refuses, in every repository, commits that hold a blob any record of that repository keeps,
+asleep or not and whichever work tree it was listed in, naming the listed path and the sent one; and commits
+that touch a listed file of the work tree it is run in (a merge commit for what differs from every parent).
+While anything is listed, a push whose commits git cannot list is refused. The empty blob stands for no
+content. An asleep record goes at a push once git holds none of its blobs (`git gc` after an amend) or the
+repository is gone, and by `--clear`. A content that was staged or changed again before the look that listed
+the file is not kept.
 
 What this look does not see:
 
