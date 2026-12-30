@@ -3316,7 +3316,7 @@ What each changed file is held to:
 | `place` | the session read inside a boundary, may not write there (the same judgement as before a write), and the file is in another boundary or in a repository that publishes outside every boundary. No word is needed |
 | `names` | a word of the list of an area that holds the file; in a repository outside every area, a word of the list that repository is committed with |
 | `copies` | text of a document of an area other than the one the file is in and those around it, as a file handed to people is compared. Compared only where the session has read something that would count |
-| `secret` | a key value found by the key scan (nothing is told where that scan is not installed with the guard), except in a `secrets/` folder, a `.env` file or a file git ignores |
+| `secret` | a key value found by the key scan (nothing is told where that scan is not installed with the guard), except in a `secrets/` folder, a `.env` file, a file git ignores, or a profile a Chromium browser made (`Default`, `Profile 1` and the like, right below a folder that holds `Local State` and `Last Version`): a new one already holds a dozen values that read as keys. What is committed or sent from there is scanned as ever |
 
 Whose a changed file is, where the guard did not hand over its own path as a destination (a file below a folder
 it handed over is judged so too), goes by when it changed and
