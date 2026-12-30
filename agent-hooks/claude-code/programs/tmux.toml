@@ -9,3 +9,10 @@ inside_pattern = "(?<![\\w-])(send-keys|send-prefix|paste-buffer|pasteb|pipe-pan
 
 [[sends]]
 key_names = ["C-c", "C-d", "C-m", "Enter", "Escape", "KPEnter", "Space", "Tab"]
+
+# A file of tmux commands the same line writes and `source-file` runs: its strings are command lines (heredoc_runs.py).
+[[code_file]]
+runs_written = true
+subcommands = ["source-file", "source"]
+operand = "all"
+read_as_text = "strings"

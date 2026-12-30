@@ -1472,7 +1472,13 @@ step earlier, before each tool call, from the same `areas.txt`:
   that holds a `/`, ends in an extension, or names something in the command's
   folder). A word quoted inside a longer string (`` "see `notes.md`" ``) is
   that string's text, and a media type (`application/json`, a header's value)
-  is a path only where a folder of its first name is there to hold a file. A heredoc fed to anything else is text, not commands.
+  is a path only where a folder of its first name is there to hold a file. A heredoc fed to anything else is text, not
+  commands, unless the line runs what it holds (`heredoc_runs.py`), and then it is read once more as the lines of a shell: what
+  the program prints goes, through any commands, groups and functions, into one that runs its input
+  (`cat <<E | grep -v x | bash`, `> >(bash)`, `| at now`, `| xargs sh -c`) or is handed to `eval`; it is kept in a
+  variable and the line runs a word it does not spell (`v=$(cat <<E …); eval "$v"`, `read -r cmd <<E …; $cmd`); or it
+  is written to a file a later command of the line runs (`make`, `npm run`, `crontab x`, `at -f x`,
+  `tmux source-file x`, `ssh host < x`, a git hook), whatever the file is named.
   Where its delimiter is unquoted and it holds a command substitution, a body that a `cat` writes into a `.md` or
   `.txt` file, on a line where nothing may run it, is text but for what each substitution runs; any other such body
   is read as lines of code. A path glued onto the
@@ -4246,6 +4252,9 @@ What the guard is for is in *What it watches*; these lie outside it.
 - While the guard cannot judge, `tabs send` and `tabs report` are refused too,
   so sessions cannot tell one another; what reaches the operator is a session's
   reply in its chat.
+- A heredoc's body is not followed through a numbered descriptor (`exec 3> >(bash)`, then `>&3`), through a pipe
+  into `docker exec`, to a program the line writes and then runs by its bare name (one found on `PATH`), or into
+  what `cmake` reads.
 - A hook whose process is killed from outside, or a machine with no `python3`
   on `PATH`, ends the hook without an answer, and the call runs.
 

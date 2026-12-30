@@ -1,0 +1,7 @@
+# at: runs the commands of a file or of its standard input at a later time
+names = ["at", "batch"]
+
+# A file the same line writes and `-f` names is run (heredoc_runs.py).
+[[code_file]]
+runs_written = true
+file_options = ["-f"]

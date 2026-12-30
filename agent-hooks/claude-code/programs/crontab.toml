@@ -1,0 +1,9 @@
+# crontab: installs the table of a user's timed commands, from a file or its standard input
+names = ["crontab"]
+
+# A table the same line writes and installs is run: its lines are read without their times (heredoc_runs.py).
+[[code_file]]
+runs_written = true
+operand = "all"
+options_with_value = ["-u"]
+read_as_text = "crontab"

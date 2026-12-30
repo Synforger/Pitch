@@ -8,26 +8,6 @@ load _internal/area-guard
 
 # --- the sessions an agent starts by hand --------------------------------------------
 
-# starts_refused <session> <command>... — each command is refused for starting a session, in the session's state.
-starts_refused() {
-    local session="$1" command
-    shift
-    for command in "$@"; do
-        bash_in "${PERSONAL}" "${command}" "${session}"
-        denied "does not start Claude Code" || { echo "not refused: ${command}"; return 1; }
-    done
-}
-
-# runs_free <session> <command>... — each command passes, in the session's state.
-runs_free() {
-    local session="$1" command
-    shift
-    for command in "$@"; do
-        bash_in "${PERSONAL}" "${command}" "${session}"
-        passed || { echo "refused: ${command}: ${output}"; return 1; }
-    done
-}
-
 @test "nested-claude: a session started with the environment or the settings changed is refused" {
     starts_refused s1 'claude -p "hello"' 'claude' \
         'CLAUDE_CONFIG_DIR=/tmp/x claude -p "hello"' \
