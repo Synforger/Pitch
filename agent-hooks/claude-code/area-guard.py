@@ -1391,6 +1391,18 @@ def program_words(words: list[str]) -> tuple[list[str], list[str], list[list[str
 MOVING = frozenset({"cd", "popd", "pushd"})
 
 
+def env_runs_elsewhere(words: list[str]) -> bool:
+    """Whether `env`, standing in front of the call's program, is given one folder to run it in (`env -C DIR cmd`,
+    `timeout 5 env --chdir=DIR cmd`): the program and the words handed to it then stand there and nowhere else. A
+    second folder, or an `env` that is a word of the program (`grep env -C 3`), narrows nothing."""
+    program, _, _ = program_words(words)
+    leading = words[:len(words) - len(program)]
+    envs = [at for at, word in enumerate(leading) if os.path.basename(word) == "env"]
+    if not program or len(envs) != 1:
+        return False
+    return sum(word.partition("=")[0] in chdir_options_of("env") for word in leading[envs[0] + 1:]) == 1
+
+
 def in_substitution_of(leading: list[str]) -> bool:
     """Whether the words that stand before a program open a `<( ... )` the program is inside of, taken as an
     option's value (`xargs -a <(cd a && ...)`): a `cd` there is the substitution's own, and the line stays."""
@@ -2474,10 +2486,12 @@ class Standing:
 
     def of_call(self, words: list[str], line: str | None = None) -> list[str]:
         """The folders one call of the command line stands in, the one the line stands in first: the folders its
-        options move it to (`env -C DIR`, `git -C DIR`; moved_by_options) stand beside it for that call only.
+        options move it to (`env -C DIR`, `git -C DIR`; moved_by_options) stand beside it for that call only, and
+        stand alone where `env` runs the program there (env_runs_elsewhere).
         The next call stands where the line does, as no `cd` was made. A folder spelled from a variable is
         read from `line` (the command line the reader holds), the one this was made with when none is given."""
-        return [self.here, *moved_by_options(words, self.here, self._line if line is None else line)]
+        moved = moved_by_options(words, self.here, self._line if line is None else line)
+        return moved if moved and env_runs_elsewhere(words) else [self.here, *moved]
 
     def open(self, carried: object = None) -> None:
         """A subshell opens: remember the place, and whatever else the reader keeps per subshell."""

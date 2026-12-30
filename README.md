@@ -1205,7 +1205,9 @@ step earlier, before each tool call, from the same `areas.txt`:
   word, so `cd $S/$d` in its body goes where each word says, unless the body names the variable in any way but
   `$d` / `${d}` (`read d`, `((d++))`), runs code the words do not show (`eval`, a function the line defines) or
   leaves a round early (`opened_loops.py`). A folder that
-  `grep --exclude-dir` keeps out of the walk is not read.
+  `grep --exclude-dir` keeps out of the walk is not read, and the word `--exclude-dir`,
+  `--exclude` or `--include` takes is no folder or pattern of the call, in a word of its own
+  as after `=`.
   `diff <(cd A && find .) <(cd B && find .)` lists under `A` and `B`: a `cd` inside `<( … )` is followed
   where every `<( … )` of the line is `cd <folder> && find …` (piped at most into commands that pass
   the names on) and `diff`, `comm` or `cmp` only compares them (`compared_listings.py`). Anywhere a
@@ -1665,7 +1667,9 @@ step earlier, before each tool call, from the same `areas.txt`:
   `pnpm dlx`, `yarn exec`, `mise exec`, `poetry run`, `pipx run`, `bundle exec`, `op run`, `npx`,
   `uvx`, `bunx`, `pnpx`), and the line `su -c` or `npm exec -c` hands on. `uv run x.py` stays `uv`
   running that file. What runs in a container (`docker exec`) is not read this way. `env -S '…'` is read as the words it splits, `script -c '…'` as the line it runs,
-  and `env -C DIR cmd` as `( cd DIR; cmd )`.
+  and `env -C DIR cmd` as `( cd DIR; cmd )`. For what it reads and writes too, the program `env`
+  runs in one folder stands there alone; a second folder, or an `env` that is a word of the
+  program, leaves the folder of the line standing beside it.
   Taking a repository's own `core.hooksPath` away (`--unset` in the repository's config) is not
   refused at all: it puts the repository back under the machine's hooks. The same unset in the
   global or system config, or in a file named with `--file`, is refused like any other change.
