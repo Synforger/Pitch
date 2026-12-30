@@ -198,3 +198,24 @@ print(*in_order(folders, {Path("/a"): Left(1.0, True), Path("/c"): Left(1.0, Fal
 PY
     [ "${output}" = "/c /d /b /a" ]
 }
+
+@test "handed folders: many changed files in many listed folders are looked at in time" {
+    # As a chmod of a tree leaves them: changed in the call, their content old. Each file is held to the folders it is
+    # in, not to every folder listed (200 of them took 10 s).
+    destinations 'file:~/org/*handout/* company'
+    python3 - "${H}/org" <<'PY'
+import os, sys
+from pathlib import Path
+for i in range(200):
+    folder = Path(sys.argv[1], f"many{i}", "handout")
+    folder.mkdir(parents=True)
+    for j in range(12):
+        (folder / f"{j}.md").touch()
+        os.utime(folder / f"{j}.md", (1e9, 1e9))
+PY
+    look
+    SECONDS=0
+    after
+    passed
+    [ "${SECONDS}" -lt 5 ]
+}

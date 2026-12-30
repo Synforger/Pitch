@@ -310,7 +310,7 @@ def handed_reasons(event: dict, began: Callable[[], float], notes: list[str]) ->
             changed_ns = (call_changes.change_ns if copies else call_changes.content_ns)(path.stat())
         except OSError:
             continue
-        asked_since = min([since, *(start for folder, start in starts.items() if folder in path.parents)])
+        asked_since = min([since, *(starts[folder] for folder in path.parents if folder in starts)])
         if not copies and path not in held and changed_ns / 1e9 < asked_since and not any(f in path.parents for f in late):
             continue
         if judged_before(path, changed_ns):
