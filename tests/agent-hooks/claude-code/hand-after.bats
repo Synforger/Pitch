@@ -5,6 +5,7 @@
 load ../../_internal/helpers
 load _internal/verdicts
 load _internal/hand-after
+load ../../_internal/secret-keys
 
 setup() { hand_setup; }
 
@@ -689,6 +690,55 @@ PY
     reported
     told_of "${ORG}/team/inner/named.txt" names
     [[ "${output}" != *"theirs.txt"* ]]
+}
+
+@test "hand-after: a file a check could not look through is named, and looked at once more after the next call" {
+    mk_key
+    bare="$(without_gitleaks)"
+    began
+    printf 'k = "%s"\n' "${FAKE_KEY}" > "${OUT}/a.txt"
+    PATH="${bare}" after toolu_1
+    [[ "${output}" == *"key values in files changed here could not be checked"*"${OUT}/a.txt"* ]] \
+        || { echo "${output}"; return 1; }
+    began
+    after toolu_2
+    reported
+    told_of "${OUT}/a.txt" secret:1
+    began
+    after toolu_3
+    passed
+}
+
+@test "hand-after: a file no check could look through twice is told again by name, and then no more" {
+    bare="$(without_gitleaks)"
+    began
+    printf 'x\n' > "${OUT}/b.txt"
+    PATH="${bare}" after toolu_1
+    [[ "${output}" == *"could not be checked"*"${OUT}/b.txt"* ]] || { echo "${output}"; return 1; }
+    began
+    PATH="${bare}" after toolu_2
+    [[ "${output}" == *"could not be checked again"*"${OUT}/b.txt"* ]] || { echo "${output}"; return 1; }
+    began
+    PATH="${bare}" after toolu_3
+    passed
+    began
+    after toolu_4
+    passed
+    # another file is told of as the first was: a check that failed before silences nothing
+    began
+    printf 'y\n' > "${OUT}/c.txt"
+    PATH="${bare}" after toolu_5
+    [[ "${output}" == *"could not be checked"*"${OUT}/c.txt"* ]] || { echo "${output}"; return 1; }
+    [[ "${output}" != *"${OUT}/b.txt"* ]]
+}
+
+@test "hand-after: of many files a check could not look through, eight are named and the rest counted" {
+    bare="$(without_gitleaks)"
+    began
+    for number in 0 1 2 3 4 5 6 7 8 9; do printf 'x\n' > "${OUT}/f${number}.txt"; done
+    PATH="${bare}" after toolu_1
+    [ "$(grep -o "${OUT}/f[0-9].txt" <<< "${output}" | wc -l | tr -d ' ')" -eq 8 ] || { echo "${output}"; return 1; }
+    [[ "${output}" == *"and 2 more"* ]]
 }
 
 @test "hand-after: a listed file is not handed on, whatever it holds" {

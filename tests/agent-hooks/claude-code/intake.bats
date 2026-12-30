@@ -419,6 +419,47 @@ shut() {
     denied "A box is shut"
 }
 
+@test "intake: the boxes of many folders are told from tables read once, with the answers one ask each would give" {
+    boxes '_not-own ~/org/handout/*' 'company ~/org/intake'
+    mkdir -p "${BOX}/one" "${BOX}/two" "${COMMON}/one" "${COMMON}/two"
+    run python3 - "${GUARD_ROOT}" "${BOX}/new.txt" "${BOX}/one/new.txt" "${BOX}/two/new.txt" \
+        "${COMMON}/one/new.txt" "${COMMON}/two/new.txt" <<'PY'
+import importlib.util
+import sys
+from pathlib import Path
+
+root, files = Path(sys.argv[1]), [Path(word) for word in sys.argv[2:]]
+sys.path[:0] = [str(root / "agent-hooks/claude-code"), str(root / "_common")]
+import hand_after
+import intake_boxes
+
+spec = importlib.util.spec_from_file_location("send_scan", root / "scanners/destinations/send-scan.py")
+send = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(send)
+one_by_one = [send.box_globs(send.file_name(path), "company") for path in files]
+read = {"intake": 0, "areas": 0, "destinations": 0}
+
+
+def counted(name, real):
+    def call(*words):
+        read[name] += 1
+        return real(*words)
+    return call
+
+
+intake_boxes.IntakeBoxes.load = counted("intake", intake_boxes.IntakeBoxes.load)
+send.area_places = counted("areas", send.area_places)
+send.rules = counted("destinations", send.rules)
+grouped = hand_after._Judge._by_box(send, {("company", ()): files})
+answers = {path: box for _, _, box, held in grouped for path in held}
+assert [answers[path] for path in files] == one_by_one, (answers, one_by_one)
+assert one_by_one[0] and one_by_one[0] == one_by_one[2] and one_by_one[3] is None, one_by_one
+print(read)
+PY
+    [ "${status}" -eq 0 ] || { echo "${output}"; return 1; }
+    [ "${output}" = "{'intake': 1, 'areas': 1, 'destinations': 1}" ] || { echo "${output}"; return 1; }
+}
+
 @test "intake: a line for a boundary areas.txt does not have changes nothing, and --settings names unused lines" {
     reads s1 "${A}/received/notes.md"
     boxes 'nosuch ~/org/intake'

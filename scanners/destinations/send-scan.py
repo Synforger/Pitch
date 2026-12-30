@@ -109,10 +109,12 @@ from __future__ import annotations
 
 import argparse
 import fnmatch
+import functools
 import importlib.util
 import os
 import re
 import sys
+from collections.abc import Callable
 from pathlib import Path
 from typing import NamedTuple
 
@@ -692,16 +694,27 @@ def box_globs(name: str, boundary: str) -> tuple[str, ...] | None:
     """Where the file `name` goes into an intake box of `boundary` that takes files (intake.txt), the globs of
     the documents that are nobody's own work; else None. None for a table that cannot be read too: nothing is
     left out of a comparison on its word."""
+    return box_reader()(name, boundary)
+
+
+def box_reader() -> Callable[[str, str], tuple[str, ...] | None]:
+    """`box_globs` for the asks of many files: intake.txt and the areas are read once, and the destination lines
+    once a box, not at every ask."""
     table = guard_places.setting("intake.txt")
     if not table.exists():
-        return None
+        return lambda name, boundary: None
     import intake_boxes
     try:
         boxes = intake_boxes.IntakeBoxes.load(table)
     except intake_boxes.IntakeBroken:
-        return None
-    takes = boxes.takes(Path(os.path.expanduser(name[len(FILE):])), boundary, area_places(), box_compared)
-    return tuple(boxes.not_own) if takes else None
+        return lambda name, boundary: None
+    places, compared = area_places(), functools.cache(box_compared)
+
+    def globs(name: str, boundary: str) -> tuple[str, ...] | None:
+        takes = boxes.takes(Path(os.path.expanduser(name[len(FILE):])), boundary, places, compared)
+        return tuple(boxes.not_own) if takes else None
+
+    return globs
 
 
 def unusable_boxes() -> list[str]:

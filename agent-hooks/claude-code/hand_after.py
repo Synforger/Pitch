@@ -38,6 +38,9 @@ no file was at it.
 
 The session is told once of each content of a file, with the path, the lines and the kinds, never a word, a text,
 a key or a boundary's name. Nothing is moved.
+
+A file one of the checks could not look through is named and looked at once more after the next call; one that
+cannot be looked through then either is named once more, and left until it changes.
 """
 
 from __future__ import annotations
@@ -73,6 +76,8 @@ SECRET_SCAN = HERE.parents[1] / "scanners/secrets/secret-scan.py"
 # The name this look's own stamp, carried files and cut-off records go by; no area is named so.
 LOOK = "hand"
 CARRIED = "*hand"
+# The name the files a check could not look through are kept by, for one more look.
+UNCHECKED = "*hand-unchecked"
 # How long the walk and the git calls of the folders the command stands in and the session works in may
 # take: they are read after every call that may write, so this is what a plain command pays at most.
 BROAD_LIMIT_S = float(os.environ.get("GUARD_HAND_BROAD_LIMIT_S", "0.2"))
@@ -334,6 +339,8 @@ class _Look:
         self.calls: _Calls | None = None
         # (place, whether the guard handed it over) of the session's calls that may still be running
         self.running_on: list[tuple[Path, bool]] = []
+        # files a check of the last look could not look through, unchanged since: this is their second and last look
+        self.retried: set[Path] = set()
 
     def run(self) -> tuple[list[str], list[str]]:
         places, marks = self._taken()
@@ -357,6 +364,7 @@ class _Look:
         findings, left = judge.findings(files, time.monotonic() + area_after.CHECK_LIMIT_S)
         area_marks.keep_unlooked(self.session, CARRIED, [(path, self.found[path].changed_ns) for path in files
                                                          if path in left])
+        self._keep_unchecked(judge, files, left)
         return self._told(judge, findings, left), self._notes(judge, files, left)
 
     def _taken(self) -> tuple[list[tuple[Path, bool, bool]], set[str]]:
@@ -427,11 +435,19 @@ class _Look:
             elif place.is_dir():
                 self._read_folder(place, whole=False, deadline=deadline)
         for path, kept_ns in area_marks.take_unlooked(self.session, CARRIED).items():
-            with contextlib.suppress(OSError):
-                if path not in self.found:
-                    self.found[path] = _Found(path.stat(), carried=True)
-                elif kept_ns is not None:
-                    self.found[path].carried = True
+            self._carry(path, kept_ns)
+        for path, kept_ns in area_marks.take_unlooked(self.session, UNCHECKED).items():
+            self._carry(path, kept_ns)
+            if path in self.found and self.found[path].changed_ns == kept_ns:
+                self.retried.add(path)
+
+    def _carry(self, path: Path, kept_ns: int | None) -> None:
+        """Take up a file an earlier look kept, which had the change time `kept_ns` then."""
+        with contextlib.suppress(OSError):
+            if path not in self.found:
+                self.found[path] = _Found(path.stat(), carried=True)
+            elif kept_ns is not None:
+                self.found[path].carried = True
 
     def _look_at(self, places: list[tuple[Path, bool, bool]], limit_s: float) -> None:
         """Look at places the guard named, for `limit_s` all together."""
@@ -612,6 +628,33 @@ class _Look:
             return None
         return when
 
+    def _keep_unchecked(self, judge: _Judge, files: list[Path], left: set[Path]) -> None:
+        """Keep for one more look the files a check could not look through for the first time, and those on their
+        second look that this one ran out of time for."""
+        failed = set().union(*judge.unchecked.values())
+        again = (failed - self.retried) | ((self.retried & left) - failed)
+        area_marks.keep_unlooked(self.session, UNCHECKED, [(path, self.found[path].changed_ns) for path in files
+                                                           if path in again])
+
+    def _unchecked_notes(self, judge: _Judge, files: list[Path]) -> list[str]:
+        """What a check could not look through, with the files by name: told on the first look and on the second,
+        each once of a content."""
+        parts = []
+        for what, failed in sorted(judge.unchecked.items()):
+            for second, said in ((False, "could not be checked, so these are not known to be clean, and are looked "
+                                         "at once more after the next call:"),
+                                 (True, "could not be checked again, so these are not known to be clean, and are "
+                                        "not looked at again until they change:")):
+                tag = f"unchecked{' again' if second else ''}: {what}"
+                paths = [path for path in files if path in failed and (path in self.retried) == second
+                         and _new_to_tell(self.session, path, {tag}, keep=True)]
+                if paths:
+                    more = [f"... and {len(paths) - area_after.SHOWN_FILES} more"] \
+                        if len(paths) > area_after.SHOWN_FILES else []
+                    parts.append(f"{what} {said}"
+                                 + "".join(f"\n  {line}" for line in [*paths[:area_after.SHOWN_FILES], *more]))
+        return parts
+
     def _notes(self, judge: _Judge, files: list[Path], left: set[Path]) -> list[str]:
         """What was not looked at: the files a look ran out of time for (the next call looks at them), and
         the folders too large to walk, each told once."""
@@ -631,9 +674,7 @@ class _Look:
                 area_marks.remember_cut_off(self.session, key)
                 parts.append(f"looking for what changed under {folder} was cut off; files changed there may not "
                              f"have been seen.")
-        if judge.unchecked:
-            parts += [f"{what} could not be checked" for what in sorted(judge.unchecked)
-                      if _new_to_tell(self.session, Path(what), {what}, keep=True)]
+        parts += self._unchecked_notes(judge, files)
         return ["hand-after: " + "\n".join(parts)] if parts else []
 
 
@@ -797,7 +838,8 @@ class _Judge:
             root for name, root in areas if name not in reach and name not in (guard.EXEMPT, guard.NO_AREA)]
         self.work = guard.work_folder()
         self.settings = resolved(guard_places.settings_folder())
-        self.unchecked: set[str] = set()
+        # what a check could not look at -> the files it was given then
+        self.unchecked: dict[str, set[Path]] = {}
         self.unread: set[Path] = set()
         # files another session's call may have written as well as one of this session's
         self.ambiguous: set[Path] = set()
@@ -980,7 +1022,7 @@ class _Judge:
                         found.setdefault(path, {}).setdefault("names", [])
                 nothing = r.returncode == 2 and area_after.NOTHING_SCANNED in r.stderr
                 if r.returncode == 2 and not nothing:
-                    self.unchecked.add("the words of files changed here")
+                    self.unchecked.setdefault("the words of files changed here", set()).update(batch)
         return left
 
     def _secrets(self, files: list[Path], found: dict, deadline: float) -> set[Path]:
@@ -999,7 +1041,7 @@ class _Judge:
                 left |= set(batch)
                 continue
             if r.returncode == 2:
-                self.unchecked.add("key values in files changed here")
+                self.unchecked.setdefault("key values in files changed here", set()).update(batch)
             named = {str(path): path for path in batch}
             for line in r.stdout.splitlines() if r.returncode == 1 else []:
                 if (path := area_after.named_by(line, named)) is not None:
@@ -1015,10 +1057,11 @@ class _Judge:
         lies. The folder a file is in, its links followed, decides the box, so each such folder is asked about once."""
         apart: dict[tuple, list[Path]] = {}
         boxes: dict[tuple[str, Path], tuple[str, ...] | None] = {}
+        box_of = send.box_reader()
         for (target, taken), files in groups.items():
             for path in files:
                 if (at := (target, resolved(path).parent)) not in boxes:
-                    boxes[at] = send.box_globs(send.file_name(path), target)
+                    boxes[at] = box_of(send.file_name(path), target)
                 apart.setdefault((target, taken, boxes[at]), []).append(path)
         return [(*key, files) for key, files in apart.items()]
 
@@ -1052,7 +1095,7 @@ class _Judge:
                 if time.monotonic() >= deadline:
                     left |= set(held)
                 else:
-                    self.unchecked.add("copies of documents in files changed here")
+                    self.unchecked.setdefault("copies of documents in files changed here", set()).update(held)
             elif status == 1:
                 for part in why.split("; "):
                     if m := HANDED_LINE.match(part):
