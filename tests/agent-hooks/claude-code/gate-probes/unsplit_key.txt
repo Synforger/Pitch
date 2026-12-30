@@ -25,5 +25,4 @@ hold echo "see <<X"; gh auth login
 # to a shell by a here-string, a pipe or <( )
 hold bash <<< "gh auth login"
 hold echo "gh auth login" | bash
-# Passes, though a shell runs it: the script a shell takes from <( ) is not read. An older gap.
-pass bash <(echo "gh auth login")
+hold bash <(echo "gh auth login")
