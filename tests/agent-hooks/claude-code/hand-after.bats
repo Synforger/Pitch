@@ -85,6 +85,43 @@ setup() { hand_setup; }
     [[ "${output}" != *"seventeen"* ]]
 }
 
+# intake_box — the company keeps an intake box, and the client a page it made itself.
+intake_box() {
+    BOX="${ORG}/intake"
+    PAGE="the harbour crane waits for the green signal before noon"
+    mkdir -p "${BOX}" "${ACME}/made"
+    printf '%s\n' "${PAGE}" > "${ACME}/made/page.md"
+    printf '%s\n' 'file:~/org/intake/* @here copies' '* outside' > "${GUARD_CONFIG_DIR}/destinations.txt"
+    printf '%s\n' 'company ~/org/intake' '_not-own received/*' > "${GUARD_CONFIG_DIR}/intake.txt"
+}
+
+@test "hand-after: copies: a file put into an intake box is not compared with itself where it already lies" {
+    intake_box
+    read_in "${ACME}/received/notes.md"
+    began
+    cp "${ACME}/made/page.md" "${BOX}/page.md"
+    expects toolu_1 "[[\"${BOX}/page.md\", false]]" "acme company"
+    after
+    passed
+}
+
+@test "hand-after: copies: in an intake box, another document's text and one nobody made is told, and beside it a copy is" {
+    intake_box
+    read_in "${ACME}/received/notes.md"
+    began
+    printf '%s\n%s\n' "${PAGE}" "${CLIENT_TEXT}" > "${BOX}/mixed.md"
+    cp "${ACME}/received/notes.md" "${BOX}/got.md"
+    cp "${ACME}/made/page.md" "${BOX}/page.md"
+    cp "${ACME}/made/page.md" "${ORG}/team/page.md"
+    expects toolu_1 "[[\"${BOX}\", true], [\"${ORG}/team/page.md\", false]]" "acme company"
+    after
+    reported
+    told_of "${BOX}/mixed.md" copies
+    told_of "${BOX}/got.md" copies:1
+    told_of "${ORG}/team/page.md" copies:1
+    [[ "$(jq -r .reason <<< "${output}")" != *"] ${BOX}/page.md"* ]]
+}
+
 # key_scan_stand_in — the check after a call runs from a copy of the guard whose key scan finds a made-up key.
 key_scan_stand_in() {
     mkdir -p "${BATS_TEST_TMPDIR}/guard"

@@ -114,8 +114,9 @@ LEFT_RUNNING = re.compile(r"""(?<![&>|<\\])&(?=\s|$|[;)}"'])|(?:^|[;&|\n(])\s*(?
 # How many places of such calls a session keeps, the newest.
 RUNNING_ON_KEPT = 64
 CHANGE_OF_FOLDER = re.compile(r"""(?:(?:^|[;&|\n(])\s*(?:cd|pushd)|\bgit\s+-C)\s+("[^"]*"|'[^']*'|[^\s;&|)<>]+)""")
-# A line of judge_handed's refusal, for the files it is given under the names `#<number>`.
-HANDED_LINE = re.compile(r"not sent to #(\d+): it carries (.*), on line ([\d, ]+)(?: and \d+ more)?$")
+# A line of judge_handed's refusal, for the files it is given under the names `#<number>`. The last one may end with
+# where the file belongs (send-scan.py `wrong_place_hint`).
+HANDED_LINE = re.compile(r"not sent to #(\d+): it carries (.*), on line ([\d, ]+)(?: and \d+ more)?(?: -- .*)?$")
 SHOWN_LINES = 5
 KINDS = ("place", "names", "copies", "secret")
 
@@ -1007,13 +1008,27 @@ class _Judge:
                     lines.extend([int(number)] if number.isdigit() else [])
         return left
 
+    @staticmethod
+    def _by_box(send, groups: dict) -> list[tuple[str, tuple[str, ...], tuple[str, ...] | None, list[Path]]]:
+        """The groups of `_copies`, those that go into an intake box apart: (the area, the areas its line takes, what
+        judge_handed is told of the box, the files). A file in a box is not compared with itself where it already
+        lies. The folder a file is in decides the box, so each folder is asked about once."""
+        apart: dict[tuple, list[Path]] = {}
+        boxes: dict[tuple[str, Path], tuple[str, ...] | None] = {}
+        for (target, taken), files in groups.items():
+            for path in files:
+                if (at := (target, path.parent)) not in boxes:
+                    boxes[at] = send.box_globs(send.file_name(path), target)
+                apart.setdefault((target, taken, boxes[at]), []).append(path)
+        return [(*key, files) for key, files in apart.items()]
+
     def _copies(self, groups: dict, found: dict, deadline: float) -> set[Path]:
         left: set[Path] = set()
         if not groups:
             return left
         outgoing = self.guard.outgoing_module()
         send = outgoing.send_scan_module(SEND_SCAN)
-        for (target, taken), files in groups.items():
+        for target, taken, not_own, files in self._by_box(send, groups):
             members, held = [], []
             for path in files:
                 if "names" in found.get(path, {}):
@@ -1032,7 +1047,7 @@ class _Judge:
                 left |= set(held)
                 continue
             send.DOCUMENT_SCAN_SECONDS = max(1, round(remaining))
-            status, why = send.judge_handed(target, taken, members, None)
+            status, why = send.judge_handed(target, taken, members, not_own)
             if status == 2:
                 if time.monotonic() >= deadline:
                     left |= set(held)
