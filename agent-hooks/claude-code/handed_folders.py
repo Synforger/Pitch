@@ -63,7 +63,8 @@ PATH_ENDS = r"\s'\"`=:;|&<>(),"
 
 @dataclass
 class Kept:
-    """The list as the last look left it."""
+    """The list as the looks and the calls left it. Until a first look has finished it holds what calls named, with
+    `began` and `took` 0, and is looked for as no list is."""
 
     patterns: list[str]
     began: float = 0.0          # when that look began
@@ -83,7 +84,7 @@ class Kept:
     def save_look(self, found: list[str], before: Kept | None) -> None:
         """List the folders a look found, `before` being the list it began with, and keep this list."""
         read = before.folders if before else {}
-        since = before.began if before else None
+        since = before.began or None if before else None        # None too when no look had finished before
         self.folders = {folder: read.get(folder, since) for folder in found}
         try:
             KEPT.parent.mkdir(parents=True, exist_ok=True)
@@ -149,11 +150,11 @@ def places(patterns: list[str], event: dict, name_of: Callable[[Path], str],
         _ask()
     if kept is None or _is_due(kept):
         _look_apart()
-    if kept is not None:
-        found |= {Path(folder): since for folder, since in kept.folders.items() if os.path.isdir(folder)}
-        told_late = any(since is not None for since in kept.folders.values())
-        if told_late or not set(map(str, named)) <= set(kept.folders):
-            kept.save_call([str(folder) for folder in named])
+    kept = kept or Kept(wide)       # before the first look is done, what calls name is all there is to list
+    found |= {Path(folder): since for folder, since in kept.folders.items() if os.path.isdir(folder)}
+    told_late = any(since is not None for since in kept.folders.values())
+    if told_late or not set(map(str, named)) <= set(kept.folders):
+        kept.save_call([str(folder) for folder in named])
     wanted = _matcher(wide)
     for folder in [*named, *(folder for folder in left if folder.is_dir() and wanted(name_of(folder)))]:
         found.setdefault(folder, None)

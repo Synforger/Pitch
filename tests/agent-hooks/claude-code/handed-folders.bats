@@ -101,6 +101,39 @@ after_command() {
         $'clients/acme/handout\nclients/beta/handout\nhandout\nlate/handout' ]
 }
 
+@test "handed folders: a folder a call names before the first look is done is walked after a call that does not name it" {
+    # a look is marked as running, so none finishes
+    mkdir -p "${AREA_GUARD_STATE}/handed" "${BETA}/new/handout"
+    touch "${AREA_GUARD_STATE}/handed/folders.running"
+    printf '%s\n' "${ACME_TEXT}" > "${BETA}/handout/old.md"
+    after_command "ls new/handout"
+    passed
+    printf '%s\n' "${ACME_TEXT}" > "${BETA}/new/handout/a.md"
+    after
+    reported
+    [[ "${output}" == *"new/handout/a.md"* ]]
+    # no look has finished, so a call starts one; it keeps the folder, and tells nothing of what was there before it
+    sleep 2
+    rm "${AREA_GUARD_STATE}/handed/folders.running"
+    after
+    local n
+    for n in $(seq 1 50); do [ "$(jq '.began > 0' "${LIST}")" = true ] && break; sleep 0.1; done
+    [ "$(jq '.folders | length' "${LIST}")" -eq 4 ]
+    GUARD_CALL_SLACK_S=0 after 10
+    passed
+}
+
+@test "handed folders: a folder a call names goes beside the list a first look wrote while the call was checked" {
+    mkdir -p "${AREA_GUARD_STATE}/handed" "${BETA}/.kept/handout"      # no look walks into a hidden folder
+    touch "${AREA_GUARD_STATE}/handed/folders.running"
+    keep_start s1
+    meanwhile handed handed_folders._named \
+        "python3 '${GUARD_ROOT}/agent-hooks/claude-code/handed_folders.py'" "$(ran s1 1000 "ls ${BETA}/.kept/handout")"
+    passed
+    [ "$(jq '.began > 0' "${LIST}")" = true ]
+    [ "$(jq '.folders | length' "${LIST}")" -eq 4 ]
+}
+
 @test "handed folders: a new folder a call names is told at once, and stays on the list" {
     look
     local name
