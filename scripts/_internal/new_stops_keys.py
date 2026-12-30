@@ -3,15 +3,17 @@
 Used by `new_stops.py`. A kept judgement is read again only under the same hash, which takes in: the version's commit,
 the settings, word lists and tiers' boundary.txt files of the machine, the settings `--after-settings` lays over them
 (for the version after alone, so that a changed version after reads the judgements of the version before again), the
-variables the guard is pointed by, the interpreter, the count's own files that shape a judgement, and what is replayed
-of the conversation. The other files the guard looks at and the tables it makes of private documents are in no hash:
-the first cannot be listed, and the second are written again while a count runs.
+variables the guard is pointed by, the interpreter, the count's own files that shape a judgement, what is replayed
+of the conversation, and the scripts its commands name. The other files the guard looks at (a script a script runs
+among them) and the tables it makes of private documents are in no hash: the first cannot be listed, and the second are
+written again while a count runs.
 """
 from __future__ import annotations
 
 import hashlib
 import json
 import os
+import re
 import sys
 from collections.abc import Iterable, Iterator
 from pathlib import Path
@@ -35,6 +37,10 @@ VARIABLE_PREFIXES = ("GUARD_", "ANON_", "AREA_GUARD_")
 VARIABLES = ("AGENT_PLATFORM_ROOT", "CLAUDE_CONFIG_DIR", "HOME", "XDG_CONFIG_HOME")
 #: The variables that name a word list by its own path.
 WORD_LIST_VARIABLES = ("ANON_TRUTH_PATH", "ANON_WORDS_FILE")
+#: A word of a command that names a script, as far as it is spelled out: the guard reads what such a file holds.
+SCRIPT_WORD = re.compile(r"[^\s'\"`;|&<>()$=]+\.(?:sh|bash|zsh|py|js|mjs|cjs|ts|rb|pl)(?![\w.])")
+#: The folders a command changes to, as far as they are spelled out.
+CHANGED_FOLDER = re.compile(r"\b(?:cd|pushd)\s+['\"]?([^\s'\"`;|&<>()$]+)")
 
 
 class Keys(NamedTuple):
@@ -113,10 +119,19 @@ def variables() -> dict[str, str]:
             if (name in VARIABLES or name.startswith(VARIABLE_PREFIXES))}
 
 
+def named_scripts(command: str, folder: str) -> set[Path]:
+    """The script files a command names, each looked for from the folder of the call and from those it changes to."""
+    folders = [folder, *(os.path.join(folder, os.path.expanduser(word)) for word in CHANGED_FOLDER.findall(command))]
+    return {path for word in SCRIPT_WORD.findall(command) for start in folders
+            if (path := Path(start, os.path.expanduser(word))).is_file()}
+
+
 def conversation_digest(conversation: new_stops_replay.Conversation) -> str:
-    """The hash of what is replayed of a conversation."""
-    return digest_of([conversation.work_folder,
-                      [[call.tool, call.arguments, new_stops_replay.folder_of(call)] for call in conversation.calls]])
+    """The hash of what is replayed of a conversation, and of the scripts its commands name as they are now."""
+    calls = [[call.tool, call.arguments, new_stops_replay.folder_of(call)] for call in conversation.calls]
+    scripts = set().union(*(named_scripts(command, folder) for _, arguments, folder in calls
+                            if isinstance(command := arguments.get("command"), str)))
+    return digest_of([conversation.work_folder, calls, [(str(path), file_digest(path)) for path in sorted(scripts)]])
 
 
 def keys_of(commits: tuple[str, str], conversations: list[new_stops_replay.Conversation],
