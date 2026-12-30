@@ -7,9 +7,11 @@
 GUARD_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 
 # What the session running the tests was handed (the folder its launcher works in, the
-# destination a push of it fetched, the platform root it runs under, the tab it is and whether that
-# is a child) is not the fixtures': a test sets them itself.
-unset GUARD_WORK_FOLDER GUARD_DEST_KNOWN AGENT_PLATFORM_ROOT PWA_SID AGENT_CHILD
+# destination a push of it fetched, the platform root it runs under, the tab it is, whether that
+# is a child, and the functions of the send gate a line that started the tests may have put in
+# every bash) is not the fixtures': a test sets them itself.
+unset GUARD_WORK_FOLDER GUARD_DEST_KNOWN AGENT_PLATFORM_ROOT PWA_SID AGENT_CHILD BASH_ENV
+unset -f ssh scp rsync sftp 2> /dev/null || true
 
 # The fixture remotes are GitHub addresses no test can reach. A push that rewrites history, or
 # carries an author unknown here, fetches its destination; over ssh that waits on GitHub and can

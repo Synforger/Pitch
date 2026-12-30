@@ -9437,7 +9437,8 @@ PLAIN_WORD = re.compile(r"[\w@%+=:,./-]+", re.ASCII)
 RUNS_SEND_GATE = re.compile(r"(?:^|[\s;&|(])(?:\S*python[\d.]*\s+(?:-\S+\s+)*)?[\"']?[^\s\"';&|]*send_gate\.py[\"']?\s+[^\s;&|]*send-gate/")
 
 
-def put_behind_gate(arguments: dict, session: str, call: str | None, *, scripts: bool, input_unread: bool) -> None:
+def put_behind_gate(arguments: dict, session: str, call: str | None, *, scripts: bool, input_unread: bool,
+                    caught: bool = False) -> None:
     """Let a command run with the send gate ahead of each send whose words are only known then (send_gate.py), and
     of each script that makes one."""
     import gate_after
@@ -9447,13 +9448,23 @@ def put_behind_gate(arguments: dict, session: str, call: str | None, *, scripts:
         ticket = send_tickets.leave(session)
         gate_after.leave(session, call, ticket)
         ahead = (sys.executable, "-I", str(SEND_GATE), str(ticket))
+        functions = send_tickets.functions(ticket, [*ahead, gated_words.CAUGHT], keeps=False) if caught else None
     except OSError as error:
-        ahead, why = (), f" ({type(error).__name__})"
+        ahead, functions, why = (), None, f" ({type(error).__name__})"
     else:
         why = ""
     unread = (gated_words.INPUT_UNREAD,) if input_unread else ()
-    line = gated_words.placed(arguments["command"], ahead, scripts=scripts, unread=unread) \
-        if ahead and all(map(PLAIN_WORD.fullmatch, ahead)) else None
+    if not (ahead and all(map(PLAIN_WORD.fullmatch, ahead))):
+        line = None
+    elif caught:
+        line = f". {functions}; export BASH_ENV={functions}; {arguments['command']}"
+    else:
+        line = gated_words.placed(arguments["command"], ahead, scripts=scripts, unread=unread)
+    if line is None and caught:
+        deny(f"outgoing: not run: this line names ssh, scp or rsync and hands code on to another shell, so the functions "
+             f"of the send gate go at its head, and the guard could not put them there{why}. Nothing of the line ran. "
+             f"Tell the guard's tab with the command")
+        return
     if line is None:
         deny(f"outgoing: not sent: what goes is only known when the command runs, and the send gate cannot be put "
              f"into it here{why}. Write the values out in the command")
@@ -9851,8 +9862,7 @@ def main() -> int:
             session_state.add(STATE, session, tabs=opened)
     if not areas:
         if gated:
-            put_behind_gate(given, session, event.get("tool_use_id"), scripts=gated[0].scripts,
-                            input_unread=gated[0].input_unread)
+            put_behind_gate(given, session, event.get("tool_use_id"), **gated[0]._asdict())
         expect_after(set())
         return 0
     touched: list[Path] = []
@@ -10033,8 +10043,7 @@ def main() -> int:
     if narrowed:
         replace_input(narrowed.arguments)
     if gated:
-        put_behind_gate(given, session, event.get("tool_use_id"), scripts=gated[0].scripts,
-                        input_unread=gated[0].input_unread)
+        put_behind_gate(given, session, event.get("tool_use_id"), **gated[0]._asdict())
     expect_after(marks | new)
     return 0
 

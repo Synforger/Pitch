@@ -2708,6 +2708,7 @@ class Gated(NamedTuple):
 
     scripts: bool
     input_unread: bool = False
+    caught: bool = False        # nothing is put into the line: its shell is given the functions of the programs
 
 
 class Untold(str):
@@ -2950,12 +2951,22 @@ def check(tool: str, args: dict, cwd: str, send_scan: Path,
                 untold = untold or said
     if tool != "Bash" or gated is None:
         return None
+    def catch() -> None:
+        """Give a line that passes with no gate in it the functions, where it may send from code it hands on."""
+        line = args.get("command", "")
+        import send_tickets   # loaded only for a line that may be given the functions
+        inherited = os.environ.get("BASH_ENV")
+        if gated_words.catchable(line) and not (inherited and not send_tickets.own_functions(inherited)) \
+                and not any(map(ordered_there, going)) \
+                and not (PRINTS_A_SECRET.search(line) or gated_words.hides_text(line)):
+            gated.append(Gated(False, caught=True))
+
     if not (untold or unread):
         # Judged by what the line reads as. A copy on this machine is no send, and an order is spent by now: the gate
         # would ask for another.
         if any(map(ordered_there, going)) \
                 or not (wanted or going and gated_words.filled_in(args.get("command", ""))):
-            return None
+            return catch()
 
     def stopped(send: Send) -> bool:
         why = refusal(send)
@@ -2990,7 +3001,7 @@ def check(tool: str, args: dict, cwd: str, send_scan: Path,
         if not any(stopped(send) for send in every_send({**args, "command": left}, "placed" if scripts else "")):
             gated.append(Gated(scripts, bool(leaving)))
             return None
-    return untold
+    return untold or catch()
 
 
 # What handed_gate.HandedGate reads a file with, handed to placed_copies.py, which this file calls and

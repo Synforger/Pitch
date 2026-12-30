@@ -45,6 +45,13 @@ def leave(session: str) -> Path:
     return path
 
 
+def own_functions(path: str, folder: Path | None = None) -> bool:
+    """Whether `path` is a file of functions written here, as a line under one of them hands it on in BASH_ENV."""
+    held = Path(path)
+    return held.parent == (folder or guard_places.marks_folder().absolute() / FOLDER) \
+        and held.suffix == ".bash" and bool(NAME.fullmatch(held.stem))
+
+
 def read(path: Path) -> Ticket | None:
     """The ticket kept at `path`; None when there is none, or it is too old for a call that still runs."""
     if path.parent.name != FOLDER or not NAME.fullmatch(path.name):
@@ -57,13 +64,14 @@ def read(path: Path) -> Ticket | None:
         return None
 
 
-def functions(note: Path, gate: list[str]) -> Path:
+def functions(note: Path, gate: list[str], *, keeps: bool = True) -> Path:
     """The file beside the ticket at `note` that gives a bash a function for each gated program, which runs `gate`."""
     import shlex
     path = note.with_suffix(".bash")
     ahead = shlex.join(gate)
     lines = [f'{tool}() {{ {ahead} {tool} "$@"; }}' for tool in sorted(GATED)]
     written = path.with_name(f"{path.name}.{os.getpid()}")
-    written.write_text("\n".join([*lines, f"readonly -f {' '.join(sorted(GATED))}", ""]), encoding="utf-8")
+    held = [f"readonly -f {' '.join(sorted(GATED))}"] if keeps else []
+    written.write_text("\n".join([*lines, *held, ""]), encoding="utf-8")
     os.replace(written, path)
     return path
