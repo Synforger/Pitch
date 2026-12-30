@@ -2687,13 +2687,13 @@ def check(tool: str, args: dict, cwd: str, send_scan: Path,
             return True
 
     untold = None
-    unread = False
+    unread: dict[str, str] = {}      # what would be said of each place no line names that is sent what cannot be told
     going = every_send(args, behind)
     for send in going:
         if why := refusal(send):
             said = why + (f"\n  ({send.because})" if send.because else "")
             if isinstance(why, GoesUntold):
-                unread = True
+                unread[send.dest] = said
             elif gated is None or tool != "Bash" or not isinstance(why, Untold):
                 return said
             else:
@@ -2712,8 +2712,17 @@ def check(tool: str, args: dict, cwd: str, send_scan: Path,
 
     # What is left once each gated program is another one is judged as it stands.
     command = args.get("command", "")
-    if PRINTS_A_SECRET.search(command):
-        return untold
+
+    def kept_back() -> str | None:
+        """Why what `ssh`, `scp` or `rsync` hands to a machine no line names does not go, in a line the gate is not put
+        into. A call of a service in the same line (`curl` with a token of its own) goes on as it did."""
+        words = gated_words.handed(command)
+        why = next((said for dest, said in unread.items() if any(dest.partition(":")[2] in word for word in words)), None)
+        return why and (f"{why}, and this line prints a key or writes a text in another form (`base64`), so what goes cannot "
+                        f"be scanned. Make what is to go in a call of its own, as a file, and send that file in the next")
+
+    if PRINTS_A_SECRET.search(command) or gated_words.hides_text(command):
+        return untold or kept_back()
     for scripts in (False, True):
         left = gated_words.placed(command, (NOT_A_SENDER,), scripts=scripts)
         if left is None:

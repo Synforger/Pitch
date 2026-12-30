@@ -3095,7 +3095,10 @@ session read (`scanners/destinations/send-scan.py`, which any other entry point 
   outside every area, and only a hit refuses it: a copy of a boundary's
   document, one of its identifier shapes, or a word of the word list. What
   cannot be told or read passes there (a body out of a pipe, a variable, a file
-  with no text). The path a reading call looks at in an rclone remote, and the
+  with no text). One thing stays from every session: what `ssh`, `scp` or `rsync`
+  hands such a machine and cannot be told, in a line that prints a key
+  (`gh auth token`, `pass show`) or writes a text in another form (`base64`),
+  since the send gate is put into no such line. The path a reading call looks at in an rclone remote, and the
   words it looks for on the page a browser tab shows, reach nobody else and pass
   there; one that names an address (for rclone, also one a flag or a setting of
   the remote gives) is scanned whole. A search of a connected
