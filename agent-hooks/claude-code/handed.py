@@ -174,24 +174,26 @@ def changed_in(places: list[tuple[Path, float | None]], since: float, *, moved: 
                                                            stamp=call_changes.change_ns)
         found += [path for path, _ in changed]
         if whole and moved:
-            for path in moved_folder_files([folder], start):
-                if time.monotonic() > deadline:
-                    whole = False
-                    break
-                found.append(path)
+            try:
+                found.extend(moved_folder_files([folder], start, deadline))
+            except TimeoutError:
+                whole = False
         if not whole:
             cut.append(folder)
     return found, cut
 
 
-def moved_folder_files(folders: list[Path], since: float) -> Iterator[Path]:
+def moved_folder_files(folders: list[Path], since: float, deadline: float) -> Iterator[Path]:
     """The files of each folder under `folders` that may have been moved into place since `since`: moving
     a folder leaves the times of the files in it as they were, and only its own change time is new.
     A folder a file was put in has a new one too, so the files judged before are among these: the
     caller leaves them out (`judged_before`). Hidden folders and files are passed over, as
-    call_changes.py passes them over."""
+    call_changes.py passes them over. TimeoutError once `deadline` (of time.monotonic) has passed: it is
+    asked at each folder, for a tree may hold nothing that moved."""
     for top in folders:
         for where, names, _ in os.walk(top):
+            if time.monotonic() > deadline:
+                raise TimeoutError
             names[:] = [name for name in names if not name.startswith(".")]
             for name in list(names):
                 folder = Path(where) / name
@@ -203,6 +205,8 @@ def moved_folder_files(folders: list[Path], since: float) -> Iterator[Path]:
                     continue
                 names.remove(name)      # everything under it is given here
                 for inner, below, files in os.walk(folder):
+                    if time.monotonic() > deadline:
+                        raise TimeoutError
                     below[:] = [n for n in below if not n.startswith(".")]
                     yield from (Path(inner) / n for n in files if not n.startswith("."))
 

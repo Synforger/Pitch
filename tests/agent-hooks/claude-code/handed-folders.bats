@@ -111,3 +111,27 @@ after_command() {
     [ "${status}" -eq 0 ]
     [[ "${output}" == *"was cut off"* && "${output}" == *"/out may not"* && "${output}" != *'"decision"'* ]]
 }
+
+@test "handed folders: a tree of folders with no file in it is cut off in time as well, and says so" {
+    destinations 'file:~/out/* company copies'
+    python3 -c 'import os, sys
+for a in range(60):
+    for b in range(50): os.makedirs(f"{sys.argv[1]}/d{a}/e{b}")' "${H}/out"
+    GUARD_HANDED_WALK_S=0.01 after
+    [ "${status}" -eq 0 ]
+    [[ "${output}" == *"was cut off"* && "${output}" == *"/out may not"* ]]
+    # each of the two walks asks the time by itself
+    run python3 - "${GUARD_ROOT}/agent-hooks/claude-code" "${H}/out" <<'PY'
+import sys, time
+from pathlib import Path
+sys.path.insert(0, sys.argv[1])
+import call_changes, handed
+out, past = Path(sys.argv[2]), time.monotonic() - 1
+print(call_changes.changed_files_within([(out, True)], 0.0, deadline=past)[1])
+try:
+    list(handed.moved_folder_files([out], time.time() + 60, past))
+except TimeoutError:
+    print("cut")
+PY
+    [ "${output}" = $'False\ncut' ]
+}
