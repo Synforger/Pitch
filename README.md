@@ -1467,9 +1467,10 @@ step earlier, before each tool call, from the same `areas.txt`:
   of calls that only read, run on `.namelist()` or `.infolist()`, writes nothing. Python that does not parse, that hands on other than by calling it a
   function the guard does not know, or a method of a value that is neither
   pure nor data (`key=shutil.copy`, `starmap(shutil.copy, …)`,
-  `key=p.write_text`), and every other interpreter's code (`node -e`, `ruby -e`), counts
-  every path it names, since code that reads a file cannot be told apart from
-  code that writes it. An attribute of a value that is only compared
+  `key=p.write_text`), and every other interpreter's code (`node -e`, `deno eval`, `ruby -e`,
+  or a heredoc fed to it), counts every path it names, since code that reads a file cannot be
+  told apart from code that writes it. What an `osascript` has a shell do (`do shell script`)
+  is also read as a command line, for what it reads. An attribute of a value that is only compared
   (`parts.scheme in ("http", "https")`), written into an f-string, used as a
   subscript or handed by position to `print`, `str`, `repr`, `int`, `float`,
   `len`, `bool` or `format` (where the code gives none of these names a value of

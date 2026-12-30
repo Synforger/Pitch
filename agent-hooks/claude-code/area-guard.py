@@ -323,14 +323,17 @@ LINK_NAMES = registry.names_with("writes", makes_links=True)
 LINKS = "|".join(re.escape(name) for name in sorted(LINK_NAMES))
 # A heredoc: `<<` or `<<-`, an optional quote and the delimiter (not a `<<<` here-string).
 HEREDOC = re.compile(r"(?<!<)<<(-?)[ \t]*(['\"]?)([A-Za-z_][\w.-]*)\2(?!<)")
+# The interpreters of a language other than shell that run a heredoc as their code (`stdin_code` of the program
+# table), every `python3.12` among them.
+INTERPRETERS = "|".join([r"python[\d.]*", *map(re.escape, sorted(registry.names_with("stdin_code")))])
 # Programs that run what a heredoc feeds them as code, and those that only pass on to the next word.
-RUNS_BODY = re.compile(rf"(?:\S*/)?(?:{SHELLS}|python[\d.]*|node|perl|ruby|osascript|eval|xargs|source|\.)")
+RUNS_BODY = re.compile(rf"(?:\S*/)?(?:{SHELLS}|{INTERPRETERS}|eval|xargs|source|\.)")
 # Of those, the ones whose body is shell: the commands in it can send. The body of an interpreter of
 # another language is code the guard reads as that language (code_paths, code_writes), not as words.
 RUNS_SHELL_BODY = re.compile(rf"(?:\S*/)?(?:{SHELLS}|eval|xargs|source|\.)")
 # The ones whose body is code of another language: what the shell never reads as its own words. A file
 # written by `cat` or `tee` is not among them: a later `. file` reads it as shell.
-RUNS_OTHER_LANGUAGE_BODY = re.compile(rf"(?:\S*/)?(?:python[\d.]*|node|perl|ruby|osascript)")
+RUNS_OTHER_LANGUAGE_BODY = re.compile(rf"(?:\S*/)?(?:{INTERPRETERS})")
 # The names a program reads its own standard input by.
 STDIN_FILES = {"/dev/stdin", "/dev/fd/0", "-"}
 # A `cat` inside a command or process substitution, up to where its heredoc opens.
@@ -1825,6 +1828,9 @@ def said(command: str, cwd: str, depth: int = 0) -> Iterator[Said]:
         elif code_options.hands_code(tool):
             yield from (Said(stretch, here, STRING_OF_CODE if whole else None)
                         for stretch, whole in literals(text, globs=True))
+            if tool in registry.names_with("code", reads_shell_calls=True) and depth < NESTED:
+                for command_line in code_command_lines(tool, text):
+                    yield from said(command_line, here, depth + 1)
         else:
             yield from (Said(each, here, FED_LINE) for each in text.splitlines())
 

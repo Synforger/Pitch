@@ -3,7 +3,9 @@ outgoing.py and area-guard.py ask it which words of `python3 -c ...`, `node -pe 
 
 The options that hand a program its code (`-c`, `-e`, `--eval`) are the program's row of the table (`option` of a
 `[[code]]` entry for an interpreter, `shell_option` for a shell), and the short options that take a value (`-W` of
-Python, `-r` of Node) are `options_with_value` of its `[[code_file]]` or `[[code]]` entry.
+Python, `-r` of Node) are `options_with_value` of its `[[code_file]]` or `[[code]]` entry. A program that takes its
+code after a subcommand (`deno eval <code>`) names it as `subcommand`: the code is the next word that is no option
+and no option's value.
 
 An interpreter reads a short option as getopt does: the word of one dash is a bundle of letters, read one by one. A
 letter that hands code takes what follows it in the word as the code (`python3 -c'print(1)'`), or the next word when
@@ -43,6 +45,7 @@ class _Options(NamedTuple):
     short: frozenset[str]       # the letters of the options that hand it code (`c` of `-c`)
     long: frozenset[str]        # the long ones (`--eval`)
     valued: frozenset[str]      # its options that take a value, as written (`-W`, `+o`, `--rcfile`)
+    subcommands: frozenset[str]     # the subcommands whose first operand is code (`eval` of `deno`)
 
 
 def _name_of(tool: str) -> str:
@@ -56,17 +59,18 @@ def _options_of(tool: str) -> _Options | None:
     name = _name_of(tool)
     shell = registry.words_of(name, "code", "shell_option")
     handing = shell or registry.words_of(name, "code", "option", interpreter=True)
-    if not handing:
+    subcommands = registry.words_of(name, "code", "subcommand", interpreter=True)
+    if not handing and not subcommands:
         return None
     valued = registry.words_of(name, "code_file", "options_with_value") | registry.words_of(name, "code", "options_with_value")
     return _Options(bool(shell),
                     frozenset(word[1] for word in handing if len(word) == 2 and word[0] == "-"),
                     frozenset(word for word in handing if word.startswith("--")),
-                    valued)
+                    valued, subcommands)
 
 
 def hands_code(tool: str) -> bool:
-    """Whether the row of `tool` lists an option that hands it code."""
+    """Whether the row of `tool` lists an option or a subcommand that hands it code."""
     return _options_of(tool) is not None
 
 
@@ -76,6 +80,8 @@ def code_words(tool: str, args: Sequence[str]) -> list[HandedCode]:
     options = _options_of(tool)
     if options is None:
         return []
+    if options.subcommands:
+        return _subcommand_words(args, options)
     return _shell_words(args, options) if options.shell else _interpreter_words(args, options)
 
 
@@ -102,6 +108,29 @@ def first_code(tool: str, args: Sequence[str]) -> list[str]:
     """The first code `tool` is handed by an option, as a list of one (or none): what a reader that follows one command
     line of a shell (`bash -c '...'`) asks."""
     return [handed.text for handed in code_words(tool, args)[:1]]
+
+
+def takes_code_by_subcommand(tool: str, args: Sequence[str]) -> bool:
+    """Whether `args` hand `tool` code after a subcommand (`deno eval <code>`), so that it runs no file."""
+    options = _options_of(tool)
+    return options is not None and bool(options.subcommands) and bool(_subcommand_words(args, options))
+
+
+def _subcommand_words(args: Sequence[str], options: _Options) -> list[HandedCode]:
+    """The code a program takes as the first operand of a subcommand: options and their values may stand before
+    the subcommand and between it and the code."""
+    operands: list[int] = []
+    at = 0
+    while at < len(args) and len(operands) < 2:
+        word = args[at]
+        if len(word) > 1 and word[0] == "-":
+            at += 2 if word in options.valued else 1
+            continue
+        operands.append(at)
+        at += 1
+    if len(operands) < 2 or args[operands[0]] not in options.subcommands:
+        return []
+    return [HandedCode(operands[1], args[operands[1]], attached=False)]
 
 
 def _is_option(word: str, shell: bool) -> bool:

@@ -2118,7 +2118,7 @@ def tmux_command(server: list[str], words: list[str]) -> list[Send]:
     return [Send(f"tmux:{tmux_session(server, target)}", typed, [], spoken=without_paths(typed))]
 
 
-# The options read as handing code to a program whose row of the table lists none (`deno`).
+# The options read as handing code to a program whose row of the table lists neither an option nor a subcommand for it.
 UNLISTED_CODE_FLAGS = frozenset({"-c", "-e", "--eval", "-E", "-r"})
 # An address as far as a space or a quote ends it: its path and its query hold what a reading call says.
 ADDRESS = re.compile(r"(?i)\b(?:https?|wss?|ftp)://[^\s'\"`<>\\]+")

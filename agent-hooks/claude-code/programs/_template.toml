@@ -61,6 +61,8 @@ option = ["-e"]                   # options that hand it its code (`python -c`),
                                   # no other option of it as code, and a program with none here is read with every one of `-c -e --eval -E -r`.
                                   # A short one may stand in a bundle (`-Ec`, `-pe`) or joined to its code (`-c'...'`): code_options.py reads it so
 interpreter = true                # the program is the interpreter of a language, and `option` hands it code
+subcommand = ["eval"]             # with `interpreter`, instead of `option`: the subcommand whose first operand is the code (`deno eval`)
+reads_shell_calls = true          # what `shell_calls` finds is also read for what it reads, as a command line (area-guard.py)
 shell_option = ["-c"]             # a shell and the option that hands it a command line
 operand = "rest"                  # the words after its options are the code, joined (`watch`, `parallel`)
 options_with_value = ["-n"]       # options before the code that take the next word; for a program with `option` or `shell_option`, the options
@@ -100,8 +102,8 @@ default_folders = [".git/hooks"]  # folders whose files it runs
 read_as_text = "recipes"          # how the text is read: "recipes" (a makefile), "scripts" (a package.json), "strings"
                                   # (each quoted string too), "crontab" (without the times); absent: as shell
 
-# The program reads the code from its standard input (not used by a reader yet).
-# stdin_code = "sh"
+# The program runs what a heredoc feeds it as code of a language other than shell (area-guard.py): the language.
+# stdin_code = "node"
 
 # The program only checks the syntax of the file it is handed, and runs nothing of it: `no_exec` (calls/syntax_only.py).
 [[no_exec]]
