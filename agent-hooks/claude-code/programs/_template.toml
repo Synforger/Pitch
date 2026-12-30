@@ -49,6 +49,10 @@ global_flag_options = ["--debug"]   # and those that take none
 flag_options = ["--rm"]           # `container = true`: options between the subcommand and the image that take none (`options_with_value` takes one);
                                   # a word of neither is an option the table does not know, and the image's place is then unknown
 entrypoint_options = ["--entrypoint"]  # `container = true`: options that name the program run in place of the image's own
+image_subcommands = ["run"]       # `container = true`: subcommands whose first word after the options is an image, and
+image_programs = ["git"]          # the programs an image is named after (`alpine/git`), each read as its entrypoint
+compose_groups = ["compose"]      # `container = true`: the words of `groups` after which the word is a service of compose,
+compose = true                    # and a program that is compose by itself (`docker-compose`)
 words_taken = 1                   # `form = "leading"`: the words that stand before the command
 verb = "exec"                     # `form = "leading"`: the word before them
 in_this_shell = true              # what it runs, it runs in this shell (`exec`, `eval`, `source`)

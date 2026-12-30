@@ -1581,7 +1581,8 @@ step earlier, before each tool call, from the same `areas.txt`:
   `guard.exemptPrefix`, widening the trust in a repository's own hooks
   (`guard.localHooks` / `guard.hookOwners`, set or given to one call with `git -c`), clearing the marks, creating the off switch, removing
   the installed hooks, or sending from a repository the git hooks do not reach (a `git commit`, `git push` or `gh` call that
-  `docker run`, `docker exec`, `docker compose run` or `podman` runs in a container is one, with or without a variable). No yes of the
+  `docker run`, `docker exec`, `docker compose run` or `podman` runs in a container is one, with or without a variable; a
+  `run` of an image whose name ends in `git` or `gh` (`alpine/git push`) is read with that program as its entrypoint). No yes of the
   operator's opens one (see *A change an agent does not make* below). Setting `core.hooksPath` /
   `guard.scope` / `guard.exemptPrefix`, a skip, a git skip in code, sending from a repository the
   hooks do not reach and clearing the marks are the operator's own to do by hand; creating the off

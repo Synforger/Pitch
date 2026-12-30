@@ -169,3 +169,29 @@ spelled_makefiles() {
         passed || { echo "refused: ${command}: ${output}"; return 1; }
     done
 }
+
+@test "container: an image named after a program is read with that program as its entrypoint" {
+    local command
+    for command in "docker run alpine/git push" \
+                   "docker run --rm -v \"\$PWD\":/git alpine/git push origin main" \
+                   "podman run bitnami/git:2.45 commit -m x" \
+                   "docker run localhost:5000/alpine/git@sha256:0000 -C /w push" \
+                   "docker container run alpine/git -c a.b=c push" \
+                   "docker run maniator/gh pr create --title t" \
+                   "docker run bitnami/git git push" \
+                   "docker run bitnami/git sh -c 'git push'"; do
+        bash_in "${PERSONAL}" "${command}"
+        denied "git hooks do not reach" || { echo "not refused: ${command}"; return 1; }
+    done
+}
+
+@test "container: an image named after a program passes a command that is no send, and a name that is no image" {
+    local command
+    for command in "docker run alpine/git clone https://example.com/x.git" "docker run alpine/git log --oneline" \
+                   "docker run alpine/git" "docker run --entrypoint echo alpine/git push" \
+                   "docker exec git push" "docker compose run git push" "docker-compose run git push" \
+                   "docker pull alpine/git" "docker run alpine/git-lfs push"; do
+        bash_in "${PERSONAL}" "${command}"
+        passed || { echo "refused: ${command}: ${output}"; return 1; }
+    done
+}

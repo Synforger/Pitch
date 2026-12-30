@@ -43,6 +43,11 @@ flag_options = [
   "--quiet-pull", "--replace",
 ]
 entrypoint_options = ["--entrypoint"]
+# `image_programs` are the programs an image is named after (`alpine/git`): the image a `run` of `image_subcommands`
+# names is read as having that program as its entrypoint.
+image_subcommands = ["run"]
+image_programs = ["gh", "git"]
+compose_groups = ["compose"]
 
 [[changes_credential]]
 service = true
