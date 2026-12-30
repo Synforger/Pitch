@@ -7,7 +7,8 @@ holds `key` and its sign: a number that stands there leaves the value behind the
 
 Only a number like that is blanked:
 - `0x` and 16 hexadecimal digits at the most, what 64 bits hold, then nothing but the suffix of an integer type;
-- it is a word of its own: nothing that a value of a key is written with stands against it, `=` ahead of it apart;
+- it is the whole of its value: nothing that a value of a key is written with stands against it, and a `=` it is
+  glued to is that of a name or an operator, not a letter of a longer value;
 - no quote opens ahead of it: a quoted number is a string, and a string may be a key."""
 
 from __future__ import annotations
@@ -23,15 +24,35 @@ _SUFFIX = rb"(?:[uU](?:ll|LL|[lL])?|(?:ll|LL|[lL])[uU]?|n|_?[ui](?:8|16|32|64|12
 CONSTANT = re.compile(rb"0[xX](?<![\w.+/$-]0[xX])[0-9a-fA-F]{1,16}" + _SUFFIX + rb"(?![\w.+/=-])")
 QUOTES = b"\"'`"
 BLANKS = b" \t"
+# The word a `=` is glued to, and what ahead of such a word makes it a value and no name of the number.
+WORD = frozenset(b"abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_.+/-")
+SETS = b"=:,>|?"
+
+
+def _ahead(data: bytes, end: int, passed: bytes | frozenset[int]) -> int:
+    """Where the run of the letters `passed` that ends at `end` starts."""
+    while end > 0 and data[end - 1] in passed:
+        end -= 1
+    return end
+
+
+def _inside_a_value(data: bytes, start: int) -> bool:
+    """Whether what starts at `start` is the rest of a value: `name = abc=0x...`, not `name=0x...` or `name:=0x...`."""
+    if data[start - 1:start] != b"=":
+        return False
+    word = _ahead(data, start - 1, WORD)
+    if word == start - 1:
+        return False        # `==`, `:=`, `|=`: an operator
+    sign = _ahead(data, word, BLANKS + QUOTES)
+    return sign > 0 and data[sign - 1] in SETS
 
 
 def blanked(data: bytes) -> bytes:
     """The data with each such number replaced by as many spaces."""
     def spaces(found: re.Match[bytes]) -> bytes:
-        ahead = found.start() - 1
-        while ahead >= 0 and data[ahead] in BLANKS:
-            ahead -= 1
-        if (ahead >= 0 and data[ahead] in QUOTES) or len(found[0]) < SHORTEST_KEY_CHARACTERS:
+        ahead = _ahead(data, found.start(), BLANKS)
+        if (ahead > 0 and data[ahead - 1] in QUOTES) or _inside_a_value(data, found.start()) \
+                or len(found[0]) < SHORTEST_KEY_CHARACTERS:
             return found[0]
         return b" " * len(found[0])
     return CONSTANT.sub(spaces, data)

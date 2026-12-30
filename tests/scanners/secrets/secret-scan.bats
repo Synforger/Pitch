@@ -135,6 +135,7 @@ feature_names() {
         printf 'std::uint64_t %s = 0x%sULL;\nstd::uint64_t %s = 0X%sULL;\n' "${name}" "${HEX}" "${name}" "${HEX}" >> constants.cpp
     done
     printf "bash -c 'x; %s=0x%sULL'\n" "${name}" "${HEX}" >> constants.cpp
+    printf 'run --%s=0x%sULL\n%s:=0x%sULL\n' "${name}" "${HEX}" "${name}" "${HEX}" >> constants.cpp
     printf '%s = 0x%sULL, secret = 0x%sn;\n' "${name}" "${HEX}" "${digits}" >> constants.cpp
     run python3 "${SCAN}" constants.cpp
     [ "$status" -eq 0 ] || { echo "${output%% \[*}"; return 1; }
@@ -150,7 +151,9 @@ feature_names() {
         "${name} = \"0x${sixteen}ULL\";" "${name} = '0x${sixteen}ULL';" "${name} = \" 0x${sixteen}ULL\";" \
         "${name} = \`0x${sixteen}ULL\`" "${name} = 0x${sixteen}ULLx;" "${name} = 0x${sixteen}ULL-1;" \
         "${name} = Zm9vYmFyYmF6/0x${sixteen}" "${name} = Zm9vYmFyYmF6+0x${sixteen}" \
-        "${name} = Zm9vYmFyYmF6.0x${sixteen}" "${name} = ${sixteen}${sixteen}"; do
+        "${name} = Zm9vYmFyYmF6.0x${sixteen}" "${name} = Zm9vYmFyYmF6=0x${sixteen}" \
+        "${name}: \"Zm9vYmFyYmF6=0x${sixteen}\"" "${name}=Zm9vYmFyYmF6=0x${sixteen}" \
+        "${name} = ${sixteen}${sixteen}"; do
         printf 'first\n%s\n' "${line}" > one.cpp
         run python3 "${SCAN}" one.cpp
         [ "$status" -eq 1 ] || { echo "not told: ${line}"; return 1; }
