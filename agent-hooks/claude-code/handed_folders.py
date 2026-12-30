@@ -29,7 +29,7 @@ import re
 import subprocess
 import sys
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -100,9 +100,11 @@ def fixed_folder(pattern: str) -> Path:
     return Path(fixed if fixed.endswith("/") else os.path.dirname(fixed) or "/")
 
 
-def places(patterns: list[str], event: dict, name_of: Callable[[Path], str]) -> list[tuple[Path, float | None]]:
+def places(patterns: list[str], event: dict, name_of: Callable[[Path], str],
+           left: Iterable[Path]) -> list[tuple[Path, float | None]]:
     """(folder to walk, since when its files count, or None for since the call) for every `file:` pattern.
-    `name_of` spells a path as a pattern does (send-scan.py's file_name)."""
+    `name_of` spells a path as a pattern does (send-scan.py's file_name). A folder of `left`, which an earlier walk
+    did not get to, is walked while a pattern still names it, whether or not it is listed yet."""
     found: dict[Path, float | None] = {resolved(folder): None for pattern in patterns if not is_wide(pattern)
                                        if (folder := fixed_folder(pattern)).is_dir()}
     if not (wide := sorted({pattern for pattern in patterns if is_wide(pattern)})):
@@ -122,7 +124,8 @@ def places(patterns: list[str], event: dict, name_of: Callable[[Path], str]) -> 
         if told_late or not set(map(str, named)) <= set(kept.folders):
             kept.folders = dict.fromkeys([*kept.folders, *map(str, named)])
             kept.save()
-    for folder in named:
+    wanted = _matcher(wide)
+    for folder in [*named, *(folder for folder in left if folder.is_dir() and wanted(name_of(folder)))]:
         found.setdefault(folder, None)
     return sorted(found.items())
 
