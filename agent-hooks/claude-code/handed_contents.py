@@ -58,9 +58,10 @@ INSTALLER_UNOPENED = "an installer package that cannot be opened"
 ARCHIVE_UNOPENED = "an archive that cannot be opened"
 
 
-def takes(path: Path) -> bool:
-    """Whether the file is read here (or as a zip is) rather than as one document or one text."""
-    if path.suffix.lower() == ".zip" or takes_name(path.name) or bundled(path):
+def takes(path: Path, *, alone: bool = False) -> bool:
+    """Whether the file is read here (or as a zip is) rather than as one document or one text. `alone`: it
+    is handed on by itself, so an app bundle it lies in now does not go with it."""
+    if path.suffix.lower() == ".zip" or takes_name(path.name) or (not alone and bundled(path)):
         return True
     try:
         return is_program(head_of(path))
@@ -138,7 +139,7 @@ def read(path: Path, label: str, gate, *, packaged: bool, depth: int = 0) -> Non
         elif depth > gate.depth_limit:
             gate.unreadable(label, f"packed more than {gate.depth_limit} deep")
         elif path.is_file():
-            _file(path, label, gate, packaged=packaged or bundled(path), depth=depth)
+            _file(path, label, gate, packaged=packaged, depth=depth)
     except Exception:  # noqa: BLE001 — whatever stops the reading, the file counts as unread
         gate.unreadable(label, gate.not_taken_out)
 

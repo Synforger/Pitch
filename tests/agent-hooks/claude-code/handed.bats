@@ -660,3 +660,77 @@ later() { GUARD_CALL_SLACK_S=0 after 3000; }
     reported
     [[ "${output}" == *"handout/page.md"* ]]
 }
+
+@test "handed: what a check stopped before telling is looked at again after the next call" {
+    printf 'naming %s\n' "${SENTINEL}" > "${H}/out/first.md"
+    printf 'naming %s\n' "${SENTINEL}" > "${H}/out/second.md"
+    stopped handed refusal second.md
+    [ "${status}" -eq 137 ]
+    after
+    reported
+    [[ "${output}" == *"file:~/out/first.md (in company)"* && "${output}" == *"file:~/out/second.md (in company)"* ]]
+    after
+    passed
+    [ -z "$(ls "${AREA_GUARD_STATE}/handed/taken")" ]
+}
+
+@test "handed: a file two checks in a row stopped at is told once as one that could not be checked" {
+    printf 'naming %s\n' "${SENTINEL}" > "${H}/out/other.md"
+    printf 'naming %s\n' "${SENTINEL}" > "${H}/out/stops.md"
+    stopped handed refusal stops.md
+    [ "${status}" -eq 137 ]
+    stopped handed refusal stops.md
+    [ "${status}" -eq 137 ]
+    after
+    reported
+    [[ "${output}" == *"file:~/out/stops.md could not be checked"* && "${output}" != *"stops.md (in company)"* ]]
+    [[ "${output}" == *"file:~/out/other.md (in company)"* && "${output}" != *"other.md could not"* ]]
+    after
+    passed
+    printf 'naming %s again\n' "${SENTINEL}" > "${H}/out/stops.md"
+    after
+    reported
+    [[ "${output}" == *"file:~/out/stops.md (in company)"* ]]
+}
+
+@test "handed: a file a running check has taken up is left to that check" {
+    printf 'naming %s\n' "${SENTINEL}" > "${H}/out/page.md"
+    ran s2 10000 make > "${BATS_TEST_TMPDIR}/other.json"
+    keep_start s1
+    keep_start s2 toolu_1 "$(($(date +%s) - 10))"
+    meanwhile handed refusal \
+        "python3 '${AFTER}' < '${BATS_TEST_TMPDIR}/other.json' > '${BATS_TEST_TMPDIR}/other.out'" "$(ran s1 10 make)"
+    reported
+    [[ "${output}" == *"file:~/out/page.md (in company)"* ]]
+    # the other check says what it has of its own (the settings a test writes), and nothing of the file
+    [[ "$(cat "${BATS_TEST_TMPDIR}/other.out")" != *"page.md"* ]]
+}
+
+@test "handed: a file a running check holds stays held when another looks meanwhile" {
+    python3 -c "open('${H}/out/big.log', 'w').write('x' * (9 * 1024 * 1024))"
+    after
+    passed
+    # this check holds it still; another looks before it is done, and leaves the file to it
+    ran s2 10000 make > "${BATS_TEST_TMPDIR}/other.json"
+    keep_start s1
+    keep_start s2 toolu_1 "$(($(date +%s) - 10))"
+    GUARD_CALL_SLACK_S=0 meanwhile handed keep_held \
+        "python3 '${AFTER}' < '${BATS_TEST_TMPDIR}/other.json' > /dev/null" "$(ran s1 10 make)"
+    passed
+    GUARD_HANDED_SETTLE_S=0 GUARD_CALL_SLACK_S=0 after 10
+    reported
+    [[ "${output}" == *"out/big.log cannot be scanned"* ]]
+}
+
+@test "handed: a zip nested deeper than is opened is told as not looked at inside, under a line without copies" {
+    nested_zip "${H}/out/three.zip" 3 "${SENTINEL}"
+    after
+    reported
+    [[ "${output}" == *"file:~/out/three.zip (in company)"* && "${output}" != *"all the way inside"* ]]
+    nested_zip "${H}/out/four.zip" 4 "nothing of note"
+    after
+    reported
+    [[ "${output}" == *"file:~/out/four.zip was not looked at all the way inside (a zip nested more than 2 deep)"* ]]
+    after
+    passed
+}

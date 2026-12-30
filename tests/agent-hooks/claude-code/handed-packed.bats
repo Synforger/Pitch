@@ -256,3 +256,45 @@ with zipfile.ZipFile(sys.argv[1], "w") as archive:
     reported
     [[ "${output}" == *"broken.zip cannot be scanned"* ]]
 }
+
+@test "handed packed: a file named by itself out of an app is judged as it is anywhere else" {
+    app "${W}/code/App.app" "a build of its own"
+    printf '{"label": "%s"}\n' "${ACME_TEXT}" > "${W}/code/App.app/Contents/Resources/strings.json"
+    both "a boundary other than the one it is handed to" code/App.app/Contents/Resources/strings.json
+    unnamed
+}
+
+@test "handed packed: a link to a zip, as the source of a copy, is judged by the file it leads to" {
+    mkdir -p "${W}/pack" && printf '%s\n' "${ACME_TEXT}" > "${W}/pack/note.txt"
+    mk_zip "${W}/real.zip" "${W}/pack"
+    ln -s real.zip "${W}/link.zip"
+    ln -s real.zip "${W}/bare"
+    bash_call "cp link.zip ${OUT}/"
+    denied "a boundary other than the one it is handed to"
+    bash_call "cp bare ${OUT}/"
+    denied "a boundary other than the one it is handed to"
+    printf 'a note of its own\n' > "${W}/pack/note.txt"
+    rm "${W}/real.zip" && mk_zip "${W}/real.zip" "${W}/pack"
+    bash_call "cp link.zip ${OUT}/"
+    passed
+}
+
+@test "handed packed: a check stopped while the packed files are judged tries them again, then says which it could not" {
+    app "${W}/bad/App.app" "a build made for acme"
+    cp -R "${W}/bad/App.app" "${OUT}/"
+    stopped gate judge ""
+    [ "${status}" -eq 137 ]
+    GUARD_HANDED_SETTLE_S=0 after
+    reported
+    [[ "${output}" == *"it carries a name of a boundary"* ]]
+    rm -rf "${OUT:?}"/*
+    cp -R "${W}/bad/App.app" "${OUT}/Second.app"
+    stopped gate judge ""
+    stopped gate judge ""
+    [ "${status}" -eq 137 ]
+    GUARD_HANDED_SETTLE_S=0 after
+    reported
+    [[ "${output}" == *"Second.app/Contents/MacOS/app could not be checked"* ]]
+    after
+    passed
+}

@@ -8,8 +8,10 @@ words whose value the line leaves in no doubt. A file a program writes, a source
 first, one on another machine or inside an archive being made is judged after the call (handed.py),
 as is a command another command runs (`bash -c`, a script).
 
-A file that is no single document (a program, a zip or another packed file, a file of an app bundle) is
-read and judged by handed_gate.py, with the readers outgoing.py hands over as READERS."""
+A file that is no single document (a program, a zip or another packed file, the files of a folder of an
+app bundle) is read and judged by handed_gate.py, with the readers outgoing.py hands over as READERS.
+A link named as a source is judged by the file it leads to, and a file named by itself as that file
+anywhere else: the app bundle it lies in does not go with it."""
 
 from __future__ import annotations
 
@@ -65,17 +67,20 @@ def refusal(command: str, cwd: str | CommandFolder, judged: ModuleType, split_op
     with tempfile.TemporaryDirectory(dir=os.environ.get("TMPDIR") or None) as scratch, \
             handed_gate.HandedGate(judged, READERS) as gate:
         files, sources, parts = [], {}, []
-        for program, source, landing in placed_files(command, cwd, split_options,
-                                                     lambda folder: judged.may_hold_files(resolved(folder), patterns)):
+        for program, source, landing, alone in placed_files(
+                command, cwd, split_options, lambda folder: judged.may_hold_files(resolved(folder), patterns)):
+            # the kind and the content are those of the file a link leads to, not of the link
+            read_from = resolved(source) if source.is_symlink() else source
             landing = resolved(landing)
             name = judged.file_name(landing)
             if not (judged.file_matches(name, patterns) and judged.compares_copies(name)):
                 continue
-            if handed_contents.takes(source):
-                text, unread = None, gate.add(name, source, source=resolved(source) if program in NAMES_SOURCE else None)
+            if handed_contents.takes(read_from, alone=alone):
+                told = resolved(source) if program in NAMES_SOURCE else None
+                text, unread = None, gate.add(name, read_from, source=told, alone=alone)
             else:
-                text, unread = text_of(source)
-            if why := held_unread(judged, name, source, landing, unread):
+                text, unread = text_of(read_from)
+            if why := held_unread(judged, name, read_from, landing, unread):
                 return f"outgoing: not sent to {name}: what would be placed there cannot be scanned ({why})"
             if text is None:
                 continue
@@ -94,9 +99,10 @@ def refusal(command: str, cwd: str | CommandFolder, judged: ModuleType, split_op
 
 
 def placed_files(command: str, cwd: str | CommandFolder, split_options: SplitOptions,
-                 is_wanted: Callable[[Path], bool]) -> list[tuple[str, Path, Path]]:
-    """(program, source file, the path it lands at) for every file a command of the line would copy or move.
-    A folder being copied is walked only when `is_wanted` says so of the folder it lands in."""
+                 is_wanted: Callable[[Path], bool]) -> list[tuple[str, Path, Path, bool]]:
+    """(program, source file, the path it lands at, whether the line names the file itself) for every file a
+    command of the line would copy or move. A folder being copied is walked only when `is_wanted` says so of
+    the folder it lands in."""
     try:
         commands = simple_commands(command)
     except ValueError:
@@ -106,13 +112,13 @@ def placed_files(command: str, cwd: str | CommandFolder, split_options: SplitOpt
     for (words, _), folder in zip(commands, CommandFolder.along(commands, cwd)):
         if program := PLACERS.get(os.path.basename(words[0])):
             args = [destination_words.filled(word, values) for word in words[1:]]
-            found += [(program, source, landing)
-                      for source, landing in _placed_by(program, args, folder, split_options, is_wanted)]
+            found += [(program, *placed)
+                      for placed in _placed_by(program, args, folder, split_options, is_wanted)]
     return found
 
 
 def _placed_by(program: str, args: list[str], folder: CommandFolder, split_options: SplitOptions,
-               is_wanted: Callable[[Path], bool]) -> list[tuple[Path, Path]]:
+               is_wanted: Callable[[Path], bool]) -> list[tuple[Path, Path, bool]]:
     """placed_files for one command."""
     letters, longs = NO_COPY.get(program, ("", set()))
     short = "".join(word[1:] for word in args if word.startswith("-") and not word.startswith("--"))
@@ -141,9 +147,9 @@ def _placed_by(program: str, args: list[str], folder: CommandFolder, split_optio
                 continue
             for source in _sources(word, folder):
                 if source.is_file():
-                    found.append((source, destination / source.name if is_folder else destination))
+                    found.append((source, destination / source.name if is_folder else destination, True))
                 elif source.is_dir():
-                    found += _inside(program, word, source, destination, is_wanted)
+                    found += [(*inside, False) for inside in _inside(program, word, source, destination, is_wanted)]
     return found
 
 

@@ -22,6 +22,12 @@ During the call is as call_changes.py reads it, from this check's own stamp. Eac
 is judged once, by the first session to see it (`<marks folder>/handed/`), so another session's file
 is not reported twice.
 
+A change is recorded as judged once nothing is left to say of it: at once when the file passes, and after
+the reply is written when there is something to tell. A check that stops before that (an error, the hook's
+time limit) leaves the files it had taken up in a log of its own (`<marks folder>/handed/taken/`, locked
+while the check runs), and the next check looks at them again, however long ago they changed. A file at
+which STOPPED_CHECKS checks in a row stopped is told once as one that could not be checked, and recorded.
+
 The same hook also runs area_after.py for a call that left a mark before it ran: the files the
 code of a command wrote into an area's folders are held to that area's word list. Where
 `hand-writes.txt` says `tell`, hand_after.py looks in its place, and more widely. And
@@ -34,7 +40,8 @@ an area's folders that was cut off with nothing found is only a note beside the 
 Under a `copies` line a program, a zip or another packed file, or a file of an app bundle, is read by
 handed_gate.py (its documents in full, the rest for names and identifiers alone, which is said once it
 passes), and a file `scripts/hand-over.sh` placed is not judged while it holds what was looked through
-(cleared_files.py). Under a line without `copies`, a zip too large to be read here is not reported.
+(cleared_files.py). Under a line without `copies`, a zip too large to be read here is not reported; one
+that holds zips nested deeper than is opened is, as one not looked at all the way inside.
 
 A file whose text cannot be taken out while it is still being written (a PDF an application is
 saving) is held, not reported: it is looked at again at each later call, and reported only once it
@@ -54,6 +61,8 @@ outgoing.py.
 
 from __future__ import annotations
 
+import contextlib
+import fcntl
 import functools
 import hashlib
 import importlib.util
@@ -66,6 +75,7 @@ import time
 from collections.abc import Callable, Iterator
 from pathlib import Path
 from types import ModuleType
+from typing import IO, NamedTuple
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "_common"))
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "scanners/secrets"))
@@ -102,6 +112,9 @@ ARRIVING_S = 60.0
 # ARRIVING_S. The variable shortens it for the tests.
 SETTLE_S = float(os.environ.get("GUARD_HANDED_SETTLE_S", "60"))
 HELD = "held.json"
+TAKEN = STATE / "handed" / "taken"
+# How many checks in a row may stop at a file before it is told as one that could not be checked.
+STOPPED_CHECKS = 2
 
 
 def load(path: Path, name: str) -> ModuleType:
@@ -142,6 +155,99 @@ def arrived_unchanged(path: Path, mtime_ns: int) -> bool:
     except (OSError, subprocess.TimeoutExpired, IndexError, ValueError):
         return False
     return marked_s is not None and mtime_ns / 1e9 <= marked_s + ARRIVING_S
+
+
+class Taken(NamedTuple):
+    """A file this check has taken up to judge."""
+    path: Path
+    name: str           # the destination it is judged as
+    copies: bool        # a `copies` line holds it
+    changed_ns: int
+    stops: int          # the checks in a row that stopped at this change of it
+
+
+def left_by(log: str) -> dict[str, tuple[int, int]]:
+    """{path: (change, stops)} for the files the check of this log had taken up. The log's first line is
+    those files, each later one the files it was judging from then on: those of the last have one stop more."""
+    lines = log.splitlines()
+    try:
+        left = {path: (changed_ns, stops) for path, changed_ns, stops in json.loads(lines[0])}
+    except (IndexError, ValueError, TypeError):
+        return {}
+    judging: list[str] = []
+    for line in lines[1:]:
+        try:
+            judging = json.loads(line)
+        except ValueError:
+            continue
+    for path in judging:
+        if path in left:
+            left[path] = (left[path][0], left[path][1] + 1)
+    return left
+
+
+def other_checks() -> tuple[dict[str, tuple[int, int]], dict[str, int], list[tuple[Path, IO]]]:
+    """(what stopped checks left, {path: change} that running checks have taken up, the logs of the stopped
+    ones). A stopped check's log is returned locked, so that no other check takes it over meanwhile."""
+    left: dict[str, tuple[int, int]] = {}
+    running: dict[str, int] = {}
+    stopped: list[tuple[Path, IO]] = []
+    for log in sorted(TAKEN.glob("[!.]*")):
+        try:
+            handle = log.open(encoding="utf-8")
+        except OSError:
+            continue
+        try:
+            fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except OSError:
+            with handle:
+                running.update({path: change for path, (change, _) in left_by(handle.read()).items()})
+            continue
+        if not os.fstat(handle.fileno()).st_nlink:     # taken over and removed since it was listed
+            handle.close()
+            continue
+        for path, found in left_by(handle.read()).items():
+            left[path] = max(found, left.get(path, found))
+        stopped.append((log, handle))
+    return left, running, stopped
+
+
+def open_log() -> IO | None:
+    """A log for this check, locked for as long as it runs; None where none can be written. It takes its
+    name once it is locked, so that no check reads it as one that stopped."""
+    draft = TAKEN / f".{os.getpid()}-{time.time_ns()}"
+    try:
+        TAKEN.mkdir(parents=True, exist_ok=True)
+        handle = draft.open("a", encoding="utf-8")
+        fcntl.flock(handle, fcntl.LOCK_EX)
+        os.rename(draft, draft.with_name(draft.name[1:]))
+    except OSError:
+        return None
+    return handle
+
+
+def write_log(log: IO | None, value: list) -> None:
+    """Add a line to this check's log."""
+    if log is None:
+        return
+    try:
+        log.write(json.dumps(value) + "\n")
+        log.flush()
+    except OSError:
+        pass
+
+
+def settle(records: list[tuple[Path, int]], log: IO | None) -> None:
+    """Keep what this check has told as judged, and let its log go."""
+    for path, changed_ns in records:
+        remember(path, changed_ns)
+    if log is None:
+        return
+    with log:
+        try:
+            (TAKEN / Path(log.name).name[1:]).unlink(missing_ok=True)
+        except OSError:
+            pass
 
 
 class Unsettled(Exception):
@@ -236,8 +342,8 @@ def refusal(name: str, path: Path, changed_ns: int, copies: bool, judged: Module
     """Why the file may not be handed on, or None. What can be read of it is judged. A file that
     arrived from outside as it is, and one that holds no words (an image), pass; so does such a file
     inside a zip. Under a `copies` line a file that arrived is judged too, and of what cannot be read
-    only pictures, video and sound pass. Raises Unsettled for a file that cannot be read and changed
-    within SETTLE_S."""
+    only pictures, video and sound pass. A zip holding zips nested deeper than is opened is told under
+    either line. Raises Unsettled for a file that cannot be read and changed within SETTLE_S."""
     if not copies and arrived_unchanged(path, changed_ns):
         return None
     text, unread = outgoing.file_text(path, SEND_SCAN)
@@ -254,6 +360,9 @@ def refusal(name: str, path: Path, changed_ns: int, copies: bool, judged: Module
         if status:
             found = f"{name}: {keys}" if found is None else f"{found}\n  {name}: {keys}"
     if not why_unread:
+        too_deep = f"a zip nested more than {outgoing.ZIP_DEPTH} deep"
+        if not copies and any(one.why == too_deep for one in unread):
+            return f"{name} was not looked at all the way inside ({too_deep}), so what it holds is not known"
         return found
     if found is None and time.time() - changed_ns / 1e9 < SETTLE_S:
         raise Unsettled
@@ -280,17 +389,15 @@ def text_refusal(name: str, text: str) -> str | None:
     return why + "".join(f"\n    {line.strip()}" for line in r.stderr.splitlines() if line.startswith("    "))
 
 
-def handed_reasons(event: dict, began: Callable[[], float], notes: list[str]) -> list[str]:
-    """Why each file left for the operator that changed during the call may not be handed on. What is
-    to be said of the files that pass is added to `notes`."""
+def handed_reasons(event: dict, began: Callable[[], float], notes: list[str],
+                   settled: list[Callable[[], None]]) -> list[str]:
+    """Why each file left for the operator that changed during the call may not be handed on, and each one a
+    stopped check left. What is to be said of the files that pass is added to `notes`, and to `settled` what
+    keeps the files told of as judged, for the caller to run once the reply is written."""
     judged = load(SEND_SCAN, "send_scan")
     if not (patterns := judged.file_patterns()):
         return []
-    outgoing = None
-    gate = None
-    found = []
     held = held_files()
-    still: list[Path] = []
     since = began()
     has_copies = judged.has_copies_lines()
     # Every file changed in any way; a line without `copies` then keeps those whose content changed.
@@ -306,7 +413,10 @@ def handed_reasons(event: dict, began: Callable[[], float], notes: list[str]) ->
         notes.append(f"handed: looking for files left for the operator took more than {WALK_S:g} s and was cut off; "
                      f"files changed under {', '.join(map(str, sorted(cut)))} may not have been looked at; they are looked "
                      f"at again after the next call")
-    for path in dict.fromkeys([*candidates, *held]):
+    left_over, running, stopped_logs = other_checks()
+    todo: list[Taken] = []
+    still: list[Path] = []
+    for path in dict.fromkeys([*candidates, *held, *map(Path, left_over)]):
         name = judged.file_name(path)
         if not judged.file_matches(name, patterns):
             continue
@@ -317,25 +427,52 @@ def handed_reasons(event: dict, began: Callable[[], float], notes: list[str]) ->
             continue
         asked_since = min([since, *(starts[folder] for folder in path.parents if folder in starts)])
         found_late = any(folder in late for folder in path.parents)
-        if not copies and path not in held and changed_ns / 1e9 < asked_since and not found_late:
+        again = path in held or str(path) in left_over
+        if not copies and not again and changed_ns / 1e9 < asked_since and not found_late:
             continue
         if judged_before(path, changed_ns):
+            continue
+        if running.get(str(path)) == changed_ns:
+            if path in held:        # the other check may have just held it: it stays held
+                still.append(path)
+            continue
+        change, stops = left_over.get(str(path), (changed_ns, 0))
+        todo.append(Taken(path, name, copies, changed_ns, stops if change == changed_ns else 0))
+    log = open_log() if todo else None
+    write_log(log, [[str(one.path), one.changed_ns, one.stops] for one in todo])
+    for old, handle in stopped_logs:
+        with handle:
+            if log is not None or not todo:     # what it left is in this check's log now, or done with
+                with contextlib.suppress(OSError):
+                    old.unlink()
+    outgoing = None
+    gate = None
+    found = []
+    told: list[tuple[Path, int]] = []       # recorded once the reply is written
+    packed: list[str] = []
+    given_up: list[str] = []
+    for path, name, copies, changed_ns, stops in todo:
+        if stops >= STOPPED_CHECKS:
+            given_up.append(name)
+            told.append((path, changed_ns))
             continue
         # a file left outside where it belongs is not handed on, whatever it holds
         if (listed := left_outside.entry(path)) is not None:
             # told once a change, under a record of its own: taken off the list, the file is still unjudged
-            told = Path(f"{path}#left-outside")
-            if not judged_before(told, changed_ns):
+            outside = Path(f"{path}#left-outside")
+            if not judged_before(outside, changed_ns):
                 found.append(f"not sent to {name}: it was left outside the folder it belongs to; "
                              f"{left_outside.remedy(listed)}")
-                remember(told, changed_ns)
+                told.append((outside, changed_ns))
             continue
         if copies and cleared_files.matches(path):
             remember(path, changed_ns)
             continue
         outgoing = outgoing or load(OUTGOING, "outgoing")
+        write_log(log, [str(path)])
+        in_gate = copies and handed_contents.takes(path)
         try:
-            if copies and handed_contents.takes(path):
+            if in_gate:
                 gate = gate or handed_gate.HandedGate(judged, outgoing)
                 why = packed_refusal(name, path, changed_ns, gate, judged, outgoing)
             else:
@@ -345,18 +482,31 @@ def handed_reasons(event: dict, began: Callable[[], float], notes: list[str]) ->
             continue
         if why:
             found.append(why)
-        remember(path, changed_ns)
+        if in_gate:
+            packed.append(str(path))        # what the gate holds is judged once every file is read
+        if why or in_gate:
+            told.append((path, changed_ns))
+        else:
+            remember(path, changed_ns)
+    write_log(log, [])
     if held or still:
         keep_held(held, still)
     if gate is not None:
+        write_log(log, packed)
         with gate:
             held_back = gate.judge()
+        write_log(log, [])
         found += held_back
         passed = [name for name in gate.looked if not any(name in why for why in found)]
         if passed:
             more = f" and {len(passed) - 1} more" if len(passed) > 1 else ""
             notes.append(f"handed: inside {passed[0]}{more}, only names and part numbers were looked for in "
                          f"what is no document")
+    found += [f"{name} could not be checked: the check of it stopped {STOPPED_CHECKS} times before it was through; "
+              f"it is not looked at again until it changes" for name in given_up[:handed_gate.SHOWN_FILES]]
+    if len(given_up) > handed_gate.SHOWN_FILES:
+        found.append(f"and {len(given_up) - handed_gate.SHOWN_FILES} more files could not be checked")
+    settled.append(functools.partial(settle, told, log))
     if not found:
         return []
     return ["handed: a file left for the operator to hand to people carries what may not reach them. "
@@ -373,15 +523,16 @@ def main() -> int:
     area_began = functools.cache(lambda: call_changes.call_began(event, session, check="area"))
     # the search's result first: its marks are kept even if looking at the files fails
     passed: list[str] = []
+    settled: list[Callable[[], None]] = []
     reasons = narrowed_after.reasons(event, session)
     reasons += settings_watch.reasons(event, session)   # whatever the session read and the settings say
     reasons += gate_after.reasons(event, session)
     if hand_after.active():
         # looked at first: what it lists as left outside, handed_reasons does not hand on
         refused, notes = hand_after.reasons(event, session)
-        reasons += handed_reasons(event, handed_began, passed)
+        reasons += handed_reasons(event, handed_began, passed, settled)
     else:
-        reasons += handed_reasons(event, handed_began, passed)
+        reasons += handed_reasons(event, handed_began, passed, settled)
         refused, notes = area_after.reasons(event, session, area_began)
     reasons += refused
     notes = passed + notes
@@ -390,6 +541,9 @@ def main() -> int:
     elif notes:
         print(json.dumps({"hookSpecificOutput": {"hookEventName": event.get("hook_event_name", "PostToolUse"),
                                                  "additionalContext": "\n\n".join(notes)}}, ensure_ascii=False))
+    sys.stdout.flush()
+    for keep in settled:
+        keep()
     return 0
 
 

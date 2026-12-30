@@ -3207,7 +3207,15 @@ zip file by file, and what should give text and does not is reported, a `.zip`
 that does not open as one among it; a file with no words to take out (an image, a
 disk image), alone or in a zip, passes. A zip too large to be read here (below) is
 not reported under a line without `copies`: a large download may lie there without
-being handed on.
+being handed on. One holding zips nested deeper than is opened is reported there
+too, as not looked at all the way inside.
+
+A file is recorded as judged when nothing is left to say of it: as soon as it
+passes, or once the reply that tells of it is written. A check that stops before
+that (an error, the hook's time limit) leaves the files it had taken up, and they
+are looked at again after the next call. A file two checks in a row stopped at is
+told once as one that could not be checked, and is looked at again when it
+changes.
 
 A line may name a folder of one name wherever it stands (`file:~/org/*handout/*`). The
 tree around such folders is not walked after each call: the folders are kept in a list
@@ -3237,7 +3245,9 @@ holds is refused until the line is fixed. Under such a line:
   the line leaves in no doubt (`placed_copies.py`). A file a program writes, a
   source the same line makes, a file from another machine or an archive being
   made, and a command another command runs (`bash -c`, a script) are judged
-  after the call
+  after the call. A source that is a link is judged by the file it leads to, its
+  kind and its content. A file named by itself out of an app bundle is judged as
+  the same file anywhere else
 - that later look takes a file as changed when anything about it changed, not
   only its content: one moved there or copied with its old time kept is told,
   and so are the files of a folder moved there whole. Opening or renaming a file
