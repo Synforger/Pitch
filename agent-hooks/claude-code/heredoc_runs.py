@@ -19,6 +19,7 @@ from collections.abc import Callable, Sequence
 
 import code_options
 import line_flow
+import line_shape
 import makefile_recipes
 from calls import languages, program_runs
 from programs import registry
@@ -31,9 +32,11 @@ MARKED = re.compile(r"__GUARD_HEREDOC_(\d+)__")
 STDIN_FILES = frozenset({"/dev/stdin", "/dev/fd/0", "-"})
 #: The programs that keep their standard input in a variable.
 KEEPERS = frozenset({"read", "mapfile", "readarray"})
-#: A word that is variables and nothing else, and a variable inside a word.
-VARIABLES_ALONE = re.compile(r"(?:\$\{[^}]*\}|\$[A-Za-z_]\w*|\$[@*0-9])+")
-VARIABLE = re.compile(r"\$\{?[A-Za-z_0-9@*]")
+#: A word that is named variables and nothing else, a named variable inside a word, and a word that is the arguments
+#: of the function or the script it stands in (`"$@"`, `$1`): those are spelled where it is called.
+VARIABLES_ALONE = re.compile(r"(?:\$\{[A-Za-z_][^}]*\}|\$[A-Za-z_]\w*)+")
+VARIABLE = re.compile(r"\$\{?[A-Za-z_]")
+ARGUMENTS = re.compile(r"\$[@*0-9]|\$\{[@*0-9]+\}")
 #: A string in quotes, in a file of settings that hands its strings to a shell.
 QUOTED_STRING = re.compile(r"\"((?:[^\"\\]|\\.)*)\"|'([^']*)'")
 
@@ -91,31 +94,34 @@ def _shell_runs_input(name: str, program: list[str], stdin_runner: Runner, depth
 
 def _line_runs_input(code: str, stdin_runner: Runner, depth: int) -> bool:
     """Whether a command line handed to a shell runs what that shell is fed."""
-    if depth > line_flow.NESTED:
+    if depth > line_shape.NESTED:
         return True
     try:
-        line = line_flow.read(code)
+        line = line_shape.read(code)
     except ValueError:
         return True
     return any(node.name in ("eval", *KEEPERS) or input_runner(node.words, stdin_runner, depth)
-               for node in line_flow.every_node(line) if not isinstance(node, line_flow.Group))
+               for node in line_shape.every_node(line) if not isinstance(node, line_shape.Group))
 
 
-def runs_unspelled(nodes: Sequence[line_flow.Node], stdin_runner: Runner) -> bool:
-    """Whether a command of the line runs a word the line does not spell out."""
+def runs_unspelled(nodes: Sequence[line_shape.Node], stdin_runner: Runner, depth: int = 0) -> bool:
+    """Whether a word the line does not spell out stands where a command does: as the command itself, in the text
+    `eval`, `trap` or a shell's `-c` is handed, or in what is fed to a command that runs its input."""
     for node in nodes:
         program = node.program
-        if isinstance(node, line_flow.Group) or not program:
-            if any(os.path.basename(word) == "eval" for word in node.words) \
-                    and any(VARIABLE.search(word) for word in node.words):
-                return True
+        if isinstance(node, line_shape.Group) or not program:
             continue
         name, args = node.name, program[1:]
         if lone_variables(program):
             return True
-        if name in ("eval", "trap") and any(VARIABLE.search(word) for word in args):
-            return True
-        if name in shells() and any(VARIABLE.search(code) for code in code_options.first_code(name, args)):
+        texts = []
+        if name == "eval":
+            texts = [" ".join(args)]
+        elif name == "trap":
+            texts = [word for word in args if word != "--"][:1]
+        elif name in shells():
+            texts = code_options.first_code(name, args)
+        if any(_text_runs_unspelled(text, stdin_runner, depth + 1) for text in texts):
             return True
         inside = [word for word, _ in node.inside]
         if name in (*shells(), "source", ".") and any(word.startswith("<(") and VARIABLE.search(word) for word in inside):
@@ -129,7 +135,31 @@ def runs_unspelled(nodes: Sequence[line_flow.Node], stdin_runner: Runner) -> boo
     return False
 
 
-def runs_handed(node: line_flow.Node, word: str) -> bool:
+def _text_runs_unspelled(text: str, stdin_runner: Runner, depth: int) -> bool:
+    if depth > line_shape.NESTED:
+        return True
+    try:
+        line = line_shape.read(text)
+    except ValueError:
+        return bool(VARIABLE.search(text))
+    return runs_unspelled(list(line_shape.every_node(line)), stdin_runner, depth)
+
+
+def runs_its_arguments(node: line_shape.Node, fed: Sequence[line_shape.Node]) -> bool:
+    """Whether a command of a function that runs the function's arguments (`"$@"`) runs a shell: the call that is fed
+    (one of `fed`) hands it one."""
+    program = node.program
+    if not program or not ARGUMENTS.fullmatch(program[0]):
+        return False
+    while node.parent is not None:
+        node = node.parent
+        if isinstance(node, line_shape.Group) and node.function:
+            return any(os.path.basename(word) in shells()
+                       for call in fed if call.name == node.function for word in call.words[1:])
+    return False
+
+
+def runs_handed(node: line_shape.Node, word: str) -> bool:
     """Whether a command runs what a substitution in its `word` prints."""
     program = node.program
     if not program or program[0] == word:
@@ -140,7 +170,7 @@ def runs_handed(node: line_flow.Node, word: str) -> bool:
     return name in shells() and ("-c" in program or word.startswith("<("))
 
 
-def files_run(node: line_flow.Node, stdin_runner: Runner) -> list[tuple[str, str]]:
+def files_run(node: line_shape.Node, stdin_runner: Runner) -> list[tuple[str, str]]:
     """(the file, how its text is read) for each file a command runs without the line naming it as a script:
     what its row of the program table names, and what is redirected or `cat` into a command that runs its input."""
     found: list[tuple[str, str]] = []
@@ -190,16 +220,16 @@ def _same_file(written: str, run: str) -> bool:
     return written == run
 
 
-def _in_function(node: line_flow.Node) -> bool:
+def _in_function(node: line_shape.Node) -> bool:
     """Whether a command stands in the body of a function: it runs when the function is called."""
     while node.parent is not None:
         node = node.parent
-        if isinstance(node, line_flow.Group) and node.function:
+        if isinstance(node, line_shape.Group) and node.function:
             return True
     return False
 
 
-def _written_and_run(flow: line_flow.Flow, start: line_flow.Node, nodes: Sequence[line_flow.Node],
+def _written_and_run(flow: line_flow.Flow, start: line_shape.Node, nodes: Sequence[line_shape.Node],
                      stdin_runner: Runner) -> str:
     """How the body is read where a file it is written to is run later on the line, or ""."""
     if not flow.files:
@@ -210,7 +240,7 @@ def _written_and_run(flow: line_flow.Flow, start: line_flow.Node, nodes: Sequenc
     filtered = any(node.name not in ("cat", "tee") for node in flow.receivers)
     renamers = registry.names_with("writes", copies_content=True) | registry.names_with("moves")
     for node in nodes:
-        if isinstance(node, line_flow.Group) or (node.order <= start.order and not _in_function(node)):
+        if isinstance(node, line_shape.Group) or (node.order <= start.order and not _in_function(node)):
             continue
         run = files_run(node, stdin_runner)
         program = node.program
@@ -234,10 +264,10 @@ def how_run(line: str, stdin_runner: Runner) -> dict[int, str]:
     "scripts", "strings"). `line` is the command line with a mark where each heredoc opened and no bodies. A line
     the shell could not split gives none."""
     try:
-        whole = line_flow.read(line)
+        whole = line_shape.read(line)
     except ValueError:
         return {}
-    nodes = list(line_flow.every_node(whole))
+    nodes = list(line_shape.every_node(whole))
     found: dict[int, str] = {}
     unspelled = None
     for start in nodes:
@@ -249,7 +279,8 @@ def how_run(line: str, stdin_runner: Runner) -> dict[int, str]:
             # on; only what reaches it through another command is added here.
             how = next((how for node in flow.receivers if not (node is start and node.name == "ssh")
                         if (how := input_runner([w for w in node.words if not MARKED.fullmatch(w)], stdin_runner))), "")
-            if not how and any(runs_handed(node, held) for node, held in flow.handed):
+            if not how and (any(runs_handed(node, held) for node, held in flow.handed)
+                            or any(runs_its_arguments(node, flow.receivers) for node in flow.receivers)):
                 how = "flow"
             if not how and (flow.kept or any(node.name in KEEPERS for node in flow.receivers)):
                 unspelled = runs_unspelled(nodes, stdin_runner) if unspelled is None else unspelled

@@ -42,7 +42,8 @@ TEXT=$'do not run:\nclaude -p hi\nE'
         $'read -r cmd <<E\n'"${RUN}"$'\nE\n$cmd' $'read -r -d \'\' s <<E\n'"${body}"$'\neval "$s"' \
         $'while read -r line; do eval "$line"; done <<E\n'"${body}" $'cat <<E | while read -r l; do eval "$l"; done\n'"${body}" \
         $'mapfile -t a <<E\n'"${body}"$'\nfor l in "${a[@]}"; do eval "$l"; done' \
-        $'a=($(cat <<E\n'"${RUN}"$'\nE\n)); "${a[@]}"' $'$BASH <<E\n'"${body}" $'cat <<E | $SHELL\n'"${body}"
+        $'a=($(cat <<E\n'"${RUN}"$'\nE\n)); "${a[@]}"' $'$BASH <<E\n'"${body}" $'cat <<E | $SHELL\n'"${body}" \
+        $'run() { "$@"; }; run bash <<E\n'"${body}"
 }
 
 @test "heredoc-runs: a body kept in a variable stays text where the line runs only words it spells" {
@@ -52,7 +53,11 @@ TEXT=$'do not run:\nclaude -p hi\nE'
         $'body=$(cat <<\'E\'\n'"${body}"$'\n); "$GH" pr view "$body"' \
         $'body=$(cat <<\'E\'\n'"${body}"$'\n); eval "$(brew shellenv)"; echo "$body"' \
         $'mapfile -t a <<E\n'"${body}"$'\nprintf \'%s\\n\' "${a[@]}"' \
-        $'while read -r l; do echo "$l"; done <<E\n'"${body}" $'cat <<E | grep x\n'"${body}"$'\neval "$SOMETHING"'
+        $'while read -r l; do echo "$l"; done <<E\n'"${body}" $'cat <<E | grep x\n'"${body}"$'\neval "$SOMETHING"' \
+        $'trap \'rm -rf "${T}"\' EXIT\nwhile read -r l; do echo "$l"; done <<E\n'"${body}" \
+        $'check() { "$@"; }\nwhile read -r l; do check echo "$l"; done <<E\n'"${body}" \
+        $'check() { "$@"; }\ncheck a bash x.sh\ncheck b grep x <<E\n'"${body}" \
+        $'v=$(cat <<E\n'"${body}"$'\n); bash -c \'echo "$1"\' _ "$v"'
 }
 
 @test "heredoc-runs: a file the line writes and a later command runs is read as what it runs" {
