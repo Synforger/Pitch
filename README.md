@@ -1951,8 +1951,11 @@ step earlier, before each tool call, from the same `areas.txt`:
   A git that runs in the clone, wherever it is told to run (`-C`, `--git-dir`, `--work-tree`, `GIT_DIR`,
   `GIT_WORK_TREE`, `cd`), is judged from closed tables of subcommands: a subcommand in none of them (an
   alias, `fast-import`, one git adds later) is refused, since the guard does not know what it changes, and so
-  is any but a reading one given a setting for the call (`-c`, `--config-env`), which may change where it
-  writes. A `git archive` reads: to standard output, or into a file that `-o` names outside the clone, spelled out
+  is any but a reading one given a setting for the call (`-c`, `--config-env`, or a `GIT_CONFIG_*` variable the
+  line sets, `GIT_CONFIG_NOSYSTEM` aside), which may change where it writes or name a program it runs. A merge
+  driver that the settings of the repository or of the operator already name runs under `merge-tree` as it does
+  under a merge: the guard lets no session write the clone's settings.
+  A `git archive` reads: to standard output, or into a file that `-o` names outside the clone, spelled out
   (`--exec` is refused). It is refused when it changes what the guard runs from or what the deployment reads: the working
   tree, the index or HEAD (`checkout`, `switch`, `restore`, `reset`, `merge`, `pull`, `rebase`, `commit`,
   `add`, `clean`, `stash` that writes, `apply`, `bisect`, …), what every worktree shares (`replace`,

@@ -9,7 +9,8 @@ settings or the remotes, or a ref git may take one of the names the deployment r
 `origin/develop`, HEAD) for. A worktree has a working tree, an index and a HEAD of its own, so only the parts
 it shares with the clone count there: the settings, the remotes and those refs. The subcommands are judged from
 closed tables: one in none of them (an alias, `fast-import`, one git adds later) is refused, since the guard
-does not know what it changes, and so is any but a reading one given a setting for the call (`-c`).
+does not know what it changes, and so is any but a reading one given a setting for the call (`-c`, or a
+variable of git's settings the line sets).
 
 The same forms keep the refs the table of public text is read at, in the repositories it is read from:
 `public_ref_change` names a git that writes `refs/remotes/origin/*` by hand there.
@@ -127,7 +128,7 @@ def clone_git_change(sub: str, rest: tuple[str, ...], *, worktree: bool = False,
     `branch -D x`, `tag t`, a fetch into `refs/remotes/pr/5`), GIT_READS read and GIT_WRITES_ELSEWHERE pass, a
     `merge-tree` with a strategy option excepted. A
     subcommand in no table changes what the guard does not know (UNKNOWN_CHANGE), and with `configured` (a
-    setting given for the call: `-c`, `--config-env`) any but GIT_READS may change what its words do not say.
+    setting given for the call: `-c`, `--config-env`, a variable of git's settings) any but GIT_READS may change what its words do not say.
     `lands_outside` says of the file `git archive -o` names that it lies outside the clone."""
     flags = {word.partition("=")[0] for word in rest if word.startswith("-")}
     words = [word for word in rest if not word.startswith("-")]
@@ -135,7 +136,7 @@ def clone_git_change(sub: str, rest: tuple[str, ...], *, worktree: bool = False,
     if sub in GIT_READS:
         return None
     if configured:
-        return "what a setting given for this call (-c, --config-env) makes it do"
+        return "what a setting given for this call (-c, --config-env, GIT_CONFIG_*) makes it do"
     if sub == "merge-tree" and gives_strategy_option(rest):
         return "what a program its strategy option (-X) may run does"
     if not worktree and deploys(sub, rest):

@@ -207,6 +207,28 @@ refused_as_clone() { denied && [[ "${output}" == *"written only by the guard's o
     done
 }
 
+@test "guard clone: a setting given by a GIT_CONFIG_* variable the line sets counts as one given for the call" {
+    local c set="GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=merge.default GIT_CONFIG_VALUE_0=x"
+    for c in "${set} git -C ${G} merge-tree develop HEAD" "env ${set} git -C ${G} merge-tree develop HEAD" \
+             "export ${set}; git -C ${G} merge-tree develop HEAD" "cd ${WT} && ${set} git merge-tree develop feature" \
+             "GIT_CONFIG_PARAMETERS=\"'merge.default=x'\" git -C ${G} merge-tree develop HEAD" \
+             "export GIT_CONFIG_GLOBAL=${H}/x; git -C ${G} merge-tree develop HEAD" \
+             "env GIT_CONFIG_SYSTEM=${H}/x git -C ${WT} merge-tree develop feature" \
+             "bash -c '${set} git -C ${G} merge-tree develop HEAD'" \
+             "GIT_CONFIG_GLOBAL=/dev/null git -C ${WT} commit --allow-empty -m x" \
+             "GIT_CONFIG_GLOBAL=/dev/null git -C ${G} fetch origin"; do
+        bash_in "${H}" "${c}"
+        refused_as_clone || { echo "not refused as the clone's: ${c}: ${output}"; return 1; }
+    done
+    # a read passes as with -c; a variable that only takes settings away, and one a sentence spells, set none
+    for c in "${set} git -C ${G} log -1" "GIT_CONFIG_GLOBAL=/dev/null git -C ${WT} status" \
+             "GIT_CONFIG_NOSYSTEM=1 git -C ${G} merge-tree develop HEAD" \
+             "echo GIT_CONFIG_COUNT=1; git -C ${G} merge-tree develop HEAD"; do
+        bash_in "${H}" "${c}"
+        passed || { echo "refused: ${c}: ${output}"; return 1; }
+    done
+}
+
 @test "guard clone: an archive of the clone goes to standard output or to a file outside it, not into it" {
     local c
     for c in "git -C ${G} archive HEAD | tar -x -C ${H}/repos" "git -C ${G} archive HEAD > ${H}/out.tar" \
