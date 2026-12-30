@@ -11,6 +11,7 @@
 load _internal/verdicts
 
 HOOK="${GUARD_ROOT}/agent-hooks/claude-code/area-guard.py"
+LEFT_AS_TYPED="${GUARD_ROOT}/tests/agent-hooks/claude-code/_internal/left_as_typed.py"
 CLIENT_TEXT="the calibration table reads seventeen at dawn"
 COMPANY_TEXT="quarterly planning keeps the bench schedule"
 
@@ -37,6 +38,7 @@ call() {
     local event
     event="$(jq -n --arg t "$1" --argjson i "$2" --arg c "${H}/repos/tool" \
         '{session_id: "s1", tool_name: $t, tool_input: $i, cwd: $c, hook_event_name: "PreToolUse"}')"
+    EVENT="${event}"
     run hook_entry "${HOOK}" <<< "${event}"
 }
 
@@ -45,7 +47,7 @@ send() { call "$1" "$(jq -n --arg t "$2" '{text: $t}')"; }
 # destinations [line ...] — the lines given, then `* outside` for everything else.
 destinations() { printf '%s\n' "$@" '* outside' | grep -v '^$' > "${GUARD_CONFIG_DIR}/destinations.txt"; }
 undeclared() { rm -f "${GUARD_CONFIG_DIR}/destinations.txt"; }
-passed() { [ "${status}" -eq 0 ] && [ -z "${output}" ]; }
+passed() { [ "${status}" -eq 0 ] && python3 "${LEFT_AS_TYPED}" "${EVENT-}" <<< "${output}"; }
 upload() { call Artifact "$(jq -n --arg f "$1" '{file_path: $f}')"; }
 
 # read_client — a Read inside the client marks this session (s1).
@@ -77,6 +79,7 @@ ordered() {
     event="$(jq -n --arg t "$1" --argjson i "$2" --arg c "${H}/repos/tool" --arg p "${T}" --arg q "p${PROMPT}" --arg u "${3:-toolu_1}" \
         '{session_id: "s1", tool_name: $t, tool_input: $i, cwd: $c, hook_event_name: "PreToolUse",
           transcript_path: $p, prompt_id: $q, tool_use_id: $u}')"
+    EVENT="${event}"
     run hook_entry "${HOOK}" <<< "${event}"
 }
 

@@ -223,6 +223,32 @@ as_typed() {
         "scp a.cpp demo:/tmp/plain" "rsync a.cpp other:/tmp/plain" "scp demo:/tmp/plain got"
 }
 
+# read_as_changed <what the answer is>... — `passed` does not take the answer in `output` for the line left as typed.
+read_as_changed() {
+    if passed; then echo "read as left as typed: $1 :: ${output}"; return 1; fi
+}
+
+@test "gate: only the functions at the head of the very line typed are read as the line left as it was" {
+    setup_gate
+    command_from fresh "bash -c 'ssh demo uptime'"
+    passed || { echo "a head was not read as left as typed: ${output}"; return 1; }
+    local answer="${output}"
+    output="$(jq -c '.hookSpecificOutput.updatedInput.command += " "' <<< "${answer}")"
+    read_as_changed "one character more behind the head"
+    output="$(jq -c '.hookSpecificOutput.permissionDecision = "allow"' <<< "${answer}")"
+    read_as_changed "a decision beside the head"
+    command_from fresh "T=x; ssh demo \"ls \$T\""
+    gated
+    read_as_changed "the gate put into the line"
+    local line
+    for line in "bash -c 'ls'" "ssh demo uptime"; do
+        command_from fresh "${line}"
+        output="$(jq -c --arg typed "${line}" '.hookSpecificOutput.updatedInput.command
+            |= (split("; ")[0:2] + [$typed] | join("; "))' <<< "${answer}")"
+        read_as_changed "a head on a line that lacks the name or the sign: ${line}"
+    done
+}
+
 # script <name> <text> — a shell script in the folder the commands are typed in.
 script() { printf '%s\n' "$2" > "${REPO}/$1"; }
 
