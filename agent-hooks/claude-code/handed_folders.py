@@ -8,8 +8,10 @@ check after a call walks those alone.
 
 The list is made by a look through the tree for folders alone. A look that took no longer than CHEAP_S is
 made again at every call, so a small tree is always read as it stands. A longer one runs on its own in the
-background (`handed_folders.py`), one at a time, once LOOK_EVERY_S has passed or as soon as a call names such a
-folder in a form that cannot be read. A folder a call names in full is on the list at once.
+background (`handed_folders.py`), one at a time, once LOOK_EVERY_S has passed or when a call names such a
+folder in a form that cannot be read. A word that only looks like such a folder (`grep handout`) cannot be told from one,
+so the looks calls ask for stand apart by RESTS times what the last one took, and one asked for sooner is made then. A
+folder a call names in full is on the list at once.
 
 A folder a look finds for the first time was made after the last look began, so its files are told by that
 time, not by the call's. Until a look has found it, what a program put in a folder no call named is not told.
@@ -38,13 +40,19 @@ from path_forms import resolved  # noqa: E402
 SEND_SCAN = Path(__file__).resolve().parents[2] / "scanners/destinations/send-scan.py"
 KEPT = guard_places.marks_folder() / "handed/folders.json"
 RUNNING = KEPT.with_name("folders.running")
+ASKED = KEPT.with_name("folders.asked")     # touched by a call that named a folder it does not show
 FILE = "file:"
 GLOB = re.compile(r"[*?\[]")
 # A look this short is made at every call. The variables set the bounds for the tests.
 CHEAP_S = float(os.environ.get("GUARD_FOLDERS_CHEAP_S", "0.1"))
 LOOK_EVERY_S = 6 * 3600.0
+# How many times the seconds of the last look pass before a call's words start another: a look a call asks for takes at
+# most a twentieth of the machine's time. The variable sets it for the tests.
+RESTS = float(os.environ.get("GUARD_FOLDERS_RESTS", "20"))
 # A look still marked as running after this long was cut off with the machine.
 LOOK_LOST_S = 1800.0
+# How many names in one call are asked of the disk; a call that holds more has a look started.
+NAMES_AT_MOST = 2000
 # What ends a path written in a command or in code.
 PATH_ENDS = r"\s'\"`=:;|&<>(),"
 
@@ -104,7 +112,9 @@ def places(patterns: list[str], event: dict, name_of: Callable[[Path], str]) -> 
         # a first look, or one known to be short; past the bound it is left to one of its own
         kept = look(wide, name_of, before=kept, until=time.monotonic() + max(CHEAP_S * 2, 0.0)) or kept
     named, unread = _named(wide, event, name_of)
-    if kept is None or unread or time.time() - kept.began > LOOK_EVERY_S:
+    if unread:
+        _ask()
+    if kept is None or _is_due(kept):
         _look_apart()
     if kept is not None:
         found |= {Path(folder): since for folder, since in kept.folders.items() if os.path.isdir(folder)}
@@ -152,21 +162,48 @@ def _matcher(patterns: list[str]) -> Callable[[str], bool]:
     return lambda name: any(fnmatch.fnmatchcase(name[len(FILE):].lower(), part) for part in parts)
 
 
+def _is_due(kept: Kept) -> bool:
+    """Whether it is time for another look: a call asked for one after the last began and that one has been rested
+    from, or the last is old."""
+    age = time.time() - kept.began
+    try:
+        asked = ASKED.stat().st_mtime > kept.began
+    except OSError:
+        asked = False
+    return age > LOOK_EVERY_S or (asked and age > kept.took * RESTS)
+
+
+def _ask() -> None:
+    try:
+        ASKED.parent.mkdir(parents=True, exist_ok=True)
+        ASKED.touch()
+    except OSError:
+        return
+
+
 def _named(patterns: list[str], event: dict, name_of: Callable[[Path], str]) -> tuple[list[Path], bool]:
-    """(the folders of the patterns the call names in full, whether it names one that cannot be read)."""
-    lasts = {GLOB.split(os.path.basename(folder_part(pattern)))[-1] for pattern in patterns}
-    if not (lasts := {last for last in lasts if last}):
-        return [], False
-    text = "\n".join(_strings(event.get("tool_input")))
+    """(the folders of the patterns the call names in full, whether it names one that cannot be read). Each part of
+    each path in the call is held to the name of the folder a pattern ends in, whatever wildcards that name has. A
+    name of wildcards alone (`file:~/out/*/*`) fits every word, so there only a folder that is there counts."""
+    lasts = {os.path.basename(folder_part(pattern)).lower() for pattern in patterns}
+    told = {last for last in lasts if GLOB.sub("", last)}
     wanted = _matcher(patterns)
-    found, unread = [], False
-    for written in re.findall(rf"[^{PATH_ENDS}]*(?:{'|'.join(map(re.escape, sorted(lasts)))})(?![^/{PATH_ENDS}])",
-                              text, re.IGNORECASE):
-        folder = resolved(Path(event.get("cwd") or "/") / os.path.expanduser(written))
-        if "$" in written or not folder.is_dir():
-            unread = True
-        elif wanted(name_of(folder)):
-            found.append(folder)
+    found: list[Path] = []
+    unread, asked = False, 0
+    for written in dict.fromkeys(re.findall(rf"[^{PATH_ENDS}]+", "\n".join(_strings(event.get("tool_input"))))):
+        parts = written.split("/")
+        for at, part in enumerate(parts, 1):
+            if not part or not any(fnmatch.fnmatchcase(part.lower(), last) for last in lasts):
+                continue
+            asked += 1
+            if asked > NAMES_AT_MOST:
+                return list(dict.fromkeys(found)), True
+            named = "/".join(parts[:at])
+            folder = resolved(Path(event.get("cwd") or "/") / os.path.expanduser(named))
+            if "$" not in named and folder.is_dir():
+                found += [folder] if wanted(name_of(folder)) else []
+            elif any(fnmatch.fnmatchcase(part.lower(), last) for last in told):
+                unread = True
     return list(dict.fromkeys(found)), unread
 
 
