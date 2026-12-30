@@ -1602,11 +1602,11 @@ def remote_paths(command: str, cwd: str, send_scan: Path) -> list[tuple[str, str
             paths = [destination_words.filled(a, values) for a in paths]
             found += [(h, p) for a in paths if (h := remote_host(a)) and (p := remote_path(a))]
         elif tool == "ssh":
-            _, positional = split_options(args, valued_letters("ssh"))
-            if positional:
+            _, machine, carried = gate_checks.ssh_words(args)
+            if machine is not None:
                 text = stdin_payload(stdin, folder, send_scan)[0]
-                host = destination_words.filled(positional[0], values).rsplit("@", 1)[-1]
-                said = "\n".join([*positional[1:], text])
+                host = destination_words.filled(machine, values).rsplit("@", 1)[-1]
+                said = "\n".join([*carried, text])
                 found += [(host, p) for p in ABS_PATH.findall(said) + HOME_PATH.findall(said)]
     return found
 
@@ -1759,19 +1759,22 @@ def shell_sends(tool: str, words: list[str], stdin, folder: CommandFolder, send_
     """ssh host [command] / nc host port: the command's words and standard input, and what ssh takes there beside them
     (gate_checks.carried_beside, of the line `command`). `values` are the variables whose value the command line leaves
     in no doubt: the host is written out."""
-    options, positional = split_options(words, valued_letters("ssh" if tool == "ssh" else "nc"))
+    if tool == "ssh":
+        options, machine, carried = gate_checks.ssh_words(words)
+    else:
+        options, positional = split_options(words, valued_letters("nc"))
+        machine, carried = positional[0] if positional else None, []
     flags = {o for o, _ in options}
-    if not positional or (tool != "ssh" and ("-l" in flags)):
+    if machine is None or (tool != "ssh" and ("-l" in flags)):
         return []
     # `ssh -n` and `-f` read nothing but /dev/null, whatever the group they stand in is fed: options of ssh, not of
     # the command it runs there (`ssh h sed -n p`).
     if tool == "ssh" and gate_checks.reads_nothing(words) and getattr(stdin, "inherited", False):
         stdin = None
-    host_word = destination_words.filled(positional[0], values)
+    host_word = destination_words.filled(machine, values)
     host = host_word.rsplit("@", 1)[-1]
     text, unreadable, unknown = stdin_payload(stdin, folder, send_scan)
     doubt = UNPLACED if tool == "ssh" and reads_a_file(stdin) and replaced_files.unplaced() else ""
-    carried = positional[1:] if tool == "ssh" else []
     if tool != "ssh" and ({"-e", "-c"} & flags):
         unknown = unknown or "a program nc runs"
     remedy = VALUE_REMEDY if not unknown and any(expands(w) for w in carried) else ""
