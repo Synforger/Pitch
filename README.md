@@ -1046,6 +1046,13 @@ Not looked through, or not found:
   whose text cannot be taken out (a compressed or binary file, such as a `.p12` keystore).
 - Commit messages, tag texts and branch names: only the lines a commit adds are read by the key rules.
 - A key of no known shape, such as a short password, and one encoded or split up on purpose.
+- A number that code assigns or lists: `0x`, 16 hexadecimal digits at the most (what 64 bits hold) and
+  nothing behind them but the suffix of an integer type (`U`, `L`, `ULL`, `n`, `u64`, `_u64` and the like),
+  with `=`, `{`, `(`, `[` or `,` ahead of it; behind a `=` or a `,`, one with no suffix only where a blank
+  stands between. A hash or a generator sets published constants to variables it calls keys. A secret of this shape
+  passes too (`password = 0x...;`), and so does a longer key split over several such variables (a 256-bit one
+  as four lines `secret_key_0 = 0x...`). Told as before: a longer number, a quoted one, one behind `:` or a word,
+  and `NAME=0x...` or `name,0x...` with no suffix.
 
 A key written into code that a command runs, or into a URL it reads, is stopped like any other.
 
@@ -3351,7 +3358,7 @@ What each changed file is held to:
 | Kind | Told when |
 |---|---|
 | `place` | the session read inside a boundary, may not write there (the same judgement as before a write), and the file is in another boundary or in a repository that publishes outside every boundary. No word is needed |
-| `names` | a word of the list of an area that holds the file; in a repository outside every area, a word of the list that repository is committed with |
+| `names` | a word of the list of an area that holds the file; in a repository outside every area, a word of the list that repository is committed with. Not the `.git` file at the root of a worktree (a plain file of that name, of the one line `gitdir: <folder>`, where the `gitdir` file of that folder names it back), here or in the check of an area's folders |
 | `copies` | text of a document of an area other than the one the file is in and those around it, as a file handed to people is compared. Compared only where the session has read something that would count |
 | `secret` | a key value found by the key scan (nothing is told where that scan is not installed with the guard), except in a `secrets/` folder, a `.env` file, a file git ignores, or a profile a Chromium browser made (`Default`, `Profile 1` and the like, right below a folder that holds `Local State` and `Last Version`): a new one already holds a dozen values that read as keys. What is committed or sent from there is scanned as ever |
 
