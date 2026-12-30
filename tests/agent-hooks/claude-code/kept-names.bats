@@ -61,6 +61,8 @@ all_pass() {
     local open=$'{ cat <<E\nat $(date +%F)\nclaude -p hi\nE\n}'
     all_refused "does not start Claude Code" \
         "cat > t ${BODY}"$'\nat -f t now' \
+        "cat >&1\"x.sh\" ${BODY}" \
+        "cat >/dev/null\\x ${BODY}" \
         "${open} > t.txt; at -f t.txt now" \
         "${open} > t.md; at -f T.MD now" \
         "${open} > t.md; F=t; at -f \$F.md now" \

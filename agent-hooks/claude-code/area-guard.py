@@ -1634,7 +1634,8 @@ DOCUMENT, SCREEN = "document", "screen"
 #: What hands the output of a command on to another: a pipe, a substitution, a process substitution.
 HANDS_OUTPUT_ON = re.compile(r"(?<!\|)\|(?!\|)|\$\(|`|[<>]\(")
 #: A redirection that leaves the output on the screen or throws it away: a descriptor copied (`2>&1`), `/dev/null`.
-NO_FILE_REDIRECT = re.compile(r"\d*>&[0-9-](?![\w./-])|(?:\d|&)?>>?[ \t]*/dev/null(?![\w./-])")
+#: The word ends there: `>&1"x"` names a file.
+NO_FILE_REDIRECT = re.compile(r"(?:\d*>&[0-9-]|(?:\d|&)?>>?[ \t]*/dev/null)(?=[\s;&|)]|$)")
 
 
 def text_only_body(command: str, heredoc: Heredoc) -> str | None:
