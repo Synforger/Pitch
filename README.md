@@ -1385,7 +1385,9 @@ step earlier, before each tool call, from the same `areas.txt`:
   know (`shutil.copy`, a library's `save`), following a name
   back to the values it was given (a path Python takes away that it makes of another, by `.parent`, `dirname`,
   `with_name`, a cut or a replacement of its text, is read as the path it makes): a path handed to `os.path.relpath`, a
-  string's or a set's methods (`isdigit`, `isdisjoint`, `union`), `print` or an `open` that reads is text. The program
+  string's or a set's methods (`isdigit`, `isdisjoint`, `union`), `print` or an `open` that reads is text. In the code
+  the command runs, a constant taken from a local module (`from m import P`, `m.P` after `import m`) is also read as
+  the one string or path the top of that module gives it. The program
   table (`agent-hooks/claude-code/programs/python/`) narrows what else counts: `zipfile.ZipFile`,
   `tarfile.open` and `wave.open` are read as `open` is, by their mode (handed `*args`
   or `**kwargs`, they count as writing); a call it marks as only reading
@@ -2879,7 +2881,10 @@ session read (`scanners/destinations/send-scan.py`, which any other entry point 
   `websocat` / `wscat` (standard input and the message given to send),
   `aws s3` / `gcloud storage` / `gsutil` / `rclone` (local sources copied to
   `s3:<bucket>`, `gs:<bucket>` or `rclone:<remote>`, wherever the options stand and
-  with a place the line keeps in a variable written out). `socat` and `sftp` to
+  with a place the line keeps in a variable written out), and `aws s3api` (the file
+  given as the body of an object). Where the line does not tell the place
+  (`"$DEST"`), what can be read is judged as sent to `s3:?`, `gs:?` or `rclone:?`.
+  `socat` and `sftp` to
   another host are refused, since what they send is only known as they run.
   A folder on another machine joins an area with a `host:<host>:<path>` root
   on the area's line in `areas.txt` (`client host:build1:/srv/work/acme`; the

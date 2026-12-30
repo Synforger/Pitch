@@ -1,0 +1,150 @@
+"""The constants Python code takes from local modules, written into the code, for area-guard.py
+(named_with_folders): `from consts import P; P.write_text(x)` writes the path consts.py gives P, which the
+code itself does not spell.
+
+Read is `from m import P` (`as` too, made an assignment) and `m.P` after `import m`, where the top of m gives P
+one string or path that path_values composes, its imports filled alike. Modules are read, never imported.
+"""
+
+from __future__ import annotations
+
+import ast
+from pathlib import Path
+
+import code_walks
+import path_values
+from calls import python_imports, texts
+from syntax_trees import own_tree, parsed, walked_of
+
+#: How many modules one constant is followed through (`m` takes it from `n`).
+DEPTH = 4
+#: The name the filled code calls pathlib by.
+PATHLIB = "_guard_pathlib"
+
+Constants = dict[str, ast.expr]
+
+
+def written_in(code: str, folder: str, command: str) -> str:
+    """`code` with each constant it takes from a local module written into it, or `code` itself when it takes
+    none. `folder` is where Python looks first (the script's, else the one the code runs in); `command` is the
+    command line, for its `PYTHONPATH`."""
+    try:
+        tree = parsed(code)
+    except (SyntaxError, ValueError, RecursionError):
+        return code
+    if not walked_of(tree, ast.Import, ast.ImportFrom):
+        return code
+    given = python_imports.startup_variables(command).get("PYTHONPATH", [])
+    named = [*(each for value in given for each in value.split(":") if each), *python_imports.imported_names(code)[1]]
+    search = [Path(folder), *(texts.resolved(each, folder) for each in named)]
+    try:
+        filled = _Filling(search).filled(code, Path(folder), 0)
+        return code if filled is None else ast.unparse(filled)
+    except (SyntaxError, ValueError, RecursionError):
+        return code
+
+
+class _Filling:
+    """One reading of one code: the folders modules are looked for in, and each module's constants once."""
+
+    def __init__(self, search: list[Path]) -> None:
+        self._search = search
+        self._read: dict[Path, Constants] = {}
+
+    def filled(self, code: str, folder: Path, depth: int) -> ast.Module | None:
+        """The tree of `code` with the constants written in, or None when it takes none. `folder` is what a
+        relative import starts from."""
+        tree = own_tree(code)
+        modules = {}        # how the code spells a module -> the module's constants
+        for node in ast.walk(tree):
+            if isinstance(node, ast.Import):
+                for alias in node.names:
+                    modules[alias.asname or alias.name] = self._constants(alias.name, 0, folder, depth)
+            elif isinstance(node, ast.ImportFrom):
+                for alias in node.names:
+                    name = f"{node.module}.{alias.name}" if node.module else alias.name
+                    modules[alias.asname or alias.name] = self._constants(name, node.level, folder, depth)
+        writer = _Writer(modules, lambda name, level: self._constants(name, level, folder, depth))
+        writer.visit(tree)
+        if not writer.wrote:
+            return None
+        after = sum(isinstance(each, ast.ImportFrom) and each.module == "__future__" for each in tree.body)
+        tree.body.insert(after, ast.Import(names=[ast.alias(name="pathlib", asname=PATHLIB)]))
+        return ast.fix_missing_locations(tree)
+
+    def _constants(self, name: str, level: int, folder: Path, depth: int) -> Constants:
+        """What the module `name` (with `level` dots before it) gives at its top, by name."""
+        parts = name.split(".") if name else []
+        if depth >= DEPTH or not all(part.isidentifier() for part in parts):
+            return {}
+        roots = [folder, *folder.parents][level - 1:level] if level else self._search
+        for root in roots:
+            stem = root.joinpath(*parts)
+            for path in ([stem.parent / f"{stem.name}.py"] if parts else []) + [stem / "__init__.py"]:
+                if path.is_file():
+                    return self._module(path, depth)
+        return {}
+
+    def _module(self, path: Path, depth: int) -> Constants:
+        if path not in self._read:
+            self._read[path] = {}       # a module that imports itself finds nothing more
+            code = texts.disk_text(path)
+            try:
+                tree = None if code is None else self.filled(code, path.parent, depth + 1) or parsed(code)
+            except (SyntaxError, ValueError, RecursionError):
+                tree = None
+            if tree is not None:
+                self._read[path] = _top_constants(tree)
+        return self._read[path]
+
+
+def _top_constants(tree: ast.Module) -> Constants:
+    """Each name the top of a module gives one composed value, as the expression to write in its place."""
+    values = path_values.PathValues(tree, code_walks._imports(tree))
+    found: Constants = {}
+    for statement in tree.body:
+        if not isinstance(statement, (ast.Assign, ast.AnnAssign)) or statement.value is None:
+            continue
+        for target in statement.targets if isinstance(statement, ast.Assign) else [statement.target]:
+            if not isinstance(target, ast.Name):
+                continue
+            composed = values.of(ast.Name(id=target.id, ctx=ast.Load()))
+            if composed is None or len(composed) != 1:
+                continue
+            text = ast.Constant(value=next(iter(composed)))
+            found[target.id] = text if isinstance(statement.value, ast.Constant) else \
+                ast.Call(func=ast.Attribute(value=ast.Name(id=PATHLIB, ctx=ast.Load()), attr="Path",
+                                            ctx=ast.Load()), args=[text], keywords=[])
+    return found
+
+
+class _Writer(ast.NodeTransformer):
+    """Puts the constants where one tree of code takes them."""
+
+    def __init__(self, modules: dict[str, Constants], constants_of) -> None:
+        self._modules = modules
+        self._constants_of = constants_of
+        self.wrote = False
+
+    def visit_ImportFrom(self, node: ast.ImportFrom) -> ast.AST | list[ast.stmt]:
+        given = self._constants_of(node.module or "", node.level)
+        taken = [alias for alias in node.names if alias.name in given]
+        if not taken:
+            return node
+        self.wrote = True
+        left = [alias for alias in node.names if alias not in taken]
+        assigned = [ast.Assign(targets=[ast.Name(id=alias.asname or alias.name, ctx=ast.Store())],
+                               value=given[alias.name]) for alias in taken]
+        return [*([ast.ImportFrom(module=node.module, names=left, level=node.level)] if left else []), *assigned]
+
+    def visit_Attribute(self, node: ast.Attribute) -> ast.AST:
+        spelled, part = [], node.value
+        while isinstance(part, ast.Attribute):
+            spelled.append(part.attr)
+            part = part.value
+        if isinstance(part, ast.Name) and isinstance(node.ctx, ast.Load):
+            given = self._modules.get(".".join([part.id, *reversed(spelled)]), {})
+            if node.attr in given:
+                self.wrote = True
+                return given[node.attr]
+        return self.generic_visit(node)

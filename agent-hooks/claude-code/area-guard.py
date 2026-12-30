@@ -3081,7 +3081,7 @@ def _names_read(command: str, cwd: str, depth: int, *, deployed_code: bool, dist
                            fresh_temporary=fresh_temporary, printed_paths=printed_paths, reached=reached,
                            outer=(*outer, command), operands=operands, put=put, certain=certain)
 
-    def run(tool: str, code: str, base: str, *, from_file: bool = False) -> None:
+    def run(tool: str, code: str, base: str, *, from_file: bool = False, look_in: str | None = None) -> None:
         """Code handed to a program that runs it. Code read from a file (`python3 fix.py`) is a
         program the command only starts: a relative path in it is a file of the command's folder
         only where it reaches a call known to write it (`open(name, "w")`); handed to a call the
@@ -3131,6 +3131,11 @@ def _names_read(command: str, cwd: str, depth: int, *, deployed_code: bool, dist
                 link_names.extend((path, base) for path in code_paths(
                     made, base, relative=not from_file, known_writes=made if from_file else "", printed_paths=printed_paths))
             lines_run(tool, code, base)
+            if is_python and look_in != "":
+                import imported_constants   # only a call that runs Python
+                filled_in = imported_constants.written_in(code, look_in or base, command)
+                if filled_in != code:       # read after the code as it is, never in its place
+                    run(tool, filled_in, base, from_file=from_file, look_in=look_in)
 
     def lines_run(tool: str, code: str, base: str) -> None:
         """The command lines code runs, read as lines of their own."""
@@ -3253,7 +3258,9 @@ def _names_read(command: str, cwd: str, depth: int, *, deployed_code: bool, dist
                 for source in (*reading.sources, *reading.imported, *reading.startup):
                     if (deployed_code or not deployed_program(source)) \
                             and (distribution_code or not committed_settings_script(source)):
-                        run(source.program, source.text, here, from_file=True)
+                        # a module the call imports ("") is read as it stands
+                        look_in = "" if source in reading.imported else str(source.file.parent) if source.file else None
+                        run(source.program, source.text, here, from_file=True, look_in=look_in)
 
     # The command line is read in order, following where it stands, as sends_of does for a send:
     # `cd`, `pushd` / `popd` move it and a `( ... )` subshell gives the place back, so
@@ -9399,6 +9406,13 @@ def deny(reason: str) -> None:
         "permissionDecisionReason": " ".join([reason, *HINTS])}}, ensure_ascii=False))
 
 
+def hint_to_wrap(command: str, refused: Callable[[str], object]) -> None:
+    """End the refusal of a command with how to wrap its substitutions, where that ends what `refused` judges and no
+    word of the command may run text."""
+    if not MAY_RUN_TEXT.search(command):
+        HINTS.extend(refusal_hints.for_unquoted_substitution(command, refused))
+
+
 def placed(session: str, stop: str, command: str, cwd: str, *about: object) -> str:
     """The `(from <file>:<line>: <text>)` a refusal already decided ends with: where the code or the command line
     met it (hit_places), or "". Nothing that goes wrong here may take the refusal away."""
@@ -9614,6 +9628,7 @@ def main() -> int:
                  f"held to where it goes: write the remote or the URL out (`git push origin <branch>`), or set the "
                  f"variable to it earlier in the same command (`R=origin; git push $R <branch>`)")
             return 0
+        hint_to_wrap(args["command"], lambda to: send_places(to, cwd)[1] or started_claude(to, cwd))
         deny(f"area-guard: this command sends from a folder only known as it runs ({unread[0]}): write the "
              f"folder out (`cd /path/to/repo && git ...` or `git -C /path/to/repo ...`), or set the variable "
              f"to it earlier in the same command (`W=/path/to/repo; cd $W`)")
@@ -9653,8 +9668,7 @@ def main() -> int:
     # A Claude Code session of the agent's own has hooks, settings and an environment of its own, and a
     # settings file it writes can switch the hooks off: neither is the agent's to make, with or without areas.
     if tool == "Bash" and (started := started_claude(args.get("command", ""), cwd)):
-        if not MAY_RUN_TEXT.search(args["command"]):
-            HINTS.extend(refusal_hints.for_unquoted_substitution(args["command"], lambda to: started_claude(to, cwd)))
+        hint_to_wrap(args["command"], lambda to: started_claude(to, cwd))
         deny(f"area-guard: an agent does not start Claude Code ({started}): {nested_claude.SESSION_WHY}"
              + placed(session, "starts", args.get("command", ""), cwd))
         return 0

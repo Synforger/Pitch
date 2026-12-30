@@ -64,6 +64,76 @@ after_command() {
     passed
 }
 
+@test "handed folders: what a look finds while a call is checked stays on the list, with the time to tell it from" {
+    look
+    mkdir -p "${BETA}/deep/handout" "${BETA}/one/handout"
+    printf '%s\n' "${ACME_TEXT}" > "${BETA}/deep/handout/b.md"
+    sleep 2
+    # the call names a folder the list does not hold, so it writes the list; a look ends between its read and its write
+    keep_start s1
+    meanwhile handed handed_folders._named \
+        "python3 '${GUARD_ROOT}/agent-hooks/claude-code/handed_folders.py'" "$(ran s1 1000 "ls ${BETA}/one/handout")"
+    passed
+    GUARD_CALL_SLACK_S=0 after 10
+    reported
+    [[ "${output}" == *"deep/handout/b.md"* ]]
+    after
+    passed
+}
+
+@test "handed folders: a folder a call names while a look runs stays on the list, and one that is gone does not" {
+    local at="${H}/org"
+    mkdir -p "${at}/before/handout"
+    look
+    rm -rf "${at}/before"
+    ran s1 1000 "ls ${at}/late/handout" > "${BATS_TEST_TMPDIR}/late.json"
+    ran s2 1000 "ls ${at}/brief/handout" > "${BATS_TEST_TMPDIR}/brief.json"
+    keep_start s1
+    keep_start s2
+    # made after the look listed the top of the tree, so the look does not come to them
+    meanwhile handed_folders os.scandir "
+        mkdir -p '${at}/late/handout' '${at}/brief/handout'
+        python3 '${AFTER}' < '${BATS_TEST_TMPDIR}/late.json'
+        python3 '${AFTER}' < '${BATS_TEST_TMPDIR}/brief.json'
+        rm -rf '${at}/brief'" ""
+    passed
+    [ "$(jq -r --arg at "${at}/" '.folders | keys[] | ltrimstr($at)' "${LIST}")" = \
+        $'clients/acme/handout\nclients/beta/handout\nhandout\nlate/handout' ]
+}
+
+@test "handed folders: a folder a call names before the first look is done is walked after a call that does not name it" {
+    # a look is marked as running, so none finishes
+    mkdir -p "${AREA_GUARD_STATE}/handed" "${BETA}/new/handout"
+    touch "${AREA_GUARD_STATE}/handed/folders.running"
+    printf '%s\n' "${ACME_TEXT}" > "${BETA}/handout/old.md"
+    after_command "ls new/handout"
+    passed
+    printf '%s\n' "${ACME_TEXT}" > "${BETA}/new/handout/a.md"
+    after
+    reported
+    [[ "${output}" == *"new/handout/a.md"* ]]
+    # no look has finished, so a call starts one; it keeps the folder, and tells nothing of what was there before it
+    sleep 2
+    rm "${AREA_GUARD_STATE}/handed/folders.running"
+    after
+    local n
+    for n in $(seq 1 50); do [ "$(jq '.began > 0' "${LIST}")" = true ] && break; sleep 0.1; done
+    [ "$(jq '.folders | length' "${LIST}")" -eq 4 ]
+    GUARD_CALL_SLACK_S=0 after 10
+    passed
+}
+
+@test "handed folders: a folder a call names goes beside the list a first look wrote while the call was checked" {
+    mkdir -p "${AREA_GUARD_STATE}/handed" "${BETA}/.kept/handout"      # no look walks into a hidden folder
+    touch "${AREA_GUARD_STATE}/handed/folders.running"
+    keep_start s1
+    meanwhile handed handed_folders._named \
+        "python3 '${GUARD_ROOT}/agent-hooks/claude-code/handed_folders.py'" "$(ran s1 1000 "ls ${BETA}/.kept/handout")"
+    passed
+    [ "$(jq '.began > 0' "${LIST}")" = true ]
+    [ "$(jq '.folders | length' "${LIST}")" -eq 4 ]
+}
+
 @test "handed folders: a new folder a call names is told at once, and stays on the list" {
     look
     local name
@@ -253,7 +323,7 @@ PY
 import fcntl, os, sys, time
 from pathlib import Path
 sys.path.insert(0, sys.argv[1])
-import unwalked_folders
+import kept_lists, unwalked_folders
 role, meet = sys.argv[2], Path(sys.argv[3])
 
 def wait_for(*names):
@@ -272,7 +342,7 @@ if role == "a":
     os.replace = held
 else:
     wait_for("a.inside")
-    unwalked_folders.LOCK_WAIT_S = 30
+    kept_lists.LOCK_WAIT_S = 30
     flock = fcntl.flock
     def seen(*args):
         try:

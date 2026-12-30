@@ -241,6 +241,9 @@ default = "."                     # and what it walks when it is handed none
 # `sends`: what it puts out of this machine. The keys name the options outgoing.py reads for a body, a header, a
 # credential or a file, and the letters of the short options that take a value.
 [[sends]]
+copies = true                     # (the programs that copy to a bucket) the row reads a copy, and does not put the program among
+                                  # those a line that cannot be split is refused for
+file_body_options = ["--body"]    # options whose value is a file it sends
 body_options = ["-d"]
 short_options_with_value = "cFi"
 long_options_with_value = ["--rsh"]
