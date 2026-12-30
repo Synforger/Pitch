@@ -72,6 +72,22 @@ LEAVES_VARIABLES = frozenset("""
 ! : [ { } break case cd chdir continue do done echo elif else end esac exit false fi for if in jobs kill pwd return
 shift shopt test then time true type ulimit umask until while
 """.split())
+#: The names bash or zsh gives values of its own, so that what a line sets one to may not be what it holds, and what
+#: the hook reads for one may not be what the run does (`$PWD` after a `cd`). Those the manuals list as set by the
+#: shell (bash "Shell Variables", zshparam "PARAMETERS SET BY THE SHELL"), those a zsh match or its datetime module
+#: sets, and those of the other listed names that do not read back what was put in (bash 5.3, zsh 5.9).
+SHELL_SETS = frozenset("""
+_ ARGC BASH BASHOPTS BASHPID BASH_ALIASES BASH_ARGC BASH_ARGV BASH_ARGV0 BASH_CMDS BASH_COMMAND BASH_EXECUTION_STRING
+BASH_LINENO BASH_LOADABLES_PATH BASH_MONOSECONDS BASH_REMATCH BASH_SOURCE BASH_SUBSHELL BASH_TRAPSIG BASH_VERSINFO
+BASH_VERSION COLUMNS COMP_CWORD COMP_KEY COMP_LINE COMP_POINT COMP_TYPE COMP_WORDBREAKS COMP_WORDS COPROC CPUTYPE
+DIRSTACK EGID EPOCHREALTIME EPOCHSECONDS ERRNO EUID FUNCNAME FUNCNEST GID GROUPS HISTCHARS HISTCMD HISTSIZE HOST
+HOSTNAME HOSTTYPE KEYBOARD_HACK KEYTIMEOUT LINENO LINES LISTMAX LOGNAME MACHTYPE MAILCHECK MAPFILE MATCH MBEGIN MEND
+OLDPWD OPTARG OPTIND OSTYPE PIPESTATUS PPID PWD RANDOM READLINE_ARGUMENT READLINE_LINE READLINE_MARK READLINE_POINT
+REPLY SAVEHIST SECONDS SHELLOPTS SHLVL SRANDOM TRY_BLOCK_ERROR TRY_BLOCK_INTERRUPT TTY TTYIDLE UID USERNAME VENDOR
+ZLE_RPROMPT_INDENT ZSH_ARGZERO ZSH_EVAL_CONTEXT ZSH_EXECUTION_STRING ZSH_NAME ZSH_PATCHLEVEL ZSH_SCRIPT ZSH_SUBSHELL
+ZSH_VERSION argv epochtime histchars match mbegin mend pipestatus reply signals status zsh_eval_context
+zsh_scheduled_events
+""".split())
 #: What sets a variable in the grammar, with no word of the shell's own where a program stands: arithmetic, a default
 #: that assigns, a redirection that names its descriptor (`{S}>x`), and the headers no command is read from.
 SETS_BY_GRAMMAR = re.compile(r"\(\(|\$\[|\$\{[A-Za-z_]\w*(?:\[[^\]]*\])?:?="
@@ -191,14 +207,15 @@ def _told_by_its_loops(line: str) -> bool:
 
 def told(name: Word, line: str, *, inherited: bool = False) -> bool:
     """Whether the shell is sure to hold for a filled word what the line says: nothing of the line can set a variable
-    behind its text (`_held`), and each variable of the word is set to a literal ahead of every command and nowhere
-    otherwise, or not set by the line at all, which counts for HOME and, with `inherited`, for any."""
+    behind its text (`_held`), no variable of the word is one the shell sets itself (SHELL_SETS), and each is set to a
+    literal ahead of every command and nowhere otherwise, or not set by the line at all, which counts for HOME and, with
+    `inherited`, for any."""
     if not name.expands or name.globs or RUNTIME.search(VARIABLE.sub("", name)) or (held := _held(line)) is None:
         return False
     ahead, values, somewhere = held
     for found in VARIABLE.finditer(name):
         variable = found[1] or found[2]
-        if _counted(variable, line):
+        if variable in SHELL_SETS or _counted(variable, line):
             return False
         if variable in somewhere:
             if variable not in ahead or variable not in values:
