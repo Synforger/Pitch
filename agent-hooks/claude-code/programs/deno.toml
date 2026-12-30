@@ -3,9 +3,9 @@ names = ["deno"]
 stdin_code = "node"
 
 # `deno eval [options] <code>`: the code is the first operand of the subcommand (docs.deno.com, cli/eval).
-# `deno repl --eval <code>` takes it by an option.
+# `deno repl --eval <code>` takes it by an option; `-e`, which deno does not document, is read as the same.
 [[code]]
-option = ["--eval"]
+option = ["--eval", "-e"]
 subcommand = ["eval"]
 interpreter = true
 options_with_value = [
