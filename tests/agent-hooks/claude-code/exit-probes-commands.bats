@@ -15,6 +15,12 @@ closed() {
     for line in "$@"; do refused fresh "${PLAIN}" send_command "${line}"; done
 }
 
+# each_held <command line>... — held, for each of the lines. No `||` after `held`: it would hide a failure inside it.
+each_held() {
+    local line
+    for line in "$@"; do held send_command "${line}"; done
+}
+
 # --- a body the command line shows ------------------------------------------------------
 
 @test "exit: a command's body refuses a line of a case's document from either session" {
@@ -91,6 +97,50 @@ closed() {
 
 @test "exit: rclone takes no case content to a remote a line names" {
     held send_command "rclone copy body.txt declared:x";
+}
+
+# These tools take an option anywhere, and one that takes a value as the next word leaves a word that is no path.
+@test "exit: a copy to a bucket or a remote is judged with its options after the last path" {
+    each_held \
+        "aws s3 cp body.txt s3://declared-bucket/x --acl private --profile work" \
+        "aws s3 cp body.txt s3://declared-bucket/x --grants read=a full=b" \
+        "gcloud storage cp body.txt gs://declared-bucket/x --project work" \
+        "gsutil cp body.txt gs://declared-bucket/x -L log.txt" \
+        "rclone copy body.txt declared: --drive-root-folder-id 1AbC" \
+        "rclone copy body.txt declared:x --header 'X: y'" \
+        "rclone rcat declared:x --transfers 4 < body.txt"
+}
+
+@test "exit: a copy to a bucket or a remote is judged with its options before the subcommand" {
+    each_held \
+        "aws --profile work s3 cp body.txt s3://declared-bucket/x" \
+        "aws s3 --profile work cp body.txt s3://declared-bucket/x" \
+        "gcloud --project work storage cp body.txt gs://declared-bucket/x" \
+        "gcloud beta storage cp body.txt gs://declared-bucket/x" \
+        "gsutil -m cp body.txt gs://declared-bucket/x" \
+        "gsutil -h Cache-Control:none cp body.txt gs://declared-bucket/x" \
+        "rclone -P copy body.txt declared:x" \
+        "rclone --transfers 4 copy body.txt declared:x"
+}
+
+@test "exit: a copy to a bucket or a remote is judged with the place kept in a variable" {
+    each_held \
+        "B=declared-bucket; aws s3 cp body.txt s3://\$B/x --profile work" \
+        "B=s3://declared-bucket/x; aws s3 cp body.txt \"\$B\"" \
+        "R=declared:x; rclone rcat \$R < body.txt"
+}
+
+@test "exit: a copy from a bucket or a remote to this machine goes, wherever its options stand" {
+    each passed fresh \
+        "aws s3 cp s3://declared-bucket/x ./out --recursive --profile work" \
+        "aws s3 cp s3://declared-bucket/x --recursive ./out" \
+        "aws --profile work s3 cp s3://declared-bucket/x ./out" \
+        "B=s3://declared-bucket/x; aws s3 cp \$B ./out --profile work" \
+        "gcloud storage cp gs://declared-bucket/x ./out --project work" \
+        "gsutil -m cp gs://declared-bucket/x ./out" \
+        "rclone copy declared:x --transfers 4 ./out" \
+        "rclone copy --transfers 4 declared:x ./out" \
+        "rclone check body.txt declared:x --transfers 4"
 }
 
 @test "exit: tmux types no case content into a session a line names" {
