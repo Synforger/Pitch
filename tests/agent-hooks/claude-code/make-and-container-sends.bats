@@ -106,3 +106,66 @@ makefiles() {
         passed || { echo "refused: ${command}"; return 1; }
     done
 }
+
+# included_makefiles — a Makefile in `inc` whose recipes all stand in the files it includes, and one in `glob` whose
+# recipe stands in a file a pattern names.
+included_makefiles() {
+    mkdir -p "${PERSONAL}/inc/mk" "${PERSONAL}/glob"
+    printf 'include mk/send.mk\n' > "${PERSONAL}/inc/Makefile"
+    printf 'push:\n\tgit push origin main\n' > "${PERSONAL}/inc/mk/send.mk"
+    printf -- '-include missing.mk mk/send.mk # the sends\n' > "${PERSONAL}/inc/dash.mk"
+    printf 'sinclude outer.mk\n' > "${PERSONAL}/inc/nested.mk"
+    printf 'include mk/send.mk\n' > "${PERSONAL}/inc/outer.mk"
+    printf 'D := mk\ninclude $(D)/send.mk\n' > "${PERSONAL}/inc/named.mk"
+    printf 'include *.part\n' > "${PERSONAL}/glob/Makefile"
+    printf 'push:\n\tgit push origin main\n' > "${PERSONAL}/glob/send.part"
+}
+
+@test "make: a send in an included makefile is refused with a variable set" {
+    included_makefiles
+    local command
+    for command in "make -C inc push GUARD_X=1" "GUARD_X=1 make -C inc -f dash.mk push" \
+                   "make -C inc -f nested.mk push GUARD_X=1" "make -C inc -f named.mk push GUARD_X=1" \
+                   "make -C glob push GUARD_X=1"; do
+        bash_in "${PERSONAL}" "${command}"
+        denied "sends with" || { echo "not refused: ${command}"; return 1; }
+    done
+}
+
+# spelled_makefiles — makefiles whose recipes spell a send through variables given a literal value.
+spelled_makefiles() {
+    printf 'GIT = git\npush:\n\t@$(GIT) push origin main\n' > "${PERSONAL}/Makefile"
+    printf 'export GIT := git\nSEND = ${GIT} \\\n  push\npush:\n\t$(SEND) origin main\n' > "${PERSONAL}/nested.mk"
+    printf 'ifdef CI\n\tGIT ?= git\nelse\n  GIT = echo\nendif\npush:\n\t$(GIT) push\n' > "${PERSONAL}/branches.mk"
+    printf 'push:\n\t$(GIT) push origin main\n' > "${PERSONAL}/given.mk"
+    printf 'SET = GUARD_X=1\npush:\n\t$(SET) git push\n' > "${PERSONAL}/set.mk"
+    printf 'include tools.mk\npush:\n\t$G push\n' > "${PERSONAL}/from.mk"
+    printf 'G = git\n' > "${PERSONAL}/tools.mk"
+}
+
+@test "make: a send spelled through a variable is refused with a variable set" {
+    spelled_makefiles
+    local command
+    for command in "make push GUARD_X=1" "GUARD_X=1 make -f nested.mk push" "make -f branches.mk push GUARD_X=1" \
+                   "make -f given.mk push GIT=git GUARD_X=1" "GUARD_X=1 make GIT:=git -f given.mk push" \
+                   "make -f from.mk push GUARD_X=1"; do
+        bash_in "${PERSONAL}" "${command}"
+        denied "sends with" || { echo "not refused: ${command}"; return 1; }
+    done
+    bash_in "${PERSONAL}" "make -f set.mk push"
+    denied "sends with GUARD_X set" || { echo "not refused: set.mk"; return 1; }
+}
+
+@test "make: includes and variables that send nowhere pass, and a send passes where no variable is set" {
+    included_makefiles
+    spelled_makefiles
+    printf 'include missing.mk\nGIT = git\nlist:\n\t$(GIT) log --oneline\n\t$(GIT) clone x\n' > "${PERSONAL}/clean.mk"
+    printf 'include self.mk\ntest:\n\techo hi\n' > "${PERSONAL}/self.mk"
+    printf 'GIT := $(shell command -v git)\nlist:\n\t$(GIT) status\n' > "${PERSONAL}/shell.mk"
+    local command
+    for command in "make -f clean.mk list GUARD_X=1" "make -f self.mk test GUARD_X=1" "make -f shell.mk list GUARD_X=1" \
+                   "make -f given.mk push GIT=echo" "make push" "make -n push" "make -C inc push" "make -C glob push"; do
+        bash_in "${PERSONAL}" "${command}"
+        passed || { echo "refused: ${command}: ${output}"; return 1; }
+    done
+}

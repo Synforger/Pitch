@@ -1,13 +1,24 @@
-"""The recipes of the makefile a `make` call reads, as one shell script, for the entry guard (`area-guard.py`, bypass):
+"""The recipes of the makefile a `make` call reads, as shell scripts, for the entry guard (`area-guard.py`, bypass):
 a recipe runs as shell, so its lines are held to what a script's lines are, with the variables the call hands it.
 
 The makefile is the one `-f` / `--file` / `--makefile` names, or the first of GNUmakefile, makefile and Makefile in the
 folder the call runs in. The target is not solved: every recipe line of the file is read, and a file that cannot be read
-(not there, too large, not text) gives none. `include`, variables and pattern rules are not followed.
+(not there, too large, not text) gives none.
+
+`include`, `-include` and `sinclude` are followed to a file named as written, or to the files a pattern names in the
+folder the call runs in. A variable given a literal value, by the makefile, a file it includes or a word of the call
+(`make GIT=git`), is put where the recipes name it: they are read once as written and once with those values. Where a
+branch (`ifdef`) sets a variable again, each of its values is read.
+
+Not read: a variable whose value `$(shell ...)`, `!=` or another function makes, a substitution (`$(X:.c=.o)`), a name
+made of another variable (`$($(X))`), `define`, a variable of one target, one the environment gives, the folders of `-I`
+and MAKEFILES, a pattern with a folder of its own (`mk/*.mk`), and pattern rules.
 """
 
 from __future__ import annotations
 
+import glob
+import itertools
 import os
 import re
 from collections.abc import Sequence
@@ -21,6 +32,26 @@ DEFAULT_NAMES = ("GNUmakefile", "makefile", "Makefile")
 LARGEST_MAKEFILE_BYTES = 1 << 20
 #: What stands before a recipe line's command and is not part of it: `@` (not echoed), `-` (errors ignored), `+`.
 RECIPE_PREFIX = re.compile(r"^[ \t@+-]+")
+#: The most files one call's includes lead to.
+MOST_INCLUDED = 32
+#: The most values kept for one variable, and the most readings made of one line that names such variables.
+MOST_VALUES = 4
+MOST_READINGS = 8
+#: A value longer than this once its own variables are put in is left as the variable's name.
+LONGEST_VALUE = 4096
+INCLUDE = re.compile(r"^ *(?:-include|sinclude|include)[ \t]+(.*)$")
+ASSIGNMENT = re.compile(r"^[ \t]*(?:(?:export|override|private)[ \t]+)*([A-Za-z_][\w.-]*)[ \t]*"
+                        r"(:::=|::=|:=|\+=|\?=|!=|=)[ \t]*(.*)$")
+#: `$$` (a dollar handed to the shell), then `$(NAME)`, `${NAME}` and `$N`.
+REFERENCE = re.compile(r"\$\$|\$\(([^\s$(){}:=#,]+)\)|\$\{([^\s$(){}:=#,]+)\}|\$([^\s$(){}])")
+OPENS_BRANCH = re.compile(r"^[ \t]*(?:ifeq|ifneq|ifdef|ifndef)\b")
+CLOSES_BRANCH = re.compile(r"^[ \t]*endif\b")
+DEFINES = re.compile(r"^[ \t]*(?:(?:export|override)[ \t]+)*define[ \t]+([\w.-]+)")
+ENDS_DEFINE = re.compile(r"^[ \t]*endef\b")
+COMMENT = re.compile(r"(?<!\\)#.*$")
+
+#: What a variable may hold: one value, or one for each branch that sets it.
+Variables = dict[str, tuple[str, ...]]
 
 
 def programs() -> frozenset[str]:
@@ -91,17 +122,149 @@ def _continues(line: str) -> bool:
     return (len(line) - len(line.rstrip("\\"))) % 2 == 1
 
 
-def recipes_of(words: Sequence[str], here: str) -> list[tuple[str, str]]:
-    """(the makefile's name, its recipes as a script) for each makefile a `make` call reads whose recipes hold a line;
-    a file that cannot be read is left out."""
-    found: list[tuple[str, str]] = []
-    for path in makefiles(words, here):
-        try:
-            if not path.is_file() or path.stat().st_size > LARGEST_MAKEFILE_BYTES:
-                continue
-            script = recipe_script(path.read_text(encoding="utf-8", errors="replace"))
-        except OSError:
+def _rule_lines(text: str) -> list[str]:
+    """The lines of a makefile that are no recipe lines, each with what a backslash continues it with. A line that
+    begins with a tab ahead of the first rule is one of them (an assignment inside `ifdef`)."""
+    found: list[str] = []
+    held = ""
+    ruled = False
+    for raw in text.splitlines():
+        if not held and raw.startswith("\t") and ruled:
             continue
-        if script.strip():
-            found.append((path.name, script))
+        if _continues(raw):
+            held += raw[:-1].strip() + " "
+            continue
+        line = held + (raw.strip() if held else raw)
+        held = ""
+        ruled = ruled or bool(line[:1].strip() and ":" in line and not ASSIGNMENT.match(line))
+        found.append(line)
     return found
+
+
+def _readings(text: str, variables: Variables, known: dict[str, tuple[str, ...]] | None = None,
+              seen: frozenset[str] = frozenset()) -> list[str]:
+    """`text` with each variable it names put in, one text for each way its values combine. A variable that is not known,
+    that names itself, or whose value grows too long stays as written. `known` keeps each variable read once."""
+    known = {} if known is None else known
+    parts: list[tuple[str, ...]] = []
+    at = 0
+    for found in REFERENCE.finditer(text):
+        name = next((group for group in found.groups() if group is not None), None)
+        if name is None or name in seen or name not in variables:
+            continue
+        if name not in known:
+            read = [each for value in variables[name] for each in _readings(value, variables, known, seen | {name})]
+            known[name] = tuple(dict.fromkeys(read))[:MOST_READINGS]
+        if any(len(value) > LONGEST_VALUE for value in known[name]):
+            continue
+        parts += [(text[at:found.start()],), known[name]]
+        at = found.end()
+    parts.append((text[at:],))
+    return ["".join(each) for each in itertools.islice(itertools.product(*parts), MOST_READINGS)]
+
+
+def _assign(line: str, variables: Variables, given: frozenset[str], in_branch: bool) -> None:
+    """Take the variable a line sets into `variables`. One the call gives (`given`) keeps the call's value, and one set
+    to what a function or the shell makes stops being known (in a branch, the other values stay)."""
+    found = ASSIGNMENT.match(line)
+    if not found:
+        return
+    name, operator, value = found.groups()
+    value = COMMENT.sub("", value).rstrip()
+    if name in given or (operator == "?=" and name in variables):
+        return
+    if operator == "!=" or "$" in REFERENCE.sub("", value):
+        if not in_branch:
+            variables.pop(name, None)
+        return
+    values = [value] if operator in ("=", "?=", "+=") else _readings(value, variables)
+    if operator == "+=" and name in variables:
+        values = [f"{before} {added}".strip() for before in variables[name] for added in values]
+    elif in_branch and name in variables:
+        values = [*variables[name], *values]
+    variables[name] = tuple(dict.fromkeys(values))[-MOST_VALUES:]
+
+
+def _included(named: str, here: str) -> list[Path]:
+    """The files one word of an `include` names, from the folder the call runs in: a name, or a pattern of that folder."""
+    if not any(letter in named for letter in "*?["):
+        return [Path(here, named).expanduser()]
+    if os.sep in named:
+        return []
+    return [Path(here, found) for found in sorted(glob.glob(named, root_dir=here))[:MOST_INCLUDED]]
+
+
+def _read(path: Path) -> str | None:
+    try:
+        if not path.is_file() or path.stat().st_size > LARGEST_MAKEFILE_BYTES:
+            return None
+        return path.read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return None
+
+
+def _load(path: Path, here: str, variables: Variables, given: frozenset[str], texts: list[tuple[str, str]],
+          seen: set[Path]) -> None:
+    """Add a makefile and, in the order it includes them, the files it includes to `texts` as (name, text), and the
+    variables they set to `variables`."""
+    text = _read(path)
+    if text is None or path in seen or len(seen) > MOST_INCLUDED:
+        return
+    seen.add(path)
+    texts.append((path.name, text))
+    depth, defining = 0, False
+    for line in _rule_lines(text):
+        if defining:
+            defining = not ENDS_DEFINE.match(line)
+        elif found := DEFINES.match(line):
+            defining = True
+            variables.pop(found.group(1), None)
+        elif OPENS_BRANCH.match(line):
+            depth += 1
+        elif CLOSES_BRANCH.match(line):
+            depth -= 1
+        elif found := INCLUDE.match(line):
+            for named in COMMENT.sub("", found.group(1)).split():
+                for reading in _readings(named, variables):
+                    for included in _included(reading, here):
+                        _load(included, here, variables, given, texts, seen)
+        else:
+            _assign(line, variables, given, depth > 0)
+
+def _filled(script: str, variables: Variables) -> str:
+    """A script with the variables of each line put in, as far as LARGEST_MAKEFILE_BYTES."""
+    lines: list[str] = []
+    size = 0
+    known: dict[str, tuple[str, ...]] = {}
+    for line in script.split("\n"):
+        for reading in _readings(line, variables, known):
+            lines.append(reading)
+            size += len(reading)
+        if size > LARGEST_MAKEFILE_BYTES:
+            break
+    return "\n".join(lines)
+
+
+def recipes_of(words: Sequence[str], here: str) -> list[tuple[str, str]]:
+    """(the makefile's name, its recipes as a script) for each makefile a `make` call reads whose recipes hold a line,
+    the files it includes among them; a file that cannot be read is left out. A file whose recipes name variables with
+    known values comes a second time with them put in."""
+    given: Variables = {}
+    for word in words[1:]:
+        if found := ASSIGNMENT.match(word):
+            given[found.group(1)] = (found.group(3),)
+    variables = dict(given)
+    texts: list[tuple[str, str]] = []
+    seen: set[Path] = set()
+    for path in makefiles(words, here):
+        _load(path, here, variables, frozenset(given), texts, seen)
+    found_scripts: list[tuple[str, str]] = []
+    for name, text in texts:
+        script = recipe_script(text)
+        if not script.strip():
+            continue
+        found_scripts.append((name, script))
+        filled = _filled(script, variables)
+        if filled != script:
+            found_scripts.append((name, filled))
+    return found_scripts
