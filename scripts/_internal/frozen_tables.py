@@ -26,10 +26,10 @@ ENTRY_LINE = 'if __name__ == "__main__":'
 #: What of the tables a scan that writes none of them reads: the files at the top, the lists of the Drive folders,
 #: each store's tables and its two lists of documents.
 READ_FILES = ("*", "drive/**/*", "prints-*/*", "prints-*/docs/index.json", "prints-*/docs/folders.json")
-#: Each function replaced, and what stands in for it.
+#: Each function replaced, and what stands in for it. Each takes whatever a version's scan hands it.
 STAND_INS = {
-    "catch_up": "def catch_up(areas, summary):\n    return summary\n",
-    "fits": "def fits(summary, areas):\n    return True\n",
+    "catch_up": "def catch_up(areas, summary, *arguments, **options):\n    return summary\n",
+    "fits": "def fits(*arguments, **options):\n    return True\n",
     "walk_apart": "def walk_apart(summary, *arguments, **options):\n    return summary\n",
     "current_public": ("def current_public(*arguments, **options):\n"
                        "    table = read_table(public_table()) if public_table().is_file() else array(\"Q\")\n"
