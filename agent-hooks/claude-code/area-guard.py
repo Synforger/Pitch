@@ -7803,15 +7803,16 @@ def edits_only_documents(args: list[str], here: str) -> bool:
     return True
 
 
-def runs_only_known(command: str, cwd: str, depth: int = 0) -> bool:
-    """Whether the guard can answer for every program a typed line runs: git, a shell or Python file it reads, a shell's
-    or Python's code on the line, or one of HARMLESS_PROGRAMS. The code on the line is held to the same; what a script
-    file runs is not."""
+def unanswered_programs(command: str, cwd: str, depth: int = 0) -> tuple[str, ...]:
+    """The programs of a typed line the guard cannot answer for, each once: all but git, a shell or Python file it
+    reads, a shell's or Python's code on the line, and HARMLESS_PROGRAMS. The code on the line is held to the same;
+    what a script file runs is not."""
     written = spell_home(in_run_order(command))
     line, fed = split_heredocs(written)
     standing = Standing(cwd, line=line)
     lines = [(body, cwd) for program, body in fed if SHELL_CODE.fullmatch(program)]
     python_fed = any(calls.language_of(program) == "python" for program, _ in fed)
+    unanswered: list[str] = []
     for words, _, here_string, ended_by in read_steps(line, written=written):
         rest, handed, nested = program_words(words)
         lines += [(code, standing.here) for code in [*handed, *map(shlex.join, nested)]]
@@ -7827,7 +7828,7 @@ def runs_only_known(command: str, cwd: str, depth: int = 0) -> bool:
                       or sources and all(calls.language_of(each.program) in ("shell", "python") for each in sources)
                       or language == "python" and ("-c" in rest[1:] or python_fed or here_string is not None)
                       or name == "sed" and edits_only_documents(list(rest[1:]), here)):
-                return False
+                unanswered.append(name)
         if ended_by == "(":
             standing.open()
         elif ended_by == ")":
@@ -7836,7 +7837,9 @@ def runs_only_known(command: str, cwd: str, depth: int = 0) -> bool:
     lines += [(each, here) for program, code, here in handed_code(command, cwd)
               if calls.language_of(program) == "python" and (program, code, here) not in files
               for each in code_writes.python.commands_run(code)]
-    return depth >= NESTED or all(runs_only_known(each, here, depth + 1) for each, here in lines)
+    for each, here in lines if depth < NESTED else []:
+        unanswered += unanswered_programs(each, here, depth + 1)
+    return tuple(dict.fromkeys(unanswered))
 
 
 def marks_names() -> set[str]:
@@ -7892,6 +7895,7 @@ class Refused(NamedTuple):
     """What a call changes that is kept from an agent, and whose it is to change."""
     reason: str
     operators: bool = False   # only the operator's own hand makes it; otherwise the guard's tab does
+    beside: tuple[str, ...] = ()   # the programs beside a push that goes nowhere, which alone keep it held
 
 
 #: What a refusal tells an agent whose call only the operator's own hand makes.
@@ -8493,7 +8497,7 @@ def bypass(command: str, cwd: str, areas, depth: int = 0,
     held to the same lines, its comment lines left out: they are matched as text here. So is a
     command line Python code runs (code_writes.python.commands_run); another language's code that
     names git and a way to switch its hooks off is held as it stands. `outermost` is the command and folder of the
-    whole call, which the lines read inside it are judged with (keeps_remotes, runs_only_known).
+    whole call, which the lines read inside it are judged with (keeps_remotes, unanswered_programs).
     `given` is the guards' variables the commands around this one set, which the code it runs gets in its
     environment: a line of that code is read as if the variables stood in front of it (`GUARD_X=1 python3 -c
     '...git push...'` runs `GUARD_X=1 git push`), and code of another language that spells a send is held to them
@@ -8566,11 +8570,13 @@ def bypass(command: str, cwd: str, areas, depth: int = 0,
         # that resolves to no URL where nothing gives it one; every other push is held to the hooks.
         if not dest_args and not has_remote(target):
             continue
-        if (dest_args == ["--dest", ""] and not may_send(target) and keeps_remotes(*outermost)
-                and runs_only_known(*outermost)):
-            continue
+        beside: tuple[str, ...] = ()
+        if dest_args == ["--dest", ""] and not may_send(target) and keeps_remotes(*outermost):
+            beside = unanswered_programs(*outermost)
+            if not beside:
+                continue
         if reason := unguarded(target, scope=bool(areas)):
-            return Refused(f"{repo_root(target)}: {reason}", operators=True)
+            return Refused(f"{repo_root(target)}: {reason}", operators=True, beside=beside)
     return None
 
 
@@ -9593,7 +9599,13 @@ def main() -> int:
                 HINTS.extend(refusal_hints.for_python_file(
                     [body for program, body in split_heredocs(args["command"])[1]
                      if calls.language_of(program) == "python"]))
-            deny(f"area-guard: an agent does not switch the guards off or around ({reason.reason}): {why}")
+            if reason.beside:
+                names = ", ".join(f"`{name}`" for name in reason.beside)
+                deny(f"area-guard: this push has nowhere to go, but the guard cannot answer for {names} on the same "
+                     f"command line, so it is held as a push past the hooks ({reason.reason}). Run the command that "
+                     f"commits and pushes on its own, and the rest in another call")
+            else:
+                deny(f"area-guard: an agent does not switch the guards off or around ({reason.reason}): {why}")
             return 0
     # A Claude Code session of the agent's own has hooks, settings and an environment of its own, and a
     # settings file it writes can switch the hooks off: neither is the agent's to make, with or without areas.
