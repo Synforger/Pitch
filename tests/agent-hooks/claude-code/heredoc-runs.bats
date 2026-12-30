@@ -34,3 +34,23 @@ TEXT=$'do not run:\nclaude -p hi\nE'
         $'{ cat <<E\n'"${body}"$'\n} | tee notes.md | wc -l' $'f() { cat <<E\n'"${body}"$'\n}; f | grep x' \
         $'cat <<E <<B | grep x\n'"${body}"$'\nb\nB'
 }
+
+@test "heredoc-runs: a body kept in a variable is read as code where the line runs a word it does not spell" {
+    local body="${TEXT}"
+    starts_refused s1 $'v=$(cat <<E\n'"${body}"$'\n); eval "$v"' $'v="$(cat <<E\n'"${body}"$'\n)"; bash -c "$v"' \
+        $'v=$(cat <<E\n'"${body}"$'\n); echo "$v" | bash' $'v=$(cat <<E\n'"${body}"$'\n); bash <<< "$v"' \
+        $'read -r cmd <<E\n'"${RUN}"$'\nE\n$cmd' $'read -r -d \'\' s <<E\n'"${body}"$'\neval "$s"' \
+        $'while read -r line; do eval "$line"; done <<E\n'"${body}" $'cat <<E | while read -r l; do eval "$l"; done\n'"${body}" \
+        $'mapfile -t a <<E\n'"${body}"$'\nfor l in "${a[@]}"; do eval "$l"; done' \
+        $'a=($(cat <<E\n'"${RUN}"$'\nE\n)); "${a[@]}"' $'$BASH <<E\n'"${body}" $'cat <<E | $SHELL\n'"${body}"
+}
+
+@test "heredoc-runs: a body kept in a variable stays text where the line runs only words it spells" {
+    local body="${TEXT}"
+    runs_free s1 $'body=$(cat <<\'E\'\n'"${body}"$'\n); gh pr create --title t --body "$body"' \
+        $'read -r -d \'\' body <<\'E\'\n'"${body}"$'\necho "$body"' \
+        $'body=$(cat <<\'E\'\n'"${body}"$'\n); "$GH" pr view "$body"' \
+        $'body=$(cat <<\'E\'\n'"${body}"$'\n); eval "$(brew shellenv)"; echo "$body"' \
+        $'mapfile -t a <<E\n'"${body}"$'\nprintf \'%s\\n\' "${a[@]}"' \
+        $'while read -r l; do echo "$l"; done <<E\n'"${body}" $'cat <<E | grep x\n'"${body}"$'\neval "$SOMETHING"'
+}
