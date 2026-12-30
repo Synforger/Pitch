@@ -1,6 +1,6 @@
 #!/usr/bin/env bats
-# scanners/secrets/secret-scan.py — keys in files and standard input, what secret-allow.txt lets
-# through, and that nothing the scanned folder holds turns a rule off.
+# scanners/secrets/secret-scan.py — keys in files, standard input and the lines a commit adds, what
+# secret-allow.txt lets through, and that nothing the scanned folder holds turns a rule off.
 
 load ../../_internal/helpers
 load ../../_internal/secret-keys
@@ -56,6 +56,173 @@ allow() { printf '%s\n' "$@" > "${GUARD_CONFIG_DIR}/secret-allow.txt"; }
     run python3 "${SCAN}" one.txt
     [ "$status" -eq 1 ]
     [[ "${output}" == one.txt:1:\ curl-auth-user ]]
+}
+
+# mk_call — the lines of a command a trailing backslash joins: CALL, MIDDLE, then SIGN (a user and password) or TOKEN
+# (a header), with the made-up key in PLAIN; WHO and AUTH name no key. Put together as the test runs.
+mk_call() {
+    local program="cu""rl" flag="-""u" header="-""H" kind="Author""ization: Bear""er"
+    PLAIN="$(python3 -c 'import random, string; print("".join(random.Random(4).sample(string.ascii_letters + string.digits, 40)))')"
+    CALL="${program} https://a.example/x \\"
+    OTHER_URL_CALL="${program} https://b.example/x \\"
+    MIDDLE="  -s \\"
+    SIGN="  ${flag} alice:${PLAIN}"
+    WHO="  ${flag} \$WHO"
+    TOKEN="  ${header} \"${kind} ${PLAIN}\""
+    AUTH="  ${header} \"\$AUTH\""
+}
+
+# based <line>... / edited <line>... — config.txt of a repository as the lines: committed, or staged over that.
+based() {
+    mk_repo synforger
+    printf '%s\n' "$@" > config.txt
+    git add config.txt
+    commit_bypassing_hooks "base"
+}
+
+edited() {
+    printf '%s\n' "$@" > config.txt
+    git add config.txt
+}
+
+# told_staged_and_sent <line>: <kind> — the staged lines, and the commit of them, are told there without the key.
+told_staged_and_sent() {
+    run python3 "${SCAN}" --staged
+    [ "$status" -eq 1 ] && [[ "${output}" == "config.txt:$1" ]] || { echo "staged: ${status} ${output}"; return 1; }
+    commit_bypassing_hooks "edit"
+    run python3 "${SCAN}" --commits HEAD~1..HEAD
+    [ "$status" -eq 1 ] && [[ "${output}" == "$(git rev-parse HEAD | cut -c1-10):config.txt:$1" ]] ||
+        { echo "sent: ${status} ${output}"; return 1; }
+}
+
+# passes_staged_and_sent — neither the staged lines nor the commit of them are told.
+passes_staged_and_sent() {
+    run python3 "${SCAN}" --staged
+    [ "$status" -eq 0 ] && [ -z "${output}" ] || { echo "staged: ${status} ${output}"; return 1; }
+    commit_bypassing_hooks "edit"
+    run python3 "${SCAN}" --commits HEAD~1..HEAD
+    [ "$status" -eq 0 ] && [ -z "${output}" ] || { echo "sent: ${status} ${output}"; return 1; }
+}
+
+@test "secret-scan: a key put into a command already there is told, though its first line is not added" {
+    mk_call
+    based one "${CALL}" "${MIDDLE}" "${WHO}" two
+    edited one "${CALL}" "${MIDDLE}" "${SIGN}" two
+    told_staged_and_sent "2: curl-auth-user"
+    based "${CALL}" "${MIDDLE}" "${AUTH}"
+    edited "${CALL}" "${MIDDLE}" "${TOKEN}"
+    told_staged_and_sent "1: curl-auth-header"
+    # the first line and the key's are new, the one between was there
+    based "wget \\" "${MIDDLE}" "  x"
+    edited "${CALL}" "${MIDDLE}" "${SIGN}"
+    told_staged_and_sent "1: curl-auth-user"
+    # lines below the added one belong to the command too
+    based "${CALL}" "${WHO} \\" "${MIDDLE}" "  -v"
+    edited "${CALL}" "${SIGN} \\" "${MIDDLE}" "  -v"
+    told_staged_and_sent "1: curl-auth-user"
+}
+
+@test "secret-scan: a key put into a command whose lines end in CR LF is told" {
+    mk_call
+    local cr=$'\r'
+    based "${CALL}${cr}" "${MIDDLE}${cr}" "${WHO}${cr}"
+    edited "${CALL}${cr}" "${MIDDLE}${cr}" "${SIGN}${cr}"
+    told_staged_and_sent "1: curl-auth-user"
+}
+
+@test "secret-scan: a command changed beside a key that was there passes, and so do two commands apart" {
+    mk_call
+    based "${CALL}" "${MIDDLE}" "${SIGN}"
+    edited "${OTHER_URL_CALL}" "${MIDDLE}" "${SIGN}"
+    passes_staged_and_sent
+    based "${CALL}" "${MIDDLE}" "${TOKEN}"
+    edited "${OTHER_URL_CALL}" "${MIDDLE}" "${TOKEN}"
+    passes_staged_and_sent
+    # no backslash joins the call to the other command: ended, or an empty line behind it
+    based "${CALL% \\}" "other \\" "${WHO}"
+    edited "${CALL% \\}" "other \\" "${SIGN}"
+    passes_staged_and_sent
+    based "${CALL}" "" "other \\" "${WHO}"
+    edited "${CALL}" "" "other \\" "${SIGN}"
+    passes_staged_and_sent
+}
+
+@test "secret-scan: a merge that puts a key into a command is told, one that takes the other side's line is not" {
+    mk_call
+    based "${CALL}" "${MIDDLE}" "${WHO}"
+    git branch side
+    edited "${OTHER_URL_CALL}" "${MIDDLE}" "${WHO}"
+    commit_bypassing_hooks "address"
+    git checkout -q side
+    edited "${CALL}" "${MIDDLE}" "${WHO} -v"
+    commit_bypassing_hooks "verbose"
+    git checkout -q -
+    git merge -q --no-commit side > /dev/null 2>&1 || true
+    edited "${OTHER_URL_CALL}" "${MIDDLE}" "${SIGN}"
+    run python3 "${SCAN}" --staged
+    [ "$status" -eq 1 ] && [[ "${output}" == "config.txt:1: curl-auth-user" ]] || { echo "staged: ${output}"; return 1; }
+    commit_bypassing_hooks "merge"
+    run python3 "${SCAN}" --commits HEAD ^HEAD^1 ^HEAD^2
+    [ "$status" -eq 1 ] && [[ "${output}" == *":config.txt:1: curl-auth-user" ]] || { echo "sent: ${output}"; return 1; }
+    # the key is the other side's, committed there: the merge adds the address's line alone
+    based "${CALL}" "${MIDDLE}" "${WHO}"
+    git branch side
+    edited "${OTHER_URL_CALL}" "${MIDDLE}" "${WHO}"
+    commit_bypassing_hooks "address"
+    git checkout -q side
+    edited "${CALL}" "${MIDDLE}" "${SIGN}"
+    commit_bypassing_hooks "sign-in"
+    git checkout -q -
+    git merge -q --no-commit side > /dev/null 2>&1 || true
+    edited "${OTHER_URL_CALL}" "${MIDDLE}" "${SIGN}"
+    run python3 "${SCAN}" --staged
+    [ "$status" -eq 0 ] || { echo "staged: ${output}"; return 1; }
+    commit_bypassing_hooks "merge"
+    run python3 "${SCAN}" --commits HEAD ^HEAD^1 ^HEAD^2
+    [ "$status" -eq 0 ] || { echo "sent: ${output}"; return 1; }
+}
+
+@test "secret-scan: a line the destination's original adds is not counted as added to a command" {
+    mk_call
+    based "${CALL}" "${MIDDLE}" "${WHO}"
+    edited "${CALL}" "${MIDDLE}" "${SIGN}"
+    commit_bypassing_hooks "sign-in"
+    local kin="${BATS_TEST_TMPDIR}/kin.json" sha
+    sha="$(git rev-parse HEAD)"
+    python3 -c 'import json, sys; print(json.dumps({sys.argv[1]: {"lines": [sys.argv[2]], "paths": []}}))' \
+        "${sha}" "${SIGN}" > "${kin}"
+    GUARD_DEST_KIN="${kin}" run python3 "${SCAN}" --commits HEAD~1..HEAD
+    [ "$status" -eq 0 ] && [ -z "${output}" ] || { echo "held line: ${output}"; return 1; }
+    python3 -c 'import json, sys; print(json.dumps({sys.argv[1]: {"lines": [sys.argv[2]], "paths": []}}))' \
+        "${sha}" "${CALL}" > "${kin}"
+    GUARD_DEST_KIN="${kin}" run python3 "${SCAN}" --commits HEAD~1..HEAD
+    [ "$status" -eq 1 ] || { echo "new line not told: ${output}"; return 1; }
+}
+
+@test "secret-scan: new files are read only beside a trailing backslash, all of them by one git" {
+    local real calls="${BATS_TEST_TMPDIR}/git-calls"
+    real="$(command -v git)"
+    mk_repo synforger
+    printf 'one\ntwo\nthree\n' > a.txt
+    printf 'run \\\n  old\n' > b.txt
+    printf 'run \\\n  old\n' > c.txt
+    git add a.txt b.txt c.txt
+    commit_bypassing_hooks "base"
+    mkdir "${BATS_TEST_TMPDIR}/counted"
+    printf '#!/bin/sh\ncase " $* " in *" cat-file "*) echo read >> "%s" ;; esac\nexec "%s" "$@"\n' \
+        "${calls}" "${real}" > "${BATS_TEST_TMPDIR}/counted/git"
+    chmod +x "${BATS_TEST_TMPDIR}/counted/git"
+    printf 'one\nnew\nthree\n' > a.txt
+    git add a.txt
+    PATH="${BATS_TEST_TMPDIR}/counted:${PATH}" run python3 "${SCAN}" --staged
+    [ "$status" -eq 0 ]
+    [ ! -e "${calls}" ]
+    printf 'run \\\n  new\n' > b.txt
+    printf 'run \\\n  newer\n' > c.txt
+    git add b.txt c.txt
+    PATH="${BATS_TEST_TMPDIR}/counted:${PATH}" run python3 "${SCAN}" --staged
+    [ "$status" -eq 0 ]
+    [ "$(grep -c read "${calls}")" -eq 1 ]
 }
 
 @test "secret-scan: hashes, a UUID and a picture in base64 pass" {
