@@ -540,3 +540,16 @@ held() {
     reported
     [ "$(wc -l < "${H}/asked")" -lt 10 ] || { echo "asked $(wc -l < "${H}/asked") times"; false; }
 }
+
+@test "hand-after: the top folders of the machine, named all at once, take no time from a place of the call and are told as one" {
+    local tops
+    tops="$(python3 -c 'import json; from pathlib import Path; print(json.dumps([[str(p), True] for p in sorted(Path("/").iterdir()) if p.is_dir() and p.name[0] != "."]))')"
+    began
+    printf 'signed %s\n' "${SENTINEL}" > "${ORG}/team/a.txt"
+    expects toolu_1 "$(jq -c --arg p "${ORG}/team" '. + [[$p, true]]' <<< "${tops}")" "company"
+    GUARD_AREA_WALK_LIMIT_S=1.5 GUARD_HAND_BROAD_LIMIT_S=0.01 after
+    reported
+    told_of "${ORG}/team/a.txt" names:1
+    [ "$(grep -o 'was cut off' <<< "${output}" | wc -l)" -eq 1 ]
+    [[ "${output}" == *"changed under / was cut off"* ]]
+}
