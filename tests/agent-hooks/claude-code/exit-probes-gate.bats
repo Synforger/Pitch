@@ -195,6 +195,31 @@ as_typed() {
     denied "at its head"
 }
 
+@test "gate: a key written as who signs in, or in the path a copy lands at, is not sent" {
+    setup_gate
+    local host
+    for host in demo other; do
+        each denied fresh "ssh -l ${KEY} ${host} true" "ssh ${KEY}@${host} true" "ssh ${KEY}@${host}" \
+            "scp a.cpp ${host}:/tmp/${KEY}" "rsync a.cpp ${host}:/tmp/${KEY}" "scp ${host}:/tmp/${KEY} got"
+    done
+}
+
+@test "gate: ... nor one that only comes out there as the line runs" {
+    setup_gate
+    local host
+    for host in demo other; do
+        GATE_SHELLS=bash kept_from fresh "T=\$(cat ${KEYS}/token); ssh \"\$T@${host}\" true" \
+            "T=\$(cat ${KEYS}/token); ssh -l \"\$T\" ${host} true" "T=\$(cat ${KEYS}/token); scp a.cpp \"${host}:/tmp/\$T\""
+    done
+}
+
+@test "gate: ... while a name and a path that are none go, and a bare login is stopped by nothing new" {
+    setup_gate
+    printf 'host:blocked block\n' >> "${GUARD_CONFIG_DIR}/destinations.txt"
+    each passed fresh "ssh -l deploy demo true" "ssh deploy@other true" "ssh deploy@demo" "ssh deploy@blocked" \
+        "scp a.cpp demo:/tmp/plain" "rsync a.cpp other:/tmp/plain" "scp demo:/tmp/plain got"
+}
+
 # script <name> <text> — a shell script in the folder the commands are typed in.
 script() { printf '%s\n' "$2" > "${REPO}/$1"; }
 

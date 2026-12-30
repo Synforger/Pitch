@@ -714,7 +714,7 @@ def sender_calls(tool: str, args: dict, cwd: str, tabs: dict, depth: int = 0) ->
     command = args.get("command", "")
     # rclone's own sends name no path, so what it changes is taken from the `held_only` ones.
     found = [each for send in out.sends(tool, args, cwd, SEND_SCAN, tabs)
-             if not send.reading and not send.dest.startswith("file:")
+             if not send.reading and not send.keys_only and not send.dest.startswith("file:")
              and (send.held_only or not send.dest.startswith("rclone:"))
              for each in senders.sent(send.dest, send.arguments)]
     found += repository_calls(command, cwd) + file_calls(command, cwd)
