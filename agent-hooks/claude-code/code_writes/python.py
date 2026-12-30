@@ -117,10 +117,6 @@ _MODULE_FUNCTIONS = {
     "pprint": ("pprint", "pformat"),
     "csv": ("reader", "writer", "DictReader", "DictWriter"),
     "io": ("StringIO", "BytesIO"),
-    # XML read out of a text the code holds. `parse` is not listed: the tree it gives writes a file by `.write`,
-    # which is read as a method of a file that was opened for writing (PURE_METHODS), so the path goes unread.
-    "xml.etree.ElementTree": ("fromstring", "fromstringlist", "XML"),
-    "xml.dom.minidom": ("parseString",),
 }
 #: The built-in exceptions: making one only makes the value a `raise` throws.
 _EXCEPTIONS = ("BaseException", "Exception", "SystemExit", "KeyboardInterrupt", "ArithmeticError", "AssertionError",
@@ -1758,27 +1754,18 @@ class _Reader:
                 not self._only_reads(node) or isinstance(node.func, ast.Attribute) and node.func.attr in GROWS)
             for node in ast.walk(body[0]))
 
-    @functools.cached_property
-    def _hands_on_a_callable(self) -> bool:
-        """Whether the code uses a function or a class of its own, or a lambda, other than by calling it or by having
-        APPLIERS run it (`fs = [put]`, `key=lambda n: n`): it may then be among any value the code holds."""
-        run = {id(call.func) for call in self._calls}
-        run |= {id(call.args[0]) for call in self._calls if call.args and self._dotted(call.func) in APPLIERS}
-        return any(id(node) not in run and (
-            isinstance(node, ast.Lambda)
-            or isinstance(node, ast.Name) and isinstance(node.ctx, ast.Load)
-            and (node.id in self._functions or node.id in self._classes))
-            for node in self._nodes)
-
     def _names_what_it_could_call(self, function: ast.FunctionDef | ast.AsyncFunctionDef) -> bool:
-        """Whether the body of `function` reads a name the code binds other than a parameter, a name of its own, an
-        imported module or the object of an attribute (`z.read(n)`): a value made elsewhere that a pure call may run
-        (`sorted(paths, key=k)`, where `k` came from `operator.methodcaller`)."""
+        """Whether `function` may hand a call a value made elsewhere that the call runs (`sorted(paths, key=k)`, where
+        `k` came from `operator.methodcaller`): its body reads a name the code binds other than a parameter, a name of
+        its own or an imported module (also as the object of an attribute, `ks.get("a")`), or a parameter has a
+        default. Arguments it spreads (`open(*a)`) are such values too."""
+        if function.args.defaults or any(function.args.kw_defaults):
+            return True
         nodes = [node for statement in function.body for node in ast.walk(statement)]
         own = {each.arg for each in (*function.args.posonlyargs, *function.args.args)}
         own |= {node.id for node in nodes if isinstance(node, ast.Name) and isinstance(node.ctx, ast.Store)}
-        held = {id(node.value) for node in nodes if isinstance(node, ast.Attribute)}
-        return any(isinstance(node, ast.Name) and isinstance(node.ctx, ast.Load) and id(node) not in held
+        return any(isinstance(node, ast.Starred) or isinstance(node, ast.keyword) and node.arg is None
+                   or isinstance(node, ast.Name) and isinstance(node.ctx, ast.Load)
                    and node.id not in own and node.id not in self._modules and self._counts.get(node.id)
                    for node in nodes)
 

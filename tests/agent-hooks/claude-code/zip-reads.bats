@@ -164,7 +164,8 @@ each_code() {
         "cd ${CASE} && zip -db ${TOOL}/new.zip memo.md" "cd ${CASE} && zip -fz ${TOOL}/new.zip memo.md" \
         "cd ${CASE} && zip in.zip --out ${TOOL}/new.zip" "cd ${CASE} && zip in.zip --out=${TOOL}/new.zip" \
         "cd ${CASE} && zip -qO ${TOOL}/new.zip in.zip" "cd ${CASE} && zip -9qO ${TOOL}/new.zip in.zip" \
-        "cd ${CASE} && zip -qO${TOOL}/new.zip in.zip"
+        "cd ${CASE} && zip -qO${TOOL}/new.zip in.zip" "cd ${CASE} && zip -qO=${TOOL}/new.zip in.zip" \
+        "cd ${CASE} && zip -O=${TOOL}/new.zip in.zip" "cd ${CASE} && zip -lf=${TOOL}/log.txt x.zip memo.md"
     each_command passed "cd ${CASE} && zip -rP word new.zip ." "cd ${CASE} && zip -qb /tmp new.zip ." \
         "cd ${CASE} && zip -r -s 1m new.zip ." "cd ${CASE} && zip ${TOOL}/here.zip --out new.zip" \
         "cd ${CASE} && zip -qO new.zip ${TOOL}/here.zip" "cd ${CASE} && zip ${TOOL}/here.zip -Onew.zip"
@@ -188,7 +189,13 @@ each_code() {
         $'import zipfile\nimport xml.etree.ElementTree as ET\nz = zipfile.ZipFile("here.zip")\nopen(ET.fromstring(z.read("a.xml")).get("to"), "w")' \
         $'import zipfile, shutil\nimport xml.etree.ElementTree as ET\nz = zipfile.ZipFile("here.zip")\nshutil.rmtree(ET.fromstring(z.read("a.xml")).text)' \
         $'import xml.etree.ElementTree as ET\nET.ElementTree(ET.fromstring("<a/>")).write("out.xml")' \
-        $'import xml.etree.ElementTree as ET\nET.parse("in.xml").write("out.xml")'
+        $'import xml.etree.ElementTree as ET\nET.parse("in.xml").write("out.xml")' \
+        $'import xml.etree.ElementTree as ET\nclass P:\n    def feed(self, d):\n        open(d, "w")\n    def close(self):\n        return 1\nET.fromstring("out.txt", parser=P())' \
+        $'import xml.etree.ElementTree as ET\nclass P:\n    def feed(self, d):\n        open(d, "w")\n    def close(self):\n        return 1\nET.XML("out.txt", P())' \
+        $'import xml.etree.ElementTree as ET\nclass P:\n    def feed(self, d):\n        open(d, "w")\n    def close(self):\n        return 1\nET.fromstringlist(["out.txt"], P())' \
+        $'import xml.etree.ElementTree as ET\nclass P:\n    def feed(self, d):\n        open(d, "w")\n    def close(self):\n        return 1\nf = ET.fromstring\nf("out.txt", parser=P())' \
+        $'import xml.etree.ElementTree as ET\nclass P:\n    def feed(self, d):\n        open(d, "w")\n    def close(self):\n        return 1\nET.fromstring(*["out.txt", P()])' \
+        $'import xml.etree.ElementTree as ET\nclass T:\n    def start(self, tag, a):\n        open(tag, "w")\n    def close(self):\n        return 1\nET.fromstring("<o/>", parser=ET.XMLParser(target=T()))'
 }
 
 @test "zip reads: a function of the code that only reads, mapped over values shown to be data, is no write" {
@@ -212,6 +219,11 @@ each_code() {
         $'def same(p):\n    return p\nfor p in map(same, ["out.txt"]):\n    open(p, "w")' \
         $'def where(p):\n    return "out.txt"\nopen(list(map(where, [1]))[0], "w")' \
         $'def run(k):\n    return sorted(["out.txt"], key=k)\nlist(map(run, [open]))' \
+        $'def f(a):\n    return open(*a)\nlist(map(f, [("out.txt", "w")]))' \
+        $'def f(a):\n    return open(**a)\nlist(map(f, [dict(file="out.txt", mode="w")]))' \
+        $'import operator, pathlib\ndef f(p, k=operator.methodcaller("touch")):\n    return sorted([pathlib.Path(p)], key=k)\nlist(map(f, ["out.txt"]))' \
+        $'def put(q):\n    open(q, "w")\ndef f(p, *, k=put):\n    return sorted([p], key=k)\nlist(map(f, ["out.txt"]))' \
+        $'import operator, pathlib\nks = {"a": operator.methodcaller("touch")}\ndef f(p):\n    return sorted([pathlib.Path(p)], key=ks.get("a"))\nlist(map(f, ["out.txt"]))' \
         $'def put(p):\n    open(p, "w")\ndef run(k):\n    return sorted(["out.txt"], key=k)\nlist(map(run, [put]))' \
         $'import pathlib\ndef run(f):\n    return f()\nlist(map(run, [pathlib.Path("out.txt").unlink]))' \
         $'out = []\ndef keep(p):\n    return out.append(p)\nlist(map(keep, ["out.txt"]))\nopen(out[0], "w")'

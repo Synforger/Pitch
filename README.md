@@ -1448,8 +1448,9 @@ step earlier, before each tool call, from the same `areas.txt`:
   that is only called, with that argument shown by every call. `map` or `filter` of a function that is one `return`
   of calls that only read, run on values shown to be data (what an archive lists, texts and numbers written out,
   `range`, `os.listdir`, `glob`, `.splitlines()` and the like; on other than what an archive lists, only where its
-  body names nothing of the code that it could call), writes nothing, and nor does reading XML out of a text (`xml.etree.ElementTree.fromstring`, `XML`, `fromstringlist`,
-  `xml.dom.minidom.parseString`). Python that does not parse, that hands on other than by calling it a
+  body names nothing of the code that it could call, spreads no arguments and no parameter has a default), writes
+  nothing, and nor does reading XML out of a text (`xml.etree.ElementTree.fromstring`, `XML`, `fromstringlist`,
+  `xml.dom.minidom.parseString`) with no parser handed to it. Python that does not parse, that hands on other than by calling it a
   function the guard does not know, or a method of a value that is neither
   pure nor data (`key=shutil.copy`, `starmap(shutil.copy, …)`,
   `key=p.write_text`), and every other interpreter's code (`node -e`, `ruby -e`), counts

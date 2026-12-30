@@ -2728,7 +2728,8 @@ def _run_together(args: list[str], valued: frozenset[str],
                   paired: frozenset[str]) -> tuple[list[tuple[str, str | None]], list[str]]:
     """(the options with their values, the operands) of a call whose short options may be run together
     (`zip -rP word a.zip dir`): a word is read letter by letter, two at once where they spell one option (`paired`),
-    up to an option that takes a value, which is the rest of the word or else the next one. `--` ends the options."""
+    up to an option that takes a value, which is the rest of the word (behind a `=`, if it opens with one: `-O=out.zip`)
+    or else the next one. `--` ends the options."""
     options: list[tuple[str, str | None]] = []
     operands, waiting, ended = [], None, False
     for word in args:
@@ -2755,7 +2756,7 @@ def _run_together(args: list[str], valued: frozenset[str],
                     options.append((option, None))
                     continue
                 if at < len(word):
-                    options.append((option, word[at:]))
+                    options.append((option, word[at:].removeprefix("=")))
                 else:
                     waiting = option
                 break
