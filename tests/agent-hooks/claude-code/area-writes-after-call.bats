@@ -81,19 +81,23 @@ setup() { after_call_setup; }
     passed
 }
 
-@test "after-call: the one-line .git file of a worktree is not held to the area's list, and one with more is" {
+@test "after-call: the .git file of a worktree is not held to the area's list, and one git does not name back is" {
+    local main="${H}/${SENTINEL}/main"
     printf 'import sys\nfrom pathlib import Path\n\nPath(sys.argv[1]).write_text(Path(sys.argv[2]).read_text())\n' \
         > "${TOOL}/put.py"
-    printf 'gitdir: /x/%s/.git/worktrees/wt\n' "${SENTINEL}" > "${TOOL}/pointer.txt"
-    printf 'gitdir: /x/y\nsigned %s\n' "${SENTINEL}" > "${TOOL}/more.txt"
-    mkdir -p "${H}/org/team/wt"
+    git init -q "${main}"
+    git -C "${main}" -c user.name=t -c user.email=t@example.invalid commit -q --allow-empty -m base
+    git -C "${main}" worktree add -q --detach "${H}/org/team/wt"
+    cp "${H}/org/team/wt/.git" "${TOOL}/pointer.txt"
+    grep -q "^gitdir: .*${SENTINEL}" "${TOOL}/pointer.txt"
+    printf 'gitdir: /x/%s\n' "${SENTINEL}" > "${TOOL}/hand.txt"
     command="python3 put.py ${H}/org/team/wt/.git pointer.txt"
     before "${command}"
     passed
     ran "${command}"
     after
     passed
-    command="python3 put.py ${H}/org/team/wt/.git more.txt"
+    command="python3 put.py ${H}/org/team/wt/.git hand.txt"
     before "${command}" toolu_2
     ran "${command}"
     after toolu_2

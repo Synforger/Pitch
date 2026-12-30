@@ -40,7 +40,7 @@ push_of() {
     commit_bypassing_hooks "base"
     base="$(git rev-parse HEAD)"
     mk_constant
-    printf '%s\n' "${CONSTANT_LINE}" > hash.cpp
+    printf '%s\n' "${CONSTANT_LINES}" > hash.cpp
     git add hash.cpp
     run_pre_commit
     [ "$status" -eq 0 ]

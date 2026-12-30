@@ -7,11 +7,18 @@ mk_key() {
     FAKE_KEY="gh""p_$(python3 -c 'import random, string; print("".join(random.sample(string.ascii_letters + string.digits, 36)))')"
 }
 
-# mk_constant — a C++ line that sets the published FNV-1a 64-bit offset basis to a `uint64_t` named as a
-# key, in CONSTANT_LINE. Put together as the test runs: written out, the guard of today reads it as a key.
+# mk_constant — C++ lines that set integer constants to what is named as a key, in CONSTANT_LINES: the published
+# FNV-1a 64-bit offset basis with its suffix, a number with none behind a spaced `=`, one between braces, and the
+# second of a list. Put together as the test runs: written out, the guard of today reads them as keys.
 mk_constant() {
     local name=key digits="cbf2""9ce4""8422""2325"
-    CONSTANT_LINE="std::uint64_t ${name} = 0x${digits}ULL;"
+    mk_hex 16
+    CONSTANT_LINES="$(printf '%s\n' \
+        "std::uint64_t ${name} = 0x${digits}ULL;" \
+        "uint64_t ${name} = 0x${HEX};" \
+        "std::uint64_t ${name}{0x${HEX}ULL};" \
+        "    mix(${name}, 0x${HEX}ULL" \
+        "    );")"
 }
 
 # mk_hex <count> — <count> hexadecimal digits, every one of the sixteen among the first sixteen, so that the

@@ -126,7 +126,7 @@ feature_names() {
 @test "secret-scan: an integer constant in hexadecimal, 16 digits at the most, is no key" {
     local name=key suffix digits="cbf2""9ce4""8422""2325"
     mk_constant
-    printf '%s\n' "${CONSTANT_LINE}" > constants.cpp
+    printf '%s\n' "${CONSTANT_LINES}" > constants.cpp
     for suffix in ULL ull UL LU uLL LLU llu u64 _u64 _usize i64; do
         printf 'std::uint64_t %s = 0x%s%s;\n' "${name}" "${digits}" "${suffix}" >> constants.cpp
     done
@@ -135,6 +135,9 @@ feature_names() {
         printf 'std::uint64_t %s = 0x%sULL;\nstd::uint64_t %s = 0X%sULL;\n' "${name}" "${HEX}" "${name}" "${HEX}" >> constants.cpp
     done
     printf "bash -c 'x; %s=0x%sULL'\n" "${name}" "${HEX}" >> constants.cpp
+    # with a suffix the sign may touch the number; in a list neither the suffix nor a blank is asked for
+    printf '    mix(%s, 0x%s\n    );\nuint64_t %s =\n    0x%sULL;\nuint64_t %s =\n    0x%s;\n' \
+        "${name}" "${HEX}" "${name}" "${HEX}" "${name}" "${HEX}" >> constants.cpp
     printf 'run --%s=0x%sULL\n%s:=0x%sULL\n' "${name}" "${HEX}" "${name}" "${HEX}" >> constants.cpp
     printf '%s = 0x%sULL, secret = 0x%sn;\n' "${name}" "${HEX}" "${digits}" >> constants.cpp
     printf '{"text":"%s = 0x%sULL%sn"}\n' "${name}" "${HEX}" '\\' >> constants.cpp
@@ -157,6 +160,10 @@ feature_names() {
         "${name}: \"Zm9vYmFyYmF6=0x${sixteen}\"" "${name}=Zm9vYmFyYmF6=0x${sixteen}" \
         "${program} -u 0x${sixteen}:Zm9vYmFyYmF6cXV4MTI https://x.example" \
         "${program} -u alice:0x${sixteen} https://x.example" \
+        "${program} -H 'Authorization: Bearer 0x${sixteen}' https://x.example" \
+        "API_${name^^}=0x${sixteen}" "run --${name}=0x${sixteen}" "${name}:=0x${sixteen}" "x-api-${name}: 0x${sixteen}" \
+        "x-api-${name}: 0x${sixteen}ULL" "{${name}: 0x${sixteen}n }" "${name} => 0x${sixteen}ULL" \
+        "${name} || 0x${sixteen}ULL" \
         "${name} = ${sixteen}${sixteen}"; do
         printf 'first\n%s\n' "${line}" > one.cpp
         run python3 "${SCAN}" one.cpp
@@ -170,8 +177,8 @@ feature_names() {
     plain="$(python3 -c 'import random, string; print("".join(random.Random(4).sample(string.ascii_letters + string.digits, 40)))')"
     mk_constant
     mk_hex 16
-    printf '%s token = "%s"\n' "${CONSTANT_LINE}" "${FAKE_KEY}" > 1.cpp
-    printf '%s token = "%s"\n' "${CONSTANT_LINE}" "${plain}" > 2.cpp
+    printf '%s token = "%s"\n' "${CONSTANT_LINES%%$'\n'*}" "${FAKE_KEY}" > 1.cpp
+    printf '%s token = "%s"\n' "${CONSTANT_LINES%%$'\n'*}" "${plain}" > 2.cpp
     printf 'secret 0x%s = "%s"\n' "${HEX}" "${plain}" > 3.cpp
     printf '%s = 0x%sULL %s\n' "${name}" "${HEX}" "${FAKE_KEY}" > 4.cpp
     run python3 "${SCAN}" 1.cpp 2.cpp 3.cpp 4.cpp

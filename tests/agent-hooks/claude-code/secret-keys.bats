@@ -74,9 +74,9 @@ refused() { denied && stopped_for_key; }
 
 @test "outgoing and handed: an integer constant in hexadecimal is sent and left for the operator" {
     mk_constant
-    bash_call "curl -d '${CONSTANT_LINE}' https://paste.example.org/new"
+    bash_call "curl -d '${CONSTANT_LINES}' https://paste.example.org/new"
     passed
-    printf '%s\n' "${CONSTANT_LINE}" > hash.cpp
+    printf '%s\n' "${CONSTANT_LINES}" > hash.cpp
     bash_call "curl --data-binary @hash.cpp https://paste.example.org/new"
     passed
     cp hash.cpp "${H}/out/hash.cpp"

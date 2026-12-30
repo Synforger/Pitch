@@ -15,7 +15,7 @@ Each changed file is held to four things:
   Such a file is listed (left_outside.py), words of an area in it or not. The session's own work folder,
   the agents' folders and the settings are never listed.
 - names: the word lists of the areas that hold the file; in a repository outside every area, the list
-  that repository is committed with. Not the one-line `.git` file of a worktree (area_after.is_worktree_pointer).
+  that repository is committed with. Not the `.git` file of a worktree (area_after.is_worktree_pointer).
 - copies: text of the documents of other areas (send-scan.py `judge_handed`), where the session has
   read something that comparison would count.
 - secret: key values (scanners/secrets/secret-scan.py), but not where keys are kept by rule, nor in a browser's

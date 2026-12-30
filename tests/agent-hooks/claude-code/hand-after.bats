@@ -62,34 +62,70 @@ setup() { hand_setup; }
     unlisted "${ORG}/team/a.txt"
 }
 
-@test "hand-after: names: the one-line .git file of a worktree is not held to the word list" {
+# worktree <path> — a real worktree at <path>, of a repository that stands in a folder named by the word.
+worktree() {
     local main="${H}/${SENTINEL}/main"
-    git init -q "${main}"
-    git -C "${main}" -c user.name=t -c user.email=t@example.invalid commit -q --allow-empty -m base
+    if [ ! -d "${main}" ]; then
+        git init -q "${main}"
+        git -C "${main}" -c user.name=t -c user.email=t@example.invalid commit -q --allow-empty -m base
+    fi
+    git -C "${main}" worktree add -q --detach "$1"
+    grep -q "^gitdir: .*${SENTINEL}" "$1/.git"
+}
+
+# relative_paths <worktree> — both files of the pair rewritten with paths from where each stands, as git writes them
+# with `worktree.useRelativePaths`.
+relative_paths() {
+    local record
+    record="$(sed 's/^gitdir: //' "$1/.git")"
+    printf 'gitdir: %s\n' "$(python3 -c 'import os, sys; print(os.path.relpath(*sys.argv[1:]))' "${record}" "$1")" > "$1/.git"
+    python3 -c 'import os, sys; print(os.path.relpath(*sys.argv[1:]))' "$1/.git" "${record}" > "${record}/gitdir"
+}
+
+@test "hand-after: names: the one-line .git file of a worktree is not held to the word list, its paths absolute or relative" {
     began
-    git -C "${main}" worktree add -q "${ORG}/team/wt"
-    grep -q "^gitdir: .*${SENTINEL}" "${ORG}/team/wt/.git"
-    expects toolu_1 "[[\"${ORG}/team/wt\", true]]" "company"
+    worktree "${ORG}/team/wt"
+    worktree "${ORG}/team/near"
+    relative_paths "${ORG}/team/near"
+    git -C "${ORG}/team/near" status --porcelain
+    expects toolu_1 "[[\"${ORG}/team/wt\", true], [\"${ORG}/team/near\", true]]" "company"
     after
     passed
 }
 
-@test "hand-after: names: a .git file of more than that line, a link of that name and another name are held to it" {
+@test "hand-after: names: a .git file that git's record does not name back is held to the word list" {
     local team="${ORG}/team"
-    mkdir -p "${team}/two" "${team}/bare" "${team}/link" "${team}/other"
+    mkdir -p "${team}/hand" "${team}/copy" "${team}/sub" "${H}/${SENTINEL}/module"
     began
-    printf 'gitdir: /x/y\nsigned %s\n' "${SENTINEL}" > "${team}/two/.git"
-    printf 'signed %s\n' "${SENTINEL}" > "${team}/bare/.git"
-    printf 'gitdir: /x/%s\n' "${SENTINEL}" > "${OUT}/pointer"
-    ln -s "${OUT}/pointer" "${team}/link/.git"
-    printf 'gitdir: /x/%s\n' "${SENTINEL}" > "${team}/other/pointer.git"
-    expects toolu_1 "[[\"${team}/two\", true], [\"${team}/bare\", true], [\"${team}/link\", true], [\"${team}/other\", true]]" "company"
+    worktree "${team}/wt"
+    printf 'gitdir: /x/%s\n' "${SENTINEL}" > "${team}/hand/.git"
+    cp "${team}/wt/.git" "${team}/copy/.git"
+    printf 'gitdir: %s\n' "${H}/${SENTINEL}/module" > "${team}/sub/.git"
+    expects toolu_1 "[[\"${team}/hand\", true], [\"${team}/copy\", true], [\"${team}/sub\", true], [\"${team}/wt\", true]]" "company"
     after
     reported
-    told_of "${team}/two/.git" names:2
-    told_of "${team}/bare/.git" names:1
+    told_of "${team}/hand/.git" names:1
+    told_of "${team}/copy/.git" names:1
+    told_of "${team}/sub/.git" names:1
+    [[ "${output}" != *"${team}/wt/.git"* ]]
+}
+
+@test "hand-after: names: a worktree's .git with more in it, a link to it and a file of another name are held to the list" {
+    local team="${ORG}/team"
+    mkdir -p "${team}/link"
+    began
+    worktree "${team}/more"
+    worktree "${team}/wt"
+    printf 'signed %s\n' "${SENTINEL}" >> "${team}/more/.git"
+    ln -s "${team}/wt/.git" "${team}/link/.git"
+    cp "${team}/wt/.git" "${team}/wt/pointer.git"
+    expects toolu_1 "[[\"${team}/more\", true], [\"${team}/link\", true], [\"${team}/wt\", true]]" "company"
+    after
+    reported
+    told_of "${team}/more/.git" names
     told_of "${team}/link/.git" names:1
-    told_of "${team}/other/pointer.git" names:1
+    told_of "${team}/wt/pointer.git" names:1
+    [[ "${output}" != *"${team}/wt/.git ("* ]]
 }
 
 @test "hand-after: names: a file that cannot be read is told, not passed as clean" {
