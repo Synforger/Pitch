@@ -66,11 +66,13 @@ all() { local c; for c in "${@:2}"; do reads "$1" "${c}" || { echo "not marked: 
 
 # Narrowed only where `env` stands in front of the program with one folder: anything else keeps the folder of the line.
 @test "walked words: a word that is not env's one folder leaves the folder of the line standing" {
-    all "${ACME}/received" "grep env -C 3 notes.md" \
-        "env -C ${WORK} -C . cat notes.md" \
-        "env -C \"\$(cat where)\" cat notes.md" \
-        "cat notes.md && env -C ${WORK} true" \
-        "echo env -C ${WORK} && cat notes.md"
+    # from the home folder, so that only the relative name, read where the line stands, can mark the client
+    local file="org/clients/acme/received/notes.md"
+    all "${H}" "grep env -C 3 ${file}" \
+        "env -C ${WORK} -C . cat ${file}" \
+        "env -C \"\$(cat where)\" cat ${file}" \
+        "cat ${file} && env -C ${WORK} true" \
+        "echo env -C ${WORK} && cat ${file}"
 }
 
 # The shell opens a redirect where the line stands, whatever folder `env` then runs the program in.
