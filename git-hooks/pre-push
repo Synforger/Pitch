@@ -166,14 +166,25 @@ load_dest() {
 }
 # load_kin <revspec> — the commits of the range a remote of the destination's boundary holds under another
 # hash (a history cut out of it), written once into a file that every check of this ref reads
-# (GUARD_DEST_KIN): the question to the remote is put here and nowhere else. A rewrite asks, and a push that
-# only goes further asks when a check refused it. Sets kin_file; fails when the question cannot be put.
+# (GUARD_DEST_KIN): the question to the remote is put here and nowhere else. A rewrite asks, and so does a
+# push that only goes further, ahead of the checks (ask_ahead) or when one refused it. Sets kin_file; fails
+# when the question cannot be put.
 load_kin() {
     local revs_of_range
     [ -z "${kin_file}" ] || rm -f "${kin_file}"
     kin_file=""
     read -ra revs_of_range <<< "$1"
     kin_file="$(python3 "${dest_tool}" kin "${push_url:-${remote_name}}" "${revs_of_range[@]}")" || { kin_file=""; return 1; }
+}
+# ask_ahead <revspec> — of a push that only goes further: with a remote besides the destination declared in its
+# boundary (dest-known.py `beside`: a history cut out of that one, sent in pieces), the question is put ahead of
+# the checks, as for a rewrite, and kin_env is set. With no other remote nothing is run. A question that cannot
+# be put leaves kin_env empty, and every line is judged.
+ask_ahead() {
+    git remote | grep -qvxF "${remote_name}" || return 0
+    [ "$(python3 "${dest_tool}" beside "${push_url:-${remote_name}}")" = beside ] || return 0
+    load_kin "$1" || return 0
+    kin_env="${kin_file}"
 }
 # refused_protected <remote ref> <remote sha> — whether the push-flow rule refuses this ref: PR
 # merges happen server-side, so a direct local push to main/develop is a process violation. The
@@ -231,6 +242,8 @@ at_once() {
         dest_env="${dest_known}"
         load_kin "${revspec}" || return 1
         kin_env="${kin_file}"
+    else
+        ask_ahead "${revspec}"
     fi
     secret_scan "${revspec}" "${dest_env}" "${kin_env}" || return 1
 
@@ -384,14 +397,16 @@ while read -r local_ref local_sha remote_ref remote_sha; do
             exit 1
         fi
         kin_env="${kin_file}"
+    else
+        ask_ahead "${revspec}"
     fi
 
     status=0
     ref_checks || status=$?
-    # A push that only goes further puts no question to the boundary's other remotes, and a history cut out of
-    # one of them, sent in pieces, then meets the lines the original holds. Asked only when a check refused it:
-    # when one of them holds commits of this ref under another hash, the ref is judged once more without them.
-    if [ "${status}" -ne 0 ] && [ "${change}" = follows ] && load_kin "${revspec}"; then
+    # A push that only goes further and was not asked about ahead of the checks (no other remote of the
+    # boundary, or no answer) is asked about once a check refused it: when a remote holds commits of this ref
+    # under another hash, the ref is judged once more without what they add.
+    if [ "${status}" -ne 0 ] && [ "${change}" = follows ] && [ -z "${kin_env}" ] && load_kin "${revspec}"; then
         read -ra sent <<< "${revspec}"
         if ! left="$(GUARD_DEST_KIN="${kin_file}" python3 "${dest_tool}" left "" "${sent[@]}")"; then
             left="0 0 0"

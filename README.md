@@ -4053,15 +4053,17 @@ contract:
   names it on stderr with git's first line of the reason, so the one who
   pushes can tell a remote that was not asked (a token in the environment it
   refuses, for one) from a remote that holds none of what goes.
-  The question is put once per ref of a rewrite, and only for a rewrite (a
-  whole history sent again counts as one): `dest-known.py kin` writes, for each
+  The question is put once per ref, by `dest-known.py kin`, which writes, for each
   commit of the range a remote of the boundary holds under another hash, the
-  lines the original adds and the paths it touches into a file, and every check of that ref reads the
-  file named in `GUARD_DEST_KIN` and asks nothing more. A push that only goes
-  further puts no question, so a clean one asks no remote; when a check refuses
-  one of its refs, the question is put then, and if a remote of the boundary
-  holds commits of the ref under another hash it is judged once more without
-  what they add (a history cut out and sent in pieces), with one line saying how
+  lines the original adds and the paths it touches into a file; every check of that ref reads the
+  file named in `GUARD_DEST_KIN` and asks nothing more. A rewrite (a
+  whole history sent again counts as one) asks, and so does a push that only goes
+  further when a remote besides the destination is declared in the boundary
+  (a history cut out and sent in pieces). With no such remote a push that only
+  goes further puts no question ahead, so a clean one asks no remote beyond what
+  the identity check asks; when a check refuses one of its refs, the question is
+  put then, and if a remote of the boundary holds commits of the ref under
+  another hash it is judged once more without what they add, with one line saying how
   many commits, lines and paths that leaves out. The document scan leaves out
   of such a commit a line the original adds too (only the lines the original
   added, read in one `git log --no-walk` call), and the
@@ -4070,7 +4072,8 @@ contract:
   are the original's whatever the cut did to the tree, and a path the original
   touches too. A line or a path the cut made new
   is still compared and scanned. A `GUARD_DEST_KIN` that cannot be read leaves
-  out nothing and says so; a question that fails refuses the push.
+  out nothing and says so. A question that fails refuses a rewrite; ahead of a push that only goes further
+  it leaves every line judged.
   Only a destination GitHub answers is private has remotes of its boundary: a
   public one is outside every boundary whatever a `repo:` line says, and one
   whose visibility is unknown is taken the same way, so nothing a private

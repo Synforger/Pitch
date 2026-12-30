@@ -271,13 +271,34 @@ push_cut() {
     run bash -c "printf 'refs/heads/x %s refs/heads/x %s\n' '$1' '$2' | bash '${GUARD_ROOT}/git-hooks/pre-push' origin git@github.com:acme/app.git"
 }
 
+# noted_ssh <slug> — an ssh that notes the address of every question in ${ASKED} and answers those for <slug> with
+# the bare repository.
+noted_ssh() {
+    ASKED="${BATS_TEST_TMPDIR}/asked"
+    : > "${ASKED}"
+    printf '#!/bin/sh\necho "$*" >> "%s"\ncase "$*" in *%s*) exec "%s/git-upload-pack" "%s" ;; *) exit 1 ;; esac\n' \
+        "${ASKED}" "$1" "$(git --exec-path)" "${bare}" > "${BATS_TEST_TMPDIR}/bin/ssh"
+}
+
+# plain_commit — a commit of this machine's own on the seed that adds a line no document holds; prints it.
+plain_commit() {
+    git config user.email "${ALLOWED_EMAIL}"
+    printf 'nothing shared\n' > plain.txt
+    git add plain.txt
+    commit_bypassing_hooks "add a plain line"
+    git rev-parse HEAD
+}
+
 # A history cut out of another, sent in pieces: after the first, a push only goes further.
-@test "dest-known: a push that only goes further and is refused is judged again without what the boundary holds" {
+@test "dest-known: with another remote in the boundary, a push that only goes further asks ahead of the checks" {
     kin_remote acme/lib $'repo:acme/* client'
+    noted_ssh acme/lib
     cut="$(cut_commit "$(tree_of notes/shared.txt "${COMPANY_TEXT}")" "${seed}")"
     push_cut "${cut}" "${seed}"
     [ "$status" -eq 0 ] || { echo "${output}"; return 1; }
-    [[ "$output" == *"holds 1 commits of refs/heads/x under another hash: judging it again without their 1 lines and 0 paths"* ]]
+    [[ "$output" == *"1 lines a remote of the destination's boundary already holds"* ]]
+    [[ "$output" != *"judging it again"* ]]
+    [ "$(grep -c acme/lib "${ASKED}")" -eq 1 ]
 }
 
 @test "dest-known: a line the cut made new still refuses a push that only goes further" {
@@ -288,18 +309,40 @@ push_cut() {
     [ "$status" -eq 1 ]
 }
 
-@test "dest-known: a clean push that only goes further puts no question to the boundary's remote" {
-    kin_remote acme/lib $'repo:acme/* client'
-    log="${BATS_TEST_TMPDIR}/asked"
-    printf '#!/bin/sh\ncase "$*" in *acme/lib*) echo asked >> "%s"; exec "%s/git-upload-pack" "%s" ;; *) exit 1 ;; esac\n' \
-        "${log}" "$(git --exec-path)" "${bare}" > "${BATS_TEST_TMPDIR}/bin/ssh"
-    git config user.email "${ALLOWED_EMAIL}"
-    printf 'nothing shared\n' > plain.txt
-    git add plain.txt
-    commit_bypassing_hooks "add a plain line"
-    push_cut "$(git rev-parse HEAD)" "${seed}"
+@test "dest-known: with no other remote in the boundary, a push that only goes further puts no question" {
+    kin_remote acme/lib $'repo:acme/far outside\nrepo:acme/* client'
+    noted_ssh acme/lib
+    head="$(plain_commit)"
+    git remote remove lib
+    push_cut "${head}" "${seed}"
     [ "$status" -eq 0 ] || { echo "${output}"; return 1; }
-    [ ! -e "${log}" ]
+    [ ! -s "${ASKED}" ] || { cat "${ASKED}"; return 1; }
+    # nor for a remote the settings put outside every boundary
+    git remote add far git@github.com:acme/far.git
+    push_cut "${head}" "${seed}"
+    [ "$status" -eq 0 ] || { echo "${output}"; return 1; }
+    [ ! -s "${ASKED}" ] || { cat "${ASKED}"; return 1; }
+}
+
+@test "dest-known: a push refused with no other remote to ask ahead is judged again without what the destination holds" {
+    kin_remote acme/lib $'repo:acme/* client'
+    noted_ssh acme/app
+    git remote remove lib
+    cut="$(cut_commit "$(tree_of notes/shared.txt "${COMPANY_TEXT}")" "${seed}")"
+    push_cut "${cut}" "${seed}"
+    [ "$status" -eq 0 ] || { echo "${output}"; return 1; }
+    [[ "$output" == *"holds 1 commits of refs/heads/x under another hash: judging it again without their 1 lines and 0 paths"* ]]
+}
+
+@test "dest-known: a question ahead that gets no answer leaves every line judged, and refuses nothing by itself" {
+    kin_remote acme/lib $'repo:acme/* client'
+    noted_ssh nobody/at-all
+    head="$(plain_commit)"
+    push_cut "${head}" "${seed}"
+    [ "$status" -eq 0 ] || { echo "${output}"; return 1; }
+    cut="$(cut_commit "$(tree_of notes/shared.txt "${COMPANY_TEXT}")" "${seed}")"
+    push_cut "${cut}" "${seed}"
+    [ "$status" -eq 1 ]
 }
 
 @test "dest-known: a public destination compares every line, whatever repo: line puts it in the boundary" {

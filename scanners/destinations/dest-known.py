@@ -41,8 +41,10 @@ rewrite they stopped it one after another, for the same reason.
                   none asks again: the document scan leaves out the lines the original commit adds
                   too, the word scans (patch, messages, authors) and the identity check leave out
                   the matched commits, and the patch and the history leave out the paths the
-                  original commit touches too. A push that is no rewrite asks for this only when a check
-                  refused it, and is then judged once more (`left` says what that leaves out).
+                  original commit touches too. A push that only goes further asks the same way when a
+                  remote besides the destination is declared in the boundary (`beside`: a history cut out
+                  and sent in pieces), and otherwise only when a check refused it, and is then judged once
+                  more (`left` says what that leaves out).
 
 pre-push fetches the destination once, for a rewrite only, and hands every check the folder
 `build` wrote. An empty folder argument means the destination is known to hold nothing more than
@@ -204,19 +206,35 @@ def declared_place(url: str) -> str | None:
     return None if place is None or place.lower() == "outside" else place
 
 
-def kin_urls(destination: str) -> list[str]:
-    """The push addresses of the remotes whose `repo:` line declares the boundary the destination's does
-    (`destination` is a remote's name, or the URL itself): the address a boundary is drawn from is the one
-    to ask."""
+def boundary_remotes(destination: str) -> tuple[str, list[str]]:
+    """(the destination's address, the push addresses of the remotes whose `repo:` line declares the boundary the
+    destination's does, its own among them); `destination` is a remote's name, or the URL itself. Read from the
+    settings alone: no remote is asked."""
     url = {name: git("remote", "get-url", "--push", name).strip() for name in git("remote").split()}
     target = url.get(destination, destination)
     place = declared_place(target)
+    if place is None:
+        return target, []
+    return target, sorted({address for address in url.values() if declared_place(address) == place})
+
+
+def beside_another(destination: str) -> bool:
+    """Whether a repository other than the destination is a remote declared in its boundary: a history cut out
+    of that one is what a push that only goes further may be sending in pieces."""
+    target, urls = boundary_remotes(destination)
+    return any(corpus_scan().github_repo(address) != corpus_scan().github_repo(target) for address in urls)
+
+
+def kin_urls(destination: str) -> list[str]:
+    """The remotes of the destination's boundary to ask (boundary_remotes): the address a boundary is drawn from
+    is the one to ask."""
+    target, urls = boundary_remotes(destination)
     # A `repo:` line names a boundary, but a public repository is outside every boundary whatever a line says
     # (corpus-scan's destination): only a destination GitHub answers is private has remotes of its boundary.
     slug = corpus_scan().github_repo(target)
-    if place is None or slug is None or corpus_scan().visibility(slug) != "private":
+    if not urls or slug is None or corpus_scan().visibility(slug) != "private":
         return []
-    return sorted({address for address in url.values() if declared_place(address) == place})
+    return urls
 
 
 # What the question to a remote keeps of the environment. A push line can carry any variable, and it
@@ -528,7 +546,7 @@ def write_kin(destination: str, revs: list[str]) -> None:
 
 
 def main(argv: list[str]) -> int:
-    commands = {"range", "ranges", "build", "patch", "messages", "authors", "addresses", "kin", "left"}
+    commands = {"range", "ranges", "build", "patch", "messages", "authors", "addresses", "kin", "left", "beside"}
     needs = {"range": 4, "addresses": 3, "kin": 3}
     if not argv or argv[0] not in commands or len(argv) < needs.get(argv[0], 2):
         sys.stderr.write(__doc__ or "")
@@ -536,6 +554,10 @@ def main(argv: list[str]) -> int:
     command = argv[0]
     if command == "kin":
         write_kin(argv[1], argv[2:])
+        return 0
+    if command == "beside":
+        if beside_another(argv[1]):
+            sys.stdout.write("beside\n")
         return 0
     if command in ("range", "ranges"):
         if command == "range":
