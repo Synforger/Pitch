@@ -1844,13 +1844,61 @@ def bucket_place(tool: str, word: str) -> str | None:
     return None
 
 
+#: The kind of place each tool copies to, for one whose place the line does not tell (`s3:?`).
+UNTOLD_KINDS = {"aws": "s3", "gcloud": "gs", "gsutil": "gs", "rclone": "rclone"}
+
+
+def untold_place_sends(kind: str, texts: list[str]) -> list[Send]:
+    """The send of what can be read to a place of `kind` the line does not tell (`s3:?`): it is judged as a place no
+    line names. Nothing is stopped for what cannot be told of it."""
+    text = "\n".join(filter(None, texts))
+    return [Send(f"{kind}:?", text, [], None)] if text else []
+
+
+def object_sends(words: list[str], folder: CommandFolder, send_scan: Path, values: dict[str, str]) -> list[Send]:
+    """aws s3api: the file a command uploads as the body of an object (programs/aws.toml says which commands and
+    options), to the bucket `--bucket` names."""
+    options = {command: frozenset(entry["file_body_options"]) for entry in registry.entries("aws", "sends")
+               if "file_body_options" in entry for command in entry["subcommands"]}
+    at = bucket_copies.api_at(words, frozenset(options))
+    if at is None:
+        return []
+    after = words[at + 1:]
+    sources = [destination_words.filled(word, values) for word in bucket_copies.option_values(after, options[words[at]])]
+    if not sources:
+        return []
+    texts, unreadable, unknown = [], [], None
+    for source in sources:
+        text, files, why = local_payload(source, folder, send_scan)
+        texts.append(text)
+        unreadable += files
+        unknown = unknown or why
+    named = bucket_copies.option_values(after, frozenset({"--bucket"}))
+    bucket = destination_words.filled(named[-1], values) if named else ""
+    if not bucket or expands(bucket):
+        return untold_place_sends("s3", texts)
+    return [Send(f"s3:{bucket}", "\n".join(texts), unreadable,
+                 EXPANDED_NAME if any(map(globs, sources)) else unknown)]
+
+
 def bucket_sends(tool: str, words: list[str], stdin, folder: CommandFolder, send_scan: Path,
                  values: dict[str, str]) -> list[Send]:
     """aws s3 / gcloud storage / gsutil / rclone: local sources copied to a bucket or a remote (bucket_copies.py says
     which word is which), a place the line keeps in a variable (`values`) written out. An rclone write to an address
-    given on the spot carries the word it goes to and the address too."""
+    given on the spot carries the word it goes to and the address too. A word that begins with a variable or a
+    substitution the line does not tell may be the place as well: what can be read is sent to `<kind>:?`."""
     def place(word: str) -> str | None:
         return bucket_place(tool, destination_words.filled(word, values))
+
+    def is_place(word: str) -> bool:
+        return place(word) is not None
+
+    def is_url(word: str) -> bool:
+        return bool(re.match(r"^(s3|gs)://", destination_words.filled(word, values)))
+
+    def untold(word: str) -> bool:
+        written = destination_words.filled(word, values)
+        return expands(written) and written.startswith(("$", "`"))
 
     at = bucket_copies.verb_at(tool, words)
     if at is None:
@@ -1865,29 +1913,37 @@ def bucket_sends(tool: str, words: list[str], stdin, folder: CommandFolder, send
     if addresses and len(given) < (1 if fed else 2):
         given = bucket_copies.paths(words[at + 1:])   # the flag took no value: the word after it is a place
     out = []
-    for target_at in bucket_copies.targets(given, lambda word: place(word) is not None, fed=fed):
+    named = bucket_copies.targets(given, is_place, fed=fed)
+    unnamed = [] if named else bucket_copies.untold_targets(given, is_place, untold, is_url, fed=fed)
+    for target_at in named or unnamed:
         target = destination_words.filled(given[target_at].word, values)
         where: list[str] = []
-        if tool == "rclone":
+        if tool == "rclone" and named:
             if not addresses and rclone_reads.stays_on_machine(target):
                 continue
             if addresses or rclone_reads.names_place(target):
                 where = [target, *addresses]
-        dest = place(given[target_at].word)
+        elif addresses:
+            where = [target, *addresses]
+        texts, unreadable, unknown = [], [], None
         if fed:
             text, unreadable, unknown = stdin_payload(stdin, folder, send_scan)
-            out.append(Send(dest, "\n".join(filter(None, [text, *where])), unreadable, unknown))
-            continue
-        texts, unreadable, unknown = [], [], None
-        local = [path.word for path in given[:target_at]
-                 if not re.match(r"^(s3|gs)://", path.word) and not (tool == "rclone" and remote_host(path.word))]
-        for source in local:
-            t, files, why = local_payload(source, folder, send_scan)
-            texts.append(t)
-            unreadable += files
-            unknown = unknown or why
-        out.append(Send(dest, "\n".join([*texts, *where]), unreadable,
-                        EXPANDED_NAME if any(globs(p) for p in local) else unknown))
+            texts.append(text)
+        else:
+            local = [path.word for path in given[:target_at]
+                     if not re.match(r"^(s3|gs)://", path.word) and not (tool == "rclone" and remote_host(path.word))]
+            for source in local:
+                # `-` is the standard input: read where the place is untold, so that what it carries is looked at
+                t, files, why = (stdin_payload(stdin, folder, send_scan) if unnamed and source == "-"
+                                 else local_payload(source, folder, send_scan))
+                texts.append(t)
+                unreadable += files
+                unknown = unknown or why
+            unknown = EXPANDED_NAME if any(globs(p) for p in local) else unknown
+        if named:
+            out.append(Send(place(given[target_at].word), "\n".join(filter(None, [*texts, *where])), unreadable, unknown))
+        else:
+            out += untold_place_sends(UNTOLD_KINDS[tool], [*texts, *where])
     return out
 
 
@@ -2337,6 +2393,8 @@ def other_sends(command: str, cwd: str | CommandFolder, send_scan: Path, *, type
             out += http_sends(args, stdin, folder, send_scan, command)
         elif tool in ("aws", "gcloud", "gsutil", "rclone"):
             out += bucket_sends(tool, words, stdin, folder, send_scan, values)
+            if tool == "aws":
+                out += object_sends(words, folder, send_scan, values)
             if tool == "rclone":
                 out += rclone_read_sends(words, values, command) + rclone_write_sends(words, values, command)
         elif tool == "socat":
@@ -2424,7 +2482,7 @@ def unread_line(command: str) -> bool:
 
 @functools.cache
 def _names_a_sender() -> re.Pattern:
-    names = registry.names_with("sends") - {"git", "gh"}
+    names = registry.names_with("sends") - registry.names_with("sends", copies=True) - {"git", "gh"}
     return re.compile(rf"(?<![\w-])(?:{'|'.join(map(re.escape, sorted(names)))})(?![\w-])")
 
 
