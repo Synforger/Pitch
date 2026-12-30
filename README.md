@@ -3387,14 +3387,20 @@ its head (`[place]`, `[names]`, `[copies]`, `[secret]`), the path and the lines,
 the value or an area's name. A look
 that runs out of time says so, and the next call looks at the files it left.
 The files are taken in groups of 2 MiB, each looked at to its end before the next, so what a look finished does not come
-back and a pile is worked off over the next calls. A file larger than that is begun only with three quarters of the look's
+back and a pile is worked off over the next calls. A check that could not look (a key scan that cannot run) names
+the files it was given, eight and a count of the rest, and they are looked at once more after the next call; what
+could not be checked then either is named once more and left until it changes.
+A file larger than that is begun only with three quarters of the look's
 time left; one not finished then is told as too large, and is looked at again only once it changes.
 The top folders of the machine (`/Library`, `/usr`), where a call names several at once, as a `/*` in the text of the
 code it runs does, are looked at last, for the time of the broad folders (`GUARD_HAND_BROAD_LIMIT_S`), and told as one.
 
 **Left outside.** A file told as `[place]` is listed (`left_outside.py`, under the marks folder, which no
 session writes). A listed file is not handed on to people, whatever it holds; the commit hooks ask
-`left_outside.py --check <path>...` (1 when one is listed), and the entry guard asks `entry` and `own`
+`left_outside.py --check <path>...` (1 when one is listed); `pre-push` asks `left_outside.py --check-sent
+<rev>...` in every repository and refuses commits that touch a listed file, naming it (a merge commit for what
+differs from every parent; a range git cannot list is refused while anything is listed); and the entry guard
+asks `entry` and `own`
 before another session reads it by name: by a reading tool, or by a command that names it (`cat`,
 `grep <word> <file>`, `cp`, code that opens it), inside a boundary or outside every one. A command that only asks
 about the file or lists it, one that only takes it away (`rm`, `trash`) and the guard's `left_outside.py` read
@@ -3932,6 +3938,15 @@ rewrite. A record that was in the day before and is nowhere now counts as
 *removed* when it is younger, and the run ends red for any removed one. A record
 that only moved between folders is not gone. A file that was made and removed
 between two runs is in no copy.
+
+What cannot be read is left out and the rest is copied: a record or a folder of
+records that does not let itself be read, and an earlier day whose
+`result.json` cannot be read (the day before it is compared with). The line
+names them after `NOT all`, eight and a count of the rest, and the run ends red;
+`result.json` holds every one that was left out, so such a record still counts
+as there on that day, and nothing is said to be removed below a folder that
+could not be read. A readable record that did not arrive still means no copy
+that day.
 
 The copies hold the words of the records, so the entry guard holds them the
 same way: reading one is reading inside the areas its session read inside, and
