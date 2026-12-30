@@ -1343,6 +1343,13 @@ step earlier, before each tool call, from the same `areas.txt`:
   agent compacting its context; they are only ever added, also by calls that run
   at the same time, and a read that passed while the guard could not judge
   (*A guard that cannot judge*) is counted before the session's next call.
+  Beside the marks lie files the checks keep for each conversation. `bootstrap-machine.sh`, after a new version
+  is in place, removes two kinds of them once they were not written for 14 days: how far the editor's lines of
+  the record were read (`.ide`; read from the start again) and the session's work folder (`.work`; written again
+  by its next call). The marks stay however old, and so do the files without which a returning conversation would
+  be judged more loosely: when its calls ran and where they looked (`.calls`, `.seen`), since when a look is
+  due (`.hand`, `.area`, `.handed`) and which blocks of an order are spent (`.orders`). A sweep that fails says
+  so and stops nothing.
 - A marked session may write a file inside a git repository, commit there,
   push or send through `gh`, when the place is one it may carry its marks to
   (a folder no repository holds is judged by a wider line, below):

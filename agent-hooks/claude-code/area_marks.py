@@ -12,6 +12,9 @@ A mark is one file per call under `<marks folder>/area-writes/marks/`, named by 
 call, and is taken (removed) by the check that reads it. A mark of a call that never ran (it was
 refused after the mark was left) is removed once it is older than STALE_S.
 
+Beside the folder of this file lie the side files of each conversation. bootstrap-machine.sh runs this file
+after a new version of the guard is in place, to remove the old ones of SWEPT_ENDINGS (sweep_side_files).
+
 Both hooks start a process for every tool call, so this file imports little: no `hashlib`, no
 `dataclasses`, no `typing` (each is a few milliseconds of every call).
 """
@@ -19,6 +22,7 @@ Both hooks start a process for every tool call, so this file imports little: no 
 from __future__ import annotations
 
 import json
+import os
 import re
 import sys
 import time
@@ -36,6 +40,15 @@ STALE_S = 24 * 3600.0
 UNNAMED_CALL = "unnamed"
 # How many files a session's cut-off looks leave for its next call in an area, at most: the newest are kept.
 UNLOOKED_KEPT = 20_000
+# The side files, `<session>.<ending>` in the marks folder, that go once they were not written for SIDE_KEPT_S: a
+# conversation that comes back is judged no looser without them. A missing `.ide` has its record read from the
+# start again, and a missing `.work` is written again by its next call; until then no other session's look takes
+# a file for this one's. The others stay: `.json` is the marks themselves; without `.hand`, `.area` or `.handed`
+# a look starts at its own call and misses what changed since the last one; without `.calls` or `.seen` a look may
+# take a file of this session for another's and leave it out; and `.orders` holds the blocks of an order that are
+# spent.
+SWEPT_ENDINGS = (".ide", ".work")
+SIDE_KEPT_S = 14 * 24 * 3600.0
 
 #: What to look at after a call, for one area: its name, its folder, the path of the word list its
 #: readers are held to (`<area>.txt`), the places in the folder to look at: (path, deep) pairs, a
@@ -168,6 +181,27 @@ def _judged_file(area: str, path: Path) -> Path:
     return STATE / "judged" / f"{zlib.crc32(f'{area}:{path}'.encode()):08x}"
 
 
+def sweep_side_files(folder: Path) -> int:
+    """Remove the side files of SWEPT_ENDINGS in the marks folder last written more than SIDE_KEPT_S ago, and
+    return how many went. No folder is nothing to remove; one file that cannot be removed stays."""
+    limit = time.time() - SIDE_KEPT_S
+    try:
+        entries = list(os.scandir(folder))
+    except FileNotFoundError:
+        return 0
+    removed = 0
+    for entry in entries:
+        if not entry.name.endswith(SWEPT_ENDINGS):
+            continue
+        try:
+            if entry.is_file(follow_symlinks=False) and entry.stat(follow_symlinks=False).st_mtime < limit:
+                os.unlink(entry.path)
+                removed += 1
+        except OSError:
+            pass
+    return removed
+
+
 def remove_stale(folder: Path) -> None:
     """Remove the records in the folder that are older than STALE_S: those of calls that did not run."""
     limit = time.time() - STALE_S
@@ -177,3 +211,7 @@ def remove_stale(folder: Path) -> None:
                 record.unlink()
         except OSError:
             pass
+
+
+if __name__ == "__main__":
+    print(f"side files of old conversations swept: {sweep_side_files(guard_places.marks_folder())}")
