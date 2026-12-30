@@ -1048,8 +1048,10 @@ path in the repository for a commit or a push. A line without a reason lets noth
 Not looked through, or not found:
 
 - What stays on this machine: `local:` (the loopback host), a `curl --unix-socket` and `tmux:`.
-- A key split over lines that neither stand together nor are joined by a trailing backslash: a commit that
-  adds a name and, past a kept line, its value; the two halves in two files or two commits.
+- A key split over lines that do not stand together: a commit that adds a name and, past a kept line, its
+  value (the rules of gitleaks do not read a name past a backslash to its value either), or the `-u` or the
+  token of the `-H` of a `curl` that no trailing backslash joins to it; the two halves in two files or two
+  commits.
 - In a command of several lines: the `-u` or `-H` of a `curl` more than 5 lines below the `curl` (the rules of
   gitleaks reach no further), and a key put into a `curl` that already holds another in the file (one is told
   per `curl`, and it may be the one that was there).
