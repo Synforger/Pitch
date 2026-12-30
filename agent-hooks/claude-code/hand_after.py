@@ -15,7 +15,7 @@ Each changed file is held to four things:
   Such a file is listed (left_outside.py), words of an area in it or not. The session's own work folder,
   the agents' folders and the settings are never listed.
 - names: the word lists of the areas that hold the file; in a repository outside every area, the list
-  that repository is committed with.
+  that repository is committed with. Not the `.git` file of a worktree (area_after.is_worktree_pointer).
 - copies: text of the documents of other areas (send-scan.py `judge_handed`), where the session has
   read something that comparison would count.
 - secret: key values (scanners/secrets/secret-scan.py), but not where keys are kept by rule, nor in a browser's
@@ -910,7 +910,7 @@ class _Judge:
             if not (path in self._ignored or "secrets" in parts or path.name == ".env"
                     or path.name.startswith(".env.") or browser_profiles.in_profile(path, top)):
                 secrets.append(path)
-            if own_folder or exempt:
+            if own_folder or exempt or area_after.is_worktree_pointer(path):
                 continue
             listed = False
             for name, _ in self.areas:
