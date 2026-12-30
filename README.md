@@ -2812,7 +2812,8 @@ session read (`scanners/destinations/send-scan.py`, which any other entry point 
   `-o SetEnv`, a variable the line sets that a `-o SendEnv` names, and a `LANG` or `LC_*` the line sets to something
   else than the name of a language (as many a machine's settings have `ssh` hand those on). `rsync`'s are the options
   of its remote shell (`-e`, `--rsh`, else an `RSYNC_RSH` the line sets). A copy from another machine sends these and
-  nothing else. A variable only the environment or a settings file holds is not read.
+  nothing else. A value there that a variable fills in is left to the send gate, which lets only the name of a
+  language go. A variable only the environment or a settings file holds is not read.
 - **What only the running line can tell** of an `ssh`, `scp` or `rsync` (`T=/srv; ssh h "ls $T"`, `$(...)` in its
   words, a pipe into it) is judged right before it goes. Where that is the only reason to refuse a command, the guard
   hands Claude Code the command with its send gate ahead of each such program (`updatedInput`;

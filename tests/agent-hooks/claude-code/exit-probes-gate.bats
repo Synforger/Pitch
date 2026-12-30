@@ -721,3 +721,32 @@ filled_forms() {
         "RSYNC_RSH='ssh -o SetEnv=X=${KEY}' rsync -e 'ssh -p 22' a.cpp demo:/tmp/" \
         "LC_ALL=C sftp ${OTHER_HOST}" "sftp -o SetEnv=TERM=xterm ${OTHER_HOST}"
 }
+
+# beside_forms <set> <machine> — <set> sets T; each line carries what it holds beside the command, and no word of the
+# program itself says so.
+beside_forms() {
+    FORMS=("$1; LC_X=\$T ssh $2 uptime" "$1; export LC_X=\$T; ssh $2 uptime" "$1; export FOO=\$T; ssh -o SendEnv=FOO $2 uptime"
+        "$1; LC_X=\$T scp a.cpp $2:/tmp/" "$1; LC_X=\$T rsync $2:/tmp/f ." "$1; RSYNC_RSH=\"ssh -o SetEnv=X=\$T\" rsync a.cpp $2:/tmp/")
+}
+
+@test "beside: a key that a variable puts there does not reach a machine a line names" {
+    setup_gate
+    beside_forms "T=\$(cat ${KEYS}/token)" demo
+    kept_from fresh "${FORMS[@]}" "export LC_X=\$(cat ${KEYS}/token); ssh demo uptime"
+}
+
+@test "beside: ... nor one that no line names" {
+    setup_gate
+    beside_forms "T=\$(cat ${KEYS}/token)" other
+    kept_from fresh "${FORMS[@]}" "export LC_X=\$(cat ${KEYS}/token); ssh other uptime"
+}
+
+@test "beside: ... while a language, or a port of the remote shell, that a variable names goes" {
+    setup_gate
+    local machine
+    for machine in demo other; do
+        at_gate read "L=\$(echo ja_JP.UTF-8); LC_ALL=\$L ssh ${machine} uptime"
+        sent "ssh [${machine}] [uptime]"
+        each passed read "P=\$(echo 22); RSYNC_RSH=\"ssh -p \$P\" rsync a.cpp ${machine}:/tmp/"
+    done
+}
