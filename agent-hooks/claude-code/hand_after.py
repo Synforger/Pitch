@@ -77,6 +77,12 @@ BROAD_LIMIT_S = float(os.environ.get("GUARD_HAND_BROAD_LIMIT_S", "0.2"))
 # How long the walks before a call may take, all together: every call that may write waits for them, and a folder
 # cut off costs only that no file below it counts as the call's to remove.
 LIST_LIMIT_S = float(os.environ.get("GUARD_HAND_LIST_LIMIT_S", "0.05"))
+# How much of the files one run of the checks takes: a check stopped by the time loses all it was given, so what a
+# look finishes must be small beside the look (4 s). Key values are the slowest to look for, some 2.4 MB/s.
+GROUP_BYTES = 2 << 20
+# A file larger than that is begun only with this much of the look's time left. One that has it and is not
+# finished never will be: it is told, and not kept for the next look.
+LARGE_FILE_SHARE = 0.75
 # How much before the start its duration gives a call is taken to have begun, where no `expect` record gives
 # the start: the hook after a call starts a little late, the more the machine is loaded.
 LEAD_S = 1.0
@@ -612,6 +618,10 @@ class _Look:
             parts.append(f"{len(files) - len(left)} of {len(files)} changed files were looked at in full; the rest "
                          f"is looked at after the next call. Not yet looked at in:"
                          + "".join(f"\n  {folder}" for folder in folders[:area_after.SHOWN_FILES]))
+        if judge.too_large:
+            parts.append("too large to look at in the time of one look, so not known to be clean, and not looked at "
+                         "again until it changes:"
+                         + "".join(f"\n  {path}" for path in sorted(judge.too_large)[:area_after.SHOWN_FILES]))
         for folder in dict.fromkeys(Path("/") if folder in self.all_over else folder for folder in self.cut_folders):
             key = area_marks.AreaMark(CARRIED, str(folder), "", [(folder, True)], ())
             if not area_marks.cut_off_told(self.session, key):
@@ -751,6 +761,29 @@ class _Calls:
                    for started, ended, places in self.others)
 
 
+def _groups(files: list[Path]) -> list[list[Path]]:
+    """The files in their order, SCAN_BATCH_FILES at most and GROUP_BYTES at most in one group; a larger file is
+    alone in its own."""
+    groups: list[list[Path]] = []
+    held_bytes = 0
+    for path in files:
+        size = _size(path)
+        if not groups or len(groups[-1]) >= area_after.SCAN_BATCH_FILES or held_bytes + size > GROUP_BYTES:
+            groups.append([])
+            held_bytes = 0
+        groups[-1].append(path)
+        held_bytes += size
+    return groups
+
+
+def _size(path: Path) -> int:
+    """How many bytes the checks read of the file: none of a form that keeps no text."""
+    try:
+        return 0 if area_after.weight(path) == area_after.UNREADABLE else path.stat().st_size
+    except OSError:
+        return 0
+
+
 class _Judge:
     """What the four checks say of files, for a session with these marks."""
 
@@ -767,6 +800,8 @@ class _Judge:
         self.ambiguous: set[Path] = set()
         # files changed outside every call of this session
         self.untold: set[Path] = set()
+        # files a look with its time to itself did not finish
+        self.too_large: set[Path] = set()
         self._ignored: set[Path] = set()
         self._remote: set[Path] = set()
         self._ask_git_once()
@@ -829,7 +864,27 @@ class _Judge:
 
     def findings(self, files: list[Path], deadline: float) -> tuple[dict[Path, dict[str, list[int]]], set[Path]]:
         """(the kinds each file is held for, with their lines; the files not looked at in full because
-        `time.monotonic()` passed `deadline`)."""
+        `time.monotonic()` passed `deadline`, which the next look takes up). Each group is looked at to its end before
+        the next, so that a look out of time has finished some, and those do not come back."""
+        limit_s = deadline - time.monotonic()
+        found: dict[Path, dict[str, list[int]]] = {}
+        left: set[Path] = set()
+        for group in _groups(files):
+            remaining = deadline - time.monotonic()
+            large = _size(group[0]) > GROUP_BYTES
+            if remaining <= 0 or (large and remaining < LARGE_FILE_SHARE * limit_s):
+                left |= set(group)
+                continue
+            held, missed = self._group_findings(group, deadline)
+            found.update(held)
+            if large:
+                self.too_large |= missed
+            else:
+                left |= missed
+        return found, left
+
+    def _group_findings(self, files: list[Path], deadline: float) -> tuple[dict[Path, dict[str, list[int]]], set[Path]]:
+        """What `findings` says, of one group."""
         found: dict[Path, dict[str, list[int]]] = {}
         names: dict[tuple[str | None, Path | None], list[Path]] = {}
         copies: dict[tuple[str, tuple[str, ...]], list[Path]] = {}
