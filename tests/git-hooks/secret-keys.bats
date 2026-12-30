@@ -253,12 +253,13 @@ staged() {
     printf '%s\none\ntwo\n\n%s\nfour\n' "${CALL}" "${SIGN}" > config.txt
     git add config.txt
     commit_bypassing_hooks "apart"
-    printf '%s\n' "${CALL}" > later.txt
+    # the sign-in is committed first: the newer commit is read first, so the call stands ahead of it
+    printf '%s\n' "${SIGN}" > later.txt
     git add later.txt
-    commit_bypassing_hooks "a call"
+    commit_bypassing_hooks "a sign-in"
     printf '%s\n%s\n' "${CALL}" "${SIGN}" > later.txt
     git add later.txt
-    commit_bypassing_hooks "its sign-in"
+    commit_bypassing_hooks "its call"
     push_of "${base}"
     [ "$status" -eq 0 ]
     [[ "${output}" != *"secret key"* ]]
