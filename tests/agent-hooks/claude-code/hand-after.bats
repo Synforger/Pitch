@@ -805,6 +805,7 @@ spelled_call() {
 }
 
 @test "hand-after: a folder the line spells a path of, in another boundary, is looked at: what is written and removed there" {
+    export GUARD_HAND_NAMED_LIMIT_S=10    # as the other limits of the fixtures: a loaded machine cuts nothing off
     printf 'b\n' > "${BOLT}/n.md"
     printf 'import sys\nfor p in sys.argv[1:]:\n    open(p, "w").write("changed\\n")\n' > "${OUT}/w.py"
     printf 'keep\n' > "${ACME}/f.txt"

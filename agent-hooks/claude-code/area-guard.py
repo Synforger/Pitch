@@ -7608,10 +7608,16 @@ def may_remove(target: Path, marks: set[str], areas) -> bool:
     root = repo_root(target)
     if root is not None and area_as_written(target, areas) is None and publishes_outside(target, areas):
         return False
+    return not held_beyond(target, marks, areas)
+
+
+def held_beyond(target: Path, marks: set[str], areas) -> bool:
+    """Whether an area holds `target` that is none of `marks`, around none of them and inside none of the innermost:
+    another boundary's. Told from the names of the areas and the path alone: git is asked nothing."""
     held = {n for n, _ in areas if n not in (EXEMPT, NO_AREA) and inside(target, n, areas)}
     innermost = area_roles.innermost_marks(marks, areas)
-    return all(h in marks or any(outer(h, m, areas) for m in marks) or any(outer(m, h, areas) for m in innermost)
-               for h in held)
+    return not all(h in marks or any(outer(h, m, areas) for m in marks) or any(outer(m, h, areas) for m in innermost)
+                   for h in held)
 
 
 # A repository's own hooks run only where the machine trusts them (`guard.localHooks`, `guard.hookOwners`):
@@ -9441,11 +9447,9 @@ def left_file_refusal(tool: str, args: dict, cwd: str, places: list[Path], marks
 
 
 def told_outside(place: Path, marks: set[str], areas) -> bool:
-    """Whether the check after a call (hand_after) tells a session with these marks what changes at `place`: a
-    boundary's folder it may not write, or a repository in none that publishes outside every boundary."""
-    if area_of(place, areas) not in (None, EXEMPT, NO_AREA):
-        return not may_write(place, marks, areas)
-    return any((folder / ".git").exists() for folder in (place, *place.parents)) and publishes_outside(place, areas)
+    """Whether the check after a call (hand_after) looks at a folder the line spells for a session with these marks:
+    another boundary's. It is asked before every such call, so it asks git nothing."""
+    return area_of(place, areas) != EXEMPT and held_beyond(place, marks, areas)
 
 
 def written_places(tool: str, args: dict, cwd: str, argument_writes: list[Path]) -> list[tuple[Path | None, bool]]:
