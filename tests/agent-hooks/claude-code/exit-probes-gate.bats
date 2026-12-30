@@ -104,6 +104,20 @@ head_of() {
         || { echo "no head: $1 :: ${output}"; return 1; }
 }
 
+@test "gate: the program the gate becomes ends on a closed pipe as one the line starts itself" {
+    setup_gate
+    printf '#!/bin/bash\nyes 2> /dev/null | head -n 1 > /dev/null; echo "ended ${PIPESTATUS[0]}" >> "%s"\n' "${SENT}" > "${H}/bin/ssh"
+    at_gate read "T=x; ssh demo \"ls \$T\""
+    sent "ended 141"
+    printf 'yes 2> /dev/null | head -n 1 > /dev/null; echo "ended ${PIPESTATUS[0]}"; ssh demo "ls $1"\n' > "${REPO}/pipe.sh"
+    at_gate read "T=x; bash pipe.sh \"\$T\""
+    [[ "${output}" == *"ended 141"* ]] || { echo "the script: ${output}"; return 1; }
+    head_of "bash -c 'ssh demo uptime'"
+    rm -f "${SENT}"
+    cd "${REPO}" && run bash -c "${output}" < /dev/null
+    sent "ended 141"
+}
+
 @test "gate: a function at a line's head whose note is gone still keeps a key, and runs the program" {
     setup_gate
     local line
@@ -127,17 +141,6 @@ head_of() {
     head_of "bash -c 'ssh demo uptime'"
     at_gate read "F=a.cpp; bash one.sh demo \"\$F\""
     sent "int main"
-}
-
-@test "gate: the program the gate becomes ends on a closed pipe as one the line starts itself" {
-    setup_gate
-    printf '#!/bin/bash\nyes 2> /dev/null | head -n 1 > /dev/null; echo "ended ${PIPESTATUS[0]}" >> "%s"\n' "${SENT}" > "${H}/bin/ssh"
-    at_gate read "T=x; ssh demo \"ls \$T\""
-    sent "ended 141"
-    head_of "bash -c 'ssh demo uptime'"
-    rm -f "${SENT}"
-    cd "${REPO}" && run bash -c "${output}" < /dev/null
-    sent "ended 141"
 }
 
 @test "gate: a locale of the line's own and a SetEnv go on from a function at its head" {
