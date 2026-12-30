@@ -660,6 +660,30 @@ asked() { [ "$(judged one)" -eq "$1" ] && [ "$(judged "${3:-two}")" -eq "$2" ]; 
     [ "$(grep -c 'changed$' "${JUDGE_LOG}")" -eq 2 ]
 }
 
+@test "new-stops: a conversation that names a script is judged again once the script changed, and only that one" {
+    kept_versions
+    mkdir -p "${H}/work"
+    printf 'one\n' | tee "${H}/near.sh" "${H}/work/far.py" > /dev/null
+    call 1 "bash near.sh" > "${R}/b.jsonl"
+    call 1 "cd work && python3 'far.py' x" > "${R}/c.jsonl"
+    counted
+    counted
+    asked 0 0
+    printf 'two\n' > "${H}/near.sh"
+    counted
+    asked 1 1
+    grep -q 'bash near.sh$' "${JUDGE_LOG}"
+    printf 'two\n' > "${H}/work/far.py"
+    counted
+    asked 1 1
+    grep -q "far.py' x$" "${JUDGE_LOG}"
+    rm "${H}/near.sh"
+    counted
+    asked 1 1
+    counted
+    asked 0 0
+}
+
 @test "new-stops: a changed folder of --after-settings has the version after alone judged again" {
     mkdir -p "${G}/_common" "${T}/swap"
     printf 'from pathlib import Path\nSETTINGS = {"closed.txt": "entry/closed.txt"}\ndef setting(name: str) -> Path:\n    return Path("/nowhere") / name\n' > "${G}/_common/guard_places.py"

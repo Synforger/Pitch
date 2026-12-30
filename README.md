@@ -4397,9 +4397,9 @@ what they were: the version's commit, the settings, word lists and tiers' `bound
 folder of `--after-settings` (for the version after alone, so a changed version after reads the judgements of the
 version before again), the `GUARD_*`, `ANON_*` and `AREA_GUARD_*` variables, the platform root, `HOME`,
 `CLAUDE_CONFIG_DIR` and `XDG_CONFIG_HOME` (a terminal that has other ones sees none of it), the interpreter,
-the count's own files, and the calls replayed of the conversation with their folders. A conversation still being
-written is judged again, whole, once it holds a new call to count. Not among them are the other files the guard looks
-at, the tables of private documents, the programs the guard calls and `PATH`: after a change of one of those, remove
+the count's own files, the calls replayed of the conversation with their folders, and the scripts those commands name.
+A conversation still being written is judged again, whole, once it holds a new call to count. Not among them are the
+other files the guard looks at (a script that a script runs), the tables of private documents, the programs the guard calls and `PATH`: after a change of one of those, remove
 the folder to judge again. It holds no command, path or reason, only the owner reads it, and a file written over 14
 days ago is removed by the next run: `<platform root>/cache/guard/new-stops`, or `~/.cache/guard-new-stops`
 without a platform root. A conversation with a call the guard did not answer, and one judged after a setting changed, are not kept.
