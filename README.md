@@ -2852,15 +2852,41 @@ session read (`scanners/destinations/send-scan.py`, which any other entry point 
   `nohup ssh`, `unset -f ssh`, a function of its own by that name), or a shell other than `bash`, is refused as before.
   Once the command has run, the agent is told where the gate was not in it after all (`gate_after.py`): what it sent
   was judged by nobody.
+  A command that would pass with no gate in it, names `ssh`, `scp`, `sftp` or `rsync`, and hands code or its environment on
+  (a shell's name, `eval`, `source`, `.`, `alias`, `export`, `declare -x`, `set -a`, the `-c` or `-e` of a python, perl,
+  ruby or node; `gated_words.catchable`) is run with four such functions read at its head
+  (`. <file>; export BASH_ENV=<file>; <the line as typed>`), so its shell and every bash under it send through the
+  gate, a `bash -c`, a bash fed by a pipe or a file, an `eval` of a variable among them. There a value handed on beside
+  the command (a `LANG` or `LC_*` that names no language, a `SetEnv`, a variable a `SendEnv` names) is judged by what
+  it holds and not refused for being there, and the input is left untouched at a machine no line names, except that of
+  an `sftp`, whose commands come on it and are read. An `RSYNC_RSH` the line set is judged as a command line. The program is
+  the one the line's own `PATH` finds. A run that outlasts its note (24 hours) is still looked at for a secret by its
+  variable's name or a password in an address, and for nothing else. Where the file of the functions cannot be written
+  the line is not run; where it cannot be read as the line runs, the line runs as typed. Not read there, so that a key
+  goes as it did before:
+  - `env ssh`, `env -i`
+  - `command ssh`
+  - `nohup ssh`, `timeout 5 ssh` and any other program that starts `ssh` itself
+  - `xargs ssh`, `find -exec ssh`
+  - `ssh` named by its path (`/usr/bin/ssh`), typed in the line too, at a machine no line names
+  - `sh -c`, `dash -c`
+  - `zsh -c`
+  - `bash -p`, `bash --posix`, `bash -i`
+  - a python's `subprocess`, or any other program that starts `ssh` with no bash between
+  - a bash function of the line's own named `ssh`, `scp`, `sftp` or `rsync`, and a `BASH_ENV` the line sets
+  - the input of `ssh`, such as a text one `echo` pipes into another, at a machine no line names
 - **What a shell fills into code another shell runs** is a value there, never the name the line writes
   (`T=$(cat k); bash -c "ssh h 'echo $T'"`). The code a line hands on (the words of an `eval` or of a shell, what
   `echo` and `printf` print into a pipe or a file) is read once more with an unknown word in each such place
   (`gated_words.marked`), but for variables the line settles; a send that holds the word is not told. The gate stands
   ahead of a `bash -c`, and of a bash `echo` or `printf` pipes into, where such code sends, and judges the sends as the
   run makes them. It cannot stand ahead of `eval`, `source`, `sh -c`, `zsh -c`, `bash -lc` or `/bin/bash -c`: for a
-  machine a line names those are refused, with the advice to send on a line of its own. Not read: for a machine no
-  line names, what goes through `eval`, `source` and those other spellings passes as it did, unjudged; code held in a
-  variable (`C="..."; eval "$C"`); and a variable of the environment that code in single quotes names for itself.
+  machine a line names those are refused, with the advice to send on a line of its own. Where nothing is refused, the
+  functions at the line's head (above) judge what a bash among them sends as it runs; what those do not reach is
+  listed there.
+  A key written as who signs in at a machine (`-l`, `user@`, `-o User=`, a jump's), in the path a `scp` or `rsync`
+  lands at or in the destination of an `sftp` is looked for too, and only a key: neither is held to a word list. Not read: the login and path of a copy
+  taken from another machine (`scp <user>@h:<path> .`).
 - **Where a file is looked for**: a relative file name, in `curl` and in every command below, is looked for in
   every folder the command may stand in: the folder the line starts in, and the folder of each `cd` and
   `pushd` written before it (`_common/command_folder.py`). A `cd` in a subshell, a pipeline, the
@@ -3148,7 +3174,7 @@ session read (`scanners/destinations/send-scan.py`, which any other entry point 
   outside every area, and only a hit refuses it: a copy of a boundary's
   document, one of its identifier shapes, or a word of the word list. What
   cannot be told or read passes there (a body out of a pipe, a variable, a file
-  with no text). One thing stays from every session: what `ssh`, `scp` or `rsync`
+  with no text). One thing stays from every session: what `ssh`, `scp`, `sftp` or `rsync`
   hands such a machine and cannot be told, in a line that prints a key
   (`gh auth token`, `pass show`) or writes a text in another form (`base64`),
   since the send gate is put into no such line. The path a reading call looks at in an rclone remote, and the

@@ -1,4 +1,4 @@
-"""A command line with something put ahead of each `ssh`, `scp` and `rsync` it runs, at the very place each is typed.
+"""A command line with something put ahead of each `ssh`, `scp`, `sftp` and `rsync` it runs, at the very place each is typed.
 
 What such a program is handed is often known only as the line runs (`ssh h "ls $T"`). The guard then puts its gate
 (send_gate.py) ahead of the program, so that the gate is handed the words as the shell has filled them in and judges
@@ -118,6 +118,22 @@ PLAIN_NAME = re.compile(r"[a-z][a-z0-9_]*")
 #: the gate. What the second set makes is read inside when it is sent as a file, so only its output is meant there.
 HIDES_TEXT = frozenset({"age", "base32", "base64", "basenc", "gpg", "hexdump", "od", "openssl", "rev", "uuencode", "xxd"})
 PACKS = frozenset({"bzip2", "compress", "cpio", "gzip", "iconv", "lz4", "pigz", "tar", "xz", "zip", "zstd"})
+
+
+#: The word that tells the gate it was reached through a function put at the head of a line (send_gate.py).
+CAUGHT = "--caught"
+NAMES_GATED = re.compile(rf"(?<![\w.-])(?:{_NAMES})(?![\w.-])")
+#: A sign that a line hands code, or its environment, to another shell or program.
+HANDS_ON_CODE = re.compile(r"(?<![\w.-])(?:bash|zsh|sh|dash|ksh|eval|source|alias|export)(?![\w.-])"
+                           r"|(?<![\w.-])(?:declare|typeset)\s+-[A-Za-z]*x|(?<![\w.-])set\s+(?:-[A-Za-z]*a|-o\s+allexport)\b"
+                           r"|(?<![\w.-])(?:python[\d.]*|perl|ruby|node)\s+(?:-\S+\s+)*-[A-Za-z]*[ce](?![\w-])"
+                           r"|(?:^|[;&|(){}\n]|\b(?:then|do|else)\b)\s*\.\s")
+
+
+def catchable(line: str) -> bool:
+    """Whether a line the gate is not put into may still send from code it hands on: it names a program that sends
+    and holds a sign of that. Its shell, and every bash under it, then get the programs as functions of the gate."""
+    return bool(NAMES_GATED.search(line) and HANDS_ON_CODE.search(line))
 
 
 class _Unplaced(Exception):
