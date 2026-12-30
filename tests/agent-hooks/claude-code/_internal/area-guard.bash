@@ -111,3 +111,23 @@ session_files() {
     printf '*slack* company order\n' > "${GUARD_CONFIG_DIR}/destinations.txt"
     printf 'send it\n' > "${GUARD_CONFIG_DIR}/orders.txt"
 }
+
+# starts_refused <session> <command>... — each command is refused for starting a session, in the session's state.
+starts_refused() {
+    local session="$1" command
+    shift
+    for command in "$@"; do
+        bash_in "${PERSONAL}" "${command}" "${session}"
+        denied "does not start Claude Code" || { echo "not refused: ${command}"; return 1; }
+    done
+}
+
+# runs_free <session> <command>... — each command passes, in the session's state.
+runs_free() {
+    local session="$1" command
+    shift
+    for command in "$@"; do
+        bash_in "${PERSONAL}" "${command}" "${session}"
+        passed || { echo "refused: ${command}: ${output}"; return 1; }
+    done
+}

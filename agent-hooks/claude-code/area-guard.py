@@ -168,6 +168,7 @@ import git_settings_files  # noqa: E402
 import given_variables  # noqa: E402
 import glob_starts  # noqa: E402
 import guard_places  # noqa: E402
+import heredoc_runs  # noqa: E402
 import hand_writes  # noqa: E402
 import ide_attachments  # noqa: E402
 import listed_names  # noqa: E402
@@ -442,7 +443,27 @@ def substitution_runner(before: str) -> int | None:
 
 
 def read_heredocs(command: str) -> Iterator[Heredoc]:
-    """Each heredoc of the command as a Heredoc, in order. Who runs a body is told here alone. A `<<`
+    """Each heredoc of the command as a Heredoc, in order. Who runs a body is told here alone: the program it is fed
+    (opened_heredocs), or else what the line does with what goes through that program (heredoc_runs)."""
+    opened = list(opened_heredocs(command))
+    if not opened:
+        return
+    line, pos = [], 0
+    for number, (found, after) in enumerate(opened):
+        line += command[pos:found.opening_start], f" {heredoc_runs.MARK.format(number)} ", \
+            command[found.opening_end:found.line_end + 1]
+        pos = after
+    ran = heredoc_runs.how_run("".join(line) + command[pos:], stdin_runner)
+    for number, (found, _) in enumerate(opened):
+        program = os.path.basename(found.program)
+        if (how := ran.get(number)) and not SHELL_CODE.fullmatch(program) and calls.language_of(program) is None \
+                and not heredoc_runs.runs_other_language(command[found.line_end + 1:found.body_end]):
+            found = found._replace(program="sh", runner=how, runs_at=found.opening_start)
+        yield found
+
+
+def opened_heredocs(command: str) -> Iterator[tuple[Heredoc, int]]:
+    """Each heredoc of the command with who the line that opens it feeds, and where its closing line ends. A `<<`
     in a quote, a comment or arithmetic opens none: the lines after it are code (opens_outside_quotes)."""
     pos = search_from = 0
     outside: list[str] = []     # the command before `pos`, its heredoc bodies taken out
@@ -465,7 +486,7 @@ def read_heredocs(command: str) -> Iterator[Heredoc]:
             words = marked_command(line) or []
             runner, runs_at = stdin_runner(words), m.start()
             program = "sh" if runner else fed_program(words, command[:m.start()])
-        yield Heredoc(m.start(), m.end(), line_end, body_end, program, runner, runs_at)
+        yield Heredoc(m.start(), m.end(), line_end, body_end, program, runner, runs_at), end.end() if end else len(command)
         outside.append(command[pos:line_end + 1])
         pos = search_from = body_end
 
@@ -478,9 +499,17 @@ def heredocs(command: str) -> Iterator[tuple[int, int, str]]:
 
 
 def body_of(command: str, found: Heredoc) -> str:
-    """A heredoc's body as what reads it takes it: a crontab's lines without the times they begin with."""
+    """A heredoc's body as what reads it takes it: a crontab's lines without the times they begin with, and the
+    command lines of a makefile or a file of settings the line has run (heredoc_runs.code_of). The substitutions
+    of an unquoted body run as the body is made, so such a body is kept whole beside them."""
     body = command[found.line_end + 1:found.body_end]
-    return CRON_TIME.sub("", body) if found.runner == "crontab" else body
+    if found.runner == "crontab":
+        return CRON_TIME.sub("", body)
+    if found.runner not in ("recipes", "scripts", "strings"):
+        return body
+    code = heredoc_runs.code_of(found.runner, body)
+    opening = HEREDOC.match(command, found.opening_start)
+    return f"{code}\n{body}" if not opening.group(2) and SUBSTITUTION_OPENING.search(body) else code
 
 
 def strip_other_language_heredocs(command: str) -> str:
