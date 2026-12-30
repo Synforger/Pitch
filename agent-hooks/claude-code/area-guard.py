@@ -3153,8 +3153,8 @@ def _names_read(command: str, cwd: str, depth: int, *, deployed_code: bool, dist
             at: int = 0) -> bool:
         """Read one command: True where it set variables or moved, which is read once."""
         set_words = words
-        if words[:1] == ["{"] and words[1:2] and words[1] in OWN_DECLARES:      # a body's first command
-            set_words = words[1:]
+        while set_words[:1] == ["{"]:       # `{ D=/a/b; }` sets D in the shell that runs what follows
+            set_words = set_words[1:]
         declares = bool(set_words) and set_words[0] in DECLARES
         if set_words and all(ASSIGNMENT.fullmatch(w) or (declares and DECLARED_NAME.fullmatch(w))
                              for w in set_words[declares:]):
@@ -3291,12 +3291,15 @@ def _names_read(command: str, cwd: str, depth: int, *, deployed_code: bool, dist
     waiting = list(fed)
     for index, (words, redirects, stdin, ended_by) in enumerate(commands):
         held.begin(index)
+        rest = program_words(words)[0]
         texts = [*words, *(target for _, target in redirects)]
         for _ in held.each_value(texts):    # once, and again for each other value a name it uses may hold
             written.extend((filled(target), standing.here) for operator, target in redirects if ">" in operator)
             if one(words, stdin, fed_files(redirects, commands[index - 1] if index else None),
                    echoed(commands[index - 1]) if index else [], index):
                 break
+        if rest:
+            held.called(index, rest[0])
         for operator, _ in redirects:
             if operator in ("<<", "<<-") and waiting:
                 run(*waiting.pop(0), standing.here)
@@ -3443,6 +3446,8 @@ def ran_scripts_with_arguments(command: str, cwd: str, depth: int = 0, *,
                         for code in codes:
                             found += ran_scripts_with_arguments(code, here, depth + 1, fed_only=fed_only)
         held.read(index)
+        if rest:
+            held.called(index, rest[0])
         held.end(index)
         if ended_by == "(":
             standing.open(held.snapshot())

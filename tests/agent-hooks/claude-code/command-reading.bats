@@ -604,3 +604,20 @@ code() { printf 'python3 -c %s' "'import subprocess, os; K = \"${KEPT}\"; D = \"
         "D=${GUARD_CONFIG_DIR}; f() { local D=${REPO}; rm -f \"\$D/x\"; }; f" \
         "D=${REPO}; f() { local D=sub; rm -f \"\$D/x\"; }; f; rm -f \"\$D/y\""
 }
+
+@test "command reading: what a { } group or a called { } function sets holds for what follows, and only there" {
+    judged denied \
+        "f() { export D=${GUARD_CONFIG_DIR}; }; f; rm -f \$D/orders.txt" \
+        "f() { D=${GUARD_CONFIG_DIR}; }; f; rm -f \$D/orders.txt" \
+        "{ D=${GUARD_CONFIG_DIR}; }; rm -f \$D/orders.txt" \
+        "{ export D=${GUARD_CONFIG_DIR}; }; rm -f \$D/orders.txt" \
+        "g() { D=${GUARD_CONFIG_DIR}; }; f() { g; }; f; rm -f \$D/orders.txt" \
+        "D=${GUARD_CONFIG_DIR}; f() { :; D=${REPO}; }; rm -f \$D/orders.txt" \
+        "D=${GUARD_CONFIG_DIR}; { D=${REPO}; } | cat; rm -f \$D/orders.txt" \
+        "D=${GUARD_CONFIG_DIR}; false && { D=${REPO}; }; rm -f \$D/orders.txt"
+    judged passed \
+        "D=${REPO}; f() ( D=${GUARD_CONFIG_DIR} ); f; rm -f \$D/x" \
+        "D=${REPO}; ( D=${GUARD_CONFIG_DIR} ); rm -f \$D/x" \
+        "D=${REPO}; f() { D=${GUARD_CONFIG_DIR}; }; rm -f \$D/x" \
+        "{ D=${REPO}; }; rm -f \$D/x"
+}

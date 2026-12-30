@@ -449,9 +449,10 @@ class _Frame(NamedTuple):
 
 
 class HeldValues:
-    """What each variable may hold as the commands of a line are read in order, as the shell keeps it: what a
-    function's body declares its own holds inside the body. A `( )` subshell is the reader's to open and close
-    (snapshot, restore).
+    """What each variable may hold as the commands of a line are read in order, as the shell keeps it: a function's
+    definition sets nothing, and a call of it sets what its body does but for what the body declares its own; a
+    `{ }` group sets for what follows unless it runs in a shell of its own. A `( )` subshell is the reader's to
+    open and close (snapshot, restore).
 
     `values` holds the value of each name, `also` what else it may hold where that cannot be told: after a
     condition, after a `local` that may not run, and for the variable of a loop over words written out, of which
@@ -466,6 +467,7 @@ class HeldValues:
         self.also: dict[str, tuple[str, ...]] = {}
         self.arrays: dict[str, list[str]] = {}
         self._frames: list[_Frame] = []
+        self._functions: dict[str, tuple[dict[str, str], dict[str, tuple[str, ...]], set[str]]] = {}
         self._opens: dict[int, list[tuple[str, int]]] = {}   # where a frame opens: (function's name or "", its end)
         self._loops: dict[int, int] = {}                    # where a loop opens: the command of its `done`
         self._inside: list[int] = []                        # of each command, how many blocks hold it
@@ -529,8 +531,20 @@ class HeldValues:
             if frame.function:
                 made = {name: value for name, value in self.values.items()
                         if name not in frame.own and frame.values.get(name) != value}
+                also = {name: each for name, each in self.also.items() if name in made}
+                gone = {name for name in frame.values if name not in self.values and name not in frame.own}
+                self._functions[frame.function] = (made, also, gone)
                 self.restore((frame.values, frame.also))
-                self.values.update(made)
+            elif self._apart(at, frame.start):
+                self.restore((frame.values, frame.also))
+            elif self._conditional(frame.start):
+                for name, value in frame.values.items():
+                    if self.values.get(name) != value:
+                        self._may_also(name, value)
+
+    def _apart(self, at: int, start: int) -> bool:
+        """Whether the commands from `start` to `at` ran in a shell of their own: in a pipe or in the background."""
+        return self.commands[at][3] in APART_BEFORE or (start > 0 and self.commands[start - 1][3] in PIPED_AFTER)
 
     def _conditional(self, at: int) -> bool:
         """Whether the command `at` runs only as another came out: after `&&` or `||`, or inside a block. The `{ }`
@@ -618,6 +632,22 @@ class HeldValues:
                     self.values.pop(name, None)
                 else:
                     self.values[name] = kept
+
+    def called(self, at: int, program: str) -> None:
+        """A call of a function of the line sets what its body set."""
+        made, also, gone = self._functions.get(program, ({}, {}, set()))
+        if not (made or gone) or self._apart(at, at):
+            return
+        conditional = self._conditional(at)
+        for name, value in made.items():
+            before = self.values.get(name)
+            self.values[name] = value
+            self.also.pop(name, None)
+            for other in (*also.get(name, ()), *([before] if conditional and before is not None else [])):
+                self._may_also(name, other)
+        for name in () if conditional else gone:
+            self.values.pop(name, None)
+            self.also.pop(name, None)
 
     # --- the words written out ----------------------------------------------------------------------------------
 

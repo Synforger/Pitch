@@ -1692,9 +1692,12 @@ step earlier, before each tool call, from the same `areas.txt`:
   `launchctl asuser`). Taking away, moving away or opening up (`rm`, `trash`, `mv`, `chmod`) a file that
   keeps one, or a folder that holds one, is refused too. A shell function the command defines is read
   where it is defined, and its body once more behind each call of it with the call's words in place
-  (`$1`, `$@`, `$*`, a loop over them), whatever the function is called. The `cd` and the variables of a
-  `{ }` function hold for what follows the call, as in the shell; those of a `( )` function and of a body that
-  declares variables of its own (`local`) do not. What a body declares its own (`local`, `declare`, `typeset`)
+  (`$1`, `$@`, `$*`, a loop over them), whatever the function is called. The `cd` of a `{ }` function holds
+  for what follows the call, as in the shell, but for a body that declares variables of its own (`local`). The
+  variables a called `{ }` function sets hold for what follows too, with or without words handed to it, and so do
+  those a `{ }` group sets (not one in a pipe or in the background; behind `&&` or `||` the old and the new value
+  are both judged). A definition alone sets nothing, and a `( )` function or group keeps what it sets. What a
+  body declares its own (`local`, `declare`, `typeset`)
   holds inside the body, also where the body is read at its definition, and the outer value holds after it; where
   the declaration may not run (behind `&&` or `||`, inside an `if` or a loop), the name is judged with both values.
   A program held in a variable the line set to an interpreter or a
