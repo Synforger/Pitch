@@ -3157,6 +3157,15 @@ disk image), alone or in a zip, passes. A zip too large to be read here (below) 
 not reported under a line without `copies`: a large download may lie there without
 being handed on.
 
+A line may name a folder of one name wherever it stands (`file:~/org/*handout/*`). The
+tree around such folders is not walked after each call: the folders are kept in a list
+(`<marks folder>/handed/folders.json`, `handed_folders.py`), and only those are looked
+through. A folder a call names is on the list at once. Any other new one is found by a
+look that runs on its own, every six hours or when a call names such a folder through a
+value the line does not show, and its files are told after the next call; where the whole
+tree is small, the look is made at every call. The walk after a call ends after 3 seconds
+whatever the lines say, and a note beside the call's result names the folders it left.
+
 **`copies`** holds the file to the private documents and the identifier shapes
 too. The line's area is who the file is handed to: that area's text and that of
 the areas around it (the company around a client) pass, and the text of every

@@ -14,6 +14,10 @@ there, or copied with its old time kept, is judged; so are the files of a folder
 A file that arrived from outside is judged like any other, and one with no text to take out is
 reported, pictures, video and sound aside.
 
+Which folders are walked is handed_folders.py's to say: a line that names a folder of one name wherever it
+stands does not have the whole tree walked after each call. The walk itself ends after WALK_S, and what it left out
+is said beside the call's result.
+
 During the call is as call_changes.py reads it, from this check's own stamp. Each change of a file
 is judged once, by the first session to see it (`<marks folder>/handed/`), so another session's file
 is not reported twice.
@@ -55,7 +59,6 @@ import hashlib
 import importlib.util
 import json
 import os
-import re
 import subprocess
 import sys
 import tempfile
@@ -73,17 +76,19 @@ import gate_after  # noqa: E402
 import guard_places  # noqa: E402
 import hand_after  # noqa: E402
 import handed_contents  # noqa: E402
+import handed_folders  # noqa: E402
 import handed_gate  # noqa: E402
 import left_outside  # noqa: E402
 import narrowed_after  # noqa: E402
 import settings_watch  # noqa: E402
-from path_forms import resolved  # noqa: E402
 
 SEND_SCAN = Path(__file__).resolve().parents[2] / "scanners/destinations/send-scan.py"
 OUTGOING = Path(__file__).with_name("outgoing.py")
 STATE = guard_places.marks_folder()
 OFF = guard_places.setting("agent-off")
-GLOB = re.compile(r"[*?\[]")
+# How long the folders are walked after one call, all together. Every call of every session waits for this
+# walk, so no line of destinations.txt may make it longer. The variable shortens it for the tests.
+WALK_S = float(os.environ.get("GUARD_HANDED_WALK_S", "3"))
 SEND_SCAN_TIMEOUT_S = 180
 QUARANTINE = "com.apple.quarantine"
 # How long after its mark a file may still be the one that arrived: the application marks it when
@@ -102,20 +107,6 @@ def load(path: Path, name: str) -> ModuleType:
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
     return module
-
-
-def roots(patterns: list[str]) -> list[Path]:
-    """The folders the patterns reach into: each pattern's path up to its first wildcard."""
-    found = set()
-    for pattern in patterns:
-        path = os.path.expanduser(pattern[len("file:"):])
-        fixed = GLOB.split(path, 1)[0]
-        # `~/handout/*` reaches into ~/handout, `~/handout/report-*` too, and a pattern with no
-        # wildcard names one file, in its folder
-        folder = Path(fixed if fixed.endswith("/") else os.path.dirname(fixed) or "/")
-        if folder.is_dir():
-            found.add(resolved(folder))
-    return sorted(found)
 
 
 def record_of(path: Path) -> Path:
@@ -170,6 +161,27 @@ def keep_held(paths: list[Path]) -> None:
         record.write_text(json.dumps(sorted({str(p) for p in paths})))
     except OSError:
         pass
+
+
+def changed_in(places: list[tuple[Path, float | None]], since: float, *, moved: bool) -> tuple[list[Path], list[Path]]:
+    """(the files under the places that changed since `since`, or since the place's own time where it has one,
+    the places not looked at in full within WALK_S). With `moved`, the files of a folder moved there too."""
+    deadline = time.monotonic() + WALK_S
+    found, cut = [], []
+    for folder, own in places:
+        start = since if own is None else min(since, own)
+        changed, whole = call_changes.changed_files_within([(folder, True)], start, deadline=deadline,
+                                                           stamp=call_changes.change_ns)
+        found += [path for path, _ in changed]
+        if whole and moved:
+            for path in moved_folder_files([folder], start):
+                if time.monotonic() > deadline:
+                    whole = False
+                    break
+                found.append(path)
+        if not whole:
+            cut.append(folder)
+    return found, cut
 
 
 def moved_folder_files(folders: list[Path], since: float) -> Iterator[Path]:
@@ -255,7 +267,7 @@ def text_refusal(name: str, text: str) -> str | None:
     return why + "".join(f"\n    {line.strip()}" for line in r.stderr.splitlines() if line.startswith("    "))
 
 
-def handed_reasons(began: Callable[[], float], notes: list[str]) -> list[str]:
+def handed_reasons(event: dict, began: Callable[[], float], notes: list[str]) -> list[str]:
     """Why each file left for the operator that changed during the call may not be handed on. What is
     to be said of the files that pass is added to `notes`."""
     judged = load(SEND_SCAN, "send_scan")
@@ -266,12 +278,15 @@ def handed_reasons(began: Callable[[], float], notes: list[str]) -> list[str]:
     found = []
     held = held_files()
     still: list[Path] = []
-    folders, since = roots(patterns), began()
+    since = began()
     has_copies = judged.has_copies_lines()
     # Every file changed in any way; a line without `copies` then keeps those whose content changed.
-    candidates = [path for path, _ in call_changes.changed_files(folders, since, stamp=call_changes.change_ns)]
-    if has_copies:
-        candidates += moved_folder_files(folders, since)
+    places = handed_folders.places(patterns, event, judged.file_name)
+    late = [folder for folder, own in places if own is not None]
+    candidates, cut = changed_in(places, since, moved=has_copies)
+    if cut:
+        notes.append(f"handed: looking for files left for the operator took more than {WALK_S:g} s and was cut off; "
+                     f"files changed under {', '.join(map(str, cut))} may not have been looked at")
     for path in dict.fromkeys([*candidates, *held]):
         name = judged.file_name(path)
         if not judged.file_matches(name, patterns):
@@ -281,7 +296,7 @@ def handed_reasons(began: Callable[[], float], notes: list[str]) -> list[str]:
             changed_ns = (call_changes.change_ns if copies else call_changes.content_ns)(path.stat())
         except OSError:
             continue
-        if not copies and path not in held and changed_ns / 1e9 < since:
+        if not copies and path not in held and changed_ns / 1e9 < since and not any(f in path.parents for f in late):
             continue
         if judged_before(path, changed_ns):
             continue
@@ -343,9 +358,9 @@ def main() -> int:
     if hand_after.active():
         # looked at first: what it lists as left outside, handed_reasons does not hand on
         refused, notes = hand_after.reasons(event, session)
-        reasons += handed_reasons(handed_began, passed)
+        reasons += handed_reasons(event, handed_began, passed)
     else:
-        reasons += handed_reasons(handed_began, passed)
+        reasons += handed_reasons(event, handed_began, passed)
         refused, notes = area_after.reasons(event, session, area_began)
     reasons += refused
     notes = passed + notes
