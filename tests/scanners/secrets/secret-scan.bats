@@ -64,6 +64,36 @@ PY
     [ -z "${output}" ]
 }
 
+# feature_names <last item> — a list as Claude Code records it, each name with a day behind it, and the item at its end.
+# The days are put in as the test runs: written out, these lines are what gitleaks takes for keys.
+feature_names() {
+    local day=2025-04-20
+    printf '{"betas":["claude-code-%s","oauth-%s","interleaved-thinking-%s","thinking-token-count-%s","%s"]}\n' \
+        "${day//-/}" "${day}" "${day}" "${day}" "$1"
+}
+
+@test "secret-scan: a list of names that end in a day holds no key, on one line or on several" {
+    feature_names "advanced-tool-use-2025-11-20" > one.json
+    python3 -c 'import json; print(json.dumps(json.load(open("one.json")), indent=2))' > several.json
+    run python3 "${SCAN}" one.json several.json
+    [ "$status" -eq 0 ]
+    [ -z "${output}" ]
+}
+
+@test "secret-scan: a key in, behind or beside a list of names that end in a day is told" {
+    local plain day=2025-04-20
+    plain="$(python3 -c 'import random, string; print("".join(random.Random(4).sample(string.ascii_letters + string.digits, 40)))')"
+    feature_names "${FAKE_KEY}" > 1.json
+    feature_names "${plain}" > 2.json
+    printf '%s token = "%s"\n' "$(feature_names "advanced-tool-use-${day}")" "${plain}" > 3.json
+    printf '["oauth-%s","%s","interleaved-thinking-%s"]\n' "${day}" "${plain}" "${day}" > 4.json
+    # a pass phrase of the same shape, set by its name and with such a name behind it
+    printf 'password = "correct-horse-battery-%s", "interleaved-thinking-%s"\n' "${day}" "${day}" > 5.json
+    run python3 "${SCAN}" 1.json 2.json 3.json 4.json 5.json
+    [ "$status" -eq 1 ]
+    for n in 1 2 3 4 5; do [[ "${output}" == *"${n}.json:1:"* ]] || { echo "not told: ${n}"; return 1; }; done
+}
+
 @test "secret-scan: a key behind an emptied token is told, whatever name it is given" {
     # letters and digits with no beginning of their own: only the rule for keys with no shape finds it
     local plain line emptied=GITHUB_TOKEN
