@@ -1048,10 +1048,10 @@ Not looked through, or not found:
 - A key of no known shape, such as a short password, and one encoded or split up on purpose.
 - A number that code assigns or lists: `0x`, 16 hexadecimal digits at the most (what 64 bits hold) and
   nothing behind them but the suffix of an integer type (`U`, `L`, `ULL`, `n`, `u64`, `_u64` and the like),
-  with `=`, `{`, `(`, `[` or `,` ahead of it; behind a `=`, one with no suffix only where a blank stands
-  between. A hash or a generator sets published constants to variables it calls keys. A secret of this shape
+  with `=`, `{`, `(`, `[` or `,` ahead of it; behind a `=` or a `,`, one with no suffix only where a blank
+  stands between. A hash or a generator sets published constants to variables it calls keys. A secret of this shape
   passes too (`password = 0x...;`). Told as before: a longer number, a quoted one, one behind `:` or a word,
-  and `NAME=0x...` with no suffix.
+  and `NAME=0x...` or `name,0x...` with no suffix.
 
 A key written into code that a command runs, or into a URL it reads, is stopped like any other.
 

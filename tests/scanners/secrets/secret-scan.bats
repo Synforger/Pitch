@@ -135,9 +135,10 @@ feature_names() {
         printf 'std::uint64_t %s = 0x%sULL;\nstd::uint64_t %s = 0X%sULL;\n' "${name}" "${HEX}" "${name}" "${HEX}" >> constants.cpp
     done
     printf "bash -c 'x; %s=0x%sULL'\n" "${name}" "${HEX}" >> constants.cpp
-    # with a suffix the sign may touch the number; in a list neither the suffix nor a blank is asked for
+    # with a suffix the sign may touch the number; in a list the suffix or a blank is enough
     printf '    mix(%s, 0x%s\n    );\nuint64_t %s =\n    0x%sULL;\nuint64_t %s =\n    0x%s;\n' \
         "${name}" "${HEX}" "${name}" "${HEX}" "${name}" "${HEX}" >> constants.cpp
+    printf '    mix(%s,0x%sULL\n    );\n' "${name}" "${HEX}" >> constants.cpp
     printf 'run --%s=0x%sULL\n%s:=0x%sULL\n' "${name}" "${HEX}" "${name}" "${HEX}" >> constants.cpp
     printf '%s = 0x%sULL, secret = 0x%sn;\n' "${name}" "${HEX}" "${digits}" >> constants.cpp
     printf '{"text":"%s = 0x%sULL%sn"}\n' "${name}" "${HEX}" '\\' >> constants.cpp
@@ -163,7 +164,7 @@ feature_names() {
         "${program} -H 'Authorization: Bearer 0x${sixteen}' https://x.example" \
         "API_${name^^}=0x${sixteen}" "run --${name}=0x${sixteen}" "${name}:=0x${sixteen}" "x-api-${name}: 0x${sixteen}" \
         "x-api-${name}: 0x${sixteen}ULL" "{${name}: 0x${sixteen}n }" "${name} => 0x${sixteen}ULL" \
-        "${name} || 0x${sixteen}ULL" \
+        "${name} || 0x${sixteen}ULL" "password,0x${sixteen}" "alice,${name},0x${sixteen}" \
         "${name} = ${sixteen}${sixteen}"; do
         printf 'first\n%s\n' "${line}" > one.cpp
         run python3 "${SCAN}" one.cpp

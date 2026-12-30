@@ -10,7 +10,8 @@ Only a number like that is blanked:
 - behind it stands what ends a value for gitleaks (a blank, `;`, a quote, a line's end);
 - ahead of it, blanks aside, stands `=`, or what opens or parts a list (`{`, `(`, `[`, `,`). A number behind a `:`, a
   `|`, a `>`, a `?` or a word (`Bearer 0x...`) is shown;
-- behind a `=`, one with no suffix has a blank between: `API_KEY=0x...` is how a setting or an argument is written;
+- behind a `=` or a `,`, one with no suffix has a blank between: `API_KEY=0x...` is how a setting or an argument is
+  written, and `password,0x...` how a table of values is;
 - a `=` it is glued to is that of a name or an operator, not a letter of a longer value."""
 
 from __future__ import annotations
@@ -25,7 +26,7 @@ _SUFFIX = rb"[uU](?:ll|LL|[lL])?|(?:ll|LL|[lL])[uU]?|n|_?[ui](?:8|16|32|64|128|s
 # It starts by the letters `0x` themselves, so that only the places that hold them are tried.
 CONSTANT = re.compile(rb"0[xX][0-9a-fA-F]{1,16}(?P<suffix>" + _SUFFIX + rb")?(?=[\s;\"'`]|\\[nr]|\Z)")
 BLANKS = b" \t\r\n"
-LIST_SIGNS = b"{([,"
+LIST_SIGNS = b"{(["
 # The letters of a word a `=` is glued to, and what ahead of such a word makes it a value: a sign, past quotes.
 WORD = frozenset(b"abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_.+/-")
 QUOTED = BLANKS + b"\"'`"
@@ -55,6 +56,8 @@ def _set_or_listed(data: bytes, start: int, suffixed: bool) -> bool:
         return False
     if data[sign - 1] in LIST_SIGNS:
         return True
+    if data[sign - 1:sign] == b",":
+        return suffixed or sign < start
     if data[sign - 1:sign] != b"=":
         return False
     if sign < start:
