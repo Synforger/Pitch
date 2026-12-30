@@ -1,14 +1,16 @@
-# guard-dispatcher
+# Pitch
 
 Machine-wide git hooks dispatcher for anonymous, AI-driven development.
 One install arms every git repository on the machine with identity-leak
 scanning at the commit, push, and PR boundaries — no per-repo setup, no
 way to forget a repo.
 
+The Claude Code plugin, and the folders and scheduled jobs it keeps on a machine, are named `guard-dispatcher`.
+
 ## Why
 
 Per-repo hooks fail open: a fresh clone, a new repo, or a forgotten
-`core.hooksPath` silently runs no checks at all. guard-dispatcher moves
+`core.hooksPath` silently runs no checks at all. Pitch moves
 the enforcement point up to git's global `core.hooksPath`, so a missing
 setup surfaces as a failed commit instead of a silent gap. This matters
 most when AI agents drive the development loop: agents commit and push
@@ -49,8 +51,8 @@ enforcement are additionally applied to repositories selected by
 ## Install
 
 ```sh
-git clone https://github.com/Synforger/guard-dispatcher.git
-cd guard-dispatcher
+git clone https://github.com/Synforger/Pitch.git
+cd Pitch
 bash scripts/bootstrap-machine.sh
 ```
 
@@ -91,7 +93,7 @@ skill tells an agent who may write the guard's settings, what goes into which
 file, and how to check a change:
 
 ```sh
-claude plugin marketplace add Synforger/guard-dispatcher
+claude plugin marketplace add Synforger/Pitch
 claude plugin install guard-dispatcher@guard-dispatcher
 ```
 
