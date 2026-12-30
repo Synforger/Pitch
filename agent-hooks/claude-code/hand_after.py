@@ -182,11 +182,11 @@ def _broad_folders(cwd: str | None, command: object) -> list[tuple[Path, bool]]:
     return list(kept.items())
 
 
-def _is_top(folder: Path) -> bool:
-    """Whether a real path is the root of the machine or one of the folders right below it (`/Library`; `/tmp` and
-    `/var` of macOS are `/private/tmp` and `/private/var`)."""
-    names = folder.parts[1:]
-    return len(names) <= (2 if names[:1] == ("private",) else 1)
+def _tops() -> set[Path]:
+    """The real paths of the root of the machine and of the folders right below it: `/tmp` of macOS is `/private/tmp`,
+    and `/lib` of a Linux may be `/usr/lib`."""
+    root = Path("/")
+    return {root, *(resolved(folder) for folder in root.iterdir())}
 
 
 def _git(folder: Path, *words: str, fed: str | None = None) -> str | None:
@@ -403,8 +403,9 @@ class _Look:
         works in, the places of the calls that may still be running, and what earlier looks left."""
         # A text `/*` in the code a call runs is read as a place, and comes to every top folder of the machine: no
         # look reads those through, so they wait behind the other places and have only the time of the broad ones.
-        tops = [place for place in places if place[1] and _is_top(place[0])]
-        self.all_over = {place for place, _, _ in tops} if len(tops) > 1 else set()
+        folders = {place for place, deep, _ in places if deep}
+        tops = folders & _tops() if len(folders) > 1 else set()
+        self.all_over = tops if len(tops) > 1 else set()
         self._look_at([place for place in places if place[0] not in self.all_over], area_after.WALK_LIMIT_S)
         self._look_at([place for place in places if place[0] in self.all_over], BROAD_LIMIT_S)
         deadline = time.monotonic() + BROAD_LIMIT_S
