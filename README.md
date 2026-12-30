@@ -3322,6 +3322,9 @@ The session is told once of each content of a file, in one notice, a line a file
 its head (`[place]`, `[names]`, `[copies]`, `[secret]`), the path and the lines, never the word, the text,
 the value or an area's name. A look
 that runs out of time says so, and the next call looks at the files it left.
+The files are taken in groups of 2 MiB, each looked at to its end before the next, so what a look finished does not come
+back and a pile is worked off over the next calls. A file larger than that is begun only with three quarters of the look's
+time left; one not finished then is told as too large, and is looked at again only once it changes.
 The top folders of the machine (`/Library`, `/usr`), where a call names several at once, as a `/*` in the text of the
 code it runs does, are looked at last, for the time of the broad folders (`GUARD_HAND_BROAD_LIMIT_S`), and told as one.
 
