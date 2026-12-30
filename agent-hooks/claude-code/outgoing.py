@@ -1718,10 +1718,11 @@ def copy_sends(tool: str, words: list[str], folder: CommandFolder, send_scan: Pa
                 if os.path.basename(program) == "ssh":
                     ssh_options += split_options(handed, valued_letters("ssh"))[0]
     beside = gate_checks.carried_beside(ssh_options, assignments)
+    untold = RUNTIME_WORD if any(map(expands, beside)) else None
     unknown_machine = machine_unknown(paths[-1])
     if not unknown_machine and (host := remote_host(paths[-1])) is None:
         sources = dict.fromkeys(filter(None, map(remote_host, paths[:-1]))) if beside else ()
-        return [Send(f"host:{source}", "\n".join(beside), []) for source in sources]
+        return [Send(f"host:{source}", "\n".join(beside), [], untold) for source in sources]
     texts, unreadable, unknown = [], [], None
     local = [source for source in paths[:-1] if remote_host(source) is None]
     for source in local:
@@ -1732,7 +1733,7 @@ def copy_sends(tool: str, words: list[str], folder: CommandFolder, send_scan: Pa
         unreadable += files
         unknown = unknown or why
     unknown = EXPANDED_NAME if any(globs(source) for source in local) else unknown
-    unknown = unknown or (RUNTIME_WORD if any(expands(source) for source in local) else None)
+    unknown = unknown or (RUNTIME_WORD if any(expands(source) for source in local) else untold)
     doubt = UNPLACED if local and replaced_files.unplaced() else ""
     texts += beside
     if unknown_machine:
@@ -1781,10 +1782,10 @@ def shell_sends(tool: str, words: list[str], stdin, folder: CommandFolder, send_
     doubt = UNPLACED if tool == "ssh" and reads_a_file(stdin) and replaced_files.unplaced() else ""
     if tool != "ssh" and ({"-e", "-c"} & flags):
         unknown = unknown or "a program nc runs"
-    remedy = VALUE_REMEDY if not unknown and any(expands(w) for w in carried) else ""
+    beside = gate_checks.carried_beside(options, line_assignments(command, values)) if tool == "ssh" else []
+    remedy = VALUE_REMEDY if not unknown and any(expands(w) for w in [*carried, *beside]) else ""
     if remedy:
         unknown = RUNTIME_WORD
-    beside = gate_checks.carried_beside(options, line_assignments(command, values)) if tool == "ssh" else []
     if not (carried or stdin or beside):
         return []
     # ssh sends its remote command as one line, its words joined by spaces.

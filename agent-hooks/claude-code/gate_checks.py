@@ -45,7 +45,8 @@ def secret_carried(words: list[str], fed: bytes, environment: Mapping[str, str])
 
 def carried_aside(words: list[str], environment: Mapping[str, str]) -> str | None:
     """What would go to the other machine in a place the guard's scan of a call does not look at."""
-    for before, word in zip(["", *words], words):
+    shell = environment.get("RSYNC_RSH", "").split()     # the words of the ssh an rsync starts
+    for before, word in zip(["", *words, *shell], [*words, *shell]):
         value = word if before == "-o" else word[2:] if word.startswith("-o") else ""
         if HANDS_ON.match(value):
             return "it hands a variable on with SetEnv or SendEnv, which is not scanned: write the value in the command"

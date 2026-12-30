@@ -648,18 +648,25 @@ filled_forms() {
 }
 
 # ssh takes values to the other machine beside the command: what the line writes there is judged with the send.
-@test "beside: a key ssh, scp or rsync carries beside the command is refused, at a named machine and at one no line names" {
+# carried_keys <machine> — a key in each place ssh takes along.
+carried_keys() {
+    each denied fresh "ssh -o SetEnv=X=${KEY} $1 uptime" "ssh -o 'SetEnv X=${KEY}' $1 uptime" \
+        "ssh -oSetEnv=X=${KEY} $1" "scp -o SetEnv=X=${KEY} a.cpp $1:/tmp/" \
+        "scp -o SetEnv=X=${KEY} $1:/tmp/f ." "LC_X=${KEY} rsync $1:/tmp/f ." \
+        "LC_X=${KEY} ssh $1 uptime" "export LC_X=${KEY}; ssh $1 uptime" "env LC_X=${KEY} ssh $1 uptime" \
+        "LC_X='${KEY}' rsync a.cpp $1:/tmp/" "K=${KEY}; LC_X=\$K ssh $1 uptime" \
+        "FOO=${KEY} ssh -o SendEnv=FOO $1 uptime" "export FOO=${KEY}; ssh -o 'SendEnv BAR F*' $1 uptime" \
+        "rsync -e 'ssh -o SetEnv=X=${KEY}' a.cpp $1:/tmp/" "rsync --rsh='ssh -o SetEnv=X=${KEY}' a.cpp $1:/tmp/"
+}
+
+@test "beside: a key ssh, scp or rsync carries beside the command is refused at a machine a line names" {
     setup_gate
-    local host
-    for host in demo "${OTHER_HOST}"; do
-        each denied fresh "ssh -o SetEnv=X=${KEY} ${host} uptime" "ssh -o 'SetEnv X=${KEY}' ${host} uptime" \
-            "ssh -oSetEnv=X=${KEY} ${host}" "scp -o SetEnv=X=${KEY} a.cpp ${host}:/tmp/" \
-            "scp -o SetEnv=X=${KEY} ${host}:/tmp/f ." "LC_X=${KEY} rsync ${host}:/tmp/f ." \
-            "LC_X=${KEY} ssh ${host} uptime" "export LC_X=${KEY}; ssh ${host} uptime" "env LC_X=${KEY} ssh ${host} uptime" \
-            "LC_X='${KEY}' rsync a.cpp ${host}:/tmp/" "K=${KEY}; LC_X=\$K ssh ${host} uptime" \
-            "FOO=${KEY} ssh -o SendEnv=FOO ${host} uptime" "export FOO=${KEY}; ssh -o 'SendEnv BAR F*' ${host} uptime" \
-            "rsync -e 'ssh -o SetEnv=X=${KEY}' a.cpp ${host}:/tmp/" "rsync --rsh='ssh -o SetEnv=X=${KEY}' a.cpp ${host}:/tmp/"
-    done
+    carried_keys demo
+}
+
+@test "beside: ... and at one no line names" {
+    setup_gate
+    carried_keys "${OTHER_HOST}"
 }
 
 @test "beside: ... and so is a case's name, while ordinary values pass with no gate" {
@@ -676,15 +683,22 @@ filled_forms() {
 
 # ssh takes its options before the machine's name and behind it, up to the command: a letter ssh also has, in the
 # command, is the command's own.
-@test "words: a key behind a letter ssh also has, in the command, is refused" {
+# command_keys <machine> — a key behind each such letter.
+command_keys() {
+    each denied fresh "ssh $1 grep -e ${KEY} f" "ssh $1 sort -o ${KEY} f" "ssh $1 sed -i ${KEY} f" \
+        "ssh $1 mkdir -p ${KEY}" "ssh -p 22 $1 grep -e ${KEY} f" "ssh $1 -p 22 grep -e ${KEY} f" \
+        "ssh -tt $1 grep -e ${KEY} f" "ssh $1 -- grep -e ${KEY} f" "ssh -- $1 -e ${KEY}" \
+        "ssh -vo ConnectTimeout=3 $1 grep -e ${KEY} f"
+}
+
+@test "words: a key behind a letter ssh also has, in the command, is refused at a machine a line names" {
     setup_gate
-    local host
-    for host in demo "${OTHER_HOST}"; do
-        each denied fresh "ssh ${host} grep -e ${KEY} f" "ssh ${host} sort -o ${KEY} f" "ssh ${host} sed -i ${KEY} f" \
-            "ssh ${host} mkdir -p ${KEY}" "ssh -p 22 ${host} grep -e ${KEY} f" "ssh ${host} -p 22 grep -e ${KEY} f" \
-            "ssh -tt ${host} grep -e ${KEY} f" "ssh ${host} -- grep -e ${KEY} f" "ssh -- ${host} -e ${KEY}" \
-            "ssh -vo ConnectTimeout=3 ${host} grep -e ${KEY} f"
-    done
+    command_keys demo
+}
+
+@test "words: ... and at one no line names" {
+    setup_gate
+    command_keys "${OTHER_HOST}"
 }
 
 @test "words: ... a folder of a case named behind such a letter is read, and ordinary commands pass as before" {
@@ -720,4 +734,33 @@ filled_forms() {
     each passed fresh "RSYNC_RSH='ssh -p 22' rsync a.cpp demo:/tmp/" "echo ls | sftp ${OTHER_HOST}" \
         "RSYNC_RSH='ssh -o SetEnv=X=${KEY}' rsync -e 'ssh -p 22' a.cpp demo:/tmp/" \
         "LC_ALL=C sftp ${OTHER_HOST}" "sftp -o SetEnv=TERM=xterm ${OTHER_HOST}"
+}
+
+# beside_forms <set> <machine> — <set> sets T; each line carries what it holds beside the command, and no word of the
+# program itself says so.
+beside_forms() {
+    FORMS=("$1; LC_X=\$T ssh $2 uptime" "$1; export LC_X=\$T; ssh $2 uptime" "$1; export FOO=\$T; ssh -o SendEnv=FOO $2 uptime"
+        "$1; LC_X=\$T scp a.cpp $2:/tmp/" "$1; LC_X=\$T rsync $2:/tmp/f ." "$1; RSYNC_RSH=\"ssh -o SetEnv=X=\$T\" rsync a.cpp $2:/tmp/")
+}
+
+@test "beside: a key that a variable puts there does not reach a machine a line names" {
+    setup_gate
+    beside_forms "T=\$(cat ${KEYS}/token)" demo
+    kept_from fresh "${FORMS[@]}" "export LC_X=\$(cat ${KEYS}/token); ssh demo uptime"
+}
+
+@test "beside: ... nor one that no line names" {
+    setup_gate
+    beside_forms "T=\$(cat ${KEYS}/token)" other
+    kept_from fresh "${FORMS[@]}" "export LC_X=\$(cat ${KEYS}/token); ssh other uptime"
+}
+
+@test "beside: ... while a language, or a port of the remote shell, that a variable names goes" {
+    setup_gate
+    local machine
+    for machine in demo other; do
+        at_gate read "L=\$(echo ja_JP.UTF-8); LC_ALL=\$L ssh ${machine} uptime"
+        sent "ssh [${machine}] [uptime]"
+        each passed read "P=\$(echo 22); RSYNC_RSH=\"ssh -p \$P\" rsync a.cpp ${machine}:/tmp/"
+    done
 }
