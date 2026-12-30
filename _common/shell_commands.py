@@ -722,6 +722,51 @@ def arithmetic_end(line: str, at: int) -> int | None:
     return None
 
 
+#: What a word may follow, and with it a comment: a blank, a line break, an operator, a bracket.
+BEFORE_WORD = frozenset(" \t\n;&|()")
+#: Where a comment begins on one line, as near as the line alone tells.
+COMMENT_ON_LINE = re.compile(r"(?:^|(?<!\\)[\s;&|()])#")
+
+
+def begins_word(line: str, at: int) -> bool:
+    """Whether what stands at `at` in code begins a word, as a `#` must to begin a comment. It does behind one of
+    BEFORE_WORD that is not escaped (`a\\ #b` is one word) and closes no bracket of a word (`$(a)#b` is one, `(a)#b`
+    is not). A line break escaped with a backslash is no character: what stands before it counts."""
+    while line[max(at - 2, 0):at] == "\\\n" and _escaped(line, at - 1):
+        at -= 2
+        if COMMENT_ON_LINE.search(line, line.rfind("\n", 0, at) + 1, at):
+            return True         # a backslash at the end of a comment is a letter of it
+    if at == 0:
+        return True
+    if line[at - 1] not in BEFORE_WORD or _escaped(line, at - 1):
+        return False
+    return line[at - 1] != ")" or not _closes_in_word(line[:at])
+
+
+def _escaped(line: str, at: int) -> bool:
+    """Whether an odd run of backslashes stands right before `at`."""
+    run = at
+    while run and line[run - 1] == "\\":
+        run -= 1
+    return (at - run) % 2 == 1
+
+
+@functools.lru_cache(maxsize=None)
+def _closes_in_word(text: str) -> bool:
+    """Whether the bracket that ends the text closes one opened inside a word: `$(`, `<(`, zsh's `=(`, a pattern's
+    `a(`; not the `f()` that defines a function."""
+    opened = text.rfind("(")
+    while opened >= 0:
+        try:
+            if _closing(text, opened + 1) == len(text) - 1:
+                before = text[max(opened - 1, 0):opened]
+                return before in tuple("$<>=") or bool(before) and before not in BEFORE_WORD and opened + 2 != len(text)
+        except ValueError:
+            pass
+        opened = text.rfind("(", 0, opened)
+    return False
+
+
 def _closing(line: str, at: int, opening: str = "(", closing: str = ")", *, code: bool | None = None,
              quotes: bool = True) -> int:
     """Where the bracket opened just before `at` closes, past the quotes and brackets inside. In a `(` with command
@@ -750,7 +795,7 @@ def _closing(line: str, at: int, opening: str = "(", closing: str = ")", *, code
         if char == "`":
             _, at = _backticks(line, at, [])
             continue
-        if code and char == "#" and line[at - 1] in " \t\n;&|(":
+        if code and char == "#" and begins_word(line, at):
             end = line.find("\n", at)
             if end < 0:
                 raise ValueError(f"No closing {closing}")

@@ -121,6 +121,23 @@ pty.spawn(["git", "push", "--no-verify"])'; do
     bash_in "${PERSONAL}" "git commit -m 'mention -n in text'"; passed
 }
 
+@test "area-guard: a # inside a word opens no comment, so what stands behind it is read" {
+    local before
+    for before in 'echo a\ #x;' 'echo a\;#x;' 'echo a\)#x;' 'echo $(date)#x;' 'echo $((2-(1)))#x;' 'echo $( (true) )#x;' \
+                  'echo <(true)#x;' 'echo $()#x;' $'echo a\\\n#x;' $'# c \\\n# it\'s\n'; do
+        bash_in "${H}" "${before} git config guard.localHooks true"
+        denied 'widens the trust' || { echo "not refused: ${before}: ${output}"; return 1; }
+    done
+}
+
+@test "area-guard: a # that begins a word opens a comment, and what stands in it is not read" {
+    local before
+    for before in 'echo a #' 'echo a;#' 'echo a\\ #' '(true)#' '( (true) )#' '((1))#' $'echo a \\\n#'; do
+        bash_in "${H}" "${before} x; git config guard.localHooks true"
+        passed || { echo "refused: ${before}: ${output}"; return 1; }
+    done
+}
+
 @test "area-guard: turning the hooks off by git config is refused" {
     for command in "git config core.hooksPath .husky" "git config --local guard.scope exempt" \
                    "git config --global guard.exemptPrefix ~/x" "git config guard.localHooks true" \

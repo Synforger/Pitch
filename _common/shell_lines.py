@@ -17,15 +17,13 @@ from __future__ import annotations
 import re
 import shlex
 
-from shell_commands import arithmetic_end, known_program
+from shell_commands import BEFORE_WORD, arithmetic_end, begins_word, known_program
 
 # A heredoc's opening: `<<` or `<<-`, an optional quote and the delimiter (not a `<<<` here-string).
 HEREDOC = re.compile(r"<<(-?)[ \t]*(['\"]?)([A-Za-z_][\w.-]*)\2")
 # What a line may end with and still go on to the next line: a control operator that waits for
 # the command after it, or the opening of a subshell.
 CONTINUES = set("&|(;")
-# What a comment may follow: it begins a word.
-BEFORE_WORD = set(" \t\n;&|()")
 # A program as zsh finds it by its name (`=rm`), up to the end of the word.
 FOUND_BY_ZSH = re.compile(r"=([A-Za-z0-9_.+-]+)(?=[\s;&|()<>]|$)")
 
@@ -58,7 +56,7 @@ def with_line_breaks(command: str) -> str:
             if command[at + 1:at + 2] != "\n":
                 out.append(command[at:at + 2])
             at += 2
-        elif char == "#" and (at == 0 or command[at - 1] in BEFORE_WORD):
+        elif char == "#" and begins_word(command, at):
             end = command.find("\n", at)
             at = size if end < 0 else end
         elif char in "($[" and (end := arithmetic_at(command, at)):
