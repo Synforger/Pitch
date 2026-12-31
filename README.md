@@ -3453,9 +3453,10 @@ time left; one not finished then is told once as too large, and is looked at aga
 The top folders of the machine (`/Library`, `/usr`), where a call names several at once, as a `/*` in the text of the
 code it runs does, are looked at last, for the time of the broad folders (`GUARD_HAND_BROAD_LIMIT_S`), and told as one.
 A folder too large to be walked in the time (2 s for the places the guard named, 1 s for the broad ones) is walked from
-where a file of the call most likely lies: first the folders below it that the command names by their whole path, then
-at each level the folder something was put in or taken from last. Where the walk was cut off, a file rewritten in place
-deep in a folder nothing was added to for long is what it most likely missed.
+where a file of the call most likely lies: first the folders below it that the command names by their whole path, then,
+of all the folders still to be read, the one something was put in or taken from last. Where the walk was cut off, it
+missed what lies in the folders that changed longest ago: a file rewritten in place there, or one below a folder
+nothing was put in or taken from for long.
 
 **Looked at once.** Every session working in a repository looks at the same changed files, and one run of the key scan
 or of the word scan takes about a second. What a run found in a file is therefore kept for all of them

@@ -167,9 +167,15 @@ def wrapped(*args, **kwargs):
     mkdir -p "${wide}"/{a,b,c,d}/in "${wide}/b/in/deep"
     for name in a b c d; do echo old > "${wide}/${name}/in/old.md"; done
     echo named > "${wide}/b/in/deep/named.md"
+    # an old tree below the folder that changed last, and a file made below the one that changed before it
+    mkdir -p "${wide}/c/old/tree"
+    echo old > "${wide}/c/old/tree/old.md"
     find "${wide}" -depth -exec touch -t 202001010000 {} +
     echo new > "${wide}/c/in/new.md"
     touch "${wide}/c"
+    echo new > "${wide}/a/in/new.md"
+    touch -t 202501010000 "${wide}/a/in"
+    touch -t 202401010000 "${wide}/a"
     run python3 - "${GUARD_ROOT}/agent-hooks/claude-code" "${wide}" <<'PY'
 import math
 import sys
@@ -187,6 +193,7 @@ assert named == [wide / "b/in/deep"], named
 found = [str(path.relative_to(wide)) for path, _ in
          hand_after._files_below(wide, deep=True, deadline=math.inf, first=named)]
 assert found[0] == "b/in/deep/named.md" and set(found[1:3]) == {"c/in/new.md", "c/in/old.md"}, found
+assert set(found[3:5]) == {"a/in/new.md", "a/in/old.md"}, found
 # each file once, and none left out
 assert sorted(found) == sorted(str(path.relative_to(wide)) for path in wide.rglob("*") if path.is_file()), found
 # a folder moved in is still told as moved for a file read ahead of it
