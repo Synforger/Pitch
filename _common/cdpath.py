@@ -16,6 +16,7 @@ from collections.abc import Iterator
 from typing import NamedTuple
 
 from shell_lines import HEREDOC
+from later import later_pattern
 
 #: What `moved` answers when CDPATH holds a value that only the run of the line tells.
 UNREAD = "\0unread"
@@ -33,10 +34,10 @@ GIVEN = re.compile(r"(?<![\w.-])(?:(?:read|mapfile|readarray|getopts)\b[^\n;&|]*
 #: The builtins whose assignment stays for the commands after them.
 DECLARING = frozenset({"declare", "export", "local", "readonly", "typeset"})
 #: What hands CDPATH on to the child shells: it exported by name or with its value, or every variable.
-EXPORTED = re.compile(r"(?<![\w.-])(?:(?:export|(?:declare|typeset)[ \t]+-\w*x\w*)[ \t]+(?:[^;&|()\n]*[ \t])?CDPATH(?!\w)"
+EXPORTED = later_pattern(r"(?<![\w.-])(?:(?:export|(?:declare|typeset)[ \t]+-\w*x\w*)[ \t]+(?:[^;&|()\n]*[ \t])?CDPATH(?!\w)"
                       r"|set[ \t]+(?:-\w*a\w*|-o[ \t]+allexport)(?!\w))")
 #: A shell an assignment is made for, past what only runs it.
-FOR_SHELL = re.compile(r"[ \t]*(?:(?:\w+=\S*|-\S+|builtin|command|env|exec|nice|nohup|sudo|time)[ \t]+)*"
+FOR_SHELL = later_pattern(r"[ \t]*(?:(?:\w+=\S*|-\S+|builtin|command|env|exec|nice|nohup|sudo|time)[ \t]+)*"
                        r"(?:\S*/)?(?:ash|bash|dash|ksh|sh|zsh)(?![\w.-])")
 #: An option that hands a shell a string to run.
 SHELL_STRING = re.compile(r"(?<![\w-])-\w*c(?![\w-])")

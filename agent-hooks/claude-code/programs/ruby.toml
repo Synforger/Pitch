@@ -1,5 +1,6 @@
 # ruby: runs the code an option hands it
 names = ["ruby"]
+stdin_code = "ruby"
 
 [[code]]
 option = ["-e"]

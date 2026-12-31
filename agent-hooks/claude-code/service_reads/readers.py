@@ -16,9 +16,11 @@ from pathlib import Path
 from types import ModuleType
 from typing import NamedTuple
 
+from later import later_part
 from path_forms import holds, holds_as_written
 from service_reads import list_files, rules
-from service_reads.drive_lists import DriveLists
+
+drive_lists = later_part("service_reads.drive_lists")     # only a line that names a list asks for it
 
 #: A group's folders as the scan reads them: (folder, the folders below it that are no part of the group).
 GroupFolders = list[tuple[Path, tuple[Path, ...]]]
@@ -28,7 +30,7 @@ HandedLine = tuple[Path, str, tuple[tuple[str, str], ...], dict[str, GroupFolder
 Calls = list[tuple[str, dict]]
 
 
-def lines_met(lines: list[HandedLine], destination: str, arguments: dict, lists: DriveLists) -> set[int]:
+def lines_met(lines: list[HandedLine], destination: str, arguments: dict, lists: drive_lists.DriveLists) -> set[int]:
     """The places in `lines` of those a call to `destination` meets, as rules.py meets the lines of
     `reads.txt`: each line goes in with its own place where an area would stand."""
     numbered = [(pattern, str(index), conditions) for index, (_, pattern, conditions, _) in enumerate(lines)]
@@ -46,7 +48,7 @@ class Handing(NamedTuple):
     subject: str                                # what a refusal says is not handed: "read"
     verb: str                                   # what a group may do with it: "read"
     prepare: Callable[[list[HandedLine]], list[HandedLine]] = lambda lines: lines
-    met: Callable[[list[HandedLine], str, dict, DriveLists], set[int]] = lines_met
+    met: Callable[[list[HandedLine], str, dict, drive_lists.DriveLists], set[int]] = lines_met
 
 
 READING = Handing("readers.txt", "read", "read")
@@ -72,7 +74,7 @@ def refusal(corpus: ModuleType, areas_file: Path, calls: Callable[[], Calls], fo
         return None
     if not lines:
         return None
-    lists = DriveLists()
+    lists = drive_lists.DriveLists()
     met = {index for destination, arguments in calls()
            for index in handing.met(lines, destination, arguments, lists)}
     refusing = [lines[index][3] for index in sorted(met) if not _admits(lines[index][3], folder)]

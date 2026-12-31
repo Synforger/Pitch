@@ -5,3 +5,4 @@ names = ["docker-compose"]
 form = "subcommand"
 subcommands = ["exec", "run"]
 container = true
+compose = true

@@ -146,11 +146,94 @@ each_code() {
     each_command denied 'zip -rT new.zip .' 'zip -T new.zip here.zip' 'zip -qrT new.zip .' 'zip new.zip here.zip -T'
 }
 
+@test "zip reads: an option that writes beside zip's test makes the call a write of what it names" {
+    each_command passed 'zip -T -q -v here.zip' 'zip -rT here.zip' 'zip -r -T here.zip' 'zip -T -b /tmp here.zip' \
+        'zip -sfT here.zip' 'zip -T -P word here.zip'
+    each_command denied \
+        'zip -fT here.zip' 'zip -uT here.zip' 'zip -T --freshen here.zip' 'zip -AT here.zip' 'zip -JT here.zip' \
+        'zip -zT here.zip' 'zip -cT here.zip' 'zip -oT here.zip' 'echo a | zip -T here.zip -@' \
+        'echo a | zip -r -T here.zip -@' "cd ${CASE} && zip -T in.zip --out ${TOOL}/new.zip" \
+        "cd ${CASE} && zip -T in.zip --out=${TOOL}/new.zip" "cd ${CASE} && zip -fT ${TOOL}/here.zip"
+}
+
+@test "zip reads: a value taken by one of zip's options run together is not read as the archive" {
+    each_command denied \
+        "cd ${CASE} && zip -rP word ${TOOL}/new.zip ." "cd ${CASE} && zip -rTP word ${TOOL}/new.zip ." \
+        "cd ${CASE} && zip -qb /tmp ${TOOL}/new.zip ." "cd ${CASE} && zip -qtt 010199 ${TOOL}/new.zip ." \
+        "cd ${CASE} && zip -r -s 1m ${TOOL}/new.zip ." "cd ${CASE} && zip -r -ds 1m ${TOOL}/new.zip ." \
+        "cd ${CASE} && zip -db ${TOOL}/new.zip memo.md" "cd ${CASE} && zip -fz ${TOOL}/new.zip memo.md" \
+        "cd ${CASE} && zip in.zip --out ${TOOL}/new.zip" "cd ${CASE} && zip in.zip --out=${TOOL}/new.zip" \
+        "cd ${CASE} && zip -qO ${TOOL}/new.zip in.zip" "cd ${CASE} && zip -9qO ${TOOL}/new.zip in.zip" \
+        "cd ${CASE} && zip -qO${TOOL}/new.zip in.zip" "cd ${CASE} && zip -qO=${TOOL}/new.zip in.zip" \
+        "cd ${CASE} && zip -O=${TOOL}/new.zip in.zip" "cd ${CASE} && zip -lf=${TOOL}/log.txt x.zip memo.md"
+    each_command passed "cd ${CASE} && zip -rP word new.zip ." "cd ${CASE} && zip -qb /tmp new.zip ." \
+        "cd ${CASE} && zip -r -s 1m new.zip ." "cd ${CASE} && zip ${TOOL}/here.zip --out new.zip" \
+        "cd ${CASE} && zip -qO new.zip ${TOOL}/here.zip" "cd ${CASE} && zip ${TOOL}/here.zip -Onew.zip"
+}
+
+@test "zip reads: the log zip writes, the folder it builds in and the command it tests with are judged too" {
+    each_command denied \
+        "cd ${CASE} && zip -lf ${TOOL}/log.txt x.zip memo.md" "cd ${CASE} && zip -qlf ${TOOL}/log.txt x.zip memo.md" \
+        "cd ${CASE} && zip --logfile-path ${TOOL}/log.txt x.zip memo.md" "cd ${CASE} && zip -b ${TOOL} x.zip memo.md" \
+        "cd ${CASE} && zip -qb ${TOOL} x.zip memo.md" "cd ${CASE} && zip -T -TT 'touch ${TOOL}/new.txt' x.zip"
+    each_command passed "cd ${CASE} && zip -lf log.txt x.zip memo.md" "cd ${CASE} && zip -qb /tmp x.zip memo.md" \
+        "cd ${CASE} && zip -T -TT 'unzip -tqq' x.zip"
+}
+
+@test "zip reads: XML read out of what a zip holds is no write, and a path taken from it still is one" {
+    each_code passed \
+        $'import zipfile\nimport xml.etree.ElementTree as ET\nz = zipfile.ZipFile("here.zip")\nfor n in z.namelist():\n    ET.fromstring(z.read(n))' \
+        $'import zipfile\nfrom xml.etree.ElementTree import XML, fromstringlist\nwith zipfile.ZipFile("here.zip") as z:\n    XML(z.read("a.xml"))\n    fromstringlist([z.read("b.xml")])' \
+        $'import zipfile\nfrom xml.dom.minidom import parseString\nwith zipfile.ZipFile("here.zip") as z:\n    print(parseString(z.read("a.xml")).toprettyxml())'
+    each_code denied \
+        $'import zipfile\nimport xml.etree.ElementTree as ET\nz = zipfile.ZipFile("here.zip")\nopen(ET.fromstring(z.read("a.xml")).get("to"), "w")' \
+        $'import zipfile, shutil\nimport xml.etree.ElementTree as ET\nz = zipfile.ZipFile("here.zip")\nshutil.rmtree(ET.fromstring(z.read("a.xml")).text)' \
+        $'import xml.etree.ElementTree as ET\nET.ElementTree(ET.fromstring("<a/>")).write("out.xml")' \
+        $'import xml.etree.ElementTree as ET\nET.parse("in.xml").write("out.xml")' \
+        $'import xml.etree.ElementTree as ET\nclass P:\n    def feed(self, d):\n        open(d, "w")\n    def close(self):\n        return 1\nET.fromstring("out.txt", parser=P())' \
+        $'import xml.etree.ElementTree as ET\nclass P:\n    def feed(self, d):\n        open(d, "w")\n    def close(self):\n        return 1\nET.XML("out.txt", P())' \
+        $'import xml.etree.ElementTree as ET\nclass P:\n    def feed(self, d):\n        open(d, "w")\n    def close(self):\n        return 1\nET.fromstringlist(["out.txt"], P())' \
+        $'import xml.etree.ElementTree as ET\nclass P:\n    def feed(self, d):\n        open(d, "w")\n    def close(self):\n        return 1\nf = ET.fromstring\nf("out.txt", parser=P())' \
+        $'import xml.etree.ElementTree as ET\nclass P:\n    def feed(self, d):\n        open(d, "w")\n    def close(self):\n        return 1\nET.fromstring(*["out.txt", P()])' \
+        $'import xml.etree.ElementTree as ET\nclass T:\n    def start(self, tag, a):\n        open(tag, "w")\n    def close(self):\n        return 1\nET.fromstring("<o/>", parser=ET.XMLParser(target=T()))'
+}
+
+@test "zip reads: a function of the code that only reads, mapped over values shown to be data, is no write" {
+    each_code passed \
+        $'def size(p):\n    return len(open(p).read())\nprint(list(map(size, ["here.zip"])))' \
+        $'def wanted(p):\n    return p.endswith(".zip")\nnames = ["here.zip", "a.txt"]\nprint(list(filter(wanted, names)))' \
+        $'import glob\ndef size(p):\n    return len(open(p).read())\nprint(list(map(size, sorted(glob.glob("*.txt")))))' \
+        $'def size(p):\n    return len(open(p).read())\nprint(list(map(size, open("list.txt").read().splitlines())))'
+    each_code denied \
+        $'def put(p):\n    open(p, "w")\ndef run(k):\n    return sorted(["out.txt"], key=k)\nfs = [put]\nlist(map(run, fs))' \
+        $'def put(p):\n    open(p, "w")\ndef run(k):\n    return sorted(["out.txt"], key=k)\nfs = []\nfs.append(put)\nlist(map(run, fs))' \
+        $'def run(k):\n    return sorted(["out.txt"], key=k)\nfs = [lambda p: open(p, "w")]\nlist(map(run, fs))' \
+        $'class C:\n    def __call__(self, p):\n        open(p, "w")\ndef run(k):\n    return sorted(["out.txt"], key=k)\nlist(map(run, [C()]))' \
+        $'import operator, pathlib\ndef run(k):\n    return sorted([pathlib.Path("out.txt")], key=k)\nlist(map(run, [operator.methodcaller("touch")]))' \
+        $'import operator, pathlib\ndef run(k):\n    return sorted([pathlib.Path("out.txt")], key=k)\nks = [operator.methodcaller("unlink")]\nlist(map(run, ks))' \
+        $'def put(p):\n    open(p, "w")\ndef run(k):\n    return sorted(["out.txt"], key=k)\ndef go(fs=[put]):\n    list(map(run, fs))\ngo()\ngo(["a"])' \
+        $'def put(p):\n    open(p, "w")\ndef run(k):\n    return sorted(["out.txt"], key=k)\ndef range(x):\n    return [put]\nlist(map(run, range(1)))' \
+        $'import operator, pathlib\nk = operator.methodcaller("touch")\ndef run(p):\n    return sorted([pathlib.Path(p)], key=k)\nlist(map(run, ["out.txt"]))' \
+        $'import functools, operator, pathlib\nk = operator.methodcaller("unlink")\ndef run(p):\n    return functools.reduce(k, [pathlib.Path(p), 0])\nlist(map(run, ["out.txt"]))' \
+        $'def put(p):\n    return len(open(p, "w").read())\nprint(list(map(put, ["out.txt"])))' \
+        $'def same(p):\n    return p\nfor p in map(same, ["out.txt"]):\n    open(p, "w")' \
+        $'def where(p):\n    return "out.txt"\nopen(list(map(where, [1]))[0], "w")' \
+        $'def run(k):\n    return sorted(["out.txt"], key=k)\nlist(map(run, [open]))' \
+        $'def f(a):\n    return open(*a)\nlist(map(f, [("out.txt", "w")]))' \
+        $'def f(a):\n    return open(**a)\nlist(map(f, [dict(file="out.txt", mode="w")]))' \
+        $'import operator, pathlib\ndef f(p, k=operator.methodcaller("touch")):\n    return sorted([pathlib.Path(p)], key=k)\nlist(map(f, ["out.txt"]))' \
+        $'def put(q):\n    open(q, "w")\ndef f(p, *, k=put):\n    return sorted([p], key=k)\nlist(map(f, ["out.txt"]))' \
+        $'import operator, pathlib\nks = {"a": operator.methodcaller("touch")}\ndef f(p):\n    return sorted([pathlib.Path(p)], key=ks.get("a"))\nlist(map(f, ["out.txt"]))' \
+        $'def put(p):\n    open(p, "w")\ndef run(k):\n    return sorted(["out.txt"], key=k)\nlist(map(run, [put]))' \
+        $'import pathlib\ndef run(f):\n    return f()\nlist(map(run, [pathlib.Path("out.txt").unlink]))' \
+        $'out = []\ndef keep(p):\n    return out.append(p)\nlist(map(keep, ["out.txt"]))\nopen(out[0], "w")'
+}
+
 # Under `tell` a write read out of code runs and is looked at afterwards, so a read the guard took for a write stops
 # nothing there.
 @test "zip reads: under tell, what a zip holds handed to a call the guard does not know is stopped nowhere" {
     printf 'tell\n' > "${GUARD_CONFIG_DIR}/hand-writes.txt"
     each_code passed \
-        $'import zipfile\nimport xml.etree.ElementTree as ET\nz = zipfile.ZipFile("here.zip")\nfor n in z.namelist():\n    ET.fromstring(z.read(n))' \
-        $'import zipfile\ndef size(p):\n    return len(open(p).read())\nprint(list(map(size, ["here.zip"])))'
+        $'import zipfile\nimport xml.etree.ElementTree as ET\nz = zipfile.ZipFile("here.zip")\nfor n in z.namelist():\n    ET.parse(z.open(n))' \
+        $'import zipfile\ndef size(p):\n    with open(p) as h:\n        return len(h.read())\nprint(list(map(size, ["here.zip"])))'
 }

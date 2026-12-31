@@ -260,6 +260,30 @@ feature_names() {
         "${day//-/}" "${day}" "${day}" "${day}" "$1"
 }
 
+@test "secret-scan: members a compiler empties in one chain hold no key" {
+    # the names are put in as the test runs: written out, these lines are what gitleaks takes for keys
+    local first=FourKeyMap next=TwoKeyMap
+    printf '%s\n' "x=1;Object.defineProperty(t,\"__esModule\",{value:!0}),t.${first}=t.${next}=void 0;class n{}" \
+        "exports.${first} = exports.${next} = exports.createTokenLookup = void 0;" > built.js
+    run python3 "${SCAN}" built.js
+    [ "$status" -eq 0 ]
+    [ -z "${output}" ]
+}
+
+@test "secret-scan: a key set in, behind or beside a chain of emptied members is told" {
+    local plain first=FourKeyMap next=TwoKeyMap
+    plain="$(python3 -c 'import random, string; print("".join(random.Random(4).sample(string.ascii_letters + string.digits, 40)))')"
+    printf 't.%s=t.%s="%s";\n' "${first}" "${next}" "${plain}" > 1.js              # the chain sets a value
+    printf 't.%s=t.%s=void 0,t.apiKey="%s";\n' "${first}" "${next}" "${plain}" > 2.js
+    printf 'apiKey="%s",t.%s=t.%s=void 0;\n' "${plain}" "${first}" "${next}" > 3.js
+    printf 't.%s=t.%s=void 0\n' "${first}" "${FAKE_KEY}" > 4.js                    # a key with a shape, as a name
+    printf 't.%s=u.%s=void 0\n' "${first}" "a${plain}" > 5.js                      # not members of one object
+    printf 't.%s=%s=void 0\n' "${first}" "a${plain}" > 6.js                        # not a member
+    run python3 "${SCAN}" 1.js 2.js 3.js 4.js 5.js 6.js
+    [ "$status" -eq 1 ]
+    for n in 1 2 3 4 5 6; do [[ "${output}" == *"${n}.js:1:"* ]] || { echo "not told: ${n}"; return 1; }; done
+}
+
 @test "secret-scan: a list of names that end in a day holds no key, on one line or on several" {
     feature_names "advanced-tool-use-2025-11-20" > one.json
     python3 -c 'import json; print(json.dumps(json.load(open("one.json")), indent=2))' > several.json
@@ -283,6 +307,22 @@ feature_names() {
     run python3 "${SCAN}" 1.json 2.json 3.json 4.json 5.json 6.json 7.json
     [ "$status" -eq 1 ]
     for n in 1 2 3 4 5 6 7; do [[ "${output}" == *"${n}.json:1:"* ]] || { echo "not told: ${n}"; return 1; }; done
+}
+
+@test "secret-scan: a long chain of members that ends in no emptying is read once, however it is spaced" {
+    # read again from each member, 200 KB would take over a minute
+    run timeout 10 python3 - "${GUARD_ROOT}/scanners/secrets/_internal" <<'PY'
+import sys
+
+sys.path.insert(0, sys.argv[1])
+import emptied_members
+
+for gap in (b"", b" ", b"  ", b"   ", b"\t \t"):
+    chain = (b"t.a =" + gap) * (200_000 // (5 + len(gap)))
+    assert emptied_members.blanked(chain + b"1") == chain + b"1", gap
+    assert b"=" not in emptied_members.blanked(chain + b"t.a = void 0"), gap
+PY
+    [ "${status}" -eq 0 ] || { echo "${status} ${output}"; false; }
 }
 
 @test "secret-scan: a key behind an emptied token is told, whatever name it is given" {
@@ -417,4 +457,97 @@ feature_names() {
     [ "$status" -eq 1 ]
     [[ "${output}" == *"secret-allow.txt:1:"* ]]
     [[ "${output}" == *"secret-allow.txt:2:"* ]]
+}
+
+# --- many lines, shared out among gitleaks processes ----------------------------
+# GUARD_TEST_SHARE_LINES, read by the tests alone, lowers the number of lines from which the work is shared out.
+
+# counted_gitleaks [<word>] — a gitleaks first in PATH that notes each start in ${STARTS} and, for an input that
+# holds <word>, fails.
+counted_gitleaks() {
+    STARTS="${BATS_TEST_TMPDIR}/starts"
+    : > "${STARTS}"
+    mkdir -p "${BATS_TEST_TMPDIR}/bin"
+    printf '#!/bin/sh\necho start >> "%s"\nheld="%s/held.$$"\ncat > "$held"\n[ -n "%s" ] && grep -q "%s" "$held" && exit 1\nexec "%s" "$@" < "$held"\n' \
+        "${STARTS}" "${BATS_TEST_TMPDIR}" "${1:-}" "${1:-}" "$(command -v gitleaks)" > "${BATS_TEST_TMPDIR}/bin/gitleaks"
+    chmod +x "${BATS_TEST_TMPDIR}/bin/gitleaks"
+    export PATH="${BATS_TEST_TMPDIR}/bin:${PATH}"
+}
+
+# eight_files — eight files of one size, each with a key on its second line: with four shares, a key in the first
+# and the last file of each, so on both sides of every place the input is cut.
+eight_files() {
+    local n
+    for n in 1 2 3 4 5 6 7 8; do
+        printf 'file %s\ntoken = "%s"\n' "${n}" "${FAKE_KEY}" > "f${n}.txt"
+    done
+}
+
+@test "secret-scan: many lines are shared out among four gitleaks and tell what one tells, line by line" {
+    eight_files
+    counted_gitleaks
+    run python3 "${SCAN}" --fingerprints f?.txt
+    [ "$status" -eq 1 ]
+    [ "${#lines[@]}" -eq 8 ]
+    [ "$(wc -l < "${STARTS}")" -eq 1 ]
+    alone="${output}"
+    : > "${STARTS}"
+    GUARD_TEST_SHARE_LINES=1 run python3 "${SCAN}" --fingerprints f?.txt
+    [ "$status" -eq 1 ]
+    [ "${output}" = "${alone}" ] || { printf '%s\n--\n%s\n' "${alone}" "${output}"; return 1; }
+    [ "$(wc -l < "${STARTS}")" -eq "$(python3 -c 'import os; print(min(4, os.cpu_count()))')" ]
+}
+
+@test "secret-scan: one failed share means nothing was looked through (2), whatever the others found" {
+    eight_files
+    printf 'BROKEN-SHARE\n' >> f5.txt
+    counted_gitleaks BROKEN-SHARE
+    GUARD_TEST_SHARE_LINES=1 run python3 "${SCAN}" f?.txt
+    [ "$status" -eq 2 ]
+    [[ "${output}" == *"gitleaks failed"* ]]
+}
+
+@test "secret-scan: the test's share line cannot be set to leave lines unread" {
+    eight_files
+    for value in 999999999999 0 -5 words; do
+        GUARD_TEST_SHARE_LINES="${value}" run python3 "${SCAN}" f?.txt
+        [ "$status" -eq 1 ] || { echo "${value}"; return 1; }
+        [ "${#lines[@]}" -eq 8 ] || { echo "${value}: ${output}"; return 1; }
+    done
+}
+
+# split_key_commit — a commit that adds to one file the two halves of a made-up private key, a line it does not
+# add between them (two blocks of the same file, next to each other), and adds three files before and after it.
+split_key_commit() {
+    mk_repo synforger
+    python3 - <<'PY'
+import random, string
+body = ["".join(random.Random(n).choices(string.ascii_letters + string.digits, k=64)) for n in range(4)]
+mark = "-----{} RSA PRIVATE " + "KEY-----"
+with open("m.txt", "w") as out:
+    out.write("kept line\n")
+with open("halves", "w") as out:
+    out.write("\n".join([mark.format("BEG" + "IN"), *body[:2], "kept line", *body[2:], mark.format("END")]) + "\n")
+PY
+    git add m.txt
+    commit_bypassing_hooks "base"
+    mv halves m.txt
+    for name in a b c x y z; do
+        seq 1 8 | sed "s/^/${name} line /" > "${name}.txt"
+    done
+    git add m.txt a.txt b.txt c.txt x.txt y.txt z.txt
+    commit_bypassing_hooks "feat: a key in two blocks"
+}
+
+@test "secret-scan: the blocks of one file stay in one share, so a key in two blocks beside each other is told as before" {
+    split_key_commit
+    run python3 "${SCAN}" --commits HEAD~1..HEAD
+    [ "$status" -eq 1 ]
+    [[ "${output}" == *":m.txt:1: private-key"* ]]
+    alone="${output}"
+    counted_gitleaks
+    GUARD_TEST_SHARE_LINES=1 run python3 "${SCAN}" --commits HEAD~1..HEAD
+    [ "$status" -eq 1 ]
+    [ "${output}" = "${alone}" ] || { printf '%s\n--\n%s\n' "${alone}" "${output}"; return 1; }
+    [ "$(wc -l < "${STARTS}")" -gt 1 ]
 }

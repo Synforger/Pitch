@@ -92,6 +92,18 @@ judged() {
         "printf '%s\n' ${KEPT} | xargs rm"
 }
 
+@test "command reading: what heavy-run is handed is read as standing alone, started by its name or as a script" {
+    local run
+    for run in "heavy-run --label test:unit --" "heavy-run --label=x --where local --poll-seconds 5" \
+               "python3 .tooling/runners/heavy_run.py --label x --" "python3 -X dev tools/heavy_run.py --label x --" \
+               "./heavy_run.py --label x --"; do
+        judged denied "${run} rm ${KEPT}" "${run} bash -c 'echo x >> ${KEPT}'" "${run} timeout 5 tee -a ${KEPT}" \
+            "${run} git commit --no-verify -m x" "timeout 60 ${run} git commit -n -m x"
+    done
+    judged passed "heavy-run --label x -- cat notes.md" "heavy-run --label rm -- ls" \
+        "python3 .tooling/runners/heavy_run.py --label x -- bats tests/a.bats" "python3 -m tool heavy_run.py -- ls"
+}
+
 @test "command reading: the hooks and a send are held behind every program that runs another" {
     judged denied \
         "timeout 60 git commit -n -m x" \

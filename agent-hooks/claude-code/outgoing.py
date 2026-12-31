@@ -110,22 +110,14 @@ from urllib.parse import unquote, unquote_plus, urlsplit
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "_common"))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "scanners/secrets"))
-import apart_addresses  # noqa: E402
-import apple_events  # noqa: E402
 import calls  # noqa: E402
-from beside import Beside  # noqa: E402
-import bucket_copies  # noqa: E402
+import cdpath  # noqa: E402
 import code_opens  # noqa: E402
 import code_options  # noqa: E402
 import code_writes  # noqa: E402
-import connected  # noqa: E402
-import curl_options  # noqa: E402
 import destination_words  # noqa: E402
-import gate_checks  # noqa: E402
 import gated_words  # noqa: E402
 import handed_to_addresses  # noqa: E402
-import jump_hosts  # noqa: E402
-import local_names  # noqa: E402
 import path_checks  # noqa: E402
 import placed_copies  # noqa: E402
 import replaced_files  # noqa: E402
@@ -136,11 +128,25 @@ from calls.function_calls import DEFINES as DEFINES_FUNCTION  # noqa: E402
 from calls.shell_assignments import steps as assignment_steps  # noqa: E402
 from programs import registry  # noqa: E402
 from command_folder import CommandFolder  # noqa: E402
-from service_reads import rclone_reads, rclone_writes  # noqa: E402
+from command_inputs import held_by  # noqa: E402
 from path_forms import resolved  # noqa: E402
 from shell_commands import NESTED, Command, Input, Word, expands, globs, simple_commands  # noqa: E402
 from shell_lines import with_line_breaks  # noqa: E402
 from substitution_words import with_substitutions_held  # noqa: E402
+from later import later_part  # noqa: E402
+
+# Parts the judging of most calls uses nothing of: each is loaded at its first use (_common/later.py).
+apart_addresses = later_part("apart_addresses")
+apple_events = later_part("apple_events")
+beside = later_part("beside")
+bucket_copies = later_part("bucket_copies")
+connected = later_part("connected")
+curl_options = later_part("curl_options")
+gate_checks = later_part("gate_checks")
+jump_hosts = later_part("jump_hosts")
+local_names = later_part("local_names")
+rclone_reads = later_part("service_reads.rclone_reads")
+rclone_writes = later_part("service_reads.rclone_writes")
 
 # The words of a tool's own name (`mcp__server__slack_read_channel` -> slack, read, channel), however
 # they are joined: `_`, `-` (`notion-get-users`) or case (`getUsers`). The first word that is a verb
@@ -2118,7 +2124,7 @@ def tmux_command(server: list[str], words: list[str]) -> list[Send]:
     return [Send(f"tmux:{tmux_session(server, target)}", typed, [], spoken=without_paths(typed))]
 
 
-# The options read as handing code to a program whose row of the table lists none (`deno`).
+# The options read as handing code to a program whose row of the table lists neither an option nor a subcommand for it.
 UNLISTED_CODE_FLAGS = frozenset({"-c", "-e", "--eval", "-E", "-r"})
 # An address as far as a space or a quote ends it: its path and its query hold what a reading call says.
 ADDRESS = re.compile(r"(?i)\b(?:https?|wss?|ftp)://[^\s'\"`<>\\]+")
@@ -2197,7 +2203,7 @@ def code_sends(command: str, cwd: str | CommandFolder, send_scan: Path, depth: i
             readings = [calls.read(calls.Call(tuple(words), here, fed)) for here in folder.paths]
             forms = []
             for reading in readings:
-                forms += [form for source in (*reading.sources, *reading.imported, *reading.startup)
+                forms += [form for source in (*reading.every_form, *reading.imported, *reading.startup)
                           for form in ((source.program, source.text), *handed_forms(source)) if form not in forms]
             on_disk = [reading.on_disk for reading in readings]
             run_files = [reading.file for reading in readings if reading.file is not None]
@@ -2604,16 +2610,36 @@ def sends(tool: str, args: dict, cwd: str | CommandFolder, send_scan: Path, tabs
         command = args.get("command", "")
         if unread_line(command):
             return [Send(UNREAD_LINE, "", [])]
-        rounds = written_loops.opened(command)
-        typed = depth == 0 and not from_code
-        start = cwd if isinstance(cwd, CommandFolder) else CommandFolder((cwd,))
+        found, gate_wanted = _line_sends(command, cwd, send_scan, depth, from_code, fed, behind,
+                                         calls.current(), calls.read, replaced_files.judged(), cdpath.judged_line(),
+                                         os.environ.get(cdpath.OFF), held_by(fed))
+        if gate_wanted:
+            gated_words.want()
+        return list(found)
+    s = tool_send(tool, args, cwd, send_scan, tabs)
+    return [s] if s is not None else []
+
+
+@functools.lru_cache(maxsize=None)
+def _line_sends(command: str, cwd: str | CommandFolder, send_scan: Path, depth: int, from_code: bool,
+                fed: Input | None, behind: str, *_told: object) -> tuple[tuple[Send, ...], bool]:
+    """`sends` of a Bash command line, read once a call of the hook, and whether it asked for the send gate
+    (gated_words.want): a script is reached from every command that runs it, at every level. `_told` is what the
+    answer reads beside its own arguments: the judged line, whose writes are read with the files it runs
+    (calls.current), how a call is read (calls.read, which hit_places puts its own in the place of), the lines
+    around this one (replaced_files.judged), what CDPATH is told, and what the input it is fed holds beside the
+    pair it is compared by."""
+    rounds = written_loops.opened(command)
+    typed = depth == 0 and not from_code
+    start = cwd if isinstance(cwd, CommandFolder) else CommandFolder((cwd,))
+    with gated_words.noting() as wanted:
         with replaced_files.reading(rounds, start.paths):
             found = (curl_sends(rounds, cwd, send_scan, fed)
                      + other_sends(rounds, cwd, send_scan, typed=typed, fed=fed)
                      + code_sends(command, cwd, send_scan, depth, from_code, fed, behind=behind))
-        return found + (filled_sends(command, cwd, send_scan, fed, behind) if typed else [])
-    s = tool_send(tool, args, cwd, send_scan, tabs)
-    return [s] if s is not None else []
+        if typed:
+            found += filled_sends(command, cwd, send_scan, fed, behind)
+    return tuple(found), bool(wanted)
 
 
 #: What to do instead of handing filled words to code the gate cannot stand ahead of.
@@ -2843,7 +2869,7 @@ def check(tool: str, args: dict, cwd: str, send_scan: Path,
         # A secret key is looked for wherever the send goes, a destination no line declares too: no place makes a key
         # safe to send. The look runs beside the rest, and a key it finds is what is told, whatever the rest says. A
         # message to a session is looked through by peers.py.
-        keys = Beside(lambda: secret_check.send_why(name, "\n".join(filter(None, (payload, handles))),
+        keys = beside.Beside(lambda: secret_check.send_why(name, "\n".join(filter(None, (payload, handles))),
                                                     args.get("command") if tool == "Bash" else None, cwd))
 
         def key_found() -> str | None:
