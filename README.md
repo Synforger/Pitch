@@ -3553,25 +3553,20 @@ conversation is told it (`after_found.py`):
 
 A later call may run before those looks, so some wait. Every call but a reading tool's waits while the check in
 front of an earlier call of the session is still under way, and is then judged with the marks that check left. A call
-that takes something out (a send, a push, `hand-over.sh`, a `tabs` command that hands a text or a file to another tab
-or to a task) waits for the looks it depends on, 4 s at most, and then makes the ones left itself, 10 s in all; where
-there is something to act on, it is stopped once and told it. Where 10 s are not enough the call is refused, to be run
-again.
+that takes something out (a send, a commit, a push, `hand-over.sh`, a `tabs` command that hands a text or a file to
+another tab or to a task) waits for the session's looks, 4 s at most, and
+then makes the ones left itself, 10 s in all; where there is something to act on, it is stopped once and told it. So
+is a send, or a read of a file, where another session's look not yet made stands there and read an area the caller has
+not: that look may list the file. A read waits only for a file changed since that look's call began, and a read of a
+folder waits 1 s and passes. Where 10 s are not enough the call is refused, to be run again.
 
-Which looks a send depends on is read from its words. Where they tell every file the command may hand on (a closed list
-of programs, `tabs`, `gh` and `scp` among them, with file names written out, and `"$(cat <file>)"` as a value of
-`tabs deck`), only the looks that may list one of those files are waited for: none for a command that hands on the
-words it writes and nothing else. Wherever they do not tell (a word the shell fills in, a pattern, a folder, any other
-program, `git push`), the send waits for all of the session's looks, and for another session's look not yet made that
-stands where the call reads or sends from and read an area the caller has not. A read of a file waits for such a look
-of another session too, for a file changed since that look's call began, and a read of a folder waits 1 s for it and
-passes.
+A call that takes something out only by committing waits for less: the looks that may list a file its words name, and
+none where they name no such file, as `pre-commit` waits for what the commit holds.
 
-A commit is not waited for before the call that makes it, as it is not always to be told from the words of a call
-(`make`, a script that is run): `pre-commit` waits, however the commit was started (`left_outside.py
---before-commit`), for the looks, of any session that had read an area, that may list a file the commit holds, which is
-one changed, or moved in with its folder, since that look's call began. Where 10 s are not enough the commit is
-stopped, to be run again. A push waits before the call as a send does.
+A commit is not always to be told from the words of a call (`make`, a script that is run), so `pre-commit` waits,
+however the commit was started (`left_outside.py --before-commit`): for the looks, of any session that had read an
+area, that may list a file the commit holds, which is one changed, or moved in with its folder, since that look's
+call began. Where 10 s are not enough the commit is stopped, to be run again.
 
 A file changed after its call ended, by no call of the session, and not made during the call, is left to the look of
 whoever changed it. A sheet whose looker died is looked at again, and after the

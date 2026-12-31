@@ -222,6 +222,19 @@ kept_for_look() {
     [[ "${output}" != *"looked at before this call"* ]]
 }
 
+@test "look-behind: a commit does not run before what an earlier call left outside is listed" {
+    read_in "${ACME}/received/notes.md"
+    hold s1
+    began
+    printf '%s\n' "${PARAPHRASE}" > "${PUBLIC}/a.md"
+    expects toolu_1 "[[\"${PUBLIC}/a.md\", false]]" "acme company"
+    after toolu_1
+    unlisted "${PUBLIC}/a.md"
+    GUARD_LOOK_WAIT_S=0.3 about_to "git add a.md && git commit -m a" "${PUBLIC}"
+    denied "looked at before this call takes anything out"
+    listed "${PUBLIC}/a.md"
+}
+
 # hooked — git runs the guard's hooks, as on a machine it is installed on.
 hooked() {
     git config --global core.hooksPath "${GUARD_ROOT}/git-hooks"
@@ -327,105 +340,22 @@ left_text() {
     [[ "${output}" == *"a.txt"* ]]
 }
 
-@test "look-behind: a send whose words tell all it hands on waits for no look that cannot list those files" {
+@test "look-behind: a commit waits before the call for no look that cannot list what it names" {
     read_in "${ACME}/received/notes.md"
-    printf 'a note\n' > "${OUT}/clean.md"
-    sleep 1.1
+    printf 'note\n' > "${PUBLIC}/other.md"
+    sleep 1.1    # changed before the call whose look waits, so no look of it can list it
     hold s1
     left_text a.md
-    local command written substituted
-    substituted="tabs deck log 5 --what \"\$(cat ${OUT}/clean.md)\" --next 'go on'"
-    written="$(printf "cat > %s/r.md <<'END'\nall done for \$HOME\nEND\ntabs report done %s/r.md" "${OUT}" "${OUT}")"
-    for command in "tabs deck done 5" "tabs deck log 5 --what 'all done'" "tabs send AP ${OUT}/clean.md" \
-        "cd ${OUT} && tabs report done clean.md 2>&1 | tail -1" "${written}" \
-        "scp ${OUT}/clean.md host.invalid:in/" "${substituted}" \
-        "git status --short; tabs deck done 5"; do
-        GUARD_LOOK_WAIT_S=0 GUARD_LOOK_BEFORE_S=0.01 about_to "${command}" "${OUT}"
+    local command
+    for command in "git commit -qm x" "git add other.md && git commit -qm x"; do
+        GUARD_LOOK_WAIT_S=0 GUARD_LOOK_BEFORE_S=0.01 about_to "${command}" "${PUBLIC}"
         [[ "${output}" != *"still being looked at"* ]] || { echo "held: ${command}"; return 1; }
     done
-}
-
-@test "look-behind: ... and waits where the words do not tell what goes, or name a file a look may list" {
-    read_in "${ACME}/received/notes.md"
-    printf '@a.md\n' > "${OUT}/names.md"
-    printf 'a note\n' > "${OUT}/clean.md"
-    sleep 1.1
-    hold s1
-    left_text a.md
-    local command unfilled
-    unfilled="$(printf 'cat <<END | tabs deck log 5 --what -\n$(cat a.md)\nEND')"
-    for command in "tabs send AP a.md" "cd ${PUBLIC} && tabs report done a.md" "tabs send AP - < a.md" \
-        "cat a.md | tabs send AP ${OUT}/absent.md" "cat a.md > ${OUT}/copy.md && tabs send AP ${OUT}/copy.md" \
-        "tabs send AP 'hello'" "tabs deck set 5 --conclusion @a.md" "scp a.md host.invalid:in/" \
-        "scp -r ${PUBLIC} host.invalid:in/" "git push" "tabs send AP \"\$F\"" "tabs send AP \$(ls)" \
-        "tabs send AP *.md" "tabs send AP ${PUBLIC}" "python3 make.py && tabs deck done 5" \
-        "bash send.sh; tabs deck done 5" "${unfilled}" \
-        'tabs deck log 5 --what "$(cat a.md)"' \
-        "tabs deck log 5 --what \"\$(cat ${OUT}/names.md)\"" \
-        "tabs deck log 5 --what \"@\$(cat ${OUT}/clean.md)\"" \
-        "tabs deck log 5 --what \$(cat ${OUT}/clean.md)" \
-        "tabs send AP \"\$(cat ${OUT}/clean.md)\"" \
-        "git diff | tabs deck log 5 --what -" \
-        "grep -r note | tabs deck log 5 --what -" \
-        "sed -n '1r a.md' ${OUT}/clean.md | tabs deck log 5 --what -"; do
+    for command in "git add a.md && git commit -qm x" "git commit -qm x && git push" \
+        "git commit -qm x; tabs send AP other.md"; do
         GUARD_LOOK_WAIT_S=0 GUARD_LOOK_BEFORE_S=0.01 about_to "${command}" "${PUBLIC}"
         denied "still being looked at" || { echo "went: ${command} -> ${output}"; return 1; }
     done
-}
-
-# told <command> — what told_sends reads the files of the command to be, run in ${OUT}: their names, or "untold".
-told() {
-    python3 -c 'import sys
-sys.path[:0] = [sys.argv[1] + "/_common", sys.argv[1] + "/agent-hooks/claude-code"]
-import told_sends
-found = told_sends.files_sent(sys.argv[2], sys.argv[3])
-print("untold" if found is None else " ".join(sorted(path.name for path in found)))' "${GUARD_ROOT}" "$1" "${OUT}"
-}
-
-@test "look-behind: the files a command hands on are told from its words, or not at all" {
-    printf 'a note\n' > "${OUT}/a.md"
-    printf 'another\n' > "${OUT}/b.md"
-    printf '@a.md\n' > "${OUT}/names.md"
-    : > "${OUT}/empty.md"
-    mkdir "${OUT}/sub"
-    local command expected
-    while IFS='|' read -r expected command; do
-        command="${command//PIPE/|}"
-        run told "${command// NEWLINE /$'\n'}"
-        [ "${output}" = "${expected}" ] || { echo "${command}: ${output}, not ${expected}"; return 1; }
-    done <<'END'
-|tabs deck done 5
-|tabs deck log 5 --what 'all done' --next ''
-a.md|tabs deck set 5 --conclusion @a.md
-a.md|tabs deck log 5 --what "read: $(cat a.md)"
-a.md b.md|cat a.md > b.md && tabs report done b.md
-a.md|cd sub && tabs send AP ../a.md
-a.md|gh pr comment 3 --body-file a.md
-a.md|gh issue create --title t --body-file=a.md --body-file a.md
-a.md b.md|head -qca.md b.md
-untold|grep -nfa.md b.md
-a.md|scp -q a.md host.invalid:in/
-|git log --oneline PIPE head -3; tabs deck done 5
-untold|tabs deck log 5 --what "$(cat names.md)"
-untold|tabs deck log 5 --what "$(cat empty.md)"
-untold|tabs deck log 5 --what "$(cat absent.md)"
-untold|echo x > c.md && tabs deck log 5 --what "$(cat c.md)"
-untold|tabs deck log 5 --what "$(head -1 a.md)"
-untold|echo "$(cat a.md)"
-untold|gh pr create --fill-first --body-file a.md
-untold|gh pr create --body-file a.md -F b.md
-untold|gh api repos/o/r
-untold|git log -3 PIPE NEWLINE tabs deck done 5
-untold|git log -3 > c.md && tabs send AP c.md
-untold|git push
-untold|cd sub; grep -r x && tabs deck done 5
-untold|sed -n 'r a.md' b.md PIPE tabs deck done 5
-untold|scp host.invalid:in/a.md .
-untold|(cd sub && tabs deck done 5)
-untold|A=1 tabs deck done 5
-untold|tabs ask AP a.md
-untold|tabs send AP a.md & tabs deck done 5
-END
 }
 
 @test "look-behind: a command that hands a file to another tab or to a task waits for the look, one that lists tasks does not" {

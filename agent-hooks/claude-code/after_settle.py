@@ -6,23 +6,22 @@ call must not:
 
 - any call but a reading tool, while the check in front of an earlier call of the session is still under way: that
   check may yet mark the session
-- one that takes something out of this machine or hands it on (a send, a push)
+- one that takes something out of this machine or hands it on (a send, a commit, a push)
 - one that reads a file a look may be about to list as left outside (left_outside.py)
 
 Such a call waits for them, WAIT_S at most, and then makes the looks left itself, BEFORE_S in all at most. Where that
 is not enough it is refused, to be run again; the sheets stay, and a worker goes on with them.
 
-Where the words of a send tell every file it may hand on (told_sends.py), only the looks count that may list one of
-them. Otherwise a look matters to a send when it is of this session, and to a send or a read when it is of another
-session, stands where the call reads or sends from, and was made with an area the caller has not read: only such a
-look can list a file that this session is refused. A session's own looks never change what its own reads get, as its
+A look matters to a send when it is of this session, and to a send or a read when it is of another session, stands
+where the call reads or sends from, and was made with an area the caller has not read: only such a look can list a file
+that this session is refused. A session's own looks never change what its own reads get, as its
 areas only grow. A read of one file by another session's look matters only where the file changed since that call
 began, which is all such a look lists. A read of a folder waits BRIEF_S for such a look and then passes: it read what
 was there before the look, as it would have before that call's own check had ended.
 
-A commit is waited for in git's own hook alone, not before the call that makes it: the words of a call do not always
-show one (`make`, a script that is run). There only the looks count that may list a file the commit holds, of
-whichever session.
+A commit is waited for in git's own hook, as the words of a call do not always show one (`make`, a script that is
+run): there only the looks count that may list a file the commit holds, of whichever session. Before a call that takes
+something out only by committing, the looks count that may list a file its words name, and no other.
 
 A send that finds something to act on, in a look just made or one made before and not yet told, is stopped once and
 told it.
@@ -55,12 +54,12 @@ STOPPED = ("area-guard: what your earlier calls left was looked at before this c
 
 
 def before(session: str, *, reading: bool, takes_out: Callable[[], bool], places: Callable[[], list[Path]],
-           carried: Callable[[], list[Path] | None], marks: set[str]) -> tuple[str | None, bool]:
+           committed: Callable[[], list[Path] | None], marks: set[str]) -> tuple[str | None, bool]:
     """(why this call is not to run yet, or None; whether it waited, so that the session's marks may have grown
-    since they were read). `reading`: the call is a reading tool's; `takes_out`: whether it sends, pushes or hands
-    on; `places`: what it reads, and for a send where it stands; `carried`: the files a send's words name, or None
-    where they do not tell all it hands on; `marks`: the areas this session has read. The callables are asked only
-    when a look or a finding waits."""
+    since they were read). `reading`: the call is a reading tool's; `takes_out`: whether it sends, commits, pushes
+    or hands on; `places`: what it reads, and for a send where it stands; `committed`: the files named by a call that
+    takes something out only by committing, else None; `marks`: the areas this session has read. The callables are
+    asked only when a look or a finding waits."""
     if not after_queue.any_waiting():
         return None, False
     end = time.monotonic() + BEFORE_S
@@ -76,7 +75,7 @@ def before(session: str, *, reading: bool, takes_out: Callable[[], bool], places
         if not after_found.any_for(session):
             return None, waited
     sends = takes_out()
-    files = carried() if sends else None
+    files = committed() if sends else None
     where = places() if files is None else []
     first = min(time.monotonic() + WAIT_S, end)
     # asked again once those are made: the check in front of a call, waited for, puts its sheet as it ends

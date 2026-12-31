@@ -9608,14 +9608,18 @@ def named_to_read(command: str, cwd: str) -> tuple[Path, ...]:
 
 #: A call that may take something out of this machine or hand it on, told from its words alone; the send check's
 #: own reading (outgoing.sends) is asked too. Of `tabs deck`, the words that only show what is kept hand nothing on.
-HANDS_ON = re.compile(r"\bgit\b[^|;&]*?\spush\b|\bhand-over\.sh\b|\btabs\s+(?:send|report|ask|new)\b"
-                      r"|\btabs\s+deck\s+(?!(?:mine|show|list|review|record|totals|books|proposals|outlook)\b)")
+#: A commit: it takes nothing out by itself, and git's own hook waits for what it holds.
+COMMITS = re.compile(r"\bgit\b[^|;&]*?\scommit\b")
+HANDS_ON_PAST_COMMITS = re.compile(r"\bgit\b[^|;&]*?\spush\b|\bhand-over\.sh\b|\btabs\s+(?:send|report|ask|new)\b"
+                                   r"|\btabs\s+deck\s+"
+                                   r"(?!(?:mine|show|list|review|record|totals|books|proposals|outlook)\b)")
+HANDS_ON = re.compile(f"{COMMITS.pattern}|{HANDS_ON_PAST_COMMITS.pattern}")
 
 
-def takes_out(tool: str, args: dict, cwd: str, tabs: dict) -> bool:
-    """Whether the call sends, pushes or hands on. One that cannot be read counts. A commit alone does not: git's
-    own hook waits for what it holds (left_outside.py)."""
-    if tool == "Bash" and HANDS_ON.search(args.get("command", "")):
+def takes_out(tool: str, args: dict, cwd: str, tabs: dict, hands_on: re.Pattern = HANDS_ON) -> bool:
+    """Whether the call sends, commits, pushes or hands on. One that cannot be read counts. `hands_on`: the words
+    that tell it."""
+    if tool == "Bash" and hands_on.search(args.get("command", "")):
         return True
     try:
         return bool(outgoing_module().sends(tool, args, cwd, SEND_SCAN, tabs))
@@ -9639,13 +9643,14 @@ def earlier_looks_refusal(tool: str, args: dict, cwd: str, areas, marks: set[str
         written = args.get("file_path") or args.get("notebook_path")
         return [real(place, cwd) for place in (*found, *([written] if written else []), *([cwd] if sends() else []))]
 
-    def carried() -> list[Path] | None:
-        if tool != "Bash" or not cwd:
+    def committed() -> list[Path] | None:
+        """The files named by a call that takes something out only by committing, else None."""
+        command = args.get("command", "") if tool == "Bash" else ""
+        if not COMMITS.search(command) or takes_out(tool, args, cwd, tabs, HANDS_ON_PAST_COMMITS):
             return None
-        import told_sends   # loaded where it is used: only a send with a look waiting is asked
-        return told_sends.files_sent(args.get("command", ""), cwd)
+        return [real(place, cwd) for place in named_to_read(command, cwd)]
 
-    return after_settle.before(session, reading=tool in READS, takes_out=sends, places=places, carried=carried,
+    return after_settle.before(session, reading=tool in READS, takes_out=sends, places=places, committed=committed,
                                marks=marks)
 
 
