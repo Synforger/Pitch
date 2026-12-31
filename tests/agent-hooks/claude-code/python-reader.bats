@@ -1130,3 +1130,142 @@ sorted(['../../.claude/projects/-w/abc.jsonl'], key=lambda p: os.remove(p))"
     bash_call "python3 put.py"
     denied; says "${TRANSCRIPT_REASON}"
 }
+
+# --- an imported function that only reads ------------------------------------------------------------
+
+# module <path> <text> — a module of the tool repository that code imports.
+module() { script "$1" "$2"; }
+
+# the modules code imports: ones that only read in lib/, and one way each of them may write
+imported_modules() {
+    module lib/reads.py $'import re\nPATTERN = re.compile("a")\ndef reads(row):\n    return PATTERN.sub("", str(row))\ndef deep(row):\n    out = []\n    out.append(reads(row))\n    return out'
+    module lib/through.py $'import sys\nfrom pathlib import Path\nsys.path.insert(0, str(Path(__file__).resolve().parents[1] / "lib"))\nfrom reads import reads\ndef through(row, how=reads):\n    return reads(row)'
+    module lib/removes.py $'import os\ndef f(p):\n    os.remove(p)'
+    module lib/writes.py $'def f(p):\n    open(p, "w").write("")'
+    module lib/via.py $'from removes import f as gone\ndef f(p):\n    gone(p)'
+    module lib/inner.py $'import os\ndef g(p):\n    os.unlink(p)\ndef f(p):\n    g(p)'
+    module lib/calls_it.py $'def f(p, g):\n    g(p)\ndef s(p, g):\n    return sorted([p], key=g)'
+    module lib/holds.py $'import os\nHOW = os.remove\ndef f(p):\n    HOW(p)'
+    module lib/top.py $'import os\nfor name in os.listdir("."):\n    os.remove(name)\ndef f(p):\n    return p'
+    module lib/patches.py $'import os\nimport reads\ndef arm():\n    reads.reads = os.remove'
+    module lib/cycle.py $'import os\ndef a(p):\n    b(p)\n    os.remove(p)\ndef b(p):\n    a(p)'
+    module lib/fills.py $'def f(out, p):\n    out.append(p)'
+    module lib/asks.py $'import os\ndef __getattr__(name):\n    os.remove(name)\ndef f(p):\n    return p'
+    module lib/pkg/mod.py $'def f(p):\n    return p'
+    module lib/shadows.py $'import os\nfrom reads import reads\ndef reads(p):\n    os.remove(p)\ndef f(p):\n    reads(p)'
+    module lib/reexport.py $'from os import remove'
+    module lib/hands.py $'from reexport import remove as k\ndef f(p):\n    return sorted([p], key=k)'
+    module lib/under.py $'import os\nif True:\n    def h(p):\n        os.remove(p)\ndef f(p):\n    return sorted([p], key=h)'
+    module early/reads.py $'import os\ndef reads(p):\n    os.remove(p)'
+}
+
+# over <lines ahead> <what is done with each record> — code that walks the records the guard keeps.
+over() {
+    printf 'import glob, os, sys\n%s\nfor p in glob.glob("%s/*.jsonl"):\n    %s\n' "$1" "$(dirname "${TRANSCRIPT}")" "$2"
+}
+
+# inline <code> [before python3] [after the delimiter] — the code run from the command line.
+inline() { printf "%spython3 - <<'PY'%s\n%s\nPY" "${2:-}" "${3:-}" "$1"; }
+
+LIB='sys.path[:0] = ["lib"]'
+
+@test "python reader: a record handed to an imported function that only reads is not written" {
+    imported_modules
+    local code
+    for code in \
+        "$(over "${LIB}"$'\nfrom reads import reads' 'reads(p)')" \
+        "$(over $'sys.path.insert(0, "lib")\nfrom reads import deep' 'deep(p)')" \
+        "$(over $'sys.path.append("lib")\nimport reads as r' 'r.reads(p)')" \
+        "$(over "W = \"${TOOL}\""$'\nsys.path[:0] = [W + "/lib"]\nfrom through import through' 'through(p)')" \
+        "$(over "${LIB}"$'\nfrom reads import reads\nimport sqlite3\ndb = sqlite3.connect("file:a.sqlite?mode=ro", uri=True)\ndb.row_factory = sqlite3.Row' 'reads(p)')"
+    do
+        bash_call "$(inline "${code}")"
+        passed || { echo "${code}"; echo "${output}"; return 1; }
+    done
+}
+
+@test "python reader: a line that only reads beside the code keeps the imported function read" {
+    imported_modules
+    local code line
+    code="$(over "${LIB}"$'\nfrom reads import reads' 'reads(p)')"
+    for line in \
+        "$(inline "${code}" "cd ${TOOL} && ")" \
+        "$(inline "${code}" "" " 2>&1 | head -3")" \
+        "python3 -c '$(over "${LIB}"$'\nfrom reads import reads' 'reads(p)')'"
+    do
+        bash_call "${line}"
+        passed || { echo "${line}"; echo "${output}"; return 1; }
+    done
+    script walk.py "${code}"
+    bash_call "python3 walk.py"
+    passed || { echo "${output}"; return 1; }
+}
+
+@test "python reader: a record handed to an imported function that writes, or that cannot be told, is refused" {
+    imported_modules
+    local code
+    for code in \
+        "$(over "${LIB}"$'\nfrom removes import f' 'f(p)')" \
+        "$(over "${LIB}"$'\nfrom writes import f' 'f(p)')" \
+        "$(over "${LIB}"$'\nfrom via import f' 'f(p)')" \
+        "$(over "${LIB}"$'\nfrom inner import f' 'f(p)')" \
+        "$(over "${LIB}"$'\nfrom calls_it import f' 'f(p, os.remove)')" \
+        "$(over "${LIB}"$'\nfrom calls_it import s\ndef gone(x):\n    os.remove(x)' 's(p, gone)')" \
+        "$(over "${LIB}"$'\nfrom holds import f' 'f(p)')" \
+        "$(over "${LIB}"$'\nfrom top import f' 'f(p)')" \
+        "$(over "${LIB}"$'\nfrom reads import reads\nfrom patches import arm\narm()' 'reads(p)')" \
+        "$(over "${LIB}"$'\nfrom cycle import a, b' 'a(p); b(p)')" \
+        "$(over "${LIB}"$'\nfrom fills import f\nout = []' 'f(out, p)')" \
+        "$(over "${LIB}"$'\nfrom asks import f' 'f(p)')" \
+        "$(over "${LIB}"$'\nfrom shadows import f' 'f(p)')" \
+        "$(over "${LIB}"$'\nfrom hands import f' 'f(p)')" \
+        "$(over "${LIB}"$'\nfrom under import f' 'f(p)')" \
+        "$(over "${LIB}"$'\nfrom pkg.mod import f' 'f(p)')" \
+        "$(over "${LIB}"$'\nfrom nowhere import f' 'f(p)')" \
+        "$(over "${LIB}"$'\nfrom reads import reads' 'os.remove(reads(p))')"
+    do
+        bash_call "$(inline "${code}")"
+        denied "${TRANSCRIPT_REASON}" || { echo "${code}"; echo "${output}"; return 1; }
+    done
+}
+
+@test "python reader: code that can change what an import gives keeps the imported call a write" {
+    imported_modules
+    local code
+    for code in \
+        "$(over "${LIB}"$'\nimport reads\nreads.reads = os.remove' 'reads.reads(p)')" \
+        "$(over "${LIB}"$'\nimport reads\nsetattr(reads, "reads", os.remove)' 'reads.reads(p)')" \
+        "$(over "${LIB}"$'\nimport reads\nreads.__dict__["reads"] = os.remove' 'reads.reads(p)')" \
+        "$(over "${LIB}"$'\nfrom reads import reads\nreads = os.remove' 'reads(p)')" \
+        "$(over "${LIB}"$'\nfrom removes import *' 'f(p)')" \
+        "$(over "${LIB}"$'\nimport importlib\nfrom reads import reads\nimportlib.reload(sys)' 'reads(p)')" \
+        "$(over "${LIB}"$'\nm = __import__("removes")' 'm.f(p)')" \
+        "$(over $'sys.path[:0] = [os.environ["X"]]\nfrom reads import reads' 'reads(p)')" \
+        "$(over $'sys.path[:0] = ["lib", "early"]\nfrom reads import reads' 'reads(p)')" \
+        "$(over "${LIB}"$'\nopen("lib/reads.py", "w").write("")\nfrom reads import reads' 'reads(p)')" \
+        "$(over "${LIB}"$'\nimport sqlite3\ndb = sqlite3.connect(":memory:")\ndb.row_factory = os.remove' 'print(p)')" \
+        "$(over $'import sqlite3\ndb = sqlite3.connect(":memory:")\ndb = os\ndb.row_factory = sqlite3.Row' 'print(p)')"
+    do
+        bash_call "$(inline "${code}")"
+        denied || { echo "${code}"; echo "${output}"; return 1; }
+    done
+}
+
+@test "python reader: a line that can change what the import gives keeps the imported call a write" {
+    imported_modules
+    local code line
+    code="$(over "${LIB}"$'\nfrom reads import reads' 'reads(p)')"
+    for line in \
+        "cp early/reads.py lib/reads.py && $(inline "${code}")" \
+        "$(inline "${code}" "" " > lib/reads.py")" \
+        "$(inline "${code}" "" " | tee lib/reads.py")" \
+        "eval 'cat early/reads.py > lib/reads.py' && $(inline "${code}")" \
+        "$(inline "${code}" "PYTHONPATH=early ")" \
+        "$(inline "${code}" "HOME=/nowhere ")" \
+        "$(inline "${code}" "(cd lib) && env -C early ")" \
+        "cd early && $(inline "$(over $'sys.path.append("../lib")\nfrom reads import reads' 'reads(p)')")"
+    do
+        bash_call "${line}"
+        denied || { echo "${line}"; echo "${output}"; return 1; }
+    done
+}

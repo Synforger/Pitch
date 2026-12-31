@@ -17,7 +17,9 @@ its function hands a function of the file (what that function writes is in its o
 a sequence's unless its receiver can be read as a path: a path's `copy`, `copy_into`, `move` and
 `move_into` write where they are given, and a move writes the path it takes away too. Nor is a call that runs a
 lambda whose body only reads (called where it is written, by the one name it is given, or by `map` or
-`filter`): each call in the body is pure, a pure method or an `open` that reads.
+`filter`): each call in the body is pure, a pure method or an `open` that reads. Nor is a call of a function
+imported from a local module that only reads, in the code of a line's one Python call, where all of it can be read
+(read_only_imports). A connection of `sqlite3.connect` may be given `sqlite3.Row` to make its rows with.
 
 A call runs a lambda or a function of the file handed to it on values the reading does not bind to its
 parameters (`sorted(files, key=lambda p: os.remove(p))`, `functools.reduce`, `list.sort`): when that one
@@ -857,7 +859,7 @@ class _Reader:
                 called.add(id(function))
             elif isinstance(node, ast.Attribute):
                 inner.add(id(node.value))
-        handed_nowhere = self._never_handed()
+        handed_nowhere = self._never_handed() | self._row_factories()
         data = self._data_fields()
         for node in walked_of(self._tree, ast.Name, ast.Attribute):
             if id(node) in called or id(node) in inner or id(node) in handed_nowhere \
@@ -882,6 +884,26 @@ class _Reader:
                     or EXCEPTION_CLASS.fullmatch(last)):
                 return node
         return None
+
+    def _own_connection(self, name: str) -> bool:
+        """Whether `name` is bound once, to a connection of `sqlite3.connect` of the class it makes itself (no
+        `factory`): what is set on it changes that value alone."""
+        value = self._given_once.get(name)
+        return (isinstance(value, ast.Call) and self._dotted(value.func) == "sqlite3.connect" and len(value.args) < 6
+                and not any(isinstance(arg, ast.Starred) for arg in value.args)
+                and all(keyword.arg not in (None, "factory") for keyword in value.keywords))
+
+    def _row_factories(self) -> set[int]:
+        """The nodes of a `sqlite3.Row` given to the `row_factory` of the code's own connection: the connection
+        makes rows with it, and it writes nothing."""
+        found: set[int] = set()
+        for node in walked_of(self._tree, ast.Assign):
+            target = node.targets[0]
+            if (len(node.targets) == 1 and isinstance(target, ast.Attribute) and target.attr == "row_factory"
+                    and isinstance(target.value, ast.Name) and self._own_connection(target.value.id)
+                    and self._dotted(node.value) == "sqlite3.Row" and "sqlite3.Row" not in self._values):
+                found.update(map(id, ast.walk(node.value)))
+        return found
 
     def _is_entry_field(self, node: ast.Attribute) -> bool:
         """Whether `node` is a field of data of an archive's entry: read off a name every binding of which gives it
@@ -1479,6 +1501,8 @@ class _Reader:
             return []
         if known_writes_only or name is None:
             return args
+        if "." in name and _outside_standard_library(name) and name in self._reading_imports:
+            return []
         return [*args, *table_calls.unpacked_into(name, call, self._spelled_folder)]
 
     def _runs_a_python_file(self, command: ast.expr) -> bool:
@@ -1514,6 +1538,13 @@ class _Reader:
                 return node.value if isinstance(node.value, str) else None
             else:
                 return self._joined(node)
+
+    @functools.cached_property
+    def _reading_imports(self) -> frozenset[str]:
+        """The imported functions this code calls that only read."""
+        from code_writes import read_only_imports    # loaded here: only code that calls a local module needs it
+
+        return read_only_imports.of(self)
 
     @functools.cached_property
     def _handed_values(self) -> handed_values.HandedValues:
