@@ -103,7 +103,8 @@ app() {
 }
 # looked <tries ended> <handed|gate> <function> <text> — look at the sheet of a Bash call as a worker does, the first
 # <tries ended> tries killed as a time limit kills them, at the first call of <function> (of handed.py, or of its
-# gate) with <text> among what it is handed; then say what the session is told.
+# gate) with <text> among what it is handed; then say what the session is told. The call is given a minute, so that
+# what the test laid down counts as changed during it however slowly the programs here start.
 looked() {
     keep_start s1
     run python3 -c 'import json, os, signal, sys
@@ -124,7 +125,7 @@ while (held := after_queue.claim(name)) is not None:
     after_worker.finish(name, after_queue.read(after_queue.TAKEN / name), wide=False)
     os.close(held)
 with after_found.telling("s1") as (refused, notes):
-    print("\n".join(refused + notes))' "${GUARD_ROOT}/agent-hooks/claude-code" "$1" "$2" "$3" "$4" <<< "$(ran s1 1000 make)"
+    print("\n".join(refused + notes))' "${GUARD_ROOT}/agent-hooks/claude-code" "$1" "$2" "$3" "$4" <<< "$(ran s1 60000 make)"
 }
 # nested_zip <path> <depth> <text> — a zip that holds <text> in a file <depth> zips deep.
 nested_zip() {
