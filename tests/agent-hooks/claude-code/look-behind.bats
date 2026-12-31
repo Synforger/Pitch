@@ -100,6 +100,12 @@ about_to() {
     passed
 }
 
+# kept_for_look — what the entry guard kept of the call about to run for the look after it. When the call started is
+# kept for the settings watch too, which has its look after a command that only reads as well.
+kept_for_look() {
+    find "${AREA_GUARD_STATE}" -name '*toolu_about*' -not -path '*/settings-started/*'
+}
+
 @test "look-behind: a command that only reads is given no look, and the next that may write is told what was left meanwhile" {
     local command
     began
@@ -110,7 +116,7 @@ about_to() {
     for command in 'ls -la' 'cat a.txt | head -3; git status 2>/dev/null'; do
         about_to "${command}"
         passed
-        [ -z "$(find "${AREA_GUARD_STATE}" -name '*toolu_about*')" ] || { find "${AREA_GUARD_STATE}"; false; }
+        [ -z "$(kept_for_look)" ] || { kept_for_look; false; }
         after toolu_2 Bash "${OUT}" "${command}"
         passed
         [ -z "$(sheets)" ] || { echo "a sheet for: ${command}"; false; }
@@ -119,7 +125,7 @@ about_to() {
     for command in 'ls > b.txt' 'cat a.txt | tee b.txt' 'python3 x.py'; do
         about_to "${command}"
         passed
-        [ -n "$(find "${AREA_GUARD_STATE}" -name '*toolu_about*')" ] || { echo "no record for: ${command}"; false; }
+        [ -n "$(kept_for_look)" ] || { echo "no record for: ${command}"; false; }
         find "${AREA_GUARD_STATE}" -name '*toolu_about*' -delete
     done
     after toolu_3
