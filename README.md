@@ -3810,6 +3810,32 @@ include ~/tools/client/contracts/openings.txt
 `order.py --openings` prints every opening, one per line with its `>` or `>>`,
 for whatever else has to tell a relayed message apart.
 
+#### A message written on the screen of a row
+
+A client may have the operator write on the screen of a row of its Deck (its
+task board), which shows no block of the conversation. It types the words as
+they are and ends them with a line of their own, naming the book and the number
+of the row:
+
+```
+<the operator's words>
+[Deck の行の画面から personal#123]
+```
+
+Such a message is the operator's like any other they typed, and it takes an
+earlier order back, but it orders nothing: they order the send in the
+conversation, where the block is. A message counts as written there when any of
+its lines is that line and nothing else (spaces around it apart), so words
+after it or a paste around it change nothing; a shorter line, or the line with
+other words on it, is no mark. A client that joins the line to the words with a
+space instead of a line break is therefore not seen. An order carried from
+another tab (below) is taken back by such a message written in the receiving
+session after the turn the order opened.
+
+The mark only takes away. Whether a message is the operator's is told from the
+transcript's row first, so a relayed message, a tool's result or a hook's text
+holding the line stays what it was.
+
 #### A message relayed with the operator's answer
 
 The operator may answer in another tab than the one that asks: a tab that is
