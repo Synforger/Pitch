@@ -229,6 +229,21 @@ def python_taken(code: str) -> tuple[str, ...]:
         return ()
 
 
+def python_paths(code: str, file: str | None, picked: list[tuple[ast.Call, ast.expr]]) -> list[str]:
+    """The paths the expressions of `picked` (a call of `code`, and what it is handed) stand for, as the code composes
+    them from what it holds (`..` between parts, an f-string, `__file__`), `~` written out. One only the run tells is
+    left out. `file` is the file the code was read from (`__file__`), None for code written into a command."""
+    if not picked:
+        return []
+    try:
+        reading = _Python(parsed(code), file)
+        found = [os.path.expanduser(value) for call, node in picked for value in reading.values_at(call, node)
+                 if isinstance(value, str) and value not in ("", ".", "..") and not _VARIABLE.search(value)]
+    except (SyntaxError, ValueError, RecursionError):
+        return []
+    return list(dict.fromkeys(found))
+
+
 def unparsed_runs(code: str, strings: list[str], *, python: bool = False) -> list[Run]:
     """The commands in code that is not read as a tree, each run in the folder the code names (`cwd`, `chdir`) where it
     names one. `strings` are those of its strings a shell may be handed. With `python`, the code is Python that does not
@@ -572,9 +587,13 @@ class _Python:
                 target = call.func.value
             else:
                 continue
-            for env, _ in self._environments(self._inside.get(id(call)), 0):
-                yield from (value for value in self._values(target, env)
-                            if isinstance(value, str) and not _VARIABLE.search(value))
+            yield from (value for value in self.values_at(call, target)
+                        if isinstance(value, str) and not _VARIABLE.search(value))
+
+    def values_at(self, call: ast.Call, node: ast.AST) -> Iterator:
+        """What `node`, handed to `call`, may be, for each way the function around the call is called."""
+        for env, _ in self._environments(self._inside.get(id(call)), 0):
+            yield from self._values(node, env)
 
     def _dumped(self, node: ast.AST) -> str:
         """The JSON of a value the code writes out whole, directly or in a name given once."""

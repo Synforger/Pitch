@@ -2086,7 +2086,24 @@ def named_stretches(command: str, cwd: str, depth: int = 0, relative: bool = Tru
         else:
             stretches += [Said(stretch, here, STRING_OF_CODE if whole and source.written_by_command else None)
                           for stretch, whole in literals(source.text, globs=True)]
+    if not depth:       # composed_paths goes down the command's shell lines and code itself
+        # A file as it stood before the call names none by a relative name, as for its strings.
+        stretches += [Said(path, here, None if on_disk else STRING_OF_CODE)
+                      for path, here, on_disk in composed_paths(command, cwd, code_writes.python.read_nodes)]
     return tuple(dict.fromkeys(stretches))
+
+
+def composed_paths(command: str, cwd: str, picks: Callable[[str], list]) -> Iterator[tuple[str, str, bool]]:
+    """(path, folder the code runs in, whether the code is a file as it stood before the call) for what `picks` takes
+    of the Python a command runs, opened as the code composes it (code_git.python_paths)."""
+    written = {source.text for source, _ in ran_scripts_with_arguments(command, cwd) if source.written_by_command}
+    for code, _, here, read_from in python_runs(command, cwd):
+        if not (picked := picks(code)):
+            continue
+        import code_git   # only a call that runs Python
+        own_file = read_from is not None and read_from[1] == code
+        for path in code_git.python_paths(code, str(read_from[0]) if own_file else None, picked):
+            yield path, here, own_file and code not in written
 
 
 def from_folder(name: str, stood: str) -> str:
