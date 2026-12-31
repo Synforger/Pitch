@@ -503,20 +503,20 @@ with replaced_files.reading('echo "a', ["/tmp"]):
 PY
 }
 
-# sends_read <line> — how often the sends of code are read for a call that runs a script of that line.
-sends_read() {
-    local counts
+# readings_of_run <line> — "<writes> <heredocs> <sends>": how often a call that runs a script of that line reads each.
+readings_of_run() {
     script run.sh "$1"
-    counts="$(jq -n --arg c "${TOOL}" \
+    jq -n --arg c "${TOOL}" \
         '{session_id: "s1", tool_name: "Bash", tool_input: {command: "bash run.sh"}, cwd: $c, hook_event_name: "PreToolUse"}' \
-        | python3 "${BATS_TEST_DIRNAME}/_internal/count_readings.py" "${HOOK}")" || return 1
-    echo "${counts##* }"
+        | python3 "${BATS_TEST_DIRNAME}/_internal/count_readings.py" "${HOOK}"
 }
 
-@test "written files: a script whose own place is sure is read with it written out, and not as it stands as well" {
-    local plain placed
-    plain="$(sends_read 'echo /tmp && echo x')" || return 1
-    placed="$(sends_read 'echo "$(dirname "$0")" && echo x')" || return 1
-    [ "${placed}" = "${plain}" ] \
-        || { echo "readings of the sends: ${plain} with no place of its own, ${placed} with one"; return 1; }
+@test "written files: a script whose own place is sure has its sends read twice, its writes once" {
+    local plain placed writes heredocs sends
+    plain="$(readings_of_run 'echo /tmp && echo x')" || return 1
+    placed="$(readings_of_run 'echo "$(dirname "$0")" && echo x')" || return 1
+    read -r writes heredocs sends <<< "${plain}"
+    # one more text read for its sends, and the two heredoc readings that go with a text
+    [ "${placed}" = "${writes} $((heredocs + 2)) $((sends + 1))" ] \
+        || { echo "writes, heredocs, sends: ${plain} with no place of its own, ${placed} with one"; return 1; }
 }
