@@ -1361,3 +1361,251 @@ record_survives_a_failed_run() {
     [ "$status" -eq 1 ] || { echo "${output}"; return 1; }
     [ ! -e "${next}" ]
 }
+
+# --- anon-audit-deep.sh: a read that failed, and a run that did not reach GitHub ---
+
+# failing_git <subcommand> — puts in ${BROKEN} a PATH whose git fails every <subcommand>.
+failing_git() {
+    mkdir -p "${BATS_TEST_TMPDIR}/broken-git"
+    printf '#!/bin/sh\ncase " $* " in *" %s "*) exit 128 ;; esac\nexec "%s" "$@"\n' "$1" "$(command -v git)" \
+        > "${BATS_TEST_TMPDIR}/broken-git/git"
+    chmod +x "${BATS_TEST_TMPDIR}/broken-git/git"
+    BROKEN="${BATS_TEST_TMPDIR}/broken-git:${PATH}"
+}
+
+@test "deep audit: a git read that fails is not clean, whichever source it feeds" {
+    mk_repo synforger
+    export STUB_SENTINEL=""
+    setup_gh_stub
+    git tag v1
+    for read in "log|git history blob" "branch|branch names" "tag|tags"; do
+        failing_git "${read%|*}"
+        PATH="${BROKEN}" audit
+        [ "$status" -eq 1 ] || { echo "${read}: ${output}"; return 1; }
+        [[ "${output}" == *"${read#*|}: not read (git ${read%|*} failed)"* ]] || { echo "${read}: ${output}"; return 1; }
+        [[ "${output}" != *"${read#*|}: clean"* ]] || { echo "${read}: ${output}"; return 1; }
+    done
+}
+
+@test "deep audit: a git read that fails leaves both records of known findings as they were" {
+    mk_repo synforger
+    export STUB_SENTINEL=""
+    setup_gh_stub
+    local record="${BATS_TEST_TMPDIR}/known/repo.known" next="${BATS_TEST_TMPDIR}/known/next.known"
+    audit --record-known "${record}"
+    [ "$status" -eq 0 ] || { echo "${output}"; return 1; }
+    cp "${record}" "${record}.before"
+    leak_in_history new
+    failing_git log
+    PATH="${BROKEN}" audit --record-known "${record}"
+    [ "$status" -eq 1 ]
+    cmp "${record}" "${record}.before" || { echo "replaced by a run that did not read the history"; return 1; }
+    PATH="${BROKEN}" audit --next-known "${next}"
+    [ "$status" -eq 1 ]
+    [ ! -e "${next}" ]
+    audit --known "${record}"
+    [ "$status" -eq 1 ]
+    [[ "${output}" == *"git history blob"* ]]
+}
+
+# clean_and_recorded — the audit of the repository here is clean in every way of running it, and writes its records.
+clean_and_recorded() {
+    local record="${BATS_TEST_TMPDIR}/known/$1.known" next="${BATS_TEST_TMPDIR}/known/$1.next"
+    audit
+    [ "$status" -eq 0 ] || { echo "$1: ${output}"; return 1; }
+    audit --record-known "${record}" --as-of 2030-01-01T00:00:00Z
+    [ "$status" -eq 0 ] || { echo "$1 record: ${output}"; return 1; }
+    [ -s "${record}" ]
+    audit --next-known "${next}"
+    [ "$status" -eq 0 ] || { echo "$1 next: ${output}"; return 1; }
+    [ -s "${next}" ]
+}
+
+@test "deep audit: a repository with no commit, and one with tags on a file and a folder, are clean" {
+    export STUB_SENTINEL=""
+    setup_gh_stub
+    git init -q "${BATS_TEST_TMPDIR}/empty"
+    cd "${BATS_TEST_TMPDIR}/empty" || return 1
+    clean_and_recorded empty
+    mk_repo synforger
+    git tag on-a-file HEAD:seed.txt
+    git tag on-a-folder "HEAD^{tree}"
+    clean_and_recorded tagged
+}
+
+@test "deep audit: a shallow clone is clean" {
+    export STUB_SENTINEL=""
+    setup_gh_stub
+    mk_repo synforger
+    echo more > more.txt && git add more.txt && commit_bypassing_hooks "more"
+    git clone -q --depth 1 "file://$(pwd)" "${BATS_TEST_TMPDIR}/shallow"
+    cd "${BATS_TEST_TMPDIR}/shallow" || return 1
+    [ "$(git rev-parse --is-shallow-repository)" = true ]
+    clean_and_recorded shallow
+}
+
+# unsigned_gh — a gh that is installed and signed in to nothing.
+unsigned_gh() {
+    mkdir -p "${BATS_TEST_TMPDIR}/unsigned"
+    printf '#!/bin/sh\nexit 1\n' > "${BATS_TEST_TMPDIR}/unsigned/gh"
+    chmod +x "${BATS_TEST_TMPDIR}/unsigned/gh"
+    export PATH="${BATS_TEST_TMPDIR}/unsigned:${PATH}"
+}
+
+# without_gh — a PATH that holds every program of this one but gh.
+without_gh() {
+    python3 - "${BATS_TEST_TMPDIR}/no-gh" <<'PY'
+import os, sys
+farm = sys.argv[1]
+os.makedirs(farm, exist_ok=True)
+for folder in os.environ["PATH"].split(os.pathsep):
+    try:
+        names = os.listdir(folder)
+    except OSError:
+        continue
+    for name in names:
+        if name != "gh" and not os.path.lexists(os.path.join(farm, name)):
+            os.symlink(os.path.join(folder, name), os.path.join(farm, name))
+PY
+    printf '%s' "${BATS_TEST_TMPDIR}/no-gh"
+}
+
+@test "deep audit: a run that does not reach GitHub records no known findings, and fails" {
+    mk_repo synforger
+    local record="${BATS_TEST_TMPDIR}/known/repo.known"
+    for gh in setup_gh_stub_api_error unsigned_gh; do
+        "${gh}"
+        audit --record-known "${record}"
+        [ "$status" -eq 1 ] || { echo "${gh}: ${output}"; return 1; }
+        [ ! -e "${record}" ] || { echo "${gh}: recorded"; return 1; }
+        [[ "${output}" == *"a GitHub source was not reached: the known findings were not recorded"* ]] \
+            || { echo "${gh}: ${output}"; return 1; }
+    done
+}
+
+@test "deep audit: with no gh on the machine, and for a repository GitHub does not hold, known findings are recorded" {
+    local record="${BATS_TEST_TMPDIR}/known/repo.known" bare
+    bare="$(without_gh)"
+    mk_repo synforger
+    PATH="${bare}" audit --record-known "${record}"
+    [ "$status" -eq 0 ] || { echo "${output}"; return 1; }
+    [[ "${output}" == *"gh CLI not installed"* ]]
+    [ -s "${record}" ]
+    unsigned_gh
+    mk_repo no-remote
+    audit --record-known "${record}.local"
+    [ "$status" -eq 0 ] || { echo "${output}"; return 1; }
+    [ -s "${record}.local" ]
+}
+
+@test "deep audit: a read for the head of a record that fails records nothing, with no source to count it" {
+    export STUB_SENTINEL=""
+    setup_gh_stub
+    git init -q "${BATS_TEST_TMPDIR}/empty"
+    cd "${BATS_TEST_TMPDIR}/empty" || return 1
+    local record="${BATS_TEST_TMPDIR}/known/empty.known"
+    failing_git for-each-ref
+    PATH="${BROKEN}" audit --record-known "${record}" --as-of 2030-01-01T00:00:00Z
+    [ "$status" -eq 1 ] || { echo "${output}"; return 1; }
+    [[ "${output}" == *"not everything was read (git for-each-ref failed)"* ]] || { echo "${output}"; return 1; }
+    [ ! -e "${record}" ]
+}
+
+# --- anon-audit-deep.sh: which origin is a GitHub repository ---
+
+@test "deep audit: an origin is read as the GitHub repository it names, and as none for another host" {
+    stub_ssh
+    local reader="${GUARD_ROOT}/scanners/words/_internal/audit_repository.py"
+    while IFS='|' read -r url want; do
+        got="$(printf '%s' "${url}" | python3 "${reader}")" || { echo "${url}: failed"; return 1; }
+        [ "${got}" = "${want}" ] || { echo "${url}: '${got}', not '${want}'"; return 1; }
+    done <<'TABLE'
+git@github.com:o/r.git|o/r
+git@github.com:o/my.repo.git|o/my.repo
+git@github.com:o/r.git.git|o/r.git
+ssh://git@github.com/o/repo.git|o/repo
+ssh://git@github.com:22/o/r.git|o/r
+ssh://git@ssh.github.com:443/o/r.git|o/r
+https://github.com/o/repo/|o/repo
+https://www.github.com/o/r|o/r
+https://user:token@GitHub.com/o/r.git|o/r
+http://github.com/o/r|o/r
+git@github-work:o/r.git|o/r
+ssh://git@github-work/o/r.git|o/r
+git@work:o/r.git|o/r
+ssh://git@over443:443/o/r.git|o/r
+work:o/r|o/r
+git@broken:o/r|o/r
+git@gitlab.com:o/r.git|
+ssh://git@gitlab.com/o/r.git|
+https://gitlab.com/o/r.git|
+https://work/o/r.git|
+git://github.com/o/r.git|
+file:///srv/o/r.git|
+/srv/o/r.git|
+../o/r.git|
+git@github.com:o|
+git@github.com:o/r/extra|
+|
+TABLE
+    # with no ssh on the machine a host it would have asked about is still read
+    mkdir -p "${BATS_TEST_TMPDIR}/nothing"
+    got="$(printf 'git@gitlab.com:o/r' | PATH="${BATS_TEST_TMPDIR}/nothing" "$(command -v python3)" "${reader}")"
+    [ "${got}" = "o/r" ] || { echo "no ssh: '${got}'"; return 1; }
+}
+
+@test "deep audit: an alias only git's own ssh command knows is read as GitHub, and a host with a dot is not" {
+    stub_ssh
+    mk_repo synforger
+    local reader="${GUARD_ROOT}/scanners/words/_internal/audit_repository.py"
+    unset GIT_SSH GIT_SSH_COMMAND
+    [ -z "$(printf 'git@elsewhere:o/r.git' | python3 "${reader}")" ]
+    [ "$(printf 'git@elsewhere:o/r.git' | GIT_SSH_COMMAND='ssh -F x' python3 "${reader}")" = "o/r" ]
+    git config core.sshCommand 'ssh -F x'
+    [ "$(printf 'git@elsewhere:o/r.git' | python3 "${reader}")" = "o/r" ]
+    [ -z "$(printf 'git@gitlab.com:o/r.git' | python3 "${reader}")" ]
+}
+
+@test "deep audit: a repository on another host records known findings, whatever gh can reach" {
+    local record="${BATS_TEST_TMPDIR}/known/repo.known" url gh
+    stub_ssh
+    mk_repo synforger
+    for gh in setup_gh_stub_api_error unsigned_gh; do
+        "${gh}"
+        for url in git@gitlab.com:o/r.git https://gitlab.com/o/r.git; do
+            git remote set-url origin "${url}"
+            rm -f "${record}"
+            audit --record-known "${record}"
+            [ "$status" -eq 0 ] || { echo "${gh} ${url}: ${output}"; return 1; }
+            [ -s "${record}" ] || { echo "${gh} ${url}: not recorded"; return 1; }
+        done
+    done
+}
+
+@test "deep audit: a GitHub origin with a dot in its name, over ssh:// or with a closing slash is not passed over" {
+    local record="${BATS_TEST_TMPDIR}/known/repo.known" url
+    stub_ssh
+    mk_repo synforger
+    unsigned_gh
+    for url in git@github.com:o/my.repo.git ssh://git@github.com/o/repo.git https://github.com/o/repo/; do
+        git remote set-url origin "${url}"
+        audit --record-known "${record}"
+        [ "$status" -eq 1 ] || { echo "${url}: ${output}"; return 1; }
+        [ ! -e "${record}" ] || { echo "${url}: recorded"; return 1; }
+    done
+}
+
+@test "deep audit: an origin that could not be read records nothing, and fails" {
+    local record="${BATS_TEST_TMPDIR}/known/repo.known"
+    mk_repo synforger
+    export STUB_SENTINEL=""
+    setup_gh_stub
+    mkdir -p "${BATS_TEST_TMPDIR}/broken-python"
+    printf '#!/bin/sh\ncase " $* " in *audit_repository.py*) exit 1 ;; esac\nexec "%s" "$@"\n' "$(command -v python3)" \
+        > "${BATS_TEST_TMPDIR}/broken-python/python3"
+    chmod +x "${BATS_TEST_TMPDIR}/broken-python/python3"
+    PATH="${BATS_TEST_TMPDIR}/broken-python:${PATH}" audit --record-known "${record}"
+    [ "$status" -eq 1 ] || { echo "${output}"; return 1; }
+    [[ "${output}" == *"reading the origin address failed"* ]] || { echo "${output}"; return 1; }
+    [ ! -e "${record}" ]
+}
