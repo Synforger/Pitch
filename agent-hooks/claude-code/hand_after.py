@@ -395,6 +395,8 @@ class _Found:
         self.moved = moved_at is not None
         self.moment = stat.st_ctime if moved_at is None else moved_at
         self.named, self.handed, self.of_git, self.carried = named, handed, of_git, carried
+        # changed since an earlier look found it and put it off: `moment` stays the one it was found with
+        self.rewritten = False
 
 
 class _Look:
@@ -493,19 +495,21 @@ class _Look:
 
     def _take_up(self, entries: list[list]) -> None:
         """Fill `found` with the files a sheet names, as the look that did not reach them found them; one that is
-        gone is left out."""
-        for path, _, moved_at, named, handed, of_git, carried in entries:
+        gone is left out. Whose a file is goes by the moment it was found with: another session that writes over it
+        while it waits is told by its own look, and takes it from nobody."""
+        for path, _, moved_at, named, handed, of_git, carried, moment in entries:
             with contextlib.suppress(OSError):
-                self.found[Path(path)] = _Found(Path(path).stat(), moved_at=moved_at,
-                                                named=Path(named) if named else None, handed=handed, of_git=of_git,
-                                                carried=carried)
+                found = _Found(Path(path).stat(), moved_at=moved_at, named=Path(named) if named else None,
+                               handed=handed, of_git=of_git, carried=carried)
+                found.rewritten, found.moment = found.moment != moment, moment
+                self.found[Path(path)] = found
 
     def _put_rest(self, noted: dict, later: list[Path], marks: set[str]) -> bool:
         """Keep the files not reached as a sheet that waits behind every other one, in the order they were to be
         looked at; False where it cannot be written."""
         cased = {str(path).casefold() for path in later}
         files = [[str(path), found.changed_ns, found.moment if found.moved else None,
-                  str(found.named) if found.named else None, found.handed, found.of_git, found.carried]
+                  str(found.named) if found.named else None, found.handed, found.of_git, found.carried, found.moment]
                  for path, found in ((path, self.found[path]) for path in later)]
         hand = {**noted, "places": [], "running_on": [], "broad": [], "named": [], "marks": sorted(marks),
                 "there": [path for path in noted["there"] if path in cased],
@@ -790,7 +794,8 @@ class _Look:
                     continue
                 if other:
                     judge.ambiguous.add(path)
-            elif not found.carried and not found.moved:
+            # this one reads the time the file has now, which says nothing of a file written over since it was found
+            elif not found.carried and not found.moved and not found.rewritten:
                 if boundary not in self.during_other:
                     self.during_other[boundary] = self.records.during_other_in(boundary)
                 if self.during_other[boundary](path):

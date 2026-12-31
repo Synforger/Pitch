@@ -668,6 +668,8 @@ assert after_worker._next_sheet(after_queue.key(after_queue.environment())) is N
 # sends_what_waits <command>... — each command, sent while a file of the folder it takes waits with a key in it, has
 # that file looked at first and is told of the key. Few to a test: each makes a look and a judgement of its own.
 sends_what_waits() {
+    # no worker may look while the session is held: the call looks itself once it has waited
+    export GUARD_LOOK_WAIT_S=1
     local command n=0
     for command in "$@"; do
         n=$((n + 1))
@@ -755,7 +757,7 @@ assert os.stat(path).st_size == held.st_size' "${OUT}/spread/f001.md" "${FAKE_KE
 
 @test "look-behind: a commit waits for the files of it that wait, in the guard's check and in git's own hook" {
     hooked
-    export FILES=40
+    export FILES=40 GUARD_LOOK_WAIT_S=1
     read_in "${ACME}/received/notes.md"
     export GUARD_LOOK_SHEET_S=0 MARKS="acme company"
     hold s1
@@ -771,6 +773,7 @@ assert os.stat(path).st_size == held.st_size' "${OUT}/spread/f001.md" "${FAKE_KE
 }
 
 @test "look-behind: a folder of what waits that is moved and then sent is looked at where it went" {
+    export GUARD_LOOK_WAIT_S=1
     mk_key
     waiting_after_one_look toolu_1 "${OUT}/spread"
     began
@@ -785,7 +788,7 @@ assert os.stat(path).st_size == held.st_size' "${OUT}/spread/f001.md" "${FAKE_KE
 @test "look-behind: two sessions with files waiting in one folder are each told of the key" {
     mk_key
     waiting_after_one_look toolu_1 "${OUT}/spread"
-    release
+    # s1 stays held until the other session has written over the files, so what waits of s1 is looked at after that
     hold s2
     SESSION=s2 spread_by toolu_2 "${OUT}/spread"
     release
@@ -830,6 +833,8 @@ after_worker._sweep()' "${GUARD_ROOT}/agent-hooks/claude-code"
 # opens_unnamed <command>|<what names the file in the code>... — each command runs code that sends a file its words do
 # not name, while that file waits with a key in it: all that waits of the session is looked at first.
 opens_unnamed() {
+    # no worker may look while the session is held: the call looks itself once it has waited
+    export GUARD_LOOK_WAIT_S=1
     local form command source n=0
     for form in "$@"; do
         n=$((n + 1))
