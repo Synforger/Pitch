@@ -9,6 +9,12 @@ name reference, redefines a program of the forms or moves where they are found, 
 root may stay unread (`$ROOT/${p%/}`): the path is then somewhere under the root. Which folders may be taken for a
 root is the caller's to say. Nothing here judges a boundary.
 
+A form's value rests on more than the text, and no name is given a root where what it rests on is in doubt: a file
+the text reads with `.` or `source` whose text is not read, `IFS` set for more than one command and a link to a
+place the text does not spell leave the text no root; where a builtin is given the name it sets through a variable,
+a name spelled anywhere besides its assignment and uses is given none; and a script named by a relative path, which
+may move or has CDPATH set before it takes its own place, takes none from it.
+
 A `cd` into a root is followed only where it is sure to move this shell (`enters`): a `cd` that fails leaves the shell
 where it was, and what follows writes there. That is told from where each command stands in the text as written
 (shell_outline), and everything not shown to be so counts as not."""
@@ -18,14 +24,23 @@ from __future__ import annotations
 import functools
 import os
 import re
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Iterator, Sequence
+from typing import NamedTuple
 
-from calls.shell_assignments import DECLARING, SOURCING, steps
+import code_options
+from calls import line as judged_line
+from calls import texts
+from calls.languages import SHELL
+from calls.shell_assignments import DECLARING, MOVING, SOURCING, steps
 from fresh_folders import FRESH_FOLDER_NAME
+from shell_commands import _tokens
 from shell_outline import Command, commands_of
 
 #: What stands for the script's own path in the forms.
 _SELF = r"(?:\$0(?!\d)|\$\{0\}|\$\{BASH_SOURCE(?:\[0\])?\}|\$BASH_SOURCE(?!\w))"
+#: The same by what holds it.
+_OWN_SPELLINGS = {"0": r"(?:\$0(?!\d)|\$\{0\})",
+                  "BASH_SOURCE": r"(?:\$\{BASH_SOURCE(?:\[0\])?\}|\$BASH_SOURCE(?!\w))"}
 #: `$(dirname "$0")`.
 _OWN_FOLDER = rf'\$\(\s*dirname\s+(?:--\s+)?"?{_SELF}"?\s*\)'
 #: `$(cd <folder> && pwd)`, the folder spelled out or taken from the script's own.
@@ -46,7 +61,9 @@ _FORM_PROGRAMS = r"(?:mktemp|cd|pwd|dirname|mkdir|set|exit|trap)"
 #: What makes a form run something else, or sets a name the text does not show.
 REDEFINED = re.compile(
     rf"\b{_FORM_PROGRAMS}\s*\(\s*\)|\bfunction\s+{_FORM_PROGRAMS}\b|\balias\s+{_FORM_PROGRAMS}="
-    r"|(?<![\w$])(?:PATH|TMPDIR|BASH_ARGV0|CDPATH)\+?=|\beval\b|\benable\b|\b(?:declare|local|typeset)[ \t]+-[A-Za-z]*n")
+    r"|(?<![\w$])(?:PATH|TMPDIR|BASH_ARGV0|BASH_ENV|CDPATH)\+?=|\beval\b|\benable\b"
+    r"|\b(?:declare|local|typeset)[ \t]+-[A-Za-z]*n"
+    r"|\bset[ \t]+(?:[^\n;|&]*[ \t])?(?:-[A-Za-z]*P|-o[ \t]+physical)")
 #: What is spelled after a use of a name, up to the end of its word.
 _TAIL = r"((?:\$\{[^}]*\}|[^\s;|&<>()`])*)"
 #: A `$(cd … && pwd)` whatever names its folder: `cd` and `pwd` alone, so a `..` in it is worked out by the shell.
@@ -68,19 +85,49 @@ CD_OPTIONS = frozenset({"-L", "-P", "--"})
 MKDIR_OPTIONS = frozenset({"-p", "-v", "-pv", "-vp", "--parents", "--verbose", "--"})
 #: The options of `mktemp` with which it makes its folder or fails for a reason of the disk alone.
 MKTEMP_FLAGS = re.compile(r"-[dqt]+|--directory|--quiet|--tmpdir=.+")
+#: What splits or globs a path written without quotes: a folder that holds one is no root.
+SPLITS = re.compile(r"[\s*?\[]")
+#: The programs that make a link, and what in a word of one only the run of the line tells.
+LINKING = frozenset({"link", "ln"})
+UNTOLD_LINK = re.compile(r"[`*?\[{]|^~[-+\d]")
+#: The programs that run the program a later word of theirs names.
+RUNNERS = frozenset({"env", "find", "nice", "nohup", "sudo", "timeout", "xargs"})
+#: The builtins that set the names their words hold.
+NAMING = frozenset({"getopts", "let", "mapfile", "printf", "read", "readarray", "unset", "wait"})
+#: The options of `read` and of `mapfile` whose next word is no name.
+VALUED_READ = frozenset({"-d", "-i", "-n", "-N", "-p", "-t", "-u"})
+VALUED_MAPFILE = frozenset({"-C", "-O", "-c", "-d", "-n", "-s", "-u"})
+#: A loop that fills `IFS`.
+LOOPS_IFS = re.compile(r"\bfor[ \t]+IFS\b")
+#: How many files, one sourcing the next, are read: as many as their assignments are (shell_assignments).
+SOURCED_DEEP = 2
+#: What a name may stand in without being handed on: a comment, a bare `export` or `readonly` of it, and a quoted
+#: line that `echo` or `printf` only prints.
+UNHANDED = r"""(?m)^[ \t]*#.*$|\b(?:export|readonly)[ \t]+{name}(?![\w=])|\b(?:echo|printf(?![ \t]+-v))[ \t]+"[^"`\n]*\""""
+
+
+class Ground(NamedTuple):
+    """What the roots of a text rest on beside the text itself."""
+
+    sourced: tuple[str, ...]    # the texts of the files it reads with `.` or `source`
+    named: bool                 # whether a builtin is given a name it sets through a variable
 
 
 class Roots:
     """The roots of one shell text, found as its assignments are read in order (`value`)."""
 
-    def __init__(self, text: str, script: str, own_names: Sequence[str], *,
+    def __init__(self, text: str, script: str, own_names: Sequence[str], relative: bool, *, cwd: str,
                  mktemp: Callable[[str], str | None], may_root: Callable[[str], bool]) -> None:
-        """`script` is the file the text was read from, "" for a command line, and `own_names` what holds its path
-        there (`0`, `BASH_SOURCE`). `mktemp` gives the folder a `$(mktemp -d …)` makes, None where it cannot; with
-        `may_root` the caller says whether a folder may be taken for a root."""
+        """`script` is the file the text was read from, "" for a command line, `own_names` what holds its path
+        there (`0`, `BASH_SOURCE`), `relative` whether the call names it from the folder it stands in, and `cwd`
+        that folder. `mktemp` gives the folder a `$(mktemp -d …)` makes, None where it cannot; with `may_root` the
+        caller says whether a folder may be taken for a root."""
         self._text = text
         self._script = script
         self._own_names = frozenset(own_names)
+        self._relative = relative
+        self._cwd = cwd
+        self._grounds: dict[tuple[str, ...], Ground | None] = {}
         self._mktemp = mktemp
         self._may_root = may_root
         self.bases: set[str] = set()        # the roots given so far
@@ -96,12 +143,21 @@ class Roots:
                 or name not in _eligible(self._text, self._script) or self._climbs(name) \
                 or any(REDEFINED.search(text) or any(found == name for found, _ in _assigned(text)) for text in beside):
             return None
+        if beside not in self._grounds:
+            self._grounds[beside] = self._ground(beside)
+        ground = self._grounds[beside]
+        if ground is None or any(REDEFINED.search(text) or _mentions(name, text) for text in ground.sourced) \
+                or ground.named and not (_written_once(name, self._text) and not any(_mentions(name, text)
+                                                                                   for text in beside)):
+            return None
         if self._under(value):
             return value if self._assigned_where(name, lambda command: command.follows) else None
         root, rest = self._formed(value)
+        own = re.search(_SELF, value) is not None
         if root is None:
             root, rest = _written_out(self._script, value) or (None, "")
-        if root is None or ".." in rest.split("/"):
+            own = True
+        if root is None or ".." in rest.split("/") or SPLITS.search(root) or own and not self._placed(name):
             return None
         if root not in self.bases:
             if not self._assigned_where(name, lambda command: command.sure) or not self._may_root(root):
@@ -148,6 +204,124 @@ class Roots:
         """Whether the text spells a `..` among what `name` may hold: a value given to it, or a loop's words."""
         return any(found == name and ".." in value for found, value in _assigned(self._text)) \
             or re.search(rf"\bfor[ \t]+{name}[ \t]+in\b[^;\n]*\.\.", self._text) is not None
+
+    # --- what a form rests on -----------------------------------------------------------------------------------
+
+    def _placed(self, name: str) -> bool:
+        """Whether the script's own path, as `name` takes its place from it, leads where the call named it: it is
+        named from the root of the disk, or nothing before the assignment may move the shell and no CDPATH sends a
+        `cd` elsewhere."""
+        if not self._relative:
+            return True
+        commands = commands_of(self._text)
+        last = max((at for at, command in enumerate(commands) if name in command.assigned), default=len(commands))
+        return not os.environ.get("CDPATH") and not any(map(_may_move, commands[:last]))
+
+    def _ground(self, beside: Sequence[str]) -> Ground | None:
+        """What the text's roots rest on, or None where what it, a file it sources or a line around it does leaves
+        every root in doubt."""
+        if not self._script:
+            top = {}
+        else:
+            top = {"0": self._script if "0" in self._own_names else "",
+                   "BASH_SOURCE": self._script if "BASH_SOURCE" in self._own_names else ""}
+        sourced = self._sourced(self._text, top, self._relative, moved=False, depth=0)
+        if sourced is not None and self._script and "0" not in self._own_names:     # read into the shell around
+            for line in beside:
+                around = self._sourced(line, {}, False, moved=False, depth=0)
+                sourced = None if around is None else [*sourced, *around]
+                if sourced is None:
+                    break
+        if sourced is None:
+            return None
+        named = False
+        for text in (self._text, *beside, *sourced):
+            if LOOPS_IFS.search(text):
+                return None
+            commands = tuple(_every_command(text))
+            functions = {command.words[0] for command in commands if command.defines}
+            for command in commands:
+                if _sets_ifs(command, functions) or self._links_unread(command, text):
+                    return None
+                named = named or _names_unread(command)
+        return Ground(tuple(sourced), named)
+
+    def _sourced(self, text: str, own: dict[str, str], relative: bool, *, moved: bool,
+                 depth: int, known: str = "") -> list[str] | None:
+        """The texts of the files `text` sources, and those they source, or None where one is not read. `own` is what
+        `$0` and `BASH_SOURCE` hold in the text, `moved` whether the shell may have moved before it runs, and `known`
+        the texts it was sourced from, whose names it has."""
+        found: list[str] = []
+        for command in commands_of(text):
+            words = _run(command)
+            if words[:1] and words[0] in MOVING:
+                moved = True
+            if not words or words[0] not in SOURCING:
+                continue
+            if depth >= SOURCED_DEEP or len(words) < 2:
+                return None
+            elsewhere = relative and (moved or os.environ.get("CDPATH"))     # the script's own path is in doubt
+            name = self._spelled(words[1], known + text, {} if elsewhere else own)
+            if name is None or moved and not os.path.isabs(name):
+                return None
+            path = _searched(name, self._cwd)
+            read = texts.text(path, self._cwd, judged_line.current())
+            if read is None or not _cuts(read):
+                return None
+            inner = self._sourced(read, {**own, "BASH_SOURCE": path}, not os.path.isabs(name),
+                                  moved=moved, depth=depth + 1, known=f"{known}{text}\n")
+            if inner is None:
+                return None
+            found += [read, *inner]
+            moved = moved or any(_run(each)[:1] and _run(each)[0] in MOVING for each in commands_of(read))
+        return found
+
+    def _spelled(self, word: str, text: str, own: dict[str, str], seen: frozenset[str] = frozenset()) -> str | None:
+        """A word with its variables written out, where the text tells each: the script's own path and folder, the
+        home folder, and a name the text assigns once to a folder of a form or to words it spells. None where a part
+        is left that only the run tells."""
+        def variable(found: re.Match[str]) -> str:
+            name = found[1] or found[2]
+            if name == "BASH_SOURCE":
+                return found[0]
+            values = [value for each, value in _assigned(text) if each == name]
+            if not values and name == "HOME":
+                return os.path.expanduser("~")
+            if len(values) != 1 or name in seen or not _written_once(name, text):
+                return found[0]
+            spelled = self._spelled(values[0], text, own, seen | {name})
+            return found[0] if spelled is None else spelled
+
+        word = re.sub(r"\$(?:([A-Za-z_]\w*)|\{([A-Za-z_]\w*)\})", variable, word)
+        if formed := MKTEMP.fullmatch(word):
+            made = self._mktemp(formed["made"])
+            return None if made is None else made + formed["rest"]
+        for held, path in own.items():
+            if path:
+                spelling = _OWN_SPELLINGS[held]
+                folder_of = rf'\$\(\s*dirname\s+(?:--\s+)?"?{spelling}"?\s*\)|\$\{{{held}(?:\[0\])?%/\*\}}'
+                word = re.sub(folder_of, lambda _: os.path.dirname(path), word)
+                word = re.sub(spelling, lambda _: path, word)
+        if formed := FOLDER.fullmatch(word):
+            folder = formed["quoted"] if formed["quoted"] is not None else formed["bare"]
+            return os.path.normpath(folder) if folder.startswith("/") else None
+        word = os.path.expanduser(word) if word.startswith("~/") else word
+        return None if "$" in word or "`" in word or re.match(r"~[-+\d]", word) else word
+
+    def _links_unread(self, command: Command, text: str) -> bool:
+        """Whether a command makes a link from or at a place the text does not spell: a name through it may lead
+        anywhere."""
+        words = _run(command)
+        runs = words[:1] and os.path.basename(words[0]) in RUNNERS
+        at = next((place for place, word in enumerate(words if runs else words[:1])
+                   if os.path.basename(word) in LINKING), None)
+        if at is None:
+            return False
+        operands = [word for word in words[at + 1:] if not word.startswith("-")]
+        own = {held: self._script for held in self._own_names}
+        return not operands or any(os.path.basename(word) == "xargs" for word in words[:at]) \
+            or any(UNTOLD_LINK.search(word.replace("${", "$")) or self._spelled(word, text, own) is None
+                   for word in operands)
 
     # --- moving into a root -------------------------------------------------------------------------------------
 
@@ -245,6 +419,113 @@ class Roots:
                     if named == wanted:
                         return True
         return False
+
+
+def _run(command: Command) -> tuple[str, ...]:
+    """The words of a command past `builtin` and `command`; none for a `command` that only asks."""
+    words = command.words
+    while words[:1] and words[0] in ("builtin", "command"):
+        words = words[1:]
+        while words[:1] and words[0].startswith("-"):
+            if words[0] in ("-v", "-V"):
+                return ()
+            words = words[1:]
+    return words
+
+
+def _may_move(command: Command) -> bool:
+    """Whether a command may move this shell: `cd` and the like, a file sourced, a program a variable names, and a
+    trap that waits for more than the end and moves."""
+    words = _run(command)
+    if command.substituted or not words:
+        return False
+    if words[0] == "trap":
+        return not set(words[2:]) <= AT_THE_END and re.search(r"\b(?:cd|pushd|popd)\b|\$", words[1]) is not None
+    return words[0] in MOVING or words[0] in SOURCING or words[0].startswith("$")
+
+
+def _every_command(text: str) -> Iterator[Command]:
+    """The commands of a text, and those of the code it hands a shell by `-c` or a heredoc."""
+    for command in commands_of(text):
+        yield command
+        words = _run(command)
+        if words and SHELL.fullmatch(os.path.basename(words[0])):
+            for code in code_options.code_words(os.path.basename(words[0]), list(words[1:])):
+                yield from _every_command(code.text)
+    if "<<" in text and _cuts(text):
+        for token in _tokens(text):
+            if token[0] == "heredoc" and token[1][0]:
+                yield from _every_command(str(token[1][0]))
+
+
+def _cuts(text: str) -> bool:
+    """Whether a shell text can be cut into its words."""
+    try:
+        _tokens(text)
+    except ValueError:
+        return False
+    return True
+
+
+def _sets_ifs(command: Command, functions: set[str]) -> bool:
+    """Whether a command changes `IFS` for more than itself: alone or declared, by a builtin that fills it, or ahead
+    of a file sourced or a function, which run with it."""
+    words = _run(command)
+    if "IFS" in command.assigned \
+            or words[:1] and words[0] in NAMING and any(word.partition("=")[0] == "IFS" for word in words[1:]):
+        return True
+    return "IFS" in command.prefixed and bool(words) and (words[0] in SOURCING or words[0] in functions)
+
+
+def _names_unread(command: Command) -> bool:
+    """Whether a builtin is given the name it sets through a variable or a substitution."""
+    words = _run(command)
+    if not words or words[0] not in DECLARING | NAMING:
+        return False
+    program, operands = words[0], words[1:]
+    if program == "printf":
+        names = [operands[1]] if operands[:1] == ("-v",) and len(operands) > 1 else \
+            [word for word in operands[:1] if word.startswith("-v")]
+    elif program == "wait":
+        names = [word for before, word in zip(operands, operands[1:]) if before == "-p"]
+    elif program == "getopts":
+        names = list(operands[1:2])
+    else:
+        valued = {"read": VALUED_READ, "mapfile": VALUED_MAPFILE, "readarray": VALUED_MAPFILE}.get(program, frozenset())
+        names = [word for at, word in enumerate(operands)
+                 if not word.startswith("-") and not (at and _takes_next(operands[at - 1], valued))]
+    return any("$" in base or "`" in base for base in (re.split(r"[=\[]", name)[0] for name in names))
+
+
+def _takes_next(word: str, valued: frozenset[str]) -> bool:
+    """Whether an option word (`-p`, `-rp`) takes the word after it as its value."""
+    return word.startswith("-") and len(word) > 1 and f"-{word[-1]}" in valued
+
+
+def _mentions(name: str, text: str) -> bool:
+    """Whether a text spells `name` other than to use it: a file sourced may then set it or take it away."""
+    return re.search(_naming(name), text) is not None
+
+
+def _naming(name: str) -> str:
+    """Where a text spells `name` other than to use it (`$name`) or as a part of a path (`/T/`)."""
+    return rf"(?:(?<![\w$/.\-])|(?<=-[vp]))(?<!\$\{{){name}(?!\w)"
+
+
+def _written_once(name: str, text: str) -> bool:
+    """Whether `name` stands once in a text other than to use it (UNHANDED aside): nothing but its one assignment may
+    then have given it its value."""
+    spelled = re.sub(UNHANDED.replace("{name}", name), "", text)
+    return len(re.findall(_naming(name), spelled)) == 1
+
+
+def _searched(name: str, cwd: str) -> str:
+    """The file `.` reads for `name`: a bare one is looked for along PATH before the folder the shell stands in."""
+    if "/" not in name:
+        for folder in os.environ.get("PATH", "").split(os.pathsep):
+            if os.path.isfile(found := os.path.join(folder or cwd, name)):
+                return found
+    return os.path.join(cwd, name)
 
 
 def as_one_word(line: str) -> str:

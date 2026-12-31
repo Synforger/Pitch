@@ -23,6 +23,8 @@ setup() {
     DIST="${OUT}/tool/dist"
 }
 
+# refused / passed judge each line from FROM where it is set, else from judged's own folder
+
 # script <name> <line>...: a script of ${DIST}
 script() { local name="$1"; shift; printf '%s\n' "$@" > "${DIST}/${name}"; }
 
@@ -34,7 +36,7 @@ judged() {
 refused() {
     local line
     for line in "$@"; do
-        judged "${line}"
+        judged "${line}" "${FROM:-}"
         denied "area-guard" && ! denied "the guard broke" || { echo "not refused: ${line} :: ${output}"; return 1; }
     done
 }
@@ -42,7 +44,7 @@ refused() {
 passed() {
     local line
     for line in "$@"; do
-        judged "${line}"
+        judged "${line}" "${FROM:-}"
         [ "${status}" -eq 0 ] && ! denied || { echo "refused: ${line} :: ${output}"; return 1; }
     done
 }
@@ -240,4 +242,127 @@ program() { local name="$1"; shift; script "${name}" "$@"; printf 'bash %s' "${D
     mkdir -p "${DIST}/sub"
     script there.sh 'D="$(cd "$(dirname "$0")" && pwd)"' 'cd "$D/sub"' 'rm -rf *'
     passed "bash ${DIST}/there.sh"
+}
+
+@test "a script named by a relative path that may move before it takes its own place is read as before" {
+    mkdir -p "${ACME}/sub/dist"
+    script x.sh "cd ${ACME}/sub" "${ROOT}" 'rm -rf "$D/.tooling"'
+    script cd.sh "cd ${ACME}/sub" "${ROOT}" 'cd "$D" || exit 1' 'rm -rf *'
+    script fn.sh "go() { cd ${ACME}/sub; }" 'go' "${ROOT}" 'rm -rf "$D/.tooling"'
+    script src.sh "cd ${ACME}/sub" 'D="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"' 'cd "$D"' 'rm -rf *'
+    FROM="${OUT}/tool" refused "bash dist/x.sh" "bash dist/cd.sh" "bash dist/fn.sh" ". dist/src.sh"
+    refused "cd ${OUT}/tool && bash dist/cd.sh"
+}
+
+@test "a script that does not move first, or is named from the root of the disk, keeps its own place" {
+    script cd.sh "cd ${ACME}/sub" "${ROOT}" 'cd "$D"' "cp ${OUT}/w.py f"
+    script stay.sh "${ROOT}" "cp ${OUT}/w.py \"\$D/f\""
+    FROM="${OUT}/tool" passed "bash ${DIST}/cd.sh"
+    passed "bash ../../../../out/tool/dist/stay.sh"
+}
+
+@test "a relative script under CDPATH, and a script run through a link, are read as before" {
+    ln -s "${OUT}/tool" "${ACME}/sub/tool"
+    script x.sh "${ROOT}" 'rm -rf "$D/.tooling"'
+    CDPATH="${H}" refused "bash tool/dist/x.sh"
+    script own.sh 'D="$(cd "$(dirname "$0")" && pwd)"' 'rm -rf "$D/.tooling"'
+    ln -s "${DIST}/own.sh" "${ACME}/sub/own.sh"
+    refused "bash ${ACME}/sub/own.sh"
+}
+
+@test "a file sourced whose text is not read leaves no root, ahead of the assignment or after it" {
+    refused "${MADE}; . \"\$UNK/env.sh\"; rm -rf \"\$T/lib\"" \
+        "${MADE}; . <(cat env.sh); rm -rf \"\$T/lib\"" \
+        "${MADE}; source ${OUT}/none.sh; rm -rf \"\$T/lib\"" \
+        ". \"\$UNK/env.sh\"; ${MADE}; rm -rf \"\$T/lib\"" \
+        "${MADE}; command . \"\$1\"; cd \"\$T\"; rm -rf *"
+}
+
+@test "a file sourced that may set the name another way leaves it no root" {
+    printf 'T="$(echo .tooling)"\n' > "${OUT}/set.sh"
+    printf 'read T < x\n' > "${OUT}/read.sh"
+    printf 'unset T\n' > "${OUT}/unset.sh"
+    printf 'IFS=/\n' > "${OUT}/split.sh"
+    printf 'printf -vT .tooling\n' > "${OUT}/print.sh"
+    printf '. "$UNK"\n' > "${OUT}/deep.sh"
+    refused "${MADE}; . ${OUT}/set.sh; rm -rf \"\$T/lib\"" \
+        "${MADE}; . ${OUT}/read.sh; rm -rf \"\$T/lib\"" \
+        "${MADE}; . ${OUT}/unset.sh; rm -rf \"\$T/lib\"" \
+        "${MADE}; . ${OUT}/split.sh; U=\"\$T/.tooling\"; rm -rf \$U" \
+        "${MADE}; . ${OUT}/print.sh; rm -rf \"\$T/lib\"" \
+        "${MADE}; . ${OUT}/deep.sh; rm -rf \"\$T/lib\""
+}
+
+@test "a file sourced that is read and leaves the name alone keeps the root" {
+    printf 'LABEL=one\n' > "${OUT}/env.sh"
+    script lib.sh 'D="$(cd "$(dirname "$0")" && pwd)"' '. "$D/more.sh"' '. "$(dirname "$0")/more.sh"' \
+        "cp ${OUT}/w.py \"\$D/f\""
+    printf 'MORE=two\n' > "${DIST}/more.sh"
+    passed "${MADE}; . ${OUT}/env.sh; cp ${OUT}/w.py \"\$T/f\"" \
+        "bash ${DIST}/lib.sh"
+}
+
+@test "a name a builtin may set through another variable leaves no root" {
+    refused "${MADE}; n=T; read \"\$n\" < x; rm -rf \"\$T/lib\"" \
+        "${MADE}; n=T; printf -v \"\$n\" .tooling; rm -rf \"\$T/lib\"" \
+        "${MADE}; n=T; unset \"\$n\"; rm -rf \"\$T/lib\"" \
+        "${MADE}; n=T; declare \"\$n=.tooling\"; rm -rf \"\$T/lib\""
+    script set.sh 'D="$(cd "$(dirname "$0")" && pwd)"' 'read "$1" < x' "cd ${ACME}/sub" 'rm -rf "$D/.tooling"'
+    refused "bash ${DIST}/set.sh D"
+}
+
+@test "IFS set for more than one command leaves no root" {
+    printf 'rm -rf $T/.tooling\n' > "${OUT}/rm.sh"
+    refused "${MADE}; IFS=/; U=\"\$T/.tooling\"; rm -rf \$U" \
+        "${MADE}; IFS=/; cd \$T; rm -rf *" \
+        "${MADE}; export IFS=/; U=\"\$T/.tooling\"; rm -rf \$U" \
+        "${MADE}; IFS=/ . ${OUT}/rm.sh" \
+        "${MADE}; read IFS < x; U=\"\$T/.tooling\"; rm -rf \$U" \
+        "set -P; ${MADE}; rm -rf \"\$T/lib\""
+    passed "${MADE}; while IFS= read -r x; do echo \"\$x\"; done < ${OUT}/w.py; cp ${OUT}/w.py \"\$T/f\""
+}
+
+@test "a root with a space in it, which splits where it is not quoted, is no root" {
+    mkdir -p "${H}/a b"
+    TMPDIR="${H}/a b" refused "${MADE}; rm -rf \$T/.tooling"
+}
+
+@test "a folder of the stack named by its place is not read from the root moved into" {
+    refused "${MADE}; pushd .; cd \"\$T\"; cd ~1; rm -rf *" \
+        "${MADE}; pushd .; cd \"\$T\"; rm -rf ~1/*" \
+        "${MADE}; pushd .; cd \"\$T\"; cd ~+1; rm -rf *" \
+        "${MADE}; pushd .; cd \"\$T\"; pushd +1; rm -rf *"
+}
+
+@test "a link whose target the line does not spell leaves no root" {
+    refused "${MADE}; ln -s \"\$PWD\" \"\$T/z\"; cd \"\$T\"; cp ${OUT}/w.py z/f" \
+        "${MADE}; ln -s \"\$(pwd)\" \"\$T/z\"; cp ${OUT}/w.py \"\$T/z/f\"" \
+        "${MADE}; ln -s \"\$ORIG\" \"\$T/z\"; cp ${OUT}/w.py \"\$T/z/f\"" \
+        "${MADE}; cd \"\$T\"; ln -s \"\$ORIG\" z; cp ${OUT}/w.py \"\$T/z/f\"" \
+        "${MADE}; bash -c \"ln -s \\\"\$PWD\\\" \$T/z\"; cp ${OUT}/w.py \"\$T/z/f\""
+    passed "${MADE}; ln -s ${OUT}/w.py \"\$T/z\"; cp ${OUT}/w.py \"\$T/f\"" \
+        "${MADE}; mkdir \"\$T/a\"; ln -s \"\$T/a\" \"\$T/b\"; cp ${OUT}/w.py \"\$T/b/f\""
+}
+
+@test "a name filled again after its one assignment does not tell which file is sourced" {
+    printf 'LABEL=one\n' > "${OUT}/env.sh"
+    refused "${MADE}; E=${OUT}/env.sh; read E < x; . \"\$E\"; rm -rf \"\$T/lib\""
+}
+
+@test "a prompt, an index and a name no other word of the script spells leave a root" {
+    script ask.sh "${ROOT}" 'read -rp "$1" answer' 'unset "seen[$answer]"' 'printf -v "$2" x' "cp ${OUT}/w.py \"\$D/f\""
+    passed "bash ${DIST}/ask.sh"
+}
+
+@test "a file sourced from a file sourced is named with the names of the script" {
+    printf 'MORE=two\n' > "${DIST}/more.sh"
+    printf '. "$HERE/more.sh"\n' > "${DIST}/mid.sh"
+    script top.sh 'HERE="$(cd "$(dirname "$0")" && pwd)"' '. "$HERE/mid.sh"' "cp ${OUT}/w.py \"\$HERE/f\""
+    passed "bash ${DIST}/top.sh"
+}
+
+@test "ln as a word of another command is no link, and one run by another command is" {
+    refused "${MADE}; env ln -s \"\$PWD\" \"\$T/z\"; cp ${OUT}/w.py \"\$T/z/f\"" \
+        "${MADE}; echo \"\$PWD\" | xargs -I{} ln -s {} \"\$T/z\"; cp ${OUT}/w.py \"\$T/z/f\""
+    passed "${MADE}; echo ln \"\$UNK\"; cp ${OUT}/w.py \"\$T/f\""
 }

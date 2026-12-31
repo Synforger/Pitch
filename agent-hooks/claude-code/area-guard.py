@@ -3063,7 +3063,7 @@ def named_with_folders(command: str, cwd: str, depth: int = 0, *, deployed_code:
                        distribution_code: bool = True, fresh_temporary: bool = False, printed_paths: bool = True,
                        outer: tuple[str, ...] = (), operands: bool = True, put: bool = False,
                        certain: bool = False, led_by: tuple[tuple[str, str], ...] = (),
-                       script: tuple[str, tuple[str, ...]] = ("", ()),
+                       script: tuple[str, tuple[str, ...], bool] = ("", (), False),
                        ) -> tuple[tuple[Path, ...], tuple[Path, ...], tuple[FolderOrder, ...]]:
     """(paths a Bash command names as a place it writes, paths it names as removed, the orders that
     replace, empty or fill a folder: see FolderOrder).
@@ -3179,7 +3179,7 @@ def _names_read(command: str, cwd: str, depth: int, *, deployed_code: bool, dist
                 fresh_temporary: bool, printed_paths: bool, reached: Reached | None,
                 outer: tuple[str, ...] = (), operands: bool = True, put: bool = False,
                 certain: bool = False, led_by: tuple[tuple[str, str], ...] = (),
-                script: tuple[str, tuple[str, ...]] = ("", ()),
+                script: tuple[str, tuple[str, ...], bool] = ("", (), False),
                 ) -> tuple[tuple[Path, ...], tuple[Path, ...], tuple[FolderOrder, ...]]:
     """What named_with_folders gives, and with `reached` also what the command reaches that those paths do not say,
     put into it (named_with_links). Not cached: the two callers are."""
@@ -3206,7 +3206,7 @@ def _names_read(command: str, cwd: str, depth: int, *, deployed_code: bool, dist
     unread_names: list[tuple[str, str]] = []   # (the name as written, the folder it is read from) of Reached.may_take
     kept_places: list[list[Path]] = []  # kept_roots, read once and only when a value has a literal head
     handed: set[tuple[str, str, str, bool]] = set()
-    command_roots = script_roots.Roots(command, *script, mktemp=fresh_folder,
+    command_roots = script_roots.Roots(command, *script, cwd=cwd, mktemp=fresh_folder,
                                        may_root=lambda folder: may_be_root(folder, kept_places))
     rooted_names: set[str] = set()      # the names command_roots gave a value
 
@@ -3248,7 +3248,7 @@ def _names_read(command: str, cwd: str, depth: int, *, deployed_code: bool, dist
         return {name for name in rooted_names if command_roots.relies(values.get(name, ""))
                 and not (fresh_temporary and FRESH_FOLDER_NAME in values[name])}
 
-    def inner_names(code: str, base: str, script: tuple[str, tuple[str, ...]] = ("", ())) -> tuple:
+    def inner_names(code: str, base: str, script: tuple[str, tuple[str, ...], bool] = ("", (), False)) -> tuple:
         """The names of a command line the code hands to a shell, one level down."""
         if reached is None:
             return named_with_folders(code, base, depth + 1, deployed_code=deployed_code,
@@ -3261,7 +3261,7 @@ def _names_read(command: str, cwd: str, depth: int, *, deployed_code: bool, dist
                            script=script)
 
     def run(tool: str, code: str, base: str, *, from_file: bool = False, look_in: str | None = None,
-            script: tuple[str, tuple[str, ...]] = ("", ())) -> None:
+            script: tuple[str, tuple[str, ...], bool] = ("", (), False)) -> None:
         """Code handed to a program that runs it. Code read from a file (`python3 fix.py`) is a
         program the command only starts: a relative path in it is a file of the command's folder
         only where it reaches a call known to write it (`open(name, "w")`); handed to a call the
@@ -3412,8 +3412,8 @@ def _names_read(command: str, cwd: str, depth: int, *, deployed_code: bool, dist
             if tool in ("cd", "pushd"):     # a sourced file may have named another folder
                 standing.stand_beside([other for word in words[1:]
                                        for other in held.sourced_fillings(word, filled)], start)
-                if spells_unread(moving):
-                    standing.here = plain.here      # where it goes is not told: a root says nothing of it
+            if spells_unread(moving) or tool != "cd" and any(map(STACK_PLACE.fullmatch, moving)):
+                standing.here = plain.here          # where it goes is not told: a root says nothing of it
             return True
         stands = standing.of_call(leading, line)
         hands = stdin is not None or bool(code_options.code_words(tool, args))
@@ -5002,8 +5002,10 @@ def _recursive_reads_once(command: str, cwd: str, depth: int, listings: bool,
     return tuple(found)
 
 
-#: A word that holds a part the line does not spell, or names the folder the shell stood in before (`~-`).
-UNREAD_LED = re.compile(r"[$`]|^~[-+]")
+#: A word that holds a part the line does not spell, or names a folder the shell stood in before (`~-`, `~1`).
+UNREAD_LED = re.compile(r"[$`]|^~[-+\d]")
+#: A folder of the stack named by its place (`pushd +1`).
+STACK_PLACE = re.compile(r"[-+]\d+")
 
 
 def spells_unread(words: Sequence[str]) -> bool:
@@ -6268,23 +6270,26 @@ def may_be_root(folder: str, cache: list[list[Path]]) -> bool:
     return not lies_in(where, kept) or (agents is not None and lies_in(where, [real(agents)]))
 
 
-def script_place(tool: str, call: Sequence[str], source: calls.Source, here: str) -> tuple[str, tuple[str, ...]]:
-    """(the file of a shell script a call runs, what holds its path inside it): `BASH_SOURCE` alone for a file the
-    shell reads into itself, `$0` too for a file the call names to run, and neither for code a shell is fed. A shell
-    that has no `BASH_SOURCE` gives `$0` alone."""
+def script_place(tool: str, call: Sequence[str], source: calls.Source,
+                 here: str) -> tuple[str, tuple[str, ...], bool]:
+    """(the file of a shell script a call runs, what holds its path inside it, whether the call names it from the
+    folder it stands in): `BASH_SOURCE` alone for a file the shell reads into itself, `$0` too for a file the call
+    names to run, and neither for code a shell is fed. A shell that has no `BASH_SOURCE` gives `$0` alone."""
     if source.file is None:
-        return "", ()
+        return "", (), False
     script = str(source.file)
     first = source.text.partition("\n")[0]
     bashlike = not re.search(r"(?:zsh|dash|ksh)\b", f"{tool} {first}" if first.startswith("#!") else tool)
+    naming = [word for word in map(os.path.expanduser, call)
+              if os.path.normpath(os.path.join(here, word)) == os.path.normpath(script)]
     if tool in SOURCING:
         names = ["BASH_SOURCE"]
-    elif any(os.path.normpath(os.path.join(here, os.path.expanduser(word))) == os.path.normpath(script)
-             for word in call):
+    elif naming:
         names = ["0", "BASH_SOURCE"]
     else:
-        return "", ()
-    return script, tuple(name for name in names if bashlike or name == "0")
+        return "", (), False
+    relative = not naming or not all(map(os.path.isabs, naming))
+    return script, tuple(name for name in names if bashlike or name == "0"), relative
 
 
 def linked_from(folder: Path) -> list[Path]:

@@ -1428,6 +1428,18 @@ step earlier, before each tool call, from the same `areas.txt`:
   lies below the folder (or a link in it leads to one), or the folder lies in an area and is not inside the
   agents' folders. These folders say where a write lands; which files a call runs is read as before.
 
+  What a form gives rests on more than the text (`shell_outline.py` tells where each command stands), so no
+  name is given a root where one of these is so: a script named by a relative path takes its own place where a
+  command before may move the shell (`cd`, `pushd`, `popd`, `.`, `source`, a program a variable names) or
+  CDPATH is set; a file the text reads with `.` or `source` is not read (one named by a word only the run
+  tells, one that is not there, a third file in a chain), or spells the name other than to use it; `IFS` is set
+  alone, declared, filled by a builtin, or ahead of a `.` or a function; a link is made from or to a place the
+  text does not spell; a builtin is given the name it sets through a variable, and the text spells the name
+  besides its assignment; the text runs `set -P` or sets `BASH_ENV`; or the folder holds a space or a glob
+  character. Not seen: a link that `tar`, `git clone`, `cp -P`, `mv` or a program's own code puts under a
+  root, a link made by a script the line runs, and `BASH_ENV` or an exported function already in the
+  environment.
+
   A `cd` into such a folder moves the reading only where it is sure to move the shell, since one that fails
   leaves the shell where it was. It stands, as every `cd` of the text to a variable must, outside every
   function and compound but `( )`, not after `&&`, `||`, `!` or `time`, not in a pipe or the background, with
@@ -1438,7 +1450,8 @@ step earlier, before each tool call, from the same `areas.txt`:
   program and `set -e` stands before the `cd`, outside every compound, with nothing that could turn it off
   (a line typed and a file sourced may run where the shell ignores it); or `|| exit` stands right after it.
   Where a root was moved into, a command with a part the line does not spell, or one that hands code on, is
-  read from where the line would stand without the move as well, and so is a `cd` to such a part.
+  read from where the line would stand without the move as well, and so is a `cd` to such a part; a folder of
+  the stack named by its place (`~1`, `pushd +1`) is such a part.
 
   A shell's `-c` string, and a heredoc fed to a
   shell (straight, or through a `( )` or `{ }` group or `tee`; what the shell fills in standing as written), is

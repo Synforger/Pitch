@@ -39,6 +39,12 @@ class Command(NamedTuple):
     substituted: bool           # inside a `$( )` or `<( )`
     ended: str                  # the operator after it, "" for the last
     defines: bool = False       # `words` names a function the text defines
+    prefixed: tuple[str, ...] = ()      # the names it assigns for itself alone (`IFS=/ . f`)
+
+
+def _names(words: list[str]) -> tuple[str, ...]:
+    """The names the assignments among `words` give a value."""
+    return tuple(word.partition("=")[0].rstrip("+") for word in words if ASSIGNMENT.fullmatch(word))
 
 
 @functools.lru_cache(maxsize=None)
@@ -65,13 +71,14 @@ def commands_of(text: str) -> tuple[Command, ...]:
                 program += 1
             run = words[program:]
             given = words if not run else run[1:] if run[0] in DECLARING else []
-            assigned = tuple(word.partition("=")[0].rstrip("+") for word in given if ASSIGNMENT.fullmatch(word))
+            assigned = _names(given)
+            prefixed = _names(words[:program]) if run and run[0] not in DECLARING else ()
             waiting = any(kind in WAITING or held for kind, held, _ in compounds)
             follows = not (waits or piped or waiting or ended in APART)
             grouped = any(kind != "(" for kind, _, _ in compounds)
             level = sum(kind == "(" for kind, _, _ in compounds)
             found.append(Command(tuple(run), assigned, writes, redirected, grouped, follows,
-                                 follows and not negated and not grouped, level, False, ended))
+                                 follows and not negated and not grouped, level, False, ended, prefixed=prefixed))
         words, writes, redirected, negated, header = [], False, False, False, False
 
     def behind(first: int) -> None:
