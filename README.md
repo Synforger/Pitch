@@ -1035,6 +1035,7 @@ the current folder's remote — never the folder the command was typed in:
 | private, cloned on this machine | where that clone lives |
 | private with no local clone, visibility unknown, or not determinable (a gist, `gh repo create`) | outside every area (fail-closed) |
 | not on GitHub (a local path, another host) | where the sending repository lives |
+| on GitHub or not, or which repository, cannot be told (ssh does not say what a host is, a GitHub path of more than one repository) | outside every area (fail-closed), unless it is a root `areas.txt` declares on another machine |
 
 One creation is read by its owner instead: `area-guard.py` reads a private repository being created
 (`gh repo create <owner>/<name> --private`, or `gh api -X POST orgs/<owner>/repos`, read as `gh-shim/_internal/created_repository.py`
@@ -3307,7 +3308,9 @@ session read (`scanners/destinations/send-scan.py`, which any other entry point 
   ```
 
   The first `repo:` line that fits the repository decides, the machine's lines
-  before an area's own. Two checks hold it: area-guard.py, which reads the
+  before an area's own. Where some line says `order` and the repository a push
+  goes to cannot be told, the push is held as if its line said so; a place known
+  not to be on GitHub (a folder, another host) is not. Two checks hold it: area-guard.py, which reads the
   command line before it runs (see below), and the pre-push hook, which sees what
   the command line did not show.
 
@@ -4500,9 +4503,10 @@ contract:
   a whole organisation green forever. Pinned in `tests/scanners/words/scanners.bats`.
 - **The GitHub-side sources are asked for an `origin` that names a repository on
   GitHub**: over https, `github.com` or `www.github.com`; over ssh, `github.com`,
-  a `github-<alias>`, or a host that `ssh -G` resolves to `github.com` or
-  `ssh.github.com` (one ssh cannot be asked about counts as GitHub, and so does an
-  alias it does not know where `core.sshCommand` is set). An `origin`
+  a `github-<alias>`, or a host that `ssh -G <user>@<host>` resolves to `github.com` or
+  `ssh.github.com` (a dot that closes the host's name is dropped; one ssh cannot be asked about counts as GitHub, and so does an
+  alias it does not know where `core.sshCommand` or `GIT_SSH_COMMAND` is set, if its name has no dot or is
+  `github.com-<name>`). An `origin`
   on any other host has none of them to read. This is wider than what lets a
   repository's own hooks run, which takes no other ssh name than
   `github-<alias>`.

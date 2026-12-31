@@ -75,6 +75,30 @@ setup_words() {
     seed_visibility someone-else/fixture-repo private
 }
 
+# stub_ssh — an ssh that answers `-G -- [<user>@]<host>` from the list here, so that no setting of this machine is
+# read. `byuser` and `github.byuser` are GitHub for the user git alone. What it is asked is a line of ${SSH_ASKED}.
+stub_ssh() {
+    mkdir -p "${BATS_TEST_TMPDIR}/stub-ssh"
+    export SSH_ASKED="${BATS_TEST_TMPDIR}/ssh-asked"
+    : > "${SSH_ASKED}"
+    cat > "${BATS_TEST_TMPDIR}/stub-ssh/ssh" <<'STUB'
+#!/bin/sh
+[ "$1" = "-G" ] && [ "$2" = "--" ] || exit 2
+echo "$3" >> "${SSH_ASKED}"
+host="${3##*@}"
+case "$3" in git@byuser|git@github.byuser) host=work ;; esac
+case "${host}" in
+    work) echo "hostname github.com" ;;
+    over443) echo "hostname ssh.github.com" ;;
+    work.) echo "hostname github.com." ;;
+    broken) exit 255 ;;
+    *) echo "hostname ${host}" ;;
+esac
+STUB
+    chmod +x "${BATS_TEST_TMPDIR}/stub-ssh/ssh"
+    export PATH="${BATS_TEST_TMPDIR}/stub-ssh:${PATH}"
+}
+
 # seed_visibility <owner/repo> <public|private> — answer the corpus scan's
 # visibility question for one repo without asking GitHub.
 seed_visibility() {
