@@ -943,7 +943,12 @@ goes on with the tables on disk when it is not done. Only one process at a
 time walks or writes the fingerprints; the rest use what is already on disk
 rather than wait or walk beside it, and every file is written whole (a
 temporary file, then renamed into place) so a reader never opens a half-written
-one. A document that could not be read is listed by `--status`, with why —
+one. A scan that cannot have the lock reads the documents changed since the last
+look itself and judges with them as well, writing no table; past `MAX_DELTA` of
+them, or past the time it has, it says so and judges with the tables as they are;
+it says so too where one of those documents cannot be read, and judges with the
+others.
+A document that could not be read is listed by `--status`, with why —
 timed out, its extractor is not installed, or its exit code — and `--summary`
 / `doctor.sh` show the same grouped by why, without naming any of them.
 
@@ -1346,6 +1351,13 @@ step earlier, before each tool call, from the same `areas.txt`:
   agent compacting its context; they are only ever added, also by calls that run
   at the same time, and a read that passed while the guard could not judge
   (*A guard that cannot judge*) is counted before the session's next call.
+  Beside the marks lie files the checks keep for each conversation. `bootstrap-machine.sh`, after a new version
+  is in place, removes two kinds of them once they were not written for 14 days: how far the editor's lines of
+  the record were read (`.ide`; read from the start again) and the session's work folder (`.work`; written again
+  by its next call). The marks stay however old, and so do the files without which a returning conversation would
+  be judged more loosely: when its calls ran and where they looked (`.calls`, `.seen`), since when a look is
+  due (`.hand`, `.area`, `.handed`) and which blocks of an order are spent (`.orders`). A sweep that fails says
+  so and stops nothing.
 - A marked session may write a file inside a git repository, commit there,
   push or send through `gh`, when the place is one it may carry its marks to
   (a folder no repository holds is judged by a wider line, below):
@@ -1946,8 +1958,11 @@ step earlier, before each tool call, from the same `areas.txt`:
   A git that runs in the clone, wherever it is told to run (`-C`, `--git-dir`, `--work-tree`, `GIT_DIR`,
   `GIT_WORK_TREE`, `cd`), is judged from closed tables of subcommands: a subcommand in none of them (an
   alias, `fast-import`, one git adds later) is refused, since the guard does not know what it changes, and so
-  is any but a reading one given a setting for the call (`-c`, `--config-env`), which may change where it
-  writes. A `git archive` reads: to standard output, or into a file that `-o` names outside the clone, spelled out
+  is any but a reading one given a setting for the call (`-c`, `--config-env`, or a `GIT_CONFIG_*` variable the
+  line sets, `GIT_CONFIG_NOSYSTEM` aside), which may change where it writes or name a program it runs. A merge
+  driver that the settings of the repository or of the operator already name runs under `merge-tree` as it does
+  under a merge: the guard lets no session write the clone's settings.
+  A `git archive` reads: to standard output, or into a file that `-o` names outside the clone, spelled out
   (`--exec` is refused). It is refused when it changes what the guard runs from or what the deployment reads: the working
   tree, the index or HEAD (`checkout`, `switch`, `restore`, `reset`, `merge`, `pull`, `rebase`, `commit`,
   `add`, `clean`, `stash` that writes, `apply`, `bisect`, …), what every worktree shares (`replace`,
@@ -1963,7 +1978,9 @@ step earlier, before each tool call, from the same `areas.txt`:
   clone or a worktree of it (a path, a `file://` URL, or a remote whose URL is one) is refused whatever ref it
   writes. Every other ref is made and removed (`branch <name>`, `branch -D <merged branch>`,
   `tag <name> <commit>`, `tag -d`, `update-ref` on another ref, `fetch origin pull/5/head:refs/remotes/pr/5`),
-  and `push`, `worktree add -b` / `remove`, `gc`, `prune`, `repack`, `notes`, `reflog` and `maintenance run`
+  and `push`, `worktree add -b` / `remove`, `gc`, `prune`, `repack`, `notes`, `reflog`, `maintenance run` and
+  `merge-tree` (it adds at most objects; one given a strategy option, `-X`, which may run a filter of the
+  repository's settings, is refused)
   pass, as do the shape `guard-update.sh` takes (a fetch, `checkout [-q] -B develop origin/develop`, a
   fast-forward or reset to `origin/develop`) and every read (`status`, `log`, `diff`, `show`, `rev-parse`,
   `ls-files`, `ls-remote`, `for-each-ref`, `config --get`, `config get`, `config list`, `branch --list`).
