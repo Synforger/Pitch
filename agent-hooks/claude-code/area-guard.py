@@ -132,7 +132,7 @@ import unicodedata
 import urllib.parse
 from collections.abc import Callable, Iterable, Iterator, Sequence
 from pathlib import Path
-from typing import NamedTuple
+from typing import NamedTuple, TypeVar
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "_common"))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -892,9 +892,20 @@ def inside(path: Path, name: str, areas) -> bool:
     return any(n == name and len(r.parts) > cut for n, r in held)
 
 
-#: While `main` judges a call: the repository git named for each folder asked about, None for a folder in none.
-#: Empty otherwise, and then git is asked every time, as a folder may become a repository between two askings.
-ROOTS: list[dict[Path, Path | None]] = []
+Answer = TypeVar("Answer")
+
+#: While `main` judges a call: what was asked of git and of the scans about a place (asked_once), kept for the rest
+#: of the call. Empty otherwise, and then each is asked every time, as the answer may change between two askings.
+ANSWERS: list[dict[tuple[str, Path], object]] = []
+
+
+def asked_once(about: str, place: Path, ask: Callable[[], Answer]) -> Answer:
+    """What `ask` answers about `place`, asked once in the judging of a call for each `about`."""
+    if not ANSWERS:
+        return ask()
+    if (about, place) not in ANSWERS[-1]:
+        ANSWERS[-1][about, place] = ask()
+    return ANSWERS[-1][about, place]
 
 
 def repo_root(path: Path) -> Path | None:
@@ -903,15 +914,15 @@ def repo_root(path: Path) -> Path | None:
     d = path if path_checks.kind(path) == path_checks.FOLDER else path.parent
     while path_checks.kind(d) is None and d != d.parent:
         d = d.parent
-    if ROOTS and d in ROOTS[-1]:
-        return ROOTS[-1][d]
+    return asked_once("repository", d, lambda: _toplevel(d))
+
+
+def _toplevel(folder: Path) -> Path | None:
+    """The repository git says `folder` lies in, None for none."""
     import subprocess   # loaded where it is used, here and below: most calls ask git nothing
-    r = subprocess.run(["git", "-C", str(d), "rev-parse", "--show-toplevel"],
+    r = subprocess.run(["git", "-C", str(folder), "rev-parse", "--show-toplevel"],
                        capture_output=True, text=True)
-    root = real(r.stdout.strip()) if r.returncode == 0 else None
-    if ROOTS:
-        ROOTS[-1][d] = root
-    return root
+    return real(r.stdout.strip()) if r.returncode == 0 else None
 
 
 #: A variable set to a folder mktemp makes, at the head of a command: `T="$(mktemp -d)"`.
@@ -7633,7 +7644,8 @@ def publishes_outside(place: Path, areas) -> bool:
     root = repo_root(place)
     if root is None or area_as_written(place, areas) is not None:
         return False
-    return any(url and destination(root, ["--dest", url])[0] is None for url in push_urls(root, None))
+    return asked_once("publishes", root, lambda: any(
+        url and destination(root, ["--dest", url])[0] is None for url in push_urls(root, None)))
 
 
 def held_by_copies_line(target: Path) -> bool:
@@ -9748,15 +9760,15 @@ def judged_without_cdpath_too(judge: Callable[[], int]) -> Callable[[], int]:
     return both
 
 
-def forgetting_roots(judge: Callable[[], int]) -> Callable[[], int]:
-    """`judge`, with what it kept of the repositories (ROOTS) dropped as it returns: the call it judged may make
-    one."""
+def forgetting_answers(judge: Callable[[], int]) -> Callable[[], int]:
+    """`judge`, with what it kept of its askings (ANSWERS) dropped as it returns: the call it judged may change
+    them, as one that makes a repository does."""
     @functools.wraps(judge)
     def forgetting() -> int:
         try:
             return judge()
         finally:
-            ROOTS.clear()
+            ANSWERS.clear()
     return forgetting
 
 
@@ -9775,7 +9787,7 @@ def refusing_unjudged(judge: Callable[[], int]) -> Callable[[], int]:
 @noting_start
 @judged_without_cdpath_too
 @refusing_unjudged
-@forgetting_roots
+@forgetting_answers
 def main() -> int:
     if len(sys.argv) > 1:
         try:
@@ -9791,7 +9803,7 @@ def main() -> int:
     event = json.load(sys.stdin)
     if OFF.exists():
         return 0
-    ROOTS.append({})
+    ANSWERS.append({})
     JUDGED.append(event)
     tool, args, cwd = event.get("tool_name", ""), event.get("tool_input", {}), event.get("cwd", os.getcwd())
     session = event.get("session_id", "unknown")
