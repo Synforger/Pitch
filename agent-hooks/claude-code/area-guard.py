@@ -174,6 +174,7 @@ import new_repositories  # noqa: E402
 import path_checks  # noqa: E402
 from calls import Call, shell_assignments  # noqa: E402
 from calls.function_calls import defined_names, with_calls_filled  # noqa: E402
+from calls import program_runs  # noqa: E402
 from calls.shell_assignments import HeldValues  # noqa: E402
 from calls.substituted_scripts import with_scripts_piped  # noqa: E402
 from programs import registry  # noqa: E402
@@ -1605,19 +1606,20 @@ ANSI_C_OPENING = "$'"
 
 
 def piped_code(steps: list[Step]) -> list[Step]:
-    """The steps, where an `echo` or a `printf` pipes words to an interpreter that takes its code from standard
-    input (no file, `-c` or `-e` of its own), with those words as its here-string: they are its code."""
-    for at in range(1, len(steps)):
-        words, redirects, here, ended_by = steps[at]
-        if here is not None or not (text := echoed(steps[at - 1])):
-            continue
-        rest = program_words(words)[0]
-        if not rest or calls.language_of(rest[0]) is None \
-                or not all(word.startswith("-") or word == "run" for word in rest[1:]):
-            continue
-        if os.path.basename(steps[at - 1][0][0]) == "printf" and "%" in text[0]:
-            text = text[1:]
-        steps[at] = (words, redirects, " ".join(text), ended_by)
+    """The steps, where an interpreter takes its code from standard input and the line spells what reaches it
+    there (HeldValues.input_of), with those lines as its here-string: they are its code."""
+    held = HeldValues(steps)
+    for at, (words, redirects, here, ended_by) in enumerate(steps):
+        held.begin(at)
+        rest = program_words(words)[0] if words else []
+        if here is None and rest and calls.language_of(rest[0]) is not None:
+            if ("<", "<(") in redirects:        # the words of a `<( … )` stand on the command it feeds
+                rest = list(itertools.takewhile(lambda word: os.path.basename(word) not in ECHOES, rest))
+            found = program_runs.run_of(list(rest), ".", None)
+            if found is not None and found[1] == program_runs.STDIN and (lines := held.input_of(at)):
+                steps[at] = (words, redirects, "\n".join(lines), ended_by)
+        held.read(at)
+        held.end(at)
     return steps
 
 
