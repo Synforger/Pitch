@@ -10119,15 +10119,32 @@ def writes_by_words(words: list[str], writes: bool, fed: bool) -> bool:
     return not writes or (program in WRITES_NAMED and not fed)
 
 
+def cds_followed(commands: list[list[str]], ends: list[str], tokens: list[tuple]) -> bool:
+    """Whether each `cd` of a line surely moves the shell that runs what follows it: the `cd`s lead the line, each as
+    `cd <folder>` ended by `&&`, `;` or a line break (`ends`, one for each command), the list they begin is not sent
+    to the background, and no parenthesis stands on the line. Any other may run in another shell, or not at all."""
+    moves = [at for at, words in enumerate(commands) if words[0] == "cd"]
+    if not moves:
+        return True
+    if moves != list(range(len(moves))) or ("control", "(") in tokens or ("control", ")") in tokens \
+            or next((end for end in ends if end in (";", "&")), ";") == "&":
+        return False
+    for at in moves:
+        if len(commands[at]) != 2 or commands[at][1].startswith("-") or ends[at] not in ("&&", ";") \
+                or os.environ.get("CDPATH") and not commands[at][1].startswith(("/", ".")):
+            return False
+    return True
+
+
 def commands_told(command: str) -> list[list[str]] | None:
     """The words of each command of a line, or None where the line may write or hand on a file no word of it names:
-    the shell fills part of it in as it runs, or a command of it is not one writes_by_words knows. A line that
-    cannot be read counts."""
+    the shell fills part of it in as it runs, a command of it is not one writes_by_words knows, or a `cd` of it may
+    not move the shell that runs what follows (cds_followed). A line that cannot be read counts."""
     try:
         tokens = shell_tokens(command)
     except ValueError:
         return None
-    commands, words, writes, fed, redirect = [], [], False, False, ""
+    commands, ends, words, writes, fed, redirect = [], [], [], False, False, ""
     for token in (*tokens, ("break",)):
         kind = token[0]
         if kind == "inner":
@@ -10150,10 +10167,11 @@ def commands_told(command: str) -> list[list[str]] | None:
             if not words or not writes_by_words(words, writes, fed):
                 return None
             commands.append(words)
+            ends.append(token[1] if kind == "control" else ";")
             words, writes, fed = [], False, kind == "control" and token[1] in ("|", "|&")
         elif kind == "control":     # a line break after a `|` leaves what follows fed
             fed = token[1] in ("|", "|&")
-    return commands
+    return commands if cds_followed(commands, ends, tokens) else None
 
 
 def carried_by_name(command: str, cwd: str) -> list[Path] | None:
@@ -10205,8 +10223,15 @@ def earlier_looks_refusal(tool: str, args: dict, cwd: str, areas, marks: set[str
             return None
         return carried_by_name(command, cwd)
 
+    def clear(files: list[Path], sheets: list[dict], deadline: float) -> bool:
+        import carried_check   # loaded where it is used: only a send of files with a look of its own waiting asks
+        command = args.get("command", "")
+        return carried_check.passes(files, session, sheets, cwd=cwd, deadline=deadline,
+                                    told=lambda: (commands_told(command), named(command, cwd)[0]),
+                                    marks=lambda: marks | set(load_state(session)["areas"]))
+
     return after_settle.before(session, reading=tool in READS, takes_out=sends, places=places, carried=carried,
-                               marks=marks)
+                               marks=marks, clear=clear)
 
 
 def left_file_refusal(tool: str, args: dict, cwd: str, places: list[Path], marks: set[str],

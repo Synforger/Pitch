@@ -3660,10 +3660,23 @@ A call that takes something out only by a commit or by `tabs` commands (`send`, 
 `deck`) waits for less, where its words tell every file it may carry: only the looks that may list one of those files,
 and none where it carries no file, as for a `tabs deck log` whose words are written on the line. A `tabs` line is told
 only where every command of it writes what its words tell: `tabs`, a program that only reads, `git add` and `git
-commit`, with a file written by a redirection only from `cat`, `echo`, `printf`, `head` or `tail` that no pipe feeds. A
+commit`, with a file written by a redirection only from `cat`, `echo`, `printf`, `head` or `tail` that no pipe feeds,
+and with a `cd` only where it surely moves the shell that runs what follows: the `cd`s lead the line as
+`cd <folder>` followed by `&&`, `;` or a line break, no parenthesis stands on the line, and the list they begin is
+not sent to the background. A
 line that runs a program (`python3`, `make`, a script, `bash -c`), one the shell fills part of in (a variable, a
 substitution, a pattern), one that sends a file neither there nor written by it, or that names a folder, waits as any
 send does.
+
+A send of files does not wait for the looks of its own session where those files are held for nothing
+(`carried_check.py`). Before the call runs they are checked by the checks a look makes (the place, words of the lists,
+copies of documents, keys), with the areas each waiting call had read and with those read by now. Where all of them pass
+to the end, the call goes: the sheets stay, and what their looks find in other files is told after it rather than
+before. It waits as above where a file is held for something, where the check does not end in 4 s, where the line writes
+a file or runs `git`, where a `tabs` command of it is not `send`, `report` or `new`, where a file is not named by its own
+path (a link, a folder), is listed as left outside or lies in a folder of what is handed to people, where the call of a
+sheet ran with other `GUARD_` variables, and where the file changes while it is checked. A file written between this
+check and the send, as between the send check and the send, is left to the look at the call that wrote it.
 
 A commit is not always to be told from the words of a call (`make`, a script that is run), so `pre-commit` waits,
 however the commit was started (`left_outside.py --before-commit`): for the looks, of any session that had read an

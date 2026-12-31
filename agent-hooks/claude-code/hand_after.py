@@ -210,6 +210,21 @@ def note(event: dict, session: str, *, ended: float | None = None) -> dict | Non
     return _Look(event, session).note(time.time() if ended is None else ended)
 
 
+def finds_nothing(files: list[Path], session: str, marks: set[str], deadline: float) -> bool:
+    """Whether the checks of a look, made now for a session that has read `marks`, hold none of `files` for anything
+    and reach the end of each before `deadline`. A file the session may not read, and one in a folder of what is
+    handed to people, is never said to be clean here: a look asks more of those."""
+    guard = _guard()
+    areas = guard.load_areas()
+    judge = _Judge(guard, areas, _Look({}, session)._marks(guard, areas, marks), session)
+    if any(holds(root, path) for root in judge.unreadable for path in files) \
+            or any(guard.handoff_of(path) is not None for path in files):
+        return False
+    judge.read_git(files)
+    found, left = judge.findings(files, deadline)
+    return not (found or left or judge.unchecked or judge.too_large)
+
+
 def look(noted: dict, event: dict, session: str, marks: Iterable[str],
          *, deadline: float = math.inf) -> tuple[list[str], list[str], int]:
     """(what the agent has to act on, notes, how many files were put off) about what a call left on the machine: a
