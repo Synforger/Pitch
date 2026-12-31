@@ -1286,9 +1286,11 @@ step earlier, before each tool call, from the same `areas.txt`:
   `$d` / `${d}` (`read d`, `((d++))`), runs code the words do not show (`eval`, a function the line defines) or
   leaves a round early (`opened_loops.py`). What a command names to read, and what
   it walks, is judged with the values the line holds written out too (`d=a; cat "$d/../x"`, the name `read` takes
-  from an `echo`, an element of an array, what `xargs` takes from an `echo`). A value set ahead of `.`, `source`
-  or `eval` is still that value after it: what they set is not read. A path that Python code composes
-  (`Path(d) / ".."`) is read only where the code walks it. A folder that
+  from an `echo`, an element of an array, what `xargs` takes from an `echo`). Code handed to a shell or an
+  interpreter (`bash -c`, `eval`, a heredoc) is read with those values written out too, and Python that composes a
+  path from `os.environ` or `os.getenv` with them. A value the line does not spell (`$(…)`, an argument) fills
+  nothing. A value set ahead of `.`, `source` or `eval` is still that value after it: what they set is not read. A
+  path that Python code composes (`Path(d) / ".."`) is read only where the code walks it. A folder that
   `grep --exclude-dir` keeps out of the walk is not read, and the word `--exclude-dir`,
   `--exclude` or `--include` takes is no folder or pattern of the call, in a word of its own
   as after `=`.
@@ -1742,8 +1744,12 @@ step earlier, before each tool call, from the same `areas.txt`:
   The three are also held by where a command's paths lead, not only by how it spells them: a
   link to the folder of marks, to the switch or to the folder of the installed hooks, and a name
   relative to the folder the command stands in (its working folder, a `cd`, `env -C`), written,
-  copied over or removed, count as the full path does. A link a command makes and then goes
-  through in the same line is not followed. The marks are held in the files of code the line runs too (a file
+  copied over or removed, count as the full path does. A name that goes through a link the line
+  made before it (`ln -s <target> zz && echo x >> zz`; `ln`, `cp -s`, `cp -l`) is judged also as
+  where the link leads, for what is written or removed and for the words a file of code is handed,
+  here as for the areas (`line_links.py`); what is done to the link itself (`rm zz`, `mv zz yy`)
+  is not. A link that Python code makes, and a `git` pointed through a link (`git -C zz …`), are
+  not followed. The marks are held in the files of code the line runs too (a file
   of Python that removes or writes one; reading or naming one passes), but for the guard's own deployed programs.
   A change of mode, flags or owner (`chmod`, `chflags`, `chown`, `chgrp`, typed, run by `find -exec`, `fd -x` or
   `xargs`, or written in a shell script the line runs) is refused on what the agent may not write, on the
