@@ -721,8 +721,9 @@ class _Look:
     def look(self, noted: dict, session_marks: set[str]) -> tuple[list[str], list[str]]:
         """Gather the changed files, judge them, tell."""
         if (collected := self._collect(noted, session_marks)) is None:
+            self._keep_rests()
             area_marks.keep_unlooked(self.session, CARRIED, [])
-            return [], [], 0
+            return [], ["hand-after: " + "\n".join(lines)] if (lines := self._let_go_lines()) else [], 0
         judge, files, removed = collected
         listed = not left_outside.empty()
         for path in files:
@@ -734,6 +735,7 @@ class _Look:
         if lines := [line for path, moment in removed if (line := self._removed_line(judge, path, moment))]:
             told.append(_paragraph(REMOVED_HEAD, lines))
         later = left | self.put_off
+        self._keep_rests()
         area_marks.keep_unlooked(self.session, CARRIED, [(path, self.found[path].changed_ns) for path in self.found
                                                          if path in later])
         return told, self._notes(judge), len(later) if time.monotonic() >= self.deadline else 0
@@ -761,10 +763,6 @@ class _Look:
         self.spelled = [(Path(folder), deep) for folder, deep in noted.get("spelled", ())]
         self._gather(places)
         removed = self._removed(noted)
-        rests, let_go = walk_rests.within_bounds(walk_rests.merged(self.rests))
-        self.going_on = {rest.folder for rest in rests}
-        self.let_go = let_go
-        after_found.once_kept(functools.partial(walk_rests.save, self.session, rests))
         if not self.found and not self.cut_folders and not removed:
             return None
         guard = _guard()
@@ -772,6 +770,18 @@ class _Look:
         judge = _Judge(guard, areas, self._marks(guard, areas, set(noted["marks"]) | session_marks), self.session)
         judge.ended = self.until
         return judge, self._kept(judge), removed
+
+    def _keep_rests(self) -> None:
+        """Keep what the walks of this look left, once what it found is kept: a look ended half way walks it again."""
+        rests, self.let_go = walk_rests.within_bounds(walk_rests.merged(self.rests))
+        self.going_on = {rest.folder for rest in rests}
+        after_found.once_kept(functools.partial(walk_rests.save, self.session, rests))
+
+    def _let_go_lines(self) -> list[str]:
+        """What is said of the walks that are not gone on with for being too much to keep; said each time, as it is
+        what was not looked at and will not be."""
+        return [f"too much is left to look at under {folder}, so it is let go; files changed there may not have been "
+                f"seen." for folder in self.let_go]
 
     def _note_of_the_left(self, marks: set[str], ended: float) -> dict | None:
         """What `look` takes of a call nothing is looked at for, where an earlier look left something: it goes on
@@ -1185,9 +1195,7 @@ class _Look:
                 after = "the rest of it is looked at after later calls" if str(folder) in self.going_on \
                     else "files changed there may not have been seen"
                 parts.append(f"looking for what changed under {folder} was cut off; {after}.")
-        # said each time: it is what was not looked at and will not be
-        parts += [f"too much is left to look at under {folder}, so it is let go; files changed there may not have "
-                  f"been seen." for folder in self.let_go]
+        parts += self._let_go_lines()
         if judge.unchecked:
             parts += [f"{what} could not be checked" for what in sorted(judge.unchecked)
                       if _new_to_tell(self.session, Path(what), {what}, keep=True)]
