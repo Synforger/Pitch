@@ -1,6 +1,6 @@
 """A worker that makes the looks after calls which wait (after_queue.py), apart from the tabs that made the calls.
 
-Started by after_queue.ensure_worker, in a session of its own and at a low priority. It loads what a look takes once
+Started by after_queue.ensure_worker, in a session of its own. It loads what a look takes once
 (area-guard.py among it), then looks at one sheet at a time, each in a child it forks, so that what a look reads of
 the settings and the word tables is not kept for the next. It ends once no sheet has waited for IDLE_S, or when the
 guard's code changed. `look` is also what after_settle.py runs where a call cannot wait any longer.
@@ -23,7 +23,6 @@ import after_queue  # noqa: E402
 
 IDLE_S = float(os.environ.get("GUARD_LOOK_IDLE_S", "10"))
 STEP_S = 0.1
-NICE = 10
 #: How long one sheet's look goes on before it puts off the files it has not reached, and when its child is ended
 #: where one step does not come back.
 LOOK_LIMIT_S = float(os.environ.get("GUARD_LOOK_LIMIT_S", "50"))
@@ -257,10 +256,6 @@ def main() -> int:
     key, stamp = after_queue.key(after_queue.environment()), _code_stamp()
     if (held := after_queue.slot(key)) is None:
         return 0
-    try:
-        os.nice(NICE)
-    except OSError:
-        pass
     try:
         _preload()
         _sweep()
