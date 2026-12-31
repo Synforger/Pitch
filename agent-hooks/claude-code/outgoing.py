@@ -250,6 +250,9 @@ LOOPBACK = {"localhost", "127.0.0.1", "::1", "0.0.0.0"}
 # the command runs, except in a credential (`-u`, an `Authorization:` header), which the service
 # takes and keeps nowhere.
 CREDENTIAL_HEADER = "authorization:"
+# The options that give a header, each with the headers a value the shell fills in may stand in: the sender's sign-in.
+HEADER_OPTIONS = {"-H": (CREDENTIAL_HEADER,), "--header": (CREDENTIAL_HEADER,),
+                  "--proxy-header": (CREDENTIAL_HEADER, "proxy-authorization:")}
 # curl options that read more options (a body, headers, the URL) from a file.
 SENDING_METHODS = {"POST", "PUT", "PATCH", "DELETE"}
 # Words of a shell command that end one command and start the next.
@@ -1427,7 +1430,7 @@ def curl_sends(command: str, cwd: str | CommandFolder, send_scan: Path, fed: Inp
             elif tool == "curl" and flag in registry.words_of("curl", "sends", "sent_options") and value is not None:
                 if flag == "--url":
                     urls.append(value)
-                from_file = (flag in ("-H", "--header") and value.startswith("@")) or \
+                from_file = (flag in HEADER_OPTIONS and value.startswith("@")) or \
                     (flag in ("-b", "--cookie") and "=" not in value)
                 if from_file and globs(value):
                     unknown = EXPANDED_NAME
@@ -1440,7 +1443,7 @@ def curl_sends(command: str, cwd: str | CommandFolder, send_scan: Path, fed: Inp
                 elif from_file:
                     unknown = "headers read from the standard input"
                 elif expands(value) and flag not in registry.words_of("curl", "sends", "credential_options") and \
-                        not value.strip().lower().startswith(CREDENTIAL_HEADER):
+                        not value.strip().lower().startswith(HEADER_OPTIONS.get(flag, (CREDENTIAL_HEADER,))):
                     unknown = "a substitution or a variable"
             elif tool == "curl" and w in registry.words_of("curl", "sends", "patterns_off_options"):
                 patterns_off = True

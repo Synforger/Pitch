@@ -1037,7 +1037,7 @@ path in the repository for a commit or a push. A line without a reason lets noth
 Not looked through, or not found:
 
 - What stays on this machine: `local:` (the loopback host), a `curl --unix-socket` and `tmux:`.
-- Headers, the user and cookies of a `curl` (`-H`, `-u`, `-b`), in the command or in a file of credential
+- Headers, the user and cookies of a `curl` (`-H`, `--proxy-header`, `-u`, `-b`), in the command or in a file of credential
   headers: they sign the sender in. A key put in a header of another name, or in a cookie, goes out
   unseen. The file `-b` or `-H @file` names is left unlooked only where that option reads it: the same
   file sent as a body (`-b f -d @f`), by that call or another one of the command, is looked through.
