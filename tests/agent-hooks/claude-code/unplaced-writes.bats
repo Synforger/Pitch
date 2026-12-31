@@ -160,3 +160,20 @@ passed() { [ "${status}" -eq 0 ] && [ -z "${output}" ]; }
         "sed -E '/\\w \\w+/{s/a/b/;d}' ${OWN}/memo.md" \
         "sed '/how to w it/{p;q}' ${OWN}/memo.md"
 }
+
+# `mktemp` makes a file or a folder where its template, `-p` or TMPDIR says: a write there.
+@test "unplaced writes: what mktemp makes in another area is another area" {
+    # the passing lines first: a line that names another area leaves its mark on the session
+    printf '{"areas": ["client"], "tabs": {}}\n' > "${H}/state/s2.json"
+    run_line "mktemp -u ${OTHER}/x.XXXX" s2       # only a name is printed
+    passed || { echo "refused: mktemp -u: ${output}"; return 1; }
+    pass_each \
+        "d=\$(mktemp -d ${OWN}/sub/x.XXXX); echo x > \"\$d/f\"" \
+        'd=$(mktemp -d); echo x > "$d/f"' \
+        'f=$(mktemp); echo x > "$f"'
+    refused_each \
+        "mktemp -d ${OTHER}/x.XXXX" \
+        "d=\"\$(mktemp -d ${OTHER}/x.XXXX)\"; echo x > \"\$d/f\"" \
+        "f=\$(mktemp ${OTHER}/x.XXXX)" \
+        "d=\$(TMPDIR=${OTHER} mktemp -d)"
+}
