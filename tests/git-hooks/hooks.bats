@@ -341,6 +341,7 @@ in_agent_folder() {
 }
 
 @test "pre-push: direct push to develop on a remote without pull requests is allowed" {
+    stub_ssh
     mk_repo synforger
     base="$(git rev-parse HEAD)"
     echo "more" > more.txt && git add more.txt && commit_bypassing_hooks "feat: clean"
@@ -357,6 +358,21 @@ in_agent_folder() {
     run_pre_push_to "github-work:org/repo.git" "refs/heads/develop ${head} refs/heads/develop ${base}"
     [ "$status" -eq 1 ]
     [[ "$output" == *"refused"* ]]
+}
+
+@test "pre-push: direct push to develop by an ssh alias of github.com, or to a host ssh does not answer for, is refused" {
+    stub_ssh
+    unset GIT_SSH_COMMAND GIT_SSH
+    mk_repo synforger
+    base="$(git rev-parse HEAD)"
+    echo "more" > more.txt && git add more.txt && commit_bypassing_hooks "feat: clean"
+    head="$(git rev-parse HEAD)"
+    local url
+    for url in git@work:org/repo.git git@broken:org/repo.git; do
+        run_pre_push_to "${url}" "refs/heads/develop ${head} refs/heads/develop ${base}"
+        [ "$status" -eq 1 ] && [[ "$output" == *"direct push to refs/heads/develop refused"* ]] \
+            || { echo "${url}: ${status} ${output}"; return 1; }
+    done
 }
 
 @test "pre-push: direct push to develop is refused when only the destination is the org's" {
