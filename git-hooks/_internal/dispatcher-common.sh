@@ -88,8 +88,19 @@ dispatcher::in_agent_folder() {
 }
 
 dispatcher::detect_repo_kind() {
-    local scope
-    scope="$(git config --get guard.scope 2>/dev/null || true)"
+    # The three settings that decide are asked of one git: the last value of each, as `--get` gives it, and
+    # empty for one written with no value.
+    local scope="" exempt_prefix="" url="" entry value
+    while IFS= read -r -d '' entry; do
+        value=""
+        [ "${entry}" = "${entry%%$'\n'*}" ] || value="${entry#*$'\n'}"
+        case "${entry%%$'\n'*}" in
+            guard.scope) scope="${value}" ;;
+            guard.exemptprefix) exempt_prefix="${value}" ;;
+            remote.origin.url) url="${value}" ;;
+        esac
+    done < <(git config -z --get-regexp '^(guard\.(scope|exemptprefix)|remote\.origin\.url)$' 2>/dev/null || true)
+
     if [ "${scope}" = "enforced" ]; then
         echo "enforced"
         return 0
@@ -106,8 +117,6 @@ dispatcher::detect_repo_kind() {
     # Path-prefix opt-out. Reads the working tree root and matches it
     # against `guard.exemptPrefix`; a leading `~` is expanded to $HOME so
     # the config value can stay portable across machines.
-    local exempt_prefix
-    exempt_prefix="$(git config --get guard.exemptPrefix 2>/dev/null || true)"
     if [ -n "${exempt_prefix}" ]; then
         exempt_prefix="${exempt_prefix/#\~/${HOME}}"
         local top
@@ -129,9 +138,6 @@ dispatcher::detect_repo_kind() {
         echo "corpus"
         return 0
     fi
-
-    local url
-    url="$(git config --get remote.origin.url 2>/dev/null || true)"
 
     if [ -z "${url}" ]; then
         echo "no-remote"
