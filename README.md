@@ -4208,8 +4208,8 @@ contract:
   a whole organisation green forever. Pinned in `tests/scanners/words/scanners.bats`.
 - **The GitHub-side sources are asked for an `origin` that names a repository on
   GitHub**: over https, `github.com` or `www.github.com`; over ssh, `github.com`,
-  a `github-<alias>`, or a host that `ssh -G` resolves to `github.com` or
-  `ssh.github.com` (one ssh cannot be asked about counts as GitHub, and so does an
+  a `github-<alias>`, or a host that `ssh -G <user>@<host>` resolves to `github.com` or
+  `ssh.github.com` (a dot that closes the host's name is dropped; one ssh cannot be asked about counts as GitHub, and so does an
   alias it does not know where `core.sshCommand` is set). An `origin`
   on any other host has none of them to read. This is wider than what lets a
   repository's own hooks run, which takes no other ssh name than

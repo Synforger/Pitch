@@ -23,7 +23,7 @@ import remote_address  # noqa: E402
 def main() -> int:
     address = remote_address.read(sys.stdin.read().strip())
     if address is not None and address.owner and address.repository \
-            and github_host.on_github(address.scheme, address.host) is not False:
+            and github_host.on_github(address.scheme, address.host, user=address.user) is not False:
         print(f"{address.owner}/{address.repository}")
     return 0
 

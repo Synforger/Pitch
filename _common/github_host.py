@@ -10,9 +10,11 @@ GitHub is
 
     https, http   github.com, www.github.com
     ssh           (`ssh://`, `host:path`) on github.com, on `github-<alias>`, or on a host that
-                  `ssh -G <host>` resolves to github.com or ssh.github.com
+                  `ssh -G <user>@<host>` resolves to github.com or ssh.github.com
 
-It cannot be told where ssh does not say (no ssh, or it fails), and for an alias `ssh -G` does not know
+ssh is asked with the user of the address, as git connects: an entry may hold for one user alone (`Match user`).
+A dot that closes a host's name is dropped. It cannot be told where ssh does not say (no ssh, or it fails), for a
+user written with other characters than names have, which is not handed to ssh, and for an alias `ssh -G` does not know
 where git is set to connect by an ssh command of its own (`core.sshCommand`), which may read other
 settings (`ssh -F FILE`).
 
@@ -23,6 +25,7 @@ from __future__ import annotations
 
 import functools
 import os
+import re
 
 import remote_address
 
@@ -31,14 +34,18 @@ WEB_HOSTS = (remote_address.GITHUB_HOST, "www.github.com")
 SSH_SCHEMES = ("ssh", "scp", "git+ssh", "ssh+git")
 SSH_HOSTNAMES = (remote_address.GITHUB_HOST, "ssh.github.com")
 SSH_ANSWER_TIMEOUT_S = 10
+# A user ssh is asked with. Its settings may write the name into a command of the shell (`Match exec "... %r"`).
+USER_NAME = re.compile(r"[\w.+-]+", re.ASCII)
 
 
 @functools.lru_cache(maxsize=None)
-def ssh_hostname(host: str) -> str | None:
-    """The machine ssh connects to for `host`, lower-cased, or None when ssh does not say."""
+def ssh_hostname(host: str, user: str = "") -> str | None:
+    """The machine ssh connects to for `user` at `host`, lower-cased, or None when ssh does not say."""
+    if user and not USER_NAME.fullmatch(user):
+        return None
     import subprocess
     try:
-        asked = subprocess.run(["ssh", "-G", "--", host], stdin=subprocess.DEVNULL, capture_output=True,
+        asked = subprocess.run(["ssh", "-G", "--", f"{user}@{host}" if user else host], stdin=subprocess.DEVNULL, capture_output=True,
                                text=True, errors="replace", timeout=SSH_ANSWER_TIMEOUT_S)
     except (OSError, subprocess.TimeoutExpired):
         return None
@@ -47,7 +54,7 @@ def ssh_hostname(host: str) -> str | None:
     for line in asked.stdout.splitlines():
         key, _, value = line.partition(" ")
         if key == "hostname":
-            return value.strip().lower()
+            return value.strip().lower().removesuffix(".")
     return None
 
 
@@ -62,9 +69,10 @@ def has_own_ssh_command(folder: str | None) -> bool:
     return bool(asked.stdout.strip())
 
 
-def on_github(scheme: str, host: str, folder: str | None = None) -> bool | None:
-    """Whether an address of this scheme and host, used from `folder`, goes to GitHub; None when it cannot be told."""
-    name = host.lower()
+def on_github(scheme: str, host: str, folder: str | None = None, *, user: str = "") -> bool | None:
+    """Whether an address of this scheme, user and host, used from `folder`, goes to GitHub; None when it cannot be
+    told."""
+    name = host.lower().removesuffix(".")
     if scheme in WEB_SCHEMES:
         return name in WEB_HOSTS
     if scheme not in SSH_SCHEMES or not name:
@@ -72,7 +80,7 @@ def on_github(scheme: str, host: str, folder: str | None = None) -> bool | None:
     if name == remote_address.GITHUB_HOST or remote_address.GITHUB_ALIAS_HOST.fullmatch(name):
         return True
     # As written: the Host entries of an ssh configuration tell upper case from lower.
-    hostname = ssh_hostname(host)
+    hostname = ssh_hostname(host, user)
     if hostname is None:
         return None
     if hostname in SSH_HOSTNAMES:

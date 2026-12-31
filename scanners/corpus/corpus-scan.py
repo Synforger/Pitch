@@ -3008,8 +3008,8 @@ def github_reading(url: str, folder: Path | None = None) -> tuple[bool | None, s
     written = re.sub(r"\.git(/?)$", r".git\1", url, flags=re.I)
     if (parts := remote_address.split(written)) is None:
         return None, None
-    scheme, host, _ = parts
-    answer = github_host.on_github(scheme, host, str(folder) if folder else None)
+    scheme, user, host, _ = parts
+    answer = github_host.on_github(scheme, host, str(folder) if folder else None, user=user)
     if not answer:
         return answer, None
     address = remote_address.read(written)

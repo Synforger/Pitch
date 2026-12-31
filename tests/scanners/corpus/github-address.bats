@@ -44,8 +44,8 @@ print(eval(sys.argv[2]))' "${CORPUS}" "$1"
     [ "$output" = "acme/alias acme/alias-again acme/named acme/over443 acme/plain acme/port acme/www" ] \
         || { echo "$output"; return 1; }
     # an alias is asked about once however many remotes use it; github.com and github-<alias> are not asked about
-    [ "$(grep -cx work "${SSH_ASKED}")" -eq 1 ]
-    ! grep -qx -e github.com -e github-work "${SSH_ASKED}"
+    [ "$(grep -cx git@work "${SSH_ASKED}")" -eq 1 ]
+    ! grep -q -e '@github.com$' -e '@github-work$' "${SSH_ASKED}"
 }
 
 # ordered <url> <order|""> — what --force-order prints for a push to url.
@@ -59,11 +59,16 @@ ordered() {
     local url
     for url in ssh://git@github.com:22/acme/tool.git ssh://git@ssh.github.com:443/acme/tool.git \
         git@work:acme/tool.git https://www.github.com/acme/tool git@github.com:acme/tool.GIT \
-        git+ssh://git@github.com/acme/tool.git; do
+        git+ssh://git@github.com/acme/tool.git git@github.byuser:acme/tool.git ssh://git@byuser/acme/tool.git \
+        git@github.com.:acme/tool.git https://github.com./acme/tool git@work.:acme/tool.git; do
         ordered "${url}" order || return 1
     done
+    # an entry of ssh for the user git is no entry for another one
+    ordered other@github.byuser:acme/tool.git "" || return 1
     # the repository cannot be told: ssh does not answer, the path is not one repository, there is no address
-    for url in git@broken:acme/tool.git git@github.com:team/acme/tool.git "" "ext::ssh git@github.com acme/tool"; do
+    # a user ssh is not asked with, since its settings may hand the name to a shell (`Match exec "... %r"`)
+    for url in git@broken:acme/tool.git git@github.com:team/acme/tool.git "" "ext::ssh git@github.com acme/tool" \
+        '$(touch${IFS}x)@gitlab.com:acme/tool.git'; do
         ordered "${url}" order || return 1
     done
     # told, and not ordered: this machine's forms, a folder of this machine, another host
@@ -110,7 +115,8 @@ lives() {
     printf 'repo:acme/* company\n' > "${GUARD_CONFIG_DIR}/destinations.txt"
     local url
     for url in git@github.com:acme/tool.git ssh://git@github.com:22/acme/tool.git \
-        ssh://git@ssh.github.com:443/acme/tool.git git@work:acme/tool.git https://www.github.com/acme/tool; do
+        ssh://git@ssh.github.com:443/acme/tool.git git@work:acme/tool.git https://www.github.com/acme/tool \
+        git@github.byuser:acme/tool.git git@github.com.:acme/tool.git; do
         lives "${url}" "${WORK}" || return 1
     done
     # not on GitHub: where the sending repository lives

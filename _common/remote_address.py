@@ -1,4 +1,4 @@
-"""The scheme, host, owner and repository a git remote address names.
+"""The scheme, user, host, owner and repository a git remote address names.
 
 Read by the trust of a repository's own hooks (git-hooks/_internal/hook_trust.py), by the deep audit's
 GitHub sources (scanners/words/_internal/audit_repository.py) and by the private-document scan
@@ -22,18 +22,19 @@ _UNREADABLE_CHARACTERS = re.compile(r"[\s\\\x00-\x1f\x7f]")
 
 
 # scheme: the lower-cased scheme of a URL, or "scp" for `host:path`. host: as written, without the user and
-# the port. A named tuple of `collections`, not of `typing`: every hook call loads this file.
-RemoteAddress = namedtuple("RemoteAddress", "scheme host owner repository")
+# the port. user: as written, without a password, "" where the address names none. A named tuple of `collections`, not of `typing`: every hook call loads this file.
+RemoteAddress = namedtuple("RemoteAddress", "scheme host owner repository user")
 
 
-def split(url: str) -> tuple[str, str, str] | None:
-    """(scheme, host, path) of `url`, or None when it is not written as an address of a host."""
+def split(url: str) -> tuple[str, str, str, str] | None:
+    """(scheme, user, host, path) of `url`, or None when it is not written as an address of a host."""
     if not url or _UNREADABLE_CHARACTERS.search(url):
         return None
     if "://" in url:
         scheme, _, rest = url.partition("://")
         authority, _, path = rest.partition("/")
-        host, has_port, port = authority.rpartition("@")[2].partition(":")
+        user, _, place = authority.rpartition("@")
+        host, has_port, port = place.partition(":")
         if has_port and not port.isdigit():
             return None
         scheme = scheme.lower()
@@ -41,9 +42,9 @@ def split(url: str) -> tuple[str, str, str] | None:
         authority, has_colon, path = url.partition(":")
         if not has_colon or "/" in authority:
             return None
-        host = authority.rpartition("@")[2]
+        user, _, host = authority.rpartition("@")
         scheme = "scp"
-    return scheme, host, path
+    return scheme, user.partition(":")[0], host, path
 
 
 def read(url: str) -> RemoteAddress | None:
@@ -51,8 +52,8 @@ def read(url: str) -> RemoteAddress | None:
     parts = split(url)
     if parts is None:
         return None
-    scheme, host, path = parts
+    scheme, user, host, path = parts
     segments = path.removeprefix("/").removesuffix("/").split("/")
     if len(segments) != 2:
         return None
-    return RemoteAddress(scheme, host, segments[0], segments[1].removesuffix(".git"))
+    return RemoteAddress(scheme, host, segments[0], segments[1].removesuffix(".git"), user)
