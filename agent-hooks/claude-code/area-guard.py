@@ -6987,9 +6987,9 @@ NAMES_FILES = re.compile(r"--verbose|-[A-Za-z0-9]*v[A-Za-z0-9]*")
 # A redirection of the standard error (`2>`, `2>&1`, `&>`, `|&`): a program's error names the file it
 # could not read, so the files it is handed may then be written as names.
 ERRORS_REDIRECTED = re.compile(r"(?<![\w$])2>|&>|>&|\|&")
-# What takes up the output of a command of the line (a redirection, a pipe, a substitution): what a program prints may
-# then be written.
-OUTPUT_TAKEN = re.compile(r">|(?<!\|)\|(?!\|)|\$\(|`")
+# What takes up the output of a command of the line (a redirection, a pipe, a substitution, `script`, which writes what
+# the program it runs prints) or the words of the one before (`$_`): what a program prints or is handed may then be written.
+OUTPUT_TAKEN = re.compile(r">|(?<!\|)\|(?!\|)|\$\(|`|(?<![\w.-])script\s|\$(?:_\b|\{_\b)")
 
 
 def put_words(words: list[str], head: list[str], here: str, *, errors_redirected: bool = False,
@@ -6997,7 +6997,8 @@ def put_words(words: list[str], head: list[str], here: str, *, errors_redirected
     """The words of a command that can be put where it writes. A copy (cp, mv, install, ln) puts the
     last name of each path it is handed, not the folders above it, except the paths a symbolic link is made
     to (it holds them as typed). A call that opens an archive puts the last name of the archive alone, unless
-    the line takes up what it prints (`output_taken`: unzip prints the path of the archive). A program that writes what a file
+    the line takes up what it prints (`output_taken`: unzip prints the path of the archive) or another of its words
+    ends as the archive does (`7z x a/in -oout/a/in`: that one is written). A program that writes what a file
     holds (`prints` all of a file) puts none of the files it is handed that are there now: what it writes of
     them is not seen, as what any program reads is not -- unless the line redirects the standard error
     (`errors_redirected`), where an error names the file, or a sed script holds an `F` (GNU sed writes
@@ -7010,7 +7011,8 @@ def put_words(words: list[str], head: list[str], here: str, *, errors_redirected
             if makes_symbolic_links(tool, head[1:]) else set()
         return lead + [head[0]] + [word if word.startswith("-") or word in leads_to
                                    else os.path.basename(word.rstrip("/")) for word in head[1:]]
-    if not output_taken and tool in registry.names_with("archive") and (opened := archive_use(tool, head[1:]).opened):
+    if (not output_taken and tool in registry.names_with("archive") and (opened := archive_use(tool, head[1:]).opened)
+            and sum(word.endswith(opened) for word in head[1:]) == 1):
         return lead + [head[0]] + [word.removesuffix(opened) + os.path.basename(opened) if word.endswith(opened) else word
                                    for word in head[1:]]
     if tool in registry.names_with("reads", prints=("all", "one")) and not errors_redirected:

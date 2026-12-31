@@ -48,3 +48,13 @@ load _internal/agent-words
         "tar -xf ${AGENT}/_scratch/in.tar 2> ${C}/log.txt" "unzip ${AGENT}/_scratch/in.zip | tee ${C}/log.txt" \
         "X=\$(unzip ${AGENT}/_scratch/in.zip); echo \"\${X}\" > ${C}/log.txt"
 }
+
+@test "repository writes: a folder an archive is opened into, and what script or \$_ takes of the call, are held as written" {
+    agent_words
+    every denied "7z x handlename/in -o${C}/handlename/in" "unzip handlename/in.zip -d ${C}/handlename/in.zip" \
+        "tar -xf handlename/in -C ${C}/handlename/in" "tar -xfhandlename/in -C handlename/in" "unzip -d handlename/in handlename/in" \
+        "script -q ${C}/log.txt unzip ${AGENT}/_scratch/in.zip" "/usr/bin/script -q ${C}/log.txt tar -xf ${AGENT}/_scratch/in.tar" \
+        "unzip ${AGENT}/_scratch/in.zip && ln -s \$_ ${C}/l" "unzip ${AGENT}/_scratch/in.zip; ln -s \"\${_%.zip}\" ${C}/l"
+    every passed "unzip ${AGENT}/_scratch/in.zip -d ${C}/in" "7z x ${AGENT}/_scratch/in.7z -o${C}/in" \
+        "unzip ${AGENT}/_scratch/in.zip && bash script.sh" "tar -xf ${AGENT}/_scratch/in.tar && ls \$_x"
+}
