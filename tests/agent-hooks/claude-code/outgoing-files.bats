@@ -145,6 +145,33 @@ moved_files() {
     [[ "${output}" == *"host:build1"* ]]
 }
 
+@test "outgoing cd: a cd to a variable the line sets moves as the folder written out does" {
+    moved_files
+    local sub="${H}/repos/tool/sub" c
+    destinations 'host:build1 company' 'local:9999/pty/* block'
+    printf 'echo nothing\n' > "${H}/repos/tool/type.sh"
+    printf 'curl -s -d x http://127.0.0.1:9999/pty/a/send\n' > "${sub}/type.sh"
+    for c in "S=${H}/repos/tool; cd \"\${S}/sub\" && bash type.sh" $'S=sub\ncd "$S"\nbash type.sh' \
+             'true && S=sub && cd "$S" && bash type.sh' 'S=sub; pushd "$S" && bash type.sh' \
+             "bash -c 'S=sub; cd \"\$S\" && bash type.sh'"; do
+        bash_call "${c}"
+        denied "local:9999/pty/" || { echo "not judged in the folder: ${c}: ${output}"; return 1; }
+    done
+}
+
+@test "outgoing cd: a cd to a variable reads the clean file there, the folder before it, and no value not written out" {
+    moved_files
+    destinations 'host:build1 company' 'local:9999/pty/* block'
+    printf 'curl -s -d x http://127.0.0.1:9999/pty/a/send\n' > "${H}/repos/tool/sub/type.sh"
+    bash_call 'S=sub; cd "$S" && scp c.txt build1:/d/'            # as `cd sub` does: the file there is clean
+    passed
+    bash_call 'S=none; cd "$S" || true; bash sub/type.sh'          # the folder before a cd that fails is still read
+    denied "local:9999/pty/"
+    # A value the line does not spell, or one only a heredoc's body sets, tells no folder, as before.
+    not_told "only known when the command runs" 'S=$(echo sub); cd "$S" && scp c.txt build1:/d/' \
+        $'cat <<EOF\nS=sub\nEOF\ncd "$S" && scp c.txt build1:/d/'
+}
+
 @test "outgoing cd: a name after a cd to a folder only known when the command runs is refused to a declared destination" {
     moved_files
     not_told "only known when the command runs" 'cd "$X" && scp c.txt build1:/d/' 'cd $(pwd) && rsync c.txt build1:/d/' \

@@ -2443,14 +2443,21 @@ def with_values_held(text: str, line: str, chained: bool = False) -> str:
 
 
 def startup_value_held(value: str, command: str) -> str:
-    """`with_values_held` of a value of Python's startup variables, or of the folder of a `cd` for the readers that
-    follow one (command_folder). The bodies of heredocs are left out of the line: they set no variable of the shell
-    that runs the command."""
+    """`with_values_held` of a value of Python's startup variables. The bodies of heredocs are left out of the
+    line: they set no variable of the shell that runs the command."""
     return with_values_held(value, split_heredocs(command)[0])
 
 
 calls.python_imports.with_values_held = startup_value_held
-command_folder.values_held = startup_value_held
+
+
+def folder_value_held(folder: str, line: str) -> str:
+    """The folder of a `cd` for the readers that follow one by its set of folders (command_folder), as
+    startup_value_held writes it, a value set after `&&` included: the folders before the `cd` stay in the set."""
+    return with_values_held(folder, split_heredocs(line)[0], chained=True)
+
+
+command_folder.values_held = folder_value_held
 
 
 #: A read of TMPDIR: `$TMPDIR`, `${TMPDIR}`, `${TMPDIR:-<default>}` (group 1: the default).
