@@ -841,10 +841,10 @@ def judge_handed(target: str, taken: tuple[str, ...], members: list[tuple[str, l
             return scanned.status, scanned.why
         unread += [starts[at][1] for at in scanned.unread]
         # one that only could not read something goes on: what a later scan finds in another file is told with it
-        if scanned.status and (scanned.lines or scanned.unnumbered):
-            why = handed_why(starts, scanned.lines, scanned.what, [starts[at][1] for at in scanned.unnumbered], unread)
+        if scanned.status and scanned.lines:
+            why = handed_why(starts, scanned.lines, scanned.what, unread)
             return 1, why + scanned.hint
-    return (1, handed_why(starts, [], "", unread=unread)) if unread else (0, "")
+    return (1, handed_why(starts, [], "", unread)) if unread else (0, "")
 
 
 class Scanned(NamedTuple):
@@ -854,8 +854,7 @@ class Scanned(NamedTuple):
     lines: list[str] = []       # the payload's lines hit, each from its number on
     what: str = ""              # what a hit says the file carries
     hint: str = ""              # and what follows that
-    unnumbered: list[int] = []  # the places in the list of the files hit at no line of theirs
-    unread: list[int] = []      # and of those not read as the text they are
+    unread: list[int] = []      # the places in the list of the files not read as the text they are
 
 
 class Words(NamedTuple):
@@ -863,8 +862,7 @@ class Words(NamedTuple):
     status: int                 # 0 nothing found, 1 a hit or something unread, 2 it cannot judge
     why: str = ""               # the line why it cannot
     lines: list[str] = []       # the lines of the joined payload hit, each from its number on
-    unnumbered: list[int] = []  # the places in the list of the files hit at no line of theirs
-    unread: list[int] = []      # and of those not read as the text they are
+    unread: list[int] = []      # the places in the list of the files not read as the text they are
 
 
 def reads_otherwise(lines: list[str]) -> bool:
@@ -874,17 +872,26 @@ def reads_otherwise(lines: list[str]) -> bool:
     return "\0" in text or text.startswith(ZIP_START)
 
 
+def as_lines(lines: list[str]) -> list[str]:
+    """`lines` as the word-list scan reads line by line: a NUL made a space, the start of a zip broken. Every hit then
+    has a line, and a short word beside a NUL is found, which a reading as bytes passes over."""
+    cleared = [line.replace("\0", " ") for line in lines]
+    if cleared and cleared[0].startswith(ZIP_START):
+        cleared[0] = "PK  " + cleared[0][len(ZIP_START):]
+    return cleared
+
+
 def scan_words(label: str, members: list[list[str]], words: Path, scratch: Path) -> Words:
     """The word-list scan of the lines of each file, joined in one payload (joined_payload) whose line numbers the
     hits are given in. A file that would be read otherwise than as lines is left blank there and put in a payload of
-    its own, where it is read as it is alone."""
+    its own, read as lines there (as_lines)."""
     joined, starts = joined_payload([("", lines) for lines in members])
     apart = [at for at, lines in enumerate(members) if reads_otherwise(lines)]
     for at in apart:
         first = starts[at][0] - 1
         joined[first:first + len(members[at])] = [""] * len(members[at])
     payloads = [scratch / "words.txt", *(scratch / f"words-{at}.txt" for at in apart)]
-    for payload, lines in zip(payloads, [joined, *(members[at] for at in apart)]):
+    for payload, lines in zip(payloads, [joined, *(as_lines(members[at]) for at in apart)]):
         payload.write_text("\n".join(lines) + "\n", encoding="utf-8", errors="replace")
     complaints: list[str] = []
     status, printed = word_list(label, payloads, {**os.environ, "ANON_WORDS_FILE": str(words)}, unread=complaints)
@@ -892,20 +899,15 @@ def scan_words(label: str, members: list[list[str]], words: Path, scratch: Path)
         return Words(status, printed)
     everyone = list(range(len(members)))
     lines, unread = scan_said(printed, complaints, payloads[0])
-    unnumbered: list[int] = []
     unread = everyone if unread else []
     for at, payload in zip(apart, payloads[1:]):
         hits, odd = scan_said(printed, complaints, payload)
         unread += [at] if odd else []
         for hit in hits:
-            # a run of bytes has a number of its own, which names no line
             number, _, rest = hit.partition(":")
-            if number.isdigit():
-                lines.append(f"{int(number) + starts[at][0] - 1}:{rest}")
-            else:
-                unnumbered.append(at)
+            lines.append(f"{int(number) + starts[at][0] - 1}:{rest}")
     # the scan found something and names no file: none of them is judged
-    return Words(status, "", lines, unnumbered, unread if lines or unnumbered or unread else everyone)
+    return Words(status, "", lines, unread if lines or unread else everyone)
 
 
 def handed_scans(target: str, taken: tuple[str, ...], members: list[tuple[str, list[str], Path | None]],
@@ -933,8 +935,7 @@ def handed_scans(target: str, taken: tuple[str, ...], members: list[tuple[str, l
             if said.status == 2:
                 yield Scanned(said.status, why=said.why)
             elif said.status:
-                yield Scanned(said.status, lines=said.lines, what=WORD_HIT, unnumbered=said.unnumbered,
-                              unread=said.unread)
+                yield Scanned(said.status, lines=said.lines, what=WORD_HIT, unread=said.unread)
         # What goes into an intake box is left to its documents: the box's sender names its own boundary there.
         if not_own is None and (lines := other_boundaries([target, *taken], payload.read_text(encoding="utf-8"))):
             yield Scanned(1, lines=[f"{number}:" for number in lines],
@@ -992,7 +993,7 @@ def _each_copy(target: str, taken: tuple[str, ...], not_own: tuple[str, ...] | N
             unjudged.update(at for at, _, _ in members if at not in refused)
             return
         unjudged.update(at for member in scanned.unread if (at := members[member][0]) not in refused)
-        hit: dict[int, list[int]] = {member: [] for member in scanned.unnumbered}
+        hit: dict[int, list[int]] = {}
         for number in (int(line.split(":", 1)[0]) for line in scanned.lines):
             member = max(index for index, (start, _) in enumerate(starts) if start <= number)
             hit.setdefault(member, []).append(number - starts[member][0] + 1)
@@ -1000,8 +1001,7 @@ def _each_copy(target: str, taken: tuple[str, ...], not_own: tuple[str, ...] | N
             at, name, _ = members[member]
             # the scan that hits a file first tells it
             if at not in refused and at not in unjudged:
-                refused[at] = handed_why([(1, name)], [f"{number}:" for number in numbers], scanned.what,
-                                         [] if numbers else [name]) + scanned.hint
+                refused[at] = handed_why([(1, name)], [f"{number}:" for number in numbers], scanned.what) + scanned.hint
 
 
 def _each_listed(destination: str, members: list[tuple[int, str, str]], refused: dict[int, str],
@@ -1077,16 +1077,13 @@ def judge_written(texts: list[tuple[str, str, str]]) -> list[str]:
         if said.status == 2:
             found.append(said.why)
         elif said.status:
-            found.append(handed_why(starts, said.lines, WORD_HIT, [starts[at][1] for at in said.unnumbered],
-                                    [starts[at][1] for at in said.unread]))
+            found.append(handed_why(starts, said.lines, WORD_HIT, [starts[at][1] for at in said.unread]))
     return found
 
 
-def handed_why(starts: list[tuple[int, str]], found: list[str], what: str, unnumbered: list[str] = (),
-               unread: list[str] = ()) -> str:
+def handed_why(starts: list[tuple[int, str]], found: list[str], what: str, unread: list[str] = ()) -> str:
     """The refusal of handed files: each file hit and the lines hit in it, from scan lines that open
-    with the payload's line number (`<n>:...`). `unnumbered` names the files hit at no line of theirs, `unread`
-    those the word-list scan could not read."""
+    with the payload's line number (`<n>:...`). `unread` names the files the word-list scan could not read."""
     hit: dict[str, list[int]] = {}
     for number in sorted({int(line.split(":", 1)[0]) for line in found}):
         start, name = max((start, name) for start, name in starts if start <= number)
@@ -1094,9 +1091,7 @@ def handed_why(starts: list[tuple[int, str]], found: list[str], what: str, unnum
     said = [f"not sent to {name}: it carries {what}, on line {', '.join(map(str, numbers[:SHOWN_HITS]))}"
             + (f" and {len(numbers) - SHOWN_HITS} more" if len(numbers) > SHOWN_HITS else "")
             for name, numbers in hit.items()]
-    said += [f"not sent to {name}: it carries {what}" for name in unnumbered if name not in hit]
-    said += [f"not sent to {name}: the word-list scan could not read it" for name in unread
-             if name not in hit and name not in unnumbered]
+    said += [f"not sent to {name}: the word-list scan could not read it" for name in unread if name not in hit]
     return "; ".join(dict.fromkeys(said))
 
 

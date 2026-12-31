@@ -862,7 +862,7 @@ for first in ("a\0b", "PK\x03\x04 and more"):
     refused, unjudged = judged.judge_each(files)
     print(sorted(unjudged), sorted(refused))' "${GUARD_ROOT}/scanners/destinations/send-scan.py" \
         "file:~/org/clients/beta/handout"
-    [ "${output}" = "[] [1]"$'\n'"[0] [1]" ] || { echo "${output}"; false; }
+    [ "${output}" = "[] [1]"$'\n'"[] [1]" ] || { echo "${output}"; false; }
 }
 
 # judged <python> — run a piece of code with send-scan.py as `judged`, and as `name(n)` the destination of the file
@@ -930,9 +930,27 @@ for keys in (list("abcde"), list("eb"), list("db"), list("ba"), list("cd"), list
 
 @test "handed: a text the word-list scan cannot read hides nothing a later scan finds in another file of the area" {
     recipients
-    ACME_TEXT="${ACME_TEXT}" judged 'import os
+    # reads nothing of the payload a text like a zip's is put in
+    printf '#!/bin/sh\necho "$ANON_SCAN_PATHS" | grep words-0 | while read -r one; do echo "$one: could not be read; NOT scanned" >&2; done\nexit 1\n' \
+        > "${BATS_TEST_TMPDIR}/unreading.sh"
+    UNREADING="${BATS_TEST_TMPDIR}/unreading.sh" ACME_TEXT="${ACME_TEXT}" judged 'import os, pathlib
+judged.ANON = pathlib.Path(os.environ["UNREADING"])
 status, why = judged.judge_texts([(name("a"), name("a"), "PK\x03\x04 words of my own", None),
                                   (name("b"), name("b"), os.environ["ACME_TEXT"], None)])
 print(status, "/a.md: the word-list scan could not read it" in why, "/b.md: it carries what belongs" in why)'
     [ "${output}" = "1 True True" ] || { echo "${output}"; false; }
+}
+
+@test "handed: every file the joined judgement refuses is named in the form the look after a call reads" {
+    recipients
+    SENTINEL="${SENTINEL}" HOOKS="${GUARD_ROOT}/agent-hooks/claude-code" judged 'import os
+sys.path.insert(0, os.environ["HOOKS"])
+import hand_after
+word = os.environ["SENTINEL"]
+texts = [f"x\0y {word} here", f"PK\x03\x04 {word}", f"signed {word}"]
+target, _, taken, _ = judged.placed(name("a"))
+status, why = judged.judge_handed(target, taken, [(f"#{at}", [text], None) for at, text in enumerate(texts)], None)
+read = [hand_after.HANDED_LINE.match(part) for part in why.split("; ")]
+print(status, [(m[1], m[3]) for m in read if m], len([m for m in read if not m]))'
+    [ "${output}" = "1 [('0', '1'), ('1', '1'), ('2', '1')] 0" ] || { echo "${output}"; false; }
 }

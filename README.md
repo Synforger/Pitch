@@ -3254,7 +3254,8 @@ for all the files of a destination, and each file is told as it would be alone.
 A file a check stopped at before is judged by itself, so that it takes no other
 file with it, and so is one the shared scan could not read or judge. A text the
 word-list scan would read otherwise than line by line (one holding a NUL, or
-starting as a zip does) is scanned apart from the others.
+starting as a zip does) is scanned apart from the others and, under a `copies`
+line, read line by line there, a NUL taken for a space.
 
 A line may name a folder of one name wherever it stands (`file:~/org/*handout/*`). The
 tree around such folders is not walked after each call: the folders are kept in a list
