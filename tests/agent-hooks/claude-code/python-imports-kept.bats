@@ -176,3 +176,48 @@ print("ok")
 PY
     [ "${status}" -eq 0 ] && [[ "${output}" == *ok ]] || { echo "${output}"; return 1; }
 }
+
+@test "python imports: what a file takes away, runs, imports and gives is kept, apart for each temporary folder" {
+    run env HOME="${H}" AREA_GUARD_STATE="${AREA_GUARD_STATE}" TMPDIR="${BATS_TEST_TMPDIR}" \
+        python3 - "${HOOKS}" "${COMMON}" <<'PY'
+import os, sys
+sys.path[:0] = sys.argv[1:]
+import text_reads
+
+sample = ("import os, subprocess, tempfile\nimport a.b as c\nfrom pathlib import Path\nfrom . import near\n"
+          "NAME = 'x.txt'\nPLACE = Path('/a/b') / 'c.txt'\nos.remove(PLACE.parent)\n"
+          "os.rmdir(os.path.join(tempfile.mkdtemp(), 'x'))\nsubprocess.run(['git', 'push'], cwd='/a')\n")
+broken = "import os\ndef broken(:\n"
+assert text_reads.remember(sample) is False and text_reads.remember(broken) is False
+import code_git, imported_constants, syntax_trees
+readers = [code_git.python_taken, lambda code: code_git.python_runs(code, None), imported_constants._imports,
+           imported_constants._own_constants]
+cached = [code_git.python_taken, code_git._runs_alone, code_git._runs, imported_constants._imports,
+          imported_constants._own_constants, syntax_trees.parsed]
+
+# as code no call imports is read: a text one letter longer, of which nothing is kept
+fresh = [[reader(code + "#") for reader in readers] for code in (sample, broken)]
+taken, runs, imports, given = fresh[0]
+assert "/a/b" in taken and any(path.startswith(os.environ["TMPDIR"]) for path in taken), taken
+assert runs == (code_git.Run("git push", "/a"),), runs
+assert imports[1] == (None, 0, (("a.b", "c"),)) and imports[-1] == ("", 1, (("near", "near"),)), imports
+assert given == {"NAME": ("x.txt", True), "PLACE": ("/a/b/c.txt", False)}, given
+assert fresh[1] == [(), (), (), {}], fresh[1]
+
+for code in (sample, broken):
+    text_reads.fill(code)
+text_reads._entries.clear()
+for reader in cached:
+    reader.cache_clear()
+assert text_reads.remember(sample) is True and text_reads.remember(broken) is True
+assert [[reader(code) for reader in readers] for code in (sample, broken)] == fresh
+assert syntax_trees.parsed.cache_info().misses == 0, "parsed again"
+
+here = text_reads.version()
+os.environ["TMPDIR"] = "/elsewhere"
+text_reads.version.cache_clear()
+assert text_reads.version() != here
+print("ok")
+PY
+    [ "${status}" -eq 0 ] && [[ "${output}" == *ok ]] || { echo "${output}"; return 1; }
+}
