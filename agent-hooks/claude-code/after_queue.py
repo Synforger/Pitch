@@ -42,24 +42,27 @@ STUCK_S = 60.0
 TRIES = 2
 WORKER = Path(__file__).with_name("after_worker.py")
 #: The variables a sheet keeps: those the guard reads. No other leaves the call's process.
-KEPT_PREFIXES = ("GUARD_", "ANON_", "AREA_GUARD_", "AGENT_")
-KEPT_NAMES = frozenset({"HOME", "PATH", "TMPDIR", "XDG_CONFIG_HOME", "CLAUDE_CONFIG_DIR", "PWA_SID", "PWA_NOTE",
-                        "TMUX_PANE", "CDPATH", "CURL_HOME", "HOMEBREW_PREFIX"})
-#: Those of the kept that differ from session to session and are read when asked for, not as a file is loaded:
-#: one worker serves sessions that differ in these.
-OF_A_SESSION = frozenset({"PATH", "TMPDIR", "CLAUDE_CONFIG_DIR", "PWA_SID", "PWA_NOTE", "TMUX_PANE", "CDPATH",
-                          "GUARD_WORK_FOLDER", "GUARD_DEST_KNOWN", "AGENT_CHILD", IN_FRONT})
+KEPT_PREFIXES = ("GUARD_", "ANON_", "AREA_GUARD_")
+#: Those kept besides the prefixes that a file of the guard reads as it is loaded: a worker serves the sheets that
+#: share them.
+LOADED_NAMES = frozenset({"HOME", "AGENT_PLATFORM_ROOT", "XDG_CONFIG_HOME"})
+#: Those kept that are read when asked for.
+ASKED_NAMES = frozenset({"PATH", "TMPDIR", "CLAUDE_CONFIG_DIR", "PWA_SID", "PWA_NOTE", "TMUX_PANE", "CDPATH",
+                         "CURL_HOME", "HOMEBREW_PREFIX", "AGENT_CHILD"})
+#: Those with a prefix that differ from session to session and are read when asked for.
+OF_A_SESSION = frozenset({"GUARD_WORK_FOLDER", "GUARD_DEST_KNOWN", IN_FRONT})
 
 
 def environment() -> dict[str, str]:
     """The variables of this process that a sheet keeps."""
     return {name: value for name, value in os.environ.items()
-            if name in KEPT_NAMES or name.startswith(KEPT_PREFIXES)}
+            if name in LOADED_NAMES or name in ASKED_NAMES or name.startswith(KEPT_PREFIXES)}
 
 
 def key(variables: dict[str, str]) -> int:
     """What a worker and a sheet must share for the worker to look at it: the variables files read as they load."""
-    shared = sorted((name, value) for name, value in variables.items() if name not in OF_A_SESSION)
+    shared = sorted((name, value) for name, value in variables.items()
+                    if (name in LOADED_NAMES or name.startswith(KEPT_PREFIXES)) and name not in OF_A_SESSION)
     return zlib.crc32(json.dumps(shared).encode("utf-8", "surrogateescape"))
 
 
@@ -87,6 +90,19 @@ def put(sheet: dict) -> str:
     name = f"{time.time_ns():020d}-{os.getpid()}"
     write_private(JOBS / name, json.dumps(sheet))
     return name
+
+
+def front_mark(session: str, event: dict, variables: dict[str, str]) -> tuple[str, int]:
+    """Say that the check in front of a call is under way, as a taken sheet with nothing to look at, so that a later
+    call waits for it: (its name, its lock, which the process that does the check holds). Raises OSError."""
+    name = f"{time.time_ns():020d}-{os.getpid()}"
+    scratch = TAKEN / f".{name}"
+    write_private(scratch, json.dumps({"front": True, "session": session, "event": event, "env": variables,
+                                       "key": key(variables), "marks": [], "hand": None, "handed": None}))
+    if (opened := lock(scratch)) is None:
+        raise OSError(f"cannot lock {scratch}")
+    os.replace(scratch, TAKEN / name)
+    return name, opened
 
 
 def names(folder: Path) -> list[str]:
@@ -167,7 +183,8 @@ def give_back(name: str) -> dict | None:
         (TAKEN / name).unlink(missing_ok=True)
         return None
     sheet["tries"] = sheet.get("tries", 0) + 1
-    if sheet["tries"] >= TRIES:
+    # the check in front of a call holds nothing to be made again
+    if sheet.get("front") or sheet["tries"] >= TRIES:
         (TAKEN / name).unlink(missing_ok=True)
         return sheet
     try:
@@ -176,6 +193,13 @@ def give_back(name: str) -> dict | None:
     except OSError:
         pass
     return None
+
+
+def put_again(name: str, sheet: dict) -> None:
+    """A taken sheet whose look did not get through in its time waits once more, under the same name. The caller
+    holds its lock. Raises OSError."""
+    write_private(JOBS / name, json.dumps(sheet))
+    (TAKEN / name).unlink(missing_ok=True)
 
 
 def abandoned() -> list[dict]:
@@ -192,31 +216,40 @@ def abandoned() -> list[dict]:
     return lost
 
 
-def slot() -> int | None:
-    """The lock a worker holds while it runs, or None when WORKERS run already."""
+def slot(kind: int) -> int | None:
+    """The lock a worker of the kind (`key`) holds while it runs, or None when WORKERS run already."""
     for number in range(WORKERS):
         if (opened := lock(FOLDER / f"slot.{number}", create=True)) is not None:
+            os.ftruncate(opened, 0)
+            os.pwrite(opened, str(kind).encode(), 0)
             return opened
     return None
 
 
-def workers_running() -> int:
-    held = 0
+def kinds_running() -> list[str]:
+    """The kind of each worker that runs, as written; empty for one that has not written it yet."""
+    running = []
     for number in range(WORKERS):
-        if (opened := lock(FOLDER / f"slot.{number}", create=True)) is None:
-            held += 1
+        path = FOLDER / f"slot.{number}"
+        if (opened := lock(path, create=True)) is None:
+            try:
+                running.append(path.read_text())
+            except OSError:
+                running.append("")
         else:
             os.close(opened)
-    return held
+    return running
 
 
 def ensure_worker(variables: dict[str, str] | None = None) -> bool:
-    """See that a worker runs for the sheets that wait: one, and a second while more than one waits. It runs on
-    its own, with `variables` (this process's when None). False when none runs and none could be started."""
+    """See that a worker runs for the sheets that wait: one of the kind of `variables` (this process's when None),
+    and a second while more than one waits. It runs on its own, with those variables. False when no worker runs and
+    none could be started."""
     try:
         FOLDER.mkdir(mode=0o700, parents=True, exist_ok=True)
-        running = workers_running()
-        if running >= WORKERS or (running and len(names(JOBS)) < 2):
+        running = kinds_running()
+        wanted = str(key(environment() if variables is None else variables))
+        if len(running) >= WORKERS or (wanted in running and len(names(JOBS)) < 2):
             return True
         import subprocess   # loaded where it is used: most calls find the workers running
         env = None if variables is None else {**os.environ, **variables}

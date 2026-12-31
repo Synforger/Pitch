@@ -13,7 +13,7 @@ import contextlib
 import json
 import os
 import time
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 
 import after_queue
 
@@ -23,6 +23,27 @@ HANDOVER_S = float(os.environ.get("GUARD_LOOK_HANDOVER_S", "3600"))
 KEPT_S = 7 * 24 * 3600.0
 TAB = "PWA_SID"
 WORK_FOLDER = "GUARD_WORK_FOLDER"
+
+
+#: The records a look has to write of what it has told (hand_after.py, handed.py), held until the findings are kept:
+#: a look ended half way must find the same again, not take it for told.
+_held_back: list[Callable[[], None]] = []
+
+
+def once_kept(write: Callable[[], None]) -> None:
+    """Write a record of what was told, once the findings it stands for are kept (`commit`)."""
+    _held_back.append(write)
+
+
+def commit() -> None:
+    """The findings are kept or told: write the records held for them."""
+    while _held_back:
+        _held_back.pop(0)()
+
+
+def forget() -> None:
+    """The findings were lost with a look that broke: none of its records is written."""
+    _held_back.clear()
 
 
 def keep(session: str, refused: list[str], notes: list[str], variables: dict[str, str]) -> None:

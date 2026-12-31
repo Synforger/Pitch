@@ -3386,13 +3386,23 @@ conversation is told it (`after_found.py`):
 - told to none for an hour, to a conversation that works in the same work folder, with the tab that left it named
   and without the lines that show a word
 
-A call that takes something out (a send, a commit, a push, `hand-over.sh`) waits for the session's looks first, 4 s at
-most, and then makes the ones left itself; where there is something to act on, it is stopped once and told it. So is
-a send, or a read of a file, where another session's look not yet made stands there and read an area the caller has
-not: that look may list the file. A file changed after its call ended, by no call of the session, and not made during
+A later call may run before those looks, so some wait. Every call but a reading tool's waits while the check in
+front of an earlier call of the session is still under way, and is then judged with the marks that check left. A call
+that takes something out (a send, a commit, a push, `hand-over.sh`) waits for the session's looks, 4 s at most, and
+then makes the ones left itself, 10 s in all; where there is something to act on, it is stopped once and told it. So
+is a send, or a read of a file, where another session's look not yet made stands there and read an area the caller has
+not: that look may list the file. A read waits only for a file changed since that look's call began, and a read of a
+folder waits 1 s and passes. Where 10 s are not enough the call is refused, to be run again. A file changed after its call ended, by no call of the session, and not made during
 the call, is left to the look of whoever changed it. A sheet whose looker died is looked at again, and after the
 second time the session is told it was not looked at. Where no sheet can be kept or no worker started, and with
 `GUARD_LOOK_IN_FRONT` set (which only makes the call wait), the call makes the look itself.
+
+**Bounded.** The hook after a call answers within about a second of its start, whatever stage it is at
+(`GUARD_FRONT_LIMIT_S`): it does its work in a process of its own, and what is not done by then goes on there, with a
+sheet that says so, which a later send waits for. That work is given up after 60 s and told. Where the marks cannot be
+written, the hook is ended at the same second and says the call's files were not looked at. One sheet's look puts off
+the files it has not reached after 50 s (`GUARD_LOOK_LIMIT_S`) and its process is ended at 60 s
+(`GUARD_LOOK_HARD_S`); a sheet cut off twice is told to its session.
 
 What each changed file is held to:
 

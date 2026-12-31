@@ -61,11 +61,15 @@ outgoing.py.
 
 from __future__ import annotations
 
+import contextlib
 import functools
 import hashlib
 import importlib.util
 import json
+import math
 import os
+import select
+import signal
 import subprocess
 import sys
 import tempfile
@@ -114,6 +118,16 @@ ARRIVING_S = 60.0
 # ARRIVING_S. The variable shortens it for the tests.
 SETTLE_S = float(os.environ.get("GUARD_HANDED_SETTLE_S", "60"))
 HELD = "held.json"
+# How long the call waits for this hook, from its start, whatever stage it is at: what is not done by then goes on
+# apart from the tab and is told after a later call. A hook whose marks cannot be written is ended then instead.
+FRONT_LIMIT_S = float(os.environ.get("GUARD_FRONT_LIMIT_S", "0.8"))
+# How long that work goes on before it is given up and told.
+FRONT_HARD_S = float(os.environ.get("GUARD_FRONT_HARD_S", "60"))
+# How long the hook at a conversation's end takes past its wait for the looks.
+STOP_EXTRA_S = 2.0
+STARTED = time.monotonic()
+# The call is taken to have ended as this hook started: what it takes to get to the records does not count.
+ENDED = time.time()
 # The name the cut-off walks of the files left for the operator are told under, once each; no area is named so.
 LOOK = "*handed"
 # What of a call's event a look takes: not what the call wrote or printed.
@@ -140,8 +154,11 @@ def judged_before(path: Path, mtime_ns: int) -> bool:
 
 
 def remember(path: Path, mtime_ns: int) -> None:
-    """Keep that this change of the file was judged."""
-    record = record_of(path)
+    """Keep that this change of the file was judged, once what was found of it is kept (after_found.commit)."""
+    after_found.once_kept(functools.partial(_write_judged, record_of(path), mtime_ns))
+
+
+def _write_judged(record: Path, mtime_ns: int) -> None:
     try:
         record.parent.mkdir(parents=True, exist_ok=True)
         record.write_text(f"{mtime_ns}\n")
@@ -313,14 +330,16 @@ def cut_off_news(session: str, cut: dict[Path, unwalked_folders.Left]) -> list[P
     for folder in sorted(cut):
         key = area_marks.AreaMark(LOOK, str(folder), "", [(folder, True)], ())
         if not area_marks.cut_off_told(session, key):
-            area_marks.remember_cut_off(session, key)
+            after_found.once_kept(functools.partial(area_marks.remember_cut_off, session, key))
             news.append(folder)
     return news
 
 
-def handed_reasons(noted: dict, session: str, notes: list[str]) -> list[str]:
+def handed_reasons(noted: dict, session: str, notes: list[str], *, deadline: float = math.inf,
+                   put_off: list[Path] | None = None) -> list[str]:
     """Why each file left for the operator that changed during the call may not be handed on, `noted` being what
-    `handed_note` kept of the call. What is to be said of the files that pass is added to `notes`."""
+    `handed_note` kept of the call. What is to be said of the files that pass is added to `notes`. A file not
+    reached by `deadline` (of time.monotonic) is added to `put_off`, and its folder is kept for a later look."""
     judged = load(SEND_SCAN, "send_scan")
     if not (patterns := judged.file_patterns()):
         return []
@@ -344,7 +363,17 @@ def handed_reasons(noted: dict, session: str, notes: list[str]) -> list[str]:
         notes.append(f"handed: looking for files left for the operator took more than {WALK_S:g} s and was cut off; "
                      f"files changed under {', '.join(map(str, news))} may not have been looked at; they are looked "
                      f"at again after a later call")
+    later: dict[Path, unwalked_folders.Left] = {}
     for path in dict.fromkeys([*candidates, *held]):
+        if time.monotonic() >= deadline:
+            for folder in path.parents:
+                if folder in starts:
+                    later[folder] = unwalked_folders.Left(starts[folder], begun=True)
+            if path in held:
+                still.append(path)
+            if put_off is not None:
+                put_off.append(path)
+            continue
         name = judged.file_name(path)
         if not judged.file_matches(name, patterns):
             continue
@@ -389,6 +418,8 @@ def handed_reasons(noted: dict, session: str, notes: list[str]) -> list[str]:
         if why:
             found.append(why)
         remember(path, changed_ns)
+    if later:
+        unwalked_folders.keep({}, later)
     if held or still:
         keep_held(held, still)
     if gate is not None:
@@ -412,7 +443,7 @@ def noted_sheet(event: dict, session: str) -> tuple[dict | None, list[str]]:
     hand, failed = None, []
     if hand_after.active():
         try:
-            hand = hand_after.note(event, session)
+            hand = hand_after.note(event, session, ended=ENDED)
         except Exception as error:  # noqa: BLE001 -- what cannot be kept is told, and the other checks still run
             failed.append(hand_after.failed(error))
     handed = handed_note(event, session)
@@ -425,24 +456,27 @@ def noted_sheet(event: dict, session: str) -> tuple[dict | None, list[str]]:
             "hand": hand, "handed": handed}, failed
 
 
-def look(sheet: dict, *, apart: bool = False) -> tuple[list[str], list[str]]:
-    """(what the agent has to act on, notes) of the looks a sheet asks for. With `apart`, a look at the files left
+def look(sheet: dict, *, apart: bool = False, limit_s: float = math.inf) -> tuple[list[str], list[str], int]:
+    """(what the agent has to act on, notes, how many files were put off) of the looks a sheet asks for. Past
+    `limit_s` what was not reached is put off to a later look. With `apart`, a look at the files left
     for the operator that breaks is told beside what the other look found; in front of a call it ends the hook with
     the error, which Claude Code shows."""
     session = sheet["session"]
     refused, notes, passed, reasons = [], [], [], []
+    deadline, put_off, count = time.monotonic() + limit_s, [], 0
     if sheet["hand"] is not None:
         # looked at first: what it lists as left outside, handed_reasons does not hand on
-        refused, notes = hand_after.look(sheet["hand"], sheet["event"], session, sheet["marks"])
+        refused, notes, count = hand_after.look(sheet["hand"], sheet["event"], session, sheet["marks"],
+                                                deadline=deadline)
     if sheet["handed"] is not None:
         try:
-            reasons = handed_reasons(sheet["handed"], session, passed)
+            reasons = handed_reasons(sheet["handed"], session, passed, deadline=deadline, put_off=put_off)
         except Exception as error:  # noqa: BLE001 -- nobody waits for this process to see it end in an error
             if not apart:
                 raise
             reasons = [f"handed: the files left for the operator could not be looked at "
                        f"({type(error).__name__}: {error}), so they are not known to be clean"]
-    return reasons + refused, passed + notes
+    return reasons + refused, passed + notes, count + len(put_off)
 
 
 def queued(sheet: dict) -> bool:
@@ -472,7 +506,7 @@ def rescue(session: str) -> None:
         import after_worker
         for sheet in lost:
             after_worker.not_looked_at(sheet)
-    if after_queue.workers_running():
+    if after_queue.kinds_running():
         return
     for name in waiting:
         if time.time_ns() - int(name.partition("-")[0]) < after_queue.STUCK_S * 1e9:
@@ -482,14 +516,31 @@ def rescue(session: str) -> None:
             continue
         import after_worker
         try:
-            if after_worker.look_apart(sheet, wide=False):
-                after_queue.done(name)
-            elif (given_up := after_queue.give_back(name)) is not None:
-                after_worker.not_looked_at(given_up)
+            after_worker.finish(name, sheet, wide=False)
         finally:
             os.close(opened)
     if after_queue.names(after_queue.JOBS):
         after_queue.ensure_worker()
+
+
+class _Late(BaseException):
+    """The time of what runs in front of the tab is over. No Exception, so that no part of the hook that goes on
+    past a failure goes on past this."""
+
+
+def _late(signum: int, frame: object) -> None:
+    raise _Late
+
+
+@contextlib.contextmanager
+def ended_after(seconds: float) -> Iterator[None]:
+    """Raise _Late in this process where the block has not ended after `seconds`."""
+    signal.signal(signal.SIGALRM, _late)
+    signal.setitimer(signal.ITIMER_REAL, max(seconds, 0.05))
+    try:
+        yield
+    finally:
+        signal.setitimer(signal.ITIMER_REAL, 0)
 
 
 def stopping(event: dict, session: str) -> int:
@@ -497,23 +548,18 @@ def stopping(event: dict, session: str) -> int:
     on. Not again while it goes on because of this."""
     if event.get("stop_hook_active") or not after_queue.any_waiting():
         return 0
-    own = [name for name, sheet in after_queue.waiting_sheets() if sheet.get("session") == session]
-    if own:
-        after_queue.ensure_worker()
-        after_settle.wait(own)
-    with after_found.telling(session, only_refused=True, others=False) as (refused, notes):
-        if refused:
-            print(json.dumps({"decision": "block", "reason": "\n\n".join(refused + notes)}, ensure_ascii=False))
+    with contextlib.suppress(_Late), ended_after(after_settle.WAIT_S + STOP_EXTRA_S):
+        after_settle.wait_for_session(session)
+        with after_found.telling(session, only_refused=True, others=False) as (refused, notes):
+            if refused:
+                print(json.dumps({"decision": "block", "reason": "\n\n".join(refused + notes)}, ensure_ascii=False))
+                sys.stdout.flush()
     return 0
 
 
-def main() -> int:
-    event = json.load(sys.stdin)
-    if OFF.exists():
-        return 0
-    session = event.get("session_id") or "unknown"
-    if event.get("hook_event_name") == "Stop":
-        return stopping(event, session)
+def front(event: dict, session: str) -> tuple[list[str], list[str]]:
+    """(what the agent has to act on, notes) of what is done as the call returns: the checks of what the call was
+    let do, what is kept of it for its looks, and, where none can make them apart, the looks."""
     rescue(session)
     # the search's result first: its marks are kept even if looking at the files fails
     reasons = narrowed_after.reasons(event, session)
@@ -522,7 +568,7 @@ def main() -> int:
     sheet, refused = noted_sheet(event, session)
     notes: list[str] = []
     if sheet is not None and not queued(sheet):
-        found, notes = look(sheet)
+        found, notes, _ = look(sheet)
         reasons += found
     reasons += refused
     if not hand_after.active():
@@ -531,6 +577,11 @@ def main() -> int:
         refused, said = area_after.reasons(event, session, area_began)
         reasons += refused
         notes += said
+    return reasons, notes
+
+
+def tell(event: dict, session: str, reasons: list[str], notes: list[str]) -> None:
+    """Answer the hook: what was found before this call and not yet told, then `reasons` and `notes`."""
     with after_found.telling(session) as (earlier, earlier_notes):
         reasons = earlier + reasons
         notes = earlier_notes + notes
@@ -540,6 +591,83 @@ def main() -> int:
             print(json.dumps({"hookSpecificOutput": {"hookEventName": event.get("hook_event_name", "PostToolUse"),
                                                      "additionalContext": "\n\n".join(notes)}}, ensure_ascii=False))
         sys.stdout.flush()
+
+
+def not_looked_at(why: str) -> str:
+    return f"handed: the check after this call {why}, so what the call wrote is not known to be clean"
+
+
+def apart(event: dict, session: str) -> None:
+    """Run `front` in a process of its own and answer within FRONT_LIMIT_S of the hook's start: with what it found
+    where it is done, else with nothing of this call, which is then told after a later one."""
+    variables = after_queue.environment()
+    try:
+        name, held = after_queue.front_mark(session, {key: event.get(key) for key in SHEET_EVENT}, variables)
+    except OSError:
+        return bounded(event, session)      # no sheet can be kept, so nothing can be handed over
+    done, ending = os.pipe()
+    try:
+        child = os.fork()
+    except OSError:
+        after_queue.done(name)
+        for opened in (held, done, ending):
+            os.close(opened)
+        return bounded(event, session)
+    if child:
+        os.close(ending)
+        os.close(held)
+        select.select([done], [], [], max(STARTED + FRONT_LIMIT_S - time.monotonic(), 0))
+        with contextlib.suppress(_Late), ended_after(STARTED + FRONT_LIMIT_S - time.monotonic() + 0.1):
+            tell(event, session, [], [])
+        return None
+    try:
+        # nothing of the call's pipes stays open here, or Claude Code waits for this process too
+        os.setsid()
+        null = os.open(os.devnull, os.O_RDWR)
+        for stream in (0, 1, 2):
+            os.dup2(null, stream)
+        low, high = sorted((held, ending))
+        os.closerange(3, low)
+        os.closerange(low + 1, high)
+        os.closerange(high + 1, high + 64)
+        try:
+            with ended_after(FRONT_HARD_S):
+                reasons, notes = front(event, session)
+                after_found.keep(session, reasons, notes, variables)
+                after_found.commit()
+        except _Late:
+            after_found.keep(session, [not_looked_at(f"ran past {FRONT_HARD_S:g} s")], [], variables)
+        except BaseException as error:  # noqa: BLE001 -- nobody sees this process end in an error
+            after_found.keep(session, [not_looked_at(f"broke ({type(error).__name__}: {error})")], [], variables)
+        after_queue.done(name)
+    finally:
+        os._exit(0)
+
+
+def bounded(event: dict, session: str) -> None:
+    """`front` here, ended at FRONT_LIMIT_S and then told as not done: where nothing can be handed over."""
+    try:
+        with ended_after(STARTED + FRONT_LIMIT_S - time.monotonic()):
+            reasons, notes = front(event, session)
+    except _Late:
+        reasons, notes = [not_looked_at(f"ran past {FRONT_LIMIT_S:g} s and no sheet could be kept for it")], []
+    tell(event, session, reasons, notes)
+    after_found.commit()
+
+
+def main() -> int:
+    event = json.load(sys.stdin)
+    if OFF.exists():
+        return 0
+    session = event.get("session_id") or "unknown"
+    if event.get("hook_event_name") == "Stop":
+        return stopping(event, session)
+    if os.environ.get(after_queue.IN_FRONT):
+        reasons, notes = front(event, session)
+        tell(event, session, reasons, notes)
+        after_found.commit()
+    else:
+        apart(event, session)
     return 0
 
 

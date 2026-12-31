@@ -11,6 +11,10 @@ setup() {
     hand_setup
     unset GUARD_LOOK_IN_FRONT
     export GUARD_LOOK_IDLE_S=1 GUARD_LOOK_WAIT_S=12
+    # a look a call makes itself has the time a loaded machine takes; the tests of that bound set it
+    export GUARD_LOOK_BEFORE_S=60
+    # the call waits for what runs in front of it, however loaded the machine; the tests of that bound set it
+    export GUARD_FRONT_LIMIT_S=12
     HOLDERS=()
 }
 
@@ -203,8 +207,8 @@ about_to() {
     done
     [ "$(sheets | wc -l)" -eq 20 ]
     python3 -c 'import sys; sys.path.insert(0, sys.argv[1]); import after_queue
-assert after_queue.workers_running() <= after_queue.WORKERS == 2
-held = [after_queue.slot() for _ in range(3)]
+assert len(after_queue.kinds_running()) <= after_queue.WORKERS == 2
+held = [after_queue.slot(1) for _ in range(3)]
 assert held[2] is None' "${GUARD_ROOT}/agent-hooks/claude-code"
     release
     looked
@@ -227,10 +231,11 @@ os.kill(os.getpid(), signal.SIGKILL)' "${GUARD_ROOT}/agent-hooks/claude-code" ||
     [ -n "$(find "${AREA_GUARD_STATE}/behind/taken" -type f)" ]
     release
     next_call toolu_2
+    # a quick worker may have looked at it again before that call answered
+    local told="${output}"
     looked
     next_call toolu_3
-    reported
-    told_of "${ORG}/team/a.txt" names
+    [[ "${told}${output}" == *"[names] ${ORG}/team/a.txt"* ]] || { echo "${told} ${output}"; return 1; }
 }
 
 @test "look-behind: a sheet two lookers died with is told to its session as not looked at" {
@@ -249,6 +254,8 @@ os.kill(os.getpid(), signal.SIGKILL)' "${GUARD_ROOT}/agent-hooks/claude-code" ||
     chmod 500 "${AREA_GUARD_STATE}/behind/jobs"
     worded toolu_1
     chmod 700 "${AREA_GUARD_STATE}/behind/jobs"
+    # on a loaded machine the look may outlast the call's bound, and is then told after the next call
+    [ -n "${output}" ] || { sleep 3; next_call toolu_2; }
     reported
     told_of "${ORG}/team/a.txt" names
 }
@@ -258,8 +265,8 @@ os.kill(os.getpid(), signal.SIGKILL)' "${GUARD_ROOT}/agent-hooks/claude-code" ||
 def refuse(): raise OSError("no more processes")
 os.fork = refuse
 import handed
-handed.look = lambda sheet, **how: (["found"], [])
-assert after_worker.look_apart({"session": "s1", "env": {}}, wide=False)
+handed.look = lambda sheet, **how: (["found"], [], 0)
+assert after_worker.look_apart({"session": "s1", "env": {}}, wide=False) == after_worker.DONE
 import after_found
 with after_found.telling("s1") as (refused, notes):
     print(refused)' "${GUARD_ROOT}/agent-hooks/claude-code"
@@ -281,4 +288,142 @@ with after_found.telling("s1") as (refused, notes):
         duration_ms: 1}')"
     reported
     told_of "${ORG}/team/late.txt" names
+}
+
+# blocked <path> — a pipe nobody writes to stands where a stage of the check in front of a call reads, so that the
+# stage does not come back.
+blocked() {
+    mkdir -p "$(dirname "$1")"
+    mkfifo "$1"
+}
+# within <seconds> <command...> — the command, and whether it was back in that long.
+within() {
+    local limit="$1" began
+    shift
+    began="$(python3 -c 'import time; print(time.time())')"
+    "$@"
+    python3 -c 'import sys, time; sys.exit(time.time() - float(sys.argv[1]) > float(sys.argv[2]))' "${began}" "${limit}" \
+        || { echo "took longer than ${limit} s: ${output}"; return 1; }
+}
+
+@test "look-behind: a stage of the check in front of a call that never comes back does not hold the call" {
+    export GUARD_FRONT_LIMIT_S=1 GUARD_FRONT_HARD_S=3
+    local told=""
+    for stage in gated/s1_toolu_1 area-writes/expected/s1_toolu_2; do
+        blocked "${AREA_GUARD_STATE}/${stage}"
+        began
+        within 6 after "${stage##*s1_}"
+        [ "${status}" -eq 0 ]
+        # on a loaded machine the call may carry what the stage before it was told of meanwhile
+        told+="${output}"
+    done
+    sleep 4
+    rm -f "${AREA_GUARD_STATE}/gated/s1_toolu_1" "${AREA_GUARD_STATE}/area-writes/expected/s1_toolu_2"
+    next_call toolu_3
+    told+="${output}"
+    [[ "${told}" == *"ran past 3 s"* ]] || { echo "${told}"; return 1; }
+}
+
+@test "look-behind: handing over what was found does not hold the call either" {
+    export GUARD_FRONT_LIMIT_S=1
+    blocked "${AREA_GUARD_STATE}/behind/found/00000000000000000000-1"
+    began
+    within 6 after toolu_1
+    passed
+}
+
+@test "look-behind: where no sheet can be kept and the check does not come back, the call is told so in time" {
+    export GUARD_FRONT_LIMIT_S=1
+    mkdir -p "${AREA_GUARD_STATE}/behind/taken"
+    chmod 500 "${AREA_GUARD_STATE}/behind/taken"
+    blocked "${AREA_GUARD_STATE}/gated/s1_toolu_1"
+    began
+    within 6 after toolu_1
+    chmod 700 "${AREA_GUARD_STATE}/behind/taken"
+    reported
+    [[ "${output}" == *"ran past 1 s and no sheet could be kept"* ]]
+}
+
+@test "look-behind: a look that runs out of its time puts its files off, twice is told, and a later call looks" {
+    GUARD_LOOK_LIMIT_S=0 worded toolu_1
+    passed
+    looked
+    next_call toolu_2
+    reported
+    [[ "${output}" == *"were not all looked at"* ]]
+    looked
+    next_call toolu_3
+    reported
+    told_of "${ORG}/team/a.txt" names
+}
+
+# called <session> <kind> — a call of the session with a variable of the guard's own, so of a kind of worker of its own.
+called() {
+    GUARD_KIND="$2" python3 "${AFTER}" > /dev/null <<< "{\"session_id\": \"$1\", \"tool_name\": \"Bash\", \"tool_input\": {\"command\": \"true\"}, \"tool_use_id\": \"toolu_$1\", \"cwd\": \"${OUT}\", \"hook_event_name\": \"PostToolUse\", \"duration_ms\": 1}"
+}
+
+@test "look-behind: sheets of three kinds, more added all the while, are each looked at, by two workers" {
+    # the sheet of the third kind is put first; the other two kinds then keep both workers fed
+    hold c1
+    called c1 c
+    called a1 a
+    called b1 b
+    release
+    for n in 2 3 4; do
+        called "a${n}" a
+        called "b${n}" b
+    done
+    [ -z "$(grep -l '"session": "c1"' $(sheets) /dev/null 2> /dev/null)" ] || looked
+    looked
+}
+
+# searched <call id> — a search narrowed to leave a channel of the client out whose result cannot be checked, so the
+# check in front of the call marks the session; the note it reads arrives only after a while.
+searched() {
+    local note="${AREA_GUARD_STATE}/narrowed/s1_$1"
+    mkdir -p "$(dirname "${note}")"
+    mkfifo "${note}"
+    (sleep 3 && printf '{"C0123456789": ["acme"]}' > "${note}") > /dev/null 2>&1 3>&- &
+    HOLDERS+=($!)
+    began
+    GUARD_FRONT_LIMIT_S=0.5 run python3 "${AFTER}" <<< "$(jq -n --arg id "$1" --arg c "${OUT}" \
+        '{session_id: "s1", tool_name: "mcp__chat__search", tool_input: {query: "x"}, tool_use_id: $id, cwd: $c,
+          hook_event_name: "PostToolUseFailure", duration_ms: 1}')"
+    [ "${status}" -eq 0 ]
+}
+
+@test "look-behind: a write right after a search whose check has not ended is judged with the mark it leaves" {
+    searched toolu_1
+    run hook_entry "${HOOK}" <<< "$(jq -n --arg f "${BOLT}/a.md" --arg c "${OUT}" \
+        '{session_id: "s1", tool_name: "Write", tool_input: {file_path: $f, content: "x"}, cwd: $c,
+          hook_event_name: "PreToolUse", tool_use_id: "toolu_2"}')"
+    denied
+    [[ "${output}" != *"still being looked at"* ]]
+}
+
+@test "look-behind: a push right after such a search is judged with the mark it leaves" {
+    # a push is judged at all only where the machine's git runs the guard's hooks
+    git config --global core.hooksPath "${GUARD_ROOT}/git-hooks"
+    searched toolu_1
+    # stopped once to be told what the search left, then judged with the mark as any push
+    about_to "git push origin main" "${PUBLIC}"
+    denied "now marked with acme"
+    about_to "git push origin main" "${PUBLIC}"
+    denied "read inside" || { echo "second: ${output}"; return 1; }
+}
+
+@test "look-behind: another tab's look holds a read of a file changed since its call, not of an older one or a folder" {
+    printf 'old\n' > "${PUBLIC}/old.md"
+    sleep 1
+    read_in "${ACME}/received/notes.md"
+    hold s1
+    began
+    printf '%s\n' "${PARAPHRASE}" > "${PUBLIC}/a.md"
+    after toolu_1 Bash "${PUBLIC}"
+    SESSION=s2 GUARD_LOOK_WAIT_S=10 GUARD_LOOK_BEFORE_S=0.5 about_to "cat ${PUBLIC}/old.md" "${OUT}"
+    passed
+    SESSION=s2 about_to "grep -r meet ${PUBLIC}" "${OUT}"
+    passed
+    SESSION=s2 GUARD_LOOK_WAIT_S=0 GUARD_LOOK_BEFORE_S=0.01 about_to "cat ${PUBLIC}/a.md" "${OUT}"
+    denied "still being looked at"
 }

@@ -47,7 +47,7 @@ AFTER_EVENTS = ("PostToolUse", "PostToolUseFailure")
 #: The event a conversation stops with, at which the same hook tells what was found apart from the calls.
 STOP_EVENT = "Stop"
 #: How long the probe of that event waits for a worker to look, and how long the worker it starts stays after.
-PROBE_LOOK = {"GUARD_LOOK_WAIT_S": "30", "GUARD_LOOK_IDLE_S": "1"}
+PROBE_LOOK = {"GUARD_LOOK_WAIT_S": "30", "GUARD_LOOK_IDLE_S": "1", "GUARD_FRONT_LIMIT_S": "30"}
 #: The made-up boundary of the after-call probe, and the one word of its list.
 PROBE_AREA = "probe"
 PROBE_WORD = "zz-guard-alive-probe"

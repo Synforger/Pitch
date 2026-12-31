@@ -9398,11 +9398,11 @@ def takes_out(tool: str, args: dict, cwd: str, tabs: dict) -> bool:
 
 
 def earlier_looks_refusal(tool: str, args: dict, cwd: str, areas, marks: set[str], session: str,
-                          *, tabs: dict) -> str | None:
-    """Why this call is not to run yet, or None: the looks after earlier calls are made apart from the tab, and a
-    call that takes something out, or reads a file one of them may list, waits for them (after_settle)."""
+                          *, tabs: dict) -> tuple[str | None, bool]:
+    """(why this call is not to run yet, or None; whether it waited): the checks and looks after earlier calls are
+    made apart from the tab, and a call that may depend on them waits for them (after_settle)."""
     if not after_queue.any_waiting():
-        return None
+        return None, False
     sends = functools.cache(lambda: takes_out(tool, args, cwd, tabs))
 
     def places() -> list[Path]:
@@ -9413,7 +9413,7 @@ def earlier_looks_refusal(tool: str, args: dict, cwd: str, areas, marks: set[str
         written = args.get("file_path") or args.get("notebook_path")
         return [real(place, cwd) for place in (*found, *([written] if written else []), *([cwd] if sends() else []))]
 
-    return after_settle.before(session, takes_out=sends, places=places, marks=marks)
+    return after_settle.before(session, reading=tool in READS, takes_out=sends, places=places, marks=marks)
 
 
 def left_file_refusal(tool: str, args: dict, cwd: str, places: list[Path], marks: set[str],
@@ -9683,9 +9683,16 @@ def main() -> int:
     state = load_state(session) if areas or mending else {"areas": [], "tabs": {}}
     read_marks = set(state["areas"])
     marks = children.registry.held_marks(child, read_marks)
-    if keeps and (why := earlier_looks_refusal(tool, args, cwd, areas, marks, session, tabs=state.get("tabs", {}))):
-        deny(why)
-        return 0
+    if keeps:
+        why, waited = earlier_looks_refusal(tool, args, cwd, areas, marks, session, tabs=state.get("tabs", {}))
+        if why:
+            deny(why)
+            return 0
+        if waited and (areas or mending):
+            # what was waited for may have marked the session: this call is judged with those marks
+            state = load_state(session)
+            read_marks = set(state["areas"])
+            marks = children.registry.held_marks(child, read_marks)
     # A send whose folder is only known as the command runs cannot be held to that folder's hooks
     # or areas: the agent writes the folder out.
     if tool == "Bash" and (unread := send_places(args.get("command", ""), cwd)[1]):
@@ -9872,7 +9879,8 @@ def main() -> int:
     argument_writes: list[Path] = []
 
     def expect_after(marks_now: set[str]) -> None:
-        if telling and (tool in WRITES or tool == "Bash"):
+        # the gate's question about one send is no call of its own: no look comes for what it would keep
+        if telling and not at_gate and (tool in WRITES or tool == "Bash"):
             import hand_after
             hand_after.expect(session, event.get("tool_use_id"), written_places(tool, args, cwd, argument_writes),
                               marks_now - {EXEMPT, NO_AREA}, cwd=cwd, command=args.get("command"))
