@@ -10205,8 +10205,15 @@ def earlier_looks_refusal(tool: str, args: dict, cwd: str, areas, marks: set[str
             return None
         return carried_by_name(command, cwd)
 
+    def clear(files: list[Path], sheets: list[dict], deadline: float) -> bool:
+        import carried_check   # loaded where it is used: only a send of files with a look of its own waiting asks
+        command = args.get("command", "")
+        return carried_check.passes(files, session, sheets, cwd=cwd, deadline=deadline,
+                                    told=lambda: (commands_told(command), named(command, cwd)[0]),
+                                    marks=lambda: marks | set(load_state(session)["areas"]))
+
     return after_settle.before(session, reading=tool in READS, takes_out=sends, places=places, carried=carried,
-                               marks=marks)
+                               marks=marks, clear=clear)
 
 
 def left_file_refusal(tool: str, args: dict, cwd: str, places: list[Path], marks: set[str],
