@@ -1141,7 +1141,11 @@ step earlier, before each tool call, from the same `areas.txt`:
   label) is no name, and neither is a relative string of a script file in
   another language than the shell's, or a relative name in the shell code of a
   script of an agent's own tools as committed and run with no variable given
-  (below).
+  (below). A path Python composes for a call that reads a file (`Path("a") / ".."`,
+  `os.path.join`, an f-string, `__file__`) is read as the path it stands for,
+  relative or not; a call that only writes or only asks (`exists`) adds none,
+  nor does a value only the run tells or a script of an agent's own tools as
+  committed.
 
   The braces of a word are expanded as the shell expands them, in an absolute
   path as in a relative one (`~/{a,b}/plan.md`, `{a,{b,c}}`, `file{1..3}`).

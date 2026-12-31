@@ -58,6 +58,39 @@ def opened_targets(name: str, call: ast.Call) -> list[ast.AST]:
     return [*call.args[:1], *(k.value for k in call.keywords if k.arg == keyword)]
 
 
+#: The keywords by which a function that reads a file is handed its path.
+READ_PATH_KEYWORDS = ("file", "path", "filename", "filepath_or_buffer", "path_or_buf", "io", "database", "src")
+
+
+def read_path(name: str | None, call: ast.Call) -> ast.expr | None:
+    """The path of the file a call reads, by the table's `reads_file` rows and those that open a file: what a function
+    is handed (first, or by READ_PATH_KEYWORDS), what `.read_text` or `.open` is a method of (`name` None). None for
+    any other call, and for one that opens only to write."""
+    if name is None:
+        if not isinstance(call.func, ast.Attribute) \
+                or call.func.attr not in registry.methods_with(["reads"], language=PYTHON, reads_file=True) \
+                or call.func.attr == "open" and _only_writes(call, 0):
+            return None
+        return call.func.value
+    opens = registry.calls_with(["writes"], language=PYTHON, opens=True)
+    if name not in opens | registry.calls_with(["reads"], language=PYTHON, reads_file=True) and not any(
+            name.startswith(prefix)
+            for prefix in registry.calls_with(["reads"], language=PYTHON, reads_file=True, prefix=True)):
+        return None
+    if name in opens and _only_writes(call, 1):
+        return None
+    given = next((k.value for k in call.keywords if k.arg in READ_PATH_KEYWORDS), None)
+    return given if given is not None else _argument(call, 0, READ_PATH_KEYWORDS[0])
+
+
+def _only_writes(call: ast.Call, position: int) -> bool:
+    """Whether the mode written at `position` or as `mode=` reads nothing of what is there (`w`, `x`, `a` with no `+`)."""
+    mode = _argument(call, position, "mode")
+    if not (isinstance(mode, ast.Constant) and isinstance(mode.value, str)):
+        return False
+    return "w" in mode.value or "x" in mode.value or "a" in mode.value and "+" not in mode.value
+
+
 def member_mode_place(name: str) -> int:
     """Where `.open` takes its mode on what a call of `name` makes: first, as a path's does, unless the table says
     that object opens its members by name (`member_mode_at`)."""

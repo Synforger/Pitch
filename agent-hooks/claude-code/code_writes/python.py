@@ -551,6 +551,14 @@ def _commands_run(code: str) -> tuple[str, ...]:
         return ()
 
 
+def read_nodes(code: str) -> list[tuple[ast.Call, ast.expr]]:
+    """(the call, the path it reads) for each call of `code` that reads a file, as nodes of syntax_trees.parsed(code)."""
+    try:
+        return _reader(code).read_nodes()
+    except (SyntaxError, ValueError):
+        return []
+
+
 def written_nodes(code: str) -> list[tuple[ast.Call, ast.AST]]:
     """(the call, what it writes) for each call of `code` known to write, as nodes of syntax_trees.parsed(code)."""
     try:
@@ -1948,6 +1956,10 @@ class _Reader:
                 for value in self._values.get(inner.id, []):
                     if all(isinstance(part, BUILT_OF) for part in ast.walk(value)):
                         self._all_strings(value, seen, strings)
+
+    def read_nodes(self) -> list[tuple[ast.Call, ast.expr]]:
+        return [(call, path) for call, name in self._calls_of_code()
+                if (path := table_calls.read_path(name, call)) is not None]
 
     def written_nodes(self) -> list[tuple[ast.Call, ast.AST]]:
         return [(call, target) for call, _ in self._calls_of_code()

@@ -1947,18 +1947,33 @@ def named_stretches(command: str, cwd: str, depth: int = 0, relative: bool = Tru
         else:
             stretches += [Said(stretch, here, STRING_OF_CODE if whole and source.written_by_command else None)
                           for stretch, whole in literals(source.text, globs=True)]
+    if not depth:       # built_paths goes down the shell's lines and code itself
+        stretches += built_stretches(command, cwd)
     return tuple(dict.fromkeys(stretches))
 
 
+def built_stretches(command: str, cwd: str) -> Iterator[Said]:
+    """A stretch for each path the Python of a command composes for a call that reads a file. A script already on the
+    disk names none by a relative name, as for its strings; one of an agent's tools as committed names none at all,
+    since it looks over where it is run."""
+    written = {source.text for source, _ in ran_scripts_with_arguments(command, cwd) if source.written_by_command}
+    for path, here, code, read_from in built_paths(command, cwd, code_writes.python.read_nodes):
+        on_disk = read_from is not None and read_from[1] == code and code not in written
+        if on_disk and not os.path.isabs(path):
+            continue
+        if read_from is None or not agent_tooling.is_committed_script(*read_from, guard_places.agents_folder()):
+            yield Said(path, here, STRING_OF_CODE)
+
+
 def built_paths(command: str, cwd: str, picks: Callable[[str], list], *, launched: bool = False,
-                depth: int = 0) -> Iterator[tuple[str, str]]:
-    """(path, folder) for what `picks` takes of the Python a command runs, as its code
+                depth: int = 0) -> Iterator[tuple[str, str, str, Source]]:
+    """(path, folder, the code, where it was read from) for what `picks` takes of the Python a command runs, as its code
     composes it (code_git.python_paths); with `launched`, of the files that Python starts with a Python too."""
     for code, _, here, read_from in python_runs(command, cwd):
         import code_git   # only a call that runs Python
         file = str(read_from[0]) if read_from and read_from[1] == code else None
         for path in code_git.python_paths(code, file, picks(code)):
-            yield path, here
+            yield path, here, code, read_from
         if launched and depth < NESTED:
             with code_git.starts_read(code, file, here) as starts:
                 for line, folder in starts:
@@ -9458,7 +9473,7 @@ def written_places(tool: str, args: dict, cwd: str, argument_writes: list[Path])
         places.append((None, True))
     # What Python writes at a path it composes is looked at after the call, and refused nothing before it. All below
     # a place is read where nothing stands there yet; home and what is above it are too wide to look at.
-    for path, here in built_paths(command, cwd, code_writes.python.written_nodes, launched=True):
+    for path, here, _, _ in built_paths(command, cwd, code_writes.python.written_nodes, launched=True):
         target = real(path, here)
         if target not in said and not holds(target, Path.home()):
             places.append((target, not path_checks.exists(target, untold=False)))
