@@ -1360,7 +1360,7 @@ def curl_sends(command: str, cwd: str | CommandFolder, send_scan: Path, fed: Inp
     except ValueError:
         return []
     out = []
-    for (words, stdin), folder in zip(commands, CommandFolder.along(commands, cwd)):
+    for (words, stdin), folder in zip(commands, CommandFolder.along(commands, cwd, command)):
         tool = os.path.basename(words[0])
         if tool not in ("curl", "wget"):
             continue
@@ -1601,7 +1601,7 @@ def remote_paths(command: str, cwd: str, send_scan: Path) -> list[tuple[str, str
         return []
     found = []
     values = destination_words.known_values(command)
-    for (words, stdin), folder in zip(commands, CommandFolder.along(commands, cwd)):
+    for (words, stdin), folder in zip(commands, CommandFolder.along(commands, cwd, command)):
         tool, args = os.path.basename(words[0]), words[1:]
         if tool in ("scp", "rsync"):
             _, paths = split_options(args, valued_letters(tool), valued_long(tool) if tool == "rsync" else frozenset())
@@ -2191,7 +2191,7 @@ def code_sends(command: str, cwd: str | CommandFolder, send_scan: Path, depth: i
         return []
     bodies = [m.group(3) for m in HEREDOC.finditer(command)]
     out = []
-    for index, ((words, stdin), folder) in enumerate(zip(commands, CommandFolder.along(commands, cwd))):
+    for index, ((words, stdin), folder) in enumerate(zip(commands, CommandFolder.along(commands, cwd, command))):
         forms: list[tuple[str, str] | None] = [None]
         heard: list[Send] = []
         read_in = folder
@@ -2482,7 +2482,7 @@ def other_sends(command: str, cwd: str | CommandFolder, send_scan: Path, *, type
         return []
     out = []
     values = destination_words.known_values(command)
-    for one, folder in zip(commands, CommandFolder.along(commands, cwd)):
+    for one, folder in zip(commands, CommandFolder.along(commands, cwd, command)):
         words = one.words
         tool = os.path.basename(words[0])
         args = words[1:]

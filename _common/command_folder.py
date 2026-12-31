@@ -23,6 +23,8 @@ A `cd` to a folder only known as the command runs (`cd "$X"`, `cd $(...)`, `cd -
 that is not there yet, adds no folder: the set is marked unknown, and stays so. A reader of a file
 refuses to name a relative one in an unknown set, since the file may be in the folder the `cd` goes to
 (`cd "$X" && scp priv.txt h:/`). An absolute name does not depend on the folder.
+A variable whose value the line leaves in no doubt (`D=/a; cd "$D"`) is written out first (`values_held`), so
+that such a `cd` moves as the folder written out does.
 
 Two things are told that make the set larger, not the refusal smaller. A `cd` to
 `$(git rev-parse --show-toplevel)` goes to the root of the git repository each folder of the set is
@@ -60,6 +62,10 @@ PREVIOUS = "-"
 # The root of the repository the command stands in, as a `cd` is given it.
 TOPLEVEL = re.compile(r"\$\(\s*git\s+rev-parse\s+--show-toplevel\s*\)|`\s*git\s+rev-parse\s+--show-toplevel\s*`")
 
+#: (a `cd`'s folder, the line it stands in) -> the folder with each variable written out whose value the line surely
+#: holds there. The entry guard hands in its own reading of them (area-guard.py); without one a variable stays.
+values_held = lambda target, line: target
+
 
 def git_root(folder: str | os.PathLike) -> Path | None:
     """The folder `folder` is in, or one above it, that holds `.git` (a folder, or a file as a linked
@@ -80,18 +86,19 @@ class CommandFolder(NamedTuple):
     unknown_targets: tuple[str, ...] = ()
 
     @classmethod
-    def along(cls, commands: list[Command], start: str | CommandFolder) -> list[CommandFolder]:
-        """The folders each of the commands may run in, in order, beginning at `start`."""
+    def along(cls, commands: list[Command], start: str | CommandFolder, line: str = "") -> list[CommandFolder]:
+        """The folders each of the commands may run in, in order, beginning at `start`; `line` is the command line
+        or script they stand in, whose values a `cd` to a variable is read by."""
         here = start if isinstance(start, cls) else cls((start,))
         outside = inside = here   # the line's own folders, and what a command in a substitution may see
         folders = []
         for command in commands:
             if command.in_substitution:
                 folders.append(inside)
-                inside = inside._after(command.words)
+                inside = inside._after(command.words, line)
             else:
                 folders.append(outside)
-                outside = outside._after(command.words)
+                outside = outside._after(command.words, line)
                 inside = inside._joined(outside)
         return folders
 
@@ -116,7 +123,7 @@ class CommandFolder(NamedTuple):
         paths = tuple(dict.fromkeys((*self.paths, *known))) if self.is_unknown else self.paths
         return CommandFolder(paths, self.is_unknown, known)
 
-    def _after(self, words: list[str]) -> CommandFolder:
+    def _after(self, words: list[str], line: str = "") -> CommandFolder:
         """The folders after a command that may have moved them: these, and where it may have moved to."""
         program = os.path.basename(words[0])
         if program == "popd":
@@ -132,6 +139,8 @@ class CommandFolder(NamedTuple):
         target = operands[0]
         if TOPLEVEL.fullmatch(target):
             return self._moved_to_root()
+        if line and expands(target):
+            target = values_held(target, line)
         if target == PREVIOUS or expands(target) or globs(target) or (program == "pushd" and target[:1] in ("+", "-")):
             return self._with_unknown()
         return self._moved_to(target)

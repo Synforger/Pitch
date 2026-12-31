@@ -148,6 +148,7 @@ import calls  # noqa: E402
 import cdpath  # noqa: E402
 import children  # noqa: E402
 import closed_files  # noqa: E402
+import command_folder  # noqa: E402
 import no_put  # noqa: E402
 import opened_loops  # noqa: E402
 import intake_boxes  # noqa: E402
@@ -2442,12 +2443,14 @@ def with_values_held(text: str, line: str, chained: bool = False) -> str:
 
 
 def startup_value_held(value: str, command: str) -> str:
-    """`with_values_held` of a value of Python's startup variables. The bodies of heredocs are left out of the
-    line: they set no variable of the shell that runs the command."""
+    """`with_values_held` of a value of Python's startup variables, or of the folder of a `cd` for the readers that
+    follow one (command_folder). The bodies of heredocs are left out of the line: they set no variable of the shell
+    that runs the command."""
     return with_values_held(value, split_heredocs(command)[0])
 
 
 calls.python_imports.with_values_held = startup_value_held
+command_folder.values_held = startup_value_held
 
 
 #: A read of TMPDIR: `$TMPDIR`, `${TMPDIR}`, `${TMPDIR:-<default>}` (group 1: the default).
