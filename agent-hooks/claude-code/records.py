@@ -28,7 +28,8 @@ RECORD = re.compile(r"\.claude[^/]*/projects/[^/]+/(?P<session>[0-9a-f]{8}-[0-9a
 RECORDS = ".claude*/projects/*/*.jsonl*"
 #: Where Claude Code keeps what was typed to it in every session of a config folder: one file, which grows with
 #: each thing typed.
-INPUT_HISTORY = re.compile(r"\.claude[^/]*/history\.jsonl", re.IGNORECASE)
+INPUT_HISTORY_NAME = "history.jsonl"
+INPUT_HISTORY = re.compile(r"\.claude[^/]*/" + re.escape(INPUT_HISTORY_NAME), re.IGNORECASE)
 #: The records of one config folder. Named step by step, so a `projects` that is a link is followed:
 #: several config folders may share one, and `rglob` steps into no link below the folder it starts at.
 OF_ONE = "projects/*/*.jsonl*"
@@ -131,6 +132,12 @@ def is_input_history(path: Path, homes: Iterable[Path]) -> bool:
     """Whether `path` is the history Claude Code keeps of what was typed to it: the entry guard lets no call write
     there either."""
     return any(home in path.parents and INPUT_HISTORY.fullmatch(path.relative_to(home).as_posix()) for home in homes)
+
+
+def may_be_input_history(place: Path, homes: Iterable[Path]) -> bool:
+    """Whether a file put at `place`, whose last name may be a pattern (`~/.claude/*`), may be that history."""
+    return fnmatch.fnmatchcase(INPUT_HISTORY_NAME, place.name.lower()) \
+        and is_input_history(place.with_name(INPUT_HISTORY_NAME), homes)
 
 
 def sessions_under(folder: Path, homes: Iterable[Path]) -> frozenset[str]:

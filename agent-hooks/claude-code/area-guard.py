@@ -3741,7 +3741,8 @@ OPENINGS_NAME = "openings.txt"
 ADDS_ONLY = "an agent only adds openings to it, with an Edit or a Write"
 TRANSCRIPT_WHY = "an order for a send is judged from it"
 COPIES_WHY = "a record that is lost is put back from it"
-HISTORY_WHY = "Claude Code alone writes it, and what changes in it is not looked at after a call"
+INPUT_HISTORY = ("the history of what was typed to Claude Code",
+                 "Claude Code alone writes it, and what changes in it is not looked at after a call")
 OPENED_WHY = "a change of its mode counts, since a hook that may not run, or a mark that cannot be read, is as one removed"
 UNREAD_LIST_WHY = ("the call takes away each file it packs and the list that names them cannot be read (the standard input, "
                    "a name the line does not spell, a file that is not there yet, or one with an option in it), so the "
@@ -4000,7 +4001,7 @@ def kept(path: Path, transcript: str | None, marks: set[str] | None = None) -> t
     if records.in_copies(path, {Path.home(), real(Path.home())}):
         return "a copy of the conversation records", COPIES_WHY
     if records.is_input_history(path, {Path.home(), real(Path.home())}):
-        return "the history of what was typed to Claude Code", HISTORY_WHY
+        return INPUT_HISTORY
     # Last: an agent adds include lines itself, so one only ever holds a file that nothing else holds.
     if only_takes_openings(path):
         return f"a file openings.txt includes ({path.name})", f"{SETTINGS_WHY}, and {ADDS_ONLY}"
@@ -4362,7 +4363,7 @@ def kept_by(command: str, cwd: str, transcript: str | None,
     a setting counts: with no destinations.txt a destination held to an order is undeclared, and
     with no areas.txt nothing is an area. So does taking away, replacing or filling the folder of
     transcripts, or one that holds it, as writing a transcript does (each path is judged as it is
-    written and as its links lead). A path of the guard's clone counts only when the line writes it
+    written and as its links lead), and a copy into a config folder that may bring a history of what was typed. A path of the guard's clone counts only when the line writes it
     (clone_writes_by_line), not when only a program of the guard's own does as it runs."""
     written, removed, orders = named_with_folders(command, cwd)
     script_paths, script_orders = script_argument_orders(command, cwd, transcript, marks)
@@ -4372,6 +4373,9 @@ def kept_by(command: str, cwd: str, transcript: str | None,
             opened.append(order)
         elif holds_transcripts(order.resolved, order.reach) or holds_transcripts(order.spelled, order.reach):
             return "the folder holding a session's transcripts", TRANSCRIPT_WHY
+        elif any(records.may_be_input_history(arrival.place, {Path.home(), real(Path.home())})
+                 for arrival in order.arrivals):
+            return INPUT_HISTORY
     by_line: set[Path] | None = None
     for order in opened:
         if what := mode_change_refusal(order, transcript, marks):
