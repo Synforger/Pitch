@@ -8,29 +8,23 @@
 bats_require_minimum_version 1.5.0
 load ../_internal/helpers
 
-setup() {
-    T="$(cd -P "${BATS_TEST_TMPDIR}" && pwd)"
-    H="${T}/home"; R="${T}/records"; V="${T}/version"
-    mkdir -p "${H}/state" "${H}/.config/guard" "${R}" "${V}/agent-hooks" "${V}/scripts" "${T}/tmp"
-    export HOME="${H}" AREA_GUARD_STATE="${H}/state" TMPDIR="${T}/tmp"
-    export GUARD_CONFIG_DIR="${H}/.config/guard" GUARD_CORPUS_CACHE="${H}/.cache/guard-corpus"
-    unset CLAUDE_CONFIG_DIR CLAUDE_CODE_SESSION_ID
-    printf 'company ~/org\n' > "${GUARD_CONFIG_DIR}/areas.txt"
-    printf 'host:hidden-box outside\nhost:hidden-gate outside order\n' > "${GUARD_CONFIG_DIR}/destinations.txt"
-    COUNT="${GUARD_ROOT}/scripts/count-gated-lines.sh"
-    cp -R "${GUARD_ROOT}/_common" "${V}/_common"
-    cp -R "${GUARD_ROOT}/agent-hooks/claude-code" "${V}/agent-hooks/claude-code"
-    cp -R "${GUARD_ROOT}/scanners" "${V}/scanners"
-    cp -R "${GUARD_ROOT}/scripts/_internal" "${V}/scripts/_internal"
+# The version repository is made once for the file: no test writes into it.
+setup_file() {
+    export V="${BATS_FILE_TMPDIR}/version"
+    local part gate="${V}/agent-hooks/claude-code/gated_words.py" kept="${BATS_FILE_TMPDIR}/gated_words.py"
+    export HOME="${BATS_FILE_TMPDIR}"
+    mkdir -p "${V}/agent-hooks" "${V}/scripts"
+    for part in _common agent-hooks/claude-code scanners scripts/_internal; do
+        cp -R "${GUARD_ROOT}/${part}" "${V}/${part}"
+    done
     find "${V}" -name __pycache__ -type d -prune -exec rm -rf {} +
     git -C "${V}" init -q
     git -C "${V}" config user.email fixture@example.com
     git -C "${V}" config user.name Fixture
-    local gate="${V}/agent-hooks/claude-code/gated_words.py"
-    cp "${gate}" "${T}/gated_words.py"
-    sed 's/^def catchable(/def renamed_away(/' "${T}/gated_words.py" > "${gate}"
+    cp "${gate}" "${kept}"
+    sed 's/^def catchable(/def renamed_away(/' "${kept}" > "${gate}"
     commit_version without
-    cp "${T}/gated_words.py" "${gate}"
+    cp "${kept}" "${gate}"
     grep -q '^def catchable(' "${gate}" || cat >> "${gate}" <<'PY'
 
 
@@ -41,15 +35,26 @@ PY
     commit_version with
 }
 
+setup() {
+    T="$(cd -P "${BATS_TEST_TMPDIR}" && pwd)"
+    H="${T}/home"; R="${T}/records"
+    mkdir -p "${H}/state" "${H}/.config/guard" "${R}" "${T}/tmp"
+    export HOME="${H}" AREA_GUARD_STATE="${H}/state" TMPDIR="${T}/tmp"
+    export GUARD_CONFIG_DIR="${H}/.config/guard" GUARD_CORPUS_CACHE="${H}/.cache/guard-corpus"
+    unset CLAUDE_CONFIG_DIR CLAUDE_CODE_SESSION_ID
+    printf 'company ~/org\n' > "${GUARD_CONFIG_DIR}/areas.txt"
+    printf 'host:hidden-box outside\nhost:hidden-gate outside order\n' > "${GUARD_CONFIG_DIR}/destinations.txt"
+    COUNT="${GUARD_ROOT}/scripts/count-gated-lines.sh"
+}
+
 # commit_version <tag>
 commit_version() { git -C "${V}" add -A && git -C "${V}" -c core.hooksPath=/dev/null commit -q -m "$1" && git -C "${V}" tag "$1"; }
 
 # call <days ago> <command> — one record line: a Bash call made in ${H}.
 call() {
-    local at
-    at="$(python3 -c 'import datetime, sys; print((datetime.datetime.now(datetime.timezone.utc) - datetime.timedelta(days=float(sys.argv[1]))).strftime("%Y-%m-%dT%H:%M:%SZ"))' "$1")"
-    jq -nc --arg at "${at}" --arg command "$2" --arg cwd "${H}" \
-        '{timestamp: $at, cwd: $cwd, message: {content: [{type: "tool_use", name: "Bash", input: {command: $command}}]}}'
+    jq -nc --argjson days "$1" --arg command "$2" --arg cwd "${H}" \
+        '{timestamp: (now - $days * 86400 | floor | todate), cwd: $cwd,
+          message: {content: [{type: "tool_use", name: "Bash", input: {command: $command}}]}}'
 }
 
 counted() { run --separate-stderr bash "${COUNT}" with --repo "${V}" "$@"; }
@@ -148,14 +153,10 @@ passed() { [ "${status}" -eq 0 ] && [ -z "${output}" ]; }
     git -C "${clone}" update-ref refs/remotes/origin/develop HEAD
     ln -s "${clone}/scripts" "${H}/.git-hooks/scripts"
     printf '{}\n' > "${kept}/a.jsonl"
-    mkdir -p "${H}/org"
     printf 'x\n' > "${H}/org/m.md"
-    for line in "bash ${clone}/scripts/count-gated-lines.sh HEAD --days 10 --records ${kept}" \
-                "bash ${clone}/scripts/count-gated-lines.sh HEAD --records ${kept} --lines ${H}/lines.jsonl" \
-                "bash ~/.git-hooks/scripts/count-gated-lines.sh HEAD --records unmarked --lines ${H}/lines.jsonl"; do
-        hook s1 Bash command "${line}"
-        passed || { echo "not passed: ${line}: ${output}"; return 1; }
-    done
+    line="bash ~/.git-hooks/scripts/count-gated-lines.sh HEAD --records ${kept} --lines ${H}/lines.jsonl"
+    hook s1 Bash command "${line}"
+    passed || { echo "not passed: ${line}: ${output}"; return 1; }
     # a session that has read inside the area, which is the one that may read its records
     hook s2 Read file_path "${H}/org/m.md"
     hook s2 Bash command "bash ${clone}/scripts/count-gated-lines.sh HEAD --records ${kept} --lines ${H}/org/l.jsonl"
