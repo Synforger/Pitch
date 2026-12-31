@@ -14,12 +14,28 @@ import re
 from types import ModuleType
 from typing import Any
 
+#: What has been placed to be loaded later in this process: the modules by name, the patterns as written.
+_modules: dict[str, None] = {}
+_patterns: dict[tuple[str, int], None] = {}
+
+
+def placed_modules() -> list[str]:
+    """The names of the modules placed so far. For the check that asks whether the guard stands
+    (scripts/_internal/guard_parts.py): a call loads only what it asks for."""
+    return list(_modules)
+
+
+def placed_patterns() -> list[tuple[str, int]]:
+    """The patterns and flags placed so far, for the same check."""
+    return list(_patterns)
+
 
 class later:
     """The module `name`, loaded at the first use of something of it."""
 
     def __init__(self, name: str) -> None:
         self.__dict__["_later_name"] = name
+        _modules[name] = None
 
     def __getattr__(self, attribute: str) -> Any:
         value = getattr(self._later_load(), attribute)
@@ -71,6 +87,7 @@ class later_pattern:
     def __init__(self, pattern: str, flags: int = 0) -> None:
         self.pattern = pattern
         self._later_flags = flags
+        _patterns[pattern, flags] = None
 
     def __getattr__(self, attribute: str) -> Any:
         if attribute.startswith("__"):

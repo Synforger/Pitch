@@ -4016,7 +4016,10 @@ runs the entry hook's command it registers, with that file's `env`, on a Write
 into the folder of the guard's marks (a call refused to every session on every
 machine; the hook is only asked, nothing is written), and expects the guard's
 own refusal. A guard that
-broke refuses too, in other words, and is told as cut. It hands the command
+broke refuses too, in other words, and is told as cut. That call asks for few of
+the guard's parts, so each part the guard leaves until a call asks for it is
+loaded apart (`scripts/_internal/guard_parts.py`), and one that cannot be is told
+as cut, by its name. It hands the command
 registered for after a call (`handed.py`) two made-up finished calls as well, each
 with a marks folder thrown away afterwards. With the machine's settings the check
 must run to its end and say of nothing that it could not look. With a made-up

@@ -93,6 +93,20 @@ cut_for() {
     cut_for "the guard refuses without judging"
 }
 
+@test "guard alive: a part the guard loads only when a call asks for it is cut when broken, whoever places it" {
+    local part
+    # placed by the entry guard, by outgoing.py, by a package, by a part of a package, and by the scan
+    for part in agent-hooks/claude-code/ssh_routes.py agent-hooks/claude-code/bucket_copies.py \
+        agent-hooks/claude-code/children/command.py agent-hooks/claude-code/service_reads/drive_lists.py \
+        scanners/corpus/_internal/link_heads.py; do
+        printf '\nraise RuntimeError("broken")\n' >> "${CLONE}/${part}"
+    done
+    alive
+    for part in ssh_routes bucket_copies children.command service_reads.drive_lists link_heads; do
+        cut_for "the guard refuses without judging: ${part}, which it loads when a call asks for it, cannot be loaded (RuntimeError)"
+    done
+}
+
 # deploy_clone <message> — the clone's tree as it is becomes what origin/develop holds.
 deploy_clone() {
     commit_clone "$1"
