@@ -325,13 +325,19 @@ said() {
 }
 
 @test "handed packed: which copies leave a link a link, by the program and the options written last" {
-    local name="it carries a name of a boundary" one
+    local one
     linked "${W}/path.zip"
     linked "${W}/folder/path.zip"
     for one in "cp -a path.zip" "cp -r path.zip" "cp -RP path.zip" "cp -L -a path.zip" "rsync -a path.zip" \
         "rsync -l path.zip" "cp -R -H folder" "rsync -a folder" "ditto folder"; do
-        said "${one}" "${name}"
+        said "${one}" "it carries a name of a boundary"
     done
+}
+
+@test "handed packed: which copies put what a link leads to, by the program and the options written last" {
+    local one
+    linked "${W}/path.zip"
+    linked "${W}/folder/path.zip"
     for one in "cp -L path.zip" "cp -R -L path.zip" "cp -a -L path.zip" "cp -R -H path.zip" "cp -P -L path.zip" \
         "rsync -aL path.zip" "rsync path.zip" "ditto path.zip" "install path.zip" "cp -R -L folder"; do
         said "${one}" passes
