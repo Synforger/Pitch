@@ -502,3 +502,21 @@ with replaced_files.reading('echo "a', ["/tmp"]):
     replaced_files.judged()     # the key of a kept answer: it must not raise where nothing has asked about the line
 PY
 }
+
+# sends_read <line> — how often the sends of code are read for a call that runs a script of that line.
+sends_read() {
+    local counts
+    script run.sh "$1"
+    counts="$(jq -n --arg c "${TOOL}" \
+        '{session_id: "s1", tool_name: "Bash", tool_input: {command: "bash run.sh"}, cwd: $c, hook_event_name: "PreToolUse"}' \
+        | python3 "${BATS_TEST_DIRNAME}/_internal/count_readings.py" "${HOOK}")" || return 1
+    echo "${counts##* }"
+}
+
+@test "written files: a script whose own place is sure is read with it written out, and not as it stands as well" {
+    local plain placed
+    plain="$(sends_read 'echo /tmp && echo x')" || return 1
+    placed="$(sends_read 'echo "$(dirname "$0")" && echo x')" || return 1
+    [ "${placed}" = "${plain}" ] \
+        || { echo "readings of the sends: ${plain} with no place of its own, ${placed} with one"; return 1; }
+}

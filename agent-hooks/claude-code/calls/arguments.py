@@ -11,7 +11,8 @@ words when it uses its arguments and spells a call that writes.
 
 A shell script is also read with its own place and the words it was handed written out
 (`with_own_place`), so that what it runs by them (`python3 "$(dirname "$0")/x.py"`, `python3 "$1/x.py"`)
-is read as the same call typed.
+is read as the same call typed. Where that reading is sure to say all the script as it stands does, it is
+the only one.
 """
 
 from __future__ import annotations
@@ -19,12 +20,13 @@ from __future__ import annotations
 import os
 import re
 import shlex
-from collections.abc import Sequence
+from collections.abc import Collection, Sequence
 from pathlib import Path
 
 import code_writes
 from calls.source import Source
 from programs import registry
+from shell_commands import _tokens
 
 #: A positional parameter of a shell script: `$1` `${1}` `${1:-x}` `${1=x}` `$@` `${@}` `$*` `${@:2}`.
 POSITIONAL = re.compile(
@@ -49,6 +51,12 @@ BLOCK_CLOSES = re.compile(r"\b(?:done|fi|esac)\b|\}")
 
 #: A shell script's own path (`$0`, `${BASH_SOURCE[0]}`) and its folder (`${0%/*}`).
 OWN_PATH = re.compile(r"\$(?:0(?!\d)|BASH_SOURCE\b|\{(?:0|BASH_SOURCE(?:\[0\])?)(?P<folder>%/\*)?\})")
+#: A substitution that takes a folder from a path, which writing out replaces where the path is written.
+TAKES_FOLDER = r"\$\(\s*(?:dirname|cd)\b"
+#: A substitution's code that only goes to a folder to print it.
+PRINTS_FOLDER = re.compile(r"\s*cd\s[^;&|]*(?:&&|;)\s*pwd(?:\s+-P)?\s*")
+#: The commands that move a script to another folder.
+MOVES_FOLDER = frozenset({"cd", "pushd"})
 #: A folder written as one word, quoted or not, that nothing is left to fill in.
 _WRITTEN = r'''(?:"(?P<quoted>[^"$`]*)"|(?P<bare>[^\s"'$`();&|<>]+))'''
 #: `$(dirname <written>)`.
@@ -60,26 +68,38 @@ ENTERED = re.compile(r"\$\(\s*cd\s+(?:-P\s+)?(?:--\s+)?" + _WRITTEN
 SETS = re.compile(r'''\s*(?:(?:export|readonly|local)\s+)?(?P<name>[A-Za-z_]\w*)=''' + _WRITTEN + r"\s*;?\s*")
 #: What moves a script's words on, or takes them where the text does not say.
 MOVES_WORDS = re.compile(r"\bshift\b")
+#: A line that names awk, whose `$0` and `$1` are awk's own.
+AWK = re.compile(r"\bawk\b")
 #: A function a script defines: its `$1` is the function's own.
 DEFINES_FUNCTION = re.compile(r"\(\s*\)\s*[{(]|\bfunction\s+\w")
 
 
-def with_own_place(code: str, file: Path, words: Sequence[str]) -> str:
-    """The shell script read from `file` with its own path, the folder taken from it and, where the text says which
-    is which, the words it was handed written out. A positional parameter no word was handed for stays as written:
-    an empty one could turn `"$2"/*` into `/*`. An `awk` line keeps its own `$0` and `$1`."""
+def with_own_place(code: str, file: Path, words: Sequence[str], *, named: bool) -> tuple[str, bool]:
+    """(the shell script read from `file` with its own path, the folder taken from it and, where the text says which
+    is which, the words it was handed written out; whether that reading says all the script as it stands does). A
+    positional parameter no word was handed for stays as written: an empty one could turn `"$2"/*` into `/*`. An
+    `awk` line keeps its own `$0` and `$1`.
+
+    It is not sure to say all where a word it was handed may have been written in (the script as it stands is read
+    with them in more ways, `shell_variants`), where the call does not run the file by its name (`named` false:
+    `source` and a script fed on standard input have another `$0`), and where `_read_elsewhere` finds a part of the
+    text that another reader may take."""
     lines = code.splitlines(keepends=True)
     handed = list(words)
     if MOVES_WORDS.search(code) or UNREADABLE.search(code) or DEFINES_FUNCTION.search(code):
         handed = []
     own = str(file)
     for number, line in enumerate(lines):
-        if re.search(r"\bawk\b", line):
+        if AWK.search(line):
             continue
         if PLAIN_WORD.fullmatch(own):
             line = OWN_PATH.sub(lambda found: os.path.dirname(own) if found["folder"] else own, line)
         lines[number] = _given(line, handed)
-    return _set_from_own_place(code, _folders_worked_out("".join(lines)))
+    written, set_names = _set_from_own_place(code, _folders_worked_out("".join(lines)))
+    sure = not (words and POSITIONAL.search(code)) \
+        and (named or not OWN_PATH.search(code)) \
+        and not _read_elsewhere(code, set_names)
+    return written, sure
 
 
 def shell_variants(source: Source) -> tuple[list[str], bool]:
@@ -213,10 +233,69 @@ def _folders_worked_out(text: str) -> str:
         text = worked
 
 
-def _set_from_own_place(code: str, written: str) -> str:
-    """`written` (the script `code` with its place and words written out) with the variables set from them written
-    out too: `HERE=<folder>` and then `$HERE/x.py`. Only a variable the script sets once, on a line of its own, whose
-    value the writing out changed: every other one is read as the script spells it."""
+def _read_elsewhere(code: str, set_names: Collection[str]) -> bool:
+    """Whether a part of the script that writing out changes may not be what the shell that runs it holds there: it
+    stands in a word that quotes with `'` or keeps a `$` with a `\\` (another shell may read it, or none), or in the
+    body of a heredoc; a word names a variable of the own place bare, as `read`, `for` and `+=` do to set it again;
+    or the script moves to a folder of its own place (`cd "$ROOT"`), where a file it then runs by a relative name
+    and that is not there is refused only as long as the folder is read as unknown. An `awk` line, which writing
+    out leaves alone, counts for nothing. A script whose words cannot be split is not sure."""
+    try:
+        places: list[tuple[int, int]] = []
+        tokens = _tokens(code, places=places)
+    except ValueError:
+        return True
+    names = "|".join(map(re.escape, sorted(set_names)))
+    changed = re.compile("|".join(filter(None, (
+        OWN_PATH.pattern, TAKES_FOLDER, names and rf"\$\{{?(?:{names})(?!\w)"))))
+    set_again = re.compile(rf"(?<![\w$])(?<!\$\{{)(?:{names})(?![\w=])") if names else None
+    if _moves_to(tokens, changed):
+        return True
+    for token, (begin, end) in zip(tokens, places):
+        if token[0] == "heredoc" and changed.search(token[1][0] or ""):
+            return True
+        if token[0] != "word":
+            continue
+        word = code[begin:end]
+        if set_again and set_again.search(word):
+            return True
+        if ("'" in word or "\\$" in word) and changed.search(word) and not _on_an_awk_line(code, begin, end):
+            return True
+    return False
+
+
+def _moves_to(tokens: list[tuple], folder: re.Pattern[str]) -> bool:
+    """Whether a `cd` or `pushd` among the tokens, or in a command line inside them, takes a folder `folder` finds."""
+    moving = False
+    for token in tokens:
+        if token[0] == "word":
+            if moving and folder.search(token[1]):
+                return True
+            moving = str(token[1]) in MOVES_FOLDER or moving and token[1].startswith("-")
+            continue
+        moving = False
+        if token[0] == "inner" and not PRINTS_FOLDER.fullmatch(token[1]):
+            try:
+                if _moves_to(_tokens(token[1]), folder):
+                    return True
+            except ValueError:
+                return True
+    return False
+
+
+def _on_an_awk_line(code: str, begin: int, end: int) -> bool:
+    """Whether the text from `begin` to `end` stands on one line, one that writing out leaves alone."""
+    if "\n" in code[begin:end]:
+        return False
+    after = code.find("\n", end)
+    return bool(AWK.search(code[code.rfind("\n", 0, begin) + 1:after if after >= 0 else len(code)]))
+
+
+def _set_from_own_place(code: str, written: str) -> tuple[str, list[str]]:
+    """(`written`, the script `code` with its place and words written out, with the variables set from them written
+    out too: `HERE=<folder>` and then `$HERE/x.py`; the names of those variables). Only a variable the script sets
+    once, on a line of its own, whose value the writing out changed: every other one is read as the script spells
+    it."""
     lines = written.splitlines(keepends=True)
     as_spelled = code.splitlines(keepends=True)
     values: dict[str, str] = {}
@@ -230,7 +309,7 @@ def _set_from_own_place(code: str, written: str) -> str:
         name = found["name"]
         if len(re.findall(rf"(?<![\w$]){name}=", code)) == 1:
             values[name] = found["quoted"] if found["quoted"] is not None else found["bare"]
-    return "".join(lines)
+    return "".join(lines), list(values)
 
 
 def _without_shifts(code: str, words: list[str], keep_escaped: bool) -> tuple[str, bool]:

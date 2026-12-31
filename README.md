@@ -1696,11 +1696,17 @@ step earlier, before each tool call, from the same `areas.txt`:
   `{ }` function hold for what follows the call, as in the shell; those of a `( )` function and of a body that
   declares variables of its own (`local`) do not. A program held in a variable the line set to an interpreter or a
   shell (`PY=python3; $PY x.py`, `PY=$(which python3)`) is read as that program. A shell script run from a file is
-  read once more with its own path (`$0`, `${BASH_SOURCE[0]}`, `$(dirname ...)`) and the words it was handed
+  read with its own path (`$0`, `${BASH_SOURCE[0]}`, `$(dirname ...)`) and the words it was handed
   (`$1`) written out, so what it runs by them is read as the same call typed; a parameter no word was handed
-  stays as written, and so do all of them in a script that shifts its words or defines functions. Not filled: a function a script
-  file or a sourced file defines, and the calls past the 200th body of one command. What the operator types is not
-  judged: the hook sees an agent's calls only.
+  stays as written, and so do all of them in a script that shifts its words or defines functions. That is the only
+  reading where it is sure to say all the script does. The script is read as it stands as well where it names a
+  parameter and was handed words; where it is sourced or fed on standard input and names `$0` or `${BASH_SOURCE[0]}`;
+  where a word quoted with `'` or keeping a `$` with a `\`, or a heredoc's body, holds what was written out, which
+  another shell may read; where a variable set from its own place is named bare, as `read`, `for` and `+=` do; and
+  where it moves to a folder of its own place (`cd "$ROOT"`), so that a file it then runs which is not there is
+  still refused.
+  Not filled: a function a script file or a sourced file defines, and the calls past the 200th body of one
+  command. What the operator types is not judged: the hook sees an agent's calls only.
 - An unquoted `$( … )`, backtick or process substitution stands among its command's words: what
   follows its `)` belongs to the same call (`git -C $(pwd) push`, `X=$(pwd)/x git push`). A line
   where a command goes on past one is read a second time with the substitution kept in its word
