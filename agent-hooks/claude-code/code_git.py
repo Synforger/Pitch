@@ -29,7 +29,7 @@ from typing import NamedTuple
 
 import code_writes
 import text_reads
-from code_writes.python import ENTRY_HOOK, RUNS_COMMAND, RUNS_COMMAND_TOO
+from code_writes.python import RUNS_COMMAND, RUNS_COMMAND_TOO
 from syntax_trees import parsed, walked
 
 #: A variable inside a value, apart from a `$` the code writes out: a NUL on each side of its name.
@@ -188,8 +188,7 @@ _STARTING: list[str] = []
 def starts_read(code: str, file: str | None, base: str) -> Iterator[list[tuple[str, str]]]:
     """(command line, folder) for each file `code`, read from `file` and running in `base`, starts with a Python
     (python_starts), to be read while this holds. Not a file already being read here, which would be read again at
-    every level, nor one that names the entry guard: a tool that asks it what it only answers is taken for writing
-    it where the tool is typed."""
+    every level."""
     if file:
         _STARTING.append(os.path.realpath(file))
     try:
@@ -197,22 +196,12 @@ def starts_read(code: str, file: str | None, base: str) -> Iterator[list[tuple[s
         for line, folder, script in python_starts(code, file):
             folder = os.path.join(base, folder) if folder else base     # as the lines read beside it
             path = os.path.realpath(os.path.join(folder, script))
-            if path not in _STARTING and not _names_the_entry_guard(path):
+            if path not in _STARTING:
                 starts.append((line, folder))
         yield starts
     finally:
         if file:
             _STARTING.pop()
-
-
-def _names_the_entry_guard(path: str) -> bool:
-    if not os.path.isfile(path):
-        return False
-    try:
-        with open(path, errors="replace") as handle:
-            return ENTRY_HOOK in handle.read().casefold()
-    except OSError:
-        return False
 
 
 @functools.lru_cache(maxsize=None)

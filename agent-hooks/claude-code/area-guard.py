@@ -4408,18 +4408,58 @@ def committed_settings_script(source: calls.Source) -> bool:
     return committed_script_named(source, nested_claude.DISTRIBUTION_SCRIPTS)
 
 
-def is_deployed_hook(source: str) -> bool:
-    """Whether the code that makes a word of a command line (`source`) names the guard's hook as the deployment
-    placed it: every path it names, through the home folder and the links, is `area-guard.py` of a deployed
-    clone that holds what origin/develop holds (deployed_file), and it names one. Python code that runs the hook
-    with `may-read` (code_writes.python) does not write the hook or the paths it asks about; code that runs
-    another file or a hook changed by hand does."""
-    home = str(Path.home())
-    paths = [real(p, home) for p in code_paths(source, home)]
-    return bool(paths) and all(p.name == children.rules.GUARD_ENTRY and deployed_file(p) for p in paths)
+def is_deployed_hook(path: str) -> bool:
+    """Whether `path`, through the home folder and the links, is `area-guard.py` of a deployed clone that holds what
+    origin/develop holds (deployed_file). Python code that runs that file with `may-read` or `may-write`
+    (code_writes.python) does not write it or what it asks about; code that runs another file or a hook changed by
+    hand does."""
+    found = real(path, str(Path.home()))
+    return found.name == children.rules.GUARD_ENTRY and deployed_file(found)
+
+
+def question_stands(reads: frozenset[str]) -> bool:
+    """Whether the call being judged leaves a question to the hook as its code spells it
+    (code_writes.python.question_stands), `reads` being the variables the hook's path is read from: none of them holds
+    another file here, no file stands in for a standard module, and nothing the call sets changes what the hook does
+    (hook_left_as_it_is)."""
+    judged = calls.line.current()
+    if judged is None or any((held := os.environ.get(name)) is not None and not is_deployed_hook(held)
+                             for name in reads):
+        return False
+    return not stands_in_for_standard(judged.command, judged.here, local_modules=False) \
+        and hook_left_as_it_is(judged.command, judged.here, reads)
+
+
+@functools.lru_cache(maxsize=None)
+def hook_left_as_it_is(command: str, cwd: str, reads: frozenset[str], depth: int = 0) -> bool:
+    """Whether nothing a command line sets, in itself, in the files of code it runs or in what those start, changes
+    what a run of the hook there does (given_variables.changes_the_hook). Not so where that cannot be read: past
+    NESTED, and in code of a language other than the shell and Python."""
+    changes = functools.partial(given_variables.changes_the_hook, reads=reads)
+    if depth > NESTED or given_variables.sets_where(command, changes):
+        return False
+    for source, here in ran_scripts_with_arguments(command, cwd):
+        if source.file is not None and is_deployed_hook(str(source.file)):
+            continue
+        if SHELL_CODE.fullmatch(source.program):
+            inner = [(source.text, here)]
+        elif source.program.startswith("python"):
+            given = code_writes.python.environment_given(source.text)
+            if given is None or any(map(changes, given)):
+                return False
+            import code_git   # only a call that runs Python
+            file = str(source.file) if source.file else None
+            with code_git.starts_read(source.text, file, here) as starts:
+                inner = [*((line, here) for line in code_writes.python.commands_run(source.text)), *starts]
+        else:
+            return False
+        if not all(hook_left_as_it_is(line, folder, reads, depth + 1) for line, folder in inner):
+            return False
+    return True
 
 
 code_writes.python.is_the_guard_hook = is_deployed_hook
+code_writes.python.question_stands = question_stands
 
 
 def kept(path: Path, transcript: str | None, marks: set[str] | None = None) -> tuple[str, str] | None:
@@ -6480,15 +6520,16 @@ def standard_imports_hold() -> bool:
 
 
 @functools.lru_cache(maxsize=None)
-def stands_in_for_standard(command: str, cwd: str) -> bool:
+def stands_in_for_standard(command: str, cwd: str, local_modules: bool = True) -> bool:
     """Whether a Python call of a command may run a file of this machine where its code imports a standard module:
     a folder it looks in holds a file or package under such a name (`json.py`; `selectors.py`, which `import
     subprocess` imports), its startup or an import of it leads to a local file, or nothing tells where it looks.
+    Without `local_modules`, an import of a local file under another name does not count.
     Read once a command: no file changes while it is judged."""
     if not stands_where_told(command, cwd):
         return True
     imported = python_imports_of(command, cwd)
-    if not imported or any(found.files or found.unreadable for found in imported):
+    if not imported or any(local_modules and found.files or found.unreadable for found in imported):
         return True
     folders = {spot.parent for found in imported for spot in found.candidates}
     # Python looks beside the file a link leads to, not beside the link

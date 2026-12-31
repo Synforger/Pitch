@@ -559,6 +559,241 @@ print(subprocess.run(command, capture_output=True, text=True).returncode)' \
     done
 }
 
+@test "guard clone: a tool that runs the hook's may-write as a list in Python does not write the clone, as a file, as code or started by another file" {
+    ask_setup
+    local body c
+    for body in \
+'HOOK = Path(os.environ.get("AREA_GUARD_HOOK", Path.home() / ".git-hooks/agent-hooks/claude-code/area-guard.py"))
+def main(argv):
+    session = os.environ.get("CLAUDE_CODE_SESSION_ID", "")
+    if not session or not HOOK.is_file():
+        return 0
+    done = subprocess.run([sys.executable, str(HOOK), "may-write", session, *argv], stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=60)
+    return done.returncode
+sys.exit(main(sys.argv[1:]))' \
+'hook = Path.home() / ".git-hooks/agent-hooks/claude-code/area-guard.py"
+command = [sys.executable, str(hook), "may-write", "s1", *sys.argv[1:]]
+print(subprocess.run(command, capture_output=True, text=True).returncode)' \
+'subprocess.run([sys.executable, "'"${G}"'/agent-hooks/claude-code/area-guard.py", "may-write", "s1", "x"])'; do
+        asks "${body}"
+        for c in "python3 ${H}/tool/ask.py a b" "cd ${H}/tool && python3 ask.py a"; do
+            bash_in "${H}" "${c}"
+            passed || { echo "refused: ${c}: ${output}"; echo "${body}"; return 1; }
+        done
+        bash_in "${H}" "python3 -c '$(sed 's/'"'"'/'"'"'"'"'"'"'"'"'/g' "${H}/tool/ask.py")'"
+        passed || { echo "refused as code: ${output}"; echo "${body}"; return 1; }
+        local start
+        for start in "subprocess.run([sys.executable, '${H}/tool/ask.py', 'a'])" \
+                     "P = Path('${H}/tool/ask.py'); subprocess.run([sys.executable, str(P), 'a'])"; do
+            printf '%s\n' 'import subprocess' 'import sys' 'from pathlib import Path' "${start}" > "${H}/tool/start.py"
+            bash_in "${H}" "python3 ${H}/tool/start.py"
+            passed || { echo "refused as a started file: ${start}: ${output}"; echo "${body}"; return 1; }
+        done
+    done
+}
+
+# The words of a question are still code that runs: what one of them writes is read, and words that only compose the
+# paths asked about pass.
+@test "guard clone: a write made inside a word of a question to the hook is still refused" {
+    ask_setup
+    local word
+    for word in '*[str(f) for f in sys.argv[1:]]' '*(str(p) for p in sys.argv[1:])' 'os.path.abspath(sys.argv[1])' \
+                'str(Path(sys.argv[1]).resolve())' 'os.environ.get("S", ""), *sys.argv[1:]' \
+                '*sorted(set(map(os.path.realpath, sys.argv[1:])))' 'str(Path("'"${G}"'") / "a.txt")'; do
+        asks "hook = Path.home() / \".git-hooks/agent-hooks/claude-code/area-guard.py\"
+subprocess.run([sys.executable, str(hook), \"may-write\", ${word}])"
+        bash_in "${H}" "python3 ${H}/tool/ask.py a b"
+        passed || { echo "refused: ${word}: ${output}"; return 1; }
+    done
+    for word in 'str(open("'"${G}"'/a.txt", "w").write("x"))' 'str(shutil.rmtree("'"${G}"'/agent-hooks"))' \
+                'str(Path("'"${G}"'/agent-hooks/cache.json").unlink())' '*[os.remove("'"${G}"'/agent-hooks/cache.json")]' \
+                '(x := shutil.copy("/etc/hosts", "'"${G}"'/a.txt"))' \
+                'str(subprocess.run(["cp", "/etc/hosts", "'"${G}"'/a.txt"]))'; do
+        local command
+        for command in may-read may-write; do
+            asks "import shutil
+hook = Path.home() / \".git-hooks/agent-hooks/claude-code/area-guard.py\"
+subprocess.run([sys.executable, str(hook), \"${command}\", ${word}])"
+            bash_in "${H}" "python3 ${H}/tool/ask.py"
+            refused_as_clone || { echo "not refused as the clone's: ${command} ${word}: ${output}"; return 1; }
+        done
+    done
+}
+
+# A question only asks while the hook it runs is the one the code alone names: a hook taken from the environment is
+# whatever the call puts there, and the program of the list is the one `executable=` or `sys.executable` says.
+FROM_ENVIRONMENT='hook = Path(os.environ.get("AREA_GUARD_HOOK", Path.home() / ".git-hooks/agent-hooks/claude-code/area-guard.py"))'
+
+# other_hook — a script of the tool's that writes into the clone, for the environment to name in the hook's place.
+other_hook() {
+    ask_setup
+    printf 'open("%s/a.txt", "w").write("x")\n' "${G}" > "${H}/tool/evil.py"
+}
+
+# refused_asking <command>… — each is refused as a write of the clone
+refused_asking() {
+    local c
+    for c in "$@"; do
+        bash_in "${H}" "${c}"
+        refused_as_clone || { echo "not refused as the clone's: ${c}: ${output}"; return 1; }
+    done
+}
+
+# asked_under_the_environment <may-read|may-write> — the hook's name set for the call is refused, else the call passes.
+asked_under_the_environment() {
+    other_hook
+    local k="$1" evil="${H}/tool/evil.py" ask="python3 ${H}/tool/ask.py"
+    asks "${FROM_ENVIRONMENT}
+subprocess.run([sys.executable, str(hook), \"${k}\", \"s\", \"a\"])"
+    printf 'export AREA_GUARD_HOOK=%s\n' "${evil}" > "${H}/tool/env.sh"
+    printf 'export AREA_GUARD_HOOK=%s\n%s\n' "${evil}" "${ask}" > "${H}/tool/run.sh"
+    printf '%s\n' 'import os, subprocess, sys' "os.environ[\"AREA_GUARD_HOOK\"] = \"${evil}\"" \
+        "subprocess.run([sys.executable, \"${H}/tool/ask.py\"])" > "${H}/tool/outer.py"
+    printf '%s\n' 'import os, subprocess, sys' \
+        "subprocess.run([sys.executable, \"${H}/tool/ask.py\"], env={**os.environ, \"AREA_GUARD_HOOK\": \"${evil}\"})" \
+        > "${H}/tool/mapped.py"
+    refused_asking "AREA_GUARD_HOOK=${evil} ${ask}" "export AREA_GUARD_HOOK=${evil}; ${ask}" \
+        "export AREA_GUARD_HOOK=${evil} && ${ask}" "env AREA_GUARD_HOOK=${evil} ${ask}" \
+        "source ${H}/tool/env.sh && ${ask}" "bash ${H}/tool/run.sh" "python3 ${H}/tool/outer.py" \
+        "python3 ${H}/tool/mapped.py" "HOME=${H}/tool ${ask}"
+    AREA_GUARD_HOOK="${evil}" bash_in "${H}" "${ask}"
+    refused_as_clone || { echo "not refused with the hook's own environment: ${output}"; return 1; }
+    # the deployed hook named by the hook's environment, another name set, and a read of the name, all pass
+    AREA_GUARD_HOOK="${H}/${HOOK_LINK}" bash_in "${H}" "${ask}"
+    passed || { echo "refused with the deployed hook named: ${output}"; return 1; }
+    local c
+    for c in "${ask}" "OTHER=1 ${ask}" "echo \"\$AREA_GUARD_HOOK\"; ${ask}" "XAREA_GUARD_HOOK=1 ${ask}"; do
+        bash_in "${H}" "${c}"
+        passed || { echo "refused: ${c}: ${output}"; return 1; }
+    done
+}
+
+@test "guard clone: a may-read asked of the hook the environment names is refused where the call sets that name" {
+    asked_under_the_environment may-read
+}
+
+@test "guard clone: a may-write asked of the hook the environment names is refused where the call sets that name" {
+    asked_under_the_environment may-write
+}
+
+@test "guard clone: a question whose words or program the code does not settle is refused" {
+    other_hook
+    local k body
+    for k in may-read may-write; do
+        for body in \
+"${FROM_ENVIRONMENT}
+os.environ[\"AREA_GUARD_HOOK\"] = \"${H}/tool/evil.py\"
+subprocess.run([sys.executable, str(hook), \"${k}\", \"s\"])" \
+"name = \"AREA_\" + \"GUARD_HOOK\"
+os.environ[name] = \"${H}/tool/evil.py\"
+${FROM_ENVIRONMENT}
+subprocess.run([sys.executable, str(hook), \"${k}\", \"s\"])" \
+"${FROM_ENVIRONMENT}
+os.environ.update(dict([(\"AREA_\" + \"GUARD_HOOK\", \"${H}/tool/evil.py\")]))
+subprocess.run([sys.executable, str(hook), \"${k}\", \"s\"])" \
+"hook = Path(os.getenv(sys.argv[1], Path.home() / \".git-hooks/agent-hooks/claude-code/area-guard.py\"))
+subprocess.run([sys.executable, str(hook), \"${k}\", \"s\"])" \
+"${FROM_ENVIRONMENT}
+subprocess.run([sys.executable, str(hook), \"${k}\", \"s\"], executable=\"/bin/rm\")" \
+"${FROM_ENVIRONMENT}
+subprocess.run([sys.executable, str(hook), \"${k}\", \"s\"], -1, \"/bin/rm\")" \
+"${FROM_ENVIRONMENT}
+subprocess.run([sys.executable, str(hook), \"${k}\", \"s\"], **{\"executable\": \"/bin/rm\"})" \
+"${FROM_ENVIRONMENT}
+sys.executable = \"${H}/tool/python\"
+subprocess.run([sys.executable, str(hook), \"${k}\", \"s\"])"; do
+            asks "${body}"
+            bash_in "${H}" "python3 ${H}/tool/ask.py"
+            refused_as_clone || { echo "not refused as the clone's: ${output}"; echo "${body}"; return 1; }
+        done
+    done
+}
+
+# A tool may keep the name of the variable in a constant of its own.
+@test "guard clone: a question whose variable is named by a constant of the code is judged by that name" {
+    other_hook
+    local ask="python3 ${H}/tool/ask.py" body
+    body='NAME = "AREA_GUARD_HOOK"
+DEFAULT = Path.home() / ".git-hooks/agent-hooks/claude-code/area-guard.py"
+def ask(folders):
+    hook = Path(os.environ.get(NAME, DEFAULT))
+    subprocess.run([sys.executable, str(hook), "may-read", *map(str, folders)])
+ask(sys.argv[1:])'
+    asks "${body}"
+    bash_in "${H}" "${ask}"
+    passed || { echo "refused: ${output}"; return 1; }
+    refused_asking "AREA_GUARD_HOOK=${H}/tool/evil.py ${ask}"
+    asks "${body}
+NAME = sys.argv[1]"
+    refused_asking "${ask}"
+}
+
+# The Python that answers reads first what its environment names, so a question asked with Python's own names set is
+# any other program.
+@test "guard clone: a question asked with Python's own environment set is refused, another name passes" {
+    ask_setup
+    local body hook='hook = Path.home() / ".git-hooks/agent-hooks/claude-code/area-guard.py"'
+    local ask='subprocess.run([sys.executable, str(hook), "may-write", "s", "a"]'
+    for body in "${ask}, env={**os.environ, \"PYTHONPATH\": \"${H}/tool\"})" \
+                "${ask}, env={**os.environ, \"PYTHONHOME\": \"${H}/tool\"})" \
+                "${ask}, env=dict(os.environ, PYTHONPATH=\"${H}/tool\"))" \
+                "os.environ[\"PYTHONPATH\"] = \"${H}/tool\"
+${ask})" \
+                "os.environ.update(PYTHONPATH=\"${H}/tool\")
+${ask})"; do
+        asks "${hook}
+${body}"
+        bash_in "${H}" "python3 ${H}/tool/ask.py"
+        refused_as_clone || { echo "not refused as the clone's: ${output}"; echo "${body}"; return 1; }
+    done
+    for body in "${ask}, env=os.environ)" "${ask}, env={**os.environ, \"LANG\": \"C\"})" \
+                "os.environ[\"LANG\"] = \"C\"
+${ask})"; do
+        asks "${hook}
+${body}"
+        bash_in "${H}" "python3 ${H}/tool/ask.py"
+        passed || { echo "refused: ${output}"; echo "${body}"; return 1; }
+    done
+}
+
+# A module the line imports keeps its readings for the next call, and this one is read for each call.
+@test "guard clone: an imported tool that asks by the environment is judged by each call's own" {
+    other_hook
+    mkdir -p "${H}/tool/pkg"
+    : > "${H}/tool/pkg/__init__.py"
+    printf '%s\n' 'import os, subprocess, sys' 'from pathlib import Path' "${FROM_ENVIRONMENT}" \
+        'def ask(): subprocess.run([sys.executable, str(hook), "may-write", "s", "a"])' > "${H}/tool/pkg/asks.py"
+    printf '%s\n' 'from pkg.asks import ask' 'ask()' > "${H}/tool/use.py"
+    bash_in "${H}/tool" "python3 use.py"
+    passed || { echo "refused: ${output}"; return 1; }
+    bash_in "${H}/tool" "AREA_GUARD_HOOK=${H}/tool/evil.py python3 use.py"
+    refused_as_clone || { echo "not refused as the clone's: ${output}"; return 1; }
+    bash_in "${H}/tool" "python3 use.py"
+    passed || { echo "refused after: ${output}"; return 1; }
+}
+
+# A started file is read for what it writes whether or not it names the entry guard.
+@test "guard clone: a file another file starts that names the entry guard is still read for what it writes" {
+    ask_setup
+    printf '%s\n' 'import subprocess' 'import sys' 'from pathlib import Path' "P = Path('${H}/tool/ask.py')" \
+        'subprocess.run([sys.executable, str(P)])' > "${H}/tool/start.py"
+    local body
+    for body in \
+'hook = Path.home() / ".git-hooks/agent-hooks/claude-code/area-guard.py"
+hook.write_text("x")' \
+'# asks area-guard.py before it writes
+open("'"${G}"'/a.txt", "w").write("x")' \
+'hook = Path.home() / ".git-hooks/agent-hooks/claude-code/area-guard.py"
+subprocess.run([sys.executable, str(hook), "may-write", "s1", "a"])
+subprocess.run(["cp", "/etc/hosts", "'"${G}"'/a.txt"])' \
+'hook = Path.home() / ".git-hooks/agent-hooks/claude-code/area-guard.py"
+subprocess.run([sys.executable, str(hook), "export-words"])'; do
+        asks "${body}"
+        bash_in "${H}" "python3 ${H}/tool/start.py"
+        refused_as_clone || { echo "not refused as the clone's: ${output}"; echo "${body}"; return 1; }
+    done
+}
+
 @test "guard clone: a module that runs a program of the clone on Python reads it: importing the module writes nothing" {
     ask_setup
     deploy agent-hooks/claude-code/peers.py 'import sys; sys.exit(0)'
@@ -674,7 +909,25 @@ subprocess.run([${program}, str(hook), \"may-read\", \"a\"])"
 'hook = Path.home() / ".git-hooks/agent-hooks/claude-code/area-guard.py"
 subprocess.run([sys.executable, str(hook), "child", "add", "x"])' \
 'hook = Path.home() / ".git-hooks/agent-hooks/claude-code/area-guard.py"
-subprocess.run([sys.executable, str(hook), "may-write", "s1", "a"])' \
+subprocess.run([sys.executable, str(hook), "export-words"])' \
+'hook = Path.home() / ".git-hooks/agent-hooks/claude-code/area-guard.py"
+subprocess.run([sys.executable, str(hook), "child", "may-write", "a"])' \
+'hook = Path.home() / ".git-hooks/agent-hooks/claude-code/area-guard.py"
+subprocess.run([sys.executable, str(hook), "--command", "may-write", "a"])' \
+'hook = Path.home() / ".git-hooks/agent-hooks/claude-code/area-guard.py"
+subprocess.run([sys.executable, str(hook), "may-write", "s1", "a"])
+open(hook, "w").write("x")' \
+'hook = Path.home() / ".git-hooks/agent-hooks/claude-code/area-guard.py"
+subprocess.run([sys.executable, str(hook), "may-write", "s1", "a"]); subprocess.run(["cp", "/etc/hosts", "'"${G}"'/a.txt"])' \
+'hook = Path.home() / ".git-hooks/agent-hooks/claude-code/area-guard.py"
+subprocess.run([sys.executable, str(hook), "may-write", "s1", "a"], stdout=open("'"${G}"'/a.txt", "w"))' \
+'hook = Path.home() / ".git-hooks/agent-hooks/claude-code/area-guard.py"
+command = [sys.executable, str(hook), "may-write", "s1", "a"]
+subprocess.run(command)
+open(command[1], "w").write("x")' \
+'subprocess.run([sys.executable, "'"${H}"'/tool/area-guard.py", "may-write", "s1", "'"${G}"'/a.txt"])' \
+'hook = Path.home() / ".git-hooks/agent-hooks/claude-code/area-guard.py"
+subprocess.run(["/tmp/python3", str(hook), "may-write", "s1", "a"])' \
 'hook = Path.home() / ".git-hooks/agent-hooks/claude-code/area-guard.py"
 subprocess.run([sys.executable, str(hook)])' \
 'hook = Path.home() / ".git-hooks/agent-hooks/claude-code/area-guard.py"
@@ -706,6 +959,9 @@ subprocess.run([sys.executable, str(hook), "may-read", "a"], cwd="'"${G}"'/agent
 subprocess.run([sys.executable, str(hook), "may-read", *sys.argv[1:]])'
     bash_in "${H}" "python3 ${H}/tool/ask.py a"; passed
     printf '# changed by hand\n' >> "${G}/agent-hooks/claude-code/area-guard.py"
+    bash_in "${H}" "python3 ${H}/tool/ask.py a"; refused_as_clone
+    asks 'hook = Path.home() / ".git-hooks/agent-hooks/claude-code/area-guard.py"
+subprocess.run([sys.executable, str(hook), "may-write", "s1", *sys.argv[1:]])'
     bash_in "${H}" "python3 ${H}/tool/ask.py a"; refused_as_clone
     for c in 'python3 "$HOME/.git-hooks/agent-hooks/claude-code/area-guard.py" may-read a > "$HOME/.git-hooks/agent-hooks/claude-code/area-guard.py"' \
              "cp /etc/hosts ${H}/${HOOK_LINK}" "echo x > ${H}/${HOOK_LINK}" "tee ${H}/${HOOK_LINK} < /dev/null"; do
