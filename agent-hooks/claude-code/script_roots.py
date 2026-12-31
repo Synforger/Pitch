@@ -67,14 +67,8 @@ class Roots:
         self._own_names = frozenset(own_names)
         self._mktemp = mktemp
         self._may_root = may_root
-        self._eligible: frozenset[str] | None = None
         self.bases: set[str] = set()        # the roots given so far
         self._made: set[str] = set()        # the folders the text makes, and those above them
-
-    @functools.cached_property
-    def _assignments(self) -> list[tuple[str, str]]:
-        """(name, value) of each assignment of the text."""
-        return _assigned(self._text)
 
     # --- the values ---------------------------------------------------------------------------------------------
 
@@ -83,14 +77,14 @@ class Roots:
         with the values held written out. A root is given only where `sure`, the command being one that runs.
         `beside` are the texts of the files sourced so far: a name one of them sets is read as before."""
         if ("$(" not in value and "`" not in value and not self.bases and not self._script) \
-                or name not in self._names() or self._climbs(name) \
+                or name not in _eligible(self._text, self._script) or self._climbs(name) \
                 or any(REDEFINED.search(text) or any(found == name for found, _ in _assigned(text)) for text in beside):
             return None
         if self._under(value):
             return value
         root, rest = self._formed(value)
         if root is None:
-            root, rest = self._written_out(value) or (None, "")
+            root, rest = _written_out(self._script, value) or (None, "")
         if root is None or ".." in rest.split("/"):
             return None
         if root not in self.bases:
@@ -117,19 +111,6 @@ class Roots:
         folder = os.path.realpath(folder) if found["physical"] else os.path.normpath(folder)
         return (folder if os.path.isdir(folder) else None), ""
 
-    def _written_out(self, value: str) -> tuple[str, str] | None:
-        """(the root, what is spelled after it) of a value that begins with the script's folder or one above it,
-        written out: as the reading of a script with its own place written out spells what a form gives, `..` and all."""
-        if not (self._script and value.startswith("/")):
-            return None
-        head, dollar, _ = value.partition("$")
-        spelled = head.rpartition("/")[0] if dollar else head.rstrip("/")
-        folder = os.path.realpath(spelled) if ".." in spelled.split("/") else os.path.normpath(spelled)
-        own = os.path.dirname(self._script)
-        if not any(f"{each}/".startswith(f"{folder.rstrip('/')}/") for each in (own, os.path.realpath(own))):
-            return None
-        return folder, value[len(spelled):]
-
     def _under(self, value: str) -> bool:
         """Whether a value lies under a root, with no `..` after the root."""
         return any(value == base or value.startswith(f"{base}/") and ".." not in value[len(base):]
@@ -149,34 +130,8 @@ class Roots:
 
     def _goes_up(self, name: str) -> bool:
         """Whether the text spells a `..` among what `name` may hold: a value given to it, or a loop's words."""
-        return any(found == name and ".." in value for found, value in self._assignments) \
+        return any(found == name and ".." in value for found, value in _assigned(self._text)) \
             or re.search(rf"\bfor[ \t]+{name}[ \t]+in\b[^;\n]*\.\.", self._text) is not None
-
-    def _names(self) -> frozenset[str]:
-        """The names every assignment of the text gives a root or a path under one."""
-        if self._eligible is None:
-            values: dict[str, list[str]] = {}
-            for name, value in [] if REDEFINED.search(self._text) else self._assignments:
-                values.setdefault(name, []).append(value)
-            names = set(values)
-            while True:
-                kept = {name for name in names if all(self._rooted(value, names) for value in values[name])
-                        and not re.search(rf"(?<![\w$]){name}='", self._text)}
-                if kept == names:
-                    break
-                names = kept
-            self._eligible = frozenset(names)
-        return self._eligible
-
-    def _rooted(self, value: str, names: set[str]) -> bool:
-        """Whether an assignment's value, as the text spells it, is a form or lies under a name of `names`."""
-        if MKTEMP.fullmatch(value) or FOLDER.fullmatch(value) or self._written_out(value):
-            return True
-        if under := UNDER_NAME.match(value):
-            return (under[1] or under[2]) in names
-        # a form that names another root (`$(cd "$HERE/.." && pwd)`)
-        inner = re.sub(r"\$\{?([A-Za-z_]\w*)\}?", lambda m: "/held" if m[1] in names else m[0], value)
-        return inner != value and FOLDER.fullmatch(inner) is not None
 
     # --- moving into a root -------------------------------------------------------------------------------------
 
@@ -214,7 +169,48 @@ def as_one_word(line: str) -> str:
     return ASSIGNED_FOLDER.sub(lambda found: f'{found["name"]}"{found["form"].replace(chr(34), "")}"', line)
 
 
-def _assigned(text: str) -> list[tuple[str, str]]:
-    """(name, value) of each assignment a shell text makes; a value the text does not show is kept as it is."""
-    return [(name.rstrip("+"), "$appended" if name.endswith("+") else value)
-            for name, _, value in (step.word.partition("=") for step in steps(text) if step.kind == "set")]
+def _written_out(script: str, value: str) -> tuple[str, str] | None:
+    """(the root, what is spelled after it) of a value that begins with the script's folder or one above it, written
+    out: as the reading of a script with its own place written out spells what a form gives, `..` and all."""
+    if not (script and value.startswith("/")):
+        return None
+    head, dollar, _ = value.partition("$")
+    spelled = head.rpartition("/")[0] if dollar else head.rstrip("/")
+    folder = os.path.realpath(spelled) if ".." in spelled.split("/") else os.path.normpath(spelled)
+    own = os.path.dirname(script)
+    if not any(f"{each}/".startswith(f"{folder.rstrip('/')}/") for each in (own, os.path.realpath(own))):
+        return None
+    return folder, value[len(spelled):]
+
+
+@functools.lru_cache(maxsize=None)
+def _eligible(text: str, script: str) -> frozenset[str]:
+    """The names every assignment of the text gives a root or a path under one. Worked out once a call of the hook."""
+    values: dict[str, list[str]] = {}
+    for name, value in () if REDEFINED.search(text) else _assigned(text):
+        values.setdefault(name, []).append(value)
+    names = {name for name in values if not re.search(rf"(?<![\w$]){name}='", text)}
+    while True:
+        kept = {name for name in names if all(_rooted(value, names, script) for value in values[name])}
+        if kept == names:
+            return frozenset(names)
+        names = kept
+
+
+def _rooted(value: str, names: set[str], script: str) -> bool:
+    """Whether an assignment's value, as the text spells it, is a form or lies under a name of `names`."""
+    if MKTEMP.fullmatch(value) or FOLDER.fullmatch(value) or _written_out(script, value):
+        return True
+    if under := UNDER_NAME.match(value):
+        return (under[1] or under[2]) in names
+    # a form that names another root (`$(cd "$HERE/.." && pwd)`)
+    inner = re.sub(r"\$\{?([A-Za-z_]\w*)\}?", lambda m: "/held" if m[1] in names else m[0], value)
+    return inner != value and FOLDER.fullmatch(inner) is not None
+
+
+@functools.lru_cache(maxsize=None)
+def _assigned(text: str) -> tuple[tuple[str, str], ...]:
+    """(name, value) of each assignment a shell text makes; a value the text does not show is kept as it is. A call
+    of the hook cuts each text once, however often it is read."""
+    return tuple((name.rstrip("+"), "$appended" if name.endswith("+") else value)
+                 for name, _, value in (step.word.partition("=") for step in steps(text) if step.kind == "set"))
