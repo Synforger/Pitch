@@ -184,6 +184,51 @@ refused_as_clone() { denied && [[ "${output}" == *"written only by the guard's o
     done
 }
 
+@test "guard clone: a merge-tree passes in the clone and in a worktree of it, but with a strategy option or a setting" {
+    local c
+    for c in "git -C ${G} merge-tree develop origin/develop develop" "git -C ${G} merge-tree --write-tree develop HEAD" \
+             "git -C ${G} merge-tree --name-only --merge-base=develop develop HEAD" \
+             "cd ${WT} && git merge-tree --write-tree develop feature" \
+             "git -C ${WT} merge-tree develop feature develop"; do
+        bash_in "${H}" "${c}"
+        passed || { echo "refused: ${c}: ${output}"; return 1; }
+    done
+    # a strategy option may run the clean and smudge filters (`renormalize`), in any spelling git takes; a setting
+    # given for the call may name a merge driver; a merge and a read-tree change the tree and the index as before
+    for c in "git -C ${G} merge-tree -X renormalize develop HEAD" "git -C ${G} merge-tree -Xrenormalize develop HEAD" \
+             "git -C ${G} merge-tree -zXrenormalize develop HEAD" \
+             "git -C ${G} merge-tree --strategy-option=renormalize develop HEAD" \
+             "git -C ${G} merge-tree --strat renormalize develop HEAD" \
+             "git -C ${WT} merge-tree --write-tree -X renormalize develop feature" \
+             "git -C ${G} -c merge.default=x -c merge.x.driver=sh merge-tree develop HEAD" \
+             "git -C ${G} merge develop" "git -C ${G} read-tree HEAD"; do
+        bash_in "${H}" "${c}"
+        refused_as_clone || { echo "not refused as the clone's: ${c}: ${output}"; return 1; }
+    done
+}
+
+@test "guard clone: a setting given by a GIT_CONFIG_* variable the line sets counts as one given for the call" {
+    local c set="GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=merge.default GIT_CONFIG_VALUE_0=x"
+    for c in "${set} git -C ${G} merge-tree develop HEAD" "env ${set} git -C ${G} merge-tree develop HEAD" \
+             "export ${set}; git -C ${G} merge-tree develop HEAD" "cd ${WT} && ${set} git merge-tree develop feature" \
+             "GIT_CONFIG_PARAMETERS=\"'merge.default=x'\" git -C ${G} merge-tree develop HEAD" \
+             "export GIT_CONFIG_GLOBAL=${H}/x; git -C ${G} merge-tree develop HEAD" \
+             "env GIT_CONFIG_SYSTEM=${H}/x git -C ${WT} merge-tree develop feature" \
+             "bash -c '${set} git -C ${G} merge-tree develop HEAD'" \
+             "GIT_CONFIG_GLOBAL=/dev/null git -C ${WT} commit --allow-empty -m x" \
+             "GIT_CONFIG_GLOBAL=/dev/null git -C ${G} fetch origin"; do
+        bash_in "${H}" "${c}"
+        refused_as_clone || { echo "not refused as the clone's: ${c}: ${output}"; return 1; }
+    done
+    # a read passes as with -c; a variable that only takes settings away, and one a sentence spells, set none
+    for c in "${set} git -C ${G} log -1" "GIT_CONFIG_GLOBAL=/dev/null git -C ${WT} status" \
+             "GIT_CONFIG_NOSYSTEM=1 git -C ${G} merge-tree develop HEAD" \
+             "echo GIT_CONFIG_COUNT=1; git -C ${G} merge-tree develop HEAD"; do
+        bash_in "${H}" "${c}"
+        passed || { echo "refused: ${c}: ${output}"; return 1; }
+    done
+}
+
 @test "guard clone: an archive of the clone goes to standard output or to a file outside it, not into it" {
     local c
     for c in "git -C ${G} archive HEAD | tar -x -C ${H}/repos" "git -C ${G} archive HEAD > ${H}/out.tar" \
@@ -828,4 +873,53 @@ open(sys.argv[1], "w")'
     printf '\n# changed\n' >> "${G}/${SCAN}"
     bash_in "${H}" "python3 ${G}/${SCAN} --where --repo ${A}"
     denied
+}
+
+# --- a change of mode is a change of what it is made to ------------------------
+
+# hooks_installed — a hook of the clone that runs, reached through the link git runs it by.
+hooks_installed() {
+    mkdir -p "${G}/git-hooks" "${H}/state"
+    printf '#!/bin/sh\n' > "${G}/git-hooks/pre-push"
+    chmod +x "${G}/git-hooks/pre-push"
+    ln -s "${G}/git-hooks/pre-push" "${H}/.git-hooks/pre-push"
+}
+
+# every_denied <command>... — each is refused, from the home folder.
+every_denied() {
+    local c
+    for c in "$@"; do
+        bash_in "${H}" "${c}"
+        denied || { echo "passed: ${c}: ${output}"; return 1; }
+    done
+}
+
+@test "guard clone: a change of the mode, flags or owner of a hook or a place of the guard is refused" {
+    hooks_installed
+    local hook="${G}/git-hooks/pre-push"
+    every_denied "chmod -x ${hook}" "chmod a-x ${H}/.git-hooks/pre-push" "chmod -R a-x ${H}/.git-hooks" \
+        "chmod -R a-rx ${G}/git-hooks" "chmod 000 ${hook}" "chflags uchg ${hook}" "chown nobody ${hook}" \
+        "chgrp staff ${hook}" "chmod a-x ${H}/.git-hooks" "chmod 000 ${H}/state" "chmod -R a-x ${H}/tools" \
+        "chmod -R 000 ${H}" "chflags -R uchg ${H}/tools"
+}
+
+@test "guard clone: ... however the command line, a script or a variable brings the path to it" {
+    hooks_installed
+    printf 'chmod -x %s\n' "${G}/git-hooks/pre-push" > "${H}/off.sh"
+    every_denied "cd ${G}/git-hooks && chmod -x pre-push" "D=${G}/git-hooks; chmod -x \"\$D/pre-push\"" \
+        "bash -c 'chmod -x ${H}/.git-hooks/pre-push'" "bash ${H}/off.sh" \
+        "find ${G}/git-hooks -type f -exec chmod -x {} +" "echo ${G}/git-hooks/pre-push | xargs chmod -x"
+}
+
+@test "guard clone: a change of mode elsewhere passes, and so does one the deployment's own program makes" {
+    hooks_installed
+    deploy scripts/install.sh "chmod +x ${G}/git-hooks/pre-push"
+    mkdir -p "${H}/org/repos" "${H}/scratch"
+    local c
+    for c in "chmod +x ${OTHER}/x.sh" "chmod +x ${H}/org/repos/x.sh" "chmod +x ${H}/scratch/x.sh" \
+             "T=\$(mktemp -d); chmod -R u+w \"\$T\"" "chmod -R u+w ${OTHER}" "chmod +x ${WT}/scripts/x.sh" \
+             "cd ${G} && chmod +x ${H}/scratch/x" "bash ${G}/scripts/install.sh"; do
+        bash_in "${H}" "${c}"
+        passed || { echo "refused: ${c}: ${output}"; return 1; }
+    done
 }

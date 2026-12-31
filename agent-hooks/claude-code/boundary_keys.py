@@ -25,10 +25,12 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "_common"))
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "scanners/corpus/_internal"))
 import guard_places  # noqa: E402
-import orders_edit  # noqa: E402
 import tier_files  # noqa: E402
 import tier_lines  # noqa: E402
 from path_forms import holds, holds_below, resolved  # noqa: E402
+from later import later_part  # noqa: E402
+
+orders_edit = later_part("orders_edit")     # only a write of a tier's keys asks for it
 
 #: The tools whose input tells what the file holds afterwards.
 TELL_NEW_TEXT = ("Write", "Edit")

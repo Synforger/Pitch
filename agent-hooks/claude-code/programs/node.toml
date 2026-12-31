@@ -1,10 +1,11 @@
 # node: runs the code an option hands it
 names = ["node"]
+stdin_code = "node"
 
 [[code]]
 option = ["--eval", "--print", "-e", "-p"]
 interpreter = true
-shell_calls = "child_process|\\b(?:exec|execSync|spawn|spawnSync|execFile|execFileSync)\\s*\\("
+shell_calls = "child_process|\\bDeno\\.(?:Command|run)\\b|\\b(?:exec|execSync|spawn|spawnSync|execFile|execFileSync)\\s*\\("
 
 [[code]]
 uses_arguments = "process\\.argv|Deno\\.args|Bun\\.argv"

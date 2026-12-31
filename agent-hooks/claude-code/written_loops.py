@@ -18,6 +18,7 @@ import re
 from typing import NamedTuple
 
 from shell_commands import PIPES, _tokens
+from later import later_pattern
 
 MOST_WORDS = 16
 MOST_CHARACTERS = 200_000
@@ -31,7 +32,7 @@ LEADS = frozenset({"do", "then", "else", "elif", "!", "{", "if", "while", "until
 #: Names the shell itself reads: a loop that sets one changes what the commands in it are.
 READ_BY_SHELL = re.compile(r"PATH|IFS|CDPATH|HOME|ENV|BASH\w*|ZDOTDIR|FPATH|path|fpath|cdpath|LD_\w+|DYLD_\w+|GIT_\w+")
 #: What may set a name without writing it, change what a loop is fed, or leave a round early.
-UNTOLD = re.compile(r"(?<![\w./$-])(?:eval|source|exec|break|continue|return|exit|function|trap|alias)(?![\w./=-])"
+UNTOLD = later_pattern(r"(?<![\w./$-])(?:eval|source|exec|break|continue|return|exit|function|trap|alias)(?![\w./=-])"
                     r"|(?:^|[;&|\s])\.\s|\w\s*\(\s*\)")
 
 

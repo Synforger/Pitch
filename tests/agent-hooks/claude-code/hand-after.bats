@@ -341,6 +341,33 @@ PY
     told_of "${PUBLIC}/b.txt" names
 }
 
+@test "hand-after: a call at the root of the platform or right below it is not held to what lies deeper, but where it was let write" {
+    key_scan_stand_in
+    local root="${H}/platform" folder
+    export AGENT_PLATFORM_ROOT="${root}"
+    mkdir -p "${root}/state/tool/logs" "${root}/tools/one"
+    for folder in "${root}" "${root}/state"; do
+        SESSION="s-${folder##*/}"
+        began
+        printf 'key=%s\n' "FAKE""KEY-1" > "${root}/state/tool/logs/service.log"
+        printf 'key=%s\n' "FAKE""KEY-2" > "${folder}/here.txt"
+        printf 'key=%s\n' "FAKE""KEY-3" > "${root}/tools/one/named.txt"
+        expects "toolu_${folder##*/}" "[[\"${root}/tools/one/named.txt\", false]]" "" "${folder}"
+        after "toolu_${folder##*/}" Bash "${folder}"
+        reported
+        told_of "${folder}/here.txt" secret:1
+        told_of "${root}/tools/one/named.txt" secret:1
+        [[ "${output}" != *"service.log"* ]] || { echo "${folder}: ${output}"; false; }
+    done
+    # a folder further down is read with all below it
+    began
+    printf 'key=%s\n' "FAKE""KEY-4" > "${root}/state/tool/logs/service.log"
+    SESSION=s-deep
+    after toolu_deep Bash "${root}/state/tool"
+    reported
+    told_of "${root}/state/tool/logs/service.log" secret:1
+}
+
 @test "hand-after: a write where it belongs says nothing and lists nothing" {
     export GUARD_WORK_FOLDER="${ACME}"
     read_in "${ACME}/received/notes.md"
@@ -616,13 +643,12 @@ another() {
     [ "${output}" = true ]
 }
 
-@test "hand-after: a look cut off is said, and the next call looks at what was left" {
+@test "hand-after: what a look cut off left is looked at after the next call, and nothing is said of it till then" {
     began
     printf 'signed %s\n' "${SENTINEL}" > "${ORG}/team/a.txt"
     expects toolu_1 "[[\"${ORG}/team/a.txt\", false]]" "company"
     GUARD_AREA_CHECK_LIMIT_S=0 after
-    noted
-    [[ "${output}" == *"looked at after the next call"* ]]
+    passed
     began
     after toolu_2
     reported
@@ -766,6 +792,120 @@ held() {
     unlisted "${PUBLIC}/theirs.md"
 }
 
+# top_places — the top folders of the machine as the guard names them for a text `/*`: [[path, true], ...].
+top_places() {
+    python3 -c 'import json; from pathlib import Path
+print(json.dumps([[str(p.resolve()), True] for p in sorted(Path("/").iterdir()) if p.is_dir() and p.name[0] != "."]))'
+}
+
+@test "hand-after: left running: the top folders a /* came to are not kept, and the next look reads none of them" {
+    local kept
+    read_in "${ACME}/received/notes.md"
+    began
+    expects toolu_1 "$(top_places | jq -c --arg p "${PUBLIC}" '. + [[$p, true]]')" "acme company"
+    GUARD_HAND_BROAD_LIMIT_S=0.01 BACKGROUND=1 after toolu_1 Bash "${OUT}"
+    kept="$(jq -r '.[][0]' "${AREA_GUARD_STATE}/area-writes/running-on/s1")"
+    grep -qx "${PUBLIC}" <<< "${kept}"
+    [[ $'\n'"${kept}"$'\n' != *$'\n/usr\n'* ]] || { echo "kept: ${kept}"; return 1; }
+    GUARD_HAND_BROAD_LIMIT_S=0.01 written_later "${PUBLIC}/bg.md"
+    held "${PUBLIC}/bg.md"
+    [[ "${output}" != *"was cut off"* ]]
+}
+
+@test "hand-after: left running: top folders a session already keeps are not read again, and one named alone stays" {
+    local kept
+    read_in "${ACME}/received/notes.md"
+    began
+    after toolu_1 Bash "${OUT}" true    # where the session's looks start from
+    passed
+    mkdir -p "${AREA_GUARD_STATE}/area-writes/running-on"
+    top_places | jq -c --arg p "${PUBLIC}" '. + [[$p, false]]' > "${AREA_GUARD_STATE}/area-writes/running-on/s1"
+    GUARD_HAND_BROAD_LIMIT_S=0.01 written_later "${PUBLIC}/bg.md"
+    held "${PUBLIC}/bg.md"
+    [[ "${output}" != *"was cut off"* ]]
+    kept="$(jq -r '.[][0]' "${AREA_GUARD_STATE}/area-writes/running-on/s1")"
+    grep -qx "${PUBLIC}" <<< "${kept}"
+    [[ $'\n'"${kept}"$'\n' != *$'\n/usr\n'* ]] || { echo "still kept: ${kept}"; return 1; }
+    python3 - "${GUARD_ROOT}/agent-hooks/claude-code" <<'PY'
+import sys
+from pathlib import Path
+
+sys.path.insert(0, sys.argv[1])
+import hand_after
+
+tmp = str(Path("/tmp").resolve())
+kept = hand_after._running_on("s2", [(tmp, True)])
+assert [str(place) for place, _ in kept] == [tmp], kept
+PY
+}
+
+@test "hand-after: another user's file is left out only where this user may write neither it nor its folder" {
+    [ "$(id -u)" -ne 0 ] || skip "root may write every file"
+    key_scan_stand_in
+    local value="FAKE""KEY-1" shut="${PUBLIC}/shut"
+    # the looking user is made another than the files' own; what it may write is still asked of the system
+    mkdir -p "${BATS_TEST_TMPDIR}/another-user" "${shut}"
+    printf 'import os\nowner = os.getuid()\nos.geteuid = lambda: owner + 1\n' \
+        > "${BATS_TEST_TMPDIR}/another-user/sitecustomize.py"
+    began
+    printf 'key=%s\n' "${value}" > "${PUBLIC}/closed.txt"
+    printf 'key=%s\n' "${value}" > "${shut}/open.txt"
+    printf 'key=%s\n' "${value}" > "${shut}/closed.txt"
+    printf 'key=%s\n' "${value}" > "${shut}/named.txt"
+    chmod 444 "${PUBLIC}/closed.txt" "${shut}/closed.txt" "${shut}/named.txt"
+    chmod 555 "${shut}"
+    expects toolu_1 "[[\"${shut}/named.txt\", false]]"
+    PYTHONPATH="${BATS_TEST_TMPDIR}/another-user" after toolu_1 Bash "${PUBLIC}"
+    chmod 755 "${shut}"
+    reported
+    told_of "${PUBLIC}/closed.txt" secret:1     # closed, in a folder of this user
+    told_of "${shut}/open.txt" secret:1         # in a closed folder, and may be written
+    [[ "${output}" != *shut/closed.txt* && "${output}" != *shut/named.txt* ]] || { echo "${output}"; return 1; }
+    # a file the system keeps, as it is on macOS and on Linux
+    python3 - "${GUARD_ROOT}/agent-hooks/claude-code" <<'PY'
+import os
+import sys
+from pathlib import Path
+
+sys.path.insert(0, sys.argv[1])
+import hand_after
+
+assert hand_after._no_call_wrote(Path("/etc/hosts"), os.stat("/etc/hosts"))
+PY
+}
+
+@test "hand-after: the record a session keeps of itself is not looked at, and what lies beside it or is only named so is" {
+    key_scan_stand_in
+    local value="FAKE""KEY-3" id="0f0e0d0c-1111-4222-8333-444455556666" kept="${H}/.claude-work/projects/-home-x"
+    mkdir -p "${kept}/${id}/subagents" "${kept}/${id}/tool-results" "${kept}/memory"
+    began
+    printf 'key=%s\n' "${value}" | tee "${kept}/${id}.jsonl" "${kept}/${id}/subagents/agent-1.jsonl" \
+        "${kept}/${id}/tool-results/a.txt" "${kept}/memory/notes.md" "${kept}/notes.jsonl" \
+        "${PUBLIC}/${id}.jsonl" > /dev/null
+    expects toolu_1 "[[\"${H}/.claude-work/projects\", true]]"
+    after toolu_1 Bash "${PUBLIC}"
+    reported
+    [[ "${output}" != *"-home-x/${id}.jsonl"* && "${output}" != *agent-1.jsonl* ]] || { echo "${output}"; return 1; }
+    told_of "${kept}/${id}/tool-results/a.txt" secret:1
+    told_of "${kept}/memory/notes.md" secret:1
+    told_of "${kept}/notes.jsonl" secret:1
+    told_of "${PUBLIC}/${id}.jsonl" secret:1
+}
+
+@test "hand-after: a key file this session made and closed to writing is told, in a closed folder too" {
+    key_scan_stand_in
+    local shut="${PUBLIC}/shut"
+    mkdir -p "${shut}"
+    began
+    printf 'key=%s\n' "FAKE""KEY-2" > "${shut}/own.txt"
+    chmod 444 "${shut}/own.txt"
+    chmod 555 "${shut}"
+    after toolu_1 Bash "${PUBLIC}"
+    chmod 755 "${shut}"
+    reported
+    told_of "${shut}/own.txt" secret:1
+}
+
 @test "hand-after: the repository of many files of one folder is asked of git once, not once a file" {
     read_in "${ACME}/received/notes.md"
     mkdir -p "${H}/shim"
@@ -781,7 +921,7 @@ held() {
 
 @test "hand-after: the top folders of the machine, named all at once, take no time from a place of the call and are told as one" {
     local tops
-    tops="$(python3 -c 'import json; from pathlib import Path; print(json.dumps([[str(p), True] for p in sorted(Path("/").iterdir()) if p.is_dir() and p.name[0] != "."]))')"
+    tops="$(top_places)"
     began
     printf 'signed %s\n' "${SENTINEL}" > "${ORG}/team/a.txt"
     expects toolu_1 "$(jq -c --arg p "${ORG}/team" '. + [[$p, true]]' <<< "${tops}")" "company"

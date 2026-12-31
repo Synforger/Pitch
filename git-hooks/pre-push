@@ -48,6 +48,9 @@ fi
 # A push sends the objects as they are, so every check below reads them as they are: `git replace` only
 # changes what git shows.
 export GIT_NO_REPLACE_OBJECTS=1
+# One name for this push: a check on trial (_common/trials.py) keeps one line of record for it, however
+# many times it is judged.
+export GUARD_PUSH_ID="$$.${RANDOM}.${RANDOM}"
 
 # A push to a repository whose `repo:` line in destinations.txt says `order` must not rewrite a default branch.
 # area-guard.py holds the forces and deletions written on the command line; this
@@ -200,6 +203,20 @@ outgoing_ids() {
         | grep -Ev "$(dispatcher::history_identity_exempt_re)" || true
 }
 
+# document_scans — what ${revspec} sends compared with the private documents: copied text (corpus-scan.py),
+# then whole files, images too (same_files.py). Non-zero when either refuses or could not look.
+document_scans() {
+    local corpus same
+    corpus="$(dispatcher::locate_scanner "corpus-scan.py" || true)"
+    same="$(dispatcher::locate_scanner "same_files.py" || true)"
+    if [ -z "${corpus}" ] || [ -z "${same}" ]; then
+        printf '[pre-push] corpus-scan.py or same_files.py could not be resolved — re-run install.sh from a healthy checkout\n' >&2
+        return 1
+    fi
+    GUARD_DEST_KNOWN="${dest_env}" GUARD_DEST_KIN="${kin_env}" python3 "${corpus}" --range "${revspec}" --dest "${push_url}" || return 1
+    GUARD_DEST_KNOWN="${dest_env}" GUARD_DEST_KIN="${kin_env}" python3 "${same}" --range "${revspec}" --dest "${push_url}" || return 1
+}
+
 # at_once — every check run once over what all the refs send together. Each run of a check costs a
 # start of its own, and a rewritten history goes out as dozens of refs over one history: run per
 # ref, the checks outlasted the remote, which closed the connection before the pack was sent. It
@@ -248,9 +265,7 @@ at_once() {
     fi
 
     if [ "${GUARD_CORPUS_SKIP:-0}" != "1" ]; then
-        corpus="$(dispatcher::locate_scanner "corpus-scan.py" || true)"
-        [ -n "${corpus}" ] || return 1
-        GUARD_DEST_KNOWN="${dest_env}" GUARD_DEST_KIN="${kin_env}" python3 "${corpus}" --range "${revspec}" --dest "${push_url}" || return 1
+        document_scans || return 1
     fi
     [ "${corpus_only}" = "1" ] && return 0
 
@@ -314,12 +329,7 @@ ref_checks() {
     # clone lives).
     # GUARD_CORPUS_SKIP=1 is the audited escape hatch for a single push.
     if [ "${GUARD_CORPUS_SKIP:-0}" != "1" ]; then
-        corpus="$(dispatcher::locate_scanner "corpus-scan.py" || true)"
-        if [ -z "${corpus}" ]; then
-            printf '[pre-push] corpus-scan.py could not be resolved — re-run install.sh from a healthy checkout\n' >&2
-            exit 1
-        fi
-        GUARD_DEST_KNOWN="${dest_env}" GUARD_DEST_KIN="${kin_env}" python3 "${corpus}" --range "${revspec}" --dest "${push_url}" || return 1
+        document_scans || return 1
     fi
 
     [ "${corpus_only}" = "1" ] && return 0

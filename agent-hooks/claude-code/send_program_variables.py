@@ -14,9 +14,13 @@ from __future__ import annotations
 
 import os
 import re
+import sys
 from collections.abc import Iterator
+from pathlib import Path
 
-from calls.shell_assignments import Step, steps
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "_common"))
+from calls.shell_assignments import Step, steps  # noqa: E402
+from later import later_pattern  # noqa: E402
 
 #: The variables whose value is another git, another program git connects with, or another way to reach the remote.
 NAMES = frozenset({
@@ -35,7 +39,7 @@ SUBCOMMANDS_WITH_WORD = {"remote": frozenset({"update"}), "submodule": frozenset
 
 #: The settings a call may be given that swap the program git connects with, or the address it connects to: the
 #: ssh and proxy commands, whether and how the certificate is checked, and the rewriting of an address.
-SWAPPING_SETTING = re.compile(
+SWAPPING_SETTING = later_pattern(
     r"core\.(?:sshcommand|gitproxy)|http\.(?:.*\.)?(?:\w*proxy\w*|sslverify|sslcainfo|sslcapath)|url\..+",
     re.IGNORECASE)
 

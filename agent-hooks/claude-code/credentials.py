@@ -11,10 +11,13 @@ from __future__ import annotations
 import fnmatch
 import os
 import re
+import sys
 from pathlib import Path
 
-import path_checks
-from programs import registry
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "_common"))
+import path_checks  # noqa: E402
+from programs import registry  # noqa: E402
+from later import later_pattern  # noqa: E402
 
 
 #: Subcommands that sign in or out, or make a token to sign in with.
@@ -50,7 +53,7 @@ SUBCOMMAND_WORDS = 4
 
 #: A configuration key that holds a credential (`credential.helper`, `//registry/:_authToken`,
 #: `pypi-token.pypi`, `http.extraHeader`).
-CREDENTIAL_KEY = re.compile(
+CREDENTIAL_KEY = later_pattern(
     r"(?:^|[._:/-])(?:token|_?authtoken|_auth|password|passwd|secret|credentials?|api[-_]?key"
     r"|private[-_]?key|extraheader)(?:$|[._:/-])", re.IGNORECASE)
 CONFIG_SET_VERBS = {"set", "add", "unset", "delete", "rm", "remove"}
@@ -58,7 +61,7 @@ CONFIG_WRITE_OPTIONS = {"--unset", "--unset-all", "--add", "--replace-all", "--r
 CONFIG_READ_OPTIONS = {"--get", "--get-all", "--get-regexp", "--get-urlmatch", "--list", "-l"}
 
 #: A URL that holds a user and a password or token (`https://user:token@host/...`).
-URL_WITH_LOGIN = re.compile(r"^[a-z][a-z0-9+.-]*://[^/@\s:]+:[^/@\s]+@", re.IGNORECASE)
+URL_WITH_LOGIN = later_pattern(r"^[a-z][a-z0-9+.-]*://[^/@\s:]+:[^/@\s]+@", re.IGNORECASE)
 TAILSCALE_REAUTH = re.compile(r"^--(?:auth-?key|force-reauth)(?:=|$)")
 #: `gh api` endpoints of keys, tokens and secrets.
 GH_API_CREDENTIALS = re.compile(
@@ -466,6 +469,10 @@ def handed_lines(words: list[str]) -> list[str]:
 
 EXPECT_SPAWN = re.compile(r"\bspawn\s+([^;\n]+)")
 DO_SHELL_SCRIPT = re.compile(r'do shell script\s+"((?:[^"\\]|\\.)*)"')
+#: A chmod mode that begins as an option does (`-x`, `-w,g+r`): no option of chmod is made of these letters.
+MODE_AS_OPTION = re.compile(r"-[rwxXstugoa,=+-]*[rwxXst][rwxXstugoa,=+-]*")
+#: chmod's options that edit the access list, which take no mode (`chmod -N f`).
+ACL_OPTION = re.compile(r"-[hRfvHLP]*[NEiI][hRfvHLPNEiI]*")
 
 
 def changed_paths(words: list[str]) -> list[str]:
@@ -479,9 +486,25 @@ def changed_paths(words: list[str]) -> list[str]:
         return paths
     if program == "mv":
         return paths[:-1]
-    if program in registry.names_with("writes", changes_mode=True):
-        return paths[1:]
-    return []
+    return mode_targets(words)
+
+
+def mode_targets(words: list[str]) -> list[str]:
+    """The files a simple command changes the mode, flags or owner of (`chmod`, `chflags`, `chown`, `chgrp`),
+    as written; none for another program. The first operand says what to change them to, unless an option
+    does: then every operand is a file."""
+    program = os.path.basename(words[0]).lower() if words else ""
+    if program not in registry.names_with("writes", changes_mode=True):
+        return []
+    told_by_option = any(word.startswith("--reference=") for word in words) or program == "chmod" and any(
+        MODE_AS_OPTION.fullmatch(word) or ACL_OPTION.fullmatch(word) for word in words[1:])
+    operands = _positional(words[1:])
+    return operands if told_by_option else operands[1:]
+
+
+def changes_modes_below(words: list[str]) -> bool:
+    """Whether a command that changes modes, flags or owners goes on into the folders it is handed."""
+    return "R" in _letters(words) or "--recursive" in words
 
 
 def holds_credentials(path: Path, home: Path, *, own: bool = False) -> bool:

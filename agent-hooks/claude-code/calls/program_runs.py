@@ -66,6 +66,8 @@ def _run_of(words: list[str], here: str, line: Line | None) -> tuple[str, str, l
         return ("shell", args[0], args[1:]) if args else None
     if name == "uv":
         return _uv_run(args, here, line)
+    if code_options.takes_code_by_subcommand(name, args):
+        return None
     if name in ("deno", "bun") and args[:1] == ["run"]:
         args = args[1:]
     if (kind := language_of(program)) is not None:

@@ -6,29 +6,41 @@ reading is looked up under the text's sha256 in a folder of the version of the r
 where it is not there (`fill`). A text no call imports (the code of the command line itself) is read as before, and
 nothing of it is kept.
 
-The version is a hash of every file the readings run on (the hook's code and tables, the shared modules), the
-Python that runs them and the home folder (some readings write it out), so a changed reading never meets what an
-older one kept: the folders of other versions are removed when a new one is written. A kept reading that cannot be
-read back, or is not what its reader gives, is made again: keeping fails towards reading, never towards passing.
+The version is a hash of every file the readings run on (the hook's code and tables, the shared modules), the Python
+that runs them, the home folder and the variables that say where temporary files go (some readings write these out), so
+a changed reading never meets what an older one kept. Versions stand side by side (the one deployed and the ones being
+tried), so a folder of another version is removed only once nothing has been written to it for UNWRITTEN_S. A kept
+reading that cannot be read back, or is not what its reader gives, is made again: keeping fails towards reading, never
+towards passing.
 
-Called by the readers that carry `kept` (python_imports, code_walks, code_writes.python, area-guard) and by
-python_imports, which asks `remember` and `fill` for each file a call imports.
+Called by the readers that carry `kept` (python_imports, code_walks, code_writes.python, area-guard, and those of
+LATE_READERS) and by python_imports, which asks `remember` and `fill` for each file a call imports.
 """
 
 from __future__ import annotations
 
 import functools
+import importlib
 import json
 import os
 import sys
+import time
 from collections.abc import Callable, Iterable
 from pathlib import Path
 from typing import Any
 
 #: Which files of the guard the readings run on, by their ending.
 VERSIONED_ENDINGS = (".py", ".toml")
+#: The modules that declare a kept reading and are loaded only for a call that runs Python: they are loaded before the
+#: first text is remembered, so that what is kept of a text is the same in every call.
+LATE_READERS = ("code_git", "imported_constants")
 #: How many characters of the version's hash name its folder.
 VERSION_NAME_LENGTH = 16
+#: The variables Python's `tempfile` takes the folder of temporary files from.
+TEMPORARY_VARIABLES = ("TMPDIR", "TEMP", "TMP")
+#: How long after the last text was put into it another version's folder is left alone. A folder of a large package is
+#: about 16 MB, so the versions tried in one day stay small; a version still in use is written to within a day.
+UNWRITTEN_S = 24 * 3600.0
 
 
 def _same(value: Any) -> Any:
@@ -102,9 +114,16 @@ def kept(name: str, *, variants: tuple[dict[str, Any], ...] = ({},), encode: Cal
     return decorate
 
 
+@functools.cache
+def _load_late_readers() -> None:
+    for name in LATE_READERS:
+        importlib.import_module(name)
+
+
 def remember(text: str) -> bool:
     """Take `text` as one a call imports, so that its kept readings are used from now on. Whether they are all kept
     already (what `fill` makes), that is whether the text costs no more than reading them back."""
+    _load_late_readers()
     if text not in _digests:
         import hashlib
 
@@ -174,7 +193,8 @@ def _root() -> Path:
 
 
 def _prune() -> None:
-    """Remove the folders of the other versions, once in a process, before the first entry of this one is written."""
+    """Remove the folders of the other versions nothing was written to for UNWRITTEN_S, once in a process, before the
+    first entry of this one is written."""
     global _pruned
     if _pruned:
         return
@@ -184,18 +204,27 @@ def _prune() -> None:
     own, root = _folder(), _root()
     if not root.is_dir():
         return
-    for old in root.iterdir():
-        if old != own and old.is_dir() and len(old.name) == VERSION_NAME_LENGTH:
-            shutil.rmtree(old, ignore_errors=True)
+    oldest = time.time() - UNWRITTEN_S
+    for other in root.iterdir():
+        if other == own or len(other.name) != VERSION_NAME_LENGTH or not other.is_dir():
+            continue
+        try:
+            is_left = other.stat().st_mtime < oldest
+        except OSError:     # removed by another call meanwhile
+            continue
+        if is_left:
+            shutil.rmtree(other, ignore_errors=True)
 
 
 @functools.cache
 def version() -> str:
-    """The hash of what the kept readings were made on: the files of the guard they run on, the Python, the home."""
+    """The hash of what the kept readings were made on: the files of the guard they run on, the Python, the home and
+    the folder of temporary files."""
     import hashlib
 
     digest = hashlib.sha256()
-    digest.update(f"{sys.version}\0{Path.home()}\0".encode())
+    temporary = "\0".join(os.environ.get(name, "") for name in TEMPORARY_VARIABLES)
+    digest.update(f"{sys.version}\0{Path.home()}\0{temporary}\0".encode())
     for folder in _guard_folders():
         for path in _versioned_files(folder):
             digest.update(str(path.relative_to(folder)).encode() + b"\0")

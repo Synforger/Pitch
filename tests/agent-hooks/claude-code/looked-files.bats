@@ -1,0 +1,345 @@
+#!/usr/bin/env bats
+# agent-hooks/claude-code/looked_files.py (with hand_after.py, which asks it) — what the key scan and the word scan
+# found in a file is kept once for every session, and taken only while the file, the scanner and what the scanner
+# reads are all as they were.
+#
+# The guard runs from a copy in which each scan says in a log which files it was run on: the key scan is a stand-in
+# that finds a made-up key, the word scan is the guard's own with one line added.
+
+load ../../_internal/helpers
+load _internal/verdicts
+load _internal/hand-after
+
+setup() {
+    hand_setup
+    export SCAN_LOG="${BATS_TEST_TMPDIR}/scans"
+    TREE="${BATS_TEST_TMPDIR}/guard"
+    mkdir -p "${TREE}" "${H}/work"
+    cp -R "${GUARD_ROOT}/agent-hooks" "${GUARD_ROOT}/git-hooks" "${GUARD_ROOT}/_common" "${GUARD_ROOT}/scanners" "${TREE}/"
+    cat > "${TREE}/scanners/secrets/secret-scan.py" <<'PY'
+import os
+import sys
+
+log = os.environ["SCAN_LOG"]
+with open(log + ".secret", "a") as ran:
+    ran.write(" ".join(os.path.basename(name) for name in sys.argv[1:]) + "\n")
+if os.path.exists(log + ".broken"):
+    sys.exit(2)
+hits = []
+for name in sys.argv[1:]:
+    with open(name, errors="replace") as opened:
+        hits += [f"{name}:{number}: api key" for number, line in enumerate(opened, 1) if "FAKE" + "KEY" in line]
+    if os.path.exists(log + ".rewrite"):     # a command still writing the file while it is read
+        with open(name, "a") as opened:
+            opened.write("FAKE" + "KEY\n")
+if hits:
+    print("\n".join(hits))
+sys.exit(1 if hits else 0)
+PY
+    python3 - "${TREE}/scanners/words/anon-scan.sh" <<'PY'
+import sys
+
+path = sys.argv[1]
+said = open(path).read()
+ran = '(for name in ${ANON_SCAN_PATHS:-}; do printf "%s " "${name##*/}"; done; echo) >> "${SCAN_LOG}.names"\n'
+assert "set -uo pipefail\n" in said
+open(path, "w").write(said.replace("set -uo pipefail\n", "set -uo pipefail\n" + ran))
+PY
+    AFTER="${TREE}/agent-hooks/claude-code/handed.py"
+    LOOKED="${AREA_GUARD_STATE}/looked"
+    W="${H}/work"
+    TABLE="${H}/.config/anon-words/company.txt"
+}
+
+# settle — a file is not kept while its stamps may still be those of a later write.
+settle() { sleep 0.2; }
+# look <secret|names> <file>... — one session's look: what _Judge says of the files, a line a finding
+# (`<name> <kind> <its lines>`), then what could not be checked. WORDS_IN=<folder>: the scan picks its list there.
+look() {
+    python3 - "${TREE}/agent-hooks/claude-code" "${TABLE}" "${WORDS_IN:-}" "$@" <<'PY'
+import sys
+import time
+from pathlib import Path
+
+sys.path.insert(0, sys.argv[1])
+import hand_after
+
+
+class Judge:
+    unchecked, unread = set(), set()
+    _named_lines = staticmethod(hand_after._Judge._named_lines)
+
+
+table, folder, check, files = sys.argv[2], sys.argv[3], sys.argv[4], [Path(name) for name in sys.argv[5:]]
+found, judge, deadline = {}, Judge(), time.monotonic() + 30
+if check == "secret":
+    hand_after._Judge._secrets(judge, files, found, deadline)
+else:
+    group = (None, Path(folder)) if folder else (table, None)
+    hand_after._Judge._names(judge, {group: files}, found, deadline)
+for path in sorted(found):
+    for kind, lines in found[path].items():
+        print(path.name, kind, ",".join(map(str, sorted(set(lines)))))
+for what in sorted(judge.unchecked):
+    print("unchecked:", what)
+PY
+}
+# runs <secret|names> — how many times that scan ran.
+runs() { if [ -f "${SCAN_LOG}.$1" ]; then grep -c '' "${SCAN_LOG}.$1"; else echo 0; fi; }
+# said <check> <file> <expected output> — a look says just that.
+said() {
+    run look "$1" "$2"
+    [ "${status}" -eq 0 ] && [ "${output}" = "$3" ] && return 0
+    echo "status=${status} output=${output}"
+    return 1
+}
+# same_times <model> <file> — the file is given the modification time of the model.
+same_times() {
+    python3 -c 'import os, sys; held = os.stat(sys.argv[1]); os.utime(sys.argv[2], ns=(held.st_atime_ns, held.st_mtime_ns))' "$1" "$2"
+}
+# entries — the files of the kept results.
+entries() { find "${LOOKED}" -type f ! -name swept | wc -l | tr -d ' '; }
+
+@test "looked-files: a second session is told of a key from the first one's scan, which runs once" {
+    # each call holds what was written here, however late a loaded machine starts the hook after it
+    export EXTRA_MS=30000
+    began
+    printf 'one\nkey=%s\n' "FAKE""KEY-1" > "${PUBLIC}/a.txt"
+    settle
+    after toolu_1 Bash "${PUBLIC}"
+    reported
+    told_of "${PUBLIC}/a.txt" secret:2
+    SESSION=s2 after toolu_2 Bash "${PUBLIC}"
+    reported
+    told_of "${PUBLIC}/a.txt" secret:2
+    [ "$(runs secret)" -eq 1 ] || { cat "${SCAN_LOG}.secret"; return 1; }
+    # the line numbers are kept, never the value, in a file of its owner alone
+    ! grep -r "KEY-1" "${LOOKED}"
+    [ "$(find "${LOOKED}" -type f ! -perm 600 | wc -l | tr -d ' ')" -eq 0 ]
+}
+
+@test "looked-files: a second session is told of a word from the first one's scan, without the word kept" {
+    printf 'settings\nsigned %s\n' "${SENTINEL}" > "${W}/a.txt"
+    printf 'nothing here\n' > "${W}/b.txt"
+    settle
+    run look names "${W}/a.txt" "${W}/b.txt"
+    [ "${output}" = "a.txt names 2" ] || { echo "${output}"; return 1; }
+    run look names "${W}/a.txt" "${W}/b.txt"
+    [ "${output}" = "a.txt names 2" ] || { echo "${output}"; return 1; }
+    [ "$(runs names)" -eq 1 ]
+    ! grep -r -e "${SENTINEL}" -e signed -e a.txt "${LOOKED}"
+}
+
+@test "looked-files: a hit with no line to name, as in a binary file, stays a hit when it is taken" {
+    printf 'a\0\0 the build left the name %s in it here \0' "${SENTINEL}" > "${W}/a.bin"
+    settle
+    said names "${W}/a.bin" "a.bin names "
+    said names "${W}/a.bin" "a.bin names "
+    [ "$(runs names)" -eq 1 ]
+}
+
+@test "looked-files: a zip a word is in is not kept as clean beside a file that is told" {
+    printf 'signed %s\n' "${SENTINEL}" > "${W}/inside.txt"
+    printf 'signed %s\n' "${SENTINEL}" > "${W}/b.txt"
+    (cd "${W}" && zip -q a.zip inside.txt)
+    settle
+    look names "${W}/a.zip" "${W}/b.txt"
+    look names "${W}/a.zip" "${W}/b.txt"
+    [ "$(cat "${SCAN_LOG}.names")" = "$(printf 'a.zip b.txt \na.zip ')" ] || { cat "${SCAN_LOG}.names"; return 1; }
+}
+
+@test "looked-files: a file whose hit may be taken for another file's is not kept as clean" {
+    local odd
+    odd="$(printf 'no\342\200\250te.txt')"
+    printf 'the plan of %s\n' "${SENTINEL}" | tee "${W}/notes" "${W}/notes:2" "${W}/a.txt" > "${W}/${odd}"
+    settle
+    look names "${W}/notes" "${W}/notes:2"
+    look names "${W}/a.txt" "${W}/${odd}"
+    [ "$(runs names)" -eq 2 ]
+    # asked for alone, each is scanned again
+    look names "${W}/notes:2"
+    look names "${W}/${odd}"
+    [ "$(runs names)" -eq 4 ] || { cat "${SCAN_LOG}.names"; return 1; }
+}
+
+@test "looked-files: a file that could not be read, under a name that breaks a line, is not kept as clean" {
+    local odd
+    odd="$(printf 'no\342\200\250te.zip')"
+    printf 'the plan of %s\n' "${SENTINEL}" > "${W}/a.txt"
+    printf 'PK\003\004broken' > "${W}/${odd}"
+    settle
+    look names "${W}/a.txt" "${W}/${odd}"
+    look names "${W}/${odd}"
+    [ "$(runs names)" -eq 2 ] || { cat "${SCAN_LOG}.names"; return 1; }
+}
+
+@test "looked-files: content changed with the size and the modification time kept is scanned again" {
+    printf 'nothing\n' > "${W}/a.txt"
+    cp -p "${W}/a.txt" "${W}/times"
+    settle
+    said secret "${W}/a.txt" ""
+    printf 'FAKE%s\n' "KEY" > "${W}/a.txt"
+    same_times "${W}/times" "${W}/a.txt"
+    settle
+    said secret "${W}/a.txt" "a.txt secret 1"
+    [ "$(runs secret)" -eq 2 ]
+}
+
+@test "looked-files: a file made again under the same name is scanned again" {
+    printf 'nothing\n' > "${W}/a.txt"
+    settle
+    said secret "${W}/a.txt" ""
+    printf 'FAKE%s\n' "KEY" > "${W}/new"
+    same_times "${W}/a.txt" "${W}/new"
+    mv "${W}/new" "${W}/a.txt"
+    settle
+    said secret "${W}/a.txt" "a.txt secret 1"
+}
+
+@test "looked-files: a link led to another file is scanned again" {
+    printf 'nothing\n' > "${W}/clean"
+    printf 'FAKE%s\n' "KEY" > "${W}/held"
+    same_times "${W}/clean" "${W}/held"
+    ln -s "${W}/clean" "${W}/a"
+    settle
+    said secret "${W}/a" ""
+    ln -sfn "${W}/held" "${W}/a"
+    said secret "${W}/a" "a secret 1"
+}
+
+@test "looked-files: after a line of the word list changed, the file is scanned again" {
+    printf 'the plan of zebrafish\n' > "${W}/a.txt"
+    settle
+    said names "${W}/a.txt" ""
+    printf 'zebrafish\n' >> "${TABLE}"
+    said names "${W}/a.txt" "a.txt names 1"
+    [ "$(runs names)" -eq 2 ]
+}
+
+@test "looked-files: with no table, the list the repository is committed with is what the result goes by" {
+    printf 'the plan of zebrafish\n' > "${PUBLIC}/a.txt"
+    printf 'otter\n' > "${W}/list"
+    git -C "${PUBLIC}" config guard.wordlist "${W}/list"
+    settle
+    WORDS_IN="${PUBLIC}" said names "${PUBLIC}/a.txt" ""
+    WORDS_IN="${PUBLIC}" said names "${PUBLIC}/a.txt" ""
+    [ "$(runs names)" -eq 1 ]
+    printf 'zebrafish\n' >> "${W}/list"
+    WORDS_IN="${PUBLIC}" said names "${PUBLIC}/a.txt" "a.txt names 1"
+    # another list for the repository, too
+    printf 'otter\n' > "${W}/other"
+    git -C "${PUBLIC}" config guard.wordlist "${W}/other"
+    WORDS_IN="${PUBLIC}" said names "${PUBLIC}/a.txt" ""
+}
+
+@test "looked-files: after a scanner or secret-allow.txt changed, the file is scanned again" {
+    printf 'nothing\n' > "${W}/a.txt"
+    settle
+    said secret "${W}/a.txt" ""
+    said names "${W}/a.txt" ""
+    printf '# one more rule\n' >> "${TREE}/scanners/secrets/secret-scan.py"
+    printf '# one more form\n' >> "${TREE}/scanners/words/_internal/scan_files.pl"
+    said secret "${W}/a.txt" ""
+    said names "${W}/a.txt" ""
+    [ "$(runs secret)" -eq 2 ] && [ "$(runs names)" -eq 2 ]
+    printf '*/a.txt # a fixture\n' > "${GUARD_CONFIG_DIR}/secret-allow.txt"
+    said secret "${W}/a.txt" ""
+    [ "$(runs secret)" -eq 3 ]
+}
+
+@test "looked-files: where git does not name the repository's list in time, nothing kept is taken" {
+    printf 'the plan of zebrafish\n' > "${PUBLIC}/a.txt"
+    settle
+    mkdir -p "${BATS_TEST_TMPDIR}/slow"
+    printf '#!/bin/sh\ncase "$*" in *guard.wordlist*) sleep 2.5 ;; esac\nexec "%s" "$@"\n' "$(command -v git)" \
+        > "${BATS_TEST_TMPDIR}/slow/git"
+    chmod +x "${BATS_TEST_TMPDIR}/slow/git"
+    PATH="${BATS_TEST_TMPDIR}/slow:${PATH}" WORDS_IN="${PUBLIC}" said names "${PUBLIC}/a.txt" ""
+    PATH="${BATS_TEST_TMPDIR}/slow:${PATH}" WORDS_IN="${PUBLIC}" said names "${PUBLIC}/a.txt" ""
+    [ "$(runs names)" -eq 2 ]
+}
+
+@test "looked-files: what was found in a file rewritten while it was scanned is not kept" {
+    printf 'nothing\n' > "${W}/a.txt"
+    settle
+    : > "${SCAN_LOG}.rewrite"
+    said secret "${W}/a.txt" ""
+    [ ! -e "${LOOKED}" ] || [ "$(entries)" -eq 0 ]
+    rm "${SCAN_LOG}.rewrite"
+    said secret "${W}/a.txt" "a.txt secret 2"
+}
+
+@test "looked-files: a scan that could not be made is not kept" {
+    printf 'FAKE%s\n' "KEY" > "${W}/a.txt"
+    settle
+    : > "${SCAN_LOG}.broken"
+    said secret "${W}/a.txt" "unchecked: key values in files changed here"
+    rm "${SCAN_LOG}.broken"
+    said secret "${W}/a.txt" "a.txt secret 1"
+    [ "$(runs secret)" -eq 2 ]
+}
+
+@test "looked-files: a file that opens a private key goes last in the run and is scanned every time" {
+    printf -- '-----BEGIN %s KEY-----\n' "RSA PRIVATE" > "${W}/a.pem"
+    printf 'nothing\n' > "${W}/b.txt"
+    settle
+    look secret "${W}/a.pem" "${W}/b.txt"
+    look secret "${W}/a.pem" "${W}/b.txt"
+    [ "$(cat "${SCAN_LOG}.secret")" = "$(printf 'b.txt a.pem\na.pem')" ] || { cat "${SCAN_LOG}.secret"; return 1; }
+}
+
+@test "looked-files: two sessions that write the same results at once leave whole entries" {
+    local n files=()
+    for n in 1 2 3 4 5 6 7 8; do
+        printf 'FAKE%s\n' "KEY" > "${W}/${n}.txt"
+        files+=("${W}/${n}.txt")
+    done
+    settle
+    look secret "${files[@]}" > "${W}/first" &
+    look secret "${files[@]}" > "${W}/second"
+    wait $!
+    cmp "${W}/first" "${W}/second"
+    [ "$(entries)" -eq 8 ]
+    local entry
+    for entry in "${LOOKED}"/*; do
+        [ "${entry##*/}" = swept ] || jq -e --arg key "${entry##*/}" '. == [$key, [1]]' "${entry}" > /dev/null
+    done
+}
+
+@test "looked-files: an entry that is broken, or of another key, is not taken" {
+    printf 'FAKE%s\n' "KEY" > "${W}/a.txt"
+    settle
+    said secret "${W}/a.txt" "a.txt secret 1"
+    local entry
+    entry="$(find "${LOOKED}" -type f ! -name swept)"
+    printf '["' > "${entry}"
+    said secret "${W}/a.txt" "a.txt secret 1"
+    printf '["another", null]' > "${entry}"
+    said secret "${W}/a.txt" "a.txt secret 1"
+    [ "$(runs secret)" -eq 3 ]
+}
+
+@test "looked-files: where the folder cannot be written, the look says what it found all the same" {
+    mkdir -p "${AREA_GUARD_STATE}"
+    : > "${LOOKED}"
+    printf 'FAKE%s\n' "KEY" > "${W}/a.txt"
+    settle
+    said secret "${W}/a.txt" "a.txt secret 1"
+    said secret "${W}/a.txt" "a.txt secret 1"
+    [ "$(runs secret)" -eq 2 ]
+}
+
+@test "looked-files: an entry older than a day is not taken, and is removed by the next sweep" {
+    printf 'nothing\n' > "${W}/a.txt"
+    printf 'nothing else\n' > "${W}/b.txt"
+    settle
+    said secret "${W}/a.txt" ""
+    local old
+    old="$(find "${LOOKED}" -type f ! -name swept)"
+    python3 -c 'import os, sys, time; [os.utime(p, (time.time() - 90000,) * 2) for p in sys.argv[1:]]' \
+        "${old}" "${LOOKED}/swept"
+    said secret "${W}/b.txt" ""
+    [ ! -e "${old}" ]
+    said secret "${W}/a.txt" ""
+    [ "$(runs secret)" -eq 3 ]
+}

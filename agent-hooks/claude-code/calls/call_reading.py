@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import dataclasses
 import functools
+import os
 from pathlib import Path
 
 import agent_tooling
@@ -13,6 +14,7 @@ from calls import arguments, line, program_runs, python_imports, readings, start
 from calls.call import Call
 from calls.languages import language_of
 from calls.source import Source
+from shell_commands import Word
 
 
 def is_deployed(path: Path) -> bool:
@@ -42,11 +44,28 @@ class CallReading:
     @functools.cached_property
     def sources(self) -> tuple[Source, ...]:
         """The code of the file the call runs: the disk's reading, then the one with what the command
-        line writes or feeds, where that reads otherwise. None when the call runs no file of code."""
+        line writes or feeds, where that reads otherwise. A shell script whose own place written out reads
+        otherwise is read that way, and also as it stands where that is not sure to say all it does
+        (arguments.with_own_place). None when the call runs no file of code."""
+        return (*(source for source, own in self._forms if own is None or not own[1]),
+                *(own[0] for _, own in self._forms if own is not None))
+
+    @functools.cached_property
+    def every_form(self) -> tuple[Source, ...]:
+        """`sources` with every script as it stands as well, sure or not: what a judgement of what is sent reads, so
+        that nothing written out of its own place can let a send by."""
+        return (*(source for source, _ in self._forms), *(own[0] for _, own in self._forms if own is not None))
+
+    @functools.cached_property
+    def _forms(self) -> tuple[tuple[Source, tuple[Source, bool] | None], ...]:
+        """Each reading of the file, with its shell script's own place written out where that reads otherwise."""
         written = readings.reading_of(self._call, line.current())
         reading = written if written != self._on_disk_reading else None
         found = [source for source in (self.on_disk, self._source(reading, written=True)) if source is not None]
-        return (*found, *(placed for source in found if (placed := _placed(source)) is not None))
+        if not found:
+            return ()
+        named = self._runs_by_name()
+        return tuple((source, _placed(source, named=named)) for source in found)
 
     @functools.cached_property
     def imports(self) -> python_imports.Imported:
@@ -98,6 +117,13 @@ class CallReading:
     def _on_disk_reading(self) -> readings.Reading | None:
         return readings.reading_of(self._call, None)
 
+    def _runs_by_name(self) -> bool:
+        """Whether the call runs its file by the file's name, so that the script's `$0` is that file: not by
+        `source`, and not fed on standard input."""
+        found = program_runs.run_of(list(self._call.words), self._call.cwd, line.current())
+        return found is not None and found[1] != program_runs.STDIN \
+            and os.path.basename(self._call.words[0]) not in ("source", ".")
+
     def _source(self, reading: readings.Reading | None, *, written: bool) -> Source | None:
         if reading is None:
             return None
@@ -106,21 +132,39 @@ class CallReading:
                       self._call.environment)
 
 
-def _placed(source: Source) -> Source | None:
-    """A shell script read once more with its own place and words written out (arguments.with_own_place), where
-    that reads otherwise. A script of an agent's tools as that agent committed it, and one of the guard's own as its
-    deployment placed it (is_deployed), are read as they are alone."""
+def _placed(source: Source, *, named: bool) -> tuple[Source, bool] | None:
+    """(a shell script with its own place and words written out, whether that reading says all the script as it
+    stands does: arguments.with_own_place), where it reads otherwise; None where it does not. A script of an agent's
+    tools as that agent committed it, and one of the guard's own as its deployment placed it (is_deployed), are read
+    as they are alone."""
     if language_of(source.program) != "shell" or source.file is None:
         return None
-    text = arguments.with_own_place(source.text, source.file, source.arguments)
+    text, sure = arguments.with_own_place(source.text, source.file, source.arguments, named=named)
     if text == source.text \
             or agent_tooling.is_committed_script(source.file, source.text, guard_places.agents_folder()) \
             or (not source.written_by_command and is_deployed(source.file)):
         return None
-    return dataclasses.replace(source, text=text)
+    return dataclasses.replace(source, text=text), sure
 
 
 def read(call: Call) -> CallReading:
-    """What the file `call` runs holds, as code; nothing when the call runs no file of code."""
+    """What the file `call` runs holds, as code; nothing when the call runs no file of code.
+
+    A call of the hook answers the same call under the same judged line with the same object, so that each part is
+    looked for once however many readers ask."""
     fed = tuple(program_runs.settled(name) for name in call.fed)
-    return CallReading(call if fed == call.fed else dataclasses.replace(call, fed=fed))
+    call = call if fed == call.fed else dataclasses.replace(call, fed=fed)
+    words = (*call.words, *call.fed, *(word for pair in call.environment for word in pair))
+    return _answer(call, tuple(map(_said_beside_letters, words)), line.current())
+
+
+def _said_beside_letters(word: str) -> tuple[object, ...] | None:
+    """What a word of the reader of shell_commands says of itself beside its letters, which alone make two words equal
+    as keys; None for a plain word."""
+    return (word.expands, word.globs, word.found, word.bare) if isinstance(word, Word) else None
+
+
+@functools.lru_cache(maxsize=None)
+def _answer(call: Call, _said: tuple[object, ...], _judged: line.Line | None) -> CallReading:
+    """The one object `read` answers with. `_said` and `_judged` are what the parts read beside the call."""
+    return CallReading(call)
