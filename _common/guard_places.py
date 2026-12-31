@@ -8,7 +8,7 @@ With `AGENT_PLATFORM_ROOT` set, everything sits under that root, in a folder per
     <root>/config/guard/boundaries/   areas.txt, areas/, public.txt, ignore.txt, patterns/
     <root>/config/guard/entry/        agent-writes.txt, agent-off, guard-owners.txt, handoff.txt, work-folders.txt, closed.txt,
                                       no-put.txt, intake.txt, hand-writes.txt,
-                                      trusted-scripts.txt, hook-repos.txt
+                                      trusted-scripts.txt, hook-repos.txt, trials.txt
     <root>/config/guard/exit/         allow.txt, secret-allow.txt, destinations.txt, routes.txt, orders.txt, openings.txt,
                                       public-names.txt, words/
     <root>/config/guard/audit/        weekly-audit.conf, known/
@@ -16,6 +16,7 @@ With `AGENT_PLATFORM_ROOT` set, everything sits under that root, in a folder per
     <root>/state/guard/marks/relayed/ the prints of the text each area's sessions relayed (relayed_text.py)
     <root>/state/guard/marks/text-reads/  what was read of the files a Python call imports (text_reads.py)
     <root>/state/guard/word-tables/   which words may go where, one table per area (words_file.py)
+    <root>/state/guard/trials/        what each check on trial answered, one line a push (trials.py)
     <root>/state/guard/audit/         the weekly audit's logs
     <root>/cache/guard/corpus/        the tables of the areas' text
 
@@ -36,6 +37,8 @@ from pathlib import Path
 ROOT_VARIABLE = "AGENT_PLATFORM_ROOT"
 #: The folder of the word tables, beside the folder of the marks.
 WORD_TABLES = "word-tables"
+#: The folder of the records of the checks on trial, beside the folder of the marks.
+TRIALS = "trials"
 #: The folder of the prints of relayed text, inside the folder of the marks.
 RELAYED = "relayed"
 #: The folder of what was read of the files a Python call imports, inside the folder of the marks.
@@ -59,6 +62,7 @@ SETTINGS = {
     "hand-writes.txt": "entry/hand-writes.txt",
     "trusted-scripts.txt": "entry/trusted-scripts.txt",
     "hook-repos.txt": "entry/hook-repos.txt",
+    "trials.txt": "entry/trials.txt",
     "allow.txt": "exit/allow.txt",
     "secret-allow.txt": "exit/secret-allow.txt",
     "destinations.txt": "exit/destinations.txt",
@@ -166,6 +170,11 @@ def word_tables_folder() -> Path:
     return marks_folder().parent / WORD_TABLES
 
 
+def trials_folder() -> Path:
+    """Where each check on trial keeps what it answered, next to the folder of the session marks."""
+    return marks_folder().parent / TRIALS
+
+
 def audit_logs_folder() -> Path:
     """Where the weekly audit writes its logs."""
     root = platform_root()
@@ -219,6 +228,7 @@ PLACES = {
     "marks": marks_folder,
     "text-reads": text_reads_folder,
     "word-tables": word_tables_folder,
+    "trials": trials_folder,
     "audit-logs": audit_logs_folder,
     "corpus": corpus_folder,
     "agents": agents_folder,

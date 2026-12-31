@@ -1,10 +1,12 @@
 # osascript: runs the code an option hands it
 names = ["osascript"]
+stdin_code = "osascript"
 
 [[code]]
 option = ["-e"]
 interpreter = true
 shell_calls = "(?i)do\\s+shell\\s+script"
+reads_shell_calls = true          # what it has a shell do is read for what it reads, as a command line
 
 [[code]]
 uses_arguments = "\\bon\\s+run\\b|\\bargv\\b"

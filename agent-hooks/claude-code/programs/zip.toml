@@ -11,9 +11,9 @@ options_with_value = [
   "--exclude", "--include", "--password", "--suffixes", "--temp-path", "-P", "-Z", "-b", "-i", "-n", "-t", "-tt", "-x",
 ]
 
-# `-O` / `--output-file` names the archive it writes, and the first operand is then the one it reads.
+# `-O` / `--output-file` (`--out`) names the archive it writes, and the first operand is then the one it reads.
 [[writes]]
-output_options = ["-O", "--output-file"]
+output_options = ["-O", "--out", "--output-file"]
 
 # The first operand is the archive, and every call writes it (adding, `-d` deleting, `-u` updating, `-g` growing,
 # `-m` moving files in, `-f` freshening), but those that only test or list it.
@@ -21,5 +21,27 @@ output_options = ["-O", "--output-file"]
 default_mode = "write"
 archive_operand = "first"
 read_options = ["-sf", "--show-files"]
-test_options = ["-T", "--test"]     # read only where no file is named beside the archive (`zip -rT a.zip dir` writes)
-options_with_value = ["-b", "--temp-path", "-n", "--suffixes", "-t", "-tt", "-P", "--password", "-O", "--output-file", "-x", "-i", "--exclude", "--include", "-Z", "-fz"]
+test_options = ["-T", "--test"]     # read only where nothing beside it writes (test_companions) and no file is named
+# What may stand beside the test in a call that names the archive alone and writes nothing: with any other option
+# (`-f`, `-u`, `-A`, `-z`, `-c`, `-o`, `-@`, `--out`, one not listed here) such a call may write.
+test_companions = [
+  "-0", "-1", "-2", "-3", "-4", "-5", "-6", "-7", "-8", "-9", "-D", "-P", "-R", "-X", "-Z", "-b", "-e", "-g", "-j",
+  "-l", "-ll", "-m", "-n", "-q", "-r", "-t", "-tt", "-v", "-y", "--before-date", "--compression-method",
+  "--encrypt", "--from-date", "--junk-paths", "--no-dir-entries", "--password", "--quiet", "--recurse-paths",
+  "--recurse-patterns", "--show-files", "--suffixes", "--symlinks", "--temp-path", "--verbose", "-sf",
+]
+# What a call writes besides the archive (the folder it builds it in, its log), and the command it tests one with.
+also_written = ["-b", "--logfile-path", "--temp-path", "-lf"]
+command_options = ["-TT", "--unzip-command"]
+# Options run together are read letter by letter, up to one that takes a value (`-rP word a.zip`): these are the
+# ones spelled with two characters, so that `-db` is not read as `-d` and `-b`.
+two_letter_options = [
+  "-DF", "-FF", "-FI", "-FS", "-MM", "-RE", "-TT", "-UN", "-db", "-dc", "-dd", "-dg", "-ds", "-du", "-dv", "-fd",
+  "-fz", "-h2", "-la", "-lf", "-li", "-ll", "-mm", "-nw", "-sU", "-sb", "-sc", "-sd", "-sf", "-so", "-sp", "-su",
+  "-sv", "-tt", "-ws",
+]
+options_with_value = [
+  "--before-date", "--compression-method", "--dot-size", "--exclude", "--from-date", "--include", "--logfile-path",
+  "--out", "--output-file", "--password", "--split-size", "--suffixes", "--temp-path", "--unzip-command", "-O", "-P",
+  "-TT", "-Z", "-b", "-ds", "-i", "-lf", "-n", "-s", "-t", "-tt", "-x",
+]

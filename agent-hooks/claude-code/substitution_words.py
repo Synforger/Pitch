@@ -22,6 +22,7 @@ import shlex
 from collections.abc import Callable
 
 from shell_commands import _backticks, _closing, _double
+from later import later_pattern
 
 #: What ends a word, or a part of one, for shlex: a substitution holding none of these stays whole as it is.
 SPLITS = re.compile(r"[\s;&|()<>]")
@@ -33,7 +34,7 @@ BARE_QUOTE = re.compile(r'''(?<!\\)"''')
 #: `$'…'` string, the body of a heredoc.
 MAY_END_EARLY = re.compile(r"\bcase\b|(?:^|[\s;&|(])#|\$'|<<")
 #: An assignment of what `mktemp` makes, as the copy spells its value.
-MADE = re.compile(r"""(?<![\w$])[A-Za-z_]\w*=(?:"\$\(\s*mktemp\b[^"]*\)"|'(?:\$\(|`)\s*mktemp\b[^']*'"""
+MADE = later_pattern(r"""(?<![\w$])[A-Za-z_]\w*=(?:"\$\(\s*mktemp\b[^"]*\)"|'(?:\$\(|`)\s*mktemp\b[^']*'"""
                   r"""|\$\(\s*mktemp\b[^()]*\)|`\s*mktemp\b[^`]*`)""")
 
 

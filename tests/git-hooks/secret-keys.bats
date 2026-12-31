@@ -122,7 +122,7 @@ staged() {
     git add held.txt
     run bash "${copy}/git-hooks/pre-commit"
     [ "$status" -ne 0 ]
-    [[ "${output}" == *"held: --check"* ]]
+    [[ "${output}" == *"held: --before-commit"* ]]
 }
 
 @test "pre-commit: with no gitleaks the commit goes on and says why nothing was looked for" {
