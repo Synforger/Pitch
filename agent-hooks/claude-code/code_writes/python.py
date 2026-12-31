@@ -2589,8 +2589,12 @@ def _canonical(name: str) -> str:
     module starts the name again at that module's own name (`glob.os.system` is `os.system`,
     `os.path.join` is `posixpath.join`), the name PURE_FUNCTIONS is read by.
     Only LOCAL_MODULES are imported, all of the standard library; a name under none of them is kept.
-    A step this Python does not have is unknown (`?.` in front), since the code's Python may have it."""
+    A step this Python does not have is unknown (`?.` in front), since the code's Python may have it; a path's
+    copy and move, which came with 3.14, are known to every Python."""
     parts = name.split(".")
+    owner, _, method = name.rpartition(".")
+    if owner in PATH_CLASSES and method in PATH_TRANSFERS:
+        return name
     module = None
     for size in range(len(parts), 0, -1):
         prefix = ".".join(parts[:size])

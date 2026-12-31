@@ -1035,6 +1035,18 @@ ${call}"
     done
 }
 
+@test "python reader: a path's copy called off the class is read alike by a Python that has none" {
+    run python3 -c 'import pathlib, sys
+for name in ("copy", "copy_into", "move", "move_into"):
+    if hasattr(pathlib.Path, name):
+        delattr(pathlib.Path, name)
+sys.path[:0] = [sys.argv[1], sys.argv[1] + "/../../_common"]
+from code_writes import python
+for name in ("copy", "copy_into", "move", "move_into"):
+    print(python._canonical(f"pathlib.Path.{name}"))' "${GUARD_ROOT}/agent-hooks/claude-code"
+    [ "${output}" = "$(printf 'pathlib.Path.%s\n' copy copy_into move move_into)" ] || { echo "${output}"; return 1; }
+}
+
 # --- a function handed to a call that runs it --------------------------------------------------------
 
 @test "python reader: a writing lambda or function handed to a call that runs it writes what the call is handed" {
