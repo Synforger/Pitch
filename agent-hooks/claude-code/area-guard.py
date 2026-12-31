@@ -179,7 +179,6 @@ from programs import registry  # noqa: E402
 import refusal_hints  # noqa: E402
 import remote_runs  # noqa: E402
 import line_links  # noqa: E402
-import environment_paths  # noqa: E402
 import relative_links  # noqa: E402
 from path_forms import holds, holds_as_written, holds_below, line_holds, resolved  # noqa: E402
 import boundary_keys  # noqa: E402
@@ -209,6 +208,7 @@ archive_removals = later_part("archive_removals")
 code_walks = later_part("code_walks")
 commit_options = later_part("commit_options")
 commit_scope = later_part("commit_scope")
+environment_paths = later_part("environment_paths")
 followed_links = later_part("followed_links")
 git_settings_files = later_part("git_settings_files")
 heredoc_runs = later_part("heredoc_runs")
