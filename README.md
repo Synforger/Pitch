@@ -1034,7 +1034,10 @@ the current folder's remote — never the folder the command was typed in:
 | public on GitHub | outside every area, wherever its clone lives |
 | private, cloned on this machine | where that clone lives |
 | private with no local clone, visibility unknown, or not determinable (a gist, `gh repo create`) | outside every area (fail-closed) |
-| not on GitHub (a local path, another host) | where the sending repository lives |
+| a folder of this machine (a path, `file://`) | where the sending repository lives |
+| a folder in a root `areas.txt` declares on another machine | the area of that root |
+| a machine such a root is on, outside its roots | where the sending repository lives |
+| any other host that is not GitHub | outside every area (fail-closed) |
 | on GitHub or not, or which repository, cannot be told (ssh does not say what a host is, a GitHub path of more than one repository) | outside every area (fail-closed), unless it is a root `areas.txt` declares on another machine |
 
 One creation is read by its owner instead: `area-guard.py` reads a private repository being created
@@ -3125,7 +3128,9 @@ session read (`scanners/destinations/send-scan.py`, which any other entry point 
   `ssh` command whose command or standard input names a path in it, is a send
   into that area (`corpus-scan.py --where --dest <url>` names the area's folder
   here); a path in no root is
-  judged by the machine's own `host:<host>` line. Naming such a path marks an
+  judged by the machine's own `host:<host>` line. A `git push` to a machine no
+  root is on is a send outside every area, and what a remote there holds is not
+  taken as sent already. Naming such a path marks an
   agent session as naming a folder here does.
   Every host a `curl` pattern stands for (`{a,b}`, `[1-3]`) is a destination, and
   a variable whose value the command line leaves in no doubt (a literal, `$HOME`,
