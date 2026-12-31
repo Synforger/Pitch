@@ -87,6 +87,8 @@ own time limit however long the walk takes. With no tables on disk that fit the 
 WALK_WAIT, and refuses to judge when it is not done by then; so does a scan that finds the tables built
 against other settings or another table of public text. Only one process at a time walks or writes the fingerprints
 (a lock file in the cache); the rest use what is already there rather than wait or walk beside it.
+A scan that cannot have the lock reads the documents changed since the last look itself and judges
+with them as well, writing no table (unwritten_prints).
 
 What is checked depends on where the text is going: every area but the
 destination's own, the innermost ones that contain it. A repository inside an
@@ -141,7 +143,6 @@ Exit: 0 clean or not configured, 1 hit, 2 usage / configuration error.
 
 from __future__ import annotations
 
-import argparse
 import contextlib
 import fcntl
 import fnmatch
@@ -191,6 +192,7 @@ class later:
         return value
 
 
+argparse = later("argparse")
 bisect, hashlib, heapq, html = later("bisect"), later("hashlib"), later("heapq"), later("html")
 shutil, subprocess, tempfile = later("shutil"), later("subprocess"), later("tempfile")
 unicodedata, zipfile = later("unicodedata"), later("zipfile")
@@ -2342,34 +2344,51 @@ def area_root(areas: dict[str, list[Path]], path: Path) -> tuple[str, Path] | No
     return (best[1], best[2]) if best and best[1] != NO_AREA else None
 
 
+def document_runs(read) -> tuple[set[int] | None, str | None]:
+    """(the runs of a document, None), read by the way `document` gave; (None, why) when it cannot be read,
+    why said plainly enough that --status / --summary can group by it without naming the document (a time-out, a
+    missing extractor, or its exit code)."""
+    kind, reader = read
+    try:
+        units = reader()
+    except subprocess.TimeoutExpired:
+        return None, "timed out"
+    except FileNotFoundError:
+        return None, "the extractor is not installed"
+    except zipfile.BadZipFile:
+        return None, "not a valid Office document"
+    except (OSError, ValueError) as error:
+        return None, str(error) or error.__class__.__name__
+    prints: set[int] = set()
+    for unit in units:
+        if kind == "runs":
+            prints |= fingerprints(unit)
+        elif (value := line_print(unit, "row" if kind == "rows" else "line")) is not None:
+            prints.add(value)
+    return prints, None
+
+
 def document_prints(path: Path, stamp: str, read, known: dict, index: dict, area: str) -> tuple[bool, str | None]:
     """Make sure one document's runs are on disk; reuse them while its stamp holds.
-    (False, why) = unreadable, why said plainly enough that --status / --summary can group by it
-    without naming the document (a time-out, a missing extractor, or its exit code)."""
+    (False, why) = unreadable (document_runs)."""
     key = str(path)
     fid = hashlib.sha1(key.encode()).hexdigest()
     cached = known.get(key)
     if not (cached and cached[0] == stamp and (DOCS / f"{fid}.bin").is_file()):
-        kind, reader = read
-        try:
-            units = reader()
-        except subprocess.TimeoutExpired:
-            return False, "timed out"
-        except FileNotFoundError:
-            return False, "the extractor is not installed"
-        except zipfile.BadZipFile:
-            return False, "not a valid Office document"
-        except (OSError, ValueError) as error:
-            return False, str(error) or error.__class__.__name__
-        prints: set[int] = set()
-        for unit in units:
-            if kind == "runs":
-                prints |= fingerprints(unit)
-            elif (value := line_print(unit, "row" if kind == "rows" else "line")) is not None:
-                prints.add(value)
+        prints, why = document_runs(read)
+        if prints is None:
+            return False, why
         atomic_write(DOCS / f"{fid}.bin", array("Q", sorted(prints)).tobytes())
     index[key] = [stamp, fid, area]
     return True, None
+
+
+def allowed_prints() -> set[int]:
+    """The runs of the phrases allow.txt lets through: no table holds them."""
+    allowed: set[int] = set()
+    for phrase in read_lines(guard_places.setting("allow.txt")):
+        allowed |= fingerprints(phrase)
+    return allowed
 
 
 def merged(fids: list[str], allowed: set[int], public: array) -> array:
@@ -2440,9 +2459,7 @@ def _build_locked(areas: dict[str, list[Path]], full: bool) -> dict:
     started = time.time()
     tier_files.walk()       # the list of the tiers' boundary.txt files is made anew with the tables
     public = background_prints()
-    allowed: set[int] = set()
-    for phrase in read_lines(guard_places.setting("allow.txt")):
-        allowed |= fingerprints(phrase)
+    allowed = allowed_prints()
     DOCS.mkdir(parents=True, exist_ok=True)
     old = json.loads(INDEX.read_text()) if INDEX.is_file() else {}
     previous = json.loads(SUMMARY.read_text()) if SUMMARY.is_file() else {}
@@ -2716,7 +2733,76 @@ def found_changes(roots: list[Path], since: float, index: dict) -> tuple[list[Pa
     return changed, removed
 
 
-def catch_up(areas: dict[str, list[Path]], summary: dict, deadline: float | None = None) -> dict | None:
+def read_names(changed: list) -> list[Path]:
+    """The documents the changed paths are read as, each once: a database's write-ahead log is read with the
+    database, so its change is the database's."""
+    return list(dict.fromkeys(database_read_with(expand(str(c))) for c in changed))
+
+
+def placed_changes(areas: dict[str, list[Path]], changed: list[Path], ignored: list[Path]):
+    """(path, area, root of the area) of each changed path that may be a document of an area."""
+    for path in changed:
+        found = area_root(areas, path)
+        if found is None or found[0] == EXEMPT or is_ignored(path, ignored):
+            continue
+        area, root = found
+        if len(path.parts) == len(root.parts):
+            # An area's root folder: Spotlight lists folders whose content moved, and asked
+            # under an outer area it lists a nested area's root among them. It is no document.
+            continue
+        if any(p in SKIP_DIRS or p.startswith(".") for p in path.parts[len(root.parts):-1]):
+            continue
+        yield path, area, root
+
+
+def unwritten_prints(areas: dict[str, list[Path]], since: float,
+                     deadline: float | None) -> tuple[dict[str, array], bool] | None:
+    """(per area, the prints of the documents changed since `since` that no table on disk holds, read here and
+    written nowhere; whether every one of them could be read), for a scan that cannot have the lock to add them.
+    None when there are more than MAX_DELTA of them, when they cannot be found and read in the time the scan has
+    (`deadline`, of which LOOKUP_ROOM is kept for judging), or when only a full walk can find them."""
+    until = float("inf") if deadline is None else deadline - LOOKUP_ROOM
+    if time.time() >= until:
+        return None
+    index = json.loads(INDEX.read_text()) if INDEX.is_file() else {}
+    found = found_changes([r for n, rs in areas.items() if n not in UNSCANNED for r in rs], since, index)
+    if found is None:
+        return None
+    repos = Repos()
+    due = []        # (area, suffix, how it is read)
+    for path, area, root in placed_changes(areas, read_names(found[0]), ignored_folders(areas)):
+        read = document(path, repos, root=root)
+        # One whose stamp the index holds is in a table already.
+        if read and index.get(str(path), [None])[0] != read[0]:
+            due.append((area, path.suffix.lower() or "(no extension)", read[1]))
+        if len(due) > MAX_DELTA or time.time() >= until:
+            return None
+    try:
+        rates = json.loads(READ_RATES.read_text())
+    except (OSError, ValueError):
+        rates = {}
+    expected = estimate(Counter(suffix for _, suffix, _ in due), rates)
+    if expected is not None and expected > until - time.time():
+        return None
+    runs: dict[str, set[int]] = {}
+    all_read = True
+    for area, _, read in due:
+        if time.time() >= until:
+            return None
+        prints = document_runs(read)[0]
+        if prints is None:
+            all_read = False
+        else:
+            runs.setdefault(area, set()).update(prints)
+    if not runs:
+        return {}, all_read
+    allowed, public = allowed_prints(), background_prints()
+    return {area: array("Q", sorted(v for v in values if v not in allowed and not present(public, v)))
+            for area, values in runs.items()}, all_read
+
+
+def catch_up(areas: dict[str, list[Path]], summary: dict, deadline: float | None = None,
+             unwritten: dict[str, array] | None = None) -> dict | None:
     """Add the documents changed since the last look to per-area delta tables. Past MAX_DELTA of
     them the summary says a full walk is due (`walk_due`). None = a full walk is needed first (a
     root Spotlight could not answer for, and no folder list yet to fall back to: found_changes). A
@@ -2728,13 +2814,19 @@ def catch_up(areas: dict[str, list[Path]], summary: dict, deadline: float | None
     to have missed a new document in).
 
     Another process's catch-up is waited for a while (catch_up_lock), and what it wrote is gone on from.
-    Skipped, and said, when the build lock is still held: its own update (or the fuller one under way)
-    is used instead of two processes walking or writing together."""
+    When the build lock is still held, nothing is written: two processes never walk or write together. The
+    documents changed since the last look are read into `unwritten` (unwritten_prints), for this scan alone.
+    Where they cannot be, the scan judges with the tables as they are; it says so then, and also where one of
+    them could not be read."""
     with catch_up_lock(deadline) as acquired:
         # Read again under the lock: the process just waited for has written it anew.
         summary = built_summary() or summary
         if not acquired:
-            say("another process is still bringing the tables up to date: this scan judges with them as they are")
+            found = unwritten_prints(areas, summary["checked"], deadline)
+            if found is not None and unwritten is not None:
+                unwritten.update(found[0])
+            if found is None or not found[1]:
+                say("another process is still bringing the tables up to date: this scan judges with them as they are")
             return summary
         began = time.time()
         index = json.loads(INDEX.read_text()) if INDEX.is_file() else {}
@@ -2773,21 +2865,10 @@ def catch_up(areas: dict[str, list[Path]], summary: dict, deadline: float | None
                 replaced.add(stale[2])
             if not any(v[1] == stale[1] for v in index.values()):
                 (DOCS / f"{stale[1]}.bin").unlink(missing_ok=True)
-        # A database's write-ahead log is read with the database: its change is the database's.
         resolving = time.time()
-        changed = list(dict.fromkeys(database_read_with(expand(str(c))) for c in changed))
+        changed = read_names(changed)
         passing = time.time()
-        for path in changed:
-            found = area_root(areas, path)
-            if found is None or found[0] == EXEMPT or is_ignored(path, ignored):
-                continue
-            area, root = found
-            if len(path.parts) == len(root.parts):
-                # An area's root folder: Spotlight lists folders whose content moved, and asked
-                # under an outer area it lists a nested area's root among them. It is no document.
-                continue
-            if any(p in SKIP_DIRS or p.startswith(".") for p in path.parts[len(root.parts):-1]):
-                continue
+        for path, area, root in placed_changes(areas, changed, ignored):
             # Its prints are in the area's table when the last walk read it (no delta mark).
             before = index.get(str(path))
             in_table = before is not None and before[-1] != "delta"
@@ -2821,9 +2902,7 @@ def catch_up(areas: dict[str, list[Path]], summary: dict, deadline: float | None
             # folds it into the area's table is due, and kept due until a walk writes a new summary.
             summary["walk_due"] = True
         if touched or replaced:
-            allowed: set[int] = set()
-            for phrase in read_lines(guard_places.setting("allow.txt")):
-                allowed |= fingerprints(phrase)
+            allowed = allowed_prints()
             public = background_prints()
             for name, fids in deltas.items():
                 atomic_write(PRINTS / f"{name}.delta.bin", merged(fids, allowed, public).tobytes())
@@ -2950,6 +3029,7 @@ def load(areas: dict[str, list[Path]], refresh: bool, deadline: float | None = N
     `deadline` is when the caller gives up on the scan (none: it waits WALK_WAIT for a walk or a build
     that tables which cannot judge call for, and does not wait for a walk that is only due)."""
     summary = None
+    unwritten: dict[str, array] = {}    # prints of this scan alone (catch_up, when it cannot have the lock)
     # The table of public text first: an edited background.txt is read before the areas' tables
     # are held against it.
     public_now = public_id()
@@ -2965,7 +3045,7 @@ def load(areas: dict[str, list[Path]], refresh: bool, deadline: float | None = N
             # answer meanwhile.
             summary = walk_apart(summary, walk_wait(deadline))
         else:
-            summary = catch_up(areas, summary, deadline)
+            summary = catch_up(areas, summary, deadline, unwritten)
             if summary is not None and (summary.get("walk_due") or time.time() - summary["built"] >= MAX_AGE):
                 summary = walk_apart(summary, min(DUE_WALK_WAIT, walk_wait(deadline)),
                                      unwaited="a full walk is due" if not DUE_WALK_WAIT else
@@ -2980,7 +3060,8 @@ def load(areas: dict[str, list[Path]], refresh: bool, deadline: float | None = N
         say_built(summary)
     elif summary is None:
         summary = build_apart(areas, walk_wait(deadline))
-    return {name: [read_table(PRINTS / f"{name}.bin"), read_table(PRINTS / f"{name}.delta.bin")]
+    return {name: [read_table(PRINTS / f"{name}.bin"), read_table(PRINTS / f"{name}.delta.bin"),
+                   unwritten.get(name, array("Q"))]
             for name in summary["areas"]}
 
 

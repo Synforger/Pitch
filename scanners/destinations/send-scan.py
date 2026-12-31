@@ -107,7 +107,6 @@ word list, since only the operator's agents read it:
 
 from __future__ import annotations
 
-import argparse
 import fnmatch
 import importlib.util
 import os
@@ -141,6 +140,9 @@ UNDECLARED = "undeclared"
 ORDER = "order"
 # The tool that notifies the operator's own devices.
 OPERATOR_NOTICE = "PushNotification"
+#: How a sample reaches a session outside the area it is about, said where a message to one is refused.
+SAMPLE_WAY = ("A sample is written from the start outside the area, by a session that has read nothing of it; a real "
+              "file with its content taken out goes only after the operator has looked at it and said it may")
 # The names of the host this machine is.
 LOOPBACK = frozenset({"localhost", "127.0.0.1", "::1", "0.0.0.0"})
 # On a `file:` line alone: the third word that holds its files to the private documents too, and the
@@ -881,7 +883,7 @@ def judge_session(name: str, payload: Path, read_inside: list[str], taken: tuple
         else "a session that has read inside no area"
     status, why = documents(name, place, ",".join(sorted(read_inside)) or "OUTSIDE", payload,
                             dict(os.environ),
-                            "Replace the text with words of your own", taken)
+                            f"Replace the text with words of your own. {SAMPLE_WAY}", taken)
     if status:
         return status, why
     # The names of the areas it does not know are not told it either: a client's name in a message
@@ -905,6 +907,7 @@ def judge_session(name: str, payload: Path, read_inside: list[str], taken: tuple
 
 
 def main() -> int:
+    import argparse   # the entry guard loads this file on every call, for its functions alone
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     parser.add_argument("--dest", help="the destination's name (a tool name, or host:<name>)")
     parser.add_argument("--text", type=Path, help="a file holding the payload")

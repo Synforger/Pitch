@@ -33,7 +33,6 @@ import re
 import signal
 import sys
 import time
-import traceback
 from collections.abc import Callable, Iterator
 from pathlib import Path
 from types import ModuleType
@@ -170,13 +169,23 @@ def _what_broke(error: BaseException, clone: Path) -> str:
         where = (error.filename, error.lineno)
     else:
         cause = error.__cause__ or error
-        frames = traceback.extract_tb(cause.__traceback__)
+        frames = _frames(cause)
         # The innermost line of the guard's own: where a library raised, the guard's call of it.
-        own = [f for f in frames if _inside(f.filename, clone)] or frames
-        where = (own[-1].filename, own[-1].lineno) if own else None
+        own = [frame for frame in frames if _inside(frame[0], clone)] or frames
+        where = own[-1] if own else None
     placed = f" at {_shown(where[0], clone)}:{where[1]}" if where else ""
     hint = getattr(error, "hint", "")
     return f"{kind}{placed}{f' ({hint})' if hint else ''}"
+
+
+def _frames(error: BaseException) -> list[tuple[str, int]]:
+    """The file and the line of each frame the error passed, the innermost last. Read by hand: the module that does it
+    takes some 7 ms to load, which every call would pay, and nothing is to be loaded once the guard has broken."""
+    frames, at = [], error.__traceback__
+    while at is not None:
+        frames.append((at.tb_frame.f_code.co_filename, at.tb_lineno))
+        at = at.tb_next
+    return frames
 
 
 def _inside(filename: str, clone: Path) -> bool:

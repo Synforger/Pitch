@@ -48,7 +48,6 @@ every call is known as above holds its URLs as text and sends nothing.
 
 from __future__ import annotations
 
-import argparse
 import ast
 import copy
 import functools
@@ -75,7 +74,7 @@ LOCAL_MODULES = ("os", "posixpath", "sys", "io", "codecs", "pathlib", "shutil", 
                  "fnmatch", "glob", "json", "shlex", "urllib.parse", "html", "textwrap", "string", "math",
                  "datetime", "time", "hashlib", "base64", "collections", "itertools", "functools", "difflib",
                  "unicodedata", "operator", "statistics", "decimal", "fractions", "uuid", "typing",
-                 "dataclasses", "enum", "copy", "pprint", "csv")
+                 "dataclasses", "enum", "copy", "pprint", "csv", "bisect")
 #: The path functions of `os.path`, which _canonical names `posixpath`.
 _PATH_FUNCTIONS = ("join", "basename", "dirname", "exists", "lexists", "isfile", "isdir", "islink", "isabs", "abspath",
                    "realpath", "relpath", "normpath", "expanduser", "expandvars", "splitext", "split", "getsize",
@@ -103,6 +102,7 @@ _MODULE_FUNCTIONS = {
     "hashlib": ("sha256", "sha1", "sha512", "md5"),
     "base64": ("b64encode", "b64decode", "urlsafe_b64encode", "urlsafe_b64decode"),
     "collections": ("Counter", "OrderedDict", "defaultdict", "deque"),
+    "bisect": ("bisect", "bisect_left", "bisect_right"),
     "itertools": ("chain", "chain.from_iterable", "islice", "groupby", "product", "permutations", "combinations",
                   "count", "repeat", "zip_longest", "accumulate"),
     "functools": ("reduce", "cmp_to_key"),
@@ -172,6 +172,9 @@ BEYOND_THE_CODE_CALLS = frozenset({"os.open", "os.write", "__import__", "importl
 APPLIERS = frozenset({"map", "filter"})
 #: The methods of an archive that give the names it holds.
 MEMBER_LISTINGS = frozenset({"namelist", "infolist"})
+#: The methods and the calls whose values are data, none of them a thing to call: names, paths, lines, numbers.
+DATA_LISTING_METHODS = frozenset({"split", "splitlines", "readlines", "iterdir", "glob", "rglob"})
+DATA_LISTING_CALLS = frozenset({"os.listdir", "glob.glob", "glob.iglob", "range"})
 #: The methods of an archive that give its entries, the builtins that give the same entries in another order, and
 #: the fields of an entry that hold data.
 ENTRY_GIVERS = frozenset({"infolist", "getinfo"})
@@ -372,6 +375,8 @@ VALUE_ATTRIBUTES = frozenset({
     "name", "stem", "suffix", "suffixes", "parent", "parents", "parts", "anchor", "root", "drive", "path",
     "string", "pos", "endpos", "lastindex", "lastgroup", "pattern", "flags", "groupindex",
     "year", "month", "day", "hour", "minute", "second", "microsecond", "tzinfo", "days", "seconds",
+    "tm_year", "tm_mon", "tm_mday", "tm_hour", "tm_min", "tm_sec", "tm_wday", "tm_yday", "tm_isdst", "tm_zone",
+    "tm_gmtoff",
     "mode", "closed", "encoding",
     "real", "imag", "numerator", "denominator", "stdout", "stderr", "returncode",
 })
@@ -1452,7 +1457,7 @@ class _Reader:
                     or table_calls.only_reads(f".{method}", call):
                 return []
             return [*args, *table_calls.unpacked_into(f".{method}", call, self._spelled_folder)]
-        if self._defined_call(call) or self._runs_reading_lambda(call) or self._runs_reading_on_members(call):
+        if self._defined_call(call) or self._runs_reading_lambda(call) or self._runs_reading_function(call):
             return []
         if name in _opens():
             return table_calls.opened_targets(name, call)
@@ -1726,17 +1731,21 @@ class _Reader:
                        or isinstance(node, ast.Call) and not self._only_reads(node)
                        for node in ast.walk(function.body))
 
-    def _runs_reading_on_members(self, call: ast.Call) -> bool:
-        """Whether `call` is APPLIERS handed a function of the code and what an archive lists, where the function,
-        the only one of its name, is one `return` of calls that only read, keep nothing and are handed no function.
-        The names are known only as the code runs, so no target goes unread with them, and what is made of the
-        result is traced back to the archive as before."""
+    def _runs_reading_function(self, call: ast.Call) -> bool:
+        """Whether `call` is APPLIERS handed a function of the code and data to run it on (_is_data), where the
+        function, the only one of its name, is one `return` of calls that only read, keep nothing and are handed no
+        function. What it is run on is only read, and what is made of the result is traced to it as before. Run on
+        anything but what an archive lists, its body also names nothing of the code that it could call
+        (_names_what_it_could_call)."""
         if self._dotted(call.func) not in APPLIERS or len(call.args) != 2 or call.keywords:
             return False
-        function, listed = self._function(call.args[0]), call.args[1]
-        if function is None or function.decorator_list or self._counts.get(function.name) != 1 or not (
-                isinstance(listed, ast.Call) and isinstance(listed.func, ast.Attribute)
-                and listed.func.attr in MEMBER_LISTINGS):
+        function, values = self._function(call.args[0]), call.args[1]
+        if function is None or function.decorator_list or self._counts.get(function.name) != 1 \
+                or not self._is_data(values, frozenset()):
+            return False
+        lists_members = isinstance(values, ast.Call) and isinstance(values.func, ast.Attribute) \
+            and values.func.attr in MEMBER_LISTINGS
+        if not lists_members and self._names_what_it_could_call(function):
             return False
         body = function.body
         if ast.get_docstring(function) is not None:
@@ -1746,6 +1755,51 @@ class _Reader:
             or isinstance(node, ast.Call) and (
                 not self._only_reads(node) or isinstance(node.func, ast.Attribute) and node.func.attr in GROWS)
             for node in ast.walk(body[0]))
+
+    def _names_what_it_could_call(self, function: ast.FunctionDef | ast.AsyncFunctionDef) -> bool:
+        """Whether `function` may hand a call a value made elsewhere that the call runs (`sorted(paths, key=k)`, where
+        `k` came from `operator.methodcaller`): its body reads a name the code binds other than a parameter, a name of
+        its own or an imported module (also as the object of an attribute, `ks.get("a")`), or a parameter has a
+        default. Arguments it spreads (`open(*a)`) are such values too."""
+        if function.args.defaults or any(function.args.kw_defaults):
+            return True
+        nodes = [node for statement in function.body for node in ast.walk(statement)]
+        own = {each.arg for each in (*function.args.posonlyargs, *function.args.args)}
+        own |= {node.id for node in nodes if isinstance(node, ast.Name) and isinstance(node.ctx, ast.Store)}
+        return any(isinstance(node, ast.Starred) or isinstance(node, ast.keyword) and node.arg is None
+                   or isinstance(node, ast.Name) and isinstance(node.ctx, ast.Load)
+                   and node.id not in own and node.id not in self._modules and self._counts.get(node.id)
+                   for node in nodes)
+
+    def _is_data(self, node: ast.AST, met: frozenset[str]) -> bool:
+        """Whether `node` shows that it holds nothing that may be called, which a function run on it could call
+        (`sorted(names, key=k)`): a text or a number written out, a list of such, a name one plain assignment alone
+        gives one and nothing else reads, what an archive lists, or what a listing call gives, where the call is a
+        builtin's or an imported module's and the code defines no class whose method it could be."""
+        if isinstance(node, (ast.Constant, ast.JoinedStr)):
+            return True
+        if isinstance(node, (ast.List, ast.Tuple, ast.Set)):
+            return all(self._is_data(each, met) for each in node.elts)
+        if isinstance(node, ast.Name):
+            return node.id in self._given_once and node.id not in met and self._used_once(node.id) \
+                and not self._reaches_names and not self._takes_all_names \
+                and self._is_data(self._given_once[node.id], met | {node.id})
+        if not isinstance(node, ast.Call):
+            return False
+        if isinstance(node.func, ast.Attribute) and node.func.attr in MEMBER_LISTINGS:
+            return True
+        root = node.func
+        while isinstance(root, ast.Attribute):
+            root = root.value
+        name = self._dotted(node.func)
+        if name is not None and isinstance(root, ast.Name) and self._counts.get(root.id) \
+                and not (self._counts[root.id] == 1 and root.id in self._modules):
+            return False        # a name the code itself gives (`def range(x)`) says nothing of what it returns
+        if name in SAME_ENTRIES | PATH_MAKERS:
+            return bool(node.args) and all(self._is_data(each, met) for each in node.args)
+        return not self._classes and (name in DATA_LISTING_CALLS
+                                      or isinstance(node.func, ast.Attribute) and name is None
+                                      and node.func.attr in DATA_LISTING_METHODS)
 
     def _lambda(self, node: ast.AST) -> ast.Lambda | None:
         """The lambda `node` is, or the one a name stands for that is bound once and given only that."""
@@ -2244,11 +2298,9 @@ class _WordsRefused(Exception):
     """The parser the reading built would have refused the words it was given (argparse exits)."""
 
 
-class _WordParser(argparse.ArgumentParser):
-    """An `argparse` parser that raises instead of printing and exiting, so the words can be tried on it."""
-
-    def error(self, message: str) -> typing.NoReturn:
-        raise _WordsRefused(message)
+def _refuse_words(message: str) -> typing.NoReturn:
+    """What a parser the words are tried on does with an error, in place of printing it and exiting."""
+    raise _WordsRefused(message)
 
 
 class _Walked:
@@ -2491,7 +2543,9 @@ class _Arguments(ast.NodeTransformer):
                 not isinstance(parents[id(add)], ast.Expr) or parents[id(parents[id(add)])] is not scope
                 for add in additions):
             return {}
-        parser = _WordParser(add_help=False, allow_abbrev=abbreviations.value)
+        import argparse   # only code that builds a parser asks for it; the entry guard loads this file on every call
+        parser = argparse.ArgumentParser(add_help=False, allow_abbrev=abbreviations.value)
+        parser.error = _refuse_words
         for add in additions:
             names = [argument.value for argument in add.args if isinstance(argument, ast.Constant)
                      and isinstance(argument.value, str)]
@@ -2589,8 +2643,12 @@ def _canonical(name: str) -> str:
     module starts the name again at that module's own name (`glob.os.system` is `os.system`,
     `os.path.join` is `posixpath.join`), the name PURE_FUNCTIONS is read by.
     Only LOCAL_MODULES are imported, all of the standard library; a name under none of them is kept.
-    A step this Python does not have is unknown (`?.` in front), since the code's Python may have it."""
+    A step this Python does not have is unknown (`?.` in front), since the code's Python may have it; a path's
+    copy and move, which came with 3.14, are known to every Python."""
     parts = name.split(".")
+    owner, _, method = name.rpartition(".")
+    if owner in PATH_CLASSES and method in PATH_TRANSFERS:
+        return name
     module = None
     for size in range(len(parts), 0, -1):
         prefix = ".".join(parts[:size])

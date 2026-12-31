@@ -14,6 +14,7 @@ from typing import NamedTuple
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE / "_internal"))
 import dated_names  # noqa: E402
+import emptied_members  # noqa: E402
 import empty_assignments  # noqa: E402
 import gitleaks_run  # noqa: E402
 import integer_constants  # noqa: E402
@@ -70,7 +71,7 @@ def findings(parts: list[Part]) -> list[Finding]:
 
 def _shown(data: bytes) -> bytes:
     """What of the data the scanner is shown: what only reads as a key is blanked, byte for byte."""
-    return integer_constants.blanked(dated_names.blanked(empty_assignments.blanked(data)))
+    return integer_constants.blanked(dated_names.blanked(empty_assignments.blanked(emptied_members.blanked(data))))
 
 
 def why_parts(parts: list[Part]) -> tuple[int, str]:
