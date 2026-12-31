@@ -6493,7 +6493,8 @@ def send_places(command: str, cwd: str, depth: int = 0, given: tuple[tuple[str, 
     (commit_options), the pushes that force their refs (push_options) as (repository it runs in,
     the URL it sends to, the form that forces it), wherever they stand, and every git call whose folder
     can be read as (the folders it works in: where it runs, `--git-dir`, `GIT_DIR`, `GIT_WORK_TREE`; its
-    subcommand; the words after it; the settings given for the call, `-c k=v` or `--config-env`), for what
+    subcommand; the words after it; the settings given for the call, `-c k=v`, `--config-env` or a moved
+    variable of config_home.NAMES), for what
     it does to a repository (clone_git_refusal), and what of its git reaches past the repositories the
     command makes in new folders (new_repositories)). A commit
     stays local, so its arguments are empty. So are those of a push from a new folder when the command
@@ -6726,7 +6727,8 @@ def send_places(command: str, cwd: str, depth: int = 0, given: tuple[tuple[str, 
             unread.extend(unreadable)
             skipping.extend(skips)
             forcing.extend([] if lost else forces)
-            git_calls.extend([] if lost else calls_of_git)
+            git_calls.extend([] if lost else [(places, sub, rest, (*settings, *sorted(under)))
+                                              for places, sub, rest, settings in calls_of_git])
             for places, sub, _, _ in calls_of_git:
                 if sub in ("commit", "push"):
                     held_as_moved(under, places[:1])
@@ -6807,7 +6809,7 @@ def send_places(command: str, cwd: str, depth: int = 0, given: tuple[tuple[str, 
                         git_dirs.append(real(given_to, str(here)))
                         place = unknown(given_to, place)
             if sub and not place:
-                git_calls.append(((repo, *git_dirs), sub, tuple(rest), tuple(settings)))
+                git_calls.append(((repo, *git_dirs), sub, tuple(rest), (*settings, *sorted(under))))
                 new.add_call((repo, *git_dirs), settings, sub, rest)
             elif sub:
                 new.add_outside(f"git {sub} in a folder only known as it runs ({place})")

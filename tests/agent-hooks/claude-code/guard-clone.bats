@@ -229,6 +229,28 @@ refused_as_clone() { denied && [[ "${output}" == *"written only by the guard's o
     done
 }
 
+@test "guard clone: moving HOME or XDG_CONFIG_HOME for a git counts as a setting given for the call" {
+    local c
+    for c in "HOME=${H}/x git -C ${G} merge-tree develop HEAD" \
+             "XDG_CONFIG_HOME=${H}/x git -C ${G} merge-tree develop HEAD" \
+             "env HOME=${H}/x git -C ${WT} merge-tree develop feature" \
+             "export HOME=${H}/x; git -C ${G} merge-tree develop HEAD" \
+             "bash -c 'HOME=${H}/x git -C ${G} merge-tree develop HEAD'" \
+             "HOME=${H}/x bash -c 'git -C ${G} merge-tree develop HEAD'" \
+             "cd ${WT} && XDG_CONFIG_HOME=${H}/x git commit --allow-empty -m x" \
+             "env -u HOME git -C ${G} fetch origin"; do
+        bash_in "${H}" "${c}"
+        refused_as_clone || { echo "not refused as the clone's: ${c}: ${output}"; return 1; }
+    done
+    # a read passes; the folder git reads now, a subshell left behind and a spelled sentence move nothing
+    for c in "HOME=${H}/x git -C ${G} log -1" "XDG_CONFIG_HOME=${H}/x git -C ${WT} status" \
+             "HOME=${H} git -C ${G} merge-tree develop HEAD" "(export HOME=${H}/x); git -C ${G} merge-tree develop HEAD" \
+             "echo HOME=${H}/x; git -C ${G} merge-tree develop HEAD"; do
+        bash_in "${H}" "${c}"
+        passed || { echo "refused: ${c}: ${output}"; return 1; }
+    done
+}
+
 @test "guard clone: an archive of the clone goes to standard output or to a file outside it, not into it" {
     local c
     for c in "git -C ${G} archive HEAD | tar -x -C ${H}/repos" "git -C ${G} archive HEAD > ${H}/out.tar" \

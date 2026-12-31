@@ -137,7 +137,7 @@ def clone_git_change(sub: str, rest: tuple[str, ...], *, worktree: bool = False,
     if sub in GIT_READS:
         return None
     if configured:
-        return "what a setting given for this call (-c, --config-env, GIT_CONFIG_*) makes it do"
+        return "what a setting given for this call (-c, --config-env, GIT_CONFIG_*, HOME, XDG_CONFIG_HOME) makes it do"
     if sub == "merge-tree" and gives_strategy_option(rest):
         return "what a program its strategy option (-X) may run does"
     if not worktree and deploys(sub, rest):

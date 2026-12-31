@@ -2100,7 +2100,8 @@ step earlier, before each tool call, from the same `areas.txt`:
   `GIT_WORK_TREE`, `cd`), is judged from closed tables of subcommands: a subcommand in none of them (an
   alias, `fast-import`, one git adds later) is refused, since the guard does not know what it changes, and so
   is any but a reading one given a setting for the call (`-c`, `--config-env`, or a `GIT_CONFIG_*` variable the
-  line sets, `GIT_CONFIG_NOSYSTEM` aside), which may change where it writes or name a program it runs. A merge
+  line sets, `GIT_CONFIG_NOSYSTEM` aside, or a `HOME` or `XDG_CONFIG_HOME` the line moves or takes away), which may
+  change where it writes or name a program it runs. A merge
   driver that the settings of the repository or of the operator already name runs under `merge-tree` as it does
   under a merge: the guard lets no session write the clone's settings.
   A `git archive` reads: to standard output, or into a file that `-o` names outside the clone, spelled out
