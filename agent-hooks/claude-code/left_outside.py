@@ -46,6 +46,8 @@ CONTENTS = LEDGER.with_name("left-outside-content")
 EMPTY_BLOBS = frozenset({"e69de29bb2d1d6434b8b29ae775ad8c2e48c5391",
                          "473a0f4c3be8a93681a267e3b1e9a7dcda1185436fe141f7749120a303721813"})
 GIT_LIMIT_S = 10
+# How many files one `git hash-object` is handed: far below what a command line holds.
+HASHED_AT_ONCE = 500
 # The tab a conversation runs in, where a client says it.
 TAB = "PWA_SID"
 USAGE = ("usage: left_outside.py --check <path>... | --before-commit <path>... | --check-sent <rev>... | "
@@ -59,13 +61,13 @@ STATX_BTIME_AT = 80
 
 
 def note(path: str | os.PathLike, session: str, marks: Iterable[str], *, born_here: bool, was_there: bool,
-         untold: bool) -> bool:
+         untold: bool, held: list[Path] | None = None) -> bool:
     """List the file as left outside by `session`, which had read inside `marks`. `born_here`: the file was
     created during a call of the session; `was_there`: the path held a file before this call; `untold`: the
     change lies in no call of the session, so who made it cannot be told. Listed already by another tab, it
     holds both and is nobody's own from here on. A file in an agent's own folder or in the guard's and the
     platform's settings is never listed, nor is what is no file. Returns whether the record keeps the file as
-    one the writer made."""
+    one the writer made. With `held`, the file is added to it for one `keep_contents` over all of them."""
     real = resolved(path)
     digest = _digest(real)
     if digest is None or guard_places.in_own_folder(real) or _in_settings(real):
@@ -83,7 +85,10 @@ def note(path: str | os.PathLike, session: str, marks: Iterable[str], *, born_he
     _save(_record(real), {"path": str(real), "session": session, "tab": os.environ.get(TAB),
                           "marks": sorted(set(marks) | set(before["marks"] if mixed else ())), "digest": digest,
                           "mixed": mixed, "made": made, "born": created, "at": time.time()})
-    _keep_content(real)
+    if held is None:
+        keep_contents([real])
+    else:
+        held.append(real)
     return made
 
 
@@ -226,12 +231,25 @@ def _common_folder(folder: Path | None = None) -> str | None:
     return None if out is None else str(resolved(out.rstrip("\n")))
 
 
-def _keep_content(real: Path) -> None:
-    """Keep the id git would store the file's content under, for `--check-sent`."""
-    common = _common_folder(real.parent)
-    blob = common and _git("hash-object", "--", real.name, folder=real.parent)
-    if blob and blob.strip() not in EMPTY_BLOBS:
-        _save(CONTENTS / f"{blob.strip()}-{_record(real).stem}", {"common": common, "path": str(real)})
+def keep_contents(files: list[Path]) -> None:
+    """Keep the ids git would store the contents of listed files under, for `--check-sent`. git is asked once a
+    repository, not once a file: a look may list hundreds."""
+    repositories: dict[Path, list[Path]] = {}
+    for real in files:
+        if top := next((folder for folder in real.parents if (folder / ".git").exists()), None):
+            repositories.setdefault(top, []).append(real)
+    for top, held in repositories.items():
+        if (common := _common_folder(top)) is None:
+            continue
+        for start in range(0, len(held), HASHED_AT_ONCE):
+            batch = held[start:start + HASHED_AT_ONCE]
+            names = [str(real.relative_to(top)) for real in batch]
+            out = _git("hash-object", "--", *names, folder=top)
+            # one that went away fails the whole call: then each is asked alone
+            blobs = out.split() if out is not None else [_git("hash-object", "--", name, folder=top) for name in names]
+            for real, blob in zip(batch, blobs):
+                if blob and blob.strip() not in EMPTY_BLOBS:
+                    _save(CONTENTS / f"{blob.strip()}-{_record(real).stem}", {"common": common, "path": str(real)})
 
 
 def _back_in_git(real: Path, listed: str | None) -> bool:

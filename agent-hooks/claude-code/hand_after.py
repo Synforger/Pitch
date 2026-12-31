@@ -1028,6 +1028,8 @@ class _Look:
         was_there |= _held_by_git({path: when for path, when in born_here.items() if path not in was_there},
                                   self.deadline)
         made_lines, kept_lines, listing = [], [], False
+        # the files listed here, whose contents are kept at once (left_outside.keep_contents)
+        held: list[Path] = []
         for path, kinds in findings.items():
             if time.monotonic() >= self.deadline:
                 self.put_off.add(path)
@@ -1037,7 +1039,7 @@ class _Look:
             listed = "place" in kinds and path not in judge.ambiguous
             if listed:
                 made = left_outside.note(path, self.session, judge.marks, born_here=path in born_here,
-                                         was_there=path in was_there, untold=untold)
+                                         was_there=path in was_there, untold=untold, held=held)
             if not _new_to_tell(self.session, path, set(kinds), keep=path not in left):
                 continue
             tags, where = [], []
@@ -1055,6 +1057,7 @@ class _Look:
             listing = listing or listed
             (made_lines if made else kept_lines).append(
                 f"{' '.join(tags)} {path}" + (f" ({'; '.join(where)})" if where else ""))
+        left_outside.keep_contents(held)
         told = [_paragraph(head, lines) for head, lines in ((MADE_HEAD, made_lines), (KEPT_HEAD, kept_lines)) if lines]
         if listing:
             told[-1] += LISTED_FOOT
