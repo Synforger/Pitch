@@ -97,7 +97,8 @@ def closes_heredoc(name: str, here: str, line: Line | None) -> bool:
 
 
 def fed_texts(kind: str, line: Line | None) -> list[str | None]:
-    """The texts the command feeds a shell on standard input, for a shell that is handed no file."""
-    if kind != "shell" or line is None:
+    """The texts the command feeds a program of `kind` on standard input, for one that is handed no file: the code it
+    runs, whatever its language (`echo '<code>' | node`)."""
+    if line is None:
         return []
-    return [fed for program, fed in line.writes.fed if languages.language_of(program) == "shell"]
+    return [fed for program, fed in line.writes.fed if languages.language_of(program) == kind]

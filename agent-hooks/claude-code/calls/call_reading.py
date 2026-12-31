@@ -59,9 +59,6 @@ class CallReading:
         found = program_runs.run_of(list(self._call.words), self._call.cwd, judged)
         script = None if found is None or found[1] == program_runs.STDIN else self.file
         codes = [source.text for source in self.sources if language_of(source.program) == "python"]
-        # `sources` leaves out what a heredoc or a pipe feeds a Python (the readers of code on the line take it).
-        if judged is not None and found is not None and found[1] == program_runs.STDIN:
-            codes += [fed for program, fed in judged.writes.fed if language_of(program) == "python"]
         return python_imports.of(self._call.words, self._call.cwd, script, tuple(codes),
                                  "" if judged is None else judged.command, self._call.environment)
 

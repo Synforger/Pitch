@@ -35,8 +35,9 @@ from calls.languages import kind_row, language_of
 from calls.line import Line, current
 from programs import registry
 
-#: What stands for standard input where an interpreter takes a file.
+#: What stands for standard input where an interpreter takes a file, and the other names it reads its own by.
 STDIN = "-"
+STDIN_NAMES = frozenset({STDIN, "/dev/stdin", "/dev/fd/0"})
 
 
 def settled(word: str) -> str:
@@ -96,7 +97,7 @@ def _after_options(kind: str, args: list[str]) -> tuple[str, str, list[str]] | N
             return kind, STDIN, args[at + 1:]
         if word == "--" or (kind == "php" and word == "-f"):
             return (kind, args[at + 1] if at + 1 < len(args) else STDIN, args[at + 2:])
-        if word == STDIN:
+        if word in STDIN_NAMES:
             return kind, STDIN, args[at + 1:]
         option = word.split("=", 1)[0]
         if word in given or option in given:
