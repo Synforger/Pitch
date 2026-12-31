@@ -992,31 +992,28 @@ UNCOUNTED_OPENERS = frozenset({"coproc", "repeat", "foreach"})
 
 def spell_home(command: str) -> str:
     """The command with ~/, $HOME and ${HOME} written out as the home folder. Where the command sets
-    HOME to a folder `mktemp -d` makes (a test's throwaway home), what follows each such setting is
+    HOME to a folder `mktemp -d` makes (a test's throwaway home), `$HOME` after each such setting is
     spelled with that folder instead, but only where every setting of HOME reads so (_fresh_homes):
-    otherwise the real home is read throughout. `~` is followed for a lone setting only.
-
-    TODO: read `~` as the real home after any setting, as bash 5.3 opens it."""
+    otherwise the real home is read throughout. `~` is the real home wherever it stands: bash 5.3
+    opens it at the home the shell started with, also after HOME is set anew."""
     home = str(Path.home())
 
-    def spelled(text: str, folder: str, tilde: str) -> str:
+    def spelled(text: str, folder: str) -> str:
         text = text.replace("${HOME}", folder).replace("$HOME", folder)
-        return re.sub(r"(?<![\w/])~(?=/)", tilde, text)
+        return re.sub(r"(?<![\w/])~(?=/)", home, text)
 
     settings = [found for found in FRESH_SETTING.finditer(command) if found.group(1) == "HOME"] \
         if "HOME=" in command else []
-    fresh = _fresh_homes(command, settings)
-    if fresh is None:
-        return spelled(command, home, home)
-    folders, tilde_too = fresh
+    folders = _fresh_homes(command, settings)
+    if folders is None:
+        return spelled(command, home)
     ends = [found.end() for found in settings]
-    return "".join(spelled(command[start:end], folder, folder if tilde_too else home)
+    return "".join(spelled(command[start:end], folder)
                    for start, end, folder in zip([0, *ends], [*ends, len(command)], [home, *folders]))
 
 
-def _fresh_homes(command: str, settings: list[re.Match]) -> tuple[list[str], bool] | None:
-    """The folder each of `settings` gives HOME and whether `~` follows too (a lone setting, from mktemp or
-    from one variable), or None where HOME may somewhere be another than these say.
+def _fresh_homes(command: str, settings: list[re.Match]) -> list[str] | None:
+    """The folder each of `settings` gives HOME, or None where HOME may somewhere be another than these say.
 
     A setting counts where it gives a folder mktemp makes (_set_folder), through variables set the same
     way. Every place the whole command, its comments left out and its quotes and backslashes taken away
@@ -1040,7 +1037,7 @@ def _fresh_homes(command: str, settings: list[re.Match]) -> tuple[list[str], boo
         written = len(re.findall(rf"(?<![$\w{{]){re.escape(name)}\b", plain))
         if written != standing[name] or written != (len(settings) if name == "HOME" else 1):
             return None
-    return folders, len(settings) == 1 and len(names) <= 2
+    return folders
 
 
 def _env_may_reset_home(plain: str) -> bool:

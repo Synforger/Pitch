@@ -2612,9 +2612,10 @@ with or without areas, no session does either of two things (`agent-hooks/claude
   Any other name passes.
 - **A throwaway home is followed.** Where a command or a script it runs sets `HOME` to a folder
   `mktemp -d` makes (or to a path under a variable that holds one), `$HOME` after each such setting is
-  that folder, and so is `~` after a lone one. Every setting has to be a statement of its own the shell always reaches: one
-  before a command, after `&&`, in a condition, a loop, a pipeline or a job leaves the real home read
-  for the whole command, as does anything else that writes the word `HOME`.
+  that folder. `~` is still read as the real home, as bash 5.3 opens it at the home the shell started
+  with. Every setting has to be a statement of its own the shell always reaches: one before a command,
+  after `&&`, in a condition, a loop, a pipeline or a job leaves the real home read for the whole
+  command, as does anything else that writes the word `HOME`.
 - **A temporary place passes.** A settings file whose real path (links followed) lies under `/tmp`,
   `/private/var/folders` or the folder `TMPDIR` names is no write of one, unless it also lies under the
   home folder or the folder the session works in: a Claude Code session never reads settings there (an
