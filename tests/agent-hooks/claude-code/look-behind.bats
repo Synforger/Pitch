@@ -222,19 +222,6 @@ kept_for_look() {
     [[ "${output}" != *"looked at before this call"* ]]
 }
 
-@test "look-behind: a commit does not run before what an earlier call left outside is listed" {
-    read_in "${ACME}/received/notes.md"
-    hold s1
-    began
-    printf '%s\n' "${PARAPHRASE}" > "${PUBLIC}/a.md"
-    expects toolu_1 "[[\"${PUBLIC}/a.md\", false]]" "acme company"
-    after toolu_1
-    unlisted "${PUBLIC}/a.md"
-    GUARD_LOOK_WAIT_S=0.3 about_to "git add a.md && git commit -m a" "${PUBLIC}"
-    denied "looked at before this call takes anything out"
-    listed "${PUBLIC}/a.md"
-}
-
 # hooked — git runs the guard's hooks, as on a machine it is installed on.
 hooked() {
     git config --global core.hooksPath "${GUARD_ROOT}/git-hooks"
@@ -290,6 +277,86 @@ left_text() {
     echo "${output}"
     [ "${status}" -eq 0 ]
     committed old.md
+}
+
+@test "look-behind: a commit is held by git's hook alone, and only for the files it holds" {
+    hooked
+    read_in "${ACME}/received/notes.md"
+    printf 'note\n' > "${PUBLIC}/other.md"
+    sleep 1.1    # changed before the call whose look waits, so no look of it can list it
+    hold s1
+    left_text a.md
+    GUARD_LOOK_WAIT_S=0 GUARD_LOOK_BEFORE_S=0.01 about_to "git add a.md && git commit -m a" "${PUBLIC}"
+    passed
+    git -C "${PUBLIC}" add other.md
+    GUARD_LOOK_WAIT_S=0 GUARD_LOOK_BEFORE_S=0.01 run git -C "${PUBLIC}" commit -qm other
+    [ "${status}" -eq 0 ]
+    # the command the entry guard let by: git's hook holds what it would commit
+    git -C "${PUBLIC}" add a.md
+    GUARD_LOOK_WAIT_S=0 GUARD_LOOK_BEFORE_S=0.01 run git -C "${PUBLIC}" commit -qm a
+    [ "${status}" -ne 0 ]
+    [[ "${output}" == *"still being looked at"* ]]
+    ! committed a.md
+    # once looked at it is listed and no commit takes it, so nothing is there for a push to send
+    GUARD_LOOK_WAIT_S=0.3 run git -C "${PUBLIC}" commit -qm a
+    [ "${status}" -ne 0 ]
+    [[ "${output}" == *"was left outside the folder it belongs to"* ]]
+    listed "${PUBLIC}/a.md"
+    ! committed a.md
+}
+
+@test "look-behind: a command that commits and pushes waits as a send does" {
+    read_in "${ACME}/received/notes.md"
+    hold s1
+    left_text a.md
+    GUARD_LOOK_WAIT_S=0 GUARD_LOOK_BEFORE_S=0.01 about_to "git add a.md && git commit -m a && git push" "${PUBLIC}"
+    denied "still being looked at"
+}
+
+@test "look-behind: what a commit was not stopped for is told after it" {
+    read_in "${ACME}/received/notes.md"
+    hold s1
+    worded toolu_1
+    GUARD_LOOK_WAIT_S=0 GUARD_LOOK_BEFORE_S=0.01 about_to "git commit -qm x" "${OUT}"
+    passed
+    release
+    looked
+    next_call toolu_2
+    reported
+    [[ "${output}" == *"a.txt"* ]]
+}
+
+@test "look-behind: a send whose words tell all it hands on waits for no look that cannot list those files" {
+    read_in "${ACME}/received/notes.md"
+    printf 'a note\n' > "${OUT}/clean.md"
+    sleep 1.1
+    hold s1
+    left_text a.md
+    local command written
+    written="$(printf "cat > %s/r.md <<'END'\nall done for \$HOME\nEND\ntabs report done %s/r.md" "${OUT}" "${OUT}")"
+    for command in "tabs deck done 5" "tabs deck log 5 --what 'all done'" "tabs send AP ${OUT}/clean.md" \
+        "cd ${OUT} && tabs report done clean.md 2>&1 | tail -1" "${written}" \
+        "scp ${OUT}/clean.md host.invalid:in/"; do
+        GUARD_LOOK_WAIT_S=0 GUARD_LOOK_BEFORE_S=0.01 about_to "${command}" "${OUT}"
+        [[ "${output}" != *"still being looked at"* ]] || { echo "held: ${command}"; return 1; }
+    done
+}
+
+@test "look-behind: ... and waits where the words do not tell what goes, or name a file a look may list" {
+    read_in "${ACME}/received/notes.md"
+    hold s1
+    left_text a.md
+    local command unfilled
+    unfilled="$(printf 'cat <<END | tabs deck log 5 --what -\n$(cat a.md)\nEND')"
+    for command in "tabs send AP a.md" "cd ${PUBLIC} && tabs report done a.md" "tabs send AP - < a.md" \
+        "cat a.md | tabs send AP ${OUT}/absent.md" "cat a.md > ${OUT}/copy.md && tabs send AP ${OUT}/copy.md" \
+        "tabs send AP 'hello'" "tabs deck set 5 --conclusion @a.md" "scp a.md host.invalid:in/" \
+        "scp -r ${PUBLIC} host.invalid:in/" "git push" "tabs send AP \"\$F\"" "tabs send AP \$(ls)" \
+        "tabs send AP *.md" "tabs send AP ${PUBLIC}" "python3 make.py && tabs deck done 5" \
+        "bash send.sh; tabs deck done 5" "${unfilled}"; do
+        GUARD_LOOK_WAIT_S=0 GUARD_LOOK_BEFORE_S=0.01 about_to "${command}" "${PUBLIC}"
+        denied "still being looked at" || { echo "went: ${command} -> ${output}"; return 1; }
+    done
 }
 
 @test "look-behind: a command that hands a file to another tab or to a task waits for the look, one that lists tasks does not" {
