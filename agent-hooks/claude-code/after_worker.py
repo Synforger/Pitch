@@ -31,8 +31,9 @@ NICE = 10
 LOOK_LIMIT_S = float(os.environ.get("GUARD_LOOK_LIMIT_S", "50"))
 LOOK_HARD_S = float(os.environ.get("GUARD_LOOK_HARD_S", "60"))
 #: How long after it began a look made apart from a call still begins another group of files; the first group is
-#: looked at whatever it takes. The variable sets it for the tests.
-SHEET_S = 1.5
+#: looked at whatever it takes. The last group ends some tenths of a second later, and the look is to be over within
+#: 2 s. The variable sets it for the tests.
+SHEET_S = 1.3
 #: How a look ended: all of it looked at; some put off for the time; broken or ended.
 DONE, CUT, BROKE = "done", "cut", "broke"
 CUT_STATUS = 3

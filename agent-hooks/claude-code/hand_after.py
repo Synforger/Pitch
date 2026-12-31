@@ -95,10 +95,12 @@ LIST_LIMIT_S = float(os.environ.get("GUARD_HAND_LIST_LIMIT_S", "0.05"))
 # How much of the files one run of the checks takes: a check stopped by the time loses all it was given, so what a
 # look finishes must be small beside the look (4 s). Key values are the slowest to look for, some 2.4 MB/s.
 GROUP_BYTES = 2 << 20
-# The groups of a look that stops at its time, small so that it stops soon after: one run of the key scan and of the
-# word scan over so much ends within a second or two on a loaded machine.
-SHEET_FILES = 25
-SHEET_BYTES = 256 << 10
+# The groups of a look that stops at its time (files, bytes). A run of the key scan costs about as much to start as
+# to read a hundred small files, so a group is large while the one before ended within QUICK_GROUP_S, and small at
+# first and on a loaded machine, so that the look stops soon after its time.
+SMALL_GROUP = (25, 256 << 10)
+LARGE_GROUP = (area_after.SCAN_BATCH_FILES, 1 << 20)
+QUICK_GROUP_S = 0.4
 # A file larger than that is begun only with this much of the look's time left. One that has it and is not
 # finished never will be: it is told, and not kept for the next look.
 LARGE_FILE_SHARE = 0.75
@@ -420,7 +422,7 @@ class _Look:
         self.calls: _Calls | None = None
         # (place, whether the guard handed it over) of the session's calls that may still be running
         self.running_on: list[tuple[Path, bool]] = []
-        # when the judging of the look began, which its time goes by
+        # when the look began, which the time it may take goes by
         self.began_looking = time.monotonic()
         # the folders the command names, kept by `note`: the command itself is not there when the look is made
         self.named: list[Path] = []
@@ -476,7 +478,6 @@ class _Look:
         listed = not left_outside.empty()
         if queued and named_by_sheet is None:
             self._drop_settled(judge, listed)
-        self.began_looking = time.monotonic()
         findings, left, unreached, order = self._judge_found(judge, listed, queued, budget_s)
         told = self._told(judge, findings, left)
         missed = left | self.put_off | unreached
@@ -535,22 +536,23 @@ class _Look:
     def _judge_found(self, judge: _Judge, listed: bool, queued: bool, budget_s: float | None) \
             -> tuple[dict[Path, dict[str, list[int]]], set[Path], set[Path], list[Path]]:
         """(the findings; the files a check did not finish; the files of the groups never begun; all of `found` in
-        the order taken). All the files make one group, but with `budget_s` they are taken in small ones, and none
-        begins once that many seconds of judging have passed, nor, after the first, one a large file makes, which is
-        to have the whole time of a look."""
+        the order taken). All the files make one group, but with `budget_s` they are taken group by group, and none
+        begins once the look is that many seconds old, nor, after the first, one a large file makes, which is to have
+        the whole time of a look."""
         order = list(self.found)
         if queued:
             # what a commit or a push can take comes first, the files apart from every repository and area last
             order.sort(key=lambda path: (judge.apart(path), self.found[path].named != path,
                                          -self.found[path].changed_ns))
-        groups = [order] if budget_s is None else _groups(order, SHEET_FILES, SHEET_BYTES)
         self._ready()
         findings: dict[Path, dict[str, list[int]]] = {}
         left: set[Path] = set()
-        deadline = None
-        for at, group in enumerate(groups):
+        deadline, at, most = None, 0, SMALL_GROUP
+        while at < len(order):
+            group = order if budget_s is None else _groups(order[at:at + most[0]], *most)[0]
             if at and (time.monotonic() >= self.began_looking + budget_s or _size(group[0]) > GROUP_BYTES):
-                return findings, left, {path for later in groups[at:] for path in later}, order
+                break
+            begun = time.monotonic()
             files = self._kept(judge, group)
             if listed:
                 for path in files:
@@ -562,7 +564,9 @@ class _Look:
             found, missed = judge.findings(files, deadline)
             findings.update(found)
             left |= missed
-        return findings, left, set(), order
+            at += len(group)
+            most = LARGE_GROUP if time.monotonic() - begun < QUICK_GROUP_S else SMALL_GROUP
+        return findings, left, set(order[at:]), order
 
     def _taken(self) -> tuple[list[tuple[Path, bool, bool]], set[str]]:
         """(the places to look at, the marks `expect` kept for this call). A place is (path, all below it,

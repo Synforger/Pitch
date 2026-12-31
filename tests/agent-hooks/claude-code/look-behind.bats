@@ -794,3 +794,21 @@ assert os.stat(path).st_size == held.st_size' "${OUT}/spread/f001.md" "${FAKE_KE
     reported
     [[ "${output}" == *"toolu_1"*"could not be looked at"* ]]
 }
+
+@test "look-behind: what waits stays however old it is, though the records a day old are cleared, and is looked at" {
+    mk_key
+    waiting_after_one_look toolu_1 "${OUT}/spread"
+    local sheet record="${AREA_GUARD_STATE}/area-writes/expected/s9_toolu_old"
+    mkdir -p "$(dirname "${record}")"
+    printf '{}' > "${record}"
+    sheet="$(rests)"
+    # two days old: the sheet of what waits, and a record a worker clears as it starts
+    touch -t "$(date -v-2d +%Y%m%d%H%M 2> /dev/null || date -d '2 days ago' +%Y%m%d%H%M)" "${sheet}" "${record}"
+    release
+    # the next call starts a worker where the one of the first has ended
+    next_call toolu_2
+    looked
+    next_call toolu_3
+    reported
+    told_of "${OUT}/spread/f000.md" secret
+}
