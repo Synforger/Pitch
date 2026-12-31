@@ -49,10 +49,12 @@ class HandedGate:
     """Reads files handed on and says why they may not be."""
 
     def __init__(self, judged: ModuleType, readers: object, *, unlimited: bool = False,
-                 names_members: bool = False) -> None:
+                 names_members: bool = False, every_name: bool = False) -> None:
         """`judged` is send-scan.py and `readers` outgoing.py (or what it names of itself for
         placed_copies.py). `unlimited` reads to the end, whatever the size. With `names_members` a
-        refusal names the file inside, unless its own name carries what may not be handed on."""
+        refusal names the file inside, unless its own name carries what may not be handed on. With
+        `every_name` no file refused is left to a count: for the look after a call, which tells a file once."""
+        self._every_name = every_name
         self.unlimited = unlimited
         self.depth_limit = UNBOUNDED_DEPTH if unlimited else BOUNDED_DEPTH
         self._judged = judged
@@ -113,7 +115,7 @@ class HandedGate:
             f"not sent to {self.shown(name, label)}: it carries {' and '.join(sorted(kinds))} of a boundary other "
             f"than the one it is handed to, inside it" for (name, label), kinds in self._found.items() if kinds))
         if hits:
-            if len(hits) > SHOWN_FILES:
+            if len(hits) > SHOWN_FILES and not self._every_name:
                 hits[SHOWN_FILES:] = [f"and {len(hits) - SHOWN_FILES} more files that carry one"]
             hits[-1] += self._judged.wrong_place_hint()
             self._refusals += hits
@@ -297,7 +299,7 @@ class HandedGate:
             return
         status, why = self._judged.judge_texts(
             [(name, self.shown(name, label), "\n".join(pieces), self._sources.get(label))
-             for (name, label), pieces in texts.items()])
+             for (name, label), pieces in texts.items()], every_name=self._every_name)
         if status:
             self._refusals.append(why)
 

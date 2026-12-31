@@ -3251,6 +3251,9 @@ told, and it is not told again until one of the two changes.
 
 The texts of the files a call left are scanned together, one scan of each kind
 for all the files of a destination, and each file is told as it would be alone.
+Every file refused is named in the reply, however many, since a change is told
+once: what is hit in one hides nothing in another, and when a scan cannot judge,
+the hits before it are told and the files it left are named as ones it could not.
 A file a check stopped at before is judged by itself, so that it takes no other
 file with it, and so is one the shared scan could not read or judge. A text the
 word-list scan would read otherwise than line by line (one holding a NUL, or
@@ -3432,7 +3435,7 @@ here: only one that began after the call being looked at is taken to be still ru
 
 The session is told once of each content of a file, in one notice, a line a file: a tag for each kind at
 its head (`[place]`, `[names]`, `[copies]`, `[secret]`), the path and the lines, never the word, the text,
-the value or an area's name. A look
+the value or an area's name. Every such file is in the notice, however many. A look
 that runs out of time says so, and the next call looks at the files it left.
 The files are taken in groups of 2 MiB, each looked at to its end before the next, so what a look finished does not come
 back and a pile is worked off over the next calls. A file larger than that is begun only with three quarters of the look's

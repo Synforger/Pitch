@@ -592,7 +592,8 @@ def handed_reasons(event: dict, began: Callable[[], float], notes: list[str],
         in_gate = copies and handed_contents.takes(path)
         try:
             if in_gate:
-                gate = gate or handed_gate.HandedGate(judged, outgoing)
+                # a file is told once: none may be left to a count
+                gate = gate or handed_gate.HandedGate(judged, outgoing, every_name=True)
                 why = packed_refusal(name, path, changed_ns, gate, judged, outgoing, held_there)
             elif path.is_symlink():
                 why = link_refusal(name, path, changed_ns, judged, outgoing)
@@ -640,9 +641,7 @@ def handed_reasons(event: dict, began: Callable[[], float], notes: list[str],
             notes.append(f"handed: inside {passed[0]}{more}, only names and part numbers were looked for in "
                          f"what is no document")
     found += [f"{name} could not be checked: the check of it stopped {STOPPED_CHECKS} times before it was through; "
-              f"it is not looked at again until it changes" for name in unchecked[:handed_gate.SHOWN_FILES]]
-    if len(unchecked) > handed_gate.SHOWN_FILES:
-        found.append(f"and {len(unchecked) - handed_gate.SHOWN_FILES} more files could not be checked")
+              f"it is not looked at again until it changes" for name in unchecked]
     settled.append(functools.partial(settle, told, log))
     if not found:
         return []

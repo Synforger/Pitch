@@ -805,46 +805,101 @@ def judge_copies(files: list[tuple[str, Path]], sources: dict[Path, Path] | None
                          (sources or {}).get(payload)) for name, payload in files])
 
 
-def judge_texts(texts: list[tuple[str, str, str, Path | None]]) -> tuple[int, str]:
+def judge_texts(texts: list[tuple[str, str, str, Path | None]], *, every_name: bool = False) -> tuple[int, str]:
     """judge_copies for texts at hand, each as (destination name, how the line why names it, the text,
     the file a copy takes it from). Those handed to one area are scanned together, so a copied folder
-    costs one scan."""
+    costs one scan. Every file refused is named, whichever area it is handed to; with `every_name`, each
+    one that could not be judged too."""
     groups: dict[tuple, list[tuple[str, list[str], Path | None]]] = {}
     # hand-over gives thousands of files of one destination: its lines are read once
     places: dict[str, tuple] = {}
+    status, said = 0, []
     for name, shown, text, source in texts:
         try:
             if name not in places:
                 places[name] = placed(name)
             target, _, taken, _ = places[name]
         except Broken as broken:
-            return 2, f"{broken}; nothing is sent until it is fixed"
+            why = f"{broken}; nothing is sent until it is fixed"
+            status = 2
+            said.append(f"not sent to {shown}: {why}" if every_name else why)
+            continue
         lines = text.splitlines()
         groups.setdefault((target, taken, box_globs(name, target)), []).append((shown, lines, source))
+    hint = ""
     for (target, taken, not_own), members in groups.items():
-        status, why = judge_handed(target, taken, members, not_own)
-        if status:
-            return status, why
-    return 0, ""
+        found, why = judge_handed(target, taken, members, not_own, every_name=every_name)
+        if found:
+            status = max(status, found)
+            # where the files belong is said once, after all of them
+            if why.endswith(wrong := wrong_place_hint()) and wrong:
+                why, hint = why[:-len(wrong)], wrong
+            said.append(why)
+    return status, "; ".join(dict.fromkeys(said)) + hint
 
 
 def judge_handed(target: str, taken: tuple[str, ...], members: list[tuple[str, list[str], Path | None]],
-                 not_own: tuple[str, ...] | None) -> tuple[int, str]:
+                 not_own: tuple[str, ...] | None, *, every_name: bool = False) -> tuple[int, str]:
     """judge_copies for the files handed to the area `target`: its word list, then the documents and
     shapes of every area but it, those around it and those its line takes (`taken`). A file that goes
     into an intake box (`not_own` is then the globs of box_globs) is not compared with itself where it
-    already lies (corpus-scan's `--apart`)."""
+    already lies (corpus-scan's `--apart`).
+
+    Each file is named for what the first scan that hits it says, as it would be judged alone. Status 2
+    where a scan could not judge: the line why holds the hits before it all the same, and says why it could
+    not, with `every_name` once for each file it left."""
+    found = handed_findings(target, taken, members, not_own)
+    told: dict[tuple[str, str], list[int]] = {}
+    for at, (name, _, _) in enumerate(members):
+        if at in found.hits:
+            lines, what = found.hits[at]
+            told.setdefault((name, what), []).extend(lines)
+        elif at in found.unread:
+            told.setdefault((name, ""), [])
+    said = [told_line(name, what, lines) for (name, what), lines in told.items()]
+    if found.unjudged:
+        if not said and not every_name:
+            return 2, found.why
+        label = payload_label([members[at][0] for at in found.unjudged])
+        names = dict.fromkeys(members[at][0] for at in found.unjudged)
+        said += [found.why.replace(f"not sent to {label}", f"not sent to {name}", 1) for name in names] \
+            if every_name else [found.why]
+    if not said:
+        return 0, ""
+    return 2 if found.unjudged else 1, "; ".join(dict.fromkeys(said)) + found.hint
+
+
+class Findings(NamedTuple):
+    """What the scans of files handed to one area say of each, by its place in the list."""
+    hits: dict[int, tuple[list[int], str]]  # its lines hit and what it carries, from the first scan that hit it
+    unread: set[int]                        # those the word list did not read as the text they are
+    unjudged: list[int]                     # those a scan could not judge
+    why: str = ""                           # the line why it could not
+    hint: str = ""                          # what follows the lines of the hits
+
+
+def handed_findings(target: str, taken: tuple[str, ...], members: list[tuple[str, list[str], Path | None]],
+                    not_own: tuple[str, ...] | None) -> Findings:
+    """One scan after another of the files (handed_scans), each on those no scan before it has hit."""
     starts = joined_payload([(name, lines) for name, lines, _ in members])[1]
-    unread: list[str] = []
-    for scanned in handed_scans(target, taken, members, not_own):
+    done: set[int] = set()
+    hits: dict[int, tuple[list[int], str]] = {}
+    unread: set[int] = set()
+    hint = ""
+    for scanned in handed_scans(target, taken, members, not_own, done):
         if scanned.status == 2:
-            return scanned.status, scanned.why
-        unread += [starts[at][1] for at in scanned.unread]
-        # one that only could not read something goes on: what a later scan finds in another file is told with it
-        if scanned.status and scanned.lines:
-            why = handed_why(starts, scanned.lines, scanned.what, unread)
-            return 1, why + scanned.hint
-    return (1, handed_why(starts, [], "", unread)) if unread else (0, "")
+            left = [at for at in range(len(members)) if at not in done]
+            return Findings(hits, unread, left, scanned.why, hint)
+        unread.update(scanned.unread)
+        numbers: dict[int, list[int]] = {}
+        for number in sorted({int(line.split(":", 1)[0]) for line in scanned.lines}):
+            at = max(index for index, (start, _) in enumerate(starts) if start <= number)
+            numbers.setdefault(at, []).append(number - starts[at][0] + 1)
+        for at, lines in numbers.items():
+            hits[at] = (lines, scanned.what)
+            hint = hint or scanned.hint
+            done.add(at)
+    return Findings(hits, unread, [], "", hint)
 
 
 class Scanned(NamedTuple):
@@ -910,23 +965,36 @@ def scan_words(label: str, members: list[list[str]], words: Path, scratch: Path)
     return Words(status, "", lines, unread if lines or unread else everyone)
 
 
+def payload_label(names: list[str]) -> str:
+    """How a scan names the files it was given in one payload."""
+    return names[0] + (f" and {len(names) - 1} more" if len(names) > 1 else "")
+
+
 def handed_scans(target: str, taken: tuple[str, ...], members: list[tuple[str, list[str], Path | None]],
-                 not_own: tuple[str, ...] | None) -> Iterator[Scanned]:
+                 not_own: tuple[str, ...] | None, done: set[int]) -> Iterator[Scanned]:
     """One scan after another of the files handed to the area `target`, joined in one payload
-    (joined_payload): the word list, the names of other boundaries, the documents. A file is told by the
-    first scan that hits it; each scan is made only when asked for."""
+    (joined_payload): the word list, the names of other boundaries, the documents. The places in `done`,
+    which the caller adds to between two scans, are left blank in the scans after, so that the lines keep
+    their numbers; each scan is made only when asked for, and none once every file is done."""
     import json
     import tempfile
     module = corpus_module()
     areas = area_roots()
     around = around_areas(target, areas)
-    joined, starts = joined_payload([(name, lines) for name, lines, _ in members])
+    starts = joined_payload([(name, lines) for name, lines, _ in members])[1]
     parts = [(start, start + len(lines) - 1, str(source or ""))
              for (start, _), (_, lines, source) in zip(starts, members)]
-    label = members[0][0] + (f" and {len(members) - 1} more" if len(members) > 1 else "")
     with tempfile.TemporaryDirectory(dir=os.environ.get("TMPDIR") or None) as scratch:
         payload = Path(scratch) / "handed.txt"
-        payload.write_text("\n".join(joined) + "\n", encoding="utf-8", errors="replace")
+
+        def written() -> str:
+            """Write the payload of the files not yet done, and say how a scan names them."""
+            rest = [(name, [""] * len(lines) if at in done else lines)
+                    for at, (name, lines, _) in enumerate(members)]
+            payload.write_text("\n".join(joined_payload(rest)[0]) + "\n", encoding="utf-8", errors="replace")
+            return payload_label([name for at, (name, _, _) in enumerate(members) if at not in done])
+
+        label = written()
         env = dict(os.environ)
         words = recipient_words(target, around, areas)
         if words is not None:
@@ -937,9 +1005,14 @@ def handed_scans(target: str, taken: tuple[str, ...], members: list[tuple[str, l
             elif said.status:
                 yield Scanned(said.status, lines=said.lines, what=WORD_HIT, unread=said.unread)
         # What goes into an intake box is left to its documents: the box's sender names its own boundary there.
-        if not_own is None and (lines := other_boundaries([target, *taken], payload.read_text(encoding="utf-8"))):
-            yield Scanned(1, lines=[f"{number}:" for number in lines],
-                          what="a name of a boundary other than the one it is handed to")
+        if not_own is None and len(done) < len(members):
+            written()
+            if lines := other_boundaries([target, *taken], payload.read_text(encoding="utf-8")):
+                yield Scanned(1, lines=[f"{number}:" for number in lines],
+                              what="a name of a boundary other than the one it is handed to")
+        if len(done) >= len(members):
+            return
+        label = written()
         apart = None
         if not_own is not None:
             apart = Path(scratch) / "apart.json"
@@ -948,7 +1021,7 @@ def handed_scans(target: str, taken: tuple[str, ...], members: list[tuple[str, l
         status, why = documents(label, f"in {target}", target, payload, env, "", (*taken, *around), hits, apart)
         if status == 1:
             yield Scanned(status, lines=[line.strip().removeprefix(f"{payload.name}:") for line in hits],
-                          what="what belongs to a boundary other than the one it is handed to", hint=wrong_place_hint())
+                          what=DOCUMENT_HIT, hint=wrong_place_hint())
         elif status:
             yield Scanned(status, why=why)
 
@@ -986,22 +1059,13 @@ def judge_each(files: list[tuple[str, str]]) -> tuple[dict[int, str], set[int]]:
 def _each_copy(target: str, taken: tuple[str, ...], not_own: tuple[str, ...] | None,
                members: list[tuple[int, str, list[str]]], refused: dict[int, str], unjudged: set[int]) -> None:
     """judge_each for the files handed to one area."""
-    joined = [(name, lines, None) for _, name, lines in members]
-    starts = joined_payload([(name, lines) for _, name, lines in members])[1]
-    for scanned in handed_scans(target, taken, joined, not_own):
-        if scanned.status == 2:
-            unjudged.update(at for at, _, _ in members if at not in refused)
-            return
-        unjudged.update(at for member in scanned.unread if (at := members[member][0]) not in refused)
-        hit: dict[int, list[int]] = {}
-        for number in (int(line.split(":", 1)[0]) for line in scanned.lines):
-            member = max(index for index, (start, _) in enumerate(starts) if start <= number)
-            hit.setdefault(member, []).append(number - starts[member][0] + 1)
-        for member, numbers in hit.items():
-            at, name, _ = members[member]
-            # the scan that hits a file first tells it
-            if at not in refused and at not in unjudged:
-                refused[at] = handed_why([(1, name)], [f"{number}:" for number in numbers], scanned.what) + scanned.hint
+    found = handed_findings(target, taken, [(name, lines, None) for _, name, lines in members], not_own)
+    for member, (at, name, _) in enumerate(members):
+        if member in found.unread or (member in found.unjudged):
+            unjudged.add(at)
+        elif member in found.hits:
+            lines, what = found.hits[member]
+            refused[at] = told_line(name, what, lines) + (found.hint if what == DOCUMENT_HIT else "")
 
 
 def _each_listed(destination: str, members: list[tuple[int, str, str]], refused: dict[int, str],
@@ -1037,6 +1101,7 @@ def _each_listed(destination: str, members: list[tuple[int, str, str]], refused:
 
 
 WORD_HIT = "a word it may not carry to its recipient (word list)"
+DOCUMENT_HIT = "what belongs to a boundary other than the one it is handed to"
 
 
 def joined_payload(members: list[tuple[str, list[str]]]) -> tuple[list[str], list[tuple[int, str]]]:
@@ -1062,23 +1127,34 @@ def judge_written(texts: list[tuple[str, str, str]]) -> list[str]:
     import tempfile
     areas = area_roots()
     groups: dict[Path, list[tuple[str, list[str]]]] = {}
+    found = []
     for name, shown, text in texts:
         try:
             target = placed(name)[0]
         except Broken as broken:
-            return [f"{broken}; nothing is sent until it is fixed"]
+            found.append(f"not sent to {shown}: {broken}; nothing is sent until it is fixed")
+            continue
         if words := recipient_words(target, around_areas(target, areas), areas):
             groups.setdefault(words, []).append((shown, text.splitlines()))
-    found = []
     for words, members in groups.items():
         starts = joined_payload(members)[1]
+        label = payload_label([shown for shown, _ in members])
         with tempfile.TemporaryDirectory(dir=os.environ.get("TMPDIR") or None) as scratch:
-            said = scan_words(members[0][0], [lines for _, lines in members], words, Path(scratch))
+            said = scan_words(label, [lines for _, lines in members], words, Path(scratch))
         if said.status == 2:
-            found.append(said.why)
+            found += [said.why.replace(f"not sent to {label}", f"not sent to {shown}", 1) for shown, _ in members]
         elif said.status:
             found.append(handed_why(starts, said.lines, WORD_HIT, [starts[at][1] for at in said.unread]))
-    return found
+    return list(dict.fromkeys(found))
+
+
+def told_line(name: str, what: str, lines: list[int]) -> str:
+    """What is said of one file: what it carries and on which of its lines; with no `what`, that the word-list scan
+    could not read it."""
+    if not what:
+        return f"not sent to {name}: the word-list scan could not read it"
+    more = f" and {len(lines) - SHOWN_HITS} more" if len(lines) > SHOWN_HITS else ""
+    return f"not sent to {name}: it carries {what}, on line {', '.join(map(str, lines[:SHOWN_HITS]))}{more}"
 
 
 def handed_why(starts: list[tuple[int, str]], found: list[str], what: str, unread: list[str] = ()) -> str:
@@ -1088,10 +1164,8 @@ def handed_why(starts: list[tuple[int, str]], found: list[str], what: str, unrea
     for number in sorted({int(line.split(":", 1)[0]) for line in found}):
         start, name = max((start, name) for start, name in starts if start <= number)
         hit.setdefault(name, []).append(number - start + 1)
-    said = [f"not sent to {name}: it carries {what}, on line {', '.join(map(str, numbers[:SHOWN_HITS]))}"
-            + (f" and {len(numbers) - SHOWN_HITS} more" if len(numbers) > SHOWN_HITS else "")
-            for name, numbers in hit.items()]
-    said += [f"not sent to {name}: the word-list scan could not read it" for name in unread if name not in hit]
+    said = [told_line(name, what, numbers) for name, numbers in hit.items()]
+    said += [told_line(name, "", []) for name in unread if name not in hit]
     return "; ".join(dict.fromkeys(said))
 
 

@@ -508,14 +508,19 @@ alone_and_together() {
     local one together alone="" at=0
     for one in "$@"; do made "${one}"; done
     GUARD_HANDED_SETTLE_S=0 after 1000 together
-    together="$(jq -r '.reason' <<< "${output}" | grep -v '^handed: ' | sort)"
+    together="$(items)"
     for one in "$@"; do
         rm -rf "${OUT:?}"/*
         made "${one}"
         GUARD_HANDED_SETTLE_S=0 after 1000 "alone-$((at += 1))"
-        [ -z "${output}" ] || alone+="$(jq -r '.reason // empty' <<< "${output}" | grep -v '^handed: ')"$'\n'
+        [ -z "${output}" ] || alone+="$(items)"$'\n'
     done
-    diff <(printf '%s\n' "${alone}" | grep . | sort) <(printf '%s\n' "${together}" | grep .)
+    diff <(printf '%s\n' "${alone}" | grep . | sort -u) <(printf '%s\n' "${together}" | grep .)
+}
+# items — what the report tells, one thing a line, without where the file belongs.
+items() {
+    jq -r '.reason // empty' <<< "${output}" | grep -v '^handed: ' \
+        | awk '{ gsub(/; not sent to /, "\n  not sent to "); print }' | sed 's/ -- put it in .*$//' | grep . | sort -u
 }
 
 @test "handed packed: files told together are each told in the words used for one alone" {
@@ -542,4 +547,50 @@ alone_and_together() {
     stopped gate judge ""
     [ "${status}" -eq 137 ]
     tail -n 1 "${AREA_GUARD_STATE}"/handed/taken/* | grep -q 'handout/a.md'
+}
+
+@test "handed packed: packed files read together are each named for what they are named for alone" {
+    made() {
+        case "$1" in
+            word.zip) zipped "${OUT}/$1" "signed ${SENTINEL}" ;;
+            text.zip) zipped "${OUT}/$1" "${ACME_TEXT}" ;;
+            number.zip) zipped "${OUT}/$1" "AC-1234" ;;
+            clean.zip) zipped "${OUT}/$1" "own words" ;;
+            broken.zip) printf 'PK\0\1\2' > "${OUT}/$1" ;;
+        esac
+    }
+    alone_and_together word.zip text.zip number.zip clean.zip broken.zip
+}
+
+@test "handed packed: seven packed files with another client's text are all named, in two recipients' folders too" {
+    made() { zipped "${OUT}/$1" "${ACME_TEXT}"; }
+    alone_and_together b1.zip b2.zip b3.zip b4.zip b5.zip b6.zip b7.zip
+    rm -rf "${OUT:?}"/*
+    zipped "${OUT}/for-beta.zip" "${ACME_TEXT}"
+    zipped "${H}/org/clients/acme/handout/for-acme.zip" "${BETA_TEXT}"
+    GUARD_HANDED_SETTLE_S=0 after 1000 two
+    [[ "${output}" == *"beta/handout/for-beta.zip"* && "${output}" == *"acme/handout/for-acme.zip"* ]]
+}
+
+@test "handed packed: every program with another client's part number is named after a call, and five before a copy" {
+    local i
+    for i in 1 2 3 4 5 6 7; do program "${W}/tools/t${i}" "part AC-1234"; done
+    bash_call "cp -R tools ${OUT}/"
+    denied "and 2 more files that carry one"
+    cp -R "${W}/tools" "${OUT}/"
+    after
+    reported
+    for i in 1 2 3 4 5 6 7; do [[ "${output}" == *"handout/tools/t${i}:"* ]] || { echo "not named: t${i}"; false; }; done
+}
+
+@test "handed packed: a scan that cannot judge keeps the hits before it, and every file it left is named" {
+    zipped "${OUT}/word.zip" "signed ${SENTINEL}"
+    zipped "${OUT}/one.zip" "own words"
+    zipped "${OUT}/two.zip" "own words too"
+    unjudging
+    GUARD_HANDED_SETTLE_S=0 after
+    reported
+    [[ "${output}" == *"word.zip: it carries a word"* ]]
+    [[ "${output}" == *"one.zip: the private-document scan could not judge it"* ]]
+    [[ "${output}" == *"two.zip: the private-document scan could not judge it"* ]]
 }

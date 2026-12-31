@@ -638,8 +638,8 @@ class _Look:
 
 
 def _paragraph(head: str, lines: list[str]) -> str:
-    more = [f"... and {len(lines) - area_after.SHOWN_FILES} more"] if len(lines) > area_after.SHOWN_FILES else []
-    return head + "".join(f"\n  {line}" for line in lines[:area_after.SHOWN_FILES] + more)
+    # every file: each is told once, and one left to a count would not be told again
+    return head + "".join(f"\n  {line}" for line in lines)
 
 
 def _held_by_git(born: dict[Path, float]) -> set[Path]:
@@ -1048,14 +1048,16 @@ class _Judge:
                 continue
             send.DOCUMENT_SCAN_SECONDS = max(1, round(remaining))
             status, why = send.judge_handed(target, taken, members, not_own)
+            # what was hit is told also where a later scan could not judge the rest (status 2)
+            hit: set[Path] = set()
+            for part in why.split("; ") if status else []:
+                if m := HANDED_LINE.match(part):
+                    kind = "names" if "(word list)" in m[2] else "copies"
+                    found.setdefault(held[int(m[1])], {})[kind] = [int(n) for n in m[3].split(",") if n.strip()]
+                    hit.add(held[int(m[1])])
             if status == 2:
                 if time.monotonic() >= deadline:
-                    left |= set(held)
+                    left |= set(held) - hit
                 else:
                     self.unchecked.add("copies of documents in files changed here")
-            elif status == 1:
-                for part in why.split("; "):
-                    if m := HANDED_LINE.match(part):
-                        kind = "names" if "(word list)" in m[2] else "copies"
-                        found.setdefault(held[int(m[1])], {})[kind] = [int(n) for n in m[3].split(",") if n.strip()]
         return left

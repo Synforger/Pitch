@@ -954,3 +954,17 @@ read = [hand_after.HANDED_LINE.match(part) for part in why.split("; ")]
 print(status, [(m[1], m[3]) for m in read if m], len([m for m in read if not m]))'
     [ "${output}" = "1 [('0', '1'), ('1', '1'), ('2', '1')] 0" ] || { echo "${output}"; false; }
 }
+
+@test "handed: every file that could not be checked is named, however many" {
+    local i
+    for i in 1 2 3 4 5 6 7; do printf 'signed %s\n' "${SENTINEL}" > "${H}/out/${i}.md"; done
+    # cut off after all of them were found, twice: each has its two stops
+    stopped area reasons ""
+    stopped area reasons ""
+    [ "${status}" -eq 137 ]
+    after
+    reported
+    for i in 1 2 3 4 5 6 7; do
+        [[ "${output}" == *"out/${i}.md could not be checked"* ]] || { echo "not named: ${i}: ${output}"; false; }
+    done
+}
