@@ -3,13 +3,15 @@ a line with shlex (outgoing.shell_words, area-guard.py's line_tokens, children/r
 
 shlex ends a word at the `(` of `$(…)` and at its `)`: in `git -C $(pwd) push` and `X=$(pwd)/x git push`
 the words after the `)` were read as a command of their own, and the call they belong to was not seen. A
-line of that kind is handed over twice: first as written, cut where shlex cuts it, so that whatever that
-reading stops is still stopped (`env $(cat .env) git push` is seen by it alone), and after it, in a
+line of that kind is handed over twice: first as written, not a character of it changed, so that whatever
+that reading stops is still stopped (`env $(cat .env) git push` is seen by it alone), and after it, in a
 subshell, with each such substitution quoted. What a substitution runs is read from the first.
 
 shlex also ends a quoted string at the first `"` inside a substitution of it: in `X="$(grep "a|b" f)"` the
 `|` was read as a pipe, and in `git commit -m "$(echo "a; b")" -n` the `-n` as a word of another command.
-Those quotes are escaped before shlex reads the line, so the string stays one word, as it does with `'` there.
+Such a line is handed over once more, in a subshell, with those quotes escaped, so that the string is one word.
+The reading that cuts there stays before it: code a program is handed inside such a substitution
+(`X="$(python3 -c "print(open('f').read())")"`) is seen by it alone.
 
 A heredoc body bash expands is text but for the substitutions in it, which substituted_commands gives."""
 
@@ -58,19 +60,27 @@ def substituted_commands(body: str) -> list[str]:
 
 
 def with_substitutions_held(line: str) -> str:
-    """`line`, comments out and line breaks written as `;` (shell_lines.with_line_breaks), or, where a
-    command goes on past an unquoted substitution, `line ; ( line with each such substitution quoted )`.
-    The quotes inside the substitutions of a quoted string are escaped in both (_inner_quotes_escaped).
-    As it is where its quotes and brackets cannot be followed.
+    """`line`, comments out and line breaks written as `;` (shell_lines.with_line_breaks), and after it, each in a
+    subshell of its own, the other ways to read it: with each unquoted substitution quoted, where a command goes on
+    past one, and with the quotes inside the substitutions of a quoted string escaped, where there are any
+    (_inner_quotes_escaped). As it is where its quotes and brackets cannot be followed, or shlex finds no end of a
+    quoted string in it: what is put after such a line would be read as more of that string.
 
-    The copy sets no name from `mktemp`: it has the value the line as written gave, and a second `mktemp` to a
+    The copies set no name from `mktemp`: it has the value the line as written gave, and a second `mktemp` to a
     name that holds one is read as a folder not told."""
     try:
         held = _held(line)
     except ValueError:
-        held = None
-    written = _inner_quotes_escaped(line)
-    return written if held is None else f"{written} ; ( {_inner_quotes_escaped(MADE.sub(':', held))} )"
+        return line
+    copies = [] if held is None else [held]
+    read = line if held is None else held
+    try:
+        escaped = _inner_quotes_escaped(read)
+    except ValueError:
+        escaped = read
+    if escaped != read and _closes(line):
+        copies.append(escaped)
+    return "".join([line, *(f" ; ( {MADE.sub(':', copy)} )" for copy in copies)])
 
 
 def with_substitutions_quoted(line: str) -> str:
@@ -113,18 +123,19 @@ def _held(line: str, quoted: Callable[[str], str] = shlex.quote) -> str | None:
     return "".join([*out, line[done:]]) if goes_on else None
 
 
+def _closes(line: str) -> bool:
+    """Whether shlex finds the end of every quoted string of `line`."""
+    try:
+        shlex.split(line)
+    except ValueError:
+        return False
+    return True
+
+
 def _inner_quotes_escaped(line: str) -> str:
     """`line` with the text of each substitution that stands in a `"…"` and holds a bare `"` escaped, so that shlex
-    gives the string as one word, the substitution in it as it is written. As it is where its quotes and brackets
-    cannot be followed."""
-    try:
-        return _with_spans_escaped(line)
-    except ValueError:
-        return line
-
-
-def _with_spans_escaped(line: str) -> str:
-    """_inner_quotes_escaped for a line whose quotes close. Raises ValueError on another."""
+    gives the string as one word, the substitution in it as it is written. Raises ValueError where its quotes and
+    brackets cannot be followed."""
     out: list[str] = []
     done = at = 0
     while at < len(line):

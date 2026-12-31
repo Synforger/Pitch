@@ -67,18 +67,6 @@ unheld() { bash_in "${PERSONAL}" "$1" "${2:-s1}"; passed || { echo "refused: $1:
 }
 
 # A `"` inside the substitution of a quoted string opens a string of its own; it does not close the one around it.
-@test "substitution: text quoted inside a quoted substitution is read as text, whichever quotes it stands in" {
-    local quote
-    mkdir -p "${PERSONAL}/lib"
-    printf 'import lib.a\n' > "${PERSONAL}/run.py"
-    printf 'print(1)\n' > "${PERSONAL}/lib/a.py"
-    for quote in "'" '"'; do
-        unheld "F=\"\$(grep -lE ${quote}a|unzip b${quote} lib/*.py)\"; python3 run.py \$F"
-        unheld "echo \"\$(grep -cE ${quote}x;git push --no-verify|y${quote} run.py)\""
-        unheld "F=\$(echo \"\$(grep -lE ${quote}a|unzip b${quote} lib/*.py)\"); python3 run.py \$F"
-    done
-}
-
 @test "substitution: a command keeps the words that follow a quoted substitution with quotes inside" {
     held 'git commit -m "$(echo "a; b")" --no-verify'
     held 'git commit -m "$(echo "a | b")" -n'
@@ -92,6 +80,18 @@ unheld() { bash_in "${PERSONAL}" "$1" "${2:-s1}"; passed || { echo "refused: $1:
     held 'echo "a $(echo "b") c"; git push --no-verify'
     held 'echo "`echo "a; b"; git push --no-verify`"'
     held 'echo "$(bash -c "git push --no-verify")"'
+}
+
+@test "substitution: code a program is handed in double quotes inside a quoted substitution is read as before" {
+    local form n=0
+    for form in "python3 -c \"print(open('FILE').read())\"" "node -e \"console.log(require('fs').readFileSync('FILE','utf8'))\""; do
+        n=$((n + 1))
+        unheld "X=\"\$(${form/FILE/${CASE}/received/memo.md})\"; ls" "c$n"
+        [ "$(jq -c .areas "${AREA_GUARD_STATE}/c$n.json")" = '["client"]' ] || { echo "no mark: ${form}"; return 1; }
+    done
+    for form in "bash -c" "eval" "env A=1 sh -c"; do
+        held "X=\"\$(${form} \"true; git config --global core.hooksPath /dev/null\")\""
+    done
 }
 
 @test "substitution: a read inside a quoted substitution marks the session, and a send after one is seen, past quotes inside it" {
@@ -116,6 +116,12 @@ for line in ("git -C $(pwd) push", "diff <(sed -n 1p a) b && echo x", "case $(un
 for line in ("ls", "echo \"$(date) x\"", "V=$(date)", "V=$(date) && ls", "echo '$(date) x'", "echo ${HOME}/x y",
              "echo \\$(date) x", "echo $(unclosed x"):
     assert held(line) == line, (line, held(line))
+# quotes inside a quoted substitution: the readings of before, and the one with those quotes escaped after them
+nested = 'git -C $(pwd) commit -m "$(echo "a;b")" -n'
+quoted = "git -C '$(pwd)' commit -m "
+assert held(nested) == nested + " ; ( " + quoted + '"$(echo "a;b")" -n ) ; ( ' + quoted + '"$(echo \\"a;b\\")" -n )', held(nested)
+assert held('X="$(echo "a;b")"') == 'X="$(echo "a;b")" ; ( X="$(echo \\"a;b\\")" )', held('X="$(echo "a;b")"')
+assert held('X="$(echo "it\'s")" ls') == 'X="$(echo "it\'s")" ls'      # shlex finds no end: nothing can follow it
 PY
     [ "${status}" -eq 0 ] || { echo "${output}"; return 1; }
 }
