@@ -862,5 +862,77 @@ for first in ("a\0b", "PK\x03\x04 and more"):
     refused, unjudged = judged.judge_each(files)
     print(sorted(unjudged), sorted(refused))' "${GUARD_ROOT}/scanners/destinations/send-scan.py" \
         "file:~/org/clients/beta/handout"
-    [ "${output}" = "[0] [1]"$'\n'"[0] [1]" ] || { echo "${output}"; false; }
+    [ "${output}" = "[] [1]"$'\n'"[0] [1]" ] || { echo "${output}"; false; }
+}
+
+# judged <python> — run a piece of code with send-scan.py as `judged`, and as `name(n)` the destination of the file
+# `n`.md in beta's folder.
+judged() {
+    run python3 -c 'import importlib.util, sys
+spec = importlib.util.spec_from_file_location("send_scan", sys.argv[1])
+judged = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(judged)
+def name(n):
+    return f"file:~/org/clients/beta/handout/{n}.md"
+exec(sys.argv[2])' "${GUARD_ROOT}/scanners/destinations/send-scan.py" "$1"
+}
+
+@test "handed: a file the shared scan could not read is asked about by itself, though other files of it hit" {
+    printf 'x\0y %s here\n' "${SENTINEL}" > "${H}/out/a.md"
+    printf 'signed %s\n' "${SENTINEL}" > "${H}/out/b.md"
+    printf 'own words\n' > "${H}/out/c.md"
+    # starts as a zip does, and opens as none
+    printf 'PK\003\004 %s\n' "${SENTINEL}" > "${H}/out/d.md"
+    after
+    reported
+    local one
+    for one in b d; do
+        [[ "$(reply)" == *"out/${one}.md (in company)"* ]] || { echo "not told: ${one}: ${output}"; false; }
+    done
+    # a NUL this early makes a file no text: it passes, as it does alone
+    [[ "$(reply)" != *"out/a.md"* && "$(reply)" != *"out/c.md"* ]]
+    # a text that holds one, handed to the scan as it stands, is hit beside another as it is alone
+    SENTINEL="${SENTINEL}" judged 'import os
+word = os.environ["SENTINEL"]
+refused, unjudged = judged.judge_each([("file:~/out/a.md", f"x\0y {word} here"), ("file:~/out/b.md", f"signed {word}")])
+print(sorted(refused), sorted(unjudged))'
+    [ "${output}" = "[0, 1] []" ] || { echo "${output}"; false; }
+}
+
+@test "handed: a joined payload the word-list scan cannot read passes none of its files" {
+    recipients
+    printf '#!/bin/sh\necho "$ANON_SCAN_PATHS" | while read -r one; do echo "$one: could not be read; NOT scanned" >&2; done\nexit 1\n' \
+        > "${BATS_TEST_TMPDIR}/unreading.sh"
+    UNREADING="${BATS_TEST_TMPDIR}/unreading.sh" judged 'import os, pathlib
+judged.ANON = pathlib.Path(os.environ["UNREADING"])
+refused, unjudged = judged.judge_each([(name("a"), "own words"), (name("b"), "own words too")])
+print(sorted(refused), sorted(unjudged))'
+    [ "${output}" = "[] [0, 1]" ] || { echo "${output}"; false; }
+}
+
+@test "handed: files handed to one area together are told as each alone, one read as bytes or as a zip among them" {
+    recipients
+    printf 'qzjv\n' >> "${H}/.config/anon-words/company.txt"
+    SENTINEL="${SENTINEL}" judged 'import os
+word = os.environ["SENTINEL"]
+texts = {"a": f"x\0y {word} here", "b": "qzjv", "c": "own words", "d": f"PK\x03\x04 {word}", "e": "a\0b"}
+def told(keys):
+    status, why = judged.judge_texts([(name(k), name(k), texts[k], None) for k in keys])
+    return status, sorted(k for k in keys if f"/{k}.md" in why)
+alone = {k: told([k]) for k in texts}
+print(alone)
+for keys in (list("abcde"), list("eb"), list("db"), list("ba"), list("cd"), list("ce")):
+    expected = (max(alone[k][0] for k in keys), sorted(n for k in keys for n in alone[k][1]))
+    if told(keys) != expected:
+        print("".join(keys), "alone", expected, "together", told(keys))'
+    [ "${output}" = "{'a': (1, ['a']), 'b': (1, ['b']), 'c': (0, []), 'd': (1, ['d']), 'e': (0, [])}" ] || { echo "${output}"; false; }
+}
+
+@test "handed: a text the word-list scan cannot read hides nothing a later scan finds in another file of the area" {
+    recipients
+    ACME_TEXT="${ACME_TEXT}" judged 'import os
+status, why = judged.judge_texts([(name("a"), name("a"), "PK\x03\x04 words of my own", None),
+                                  (name("b"), name("b"), os.environ["ACME_TEXT"], None)])
+print(status, "/a.md: the word-list scan could not read it" in why, "/b.md: it carries what belongs" in why)'
+    [ "${output}" = "1 True True" ] || { echo "${output}"; false; }
 }

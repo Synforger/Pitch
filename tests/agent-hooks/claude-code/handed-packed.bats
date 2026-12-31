@@ -526,9 +526,13 @@ alone_and_together() {
             name.md) printf 'one\ntwo\nAC-1234\n' > "${OUT}/$1" ;;
             text.md) printf 'cover\n%s\n' "${ACME_TEXT}" > "${OUT}/$1" ;;
             both.md) printf '%s\nsigned %s\n' "${ACME_TEXT}" "${SENTINEL}" > "${OUT}/$1" ;;
+            # a NUL too late to make it no text, and a start like a zip's
+            late.md) python3 -c 'import sys; open(sys.argv[1], "w").write("own words\n" * 900 + "a\0b\nsigned " + sys.argv[2])' \
+                "${OUT}/$1" "${SENTINEL}" ;;
+            zip.md) printf 'PK\003\004 %s\n' "${SENTINEL}" > "${OUT}/$1" ;;
         esac
     }
-    alone_and_together clean.md word.md name.md text.md both.md
+    alone_and_together clean.md word.md name.md text.md both.md late.md zip.md
 }
 
 @test "handed packed: a file there is something to say of stays among those being judged while the packed files are" {

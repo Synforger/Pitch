@@ -3252,7 +3252,9 @@ told, and it is not told again until one of the two changes.
 The texts of the files a call left are scanned together, one scan of each kind
 for all the files of a destination, and each file is told as it would be alone.
 A file a check stopped at before is judged by itself, so that it takes no other
-file with it.
+file with it, and so is one the shared scan could not read or judge. A text the
+word-list scan would read otherwise than line by line (one holding a NUL, or
+starting as a zip does) is scanned apart from the others.
 
 A line may name a folder of one name wherever it stands (`file:~/org/*handout/*`). The
 tree around such folders is not walked after each call: the folders are kept in a list
