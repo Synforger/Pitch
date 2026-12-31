@@ -456,3 +456,48 @@ untold() {
     told worded
     untold mine
 }
+
+# shaped <passes|stopped> <command> — what the check before <command> says of it, run from the work folder, and the
+# check after it has run, on a work folder that holds `My.app` with a text of acme's in its data: an app is looked at
+# for names alone, so the text passes where it lands in an app and stops it elsewhere. Beta's folder starts empty
+# but for what `into` puts there, and each command is a session of its own.
+shaped() {
+    local text="a boundary other than the one it is handed to" session="form-$((forms += 1))"
+    rm -rf "${OUT:?}"/* "${W}/My.app" "${W}/pack" "${W}/extra"
+    app "${W}/My.app" "a build of its own"
+    data "${W}/My.app/Contents/Resources/strings.json"
+    app "${W}/pack/Inner.app" "a build of its own"
+    data "${W}/pack/Inner.app/Contents/Resources/strings.json"
+    data "${W}/extra/more.json"
+    [ -z "${into:-}" ] || eval "${into}"
+    bash_call "$2"
+    if [ "$1" = passes ]; then passed || { echo "before $2: ${output}"; return 1; }
+    else denied "${text}" || { echo "before $2: ${output}"; return 1; }; fi
+    (cd "${W}" && eval "$2")
+    GUARD_HANDED_SETTLE_S=0 after 1000 "${session}"
+    if [ "$1" = passes ]; then [[ "${output}" != *'"decision"'* ]] || { echo "after $2: ${output}"; return 1; }
+    else reported && [[ "${output}" == *"${text}"* ]] || { echo "after $2: ${output}"; return 1; }; fi
+}
+
+@test "handed packed: whether a copied folder is an app is told by what it is where it lands, before as after" {
+    local forms=0
+    shaped passes "cp -R My.app ${OUT}/"
+    shaped stopped "cp -R My.app/Contents/Resources ${OUT}/"
+    shaped passes "cp -R pack ${OUT}/"
+    shaped stopped "cp -R My.app/ ${OUT}/plain"
+    shaped passes "ditto My.app ${OUT}/New.app"
+    shaped stopped "ditto My.app ${OUT}/plain"
+}
+
+@test "handed packed: a copy into an app that is there, and rsync and mv, are told the same before as after" {
+    local forms=0
+    into='app "${OUT}/There.app" "a build of its own"'
+    shaped passes "cp -R extra ${OUT}/There.app/Contents/Resources/"
+    into='mkdir -p "${OUT}/Empty.app"'
+    shaped passes "cp -R My.app/Contents ${OUT}/Empty.app/"
+    into=""
+    shaped passes "rsync -a My.app ${OUT}/"
+    shaped stopped "rsync -a My.app/Contents/Resources/ ${OUT}/res/"
+    shaped stopped "mv My.app/Contents/Resources ${OUT}/"
+    shaped passes "mv My.app ${OUT}/"
+}

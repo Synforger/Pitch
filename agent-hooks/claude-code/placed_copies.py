@@ -12,7 +12,8 @@ A file that is no single document (a program, a zip or another packed file, the 
 app bundle) is read and judged by handed_gate.py, with the readers outgoing.py hands over as READERS.
 A link that is copied as what it leads to is judged as that file, and one that lands as a link (`mv`,
 `cp -R`, `rsync -a`) by the path written in it and by the file it leads to. A file named by itself is judged as
-that file anywhere else: the app bundle it lies in does not go with it."""
+that file anywhere else: the app bundle it lies in does not go with it. A file of a folder being copied lies in an
+app where it does once it has landed, as the check after the call finds it."""
 
 from __future__ import annotations
 
@@ -88,13 +89,14 @@ def refusal(command: str, cwd: str | CommandFolder, judged: ModuleType, split_op
             name = judged.file_name(landing)
             if not _held(judged, name, patterns):
                 continue
-            alone = walked is None
-            if handed_contents.takes(read_from, alone=alone):
+            # a file named by itself goes without the app it lies in; one of a folder is in an app where it lands in one
+            in_app = walked is not None and handed_contents.lands_in_bundle(source, walked, resolved(root))
+            if handed_contents.takes(read_from, in_app=in_app):
                 told = resolved(source) if program in NAMES_SOURCE else None
                 # the file a link leads to in the folder copied is judged as itself, where a line holds it
                 within = handed_contents.leads_within(read_from, walked) if walked is not None and as_link else None
                 follow = within is None or not _held(judged, judged.file_name(resolved(root) / within), patterns)
-                text, unread = None, gate.add(name, read_from, source=told, alone=alone, follow=follow)
+                text, unread = None, gate.add(name, read_from, source=told, in_app=in_app, follow=follow)
             else:
                 text, unread = text_of(read_from)
             if why := held_unread(judged, name, read_from, landing, unread):

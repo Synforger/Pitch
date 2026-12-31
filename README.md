@@ -3282,7 +3282,10 @@ holds is refused until the line is fixed. Under such a line:
   written in it and by the file it leads to. The file it leads to is left to be
   judged as itself only where it goes with the link and a `copies` line holds it
   too. A file named by itself out of an app bundle is judged as the same file
-  anywhere else
+  anywhere else. A file of a folder being copied is in an app where it is one
+  once it has landed, as the later look finds it: an app inside the folder, or
+  the folder itself, stays one where its new name and contents make it one, and
+  an app it is put into counts; an app the folder was only taken out of does not
 - that later look takes a file as changed when anything about it changed, not
   only its content: one moved there or copied with its old time kept is told,
   and so are the files of a folder moved there whole. Opening or renaming a file
