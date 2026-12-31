@@ -8,12 +8,15 @@ guard's code changed. `look` is also what after_settle.py runs where a call cann
 
 from __future__ import annotations
 
+import contextlib
 import os
+import pickle
 import signal
 import sys
 import time
 import traceback
 from pathlib import Path
+from types import ModuleType
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
@@ -23,6 +26,9 @@ import after_queue  # noqa: E402
 
 IDLE_S = float(os.environ.get("GUARD_LOOK_IDLE_S", "10"))
 STEP_S = 0.1
+#: How long the sheets of one session, taken one after another, go ahead of an older sheet of another: half the
+#: ten seconds a send waits for its looks. The variable sets it for the tests.
+RUN_S = float(os.environ.get("GUARD_LOOK_RUN_S", "5"))
 #: How long one sheet's look goes on before it puts off the files it has not reached, and when its child is ended
 #: where one step does not come back.
 LOOK_LIMIT_S = float(os.environ.get("GUARD_LOOK_LIMIT_S", "50"))
@@ -87,16 +93,23 @@ def look_apart(sheet: dict, *, wide: bool, limit_s: float = LOOK_LIMIT_S, hard_s
     is made here."""
     sys.stdout.flush()
     sys.stderr.flush()
+    # where the sheets of a session are taken one after another, what the child lists and asks comes back by a pipe
+    hand_after = sys.modules.get("hand_after")
+    back = os.pipe() if hand_after is not None and hand_after.reused is not None else None
     try:
         child = os.fork()
     except OSError as error:
         log(f"cannot fork ({error}): looking in this process")
+        for opened in back or ():
+            os.close(opened)
         try:
             return CUT if look(sheet, wide=wide, limit_s=limit_s) else DONE
         except Exception:  # noqa: BLE001 -- a look that breaks is counted against its sheet
             log(traceback.format_exc())
             return BROKE
     if child:
+        if back is not None:
+            _take_back(hand_after, back)
         _, status = os.waitpid(child, 0)
         return {0: DONE, CUT_STATUS: CUT}.get(os.waitstatus_to_exitcode(status), BROKE)
     status = 1
@@ -104,10 +117,21 @@ def look_apart(sheet: dict, *, wide: bool, limit_s: float = LOOK_LIMIT_S, hard_s
         signal.signal(signal.SIGALRM, signal.SIG_DFL)
         signal.setitimer(signal.ITIMER_REAL, hard_s)
         status = CUT_STATUS if look(sheet, wide=wide, limit_s=limit_s) else 0
+        if back is not None:
+            os.close(back[0])
+            with os.fdopen(back[1], "wb") as out:
+                pickle.dump(hand_after.added, out)
     except BaseException:  # noqa: BLE001 -- the child ends here whatever happened
         log(traceback.format_exc())
     finally:
         os._exit(status)
+
+
+def _take_back(hand_after: ModuleType, back: tuple[int, int]) -> None:
+    """Keep what the child listed and asked; nothing of a child that ended before it had said it all."""
+    os.close(back[1])
+    with os.fdopen(back[0], "rb") as said, contextlib.suppress(EOFError, pickle.UnpicklingError):
+        hand_after.reused.update(pickle.load(said))
 
 
 def finish(name: str, sheet: dict, *, wide: bool) -> str:
@@ -180,6 +204,59 @@ def _preload() -> None:
     handed.load(handed.OUTGOING, "outgoing")
 
 
+def _of_session(session: str, key: int) -> tuple[list[str], str | None]:
+    """(the names of the sheets of the session that wait for this worker's kind, oldest first; the name of the oldest
+    sheet of another session that does, or None)."""
+    own, other = [], None
+    for name in after_queue.names(after_queue.JOBS):
+        if (sheet := after_queue.read(after_queue.JOBS / name)) is None or sheet.get("key") != key:
+            continue
+        if sheet["session"] == session:
+            own.append(name)
+        elif other is None:
+            other = name
+    return own, other
+
+
+def _take_session(name: str, sheet: dict, opened: int, key: int, stamp: tuple[int, int]) -> None:
+    """Look at a claimed sheet and, while the lock of its session is held, at the others of the session that wait,
+    one after another: what one lists and asks git serves the next. They go ahead of an older sheet of another
+    session for RUN_S. A look that does not get through ends the run, and what waits is taken one by one."""
+    session, begun = sheet["session"], time.monotonic()
+    hand_after = sys.modules.get("hand_after")
+    later: list[str] | None = None
+    try:
+        if hand_after is not None:
+            hand_after.reused = {}
+        while True:
+            try:
+                ended = finish(name, sheet, wide=True)
+            finally:
+                os.close(opened)
+            if ended != DONE:
+                return
+            if later is None:
+                later, other = _of_session(session, key)
+            while later:
+                name = later.pop(0)
+                if other is not None and name > other and time.monotonic() - begun >= RUN_S:
+                    return
+                if (opened := after_queue.claim(name)) is None:
+                    continue
+                if (sheet := after_queue.read(after_queue.TAKEN / name)) is not None:
+                    break
+                os.close(opened)
+            else:
+                return
+            if _code_stamp() != stamp:
+                after_queue.put_again(name, sheet)
+                os.close(opened)
+                return
+    finally:
+        if hand_after is not None:
+            hand_after.reused = None
+
+
 def _next_sheet(key: int) -> tuple[str, dict, int, int] | dict | None:
     """(name, sheet, its lock, the lock of its session) of the oldest waiting sheet this worker may take; the
     variables of an older one that no running worker serves, for this worker to give way to; or None."""
@@ -228,11 +305,10 @@ def _serve(key: int, stamp: tuple[int, int]) -> dict | None:
             return taken
         name, sheet, opened, held = taken
         try:
-            finish(name, sheet, wide=True)
+            _take_session(name, sheet, opened, key, stamp)
         except OSError:
             log(traceback.format_exc())
         finally:
-            os.close(opened)
             os.close(held)
         until = time.monotonic() + IDLE_S
     return None

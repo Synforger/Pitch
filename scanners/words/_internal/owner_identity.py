@@ -2,7 +2,7 @@
 """Takes what the destination account already shows of itself out of the commit identities a push
 sends, before they are held to the word list.
 
-Called by anon-audit-deep.sh for source 6 of a push range: the lines `dest-known.py authors` writes
+Called by anon-audit-deep.sh for source 6 of a push range: the authors `dest-known.py sent` writes
 (`<name> <<address>> / <name> <<address>>`) come in on stdin and go out on stdout.
 
     owner_identity.py <push URL>

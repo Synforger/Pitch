@@ -149,15 +149,16 @@ def any_waiting() -> bool:
 def waiting_sheets() -> list[tuple[str, dict]]:
     """(name, the first line of its sheet) of every look not finished, waiting or under way, oldest first."""
     found = {}
-    for folder in (JOBS, TAKEN):
+    # put_again moves a sheet from `taken/` back to `jobs/`, so the first is asked again
+    for folder in (JOBS, TAKEN, JOBS):
         for name in names(folder):
-            if (sheet := read_head(folder / name)) is not None:
+            if name not in found and (sheet := read_head(folder / name)) is not None:
                 found[name] = sheet
     return sorted(found.items())
 
 
 def is_waiting(name: str) -> bool:
-    return (JOBS / name).exists() or (TAKEN / name).exists()
+    return any((folder / name).exists() for folder in (JOBS, TAKEN, JOBS))
 
 
 def lock(path: Path, *, create: bool = False) -> int | None:

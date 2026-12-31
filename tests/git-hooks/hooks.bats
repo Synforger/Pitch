@@ -119,6 +119,16 @@ in_agent_folder() {
     [[ "$output" == *"identity mismatch"* ]]
 }
 
+@test "pre-commit: a repository in an agents folder that is a link to a folder of another name is corpus all the same" {
+    mkdir -p "${BATS_TEST_TMPDIR}/platform" "${BATS_TEST_TMPDIR}/bodies"
+    ln -s "${BATS_TEST_TMPDIR}/bodies" "${BATS_TEST_TMPDIR}/platform/agents"
+    in_agent_folder projects/tier-c
+    echo "${SENTINEL} in the agent's notes" > journal.md
+    git add journal.md
+    run_pre_commit
+    [ "$status" -eq 0 ]
+}
+
 @test "pre-commit: failing repo-local hook fails the commit (AND)" {
     mk_repo synforger
     mkdir -p .githooks
