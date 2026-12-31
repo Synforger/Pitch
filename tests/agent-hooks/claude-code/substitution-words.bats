@@ -113,3 +113,25 @@ PY
         [[ "${output}" != *"${hint}"* ]] || { echo "hinted: ${call}"; return 1; }
     done
 }
+
+# A word the shell fills with nothing leaves the word after it as the command, as `$(true)` does.
+@test "substitution: a git behind a word that may be filled with nothing is read as the git call" {
+    local call
+    for call in '`true` git commit --no-verify -m x' '`: a b` git commit -n -m x' '$EMPTY git commit --no-verify -m x' \
+        '${EMPTY} git push --no-verify' 'EMPTY=; $EMPTY git commit --no-verify -m x' \
+        'A= B=; $A $B git push --no-verify' 'true && $EMPTY git -c core.hooksPath=/dev/null commit -m x'; do
+        held "${call}"
+    done
+    record_of s2 client
+    held '`true` git push origin main' s2
+    held '$EMPTY git push origin main' s2
+}
+
+# Only a git is read past such a word: a `cd` behind one is no move of the line, and a word the line sets is its program.
+@test "substitution: a word the line sets, or one in front of another command, is read as before" {
+    local call
+    for call in 'E=echo; $E git commit --no-verify' '`true` ls' '$EMPTY git status' 'echo `true` git commit --no-verify' \
+        '$EMPTY cd /nowhere; git status' '`true` git commit -m x'; do
+        unheld "${call}"
+    done
+}

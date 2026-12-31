@@ -243,7 +243,7 @@ class _Search:
     def _forget(self) -> None:
         """Drop what area-guard kept of the command lines it read: the same line is read again here with
         other code behind it."""
-        for kept in list(self._guard.values()):
+        for kept in filter(callable, list(self._guard.values())):
             code = getattr(getattr(kept, "__wrapped__", None), "__code__", None)
             if code is not None and code.co_varnames[:1] == ("command",) and hasattr(kept, "cache_clear"):
                 kept.cache_clear()

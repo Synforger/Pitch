@@ -15,7 +15,9 @@ import functools
 import os
 from collections.abc import Iterable, Iterator
 from pathlib import Path
+from typing import NamedTuple
 
+import cdpath
 import gated_words
 import path_checks
 from calls import line_writes
@@ -54,9 +56,67 @@ def script(files: Iterable[Path]) -> Iterator[None]:
         _stored.reset(token)
 
 
+class _Said(NamedTuple):
+    """What the answers here read of one judged line, and all they read of it."""
+
+    unplaced: bool                                   # a name it writes, copies or reads by is not settled
+    copies: tuple[tuple[str, tuple[str, ...]], ...]  # (real path, the real paths whose content is put there)
+    texts: tuple[tuple[str, bool], ...]              # (real path text is written to, part of it is filled in)
+    unread: tuple[tuple[str, str], ...]              # (how it is written, real path)
+    fed_filled: tuple[str, ...]                      # the programs fed a text part of which is filled in
+
+
+def judged() -> tuple[tuple[object, ...], str | None, bool]:
+    """What the answers here read beside their arguments: what the lines `reading` judges say, the folder of the
+    innermost one, and whether `script` reads a stored one. Part of the key of an answer that is kept: a script
+    is reached through many lines that say the same."""
+    lines = _lines.get()
+    try:
+        said: tuple[object, ...] = _said()
+    except ValueError:      # a line that cannot be split into its commands: the lines themselves are the key, and
+        said = lines        # what asks about them below raises as it reaches that line
+    return said, lines[-1][1] if lines else None, _stored.get()
+
+
+def _said() -> tuple[_Said, ...]:
+    """What the judged lines say, each thing said once, in the order it is first said."""
+    return tuple(dict.fromkeys(_each_said()))
+
+
+def _each_said() -> Iterator[_Said]:
+    """What each judged line says, a line read as it is reached."""
+    told = cdpath.judged_line(), os.environ.get(cdpath.OFF)
+    for command, here in _lines.get():
+        yield from _said_by(command, here, *told)
+
+
+@functools.lru_cache(maxsize=None)
+def _said_by(command: str, here: str, *_told: object) -> tuple[_Said, ...]:
+    """What the line and each line inside it say, standing in `here`. `_told` is what line_writes.of reads beside
+    them: what CDPATH is told."""
+    out = []
+    for line in lines_of(command):
+        writes = line_writes.of(line, here)
+        out.append(_Said(
+            any(not gated_words.told(name, command) for name in writes.unplaced),
+            tuple((made, tuple(sources)) for made, sources in writes.copies.items()),
+            tuple((made, any(isinstance(text, line_writes.Untold) for text in texts))
+                  for made, texts in writes.texts.items()),
+            tuple(writes.unread),
+            tuple(program for program, text in writes.fed if isinstance(text, line_writes.Untold))))
+    return tuple(out)
+
+
 def lines_of(line: str) -> list[str]:
     """The line and each command line inside it (`$(...)`), whose writes a command beside them reads."""
-    return [line, *(each for token in _tokens(line) if token[0] == "inner" for each in lines_of(token[1]))]
+    return list(_lines_within(line))
+
+
+@functools.lru_cache(maxsize=None)
+def _lines_within(line: str) -> tuple[str, ...]:
+    """lines_of, found once a call of the hook for each line: every command of a script asks it of the whole
+    script. It reads nothing but the line."""
+    return (line, *(each for token in _tokens(line) if token[0] == "inner" for each in _lines_within(token[1])))
 
 
 def copiers() -> frozenset[str]:
@@ -64,8 +124,9 @@ def copiers() -> frozenset[str]:
     return registry.names_with("writes", copies_content=True)
 
 
+@functools.lru_cache(maxsize=None)
 def same_file(one: str, other: Path) -> bool:
-    """Whether two real paths name one file, however either is spelled."""
+    """Whether two real paths name one file, however either is spelled. It reads nothing but the two names."""
     return len(Path(one).parts) == len(other.parts) and holds(Path(one), other)
 
 
@@ -110,8 +171,7 @@ def _writes(line: str, here: str) -> line_writes.Writes:
 def unplaced() -> bool:
     """Whether a judged line writes, copies or reads a file by a name it does not settle (gated_words.told): it may be
     any of the files a send reads."""
-    return any(not gated_words.told(name, command) for command, here in _lines.get()
-               for line in lines_of(command) for name in _writes(line, here).unplaced)
+    return any(said.unplaced for said in _each_said())
 
 
 def unplaced_before(places: tuple[tuple[str, int], ...]) -> bool:
@@ -136,17 +196,21 @@ def unplaced_before(places: tuple[tuple[str, int], ...]) -> bool:
 def made_unknown(paths: Iterable[Path]) -> bool:
     """Whether a judged line may put into one of `paths` what it does not hold itself: a command's output, a text the
     shell fills in, or a file that is made so."""
-    written = [_writes(line, here) for command, here in _lines.get() for line in lines_of(command)]
+    return _made_unknown(tuple(paths), _said())
+
+
+@functools.lru_cache(maxsize=None)
+def _made_unknown(paths: tuple[Path, ...], said: tuple[_Said, ...]) -> bool:
+    """made_unknown, found once a call of the hook: each command of a script asks it of the same files."""
     waiting = [os.path.realpath(path) for path in paths]
     seen = set(waiting)
     while waiting:
         made = Path(waiting.pop())
-        for writes in written:
-            if any(same_file(target, made) for _, target in writes.unread) \
-                    or any(isinstance(text, line_writes.Untold) for target, texts in writes.texts.items()
-                           if same_file(target, made) for text in texts):
+        for line in said:
+            if any(same_file(target, made) for _, target in line.unread) \
+                    or any(filled and same_file(target, made) for target, filled in line.texts):
                 return True
-            for target, sources in writes.copies.items():
+            for target, sources in line.copies:
                 if same_file(target, made):
                     waiting += [source for source in sources if source not in seen]
                     seen.update(sources)
@@ -155,9 +219,7 @@ def made_unknown(paths: Iterable[Path]) -> bool:
 
 def fed_unknown(programs: Iterable[str]) -> bool:
     """Whether a judged line feeds one of `programs` a text part of which the shell fills in as it runs."""
-    return any(os.path.basename(program) in programs and isinstance(text, line_writes.Untold)
-               for command, here in _lines.get() for line in lines_of(command)
-               for program, text in _writes(line, here).fed)
+    return any(os.path.basename(program) in programs for said in _each_said() for program in said.fed_filled)
 
 
 def _put_there() -> tuple[dict[str, set[str | None]], set[str]]:
@@ -165,15 +227,13 @@ def _put_there() -> tuple[dict[str, set[str | None]], set[str]]:
     real paths they write text or a command's output into)."""
     put: dict[str, set[str | None]] = {}
     written: set[str] = set()
-    for command, here in _lines.get():
-        for line in lines_of(command):
-            writes = line_writes.of(line, here)
-            for made, sources in writes.copies.items():
-                put.setdefault(made, set()).update(sources)
-            for how, made in writes.unread:
-                if how in copiers():
-                    put.setdefault(made, set()).add(None)
-                else:
-                    written.add(made)
-            written.update(writes.texts)
+    for said in _said():
+        for made, sources in said.copies:
+            put.setdefault(made, set()).update(sources)
+        for how, made in said.unread:
+            if how in copiers():
+                put.setdefault(made, set()).add(None)
+            else:
+                written.add(made)
+        written.update(made for made, _ in said.texts)
     return put, written

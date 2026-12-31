@@ -82,6 +82,7 @@ def declared() -> tuple[tuple[str, int, int], ...]:
     return tuple(found)
 
 
+@functools.cache
 def reaches_here(host: str) -> bool:
     """Whether a host is this machine's, or one a line of local-names.txt brings to it, whatever the port."""
     host = host.lower().rstrip(".")
