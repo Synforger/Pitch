@@ -465,3 +465,40 @@ no_more() {
     no_more "${again}" 1 "${many}" || { echo "run once: ${many}; run five times: ${again}"; return 1; }
     no_more "${four}" 4 "${many}" || { echo "1 script: ${many}; 4 scripts: ${four}"; return 1; }
 }
+
+# chained <levels> — the three counts for a call that runs a script which names itself ($0) and runs the next,
+# <levels> scripts deep. Each of them is read as it is written and with its own place in it, so the scripts under
+# it are reached through lines that differ and say the same.
+chained() {
+    local levels="$1" n
+    for n in $(seq "${levels}"); do
+        script "deep${levels}-${n}.sh" \
+            "$(printf 'echo "$0"\n'; [ "${n}" -lt "${levels}" ] && echo "bash deep${levels}-$((n + 1)).sh")"
+    done
+    jq -n --arg m "bash deep${levels}-1.sh" --arg c "${TOOL}" \
+        '{session_id: "s1", tool_name: "Bash", tool_input: {command: $m}, cwd: $c, hook_event_name: "PreToolUse"}' \
+        | python3 "${BATS_TEST_DIRNAME}/_internal/count_readings.py" "${HOOK}"
+}
+
+@test "written files: the sends of a script are not read again for each form of the scripts that run it" {
+    local one two three
+    one="$(chained 1)" || return 1
+    two="$(chained 2)" || return 1
+    three="$(chained 3)" || return 1
+    one="${one##* }" two="${two##* }" three="${three##* }"
+    [ "$((three - two))" -le "$((two - one))" ] \
+        || { echo "readings of the sends, 1, 2 and 3 scripts deep: ${one}, ${two}, ${three}"; return 1; }
+}
+
+@test "written files: a line around the judged one that cannot be split into its commands does not stop the judgement" {
+    python3 - "${HOOK%/*}" <<'PY'
+import sys
+
+sys.path[:0] = [sys.argv[1], f"{sys.argv[1]}/../../_common"]
+import outgoing  # noqa: F401  (puts the other folders the modules need on the path)
+import replaced_files
+
+with replaced_files.reading('echo "a', ["/tmp"]):
+    replaced_files.judged()     # the key of a kept answer: it must not raise where nothing has asked about the line
+PY
+}
