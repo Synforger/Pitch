@@ -8,8 +8,8 @@ nothing of it is kept.
 
 The version is a hash of every file the readings run on (the hook's code and tables, the shared modules), the
 Python that runs them and the home folder (some readings write it out), so a changed reading never meets what an
-older one kept: the folders of other versions are removed when a new one is written. A kept reading that cannot be
-read back, or is not what its reader gives, is made again: keeping fails towards reading, never towards passing.
+older one kept. Versions stand side by side (the one deployed and the ones being tried), so a folder of another version
+is removed only once nothing has been written to it for UNWRITTEN_S. A kept reading that cannot be read back, or is not what its reader gives, is made again: keeping fails towards reading, never towards passing.
 
 Called by the readers that carry `kept` (python_imports, code_walks, code_writes.python, area-guard) and by
 python_imports, which asks `remember` and `fill` for each file a call imports.
@@ -21,6 +21,7 @@ import functools
 import json
 import os
 import sys
+import time
 from collections.abc import Callable, Iterable
 from pathlib import Path
 from typing import Any
@@ -29,6 +30,9 @@ from typing import Any
 VERSIONED_ENDINGS = (".py", ".toml")
 #: How many characters of the version's hash name its folder.
 VERSION_NAME_LENGTH = 16
+#: How long after the last text was put into it another version's folder is left alone. A folder of a large package is
+#: about 16 MB, so the versions tried in one day stay small; a version still in use is written to within a day.
+UNWRITTEN_S = 24 * 3600.0
 
 
 def _same(value: Any) -> Any:
@@ -174,7 +178,8 @@ def _root() -> Path:
 
 
 def _prune() -> None:
-    """Remove the folders of the other versions, once in a process, before the first entry of this one is written."""
+    """Remove the folders of the other versions nothing was written to for UNWRITTEN_S, once in a process, before the
+    first entry of this one is written."""
     global _pruned
     if _pruned:
         return
@@ -184,9 +189,16 @@ def _prune() -> None:
     own, root = _folder(), _root()
     if not root.is_dir():
         return
-    for old in root.iterdir():
-        if old != own and old.is_dir() and len(old.name) == VERSION_NAME_LENGTH:
-            shutil.rmtree(old, ignore_errors=True)
+    oldest = time.time() - UNWRITTEN_S
+    for other in root.iterdir():
+        if other == own or len(other.name) != VERSION_NAME_LENGTH or not other.is_dir():
+            continue
+        try:
+            is_left = other.stat().st_mtime < oldest
+        except OSError:     # removed by another call meanwhile
+            continue
+        if is_left:
+            shutil.rmtree(other, ignore_errors=True)
 
 
 @functools.cache
