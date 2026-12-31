@@ -1151,6 +1151,9 @@ Not looked through, or not found:
 - The members of one object that a compiler empties in one chain (`t.a=t.b=void 0`), where a name that holds `key`
   reads as set to the next one. Only the `=` of the chain are kept from the rules, so a key with a shape of its own is
   told in a name too, and so is any value a chain sets.
+- The name of a stored file in JSON, under `key` or a name that says so (`image_key`): folders of small letters, then 8
+  to 16 small hexadecimal digits (what 64 bits hold) and an ending at the most (`"key": "scene/<hash>"`). A secret of
+  this shape under such a name passes too; a longer one, one under `api_key` and one outside JSON are told.
 
 A key written into code that a command runs, or into a URL it reads, is stopped like any other.
 
