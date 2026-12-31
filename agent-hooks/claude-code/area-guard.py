@@ -9881,7 +9881,10 @@ def main() -> int:
 
     def expect_after(marks_now: set[str]) -> None:
         # the gate's question about one send is no call of its own: no look comes for what it would keep
-        if telling and not at_gate and (tool in WRITES or tool == "Bash"):
+        if not telling or at_gate or tool not in WRITES and tool != "Bash":
+            return
+        import call_changes
+        if not call_changes.only_reads(tool, args):
             import hand_after
             hand_after.expect(session, event.get("tool_use_id"), written_places(tool, args, cwd, argument_writes),
                               marks_now - {EXEMPT, NO_AREA}, cwd=cwd, command=args.get("command"))
