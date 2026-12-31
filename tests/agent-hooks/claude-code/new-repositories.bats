@@ -400,4 +400,11 @@ every_form() {
         "${MADE}"'; printf "[user]\n" >> "$GIT_CONFIG_GLOBAL"; '"${send}" \
         "${MADE}"'; cp ~/moved.cfg "$T/r/notes.cfg"; '"${send}" \
         "${MADE}"'; cp ~/moved.cfg "$T/gitconfig"; git -C "$T/r" commit -q --allow-empty -m two'
+    # a line whose outputs only the reading of `$'…'` can split is read, not refused
+    local quoted
+    quoted="$(cat <<'SH'
+x=$'it\'s'; echo "$x" > "${WORK}/said"
+SH
+)"
+    every_form passed ansi-quote "${quoted}"
 }

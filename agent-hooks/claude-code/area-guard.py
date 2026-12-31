@@ -7133,10 +7133,7 @@ def send_places(command: str, cwd: str, depth: int = 0, given: tuple[tuple[str, 
     new.check_code(_without_comments(command), _without_comments(shell_text),
                    other_language_text(command) if takes_text_in else "")
     if new.has_own_config:
-        try:
-            new.check_brought(redirected_outputs(command, filled), standing.here)
-        except ValueError:
-            new.add_outside("the line's redirections cannot be read")
+        new.check_brought(redirected_outputs(command, filled), standing.here)
     if new.has_own_config and not new.outside:
         found.extend((repo, []) for repo in fresh_pushes)
     else:
@@ -7199,10 +7196,10 @@ SUBSTRING_ARITHMETIC = re.compile(r"\$\{[^}]*:[^}]*=")
 
 def redirected_outputs(command: str, filled: Callable[[str], str]) -> list:
     """Every output a command line sends to a file, as brought_settings.Redirected, each word written out by
-    `filled`. Raises ValueError where the line cannot be split."""
+    `filled`, read as read_steps reads a line."""
     found = []
     piped = False
-    for words, redirects, _, ended_by in stepped_commands(split_heredocs(spell_home(command))[0]):
+    for words, redirects, _, ended_by in read_steps(split_heredocs(command)[0], written=command):
         head = program_words(words)[0]
         delimiters = {target for operator, target in redirects if operator in ("<<", "<<-")}     # stand among the words
         args = tuple(filled(word) for word in head[1:] if word not in delimiters)
