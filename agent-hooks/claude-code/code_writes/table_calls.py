@@ -80,12 +80,12 @@ def read_path(name: str | None, call: ast.Call) -> ast.expr | None:
     if name in opens and _only_writes(call, 1):
         return None
     given = next((k.value for k in call.keywords if k.arg in READ_PATH_KEYWORDS), None)
-    return given if given is not None else _argument(call, 0, READ_PATH_KEYWORDS[0])
+    return given if given is not None else argument(call, 0, READ_PATH_KEYWORDS[0])
 
 
 def _only_writes(call: ast.Call, position: int) -> bool:
     """Whether the mode written at `position` or as `mode=` reads nothing of what is there (`w`, `x`, `a` with no `+`)."""
-    mode = _argument(call, position, "mode")
+    mode = argument(call, position, "mode")
     if not (isinstance(mode, ast.Constant) and isinstance(mode.value, str)):
         return False
     return "w" in mode.value or "x" in mode.value or "a" in mode.value and "+" not in mode.value
@@ -119,7 +119,7 @@ def unpacked_into(name: str, call: ast.Call, spelled: Callable[[ast.expr], str |
     for entry in registry.entries(name, "unpacks_into", language=PYTHON):
         if through in entry.get("not_through", ()):
             continue
-        given = _argument(call, entry["argument"], entry["keyword"])
+        given = argument(call, entry["argument"], entry["keyword"])
         empty = given is None or isinstance(given, ast.Constant) and not given.value
         folder = None if empty else spelled(given)
         if folder is not None and folder.startswith(("/", "~")):
@@ -138,7 +138,7 @@ def _spread(call: ast.Call) -> bool:
     return any(isinstance(arg, ast.Starred) for arg in call.args) or any(k.arg is None for k in call.keywords)
 
 
-def _argument(call: ast.Call, position: int, keyword: str) -> ast.expr | None:
+def argument(call: ast.Call, position: int, keyword: str) -> ast.expr | None:
     """The argument of a call at `position` or by `keyword`, or None when the code does not show it there."""
     for given in call.keywords:
         if given.arg == keyword:

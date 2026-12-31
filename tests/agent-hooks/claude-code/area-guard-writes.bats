@@ -798,6 +798,30 @@ module_code() {
     done
 }
 
+# A destination spelled by dots alone holds no name, and is the folder itself.
+@test "area-guard: a copy or a move into a folder spelled by dots alone writes that folder" {
+    local line made="${GUARD_CONFIG_DIR}/made"
+    mkdir -p "${made}"
+    for line in 'shutil.copytree(W, ".", dirs_exist_ok=True)' 'shutil.copytree(src=W, dst="./")' \
+        'shutil.copytree(W, "..", dirs_exist_ok=True)' 'shutil.copy(W, ".")' 'shutil.copy2(W, "..")' \
+        'D = "."; shutil.copy(W, D)' 'shutil.copy(W, os.curdir)' 'shutil.copy(W, os.path.pardir)' \
+        'shutil.copy(W, os.getcwd())' 'shutil.move(W, ".")' 'os.rename(W, "..")' 'os.replace(W, ".")' \
+        'Path(W).rename(".")' 'Path(W).replace("..")'; do
+        bash_in "${made}" "python3 -c 'import os, shutil; from pathlib import Path; W = \"${PERSONAL}/w\"; ${line}'"
+        denied "settings" || { echo "passed: ${line} :: ${output}"; return 1; }
+    done
+}
+
+@test "area-guard: a folder spelled by dots that a copy only reads from, or a string's replace, writes nothing there" {
+    local line made="${GUARD_CONFIG_DIR}/made"
+    mkdir -p "${made}"
+    for line in 'shutil.copytree(".", W)' 'print("a".replace(".", ".."))' \
+        'x = "a-b".replace("-", "."); print(x)' 'os.makedirs(W, exist_ok=True)'; do
+        bash_in "${made}" "python3 -c 'import os, shutil; W = \"${PERSONAL}/w\"; ${line}'"
+        passed || { echo "held: ${line} :: ${output}"; return 1; }
+    done
+}
+
 @test "area-guard: a module that hands a list of names to the lint it runs by a function is not held for writing the folders it names" {
     mkdir -p "${H}/scripts/ci"
     : > "${H}/scripts/__init__.py"

@@ -1642,7 +1642,8 @@ step earlier, before each tool call, from the same `areas.txt`:
   file: `subprocess`, `os.system`, `os.exec*`, `os.spawn*`, with the variables an `env=` mapping
   sets) is held to the same. A list of words split from text the code holds (`"…".split()`,
   `.split(" ")`, `shlex.split`) is the command it runs, and a lambda whose body runs the words it
-  is handed binds them as a function of the code does. There the interpreter the code runs under (`sys.executable`,
+  is handed binds them as a function of the code does. A copy or a move into a folder spelled by
+  dots alone (`shutil.copytree("lib", ".")`, `Path(a).rename("..")`) writes that folder. There the interpreter the code runs under (`sys.executable`,
   `shutil.which("python3")`) at the head of a command is `python3`, so the file it starts is read
   and what that file writes is judged. A file started with a Python is also read where the code
   spells its path from what it holds (`str(P)`, `P / "x.py"`, `os.path.join`, `__file__`, an
