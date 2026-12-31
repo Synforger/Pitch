@@ -2,9 +2,9 @@
 sends.
 
 new_repositories.py asks, for a line that pushes between the repositories it makes. A file that `cp`, `mv`, `ln`,
-`install` or `cat >` brings into such a config is read as the hook judges; one that another program puts there, and a
-file that cannot be read, count as one that may move the send. What a program writes on its own, naming the config
-in its code alone, is not seen.
+`install`, `rsync` or `cat >` brings into such a config is read as the hook judges; one that another program puts
+there, and a file that cannot be read, count as one that may move the send. What a program writes on its own, naming
+the config in its code alone, is not seen. area-guard.py asks carried_by of the files git reads its settings from.
 """
 from __future__ import annotations
 
@@ -15,13 +15,17 @@ from collections.abc import Callable, Sequence
 from pathlib import Path
 
 #: Programs that put the files they name where their last operand says.
-COPIERS = frozenset({"cp", "mv", "ln", "install"})
+COPIERS = frozenset({"cp", "mv", "ln", "install", "rsync"})
+#: Their options whose value is the next word, which is no file they copy.
+VALUED_OPTIONS = {"install": frozenset({"-m", "-o", "-g"}),
+                  "rsync": frozenset({"-e", "-f", "--rsh", "--filter", "--exclude", "--include", "--exclude-from",
+                                      "--include-from", "--chmod", "--chown"})}
 #: Programs that may name a config file without bringing text into it.
 NO_BRINGING = frozenset({"", ":", "true", "[", "[[", "test", "ls", "rm", "stat", "wc", "head", "grep", "diff", "chmod",
                          "touch", "mkdir", "cat", "echo", "printf", "cd", "export", "declare", "local", "readonly",
                          "typeset", "unset"})
 #: Programs that fill a folder with files no word of the line names.
-FOLDER_FILLERS = frozenset({"rsync", "tar", "unzip", "cpio", "pax", "ditto", "curl", "wget"})
+FOLDER_FILLERS = frozenset({"tar", "unzip", "cpio", "pax", "ditto", "curl", "wget"})
 #: Programs that write text the line spells: what they write into a config is read with the rest of the line.
 SPELLED = frozenset({"", ":", "true", "echo", "printf"})
 #: A config larger than this is not read.
@@ -30,9 +34,21 @@ SUBSTITUTED = re.compile(r"\$\(|`")
 #: A word whose path follows a `=` (`of=…`, `--output=…`).
 VALUED_WORD = re.compile(r"(?:of|--[\w-]+)=(.*)", re.DOTALL)
 
-# program: the name of a command whose output is redirected. args: its words. inputs: what `<` feeds it. target:
-# the file it is redirected to. piped: whether a pipe feeds it.
-Redirected = namedtuple("Redirected", "program args inputs target piped")
+# program: the name of a command whose output is redirected ("()" for a `( … )`). args: its words. inputs: what `<`
+# feeds it. target: the file it is redirected to. piped: whether a pipe feeds it. folder: where it stands.
+Redirected = namedtuple("Redirected", "program args inputs target piped folder")
+
+
+def carried_by(output: Redirected) -> str | None:
+    """The program of an output whose text the line does not spell, or None where the words and the heredocs of the
+    line are what is written."""
+    program, args, inputs, _, piped, _ = output
+    if any(SUBSTITUTED.search(word) for word in args):
+        return program or "a substitution"
+    if program in SPELLED:
+        return None
+    reads_nothing = not inputs and not piped and all(word.startswith("-") for word in args)
+    return None if program == "cat" and reads_nothing else program
 
 
 class Configs:
@@ -61,18 +77,18 @@ class Configs:
                 return f"`{program}` fills {word}, which holds a git config of the command's own"
         return None
 
-    def brought_by_redirect(self, redirected: Redirected, folder: str) -> str | None:
+    def brought_by_redirect(self, output: Redirected) -> str | None:
         """Why what a command's output puts into a config may move the send, or None."""
-        program, args, inputs, target, piped = redirected
+        program, args, inputs, target, piped, folder = output
         written = self._resolve(target, folder)
-        if written not in self._files and (os.path.isabs(target) or target not in {f.name for f in self._files}):
+        # a relative name written from a folder only known as the line runs may be any config of that name
+        adrift = SUBSTITUTED.search(folder) is not None or "$" in folder
+        if written not in self._files and not (adrift and target in {file.name for file in self._files}):
             return None
-        if any(SUBSTITUTED.search(word) for word in args):
-            return f"a substitution writes {target}, a git config of the command's own"
-        if program in SPELLED:
+        if carried_by(output) is None:
             return None
-        if program != "cat":
-            return f"`{program}` writes {target}, a git config of the command's own"
+        if program != "cat" or any(SUBSTITUTED.search(word) for word in args):
+            return f"`{program or 'a substitution'}` writes {target}, a git config of the command's own"
         operands = [word for word in args if not word.startswith("-")]
         if piped and (not operands or "-" in args):
             return f"`cat` writes what a pipe feeds it into {target}, a git config of the command's own"
@@ -96,8 +112,19 @@ class Configs:
         return f"which holds `{found.group(0)}`" if found else None
 
     def _brought_by_copy(self, program: str, args: Sequence[str], folder: str) -> str | None:
-        operands = [word for word in args if not word.startswith("-")]
-        if any(word.startswith(("-t", "--target-directory")) for word in args):
+        operands, excluded, valued = [], set(), ""
+        for word in args:
+            if valued:
+                if valued == "--exclude":
+                    excluded.add(word.rstrip("/"))
+                valued = ""
+            elif word in VALUED_OPTIONS.get(program, ()):
+                valued = word
+            elif word.startswith("--exclude="):
+                excluded.add(word.partition("=")[2].rstrip("/"))
+            elif not word.startswith("-"):
+                operands.append(word)
+        if program != "rsync" and any(word.startswith(("-t", "--target-directory")) for word in args):
             paths = [self._resolve(word.rpartition("=")[2], folder) for word in [*operands, *args]]
             if any(path in self._files or self._holds_one(path) for path in paths):
                 return f"`{program} -t` fills a folder that holds a git config of the command's own"
@@ -111,7 +138,7 @@ class Configs:
         for file in self._files:
             if into == file:
                 landing = [(source, self._resolve(source, folder)) for source in sources]
-            elif into in file.parents:
+            elif into in file.parents and file.relative_to(into).parts[0] not in excluded:
                 below = file.relative_to(into)
                 landing = [(source, path) for source in sources for path in self._landing(source, below, folder)]
             else:

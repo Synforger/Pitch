@@ -170,6 +170,7 @@ import listed_names  # noqa: E402
 import made_walks  # noqa: E402
 import monitor_calls  # noqa: E402
 import nested_claude  # noqa: E402
+import brought_settings  # noqa: E402
 import new_repositories  # noqa: E402
 import path_checks  # noqa: E402
 from calls import Call, shell_assignments  # noqa: E402
@@ -6648,6 +6649,11 @@ class UnreadAddress(str):
     the second list of send_places among the words that leave a folder unread."""
 
 
+class BroughtConfig(str):
+    """Why what a command brings into a git config of its own may move a push; it stands in the second list of
+    send_places in place of the folder the push is made from."""
+
+
 #: A function, whose words are its own, and a file the script sources, which may set the script's words.
 OWN_ARGUMENTS = re.compile(r"(?m)(?:^|[;&|{(])[ \t]*(?:function[ \t]+\S|[A-Za-z_][\w:.-]*[ \t]*\([ \t]*\)|(?:source|\.)[ \t])")
 #: A `set` that stands as a command, and the words after it.
@@ -6771,6 +6777,7 @@ def send_places(command: str, cwd: str, depth: int = 0, given: tuple[tuple[str, 
     fresh: set[str] = set()
     new = new_repositories.NewRepositories(fresh, real)
     fresh_pushes: list[Path] = []
+    handed_outputs: list = []      # what the code the line hands on sends to files (brought_steps)
     # A shell script read from standard input (`bash < run.sh`): the words below drop redirections.
     for program, code, here in ran_scripts(command, cwd, fed_only=True, every_form=True) if depth < NESTED else []:
         if SHELL_CODE.fullmatch(program):
@@ -6955,6 +6962,12 @@ def send_places(command: str, cwd: str, depth: int = 0, given: tuple[tuple[str, 
                   starts_in: str | None = in_found) -> None:
             if depth >= NESTED:
                 return
+            if new.has_own_config:      # what the code brings into a config, its words read with the line's values
+                commands, outputs = brought_steps(in_run_order(code), str(here), filled)
+                for program, words, stood in commands:
+                    if program not in ("git", "gh"):
+                        new.add_command(program, words, stood)
+                handed_outputs.extend(outputs)
             sends, unreadable, skips, forces, calls_of_git, reaching = send_places(code, str(here), depth + 1,
                                                                                     environment, starts_in)
             for reason in reaching:
@@ -7132,12 +7145,11 @@ def send_places(command: str, cwd: str, depth: int = 0, given: tuple[tuple[str, 
         new.add_outside(f"`{spelling}` sets a name only known as it runs")
     new.check_code(_without_comments(command), _without_comments(shell_text),
                    other_language_text(command) if takes_text_in else "")
-    if new.has_own_config:
-        new.check_brought(redirected_outputs(command, filled), standing.here)
+    brought = new.check_brought(brought_steps(command, cwd, filled)[1] + handed_outputs) if new.has_own_config else []
     if new.has_own_config and not new.outside:
         found.extend((repo, []) for repo in fresh_pushes)
     else:
-        unread.extend(str(repo) for repo in fresh_pushes)
+        unread.extend(BroughtConfig(brought[0]) if brought else str(repo) for repo in fresh_pushes)
     return (distinct(found), distinct(unread), distinct(skipping), distinct(forcing), distinct(git_calls),
             distinct(list(new.outside)))
 
@@ -7194,21 +7206,29 @@ INTEGER_ATTRIBUTE = re.compile(r"[-+][A-Za-z]*i[A-Za-z]*")
 SUBSTRING_ARITHMETIC = re.compile(r"\$\{[^}]*:[^}]*=")
 
 
-def redirected_outputs(command: str, filled: Callable[[str], str]) -> list:
-    """Every output a command line sends to a file, as brought_settings.Redirected, each word written out by
-    `filled`, read as read_steps reads a line."""
-    found = []
-    piped = False
+def brought_steps(command: str, cwd: str, filled: Callable[[str], str]) -> tuple[list, list]:
+    """(each command of a line as (program, its words, the folder it stands in), every output the line sends to a
+    file as brought_settings.Redirected), each word written out by `filled`, read as read_steps reads a line, a `cd`
+    and a `( … )` moving where the line stands."""
+    commands, outputs = [], []
+    standing = Standing(cwd, unknown_stays=False, cdpath_line=command)
+    piped, last = False, ""
     for words, redirects, _, ended_by in read_steps(split_heredocs(command)[0], written=command):
         head = program_words(words)[0]
         delimiters = {target for operator, target in redirects if operator in ("<<", "<<-")}     # stand among the words
         args = tuple(filled(word) for word in head[1:] if word not in delimiters)
         inputs = tuple(filled(target) for operator, target in redirects if operator == "<")
-        program = os.path.basename(head[0]) if head else ""
-        found += [new_repositories.Redirected(program, args, inputs, filled(target), piped)
-                  for operator, target in redirects if ">" in operator]
-        piped = ended_by in ("|", "|&")
-    return found
+        program = os.path.basename(head[0]) if head else "()" if last == ")" and not words else ""
+        outputs += [new_repositories.Redirected(program, args, inputs, filled(target), piped, standing.here)
+                    for operator, target in redirects if ">" in operator]
+        if not standing.move(program, list(args)) and head:
+            commands.append((program, args, standing.here))
+        if ended_by == "(":
+            standing.open()
+        elif ended_by == ")" and standing.inside():
+            standing.close()
+        piped, last = ended_by in ("|", "|&"), ended_by
+    return commands, outputs
 
 
 def created_in(command: str, dest_args: list[str], areas) -> Path | None:
@@ -9508,6 +9528,12 @@ def settings_change(tool: str, args: dict, cwd: str, written: str, depth: int = 
             return f"{target}, which git reads its settings from, with {added[0]}: {MOVES_SENDS}"
         if kind in ("git", "repository") and (placing := placing_program(command)):
             return f"{target}, which git reads its settings from, put there by {placing}: {MOVES_SENDS}"
+    written_to = brought_steps(in_run_order(command), cwd, os.path.expandvars)[1] \
+        if "config" in command and ">" in command else []
+    for output in written_to:
+        if settings_file_kind(output.target, output.folder) in ("git", "repository") \
+                and (program := brought_settings.carried_by(output)) is not None:
+            return f"{output.target}, which git reads its settings from, put there by {program}: {MOVES_SENDS}"
     return None
 
 
@@ -10535,6 +10561,12 @@ def main() -> int:
             deny(f"area-guard: this push goes to an address only known as it runs ({unread[0]}), so it cannot be "
                  f"held to where it goes: write the remote or the URL out (`git push origin <branch>`), or set the "
                  f"variable to it earlier in the same command (`R=origin; git push $R <branch>`)")
+            return 0
+        if isinstance(unread[0], BroughtConfig):
+            deny(f"area-guard: this command pushes under a git config of its own, and what it puts there may move "
+                 f"where git sends: {unread[0]}. Write that config in the command (`: > \"$GIT_CONFIG_GLOBAL\"`, a "
+                 f"`printf` of its lines), or bring in a file that holds no `insteadOf`, `pushurl`, `[url]`, "
+                 f"`[include]` or `[remote]`")
             return 0
         hint_to_wrap(args["command"], lambda to: send_places(to, cwd)[1] or started_claude(to, cwd))
         deny(f"area-guard: this command sends from a folder only known as it runs ({unread[0]}): write the "
