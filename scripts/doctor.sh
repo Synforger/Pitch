@@ -104,6 +104,7 @@ check_global() {
     check_local_names
     check_old_tiers
     check_trusted_scripts
+    check_trials
 }
 
 # The names a proxy gives this machine's endpoints (local-names.txt) against what it serves now: a line
@@ -134,6 +135,14 @@ check_trusted_scripts() {
     local said
     said="$(python3 "${GUARD_ROOT}/scripts/_internal/trusted_scripts_check.py")"
     [ -z "${said}" ] || printf '%s\n' "${said}" | while IFS= read -r line; do printf '  %s!%s %s\n' "${YEL}" "${NC}" "${line}"; done
+}
+
+# A trials.txt that cannot be taken as written makes every check on trial stop (_common/trials.py): told in
+# one line, and no finding, since the guard then holds more and not less.
+check_trials() {
+    local said
+    said="$(python3 "${GUARD_ROOT}/_common/trials.py" settings)"
+    [ -z "${said}" ] || printf '  %s!%s %s\n' "${YEL}" "${NC}" "${said}"
 }
 
 # The copy of what the entry guard runs inside (install.sh lays it out of the clone). A clone that
