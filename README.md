@@ -1071,6 +1071,9 @@ Not looked through, or not found:
   passes too (`password = 0x...;`), and so does a longer key split over several such variables (a 256-bit one
   as four lines `secret_key_0 = 0x...`). Told as before: a longer number, a quoted one, one behind `:` or a word,
   and `NAME=0x...` or `name,0x...` with no suffix.
+- The members of one object that a compiler empties in one chain (`t.a=t.b=void 0`), where a name that holds `key`
+  reads as set to the next one. Only the `=` of the chain are kept from the rules, so a key with a shape of its own is
+  told in a name too, and so is any value a chain sets.
 
 A key written into code that a command runs, or into a URL it reads, is stopped like any other.
 
@@ -3240,7 +3243,7 @@ value the line does not show, and its files are told after the next call; where 
 tree is small, the look is made at every call. A word that only looks like such a folder
 (`grep handout`) asks for a look too, so the looks calls ask for stand apart by 20 times
 what the last one took. The walk after a call ends after 3 seconds whatever the lines
-say. A note beside the call's result names the folders it left, and the next call looks
+say. A note names the folders it left, once to a session, and a later call looks
 at them first, from the time they were left out (`unwalked_folders.py`).
 
 **`copies`** holds the file to the private documents and the identifier shapes
@@ -3361,7 +3364,15 @@ the files stay where they are.
 Where it looks: the places the entry guard let the call write (`hand_after.expect`), the repository the
 command stands in and one it `cd`s to or names with `git -C`, and the session's work folder. In a
 repository that is what git does not hold as it is: changed, new, or committed during the window and at no
-remote. So the look does not rest on the guard having read the command right.
+remote. So the look does not rest on the guard having read the command right. The one exception is a command each part
+of which is on the short list of what only reads (`read_only.py`: `ls`, `cat`, `grep`, `git status` and the like, with
+no substitution and no redirection but to `/dev/null`): like a `Read`, it is given no look, and what a command left
+running wrote meanwhile is seen by the next call that may write. So is what a program wrote that git ran for such a
+command (`core.fsmonitor`, a hook, `diff.external`, a `textconv` or a filter): the call that set it up may write and has
+its look. A change of the guard's settings is told after such a command too, and the folders of files left for the
+operator are walked after it as after any call. A folder that is no repository is
+read with all below it, but for home, what is above it, the root of the platform and the folders right below that
+root: everyone writes below those, so only the files right in them are read, besides the places the guard named.
 
 Before the call, `hand_after.expect` keeps the names of the files that stand where that look will read: in a
 repository those git does not call clean (untracked and added ones among them), in a folder that is no
@@ -3374,6 +3385,48 @@ the file. The one exception is a path the guard named itself where no file was: 
 A call that may go on after it returns (a command the tool runs in the background or that holds `&`, `nohup` or
 `setsid`, a Monitor watch) leaves those places with its session, the newest 64, and every later look reads them
 too, so that what is written after the call ended is told.
+
+**Made apart from the call.** The call does not wait for this look, nor for the look at the files left for the
+operator. As it returns, what cannot be told later is kept on a sheet (the places, the folders its command
+names, what stood there, when the call ran, what the session had read, the variables the guard reads; never what the
+call printed, nor its command),
+readable by its owner alone under `<marks folder>/behind/`, and removed once looked at. A worker apart from the tab
+(`after_worker.py`; two at most on a machine, at a low priority, gone ten seconds after the last sheet) makes the
+look, one look of a session at a time, with longer limits than a look a call waits for. What it finds is kept until a
+conversation is told it (`after_found.py`):
+
+- after the next call of the conversation
+- as the conversation stops (the `Stop` hook waits 4 s at most for the looks still to be made, and holds it once
+  where there is something to act on)
+- after the conversation was replaced, to the next one of the same tab
+- told to none for an hour, to a conversation that works in the same work folder, with the tab that left it named
+  and without the lines that show a word
+
+A later call may run before those looks, so some wait. Every call but a reading tool's waits while the check in
+front of an earlier call of the session is still under way, and is then judged with the marks that check left. A call
+that takes something out (a send, a commit, a push, `hand-over.sh`, a `tabs` command that hands a text or a file to
+another tab or to a task) waits for the session's looks, 4 s at most, and
+then makes the ones left itself, 10 s in all; where there is something to act on, it is stopped once and told it. So
+is a send, or a read of a file, where another session's look not yet made stands there and read an area the caller has
+not: that look may list the file. A read waits only for a file changed since that look's call began, and a read of a
+folder waits 1 s and passes. Where 10 s are not enough the call is refused, to be run again.
+
+A commit is not always to be told from the words of a call (`make`, a script that is run), so `pre-commit` waits too,
+however the commit was started (`left_outside.py --before-commit`): for the looks, of any session that had read an
+area, that may list a file the commit holds, which is one changed, or moved in with its folder, since that look's
+call began. Where 10 s are not enough the commit is stopped, to be run again.
+
+A file changed after its call ended, by no call of the session, and not made during the call, is left to the look of
+whoever changed it. A sheet whose looker died is looked at again, and after the
+second time the session is told it was not looked at. Where no sheet can be kept or no worker started, and with
+`GUARD_LOOK_IN_FRONT` set (which only makes the call wait), the call makes the look itself.
+
+**Bounded.** The hook after a call answers within about a second of its start, whatever stage it is at
+(`GUARD_FRONT_LIMIT_S`): it does its work in a process of its own, and what is not done by then goes on there, with a
+sheet that says so, which a later send waits for. That work is given up after 60 s and told. Where the marks cannot be
+written, the hook is ended at the same second and says the call's files were not looked at. One sheet's look puts off
+the files it has not reached after 50 s (`GUARD_LOOK_LIMIT_S`) and its process is ended at 60 s
+(`GUARD_LOOK_HARD_S`); a sheet cut off twice is told to its session.
 
 What each changed file is held to:
 
@@ -3398,16 +3451,40 @@ here: only one that began after the call being looked at is taken to be still ru
 The session is told once of each content of a file, in one notice, a line a file: a tag for each kind at
 its head (`[place]`, `[names]`, `[copies]`, `[secret]`), the path and the lines, never the word, the text,
 the value or an area's name. A look
-that runs out of time says so, and the next call looks at the files it left.
+that runs out of time says nothing of it: the next look of the session takes up the files it left.
 The files are taken in groups of 2 MiB, each looked at to its end before the next, so what a look finished does not come
 back and a pile is worked off over the next calls. A file larger than that is begun only with three quarters of the look's
-time left; one not finished then is told as too large, and is looked at again only once it changes.
+time left; one not finished then is told once as too large, and is looked at again only once it changes.
 The top folders of the machine (`/Library`, `/usr`), where a call names several at once, as a `/*` in the text of the
 code it runs does, are looked at last, for the time of the broad folders (`GUARD_HAND_BROAD_LIMIT_S`), and told as one.
+A folder too large to be walked in the time (2 s for the places the guard named, 1 s for the broad ones) is walked from
+where a file of the call most likely lies: first the folders below it that the command names by their whole path, then,
+of all the folders still to be read, the one something was put in or taken from last. Where the walk was cut off, it
+missed what lies in the folders that changed longest ago: a file rewritten in place there, or one below a folder
+nothing was put in or taken from for long.
+
+**Looked at once.** Every session working in a repository looks at the same changed files, and one run of the key scan
+or of the word scan takes about a second. What a run found in a file is therefore kept for all of them
+(`looked_files.py`, under the marks folder, in `looked/`), and a later look of any session takes it without the scan.
+It is taken only while everything it goes by is as it was: the file (its path as given and with links followed,
+device, inode, size, change and modification times), the folder a word scan picked its list in, the code of the scan
+and of what reads its output, the word list, `secret-allow.txt`, and the gitleaks and perl installed. Kept are the
+line numbers, or that nothing was found: never a word, a value, a line or a path. Who was told is each session's own,
+as before.
+
+Nothing is kept of a run that did not finish or could not be made, of a file it could not read, of one that changed
+while it was read or less than 0.1 s before (2 s where the file system keeps whole seconds), or of one that holds
+the header of a private key: gitleaks reads such a key across the files of one run, so what a run finds there goes
+by the other files. Those files go last in the run and are scanned at every look. The comparison of copies goes by
+what each session read and is not kept. An entry is taken for 24 hours, and at most 10,000 stay (cleared once an
+hour). The marks folder is not an agent's to write (the entry guard refuses a command that writes or removes it); a
+program that builds the path itself is not read as writing it, and an entry it put there saying nothing was found
+would keep that file from being told until the file or the scan changes.
 
 **Left outside.** A file told as `[place]` is listed (`left_outside.py`, under the marks folder, which no
 session writes). A listed file is not handed on to people, whatever it holds; the commit hooks ask
-`left_outside.py --check <path>...` (1 when one is listed), and the entry guard asks `entry` and `own`
+`left_outside.py --before-commit <path>...` (1 when one is listed, or a look that may yet list one is not made in
+time; `--check` asks the list alone), and the entry guard asks `entry` and `own`
 before another session reads it by name: by a reading tool, or by a command that names it (`cat`,
 `grep <word> <file>`, `cp`, code that opens it), inside a boundary or outside every one. A command that only asks
 about the file or lists it, one that only takes it away (`rm`, `trash`) and the guard's `left_outside.py` read
@@ -3814,6 +3891,32 @@ include ~/tools/client/contracts/openings.txt
 `order.py --openings` prints every opening, one per line with its `>` or `>>`,
 for whatever else has to tell a relayed message apart.
 
+#### A message written on the screen of a row
+
+A client may have the operator write on the screen of a row of its Deck (its
+task board), which shows no block of the conversation. It types the words as
+they are and ends them with a line of their own, naming the book and the number
+of the row:
+
+```
+<the operator's words>
+[Deck の行の画面から personal#123]
+```
+
+Such a message is the operator's like any other they typed, and it takes an
+earlier order back, but it orders nothing: they order the send in the
+conversation, where the block is. A message counts as written there when any of
+its lines is that line and nothing else (spaces around it apart), so words
+after it or a paste around it change nothing; a shorter line, or the line with
+other words on it, is no mark. A client that joins the line to the words with a
+space instead of a line break is therefore not seen. An order carried from
+another tab (below) is taken back by such a message written in the receiving
+session after the turn the order opened.
+
+The mark only takes away. Whether a message is the operator's is told from the
+transcript's row first, so a relayed message, a tool's result or a hook's text
+holding the line stays what it was.
+
 #### A message relayed with the operator's answer
 
 The operator may answer in another tab than the one that asks: a tab that is
@@ -3921,7 +4024,9 @@ with a marks folder thrown away afterwards. With the machine's settings the chec
 must run to its end and say of nothing that it could not look. With a made-up
 setup (a boundary, a list of one word, a file holding it, `hand-writes.txt` as the
 machine has it) it must tell of that file, since a check that catches its own
-errors ends well all the same. It also tells the
+errors ends well all the same. Where the command is registered as a conversation stops too, it is
+handed a finished call that leaves its look to a worker and then that `Stop` event, and must tell of the file
+then. It also tells the
 operator's switch (`agent-off`), a deployed clone whose guard code is not what
 `origin/develop` holds (as last fetched; a clone that is only behind, with no
 change of its own in the guard, is what each merge makes until the clone's

@@ -404,6 +404,22 @@ print(why or f"ordered:{found.session}")
     [[ "${output}" == *"do not order the send"* ]]
 }
 
+@test "approval: words written on a row's screen take back an order another tab relayed, in either tab" {
+    local row="[Deck の行の画面から personal#123]"
+    sender_tab
+    in_sender said "tell them"
+    in_sender replied "$(printf '```send\ntool: slack_send_message\nchannel_id: C1\nmessage:\nhello\n```\n')"
+    in_sender said "送信して"
+    relayed_with "送信して"
+    queued "$(printf 'やっぱり送るな\n%s' "${row}")"
+    order_check "hello"
+    [[ "${output}" == *"takes back the order"* ]]
+    in_sender said "$(printf '送信して\n%s' "${row}")"
+    relayed_with "$(printf '送信して\n%s' "${row}")"
+    order_check "hello"
+    [[ "${output}" == *"do not order the send"* ]]
+}
+
 @test "approval: a relayed message without the operator's words, from an unknown tab or another machine orders nothing" {
     sender_tab
     in_sender replied "$(printf '```send\ntool: slack_send_message\nchannel_id: C1\nmessage:\nhello\n```\n')"

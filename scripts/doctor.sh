@@ -191,6 +191,26 @@ check_agent() {
         printf '  %s-%s no Claude Code settings found — agent entry guard not registered\n' "${DIM}" "${NC}"
     fi
 
+    # The looks after a call are made apart from it: what they find is told after a later call, and, where the
+    # same hook runs as a conversation stops, then too.
+    for settings in ${CLAUDE_CONFIG_DIR:+"${CLAUDE_CONFIG_DIR}/settings.json"} "${HOME}"/.claude*/settings.json; do
+        [ -f "${settings}" ] || continue
+        if ! python3 - "${settings}" <<'PY'
+import json
+import sys
+
+try:
+    hooks = json.load(open(sys.argv[1])).get("hooks", {})
+except (OSError, ValueError):
+    sys.exit(1)
+sys.exit(0 if any(".git-hooks/agent-hooks/claude-code/handed.py" in h.get("command", "")
+                  for g in hooks.get("Stop", []) for h in g.get("hooks", [])) else 1)
+PY
+        then
+            printf '  %s!%s after-call check not registered as a conversation stops (%s) — a conversation that ends after its last call is told of it only later; run install.sh --claude-settings %s\n' "${YEL}" "${NC}" "${settings}" "${settings}"
+        fi
+    done
+
     # Files left for the operator to hand to people (`file:` lines) are judged after every call too.
     local handed="${HOME}/.git-hooks/agent-hooks/claude-code/handed.py"
     if [ -z "$(python3 "${GUARD_ROOT}/scanners/destinations/send-scan.py" --file-patterns 2>/dev/null)" ]; then

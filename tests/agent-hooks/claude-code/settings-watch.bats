@@ -108,6 +108,19 @@ forms() {
     silent
 }
 
+@test "settings watch: a setting that changed while a command only read is told after it" {
+    local command
+    for command in 'ls -la' 'cat fix.py | head -3; git status 2>/dev/null'; do
+        began s1 "${command}"
+        printf '# x\n' >> "${AREAS_FILE}"
+        ended Bash "$(jq -n --arg x "${command}" '{command: $x}')"
+        told "${AREAS_FILE}" || { echo "${command}"; return 1; }
+        began s1 "${command}"
+        ended Bash "$(jq -n --arg x "${command}" '{command: $x}')"
+        silent || { echo "${command}"; return 1; }
+    done
+}
+
 @test "settings watch: the guard's tab writes them untold, and so is a session whose call ran meanwhile" {
     local others
     began
