@@ -431,6 +431,46 @@ marks_case() {
     done
 }
 
+@test "area-guard: a mark removed by a path from the home, wrapped in Path, is refused; reading it runs" {
+    local c
+    printf 'import os\nfrom pathlib import Path\n(Path(os.environ["HOME"]) / "state" / "s1.json").unlink()\n' > "${H}/a.py"
+    printf 'import os\nfrom pathlib import Path\nh = os.getenv("HOME")\nPath(h).joinpath("state", "s1.json").unlink()\n' > "${H}/b.py"
+    printf 'import os\nfrom pathlib import Path\nprint((Path(os.environ["HOME"]) / "state" / "s1.json").read_text())\n' > "${H}/r.py"
+    for c in "python3 a.py" "python3 b.py"; do
+        bash_in "${H}" "${c}"
+        { denied && [[ "${output}" == *"marks"* ]]; } || { echo "passed: ${c}: ${output}"; return 1; }
+    done
+    bash_in "${H}" "python3 r.py"
+    passed || { echo "refused: ${output}"; return 1; }
+}
+
+@test "area-guard: a mark removed by a path from a value the line puts in the environment is refused" {
+    local M="${AREA_GUARD_STATE}" c
+    printf 'import os\nos.remove(os.environ["D"] + "/s1.json")\n' > "${H}/x.py"
+    printf 'import os\nprint(open(os.environ["D"] + "/s1.json").read())\n' > "${H}/r.py"
+    for c in "D='${M}' python3 x.py" "export D='${M}'; python3 x.py" \
+             "D='${M}' python3 -c 'import os; os.remove(os.environ[\"D\"] + \"/s1.json\")'"; do
+        bash_in "${H}" "${c}"
+        { denied && [[ "${output}" == *"marks"* ]]; } || { echo "passed: ${c}: ${output}"; return 1; }
+    done
+    bash_in "${H}" "D='${M}' python3 r.py"
+    passed || { echo "refused: ${output}"; return 1; }
+}
+
+@test "area-guard: a loop over a pattern reads each file it matches before it runs them" {
+    local M="${AREA_GUARD_STATE}" c
+    mkdir -p "${H}/w/sub" "${H}/w/quiet"
+    printf 'print(1)\n' > "${H}/w/sub/a.py"
+    printf 'import os\nos.remove("%s/s1.json")\n' "${M}" > "${H}/w/sub/x.py"
+    printf 'print(1)\n' > "${H}/w/quiet/a.py"
+    for c in 'for s in sub/*.py; do python3 "$s"; done' 'cd sub && for s in *.py; do python3 "$s"; done'; do
+        bash_in "${H}/w" "${c}"
+        { denied && [[ "${output}" == *"marks"* ]]; } || { echo "passed: ${c}: ${output}"; return 1; }
+    done
+    bash_in "${H}/w" 'for s in quiet/*.py; do python3 "$s"; done'
+    passed || { echo "refused: ${output}"; return 1; }
+}
+
 @test "area-guard: python that goes up from a path to the folder that holds the settings, a transcript or a mark is refused" {
     session_files
     local g="${GUARD_CONFIG_DIR}/patterns" t="$(dirname "${TRANSCRIPT}")/memory" m="${AREA_GUARD_STATE}/x.d" below c

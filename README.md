@@ -1287,8 +1287,9 @@ step earlier, before each tool call, from the same `areas.txt`:
   it walks, is judged with the values the line holds written out too (`d=a; cat "$d/../x"`, the name `read` takes
   from an `echo`, an element of an array, what `xargs` takes from an `echo`). Code handed to a shell or an
   interpreter (`bash -c`, `eval`, a heredoc) is read with those values written out too, and Python that composes a
-  path from `os.environ` or `os.getenv` with them. A value the line does not spell (`$(…)`, an argument) fills
-  nothing. A value set ahead of `.`, `source` or `eval` is still that value after it: what they set is not read. A
+  path from `os.environ` or `os.getenv` with them, a file of code the line runs included. A value that is a
+  pattern (`for s in ./*.py; do python3 "$s"`) runs each file it matches, 16 at most, and each of them is read.
+  A value the line does not spell (`$(…)`, an argument) fills nothing. A value set ahead of `.`, `source` or `eval` is still that value after it: what they set is not read. A
   path that Python code composes (`Path(d) / ".."`) is read only where the code walks it. A folder that
   `grep --exclude-dir` keeps out of the walk is not read, and the word `--exclude-dir`,
   `--exclude` or `--include` takes is no folder or pattern of the call, in a word of its own
