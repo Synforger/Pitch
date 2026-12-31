@@ -3492,13 +3492,15 @@ def fed_files(redirects: list[tuple[str, str]], previous: tuple | None) -> list[
     return files
 
 
-def ran_scripts(command: str, cwd: str, depth: int = 0, *, fed_only: bool = False) -> list[tuple[str, str, str]]:
+def ran_scripts(command: str, cwd: str, depth: int = 0, *, fed_only: bool = False,
+                every_form: bool = False) -> list[tuple[str, str, str]]:
     """(the program the code is read as, the code, the folder it runs in) for each file of code the
     command hands to a program (calls.read), in order, following where the command stands (Standing),
     a shell's `-c` string and `eval` included. With `fed_only`, only the code a program reads from the
-    files on its standard input (`bash < run.sh`, `cat run.sh | bash`)."""
-    return [(source.program, source.text, here)
-            for source, here in ran_scripts_with_arguments(command, cwd, depth, fed_only=fed_only)]
+    files on its standard input (`bash < run.sh`, `cat run.sh | bash`). `every_form`: see
+    ran_scripts_with_arguments."""
+    return [(source.program, source.text, here) for source, here
+            in ran_scripts_with_arguments(command, cwd, depth, fed_only=fed_only, every_form=every_form)]
 
 
 def words_after_substitutions(steps: list[Step]) -> frozenset[int]:
@@ -3528,10 +3530,11 @@ Ran = tuple[calls.Source, str]
 
 @functools.lru_cache(maxsize=None)
 def ran_scripts_with_arguments(command: str, cwd: str, depth: int = 0, *,
-                               fed_only: bool = False) -> tuple[Ran, ...]:
+                               fed_only: bool = False, every_form: bool = False) -> tuple[Ran, ...]:
     """ran_scripts, and the words the command hands each file as its arguments and the file the code
     was read from. A call of the hook reads each command line from each folder once, and names each
-    file run the same way once."""
+    file run the same way once. `every_form` reads each script as it stands as well as with its own place
+    written out (CallReading.every_form): a judgement of what is sent asks for it."""
     written = spell_home(in_run_order(command))
     line, _ = split_heredocs(written)
     steps = read_steps(line, written=written)
@@ -3544,7 +3547,7 @@ def ran_scripts_with_arguments(command: str, cwd: str, depth: int = 0, *,
         places = standing.of_call(words)
         for code in [*lines, *map(shlex.join, nested)] if depth < NESTED else []:
             for here in places:
-                found += ran_scripts_with_arguments(code, here, depth + 1, fed_only=fed_only)
+                found += ran_scripts_with_arguments(code, here, depth + 1, fed_only=fed_only, every_form=every_form)
         if rest and not standing.move(os.path.basename(rest[0]), rest[1:]):
             tool = os.path.basename(rest[0])
             fed = tuple(fed_files(redirects, steps[index - 1] if index else None))
@@ -3552,13 +3555,14 @@ def ran_scripts_with_arguments(command: str, cwd: str, depth: int = 0, *,
                 reading = calls.read(Call(tuple(rest), here, fed))
                 # `fed_only` keeps the code a program reads from files: it is handed none by its words.
                 if not fed_only or (fed and calls.read(Call(tuple(rest), here)).on_disk is None):
-                    found += [(source, here) for source in reading.sources]
+                    found += [(source, here) for source in (reading.every_form if every_form else reading.sources)]
                 if not fed_only:
                     found += [(source, here) for source in (*reading.imported, *reading.startup)]
                 if reading.on_disk is None and depth < NESTED and SHELL_CODE.fullmatch(tool):
                     codes = code_options.first_code(os.path.basename(rest[0]), rest[1:])
                     for code in codes:
-                        found += ran_scripts_with_arguments(code, here, depth + 1, fed_only=fed_only)
+                        found += ran_scripts_with_arguments(code, here, depth + 1, fed_only=fed_only,
+                                                            every_form=every_form)
         if ended_by == "(":
             standing.open()
         elif ended_by == ")":
@@ -6317,7 +6321,7 @@ def send_places(command: str, cwd: str, depth: int = 0, given: tuple[tuple[str, 
     new = new_repositories.NewRepositories(fresh, real)
     fresh_pushes: list[Path] = []
     # A shell script read from standard input (`bash < run.sh`): the words below drop redirections.
-    for program, code, here in ran_scripts(command, cwd, fed_only=True) if depth < NESTED else []:
+    for program, code, here in ran_scripts(command, cwd, fed_only=True, every_form=True) if depth < NESTED else []:
         if SHELL_CODE.fullmatch(program):
             sends, unreadable, skips, forces, calls_of_git, reaching = send_places(code, here, depth + 1, found_in=found_in)
             for reason in reaching:
@@ -6526,7 +6530,7 @@ def send_places(command: str, cwd: str, depth: int = 0, given: tuple[tuple[str, 
         if not argv:
             return
         reading = calls.read(Call(tuple(argv), str(here), environment=handed))
-        for source in (*reading.sources, *reading.startup):
+        for source in (*reading.every_form, *reading.startup):
             if SHELL_CODE.fullmatch(source.program):
                 for text in handed_texts(source):
                     inner(text, source.environment)
