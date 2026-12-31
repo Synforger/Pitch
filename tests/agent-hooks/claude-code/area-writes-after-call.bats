@@ -34,6 +34,21 @@ setup() { after_call_setup; }
     grep -q "${SENTINEL}" "${H}/org/team/settings.txt"
 }
 
+@test "after-call: every file that holds a word of the list is named, however many" {
+    printf '%s\n' 'from pathlib import Path' 'notes = Path("notes-dirty.txt").read_text()' 'for i in range(11):' \
+        '    Path(f"~/org/team/many-{i}.txt").expanduser().write_text(notes)' > "${TOOL}/many.py"
+    command="python3 many.py"
+    before "${command}"
+    passed
+    ran "${command}"
+    after
+    reported
+    local i
+    for i in 0 1 2 3 4 5 6 7 8 9 10; do
+        [[ "${output}" == *"${H}/org/team/many-${i}.txt: "* ]] || { echo "not named: ${i}: ${output}"; false; }
+    done
+}
+
 @test "after-call: a file of the platform's settings in the area's folder is not held to its list" {
     export AGENT_PLATFORM_ROOT="${H}/platform"
     mkdir -p "${H}/platform/config/deck"
