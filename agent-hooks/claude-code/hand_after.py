@@ -38,6 +38,12 @@ the look will read, and not only the places the call names. Where that list says
 ignores it, or its folder could not be listed), it counts as there, unless the guard named that very path and
 no file was at it.
 
+A look made from a sheet (after_worker.py) takes the files in small groups, those of repositories and areas first,
+and begins no further group once its time is over: what it did not reach waits as a sheet of its own (after_queue.py),
+with what the look needs to judge it as this one would have. A file in no repository and no area that the key scan
+found clean is not taken up again while it stays as it is, nor is one that waits in such a sheet already. A look that
+got through no file keeps what it has for the session's next look. The folders the guard keeps are not walked.
+
 The session is told once of each content of a file, with the path, the lines and the kinds, never a word, a text,
 a key or a boundary's name. Nothing is moved.
 """
@@ -62,6 +68,7 @@ from types import ModuleType
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "_common"))
 import after_found  # noqa: E402
+import after_queue  # noqa: E402
 import area_after  # noqa: E402
 import area_marks  # noqa: E402
 import browser_profiles  # noqa: E402
@@ -88,6 +95,10 @@ LIST_LIMIT_S = float(os.environ.get("GUARD_HAND_LIST_LIMIT_S", "0.05"))
 # How much of the files one run of the checks takes: a check stopped by the time loses all it was given, so what a
 # look finishes must be small beside the look (4 s). Key values are the slowest to look for, some 2.4 MB/s.
 GROUP_BYTES = 2 << 20
+# The groups of a look that stops at its time, small so that it stops soon after: one run of the key scan and of the
+# word scan over so much ends within a second or two on a loaded machine.
+SHEET_FILES = 25
+SHEET_BYTES = 256 << 10
 # A file larger than that is begun only with this much of the look's time left. One that has it and is not
 # finished never will be: it is told, and not kept for the next look.
 LARGE_FILE_SHARE = 0.75
@@ -270,6 +281,11 @@ def _files_below(folder: Path, *, deep: bool, deadline: float,
     of a large folder is cut off, so what a call most likely wrote comes first: the folders below it named in `first`
     with all below them, then of all the folders still to be read the one something was put in or taken from last."""
     # (NAMED or not, the time it changed, turned round, its path, what `moved` says): the least is read next
+    # what the guard keeps is no session's writing, and holds more files than a look has time for
+    guarded = _kept_by_guard()
+    if any(holds(kept, folder) for kept in guarded):
+        return
+    barred = {str(kept) for kept in guarded}
     try:
         waiting = [(OTHERS, -math.inf, str(folder), moved(folder.stat()))]
     except OSError:
@@ -290,13 +306,19 @@ def _files_below(folder: Path, *, deep: bool, deadline: float,
                     if time.monotonic() > deadline:
                         raise _CutOff
                     if entry.is_dir(follow_symlinks=False):
-                        if deep and entry.name not in SKIPPED_FOLDERS and entry.path not in ahead:
+                        if deep and entry.name not in SKIPPED_FOLDERS and entry.path not in ahead \
+                                and entry.path not in barred:
                             stat = entry.stat(follow_symlinks=False)
                             heapq.heappush(waiting, (rank, -stat.st_mtime, entry.path, moved_at or moved(stat)))
                     elif entry.is_file():
                         yield Path(entry.path), moved_at
         except OSError:
             continue
+
+
+def _kept_by_guard() -> list[Path]:
+    """The folders where the guard keeps its own records."""
+    return [resolved(guard_places.marks_folder()), resolved(guard_places.word_tables_folder())]
 
 
 def _status(top: Path, within: Path) -> list[tuple[str, str]] | None:
@@ -398,6 +420,8 @@ class _Look:
         self.calls: _Calls | None = None
         # (place, whether the guard handed it over) of the session's calls that may still be running
         self.running_on: list[tuple[Path, bool]] = []
+        # when the judging of the look began, which its time goes by
+        self.began_looking = time.monotonic()
         # the folders the command names, kept by `note`: the command itself is not there when the look is made
         self.named: list[Path] = []
 
@@ -419,8 +443,8 @@ class _Look:
                 "running_on": [[str(place), handed] for place, handed in running_on],
                 "named": [str(folder) for folder in self._named()]}
 
-    def look(self, noted: dict, session_marks: set[str]) -> tuple[list[str], list[str]]:
-        """Gather the changed files, judge them, tell."""
+    def look(self, noted: dict, session_marks: set[str]) -> tuple[list[str], list[str], int]:
+        """Gather the changed files, or take up those a sheet names, judge them, tell."""
         places = [(Path(place), deep, handed) for place, deep, handed in noted["places"]]
         self.since, self.until, self.began = noted["since"], noted["until"], noted["began"]
         self.was_there, self.absent = set(noted["there"]), set(noted["absent"])
@@ -429,25 +453,116 @@ class _Look:
         self.running_on = [(Path(place), handed) for place, handed in noted["running_on"]]
         # a sheet kept before a guard that names these has none
         self.named = [Path(folder) for folder in noted.get("named", ())]
-        self._gather(places)
+        # made from a sheet: what is not reached waits as one, and the groups are small where the look is to stop
+        queued, budget_s = "budget_s" in noted, noted.get("budget_s")
+        # the files an earlier look of a call did not reach, where the sheet names them
+        named_by_sheet = noted.get("files")
+        if named_by_sheet is None:
+            self._gather(places)
+        else:
+            self._take_up(named_by_sheet)
         if not self.found and not self.cut_folders:
-            area_marks.keep_unlooked(self.session, CARRIED, [])
+            if named_by_sheet is None:
+                area_marks.keep_unlooked(self.session, CARRIED, [])
             return [], [], 0
         guard = _guard()
         areas = guard.load_areas()
-        judge = _Judge(guard, areas, self._marks(guard, areas, set(noted["marks"]) | session_marks), self.session)
-        files = self._kept(judge)
+        marks = set(noted["marks"]) | session_marks
+        if named_by_sheet is not None:
+            import session_state   # loaded where it is used, as this module is loaded in front of calls too
+            # what the session read since the call holds what waited
+            marks |= set(session_state.load(guard_places.marks_folder(), self.session)["areas"])
+        judge = _Judge(guard, areas, self._marks(guard, areas, marks), self.session)
         listed = not left_outside.empty()
-        for path in files:
-            # where it cannot be told who changed it, its digest alone keeps it from being anyone's own
-            if listed and path not in judge.ambiguous:
-                left_outside.changed_by(path, self.session)
-        findings, left = judge.findings(files, min(self.deadline, time.monotonic() + area_after.CHECK_LIMIT_S))
+        if queued and named_by_sheet is None:
+            self._drop_settled(judge, listed)
+        self.began_looking = time.monotonic()
+        findings, left, unreached, order = self._judge_found(judge, listed, queued, budget_s)
         told = self._told(judge, findings, left)
-        later = left | self.put_off
-        area_marks.keep_unlooked(self.session, CARRIED, [(path, self.found[path].changed_ns) for path in self.found
-                                                         if path in later])
+        missed = left | self.put_off | unreached
+        later = [path for path in order if path in missed]
+        # a look that got through none would only be made again: what it has is kept as a look in front keeps it
+        if queued and later and len(later) < len(order) and self._put_rest(noted, later, marks):
+            later = []
+        if named_by_sheet is None or later:
+            kept = {} if named_by_sheet is None else area_marks.unlooked(self.session, CARRIED)
+            kept |= {path: self.found[path].changed_ns for path in later}
+            area_marks.keep_unlooked(self.session, CARRIED, list(kept.items()))
         return told, self._notes(judge), len(later) if time.monotonic() >= self.deadline else 0
+
+    def _take_up(self, entries: list[list]) -> None:
+        """Fill `found` with the files a sheet names, as the look that did not reach them found them; one that is
+        gone is left out."""
+        for path, _, moved_at, named, handed, of_git, carried in entries:
+            with contextlib.suppress(OSError):
+                self.found[Path(path)] = _Found(Path(path).stat(), moved_at=moved_at,
+                                                named=Path(named) if named else None, handed=handed, of_git=of_git,
+                                                carried=carried)
+
+    def _put_rest(self, noted: dict, later: list[Path], marks: set[str]) -> bool:
+        """Keep the files not reached as a sheet that waits behind every other one, in the order they were to be
+        looked at; False where it cannot be written."""
+        cased = {str(path).casefold() for path in later}
+        files = [[str(path), found.changed_ns, found.moment if found.moved else None,
+                  str(found.named) if found.named else None, found.handed, found.of_git, found.carried]
+                 for path, found in ((path, self.found[path]) for path in later)]
+        hand = {**noted, "places": [], "running_on": [], "broad": [], "named": [], "marks": sorted(marks),
+                "there": [path for path in noted["there"] if path in cased],
+                "absent": [path for path in noted["absent"] if path in cased], "files": files}
+        del hand["budget_s"]
+        hand.pop("urgent", None)
+        try:
+            after_queue.put_rest(self.session, self.event, sorted(marks), hand)
+        except OSError:
+            return False
+        return True
+
+    def _drop_settled(self, judge: _Judge, listed: bool) -> None:
+        """Take out of `found` the files that wait in a sheet of the session already as they are, and those in no
+        repository and no area that the key scan found clean as they are now: only a key value can be held against
+        such a file. With `listed`, the record of files left outside is still told that this session changed each."""
+        import looked_files   # loaded where it is used: most calls find no changed file
+        waiting = after_queue.waiting_files(self.session)
+        looked = looked_files.LookedFiles.of_key_values()
+        for path, found in list(self.found.items()):
+            if waiting.get(str(path)) != found.changed_ns:
+                if not judge.apart(path) or (kept := looked.load(path)) is None or kept.lines is not None:
+                    continue
+            if listed:
+                left_outside.changed_by(path, self.session)
+            del self.found[path]
+
+    def _judge_found(self, judge: _Judge, listed: bool, queued: bool, budget_s: float | None) \
+            -> tuple[dict[Path, dict[str, list[int]]], set[Path], set[Path], list[Path]]:
+        """(the findings; the files a check did not finish; the files of the groups never begun; all of `found` in
+        the order taken). All the files make one group, but with `budget_s` they are taken in small ones, and none
+        begins once that many seconds of judging have passed, nor, after the first, one a large file makes, which is
+        to have the whole time of a look."""
+        order = list(self.found)
+        if queued:
+            # what a commit or a push can take comes first, the files apart from every repository and area last
+            order.sort(key=lambda path: (judge.apart(path), self.found[path].named != path,
+                                         -self.found[path].changed_ns))
+        groups = [order] if budget_s is None else _groups(order, SHEET_FILES, SHEET_BYTES)
+        self._ready()
+        findings: dict[Path, dict[str, list[int]]] = {}
+        left: set[Path] = set()
+        deadline = None
+        for at, group in enumerate(groups):
+            if at and (time.monotonic() >= self.began_looking + budget_s or _size(group[0]) > GROUP_BYTES):
+                return findings, left, {path for later in groups[at:] for path in later}, order
+            files = self._kept(judge, group)
+            if listed:
+                for path in files:
+                    # where it cannot be told who changed it, its digest alone keeps it from being anyone's own
+                    if path not in judge.ambiguous:
+                        left_outside.changed_by(path, self.session)
+            if deadline is None:
+                deadline = min(self.deadline, time.monotonic() + area_after.CHECK_LIMIT_S)
+            found, missed = judge.findings(files, deadline)
+            findings.update(found)
+            left |= missed
+        return findings, left, set(), order
 
     def _taken(self) -> tuple[list[tuple[Path, bool, bool]], set[str]]:
         """(the places to look at, the marks `expect` kept for this call). A place is (path, all below it,
@@ -633,25 +748,28 @@ class _Look:
             marks = set(guard.children.registry.held_marks(child, marks))
         return marks - {guard.EXEMPT, guard.NO_AREA}
 
-    def _kept(self, judge: _Judge) -> list[Path]:
-        """The files to judge: those git does not already hold at a remote, that were not only another
-        session's call's to write, and, inside a folder of an area the session may not read, only those under a place the
-        guard named there. Named files first, the newest first."""
-        # what git named is neither ignored nor held clean at a remote
-        judge.read_git([path for path, found in self.found.items() if not found.of_git])
-        records = call_records.load(self.session, since=self.since)
-        during_other = {}
-        kept = []
+    def _ready(self) -> None:
+        """Read what `_kept` goes by, once for all the groups of a look."""
+        self.records = call_records.load(self.session, since=self.since)
+        self.during_other: dict[Path, Callable[[Path], bool]] = {}
         # read back to the oldest moment asked: a file an earlier look left changed before this window
         self.calls = _Calls(self.session, min((held.moment for held in self.found.values()), default=self.since),
                             self.began)
-        # what the guard itself keeps is no session's writing
-        kept_by_guard = [resolved(guard_places.marks_folder()), resolved(guard_places.word_tables_folder())]
-        for path, found in self.found.items():
+        self.kept_by_guard = _kept_by_guard()
+
+    def _kept(self, judge: _Judge, paths: list[Path]) -> list[Path]:
+        """Those of the files to judge: the ones git does not already hold at a remote, that were not only another
+        session's call's to write, and, inside a folder of an area the session may not read, only those under a place the
+        guard named there. Named files first, the newest first."""
+        # what git named is neither ignored nor held clean at a remote
+        judge.read_git([path for path in paths if not self.found[path].of_git])
+        kept = []
+        for path in paths:
+            found = self.found[path]
             if time.monotonic() >= self.deadline:
                 self.put_off.add(path)
                 continue
-            if judge.at_remote(path) or any(holds(folder, path) for folder in kept_by_guard):
+            if judge.at_remote(path) or any(holds(folder, path) for folder in self.kept_by_guard):
                 continue
             if any(holds(root, path) and not (found.named and holds(root, found.named))
                    for root in judge.unreadable):
@@ -669,9 +787,9 @@ class _Look:
                 if other:
                     judge.ambiguous.add(path)
             elif not found.carried and not found.moved:
-                if boundary not in during_other:
-                    during_other[boundary] = records.during_other_in(boundary)
-                if during_other[boundary](path):
+                if boundary not in self.during_other:
+                    self.during_other[boundary] = self.records.during_other_in(boundary)
+                if self.during_other[boundary](path):
                     continue
             if not ran:
                 judge.untold.add(path)
@@ -906,14 +1024,15 @@ class _Calls:
                    for length in range(len(top), len(names) + 1))
 
 
-def _groups(files: list[Path]) -> list[list[Path]]:
-    """The files in their order, SCAN_BATCH_FILES at most and GROUP_BYTES at most in one group; a larger file is
-    alone in its own."""
+def _groups(files: list[Path], most_files: int = area_after.SCAN_BATCH_FILES,
+            most_bytes: int = GROUP_BYTES) -> list[list[Path]]:
+    """The files in their order, `most_files` at most and `most_bytes` at most in one group; a larger file is alone
+    in its own."""
     groups: list[list[Path]] = []
     held_bytes = 0
     for path in files:
         size = _size(path)
-        if not groups or len(groups[-1]) >= area_after.SCAN_BATCH_FILES or held_bytes + size > GROUP_BYTES:
+        if not groups or len(groups[-1]) >= most_files or held_bytes + size > most_bytes:
             groups.append([])
             held_bytes = 0
         groups[-1].append(path)
@@ -950,6 +1069,7 @@ class _Judge:
         self._ignored: set[Path] = set()
         self._remote: set[Path] = set()
         self._boundaries: dict[Path, Path] = {}
+        self._in_no_repository: dict[Path, bool] = {}
         self._ask_git_once()
 
     def _ask_git_once(self) -> None:
@@ -974,6 +1094,12 @@ class _Judge:
             return answers[key]
 
         self.guard.publishes_outside = publishes_outside
+
+    def apart(self, path: Path) -> bool:
+        """Whether the file lies in no repository and in no area."""
+        if (no_repository := self._in_no_repository.get(path.parent)) is None:
+            no_repository = self._in_no_repository[path.parent] = _repository(path.parent) is None
+        return no_repository and self.guard.area_of(path, self.areas) is None
 
     def read_git(self, files: list[Path]) -> None:
         """Ask each repository once which of its files it ignores, and which it holds clean at a remote."""

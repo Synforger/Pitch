@@ -2,8 +2,10 @@
 
 Started by after_queue.ensure_worker, in a session of its own and at a low priority. It loads what a look takes once
 (area-guard.py among it), then looks at one sheet at a time, each in a child it forks, so that what a look reads of
-the settings and the word tables is not kept for the next. It ends once no sheet has waited for IDLE_S, or when the
-guard's code changed. `look` is also what after_settle.py runs where a call cannot wait any longer.
+the settings and the word tables is not kept for the next. A look begins no further group of files after SHEET_S, and
+what it did not reach waits as a sheet of its own, taken only while no call's sheet waits, so that a call that left many
+files holds up no other. It ends once no sheet has waited for IDLE_S, or when the guard's code changed. `look` is also
+what after_settle.py runs where a call cannot wait any longer.
 """
 
 from __future__ import annotations
@@ -28,6 +30,9 @@ NICE = 10
 #: where one step does not come back.
 LOOK_LIMIT_S = float(os.environ.get("GUARD_LOOK_LIMIT_S", "50"))
 LOOK_HARD_S = float(os.environ.get("GUARD_LOOK_HARD_S", "60"))
+#: How long after it began a look made apart from a call still begins another group of files; the first group is
+#: looked at whatever it takes. The variable sets it for the tests.
+SHEET_S = 1.5
 #: How a look ended: all of it looked at; some put off for the time; broken or ended.
 DONE, CUT, BROKE = "done", "cut", "broke"
 CUT_STATUS = 3
@@ -59,7 +64,13 @@ def log(words: str) -> None:
 
 def look(sheet: dict, *, wide: bool, limit_s: float) -> int:
     """Make the look a sheet asks for, with the variables its call ran with, and keep what it finds; how many files
-    it put off for the time. With `wide`, the walks and checks have the longer limits."""
+    it put off for the time. With `wide`, the walks and checks have the longer limits and the look is one made apart
+    from any call, which begins no further group after SHEET_S; so is the look at a sheet of what was not reached,
+    but one a call waits for."""
+    if (hand := sheet.get("hand")) is not None:
+        apart_of_calls = (wide or "files" in hand) and not hand.get("urgent")
+        budget = float(sheet["env"].get("GUARD_LOOK_SHEET_S", SHEET_S)) if apart_of_calls else None
+        sheet = {**sheet, "hand": {**hand, "budget_s": budget}}
     before = dict(os.environ)
     # a variable the call ran without is not lent to it by the process that looks
     for name in after_queue.environment():
@@ -183,9 +194,11 @@ def _preload() -> None:
 
 def _next_sheet(key: int) -> tuple[str, dict, int, int] | dict | None:
     """(name, sheet, its lock, the lock of its session) of the oldest waiting sheet this worker may take; the
-    variables of an older one that no running worker serves, for this worker to give way to; or None."""
+    variables of an older one that no running worker serves, for this worker to give way to; or None. A sheet of
+    what an earlier look did not reach is taken only while no other sheet waits."""
     busy, running = set(), None
-    for name in after_queue.names(after_queue.JOBS):
+    waiting = after_queue.names(after_queue.JOBS)
+    for name in [name for name in waiting if not after_queue.is_rest(name)] or waiting:
         if (sheet := after_queue.read(after_queue.JOBS / name)) is None:
             continue
         if sheet.get("key") != key:

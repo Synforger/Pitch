@@ -10,6 +10,10 @@ sheets (`claim`, `done`, `give_back`); after_settle.py asks before a call which 
     locks/<session> one look of a session at a time: its looks carry files and told records from one to the next
     slot.<n>        a lock each running worker holds, WORKERS of them at most
 
+A look takes only so long. What it did not reach waits as a sheet of its own that names those files (`put_rest`),
+behind every other sheet: a worker takes one only while no call's sheet waits. A call that depends on some of those
+files takes them out into a sheet looked at like any call's (`bring_forward`).
+
 A sheet is removed once it is looked at. The entry guard imports this file on every call, so it imports little.
 """
 
@@ -40,6 +44,8 @@ IN_FRONT = "GUARD_LOOK_IN_FRONT"
 STUCK_S = 60.0
 #: How often a sheet may be left by a looker that died before the session is told it was not looked at.
 TRIES = 2
+#: What ends the name of a sheet of files an earlier look did not reach, which waits behind every other sheet.
+REST = ".rest"
 WORKER = Path(__file__).with_name("after_worker.py")
 #: The variables a sheet keeps: those the guard reads. No other leaves the call's process.
 KEPT_PREFIXES = ("GUARD_", "ANON_", "AREA_GUARD_")
@@ -90,6 +96,59 @@ def put(sheet: dict) -> str:
     name = f"{time.time_ns():020d}-{os.getpid()}"
     write_private(JOBS / name, json.dumps(sheet))
     return name
+
+
+def put_rest(session: str, event: dict, marks: list[str], hand: dict) -> str:
+    """Keep what a look did not reach as a sheet that waits behind every other one, and see that a worker runs for
+    it, as the look may be one made in front of a call; its name. `hand` is what the look took of its call, its
+    `files` naming those not reached. Raises OSError."""
+    variables = environment()
+    name = f"{time.time_ns():020d}-{os.getpid()}{REST}"
+    write_private(JOBS / name, json.dumps({"key": key(variables), "env": variables, "session": session,
+                                           "event": event, "marks": marks, "hand": hand, "handed": None}))
+    ensure_worker()
+    return name
+
+
+def is_rest(name: str) -> bool:
+    return name.endswith(REST)
+
+
+def named_files(sheet: dict) -> list[list]:
+    """The files a sheet of what was not reached names, each as hand_after.py wrote it, its path first and then the
+    change time it was found with; none for the sheet of a call."""
+    return (sheet.get("hand") or {}).get("files") or []
+
+
+def waiting_files(session: str) -> dict[str, int]:
+    """The files that wait in a sheet of the session, each with the change time it was found with."""
+    return {entry[0]: entry[1] for _, sheet in waiting_sheets() if sheet.get("session") == session
+            for entry in named_files(sheet)}
+
+
+def bring_forward(name: str, paths: set[str]) -> dict[str, dict] | None:
+    """Move these files of a sheet that waits behind the others into one looked at like any call's, and all of
+    them there before the time of one look puts any off: that sheet under its name, or nothing where the one asked
+    holds none of them any more. None where it is being looked at, is gone, or cannot be written."""
+    if (opened := lock(JOBS / name)) is None:
+        return None
+    try:
+        if (sheet := read(JOBS / name)) is None:
+            return None
+        taken = [entry for entry in named_files(sheet) if entry[0] in paths]
+        if not taken:
+            return {}
+        forward = {**sheet, "hand": {**sheet["hand"], "files": taken, "urgent": True}}
+        new = put(forward)
+        if left := [entry for entry in named_files(sheet) if entry[0] not in paths]:
+            write_private(JOBS / name, json.dumps({**sheet, "hand": {**sheet["hand"], "files": left}}))
+        else:
+            (JOBS / name).unlink(missing_ok=True)
+        return {new: forward}
+    except OSError:
+        return None
+    finally:
+        os.close(opened)
 
 
 def front_mark(session: str, event: dict, variables: dict[str, str]) -> tuple[str, int]:

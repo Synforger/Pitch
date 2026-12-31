@@ -203,3 +203,21 @@ assert moved[wide / "b/in/deep/named.md"] == 7.0 and moved[wide / "a/in/old.md"]
 PY
     [ "${status}" -eq 0 ] || { echo "${output}"; false; }
 }
+
+@test "after-walk: the folders the guard keeps are not walked, and no walk of them is said to be cut off" {
+    mkdir -p "${AREA_GUARD_STATE}/looked"
+    : > "${AREA_GUARD_STATE}/looked/kept"
+    : > "${AREA_GUARD_STATE}/../beside"
+    run python3 -c 'import math, sys; sys.path.insert(0, sys.argv[1]); import hand_after
+state = hand_after.resolved(sys.argv[2])
+# a walk whose time is over before it begins: it says so at the first entry it meets
+print(len(list(hand_after._files_below(state, deep=True, deadline=-math.inf))))
+print(len(list(hand_after._files_below(state / "looked", deep=True, deadline=-math.inf))))
+met = [path for path, _ in hand_after._files_below(state.parent, deep=True, deadline=math.inf)]
+print(any(state in path.parents for path in met), state.parent / "beside" in met)' \
+        "${GUARD_ROOT}/agent-hooks/claude-code" "${AREA_GUARD_STATE}"
+    [ "${status}" -eq 0 ] || { echo "${output}"; return 1; }
+    [ "${output}" = "0
+0
+False True" ] || { echo "${output}"; return 1; }
+}

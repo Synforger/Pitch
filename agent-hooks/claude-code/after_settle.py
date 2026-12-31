@@ -22,6 +22,11 @@ the look, as it would have before that call's own check had ended.
 A commit is waited for in git's own hook as well, since the words of a call do not always show one (`make`, a script
 that is run). There only the looks count that may list a file the commit holds, of whichever session.
 
+A sheet of what an earlier look did not reach (after_queue.py) waits behind all others and holds no call for being of
+its session. A call depends on the files of it that it takes: for a send, those in a place it reads, stands in or
+names, or in the repository of one; for a commit, those it commits; for another session's read of a file, that file.
+Those are taken out into a sheet looked at like any call's, and waited for.
+
 A send that finds something to act on, in a look just made or one made before and not yet told, is stopped once and
 told it.
 """
@@ -35,6 +40,8 @@ from pathlib import Path
 
 import after_queue
 import guard_places
+import session_state
+from path_forms import holds
 
 WAIT_S = float(os.environ.get("GUARD_LOOK_WAIT_S", "4"))
 #: The longest a call is held before it runs, waiting and looking together.
@@ -42,8 +49,6 @@ BEFORE_S = float(os.environ.get("GUARD_LOOK_BEFORE_S", "10"))
 #: How long a read of a folder waits for another session's look.
 BRIEF_S = 1.0
 STEP_S = 0.05
-#: How often what a call waits for is asked again, for the sheets put while it waited.
-ROUNDS = 4
 UNFINISHED = ("area-guard: what an earlier call of yours or of another tab left is still being looked at, so this "
               "call is not run yet. Run it again in a little while.")
 UNFINISHED_COMMIT = ("[pre-commit] what an earlier call left in this repository is still being looked at, so this "
@@ -74,20 +79,21 @@ def before(session: str, *, reading: bool, takes_out: Callable[[], bool], places
     sends = takes_out()
     where = places()
     first = min(time.monotonic() + WAIT_S, end)
-    # asked again once those are made: the check in front of a call, waited for, puts its sheet as it ends
-    for _ in range(ROUNDS):
-        wanted, brief = _matter(sheets, session, where, sends=sends, marks=marks)
+    looked = False
+    # asked again once those are made: the check in front of a call, waited for, puts its sheet as it ends, and a
+    # look leaves what it did not reach as a sheet of its own
+    while True:
+        wanted, brief, behind = _matter(sheets, session, where, sends=sends, marks=marks)
         if brief:
             waited = True
             wait(list(brief), min(time.monotonic() + BRIEF_S, end))
-        if not wanted:
+        if not wanted and not behind:
             break
         waited = True
-        if not _finish(wanted, first, end):
+        if looked and time.monotonic() >= end or not _finish(wanted | _brought(behind, end), first, end):
             return UNFINISHED, waited
+        looked = True
         sheets = after_queue.waiting_sheets()
-    else:
-        return UNFINISHED, waited
     if not sends:
         return None, waited
     with after_found.telling(session, only_refused=True) as (refused, notes):
@@ -99,23 +105,75 @@ def before(session: str, *, reading: bool, takes_out: Callable[[], bool], places
 def before_commit(paths: list[Path], root: Path) -> str | None:
     """Why a commit of these files of the repository at `root` is not to be made yet, or None. It waits for each look
     that may list one of them as left outside: one made with an area read, that stands where the file is, of a call
-    since whose start the file changed or a folder that holds it was moved in."""
+    since whose start the file changed or a folder that holds it was moved in; or one of a file an earlier look did
+    not reach."""
     sheets = after_queue.waiting_sheets()
     paths = [path for path in paths if not guard_places.in_own_folder(path)] if sheets else []
-    wanted = {name: sheet for name, sheet in sheets
-              if (hand := sheet.get("hand")) and (hand["marks"] or sheet["marks"])
-              and any(_changed_in(path, root, hand["since"]) and any(_meet(at, path) for at in _stands(hand))
-                      for path in paths)}
-    if not wanted:
-        return None
-    # git tells its hook the index and the folder of this commit; a look reads other repositories too
-    told = {name: os.environ.pop(name) for name in list(os.environ) if name.startswith("GIT_")}
-    try:
-        now = time.monotonic()
-        made = _finish(wanted, min(now + WAIT_S, now + BEFORE_S), now + BEFORE_S)
-    finally:
-        os.environ.update(told)
-    return None if made else UNFINISHED_COMMIT
+    end = None
+    while True:
+        wanted, behind = {}, {}
+        for name, sheet in sheets:
+            if not (hand := sheet.get("hand")) or not _read_inside(sheet):
+                continue
+            if after_queue.named_files(sheet):
+                if not (taken := _taken_by(sheet, paths, [])):
+                    continue
+                if after_queue.is_rest(name):
+                    behind[name] = taken
+                else:
+                    wanted[name] = sheet
+            elif any(_changed_in(path, root, hand["since"]) and any(_meet(at, path) for at in _stands(hand))
+                     for path in paths):
+                wanted[name] = sheet
+        if not wanted and not behind:
+            return None
+        if end is None:
+            now = time.monotonic()
+            first, end = min(now + WAIT_S, now + BEFORE_S), now + BEFORE_S
+        elif time.monotonic() >= end:
+            return UNFINISHED_COMMIT
+        # git tells its hook the index and the folder of this commit; a look reads other repositories too
+        told = {name: os.environ.pop(name) for name in list(os.environ) if name.startswith("GIT_")}
+        try:
+            if not _finish(wanted | _brought(behind, end), first, end):
+                return UNFINISHED_COMMIT
+        finally:
+            os.environ.update(told)
+        sheets = after_queue.waiting_sheets()
+
+
+def _read_inside(sheet: dict) -> set[str]:
+    """The areas a look of the sheet is made with: those read by its call, and, for what an earlier look did not
+    reach, those the session has read since."""
+    marks = set(sheet["hand"]["marks"]) | set(sheet["marks"])
+    if after_queue.named_files(sheet):
+        marks |= set(session_state.load(guard_places.marks_folder(), sheet["session"])["areas"])
+    return marks
+
+
+def _taken_by(sheet: dict, paths: list[Path], places: list[Path]) -> set[str]:
+    """The files a sheet names that are one of `paths`, or that lie in one of `places` or in the repository of one."""
+    exact = {str(path).casefold() for path in paths}
+    roots = [*places, *(top for place in places if (top := _repository(place)) is not None)]
+    return {path for path, *_ in after_queue.named_files(sheet)
+            if path.casefold() in exact or any(holds(root, Path(path)) for root in roots)}
+
+
+def _repository(path: Path) -> Path | None:
+    return next((folder for folder in (path, *path.parents) if (folder / ".git").exists()), None)
+
+
+def _brought(behind: dict[str, set[str]], end: float) -> dict[str, dict]:
+    """The files a call waits for, taken out of the sheets that wait behind all others into sheets looked at like
+    any call's. One a worker is looking at is waited for until `end`; what it did not reach is in a sheet of its own
+    then, which the next asking finds."""
+    brought = {}
+    for name, paths in behind.items():
+        while (forward := after_queue.bring_forward(name, paths)) is None and after_queue.is_waiting(name) \
+                and time.monotonic() < end:
+            time.sleep(STEP_S)
+        brought |= forward or {}
+    return brought
 
 
 def _changed_in(path: Path, root: Path, since: float) -> bool:
@@ -131,10 +189,23 @@ def _in_front(session: str) -> list[str]:
 
 
 def _matter(sheets: list[tuple[str, dict]], session: str, places: list[Path], *, sends: bool,
-            marks: set[str]) -> tuple[dict[str, dict], dict[str, dict]]:
-    """(the waiting sheets this call depends on, by name; those it only waits a moment for)."""
-    wanted, brief = {}, {}
+            marks: set[str]) -> tuple[dict[str, dict], dict[str, dict], dict[str, set[str]]]:
+    """(the waiting sheets this call depends on, by name; those it only waits a moment for; of the sheets that wait
+    behind all others, the files it depends on, by the sheet's name)."""
+    wanted, brief, behind = {}, {}, {}
     for name, sheet in sheets:
+        if after_queue.named_files(sheet):
+            if sheet.get("session") == session:
+                taken = _taken_by(sheet, [], places) if sends else set()
+            elif _read_inside(sheet) <= marks:
+                taken = set()
+            else:
+                taken = _taken_by(sheet, [], places if sends else [at for at in places if not at.is_dir()])
+            if taken and after_queue.is_rest(name):
+                behind[name] = taken
+            elif taken:
+                wanted[name] = sheet
+            continue
         if sheet.get("session") == session:
             if sends:
                 wanted[name] = sheet
@@ -151,7 +222,7 @@ def _matter(sheets: list[tuple[str, dict]], session: str, places: list[Path], *,
             wanted[name] = sheet
         elif any(place.is_dir() for place in met):
             brief[name] = sheet
-    return wanted, brief
+    return wanted, brief, behind
 
 
 def _stands(hand: dict) -> list[Path]:
@@ -174,9 +245,11 @@ def _meet(one: Path, other: Path) -> bool:
 
 
 def wait_for_session(session: str) -> None:
-    """Wait WAIT_S at most for every look of the session, those put while waiting among them."""
+    """Wait WAIT_S at most for every look of the session, those put while waiting among them; not for the sheets
+    that wait behind all others, which may take long."""
     until = time.monotonic() + WAIT_S
-    while (own := [name for name, sheet in after_queue.waiting_sheets() if sheet.get("session") == session]) \
+    while (own := [name for name, sheet in after_queue.waiting_sheets()
+                   if sheet.get("session") == session and not after_queue.is_rest(name)]) \
             and time.monotonic() < until:
         after_queue.ensure_worker()
         wait(own, until)
