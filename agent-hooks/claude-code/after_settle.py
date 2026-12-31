@@ -19,9 +19,11 @@ areas only grow. A read of one file by another session's look matters only where
 began, which is all such a look lists. A read of a folder waits BRIEF_S for such a look and then passes: it read what
 was there before the look, as it would have before that call's own check had ended.
 
-A commit is waited for in git's own hook, as the words of a call do not always show one (`make`, a script that is
-run): there only the looks count that may list a file the commit holds, of whichever session. Before a call that takes
-something out only by committing, the looks count that may list a file its words name, and no other.
+Where a call takes something out only by a commit or by `tabs` commands, and its words tell every file that may
+carry, only the looks count that may list one of those files: a call that carries no file waits for none.
+
+A commit is waited for in git's own hook as well, as the words of a call do not always show one (`make`, a script that
+is run): there only the looks count that may list a file the commit holds, of whichever session.
 
 A send that finds something to act on, in a look just made or one made before and not yet told, is stopped once and
 told it.
@@ -54,12 +56,12 @@ STOPPED = ("area-guard: what your earlier calls left was looked at before this c
 
 
 def before(session: str, *, reading: bool, takes_out: Callable[[], bool], places: Callable[[], list[Path]],
-           committed: Callable[[], list[Path] | None], marks: set[str]) -> tuple[str | None, bool]:
+           carried: Callable[[], list[Path] | None], marks: set[str]) -> tuple[str | None, bool]:
     """(why this call is not to run yet, or None; whether it waited, so that the session's marks may have grown
     since they were read). `reading`: the call is a reading tool's; `takes_out`: whether it sends, commits, pushes
-    or hands on; `places`: what it reads, and for a send where it stands; `committed`: the files named by a call that
-    takes something out only by committing, else None; `marks`: the areas this session has read. The callables are
-    asked only when a look or a finding waits."""
+    or hands on; `places`: what it reads, and for a send where it stands; `carried`: the files a call may carry where
+    its words tell them all, else None; `marks`: the areas this session has read. The callables are asked only when a
+    look or a finding waits."""
     if not after_queue.any_waiting():
         return None, False
     end = time.monotonic() + BEFORE_S
@@ -75,7 +77,7 @@ def before(session: str, *, reading: bool, takes_out: Callable[[], bool], places
         if not after_found.any_for(session):
             return None, waited
     sends = takes_out()
-    files = committed() if sends else None
+    files = carried() if sends else None
     where = places() if files is None else []
     first = min(time.monotonic() + WAIT_S, end)
     # asked again once those are made: the check in front of a call, waited for, puts its sheet as it ends
@@ -190,8 +192,21 @@ def _changed_since(path: Path, since: float) -> bool:
 
 
 def _meet(one: Path, other: Path) -> bool:
-    """Whether one of two resolved places holds the other."""
-    return one == other or one in other.parents or other in one.parents
+    """Whether one of two resolved places holds the other, however their names are spelled."""
+    return _holds(one, other) or _holds(other, one)
+
+
+def _holds(folder: Path, path: Path) -> bool:
+    """Whether `path` is `folder` or lies in it, by the files the two name: a disk that takes `A.md` for `a.md`
+    gives one file two names."""
+    return folder == path or folder in path.parents or any(_same(folder, each) for each in (path, *path.parents))
+
+
+def _same(one: Path, other: Path) -> bool:
+    try:
+        return os.path.samefile(one, other)
+    except OSError:     # one that is not there is told by its name, in either case of its letters
+        return str(one).casefold() == str(other).casefold()
 
 
 def wait_for_session(session: str) -> None:

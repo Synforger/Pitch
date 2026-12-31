@@ -3599,8 +3599,14 @@ is a send, or a read of a file, where another session's look not yet made stands
 not: that look may list the file. A read waits only for a file changed since that look's call began, and a read of a
 folder waits 1 s and passes. Where 10 s are not enough the call is refused, to be run again.
 
-A call that takes something out only by committing waits for less: the looks that may list a file its words name, and
-none where they name no such file, as `pre-commit` waits for what the commit holds.
+A call that takes something out only by a commit or by `tabs` commands (`send`, `report`, `new`, the writing words of
+`deck`) waits for less, where its words tell every file it may carry: only the looks that may list one of those files,
+and none where it carries no file, as for a `tabs deck log` whose words are written on the line. A `tabs` line is told
+only where every command of it writes what its words tell: `tabs`, a program that only reads, `git add` and `git
+commit`, with a file written by a redirection only from `cat`, `echo`, `printf`, `head` or `tail` that no pipe feeds. A
+line that runs a program (`python3`, `make`, a script, `bash -c`), one the shell fills part of in (a variable, a
+substitution, a pattern), one that sends a file neither there nor written by it, or that names a folder, waits as any
+send does.
 
 A commit is not always to be told from the words of a call (`make`, a script that is run), so `pre-commit` waits,
 however the commit was started (`left_outside.py --before-commit`): for the looks, of any session that had read an
