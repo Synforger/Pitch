@@ -2064,7 +2064,8 @@ step earlier, before each tool call, from the same `areas.txt`:
   (`~/.config/guard/`: `areas.txt`, `allow.txt`, `background.txt`, `ignore.txt`,
   `patterns/`, `destinations.txt`, `orders.txt`, `handoff.txt`, and a file put there tomorrow),
   nor removes it, nor writes a session's transcript
-  (`~/.claude*/projects/**/*.jsonl`), through Edit / Write or the shell: what the
+  (`~/.claude*/projects/**/*.jsonl`) or the history of what was typed to Claude Code
+  (`~/.claude*/history.jsonl`), through Edit / Write or the shell: what the
   guard lets through is judged from the settings, and an order for a send from
   the transcript (see *A send the operator orders* below). An agent that could
   write them would draw an area around what it wants to send, call a phrase fine
@@ -3668,7 +3669,8 @@ not looked at: no call of the session, which has no `sudo`, put it there. In a f
 is looked at as any other, since a call can have put it there (a container through a mount, a `mv`).
 Nor is the record Claude Code keeps of a session or its subagents (`~/.claude*/projects/<folder>/<session id>.jsonl`):
 the entry guard lets no call write one, and it grows with every step, so each look would read it whole again. What lies
-beside the records is looked at.
+beside the records is looked at. The history of what was typed (`~/.claude*/history.jsonl`) is left out for the same
+reasons.
 A folder too large to be walked in the time (2 s for the places the guard named, 1 s for the broad ones) is walked from
 where a file of the call most likely lies: first the folders below it that the command names by their whole path, then,
 of all the folders still to be read, the one something was put in or taken from last. Where the walk was cut off, it
