@@ -987,6 +987,10 @@ def run(args, *rest, **more):
     for word in map(str, args[:2]):
         if word.endswith(("secret-scan.py", "anon-scan.sh")):
             note("scan " + os.path.basename(word))
+        # stands for a check whose answer goes by a variable of the call: it hits where the variable is set
+        if word.endswith("secret-scan.py") and os.environ.get("HITS_WHERE_KNOWN") \
+                and os.environ.get("GUARD_DEST_KNOWN"):
+            return subprocess.CompletedProcess(args, 1, "".join(f"{path}:1: key\n" for path in args[2:]), "")
     return plain_run(args, *rest, **more)
 subprocess.run = run
 import after_queue, after_worker
@@ -1085,4 +1089,22 @@ for _ in range(2):
     looked.save({path: None})
 assert answers == [None, None] and not held, (answers, held)' "${GUARD_ROOT}/agent-hooks/claude-code" "${OUT}/held.md"
     [ "${status}" -eq 0 ] || { echo "${output}"; return 1; }
+}
+
+@test "look-behind: what one call's check found does not serve a call that ran with other variables" {
+    export GUARD_LOOK_AHEAD_S=60
+    local log="${BATS_TEST_TMPDIR}/log" grows="${OUT}/apart/held.md"
+    # one folder: the file the first sheet checks has only grown by the time of the second
+    mkdir -p "${OUT}/apart" "${OUT}/one" "${OUT}/two"
+    running s1 "${OUT}/apart"
+    ALSO_WRITE="${grows}" WRITES=0 waits s1 "${OUT}/apart" 1
+    GUARD_DEST_KNOWN="${BATS_TEST_TMPDIR}" ALSO_WRITE="${grows}" WRITES=0 waits s1 "${OUT}/apart" 1 9
+    HITS_WHERE_KNOWN=1 scanning_worker "${log}" "echo one more line >> $(printf %q "${grows}")"
+    [ "$(told_under "${log}")" = "toolu_s1_9 ${grows}" ] || { cat "${log}"; return 1; }
+    # a folder each: their files are not checked together under the variables of the first
+    log="${BATS_TEST_TMPDIR}/log.two"
+    ALSO_WRITE="${OUT}/one/held.md" WRITES=0 waits s2 "${OUT}/one" 1
+    GUARD_DEST_KNOWN="${BATS_TEST_TMPDIR}" ALSO_WRITE="${OUT}/two/held.md" WRITES=0 waits s2 "${OUT}/two" 1 9
+    HITS_WHERE_KNOWN=1 scanning_worker "${log}"
+    [ "$(told_under "${log}")" = "toolu_s2_9 ${OUT}/two/held.md" ] || { cat "${log}"; return 1; }
 }

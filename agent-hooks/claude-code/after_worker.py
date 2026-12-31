@@ -269,8 +269,8 @@ def _of_session(session: str, key: int) -> tuple[list[str], str | None]:
 def _take_session(name: str, sheet: dict, opened: int, key: int, stamp: tuple[int, int]) -> None:
     """Look at a claimed sheet and, while the lock of its session is held, at the others of the session that wait,
     one after another. What one look lists, asks git and checks serves the next; where the others go to places the
-    first does not, the files of all are checked together first. They go ahead of an older sheet of another session for RUN_S. A look that does not get
-    through ends the run, and what waits is taken one by one."""
+    first does not, the files of all are checked together first. They go ahead of an older sheet of another session
+    for RUN_S. A look that does not get through ends the run, and what waits is taken one by one."""
     session, begun = sheet["session"], time.monotonic()
     hand_after = sys.modules.get("hand_after")
     later: list[str] | None = None
@@ -278,7 +278,9 @@ def _take_session(name: str, sheet: dict, opened: int, key: int, stamp: tuple[in
         if hand_after is not None:
             hand_after.reused = {}
             others = (after_queue.read(after_queue.JOBS / waiting) for waiting in _of_session(session, key)[0])
-            together = [one for one in (sheet, *others) if one is not None and one.get("hand") is not None]
+            # under the variables of one call, so only with the sheets of calls that ran with the same
+            together = [one for one in (sheet, *others)
+                        if one is not None and one.get("hand") is not None and one["env"] == sheet["env"]]
             if len(together) > 1 and hand_after.comes_to_more(together):
                 _check_ahead(hand_after, together)
         while True:

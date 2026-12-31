@@ -3618,7 +3618,8 @@ second time the session is told it was not looked at. Where no sheet can be kept
 `GUARD_LOOK_IN_FRONT` set (which only makes the call wait), the call makes the look itself.
 
 Where several sheets of one session wait, a look takes what was found in a file by a check that began after its call
-had ended, while what the file held then is still at its start (a log that only grew): the check of an earlier sheet,
+had ended, under the same variables, while what the file held then is still at its start (a log that only grew): the
+check of an earlier sheet,
 or, where the later sheets go to places the first does not, one run of each check over the files of all of them
 (`GUARD_LOOK_AHEAD_S`, 5 s). A file written over or replaced since is checked again, as is one no run reached, and
 each sheet is told of its own files as it would be by itself.
