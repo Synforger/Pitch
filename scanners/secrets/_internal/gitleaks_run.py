@@ -74,9 +74,8 @@ def hits(blocks: list[bytes], files: list[str]) -> list[Hit]:
         return []
     found = _shared(program, [blocks[at] for at in asked], [files[at] for at in asked])
     found = [hit._replace(block=asked[hit.block]) for hit in found]
-    if kept is not None:
-        held = {hit.block for hit in found}
-        kept.keep({keys[at]: None for at in [at for at in asked if at not in held][:KEPT_AT_ONCE]})
+    if kept is not None and not found:      # a hit placed on the wrong block would keep the right one as clean
+        kept.keep({keys[at]: None for at in asked[:KEPT_AT_ONCE]})
     return found
 
 

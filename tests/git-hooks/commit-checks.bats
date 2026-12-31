@@ -232,6 +232,18 @@ PY
     stops
 }
 
+@test "commit-checks: a private key split between two files, its head in base64, stops every commit of it" {
+    local begin="-----BEGIN RSA PRIVATE ""KEY-----" end="-----END RSA PRIVATE ""KEY-----" body
+    body="$(python3 -c 'import random, string
+made = random.Random(7)
+print("\n".join("".join(made.choices(string.ascii_letters + string.digits, k=64)) for _ in range(12)))')"
+    stage a.txt "a: $(printf '%s\n%s\n' "${begin}" "${body}" | base64 | tr -d '\n')"
+    stage b.txt "$(printf '%s\n%s' "${body}" "${end}")"
+    stops
+    stops
+    stops
+}
+
 @test "commit-checks: a key secret-allow.txt let through stops the commit once the line is gone" {
     stage a.txt "token = \"${FAKE_KEY}\""
     mkdir -p "${GUARD_CONFIG_DIR:?}"

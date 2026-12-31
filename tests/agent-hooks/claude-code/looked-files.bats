@@ -148,6 +148,20 @@ entries() { find "${LOOKED}" -type f ! -name swept | wc -l | tr -d ' '; }
     [ "$(cat "${SCAN_LOG}.names")" = "$(printf 'a.zip b.txt \na.zip ')" ] || { cat "${SCAN_LOG}.names"; return 1; }
 }
 
+@test "looked-files: a file whose hit may be taken for another file's is not kept as clean" {
+    local odd
+    odd="$(printf 'no\342\200\250te.txt')"
+    printf 'the plan of %s\n' "${SENTINEL}" | tee "${W}/notes" "${W}/notes:2" "${W}/a.txt" > "${W}/${odd}"
+    settle
+    look names "${W}/notes" "${W}/notes:2"
+    look names "${W}/a.txt" "${W}/${odd}"
+    [ "$(runs names)" -eq 2 ]
+    # asked for alone, each is scanned again
+    look names "${W}/notes:2"
+    look names "${W}/${odd}"
+    [ "$(runs names)" -eq 4 ] || { cat "${SCAN_LOG}.names"; return 1; }
+}
+
 @test "looked-files: content changed with the size and the modification time kept is scanned again" {
     printf 'nothing\n' > "${W}/a.txt"
     cp -p "${W}/a.txt" "${W}/times"
