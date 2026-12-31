@@ -956,11 +956,18 @@ def _size(path: Path) -> int:
         return 0
 
 
+#: What anon-scan.sh says below the lines it found. Without it the output is not known to be whole.
+BELOW_THE_HITS = "\n\nPersonal identifiers detected."
+
+
 def _all_placed(output: str, named: dict[str, Path]) -> bool:
-    """Whether every line of a scan's output is known to be of the file `_Judge._named_lines` takes it for. Where one
+    """Whether every line the word scan found is known to be of the file `_Judge._named_lines` takes it for. Where one
     is not (`notes:2` beside `notes`, a name that breaks a line), a file with a hit may stand there as one with none."""
-    return not any(":" in name for name in named) \
-        and all(area_after.named_by(line, named) is not None for line in output.splitlines())
+    if not output:
+        return True
+    lines, below, _ = output.rpartition(BELOW_THE_HITS)
+    return bool(below) and not any(":" in name for name in named) \
+        and all(area_after.named_by(line, named) is not None for line in lines.splitlines())
 
 
 class _Judge:
