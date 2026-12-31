@@ -1025,8 +1025,12 @@ found, 2 nothing could be looked through. Every way out asks it:
 Only lines that stand together are read as one text. A run of added lines ends where the file holds a line
 that was not added (an empty one too), and each run, each file and each commit is read apart, so a `curl`
 on one and the `-u` of another command further down are not one key. Lines only taken out between two added
-lines do not part them. A private key's rule has no limit of distance: its `BEGIN` line and its `END` line
-are still found as one, wherever the two stand in what is read.
+lines do not part them. A private key's rule has no limit of distance, but gitleaks reads its input a piece
+at a time: a `BEGIN` line and an `END` line in blocks apart are found as one only when both fall in one piece,
+which depends on where they lie in what is read.
+
+5,000 lines or more are looked through by up to four gitleaks at once. The input is cut only where the commit
+or the file changes, its order kept, and one gitleaks that fails means nothing was looked through (exit 2).
 
 Lines a trailing backslash joins are also read whole, as the new file holds them: a commit that puts a user or
 a token into a `curl` already there, and leaves its first line, is stopped. Such a key counts only when its
@@ -4199,28 +4203,33 @@ contract:
   names it on stderr with git's first line of the reason, so the one who
   pushes can tell a remote that was not asked (a token in the environment it
   refuses, for one) from a remote that holds none of what goes.
-  The question is put once per ref of a rewrite, and only for a rewrite (a
-  whole history sent again counts as one): `dest-known.py kin` writes, for each
-  commit of the range a remote of the boundary holds under another hash, the
-  lines the original adds and the paths it touches into a file, and every check of that ref reads the
-  file named in `GUARD_DEST_KIN` and asks nothing more. A push that only goes
-  further puts no question, so a clean one asks no remote; when a check refuses
-  one of its refs, the question is put then, and if a remote of the boundary
-  holds commits of the ref under another hash it is judged once more without
-  what they add (a history cut out and sent in pieces), with one line saying how
-  many commits, lines and paths that leaves out. The document scan leaves out
-  of such a commit a line the original adds too (only the lines the original
-  added, read in one `git log --no-walk` call), and the
-  `clean (...)` line says how many it left out. The deep word audit leaves out
-  the same: those lines, the commit's text and its author and committer, which
-  are the original's whatever the cut did to the tree, and a path the original
-  touches too. A line or a path the cut made new
-  is still compared and scanned. A `GUARD_DEST_KIN` that cannot be read leaves
-  out nothing and says so; a question that fails refuses the push.
+  The question is put once per ref, by `dest-known.py kin`, which writes, for
+  each commit of the range a remote of the boundary holds under another hash,
+  the lines the original adds and the paths it touches into a file; every
+  check of that ref reads the file named in `GUARD_DEST_KIN` and asks nothing
+  more. A rewrite (a whole history sent again counts as one) asks, and so does
+  a push that only goes further when a remote besides the destination is
+  declared in the boundary and checked against the same areas (a history cut
+  out and sent in pieces). With no such remote a push that only goes further
+  puts no question ahead, so a clean one asks no remote beyond what the
+  identity check asks; when a check refuses one of its refs, the question is
+  put then, and if a remote of the boundary holds commits of the ref under
+  another hash it is judged once more without what they add, with one line
+  saying how many commits, lines and paths that leaves out. The document scan
+  leaves out of such a commit a line the original adds too (only the lines the
+  original added, read in one `git log --no-walk` call), and the `clean (...)`
+  line says how many it left out. The deep word audit leaves out the same:
+  those lines, the commit's text and its author and committer, which are the
+  original's whatever the cut did to the tree, and a path the original touches
+  too. A line or a path the cut made new is still compared and scanned. A
+  `GUARD_DEST_KIN` that cannot be read leaves out nothing and says so. A
+  question that fails refuses a rewrite; ahead of a push that only goes
+  further it leaves every line judged.
   Only a destination GitHub answers is private has remotes of its boundary: a
   public one is outside every boundary whatever a `repo:` line says, and one
-  whose visibility is unknown is taken the same way, so nothing a private
-  remote holds is left out of a push to it, for the identity check either.
+  whose visibility is unknown is taken the same way, with one line on stderr
+  saying it could not be told, so nothing a private remote holds is left out
+  of a push to it, for the identity check either.
   Pinned in `tests/git-hooks/hooks.bats` (a check added without what the destination
   holds fails it) and `tests/scanners/corpus/corpus-scan.bats`.
   The scan runs while git holds the connection to the remote open, so a
@@ -4268,6 +4277,8 @@ contract:
   comment threads, repo description/topics/homepage, releases, and
   Actions run titles.
   The weekly audit runs it scoped to the week's activity.
+  10,000 lines or more are compared with the word list by up to four processes; a comparison that fails
+  counts as a hit.
   Findings that will not be rewritten (history, PR text) can be accepted as
   known: `scripts/weekly-audit.sh --accept <repo>...` records each
   repository as it stands in `~/.config/guard-dispatcher/known/<repo>.known`
@@ -4277,6 +4288,9 @@ contract:
   known when its line stood in the same file at the recorded commit, or the
   file is unchanged since; a record that names no commit scans the files whole
   (`anon-audit-deep.sh --known FILE` / `--record-known FILE`).
+  A run whose word scan did not read everything (a `perl` that failed, a tracked
+  file that could not be read) writes no record, `--next-known` or
+  `--record-known`: what it did not read stays to be read.
   A finding stays reported, week after week, until the operator decides to
   accept it: one no one has looked at is not taken as seen. With
   `ACCEPT_REPORTED=1` in `weekly-audit.conf`, each weekly run instead writes the
