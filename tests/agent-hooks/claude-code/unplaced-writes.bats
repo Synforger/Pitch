@@ -128,10 +128,64 @@ passed() { [ "${status}" -eq 0 ] && [ -z "${output}" ]; }
     CWD="${OTHER}" pass_each "D=${OWN}/sub; . ${OWN}/lib.sh; echo x > \"\$D/f\""
 }
 
+# `cd` that does not move the shell (an empty name, a folder that is not there) leaves the write where the call stands.
+@test "unplaced writes: a write after a cd to a folder not told is judged where the call stands too" {
+    local command
+    local -a lines=('cd "$X"; cp w.py f' 'cd "$X"; echo x > f' 'cd "$X"; rm -f f' 'cd nowhere; echo x > f' \
+        'cd "$(cat place)"; echo x > f' "bash -c 'cd \"\$X\"; echo x > f'")
+    for command in "${lines[@]}"; do
+        CWD="${OTHER}" refused_each "${command}"
+        pass_each "${command}"
+    done
+    CWD="${OTHER}" pass_each 'cd "$X"; echo x'
+}
+
 @test "unplaced writes: a session that read no area writes where it likes" {
     local command
     for command in 'cp memo.md "$X/f"' 'cd "$X" && cp memo.md f'; do
         CWD="${H}" run_line "${command}" fresh
         passed || { echo "refused: ${command}: ${output}"; return 1; }
     done
+}
+
+# A `sed` or `awk` script may write by itself (`w`, `print >`): the file it names is written by the call.
+@test "unplaced writes: a sed or awk script that writes is judged by the paths it may write" {
+    refused_each \
+        "sed 'w ${OTHER}/f' memo.md" \
+        "sed -n 's/a/b/w ${OTHER}/f' memo.md" \
+        "awk '{print > \"${OTHER}/f\"}' memo.md" \
+        "awk '{print (\$1 > \"a\"), \$2 > \"${OTHER}/f\"}' memo.md" \
+        "python3 -c 'import subprocess; subprocess.run([\"bash\", \"-c\", \"sed \\\"\$1\\\" memo.md\", \"_\", \"w ${OTHER}/f\"])'" \
+        "python3 -c 'import subprocess; subprocess.run([\"bash\", \"-c\", \"awk \\\"\$1\\\" memo.md\", \"_\", \"{print > \\\"${OTHER}/f\\\"}\"])'"
+    pass_each \
+        "sed 'w sub/f' memo.md" \
+        'sed -n p memo.md' \
+        "awk '\$1 > 5' memo.md" \
+        "awk '{print > \"sub/f\"}' memo.md" \
+        'N=1; sed -n "${N}p" memo.md' \
+        "python3 -c 'import subprocess; subprocess.run([\"bash\", \"-c\", \"sed \\\"\$1\\\" memo.md\", \"_\", \"p\"])'"
+    # from a folder the session may not write, a comparison or the text of a pattern is no file written
+    CWD="${OTHER}" pass_each \
+        "awk '\$1 > \"2026-12-01\" {print \$2}' ${OWN}/memo.md" \
+        "awk '{ if (\$3 > \"m\") n++ } END {print n}' ${OWN}/memo.md" \
+        "awk '{print (\$1 > \"a\"), \$2}' ${OWN}/memo.md" \
+        "sed -E '/\\w \\w+/{s/a/b/;d}' ${OWN}/memo.md" \
+        "sed '/how to w it/{p;q}' ${OWN}/memo.md"
+}
+
+# `mktemp` makes a file or a folder where its template, `-p` or TMPDIR says: a write there.
+@test "unplaced writes: what mktemp makes in another area is another area" {
+    # the passing lines first: a line that names another area leaves its mark on the session
+    printf '{"areas": ["client"], "tabs": {}}\n' > "${H}/state/s2.json"
+    run_line "mktemp -u ${OTHER}/x.XXXX" s2       # only a name is printed
+    passed || { echo "refused: mktemp -u: ${output}"; return 1; }
+    pass_each \
+        "d=\$(mktemp -d ${OWN}/sub/x.XXXX); echo x > \"\$d/f\"" \
+        'd=$(mktemp -d); echo x > "$d/f"' \
+        'f=$(mktemp); echo x > "$f"'
+    refused_each \
+        "mktemp -d ${OTHER}/x.XXXX" \
+        "d=\"\$(mktemp -d ${OTHER}/x.XXXX)\"; echo x > \"\$d/f\"" \
+        "f=\$(mktemp ${OTHER}/x.XXXX)" \
+        "d=\$(TMPDIR=${OTHER} mktemp -d)"
 }
