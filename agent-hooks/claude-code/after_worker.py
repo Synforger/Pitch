@@ -15,6 +15,7 @@ import signal
 import sys
 import time
 import traceback
+from collections.abc import Iterator
 from pathlib import Path
 from types import ModuleType
 
@@ -29,6 +30,10 @@ STEP_S = 0.1
 #: How long the sheets of one session, taken one after another, go ahead of an older sheet of another: half the
 #: ten seconds a send waits for its looks. The variable sets it for the tests.
 RUN_S = float(os.environ.get("GUARD_LOOK_RUN_S", "5"))
+#: How long the checks of the files of the waiting sheets of one session, run together before the first is looked
+#: at, have once the files are gathered: half the ten seconds a send waits. What they do not reach is checked by the
+#: look at its sheet. The variable sets it for the tests.
+AHEAD_S = float(os.environ.get("GUARD_LOOK_AHEAD_S", str(RUN_S)))
 #: How long one sheet's look goes on before it puts off the files it has not reached, and when its child is ended
 #: where one step does not come back.
 LOOK_LIMIT_S = float(os.environ.get("GUARD_LOOK_LIMIT_S", "50"))
@@ -62,29 +67,38 @@ def log(words: str) -> None:
         pass
 
 
-def look(sheet: dict, *, wide: bool, limit_s: float) -> int:
-    """Make the look a sheet asks for, with the variables its call ran with, and keep what it finds; how many files
-    it put off for the time. With `wide`, the walks and checks have the longer limits."""
+@contextlib.contextmanager
+def _as_called(sheet: dict, *, wide: bool) -> Iterator[None]:
+    """With the variables the call of the sheet ran with, and with `wide` the longer limits of the walks and checks."""
     before = dict(os.environ)
     # a variable the call ran without is not lent to it by the process that looks
     for name in after_queue.environment():
         if name not in sheet["env"]:
             del os.environ[name]
     os.environ.update(sheet["env"])
-    import handed
     try:
         if wide:
             for variable, module, name, seconds in WIDE:
                 if variable not in os.environ:
                     setattr(sys.modules[module], name, seconds)
-        refused, notes, put_off = handed.look(sheet, limit_s=limit_s)
-        after_found.keep(sheet["session"], refused, notes, sheet["env"])
-        after_found.commit()
-        return put_off
+        yield
     finally:
-        after_found.forget()
         os.environ.clear()
         os.environ.update(before)
+
+
+def look(sheet: dict, *, wide: bool, limit_s: float) -> int:
+    """Make the look a sheet asks for, with the variables its call ran with, and keep what it finds; how many files
+    it put off for the time. With `wide`, the walks and checks have the longer limits."""
+    import handed
+    with _as_called(sheet, wide=wide):
+        try:
+            refused, notes, put_off = handed.look(sheet, limit_s=limit_s)
+            after_found.keep(sheet["session"], refused, notes, sheet["env"])
+            after_found.commit()
+            return put_off
+        finally:
+            after_found.forget()
 
 
 def look_apart(sheet: dict, *, wide: bool, limit_s: float = LOOK_LIMIT_S, hard_s: float = LOOK_HARD_S) -> str:
@@ -118,17 +132,51 @@ def look_apart(sheet: dict, *, wide: bool, limit_s: float = LOOK_LIMIT_S, hard_s
         signal.setitimer(signal.ITIMER_REAL, hard_s)
         status = CUT_STATUS if look(sheet, wide=wide, limit_s=limit_s) else 0
         if back is not None:
-            os.close(back[0])
-            with os.fdopen(back[1], "wb") as out:
-                pickle.dump(hand_after.added, out)
+            _send_back(hand_after, back)
     except BaseException:  # noqa: BLE001 -- the child ends here whatever happened
         log(traceback.format_exc())
     finally:
         os._exit(status)
 
 
+def _send_back(hand_after: ModuleType, back: tuple[int, int]) -> None:
+    """Say from the child what it listed, asked and checked."""
+    os.close(back[0])
+    with os.fdopen(back[1], "wb") as out:
+        pickle.dump(hand_after.added, out)
+
+
+def _check_ahead(hand_after: ModuleType, sheets: list[dict]) -> None:
+    """Check together, in a child, the files of the waiting sheets of one session, and keep what it found for the
+    looks at them. Where no child can be forked, or the check breaks or runs over, each look checks for itself."""
+    sys.stdout.flush()
+    sys.stderr.flush()
+    back = os.pipe()
+    try:
+        child = os.fork()
+    except OSError as error:
+        log(f"cannot fork ({error}): each sheet is checked by itself")
+        for opened in back:
+            os.close(opened)
+        return
+    if child:
+        _take_back(hand_after, back)
+        os.waitpid(child, 0)
+        return
+    try:
+        signal.signal(signal.SIGALRM, signal.SIG_DFL)
+        signal.setitimer(signal.ITIMER_REAL, 4 * AHEAD_S)     # for a step that does not come back
+        with _as_called(sheets[0], wide=True):
+            hand_after.check_ahead(sheets, limit_s=AHEAD_S)
+        _send_back(hand_after, back)
+    except BaseException:  # noqa: BLE001 -- the child ends here whatever happened
+        log(traceback.format_exc())
+    finally:
+        os._exit(0)
+
+
 def _take_back(hand_after: ModuleType, back: tuple[int, int]) -> None:
-    """Keep what the child listed and asked; nothing of a child that ended before it had said it all."""
+    """Keep what the child listed, asked and checked; nothing of a child that ended before it had said it all."""
     os.close(back[1])
     with os.fdopen(back[0], "rb") as said, contextlib.suppress(EOFError, pickle.UnpicklingError):
         hand_after.reused.update(pickle.load(said))
@@ -220,14 +268,21 @@ def _of_session(session: str, key: int) -> tuple[list[str], str | None]:
 
 def _take_session(name: str, sheet: dict, opened: int, key: int, stamp: tuple[int, int]) -> None:
     """Look at a claimed sheet and, while the lock of its session is held, at the others of the session that wait,
-    one after another: what one lists and asks git serves the next. They go ahead of an older sheet of another
-    session for RUN_S. A look that does not get through ends the run, and what waits is taken one by one."""
+    one after another. What one look lists, asks git and checks serves the next; where the others go to places the
+    first does not, the files of all are checked together first. They go ahead of an older sheet of another session
+    for RUN_S. A look that does not get through ends the run, and what waits is taken one by one."""
     session, begun = sheet["session"], time.monotonic()
     hand_after = sys.modules.get("hand_after")
     later: list[str] | None = None
     try:
         if hand_after is not None:
             hand_after.reused = {}
+            others = (after_queue.read(after_queue.JOBS / waiting) for waiting in _of_session(session, key)[0])
+            # under the variables of one call, so only with the sheets of calls that ran with the same
+            together = [one for one in (sheet, *others)
+                        if one is not None and one.get("hand") is not None and one["env"] == sheet["env"]]
+            if len(together) > 1 and hand_after.comes_to_more(together):
+                _check_ahead(hand_after, together)
         while True:
             try:
                 ended = finish(name, sheet, wide=True)

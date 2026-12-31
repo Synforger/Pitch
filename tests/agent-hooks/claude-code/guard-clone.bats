@@ -229,6 +229,56 @@ refused_as_clone() { denied && [[ "${output}" == *"written only by the guard's o
     done
 }
 
+@test "guard clone: moving HOME or XDG_CONFIG_HOME for a git counts as a setting given for the call" {
+    local c
+    for c in "HOME=${H}/x git -C ${G} merge-tree develop HEAD" \
+             "XDG_CONFIG_HOME=${H}/x git -C ${G} merge-tree develop HEAD" \
+             "env HOME=${H}/x git -C ${WT} merge-tree develop feature" \
+             "export HOME=${H}/x; git -C ${G} merge-tree develop HEAD" \
+             "bash -c 'HOME=${H}/x git -C ${G} merge-tree develop HEAD'" \
+             "HOME=${H}/x bash -c 'git -C ${G} merge-tree develop HEAD'" \
+             "cd ${WT} && XDG_CONFIG_HOME=${H}/x git commit --allow-empty -m x" \
+             "env -u HOME git -C ${G} fetch origin"; do
+        bash_in "${H}" "${c}"
+        refused_as_clone || { echo "not refused as the clone's: ${c}: ${output}"; return 1; }
+    done
+    # a read passes; the folder git reads now, a subshell left behind and a spelled sentence move nothing
+    for c in "HOME=${H}/x git -C ${G} log -1" "XDG_CONFIG_HOME=${H}/x git -C ${WT} status" \
+             "HOME=${H} git -C ${G} merge-tree develop HEAD" "(export HOME=${H}/x); git -C ${G} merge-tree develop HEAD" \
+             "echo HOME=${H}/x; git -C ${G} merge-tree develop HEAD"; do
+        bash_in "${H}" "${c}"
+        passed || { echo "refused: ${c}: ${output}"; return 1; }
+    done
+}
+
+@test "guard clone: what mktemp makes below the clone or the transcripts is written there" {
+    local c T="${H}/.claude/projects/p"
+    mkdir -p "${T}"
+    # the template path, -p, --tmpdir= and a TMPDIR the line sets each say where the new place lies
+    for c in "d=\"\$(mktemp -d ${G}/x.XXXX)\"; > \"\$d/README.md\"" \
+             "f() { local d=\"\$(mktemp -d ${G}/x.XXXX)\"; echo x > \"\$d/README.md\"; }; f" \
+             "f=\$(mktemp ${G}/scripts/x.XXXX); echo x > \"\$f\"" \
+             "d=\$(mktemp -d -p ${G}); > \"\$d/README.md\"" \
+             "d=\$(mktemp -d --tmpdir=${G}); > \"\$d/README.md\"" \
+             "export TMPDIR=${G}; d=\$(mktemp -d); > \"\$d/README.md\""; do
+        for at in "${H}" "${G}"; do
+            bash_in "${at}" "${c}"
+            refused_as_clone || { echo "not refused as the clone's, from ${at}: ${c}: ${output}"; return 1; }
+        done
+    done
+    for c in "d=\$(mktemp -d ${T}/x.XXXX); echo x > \"\$d/a.jsonl\"" \
+             "d=\$(mktemp -d -p ${T}); echo x > \"\$d/a.jsonl\""; do
+        bash_in "${H}" "${c}"
+        denied || { echo "not refused: ${c}: ${output}"; return 1; }
+    done
+    for c in "d=\$(mktemp -d ${H}/repos/x.XXXX); > \"\$d/f\"" "d=\$(mktemp -d); > \"\$d/f\""; do
+        for at in "${H}" "${G}"; do
+            bash_in "${at}" "${c}"
+            passed || { echo "refused, from ${at}: ${c}: ${output}"; return 1; }
+        done
+    done
+}
+
 @test "guard clone: an archive of the clone goes to standard output or to a file outside it, not into it" {
     local c
     for c in "git -C ${G} archive HEAD | tar -x -C ${H}/repos" "git -C ${G} archive HEAD > ${H}/out.tar" \
