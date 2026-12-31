@@ -2747,12 +2747,66 @@ def archive_words(args: list[str], valued: frozenset[str]) -> list[tuple[str | N
     return found
 
 
+def _run_together(args: list[str], valued: frozenset[str],
+                  paired: frozenset[str]) -> tuple[list[tuple[str, str | None]], list[str]]:
+    """(the options with their values, the operands) of a call whose short options may be run together
+    (`zip -rP word a.zip dir`): a word is read letter by letter, two at once where they spell one option (`paired`),
+    up to an option that takes a value, which is the rest of the word (behind a `=`, if it opens with one: `-O=out.zip`)
+    or else the next one. `--` ends the options."""
+    options: list[tuple[str, str | None]] = []
+    operands, waiting, ended = [], None, False
+    for word in args:
+        if waiting is not None:
+            options.append((waiting, word))
+            waiting = None
+        elif ended or not word.startswith("-") or word == "-":
+            operands.append(word)
+        elif word == "--":
+            ended = True
+        elif word.startswith("--") or word in valued or word in paired:
+            name, equals, value = word.partition("=")
+            if word in valued:
+                waiting = name
+            else:
+                options.append((name, value if equals else None))
+        else:
+            at = 1
+            while at < len(word):
+                two = f"-{word[at:at + 2]}"
+                option = two if len(two) == 3 and (two in valued or two in paired) else f"-{word[at]}"
+                at += len(option) - 1
+                if option not in valued:
+                    options.append((option, None))
+                    continue
+                if at < len(word):
+                    options.append((option, word[at:].removeprefix("=")))
+                else:
+                    waiting = option
+                break
+    if waiting is not None:
+        options.append((waiting, None))
+    return options, operands
+
+
+def archive_beside(tool: str, args: list[str]) -> tuple[list[str], list[str]]:
+    """(what a call of an archive program writes besides the archive, the command lines it runs), from the values of
+    the options its row lists (`also_written`, `command_options`): zip's log file, the folder it builds the archive
+    in and the command it tests one with."""
+    also, commands = (registry.words_of(tool, "archive", key) for key in ("also_written", "command_options"))
+    if not also and not commands:
+        return [], []
+    options, _ = _run_together(args, registry.words_of(tool, "archive", "options_with_value"),
+                               registry.words_of(tool, "archive", "two_letter_options"))
+    return tuple([value for name, value in options if name in names and value] for names in (also, commands))
+
+
 def archive_use(tool: str, args: list[str]) -> ArchiveUse:
     """What a call of an archive program (the table's `archive` rows: tar, zip, unzip) does, told in this one place.
     tar's mode is a letter or a long option (`write_modes`: `-c`, `-r`, `-u`, `--create`, ...; `unpack_modes`:
     `-x`; `read_modes`: `-t`), and its archive and folder follow `-f` / `--file` and `-C` / `--directory`. zip has
-    no mode: it writes the archive it names first. unzip opens one into `-d`'s folder unless an option only lists
-    or tests it."""
+    no mode: it writes the archive it names first, but where it only shows its files, or tests an archive it names
+    alone with no option that writes it. unzip opens one into `-d`'s folder unless an option only lists or tests
+    it."""
     def listed(key: str) -> frozenset[str]:
         return registry.words_of(tool, "archive", key)
 
@@ -2768,12 +2822,14 @@ def archive_use(tool: str, args: list[str]) -> ArchiveUse:
         def given(options: frozenset[str]) -> bool:
             return any(a in options or any(option in options for option in options_in(a)) for a in args)
 
-        operands = _operands(args, listed("options_with_value"))
-        reading = given(reads) or len(operands) <= 1 and given(listed("test_options"))
-        mode = "read" if reading else default
-        # one an option names (`zip -O out.zip in.zip`) is written as the program's output options say
-        named = any(word.partition("=")[0] in registry.words_of(tool, "writes", "output_options") for word in args)
-        archive = operands[0] if mode == "write" and listed("archive_operand") and operands and not named else None
+        options, operands = _run_together(args, listed("options_with_value"), listed("two_letter_options"))
+        harmless = listed("test_options") | listed("test_companions")
+        tests = len(operands) <= 1 and given(listed("test_options")) and all(name in harmless for name, _ in options)
+        mode = "read" if given(reads) or tests else default
+        # one an option names (`zip -O out.zip in.zip`, `-qOout.zip`) is written, and the first operand is then read
+        redirects = registry.words_of(tool, "writes", "output_options")
+        named = [value for name, value in options if name in redirects and value]
+        archive = next(iter(named[-1:] or operands), None) if mode == "write" and listed("archive_operand") else None
         folder = next((args[at + 1] for at, word in enumerate(args[:-1]) if word in folder_options), None)
         folder = folder or next((word[2:] for word in args if re.fullmatch(r"-[A-Za-z].+", word) and word[:2] in folder_options), None)
         return ArchiveUse(mode, archive, folder if mode == "unpack" else None)
@@ -3267,9 +3323,12 @@ def _names_read(command: str, cwd: str, depth: int, *, deployed_code: bool, dist
                 written.extend((p, here) for p in paths if path_checks.is_file(Path(real(p, here)), untold=True))
             elif tool == "dd":
                 written.extend((a[3:], here) for a in args if a.startswith("of="))
-            written.extend((value, here) for value in [*output_options(tool, args), *downloaded(tool, args)])
+            beside, commands_run = archive_beside(tool, args)
+            written.extend((value, here) for value in [*output_options(tool, args), *downloaded(tool, args), *beside])
             for handed_text in code_options.code_words(tool, args):
                 run(tool, handed_text.text, here)
+            for command_line in commands_run:
+                run("sh", command_line, here)
             if stdin is not None:
                 run(tool, stdin, here)
             if depth < NESTED:

@@ -180,6 +180,10 @@ default_mode = "write"                                  # a program with no mode
 archive_operand = "first"                               # `zip`: the archive is the first operand
 read_options = ["-T"]                                   # options of such a program that only read the archive (`unzip -l`)
 test_options = ["-T"]                                   # options that test the archive: a read only where no file is named beside it (`zip -T`)
+test_companions = ["-q"]                                # the options that may stand beside such a test and write nothing; with any other it is no read
+two_letter_options = ["-db"]                            # options of two characters, told apart from two letters run together (`zip -db`)
+also_written = ["-lf"]                                  # options whose value such a program writes besides the archive (`zip -lf log`)
+command_options = ["-TT"]                               # options whose value is a command line it runs (`zip -TT cmd`)
 attached_value_options = ["-d"]                         # such a program's options whose value may follow in the same word (`unzip -dout`)
 options_with_value = ["-b"]                             # such a program's options that take the next word
 
