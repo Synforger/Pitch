@@ -25,7 +25,8 @@ Each changed file is held to four things:
 
 A file git has already at a remote (clean and pushed) is not this session's writing and is left out, and so is a
 file of another user that this one may not write, in a folder it may not write either (a log of the system): no
-call of the session put it there.
+call of the session put it there. So is the record Claude Code keeps of a session (`~/.claude*/projects`): the entry
+guard lets no call write one, and each grows with every step, so a look would read it whole again and again.
 Of a file the guard did not hand over by its own path (one below a folder it handed over is none), whose it is goes by when it changed and where the
 calls then running were: only in another session's call at that place, it is theirs and left out; in one of
 theirs there and in one of this session's, it cannot be told, so it is told with a word that says so and not
@@ -73,6 +74,7 @@ import guard_places  # noqa: E402
 import hand_writes  # noqa: E402
 import left_outside  # noqa: E402
 import monitor_calls  # noqa: E402
+import records as conversation_records  # noqa: E402
 from path_forms import compared_names, holds, holds_below, resolved  # noqa: E402
 
 HERE = Path(__file__).resolve().parent
@@ -255,9 +257,11 @@ def _all_over(folders: set[Path]) -> set[Path]:
 
 
 def _no_call_wrote(path: Path, stat: os.stat_result) -> bool:
-    """Whether no call of the session can have put the file there: it is another user's, and this one may write
-    neither it nor the folder it is in. A call has no `sudo`; in a folder it may write, it can have put such a file
-    all the same (one a container wrote through a mount, one moved there)."""
+    """Whether no call of the session can have put the file there: it is a record Claude Code keeps of a session, or it
+    is another user's, and this one may write neither it nor the folder it is in. A call has no `sudo`; in a folder it
+    may write, it can have put such a file all the same (one a container wrote through a mount, one moved there)."""
+    if conversation_records.is_own_record(path, {Path.home(), resolved(Path.home())}):
+        return True
     return stat.st_uid != os.geteuid() and not os.access(path, os.W_OK) and not os.access(path.parent, os.W_OK)
 
 
@@ -952,6 +956,20 @@ def _size(path: Path) -> int:
         return 0
 
 
+#: What anon-scan.sh says below the lines it found. Without it the output is not known to be whole.
+BELOW_THE_HITS = "\n\nPersonal identifiers detected."
+
+
+def _all_placed(output: str, unread: str, named: dict[str, Path]) -> bool:
+    """Whether every line the word scan found is known to be of the file `_Judge._named_lines` takes it for. Where one
+    is not (`notes:2` beside `notes`, a name that breaks a line), a file with a hit may stand there as one with none.
+    So may one the scan could not read, which it says in `unread`."""
+    lines, below, _ = f"\n{output}".rpartition(BELOW_THE_HITS)
+    return bool(below) and not any(":" in name for name in named) \
+        and all(area_after.named_by(line, named) is not None
+                for line in (*lines[1:].splitlines(), *unread.splitlines()))
+
+
 class _Judge:
     """What the four checks say of files, for a session with these marks."""
 
@@ -1170,7 +1188,8 @@ class _Judge:
                 if "not a file" not in r.stderr and (r.returncode == 0 or r.returncode == 1 and (hits or unread)):
                     # nor a zip a word is in: the scan names it `<file>!<member>`, which is not nothing found
                     looked.save({path: hits.get(path) for path in batch
-                                 if path not in unread and f"{path}!" not in r.stdout})
+                                 if path not in unread and f"{path}!" not in r.stdout
+                                 and (r.returncode == 0 or path in hits or _all_placed(r.stdout, r.stderr, named))})
                 nothing = r.returncode == 2 and area_after.NOTHING_SCANNED in r.stderr
                 if r.returncode == 2 and not nothing:
                     self.unchecked.add("the words of files changed here")
