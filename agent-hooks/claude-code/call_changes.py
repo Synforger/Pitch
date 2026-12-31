@@ -27,6 +27,7 @@ file is told by the next call that looks. The calls are those of call_records.py
 
 from __future__ import annotations
 
+import functools
 import os
 import sys
 import time
@@ -128,9 +129,10 @@ def call_started(event: dict) -> float:
     return time.time() - (duration_ms / 1000 if isinstance(duration_ms, (int, float)) else UNTIMED_CALL_S) - SLACK_S
 
 
-def call_began(event: dict, session: str, *, check: str) -> float:
+def call_began(event: dict, session: str, *, check: str, keeps: list[Callable[[], None]] | None = None) -> float:
     """When this call began, or the session's last call that `check` (`handed`, `area`) looked after
-    ended if that is earlier; that check's last call is then taken to end now."""
+    ended if that is earlier; that check's last call is then taken to end now. With `keeps`, that is not
+    written down here: what writes it is added to the list, for a check that may fail before it is through."""
     now = time.time()
     began = call_started(event)
     stamp = STATE / f"{session}.{check}"
@@ -138,12 +140,20 @@ def call_began(event: dict, session: str, *, check: str) -> float:
         began = min(began, float(stamp.read_text()) - SLACK_S)
     except (OSError, ValueError):
         pass
+    keep = functools.partial(_keep_stamp, stamp, now)
+    if keeps is None:
+        keep()
+    else:
+        keeps.append(keep)
+    return began
+
+
+def _keep_stamp(stamp: Path, ended: float) -> None:
     try:
         stamp.parent.mkdir(parents=True, exist_ok=True)
-        stamp.write_text(f"{now}\n")
+        stamp.write_text(f"{ended}\n")
     except OSError:
         pass
-    return began
 
 
 def _changed(stat: os.stat_result, since: float, arrived_since: float | None, ahead: float, stamp: Stamp,

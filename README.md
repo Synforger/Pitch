@@ -3233,7 +3233,12 @@ passes, or once the reply that tells of it is written. A check that stops before
 that (an error, the hook's time limit) leaves the files it had taken up, and they
 are looked at again after the next call. A file two checks in a row stopped at is
 told once as one that could not be checked, and is looked at again when it
-changes.
+changes. A check cut off after it found something in a file counts one such stop
+at it, so that a file is not judged again and again without being told. The
+reply that tells a file could not be checked leaves out the look at what the call
+wrote into area folders, which may be what cuts the check off. When that look
+fails, what was found in the files handed to people is told all the same, with a
+line naming the look that failed, and the next call looks from the same time.
 
 A line may name a folder of one name wherever it stands (`file:~/org/*handout/*`). The
 tree around such folders is not walked after each call: the folders are kept in a list

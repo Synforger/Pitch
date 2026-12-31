@@ -23,7 +23,8 @@ is judged once, by the first session to see it (`<marks folder>/handed/`), so an
 is not reported twice.
 
 A change is recorded as judged once nothing is left to say of it: at once when the file passes, and after
-the reply is written when there is something to tell. A check that stops before that (an error, the hook's
+the reply is written when there is something to tell. A look that fails is named in the reply, what the others
+found is told with it, and it begins again where it did. A check that stops before that (an error, the hook's
 time limit) leaves the files it had taken up in a log of its own (`<marks folder>/handed/taken/`, locked
 while the check runs), and the next check looks at them again, however long ago they changed. A file at
 which STOPPED_CHECKS checks in a row stopped is told once as one that could not be checked, and recorded.
@@ -391,10 +392,15 @@ def text_refusal(name: str, text: str) -> str | None:
 
 
 def handed_reasons(event: dict, began: Callable[[], float], notes: list[str],
-                   settled: list[Callable[[], None]]) -> list[str]:
+                   settled: list[Callable[[], None]], unchecked: list[str]) -> list[str]:
     """Why each file left for the operator that changed during the call may not be handed on, and each one a
     stopped check left. What is to be said of the files that pass is added to `notes`, and to `settled` what
-    keeps the files told of as judged, for the caller to run once the reply is written."""
+    keeps the files told of as judged, for the caller to run once the reply is written. The destinations of the
+    files told as ones that could not be checked are added to `unchecked`.
+
+    A file there is something to say of stays among those being judged, in this check's log, until that reply is
+    written: a check cut off after it counts one stop at it. While another file is judged it does not, so that
+    the file that stops a check is the one counted."""
     judged = load(SEND_SCAN, "send_scan")
     if not (patterns := judged.file_patterns()):
         return []
@@ -450,11 +456,11 @@ def handed_reasons(event: dict, began: Callable[[], float], notes: list[str],
     gate = None
     found = []
     told: list[tuple[Path, int]] = []       # recorded once the reply is written
+    telling: list[str] = []                 # the paths of the files there is something to say of
     packed: list[str] = []
-    given_up: list[str] = []
     for path, name, copies, changed_ns, stops in todo:
         if stops >= STOPPED_CHECKS:
-            given_up.append(name)
+            unchecked.append(name)
             told.append((path, changed_ns))
             continue
         # a file left outside where it belongs is not handed on, whatever it holds
@@ -465,6 +471,7 @@ def handed_reasons(event: dict, began: Callable[[], float], notes: list[str],
                 found.append(f"not sent to {name}: it was left outside the folder it belongs to; "
                              f"{left_outside.remedy(listed)}")
                 told.append((outside, changed_ns))
+                telling.append(str(path))
             continue
         if copies and cleared_files.matches(path):
             remember(path, changed_ns)
@@ -483,20 +490,22 @@ def handed_reasons(event: dict, began: Callable[[], float], notes: list[str],
             continue
         if why:
             found.append(why)
+            telling.append(str(path))
         if in_gate:
             packed.append(str(path))        # what the gate holds is judged once every file is read
         if why or in_gate:
             told.append((path, changed_ns))
         else:
             remember(path, changed_ns)
-    write_log(log, [])
+    write_log(log, telling)
     if held or still:
         keep_held(held, still)
     if gate is not None:
         write_log(log, packed)
         with gate:
             held_back = gate.judge()
-        write_log(log, [])
+        telling += packed if held_back else []
+        write_log(log, telling)
         found += held_back
         passed = [name for name in gate.looked if not any(name in why for why in found)]
         if passed:
@@ -504,14 +513,19 @@ def handed_reasons(event: dict, began: Callable[[], float], notes: list[str],
             notes.append(f"handed: inside {passed[0]}{more}, only names and part numbers were looked for in "
                          f"what is no document")
     found += [f"{name} could not be checked: the check of it stopped {STOPPED_CHECKS} times before it was through; "
-              f"it is not looked at again until it changes" for name in given_up[:handed_gate.SHOWN_FILES]]
-    if len(given_up) > handed_gate.SHOWN_FILES:
-        found.append(f"and {len(given_up) - handed_gate.SHOWN_FILES} more files could not be checked")
+              f"it is not looked at again until it changes" for name in unchecked[:handed_gate.SHOWN_FILES]]
+    if len(unchecked) > handed_gate.SHOWN_FILES:
+        found.append(f"and {len(unchecked) - handed_gate.SHOWN_FILES} more files could not be checked")
     settled.append(functools.partial(settle, told, log))
     if not found:
         return []
     return ["handed: a file left for the operator to hand to people carries what may not reach them. "
             "It stays where it is until it is rewritten or removed:\n" + "\n".join(f"  {why}" for why in found)]
+
+
+def failed(what: str, error: Exception) -> str:
+    """What is said in place of a look that failed."""
+    return f"handed: the look at {what} failed ({type(error).__name__}), so it is not known to be clean"
 
 
 def main() -> int:
@@ -520,21 +534,38 @@ def main() -> int:
         return 0
     session = event.get("session_id") or "unknown"
     # when the call began is read (and that check's stamp moved) only by a check that has files to look at
-    handed_began = functools.cache(lambda: call_changes.call_began(event, session, check="handed"))
-    area_began = functools.cache(lambda: call_changes.call_began(event, session, check="area"))
+    # written down only for a look that got through: one that failed begins again where it did
+    handed_keeps: list[Callable[[], None]] = []
+    area_keeps: list[Callable[[], None]] = []
+    handed_began = functools.cache(lambda: call_changes.call_began(event, session, check="handed", keeps=handed_keeps))
+    area_began = functools.cache(lambda: call_changes.call_began(event, session, check="area", keeps=area_keeps))
     # the search's result first: its marks are kept even if looking at the files fails
     passed: list[str] = []
     settled: list[Callable[[], None]] = []
     reasons = narrowed_after.reasons(event, session)
     reasons += settings_watch.reasons(event, session)   # whatever the session read and the settings say
     reasons += gate_after.reasons(event, session)
+    unchecked: list[str] = []
+    refused, notes = [], []
     if hand_after.active():
         # looked at first: what it lists as left outside, handed_reasons does not hand on
         refused, notes = hand_after.reasons(event, session)
-        reasons += handed_reasons(event, handed_began, passed, settled)
+        try:
+            reasons += handed_reasons(event, handed_began, passed, settled, unchecked)
+            settled += handed_keeps
+        except Exception as error:  # noqa: BLE001 -- what the look before found is still told
+            reasons.append(failed("the files left for the operator (handed)", error))
     else:
-        reasons += handed_reasons(event, handed_began, passed, settled)
-        refused, notes = area_after.reasons(event, session, area_began)
+        reasons += handed_reasons(event, handed_began, passed, settled, unchecked)
+        settled += handed_keeps
+        # a file the checks of it stopped at too often is told now: a look that is cut off every time would
+        # keep even that from being said
+        if not unchecked:
+            try:
+                refused, notes = area_after.reasons(event, session, area_began)
+                settled += area_keeps
+            except Exception as error:  # noqa: BLE001 -- what the looks before found is still told
+                refused = [failed("the files this call wrote into area folders (area_after)", error)]
     reasons += refused
     notes = passed + notes
     if reasons:

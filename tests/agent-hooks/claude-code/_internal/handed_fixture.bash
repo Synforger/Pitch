@@ -101,14 +101,15 @@ app() {
     printf '<plist/>\n' > "$1/Contents/Info.plist"
     program "$1/Contents/MacOS/app" "$2"
 }
-# stopped <handed|gate> <function> <text> — run the after-call check of a Bash call, killed as a time limit kills it
-# at the first call of <function> (of handed.py, or of its gate) with <text> among what it is handed.
+# stopped <handed|gate|area> <function> <text> — run the after-call check of a Bash call, killed as a time limit
+# kills it at the first call of <function> (of handed.py, of its gate, or of area_after.py) with <text> among what
+# it is handed.
 stopped() {
     keep_start s1
     run python3 -c 'import os, signal, sys
 sys.path.insert(0, sys.argv[1])
 import handed, handed_gate
-owner = {"handed": handed, "gate": handed_gate.HandedGate}[sys.argv[2]]
+owner = {"handed": handed, "gate": handed_gate.HandedGate, "area": handed.area_after}[sys.argv[2]]
 real = getattr(owner, sys.argv[3])
 def cut(*given):
     if any(sys.argv[4] in str(one) for one in given):
@@ -116,6 +117,25 @@ def cut(*given):
     return real(*given)
 setattr(owner, sys.argv[3], cut)
 sys.exit(handed.main())' "${GUARD_ROOT}/agent-hooks/claude-code" "$1" "$2" "$3" <<< "$(ran s1 1000 make)"
+}
+# failing <area|handed> — run the after-call check of a Bash call in which the look into area folders, or the look at
+# the files left for the operator, begins and then fails. With `handed`, local writes are looked at after the call
+# (`tell`) and that look, which goes first, has something of its own to say.
+failing() {
+    keep_start s1
+    run python3 -c 'import sys
+sys.path.insert(0, sys.argv[1])
+import handed
+def fails(began):
+    began()
+    raise RuntimeError("made to fail")
+if sys.argv[2] == "area":
+    handed.area_after.reasons = lambda event, session, began: fails(began)
+else:
+    handed.hand_after.active = lambda: True
+    handed.hand_after.reasons = lambda event, session: (["hand-after: a file made up for this test"], [])
+    handed.handed_reasons = lambda event, began, *rest: fails(began)
+sys.exit(handed.main())' "${GUARD_ROOT}/agent-hooks/claude-code" "$1" <<< "$(ran s1 1000 make)"
 }
 # nested_zip <path> <depth> <text> — a zip that holds <text> in a file <depth> zips deep.
 nested_zip() {

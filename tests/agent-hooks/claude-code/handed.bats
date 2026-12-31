@@ -734,3 +734,41 @@ later() { GUARD_CALL_SLACK_S=0 after 3000; }
     after
     passed
 }
+
+@test "handed: when the look into area folders fails, what was found is told with the look that failed, which begins again where it did" {
+    printf 'naming %s\n' "${SENTINEL}" > "${H}/out/page.md"
+    failing area
+    reported
+    [[ "${output}" == *"file:~/out/page.md (in company)"* && "${output}" == *"(area_after) failed (RuntimeError)"* ]]
+    [ ! -e "${AREA_GUARD_STATE}/s1.area" ]
+    after
+    passed
+    failing area
+    reported
+    [[ "${output}" == *"(area_after) failed"* && "${output}" != *"page.md"* ]]
+}
+
+@test "handed: a check cut off after it found a file counts that file as stopped, and then tells it without the look into area folders" {
+    printf 'naming %s\n' "${SENTINEL}" > "${H}/out/page.md"
+    stopped area reasons ""
+    [ "${status}" -eq 137 ]
+    stopped area reasons ""
+    [ "${status}" -eq 137 ]
+    stopped area reasons ""
+    reported
+    [[ "${output}" == *"file:~/out/page.md could not be checked"* ]]
+    [ ! -e "${AREA_GUARD_STATE}/s1.area" ]
+    after
+    passed
+}
+
+@test "handed: with local writes looked at after the call, a failing look at the handed files leaves what the other look found told" {
+    printf 'naming %s\n' "${SENTINEL}" > "${H}/out/page.md"
+    failing handed
+    reported
+    [[ "${output}" == *"a file made up for this test"* && "${output}" == *"(handed) failed (RuntimeError)"* ]]
+    [ ! -e "${AREA_GUARD_STATE}/s1.handed" ]
+    after
+    reported
+    [[ "${output}" == *"file:~/out/page.md (in company)"* ]]
+}
