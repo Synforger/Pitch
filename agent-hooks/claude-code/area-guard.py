@@ -950,21 +950,23 @@ def repo_root(path: Path) -> Path | None:
 FRESH_SETTING = later_pattern(r"""(?:^|(?<=[;&|\n]))\s*(?:export\s+|local\s+)?([A-Za-z_][A-Za-z0-9_]*)=(["']?)(?:\$\(\s*(mktemp\b[^()`$"';&|]*)\)|\$\{?([A-Za-z_][A-Za-z0-9_]*)\}?)([^\s"';&|$`]*)\2(?=[\s;&|]|$)""")
 #: The `$(mktemp ...)` a setting may hold: one word to the reader of statements, quoted or not.
 MKTEMP_CALL = later_pattern(r"""\$\(\s*mktemp\b[^()`$"';&|]*\)""")
-#: `env -u NAME` with the name written out takes that variable alone away (HOME written there counts as any HOME).
-ENV_NAMED_UNSETS = later_pattern(r"""(\benv\b)(?:[ \t]+-u[ \t]+[A-Za-z_]\w*(?![\w$"'{]))+""")
+#: An `env` and the words handed to it, up to what ends the command.
+ENV_CALL = later_pattern(r"(?<![\w.$-])env(?![\w.-])([^;&|\n()`]*)")
+#: What may stand between where a command starts and its program: `builtin`, `command` and `time` with
+#: their options, then `NAME=value` words.
+BEFORE_PROGRAM = r"(?:(?:builtin|command|time)\s+(?:-\S*\s+)*)*(?:[A-Za-z_]\w*=\S*\s+)*"
 #: A command that runs what it reads, or starts a program with a home of its own choosing: after one
 #: of these anywhere in the command, HOME may be back on the real home without the word HOME written.
 HOME_RESETS = later_pattern(
-    r"(?:^|[;&|\n(){`!]|\b(?:then|do|else|elif|time)\b)\s*"
-    r"(?:\.|source|eval|sudo|su|doas|runuser|login|exec\s+-[a-z]*c)(?=\s|$)"
-    r"|\benv\b(?:\s+(?:-[a-zA-Z]*[iu]|-|--ignore-environment|--unset)(?=[\s=]|$))", re.M)
+    r"(?:^|[;&|\n(){`!]|-c\s+[\"']|\b(?:then|do|else|elif|time|while|until|if)\b)\s*" + BEFORE_PROGRAM
+    + r"(?:\.|source|eval|sudo|su|doas|runuser|login|exec\s+-[a-z]*c)(?=\s|$)", re.M)
 #: A name built from a variable where a builtin sets one: `export "${a}${b}=…"`, `read "$v"`. The builtin
 #: stands where a command starts (after `;`, `&`, `|`, a newline, a bracket, a keyword, or the quote of a
 #: `bash -c` payload, and after `builtin`, `command` or `time` with their options, and `NAME=value` words), not in a sentence a quoted
 #: word says (`"the session read is the cache read" ... "$v"`).
 BUILT_NAME = later_pattern(
     r"(?:^|[;&|\n(){`!\"']|\b(?:then|do|else|elif|time|while|until|if)\b)\s*"
-    r"(?:(?:builtin|command|time)\s+(?:-\S*\s+)*)*(?:[A-Za-z_]\w*=\S*\s+)*"
+    + BEFORE_PROGRAM +
     r"(?:export|declare|typeset|readonly|local|read|printf\s+-v|mapfile|readarray)\b[^;&|\n]*?\s[\"']?[$`]", re.M)
 
 
@@ -1002,19 +1004,52 @@ def _fresh_homes(command: str, settings: list[re.Match]) -> list[str] | None:
     if not settings:
         return None
     code = _without_comments(command)
-    if HOME_RESETS.search(ENV_NAMED_UNSETS.sub(r"\1", code)) or BUILT_NAME.search(code):
+    plain = re.sub(r"[\\'\"]", "", code)
+    if HOME_RESETS.search(code) or BUILT_NAME.search(code) or _env_may_reset_home(plain):
         return None
     names = ["HOME"]        # HOME and the variables its folders are read through
     folders = [_set_folder(command, setting, names) for setting in settings]
     if None in folders:
         return None
-    plain = re.sub(r"[\\'\"]", "", code)
     standing = _standing_names(code)
     for name in set(names):
         written = len(re.findall(rf"(?<![$\w{{]){re.escape(name)}\b", plain))
         if written != standing[name] or written != (len(settings) if name == "HOME" else 1):
             return None
     return folders
+
+
+def _env_may_reset_home(plain: str) -> bool:
+    """Whether an `env` of `plain` (quotes and backslashes taken away) may run its command with another
+    HOME: it clears the environment (`-i`, `-`), splits a string into more options (`-S`), or takes away
+    HOME or a name the line does not write out (`-u`, `-uNAME`, `--unset`)."""
+    for found in ENV_CALL.finditer(plain):
+        words = iter(found.group(1).split())
+        for word in words:
+            if word in ("-", "--ignore-environment") or word.startswith("--split-string"):
+                return True
+            if word.startswith("--unset"):
+                name = word.partition("=")[2] or next(words, "")
+            elif word.startswith("--"):
+                if word == "--chdir":
+                    next(words, "")
+                continue
+            elif word.startswith("-"):
+                taking = next((at for at in range(1, len(word)) if word[at] in "uCP"), len(word))
+                if "i" in word[1:taking] or "S" in word[1:taking]:
+                    return True
+                if taking == len(word):
+                    continue
+                name = word[taking + 1:] or next(words, "")
+                if word[taking] != "u":
+                    continue
+            elif "=" in word:
+                continue
+            else:
+                break
+            if name == "HOME" or not (name.isascii() and name.isidentifier()):
+                return True
+    return False
 
 
 def _set_folder(command: str, setting: re.Match, names: list[str]) -> str | None:
