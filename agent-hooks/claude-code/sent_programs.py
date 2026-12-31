@@ -3,7 +3,8 @@
 Two spellings hide which program runs: a variable in the program's place (`PY=python3; $PY send.py`), and a
 folder put in front of PATH (`PATH=$PWD/bin:$PATH cat notes.md` runs `bin/cat`). Where the line settles either
 one, the command is given the program it runs. Only what is sent is read this way: what a command writes on
-this machine is read from the line as it stands.
+this machine is read from the line as it stands. A shell handed `<( ... )` as its script is read here as the
+pipe that runs the same code too (calls.substituted_scripts).
 """
 
 from __future__ import annotations
@@ -13,6 +14,7 @@ import re
 
 import destination_words
 import given_variables
+from calls.substituted_scripts import with_scripts_piped
 from shell_commands import Command, Input, simple_commands
 
 #: A word that is one variable and nothing else.
@@ -25,7 +27,7 @@ def commands_of(command: str, cwd: str, fed: Input | None = None) -> list[Comman
     """simple_commands of the line, each followed by the command a variable in its program's place stands for.
     What is typed is always kept: a resolved command is one more to read. Raises ValueError as simple_commands
     does."""
-    commands = simple_commands(command, fed=fed)
+    commands = simple_commands(with_scripts_piped(command), fed=fed)
     if "$" not in command:
         return commands
     values = destination_words.known_values(command)

@@ -300,6 +300,26 @@ owners() { printf '%s\n' "$@" > "${GUARD_CONFIG_DIR}/guard-owners.txt"; }
     done
 }
 
+@test "approval: guard.scope corpus handed to a shell of the line passes where the typed one does" {
+    export AGENT_PLATFORM_ROOT="${H}/platform"
+    local tier="${AGENT_PLATFORM_ROOT}/agents/agent-a/projects/tier-a" set="git config guard.scope corpus" command
+    mkdir -p "${tier}"
+    git init -q "${tier}"
+    said "set the tier up"
+    for command in "bash -c '${set}'" "sh -c '${set}'" "eval '${set}'" "bash -c \"bash -c '${set}'\""; do
+        bash_in "${tier}" "${command}"
+        passed || { echo "refused: ${command}: ${output}"; return 1; }
+    done
+    for command in "cd ${COMPANY_REPO} && bash -c '${set}'" "bash -c 'cd ${COMPANY_REPO} && ${set}'" \
+                   "GIT_DIR=${COMPANY_REPO}/.git bash -c '${set}'" "env -C ${COMPANY_REPO} bash -c '${set}'" \
+                   "find ${COMPANY_REPO} -execdir sh -c '${set}' \\;" "ssh host '${set}'"; do
+        bash_in "${tier}" "${command}"
+        denied || { echo "passed: ${command}"; return 1; }
+    done
+    bash_in "${COMPANY_REPO}" "bash -c '${set}'"
+    denied
+}
+
 @test "approval: guard.scope corpus only lowers no stricter scope a repository in an agent's folder holds" {
     export AGENT_PLATFORM_ROOT="${H}/platform"
     local tier="${AGENT_PLATFORM_ROOT}/agents/agent-a/projects/tier-a"
@@ -380,6 +400,22 @@ print(why or f"ordered:{found.session}")
     [[ "${output}" == *"not the last the operator typed"* ]]
     in_sender said "どうしよう"
     relayed_with "どうしよう"
+    order_check "hello"
+    [[ "${output}" == *"do not order the send"* ]]
+}
+
+@test "approval: words written on a row's screen take back an order another tab relayed, in either tab" {
+    local row="[Deck の行の画面から personal#123]"
+    sender_tab
+    in_sender said "tell them"
+    in_sender replied "$(printf '```send\ntool: slack_send_message\nchannel_id: C1\nmessage:\nhello\n```\n')"
+    in_sender said "送信して"
+    relayed_with "送信して"
+    queued "$(printf 'やっぱり送るな\n%s' "${row}")"
+    order_check "hello"
+    [[ "${output}" == *"takes back the order"* ]]
+    in_sender said "$(printf '送信して\n%s' "${row}")"
+    relayed_with "$(printf '送信して\n%s' "${row}")"
     order_check "hello"
     [[ "${output}" == *"do not order the send"* ]]
 }

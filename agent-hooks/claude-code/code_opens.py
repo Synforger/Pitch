@@ -13,8 +13,13 @@ from __future__ import annotations
 import ast
 import os
 import re
+import sys
 from collections.abc import Callable
+from pathlib import Path
 from typing import NamedTuple, TypeVar
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "_common"))
+from later import later_pattern  # noqa: E402
 
 #: The calls whose first argument names a file they open.
 OPENERS = frozenset({"open", "io.open", "codecs.open", "gzip.open", "bz2.open", "lzma.open", "tarfile.open",
@@ -28,7 +33,7 @@ SAME_PATH = frozenset({"str", "os.fspath", "os.path.abspath", "os.path.realpath"
 #: Methods that give back the path they are asked on.
 SAME_METHODS = frozenset({"expanduser", "resolve", "absolute"})
 #: How another language reads a whole file.
-OTHER_READS = re.compile(r"readFileSync|readFile\s*\(|createReadStream|File\.(?:read|open|binread)|file_get_contents")
+OTHER_READS = later_pattern(r"readFileSync|readFile\s*\(|createReadStream|File\.(?:read|open|binread)|file_get_contents")
 T = TypeVar("T")
 QUOTED = re.compile(r"""(['"])((?:(?!\1)[^\n\\]){1,400})\1""")
 
