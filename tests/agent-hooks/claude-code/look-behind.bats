@@ -353,7 +353,101 @@ left_text() {
         [[ "${output}" != *"still being looked at"* ]] || { echo "held: ${command}"; return 1; }
     done
     for command in "git add a.md && git commit -qm x" "git commit -qm x && git push" \
-        "git commit -qm x; tabs send AP other.md"; do
+        "git commit -qm x; tabs send AP a.md"; do
+        GUARD_LOOK_WAIT_S=0 GUARD_LOOK_BEFORE_S=0.01 about_to "${command}" "${PUBLIC}"
+        denied "still being looked at" || { echo "went: ${command} -> ${output}"; return 1; }
+    done
+}
+
+@test "look-behind: a commit or a send that carries no file of twenty waiting looks waits for none of them" {
+    printf 'a note\n' > "${PUBLIC}/clean.md"
+    sleep 1.1
+    hold s1
+    local number command written first
+    began
+    printf 'text\n' > "${OUT}/u.md"
+    expects toolu_1 "[[\"${OUT}/u.md\", false]]" ""
+    after toolu_1
+    first="$(sheets)"
+    # nineteen more of the same sheet: making each by its own call takes longer than a test is given
+    for number in $(seq 19); do cp -p "${first}" "${first}-${number}"; done
+    written="$(printf "cat > r.md <<'END'\nall done for \$HOME\nEND\ntabs report done r.md")"
+    local waiting
+    waiting="$(sheets | wc -l)"
+    [ "${waiting}" -ge 19 ]
+    for command in "git commit -qm x" "tabs deck log 5 --what 'all done'" "tabs deck done 5" \
+        "tabs deck set 5 --conclusion @clean.md" "tabs send AP clean.md" "tabs new child clean.md" \
+        "cd ${PUBLIC} && tabs report done clean.md 2>&1 | tail -1" "${written}"; do
+        GUARD_LOOK_WAIT_S=0 GUARD_LOOK_BEFORE_S=0.01 about_to "${command}" "${PUBLIC}"
+        [[ "${output}" != *"still being looked at"* ]] || { echo "held: ${command}"; return 1; }
+    done
+    # none of them was made here: what the calls passed by still waits
+    [ "$(sheets | wc -l)" -ge "${waiting}" ]
+}
+
+@test "look-behind: ... and a send waits where it carries a file a look may list, or its words may not tell which" {
+    read_in "${ACME}/received/notes.md"
+    printf 'note\n' > "${PUBLIC}/other.md"
+    printf 'note\n' > "${PUBLIC}/r.md"
+    mkdir "${PUBLIC}/sub"
+    sleep 1.1
+    hold s1
+    left_text a.md
+    left_text "my notes.md"
+    local command
+    for command in "tabs send AP a.md" "tabs report done a.md" "tabs new child a.md" \
+        "tabs deck set 5 --conclusion @a.md" "tabs deck log 5 --what '@my notes.md'" \
+        'tabs deck log 5 --what "$(cat a.md)"'; do
+        GUARD_LOOK_WAIT_S=0 GUARD_LOOK_BEFORE_S=0.01 about_to "${command}" "${PUBLIC}"
+        denied "still being looked at" || { echo "went: ${command} -> ${output}"; return 1; }
+    done
+}
+
+@test "look-behind: ... and where the shell fills a name in, or what is named is not the file sent" {
+    read_in "${ACME}/received/notes.md"
+    printf 'note\n' > "${PUBLIC}/other.md"
+    mkdir "${PUBLIC}/sub"
+    sleep 1.1
+    hold s1
+    left_text a.md
+    local command
+    for command in 'tabs send AP "$F"' 'D=.; tabs send AP $D/a.md' \
+        "tabs send AP *.md" "tabs send AP {a,other}.md" "tabs send AP ~+/a.md" "tabs send AP 'hello'" \
+        "tabs report done absent.md" "tabs send AP sub" "grep -r note . | tabs deck log 5 --what -" \
+        "tabs ask AP other.md" "tabs deck done 5 && git push"; do
+        GUARD_LOOK_WAIT_S=0 GUARD_LOOK_BEFORE_S=0.01 about_to "${command}" "${PUBLIC}"
+        denied "still being looked at" || { echo "went: ${command} -> ${output}"; return 1; }
+    done
+}
+
+@test "look-behind: ... and where a command of the line may write what no word names, or a file has another spelling" {
+    read_in "${ACME}/received/notes.md"
+    printf 'note\n' > "${PUBLIC}/r.md"
+    sleep 1.1
+    hold s1
+    left_text a.md
+    local command
+    for command in "python3 make.py; tabs send AP r.md" "make r.md && tabs report done r.md" \
+        "bash -c 'tabs send AP \$F'" "git diff > r.md && tabs send AP r.md" \
+        "git diff | tabs deck log 5 --what @/dev/stdin" "tabs --agent-dir . send AP a.md" "tabs send AP A.md"; do
+        GUARD_LOOK_WAIT_S=0 GUARD_LOOK_BEFORE_S=0.01 about_to "${command}" "${PUBLIC}"
+        denied "still being looked at" || { echo "went: ${command} -> ${output}"; return 1; }
+    done
+}
+
+@test "look-behind: ... and where a command that reads by its name is told to write or to run something" {
+    read_in "${ACME}/received/notes.md"
+    printf 'note\n' > "${PUBLIC}/r.md"
+    printf 'note\n' > "${PUBLIC}/other.md"
+    printf '#!/bin/sh\ncp a.md r.md\n' > "${PUBLIC}/make.sh"
+    sleep 1.1
+    hold s1
+    left_text a.md
+    local command
+    for command in "git diff --output=r.md; tabs send AP r.md" "git diff --output r.md && tabs report done r.md" \
+        "git log -p --output=r.md; tabs send AP r.md" "git show --output=r.md; tabs send AP r.md" \
+        "git diff --ext-diff; tabs send AP r.md" "rg --pre ./make.sh x other.md; tabs send AP r.md" \
+        "rg --pre=./make.sh x other.md && tabs deck done 5 --evidence @r.md"; do
         GUARD_LOOK_WAIT_S=0 GUARD_LOOK_BEFORE_S=0.01 about_to "${command}" "${PUBLIC}"
         denied "still being looked at" || { echo "went: ${command} -> ${output}"; return 1; }
     done
@@ -394,6 +488,41 @@ left_text() {
     looked
     next_call toolu_2
     passed
+}
+
+# The look is held until the other removals are done, one of them in the folder of the call's own: what the call
+# took away is what was gone as it returned, a plain file and a clean file of a repository alike.
+@test "look-behind: a file the call removed is told by a later look, one removed after the call is not" {
+    export GUARD_HAND_NAMED_LIMIT_S=10
+    printf 'b\n' > "${BOLT}/n.md"
+    printf 'keep\n' > "${ACME}/g.txt"
+    printf 'keep\n' > "${ACME}/h.txt"
+    git init -q "${ACME}/repo"
+    mkdir -p "${ACME}/repo/one"
+    printf 'keep\n' > "${ACME}/repo/one/kept.txt"
+    printf 'keep\n' > "${ACME}/repo/one/later.txt"
+    git -C "${ACME}/repo" add .
+    git -C "${ACME}/repo" -c user.name=t -c user.email=t@example.invalid -c core.hooksPath=/dev/null commit -qm one
+    read_in "${BOLT}/n.md"
+    # no folder above the repository is spelled for a walk: the clean file is in no list made before the call
+    command="G=\$(echo ${ACME}/g.txt); P=\$(echo ${ACME}/repo/one/kept.txt); rm \"\$G\" \"\$P\""
+    hold s1
+    began
+    about_to "${command}"
+    passed
+    (cd "${OUT}" && bash -c "${command}" < /dev/null)
+    after toolu_about Bash "${OUT}" "${command}"
+    passed
+    sleep 0.5
+    rm "${ACME}/h.txt" "${ACME}/repo/one/later.txt"
+    release
+    looked
+    next_call toolu_2
+    reported
+    [[ "${output}" == *"[removed] ${ACME}/g.txt"* ]]
+    [[ "${output}" == *"[removed] ${ACME}/repo/one/kept.txt"* ]]
+    [[ "${output}" != *"${ACME}/h.txt"* ]]
+    [[ "${output}" != *"later.txt"* ]]
 }
 
 @test "look-behind: twenty calls in a row are all looked at, by two workers at most, and no sheet stays" {
@@ -467,6 +596,35 @@ assert q.read(q.JOBS / name)["hand"]["there"]' "${GUARD_ROOT}/agent-hooks/claude
     GUARD_LOOK_WAIT_S=0.3 about_to "tabs send AP 'hello'"
     denied "looked at before this call takes anything out"
     [[ "${output}" == *"a.txt"* ]]
+}
+
+@test "look-behind: a sheet put back while the folders of the sheets are read is still seen to wait" {
+    hold s1
+    worded toolu_1
+    run python3 -c 'import pathlib, sys; sys.path.insert(0, sys.argv[1]); import after_queue as q
+[name] = q.names(q.JOBS)
+sheet = q.read(q.JOBS / name)
+assert q.claim(name) is not None
+listed = q.names
+def put_back_after_the_first_listing(folder):
+    found = listed(folder)
+    if folder == q.JOBS and (q.TAKEN / name).exists():
+        q.put_again(name, sheet)
+    return found
+q.names = put_back_after_the_first_listing
+assert name in [each for each, _ in q.waiting_sheets()], "waiting_sheets lost it"
+q.names = listed
+assert q.claim(name) is not None
+asked = pathlib.Path.exists
+def put_back_after_the_first_question(path):
+    found = asked(path)
+    if path == q.JOBS / name and not found:
+        pathlib.Path.exists = asked
+        q.put_again(name, sheet)
+    return found
+pathlib.Path.exists = put_back_after_the_first_question
+assert q.is_waiting(name), "is_waiting lost it"' "${GUARD_ROOT}/agent-hooks/claude-code"
+    [ "${status}" -eq 0 ] || { echo "${output}"; return 1; }
 }
 
 @test "look-behind: a sheet two lookers died with is told to its session as not looked at" {
@@ -805,4 +963,155 @@ gathered_alike() {
         [ "${order}" = "$([ "${wait}" = 0 ] && echo 's1 s2 s1 ' || echo 's1 s1 s2 ')" ] \
             || { echo "wait ${wait}: ${order}"; return 1; }
     done
+}
+
+# running <session> <folder> — a call of the session that has not ended: what changes from here on is a change of the
+# session's own.
+running() {
+    python3 -c 'import sys; sys.path.insert(0, sys.argv[1]); import hand_after
+hand_after.expect(sys.argv[2], "toolu_running", [[sys.argv[3], False]], [], cwd=sys.argv[3])' \
+        "${GUARD_ROOT}/agent-hooks/claude-code" "$1" "$2"
+}
+# scanning_worker <log> [<command>] — the waiting sheets are looked at by a worker's own loop, and the command runs
+# before each look. The log gets each run of the key scan and of the word scan, each sheet as it is looked at and each
+# line of what was found for it. With BREAK_AHEAD set, the check of the sheets together breaks.
+scanning_worker() {
+    python3 -c 'import os, subprocess, sys
+sys.path.insert(0, sys.argv[1])
+log, before = sys.argv[2], sys.argv[3]
+def note(line):
+    with open(log, "a") as out:
+        out.write(line + "\n")
+plain_run = subprocess.run
+def run(args, *rest, **more):
+    for word in map(str, args[:2]):
+        if word.endswith(("secret-scan.py", "anon-scan.sh")):
+            names = more["input"].split("\0")[:-1] if more.get("input") else list(map(str, args[4:]))
+            note("scan " + os.path.basename(word))
+            note("looked " + os.path.basename(word) + " " + " ".join(map(os.path.basename, names)))
+        # stands for a check whose answer goes by a variable of the call: it hits where the variable is set
+        if word.endswith("secret-scan.py") and os.environ.get("HITS_WHERE_KNOWN") \
+                and os.environ.get("GUARD_DEST_KNOWN"):
+            told = args.index("--report-fd") + 1
+            os.write(int(args[told]), "".join(f"{n} h 1\n" for n in range(len(args[told + 1:]))).encode() + b"end\n")
+            return subprocess.CompletedProcess(args, 1, "", "")
+    return plain_run(args, *rest, **more)
+subprocess.run = run
+import after_queue, after_worker
+after_worker._preload()
+import after_found, hand_after
+plain_keep, plain_finish = after_found.keep, after_worker.finish
+def keep(session, refused, notes, env):
+    for line in "\n".join(refused).splitlines():
+        if line.strip().startswith("["):
+            note("told " + line.strip())
+    return plain_keep(session, refused, notes, env)
+def finish(name, sheet, *, wide):
+    note("sheet " + sheet["event"]["tool_use_id"])
+    if before:
+        subprocess.call(["bash", "-c", before])
+    return plain_finish(name, sheet, wide=wide)
+def broken(*words, **more):
+    raise RuntimeError("broken for the test")
+after_found.keep, after_worker.finish = keep, finish
+if os.environ.get("BREAK_AHEAD"):
+    hand_after.check_ahead = broken
+after_worker._serve(after_queue.key(after_queue.environment()), after_worker._code_stamp())' \
+        "${GUARD_ROOT}/agent-hooks/claude-code" "$1" "${2:-}"
+}
+# told_under <log> — "<call> <file>" for each file found, in the order of the looks.
+told_under() { awk '$1 == "sheet" { call = $2 } $1 == "told" { print call, $3 }' "$1"; }
+runs_of() { grep -cx "scan $1" "$2" || true; }
+
+@test "look-behind: the waiting sheets of one session are looked through together, though a log of theirs grows" {
+    mk_key
+    export GUARD_LOOK_AHEAD_S=60
+    local log="${BATS_TEST_TMPDIR}/log"
+    running s1 "${PUBLIC}"
+    ALSO_WRITE="${PUBLIC}/service.log" waits s1 "${PUBLIC}" 4
+    scanning_worker "${log}" "echo one more line >> $(printf %q "${PUBLIC}/service.log")"
+    # a run of the key scan with a key in it keeps none of its files as clean (looked-files.bats): the one that is
+    # clean is looked through once more, and the sheets after that one run no scan
+    [ "$(runs_of secret-scan.py "${log}")" -eq 2 ] && [ "$(runs_of anon-scan.sh "${log}")" -eq 1 ] \
+        && [ "$(grep '^looked secret-scan.py' "${log}" | tail -1)" = "looked secret-scan.py service.log" ] \
+        || { cat "${log}"; return 1; }
+    [ "$(told_under "${log}" | awk '{ print $2 }' | sed "s|${PUBLIC}/||" | sort | tr '\n' ' ')" \
+        = "s1-00.md s1-01.md s1-02.md s1-03.md " ] || { cat "${log}"; return 1; }
+}
+
+@test "look-behind: two sheets that wrote different keys are each told their own, after one run of the key scan" {
+    export GUARD_LOOK_AHEAD_S=60
+    local log="${BATS_TEST_TMPDIR}/log"
+    mk_key
+    waits s1 "${OUT}/a" 1
+    mk_key
+    waits s1 "${OUT}/b" 1 9
+    scanning_worker "${log}"
+    [ "$(runs_of secret-scan.py "${log}")" -eq 1 ] || { cat "${log}"; return 1; }
+    [ "$(told_under "${log}")" = "$(printf 'toolu_s1_0 %s\ntoolu_s1_9 %s' "${OUT}/a/s1-00.md" "${OUT}/b/s1-09.md")" ] \
+        || { cat "${log}"; return 1; }
+}
+
+@test "look-behind: where the sheets cannot be checked together, each is checked by itself and told the same" {
+    local how log
+    mk_key
+    for how in out-of-time broken; do
+        log="${BATS_TEST_TMPDIR}/log.${how}"
+        export GUARD_LOOK_AHEAD_S=60
+        [ "${how}" = broken ] || export GUARD_LOOK_AHEAD_S=0
+        waits s1 "${OUT}/${how}/a" 1
+        waits s1 "${OUT}/${how}/b" 1 9
+        BREAK_AHEAD="$([ "${how}" = broken ] && echo 1 || true)" scanning_worker "${log}"
+        [ "$(runs_of secret-scan.py "${log}")" -eq 2 ] || { cat "${log}"; return 1; }
+        [ "$(told_under "${log}")" = "$(printf 'toolu_s1_0 %s\ntoolu_s1_9 %s' \
+            "${OUT}/${how}/a/s1-00.md" "${OUT}/${how}/b/s1-09.md")" ] || { cat "${log}"; return 1; }
+    done
+}
+
+@test "look-behind: a file written over after an earlier sheet checked it is checked again" {
+    mk_key
+    local log="${BATS_TEST_TMPDIR}/log" held="${OUT}/over/held.md" first="${BATS_TEST_TMPDIR}/first" write
+    mkdir -p "${OUT}/over"
+    running s1 "${OUT}/over"
+    ALSO_WRITE="${held}" WRITES=0 waits s1 "${OUT}/over" 2
+    # before the second look: longer than what stood there, in the same file
+    write="echo 'token = \"${FAKE_KEY}\" among more words than stood there' > $(printf %q "${held}")"
+    scanning_worker "${log}" "if [ -e $(printf %q "${first}") ]; then ${write}; else touch $(printf %q "${first}"); fi"
+    [ "$(told_under "${log}")" = "toolu_s1_1 ${held}" ] || { cat "${log}"; return 1; }
+}
+
+@test "look-behind: what a word scan with an unknown list found is not shared with the next sheet" {
+    printf 'a line\n' > "${OUT}/held.md"
+    run python3 -c 'import sys, time; from pathlib import Path
+sys.path.insert(0, sys.argv[1])
+import hand_after   # it puts the common parts on the path
+import looked_files, shared_checks
+looked_files.list_of = lambda *words, **more: None      # git did not name the list in time
+path, held, added = Path(sys.argv[2]), {}, {}
+answers = []
+for _ in range(2):
+    looked = looked_files.LookedFiles.of_words(None, path.parent)
+    looked.share(shared_checks.SharedChecks(held, added, time.time() - 60))
+    answers.append(looked.load(path))
+    looked.save({path: None})
+assert answers == [None, None] and not held, (answers, held)' "${GUARD_ROOT}/agent-hooks/claude-code" "${OUT}/held.md"
+    [ "${status}" -eq 0 ] || { echo "${output}"; return 1; }
+}
+
+@test "look-behind: what one call's check found does not serve a call that ran with other variables" {
+    export GUARD_LOOK_AHEAD_S=60
+    local log="${BATS_TEST_TMPDIR}/log" grows="${OUT}/apart/held.md"
+    # one folder: the file the first sheet checks has only grown by the time of the second
+    mkdir -p "${OUT}/apart" "${OUT}/one" "${OUT}/two"
+    running s1 "${OUT}/apart"
+    ALSO_WRITE="${grows}" WRITES=0 waits s1 "${OUT}/apart" 1
+    GUARD_DEST_KNOWN="${BATS_TEST_TMPDIR}" ALSO_WRITE="${grows}" WRITES=0 waits s1 "${OUT}/apart" 1 9
+    HITS_WHERE_KNOWN=1 scanning_worker "${log}" "echo one more line >> $(printf %q "${grows}")"
+    [ "$(told_under "${log}")" = "toolu_s1_9 ${grows}" ] || { cat "${log}"; return 1; }
+    # a folder each: their files are not checked together under the variables of the first
+    log="${BATS_TEST_TMPDIR}/log.two"
+    ALSO_WRITE="${OUT}/one/held.md" WRITES=0 waits s2 "${OUT}/one" 1
+    GUARD_DEST_KNOWN="${BATS_TEST_TMPDIR}" ALSO_WRITE="${OUT}/two/held.md" WRITES=0 waits s2 "${OUT}/two" 1 9
+    HITS_WHERE_KNOWN=1 scanning_worker "${log}"
+    [ "$(told_under "${log}")" = "toolu_s2_9 ${OUT}/two/held.md" ] || { cat "${log}"; return 1; }
 }

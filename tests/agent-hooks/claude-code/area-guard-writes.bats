@@ -1358,3 +1358,100 @@ write('${PERSONAL}/out.txt')" \
     done
     [ "${wrong}" -eq 0 ]
 }
+
+@test "area guard: a file handed to a script through a value the line holds is judged as the same word typed" {
+    read_case
+    printf 'import sys\nfor p in sys.argv[1:]:\n    open(p, "w").write("x")\n' > "${CASE}/w.py"
+    printf 'import sys\nfor p in sys.argv[1:]:\n    print(open(p).read())\n' > "${CASE}/r.py"
+    printf 'echo x > "$1"\n' > "${CASE}/w.sh"
+    local out="${PERSONAL}/note.md" form wrong=0
+    printf 'x\n' > "${out}"
+    for form in "P=${out}; python3 w.py \"\$P\"" \
+        "for p in mine.md ${out}; do python3 w.py \"\$p\"; done" \
+        "T=${PERSONAL}; for p in \$T/note.md; do bash w.sh \"\$p\"; done" \
+        "while read p; do python3 w.py \"\$p\"; done <<< \"${out}\"" \
+        "printf '%s\\n' mine.md ${out} | while read -r p; do python3 w.py \"\$p\"; done" \
+        $'while read -r p; do python3 w.py "$p"; done <<EOF\n'"${out}"$'\nEOF' \
+        "echo ${out} | xargs python3 w.py" \
+        "echo ${out} | xargs -I{} python3 w.py {}" \
+        "A=(mine.md ${out}); python3 w.py \"\${A[@]}\"" \
+        "A=(mine.md ${out}); for p in \"\${A[@]}\"; do python3 w.py \"\$p\"; done" \
+        "S=w.py; P=${out}; python3 \"\$S\" \"\$P\""; do
+        bash_in "${CASE}" "${form}"
+        denied || { echo "not denied: ${form}: ${output}"; wrong=1; }
+        # the same word handed to a script that only reads it
+        bash_in "${CASE}" "${form//w.py/r.py}"
+        [[ "${form}" == *w.sh* ]] || passed || { echo "not passed: ${form//w.py/r.py}: ${output}"; wrong=1; }
+    done
+    for form in "P=out.md; python3 w.py \"\$P\"" "for p in a b; do python3 w.py \"\$p.md\"; done" \
+        "for f in *.md; do python3 r.py \"\$f\"; done" "D=\$(pwd); python3 w.py \"\$D/o.md\""; do
+        bash_in "${CASE}" "${form}"
+        passed || { echo "not passed: ${form}: ${output}"; wrong=1; }
+    done
+    [ "${wrong}" -eq 0 ]
+}
+
+@test "area guard: a value the line holds is kept past a source and an eval" {
+    read_case
+    printf 'import sys\nfor p in sys.argv[1:]:\n    open(p, "w").write("x")\n' > "${CASE}/w.py"
+    printf 'export A_B=1\n' > "${CASE}/env.sh"
+    local out="${PERSONAL}/note.md" form wrong=0
+    printf 'x\n' > "${out}"
+    for form in ". ./env.sh" "source env.sh" "eval \"\$(echo A=1)\""; do
+        bash_in "${CASE}" "P=${out}; ${form}; python3 w.py \"\$P\""
+        denied || { echo "not denied, handed to a script: ${form}: ${output}"; wrong=1; }
+        bash_in "${CASE}" "P=${out}; ${form}; echo x > \"\$P\""
+        denied || { echo "not denied, written: ${form}: ${output}"; wrong=1; }
+    done
+    # a value set after the source is the one the line holds
+    bash_in "${CASE}" ". ./env.sh; P=out.md; python3 w.py \"\$P\""
+    passed || { echo "not passed: ${output}"; wrong=1; }
+    [ "${wrong}" -eq 0 ]
+}
+
+# through_links <denied|passed> <command>... -- each command, in a session of its own (one that passed a read of the
+# other area has read inside it), is judged so.
+through_links() {
+    local want="$1" form wrong=0 at=0
+    shift
+    mkdir -p "${PERSONAL}/sub" "${CASE}/own"
+    printf 'x\n' > "${PERSONAL}/note.md"
+    printf 'x\n' > "${PERSONAL}/sub/a"
+    printf 'import sys\nfor p in sys.argv[1:]:\n    open(p, "w").write("x")\n' > "${CASE}/w.py"
+    for form in "$@"; do
+        at=$((at + 1))
+        read_case "s${at}"
+        bash_in "${CASE}" "${form}" "s${at}"
+        "${want}" || { echo "not ${want}: ${form}: ${output}"; wrong=1; }
+    done
+    [ "${wrong}" -eq 0 ]
+}
+
+@test "area guard: a write through a link the line makes is judged as a write where the link leads" {
+    local other="${PERSONAL}"
+    through_links denied "ln -s ${other}/note.md zz && echo x >> zz" "ln -sf ${other}/note.md zz; echo x > zz" \
+        "ln -s ${other} zz && echo x > zz/new.md" "ln -s ${other} zz && cd zz && echo x > new.md" \
+        "ln -s ${other} zz && tee zz/new.md < w.py" "ln -s ${other} zz && cp w.py zz/" \
+        "ln -s ${other} zz && rm zz/note.md" "ln -s ${other}/sub zz && rm -r zz/" \
+        "ln -s -t own ${other}/note.md && echo x > own/note.md" "ln --sym ${other}/note.md zz && echo x > zz" \
+        "ln ${other}/note.md zz && echo x >> zz" "cp -s ${other}/note.md zz && echo x >> zz"
+}
+
+@test "area guard: ... also in code, in a script's words, from a variable, and where the link was made twice" {
+    local other="${PERSONAL}"
+    through_links denied "ln -s ${other}/note.md zz && python3 w.py zz" "ln -s ${other} zz && python3 w.py zz/new.md" \
+        "ln -s own zz; ln -sfn ${other} zz; python3 w.py zz/note.md" \
+        "for t in own ${other}; do ln -sfn \$t zz; done; python3 w.py zz/note.md" \
+        "ln -s ${other}/note.md zz && bash -c 'echo x > zz'" "bash -c 'ln -s ${other}/note.md zz && echo x > zz'" \
+        "ln -s ${other}/note.md zz && python3 -c \"open('zz', 'w').write('x')\"" \
+        "D=${other}; ln -s \$D/note.md zz && echo x > zz" "N=zz; ln -s ${other}/note.md \$N && echo x > \$N" \
+        "ln -s ${other} zz && sed -i '' s/x/y/ zz/note.md" "ln -s ${other}/note.md a && ln -s a b && echo x > b" \
+        "mkdir d && ln -s ${other}/note.md d && echo x > d/note.md"
+}
+
+@test "area guard: ... and one into the session's own folder, one only made or read, and one taken away pass" {
+    local other="${PERSONAL}"
+    through_links passed "ln -s ${CASE}/own zz && echo x > zz/new.md" "ln -s ${CASE}/own zz && python3 w.py zz/a" \
+        "ln -s ${other}/note.md zz" "ln -s ${other}/note.md zz && cat zz" "ln -s ${other}/note.md zz && rm zz" \
+        "ln -s ${other} zz && rm -rf zz" "ln -s ${other} zz && mv zz yy" "echo x > zz; ln -s ${other}/note.md zz"
+}

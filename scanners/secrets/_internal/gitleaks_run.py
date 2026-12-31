@@ -45,7 +45,7 @@ SHARES = 4
 TEST_SHARE_LINES = "GUARD_TEST_SHARE_LINES"      # read for the tests alone, and only lowers SHARE_LINES
 REDACTED = "REDACTED"      # what gitleaks puts where the value stood, in the text a rule matched
 DECODED = "decoded:"       # the tag of a hit in what gitleaks decoded: its text is not the lines of the block
-KEPT_AT_ONCE = 1_000      # blocks kept of one run: the push of a long history has thousands, each a file to write
+KEPT_AT_ONCE = 1_000      # blocks kept of one run: the push of a long history has thousands, which would push out others
 MISSING = "gitleaks is not installed, so nothing can be looked through for secret keys: brew install gitleaks"
 
 

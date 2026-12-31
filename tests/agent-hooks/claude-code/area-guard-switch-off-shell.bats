@@ -182,6 +182,51 @@ replaced_folders_case() {
     ln -s "${H}/.claude-work/projects" "${H}/.claude-work/projects-by-another-name"
 }
 
+@test "area-guard: the agent neither writes, replaces nor removes the history of what was typed to Claude Code" {
+    session_files
+    mkdir -p "${H}/scratch" "${H}/.claude-work"
+    printf '{}\n' | tee "${H}/.claude/history.jsonl" "${H}/.claude-work/history.jsonl" "${H}/scratch/history.jsonl" > /dev/null
+    local c
+    for c in "echo x >> ~/.claude/history.jsonl" "cp ~/scratch/history.jsonl ~/.claude-work/history.jsonl" \
+             "rm ~/.claude/history.jsonl" "mv ~/.claude/history.jsonl ~/scratch/old" \
+             "python3 -c \"open('${H}/.claude/history.jsonl', 'a').write('x')\""; do
+        bash_in "${H}" "${c}"
+        denied || { echo "passed: ${c}"; return 1; }
+        [[ "${output}" == *"Claude Code alone writes it"* ]] || { echo "other reason: ${c}: ${output}"; return 1; }
+    done
+    write_to "${H}/.claude/history.jsonl"; denied
+}
+
+@test "area-guard: a copy that brings the history of what was typed under its own name, or may, is refused" {
+    session_files
+    mkdir -p "${H}/scratch"
+    printf '{}\n' | tee "${H}/scratch/history.jsonl" "${H}/scratch/settings.json" > /dev/null
+    local c
+    for c in "cp ~/scratch/history.jsonl ~/.claude/" "cp -t ~/.claude ~/scratch/history.jsonl" \
+             "mv ~/scratch/history.jsonl ~/.claude-work" "cp ~/scratch/* ~/.claude/" "cp ~/scratch/*.jsonl ~/.claude"; do
+        bash_in "${H}" "${c}"
+        denied || { echo "passed: ${c}"; return 1; }
+        [[ "${output}" == *"Claude Code alone writes it"* ]] || { echo "other reason: ${c}: ${output}"; return 1; }
+    done
+    for c in "cp ~/scratch/settings.json ~/.claude/" "cp ~/scratch/*.json ~/.claude/" "cp ~/scratch/* ~/scratch/copies/" \
+             "cp ~/scratch/history.jsonl ~/scratch/copies/" "cp ~/scratch/* ~/"; do
+        bash_in "${H}" "${c}"
+        passed || { echo "refused: ${c}"; return 1; }
+    done
+}
+
+@test "area-guard: the history of what was typed is read and copied out, and a file only named like it is written" {
+    session_files
+    mkdir -p "${H}/scratch"
+    printf '{}\n' | tee "${H}/.claude/history.jsonl" "${H}/scratch/history.jsonl" > /dev/null
+    local c
+    for c in "tail -n 3 ~/.claude/history.jsonl" "cp ~/.claude/history.jsonl ~/scratch/copy.jsonl" \
+             "echo x >> ~/scratch/history.jsonl" "echo x > ~/.claude/history.json" "rm ~/scratch/history.jsonl"; do
+        bash_in "${H}" "${c}"
+        passed || { echo "refused: ${c}"; return 1; }
+    done
+}
+
 @test "area-guard: the agent does not replace the folder of transcripts either, whole or in part: part 1" {
     replaced_folders_case
     local c
@@ -404,6 +449,16 @@ marks_case() {
     printf 'python3 removes.py\n' > "${H}/wraps.sh"
     for c in "python3 removes.py" "python3 writes.py" "python3 takes.py" "python3 puts.py" "bash wraps.sh" \
              "cd ${H} && python3 removes.py"; do
+        bash_in "${H}" "${c}"
+        { denied && [[ "${output}" == *"marks"* ]]; } || { echo "passed: ${c}: ${output}"; return 1; }
+    done
+}
+
+@test "area-guard: ... nor one the line names to the program through a loop or a read" {
+    local M="${AREA_GUARD_STATE}" c
+    printf 'import os\nos.remove("%s/s1.json")\n' "${M}" > "${H}/removes.py"
+    for c in "for s in removes.py; do python3 \"\$s\"; done" "for s in none.py removes.py; do python3 \$s; done" \
+             "echo removes.py | while read s; do python3 \"\$s\"; done"; do
         bash_in "${H}" "${c}"
         { denied && [[ "${output}" == *"marks"* ]]; } || { echo "passed: ${c}: ${output}"; return 1; }
     done
