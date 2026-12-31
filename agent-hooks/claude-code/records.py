@@ -117,6 +117,13 @@ def session_of(path: Path, homes: Iterable[Path]) -> str | None:
     return None
 
 
+def is_own_record(path: Path, homes: Iterable[Path]) -> bool:
+    """Whether `path` is a record Claude Code keeps of a session or of a subagent of one: the entry guard lets no call
+    write there, and one file grows with every step of its session."""
+    return path.suffix.lower() == f".{RECORD_ENDING}" and any(
+        home in path.parents and RECORD.fullmatch(path.relative_to(home).as_posix()) for home in homes)
+
+
 def sessions_under(folder: Path, homes: Iterable[Path]) -> frozenset[str]:
     """The sessions whose records, or copies of them, lie under `folder`: what a read of every file under it
     reads. A folder is walked once: one call asks of it for its areas and again for what it reads."""
