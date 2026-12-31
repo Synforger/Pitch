@@ -128,6 +128,18 @@ passed() { [ "${status}" -eq 0 ] && [ -z "${output}" ]; }
     CWD="${OTHER}" pass_each "D=${OWN}/sub; . ${OWN}/lib.sh; echo x > \"\$D/f\""
 }
 
+# `cd` that does not move the shell (an empty name, a folder that is not there) leaves the write where the call stands.
+@test "unplaced writes: a write after a cd to a folder not told is judged where the call stands too" {
+    local command
+    local -a lines=('cd "$X"; cp w.py f' 'cd "$X"; echo x > f' 'cd "$X"; rm -f f' 'cd nowhere; echo x > f' \
+        'cd "$(cat place)"; echo x > f' "bash -c 'cd \"\$X\"; echo x > f'")
+    for command in "${lines[@]}"; do
+        CWD="${OTHER}" refused_each "${command}"
+        pass_each "${command}"
+    done
+    CWD="${OTHER}" pass_each 'cd "$X"; echo x'
+}
+
 @test "unplaced writes: a session that read no area writes where it likes" {
     local command
     for command in 'cp memo.md "$X/f"' 'cd "$X" && cp memo.md f'; do
