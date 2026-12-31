@@ -874,3 +874,52 @@ open(sys.argv[1], "w")'
     bash_in "${H}" "python3 ${G}/${SCAN} --where --repo ${A}"
     denied
 }
+
+# --- a change of mode is a change of what it is made to ------------------------
+
+# hooks_installed — a hook of the clone that runs, reached through the link git runs it by.
+hooks_installed() {
+    mkdir -p "${G}/git-hooks" "${H}/state"
+    printf '#!/bin/sh\n' > "${G}/git-hooks/pre-push"
+    chmod +x "${G}/git-hooks/pre-push"
+    ln -s "${G}/git-hooks/pre-push" "${H}/.git-hooks/pre-push"
+}
+
+# every_denied <command>... — each is refused, from the home folder.
+every_denied() {
+    local c
+    for c in "$@"; do
+        bash_in "${H}" "${c}"
+        denied || { echo "passed: ${c}: ${output}"; return 1; }
+    done
+}
+
+@test "guard clone: a change of the mode, flags or owner of a hook or a place of the guard is refused" {
+    hooks_installed
+    local hook="${G}/git-hooks/pre-push"
+    every_denied "chmod -x ${hook}" "chmod a-x ${H}/.git-hooks/pre-push" "chmod -R a-x ${H}/.git-hooks" \
+        "chmod -R a-rx ${G}/git-hooks" "chmod 000 ${hook}" "chflags uchg ${hook}" "chown nobody ${hook}" \
+        "chgrp staff ${hook}" "chmod a-x ${H}/.git-hooks" "chmod 000 ${H}/state" "chmod -R a-x ${H}/tools" \
+        "chmod -R 000 ${H}" "chflags -R uchg ${H}/tools"
+}
+
+@test "guard clone: ... however the command line, a script or a variable brings the path to it" {
+    hooks_installed
+    printf 'chmod -x %s\n' "${G}/git-hooks/pre-push" > "${H}/off.sh"
+    every_denied "cd ${G}/git-hooks && chmod -x pre-push" "D=${G}/git-hooks; chmod -x \"\$D/pre-push\"" \
+        "bash -c 'chmod -x ${H}/.git-hooks/pre-push'" "bash ${H}/off.sh" \
+        "find ${G}/git-hooks -type f -exec chmod -x {} +" "echo ${G}/git-hooks/pre-push | xargs chmod -x"
+}
+
+@test "guard clone: a change of mode elsewhere passes, and so does one the deployment's own program makes" {
+    hooks_installed
+    deploy scripts/install.sh "chmod +x ${G}/git-hooks/pre-push"
+    mkdir -p "${H}/org/repos" "${H}/scratch"
+    local c
+    for c in "chmod +x ${OTHER}/x.sh" "chmod +x ${H}/org/repos/x.sh" "chmod +x ${H}/scratch/x.sh" \
+             "T=\$(mktemp -d); chmod -R u+w \"\$T\"" "chmod -R u+w ${OTHER}" "chmod +x ${WT}/scripts/x.sh" \
+             "cd ${G} && chmod +x ${H}/scratch/x" "bash ${G}/scripts/install.sh"; do
+        bash_in "${H}" "${c}"
+        passed || { echo "refused: ${c}: ${output}"; return 1; }
+    done
+}
