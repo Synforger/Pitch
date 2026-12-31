@@ -3196,6 +3196,7 @@ def _names_read(command: str, cwd: str, depth: int, *, deployed_code: bool, dist
     arriving: dict[tuple[str, str, str], list[Arrival]] = {}     # what an order of folder_orders may put there
     found: tuple[list[Path], list[Path], list[FolderOrder]] = ([], [], [])
     standing = Standing(cwd)
+    plain = Standing(cwd)       # where the line stands with no `cd` into a root followed
     held = HeldValues(commands, written_line, fed)
     values = held.values
     links = line_links.LineLinks(led_by)
@@ -3325,6 +3326,12 @@ def _names_read(command: str, cwd: str, depth: int, *, deployed_code: bool, dist
             found[1].extend(inner[1])
             found[2].extend(inner[2])
 
+    def folders(spelled: Sequence[str]) -> list[str]:
+        """The folders the line may stand in for what `spelled` says: the one where it stood with no root moved
+        into as well, where a part of it is not spelled and so may be a path from there."""
+        both = plain.here != standing.here and spells_unread(spelled)
+        return [standing.here, *([plain.here] if both else [])]
+
     def one(words: list[str], stdin: str | None, fed: list[str], piped: list[str] | None = None,
             at: int = 0) -> bool:
         """Read one command: True where it set variables or moved, which is read once."""
@@ -3350,8 +3357,7 @@ def _names_read(command: str, cwd: str, depth: int, *, deployed_code: bool, dist
                 others = held.other_fillings(value, filled)
                 held.writing(at, name, own=own)
                 spelled, value = value, filled(value)
-                if (rooted := command_roots.value(name, value, sure=not held.may_not_run(at),
-                                                  beside=(*outer, *held.sourced_texts))) is not None:
+                if (rooted := command_roots.value(name, value, beside=(*outer, *held.sourced_texts))) is not None:
                     values[name] = rooted       # a root a `$(…)` gives, or a path somewhere under it
                     rooted_names.add(name)
                     held.settle(name, others)
@@ -3380,33 +3386,48 @@ def _names_read(command: str, cwd: str, depth: int, *, deployed_code: bool, dist
         if piped and any(os.path.basename(word) == "xargs" for word in leading[:len(leading) - len(words)]):
             words = [*words, *piped]        # xargs adds the words it reads to the command
         for code in lines:
-            run("bash", code, standing.here)
+            for here in folders([code]):
+                run("bash", code, here)
         for inner in nested:
             one(inner, None, [], at=at)
         if not words:
             return False
         tool = os.path.basename(words[0])
         args = registry.long_forms(tool, "writes", [filled(a) for a in words[1:]])
-        if tool in ("cd", "pushd") and (target := next((a for a in args if not a.startswith("-")), None)) \
-                and command_roots.relies(target) and not command_roots.enters(
-                    target, commands[at][3], commands[at + 1][0] if at + 1 < len(commands) else []):
-            args = words[1:]        # it may fail, and leave the shell where it stands: the word is read as spelled
+        unrooted = unwritten_roots()
+        read_args = args if not unrooted else registry.long_forms(
+            tool, "writes", [filled(a, unrooted) for a in words[1:]])
+        moving = args
+        if unrooted and tool in ("cd", "pushd"):
+            moving = read_args      # a root is moved into only where the `cd` is sure to move the shell
+            place = next((place for place, a in enumerate(args) if not a.startswith("-")), None)
+            if tool == "cd" and place is not None and command_roots.relies(args[place]) \
+                    and command_roots.enters(words[1 + place], args[place], outer):
+                moving = args
         start = standing.here
-        if standing.move(tool, args):
+        plain.move(tool, read_args)
+        if certain and tool in ("cd", "pushd") and any(map(UNKNOWN.search, read_args)):
+            plain.here = os.path.join(plain.here, UNTOLD_FOLDER)     # leaves the names after it out
+        if standing.move(tool, moving):
             if tool in ("cd", "pushd"):     # a sourced file may have named another folder
                 standing.stand_beside([other for word in words[1:]
                                        for other in held.sourced_fillings(word, filled)], start)
-            if certain and tool in ("cd", "pushd") and any(map(UNKNOWN.search, args)):
-                standing.here = os.path.join(standing.here, UNTOLD_FOLDER)     # leaves the names after it out
+                if spells_unread(moving):
+                    standing.here = plain.here      # where it goes is not told: a root says nothing of it
             return True
-        for here in standing.of_call(leading, line):
+        stands = standing.of_call(leading, line)
+        hands = stdin is not None or bool(code_options.code_words(tool, args))
+        if plain.here != standing.here and (hands or spells_unread([*map(filled, leading), filled(words[0]), *args])):
+            stands = [*stands, plain.here]      # what is not spelled may be a path from where the line stood
+        if tool in SOURCING:
+            standing.here = plain.here          # the file may move the shell: a root says nothing of where it is then
+        for here in stands:
             if reached is not None:
                 link_names.extend(link_made(tool, args, here))
             made_links.extend(links_of(tool, args, here, links.is_folder))
             if tool == "mkdir":
                 for name in _operands(args, set()):
                     links.add_folder(from_folder(name, here))
-                    command_roots.made(str(from_folder(name, here)))
             if put:
                 written.extend((name, here) for name in no_put.made(tool, args, _operands, git_valued()))
             paths = [a for a in args if not a.startswith("-")]
@@ -3471,10 +3492,7 @@ def _names_read(command: str, cwd: str, depth: int, *, deployed_code: bool, dist
             if depth < NESTED:
                 # The files a call runs are looked for without the roots: they say where a write lands, and the
                 # scripts below a script's own folder are read no further than before.
-                unwritten = unwritten_roots()
-                run_args = args if not unwritten else registry.long_forms(
-                    tool, "writes", [filled(a, unwritten) for a in words[1:]])
-                for call in links.calls((filled(words[0], unwritten), *run_args), here):
+                for call in links.calls((filled(words[0], unrooted), *read_args), here):
                     reading = calls.read(Call(tuple(call), here, tuple(filled(f) for f in fed)))
                     for source in (*reading.sources, *reading.imported, *reading.startup):
                         if (deployed_code or not deployed_program(source)) \
@@ -3500,7 +3518,7 @@ def _names_read(command: str, cwd: str, depth: int, *, deployed_code: bool, dist
         since = len(written), len(removed), len(unread_names), len(folder_orders)
         for _ in held.each_value(texts):    # once, and again for each other value a name it uses may hold
             written.extend((filled(target), here) for operator, target in redirects if ">" in operator
-                           for here in (standing.here, *standing.beside))
+                           for here in (*folders(list(map(filled, texts))), *standing.beside))
             if one(words, stdin, fed_files(redirects, commands[index - 1] if index else None),
                    echoed(commands[index - 1]) if index else [], index):
                 break
@@ -3509,7 +3527,9 @@ def _names_read(command: str, cwd: str, depth: int, *, deployed_code: bool, dist
             held.sourced(index, rest, standing.here)
         for operator, _ in redirects:
             if operator in ("<<", "<<-") and waiting:
-                run(*waiting.pop(0), standing.here)
+                program, body = waiting.pop(0)
+                for here in dict.fromkeys((standing.here, plain.here)):     # code is not read for what it spells
+                    run(program, body, here)
         add_led_names(links, since, written, removed, unread_names, folder_orders, arriving)
         for place, target in made_links:
             links.add(place, target)
@@ -3517,7 +3537,9 @@ def _names_read(command: str, cwd: str, depth: int, *, deployed_code: bool, dist
         held.end(index)
         if ended_by == "(":
             standing.open(held.snapshot())
+            plain.open()
         elif ended_by == ")":
+            plain.close()
             carried = standing.close()
             if carried is not None:
                 held.restore(carried)
@@ -4978,6 +5000,15 @@ def _recursive_reads_once(command: str, cwd: str, depth: int, listings: bool,
     if (opened := with_inner_first(line)) != line:
         found += _line_walked(opened, opened, cwd, depth, listings)
     return tuple(found)
+
+
+#: A word that holds a part the line does not spell, or names the folder the shell stood in before (`~-`).
+UNREAD_LED = re.compile(r"[$`]|^~[-+]")
+
+
+def spells_unread(words: Sequence[str]) -> bool:
+    """Whether a word of `words` holds a part the line does not spell."""
+    return any(map(UNREAD_LED.search, words))
 
 
 #: The operators after which the next command runs only as the one before it came out.

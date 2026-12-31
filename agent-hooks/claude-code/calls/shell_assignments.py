@@ -569,10 +569,6 @@ class HeldValues:
 
     # --- the values ---------------------------------------------------------------------------------------------
 
-    def may_not_run(self, at: int) -> bool:
-        """Whether the command `at` may not run, or runs in a shell of its own."""
-        return self._conditional(at) or self._apart(at, at)
-
     def _may_also(self, name: str, value: str) -> None:
         if name not in self.values:
             self.values[name] = value

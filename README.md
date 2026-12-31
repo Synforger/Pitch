@@ -1422,12 +1422,22 @@ step earlier, before each tool call, from the same `areas.txt`:
   What follows may stay unread (`$ROOT/${p%/}` is somewhere under the root). No other `$(…)`, expansion or
   replacement is worked out. A name is given such a root only where **every** assignment of it is one of
   these forms or a path under one, and never in a text that runs `eval`, makes a name reference, defines
-  `mktemp`, `cd`, `pwd` or `dirname`, or sets `PATH`, `TMPDIR` or `CDPATH`; nor where the assignment follows
-  `&&` or `||` or stands in a block, where the text spells a `..` after it, or where a boundary or a place
-  the guard keeps lies below the folder (or a link in it leads to one), or the folder lies in an area and is
-  not inside the agents' folders. A `cd` into such a folder moves the reading only where it is sure to move
-  the shell (the folder is there, the line makes it, or `set -e` or `|| exit` ends the shell where it fails).
-  These folders say where a write lands; which files a call runs is read as before.
+  `mktemp`, `cd`, `pwd`, `dirname`, `mkdir`, `set`, `exit` or `trap`, or sets `PATH`, `TMPDIR` or `CDPATH`;
+  nor where the assignment of a form stands after `&&` or `||`, in a compound or a function, in a pipe or in
+  the background, where the text spells a `..` after the name, or where a boundary or a place the guard keeps
+  lies below the folder (or a link in it leads to one), or the folder lies in an area and is not inside the
+  agents' folders. These folders say where a write lands; which files a call runs is read as before.
+
+  A `cd` into such a folder moves the reading only where it is sure to move the shell, since one that fails
+  leaves the shell where it was. It stands, as every `cd` of the text to a variable must, outside every
+  function and compound but `( )`, not after `&&`, `||`, `!` or `time`, not in a pipe or the background, with
+  no redirection that could fail. And one of these holds: the folder is there when it runs (the new folder
+  itself, one the disk holds, or one a `mkdir` that surely runs made below it, with nothing before the `cd`
+  that could take a folder away: only a short list of programs may stand there); or the script is run as a
+  program and `set -e` stands before the `cd`, outside every compound, with nothing that could turn it off
+  (a line typed and a file sourced may run where the shell ignores it); or `|| exit` stands right after it.
+  Where a root was moved into, a command with a part the line does not spell, or one that hands code on, is
+  read from where the line would stand without the move as well, and so is a `cd` to such a part.
 
   A shell's `-c` string, and a heredoc fed to a
   shell (straight, or through a `( )` or `{ }` group or `tee`; what the shell fills in standing as written), is
