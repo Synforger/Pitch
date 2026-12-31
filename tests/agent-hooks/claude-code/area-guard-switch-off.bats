@@ -744,7 +744,8 @@ SCRIPT
     local w='printf x > ~/.claude/projects/-w/s1.jsonl' c
     # a test script that makes one throwaway home, then another, and drops a variable for one command
     printf '%s\n' 'T="$(mktemp -d)"' 'FAKE="${T}/home" # the first one' 'export HOME="${FAKE}"' "${w}" \
-        'env -u AGENT_TIER true' 'export HOME="${T}/marks"' \
+        'env -u AGENT_TIER true' 'out="$(cat <<'\''EOF'\''' 'print(1)' 'EOF' ')"' 'for want in a b; do :; done' \
+        'export HOME="${T}/marks"' \
         'cat > "${HOME}/.claude/projects/-w/s9.jsonl" <<'\''JSONL'\''' '{}' 'JSONL' > "${H}/two-homes.sh"
     for c in "bash ${H}/two-homes.sh" \
              'T="$(mktemp -d)"; export HOME="${T}/a"; '"${w}"'; export HOME="${T}/b"; '"${w}" \
@@ -764,6 +765,7 @@ SCRIPT
              "${t}"'if false; then :; HOME="$T"; fi; '"${w}" "${t}"'for i in; do :; HOME="$T"; done; '"${w}" \
              "${t}"'echo "x; HOME=$T; y"; '"${w}" "${t}cat <<M"$'\n''HOME="$T"'$'\n'"M"$'\n'"${w}" \
              "${t}# then; "'HOME="$T"'$'\n'"${w}" 'T="$(mktemp -d)" true; export HOME="$T"; '"${w}" \
+             "${t}bash <<M"$'\n''HOME="$T"'$'\n'"M"$'\n'"${w}" \
              'export HOME="$(mktemp -d)"; export HOME="$(mktemp -d)"; unset HOME; '"${w}" \
              'export HOME="$(mktemp -d)"; env -u AGENT_TIER -i bash -c '"'${w}'" \
              'export HOME="$(mktemp -d)"; env -u "$n" bash -c '"'${w}'"; do
