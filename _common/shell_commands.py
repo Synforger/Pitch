@@ -37,7 +37,7 @@ from typing import NamedTuple
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "agent-hooks" / "claude-code"))
 from programs import registry  # noqa: E402
 from command_inputs import (A_PIPE, GROUPS, HEADS, LEADS, NUMBERED, PIPES, UNFILLED, Input, descriptors_of, fed_groups,
-                            innermost, joined, piped_from, program_at, read_input)
+                            held_by, innermost, joined, piped_from, program_at, read_input)
 
 # The words that begin or end a compound command and run nothing themselves (those that lead into a program are
 # command_inputs.LEADS).
@@ -268,7 +268,25 @@ def simple_commands(line: str, depth: int = 0, values: dict[str, str] | None = N
     inside a substitution (Command.in_substitution), and `around` where the command that holds it stands
     (Command.places). `fed` is what that command reads: a command with no input of its own reads that of
     the innermost group it stands in, of the calls of the function it stands in, or `fed`. Raises ValueError
-    on an unclosed quote or substitution, as the shell refuses to run the line."""
+    on an unclosed quote or substitution, as the shell refuses to run the line.
+
+    A line asked from outside (no line around it) is read once a process and fed input; each caller gets lists of
+    its own."""
+    if not depth and values is None and not in_substitution and not around:
+        return [Command(list(each.words), each.stdin, in_substitution=each.in_substitution, places=each.places)
+                for each in _outer_commands(line, fed, held_by(fed))]
+    return _commands_within(line, depth, values, in_substitution, around, fed)
+
+
+@functools.lru_cache(maxsize=None)
+def _outer_commands(line: str, fed: Input | None, *_told: object) -> tuple[Command, ...]:
+    """simple_commands of a line with no line around it. `_told` is what `fed` holds beside the pair it is compared
+    by (command_inputs.held_by); beside those the reading takes only the program table."""
+    return tuple(_commands_within(line, 0, None, False, (), fed))
+
+
+def _commands_within(line: str, depth: int, values: dict[str, str] | None, in_substitution: bool,
+                     around: tuple[tuple[str, int], ...], fed: Input | None) -> list[Command]:
     if depth > NESTED:
         return []
     called: dict[str, list[Input]] = {}

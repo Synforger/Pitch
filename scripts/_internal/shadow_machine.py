@@ -56,6 +56,8 @@ class ShadowMachine:
             "GUARD_CORPUS_CACHE": str(self.cache),
             # A file is gone again once its call is judged, so one that cannot be read is told at once.
             "GUARD_HANDED_SETTLE_S": "0",
+            # A call's looks are made in front of it, so that its answer holds what they found.
+            "GUARD_LOOK_IN_FRONT": "1",
         })
         if work_folder:
             environment["GUARD_WORK_FOLDER"] = str(self.path_of(work_folder))

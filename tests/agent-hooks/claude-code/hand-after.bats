@@ -151,6 +151,74 @@ relative_paths() {
     [[ "${output}" != *"seventeen"* ]]
 }
 
+# intake_box — the company keeps an intake box, and the client a page it made itself.
+intake_box() {
+    BOX="${ORG}/intake"
+    PAGE="the harbour crane waits for the green signal before noon"
+    mkdir -p "${BOX}" "${ACME}/made"
+    printf '%s\n' "${PAGE}" > "${ACME}/made/page.md"
+    printf '%s\n' 'file:~/org/intake/* @here copies' '* outside' > "${GUARD_CONFIG_DIR}/destinations.txt"
+    printf '%s\n' 'company ~/org/intake' '_not-own received/*' > "${GUARD_CONFIG_DIR}/intake.txt"
+}
+
+@test "hand-after: copies: a file put into an intake box is not compared with itself where it already lies" {
+    intake_box
+    read_in "${ACME}/received/notes.md"
+    began
+    cp "${ACME}/made/page.md" "${BOX}/page.md"
+    expects toolu_1 "[[\"${BOX}/page.md\", false]]" "acme company"
+    after
+    passed
+}
+
+@test "hand-after: copies: in an intake box, another document's text and one nobody made is told, and beside it a copy is" {
+    intake_box
+    read_in "${ACME}/received/notes.md"
+    began
+    printf '%s\n%s\n' "${PAGE}" "${CLIENT_TEXT}" > "${BOX}/mixed.md"
+    cp "${ACME}/received/notes.md" "${BOX}/got.md"
+    cp "${ACME}/made/page.md" "${BOX}/page.md"
+    cp "${ACME}/made/page.md" "${ORG}/team/page.md"
+    expects toolu_1 "[[\"${BOX}\", true], [\"${ORG}/team/page.md\", false]]" "acme company"
+    after
+    reported
+    told_of "${BOX}/mixed.md" copies
+    told_of "${BOX}/got.md" copies:1
+    told_of "${ORG}/team/page.md" copies:1
+    [[ "$(jq -r .reason <<< "${output}")" != *"] ${BOX}/page.md"* ]]
+}
+
+# link_in_box — a link in the box to a copy, in no area, of another page of the client.
+link_in_box() {
+    printf 'the ferry leaves the pier when the lamp turns amber\n' > "${ACME}/made/ferry.md"
+    cp "${ACME}/made/ferry.md" "${OUT}/ferry.md"
+    ln -s "${OUT}/ferry.md" "${BOX}/z.md"
+}
+
+@test "hand-after: copies: a link in an intake box to a copy that lies in no area is told" {
+    intake_box
+    read_in "${ACME}/received/notes.md"
+    began
+    link_in_box
+    expects toolu_1 "[[\"${BOX}\", true]]" "acme company"
+    after
+    reported
+    told_of "${BOX}/z.md" copies:1
+}
+
+@test "hand-after: copies: ... also where a file that is let into the box lies beside it" {
+    intake_box
+    read_in "${ACME}/received/notes.md"
+    began
+    cp "${ACME}/made/page.md" "${BOX}/a.md"
+    link_in_box
+    expects toolu_1 "[[\"${BOX}\", true]]" "acme company"
+    after
+    reported
+    told_of "${BOX}/z.md" copies:1
+    [[ "$(jq -r .reason <<< "${output}")" != *"] ${BOX}/a.md"* ]]
+}
+
 # key_scan_stand_in — the check after a call runs from a copy of the guard whose key scan finds a made-up key.
 key_scan_stand_in() {
     mkdir -p "${BATS_TEST_TMPDIR}/guard"
@@ -271,6 +339,33 @@ PY
     reported
     told_of "${ORG}/team/a.txt" names
     told_of "${PUBLIC}/b.txt" names
+}
+
+@test "hand-after: a call at the root of the platform or right below it is not held to what lies deeper, but where it was let write" {
+    key_scan_stand_in
+    local root="${H}/platform" folder
+    export AGENT_PLATFORM_ROOT="${root}"
+    mkdir -p "${root}/state/tool/logs" "${root}/tools/one"
+    for folder in "${root}" "${root}/state"; do
+        SESSION="s-${folder##*/}"
+        began
+        printf 'key=%s\n' "FAKE""KEY-1" > "${root}/state/tool/logs/service.log"
+        printf 'key=%s\n' "FAKE""KEY-2" > "${folder}/here.txt"
+        printf 'key=%s\n' "FAKE""KEY-3" > "${root}/tools/one/named.txt"
+        expects "toolu_${folder##*/}" "[[\"${root}/tools/one/named.txt\", false]]" "" "${folder}"
+        after "toolu_${folder##*/}" Bash "${folder}"
+        reported
+        told_of "${folder}/here.txt" secret:1
+        told_of "${root}/tools/one/named.txt" secret:1
+        [[ "${output}" != *"service.log"* ]] || { echo "${folder}: ${output}"; false; }
+    done
+    # a folder further down is read with all below it
+    began
+    printf 'key=%s\n' "FAKE""KEY-4" > "${root}/state/tool/logs/service.log"
+    SESSION=s-deep
+    after toolu_deep Bash "${root}/state/tool"
+    reported
+    told_of "${root}/state/tool/logs/service.log" secret:1
 }
 
 @test "hand-after: a write where it belongs says nothing and lists nothing" {
@@ -548,13 +643,12 @@ another() {
     [ "${output}" = true ]
 }
 
-@test "hand-after: a look cut off is said, and the next call looks at what was left" {
+@test "hand-after: what a look cut off left is looked at after the next call, and nothing is said of it till then" {
     began
     printf 'signed %s\n' "${SENTINEL}" > "${ORG}/team/a.txt"
     expects toolu_1 "[[\"${ORG}/team/a.txt\", false]]" "company"
     GUARD_AREA_CHECK_LIMIT_S=0 after
-    noted
-    [[ "${output}" == *"looked at after the next call"* ]]
+    passed
     began
     after toolu_2
     reported

@@ -40,10 +40,11 @@ staged="$(git diff --cached --name-only --diff-filter=ACMRT)"
 
 # Two checks hold every repository, `exempt` and `corpus` too: no scope makes them safe to publish.
 if [ -n "${staged}" ]; then
-    # A file a session that had read another boundary left outside goes into no commit (left_outside.py).
+    # A file a session that had read another boundary left outside goes into no commit (left_outside.py),
+    # and a look that may yet find it so is waited for.
     left_outside="$(dispatcher::guard_root)/agent-hooks/claude-code/left_outside.py"
     if [ -f "${left_outside}" ]; then
-        git -c core.quotepath=off diff --cached --name-only --diff-filter=ACMRT -z | xargs -0 python3 "${left_outside}" --check || exit 1
+        git -c core.quotepath=off diff --cached --name-only --diff-filter=ACMRT -z | xargs -0 python3 "${left_outside}" --before-commit || exit 1
     fi
     # A secret key in the lines this commit adds stops it. Exit 2 (nothing could look, said on stderr)
     # lets the commit through: it stays on this machine, and the push is what stops then.
