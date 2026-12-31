@@ -23,11 +23,12 @@ class Line:
 
     @functools.cached_property
     def writes(self) -> line_writes.Writes:
-        """What the line writes and feeds, from `here`; a shell handed `<( ... )` as its script is fed what the
+        """What the line writes and feeds, from `here`, with what the shells it starts write; a shell handed `<( ... )` as its script is fed what the
         substitution prints."""
         # here, not above: substituted_scripts asks program_runs, which asks this module for the line judged
         from calls import substituted_scripts
-        return line_writes.of(substituted_scripts.with_scripts_piped(self.command), self.here)
+        return line_writes.of(substituted_scripts.with_scripts_piped(self.command), self.here,
+                              shells=line_writes.SHELL_DEPTH)
 
 
 _judged: Line | None = None

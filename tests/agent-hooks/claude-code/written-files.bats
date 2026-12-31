@@ -259,6 +259,23 @@ TICKET_REASON='a ticket is written with `tabs ticket`'
         "cp missing.py fix.py && python3 fix.py"
 }
 
+@test "written files: a script or a shell's code that copies a file and runs the copy is judged by the source" {
+    script src.py "${TICKET_CODE}"
+    script harmless.py "${HARMLESS_CODE}"
+    script fix.py "${HARMLESS_CODE}"
+    script bad.sh "cp src.py fix.py${NL}python3 fix.py"
+    script placed.sh 'here="$(cd "$(dirname "$0")" && pwd)"'"${NL}"'cp src.py fix.py'"${NL}"'python3 "$here/fix.py"'
+    script outer.sh "cp src.py fix.py${NL}bash inner.sh"
+    script inner.sh "python3 fix.py"
+    script good.sh "cp harmless.py fix.py${NL}python3 fix.py"
+    script kept.sh "cp src.py other.py"
+    judged denied \
+        "bash bad.sh" "bash placed.sh" "source bad.sh" "bash outer.sh" \
+        "bash -c 'cp src.py fix.py && python3 fix.py'" \
+        "bash <<'EOF'${NL}cp src.py fix.py${NL}python3 fix.py${NL}EOF"
+    judged passed "bash good.sh" "bash kept.sh" "bash inner.sh"
+}
+
 # --- code a shell is fed on standard input ---------------------------------------------------------
 
 @test "written files: a heredoc, a here-string or a text piped into a shell is read as the shell's code" {

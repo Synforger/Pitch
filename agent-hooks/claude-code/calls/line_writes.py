@@ -47,10 +47,16 @@ from typing import NamedTuple
 
 import cdpath
 import relative_links
+from calls.languages import language_of
 from programs import registry
 from shell_commands import ASSIGNMENT, PIPES, RUNTIME, VARIABLE, WRITES, Word, _tokens
 from shell_lines import HEREDOC
 
+#: How many shells deep the code a line starts is read for what it writes, and the largest script read for it.
+SHELL_DEPTH = 3
+SCRIPT_BYTES = 512 * 1024
+#: A shell's option that hands it its code, alone or in a bundle (`-lc`).
+CODE_OPTION = re.compile(r"-[A-Za-z]*c")
 #: The operators that write a command's standard output into a file.
 STDOUT_FILES = WRITES - {"<>"}
 #: What `printf` is read to print: its conversions of a word (`%s`, `%b`, `%d`, `%i`) and `%%`.
@@ -102,17 +108,20 @@ class _HereString(str):
     """A here-string the shell fills in. Its word no longer shows which `$` of it was escaped."""
 
 
-def of(command: str, cwd: str, home: str | None = None) -> Writes:
+def of(command: str, cwd: str, home: str | None = None, shells: int = 0) -> Writes:
     """The writes of a command line, standing in `cwd` (see the module's docstring). An unclosed
     quote leaves nothing read: the shell refuses to run such a line.
 
+    With `shells`, the texts and copies the shell code the line starts writes are given too, that many
+    shells deep (_shell_code): a script that copies a file and runs the copy reads it as the line does.
+
     Read once a call of the hook for each line and folder: every command that is fed, and every file
     the line runs, asks again. The readers share the answer and change nothing of it."""
-    return _read(command, cwd, home, cdpath.judged_line(), os.environ.get(cdpath.OFF))
+    return _read(command, cwd, home, shells, cdpath.judged_line(), os.environ.get(cdpath.OFF))
 
 
 @functools.lru_cache(maxsize=None)
-def _read(command: str, cwd: str, home: str | None, *_told: object) -> Writes:
+def _read(command: str, cwd: str, home: str | None, shells: int, *_told: object) -> Writes:
     """`of`. `_told` is what the answer reads beside its own arguments: what CDPATH is told."""
     out = Writes({}, {}, [], frozenset(m.group(3) for m in HEREDOC.finditer(command)), [], [])
     try:
@@ -147,6 +156,11 @@ def _read(command: str, cwd: str, home: str | None, *_told: object) -> Writes:
         if words:
             if not place.move(os.path.basename(words[0]), words[1:]):
                 printed = _written_by(words, step, piped, place, values, out)
+                for code in _shell_code(words, _fed(step.stdin, piped), place, values, out) if shells else ():
+                    inner = _read(code, place.here, home, shells - 1, *_told)
+                    for held, more in ((out.texts, inner.texts), (out.copies, inner.copies)):
+                        for path, each in more.items():
+                            held.setdefault(path, []).extend(each)
         elif closed is not None:            # `( … ) > file`, `{ …; } | sh`: the group's output goes on as one
             printed = None if step.redirects else closed
             _note_unplaced([target for _, target in step.redirects], place, values, out)
@@ -196,6 +210,34 @@ def _written_by(words: list[Word], step: _Step, piped: list[str] | None, place: 
             out.texts.setdefault(path, []).extend(printed)
     _file_writes(program, args, fed, place, values, out)
     return None if step.redirects else printed
+
+
+def _shell_code(words: list[Word], fed: list[str] | None, place: _Place, values: dict[str, str],
+                out: Writes) -> list[str]:
+    """The shell code one command starts: what a shell is handed with `-c` or fed, and the script that a shell,
+    `source` or the script's own `.sh` path runs, as the disk holds it and as the line has written it."""
+    program, args = os.path.basename(words[0]), words[1:]
+    shell = language_of(program) == "shell"
+    if shell or program in ("source", "."):
+        first = next((at for at, word in enumerate(args) if not word.startswith("-")), None)
+        if shell and any(CODE_OPTION.fullmatch(word) for word in args[:first]):
+            return [] if first is None else [str(args[first])]
+        if first is None:
+            return fed or []
+        name = args[first]
+    elif "/" in words[0] and words[0].endswith(".sh"):
+        name = words[0]
+    else:
+        return []
+    if (path := _real(name, place.here, values)) is None:
+        return []
+    written = out.texts.get(path, [])
+    try:
+        if os.path.getsize(path) <= SCRIPT_BYTES:
+            return [Path(path).read_text(errors="replace"), *written]
+    except OSError:
+        pass
+    return written
 
 
 def _steps(tokens: list[tuple]):
