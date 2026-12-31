@@ -112,7 +112,6 @@ leaves out the paths it is answered with:
 
 from __future__ import annotations
 
-import ast
 import collections
 import contextlib
 import dataclasses
@@ -3020,11 +3019,8 @@ def removals_unread(program: str, code: str) -> bool:
     are not told apart, and Python that does not parse here, which another Python may still run."""
     if not program.startswith("python"):
         return True
-    try:
-        ast.parse(code)
-    except (SyntaxError, ValueError, RecursionError):
-        return True
-    return False
+    import code_git   # only a call that runs Python
+    return not code_git.is_parsed(code)
 
 
 def may_take_away(command: str, cwd: str) -> list[Path]:
