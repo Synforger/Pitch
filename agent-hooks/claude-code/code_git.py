@@ -99,6 +99,8 @@ def command_line(run: Run, here: str) -> str:
 _RUNNERS = re.compile(r"\b(?:subprocess|os|asyncio|pty)\b")
 
 
+@functools.lru_cache(maxsize=None)
+@text_reads.kept("is_parsed")
 def is_parsed(code: str) -> bool:
     """Whether `code` is Python this interpreter reads."""
     try:

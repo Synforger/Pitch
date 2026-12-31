@@ -191,18 +191,19 @@ broken = "import os\ndef broken(:\n"
 assert text_reads.remember(sample) is False and text_reads.remember(broken) is False
 import code_git, imported_constants, syntax_trees
 readers = [code_git.python_taken, lambda code: code_git.python_runs(code, None), imported_constants._imports,
-           imported_constants._own_constants]
-cached = [code_git.python_taken, code_git._runs_alone, code_git._runs, imported_constants._imports,
+           imported_constants._own_constants, code_git.is_parsed]
+cached = [code_git.is_parsed, code_git.python_taken, code_git._runs_alone, code_git._runs, imported_constants._imports,
           imported_constants._own_constants, syntax_trees.parsed]
 
 # as code no call imports is read: a text one letter longer, of which nothing is kept
 fresh = [[reader(code + "#") for reader in readers] for code in (sample, broken)]
-taken, runs, imports, given = fresh[0]
+taken, runs, imports, given, reads = fresh[0]
+assert reads is True
 assert "/a/b" in taken and any(path.startswith(os.environ["TMPDIR"]) for path in taken), taken
 assert runs == (code_git.Run("git push", "/a"),), runs
 assert imports[1] == (None, 0, (("a.b", "c"),)) and imports[-1] == ("", 1, (("near", "near"),)), imports
 assert given == {"NAME": ("x.txt", True), "PLACE": ("/a/b/c.txt", False)}, given
-assert fresh[1] == [(), (), (), {}], fresh[1]
+assert fresh[1] == [(), (), (), {}, False], fresh[1]
 
 for code in (sample, broken):
     text_reads.fill(code)
