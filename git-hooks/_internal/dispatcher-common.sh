@@ -327,11 +327,12 @@ dispatcher::protected_branch() {
 # a direct local push to main/develop there skips the review. A remote with no
 # pull requests at all (a plain ssh host holding a rail's history) has no such
 # flow, and refusing there only makes the sanctioned direct push impossible.
-# Unknown (= no URL given) counts as a pull-request host, the safe side.
+# pr_host.py reads the address. Anything but its `no` counts as a pull-request
+# host, the safe side: no URL given, a host that cannot be told, a failed read.
 dispatcher::merges_through_prs() {
     local url="${1:-}"
     [ -z "${url}" ] && return 0
-    printf '%s' "${url}" | grep -Eqi '(^|[@/.])github[^/:]*[/:]'
+    [ "$(python3 "$(dispatcher::guard_root)/git-hooks/_internal/pr_host.py" "${url}")" != "no" ]
 }
 
 # Return the name of the default branch (best effort, no origin fetch).
