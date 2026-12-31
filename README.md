@@ -4903,6 +4903,24 @@ folder only the owner reads, removed when the run ends, also on an error, Ctrl-C
 is is changed, and a version without that line, or with two, is refused. The tables of the Drive lists
 are not among them: the trial reads and writes those of the machine, as a call does.
 
+`scripts/count-gated-lines.sh` counts what a change of the send gate would reach without judging a call: the Bash
+lines the version's gate may be put ahead of (`gated_words.catchable`), and the `ssh`, `scp`, `sftp` and `rsync`
+calls in them and in the code they hand on.
+
+```sh
+bash scripts/count-gated-lines.sh <version> [--days 10] [--records unmarked|<folder or file of records>...] \
+    [--lines <file>]
+```
+
+It exports the version with `git archive` (the copy is removed at the end) and reads the records as `new-stops.sh`
+does, `--records unmarked` by default. It prints numbers only: how the machine's settings hold each machine called
+(`declared`, `needs an order`, `undeclared`, `variable`, `no machine`), whether the call is written on the line or in
+handed code, whether the line loops, and for a declared machine, one needing an order or a variable what feeds the
+call. It names no machine and no command; `--lines` writes the lines a person has to read, commands included, to a
+file that stays on the machine; in an agent's session the guard is first asked (`may-write`) whether the session may
+write that file, and a refusal ends the run before anything is read. A version with no `catchable` is said so and
+nothing is counted.
+
 #### Counting the notices of the watch after a call
 
 `new-stops.sh` counts verdicts given before a call. `scripts/after-notices.sh` counts what the watch after a call
