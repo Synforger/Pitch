@@ -100,6 +100,41 @@ about_to() {
     passed
 }
 
+# kept_for_look — what the entry guard kept of the call about to run for the look after it. When the call started is
+# kept for the settings watch too, which has its look after a command that only reads as well.
+kept_for_look() {
+    find "${AREA_GUARD_STATE}" -name '*toolu_about*' -not -path '*/settings-started/*'
+}
+
+@test "look-behind: a command that only reads is given no look, and the next that may write is told what was left meanwhile" {
+    local command
+    began
+    expects toolu_1 "[[\"${ORG}/team\", true]]" "company"
+    BACKGROUND=1 after toolu_1 Bash "${OUT}" "sh later.sh"
+    looked
+    printf 'signed %s\n' "${SENTINEL}" > "${ORG}/team/a.txt"
+    for command in 'ls -la' 'cat a.txt | head -3; git status 2>/dev/null'; do
+        about_to "${command}"
+        passed
+        [ -z "$(kept_for_look)" ] || { kept_for_look; false; }
+        after toolu_2 Bash "${OUT}" "${command}"
+        passed
+        [ -z "$(sheets)" ] || { echo "a sheet for: ${command}"; false; }
+    done
+    # a word it does not know, a write and a run are looked at as before
+    for command in 'ls > b.txt' 'cat a.txt | tee b.txt' 'python3 x.py'; do
+        about_to "${command}"
+        passed
+        [ -n "$(kept_for_look)" ] || { echo "no record for: ${command}"; false; }
+        find "${AREA_GUARD_STATE}" -name '*toolu_about*' -delete
+    done
+    after toolu_3
+    looked
+    next_call toolu_4
+    reported
+    told_of "${ORG}/team/a.txt" names:1
+}
+
 @test "look-behind: the sheet names the folders the command names, and nothing else of the command" {
     hold s1
     began
