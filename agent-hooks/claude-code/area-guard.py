@@ -3780,6 +3780,37 @@ def is_deployed_hook(source: str) -> bool:
 
 code_writes.python.is_the_guard_hook = is_deployed_hook
 
+#: How a command line, a shell or Python writes a value into `{n}`: `n=`, `export n`, `environ["n"] =`, a mapping's
+#: `"n":`, `putenv("n", …)`.
+SETS_NAME = (r"""(?<![\w$.]){n}\+?=(?!=)|["']{n}["']\s*\]\s*\+?=(?!=)|["']{n}["']\s*:"""
+             r"""|\b(?:putenv|setenv|setdefault|__setitem__)\(\s*["']{n}["']"""
+             r"""|(?:\b(?:export|read|declare|typeset|local)|\s-v)\s+(?:-\w+\s+)*{n}\b""")
+#: The commands being looked through for a name they set.
+_LOOKING: list[str] = []
+
+
+class StillLooking(Exception):
+    """A reading made while a command is being looked through asks about a name again. It cannot be answered yet,
+    and no answer of the moment may be kept: what reads ahead (text_reads.fill) leaves such a reading unmade."""
+
+
+def name_set_by(command: str, cwd: str, name: str) -> bool:
+    """Whether a command sets `name` for what runs in it: the line, or a file of code it runs, writes it (SETS_NAME),
+    or this hook's own environment holds it as something other than the deployed hook. HOME and `sys.executable` are
+    not held against what the hook itself runs with."""
+    if name not in ("HOME", "sys.executable") and (held := os.environ.get(name)) is not None \
+            and not is_deployed_hook(repr(held)):
+        return True
+    if _LOOKING:
+        raise StillLooking(name)
+    _LOOKING.append(name)
+    try:
+        texts = [command, *(source.text for source, _ in ran_scripts_with_arguments(command, cwd))]
+    finally:
+        _LOOKING.pop()
+    sets = re.compile(SETS_NAME.format(n=re.escape(name)))
+    return any(map(sets.search, texts))
+
 
 def kept(path: Path, transcript: str | None, marks: set[str] | None = None) -> tuple[str, str] | None:
     """(what a path is, why the agent may not write it), or None. `marks` = the areas the session
@@ -9668,6 +9699,7 @@ def main() -> int:
     if tool == "Bash" and "command" in args:
         from calls import line_writes   # read as fed: what `< <(echo …)` writes
         args = {**args, "command": line_writes.with_substituted_input(syntax_checks.as_reads(args["command"]))}
+        code_writes.python.set_on_this_call = functools.partial(name_set_by, args["command"], cwd)
         HINTS.extend(refusal_hints.for_syntax_check(split_heredocs(args["command"])[0]))
         HINTS.extend(refusal_hints.for_carried_find(args["command"]))
     cdpath.judging(split_heredocs(monitor_calls.as_shell(tool, args)[1].get("command", ""))[0])

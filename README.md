@@ -2327,7 +2327,13 @@ step earlier, before each tool call, from the same `areas.txt`:
   (`subprocess.run([sys.executable, hook, "may-read", *folders])`), does not
   write the hook or the folders it asks about. A tool that asks `may-write` (above)
   is read the same way. The words of such a list are still code that runs, so
-  what one of them writes (`str(shutil.rmtree(path))`) is read; any other command of the hook (`child add`,
+  what one of them writes (`str(shutil.rmtree(path))`) is read. A list only asks
+  while what runs is what the code alone names: it is read as any other command
+  where a word comes from a variable of the environment the call sets (the line,
+  a file it runs, the code itself, or the guard's own environment, where it is
+  not the deployed hook), where the call takes `executable=` or the code sets
+  `sys.executable`, and where Python's own names (`PYTHONPATH`) are put into the
+  environment the question runs with. Any other command of the hook (`child add`,
   `export-words`) and a hook changed by hand still count as writing the clone. The
   program of such a list is the interpreter in use (`sys.executable`), a name with no
   `/` that the PATH finds (`python3`), a system interpreter by its whole path

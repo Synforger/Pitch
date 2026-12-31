@@ -360,6 +360,34 @@ def _not_the_guard_hook(source: str) -> bool:
 is_the_guard_hook = _not_the_guard_hook
 
 
+def _unchanged(name: str) -> bool:
+    """The check the guard replaces: no call, so none changes a name."""
+    return False
+
+
+#: Whether the call being judged sets `name` (a variable of the environment, or `sys.executable`) to other than what
+#: code reading it assumes. area-guard.py sets it for each command it judges.
+set_on_this_call = _unchanged
+#: A variable of the environment read by a name the code spells: `environ.get("X", …)`, `environ["X"]`, `getenv("X")`.
+NAMED_READ = re.compile(r"""\b(?:environ(?:\.get)?\s*[\[(]|getenv\s*\()\s*["'](\w+)["']""")
+#: What reads HOME without naming it, and what reads whatever its text names.
+HOME_READ = re.compile(r"""\bhome\s*\(|\bexpand(?:user|vars)\b""")
+VARIABLE_IN_TEXT = re.compile(r"\$\{?([A-Za-z_]\w*)")
+#: The calls that change the environment the code itself runs in.
+CHANGES_ENVIRONMENT = frozenset({"os.putenv", "os.unsetenv", *(f"os.environ.{method}" for method in (
+    "update", "setdefault", "pop", "popitem", "clear", "__setitem__", "__delitem__"))})
+
+
+class _ForThisCall(str):
+    """A reading that holds for the call being judged alone: it is not kept for another one (text_reads)."""
+
+
+def _kept_text(reading: str) -> str:
+    if isinstance(reading, _ForThisCall):
+        raise TypeError("read for one call")
+    return reading
+
+
 #: The entry guard's file: a list that runs it is held to the commands that only ask (ASKS_THE_HOOK), not to being a file Python reads.
 ENTRY_HOOK = "area-guard.py"
 
@@ -423,6 +451,11 @@ def _reader(code: str) -> _Reader:
     return _Reader(code, parsed(code))
 
 
+def _for_this_call(code: str, reading: str) -> str:
+    """`reading` of `code`, marked where it turns on what this call sets (_as_assumed)."""
+    return _ForThisCall(reading) if _reader(code).asks_by_environment else reading
+
+
 def _writes_reader(code: str) -> _Reader:
     """The reader of what `code` writes. A command that only asks the guard's hook names no file it
     writes (see ASKS_THE_HOOK), so it is read as the command without the hook and the paths: its words are
@@ -442,7 +475,7 @@ def _writes_reader(code: str) -> _Reader:
 
 
 @functools.lru_cache(maxsize=None)
-@text_reads.kept("written_code", variants=({}, {"known_writes_only": True}))
+@text_reads.kept("written_code", variants=({}, {"known_writes_only": True}), encode=_kept_text)
 def written_code(code: str, *, known_writes_only: bool = False, operands: bool = True) -> str:
     """The source of every part of `code` that can name a file it writes, one part a line, or the
     whole code when it does not parse. Without `operands`, the words a call that runs a command this module
@@ -464,11 +497,11 @@ def written_code(code: str, *, known_writes_only: bool = False, operands: bool =
         reader = _writes_reader(code)
     except (SyntaxError, ValueError):
         return code
-    return reader.written(known_writes_only=known_writes_only, operands=operands)
+    return _for_this_call(code, reader.written(known_writes_only=known_writes_only, operands=operands))
 
 
 @functools.lru_cache(maxsize=None)
-@text_reads.kept("taken_away_code")
+@text_reads.kept("taken_away_code", encode=_kept_text)
 def taken_away_code(code: str) -> str:
     """The source of every part of `code` that names a path a call moves away or removes (`os.rename(src, dst)`:
     `src`; `shutil.rmtree(folder)`: `folder`; `Path(p).rename(dst)`: `Path(p)`), one part a line, with the strings
@@ -477,11 +510,11 @@ def taken_away_code(code: str) -> str:
         reader = _writes_reader(code)
     except (SyntaxError, ValueError, RecursionError):
         return ""
-    return reader.taken_away_targets()
+    return _for_this_call(code, reader.taken_away_targets())
 
 
 @functools.lru_cache(maxsize=None)
-@text_reads.kept("linked_code")
+@text_reads.kept("linked_code", encode=_kept_text)
 def linked_code(code: str) -> str:
     """The source of every part of `code` that names what a call makes a link to (`os.symlink(src, dst)` and
     `os.link(src, dst)`: `src`; `Path(dst).symlink_to(target)` and `hardlink_to(target)`: `target`), one part a line, with
@@ -490,7 +523,7 @@ def linked_code(code: str) -> str:
         reader = _writes_reader(code)
     except (SyntaxError, ValueError, RecursionError):
         return ""
-    return reader.linked_targets()
+    return _for_this_call(code, reader.linked_targets())
 
 
 @functools.lru_cache(maxsize=None)
@@ -656,6 +689,7 @@ class _Reader:
         self._splits: dict[int, ast.List | None] = {}    # by the id of a split, the list it gives (_split_words)
         self._split_lists: dict[int, ast.List] = {}      # those lists, by their own id
         self._resolving: set[str] = set()        # the aliases being followed, so a cycle stops
+        self.asks_by_environment = False         # a question to the hook is composed from the environment
         self._nodes = walked(tree)               # the tree, walked once for every reading of it
         self._calls = walked_of(tree, ast.Call)
         self._read_bindings()
@@ -1882,6 +1916,10 @@ class _Reader:
             name = self._dotted(call.func)
             if name is None or not (RUNS_COMMAND.fullmatch(name) or RUNS_COMMAND_TOO.fullmatch(name)):
                 continue
+            # `executable=`, the third word by place or `**options` may name another program than the list's first
+            if len(call.args) > 1 or any(keyword.arg in (None, "executable") for keyword in call.keywords) \
+                    or not all(self._keeps_python(keyword.value) for keyword in call.keywords if keyword.arg == "env"):
+                continue
             first = call.args[0] if call.args else None
             if isinstance(first, ast.Name) and self._used_once(first.id):
                 first = self._value(first)
@@ -1894,6 +1932,28 @@ class _Reader:
         reads = sum(isinstance(node, ast.Name) and node.id == name and isinstance(node.ctx, ast.Load)
                     for node in self._nodes)
         return reads == 1 and self._counts.get(name) == 1
+
+    def _keeps_python(self, env: ast.expr) -> bool:
+        """Whether the environment handed to a call surely leaves Python reading what it reads: `os.environ`, or a
+        mapping written there of it and of names the code spells, none of them Python's own (`PYTHONPATH`)."""
+        if not isinstance(env, ast.Dict):
+            return self._dotted(env) == "os.environ"
+        return all(self._dotted(value) == "os.environ" if key is None
+                   else (name := self._word(key)) != "_" and not name.startswith("PYTHON")
+                   for key, value in zip(env.keys, env.values))
+
+    def _names_put(self) -> set[str] | None:
+        """The names the code puts into its own environment; None where it changes it by a name it does not spell."""
+        names = set()
+        for node in self._nodes:
+            if isinstance(node, (ast.Attribute, ast.Subscript)) and not isinstance(node.ctx, ast.Load):
+                if self._dotted(node) == "os.environ":
+                    return None
+                if isinstance(node, ast.Subscript) and self._dotted(node.value) == "os.environ":
+                    names.add(self._word(node.slice))
+        if "_" in names or any(self._dotted(call.func) in CHANGES_ENVIRONMENT for call in self._calls):
+            return None
+        return names
 
     def _asks_the_hook(self, line: ast.AST | None) -> bool:
         """Whether a command line (a list of words) only asks the guard's hook: Python, then a word that is the hook
@@ -1909,7 +1969,32 @@ class _Reader:
             return False
         parts: list[str] = []
         self._sources(hook, set(), parts)
-        return is_the_guard_hook("\n".join(parts))
+        if not is_the_guard_hook("\n".join(parts)):
+            return False
+        self._sources(program, set(), parts)
+        return self._as_assumed("\n".join(parts))
+
+    def _as_assumed(self, source: str) -> bool:
+        """Whether the words `source` makes are what the code alone says they are: the code puts no other program in
+        `sys.executable`, and where it reads the environment for them, it reads by names it spells, changes none
+        itself, and this call sets none of them (set_on_this_call)."""
+        put = self._names_put()
+        if put is None or any(name.startswith("PYTHON") for name in put) or set_on_this_call("sys.executable") \
+                or any(isinstance(node, ast.Attribute) and not isinstance(node.ctx, ast.Load)
+                       and self._dotted(node) == "sys.executable" for node in self._nodes):
+            return False
+        readers = {"environ", "getenv",
+                   *(bound for bound, full in self._modules.items() if full in ("os.environ", "os.getenv"))}
+        mentions = len(re.findall(rf"\b(?:{'|'.join(map(re.escape, readers))})\b", source))
+        names = NAMED_READ.findall(source)
+        if HOME_READ.search(source):
+            names += ["HOME", *VARIABLE_IN_TEXT.findall(source)]
+        if not mentions and not names:
+            return True
+        self.asks_by_environment = True
+        if mentions > len(NAMED_READ.findall(source)) or put & set(names):
+            return False
+        return not any(set_on_this_call(name) for name in dict.fromkeys(names))
 
     def _as_written(self, node: ast.AST, seen: set[int], names: list[str]) -> None:
         """Add to `names` each string `node` stands for as it is: a string constant, a path made of one
