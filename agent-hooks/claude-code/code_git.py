@@ -90,7 +90,7 @@ def command_line(run: Run, here: str) -> str:
     folder = os.path.expanduser(run.folder)
     if not folder.startswith(("/", "\x00")):
         folder = os.path.join(here, folder)
-    return f"cd {_quoted(folder)} && {run.line}"
+    return f"cd {quoted(folder)} && {run.line}"
 
 
 #: A module that runs a command: code naming none of them runs none.
@@ -171,7 +171,7 @@ def _variable(name: object) -> str:
     return f"\x00{name}\x00"
 
 
-def _quoted(word: str) -> str:
+def quoted(word: str) -> str:
     """`word` as one word of a command line, each variable in it left in double quotes for the shell to fill."""
     parts = _VARIABLE.split(word)       # text, name, text, ..., text
     if len(parts) == 1:
@@ -183,7 +183,7 @@ def _spelled(value: str | tuple) -> str:
     """The command line `value` stands for: a list of words quoted, a string as the shell is handed it, a variable in
     it spelled so that the quotes around its place do not turn it into text."""
     if isinstance(value, tuple):
-        return " ".join(_quoted(word) for word in value)
+        return " ".join(quoted(word) for word in value)
     out, quote, at = [], "", 0
     while at < len(value):
         if found := _VARIABLE.match(value, at):
