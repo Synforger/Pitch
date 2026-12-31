@@ -916,6 +916,67 @@ PY
     told_of "${PUBLIC}/history.jsonl" secret:1
 }
 
+@test "hand-after: the key Claude Code keeps for a running session is not looked at, and what lies beside it or is only named so is" {
+    key_scan_stand_in
+    local value="FAKE""KEY-5" config="${H}/.claude-work" name
+    name="4242.$(printf 'ab%.0s' {1..32}).key"
+    mkdir -p "${config}/sessions/below"
+    began
+    printf 'key=%s\n' "${value}" | tee "${config}/sessions/${name}" "${config}/sessions/4242.key" "${config}/sessions/x${name}" \
+        "${config}/sessions/below/${name}" "${config}/${name}" "${PUBLIC}/${name}" > /dev/null
+    expects toolu_1 "[[\"${config}\", true]]"
+    after toolu_1 Bash "${PUBLIC}"
+    reported
+    [[ "${output}" != *".claude-work/sessions/${name}"* ]] || { echo "${output}"; return 1; }
+    told_of "${config}/sessions/4242.key" secret:1
+    told_of "${config}/sessions/x${name}" secret:1
+    told_of "${config}/sessions/below/${name}" secret:1
+    told_of "${config}/${name}" secret:1
+    told_of "${PUBLIC}/${name}" secret:1
+}
+
+# in_temporary <seconds before and after the write> <file> — a key put into <file> of the temporary folder a call left
+# running was let write whole, with that long between the write and the calls around it; then the look of the later call
+# (the command it runs: LATER).
+in_temporary() {
+    key_scan_stand_in
+    export TMPDIR="${H}/tmp"
+    mkdir -p "$(dirname "$2")"
+    began
+    expects toolu_1 "[[\"${TMPDIR}\", true]${NARROW:+, [\"${NARROW}\", true]}]"
+    BACKGROUND=1 after toolu_1 Bash "${OUT}" "python3 gen.py"
+    passed
+    sleep "$1"
+    [ "$1" != 0 ] || { began; expects toolu_2 "[]"; }
+    printf 'key=%s\n' "FAKE""KEY-6" > "$2"
+    sleep "$1"
+    [ "$1" = 0 ] || { began; expects toolu_2 "[]"; }
+    after toolu_2 Bash "${OUT}" "${LATER:-true}"
+}
+
+@test "hand-after: a temporary folder let write whole says nothing of a file changed there in no call of the session" {
+    in_temporary 1.5 "${H}/tmp/theirs/kept.json"
+    passed
+}
+
+@test "hand-after: ... but of one changed there in a call of the session" {
+    in_temporary 0 "${H}/tmp/mine/kept.json"
+    reported
+    told_of "${H}/tmp/mine/kept.json" secret:1
+}
+
+@test "hand-after: ... and of one below a narrower place the call left running was let write" {
+    NARROW="${H}/tmp/job" in_temporary 1.5 "${H}/tmp/job/kept.json"
+    reported
+    told_of "${H}/tmp/job/kept.json" secret:1
+}
+
+@test "hand-after: ... and of one in a folder the command of the later call names" {
+    LATER="make -C ${H}/tmp/job" in_temporary 1.5 "${H}/tmp/job/kept.json"
+    reported
+    told_of "${H}/tmp/job/kept.json" secret:1
+}
+
 @test "hand-after: a key file this session made and closed to writing is told, in a closed folder too" {
     key_scan_stand_in
     local shut="${PUBLIC}/shut"
