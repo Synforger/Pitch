@@ -960,10 +960,13 @@ def _toplevel(folder: Path) -> Path | None:
     return real(r.stdout.strip()) if r.returncode == 0 else None
 
 
-#: A variable set to a folder mktemp makes, at the head of a command: `T="$(mktemp -d)"`.
-FRESH_VARIABLE = later_pattern(r"""(?:^|(?<=[;&|\n]))\s*(?:export\s+|local\s+)?([A-Za-z_][A-Za-z0-9_]*)=(["']?)\$\(\s*(mktemp\b[^()`$"';&|]*)\)\2(?=[\s;&|]|$)""")
-#: `HOME` set from such a folder: `export HOME="$(mktemp -d)/home"`, `export HOME="${T}/home"`.
-FRESH_HOME = re.compile(r"""(?:^|(?<=[;&|\n]))\s*(?:export\s+)?HOME=(["']?)(?:\$\(\s*(mktemp\b[^()`$"';&|]*)\)|\$\{?([A-Za-z_][A-Za-z0-9_]*)\}?)([^\s"';&|$`]*)\1(?=[\s;&|]|$)""")
+#: A variable set to a folder mktemp makes, or to a path under a variable that holds one:
+#: `T="$(mktemp -d)"`, `export HOME="${T}/home"`, `HOME=$(mktemp -d)/home`.
+FRESH_SETTING = later_pattern(r"""(?:^|(?<=[;&|\n]))\s*(?:export\s+|local\s+)?([A-Za-z_][A-Za-z0-9_]*)=(["']?)(?:\$\(\s*(mktemp\b[^()`$"';&|]*)\)|\$\{?([A-Za-z_][A-Za-z0-9_]*)\}?)([^\s"';&|$`]*)\2(?=[\s;&|]|$)""")
+#: The `$(mktemp ...)` a setting may hold: one word to the reader of statements, quoted or not.
+MKTEMP_CALL = later_pattern(r"""\$\(\s*mktemp\b[^()`$"';&|]*\)""")
+#: `env -u NAME` with the name written out takes that variable alone away (HOME written there counts as any HOME).
+ENV_NAMED_UNSETS = later_pattern(r"""(\benv\b)(?:[ \t]+-u[ \t]+[A-Za-z_]\w*(?![\w$"'{]))+""")
 #: A command that runs what it reads, or starts a program with a home of its own choosing: after one
 #: of these anywhere in the command, HOME may be back on the real home without the word HOME written.
 HOME_RESETS = later_pattern(
@@ -981,47 +984,90 @@ BUILT_NAME = later_pattern(
 
 
 def spell_home(command: str) -> str:
-    """The command with ~/, $HOME and ${HOME} written out as the home folder. Where the command, at
-    its top level, sets HOME to a folder `mktemp -d` makes (a test's throwaway home), what follows the
-    setting is spelled with that folder instead, but only while nothing in the command can put HOME
-    back without saying so (`_holds_fresh_home`): otherwise the real home is read throughout."""
+    """The command with ~/, $HOME and ${HOME} written out as the home folder. Where the command sets
+    HOME to a folder `mktemp -d` makes (a test's throwaway home), what follows each such setting is
+    spelled with that folder instead, but only where every setting of HOME reads so (_fresh_homes):
+    otherwise the real home is read throughout."""
     home = str(Path.home())
 
     def spelled(text: str, folder: str) -> str:
         text = text.replace("${HOME}", folder).replace("$HOME", folder)
         return re.sub(r"(?<![\w/])~(?=/)", folder, text)
 
-    m = FRESH_HOME.search(command)
-    if m is None or destination_words.nesting(command[:m.start()]) != 0 or not _holds_fresh_home(command, m):
+    settings = [found for found in FRESH_SETTING.finditer(command) if found.group(1) == "HOME"] \
+        if "HOME=" in command else []
+    folders = _fresh_homes(command, settings)
+    if folders is None:
         return spelled(command, home)
-    if m.group(2) is not None:
-        folder = fresh_folder(f"$({m.group(2)})")
-    else:
-        # A variable that holds a fresh folder, set so once at the top level before.
-        sets = [v for v in FRESH_VARIABLE.finditer(command[:m.start()]) if v.group(1) == m.group(3)]
-        fresh = sets[0] if len(sets) == 1 and destination_words.nesting(command[:sets[0].start()]) == 0 else None
-        folder = fresh_folder(f"$({fresh.group(3)})") if fresh else None
-    if folder is None:
-        return spelled(command, home)
-    return spelled(command[:m.end()], home) + spelled(command[m.end():], folder + m.group(4))
+    ends = [found.end() for found in settings]
+    return "".join(spelled(command[start:end], folder)
+                   for start, end, folder in zip([0, *ends], [*ends, len(command)], [home, *folders]))
 
 
-def _holds_fresh_home(command: str, setting: re.Match) -> bool:
-    """Whether HOME, once the command sets it to a fresh folder, stays that folder to the end. Read over
-    the whole command with its comments left out and its quotes and backslashes taken away (so `H\\OME`
-    is HOME): the bare word HOME is written at the setting only (no `unset HOME`, `read HOME`,
-    `env -u HOME`, or a function that sets it); no command runs what it reads or picks a home
-    (`HOME_RESETS`); no builtin sets a name it builds from a variable; the path added after the
-    folder has no `..`; and a variable the setting reads is written as a name at its own setting
-    only (no `T+=…`, `read T`)."""
-    if ".." in setting.group(4):
-        return False
+def _fresh_homes(command: str, settings: list[re.Match]) -> list[str] | None:
+    """The folder each of `settings` gives HOME, or None where HOME may somewhere be another than these say.
+
+    A setting counts where it gives a folder mktemp makes (_set_folder), through variables set the same
+    way. Every place the whole command, its comments left out and its quotes and backslashes taken away
+    (so `H\\OME` is HOME), writes the bare word HOME or such a variable's name is one of those settings
+    and a statement the shell always reaches (_standing_names): so no `unset HOME`, `read HOME`,
+    `env -u HOME` or `T+=...`, no setting in a condition, a loop, a pipeline or before a command, and
+    none that is only text. No command runs what it reads or picks a home (`HOME_RESETS`), no builtin
+    sets a name it builds from a variable, and no path after a folder has a `..`."""
+    if not settings:
+        return None
     code = _without_comments(command)
-    if HOME_RESETS.search(code) or BUILT_NAME.search(code):
-        return False
+    if HOME_RESETS.search(ENV_NAMED_UNSETS.sub(r"\1", code)) or BUILT_NAME.search(code):
+        return None
+    names = ["HOME"]        # HOME and the variables its folders are read through
+    folders = [_set_folder(command, setting, names) for setting in settings]
+    if None in folders:
+        return None
     plain = re.sub(r"[\\'\"]", "", code)
-    names = ["HOME"] + ([setting.group(3)] if setting.group(3) else [])
-    return all(len(re.findall(rf"(?<![$\w{{]){re.escape(name)}\b", plain)) == 1 for name in names)
+    standing = _standing_names(code)
+    for name in set(names):
+        written = len(re.findall(rf"(?<![$\w{{]){re.escape(name)}\b", plain))
+        if written != standing[name] or written != (len(settings) if name == "HOME" else 1):
+            return None
+    return folders
+
+
+def _set_folder(command: str, setting: re.Match, names: list[str]) -> str | None:
+    """The folder a setting (FRESH_SETTING) gives: what its `$(mktemp ...)` makes, or the folder of the one
+    earlier setting of the variable it reads (that variable's name goes into `names`), with the path
+    written after it. None for any other, and for a path after it with a `..`."""
+    made, through, rest = setting.group(3), setting.group(4), setting.group(5)
+    if ".." in rest:
+        return None
+    if made is not None:
+        folder = fresh_folder(f"$({made})")
+    else:
+        earlier = [found for found in FRESH_SETTING.finditer(command[:setting.start()]) if found.group(1) == through]
+        names.append(through)
+        folder = _set_folder(command, earlier[0], names) if len(earlier) == 1 else None
+    return None if folder is None else folder + rest
+
+
+def _standing_names(code: str) -> collections.Counter:
+    """The names set by statements the shell always reaches and keeps: outside every compound command and
+    subshell, after nothing or a statement that ended (`;`, a new line), made of assignments alone
+    (`export` before them or not), and sent to no pipeline or job. `code` has its comments left out; the
+    bodies of its heredocs are no statements of it. None counted where it cannot be split."""
+    found: collections.Counter = collections.Counter()
+    try:
+        steps = list(stepped_commands(MKTEMP_CALL.sub("made", cdpath.without_bodies(code))))
+    except ValueError:
+        return found
+    depth, before = 0, ""
+    for words, redirects, _, ended_by in steps:
+        change = compound_nesting(words)
+        if not (depth or change or redirects) and before in ("", ";") and ended_by in ("", ";", "&&", "||"):
+            assigned = words[1:] if words[:1] == ["export"] else words
+            if all("=" in word for word in assigned):
+                found.update(word.partition("=")[0] for word in assigned)
+        depth += change + (ended_by == "(") - (ended_by == ")")
+        before = ended_by
+    return found
 
 
 def _without_comments(text: str) -> str:
