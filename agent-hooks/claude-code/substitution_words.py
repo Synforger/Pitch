@@ -170,6 +170,15 @@ def _inner_quotes_escaped(line: str) -> str:
     return "".join([*out, line[done:]]) if cut else line
 
 
+def cuts_a_string(line: str) -> bool:
+    """Whether shlex would cut a `"…"` of `line` at the quotes of a substitution in it, and so read words of the
+    string as commands. False where the quotes and brackets cannot be followed."""
+    try:
+        return _inner_quotes_escaped(line) != line
+    except ValueError:
+        return False
+
+
 def _cuts(span: str) -> bool:
     """Whether shlex, taking each bare `"` of a substitution in a `"…"` for the end or the start of that string,
     gives other words than the string with the substitution in it. It does not where the quotes pair up, nothing
