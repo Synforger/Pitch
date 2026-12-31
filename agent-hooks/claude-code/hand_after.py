@@ -653,11 +653,20 @@ class _Look:
 
     def _gone_at_return(self, ended: float) -> list[tuple[str, float]]:
         """(file, when its folder last changed) for each file that stood before the call in a folder whose removals are
-        told and is gone as the call returns. A look made later cannot tell this from what a later call took away."""
+        told and is gone as the call returns: one listed then, or a clean one git now names as deleted. A look made
+        later cannot tell this from what a later call took away."""
         if not self.watched:
             return []
-        return [(path, min(_changed_above(Path(path)), ended)) for path in self.stood
+        gone = [path for path in self.stood
                 if not os.path.lexists(path) and any(holds(folder, Path(path)) for folder in self.watched)]
+        deadline = time.monotonic() + NAMED_LIMIT_S
+        for folder in self.watched:
+            # where the listing before the call was cut off, what was gone already is not known
+            if any(holds(cut, folder) for cut in self.unlisted) or (top := _repository(folder)) is None:
+                continue
+            gone += [path for letters, name in _status(top, folder, _left(deadline)) or ()
+                     if "D" in letters and (path := str(top / name)) not in self.gone_before]
+        return [(path, min(_changed_above(Path(path)), ended)) for path in dict.fromkeys(gone)]
 
     def _removed(self, noted: dict) -> list[tuple[Path, float]]:
         """(file, when it went) for each file told as removed: those gone as the call returned, and those git names as
