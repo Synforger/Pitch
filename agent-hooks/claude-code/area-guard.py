@@ -504,9 +504,11 @@ def run_code(command: str, found: Heredoc) -> str:
     return CRON_TIME.sub("", body) if found.runs_as == "crontab" else heredoc_runs.code_of(found.runs_as, body)
 
 
-def opened_heredocs(command: str) -> Iterator[tuple[Heredoc, int]]:
-    """Each heredoc of the command with who the line that opens it feeds, and where its closing line ends. A `<<`
-    in a quote, a comment or arithmetic opens none: the lines after it are code (opens_outside_quotes)."""
+def heredoc_places(command: str) -> Iterator[tuple[re.Match, int, int, int, str, int]]:
+    """Where each heredoc of the command stands: (the match of its `<<`, where the line that opens it ends,
+    where its body ends, where its closing line ends, the command up to the last of these with the earlier bodies
+    taken out, and that last: where the body before this one ended, 0 for the first). A `<<` in a quote, a comment
+    or arithmetic opens none: the lines after it are code (opens_outside_quotes)."""
     pos = search_from = 0
     outside: list[str] = []     # the command before `pos`, its heredoc bodies taken out
     while (m := HEREDOC.search(command, search_from)):
@@ -518,7 +520,15 @@ def opened_heredocs(command: str) -> Iterator[tuple[Heredoc, int]]:
             return
         end = shell_lines.closing_line(command, line_end + 1, m.group(3), bool(m.group(1)))
         body_end = end.start() if end else len(command)
-        before = "".join(outside)
+        yield m, line_end, body_end, end.end() if end else len(command), "".join(outside), pos
+        outside.append(command[pos:line_end + 1])
+        pos = search_from = body_end
+
+
+def opened_heredocs(command: str) -> Iterator[tuple[Heredoc, int]]:
+    """Each heredoc of the command (heredoc_places) with who the line that opens it feeds, and where its closing
+    line ends."""
+    for m, line_end, body_end, after, before, pos in heredoc_places(command):
         word_at = substitution_runner(command[pos:m.start()])
         # code is written ahead of that word only where a word of the line can stand
         if word_at is not None and marked_command(f"{before}{command[pos:pos + word_at]} {OPENING_MARK}") is not None:
@@ -528,9 +538,7 @@ def opened_heredocs(command: str) -> Iterator[tuple[Heredoc, int]]:
             words = marked_command(line) or []
             runner, runs_at = stdin_runner(words), m.start()
             program = "sh" if runner else fed_program(words, command[:m.start()])
-        yield Heredoc(m.start(), m.end(), line_end, body_end, program, runner, runs_at), end.end() if end else len(command)
-        outside.append(command[pos:line_end + 1])
-        pos = search_from = body_end
+        yield Heredoc(m.start(), m.end(), line_end, body_end, program, runner, runs_at), after
 
 
 def heredocs(command: str) -> Iterator[tuple[int, int, str]]:
@@ -1017,11 +1025,16 @@ def _fresh_homes(command: str, settings: list[re.Match]) -> list[str] | None:
     folders = [_set_folder(command, setting, names) for setting in settings]
     if None in folders:
         return None
-    standing = _standing_names(code)
-    for name in set(names):
-        written = len(re.findall(rf"(?<![$\w{{]){re.escape(name)}\b", plain))
-        if written != standing[name] or written != (len(settings) if name == "HOME" else 1):
-            return None
+    expected = {name: 1 for name in names} | {"HOME": len(settings)}
+    if any(len(re.findall(rf"(?<![$\w{{]){re.escape(name)}\b", plain)) != count for name, count in expected.items()):
+        return None
+    # the statements are those of the text as written: what in_run_order writes ahead and after is no statement
+    # the shell runs, and one reading answers every text made from it
+    while command in WRITTEN_FROM:
+        command = WRITTEN_FROM[command]
+    standing = _standing_names(_without_comments(command))
+    if any(standing[name] != count for name, count in expected.items()):
+        return None
     return folders
 
 
@@ -1074,6 +1087,7 @@ def _set_folder(command: str, setting: re.Match, names: list[str]) -> str | None
     return None if folder is None else folder + rest
 
 
+@functools.lru_cache(maxsize=None)
 def _standing_names(code: str) -> collections.Counter:
     """The names set by statements the shell always reaches and keeps: outside every compound command and
     subshell, after nothing or a statement that ended (`;`, a new line), made of assignments alone
@@ -1082,7 +1096,7 @@ def _standing_names(code: str) -> collections.Counter:
     found: collections.Counter = collections.Counter()
     # each heredoc's body out, its closing line kept: without it what follows would read as more of the body
     statements, at = [], 0
-    for line_end, body_end, _ in heredocs(code):
+    for _, line_end, body_end, *_ in heredoc_places(code):
         statements.append(code[at:line_end + 1])
         at = body_end
     try:
@@ -1494,6 +1508,10 @@ def distinct(found: list) -> tuple:
     return tuple({repr(item): item for item in found}.values())
 
 
+#: A text in_run_order made longer, to the text it made it from.
+WRITTEN_FROM: dict[str, str] = {}
+
+
 @functools.lru_cache(maxsize=256)
 def in_run_order(command: str) -> str:
     """The command with what runs inside its words written ahead of them (shell_commands), for the
@@ -1504,7 +1522,11 @@ def in_run_order(command: str) -> str:
     words (calls.function_calls)."""
     judged = calls.line.current()
     names = None if judged is None else defined_names(judged.command)
-    return with_calls_filled(with_scripts_piped(with_inner_first(plain_mktemp(command))), names)
+    plain = plain_mktemp(command)
+    ordered = with_calls_filled(with_scripts_piped(with_inner_first(plain)), names)
+    if len(ordered) > len(plain):
+        WRITTEN_FROM[ordered] = plain
+    return ordered
 
 
 def program_words(words: list[str]) -> tuple[list[str], list[str], list[list[str]]]:
