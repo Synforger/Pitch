@@ -548,6 +548,7 @@ class Send(NamedTuple):
     # `ssh`: it reaches the machine and is looked at for a key only, held to no word list here.
     addressed: str = ""
     keys_only: bool = False              # nothing else goes: a bare login
+    of_shell: bool = False               # an ssh or an nc sends it
     # For the key look alone, where `payload` holds the text of files a curl reads to sign in (`-b`, `-H @file`):
     # (the rest of the payload, that text). A key only there stays with the sender; one in the rest does not.
     signed: tuple[str, str] | None = None
@@ -1829,6 +1830,16 @@ def written_into_pipe(stdin: tuple | None) -> tuple | None:
     return Input("text", " ".join(words))
 
 
+def words_fed(stdin: tuple | None) -> str:
+    """The words of the `echo` or `printf` that feeds a pipe, where the line spells them all, else "". A key look goes
+    by them; they are not what the pipe holds (written_into_pipe)."""
+    feeder = getattr(stdin, "fed_by", ())
+    if stdin != ("unknown", "a pipe") or stdin.also or not feeder or feeder[0] not in ("echo", "printf") \
+            or any(word.expands or word.globs for word in feeder):
+        return ""
+    return " ".join(feeder[1:])
+
+
 def sftp_sends(words: list[str], stdin: tuple | None, folder: CommandFolder, send_scan: Path, values: dict[str, str],
                command: str) -> list[Send]:
     """sftp destination: its commands -- the file `-b` names, else its standard input -- and what ssh takes there beside
@@ -1885,10 +1896,10 @@ def shell_sends(tool: str, words: list[str], stdin, folder: CommandFolder, send_
     signs_in = [host_word.rsplit("@", 1)[0]] if "@" in host_word else []
     if tool == "ssh":
         signs_in += signed_in_as(options, ("-l", "-J"))
-    # What an `echo` or a `printf` writes into the pipe is on the line: a key there is looked for now, also where the
-    # gate will leave this input unread (a `bash -c` to a machine no line names).
-    if (written := written_into_pipe(stdin)) is not stdin and not (tool == "ssh" and gate_checks.reads_nothing(words)):
-        signs_in.append(written[1])
+    # The words of an `echo` or a `printf` that feeds the pipe are on the line: a key there is looked for now, also
+    # where the gate will leave this input unread (a `bash -c` to a machine no line names).
+    if (written := words_fed(stdin)) and not (tool == "ssh" and gate_checks.reads_nothing(words)):
+        signs_in.append(written)
     addressed = "\n".join(signs_in)
     text, unreadable, unknown = stdin_payload(stdin, folder, send_scan)
     doubt = UNPLACED if tool == "ssh" and reads_a_file(stdin) and replaced_files.unplaced() else ""
@@ -2638,7 +2649,7 @@ def other_sends(command: str, cwd: str | CommandFolder, send_scan: Path, *, type
             out += copy_sends(tool, args, folder, send_scan, values, command)
         elif tool in ("ssh", "nc", "ncat", "netcat"):
             told = shell_sends("ssh" if tool == "ssh" else "nc", args, stdin, folder, send_scan, values, command)
-            out += told
+            out += [send._replace(of_shell=True) for send in told]
             if tool != "ssh" and told:
                 end = [destination_words.filled(word, values) for word in split_options(args, valued_letters("nc"))[1][:2]]
                 out += socket_sends(*end, told[0].payload, command, send_scan) if len(end) == 2 else []
@@ -2760,7 +2771,10 @@ def sends(tool: str, args: dict, cwd: str | CommandFolder, send_scan: Path, tabs
             found = (curl_sends(rounds, cwd, send_scan, fed)
                      + other_sends(rounds, cwd, send_scan, typed=typed, fed=fed)
                      + code_sends(command, cwd, send_scan, depth, from_code, fed, behind=behind))
-        return found + (filled_sends(command, cwd, send_scan, fed, behind) if typed else [])
+        if typed:
+            found += filled_sends(command, cwd, send_scan, fed, behind)
+            found += handed_key_sends(command, cwd, send_scan, fed)
+        return found
     s = tool_send(tool, args, cwd, send_scan, tabs)
     return [s] if s is not None else []
 
@@ -2788,6 +2802,48 @@ def filled_sends(command: str, cwd: str | CommandFolder, send_scan: Path, fed: I
                                      opens=tuple(path for path in send.opens if mark not in str(path)),
                                      unreadable=[each for each in send.unreadable if mark not in str(each[0])]))
     return out
+
+
+# A line that starts another shell, or hands it code, and names a program whose input the gate may leave unread.
+NAMES_SHELL_SENDER = re.compile(r"(?<![\w.-])(?:ssh|nc|ncat|netcat)(?![\w.-])")
+# A value that can be written into a line in the place of its variable without changing how the line reads.
+HANDED_VALUE = re.compile(r"[^'\"$`\\;&|<>()\n]+")
+# A variable as code writes it, a `\` ahead of it where one shell hands it on for the next to fill.
+HANDED_NAME = re.compile(r"\\?" + f"(?:{destination_words.VARIABLE.pattern})")
+
+
+def with_handed_values(command: str) -> str:
+    """The line with each variable written out that it hands to a shell it starts: one it sets ahead of a program, one
+    it exports, one set inside code it hands on. A value it does not spell stays a variable."""
+    values: dict[str, list[str]] = {}
+    for step in assignment_steps(command):
+        name, _, value = step.word.partition("=")
+        if step.kind != "set" or step.removes or not HANDED_VALUE.fullmatch(value):
+            continue
+        exported = re.search(rf"(?<![\w.-])(?:(?:export|(?:declare|typeset)[ \t]+-\w*x\w*)[ \t]+(?:[^;&|()\n]*[ \t])?"
+                             rf"{re.escape(name)}(?!\w)|set[ \t]+(?:-\w*a|-o[ \t]+allexport))", command)
+        if step.before or step.handed or exported or name in os.environ:
+            values.setdefault(name, []).append(value)
+
+    def written(found: re.Match) -> str:
+        held = values.get(found.group(1) or found.group(2))
+        return ",".join(dict.fromkeys(held)) if held else found.group(0)
+    return HANDED_NAME.sub(written, command)
+
+
+def handed_key_sends(command: str, cwd: str | CommandFolder, send_scan: Path, fed: Input | None) -> list[Send]:
+    """A key a variable of the line hands to a shell it starts, in what an ssh or an nc there sends: the line is read
+    once more with those variables written out, and what such a send then holds is looked at for a key only. The send
+    gate leaves the input of one unread at a machine no line names."""
+    if not (NAMES_SHELL_SENDER.search(command) and gated_words.HANDS_ON_CODE.search(command)):
+        return []
+    text = with_handed_values(command)
+    if text == command:
+        return []
+    with calls.judged_as(text, str(cwd)), gated_words.noting():
+        found = sends("Bash", {"command": text}, cwd, send_scan, depth=1, fed=fed)
+    return [Send(send.dest, "", [], addressed="\n".join(filter(None, (send.payload, send.addressed))), keys_only=True)
+            for send in found if send.of_shell]
 
 
 def to_session(to: str, payload: str, event: dict | None) -> str | None:

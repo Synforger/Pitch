@@ -2876,7 +2876,7 @@ session read (`scanners/destinations/send-scan.py`, which any other entry point 
   - a python's `subprocess`, or any other program that starts `ssh` with no bash between
   - a bash function of the line's own named `ssh`, `scp`, `sftp` or `rsync`, and a `BASH_ENV` the line sets
   - the input of `ssh`, such as a text one `echo` pipes into another, at a machine no line names (a secret key
-    written there is still looked for, as the line is judged)
+    written there, or handed there in a variable, is still looked for, as the line is judged)
 - **What a shell fills into code another shell runs** is a value there, never the name the line writes
   (`T=$(cat k); bash -c "ssh h 'echo $T'"`). The code a line hands on (the words of an `eval` or of a shell, what
   `echo` and `printf` print into a pipe or a file) is read once more with an unknown word in each such place
@@ -2888,7 +2888,11 @@ session read (`scanners/destinations/send-scan.py`, which any other entry point 
   listed there.
   A key written as who signs in at a machine (`-l`, `user@`, `-o User=`, a jump's), in the path a `scp` or `rsync`
   lands at or in the destination of an `sftp` is looked for too, and only a key: neither is held to a word list. So is
-  a key in what a single `echo` or `printf` writes into the pipe of an `ssh` or `nc`, as the line is judged. Not read:
+  a key among the words an `echo` or a `printf` pipes into an `ssh` or `nc`, as the line is judged; and where the line
+  starts another shell or hands it code (`bash -c`, `sh -c`, `eval`), the values it hands there (set ahead of a
+  program, exported, or set inside that code) are written in and what an `ssh` or `nc` then sends is looked at for a
+  key. Not read there: a value that holds a quote, `$`, `;` or another sign of the shell, one a command or a file
+  gives, and the contents of a script file. Not read:
   the login and path of a copy taken from another machine (`scp <user>@h:<path> .`).
 - **Where a file is looked for**: a relative file name, in `curl` and in every command below, is looked for in
   every folder the command may stand in: the folder the line starts in, and the folder of each `cd` and

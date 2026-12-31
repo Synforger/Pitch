@@ -74,6 +74,24 @@ base() {
     base
     each denied fresh "echo ${KEY} | ssh other" "echo ${KEY} | ssh demo" "bash -c 'echo ${KEY} | ssh other'" \
         "sh -c 'echo ${KEY} | ssh other'" "eval 'echo ${KEY} | ssh other'" "printf 'k=${KEY}\n' | ssh other" \
-        "echo ${KEY} | nc other 80" "bash -c 'echo ${KEY} | nc other 80'"
+        "echo ${KEY} | nc other 80" "bash -c 'echo ${KEY} | nc other 80'" "bash -c 'printf %s ${KEY} | ssh other'"
     not_refused "echo ${KEY} | ssh -n other ls" "bash -c 'echo ls | ssh other'" "echo ls | nc other 80"
+}
+
+@test "ssh and nc: a key the line hands to a shell it starts is looked for in what that shell sends" {
+    base
+    each denied fresh "K=${KEY} bash -c 'echo \$K | ssh other'" "export K=${KEY}; bash -c 'echo \${K} | ssh other'" \
+        "K=${KEY}; export K; sh -c 'echo \$K | ssh other'" "env K=${KEY} bash -c 'echo \"\$K\" | ssh other'" \
+        "K=${KEY} bash -c 'ssh other <<< \$K'" "K=${KEY} bash -c 'printf \"%s\" \"\$K\" | ssh other'" \
+        "export K=${KEY}; eval 'echo \$K | ssh other'" "K=${KEY} bash -c 'echo \$K | nc other 80'"
+    each denied fresh "export K=${KEY}; bash -c 'echo \$K | ssh demo'" \
+        "export K=${KEY}; bash -c 'bash -c \"echo \\\$K | ssh other\"'" \
+        "bash -c 'K=${KEY}; echo \$K | ssh other'"
+}
+
+@test "ssh and nc: what hands no key to the shell a line starts goes as it did" {
+    base
+    not_refused "K=plain bash -c 'echo \$K | ssh other'" "export K=plain; sh -c 'ssh other <<< \$K'" \
+        "K=${KEY}; bash -c 'echo \$K | ssh other'" "K=${KEY} bash -c 'echo hello | ssh other'" \
+        "bash -c 'echo ls | ssh other'" "bash -c 'echo \$HOME | ssh other'" "export LANG=C; ssh demo ls"
 }
