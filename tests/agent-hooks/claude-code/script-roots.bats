@@ -191,7 +191,10 @@ program() { local name="$1"; shift; script "${name}" "$@"; printf 'bash %s' "${D
         "T=\"\$(mktemp -d ${OUT}/fixed)\"; cd \"\$T\"; rm -rf *"
     mkdir -p "${DIST}/sub"
     script gone.sh 'D="$(cd "$(dirname "$0")" && pwd)"' 'cd "$D/sub"' 'rm -rf *'
-    refused "rm -rf ${DIST}/sub; bash ${DIST}/gone.sh"
+    printf 'rm -rf %s\n' "${DIST}/sub" > "${OUT}/clean.sh"
+    refused "rm -rf ${DIST}/sub; bash ${DIST}/gone.sh" \
+        "bash ${OUT}/clean.sh; bash ${DIST}/gone.sh" \
+        "python3 -c 'import shutil; shutil.rmtree(\"${DIST}/sub\")'; bash ${DIST}/gone.sh"
 }
 
 @test "a cd that does not move this shell moves the reading nowhere" {
@@ -234,4 +237,7 @@ program() { local name="$1"; shift; script "${name}" "$@"; printf 'bash %s' "${D
         "${MADE}; cd \"\$T/none\" || exit 1; rm -rf *" \
         "${MADE}; cd \"\$T\" >/dev/null 2>&1; rm -rf *" \
         "$(program strict.sh 'set -euo pipefail' "${MADE}" 'cd "$T/none"' 'rm -rf *')"
+    mkdir -p "${DIST}/sub"
+    script there.sh 'D="$(cd "$(dirname "$0")" && pwd)"' 'cd "$D/sub"' 'rm -rf *'
+    passed "bash ${DIST}/there.sh"
 }

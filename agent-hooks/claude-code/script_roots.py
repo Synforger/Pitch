@@ -64,8 +64,6 @@ KEEPS_FOLDERS = frozenset({
 GIT_KEEPS = frozenset({"clone", "config", "init"})
 #: The signals a `trap` may wait for and still run nothing while the script goes on.
 AT_THE_END = frozenset({"0", "EXIT", "HUP", "INT", "QUIT", "TERM", "SIGHUP", "SIGINT", "SIGQUIT", "SIGTERM"})
-#: What, in the line around a script, may take a folder of the disk away before the script runs.
-TAKES_AWAY = re.compile(r"(?<![\w.-])(?:find|mv|rm|rmdir|rsync|unlink)(?![\w-])")
 #: The options of a `cd` that still moves this shell to the folder it names, and of a `mkdir` that makes what it names.
 CD_OPTIONS = frozenset({"-L", "-P", "--"})
 MKDIR_OPTIONS = frozenset({"-p", "-v", "-pv", "-vp", "--parents", "--verbose", "--"})
@@ -362,10 +360,19 @@ class Roots:
         once = named is not None and sum(1 for found, _ in _assigned(self._text) if found == named[0]) == 1
         if once and not named[1] and os.path.basename(folder) == FRESH_FOLDER_NAME and folder in self.bases:
             return True
-        if os.path.isdir(folder) and os.access(folder, os.X_OK) \
-                and not any(TAKES_AWAY.search(line) for line in around):
+        if os.path.isdir(folder) and os.access(folder, os.X_OK) and all(map(self._only_runs, around)):
             return True
         return once and self._made_before(before, named)
+
+    def _only_runs(self, line: str) -> bool:
+        """Whether a line around the script takes no folder away: each of its commands runs this script or keeps
+        folders where they are."""
+        script = os.path.basename(self._script)
+        commands = commands_of(line)
+        return bool(commands) and all(
+            _keeps_folders(command, set()) or script != "" and any(os.path.basename(word) == script
+                                                                  for word in command.words)
+            for command in commands)
 
     def _made_before(self, before: Sequence[Command], wanted: tuple[str, str]) -> bool:
         """Whether a `mkdir` among `before` has surely made the folder `wanted` (a name and what is spelled below

@@ -1433,7 +1433,8 @@ step earlier, before each tool call, from the same `areas.txt`:
   function and compound but `( )`, not after `&&`, `||`, `!` or `time`, not in a pipe or the background, with
   no redirection that could fail. And one of these holds: the folder is there when it runs (the new folder
   itself, one the disk holds, or one a `mkdir` that surely runs made below it, with nothing before the `cd`
-  that could take a folder away: only a short list of programs may stand there); or the script is run as a
+  that could take a folder away: only a short list of programs may stand there, and for a folder of the disk
+  also in the line that runs the script); or the script is run as a
   program and `set -e` stands before the `cd`, outside every compound, with nothing that could turn it off
   (a line typed and a file sourced may run where the shell ignores it); or `|| exit` stands right after it.
   Where a root was moved into, a command with a part the line does not spell, or one that hands code on, is
