@@ -150,10 +150,35 @@ for arg in "$@"; do
     prev="${arg}"
 done
 
+# A file named by `-F` (a body, a release's notes) or `-T` (a template), however the option is written: joined to its
+# value (`-Fnotes.md`, `-F=notes.md`) or last behind other letters (`-dF notes.md`). For `api`, whose `-F` is a field,
+# nothing is read here.
+named=()
+named_stdin=0
+if [ "${cmd}" != "api" ]; then
+    prev=""
+    for arg in "$@"; do
+        value=""
+        if [[ "${prev}" =~ ^-[A-EG-SU-Za-z]*([FT])$ ]]; then
+            letter="${BASH_REMATCH[1]}"
+            value="${arg}"
+        elif [[ "${arg}" =~ ^-[A-EG-SU-Za-z]*([FT])=?(.+)$ ]]; then
+            letter="${BASH_REMATCH[1]}"
+            value="${BASH_REMATCH[2]}"
+        fi
+        if [ "${value}" = "-" ]; then
+            [ "${letter}" = "F" ] && named_stdin=1
+        elif [ -n "${value}" ] && [ "${prev}" != "-F" ]; then     # `-F <file>` is read with the long options below
+            named+=("${value}")
+        fi
+        prev="${arg}"
+    done
+fi
+
 # A payload read from stdin has to be captured to be scanned, then replayed to
 # the real CLI. Only drain stdin when an argument actually asks for it —
 # draining unconditionally would hang every ordinary call.
-wants_stdin=0
+wants_stdin="${named_stdin}"
 prev=""
 for arg in "$@"; do
     case "${prev}" in
@@ -205,6 +230,9 @@ for arg in "$@"; do
         esac
     fi
     prev="${arg}"
+done
+for value in ${named[@]+"${named[@]}"}; do
+    add_file "${value}"
 done
 
 # A release's assets (`gh release create|upload <tag> <file>...`): their names and the text they hold are
