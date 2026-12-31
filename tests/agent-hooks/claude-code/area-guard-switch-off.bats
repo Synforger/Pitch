@@ -740,6 +740,39 @@ SCRIPT
     done
 }
 
+@test "area-guard: a HOME set again, or through a variable under a fresh folder, stays followed" {
+    local w='printf x > ~/.claude/projects/-w/s1.jsonl' c
+    # a test script that makes one throwaway home, then another, and drops a variable for one command
+    printf '%s\n' 'T="$(mktemp -d)"' 'FAKE="${T}/home" # the first one' 'export HOME="${FAKE}"' "${w}" \
+        'env -u AGENT_TIER true' 'export HOME="${T}/marks"' \
+        'cat > "${HOME}/.claude/projects/-w/s9.jsonl" <<'\''JSONL'\''' '{}' 'JSONL' > "${H}/two-homes.sh"
+    for c in "bash ${H}/two-homes.sh" \
+             'T="$(mktemp -d)"; export HOME="${T}/a"; '"${w}"'; export HOME="${T}/b"; '"${w}" \
+             'T=$(mktemp -d); F="${T}/home"; export HOME="${F}"; '"${w}" \
+             'T="$(mktemp -d)"; export HOME="${T}" && env -u AGENT_TIER -u TEAM true; '"${w}" \
+             'export HOME="$(mktemp -d)"; export HOME="$HOME/x"; '"${w}"; do
+        bash_in "${H}" "${c}"
+        passed || { echo "refused: ${c}: ${output}"; return 1; }
+    done
+}
+
+@test "area-guard: a HOME set where the shell may not keep it, or only in text, is not followed" {
+    local w='printf x > ~/.claude/projects/-w/s1.jsonl' t='T="$(mktemp -d)"; ' c wrong=()
+    # in each, a real shell opens the real home (or none) at the write
+    for c in "${t}"'HOME="$T" '"${w}" "${t}"'HOME="$T" true; '"${w}" "${t}"'false && HOME="$T"; '"${w}" \
+             "${t}false &&"$'\n''HOME="$T"; '"${w}" "${t}"'true | HOME="$T"; '"${w}" "${t}"'HOME="$T" & '"${w}" \
+             "${t}"'if false; then :; HOME="$T"; fi; '"${w}" "${t}"'for i in; do :; HOME="$T"; done; '"${w}" \
+             "${t}"'echo "x; HOME=$T; y"; '"${w}" "${t}cat <<M"$'\n''HOME="$T"'$'\n'"M"$'\n'"${w}" \
+             "${t}# then; "'HOME="$T"'$'\n'"${w}" 'T="$(mktemp -d)" true; export HOME="$T"; '"${w}" \
+             'export HOME="$(mktemp -d)"; export HOME="$(mktemp -d)"; unset HOME; '"${w}" \
+             'export HOME="$(mktemp -d)"; env -u AGENT_TIER -i bash -c '"'${w}'" \
+             'export HOME="$(mktemp -d)"; env -u "$n" bash -c '"'${w}'"; do
+        bash_in "${H}" "${c}"
+        denied || wrong+=("${c}")
+    done
+    [ "${#wrong[@]}" -eq 0 ] || { printf 'passed: %s\n' "${wrong[@]}"; return 1; }
+}
+
 @test "area-guard: a fresh HOME stays followed past words of a sentence that read like a builtin" {
     local w='printf x > ~/.claude/projects/-w/s1.jsonl' fake
     fake='T="$(mktemp -d)"; export HOME="${T}/home"; '
