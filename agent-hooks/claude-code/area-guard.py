@@ -3221,6 +3221,10 @@ def unplaced_write(command: str, cwd: str, refuses: Callable[[Path], bool]) -> s
     texts = [typed, *(text for name in SOURCED_FILE.findall(typed) if (text := text_of(name, cwd)) is not None)]
     known = names_set(typed)
 
+    def spells_refused(text: str) -> bool:
+        return any(path.parent != path and not str(path).startswith(SYSTEM_FOLDERS) and refuses(path)
+                   for path in named_paths(text, cwd))
+
     def may_be_refused(word: str, empty_stays: bool = False) -> bool:
         word = os.path.expandvars(word)
         head = UNREAD_HEAD.match(word)
@@ -3229,10 +3233,14 @@ def unplaced_write(command: str, cwd: str, refuses: Callable[[Path], bool]) -> s
         values = [word] if head[1] is None else set_from(head[1], texts, set())
         if not values and not head[1].isdigit() and known is not None and head[1] not in known | SHELL_SETS:
             return not empty_stays or refuses(Path(cwd))
-        return refuses(Path(cwd)) or any(
-            path.parent != path and not str(path).startswith(SYSTEM_FOLDERS) and refuses(path)
-            for value in values for path in named_paths(value.strip('"'), cwd))
+        return refuses(Path(cwd)) or any(spells_refused(value.strip('"')) for value in values)
 
+    # The second reading is made only where a head typed on the line could be refused at all: a name's by what sets
+    # it, a substitution's (its word is not at hand yet) by the paths the whole line names.
+    if not any(may_be_refused(head[0]) if head[1] else
+               refuses(Path(cwd)) or spells_refused(os.path.expandvars(command))
+               for head in UNREAD_HEAD.finditer(shown)):
+        return None
     reached = Reached([], [], [], [])
     _names_read(command, cwd, 0, deployed_code=True, distribution_code=True, fresh_temporary=False,
                 printed_paths=True, reached=reached)
@@ -3467,7 +3475,8 @@ def _names_read(command: str, cwd: str, depth: int, *, deployed_code: bool, dist
         args = registry.long_forms(tool, "writes", [filled(a) for a in words[1:]])
         if follow and tool in (".", "source") and args:     # what the sourced file sets, the line no longer holds
             sourced = text_of(args[0], standing.here)
-            for name in list(values) if sourced is None else names_set(sourced) or list(values):
+            set_there = None if sourced is None else names_set(sourced)
+            for name in list(values) if set_there is None else set_there:
                 values.pop(name, None)
         if standing.move(tool, args):
             if follow and not depth and tool in ("cd", "pushd"):

@@ -22,6 +22,7 @@ setup() {
     printf "open(__import__('sys').argv[1], 'w').write('x')\n" > "${OWN}/w.py"
     printf 'P=%s/f\n' "${OTHER}" > "${OWN}/moves.sh"
     printf 'UNRELATED=1\n' > "${OWN}/env.sh"
+    printf 'say() { echo "$1"; }\n' > "${OWN}/lib.sh"
     printf 'for p in a b; do dst="$(cd "$(dirname "$0")" && pwd)/sub/$p"; echo x > "$dst"; done\n' > "${OWN}/sync.sh"
     printf 'cd "$(git rev-parse --show-toplevel)" && echo x > out.txt\n' > "${OWN}/inner.sh"
     printf "import sys\nopen('out-%%s' %% sys.argv[1], 'w').write('x')\n" > "${OWN}/part.py"
@@ -123,6 +124,8 @@ passed() { [ "${status}" -eq 0 ] && [ -z "${output}" ]; }
         'D=$(git rev-parse --show-toplevel); cp memo.md "$D/f"' \
         'T=$(mktemp); python3 w.py "$T"' \
         "E=sub; cp memo.md \"\${E:-${OTHER}}/f\""
+    # a sourced file that sets no variable takes none of the line's values away
+    CWD="${OTHER}" pass_each "D=${OWN}/sub; . ${OWN}/lib.sh; echo x > \"\$D/f\""
 }
 
 @test "unplaced writes: a session that read no area writes where it likes" {
