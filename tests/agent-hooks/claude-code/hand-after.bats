@@ -225,14 +225,22 @@ key_scan_stand_in() {
     cp -R "${GUARD_ROOT}/agent-hooks" "${GUARD_ROOT}/git-hooks" "${GUARD_ROOT}/_common" "${GUARD_ROOT}/scanners" \
         "${BATS_TEST_TMPDIR}/guard/"
     mkdir -p "${BATS_TEST_TMPDIR}/guard/scanners/secrets"
-    # a stand-in for the key scan: its contract is `<file>:<line>: <kind>`, exit 1 on a hit
+    # a stand-in for the key scan: its contract is `<file>:<line>: <kind>`, exit 1 on a hit, and for `--report-fd`
+    # `<number of the file> h|- <lines>|-` a line, then `end`
     cat > "${BATS_TEST_TMPDIR}/guard/scanners/secrets/secret-scan.py" <<'PY'
+import os
 import sys
 
-hits = [f"{name}:{number}: api key" for name in sys.argv[1:]
-        for number, line in enumerate(open(name, errors="replace"), 1) if "FAKE" + "KEY" in line]
-print("\n".join(hits))
-sys.exit(1 if hits else 0)
+files, report = sys.argv[1:], None
+if files[:1] == ["--report-fd"]:
+    report, files = int(files[1]), files[2:]
+at = [[number for number, line in enumerate(open(name, errors="replace"), 1) if "FAKE" + "KEY" in line]
+      for name in files]
+print("\n".join(f"{name}:{number}: api key" for name, numbers in zip(files, at) for number in numbers))
+if report is not None:
+    answers = [f"{n} {'h' if numbers else '-'} {','.join(map(str, numbers)) or '-'}\n" for n, numbers in enumerate(at)]
+    os.write(report, "".join([*answers, "end\n"]).encode())
+sys.exit(1 if any(at) else 0)
 PY
     AFTER="${BATS_TEST_TMPDIR}/guard/agent-hooks/claude-code/handed.py"
 }
@@ -948,6 +956,41 @@ PY
     [[ "${output}" == *"changed under / was cut off"* ]]
 }
 
+@test "hand-after: names: every file told is named, however many" {
+    began
+    local i
+    for i in 1 2 3 4 5 6 7 8 9 10 11; do printf 'signed %s\n' "${SENTINEL}" > "${ORG}/team/f${i}.md"; done
+    expects toolu_1 "[[\"${ORG}/team\", true]]" "company"
+    after
+    reported
+    for i in 1 2 3 4 5 6 7 8 9 10 11; do told_of "${ORG}/team/f${i}.md" names:1; done
+}
+
+@test "hand-after: copies: a file with another client's name hides nothing another file carries from a document" {
+    read_in "${ACME}/received/notes.md"
+    began
+    printf 'order for acme\n' > "${BOLT}/named.md"
+    printf 'heading\n%s\n' "${CLIENT_TEXT}" > "${BOLT}/copied.md"
+    expects toolu_1 "[[\"${BOLT}\", true]]" "acme company"
+    after
+    reported
+    told_of "${BOLT}/named.md" copies:1
+    told_of "${BOLT}/copied.md" copies:2
+}
+
+@test "hand-after: copies: a document scan that fails after a name was found keeps the name, and says the rest is unchecked" {
+    read_in "${ACME}/received/notes.md"
+    began
+    printf 'order for acme\n' > "${BOLT}/named.md"
+    printf 'words of my own\n' > "${BOLT}/own.md"
+    expects toolu_1 "[[\"${BOLT}\", true]]" "acme company"
+    unjudging
+    after
+    reported
+    told_of "${BOLT}/named.md" copies:1
+    [[ "${output}" == *"copies of documents in files changed here"* ]]
+}
+
 # spelled_call <cwd> <command> — a session ($SESSION) that read in bolt alone makes the call as it goes: the check
 # before it lets it run, it runs, the check after it.
 spelled_call() {
@@ -997,4 +1040,62 @@ spelled_call() {
     rm "${ACME}/g.txt"
     SESSION=s9 after toolu_1 Bash "${OUT}"
     passed
+}
+
+@test "hand-after: every file too large for a look is named, however many" {
+    run python3 - "${GUARD_ROOT}/agent-hooks/claude-code" "${BATS_TEST_TMPDIR}" <<'PY'
+import sys
+from pathlib import Path
+
+sys.path.insert(0, sys.argv[1])
+import after_found
+import hand_after
+
+judge = type("Judge", (), {})()
+judge.too_large, judge.unchecked = set(), set()
+for at in range(11):
+    path = Path(sys.argv[2]) / f"large-{at}"
+    path.write_text(f"{at}")
+    judge.too_large.add(path)
+look = object.__new__(hand_after._Look)
+look.session, look.cut_folders, look.all_over = "s1", [], set()
+print("\n".join(look._notes(judge)))
+after_found.commit()
+print("again", look._notes(judge))
+PY
+    [ "${status}" -eq 0 ] || { echo "${output}"; false; }
+    local at
+    for at in 0 1 2 3 4 5 6 7 8 9 10; do
+        grep -qx "  .*/large-${at}" <<< "${output}" || { echo "not named: ${at}: ${output}"; false; }
+    done
+    [[ "${output}" == *"again []"* ]]
+}
+
+@test "hand-after: what was found is told though the look at the files left for the operator is killed at every try" {
+    printf '%s\n' 'file:~/out/* company' '* outside' > "${GUARD_CONFIG_DIR}/destinations.txt"
+    began
+    printf 'signed %s\n' "${SENTINEL}" > "${ORG}/team/found.md"
+    printf 'own words\n' > "${OUT}/handed.md"
+    expects toolu_1 "[[\"${ORG}/team\", true]]" "company"
+    local event check
+    for check in hand handed; do printf '%s\n' "${CALL_STARTED}" > "${AREA_GUARD_STATE}/s1.${check}"; done
+    event="$(jq -n --arg c "${OUT}" '{session_id: "s1", tool_name: "Bash", tool_input: {command: "make"},
+        tool_response: {}, tool_use_id: "toolu_1", cwd: $c, hook_event_name: "PostToolUse", duration_ms: 60000}')"
+    keep_start s1 toolu_1 "${CALL_STARTED}"
+    run python3 -c 'import json, os, signal, sys
+sys.path.insert(0, sys.argv[1])
+import after_found, after_queue, after_worker, handed
+sheet = handed.noted_sheet(json.load(sys.stdin), "s1")[0]
+name = after_queue.put(sheet)
+def killed(*given):
+    os.kill(os.getpid(), signal.SIGKILL)
+handed.read_to_judge = killed
+while (held := after_queue.claim(name)) is not None:
+    after_worker.finish(name, after_queue.read(after_queue.TAKEN / name), wide=False)
+    os.close(held)
+with after_found.telling("s1") as (refused, notes):
+    print(json.dumps({"reason": "\n\n".join(refused + notes)}))' "${GUARD_ROOT}/agent-hooks/claude-code" <<< "${event}"
+    [ "${status}" -eq 0 ] || { echo "${output}"; false; }
+    [[ "${output}" == *"could not be looked at: the look ended half way 2 times"* ]] || { echo "${output}"; false; }
+    told_of "${ORG}/team/found.md" names:1
 }

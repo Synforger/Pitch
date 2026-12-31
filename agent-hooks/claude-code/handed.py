@@ -44,8 +44,15 @@ passes), and a file `scripts/hand-over.sh` placed is not judged while it holds w
 (cleared_files.py). Under a line without `copies`, a zip too large to be read here is not reported; one
 that holds zips nested deeper than is opened is, as one not looked at all the way inside.
 
+While destinations.txt cannot be read for a file, what can still be told of it is told once, and it stays held
+until the table is mended and it is judged.
+
 A change is recorded as judged once what the look found is kept (after_found.py), so a look that stops
-before that judges it again when its sheet is looked at again.
+before that judges it again when its sheet is looked at again. A look that fails is named in place of what it
+would have found, beside what the other looks found; it takes none of its files for judged, and the next call's
+look begins where it did, once. What the look of hand_after.py found is kept before the look at the files left for
+the operator starts, which may never come back; and what a look made in front found is kept before area_after.py
+runs, which may cut the hook off.
 
 A file whose text cannot be taken out while it is still being written (a PDF an application is
 saving) is held, not reported: it is looked at again at each later call, and reported only once it
@@ -81,6 +88,7 @@ import time
 from collections.abc import Callable, Iterator
 from pathlib import Path
 from types import ModuleType
+from typing import NamedTuple
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "_common"))
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "scanners/secrets"))
@@ -113,6 +121,8 @@ OFF = guard_places.setting("agent-off")
 WALK_S = float(os.environ.get("GUARD_HANDED_WALK_S", "3"))
 SEND_SCAN_TIMEOUT_S = 180
 QUARANTINE = "com.apple.quarantine"
+# The most of a mark that is read: one is some 60 bytes, and one longer than this says nothing.
+MARK_BYTES = 1024
 # How long after its mark a file may still be the one that arrived: the application marks it when
 # the download starts or ends. Over the marked files of a working Downloads folder the longest was
 # 13 s. A download that takes longer is judged like any other file.
@@ -122,6 +132,9 @@ ARRIVING_S = 60.0
 # ARRIVING_S. The variable shortens it for the tests.
 SETTLE_S = float(os.environ.get("GUARD_HANDED_SETTLE_S", "60"))
 HELD = "held.json"
+# How many files are judged together at most (and no more text than handed_gate.TEXT_BATCH_BYTES): the word-list scan
+# is given their names in one environment variable.
+TEXT_BATCH_FILES = 100
 # How long the call waits for this hook, from its start, whatever stage it is at: what is not done by then goes on
 # apart from the tab and is told after a later call. A hook whose marks cannot be written is ended then instead.
 FRONT_LIMIT_S = float(os.environ.get("GUARD_FRONT_LIMIT_S", "0.8"))
@@ -170,15 +183,46 @@ def _write_judged(record: Path, mtime_ns: int) -> None:
         pass
 
 
+def arrival_mark(path: Path) -> bytes | None:
+    """The file's quarantine attribute, or None where it has none, one too long, or this system keeps none. Read in
+    this process: a program started for each file of a folder took longer than judging them."""
+    if sys.platform != "darwin":
+        return None
+    import ctypes   # loaded only where there is a file to ask about: most calls leave none
+    read = ctypes.CDLL(None).getxattr
+    read.argtypes = (ctypes.c_char_p, ctypes.c_char_p, ctypes.c_void_p, ctypes.c_size_t, ctypes.c_uint32, ctypes.c_int)
+    read.restype = ctypes.c_ssize_t
+    mark = ctypes.create_string_buffer(MARK_BYTES)
+    size = read(os.fsencode(path), QUARANTINE.encode(), mark, len(mark), 0, 0)
+    return mark.raw[:size] if size > 0 else None
+
+
 def arrived_unchanged(path: Path, mtime_ns: int) -> bool:
     """Whether the file carries an application's quarantine mark (`flags;<hex seconds>;app;id`) and
     has not changed since it arrived. No mark, or one that cannot be read, is False."""
-    try:
-        r = subprocess.run(["xattr", "-p", QUARANTINE, str(path)], capture_output=True, text=True, timeout=10)
-        marked_s = int(r.stdout.split(";")[1], 16) if r.returncode == 0 else None
-    except (OSError, subprocess.TimeoutExpired, IndexError, ValueError):
+    if (mark := arrival_mark(path)) is None:
         return False
-    return marked_s is not None and mtime_ns / 1e9 <= marked_s + ARRIVING_S
+    try:
+        marked_s = int(mark.split(b";")[1], 16)
+    except (IndexError, ValueError):
+        return False
+    return mtime_ns / 1e9 <= marked_s + ARRIVING_S
+
+
+class Read(NamedTuple):
+    """What was read of a file that is judged by its text."""
+    text: str | None
+    why_unread: str | None      # why something of it could not be read, and it may not be handed on for that
+    too_deep: str | None        # what is said of one that was not looked at all the way inside
+
+
+class Waiting(NamedTuple):
+    """A file read and waiting to be judged with others."""
+    path: Path
+    name: str
+    changed_ns: int
+    read: Read
+    slot: int                   # where what is said of it stands among what is told
 
 
 class Unsettled(Exception):
@@ -217,7 +261,7 @@ def changed_in(places: dict[Path, float], *, moved: bool) -> tuple[list[Path], d
             cut[folder] = unwalked_folders.Left(start, begun=False)
             continue
         changed, whole = call_changes.changed_files_within([(folder, True)], start, deadline=deadline,
-                                                           stamp=call_changes.change_ns)
+                                                           stamp=call_changes.change_ns, links=True)
         found += [path for path, _ in changed]
         if whole and moved:
             try:
@@ -254,7 +298,8 @@ def moved_folder_files(folders: list[Path], since: float, deadline: float) -> It
                     if time.monotonic() > deadline:
                         raise TimeoutError
                     below[:] = [n for n in below if not n.startswith(".")]
-                    yield from (Path(inner) / n for n in files if not n.startswith("."))
+                    linked = [n for n in below if os.path.islink(os.path.join(inner, n))]     # not walked into
+                    yield from (Path(inner) / n for n in (*files, *linked) if not n.startswith("."))
 
 
 def packed_refusal(name: str, path: Path, changed_ns: int, gate: handed_gate.HandedGate,
@@ -268,37 +313,90 @@ def packed_refusal(name: str, path: Path, changed_ns: int, gate: handed_gate.Han
     return f"{name} cannot be scanned ({why_unread})" if why_unread else None
 
 
-def refusal(name: str, path: Path, changed_ns: int, copies: bool, judged: ModuleType,
-            outgoing: ModuleType) -> str | None:
-    """Why the file may not be handed on, or None. What can be read of it is judged. A file that
-    arrived from outside as it is, and one that holds no words (an image), pass; so does such a file
-    inside a zip. Under a `copies` line a file that arrived is judged too, and of what cannot be read
-    only pictures, video and sound pass. A zip holding zips nested deeper than is opened is told under
-    either line. Raises Unsettled for a file that cannot be read and changed within SETTLE_S."""
-    if not copies and arrived_unchanged(path, changed_ns):
+def read_to_judge(name: str, path: Path, changed_ns: int, copies: bool, judged: ModuleType,
+                  outgoing: ModuleType) -> Read | None:
+    """What can be read of the file, or None where it passes unread. A file that arrived from outside as it is
+    passes. Under a `copies` line a file that arrived is judged too, and of what cannot be read only pictures,
+    video and sound pass; without one, one that holds no words (an image) passes, and so does such a file
+    inside a zip. A zip holding zips nested deeper than is opened is told under either line."""
+    if not copies and not path.is_symlink() and arrived_unchanged(path, changed_ns):
         return None
     text, unread = outgoing.file_text(path, SEND_SCAN)
     if copies:
-        why_unread = outgoing.held_unread(judged, name, path, path, unread)
-    else:
-        # a zip too large to be read here may lie in a folder like this one without being handed on
-        worded = [one for one in unread if not one.wordless and one.over != "zip"]
-        why_unread = outgoing.why_unread(path, worded) if worded else None
-    found = None if text is None else text_refusal(name, text)
-    if text is not None:
-        import secret_check   # loaded only for a file there is to judge: most calls leave none
-        status, keys = secret_check.why(name, text, path=str(path))
-        if status:
-            found = f"{name}: {keys}" if found is None else f"{found}\n  {name}: {keys}"
-    if not why_unread:
-        too_deep = f"a zip nested more than {outgoing.ZIP_DEPTH} deep"
-        if not copies and any(one.why == too_deep for one in unread):
-            return f"{name} was not looked at all the way inside ({too_deep}), so what it holds is not known"
-        return found
+        return Read(text, outgoing.held_unread(judged, name, path, path, unread), None)
+    # a zip too large to be read here may lie in a folder like this one without being handed on
+    worded = [one for one in unread if not one.wordless and one.over != "zip"]
+    why_unread = outgoing.why_unread(path, worded) if worded else None
+    too_deep = f"a zip nested more than {outgoing.ZIP_DEPTH} deep"
+    deep = f"{name} was not looked at all the way inside ({too_deep}), so what it holds is not known"
+    return Read(text, why_unread, deep if any(one.why == too_deep for one in unread) else None)
+
+
+def concluded(name: str, path: Path, changed_ns: int, read: Read, found: str | None) -> str | None:
+    """Why the file may not be handed on, or None, `found` being what its text was found to carry. Raises
+    Unsettled for a file that cannot be read and changed within SETTLE_S."""
+    if not read.why_unread:
+        return read.too_deep or found
     if found is None and time.time() - changed_ns / 1e9 < SETTLE_S:
         raise Unsettled
-    cannot = f"{name} cannot be scanned ({why_unread})"
+    cannot = f"{name} cannot be scanned ({read.why_unread})"
     return cannot if found is None else f"{found}\n  {cannot}"
+
+
+def refusal(name: str, path: Path, changed_ns: int, copies: bool, judged: ModuleType,
+            outgoing: ModuleType) -> str | None:
+    """Why the file, judged alone, may not be handed on, or None. Raises Unsettled as concluded does."""
+    if (read := read_to_judge(name, path, changed_ns, copies, judged, outgoing)) is None:
+        return None
+    found = None if read.text is None else worded_refusal(name, read.text, path)
+    return concluded(name, path, changed_ns, read, found)
+
+
+def worded_refusal(name: str, text: str, path: Path) -> str | None:
+    """Why a text of the file at `path` may not be handed on as `name`, keys and all, or None."""
+    return with_keys(name, text_refusal(name, text), text, path)
+
+
+def with_keys(name: str, found: str | None, text: str, path: Path) -> str | None:
+    """`found`, what the text of a file was found to carry, with what is said of a key in it."""
+    import secret_check   # loaded only for a file there is to judge: most calls leave none
+    status, keys = secret_check.why(name, text, path=str(path))
+    if not status:
+        return found
+    return f"{name}: {keys}" if found is None else f"{found}\n  {name}: {keys}"
+
+
+def worded_refusals(files: list[tuple[str, str, Path]], judged: ModuleType) -> list[str | None]:
+    """worded_refusal of each of these (destination name, text, file), by one scan of each kind over all of
+    them: only a file those could not judge, or one holding a key, is looked at again by itself."""
+    try:
+        refused, unjudged = judged.judge_each([(name, text) for name, text, _ in files])
+    except (Exception, SystemExit):  # noqa: BLE001 -- each is then asked by itself, as a send is, which says why
+        refused, unjudged = {}, set(range(len(files)))
+    for at in unjudged:
+        if why := text_refusal(*files[at][:2]):
+            refused[at] = why
+    import secret_check
+    parts = [secret_check.Part(str(at), text.encode("utf-8", "replace"), str(path))
+             for at, (_, text, path) in enumerate(files)]
+    try:
+        keyed = sorted({int(found.name) for found in secret_check.findings(parts)})
+    except secret_check.CannotScan:
+        keyed = range(len(files))
+    for at in keyed:
+        name, text, path = files[at]
+        if why := with_keys(name, refused.get(at), text, path):
+            refused[at] = why
+    return [refused.get(at) for at in range(len(files))]
+
+
+def link_refusal(name: str, path: Path, changed_ns: int, judged: ModuleType, outgoing: ModuleType) -> str | None:
+    """Why a link may not be handed on under a line without `copies`, or None: the path written in it is judged,
+    unless it leads to the agent's own folder, and the file it leads to. Raises Unsettled as refusal does."""
+    found = [None if handed_contents.leads_to_own(path) else worded_refusal(name, os.readlink(path), path)]
+    if path.is_file():
+        found.append(refusal(name, path, changed_ns, False, judged, outgoing))
+    return "\n  ".join(filter(None, found)) or None
 
 
 def text_refusal(name: str, text: str) -> str | None:
@@ -353,7 +451,7 @@ def handed_reasons(noted: dict, session: str, notes: list[str], *, deadline: flo
         return []
     outgoing = None
     gate = None
-    found = []
+    found: list[str | None] = []    # a file read and not yet judged holds its place with None
     held = held_files()
     still: list[Path] = []
     since, until = noted["since"], noted["until"]
@@ -372,6 +470,27 @@ def handed_reasons(noted: dict, session: str, notes: list[str], *, deadline: flo
                      f"files changed under {', '.join(map(str, news))} may not have been looked at; they are looked "
                      f"at again after a later call")
     later: dict[Path, unwalked_folders.Left] = {}
+    # recorded as judged once the look is through: one that fails part way takes none of its files for judged
+    judged_files: list[tuple[Path, int]] = []
+    unplaced: set[Path] = set()             # judged while the destination table could not be read for them
+    waiting: list[Waiting] = []             # read, and to be judged together
+    waiting_size = 0
+
+    def judge_waiting() -> None:
+        nonlocal waiting_size
+        worded = [one for one in waiting if one.read.text is not None]
+        whys = dict(zip((one.path for one in worded),
+                        worded_refusals([(one.name, one.read.text, one.path) for one in worded], judged)))
+        for one in waiting:
+            try:
+                found[one.slot] = concluded(one.name, one.path, one.changed_ns, one.read, whys.get(one.path))
+            except Unsettled:
+                still.append(one.path)
+                continue
+            judged_files.append((one.path, one.changed_ns))
+        waiting.clear()
+        waiting_size = 0
+
     for path in dict.fromkeys([*candidates, *held]):
         if time.monotonic() >= deadline:
             for folder in path.parents:
@@ -387,7 +506,7 @@ def handed_reasons(noted: dict, session: str, notes: list[str], *, deadline: flo
             continue
         copies = has_copies and judged.compares_copies(name)
         try:
-            changed_ns = (call_changes.change_ns if copies else call_changes.content_ns)(path.stat())
+            changed_ns = call_changes.stamp_of(path, call_changes.change_ns if copies else call_changes.content_ns)
         except OSError:
             continue
         asked_since = min([since, *(starts[folder] for folder in path.parents if folder in starts)])
@@ -408,24 +527,48 @@ def handed_reasons(noted: dict, session: str, notes: list[str], *, deadline: flo
             if not judged_before(told, changed_ns):
                 found.append(f"not sent to {name}: it was left outside the folder it belongs to; "
                              f"{left_outside.remedy(listed)}")
-                remember(told, changed_ns)
+                judged_files.append((told, changed_ns))
             continue
-        if copies and cleared_files.matches(path):
-            remember(path, changed_ns)
+        # what a table that cannot be read lets be told of a file is told once a change; the file itself stays held,
+        # and is judged once the table is mended
+        try:
+            judged.placed(name)
+        except judged.Broken:
+            still.append(path)
+            if judged_before(Path(f"{path}#unplaced"), changed_ns):
+                continue
+            unplaced.add(path)
+        # a link put where a file was cleared has a path of its own to judge
+        if copies and not path.is_symlink() and cleared_files.matches(path):
+            judged_files.append((path, changed_ns))
             continue
         outgoing = outgoing or load(OUTGOING, "outgoing")
         try:
             if copies and handed_contents.takes(path):
-                gate = gate or handed_gate.HandedGate(judged, outgoing)
+                # a file is told once: none may be left to a count
+                gate = gate or handed_gate.HandedGate(judged, outgoing, every_name=True)
                 why = packed_refusal(name, path, changed_ns, gate, judged, outgoing)
+            elif path.is_symlink():
+                why = link_refusal(name, path, changed_ns, judged, outgoing)
             else:
-                why = refusal(name, path, changed_ns, copies, judged, outgoing)
+                if (read := read_to_judge(name, path, changed_ns, copies, judged, outgoing)) is None:
+                    judged_files.append((path, changed_ns))
+                    continue
+                waiting.append(Waiting(path, name, changed_ns, read, len(found)))
+                found.append(None)
+                waiting_size += len(read.text or "")
+                if waiting_size >= handed_gate.TEXT_BATCH_BYTES or len(waiting) >= TEXT_BATCH_FILES:
+                    judge_waiting()
+                continue
         except Unsettled:
             still.append(path)
             continue
         if why:
             found.append(why)
-        remember(path, changed_ns)
+        judged_files.append((path, changed_ns))
+    if waiting:
+        judge_waiting()
+    found = [why for why in found if why]
     if later:
         unwalked_folders.keep({}, later)
     if held or still:
@@ -439,6 +582,8 @@ def handed_reasons(noted: dict, session: str, notes: list[str], *, deadline: flo
             more = f" and {len(passed) - 1} more" if len(passed) > 1 else ""
             notes.append(f"handed: inside {passed[0]}{more}, only names and part numbers were looked for in "
                          f"what is no document")
+    for path, changed_ns in judged_files:
+        remember(Path(f"{path}#unplaced") if path in unplaced else path, changed_ns)
     if not found:
         return []
     return ["handed: a file left for the operator to hand to people carries what may not reach them. "
@@ -464,11 +609,21 @@ def noted_sheet(event: dict, session: str) -> tuple[dict | None, list[str]]:
             "hand": hand, "handed": handed}, failed
 
 
-def look(sheet: dict, *, apart: bool = False, limit_s: float = math.inf) -> tuple[list[str], list[str], int]:
+def failed(what: str, error: Exception) -> str:
+    """What is said in place of a look that failed: the error, and the guard's own file it came out of."""
+    root, part, step = Path(__file__).resolve().parents[2], "", error.__traceback__
+    while step is not None:
+        source = Path(step.tb_frame.f_code.co_filename).resolve()
+        part = f" in {source.name}" if source.is_relative_to(root) else part
+        step = step.tb_next
+    return (f"handed: the look at {what} failed ({type(error).__name__}){part}: {error}, "
+            f"so it is not known to be clean")
+
+
+def look(sheet: dict, *, limit_s: float = math.inf) -> tuple[list[str], list[str], int]:
     """(what the agent has to act on, notes, how many files were put off) of the looks a sheet asks for. Past
-    `limit_s` what was not reached is put off to a later look. With `apart`, a look at the files left
-    for the operator that breaks is told beside what the other look found; in front of a call it ends the hook with
-    the error, which Claude Code shows."""
+    `limit_s` what was not reached is put off to a later look. A look at the files left for the operator that fails
+    is told beside what the other look found, and the next call's begins where it did."""
     session = sheet["session"]
     refused, notes, passed, reasons = [], [], [], []
     deadline, put_off, count = time.monotonic() + limit_s, [], 0
@@ -476,14 +631,15 @@ def look(sheet: dict, *, apart: bool = False, limit_s: float = math.inf) -> tupl
         # looked at first: what it lists as left outside, handed_reasons does not hand on
         refused, notes, count = hand_after.look(sheet["hand"], sheet["event"], session, sheet["marks"],
                                                 deadline=deadline)
+        if sheet["handed"] is not None:     # the look below may not come back
+            refused, notes = kept_first(session, refused, notes, sheet["env"])
     if sheet["handed"] is not None:
         try:
             reasons = handed_reasons(sheet["handed"], session, passed, deadline=deadline, put_off=put_off)
-        except Exception as error:  # noqa: BLE001 -- nobody waits for this process to see it end in an error
-            if not apart:
-                raise
-            reasons = [f"handed: the files left for the operator could not be looked at "
-                       f"({type(error).__name__}: {error}), so they are not known to be clean"]
+            call_changes.got_through(session, check="handed")
+        except Exception as error:  # noqa: BLE001 -- what the look before found is still told
+            reasons = [failed("the files left for the operator (handed)", error)]
+            call_changes.begin_again(session, check="handed", began=sheet["handed"]["since"])
     return reasons + refused, passed + notes, count + len(put_off)
 
 
@@ -565,6 +721,18 @@ def stopping(event: dict, session: str) -> int:
     return 0
 
 
+def kept_first(session: str, found: list[str], notes: list[str],
+               variables: dict[str, str]) -> tuple[list[str], list[str]]:
+    """Keep what a look found, for `tell` to hand over, before a check that may not come back runs; what is still
+    to be told from here where it cannot be kept."""
+    try:
+        after_found.keep(session, found, notes, variables)
+    except OSError:
+        return found, notes
+    after_found.commit()
+    return [], []
+
+
 def front(event: dict, session: str) -> tuple[list[str], list[str]]:
     """(what the agent has to act on, notes) of what is done as the call returns: the checks of what the call was
     let do, what is kept of it for its looks, and, where none can make them apart, the looks."""
@@ -577,14 +745,24 @@ def front(event: dict, session: str) -> tuple[list[str], list[str]]:
     notes: list[str] = []
     if sheet is not None and not queued(sheet):
         found, notes, _ = look(sheet)
+        if not hand_after.active():     # the look into area folders follows, and may be cut off with the hook
+            found, notes = kept_first(session, found, notes, sheet["env"])
         reasons += found
     reasons += refused
     if not hand_after.active():
-        # when the call began is read (and the check's stamp moved) only by a check that has files to look at
-        area_began = functools.cache(lambda: call_changes.call_began(event, session, check="area"))
-        refused, said = area_after.reasons(event, session, area_began)
-        reasons += refused
-        notes += said
+        # when the call began is read only by a check that has files to look at, and written down only for one
+        # that got through: one that failed begins again where it did
+        keeps: list[Callable[[], None]] = []
+        area_began = functools.cache(lambda: call_changes.call_began(event, session, check="area", keeps=keeps))
+        try:
+            refused, said = area_after.reasons(event, session, area_began)
+        except Exception as error:  # noqa: BLE001 -- what the checks before found is still told
+            reasons.append(failed("the files this call wrote into area folders (area_after)", error))
+        else:
+            reasons += refused
+            notes += said
+            for keep in keeps:
+                keep()
     return reasons, notes
 
 

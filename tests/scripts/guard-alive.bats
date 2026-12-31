@@ -146,7 +146,7 @@ deploy_clone() {
     printf '\nraise RuntimeError("broken")\n' >> "${part}"
     deploy_clone "a part that does not load"
     alive
-    cut_for "the after-call hook did not run to its end (exit 1): RuntimeError: broken"
+    cut_for "the after-call hook could not look: handed: the look at the files left for the operator (handed) failed (RuntimeError) in outgoing.py: broken"
     cp "${T}/whole" "${part}"
     deploy_clone "mended"
     alive
