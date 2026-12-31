@@ -1393,6 +1393,9 @@ def curl_sends(command: str, cwd: str | CommandFolder, send_scan: Path, fed: Inp
         j, body, unreadable, urls, method, unknown = 1, [], [], [], None, None
         heads: list[str] = []
         signing_at: set[int] = set()     # where in `body` the text of a file read to sign in stands
+        # A proxy header goes beside the request: it makes no send of a fetch, whose address is still looked through.
+        proxy_at: set[int] = set()       # where in `body` the text of a proxy header's file stands
+        proxy_unknown = None             # why what a proxy header says is only known when the command runs
         patterns_off = next_transfer = False
         if tool == "curl":
             config = curl_options.default_config(words)
@@ -1448,6 +1451,7 @@ def curl_sends(command: str, cwd: str | CommandFolder, send_scan: Path, fed: Inp
             elif tool == "curl" and flag in registry.words_of("curl", "sends", "sent_options") and value is not None:
                 if flag == "--url":
                     urls.append(value)
+                before = unknown
                 from_file = (flag in HEADER_OPTIONS and value.startswith("@")) or \
                     (flag in ("-b", "--cookie") and "=" not in value)
                 if from_file and globs(value):
@@ -1455,6 +1459,8 @@ def curl_sends(command: str, cwd: str | CommandFolder, send_scan: Path, fed: Inp
                 elif from_file and value.lstrip("@") not in STDIN_REFS:
                     text, files, why = body_text(tool, "-d", "@" + value.lstrip("@"), folder, send_scan)
                     signing_at.add(len(body))
+                    if flag == "--proxy-header":
+                        proxy_at.add(len(body))
                     body.append(text)
                     unreadable += files
                     unknown = unknown or why
@@ -1463,6 +1469,8 @@ def curl_sends(command: str, cwd: str | CommandFolder, send_scan: Path, fed: Inp
                 elif expands(value) and flag not in registry.words_of("curl", "sends", "credential_options") and \
                         not value.strip().lower().startswith(HEADER_OPTIONS.get(flag, (CREDENTIAL_HEADER,))):
                     unknown = "a substitution or a variable"
+                if flag == "--proxy-header" and unknown != before:
+                    unknown, proxy_unknown = before, unknown
             elif tool == "curl" and w in registry.words_of("curl", "sends", "patterns_off_options"):
                 patterns_off = True
             elif tool == "curl" and w == "--next":
@@ -1488,13 +1496,16 @@ def curl_sends(command: str, cwd: str | CommandFolder, send_scan: Path, fed: Inp
         # endpoint of this machine is an action here whatever its path says.
         reads = (method in (None, "POST") and bool(places) and UNREAD not in places
                  and all(p.startswith("host:") for p in places) and all(reads_by_path(u) for u in urls))
-        if not (body or unknown or method in SENDING_METHODS):
+        if not (len(body) > len(proxy_at) or unknown or method in SENDING_METHODS):
             # A fetch: its URL -- the path and the query -- still reaches the host.
             # Decoded as well: `+` and `%20` hide the words a query carries.
             text = "\n".join(urls + [unquote_plus(u) for u in urls])
-            out += [Send(p, text, [], UNREAD_WHY if p == UNREAD else None, reading=True, heads="\n".join(heads))
-                    for p in places]
+            signed = (text, "\n".join(body)) if body else None
+            text = "\n".join([text, *body])
+            out += [Send(p, text, [], UNREAD_WHY if p == UNREAD else proxy_unknown, reading=True,
+                         heads="\n".join(heads), signed=signed) for p in places]
             continue
+        unknown = unknown or proxy_unknown
         if unknown and not places:
             out.append(Send("host:?", "", unreadable, unknown, heads="\n".join(heads)))
         for place in places:
