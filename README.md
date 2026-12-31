@@ -2662,6 +2662,14 @@ there what the tab may not, and the log would carry the text home. Two guards ho
   a command line handed to `ssh`, in a script or in code that runs it, and with `--agent-dir <folder>` before the
   subcommand. The refusal says what stopped and that a new tab opened in a folder outside every boundary can run
   it. A machine with no `areas.txt` has no boundary, so nothing is refused there.
+  A program may run it under a name the command line does not show (the repository template's `heavy_run.py
+  --where`), so the client asks this guard as well, before it calls its backend. `peers.py --to remote-run
+  --covers <the conversation's id>` ends with 0 only when the conversation has read inside no boundary, and
+  `peers.py --to remote-run --shown-folders` prints the folder the command stands in only when no boundary holds
+  it. No conversation is named `remote-run`, so as the receiver it has read nothing. On any other answer the client
+  ends with 77 and sends nothing, and `heavy_run.py` then runs the command on this machine. The client asks when
+  `CLAUDE_CODE_SESSION_ID` is set and the machine has `peers.py`: a run a person types in a terminal is not asked
+  about, nor is a program that calls the backend itself.
 - **The receiving side is asked before the command runs.** A machine that accepts such commands has its client
   run this guard once for each command, after the worktree is cut and before the command starts. What the client
   and the guard agree on:
@@ -4583,12 +4591,6 @@ What the guard is for is in *What it watches*; these lie outside it.
   it, since no poppler tool prints them; a note drawn on the page is read with
   the page. Nor are the files attached inside a PDF, or the pictures inside an
   Office document or a PDF.
-- The calling side of `tabs remote-run` (*A command run for another machine*)
-  is read from the command line a tab types. A program that calls it with a
-  name it puts together (the repository template's `heavy_run.py --where`) is
-  not read, so a session that has read inside a boundary can still hand the
-  words of a command to another machine that way. What the command reads
-  there is judged by the receiving machine as for any other call.
 - A tier's `boundary.txt` is changed unseen by a git that names no file
   (`pull`, `rebase`, `reset`, `stash`, a `checkout` of a branch), by a program
   that edits in place a file it is handed and the guard does not know to write
