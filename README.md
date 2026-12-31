@@ -1039,7 +1039,8 @@ Not looked through, or not found:
 - What stays on this machine: `local:` (the loopback host), a `curl --unix-socket` and `tmux:`.
 - Headers, the user and cookies of a `curl` (`-H`, `-u`, `-b`), in the command or in a file of credential
   headers: they sign the sender in. A key put in a header of another name, or in a cookie, goes out
-  unseen.
+  unseen. The file `-b` or `-H @file` names is left unlooked only where that option reads it: the same
+  file sent as a body (`-b f -d @f`), by that call or another one of the command, is looked through.
 - The files that code which sends opens (`open('token.txt')` in `python -c` or a script): the same line reads
   the key it signs in with, so a key that code takes out of a file and sends as its body goes out unseen.
 - A body known only when the command runs (a variable, a pipe) to an undeclared destination, and a file

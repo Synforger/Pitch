@@ -82,9 +82,10 @@ def why(name: str, text: str | bytes, *, path: str | None = None) -> tuple[int, 
     return why_parts([Part(name, data, path)])
 
 
-def send_why(name: str, text: str, command: str | None, cwd: str) -> tuple[int, str]:
-    """why for a send to the destination `name`: nothing is looked for in what stays on this machine,
-    nor in the lines a curl `command` reads from a file only to sign in (curl_parts.py)."""
+def send_why(name: str, sent: str, signing: str, command: str | None, cwd: str) -> tuple[int, str]:
+    """why for a send to the destination `name`, `sent` its text and `signing` the text of the files a curl
+    reads to sign in (`-b`, `-H @file`): nothing is looked for in what stays on this machine, nor in the lines
+    of `signing` that a curl of `command` reads only to sign in (curl_parts.py). No line of `sent` is left out."""
     if name.startswith(STAYS_HERE):
         return 0, ""
     if command and "curl" in command:
@@ -93,5 +94,5 @@ def send_why(name: str, text: str, command: str | None, cwd: str) -> tuple[int, 
         if name.startswith("host:") and name[len("host:"):] in curls.socket_hosts:
             return 0, ""
         if curls.signing_in:
-            text = "\n".join("" if line.rstrip("\r") in curls.signing_in else line for line in text.split("\n"))
-    return why(name, text)
+            signing = "\n".join("" if line.rstrip("\r") in curls.signing_in else line for line in signing.split("\n"))
+    return why(name, "\n".join(filter(None, (sent, signing))))

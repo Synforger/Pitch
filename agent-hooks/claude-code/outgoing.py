@@ -545,6 +545,9 @@ class Send(NamedTuple):
     # key only, as a login's name is no text to hold to a word list.
     addressed: str = ""
     keys_only: bool = False              # nothing else goes: a bare login
+    # For the key look alone, where `payload` holds the text of files a curl reads to sign in (`-b`, `-H @file`):
+    # (the rest of the payload, that text). A key only there stays with the sender; one in the rest does not.
+    signed: tuple[str, str] | None = None
 
 
 @functools.lru_cache(maxsize=None)
@@ -1368,6 +1371,7 @@ def curl_sends(command: str, cwd: str | CommandFolder, send_scan: Path, fed: Inp
         takes_value = body_flags | (curl_options.valued() if tool == "curl" else frozenset(method_flags))
         j, body, unreadable, urls, method, unknown = 1, [], [], [], None, None
         heads: list[str] = []
+        signing_at: set[int] = set()     # where in `body` the text of a file read to sign in stands
         patterns_off = next_transfer = False
         if tool == "curl":
             config = curl_options.default_config(words)
@@ -1429,6 +1433,7 @@ def curl_sends(command: str, cwd: str | CommandFolder, send_scan: Path, fed: Inp
                     unknown = EXPANDED_NAME
                 elif from_file and value.lstrip("@") not in STDIN_REFS:
                     text, files, why = body_text(tool, "-d", "@" + value.lstrip("@"), folder, send_scan)
+                    signing_at.add(len(body))
                     body.append(text)
                     unreadable += files
                     unknown = unknown or why
@@ -1473,9 +1478,11 @@ def curl_sends(command: str, cwd: str | CommandFolder, send_scan: Path, fed: Inp
             out.append(Send("host:?", "", unreadable, unknown, heads="\n".join(heads)))
         for place in places:
             carried = body + (urls + [unquote_plus(u) for u in urls] if reads else [])
+            signed = ("\n".join(each for at, each in enumerate(carried) if at not in signing_at),
+                      "\n".join(carried[at] for at in sorted(signing_at))) if signing_at else None
             out.append(Send(place, "\n".join(carried), unreadable,
                             UNREAD_WHY if place == UNREAD and not unknown else unknown, reading=reads,
-                            heads="\n".join(heads)))
+                            heads="\n".join(heads), signed=signed))
     return out
 
 
@@ -2921,8 +2928,9 @@ def check(tool: str, args: dict, cwd: str, send_scan: Path,
         # A secret key is looked for wherever the send goes, a destination no line declares too: no place makes a key
         # safe to send. The look runs beside the rest, and a key it finds is what is told, whatever the rest says. A
         # message to a session is looked through by peers.py.
-        keys = Beside(lambda: secret_check.send_why(name, "\n".join(filter(None, (payload, handles, send.addressed))),
-                                                    args.get("command") if tool == "Bash" else None, cwd))
+        sent, signing = send.signed or (payload, "")
+        keys = Beside(lambda: secret_check.send_why(name, "\n".join(filter(None, (sent, handles, send.addressed))),
+                                                    signing, args.get("command") if tool == "Bash" else None, cwd))
 
         def key_found() -> str | None:
             status, why = keys.answer()
