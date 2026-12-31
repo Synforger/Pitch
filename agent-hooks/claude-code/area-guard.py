@@ -3220,6 +3220,7 @@ def unplaced_write(command: str, cwd: str, refuses: Callable[[Path], bool]) -> s
         return None
     texts = [typed, *(text for name in SOURCED_FILE.findall(typed) if (text := text_of(name, cwd)) is not None)]
     known = names_set(typed)
+    refuses = functools.cache(refuses)      # one answer costs a look at every boundary; names repeat their paths
 
     def spells_refused(text: str) -> bool:
         return any(path.parent != path and not str(path).startswith(SYSTEM_FOLDERS) and refuses(path)
@@ -3237,9 +3238,9 @@ def unplaced_write(command: str, cwd: str, refuses: Callable[[Path], bool]) -> s
 
     # The second reading is made only where a head typed on the line could be refused at all: a name's by what sets
     # it, a substitution's (its word is not at hand yet) by the paths the whole line names.
-    if not any(may_be_refused(head[0]) if head[1] else
-               refuses(Path(cwd)) or spells_refused(os.path.expandvars(command))
-               for head in UNREAD_HEAD.finditer(shown)):
+    heads = {head[0]: head[1] for head in UNREAD_HEAD.finditer(shown)}
+    if not any(may_be_refused(head) if name else
+               refuses(Path(cwd)) or spells_refused(os.path.expandvars(command)) for head, name in heads.items()):
         return None
     reached = Reached([], [], [], [])
     _names_read(command, cwd, 0, deployed_code=True, distribution_code=True, fresh_temporary=False,
