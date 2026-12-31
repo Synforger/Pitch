@@ -309,6 +309,22 @@ feature_names() {
     for n in 1 2 3 4 5 6 7; do [[ "${output}" == *"${n}.json:1:"* ]] || { echo "not told: ${n}"; return 1; }; done
 }
 
+@test "secret-scan: a long chain of members that ends in no emptying is read once, however it is spaced" {
+    # read again from each member, 200 KB would take over a minute
+    run timeout 10 python3 - "${GUARD_ROOT}/scanners/secrets/_internal" <<'PY'
+import sys
+
+sys.path.insert(0, sys.argv[1])
+import emptied_members
+
+for gap in (b"", b" ", b"  ", b"   ", b"\t \t"):
+    chain = (b"t.a =" + gap) * (200_000 // (5 + len(gap)))
+    assert emptied_members.blanked(chain + b"1") == chain + b"1", gap
+    assert b"=" not in emptied_members.blanked(chain + b"t.a = void 0"), gap
+PY
+    [ "${status}" -eq 0 ] || { echo "${status} ${output}"; false; }
+}
+
 @test "secret-scan: a key behind an emptied token is told, whatever name it is given" {
     # letters and digits with no beginning of their own: only the rule for keys with no shape finds it
     local plain line emptied=GITHUB_TOKEN

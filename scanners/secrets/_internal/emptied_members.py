@@ -14,8 +14,9 @@ import re
 
 _MEMBER = rb"\.[A-Za-z_$][\w$]{0,99}"
 _SETS = rb"[ \t]{0,3}=[ \t]{0,3}"
-#: Read from the head of a chain alone, so that a long one is not read again from each of its members.
-CHAIN = re.compile(rb"(?<![\w$.=])(?<!=[ \t])(?P<object>[A-Za-z_$][\w$]{0,30})" + _MEMBER
+#: Read from the head of a chain alone, so that a long one is not read again from each of its members: what comes before
+#: it is no `=`, with as many spaces between as `_SETS` takes.
+CHAIN = re.compile(rb"(?<![\w$.=])(?<!=[ \t])(?<!=[ \t]{2})(?<!=[ \t]{3})(?P<object>[A-Za-z_$][\w$]{0,30})" + _MEMBER
                    + rb"(?:" + _SETS + rb"(?P=object)" + _MEMBER + rb")+" + _SETS + rb"void 0(?![\w$.])")
 
 
