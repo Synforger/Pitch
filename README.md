@@ -4343,7 +4343,9 @@ contract:
   when a push there is checked against the same areas
   (`corpus-scan.py --checked`): they have crossed every boundary this push
   crosses, so a company's history pushed for the first time to another
-  machine of the company is not scanned whole again. What a push sends is decided in
+  machine of the company is not scanned whole again. A remote on a machine
+  no `host:` line of `areas.txt` names is not counted among them: what it
+  holds may never have been judged. What a push sends is decided in
   one place, `scanners/destinations/dest-known.py`: which commits go out, whether the push
   rewrites history, and of a rewrite what the destination already holds. No
   check reads the history on its own, and pre-push turns `git replace` off
