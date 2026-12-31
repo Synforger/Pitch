@@ -279,22 +279,12 @@ with zipfile.ZipFile(sys.argv[1], "w") as archive:
     passed
 }
 
-@test "handed packed: a check stopped while the packed files are judged tries them again, then says which it could not" {
+@test "handed packed: a look ended while the packed files are judged judges them again" {
     app "${W}/bad/App.app" "a build made for acme"
     cp -R "${W}/bad/App.app" "${OUT}/"
-    stopped gate judge ""
-    [ "${status}" -eq 137 ]
-    GUARD_HANDED_SETTLE_S=0 after
-    reported
+    GUARD_HANDED_SETTLE_S=0 looked 1 gate judge ""
+    [ "${status}" -eq 0 ]
     [[ "${output}" == *"it carries a name of a boundary"* ]]
-    rm -rf "${OUT:?}"/*
-    cp -R "${W}/bad/App.app" "${OUT}/Second.app"
-    stopped gate judge ""
-    stopped gate judge ""
-    [ "${status}" -eq 137 ]
-    GUARD_HANDED_SETTLE_S=0 after
-    reported
-    [[ "${output}" == *"Second.app/Contents/MacOS/app could not be checked"* ]]
     after
     passed
 }
@@ -335,16 +325,16 @@ said() {
 }
 
 @test "handed packed: which copies leave a link a link, by the program and the options written last" {
-    local name="it carries a name of a boundary" one
+    local one
     linked "${W}/path.zip"
     linked "${W}/folder/path.zip"
     for one in "cp -a path.zip" "cp -r path.zip" "cp -RP path.zip" "cp -L -a path.zip" "rsync -a path.zip" \
         "rsync -l path.zip" "cp -R -H folder" "rsync -a folder" "ditto folder"; do
-        said "${one}" "${name}"
+        said "${one}" "it carries a name of a boundary"
     done
 }
 
-@test "handed packed: which copies take what a link leads to, by the program and the options written last" {
+@test "handed packed: which copies put what a link leads to, by the program and the options written last" {
     local one
     linked "${W}/path.zip"
     linked "${W}/folder/path.zip"
@@ -354,7 +344,7 @@ said() {
     done
 }
 
-@test "handed packed: a link left in a folder is judged by the file it leads to, once where that file lies beside it" {
+@test "handed packed: a link left in a folder is judged by the file it leads to, also where that file lies beside it" {
     printf '%s\n' "${ACME_TEXT}" > "${W}/plan.md"
     mkdir -p "${W}/pack" && cp "${W}/plan.md" "${W}/pack/" && mk_zip "${W}/dirty.zip" "${W}/pack"
     ln -s "${W}/dirty.zip" "${OUT}/a.zip"
@@ -369,7 +359,29 @@ said() {
     ln -s real.zip "${OUT}/again.zip"
     GUARD_HANDED_SETTLE_S=0 after
     reported
-    [[ "${output}" == *"handout/real.zip"* && "${output}" != *"again.zip"* ]]
+    [[ "${output}" == *"handout/real.zip"* && "${output}" == *"handout/again.zip"* ]]
+}
+
+@test "handed packed: a link whose file beside it no line takes, or another line takes, is judged by that file" {
+    destinations 'file:~/org/*handout/*.md @here copies'
+    mkdir -p "${W}/pack"
+    printf '%s\n' "${ACME_TEXT}" > "${W}/pack/data.dat"
+    ln -s data.dat "${W}/pack/a.md"
+    bash_call "cp -R pack ${OUT}/"
+    denied "a boundary other than the one it is handed to"
+    printf '%s\n' "${ACME_TEXT}" > "${OUT}/data.dat"
+    touch -t 202001010000 "${OUT}/data.dat"
+    ln -s data.dat "${OUT}/a.md"
+    GUARD_HANDED_SETTLE_S=0 after
+    reported
+    [[ "${output}" == *"handout/a.md"* ]]
+    destinations 'file:~/org/clients/beta/handout/pack/own/* acme copies' 'file:~/org/*handout/* @here copies'
+    rm -rf "${OUT:?}"/* "${W}/pack"
+    mkdir -p "${W}/pack/own"
+    printf '%s\n' "${ACME_TEXT}" > "${W}/pack/own/plan.md"
+    ln -s own/plan.md "${W}/pack/plan.md"
+    bash_call "cp -R pack ${OUT}/"
+    denied "a boundary other than the one it is handed to"
 }
 
 @test "handed packed: a link in a ring, and one to a folder, are read for the path alone" {
@@ -437,8 +449,7 @@ untold() {
     cp -R "${W}/same" "${OUT}/"
     GUARD_HANDED_SETTLE_S=0 after
     reported
-    told same/data.txt
-    untold same/a.txt
+    told same/data.txt same/a.txt
 }
 
 @test "handed packed: the path written in a link takes the recipient's word list too, but not one into an agent's own folder" {
@@ -540,15 +551,6 @@ items() {
         esac
     }
     alone_and_together clean.md word.md name.md text.md both.md late.md zip.md
-}
-
-@test "handed packed: a file there is something to say of stays among those being judged while the packed files are" {
-    printf 'signed %s\n' "${SENTINEL}" > "${OUT}/a.md"
-    app "${W}/bad/App.app" "a build made for acme"
-    cp -R "${W}/bad/App.app" "${OUT}/"
-    stopped gate judge ""
-    [ "${status}" -eq 137 ]
-    tail -n 1 "${AREA_GUARD_STATE}"/handed/taken/* | grep -q 'handout/a.md'
 }
 
 @test "handed packed: packed files read together are each named for what they are named for alone" {

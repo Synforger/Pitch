@@ -87,16 +87,13 @@ def refusal(command: str, cwd: str | CommandFolder, judged: ModuleType, split_op
             read_from = resolved(source) if source.is_symlink() and not as_link else source
             landing = resolved(landing)
             name = judged.file_name(landing)
-            if not _held(judged, name, patterns):
+            if not (judged.file_matches(name, patterns) and judged.compares_copies(name)):
                 continue
             # a file named by itself goes without the app it lies in; one of a folder is in an app where it lands in one
             in_app = walked is not None and handed_contents.lands_in_bundle(source, walked, resolved(root))
             if handed_contents.takes(read_from, in_app=in_app):
                 told = resolved(source) if program in NAMES_SOURCE else None
-                # the file a link leads to in the folder copied is judged as itself, where a line holds it
-                within = handed_contents.leads_within(read_from, walked) if walked is not None and as_link else None
-                follow = within is None or not _held(judged, judged.file_name(resolved(root) / within), patterns)
-                text, unread = None, gate.add(name, read_from, source=told, in_app=in_app, follow=follow)
+                text, unread = None, gate.add(name, read_from, source=told, in_app=in_app)
             else:
                 text, unread = text_of(read_from)
             if why := held_unread(judged, name, read_from, landing, unread):
@@ -115,11 +112,6 @@ def refusal(command: str, cwd: str | CommandFolder, judged: ModuleType, split_op
         status, why = judged.judge_copies(files, sources)
         found = [why] if status else gate.judge()
     return f"outgoing: {'; '.join(found)}" if found else None
-
-
-def _held(judged: ModuleType, name: str, patterns: list[str]) -> bool:
-    """Whether a `copies` line holds the destination `name`."""
-    return judged.file_matches(name, patterns) and judged.compares_copies(name)
 
 
 def placed_files(command: str, cwd: str | CommandFolder, split_options: SplitOptions,

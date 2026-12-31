@@ -93,16 +93,15 @@ class HandedGate:
         """The destinations of the files whose inside was looked at for names and part numbers only."""
         return list(self._looked)
 
-    def add(self, name: str, path: Path, *, source: Path | None = None, in_app: bool | None = None,
-            follow: bool = True) -> list:
+    def add(self, name: str, path: Path, *, source: Path | None = None, in_app: bool | None = None) -> list:
         """Read the file at `path`, handed on as `name` (`source`: the file a copy takes it from; `in_app`:
-        whether it lies in an app bundle where it is handed on, None where that is where it lies now). A link is read for the path written in it,
-        and with `follow` for the file it leads to: a caller that judges that file as itself passes False.
-        What could not be read is returned (outgoing.Unread)."""
+        whether it lies in an app bundle where it is handed on, None where that is where it lies now). A link is
+        read for the path written in it and for the file it leads to. What could not be read is returned
+        (outgoing.Unread)."""
         self._name, self._path, self._source, self._unread = name, path, source, []
         try:
             packaged = handed_contents.bundled(path) if in_app is None else in_app
-            handed_contents.read(path, name, self, packaged=packaged, follow=follow)
+            handed_contents.read(path, name, self, packaged=packaged, follow=True)
         except _Full:
             self._unread = [self._readers.Unread(str(path), f"more than {PACKED_BYTES >> 20} MB of programs "
                                                  "and packed files to look through", False, over="file")]

@@ -179,6 +179,14 @@ b 2 |
     [ "$(expands_of 1)" = "[false,false,true,false]" ]
 }
 
+@test "shell_commands: a script that runs the words after its options hands them on, and its interpreter stays the program" {
+    read_line "python3 -X dev tools/heavy_run.py --label x -- ssh h y"
+    grep -q '^{"words": \["python3", "-X", "dev"' <<< "${output}"
+    grep -q '^{"words": \["ssh", "h", "y"\]' <<< "${output}"
+    read_line "python3 lint.py heavy_run.py -- ssh h y"
+    [ "$(grep -c . <<< "${output}")" -eq 1 ]
+}
+
 @test "shell_commands: a pattern outside quotes names files the shell finds; quoted, or a lone bracket, it does not" {
     read_line "curl -T bod*.txt -T 'a*b' -T {a,b}.txt -T x{1..3} -T b?dy [ a ] {} \"q?\" \\*"
     [ "$(globs_of 1)" = "[false,false,true,false,false,false,true,false,true,false,true,false,false,false,false,false,false]" ]

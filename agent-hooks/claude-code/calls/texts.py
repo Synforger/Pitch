@@ -9,6 +9,7 @@ not text (a compiled AppleScript) is not read.
 
 from __future__ import annotations
 
+import functools
 import os
 from pathlib import Path
 
@@ -32,10 +33,11 @@ def resolved(name: str, here: str) -> Path:
     return Path(name if os.path.isabs(name) else os.path.join(here, name))
 
 
+@functools.lru_cache(maxsize=None)
 def head(name: str, here: str, line: Line | None) -> bytes | None:
     """The first line of the file a command runs by its path: a `#!` line the command writes there,
     else the disk's (a text added to the file leaves its first line), else the first line of what the
-    command writes. None when there is none."""
+    command writes. None when there is none. Read once a call of the hook (see `text`)."""
     path = resolved(name, here)
     written = [text.encode("utf-8", "replace").split(b"\n", 1)[0][:SHEBANG_BYTES]
                for text in written_at(os.path.realpath(path), COPY_DEPTH, line)]
@@ -48,9 +50,13 @@ def head(name: str, here: str, line: Line | None) -> bytes | None:
         return written[0] if written else None
 
 
+@functools.lru_cache(maxsize=None)
 def text(name: str, here: str, line: Line | None) -> str | None:
     """The file's text: what the disk holds, then what the command line writes there. None when it
-    is not there, not a file, too large or not text, and the command writes nothing there."""
+    is not there, not a file, too large or not text, and the command writes nothing there.
+
+    Read once a call of the hook for each name, folder and judged line: each command that runs a file asks
+    again. The disk is as the call finds it, and a line keeps what it writes (Line.writes)."""
     path = resolved(name, here)
     texts = [each for each in (disk_text(path), *written_at(os.path.realpath(path), COPY_DEPTH, line))
              if each is not None]

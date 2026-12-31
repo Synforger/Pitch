@@ -37,7 +37,7 @@ from typing import NamedTuple
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "agent-hooks" / "claude-code"))
 from programs import registry  # noqa: E402
 from command_inputs import (A_PIPE, GROUPS, HEADS, LEADS, NUMBERED, PIPES, UNFILLED, Input, descriptors_of, fed_groups,
-                            innermost, joined, piped_from, program_at, read_input)
+                            held_by, innermost, joined, piped_from, program_at, read_input)
 
 # The words that begin or end a compound command and run nothing themselves (those that lead into a program are
 # command_inputs.LEADS).
@@ -52,6 +52,25 @@ def _runs_next() -> dict[str, tuple[frozenset[str], int]]:
     return {name: (registry.words_of(name, "runs_rest", "options_with_value"),
                    max((entry.get("words_before", 0) for entry in registry.entries(name, "runs_rest")), default=0))
             for name in registry.names_with("runs_rest", form=None, option=None)}
+
+
+@functools.cache
+def _script_runners() -> dict[str, str]:
+    """The files such a program is started by as a script (`heavy_run.py`): the name of its row for each."""
+    return {file: name for name in _runs_next() for file in registry.words_of(name, "runs_rest", "started_as")}
+
+
+def _run_by_script(name: str, words: list[Word]) -> list[list[Word]]:
+    """The command a program that runs the next words is handed when a script starts it (`./heavy_run.py -- cmd`,
+    `python3 heavy_run.py -- cmd`), as the words of that program."""
+    at = 0
+    if name in registry.names_with("code_file"):
+        at = 1
+        takes = registry.words_of(name, "code_file", "options_with_value")
+        while at < len(words) and words[at].startswith("-"):
+            at += 2 if words[at] in takes else 1
+    runner = _script_runners().get(os.path.basename(words[at])) if at < len(words) else None
+    return [[Word(runner), *words[at + 1:]]] if runner else []
 
 
 @functools.cache
@@ -268,7 +287,25 @@ def simple_commands(line: str, depth: int = 0, values: dict[str, str] | None = N
     inside a substitution (Command.in_substitution), and `around` where the command that holds it stands
     (Command.places). `fed` is what that command reads: a command with no input of its own reads that of
     the innermost group it stands in, of the calls of the function it stands in, or `fed`. Raises ValueError
-    on an unclosed quote or substitution, as the shell refuses to run the line."""
+    on an unclosed quote or substitution, as the shell refuses to run the line.
+
+    A line asked from outside (no line around it) is read once a process and fed input; each caller gets lists of
+    its own."""
+    if not depth and values is None and not in_substitution and not around:
+        return [Command(list(each.words), each.stdin, in_substitution=each.in_substitution, places=each.places)
+                for each in _outer_commands(line, fed, held_by(fed))]
+    return _commands_within(line, depth, values, in_substitution, around, fed)
+
+
+@functools.lru_cache(maxsize=None)
+def _outer_commands(line: str, fed: Input | None, *_told: object) -> tuple[Command, ...]:
+    """simple_commands of a line with no line around it. `_told` is what `fed` holds beside the pair it is compared
+    by (command_inputs.held_by); beside those the reading takes only the program table."""
+    return tuple(_commands_within(line, 0, None, False, (), fed))
+
+
+def _commands_within(line: str, depth: int, values: dict[str, str] | None, in_substitution: bool,
+                     around: tuple[tuple[str, int], ...], fed: Input | None) -> list[Command]:
     if depth > NESTED:
         return []
     called: dict[str, list[Input]] = {}
@@ -1079,6 +1116,7 @@ def program_of(words: list[Word]) -> tuple[list[Word], list[str], list[list[Word
         # xargs adds what it reads to the words, or writes it where its replace string stands.
         rest = [Word(w, expands=True) if replace and replace in w else w for w in rest]
         rest += [] if replace else [Word("", expands=True)]
+    tests += _run_by_script(name, rest)
     return rest, lines, [*tests, *(command for _, command in option_runs(name, rest) if command)]
 
 

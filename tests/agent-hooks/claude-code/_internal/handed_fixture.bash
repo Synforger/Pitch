@@ -101,22 +101,50 @@ app() {
     printf '<plist/>\n' > "$1/Contents/Info.plist"
     program "$1/Contents/MacOS/app" "$2"
 }
-# stopped <handed|gate|area> <function> <text> — run the after-call check of a Bash call, killed as a time limit
-# kills it at the first call of <function> (of handed.py, of its gate, or of area_after.py) with <text> among what
-# it is handed.
-stopped() {
+# looked <tries ended> <handed|gate> <function> <text> — look at the sheet of a Bash call as a worker does, the first
+# <tries ended> tries killed as a time limit kills them, at the first call of <function> (of handed.py, or of its
+# gate) with <text> among what it is handed; then say what the session is told. The call is given a minute, so that
+# what the test laid down counts as changed during it however slowly the programs here start.
+looked() {
+    keep_start s1
+    run python3 -c 'import json, os, signal, sys
+sys.path.insert(0, sys.argv[1])
+import after_found, after_queue, after_worker, handed, handed_gate
+sheet = handed.noted_sheet(json.load(sys.stdin), "s1")[0]
+name = after_queue.put(sheet)
+owner = {"handed": handed, "gate": handed_gate.HandedGate}[sys.argv[3]]
+real = getattr(owner, sys.argv[4])
+def cut(*given):
+    if any(sys.argv[5] in str(one) for one in given):
+        os.kill(os.getpid(), signal.SIGKILL)
+    return real(*given)
+ended = int(sys.argv[2])
+while (held := after_queue.claim(name)) is not None:
+    setattr(owner, sys.argv[4], cut if ended > 0 else real)
+    ended -= 1
+    after_worker.finish(name, after_queue.read(after_queue.TAKEN / name), wide=False)
+    os.close(held)
+with after_found.telling("s1") as (refused, notes):
+    print("\n".join(refused + notes))' "${GUARD_ROOT}/agent-hooks/claude-code" "$1" "$2" "$3" "$4" <<< "$(ran s1 60000 make)"
+}
+# broken <kill|raise> <handed|gate|area> <function> <text> — run the after-call check of a Bash call in which the
+# first call of <function> (of handed.py, of its gate, or of area_after.py) with <text> among what it is handed ends
+# the process, as a time limit does, or raises.
+broken() {
     keep_start s1
     run python3 -c 'import os, signal, sys
 sys.path.insert(0, sys.argv[1])
 import handed, handed_gate
-owner = {"handed": handed, "gate": handed_gate.HandedGate, "area": handed.area_after}[sys.argv[2]]
-real = getattr(owner, sys.argv[3])
-def cut(*given):
-    if any(sys.argv[4] in str(one) for one in given):
-        os.kill(os.getpid(), signal.SIGKILL)
-    return real(*given)
-setattr(owner, sys.argv[3], cut)
-sys.exit(handed.main())' "${GUARD_ROOT}/agent-hooks/claude-code" "$1" "$2" "$3" <<< "$(ran s1 1000 make)"
+owner = {"handed": handed, "gate": handed_gate.HandedGate, "area": handed.area_after}[sys.argv[3]]
+real = getattr(owner, sys.argv[4])
+def cut(*given, **named):
+    if any(sys.argv[5] in str(one) for one in given):
+        if sys.argv[2] == "kill":
+            os.kill(os.getpid(), signal.SIGKILL)
+        raise RuntimeError("made to fail")
+    return real(*given, **named)
+setattr(owner, sys.argv[4], cut)
+sys.exit(handed.main())' "${GUARD_ROOT}/agent-hooks/claude-code" "$1" "$2" "$3" "$4" <<< "$(ran s1 1000 make)"
 }
 # failing <area|handed> — run the after-call check of a Bash call in which the look into area folders, or the look at
 # the files left for the operator, begins and then fails. With `handed`, local writes are looked at after the call
@@ -126,15 +154,18 @@ failing() {
     run python3 -c 'import sys
 sys.path.insert(0, sys.argv[1])
 import handed
-def fails(began):
-    began()
+def fails(*given, **named):
     raise RuntimeError("made to fail")
+def begins_and_fails(event, session, began):
+    began()
+    fails()
 if sys.argv[2] == "area":
-    handed.area_after.reasons = lambda event, session, began: fails(began)
+    handed.area_after.reasons = begins_and_fails
 else:
     handed.hand_after.active = lambda: True
-    handed.hand_after.reasons = lambda event, session: (["hand-after: a file made up for this test"], [])
-    handed.handed_reasons = lambda event, began, *rest: fails(began)
+    handed.hand_after.note = lambda event, session, ended: {}
+    handed.hand_after.look = lambda *given, **named: (["hand-after: a file made up for this test"], [], 0)
+    handed.handed_reasons = fails
 sys.exit(handed.main())' "${GUARD_ROOT}/agent-hooks/claude-code" "$1" <<< "$(ran s1 1000 make)"
 }
 # nested_zip <path> <depth> <text> — a zip that holds <text> in a file <depth> zips deep.

@@ -661,49 +661,23 @@ later() { GUARD_CALL_SLACK_S=0 after 3000; }
     [[ "${output}" == *"handout/page.md"* ]]
 }
 
-@test "handed: what a check stopped before telling is looked at again after the next call" {
+@test "handed: a look ended before it told finds the same again when its sheet is looked at again" {
     printf 'naming %s\n' "${SENTINEL}" > "${H}/out/first.md"
     printf 'naming %s\n' "${SENTINEL}" > "${H}/out/second.md"
-    stopped handed read_to_judge second.md
-    [ "${status}" -eq 137 ]
-    after
-    reported
+    looked 1 handed read_to_judge second.md
+    [ "${status}" -eq 0 ]
     [[ "${output}" == *"file:~/out/first.md (in company)"* && "${output}" == *"file:~/out/second.md (in company)"* ]]
     after
     passed
-    [ -z "$(ls "${AREA_GUARD_STATE}/handed/taken")" ]
 }
 
-@test "handed: a file two checks in a row stopped at is told once as one that could not be checked" {
-    printf 'naming %s\n' "${SENTINEL}" > "${H}/out/other.md"
+@test "handed: a look ended at every try is told as not made, and no file of it is taken for judged" {
+    printf 'naming %s\n' "${SENTINEL}" > "${H}/out/first.md"
     printf 'naming %s\n' "${SENTINEL}" > "${H}/out/stops.md"
-    stopped handed read_to_judge stops.md
-    [ "${status}" -eq 137 ]
-    stopped handed read_to_judge stops.md
-    [ "${status}" -eq 137 ]
-    after
-    reported
-    [[ "${output}" == *"file:~/out/stops.md could not be checked"* && "${output}" != *"stops.md (in company)"* ]]
-    [[ "${output}" == *"file:~/out/other.md (in company)"* && "${output}" != *"other.md could not"* ]]
-    after
-    passed
-    printf 'naming %s again\n' "${SENTINEL}" > "${H}/out/stops.md"
-    after
-    reported
-    [[ "${output}" == *"file:~/out/stops.md (in company)"* ]]
-}
-
-@test "handed: a file a running check has taken up is left to that check" {
-    printf 'naming %s\n' "${SENTINEL}" > "${H}/out/page.md"
-    ran s2 10000 make > "${BATS_TEST_TMPDIR}/other.json"
-    keep_start s1
-    keep_start s2 toolu_1 "$(($(date +%s) - 10))"
-    meanwhile handed read_to_judge \
-        "python3 '${AFTER}' < '${BATS_TEST_TMPDIR}/other.json' > '${BATS_TEST_TMPDIR}/other.out'" "$(ran s1 10 make)"
-    reported
-    [[ "${output}" == *"file:~/out/page.md (in company)"* ]]
-    # the other check says what it has of its own (the settings a test writes), and nothing of the file
-    [[ "$(cat "${BATS_TEST_TMPDIR}/other.out")" != *"page.md"* ]]
+    looked 2 handed read_to_judge stops.md
+    [ "${status}" -eq 0 ]
+    [[ "${output}" == *"could not be looked at: the look ended half way 2 times"* ]]
+    [ -z "$(find "${AREA_GUARD_STATE}/handed" -maxdepth 1 -type f ! -name held.json)" ]
 }
 
 @test "handed: a file a running check holds stays held when another looks meanwhile" {
@@ -748,17 +722,54 @@ later() { GUARD_CALL_SLACK_S=0 after 3000; }
     [[ "${output}" == *"(area_after) failed"* && "${output}" != *"page.md"* ]]
 }
 
-@test "handed: a check cut off after it found a file counts that file as stopped, and then tells it without the look into area folders" {
-    printf 'naming %s\n' "${SENTINEL}" > "${H}/out/page.md"
-    stopped area reasons ""
+@test "handed: what was found is told after the next call though the look into area folders is cut off every time" {
+    local i
+    for i in 1 2 3 4 5 6 7; do printf 'signed %s\n' "${SENTINEL}" > "${H}/out/${i}.md"; done
+    broken kill area reasons ""
     [ "${status}" -eq 137 ]
-    stopped area reasons ""
+    broken kill area reasons ""
     [ "${status}" -eq 137 ]
-    stopped area reasons ""
+    GUARD_CALL_SLACK_S=0 after 10
     reported
-    [[ "${output}" == *"file:~/out/page.md could not be checked"* ]]
-    [ ! -e "${AREA_GUARD_STATE}/s1.area" ]
+    for i in 1 2 3 4 5 6 7; do
+        [[ "${output}" == *"out/${i}.md (in company)"* ]] || { echo "not told: ${i}: ${output}"; false; }
+    done
     after
+    passed
+}
+
+@test "handed: a look that fails part way takes none of its files for judged, and is begun again once" {
+    recipients
+    printf '%s\n' "${ACME_TEXT}" > "${H}/org/clients/beta/handout/plan.md"
+    zipped "${H}/org/clients/beta/handout/pack.zip" "${ACME_TEXT}"
+    broken raise gate judge ""
+    reported
+    [[ "${output}" == *"(handed) failed (RuntimeError)"* && "${output}" != *"plan.md"* ]]
+    GUARD_CALL_SLACK_S=0 after 10
+    reported
+    [[ "${output}" == *"handout/plan.md"* && "${output}" == *"handout/pack.zip"* ]]
+    after
+    passed
+}
+
+@test "handed: a file left while the destination table cannot be read is judged once the table is mended" {
+    printf 'signed %s\n' "${SENTINEL}" > "${H}/out/page.md"
+    destinations 'file:~/out/* nowhere'
+    after
+    after
+    destinations 'file:~/out/* company'
+    GUARD_CALL_SLACK_S=0 after 10
+    reported
+    [[ "${output}" == *"out/page.md (in company): it carries"* ]]
+}
+
+@test "handed: a look that fails twice in a row is not begun a third time" {
+    printf 'signed %s\n' "${SENTINEL}" > "${H}/out/page.md"
+    broken raise handed read_to_judge page.md
+    [[ "${output}" == *"(handed) failed (RuntimeError)"* ]]
+    broken raise handed read_to_judge page.md
+    [[ "${output}" == *"(handed) failed (RuntimeError)"* ]]
+    GUARD_CALL_SLACK_S=0 after 10
     passed
 }
 
@@ -767,8 +778,7 @@ later() { GUARD_CALL_SLACK_S=0 after 3000; }
     failing handed
     reported
     [[ "${output}" == *"a file made up for this test"* && "${output}" == *"(handed) failed (RuntimeError)"* ]]
-    [ ! -e "${AREA_GUARD_STATE}/s1.handed" ]
-    after
+    GUARD_CALL_SLACK_S=0 after 10
     reported
     [[ "${output}" == *"file:~/out/page.md (in company)"* ]]
 }
@@ -822,20 +832,6 @@ reply() { jq -r '.reason' <<< "${output}" | grep -v '^handed: '; }
     reported
     [[ "$(reply)" == *"out/signed.md (in company): it carries a flagged identifier (word list)"* ]]
     [ "$(wc -l < "${SCANS}")" -eq 0 ] || { cat "${SCANS}"; false; }
-}
-
-@test "handed: a file a check stopped at before is judged by itself, the others still together" {
-    printf 'own words\n' > "${H}/out/clean.md"
-    printf 'signed %s\n' "${SENTINEL}" > "${H}/out/stops.md"
-    stopped handed read_to_judge stops.md
-    [ "${status}" -eq 137 ]
-    printf 'own words too\n' > "${H}/out/new.md"
-    scans_counted
-    after
-    reported
-    [[ "$(reply)" == *"out/stops.md (in company)"* ]]
-    grep -q 'out/stops.md' "${SCANS}"
-    ! grep -q 'out/new.md' "${SCANS}"
 }
 
 @test "handed: files a shared scan cannot judge are each asked about by itself, and none passes for that" {
@@ -953,18 +949,4 @@ status, why = judged.judge_handed(target, taken, [(f"#{at}", [text], None) for a
 read = [hand_after.HANDED_LINE.match(part) for part in why.split("; ")]
 print(status, [(m[1], m[3]) for m in read if m], len([m for m in read if not m]))'
     [ "${output}" = "1 [('0', '1'), ('1', '1'), ('2', '1')] 0" ] || { echo "${output}"; false; }
-}
-
-@test "handed: every file that could not be checked is named, however many" {
-    local i
-    for i in 1 2 3 4 5 6 7; do printf 'signed %s\n' "${SENTINEL}" > "${H}/out/${i}.md"; done
-    # cut off after all of them were found, twice: each has its two stops
-    stopped area reasons ""
-    stopped area reasons ""
-    [ "${status}" -eq 137 ]
-    after
-    reported
-    for i in 1 2 3 4 5 6 7; do
-        [[ "${output}" == *"out/${i}.md could not be checked"* ]] || { echo "not named: ${i}: ${output}"; false; }
-    done
 }

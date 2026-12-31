@@ -156,16 +156,6 @@ def member_is_program(archive: zipfile.ZipFile, info: zipfile.ZipInfo) -> bool:
         return False
 
 
-def leads_within(link: Path, folder: Path) -> Path | None:
-    """Where the link leads under `folder`, as a path from it; None where it leads elsewhere, or to something a
-    hidden name covers. What lies there is read as itself, where a line holds it."""
-    target, top = os.path.realpath(link), os.path.realpath(folder)
-    if not target.startswith(f"{top}{os.sep}"):
-        return None
-    within = Path(target[len(top) + 1:])
-    return None if any(part.startswith(".") for part in within.parts) else within
-
-
 def leads_to_own(link: Path) -> bool:
     """Whether the link leads into an agent's own folder or the platform's settings: a path there names the
     agent, and no word list is held to what names it (guard_places.own_folders)."""

@@ -22,13 +22,6 @@ During the call is as call_changes.py reads it, from this check's own stamp. Eac
 is judged once, by the first session to see it (`<marks folder>/handed/`), so another session's file
 is not reported twice.
 
-A change is recorded as judged once nothing is left to say of it: at once when the file passes, and after
-the reply is written when there is something to tell. A look that fails is named in the reply, what the others
-found is told with it, and it begins again where it did. A check that stops before that (an error, the hook's
-time limit) leaves the files it had taken up in a log of its own (`<marks folder>/handed/taken/`, locked
-while the check runs), and the next check looks at them again, however long ago they changed. A file at
-which STOPPED_CHECKS checks in a row stopped is told once as one that could not be checked, and recorded.
-
 The same hook also runs area_after.py for a call that left a mark before it ran: the files the
 code of a command wrote into an area's folders are held to that area's word list. Where
 `hand-writes.txt` says `tell`, hand_after.py looks in its place, and more widely. And
@@ -38,11 +31,27 @@ call, and gate_after.py for a command the send gate was put into: whether it ran
 reply. What the agent has to act on blocks the reply; a look at
 an area's folders that was cut off with nothing found is only a note beside the call's result.
 
+The looks of hand_after.py and at the files left for the operator are not made in front of the tab: as a call
+returns, what cannot be told later is kept on a sheet (`noted_sheet`), and a worker apart makes the look (`look`,
+after_worker.py, after_queue.py). What it finds is told after the session's next call, as the conversation stops
+(the Stop event, `stopping`), or before a call that takes something out (after_settle.py); after_found.py says
+who is told. Where no worker can be started or no sheet kept, and with GUARD_LOOK_IN_FRONT set, the call makes
+the look itself and waits for it. The other checks named above are made in front, as is area_after.py.
+
 Under a `copies` line a program, a zip or another packed file, a file of an app bundle, or a link, is read by
 handed_gate.py (its documents in full, the rest for names and identifiers alone, which is said once it
 passes), and a file `scripts/hand-over.sh` placed is not judged while it holds what was looked through
 (cleared_files.py). Under a line without `copies`, a zip too large to be read here is not reported; one
 that holds zips nested deeper than is opened is, as one not looked at all the way inside.
+
+While destinations.txt cannot be read for a file, what can still be told of it is told once, and it stays held
+until the table is mended and it is judged.
+
+A change is recorded as judged once what the look found is kept (after_found.py), so a look that stops
+before that judges it again when its sheet is looked at again. A look that fails is named in place of what it
+would have found, beside what the other looks found; it takes none of its files for judged, and the next call's
+look begins where it did, once. What a look made in front found is kept before area_after.py runs, which may cut
+the hook off.
 
 A file whose text cannot be taken out while it is still being written (a PDF an application is
 saving) is held, not reported: it is looked at again at each later call, and reported only once it
@@ -63,12 +72,14 @@ outgoing.py.
 from __future__ import annotations
 
 import contextlib
-import fcntl
 import functools
 import hashlib
 import importlib.util
 import json
+import math
 import os
+import select
+import signal
 import subprocess
 import sys
 import tempfile
@@ -76,11 +87,15 @@ import time
 from collections.abc import Callable, Iterator
 from pathlib import Path
 from types import ModuleType
-from typing import IO, NamedTuple
+from typing import NamedTuple
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "_common"))
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "scanners/secrets"))
+import after_found  # noqa: E402
+import after_queue  # noqa: E402
+import after_settle  # noqa: E402
 import area_after  # noqa: E402
+import area_marks  # noqa: E402
 import call_changes  # noqa: E402
 import cleared_files  # noqa: E402
 import gate_after  # noqa: E402
@@ -92,6 +107,7 @@ import handed_gate  # noqa: E402
 import kept_lists  # noqa: E402
 import left_outside  # noqa: E402
 import narrowed_after  # noqa: E402
+import session_state  # noqa: E402
 import settings_watch  # noqa: E402
 import unwalked_folders  # noqa: E402
 
@@ -113,12 +129,23 @@ ARRIVING_S = 60.0
 # ARRIVING_S. The variable shortens it for the tests.
 SETTLE_S = float(os.environ.get("GUARD_HANDED_SETTLE_S", "60"))
 HELD = "held.json"
-TAKEN = STATE / "handed" / "taken"
-# How many checks in a row may stop at a file before it is told as one that could not be checked.
-STOPPED_CHECKS = 2
 # How many files are judged together at most (and no more text than handed_gate.TEXT_BATCH_BYTES): the word-list scan
 # is given their names in one environment variable.
 TEXT_BATCH_FILES = 100
+# How long the call waits for this hook, from its start, whatever stage it is at: what is not done by then goes on
+# apart from the tab and is told after a later call. A hook whose marks cannot be written is ended then instead.
+FRONT_LIMIT_S = float(os.environ.get("GUARD_FRONT_LIMIT_S", "0.8"))
+# How long that work goes on before it is given up and told.
+FRONT_HARD_S = float(os.environ.get("GUARD_FRONT_HARD_S", "60"))
+# How long the hook at a conversation's end takes past its wait for the looks.
+STOP_EXTRA_S = 2.0
+STARTED = time.monotonic()
+# The call is taken to have ended as this hook started: what it takes to get to the records does not count.
+ENDED = time.time()
+# The name the cut-off walks of the files left for the operator are told under, once each; no area is named so.
+LOOK = "*handed"
+# What of a call's event a look takes: not what the call wrote or printed.
+SHEET_EVENT = ("tool_name", "tool_use_id", "hook_event_name", "cwd", "duration_ms")
 
 
 def load(path: Path, name: str) -> ModuleType:
@@ -141,8 +168,11 @@ def judged_before(path: Path, mtime_ns: int) -> bool:
 
 
 def remember(path: Path, mtime_ns: int) -> None:
-    """Keep that this change of the file was judged."""
-    record = record_of(path)
+    """Keep that this change of the file was judged, once what was found of it is kept (after_found.commit)."""
+    after_found.once_kept(functools.partial(_write_judged, record_of(path), mtime_ns))
+
+
+def _write_judged(record: Path, mtime_ns: int) -> None:
     try:
         record.parent.mkdir(parents=True, exist_ok=True)
         record.write_text(f"{mtime_ns}\n")
@@ -175,99 +205,6 @@ class Waiting(NamedTuple):
     changed_ns: int
     read: Read
     slot: int                   # where what is said of it stands among what is told
-
-
-class Taken(NamedTuple):
-    """A file this check has taken up to judge."""
-    path: Path
-    name: str           # the destination it is judged as
-    copies: bool        # a `copies` line holds it
-    changed_ns: int
-    stops: int          # the checks in a row that stopped at this change of it
-
-
-def left_by(log: str) -> dict[str, tuple[int, int]]:
-    """{path: (change, stops)} for the files the check of this log had taken up. The log's first line is
-    those files, each later one the files it was judging from then on: those of the last have one stop more."""
-    lines = log.splitlines()
-    try:
-        left = {path: (changed_ns, stops) for path, changed_ns, stops in json.loads(lines[0])}
-    except (IndexError, ValueError, TypeError):
-        return {}
-    judging: list[str] = []
-    for line in lines[1:]:
-        try:
-            judging = json.loads(line)
-        except ValueError:
-            continue
-    for path in judging:
-        if path in left:
-            left[path] = (left[path][0], left[path][1] + 1)
-    return left
-
-
-def other_checks() -> tuple[dict[str, tuple[int, int]], dict[str, int], list[tuple[Path, IO]]]:
-    """(what stopped checks left, {path: change} that running checks have taken up, the logs of the stopped
-    ones). A stopped check's log is returned locked, so that no other check takes it over meanwhile."""
-    left: dict[str, tuple[int, int]] = {}
-    running: dict[str, int] = {}
-    stopped: list[tuple[Path, IO]] = []
-    for log in sorted(TAKEN.glob("[!.]*")):
-        try:
-            handle = log.open(encoding="utf-8")
-        except OSError:
-            continue
-        try:
-            fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        except OSError:
-            with handle:
-                running.update({path: change for path, (change, _) in left_by(handle.read()).items()})
-            continue
-        if not os.fstat(handle.fileno()).st_nlink:     # taken over and removed since it was listed
-            handle.close()
-            continue
-        for path, found in left_by(handle.read()).items():
-            left[path] = max(found, left.get(path, found))
-        stopped.append((log, handle))
-    return left, running, stopped
-
-
-def open_log() -> IO | None:
-    """A log for this check, locked for as long as it runs; None where none can be written. It takes its
-    name once it is locked, so that no check reads it as one that stopped."""
-    draft = TAKEN / f".{os.getpid()}-{time.time_ns()}"
-    try:
-        TAKEN.mkdir(parents=True, exist_ok=True)
-        handle = draft.open("a", encoding="utf-8")
-        fcntl.flock(handle, fcntl.LOCK_EX)
-        os.rename(draft, draft.with_name(draft.name[1:]))
-    except OSError:
-        return None
-    return handle
-
-
-def write_log(log: IO | None, value: list) -> None:
-    """Add a line to this check's log."""
-    if log is None:
-        return
-    try:
-        log.write(json.dumps(value) + "\n")
-        log.flush()
-    except OSError:
-        pass
-
-
-def settle(records: list[tuple[Path, int]], log: IO | None) -> None:
-    """Keep what this check has told as judged, and let its log go."""
-    for path, changed_ns in records:
-        remember(path, changed_ns)
-    if log is None:
-        return
-    with log:
-        try:
-            (TAKEN / Path(log.name).name[1:]).unlink(missing_ok=True)
-        except OSError:
-            pass
 
 
 class Unsettled(Exception):
@@ -348,12 +285,10 @@ def moved_folder_files(folders: list[Path], since: float, deadline: float) -> It
 
 
 def packed_refusal(name: str, path: Path, changed_ns: int, gate: handed_gate.HandedGate,
-                   judged: ModuleType, outgoing: ModuleType, held_there: Callable[[Path], bool]) -> str | None:
+                   judged: ModuleType, outgoing: ModuleType) -> str | None:
     """What of a file the gate reads could not be read, or None; what it holds is told by the gate
     once every file is read. Raises Unsettled as refusal does."""
-    # a link's file that lies beside it, or under, is judged there as itself, where a line holds it
-    within = handed_contents.leads_within(path, path.parent) if path.is_symlink() else None
-    unread = gate.add(name, path, follow=within is None or not held_there(path.parent / within))
+    unread = gate.add(name, path)
     why_unread = outgoing.held_unread(judged, name, path, path, unread)
     if why_unread and time.time() - changed_ns / 1e9 < SETTLE_S:
         raise Unsettled
@@ -465,43 +400,89 @@ def text_refusal(name: str, text: str) -> str | None:
     return why + "".join(f"\n    {line.strip()}" for line in r.stderr.splitlines() if line.startswith("    "))
 
 
-def handed_reasons(event: dict, began: Callable[[], float], notes: list[str],
-                   settled: list[Callable[[], None]], unchecked: list[str]) -> list[str]:
-    """Why each file left for the operator that changed during the call may not be handed on, and each one a
-    stopped check left. What is to be said of the files that pass is added to `notes`, and to `settled` what
-    keeps the files told of as judged, for the caller to run once the reply is written. The destinations of the
-    files told as ones that could not be checked are added to `unchecked`.
+def handed_note(event: dict, session: str) -> dict | None:
+    """What a look at the files left for the operator takes of this call: the folders, from when, until when.
+    None where no line of destinations.txt names a file. A call that only reads is kept too: a folder it names goes on
+    the list of those walked after each call (handed_folders.py), and no later call may name it."""
+    judged = load(SEND_SCAN, "send_scan")
+    if not (patterns := judged.file_patterns()):
+        return None
+    since = call_changes.call_began(event, session, check="handed")
+    places = handed_folders.places(patterns, event, judged.file_name, unwalked_folders.load())
+    return {"places": [[str(folder), own] for folder, own in places], "since": since, "until": time.time()}
 
-    A file there is something to say of stays among those being judged, in this check's log, until that reply is
-    written: a check cut off before then counts one stop at it."""
+
+def cut_off_news(session: str, cut: dict[Path, unwalked_folders.Left]) -> list[Path]:
+    """The folders a walk was cut off in that the session was not told of yet; they count as told from now."""
+    news = []
+    for folder in sorted(cut):
+        key = area_marks.AreaMark(LOOK, str(folder), "", [(folder, True)], ())
+        if not area_marks.cut_off_told(session, key):
+            after_found.once_kept(functools.partial(area_marks.remember_cut_off, session, key))
+            news.append(folder)
+    return news
+
+
+def handed_reasons(noted: dict, session: str, notes: list[str], *, deadline: float = math.inf,
+                   put_off: list[Path] | None = None) -> list[str]:
+    """Why each file left for the operator that changed during the call may not be handed on, `noted` being what
+    `handed_note` kept of the call. What is to be said of the files that pass is added to `notes`. A file not
+    reached by `deadline` (of time.monotonic) is added to `put_off`, and its folder is kept for a later look."""
     judged = load(SEND_SCAN, "send_scan")
     if not (patterns := judged.file_patterns()):
         return []
+    outgoing = None
+    gate = None
+    found: list[str | None] = []    # a file read and not yet judged holds its place with None
     held = held_files()
-    since = began()
+    still: list[Path] = []
+    since, until = noted["since"], noted["until"]
     has_copies = judged.has_copies_lines()
-
-    def held_there(path: Path) -> bool:
-        name = judged.file_name(path)
-        return judged.file_matches(name, patterns) and judged.compares_copies(name)
-
     # Every file changed in any way; a line without `copies` then keeps those whose content changed.
     left = unwalked_folders.load()
-    places = handed_folders.places(patterns, event, judged.file_name, left)
+    places = [(Path(folder), own) for folder, own in noted["places"]]
     late = {folder for folder, own in places if own is not None}
     starts = {folder: min(since if own is None else min(since, own), left[folder].since if folder in left else since)
               for folder, own in places}
     candidates, cut = changed_in({folder: starts[folder] for folder in unwalked_folders.in_order(list(starts), left)},
                                  moved=has_copies)
     unwalked_folders.keep(left, cut)
-    if cut:
+    if news := cut_off_news(session, cut):
         notes.append(f"handed: looking for files left for the operator took more than {WALK_S:g} s and was cut off; "
-                     f"files changed under {', '.join(map(str, sorted(cut)))} may not have been looked at; they are looked "
-                     f"at again after the next call")
-    left_over, running, stopped_logs = other_checks()
-    todo: list[Taken] = []
-    still: list[Path] = []
-    for path in dict.fromkeys([*candidates, *held, *map(Path, left_over)]):
+                     f"files changed under {', '.join(map(str, news))} may not have been looked at; they are looked "
+                     f"at again after a later call")
+    later: dict[Path, unwalked_folders.Left] = {}
+    # recorded as judged once the look is through: one that fails part way takes none of its files for judged
+    judged_files: list[tuple[Path, int]] = []
+    unplaced: set[Path] = set()             # judged while the destination table could not be read for them
+    waiting: list[Waiting] = []             # read, and to be judged together
+    waiting_size = 0
+
+    def judge_waiting() -> None:
+        nonlocal waiting_size
+        worded = [one for one in waiting if one.read.text is not None]
+        whys = dict(zip((one.path for one in worded),
+                        worded_refusals([(one.name, one.read.text, one.path) for one in worded], judged)))
+        for one in waiting:
+            try:
+                found[one.slot] = concluded(one.name, one.path, one.changed_ns, one.read, whys.get(one.path))
+            except Unsettled:
+                still.append(one.path)
+                continue
+            judged_files.append((one.path, one.changed_ns))
+        waiting.clear()
+        waiting_size = 0
+
+    for path in dict.fromkeys([*candidates, *held]):
+        if time.monotonic() >= deadline:
+            for folder in path.parents:
+                if folder in starts:
+                    later[folder] = unwalked_folders.Left(starts[folder], begun=True)
+            if path in held:
+                still.append(path)
+            if put_off is not None:
+                put_off.append(path)
+            continue
         name = judged.file_name(path)
         if not judged.file_matches(name, patterns):
             continue
@@ -512,97 +493,48 @@ def handed_reasons(event: dict, began: Callable[[], float], notes: list[str],
             continue
         asked_since = min([since, *(starts[folder] for folder in path.parents if folder in starts)])
         found_late = any(folder in late for folder in path.parents)
-        again = path in held or str(path) in left_over
-        if not copies and not again and changed_ns / 1e9 < asked_since and not found_late:
+        if not copies and path not in held and changed_ns / 1e9 < asked_since and not found_late:
             continue
         if judged_before(path, changed_ns):
             continue
-        if running.get(str(path)) == changed_ns:
-            if path in held:        # the other check may have just held it: it stays held
-                still.append(path)
-            continue
-        change, stops = left_over.get(str(path), (changed_ns, 0))
-        todo.append(Taken(path, name, copies, changed_ns, stops if change == changed_ns else 0))
-    log = open_log() if todo else None
-    write_log(log, [[str(one.path), one.changed_ns, one.stops] for one in todo])
-    for old, handle in stopped_logs:
-        with handle:
-            if log is not None or not todo:     # what it left is in this check's log now, or done with
-                with contextlib.suppress(OSError):
-                    old.unlink()
-    outgoing = None
-    gate = None
-    found = []
-    told: list[tuple[Path, int]] = []       # recorded once the reply is written
-    telling: list[str] = []                 # the paths of the files there is something to say of
-    packed: list[str] = []
-    waiting: list[Waiting] = []             # read, and to be judged together
-    waiting_size = 0
-
-    def judging(paths: list[str]) -> None:
-        # those there is something to say of stay on the line; a path written twice would count two stops
-        write_log(log, list(dict.fromkeys([*telling, *paths])))
-
-    def tell(path: Path, changed_ns: int, why: str | None) -> None:
-        if why:
-            told.append((path, changed_ns))
-            telling.append(str(path))
-        else:
-            remember(path, changed_ns)
-
-    def judge_waiting() -> None:
-        nonlocal waiting_size
-        judging([str(one.path) for one in waiting])
-        worded = [one for one in waiting if one.read.text is not None]
-        whys = dict(zip((one.path for one in worded),
-                        worded_refusals([(one.name, one.read.text, one.path) for one in worded], judged)))
-        for one in waiting:
-            try:
-                why = concluded(one.name, one.path, one.changed_ns, one.read, whys.get(one.path))
-            except Unsettled:
-                still.append(one.path)
-                continue
-            found[one.slot] = why
-            tell(one.path, one.changed_ns, why)
-        waiting.clear()
-        waiting_size = 0
-        judging([])
-
-    for path, name, copies, changed_ns, stops in todo:
-        if stops >= STOPPED_CHECKS:
-            unchecked.append(name)
-            told.append((path, changed_ns))
+        # changed after the call and not made by it: left for the look of the call that changed it, so that it is
+        # told to the session that wrote it and not to the one whose look came first
+        if path not in held and changed_ns / 1e9 > until \
+                and not asked_since <= (left_outside.born(path) or 0) <= until:
             continue
         # a file left outside where it belongs is not handed on, whatever it holds
         if (listed := left_outside.entry(path)) is not None:
             # told once a change, under a record of its own: taken off the list, the file is still unjudged
-            outside = Path(f"{path}#left-outside")
-            if not judged_before(outside, changed_ns):
+            told = Path(f"{path}#left-outside")
+            if not judged_before(told, changed_ns):
                 found.append(f"not sent to {name}: it was left outside the folder it belongs to; "
                              f"{left_outside.remedy(listed)}")
-                told.append((outside, changed_ns))
-                telling.append(str(path))
+                judged_files.append((told, changed_ns))
             continue
+        # what a table that cannot be read lets be told of a file is told once a change; the file itself stays held,
+        # and is judged once the table is mended
+        try:
+            judged.placed(name)
+        except judged.Broken:
+            still.append(path)
+            if judged_before(Path(f"{path}#unplaced"), changed_ns):
+                continue
+            unplaced.add(path)
         # a link put where a file was cleared has a path of its own to judge
         if copies and not path.is_symlink() and cleared_files.matches(path):
-            remember(path, changed_ns)
+            judged_files.append((path, changed_ns))
             continue
         outgoing = outgoing or load(OUTGOING, "outgoing")
-        judging([str(path)])
-        in_gate = copies and handed_contents.takes(path)
         try:
-            if in_gate:
+            if copies and handed_contents.takes(path):
                 # a file is told once: none may be left to a count
                 gate = gate or handed_gate.HandedGate(judged, outgoing, every_name=True)
-                why = packed_refusal(name, path, changed_ns, gate, judged, outgoing, held_there)
+                why = packed_refusal(name, path, changed_ns, gate, judged, outgoing)
             elif path.is_symlink():
                 why = link_refusal(name, path, changed_ns, judged, outgoing)
-            elif stops:
-                # a check stopped at it before: judged alone, so that it takes no other file with it
-                why = refusal(name, path, changed_ns, copies, judged, outgoing)
             else:
                 if (read := read_to_judge(name, path, changed_ns, copies, judged, outgoing)) is None:
-                    remember(path, changed_ns)
+                    judged_files.append((path, changed_ns))
                     continue
                 waiting.append(Waiting(path, name, changed_ns, read, len(found)))
                 found.append(None)
@@ -615,38 +547,48 @@ def handed_reasons(event: dict, began: Callable[[], float], notes: list[str],
             continue
         if why:
             found.append(why)
-        if in_gate:
-            packed.append(str(path))        # what the gate holds is judged once every file is read
-            told.append((path, changed_ns))
-            if why:
-                telling.append(str(path))
-        else:
-            tell(path, changed_ns, why)
+        judged_files.append((path, changed_ns))
     if waiting:
         judge_waiting()
     found = [why for why in found if why]
-    judging([])
+    if later:
+        unwalked_folders.keep({}, later)
     if held or still:
         keep_held(held, still)
     if gate is not None:
-        judging(packed)
         with gate:
             held_back = gate.judge()
-        telling += packed if held_back else []
-        judging([])
         found += held_back
         passed = [name for name in gate.looked if not any(name in why for why in found)]
         if passed:
             more = f" and {len(passed) - 1} more" if len(passed) > 1 else ""
             notes.append(f"handed: inside {passed[0]}{more}, only names and part numbers were looked for in "
                          f"what is no document")
-    found += [f"{name} could not be checked: the check of it stopped {STOPPED_CHECKS} times before it was through; "
-              f"it is not looked at again until it changes" for name in unchecked]
-    settled.append(functools.partial(settle, told, log))
+    for path, changed_ns in judged_files:
+        remember(Path(f"{path}#unplaced") if path in unplaced else path, changed_ns)
     if not found:
         return []
     return ["handed: a file left for the operator to hand to people carries what may not reach them. "
             "It stays where it is until it is rewritten or removed:\n" + "\n".join(f"  {why}" for why in found)]
+
+
+def noted_sheet(event: dict, session: str) -> tuple[dict | None, list[str]]:
+    """(the sheet of the looks this call calls for, what could not be kept for them): None where it calls for
+    none."""
+    hand, failed = None, []
+    if hand_after.active():
+        try:
+            hand = hand_after.note(event, session, ended=ENDED)
+        except Exception as error:  # noqa: BLE001 -- what cannot be kept is told, and the other checks still run
+            failed.append(hand_after.failed(error))
+    handed = handed_note(event, session)
+    if hand is None and handed is None:
+        return None, failed
+    variables = after_queue.environment()
+    return {"key": after_queue.key(variables), "env": variables, "session": session,
+            "event": {name: event.get(name) for name in SHEET_EVENT},
+            "marks": session_state.load(guard_places.marks_folder(), session)["areas"],
+            "hand": hand, "handed": handed}, failed
 
 
 def failed(what: str, error: Exception) -> str:
@@ -654,54 +596,238 @@ def failed(what: str, error: Exception) -> str:
     return f"handed: the look at {what} failed ({type(error).__name__}), so it is not known to be clean"
 
 
+def look(sheet: dict, *, limit_s: float = math.inf) -> tuple[list[str], list[str], int]:
+    """(what the agent has to act on, notes, how many files were put off) of the looks a sheet asks for. Past
+    `limit_s` what was not reached is put off to a later look. A look at the files left for the operator that fails
+    is told beside what the other look found, and the next call's begins where it did."""
+    session = sheet["session"]
+    refused, notes, passed, reasons = [], [], [], []
+    deadline, put_off, count = time.monotonic() + limit_s, [], 0
+    if sheet["hand"] is not None:
+        # looked at first: what it lists as left outside, handed_reasons does not hand on
+        refused, notes, count = hand_after.look(sheet["hand"], sheet["event"], session, sheet["marks"],
+                                                deadline=deadline)
+    if sheet["handed"] is not None:
+        try:
+            reasons = handed_reasons(sheet["handed"], session, passed, deadline=deadline, put_off=put_off)
+            call_changes.got_through(session, check="handed")
+        except Exception as error:  # noqa: BLE001 -- what the look before found is still told
+            reasons = [failed("the files left for the operator (handed)", error)]
+            call_changes.begin_again(session, check="handed", began=sheet["handed"]["since"])
+    return reasons + refused, passed + notes, count + len(put_off)
+
+
+def queued(sheet: dict) -> bool:
+    """Leave the sheet to a worker. False where the call has to make its look itself."""
+    if os.environ.get(after_queue.IN_FRONT):
+        return False
+    try:
+        name = after_queue.put(sheet)
+    except OSError:
+        return False
+    if after_queue.ensure_worker():
+        return True
+    if (opened := after_queue.claim(name)) is None:
+        return True
+    after_queue.done(name)
+    os.close(opened)
+    return False
+
+
+def rescue(session: str) -> None:
+    """Put back the sheets whose looker died, and look here at one of the session that no worker has taken for
+    STUCK_S: a worker that cannot run must not leave a call unlooked at."""
+    waiting = after_queue.names(after_queue.JOBS)
+    if not waiting and not after_queue.names(after_queue.TAKEN):
+        return
+    if lost := after_queue.abandoned():
+        import after_worker
+        for sheet in lost:
+            after_worker.not_looked_at(sheet)
+    if after_queue.kinds_running():
+        return
+    for name in waiting:
+        if time.time_ns() - int(name.partition("-")[0]) < after_queue.STUCK_S * 1e9:
+            continue
+        sheet = after_queue.read(after_queue.JOBS / name)
+        if sheet is None or sheet["session"] != session or (opened := after_queue.claim(name)) is None:
+            continue
+        import after_worker
+        try:
+            after_worker.finish(name, sheet, wide=False)
+        finally:
+            os.close(opened)
+    if after_queue.names(after_queue.JOBS):
+        after_queue.ensure_worker()
+
+
+class _Late(BaseException):
+    """The time of what runs in front of the tab is over. No Exception, so that no part of the hook that goes on
+    past a failure goes on past this."""
+
+
+def _late(signum: int, frame: object) -> None:
+    raise _Late
+
+
+@contextlib.contextmanager
+def ended_after(seconds: float) -> Iterator[None]:
+    """Raise _Late in this process where the block has not ended after `seconds`."""
+    signal.signal(signal.SIGALRM, _late)
+    signal.setitimer(signal.ITIMER_REAL, max(seconds, 0.05))
+    try:
+        yield
+    finally:
+        signal.setitimer(signal.ITIMER_REAL, 0)
+
+
+def stopping(event: dict, session: str) -> int:
+    """The conversation is about to stop: wait a little for its looks, and hold it once for what there is to act
+    on. Not again while it goes on because of this."""
+    if event.get("stop_hook_active") or not after_queue.any_waiting():
+        return 0
+    with contextlib.suppress(_Late), ended_after(after_settle.WAIT_S + STOP_EXTRA_S):
+        after_settle.wait_for_session(session)
+        with after_found.telling(session, only_refused=True, others=False) as (refused, notes):
+            if refused:
+                print(json.dumps({"decision": "block", "reason": "\n\n".join(refused + notes)}, ensure_ascii=False))
+                sys.stdout.flush()
+    return 0
+
+
+def kept_first(session: str, found: list[str], notes: list[str],
+               variables: dict[str, str]) -> tuple[list[str], list[str]]:
+    """Keep what a look made in front found, for `tell` to hand over, before a check that may not come back runs;
+    what is still to be told from here where it cannot be kept."""
+    try:
+        after_found.keep(session, found, notes, variables)
+    except OSError:
+        return found, notes
+    after_found.commit()
+    return [], []
+
+
+def front(event: dict, session: str) -> tuple[list[str], list[str]]:
+    """(what the agent has to act on, notes) of what is done as the call returns: the checks of what the call was
+    let do, what is kept of it for its looks, and, where none can make them apart, the looks."""
+    rescue(session)
+    # the search's result first: its marks are kept even if looking at the files fails
+    reasons = narrowed_after.reasons(event, session)
+    reasons += settings_watch.reasons(event, session)   # whatever the session read and the settings say
+    reasons += gate_after.reasons(event, session)
+    sheet, refused = noted_sheet(event, session)
+    notes: list[str] = []
+    if sheet is not None and not queued(sheet):
+        found, notes, _ = look(sheet)
+        if not hand_after.active():     # the look into area folders follows, and may be cut off with the hook
+            found, notes = kept_first(session, found, notes, sheet["env"])
+        reasons += found
+    reasons += refused
+    if not hand_after.active():
+        # when the call began is read only by a check that has files to look at, and written down only for one
+        # that got through: one that failed begins again where it did
+        keeps: list[Callable[[], None]] = []
+        area_began = functools.cache(lambda: call_changes.call_began(event, session, check="area", keeps=keeps))
+        try:
+            refused, said = area_after.reasons(event, session, area_began)
+        except Exception as error:  # noqa: BLE001 -- what the checks before found is still told
+            reasons.append(failed("the files this call wrote into area folders (area_after)", error))
+        else:
+            reasons += refused
+            notes += said
+            for keep in keeps:
+                keep()
+    return reasons, notes
+
+
+def tell(event: dict, session: str, reasons: list[str], notes: list[str]) -> None:
+    """Answer the hook: what was found before this call and not yet told, then `reasons` and `notes`."""
+    with after_found.telling(session) as (earlier, earlier_notes):
+        reasons = earlier + reasons
+        notes = earlier_notes + notes
+        if reasons:
+            print(json.dumps({"decision": "block", "reason": "\n\n".join(reasons + notes)}, ensure_ascii=False))
+        elif notes:
+            print(json.dumps({"hookSpecificOutput": {"hookEventName": event.get("hook_event_name", "PostToolUse"),
+                                                     "additionalContext": "\n\n".join(notes)}}, ensure_ascii=False))
+        sys.stdout.flush()
+
+
+def not_looked_at(why: str) -> str:
+    return f"handed: the check after this call {why}, so what the call wrote is not known to be clean"
+
+
+def apart(event: dict, session: str) -> None:
+    """Run `front` in a process of its own and answer within FRONT_LIMIT_S of the hook's start: with what it found
+    where it is done, else with nothing of this call, which is then told after a later one."""
+    variables = after_queue.environment()
+    try:
+        name, held = after_queue.front_mark(session, {key: event.get(key) for key in SHEET_EVENT}, variables)
+    except OSError:
+        return bounded(event, session)      # no sheet can be kept, so nothing can be handed over
+    done, ending = os.pipe()
+    try:
+        child = os.fork()
+    except OSError:
+        after_queue.done(name)
+        for opened in (held, done, ending):
+            os.close(opened)
+        return bounded(event, session)
+    if child:
+        os.close(ending)
+        os.close(held)
+        select.select([done], [], [], max(STARTED + FRONT_LIMIT_S - time.monotonic(), 0))
+        with contextlib.suppress(_Late), ended_after(STARTED + FRONT_LIMIT_S - time.monotonic() + 0.1):
+            tell(event, session, [], [])
+        return None
+    try:
+        # nothing of the call's pipes stays open here, or Claude Code waits for this process too
+        os.setsid()
+        null = os.open(os.devnull, os.O_RDWR)
+        for stream in (0, 1, 2):
+            os.dup2(null, stream)
+        low, high = sorted((held, ending))
+        os.closerange(3, low)
+        os.closerange(low + 1, high)
+        os.closerange(high + 1, high + 64)
+        try:
+            with ended_after(FRONT_HARD_S):
+                reasons, notes = front(event, session)
+                after_found.keep(session, reasons, notes, variables)
+                after_found.commit()
+        except _Late:
+            after_found.keep(session, [not_looked_at(f"ran past {FRONT_HARD_S:g} s")], [], variables)
+        except BaseException as error:  # noqa: BLE001 -- nobody sees this process end in an error
+            after_found.keep(session, [not_looked_at(f"broke ({type(error).__name__}: {error})")], [], variables)
+        after_queue.done(name)
+    finally:
+        os._exit(0)
+
+
+def bounded(event: dict, session: str) -> None:
+    """`front` here, ended at FRONT_LIMIT_S and then told as not done: where nothing can be handed over."""
+    try:
+        with ended_after(STARTED + FRONT_LIMIT_S - time.monotonic()):
+            reasons, notes = front(event, session)
+    except _Late:
+        reasons, notes = [not_looked_at(f"ran past {FRONT_LIMIT_S:g} s and no sheet could be kept for it")], []
+    tell(event, session, reasons, notes)
+    after_found.commit()
+
+
 def main() -> int:
     event = json.load(sys.stdin)
     if OFF.exists():
         return 0
     session = event.get("session_id") or "unknown"
-    # when the call began is read (and that check's stamp moved) only by a check that has files to look at
-    # written down only for a look that got through: one that failed begins again where it did
-    handed_keeps: list[Callable[[], None]] = []
-    area_keeps: list[Callable[[], None]] = []
-    handed_began = functools.cache(lambda: call_changes.call_began(event, session, check="handed", keeps=handed_keeps))
-    area_began = functools.cache(lambda: call_changes.call_began(event, session, check="area", keeps=area_keeps))
-    # the search's result first: its marks are kept even if looking at the files fails
-    passed: list[str] = []
-    settled: list[Callable[[], None]] = []
-    reasons = narrowed_after.reasons(event, session)
-    reasons += settings_watch.reasons(event, session)   # whatever the session read and the settings say
-    reasons += gate_after.reasons(event, session)
-    unchecked: list[str] = []
-    refused, notes = [], []
-    if hand_after.active():
-        # looked at first: what it lists as left outside, handed_reasons does not hand on
-        refused, notes = hand_after.reasons(event, session)
-        try:
-            reasons += handed_reasons(event, handed_began, passed, settled, unchecked)
-            settled += handed_keeps
-        except Exception as error:  # noqa: BLE001 -- what the look before found is still told
-            reasons.append(failed("the files left for the operator (handed)", error))
+    if event.get("hook_event_name") == "Stop":
+        return stopping(event, session)
+    if os.environ.get(after_queue.IN_FRONT):
+        reasons, notes = front(event, session)
+        tell(event, session, reasons, notes)
+        after_found.commit()
     else:
-        reasons += handed_reasons(event, handed_began, passed, settled, unchecked)
-        settled += handed_keeps
-        # a file the checks of it stopped at too often is told now: a look that is cut off every time would
-        # keep even that from being said
-        if not unchecked:
-            try:
-                refused, notes = area_after.reasons(event, session, area_began)
-                settled += area_keeps
-            except Exception as error:  # noqa: BLE001 -- what the looks before found is still told
-                refused = [failed("the files this call wrote into area folders (area_after)", error)]
-    reasons += refused
-    notes = passed + notes
-    if reasons:
-        print(json.dumps({"decision": "block", "reason": "\n\n".join(reasons + notes)}, ensure_ascii=False))
-    elif notes:
-        print(json.dumps({"hookSpecificOutput": {"hookEventName": event.get("hook_event_name", "PostToolUse"),
-                                                 "additionalContext": "\n\n".join(notes)}}, ensure_ascii=False))
-    sys.stdout.flush()
-    for keep in settled:
-        keep()
+        apart(event, session)
     return 0
 
 
