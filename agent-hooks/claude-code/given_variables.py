@@ -10,17 +10,20 @@ from __future__ import annotations
 
 import functools
 import re
+import sys
 from collections.abc import Iterator
 from pathlib import Path
 
-from calls.shell_assignments import Step, steps
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "_common"))
+from calls.shell_assignments import Step, steps  # noqa: E402
+from later import later_pattern  # noqa: E402
 
 #: The variables that change what a program does without a word of the program's own code: the files a shell
 #: reads as it starts (BASH_ENV, ENV), where a program's name is looked up (PATH), the shell's options and what
 #: it runs at each prompt or trace (SHELLOPTS, BASHOPTS, PS4, PROMPT_COMMAND), the functions an environment
 #: brings in (BASH_FUNC_*), and what the loader and the runtimes load (LD_*, DYLD_*, PYTHONPATH, PYTHONSTARTUP,
 #: PYTHONHOME, NODE_OPTIONS).
-GIVEN_VARIABLE = re.compile(r"(?:BASH_ENV|ENV|PATH|SHELLOPTS|BASHOPTS|PS4|PROMPT_COMMAND|LD_\w*|DYLD_\w*"
+GIVEN_VARIABLE = later_pattern(r"(?:BASH_ENV|ENV|PATH|SHELLOPTS|BASHOPTS|PS4|PROMPT_COMMAND|LD_\w*|DYLD_\w*"
                             r"|PYTHONPATH|PYTHONSTARTUP|PYTHONHOME|NODE_OPTIONS|BASH_FUNC_.*)\+?")
 #: The variables whose value is a file of code a shell runs as it starts: Bash reads BASH_ENV when it is not
 #: interactive, and a POSIX shell reads ENV when it is. Both count wherever a shell starts: which one a shell reads

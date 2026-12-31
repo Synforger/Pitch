@@ -110,23 +110,14 @@ from urllib.parse import unquote, unquote_plus, urlsplit
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "_common"))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "scanners/secrets"))
-import apart_addresses  # noqa: E402
-import apple_events  # noqa: E402
 import calls  # noqa: E402
 import cdpath  # noqa: E402
-from beside import Beside  # noqa: E402
-import bucket_copies  # noqa: E402
 import code_opens  # noqa: E402
 import code_options  # noqa: E402
 import code_writes  # noqa: E402
-import connected  # noqa: E402
-import curl_options  # noqa: E402
 import destination_words  # noqa: E402
-import gate_checks  # noqa: E402
 import gated_words  # noqa: E402
 import handed_to_addresses  # noqa: E402
-import jump_hosts  # noqa: E402
-import local_names  # noqa: E402
 import path_checks  # noqa: E402
 import placed_copies  # noqa: E402
 import replaced_files  # noqa: E402
@@ -138,11 +129,24 @@ from calls.shell_assignments import steps as assignment_steps  # noqa: E402
 from programs import registry  # noqa: E402
 from command_folder import CommandFolder  # noqa: E402
 from command_inputs import held_by  # noqa: E402
-from service_reads import rclone_reads, rclone_writes  # noqa: E402
 from path_forms import resolved  # noqa: E402
 from shell_commands import NESTED, Command, Input, Word, expands, globs, simple_commands  # noqa: E402
 from shell_lines import with_line_breaks  # noqa: E402
 from substitution_words import with_substitutions_held  # noqa: E402
+from later import later_part  # noqa: E402
+
+# Parts the judging of most calls uses nothing of: each is loaded at its first use (_common/later.py).
+apart_addresses = later_part("apart_addresses")
+apple_events = later_part("apple_events")
+beside = later_part("beside")
+bucket_copies = later_part("bucket_copies")
+connected = later_part("connected")
+curl_options = later_part("curl_options")
+gate_checks = later_part("gate_checks")
+jump_hosts = later_part("jump_hosts")
+local_names = later_part("local_names")
+rclone_reads = later_part("service_reads.rclone_reads")
+rclone_writes = later_part("service_reads.rclone_writes")
 
 # The words of a tool's own name (`mcp__server__slack_read_channel` -> slack, read, channel), however
 # they are joined: `_`, `-` (`notion-get-users`) or case (`getUsers`). The first word that is a verb
@@ -2865,7 +2869,7 @@ def check(tool: str, args: dict, cwd: str, send_scan: Path,
         # A secret key is looked for wherever the send goes, a destination no line declares too: no place makes a key
         # safe to send. The look runs beside the rest, and a key it finds is what is told, whatever the rest says. A
         # message to a session is looked through by peers.py.
-        keys = Beside(lambda: secret_check.send_why(name, "\n".join(filter(None, (payload, handles))),
+        keys = beside.Beside(lambda: secret_check.send_why(name, "\n".join(filter(None, (payload, handles))),
                                                     args.get("command") if tool == "Bash" else None, cwd))
 
         def key_found() -> str | None:

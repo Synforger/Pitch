@@ -786,6 +786,27 @@ state_of() { cat "${AREA_GUARD_STATE}/${1:-s1}.json"; }
     for module in subprocess tempfile hashlib zipfile shutil uuid argparse traceback; do
         ! grep -qE "\| +${module}\$" <<< "${output}" || { echo "loaded: ${module}"; return 1; }
     done
+    # A part loaded at its first use is not in what -X importtime prints: the process is asked what it holds.
+    run python3 - "${GUARD_ROOT}/agent-hooks/claude-code" "${HOOK}" "${event}" <<'PY'
+import io, runpy, sys
+code, hook, event = sys.argv[1:]
+sys.stdin, sys.argv = io.StringIO(event), [code + "/fail_closed.py", hook]
+sys.path.insert(0, code)
+try:
+    runpy.run_path(code + "/fail_closed.py", run_name="__main__")
+except SystemExit as left:
+    assert not left.code, left.code
+print("\n".join(sys.modules))
+PY
+    [ "${status}" -eq 0 ]
+    [[ "${output}" != *permissionDecision* ]]
+    grep -qx area_guard <<< "${output}"
+    [ ! -e "${AREA_GUARD_STATE}/unjudged" ]     # judged: a guard that breaks lets an ls pass unjudged
+    for module in hashlib apart_addresses local_names records written_words untold_writes git_settings_files \
+        code_walks ssh_routes heredoc_runs trusted_scripts gate_checks children.command after_found \
+        service_reads.search_exclude service_reads.rclone_reads service_reads.drive_table; do
+        ! grep -qxF "${module}" <<< "${output}" || { echo "loaded: ${module}"; return 1; }
+    done
 }
 
 # --- when the destination check itself times out, a deny says so, not that it found it outside ---

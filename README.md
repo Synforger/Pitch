@@ -2155,7 +2155,9 @@ step earlier, before each tool call, from the same `areas.txt`:
   way, takes longer than 540 s (Claude Code gives a hook 600 s), cannot be
   loaded (a file half written), or its file is gone (waited for 2 s, as a
   clone being updated takes a file away for a moment), the call passes only if
-  it only reads: a `Read`, `Glob`, `Grep`, `LS` or `NotebookRead`, or a
+  it only reads (a part the guard loads at its first use, `_common/later.py`,
+  stops the calls that ask something of it; a call that asks nothing of it is
+  judged as usual): a `Read`, `Glob`, `Grep`, `LS` or `NotebookRead`, or a
   `Bash` line whose every simple command is `cat`, `cd`, `date`, `echo`,
   `grep`, `head`, `ls`, `pwd`, `rg`, `tail`, `wc`, or `git` with `status`,
   `log`, `diff`, `show`, `rev-parse` or `branch --show-current`
@@ -4086,7 +4088,10 @@ runs the entry hook's command it registers, with that file's `env`, on a Write
 into the folder of the guard's marks (a call refused to every session on every
 machine; the hook is only asked, nothing is written), and expects the guard's
 own refusal. A guard that
-broke refuses too, in other words, and is told as cut. It hands the command
+broke refuses too, in other words, and is told as cut. That call asks for few of
+the guard's parts, so each part the guard leaves until a call asks for it is
+loaded apart (`scripts/_internal/guard_parts.py`), and one that cannot be is told
+as cut, by its name. It hands the command
 registered for after a call (`handed.py`) two made-up finished calls as well, each
 with a marks folder thrown away afterwards. With the machine's settings the check
 must run to its end and say of nothing that it could not look. With a made-up

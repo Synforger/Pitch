@@ -163,33 +163,13 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "_common"))
 sys.path.insert(0, str(Path(__file__).resolve().parent / "_internal"))
 import guard_places  # noqa: E402
-import relayed_text  # noqa: E402
+from later import later, later_pattern  # noqa: E402
 from path_forms import composed, holds, holds_below, line_holds, named_by, resolved  # noqa: E402
-from own_conversations import own_conversation_ids, without_own_conversation_ids  # noqa: E402
 from own_paths import without_own_paths  # noqa: E402
-from ref_files import remote_head as head_in_files  # noqa: E402
 from sorted_prints import inserted, new_to, without  # noqa: E402
-from link_heads import link_heads  # noqa: E402
 from read_estimate import LOUD_SECONDS, estimate, updated  # noqa: E402
-from style_lines import is_style_line  # noqa: E402
 import tier_files  # noqa: E402
 import tier_lines  # noqa: E402
-
-
-class later:
-    """A module that is loaded when something of it is first used.
-
-    This file is also read as a module, for its areas alone, by the agent's entry guard -- before
-    every tool call -- and each run of it as a command pays for what it loads. What only a scan
-    uses is not loaded until a scan uses it."""
-
-    def __init__(self, name: str) -> None:
-        self._name = name
-
-    def __getattr__(self, attribute: str):
-        value = getattr(importlib.import_module(self._name), attribute)
-        setattr(self, attribute, value)     # the next use finds it here, at the cost of a plain attribute
-        return value
 
 
 argparse = later("argparse")
@@ -199,6 +179,9 @@ unicodedata, zipfile = later("unicodedata"), later("zipfile")
 sqlite_text = later("sqlite_text")
 functools, intake_apart = later("functools"), later("intake_apart")
 shared_out, table_lookup = later("shared_out"), later("table_lookup")
+relayed_text, ref_files = later("relayed_text"), later("ref_files")
+link_heads, style_lines = later("link_heads"), later("style_lines")
+own_conversations = later("own_conversations")
 # The word-list scan: what an outward role's name is checked with (outward_name_refusals).
 ANON_SCAN = Path(__file__).resolve().parents[1] / "words/anon-scan.sh"
 
@@ -209,7 +192,7 @@ RUN = int(os.environ.get("GUARD_CORPUS_RUN", "14"))
 LATIN_RUN = int(os.environ.get("GUARD_CORPUS_LATIN_RUN", "40"))
 # How many consecutive whole lines of an area's code or data a sent file has to hold to be a hit.
 CODE_LINES = int(os.environ.get("GUARD_CORPUS_CODE_LINES", "2"))
-JAPANESE = re.compile(r"[\u3040-\u30ff\u3400-\u9fff\uf900-\ufaff]")
+JAPANESE = later_pattern(r"[\u3040-\u30ff\u3400-\u9fff\uf900-\ufaff]")
 # A run counts as Japanese, and so as a copy at RUN characters, when at least this share of it is
 # Japanese (numerator, denominator). At a half, a short phrase of Japanese and an English name
 # ("README の見出し") counted, and a common phrase of six and six stopped a push.
@@ -221,13 +204,13 @@ JAPANESE_SHARE = (2, 3)
 # the runs with four or fewer were all such endings but one pair of names, which its longer mentions
 # still caught. Only the sent side is counted, so an area's prints stay as they are.
 RUN_CONTENT = int(os.environ.get("GUARD_CORPUS_RUN_CONTENT", "5"))
-CONTENT = re.compile(r"[\u3400-\u9fff\uf900-\ufaff\u30a0-\u30ffA-Za-z0-9]")
+CONTENT = later_pattern(r"[\u3400-\u9fff\uf900-\ufaff\u30a0-\u30ffA-Za-z0-9]")
 
 
 def mostly_japanese(text: str) -> bool:
     return len(JAPANESE.findall(text)) * JAPANESE_SHARE[1] >= len(text) * JAPANESE_SHARE[0]
 # A letter or a digit, of any script. What holds none is ruling, not writing.
-WORD = re.compile(r"[^\W_]")
+WORD = later_pattern(r"[^\W_]")
 # A stretch of signs and spaces long enough to hold a whole run that says nothing.
 SIGNS = re.compile(r"[\W_]{%d,}" % LATIN_RUN)
 # The head of a link (its scheme, host and the folders of its path written as names) is shared by
@@ -293,7 +276,7 @@ GENERATED = {".pbxproj", ".xcscheme", ".xcworkspacedata", ".storyboard", ".xib",
 # Names of license texts (is_license_text): one of four words as the whole name or followed by `.` or `-`,
 # a license followed by `_` and a digit (Boost's `LICENSE_1_0.txt`), and a notice of third-party licenses with `-`, `_` or nothing between its words. A table of data
 # (DATA_TABLES) is never one.
-LICENSE_FILE = re.compile(r"(?:LICENSE|LICENCE|COPYING|NOTICE)(?:[.-].*)?|LICEN[CS]E_[0-9].*", re.IGNORECASE)
+LICENSE_FILE = later_pattern(r"(?:LICENSE|LICENCE|COPYING|NOTICE)(?:[.-].*)?|LICEN[CS]E_[0-9].*", re.IGNORECASE)
 DATA_TABLES = {".csv", ".tsv"}
 THIRD_PARTY_NOTICES = re.compile(r"third[-_]?party[-_]?notices(?:[-_.].*)?", re.IGNORECASE)
 # Folders of a repository that hold someone else's code: public text, not the area's.
@@ -367,7 +350,7 @@ TEXT_RUN = re.compile(r"<(?:a:|w:)?t(?:\s[^>]*)?>([^<]*)</(?:a:|w:)?t>")
 # What an Office document says where no page shows it (`office_sent_units`): any text between two tags,
 # the attributes people write words in, and where a link outside the document leads.
 XML_TEXT = re.compile(r">([^<>]+)<")
-XML_WORDS = re.compile(r'<(?:[\w.-]+:)?(?:sheet|section|property|definedName)\s[^>]*?\bname="([^"]+)"'
+XML_WORDS = later_pattern(r'<(?:[\w.-]+:)?(?:sheet|section|property|definedName)\s[^>]*?\bname="([^"]+)"'
                        r'|\s(?:descr|title)="([^"]+)"')
 XML_LINK = re.compile(r'<Relationship\s(?=[^>]*\bTargetMode="External")[^>]*?\bTarget="([^"]+)"')
 LETTER = re.compile(r"[^\W\d_]")
@@ -388,10 +371,10 @@ OUTSIDE = "OUTSIDE"
 #: The third word of a destination line that holds a send (a forced push, for a `repo:` line) to the operator's order.
 ORDER = "order"
 GITHUB_URL = [
-    re.compile(r"^(?:[a-z+]+://)?(?:[^@/]+@)?github\.com[:/]([\w.-]+)/([\w.-]+?)(?:\.git)?/?$", re.I),
+    later_pattern(r"^(?:[a-z+]+://)?(?:[^@/]+@)?github\.com[:/]([\w.-]+)/([\w.-]+?)(?:\.git)?/?$", re.I),
     # an ssh host alias (`git@github-work:owner/repo`) still lands on github.com
-    re.compile(r"^(?:ssh://)?git@github[\w.-]*[:/]([\w.-]+)/([\w.-]+?)(?:\.git)?/?$", re.I),
-    re.compile(r"^([\w.-]+)/([\w.-]+)$"),
+    later_pattern(r"^(?:ssh://)?git@github[\w.-]*[:/]([\w.-]+)/([\w.-]+?)(?:\.git)?/?$", re.I),
+    later_pattern(r"^([\w.-]+)/([\w.-]+)$"),
 ]
 #: The `<owner>/<name>` an endpoint of `gh api` names: `repos/<owner>/<name>...`, or a team's permission on a
 #: repository (`orgs/<org>/teams/<team>/repos/<owner>/<name>`, `teams/<id>/repos/<owner>/<name>`).
@@ -1365,7 +1348,7 @@ def runs(text: str) -> Iterator[str]:
         return
     # The runs that start inside [first, last] lie wholly in a stretch of signs, or start in the
     # head of a link.
-    heads = link_heads(text) if "://" in text else []
+    heads = link_heads.link_heads(text) if "://" in text else []
     silent = sorted([(m.start(), m.end() - LATIN_RUN) for m in SIGNS.finditer(text)]
                     + [(start, end - 1) for start, end in heads])
     # How many characters before each position belong to a command's options or to the head of a link.
@@ -1401,7 +1384,7 @@ def prints_whole(text: str) -> bool:
     own, with a letter or a digit in it, and no line of a stylesheet (style_lines)."""
     if len(text) < LATIN_RUN and len(text) < RUN:
         return False
-    if WORD.search(text) is None or is_style_line(text):
+    if WORD.search(text) is None or style_lines.is_style_line(text):
         return False
     return len(text) >= LATIN_RUN or mostly_japanese(text)
 
@@ -1728,7 +1711,7 @@ def published_repos(parent: Path) -> list[str]:
 def remote_head(repo: str) -> tuple[str, str] | None:
     """(`origin/main`, the commit it is at) of a repository's remote default branch, None when it
     has none. The refs are read from their files; git is asked only for a repository kept another way."""
-    found = head_in_files(repo)
+    found = ref_files.remote_head(repo)
     if found:
         return found
     name = git_in(repo, "symbolic-ref", "--short", "refs/remotes/origin/HEAD", text=True).stdout.strip()
@@ -3792,18 +3775,18 @@ def main(argv: list[str] | None = None) -> int:
     public = background_prints()
     own_roots = [root for n in own if n not in UNSCANNED for root in areas.get(n, [])]
     # The id of a conversation of this machine's Claude Code is the machine's own record, whoever the line goes to.
-    own_ids = own_conversation_ids([line for _, _, line in lines], Path.home())
+    own_ids = own_conversations.own_conversation_ids([line for _, _, line in lines], Path.home())
     # The words the sessions of the areas this goes to relayed are those areas' own, wherever a receiver copied them.
     relayed = relayed_text.load(n for n in own if n not in UNSCANNED)
     folder_of = functools.cache(lambda group: written_from(group, sender))     # a file's lines share one folder
-    shaped = [without_own_conversation_ids(without_own_paths(line, folder_of(group), own_roots), own_ids)
+    shaped = [own_conversations.without_own_conversation_ids(without_own_paths(line, folder_of(group), own_roots), own_ids)
               for group, _, line in lines]
     # A place of an `_exempt` folder or of a public clone that no area holds is nobody's text, whoever the
     # line goes to: its path is no copy of an area's documents. An identifier shape in it is still an
     # area's identifier.
     left_out = areas.get(EXEMPT, []) + public_roots(guard_places.setting("background.txt"))
     area_roots = [root for n, rs in areas.items() if n not in UNSCANNED for root in rs]
-    compared = [without_own_conversation_ids(
+    compared = [own_conversations.without_own_conversation_ids(
                     without_own_paths(line, folder_of(group), own_roots, left_out, area_roots), own_ids)
                 for group, _, line in lines]
     judged = []
