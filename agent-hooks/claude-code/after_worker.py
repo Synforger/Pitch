@@ -77,7 +77,7 @@ def look(sheet: dict, *, wide: bool, limit_s: float) -> int:
             for variable, module, name, seconds in WIDE:
                 if variable not in os.environ:
                     setattr(sys.modules[module], name, seconds)
-        refused, notes, put_off = handed.look(sheet, apart=True, limit_s=limit_s)
+        refused, notes, put_off = handed.look(sheet, limit_s=limit_s)
         after_found.keep(sheet["session"], refused, notes, sheet["env"])
         after_found.commit()
         return put_off

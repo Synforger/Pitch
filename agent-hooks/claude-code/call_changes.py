@@ -27,6 +27,8 @@ file is told by the next call that looks. The calls are those of call_records.py
 
 from __future__ import annotations
 
+import contextlib
+import functools
 import os
 import sys
 import time
@@ -94,6 +96,15 @@ def change_ns(stat: os.stat_result) -> int:
     return max(stat.st_mtime_ns, stat.st_ctime_ns)
 
 
+def stamp_of(path: Path, stamp: Stamp) -> int:
+    """When `path` changed by `stamp`, a link by the later of its own time and that of what it leads to, as
+    changed_files_within tells it with `links`. OSError where `path` itself is not there."""
+    own = path.lstat()
+    with contextlib.suppress(OSError):
+        return max(stamp(own), stamp(path.stat()))
+    return stamp(own)
+
+
 def changed_files(folders: list[Path], since: float, *, hidden: bool = False,
                   stamp: Stamp = content_ns) -> list[tuple[Path, int]]:
     """(file, its time in ns by `stamp`) of every file under the folders changed since `since`.
@@ -106,7 +117,7 @@ def changed_files(folders: list[Path], since: float, *, hidden: bool = False,
 def changed_files_within(places: list[tuple[Path, bool]], since: float, *, hidden: bool = False,
                          deadline: float | None, skipping: tuple[Path, ...] = (), stamp: Stamp = content_ns,
                          tally: Tally | None = None, arrived_since: float | None = None,
-                         earlier_calls: Within | None = None) -> tuple[list[tuple[Path, int]], bool]:
+                         earlier_calls: Within | None = None, links: bool = False) -> tuple[list[tuple[Path, int]], bool]:
     """(the changed files as changed_files gives them, whether every place was looked at in full).
     A place is (folder, deep): the files under the folder, or with `deep` False only those in it.
     A place another holds is looked at once. Nothing more is looked at once `time.monotonic()`
@@ -116,7 +127,11 @@ def changed_files_within(places: list[tuple[Path, bool]], since: float, *, hidde
     With `arrived_since` (when the call itself began, later than `since`), a file is changed when its
     change time is from `arrived_since`; else, unless its change time is in a call of `earlier_calls`,
     when its modification time is from `since` until now (not ahead of it) or its change time is from
-    `since`. The time a changed file is given back with is still the one `stamp` gives."""
+    `since`. The time a changed file is given back with is still the one `stamp` gives.
+
+    With `links`, a link is changed when it or what it leads to is, and is given back with the later of the
+    two times; a link to a folder and one that leads nowhere are told like any other, and neither is walked
+    into."""
     found = []
     ahead = time.time() + SLACK_S
     barred = {str(folder) for folder in skipping}
@@ -128,18 +143,18 @@ def changed_files_within(places: list[tuple[Path, bool]], since: float, *, hidde
         while waiting:
             if deadline is not None and time.monotonic() > deadline:
                 return found, False     # asked at each folder too: a tree may hold folders and few files
-            files, folders = _listed(waiting.pop(), hidden=hidden)
+            files, folders = _listed(waiting.pop(), hidden=hidden, links=links)
             for entry in files:
                 if deadline is not None and time.monotonic() > deadline:
                     return found, False
                 if tally is not None:
                     tally.files += 1
                 try:
-                    stat = entry.stat()
+                    stats = _stats(entry, links=links)
                 except OSError:
                     continue
-                if _changed(stat, since, arrived_since, ahead, stamp, earlier_calls):
-                    found.append((Path(entry.path), stamp(stat)))
+                if any(_changed(stat, since, arrived_since, ahead, stamp, earlier_calls) for stat in stats):
+                    found.append((Path(entry.path), max(map(stamp, stats))))
             if deep:
                 waiting += [path for path in reversed(folders) if path not in barred]
     return found, True
@@ -151,9 +166,10 @@ def call_started(event: dict) -> float:
     return time.time() - (duration_ms / 1000 if isinstance(duration_ms, (int, float)) else UNTIMED_CALL_S) - SLACK_S
 
 
-def call_began(event: dict, session: str, *, check: str) -> float:
+def call_began(event: dict, session: str, *, check: str, keeps: list[Callable[[], None]] | None = None) -> float:
     """When this call began, or the session's last call that `check` (`handed`, `area`) looked after
-    ended if that is earlier; that check's last call is then taken to end now."""
+    ended if that is earlier; that check's last call is then taken to end now. With `keeps`, that is not
+    written down here: what writes it is added to the list, for a check that may fail before it is through."""
     now = time.time()
     began = call_started(event)
     stamp = STATE / f"{session}.{check}"
@@ -161,12 +177,37 @@ def call_began(event: dict, session: str, *, check: str) -> float:
         began = min(began, float(stamp.read_text()) - SLACK_S)
     except (OSError, ValueError):
         pass
+    keep = functools.partial(_keep_stamp, stamp, now)
+    if keeps is None:
+        keep()
+    else:
+        keeps.append(keep)
+    return began
+
+
+def begin_again(session: str, *, check: str, began: float) -> None:
+    """Have the next call `check` looks after begin at `began` again, for a look that failed. Once: until a look
+    gets through, a further failure moves nothing back, so one that fails every time is not made for ever."""
+    tried = STATE / f"{session}.{check}.again"
+    if tried.exists():
+        return
+    _keep_stamp(STATE / f"{session}.{check}", began + SLACK_S)
+    with contextlib.suppress(OSError):
+        tried.touch()
+
+
+def got_through(session: str, *, check: str) -> None:
+    """A look of `check` got through: the next one that fails is begun again."""
+    with contextlib.suppress(OSError):
+        (STATE / f"{session}.{check}.again").unlink(missing_ok=True)
+
+
+def _keep_stamp(stamp: Path, ended: float) -> None:
     try:
         stamp.parent.mkdir(parents=True, exist_ok=True)
-        stamp.write_text(f"{now}\n")
+        stamp.write_text(f"{ended}\n")
     except OSError:
         pass
-    return began
 
 
 def _changed(stat: os.stat_result, since: float, arrived_since: float | None, ahead: float, stamp: Stamp,
@@ -181,10 +222,21 @@ def _changed(stat: os.stat_result, since: float, arrived_since: float | None, ah
     return since <= stat.st_mtime <= ahead or stat.st_ctime >= since
 
 
-def _listed(folder: str, *, hidden: bool) -> tuple[list[os.DirEntry[str]], list[str]]:
+def _stats(entry: os.DirEntry[str], *, links: bool) -> list[os.stat_result]:
+    """The stats an entry is judged by: that of what it is or leads to, and with `links` for a link its own as
+    well, which alone is there for one that leads nowhere. OSError where there is none."""
+    if not (links and entry.is_symlink()):
+        return [entry.stat()]
+    stats = [entry.stat(follow_symlinks=False)]
+    with contextlib.suppress(OSError):
+        stats.append(entry.stat())
+    return stats
+
+
+def _listed(folder: str, *, hidden: bool, links: bool) -> tuple[list[os.DirEntry[str]], list[str]]:
     """(the files in the folder, the folders in it to look into); hidden ones are left out unless
     `hidden`, and a repository's own store always. A link to a folder is in neither: it is not
-    followed. A folder that cannot be listed holds nothing.
+    followed; with `links` it is among the files. A folder that cannot be listed holds nothing.
 
     The entries of `os.scandir` are used as they are: building a path object for every file of a large
     folder takes as long as looking at it."""
@@ -199,7 +251,7 @@ def _listed(folder: str, *, hidden: bool) -> tuple[list[os.DirEntry[str]], list[
                     is_folder = entry.is_dir()
                 except OSError:
                     is_folder = False
-                if not is_folder:
+                if not is_folder or (links and entry.is_symlink()):
                     files.append(entry)
                 elif entry.name != REPOSITORY_STORE and not entry.is_symlink():
                     folders.append(entry.path)

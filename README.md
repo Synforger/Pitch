@@ -3414,8 +3414,33 @@ not reported under a line without `copies`: a large download may lie there witho
 being handed on. One holding zips nested deeper than is opened is reported there
 too, as not looked at all the way inside.
 
+While `destinations.txt` cannot be read for a file, the look tells once what it still can of it and keeps the
+file held, so it is judged when the table is mended.
+
 A file is recorded as judged once what the look found is kept: a look that stops
-before that judges it again when its sheet is looked at again.
+before that judges it again when its sheet is looked at again. A look that fails is
+named in place of what it would have found, beside what the other looks found; it takes
+none of its files for judged, and the next call's look begins where it did, once. What a
+look made in front found is kept before the look into area folders runs, and when that
+look fails or cuts the check off, what was found is still told.
+
+A link in such a folder is judged by the path written in it and, where it leads
+to a file, by that file, wherever the file lies; a link to a folder or to nothing
+by the path alone. The path takes the word list of the area handed to (under a
+`copies` line the names and identifier shapes of other areas as well), but not the
+word list where the link leads into an agent's own folder or the platform's settings.
+A link counts as changed when it or what it leads to does, so one put there to an old
+file is told, and it is not told again until one of the two changes.
+
+The texts of the files a call left are scanned together, one scan of each kind
+for all the files of a destination, and each file is told as it would be alone.
+Every file refused is named in the reply, however many, since a change is told
+once: what is hit in one hides nothing in another, and when a scan cannot judge,
+the hits before it are told and the files it left are named as ones it could not.
+A file the shared scan could not read or judge is judged by itself. A text the
+word-list scan would read otherwise than line by line (one holding a NUL, or
+starting as a zip does) is scanned apart from the others and, under a `copies`
+line, read line by line there, a NUL taken for a space.
 
 A line may name a folder of one name wherever it stands (`file:~/org/*handout/*`). The
 tree around such folders is not walked after each call: the folders are kept in a list
@@ -3448,10 +3473,11 @@ holds is refused until the line is fixed. Under such a line:
   after the call. A link copied as what it leads to (`cp`, `install`) is judged
   as that file. One that lands as a link (`mv`; `cp -P`, `-R`, `-r` or `-a`;
   `rsync -l` or `-a`; a link in a folder `ditto` copies) is judged by the path
-  written in it and by the file it leads to. The check after a call does both for
-  a link it finds, and it does not find one whose file has not changed during the
-  call. A file named by itself out of an app bundle is judged as the same file
-  anywhere else
+  written in it and by the file it leads to. A file named by itself out of an
+  app bundle is judged as the same file anywhere else. A file of a folder being copied is in an app where it is one
+  once it has landed, as the later look finds it: an app inside the folder, or
+  the folder itself, stays one where its new name and contents make it one, and
+  an app it is put into counts; an app the folder was only taken out of does not
 - that later look takes a file as changed when anything about it changed, not
   only its content: one moved there or copied with its old time kept is told,
   and so are the files of a folder moved there whole. Opening or renaming a file
@@ -3655,7 +3681,7 @@ here: only one that began after the call being looked at is taken to be still ru
 
 The session is told once of each content of a file, in one notice, a line a file: a tag for each kind at
 its head (`[place]`, `[names]`, `[copies]`, `[secret]`), the path and the lines, never the word, the text,
-the value or an area's name. A look
+the value or an area's name. Every such file is in the notice, however many. A look
 that runs out of time says nothing of it: the next look of the session takes up the files it left.
 The files are taken in groups of 2 MiB, each looked at to its end before the next, so what a look finished does not come
 back and a pile is worked off over the next calls. A file larger than that is begun only with three quarters of the look's
