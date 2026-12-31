@@ -100,6 +100,23 @@ about_to() {
     passed
 }
 
+@test "look-behind: the sheet names the folders the command names, and nothing else of the command" {
+    hold s1
+    began
+    printf 'signed %s\n' "${SENTINEL}" > "${ORG}/team/a.txt"
+    expects toolu_1 "[[\"${ORG}\", true]]" "company"
+    after toolu_1 Bash "${OUT}" "WORD=unspoken python3 x.py --out=${ORG}/team/a.txt ${ORG}/not-there/b.txt"
+    passed
+    sheet="$(sheets)"
+    jq -e --arg f "${ORG}/team" '.hand.named == [$f]' "${sheet}" || { jq .hand "${sheet}"; false; }
+    ! grep -q 'unspoken' "${sheet}"
+    release
+    looked
+    next_call toolu_2
+    reported
+    told_of "${ORG}/team/a.txt" names:1
+}
+
 @test "look-behind: a conversation that ends with no other call is told as it stops, once, and not while it goes on" {
     worded toolu_1
     passed

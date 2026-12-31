@@ -161,3 +161,38 @@ def wrapped(*args, **kwargs):
     [[ "${output}" == *"walked: "*"found-platform.txt"* ]]
     [[ "${output}" != *"note.txt"* ]]
 }
+
+@test "after-walk: a walk of a wide folder reads first what the call names, then what changed last" {
+    local wide="${BATS_TEST_TMPDIR}/wide"
+    mkdir -p "${wide}"/{a,b,c,d}/in "${wide}/b/in/deep"
+    for name in a b c d; do echo old > "${wide}/${name}/in/old.md"; done
+    echo named > "${wide}/b/in/deep/named.md"
+    find "${wide}" -depth -exec touch -t 202001010000 {} +
+    echo new > "${wide}/c/in/new.md"
+    touch "${wide}/c"
+    run python3 - "${GUARD_ROOT}/agent-hooks/claude-code" "${wide}" <<'PY'
+import math
+import sys
+from pathlib import Path
+
+sys.path.insert(0, sys.argv[1])
+import hand_after
+
+wide = hand_after.resolved(sys.argv[2])
+command = f"python3 x.py --out={wide}/b/in/deep; cat {wide}/b/in/deep/named.md > {wide}/missing/file.md"
+look = hand_after._Look({"tool_input": {"command": command}}, "s1")
+look.named = look._named()
+named = look._named_below(wide)
+assert named == [wide / "b/in/deep"], named
+found = [str(path.relative_to(wide)) for path, _ in
+         hand_after._files_below(wide, deep=True, deadline=math.inf, first=named)]
+assert found[0] == "b/in/deep/named.md" and set(found[1:3]) == {"c/in/new.md", "c/in/old.md"}, found
+# each file once, and none left out
+assert sorted(found) == sorted(str(path.relative_to(wide)) for path in wide.rglob("*") if path.is_file()), found
+# a folder moved in is still told as moved for a file read ahead of it
+moved = dict(hand_after._files_below(wide, deep=True, deadline=math.inf, first=named,
+                                     moved=lambda stat: 7.0 if stat.st_ino == (wide / "b").stat().st_ino else None))
+assert moved[wide / "b/in/deep/named.md"] == 7.0 and moved[wide / "a/in/old.md"] is None, moved
+PY
+    [ "${status}" -eq 0 ] || { echo "${output}"; false; }
+}

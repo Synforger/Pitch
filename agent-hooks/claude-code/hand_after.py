@@ -55,7 +55,7 @@ import re
 import sys
 import time
 import zlib
-from collections.abc import Callable, Iterable, Iterator
+from collections.abc import Callable, Iterable, Iterator, Sequence
 from pathlib import Path
 from types import ModuleType
 
@@ -70,7 +70,7 @@ import guard_places  # noqa: E402
 import hand_writes  # noqa: E402
 import left_outside  # noqa: E402
 import monitor_calls  # noqa: E402
-from path_forms import compared_names, holds, resolved  # noqa: E402
+from path_forms import compared_names, holds, holds_below, resolved  # noqa: E402
 
 HERE = Path(__file__).resolve().parent
 SEND_SCAN = HERE.parents[1] / "scanners/destinations/send-scan.py"
@@ -116,6 +116,9 @@ SKIPPED_FOLDERS = frozenset({".git", "__pycache__"})
 # A command that leaves something running after it returns: a `&` that is no part of `&&` or of a redirection,
 # `nohup`, `setsid`. A `&` in a quoted word may match, which only adds places to read.
 LEFT_RUNNING = re.compile(r"""(?<![&>|<\\])&(?=\s|$|[;)}"'])|(?:^|[;&|\n(])\s*(?:nohup|setsid)\s""")
+# A path a command writes from the root, and how many of a command are looked at.
+WHOLE_PATH = re.compile(r"""(?<![\w.~/}*-])/[^\s'"`$;|&<>(){}*?\\]+""")
+NAMED_KEPT = 64
 # How many places of such calls a session keeps, the newest.
 RUNNING_ON_KEPT = 64
 CHANGE_OF_FOLDER = re.compile(r"""(?:(?:^|[;&|\n(])\s*(?:cd|pushd)|\bgit\s+-C)\s+("[^"]*"|'[^']*'|[^\s;&|)<>]+)""")
@@ -261,27 +264,40 @@ class _CutOff(Exception):
 
 
 def _files_below(folder: Path, *, deep: bool, deadline: float,
-                 moved: Callable[[os.stat_result], float | None] = lambda stat: None
-                 ) -> Iterator[tuple[Path, float | None]]:
-    """The files in `folder`, and below it with `deep`, each with what `moved` says of the folder it came in."""
+                 moved: Callable[[os.stat_result], float | None] = lambda stat: None,
+                 first: Sequence[Path] = ()) -> Iterator[tuple[Path, float | None]]:
+    """The files in `folder`, and below it with `deep`, each with what `moved` says of the folder it came in. A walk
+    of a large folder is cut off, so what a call most likely wrote comes first: the folders below it named in `first`,
+    then at each level the folder something was put in or taken from last."""
     try:
         waiting = [(str(folder), moved(folder.stat()))]
     except OSError:
         return
+    ahead = set()
+    for path in first if deep else ():
+        with contextlib.suppress(OSError, ValueError):
+            between = [path, *path.parents][:len(path.relative_to(folder).parts)]
+            if between:
+                came = next(filter(None, (moved(at.stat()) for at in between)), None)
+                waiting.append((str(path), came or waiting[0][1]))
+                ahead.add(str(path))
     while waiting:
         where, moved_at = waiting.pop()
+        below = []
         try:
             with os.scandir(where) as entries:
                 for entry in entries:
                     if time.monotonic() > deadline:
                         raise _CutOff
                     if entry.is_dir(follow_symlinks=False):
-                        if deep and entry.name not in SKIPPED_FOLDERS:
-                            waiting.append((entry.path, moved_at or moved(entry.stat(follow_symlinks=False))))
+                        if deep and entry.name not in SKIPPED_FOLDERS and entry.path not in ahead:
+                            stat = entry.stat(follow_symlinks=False)
+                            below.append((stat.st_mtime, entry.path, moved_at or moved(stat)))
                     elif entry.is_file():
                         yield Path(entry.path), moved_at
         except OSError:
-            continue
+            pass
+        waiting += [(path, came) for _, path, came in sorted(below, key=lambda one: one[0])]
 
 
 def _status(top: Path, within: Path) -> list[tuple[str, str]] | None:
@@ -383,6 +399,8 @@ class _Look:
         self.calls: _Calls | None = None
         # (place, whether the guard handed it over) of the session's calls that may still be running
         self.running_on: list[tuple[Path, bool]] = []
+        # the folders the command names, kept by `note`: the command itself is not there when the look is made
+        self.named: list[Path] = []
 
     def note(self, ended: float) -> dict | None:
         """What `look` takes of this call (see `note`)."""
@@ -398,7 +416,8 @@ class _Look:
                 "absent": sorted(self.absent), "since": since, "until": ended,
                 "began": self.expected_at if self.expected_at is not None else call_changes.call_started(self.event),
                 "broad": [[str(folder), work] for folder, work in self._broad()],
-                "running_on": [[str(place), handed] for place, handed in running_on]}
+                "running_on": [[str(place), handed] for place, handed in running_on],
+                "named": [str(folder) for folder in self._named()]}
 
     def look(self, noted: dict, session_marks: set[str]) -> tuple[list[str], list[str]]:
         """Gather the changed files, judge them, tell."""
@@ -408,6 +427,8 @@ class _Look:
         self.unlisted = [Path(path) for path in noted["unlisted"]]
         self.broad = [(Path(folder), work) for folder, work in noted["broad"]]
         self.running_on = [(Path(place), handed) for place, handed in noted["running_on"]]
+        # a sheet kept before a guard that names these has none
+        self.named = [Path(folder) for folder in noted.get("named", ())]
         self._gather(places)
         if not self.found and not self.cut_folders:
             area_marks.keep_unlooked(self.session, CARRIED, [])
@@ -551,10 +572,25 @@ class _Look:
 
     def _walk(self, folder: Path, *, deep: bool, deadline: float, named: Path | None = None) -> None:
         try:
-            for path, moved_at in _files_below(folder, deep=deep, deadline=deadline, moved=self._moved):
+            for path, moved_at in _files_below(folder, deep=deep, deadline=deadline, moved=self._moved,
+                                               first=self._named_below(folder) if deep else ()):
                 self._add(path, moved_at=moved_at, named=named)
         except _CutOff:
             self.cut_folders.append(folder)
+
+    def _named(self) -> list[Path]:
+        """The folders the command names by their whole path, or that hold a file it names so."""
+        command = (self.event.get("tool_input") or {}).get("command")
+        words = WHOLE_PATH.findall(command)[:NAMED_KEPT] if isinstance(command, str) else ()
+        named = dict.fromkeys(resolved(word) for word in words)
+        folders = dict.fromkeys(path if path.is_dir() else path.parent for path in named)
+        return [path for path in folders if path.is_dir()]
+
+    def _named_below(self, folder: Path) -> list[Path]:
+        """Those of the folders the command names that lie below `folder`, without one inside another, which is
+        walked with it."""
+        below = [path for path in self.named if holds_below(folder, path)]
+        return [path for path in below if not any(holds_below(other, path) for other in below)]
 
     def _from_git(self, top: Path, within: Path, deadline: float) -> None:
         """The changed files of a repository under `within`, as git names them: not clean, or committed
