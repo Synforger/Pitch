@@ -2,9 +2,11 @@
 # The word scan: prints every place where a file holds a word of the word list. Run by the git hooks, the entry
 # guard, the send check, the gh shim and the audits, and by hand from a repository.
 #
-#   anon-scan.sh [--pass-words <file>]     (--pass-words: see _internal/scan_files.pl; anything else is ignored)
+#   anon-scan.sh [--pass-words <file>] [--report-fd <n>]     (see _internal/scan_files.pl; anything else is ignored)
 #
 # The files:
+#   --report-fd given      the ones named on standard input, NUL-separated, so that a name may hold any character;
+#                          what the scan says of each is written to the descriptor, by its number from 0
 #   ANON_SCAN_PATHS set    the ones it names, one a line. A name that is no file is said, and is an error when it
 #                          leaves nothing to read: a caller must not take that for clean.
 #   inside a work tree     the tracked files of the folder it is run in, as they lie on the disk
@@ -78,6 +80,25 @@ take_named() {
     done <<< "${ANON_SCAN_PATHS}"
 }
 
+# take_given — the NUL-separated paths on standard input, each with its number. One left out by its name goes to
+# the scan with no path, which answers for it that nothing was found.
+given=()
+take_given() {
+    local path number=0
+    while IFS= read -r -d '' path; do
+        if holds_no_prose "${path}"; then
+            given+=("${number}" "")
+        elif [ -f "${path}" ]; then
+            files+=("${path}")
+            given+=("${number}" "${path}")
+        else
+            complain "not a file, not scanned: ${path}"
+            missing=$((missing + 1))
+        fi
+        number=$((number + 1))
+    done
+}
+
 # take_found <file> — the NUL-separated paths in <file>. One that is no file is a submodule, a link to a folder, or
 # a tracked file taken away since: there is nothing of it to read.
 take_found() {
@@ -101,17 +122,30 @@ list_folder() {
 }
 
 passed=()
-if [ "${1:-}" = "--pass-words" ]; then
-    [ -r "${2:-}" ] || stop "--pass-words names no file that can be read: ${2:-}"
-    passed=(--pass-words "$2")
-fi
+report=""
+while :; do
+    case "${1:-}" in
+        --pass-words)
+            [ -r "${2:-}" ] || stop "--pass-words names no file that can be read: ${2:-}"
+            passed=(--pass-words "$2")
+            ;;
+        --report-fd)
+            [[ "${2:-}" =~ ^[0-9]+$ ]] || stop "--report-fd names no descriptor: ${2:-}"
+            report="$2"
+            ;;
+        *) break ;;
+    esac
+    shift 2
+done
 
 list="$(word_list)"
 [ -f "${list}" ] || stop "word list not found: ${list}"
 ANON_PATTERN="$(build_anon_pattern "${list}")" || stop "the word list holds no word: ${list}"
 export ANON_PATTERN
 
-if [ -n "${ANON_SCAN_PATHS:-}" ]; then
+if [ -n "${report}" ]; then
+    take_given
+elif [ -n "${ANON_SCAN_PATHS:-}" ]; then
     take_named
 else
     listing="$(mktemp -t anon-scan.XXXXXX)" || stop "no temporary file could be made"
@@ -124,8 +158,13 @@ if [ "${missing}" -gt 0 ] && [ "${#files[@]}" -eq 0 ]; then
 fi
 
 # Run with no file as well: a broken list is told on the first scan, not on the first one that has something to read.
-printf '%s\0' ${files[@]+"${files[@]}"} \
-    | perl "${HERE}/_internal/scan_files.pl" ${passed[@]+"${passed[@]}"} --stdin0
+options=(${passed[@]+"${passed[@]}"})
+[ -z "${report}" ] || options+=(--report-fd "${report}")
+if [ -n "${report}" ]; then
+    printf '%s\0' ${given[@]+"${given[@]}"}
+else
+    printf '%s\0' ${files[@]+"${files[@]}"}
+fi | perl "${HERE}/_internal/scan_files.pl" ${options[@]+"${options[@]}"} --stdin0
 case "${PIPESTATUS[1]}" in
     0)
         echo "anon-scan: clean"

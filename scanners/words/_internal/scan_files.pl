@@ -5,6 +5,13 @@
 #
 #   ANON_PATTERN=<alternation> perl scan_files.pl --stdin0 < <NUL-separated paths>
 #
+# `--report-fd <n>`, ahead of `--stdin0`, adds an answer a program reads, written to the descriptor <n> once every
+# file has been read. Standard input then holds `<number> NUL <path> NUL` for each file, an empty path for one
+# the caller left out by its name, and the answer is a line a file, `<number> <flags> <lines>`, then `end`:
+# `h` words were found, `u` the file could not be read, `m` either was said of a member of an archive, `-` none
+# of these; the lines are the numbers of the hits in order, 0 for a hit with no line, `-` for no hit. What is
+# printed and the exit status are the same with it as without.
+#
 # `--pass-words <file>`, ahead of those, names words (one a line, a line starting with `#` a
 # comment) whose own hits in a line of text are not counted: a hit whose whole text is one of them,
 # in either case. A longer reading of a row and a hit of another row are counted as ever, in the
@@ -89,18 +96,31 @@ my $SHOW_MATCH = $ENV{ANON_SHOW_MATCH} // "";
 binmode STDOUT, ":encoding(UTF-8)";
 binmode STDERR, ":encoding(UTF-8)";
 my $found = 0;
+# Of the file being read, for --report-fd: its label, the lines of its hits, whether it could not be read, and
+# whether anything was said of a member of it.
+my ($current, @hit_lines, $unread, $member) = ("");
 
 sub report {
     my ($label, $where, $text) = @_;
     $text =~ s/\R\z//;
     print "$label:$where:$text\n";
     $found = 1;
+    if ($label eq $current) {
+        push @hit_lines, $where =~ /\A[0-9]+\z/ ? $where : 0;
+    } else {
+        $member = 1;
+    }
 }
 
 sub unreadable {
     my ($label, $why) = @_;
     print STDERR "$label: $why; NOT scanned\n";
     $found = 1;
+    if ($label eq $current) {
+        $unread = 1;
+    } else {
+        $member = 1;
+    }
 }
 
 # The word the match of $re at $begin..$end in $folded hit, a tab, and the text around it
@@ -234,7 +254,9 @@ sub scan_lines_shared {
                 open(STDOUT, ">&", $writing) or die "no pipe\n";
                 binmode STDOUT, ":encoding(UTF-8)";
                 $found = 0;
+                @hit_lines = ();
                 $stretch->($taken, $taken + $size);
+                print "\0", join(",", @hit_lines);    # behind the hits, for the process that reads them
                 close(STDOUT) or die "not written\n";
                 1;
             };
@@ -253,7 +275,10 @@ sub scan_lines_shared {
         waitpid($child, 0) == $child or refuse("$label: a process of the scan was lost");
         refuse("$label: a process of the scan did not finish its part") if $? != 0 && $? != 1 << 8;
         $found = 1 if $?;
-        print $hits // "";
+        my $at = rindex($hits // "", "\0");
+        refuse("$label: a process of the scan did not say its lines") if $at < 0;
+        push @hit_lines, split(/,/, substr($hits, $at + 1));
+        print substr($hits, 0, $at);
     }
     $stretch->($taken, scalar @$lines) if $taken < @$lines;
 }
@@ -376,8 +401,35 @@ sub scan_path {
     scan_lines($label, sub { scalar <$handle> });
 }
 
-refuse("usage: scan_files.pl [--pass-words <file>] --stdin0 < <paths>") unless @ARGV == 1 && $ARGV[0] eq "--stdin0";
+my $answers;
+if (@ARGV >= 2 && $ARGV[0] eq "--report-fd") {
+    my (undef, $descriptor) = splice(@ARGV, 0, 2);
+    open($answers, ">&=", $descriptor) or refuse("the report could not be opened ($!)");
+}
+refuse("usage: scan_files.pl [--pass-words <file>] [--report-fd <n>] --stdin0 < <paths>")
+    unless @ARGV == 1 && $ARGV[0] eq "--stdin0";
+
+sub read_file {
+    my ($path) = @_;
+    $current = decode("UTF-8", $path);
+    scan_path($path, $current);
+}
+
 # The list is read whole first: the files are read by lines, with the usual separator.
-my @paths = do { local $/ = "\0"; map { chomp; length ? $_ : () } <STDIN> };
-scan_path($_, decode("UTF-8", $_)) for @paths;
+my @given = do { local $/ = "\0"; map { chomp; $_ } <STDIN> };
+if (!$answers) {
+    read_file($_) for grep { length } @given;
+} else {
+    my @said;
+    while (@given >= 2) {
+        my ($number, $path) = splice(@given, 0, 2);
+        (@hit_lines) = ();
+        ($unread, $member) = (0, 0);
+        read_file($path) if length $path;
+        my $flags = (@hit_lines ? "h" : "") . ($unread ? "u" : "") . ($member ? "m" : "");
+        push @said, join(" ", $number, $flags || "-", @hit_lines ? join(",", @hit_lines) : "-") . "\n";
+    }
+    print {$answers} @said, "end\n";
+    close($answers) or refuse("the report could not be written ($!)");
+}
 exit($found ? 1 : 0);
