@@ -48,7 +48,6 @@ every call is known as above holds its URLs as text and sends nothing.
 
 from __future__ import annotations
 
-import argparse
 import ast
 import copy
 import functools
@@ -2247,11 +2246,9 @@ class _WordsRefused(Exception):
     """The parser the reading built would have refused the words it was given (argparse exits)."""
 
 
-class _WordParser(argparse.ArgumentParser):
-    """An `argparse` parser that raises instead of printing and exiting, so the words can be tried on it."""
-
-    def error(self, message: str) -> typing.NoReturn:
-        raise _WordsRefused(message)
+def _refuse_words(message: str) -> typing.NoReturn:
+    """What a parser the words are tried on does with an error, in place of printing it and exiting."""
+    raise _WordsRefused(message)
 
 
 class _Walked:
@@ -2494,7 +2491,9 @@ class _Arguments(ast.NodeTransformer):
                 not isinstance(parents[id(add)], ast.Expr) or parents[id(parents[id(add)])] is not scope
                 for add in additions):
             return {}
-        parser = _WordParser(add_help=False, allow_abbrev=abbreviations.value)
+        import argparse   # only code that builds a parser asks for it; the entry guard loads this file on every call
+        parser = argparse.ArgumentParser(add_help=False, allow_abbrev=abbreviations.value)
+        parser.error = _refuse_words
         for add in additions:
             names = [argument.value for argument in add.args if isinstance(argument, ast.Constant)
                      and isinstance(argument.value, str)]

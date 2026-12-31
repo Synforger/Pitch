@@ -141,7 +141,6 @@ Exit: 0 clean or not configured, 1 hit, 2 usage / configuration error.
 
 from __future__ import annotations
 
-import argparse
 import contextlib
 import fcntl
 import fnmatch
@@ -191,6 +190,7 @@ class later:
         return value
 
 
+argparse = later("argparse")
 bisect, hashlib, heapq, html = later("bisect"), later("hashlib"), later("heapq"), later("html")
 shutil, subprocess, tempfile = later("shutil"), later("subprocess"), later("tempfile")
 unicodedata, zipfile = later("unicodedata"), later("zipfile")

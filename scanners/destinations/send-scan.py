@@ -107,7 +107,6 @@ word list, since only the operator's agents read it:
 
 from __future__ import annotations
 
-import argparse
 import fnmatch
 import importlib.util
 import os
@@ -905,6 +904,7 @@ def judge_session(name: str, payload: Path, read_inside: list[str], taken: tuple
 
 
 def main() -> int:
+    import argparse   # the entry guard loads this file on every call, for its functions alone
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     parser.add_argument("--dest", help="the destination's name (a tool name, or host:<name>)")
     parser.add_argument("--text", type=Path, help="a file holding the payload")

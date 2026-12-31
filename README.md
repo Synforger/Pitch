@@ -1071,6 +1071,9 @@ Not looked through, or not found:
   passes too (`password = 0x...;`), and so does a longer key split over several such variables (a 256-bit one
   as four lines `secret_key_0 = 0x...`). Told as before: a longer number, a quoted one, one behind `:` or a word,
   and `NAME=0x...` or `name,0x...` with no suffix.
+- The members of one object that a compiler empties in one chain (`t.a=t.b=void 0`), where a name that holds `key`
+  reads as set to the next one. Only the `=` of the chain are kept from the rules, so a key with a shape of its own is
+  told in a name too, and so is any value a chain sets.
 
 A key written into code that a command runs, or into a URL it reads, is stopped like any other.
 
