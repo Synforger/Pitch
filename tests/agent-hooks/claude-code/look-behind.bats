@@ -4,6 +4,7 @@
 # as the conversation stops, before a call that takes something out, or to the tab's next conversation.
 
 load ../../_internal/helpers
+load ../../_internal/secret-keys
 load _internal/verdicts
 load _internal/hand-after
 
@@ -656,4 +657,152 @@ searched() {
     passed
     SESSION=s2 GUARD_LOOK_WAIT_S=0 GUARD_LOOK_BEFORE_S=0.01 about_to "cat ${PUBLIC}/a.md" "${OUT}"
     denied "still being looked at"
+}
+
+# waits <session> <folder> <count> [first] — <count> calls of the session standing in <folder>, each leaving a file of its
+# own with a key, or only the first WRITES of them, kept as sheets that wait.
+waits() {
+    python3 -c 'import os, sys, time
+sys.path.insert(0, sys.argv[1])
+import after_queue, handed
+session, folder, key = sys.argv[2], sys.argv[3], sys.argv[6]
+os.makedirs(folder, exist_ok=True)
+os.chdir(folder)
+for number in range(int(sys.argv[5]), int(sys.argv[5]) + int(sys.argv[4])):
+    began = time.time()
+    writes = number - int(sys.argv[5]) < int(os.environ.get("WRITES", sys.argv[4]))
+    # the start of a call is counted back from when its sheet is made, so what it writes is written well after it
+    time.sleep(1 if writes else 0)
+    if os.environ.get("ALSO_WRITE"):
+        with open(os.environ["ALSO_WRITE"], "a") as more:
+            more.write("written over\n")
+    if writes:
+        with open(f"{session}-{number:02d}.md", "w") as made:
+            made.write(f"token = \"{key}\"\n")
+    handed.ENDED = time.time()
+    event = {"session_id": session, "tool_use_id": f"toolu_{session}_{number}", "tool_name": "Bash", "cwd": folder,
+             "tool_input": {"command": "make"}, "tool_response": {}, "hook_event_name": "PostToolUse",
+             "duration_ms": int((handed.ENDED - began) * 1000) + 1}
+    sheet, failed = handed.noted_sheet(event, session)
+    assert sheet and sheet["hand"], failed
+    after_queue.put(sheet)' "${GUARD_ROOT}/agent-hooks/claude-code" "$1" "$2" "$3" "${4:-0}" "${FAKE_KEY}"
+}
+# worker <log> <run|both> [<command>] — the waiting sheets are looked at by a worker's own loop. The log gets the
+# session of each sheet as it is looked at, each folder listed and each folder git is asked the status of; the command
+# runs after the first sheet. With `both`, each look gathers its files twice at once, with what is kept from the sheets
+# before and without, and the log gets what it found, and what the two differ in that the look would not leave out.
+worker() {
+    python3 -c 'import os, subprocess, sys
+sys.path.insert(0, sys.argv[1])
+log, how, between = sys.argv[2], sys.argv[3], sys.argv[4]
+def note(line):
+    with open(log, "a") as out:
+        out.write(line + "\n")
+plain_scandir = os.scandir
+def scandir(path="."):
+    note(f"listed {path}")
+    return plain_scandir(path)
+os.scandir = scandir
+import after_queue, after_worker
+after_worker._preload()
+import hand_after
+plain_git, plain_finish, done = hand_after._git, after_worker.finish, []
+def git(folder, *words, **more):
+    if words[0] == "status":
+        note(f"status {folder}")
+    return plain_git(folder, *words, **more)
+def finish(name, sheet, *, wide):
+    note("sheet " + sheet["session"])
+    ended = plain_finish(name, sheet, wide=wide)
+    done.append(name)
+    if len(done) == 1 and between:
+        subprocess.run(["bash", "-c", between], check=True)
+    return ended
+hand_after._git, after_worker.finish = git, finish
+plain_gather = hand_after._Look._gather
+def gather(look, places):
+    plain_gather(look, places)
+    first, held = dict(look.found), getattr(hand_after, "reused", None)
+    hand_after.reused, look.found, look.cut_folders = None, {}, []
+    plain_gather(look, places)
+    for one in sorted(look.found.keys() ^ first.keys()):
+        if one.stat().st_ctime <= look.until or look._made_then(one):
+            note(f"differs {one}")
+    for one in first:
+        note(f"found {one}")
+    hand_after.reused, look.found = held, first
+if how == "both":
+    hand_after._Look._gather = gather
+after_worker._serve(after_queue.key(after_queue.environment()), after_worker._code_stamp())' \
+        "${GUARD_ROOT}/agent-hooks/claude-code" "$1" "$2" "${3:-}"
+}
+# heard <session> <folder> — the files below <folder> the session is told of, named from it.
+heard() {
+    SESSION="$1" next_call "toolu_heard_$1"
+    jq -r '.reason' <<< "${output}" | grep -o "$2/[^ ]*md" | sed "s|$2/||" | sort -u
+}
+
+@test "look-behind: fifty sheets of one session that stand in one folder list it once, and what was written is told" {
+    mk_key
+    WRITES=1 waits s1 "${OUT}/walked" 50
+    worker "${BATS_TEST_TMPDIR}/log" run
+    [ "$(grep -cx "listed ${OUT}/walked" "${BATS_TEST_TMPDIR}/log")" -eq 1 ] \
+        || { echo "listed $(grep -cx "listed ${OUT}/walked" "${BATS_TEST_TMPDIR}/log") times"; return 1; }
+    [ "$(heard s1 "${OUT}/walked")" = s1-00.md ]
+}
+
+@test "look-behind: the sheets of one session that stand in one repository ask git its status once" {
+    mk_key
+    WRITES=1 waits s1 "${PUBLIC}" 8
+    worker "${BATS_TEST_TMPDIR}/log" run
+    [ "$(grep -cx "status ${PUBLIC}" "${BATS_TEST_TMPDIR}/log")" -eq 1 ] \
+        || { echo "asked $(grep -cx "status ${PUBLIC}" "${BATS_TEST_TMPDIR}/log") times"; return 1; }
+    [ "$(heard s1 "${PUBLIC}")" = s1-00.md ]
+}
+
+# between <folder> — the commands that change what the sheets before them left in <folder>: a file renamed, a folder
+# moved, a file removed, one written over by another session's call, and a later call of s1 that writes one more.
+between() {
+    printf 'cd %q && mv s1-01.md renamed.md && mv inner gone-there && rm -f s1-02.md\n' "$1"
+    declare -f waits
+    printf 'GUARD_ROOT=%q FAKE_KEY=%q\n' "${GUARD_ROOT}" "${FAKE_KEY}"
+    printf 'ALSO_WRITE=s1-00.md waits s2 %q 1\nwaits s1 %q 1 9\n' "$1" "$1"
+}
+
+# gathered_alike <folder> — three calls of s1 stand in <folder>, and after the look at the first what they left is
+# changed. Every later look gathers, from what is kept, what it gathers when nothing is kept.
+gathered_alike() {
+    local folder="$1" log="${BATS_TEST_TMPDIR}/log"
+    mk_key
+    waits s1 "${folder}" 3
+    mkdir -p "${folder}/inner"
+    printf 'kept\n' > "${folder}/inner/moved.md"
+    worker "${log}" both "$(between "${folder}")"
+    ! grep '^differs ' "${log}" || return 1
+    grep -qx "found ${folder}/renamed.md" "${log}" && grep -qx "found ${folder}/gone-there/moved.md" "${log}" \
+        && grep -qx "found ${folder}/s2-00.md" "${log}" && grep -qx "found ${folder}/s1-09.md" "${log}" \
+        || { grep '^found ' "${log}"; return 1; }
+}
+
+@test "look-behind: what changes between the sheets of a folder is gathered as when nothing is kept from sheet to sheet" {
+    gathered_alike "${OUT}/plain"
+}
+
+@test "look-behind: what changes between the sheets of a repository is gathered as when nothing is kept either" {
+    gathered_alike "${PUBLIC}/within"
+}
+
+@test "look-behind: the sheets of one session go ahead of an older sheet of another only for a while" {
+    local wait order
+    mk_key
+    for wait in 0 60; do
+        export GUARD_LOOK_RUN_S="${wait}" AREA_GUARD_STATE="${H}/state-${wait}"
+        WRITES=0 waits s1 "${OUT}/a-${wait}" 1
+        WRITES=0 waits s2 "${OUT}/b-${wait}" 1
+        WRITES=0 waits s1 "${OUT}/a-${wait}" 1 1
+        worker "${BATS_TEST_TMPDIR}/log-${wait}" run
+        order="$(grep '^sheet ' "${BATS_TEST_TMPDIR}/log-${wait}" | cut -d' ' -f2 | tr '\n' ' ')"
+        [ "${order}" = "$([ "${wait}" = 0 ] && echo 's1 s2 s1 ' || echo 's1 s1 s2 ')" ] \
+            || { echo "wait ${wait}: ${order}"; return 1; }
+    done
 }
