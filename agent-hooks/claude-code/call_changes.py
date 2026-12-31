@@ -35,7 +35,6 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "_common"))
 import guard_places  # noqa: E402
-import read_only  # noqa: E402
 
 STATE = guard_places.marks_folder()
 # A file's modification time is kept to the second on some file systems, and the hook starts a
@@ -57,13 +56,25 @@ Stamp = Callable[[os.stat_result], int]
 Within = Callable[[float], bool]
 
 
+def only_reads(tool: str | None, tool_input: object) -> bool:
+    """Whether read_only.py knows the call to read only; it answers no to whatever it does not know. It is the file a
+    guard that cannot judge falls back on, so it is loaded here: where it cannot be, the call is one that may write,
+    and the guard judges on without it."""
+    try:
+        import read_only
+
+        return read_only.reads_only(tool, tool_input)
+    except Exception:  # noqa: BLE001 -- a broken or half written file
+        return False
+
+
 def writes_nothing(event: dict) -> bool:
     """Whether the call of this event can have written no file: a tool that writes none, or a command each part of
-    which is known to read only (read_only.py, which answers no to whatever it does not know). Nothing is kept for a
-    look at such a call and none is made: what was written meanwhile, by a command left running or by a program git's own
-    settings run, is seen by the next one. So only a look that goes back to the one before it may ask this."""
+    which is known to read only (`only_reads`). Nothing is kept for a look at such a call and none is made: what was
+    written meanwhile, by a command left running or by a program git's own settings run, is seen by the next one. So
+    only a look that goes back to the one before it may ask this."""
     tool = event.get("tool_name")
-    return tool in NO_WRITE_TOOLS or read_only.reads_only(tool, event.get("tool_input"))
+    return tool in NO_WRITE_TOOLS or only_reads(tool, event.get("tool_input"))
 
 
 class Tally:
