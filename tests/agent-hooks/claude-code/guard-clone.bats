@@ -497,6 +497,34 @@ print(subprocess.run(command, capture_output=True, text=True).returncode)' \
     done
 }
 
+# The words of a question are still code that runs: what one of them writes is read, and words that only compose the
+# paths asked about pass.
+@test "guard clone: a write made inside a word of a question to the hook is still refused" {
+    ask_setup
+    local word
+    for word in '*[str(f) for f in sys.argv[1:]]' '*(str(p) for p in sys.argv[1:])' 'os.path.abspath(sys.argv[1])' \
+                'str(Path(sys.argv[1]).resolve())' 'os.environ.get("S", ""), *sys.argv[1:]' \
+                '*sorted(set(map(os.path.realpath, sys.argv[1:])))' 'str(Path("'"${G}"'") / "a.txt")'; do
+        asks "hook = Path.home() / \".git-hooks/agent-hooks/claude-code/area-guard.py\"
+subprocess.run([sys.executable, str(hook), \"may-write\", ${word}])"
+        bash_in "${H}" "python3 ${H}/tool/ask.py a b"
+        passed || { echo "refused: ${word}: ${output}"; return 1; }
+    done
+    for word in 'str(open("'"${G}"'/a.txt", "w").write("x"))' 'str(shutil.rmtree("'"${G}"'/agent-hooks"))' \
+                'str(Path("'"${G}"'/agent-hooks/cache.json").unlink())' '*[os.remove("'"${G}"'/agent-hooks/cache.json")]' \
+                '(x := shutil.copy("/etc/hosts", "'"${G}"'/a.txt"))' \
+                'str(subprocess.run(["cp", "/etc/hosts", "'"${G}"'/a.txt"]))'; do
+        local command
+        for command in may-read may-write; do
+            asks "import shutil
+hook = Path.home() / \".git-hooks/agent-hooks/claude-code/area-guard.py\"
+subprocess.run([sys.executable, str(hook), \"${command}\", ${word}])"
+            bash_in "${H}" "python3 ${H}/tool/ask.py"
+            refused_as_clone || { echo "not refused as the clone's: ${command} ${word}: ${output}"; return 1; }
+        done
+    done
+}
+
 # A started file is read for what it writes whether or not it names the entry guard.
 @test "guard clone: a file another file starts that names the entry guard is still read for what it writes" {
     ask_setup

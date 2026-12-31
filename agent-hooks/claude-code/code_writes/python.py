@@ -426,15 +426,19 @@ def _reader(code: str) -> _Reader:
 def _writes_reader(code: str) -> _Reader:
     """The reader of what `code` writes. A command that only asks the guard's hook names no file it
     writes (see ASKS_THE_HOOK), so it is read as the command without the hook and the paths: its words are
-    dropped from the tree, and the code is read again as the tree is written out, so that no part of what the
-    result of the command is given to (`answer = subprocess.run(...)`) carries them back."""
+    dropped from the list, and the code is read again as the tree is written out, so that no part of what the
+    result of the command is given to (`answer = subprocess.run(...)`) carries them back. A dropped word is
+    still code that runs, so each stands at the end as a statement of its own and what it writes is read."""
     reader = _reader(code)
     if not reader.asking_lists():
         return reader
     tree = own_tree(code)       # a tree of its own: the words are dropped from it
+    dropped = []
     for line in _Reader(code, tree).asking_lists():
+        dropped += [line.elts[1], *line.elts[3:]]
         line.elts = [line.elts[0], line.elts[2]]
-    return _reader(ast.unparse(tree))
+    tree.body += [ast.Expr(word.value if isinstance(word, ast.Starred) else word) for word in dropped]
+    return _reader(ast.unparse(ast.fix_missing_locations(tree)))
 
 
 @functools.lru_cache(maxsize=None)
