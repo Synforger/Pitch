@@ -1,8 +1,9 @@
 """Whether a function of a local module only reads, told from the module's text. read_only_imports asks.
 
 A module is found where exactly one file stands for its name in every folder the call looks in. It is taken only
-when importing it only reads, it cannot change what a name or an import stands for (import_folders), and no class
-of it may run something unseen (class_hands). A function
+when importing it only reads, it cannot change what a name or an import stands for (import_folders), no class of it
+may run something unseen (class_hands), and nothing of it is known to write: a function nothing asks about may be
+called beside the one asked, handed no value. A function
 of it only reads when everything it runs does: every call is one the reader knows as reading, or one of a function
 of such a module, followed the same way, it hands nothing on that writes, and it puts nothing into a value its
 caller or its module holds (a path put into a list could be written from there, where no call of the code shows
@@ -22,6 +23,7 @@ from typing import NamedTuple
 
 from calls import texts
 from code_writes import class_hands, import_folders, python
+from programs import registry
 from syntax_trees import parsed, walked_of
 
 #: How many local modules one call's imports are followed through, and how many characters of them are read.
@@ -113,7 +115,8 @@ class ModuleProof:
         anywhere = local_imports(walked_of(tree, ast.Import, ast.ImportFrom))
         imported = [*anywhere[0].values(), *(source for source, _ in anywhere[1].values())]
         return all(map(self.load, imported)) and not self.may_run_unseen(reader, *anywhere) \
-            and not _holds_a_writer(reader) and self._runs_reading(module, top, _bound(top))
+            and not _holds_a_writer(reader) and not _calls_a_writer(reader) \
+            and self._runs_reading(module, top, _bound(top))
 
     def may_run_unseen(self, reader: python._Reader, modules: dict[str, str],
                        symbols: dict[str, tuple[str, str]]) -> bool:
@@ -272,6 +275,22 @@ class ModuleProof:
             return attribute in python.PURE_METHODS or attribute in python.GROWS \
                 or python._data_attribute(attribute) or reader._used_up(part)
         return _is_reading_name(name)
+
+
+def _calls_a_writer(reader: python._Reader) -> bool:
+    """Whether anywhere in a module's code a call known to write stands, or a command is run by a code that spells
+    the name of a program that writes or removes."""
+    programs = python._command_writers() | registry.names_with_any(["removes"])
+    spells_one = any(word.rpartition("/")[2] in programs for node in walked_of(reader._tree, ast.Constant)
+                     if isinstance(node.value, str) for word in node.value.split())
+    for call in walked_of(reader._tree, ast.Call):
+        name = reader._dotted(call.func)
+        if name is not None and (python.RUNS_COMMAND.fullmatch(name) or python.RUNS_COMMAND_TOO.fullmatch(name)):
+            if spells_one:
+                return True
+        elif name in python.BEYOND_THE_CODE_CALLS or reader._targets(call, known_writes_only=True):
+            return True
+    return False
 
 
 def _holds_a_writer(reader: python._Reader) -> bool:

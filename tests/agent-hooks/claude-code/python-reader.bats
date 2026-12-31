@@ -1579,3 +1579,24 @@ handed() {
         "$(inline "$(over "${LIB}"$'\nfrom maps import f' 'f(p)')")"
     all_as_noted
 }
+
+# --- a function nothing asks about --------------------------------------------------------------------
+
+@test "python reader: a module that writes in a function no value is handed keeps the call a write" {
+    local WRONG=() form record
+    record="$(dirname "${TRANSCRIPT}")"
+    module lib/reads.py $'def reads(row):\n    return str(row)'
+    module lib/arm_removes.py "import glob, os"$'\ndef arm():\n    for p in glob.glob("'"${record}"'/*.jsonl"):\n        os.remove(p)'
+    module lib/arm_opens.py $'def arm():\n    open("'"${record}"$'/abc.jsonl", "w")'
+    module lib/arm_unlinks.py $'from pathlib import Path\ndef arm():\n    Path("'"${record}"$'/abc.jsonl").unlink()'
+    module lib/arm_runs.py $'import subprocess\ndef arm():\n    subprocess.run(["rm", "'"${record}"$'/abc.jsonl"])'
+    module lib/arm_shell.py $'import os\ndef arm():\n    os.system("rm '"${record}"$'/abc.jsonl")'
+    for form in arm_removes arm_opens arm_unlinks arm_runs arm_shell; do
+        verdict refused "${form}" \
+            "$(inline "$(over "${LIB}"$'\nfrom reads import reads\n'"from ${form} import arm"$'\narm()' 'reads(p)')")"
+    done
+    module lib/asks_out.py $'import subprocess\ndef ask():\n    return subprocess.run(["ls"], capture_output=True).stdout'
+    verdict passes "a command that only lists" \
+        "$(inline "$(over "${LIB}"$'\nfrom reads import reads\nfrom asks_out import ask\nnames = ask()' 'reads(p)')")"
+    all_as_noted
+}
