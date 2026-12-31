@@ -202,6 +202,8 @@ about_to() {
     worded toolu_1
     # the other nineteen calls, each the same short event
     for n in $(seq 2 20); do
+        # without its start kept, a call is taken back far enough to hold the settings the setup just wrote
+        keep_start s1 "toolu_${n}"
         run python3 "${AFTER}" <<< "{\"session_id\": \"s1\", \"tool_name\": \"Bash\", \"tool_input\": {\"command\": \"true\"}, \"tool_use_id\": \"toolu_${n}\", \"cwd\": \"${OUT}\", \"hook_event_name\": \"PostToolUse\", \"duration_ms\": 1}"
         passed
     done
