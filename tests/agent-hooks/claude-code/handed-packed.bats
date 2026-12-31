@@ -473,7 +473,9 @@ shaped() {
     bash_call "$2"
     if [ "$1" = passes ]; then passed || { echo "before $2: ${output}"; return 1; }
     else denied "${text}" || { echo "before $2: ${output}"; return 1; }; fi
-    (cd "${W}" && eval "$2")
+    # only macOS has ditto: elsewhere a copy that leaves the same files stands in, so both checks are still made
+    (command -v ditto > /dev/null || ditto() { mkdir -p "$2" && cp -R "$1/." "$2/"; }
+     cd "${W}" && eval "$2")
     GUARD_HANDED_SETTLE_S=0 after 1000 "${session}"
     if [ "$1" = passes ]; then [[ "${output}" != *'"decision"'* ]] || { echo "after $2: ${output}"; return 1; }
     else reported && [[ "${output}" == *"${text}"* ]] || { echo "after $2: ${output}"; return 1; }; fi
