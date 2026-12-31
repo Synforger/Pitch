@@ -173,6 +173,7 @@ import new_repositories  # noqa: E402
 import path_checks  # noqa: E402
 from calls import Call  # noqa: E402
 from calls.function_calls import defined_names, with_calls_filled  # noqa: E402
+from calls.shell_assignments import HeldValues  # noqa: E402
 from calls.substituted_scripts import with_scripts_piped  # noqa: E402
 from programs import registry  # noqa: E402
 import refusal_hints  # noqa: E402
@@ -922,16 +923,26 @@ def inside(path: Path, name: str, areas) -> bool:
     return any(n == name and len(r.parts) > cut for n, r in held)
 
 
+#: While `main` judges a call: the repository git named for each folder asked about, None for a folder in none.
+#: Empty otherwise, and then git is asked every time, as a folder may become a repository between two askings.
+ROOTS: list[dict[Path, Path | None]] = []
+
+
 def repo_root(path: Path) -> Path | None:
     """The git repository `path` lies in, or None when it lies in none; path_checks.Unjudged when the
     file system cannot say, as no repository is the answer under which anything may be written."""
     d = path if path_checks.kind(path) == path_checks.FOLDER else path.parent
     while path_checks.kind(d) is None and d != d.parent:
         d = d.parent
+    if ROOTS and d in ROOTS[-1]:
+        return ROOTS[-1][d]
     import subprocess   # loaded where it is used, here and below: most calls ask git nothing
     r = subprocess.run(["git", "-C", str(d), "rev-parse", "--show-toplevel"],
                        capture_output=True, text=True)
-    return real(r.stdout.strip()) if r.returncode == 0 else None
+    root = real(r.stdout.strip()) if r.returncode == 0 else None
+    if ROOTS:
+        ROOTS[-1][d] = root
+    return root
 
 
 #: A variable set to a folder mktemp makes, at the head of a command: `T="$(mktemp -d)"`.
@@ -1921,9 +1932,13 @@ def said(command: str, cwd: str, depth: int = 0) -> Iterator[Said]:
                     for each in with_braces(word))
         commands = []
     waiting = list(fed)         # a heredoc's body is read where the command it feeds stands
-    for (words, redirects, here_string, ended_by), labels in zip(commands, labels_from(commands)):
+    held = HeldValues(commands, command, fed)
+    for index, ((words, redirects, here_string, ended_by), labels) in enumerate(zip(commands, labels_from(commands))):
+        held.begin(index)
         here = standing.here
         yield from (Said(each, here, WORD) for _, target in redirects for each in with_braces(target))
+        yield from (Said(each, here, WORD) for _, target in redirects for shown in held.variants([target])
+                    for filled in shown if filled != target for each in with_braces(filled))
         rest, lines, nested = program_words(words)
         tool = os.path.basename(rest[0]) if rest else ""
         first = len(words) - len(rest) + 1      # where the tool's own arguments begin
@@ -1937,6 +1952,11 @@ def said(command: str, cwd: str, depth: int = 0) -> Iterator[Said]:
                                       for entry in registry.entries(tool, "reads"))
         moved = {first + place: folder for place, folder in packed_from(tool, rest[1:], here, line)}
         stands = standing.of_call(words)
+        # the words that use a value the line holds, and those `xargs` reads, once more as what they stand for
+        for shown in [*held.variants(words, keep=list(handed_at)),
+                      *held.xargs_calls(index, words[:len(words) - len(rest)], rest)]:
+            yield from (Said(each, stood, WORD) for word in shown if word not in words
+                        for stood in stands for each in with_braces(word))
         for at, word in enumerate(words):
             if at in handed_at and not handed_at[at].attached:      # the code after `-c` / `-e`: read as what it is
                 for stood in stands:
@@ -1963,10 +1983,16 @@ def said(command: str, cwd: str, depth: int = 0) -> Iterator[Said]:
                     yield from handed(*body, stood)
         if rest:
             standing.move(tool, rest[1:])
+        held.read(index)
+        if rest:
+            held.called(index, rest[0])
+        held.end(index)
         if ended_by == "(":
-            standing.open()
+            standing.open(held.snapshot())
         elif ended_by == ")":
-            standing.close()
+            carried = standing.close()
+            if carried is not None:
+                held.restore(carried)
     for program, body in waiting:
         yield from handed(program, body, str(real(cwd)))
 
@@ -2264,6 +2290,10 @@ DECLARED_NAME = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
 # Builtins that set the variables written after them, a variable as a word spells it (`$D`, `${D}`),
 # and what makes a value one this command line cannot know.
 DECLARES = {"export", "local", "declare", "typeset", "readonly"}
+#: Those of them that make the variable a function body's own (but for `declare -g`).
+OWN_DECLARES = frozenset({"local", "declare", "typeset"})
+#: The builtins Standing follows to another folder.
+MOVES = frozenset({"cd", "popd", "pushd"})
 # A test of one variable being set (`[ -n "${X:-}" ]`, `[[ -z $X ]]`, `test -n "$X"`): (the test, the name).
 VARIABLE_TEST = re.compile(r"\$(?:\{([A-Za-z_]\w*)(?::?-)?\}|([A-Za-z_]\w*))")
 
@@ -3187,7 +3217,8 @@ def _names_read(command: str, cwd: str, depth: int, *, deployed_code: bool, dist
     arriving: dict[tuple[str, str, str], list[Arrival]] = {}     # what an order of folder_orders may put there
     found: tuple[list[Path], list[Path], list[FolderOrder]] = ([], [], [])
     standing = Standing(cwd)
-    values: dict[str, str] = {}
+    held = HeldValues(commands, written_line, fed)
+    values = held.values
     fresh_places: set[str] = set()      # the new places `$(mktemp ...)` makes, with fresh_temporary
     link_names: list[tuple[str, str]] = []     # (the name as written, the folder it is read from) of what a link leads to
     unread_names: list[tuple[str, str]] = []   # (the name as written, the folder it is read from) of Reached.may_take
@@ -3315,16 +3346,30 @@ def _names_read(command: str, cwd: str, depth: int, *, deployed_code: bool, dist
                 found[1].extend(inner[1])
                 found[2].extend(inner[2])
 
-    def one(words: list[str], stdin: str | None, fed: list[str], piped: list[str] | None = None) -> None:
-        declares = bool(words) and words[0] in DECLARES
-        if words and all(ASSIGNMENT.fullmatch(w) or (declares and DECLARED_NAME.fullmatch(w))
-                         for w in words[declares:]):
+    def one(words: list[str], stdin: str | None, fed: list[str], piped: list[str] | None = None,
+            at: int = 0) -> bool:
+        """Read one command: True where it set variables or moved, which is read once."""
+        set_words = words
+        while set_words[:1] == ["{"]:       # `{ D=/a/b; }` sets D in the shell that runs what follows
+            set_words = set_words[1:]
+        declares = bool(set_words) and set_words[0] in DECLARES
+        if set_words and all(ASSIGNMENT.fullmatch(w) or (declares and DECLARED_NAME.fullmatch(w))
+                             for w in set_words[declares:]):
             # `D=/a/b` alone on its command (or after export / local): later words may spell it $D.
             # A value this line cannot know (a substitution, a variable set elsewhere) is forgotten.
-            for word in words[declares:]:
-                if "=" not in word:
+            own = declares and set_words[0] in OWN_DECLARES and "-g" not in set_words
+            for word in set_words[declares:]:
+                if word.startswith(("-", "+")):
                     continue
-                name, _, value = word.partition("=")
+                name, equals, value = word.partition("=")
+                if not equals:
+                    if own:     # `local D`: the body's own D, holding nothing the line spells
+                        held.writing(at, name, own=True)
+                        values.pop(name, None)
+                        held.settle(name)
+                    continue
+                others = held.other_fillings(value, filled)
+                held.writing(at, name, own=own)
                 value = filled(value)
                 if fresh_temporary and (fresh := fresh_folder(value, files_too=True)) is not None:
                     values[name] = fresh        # `T=$(mktemp)`: a new file or folder where mktemp makes it
@@ -3342,7 +3387,8 @@ def _names_read(command: str, cwd: str, depth: int, *, deployed_code: bool, dist
                     values.pop(name, None)
                 else:
                     values[name] = value
-            return
+                held.settle(name, [other for other in others if not UNKNOWN.search(other)])
+            return True
         leading = words
         words, lines, nested = program_words(words)
         if piped and any(os.path.basename(word) == "xargs" for word in leading[:len(leading) - len(words)]):
@@ -3350,15 +3396,15 @@ def _names_read(command: str, cwd: str, depth: int, *, deployed_code: bool, dist
         for code in lines:
             run("bash", code, standing.here)
         for inner in nested:
-            one(inner, None, [])
+            one(inner, None, [], at=at)
         if not words:
-            return
+            return False
         tool = os.path.basename(words[0])
         args = registry.long_forms(tool, "writes", [filled(a) for a in words[1:]])
         if standing.move(tool, args):
             if certain and tool in ("cd", "pushd") and any(map(UNKNOWN.search, args)):
                 standing.here = os.path.join(standing.here, UNTOLD_FOLDER)     # leaves the names after it out
-            return
+            return True
         for here in standing.of_call(leading, line):
             if reached is not None:
                 link_names.extend(link_made(tool, args, here))
@@ -3445,6 +3491,7 @@ def _names_read(command: str, cwd: str, depth: int, *, deployed_code: bool, dist
                         look_in = "" if source in reading.imported else str(source.file.parent) if source.file else None
                         run(source.program, source.text, here, from_file=True, look_in=look_in,
                             file=str(source.file) if source.file else None)
+        return False
 
     # The command line is read in order, following where it stands, as sends_of does for a send:
     # `cd`, `pushd` / `popd` move it and a `( ... )` subshell gives the place back, so
@@ -3454,18 +3501,30 @@ def _names_read(command: str, cwd: str, depth: int, *, deployed_code: bool, dist
     # read from where the command started.
     waiting = list(fed)
     for index, (words, redirects, stdin, ended_by) in enumerate(commands):
-        written.extend((filled(target), standing.here) for operator, target in redirects if ">" in operator)
-        one(words, stdin, fed_files(redirects, commands[index - 1] if index else None),
-            echoed(commands[index - 1]) if index else [])
+        held.begin(index)
+        rest = program_words(words)[0]
+        texts = [*words, *(target for _, target in redirects)]
+        own = False         # an assignment or a move, which `one` has taken in itself
+        for _ in held.each_value(texts):    # once, and again for each other value a name it uses may hold
+            written.extend((filled(target), standing.here) for operator, target in redirects if ">" in operator)
+            if one(words, stdin, fed_files(redirects, commands[index - 1] if index else None),
+                   echoed(commands[index - 1]) if index else [], index):
+                own = True
+                break
+        if not own:
+            held.read(index)        # the variable of a `for`, the names `read` takes
+        if rest:
+            held.called(index, rest[0])
         for operator, _ in redirects:
             if operator in ("<<", "<<-") and waiting:
                 run(*waiting.pop(0), standing.here)
+        held.end(index)
         if ended_by == "(":
-            standing.open(dict(values))
+            standing.open(held.snapshot())
         elif ended_by == ")":
             carried = standing.close()
             if carried is not None:
-                values = carried
+                held.restore(carried)
     for program, body in waiting:
         run(program, body, str(real(cwd)))
 
@@ -3582,12 +3641,14 @@ def _ran_scripts(command: str, cwd: str, depth: int, fed_only: bool, every_form:
     """ran_scripts_with_arguments, kept by one spelling of what was asked, however its caller wrote it. `_judged`
     is what calls.read reads beside the arguments: the line being judged."""
     written = spell_home(in_run_order(command))
-    line, _ = split_heredocs(written)
+    line, bodies = split_heredocs(written)
     steps = read_steps(line, written=written)
     found: list[Ran] = []
     standing = Standing(cwd, line=line)
+    held = HeldValues(steps, written, bodies)
     gone_on = words_after_substitutions(steps)
     for index, (words, redirects, _, ended_by) in enumerate(steps):
+        held.begin(index)
         arguments = index in gone_on and words[:1] != [] and not words[0].startswith(("<", ">"))
         rest, lines, nested = program_words([] if arguments else words)
         places = standing.of_call(words)
@@ -3595,24 +3656,31 @@ def _ran_scripts(command: str, cwd: str, depth: int, fed_only: bool, every_form:
             for here in places:
                 found += ran_scripts_with_arguments(code, here, depth + 1, fed_only=fed_only, every_form=every_form)
         if rest and not standing.move(os.path.basename(rest[0]), rest[1:]):
-            tool = os.path.basename(rest[0])
             fed = tuple(fed_files(redirects, steps[index - 1] if index else None))
-            for here in places:
-                reading = calls.read(Call(tuple(rest), here, fed))
-                # `fed_only` keeps the code a program reads from files: it is handed none by its words.
-                if not fed_only or (fed and calls.read(Call(tuple(rest), here)).on_disk is None):
-                    found += [(source, here) for source in (reading.every_form if every_form else reading.sources)]
-                if not fed_only:
-                    found += [(source, here) for source in (*reading.imported, *reading.startup)]
-                if reading.on_disk is None and depth < NESTED and SHELL_CODE.fullmatch(tool):
-                    codes = code_options.first_code(os.path.basename(rest[0]), rest[1:])
-                    for code in codes:
-                        found += ran_scripts_with_arguments(code, here, depth + 1, fed_only=fed_only,
-                                                            every_form=every_form)
+            for call in calls.arguments.handed_calls(held, index, words[:len(words) - len(rest)], rest):
+                tool = os.path.basename(call[0])
+                for here in places:
+                    reading = calls.read(Call(tuple(call), here, fed))
+                    # `fed_only` keeps the code a program reads from files: it is handed none by its words.
+                    if not fed_only or (fed and calls.read(Call(tuple(call), here)).on_disk is None):
+                        found += [(source, here) for source in (reading.every_form if every_form else reading.sources)]
+                    if not fed_only:
+                        found += [(source, here) for source in (*reading.imported, *reading.startup)]
+                    if reading.on_disk is None and depth < NESTED and SHELL_CODE.fullmatch(tool):
+                        codes = code_options.first_code(tool, call[1:])
+                        for code in codes:
+                            found += ran_scripts_with_arguments(code, here, depth + 1, fed_only=fed_only,
+                                                                every_form=every_form)
+        held.read(index)
+        if rest:
+            held.called(index, rest[0])
+        held.end(index)
         if ended_by == "(":
-            standing.open()
+            standing.open(held.snapshot())
         elif ended_by == ")":
-            standing.close()
+            carried = standing.close()
+            if carried is not None:
+                held.restore(carried)
     return distinct(found)
 
 
@@ -4960,21 +5028,34 @@ def _line_walked(line: str, written: str, cwd: str, depth: int, listings: bool) 
     found: list[tuple[Path, list[str]]] = []
     standing = Standing(cwd, line=line)
     made = made_walks.made_by(line, cwd)
+    held = HeldValues(steps, written)
     apart: list[tuple[int, str]] = []       # (the step to read on from, the folder the line may still stand in)
     before, conditional, ended = standing.here, False, ""
     for index, (words, _, _, ended_by) in enumerate(steps):
+        held.begin(index)
         here = standing.here
         made = made_walks.with_links(made, program_words(words)[0], here)
         found += _walked(words, steps, index, standing, depth, line, listings, made)
+        for shown in held.variants(words):     # once more with the values the line holds written out
+            rest = program_words(shown)[0]
+            if shown != words and rest and os.path.basename(rest[0]) not in MOVES:
+                filled = [*steps[:index], (shown, *steps[index][1:]), *steps[index + 1:]]
+                found += _walked(shown, filled, index, standing, depth, line, listings, made)
+        held.read(index)
+        if rest := program_words(words)[0]:
+            held.called(index, rest[0])
+        held.end(index)
         conditional = conditional or (ended in CONDITIONAL and standing.here != here)
         ended = ended_by
         if ended_by not in CONDITIONAL | {"|", "|&"}:
             if conditional and standing.here != before:
                 apart.append((index + 1, before))
             if ended_by == "(":
-                standing.open()
+                standing.open(held.snapshot())
             elif ended_by == ")":
-                standing.close()
+                carried = standing.close()
+                if carried is not None:
+                    held.restore(carried)
             before, conditional = standing.here, False
     for start, folder in apart:
         standing = Standing(folder, line=line)
@@ -7781,10 +7862,16 @@ def may_remove(target: Path, marks: set[str], areas) -> bool:
     root = repo_root(target)
     if root is not None and area_as_written(target, areas) is None and publishes_outside(target, areas):
         return False
+    return not held_beyond(target, marks, areas)
+
+
+def held_beyond(target: Path, marks: set[str], areas) -> bool:
+    """Whether an area holds `target` that is none of `marks`, around none of them and inside none of the innermost:
+    another boundary's. Told from the names of the areas and the path alone: git is asked nothing."""
     held = {n for n, _ in areas if n not in (EXEMPT, NO_AREA) and inside(target, n, areas)}
     innermost = area_roles.innermost_marks(marks, areas)
-    return all(h in marks or any(outer(h, m, areas) for m in marks) or any(outer(m, h, areas) for m in innermost)
-               for h in held)
+    return not all(h in marks or any(outer(h, m, areas) for m in marks) or any(outer(m, h, areas) for m in innermost)
+                   for h in held)
 
 
 # A repository's own hooks run only where the machine trusts them (`guard.localHooks`, `guard.hookOwners`):
@@ -9750,6 +9837,12 @@ def left_file_refusal(tool: str, args: dict, cwd: str, places: list[Path], marks
     return None
 
 
+def told_outside(place: Path, marks: set[str], areas) -> bool:
+    """Whether the check after a call (hand_after) looks at a folder the line spells for a session with these marks:
+    another boundary's. It is asked before every such call, so it asks git nothing."""
+    return area_of(place, areas) != EXEMPT and held_beyond(place, marks, areas)
+
+
 def written_places(tool: str, args: dict, cwd: str, argument_writes: list[Path]) -> list[tuple[Path | None, bool]]:
     """(place, whether everything under it is looked at) for what a file tool or a command writes, for the check
     after the call (hand_after); (None, True) stands for a place the call does not say."""
@@ -9906,6 +9999,18 @@ def judged_without_cdpath_too(judge: Callable[[], int]) -> Callable[[], int]:
     return both
 
 
+def forgetting_roots(judge: Callable[[], int]) -> Callable[[], int]:
+    """`judge`, with what it kept of the repositories (ROOTS) dropped as it returns: the call it judged may make
+    one."""
+    @functools.wraps(judge)
+    def forgetting() -> int:
+        try:
+            return judge()
+        finally:
+            ROOTS.clear()
+    return forgetting
+
+
 def refusing_unjudged(judge: Callable[[], int]) -> Callable[[], int]:
     """`judge`, the hook's own judgement, with a call whose places cannot be told refused."""
     @functools.wraps(judge)
@@ -9921,6 +10026,7 @@ def refusing_unjudged(judge: Callable[[], int]) -> Callable[[], int]:
 @noting_start
 @judged_without_cdpath_too
 @refusing_unjudged
+@forgetting_roots
 def main() -> int:
     if len(sys.argv) > 1:
         try:
@@ -9936,6 +10042,7 @@ def main() -> int:
     event = json.load(sys.stdin)
     if OFF.exists():
         return 0
+    ROOTS.append({})
     JUDGED.append(event)
     tool, args, cwd = event.get("tool_name", ""), event.get("tool_input", {}), event.get("cwd", os.getcwd())
     session = event.get("session_id", "unknown")
@@ -10200,8 +10307,10 @@ def main() -> int:
         import call_changes
         if not call_changes.only_reads(tool, args):
             import hand_after
+            before = marks - {EXEMPT, NO_AREA}        # without what this call's own words mark
             hand_after.expect(session, event.get("tool_use_id"), written_places(tool, args, cwd, argument_writes),
-                              marks_now - {EXEMPT, NO_AREA}, cwd=cwd, command=args.get("command"))
+                              marks_now - {EXEMPT, NO_AREA}, cwd=cwd, command=args.get("command"), before=before,
+                              outside=lambda place: told_outside(place, before, areas))
 
     given = event.get("tool_input", {})
     at_gate = bool(event.get("send_gate"))      # the gate asks about one send, its words filled in
