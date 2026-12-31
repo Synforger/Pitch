@@ -3332,6 +3332,8 @@ def _names_read(command: str, cwd: str, depth: int, *, deployed_code: bool, dist
                 for name, folder in packed_removed(tool, args, here, line):
                     removed.append((name, folder))
                     folder_orders.append((name, folder, ABOVE_HOME))
+            elif tool in registry.names_with("writes", beside_input=True):
+                written.extend((name, here) for name in written_beside(tool, args))
             elif tool in registry.names_with("removes", operand="all"):
                 removed.extend((p, here) for p in paths)
                 folder_orders.extend((p, here, ABOVE_HOME) for p in operands)
@@ -3340,8 +3342,6 @@ def _names_read(command: str, cwd: str, depth: int, *, deployed_code: bool, dist
                 written.extend((p, here) for p in paths if path_checks.is_file(Path(real(p, here)), untold=True))
             elif tool == "dd":
                 written.extend((a[3:], here) for a in args if a.startswith("of="))
-            elif tool in registry.names_with("writes", beside_input=True):
-                written.extend((name, here) for name in written_beside(tool, args))
             written.extend((value, here) for value in [*output_options(tool, args), *downloaded(tool, args)])
             for handed_text in code_options.code_words(tool, args):
                 run(tool, handed_text.text, here)
