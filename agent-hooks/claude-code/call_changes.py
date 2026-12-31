@@ -35,6 +35,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "_common"))
 import guard_places  # noqa: E402
+import read_only  # noqa: E402
 
 STATE = guard_places.marks_folder()
 # A file's modification time is kept to the second on some file systems, and the hook starts a
@@ -44,6 +45,8 @@ STATE = guard_places.marks_folder()
 SLACK_S = float(os.environ.get("GUARD_CALL_SLACK_S", "2"))
 # A call whose duration Claude Code does not give is taken to have run this long.
 UNTIMED_CALL_S = 600.0
+# The tools that write no file.
+NO_WRITE_TOOLS = frozenset({"Read", "Grep", "Glob", "AskUserQuestion", "TodoWrite", "ToolSearch", "Skill"})
 # The only folder `hidden=True` passes over: a repository's own store, which holds nobody's writing
 # and is large.
 REPOSITORY_STORE = ".git"
@@ -52,6 +55,14 @@ REPOSITORY_STORE = ".git"
 Stamp = Callable[[os.stat_result], int]
 #: Whether a time falls in a call that left no mark (call_records.py).
 Within = Callable[[float], bool]
+
+
+def writes_nothing(event: dict) -> bool:
+    """Whether the call of this event can have written no file: a tool that writes none, or a command each part of
+    which is known to read only (read_only.py, which answers no to whatever it does not know). Nothing is kept for a
+    look at such a call and none is made: what a command left running wrote meanwhile is seen by the next one."""
+    tool = event.get("tool_name")
+    return tool in NO_WRITE_TOOLS or read_only.reads_only(tool, event.get("tool_input"))
 
 
 class Tally:

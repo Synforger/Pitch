@@ -315,7 +315,9 @@ def text_refusal(name: str, text: str) -> str | None:
 
 def handed_note(event: dict, session: str) -> dict | None:
     """What a look at the files left for the operator takes of this call: the folders, from when, until when.
-    None where no line of destinations.txt names a file."""
+    None where the call writes nothing, or no line of destinations.txt names a file."""
+    if call_changes.writes_nothing(event):
+        return None
     judged = load(SEND_SCAN, "send_scan")
     if not (patterns := judged.file_patterns()):
         return None

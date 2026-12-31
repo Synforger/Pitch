@@ -109,9 +109,6 @@ KEPT_HEAD = ("hand-after: files changed during this call that may not stay as th
 LISTED_FOOT = ("\nA file told as `[place]` is listed as left outside: it is not committed, handed on or read by "
                "another session until it is removed or moved, or is back to what git holds; where none of these "
                "fits, the guard's own tab takes it off the list (`left_outside.py --clear <path>`).")
-# Tools that write no file: nothing is looked at for them unless the guard named a place. What a command
-# left running wrote is seen by the next call that is looked at.
-NO_WRITE_TOOLS = frozenset({"Read", "Grep", "Glob", "AskUserQuestion", "TodoWrite", "ToolSearch", "Skill"})
 SKIPPED_FOLDERS = frozenset({".git", "__pycache__"})
 # A command that leaves something running after it returns: a `&` that is no part of `&&` or of a redirection,
 # `nohup`, `setsid`. A `&` in a quoted word may match, which only adds places to read.
@@ -388,7 +385,8 @@ class _Look:
         """What `look` takes of this call (see `note`)."""
         places, marks = self._taken()
         call_records.record(self.event, self.session, marked=True)
-        if self.event.get("tool_name") in NO_WRITE_TOOLS and not places:
+        # nothing is looked at for a call that writes nothing, unless the guard named a place
+        if not places and call_changes.writes_nothing(self.event):
             return None
         since = call_changes.call_began(self.event, self.session, check=LOOK)
         self._keep_seen([place for place, _, handed in places if handed], ended)

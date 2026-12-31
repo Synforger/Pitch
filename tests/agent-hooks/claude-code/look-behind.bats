@@ -100,6 +100,35 @@ about_to() {
     passed
 }
 
+@test "look-behind: a command that only reads is given no look, and the next that may write is told what was left meanwhile" {
+    local command
+    began
+    expects toolu_1 "[[\"${ORG}/team\", true]]" "company"
+    BACKGROUND=1 after toolu_1 Bash "${OUT}" "sh later.sh"
+    looked
+    printf 'signed %s\n' "${SENTINEL}" > "${ORG}/team/a.txt"
+    for command in 'ls -la' 'cat a.txt | head -3; git status 2>/dev/null'; do
+        about_to "${command}"
+        passed
+        [ -z "$(find "${AREA_GUARD_STATE}" -name '*toolu_about*')" ] || { find "${AREA_GUARD_STATE}"; false; }
+        after toolu_2 Bash "${OUT}" "${command}"
+        passed
+        [ -z "$(sheets)" ] || { echo "a sheet for: ${command}"; false; }
+    done
+    # a word it does not know, a write and a run are looked at as before
+    for command in 'ls > b.txt' 'cat a.txt | tee b.txt' 'python3 x.py'; do
+        about_to "${command}"
+        passed
+        [ -n "$(find "${AREA_GUARD_STATE}" -name '*toolu_about*')" ] || { echo "no record for: ${command}"; false; }
+        find "${AREA_GUARD_STATE}" -name '*toolu_about*' -delete
+    done
+    after toolu_3
+    looked
+    next_call toolu_4
+    reported
+    told_of "${ORG}/team/a.txt" names:1
+}
+
 @test "look-behind: a conversation that ends with no other call is told as it stops, once, and not while it goes on" {
     worded toolu_1
     passed

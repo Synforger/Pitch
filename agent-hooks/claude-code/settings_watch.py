@@ -39,8 +39,7 @@ from path_forms import resolved  # noqa: E402
 
 HERE = Path(__file__).resolve().parent
 NOTED = "settings-noted.json"
-# Tools that write no file, and those that write the one file they are given.
-NO_WRITE_TOOLS = frozenset({"Read", "Grep", "Glob", "AskUserQuestion", "TodoWrite", "ToolSearch", "Skill"})
+# The tools that write the one file they are given.
 FILE_TOOLS = frozenset({"Write", "Edit", "MultiEdit", "NotebookEdit"})
 PASSED_OVER = frozenset({".DS_Store"})
 # The folders of the settings folder that a job of the machine rewrites with no call of a session: the weekly audit
@@ -55,7 +54,7 @@ STARTED = "settings-started"
 def started(event: dict) -> None:
     """Keep that the call of a PreToolUse event starts now. A call that writes nothing, or carries no id, keeps none."""
     record = _start_file(event)
-    if record is None or event.get("tool_name") in NO_WRITE_TOOLS:
+    if record is None or call_changes.writes_nothing(event):
         return
     try:
         try:
@@ -93,7 +92,7 @@ def _since_ns(event: dict) -> int:
 
 def reasons(event: dict, session: str) -> list[str]:
     """What the agent has to act on about the settings this call changed: one line, or nothing."""
-    if event.get("tool_name") in NO_WRITE_TOOLS:
+    if call_changes.writes_nothing(event):
         return []
     since_ns = _since_ns(event)
     if (kept := guard_places.marks_folder() / STARTED).is_dir():
