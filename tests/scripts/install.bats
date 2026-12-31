@@ -303,6 +303,9 @@ PY_STEP
     [ "$(readlink "${H}/.git-hooks/scanners/anon-scan.sh")" = "${H}/src/scanners/words/anon-scan.sh" ]
     mk_repo synforger
     export GUARD_CONFIG_DIR="${H}/guard-config"
+    # A record is made only by a run that reached GitHub: a gh that answers, whatever this machine's gh is signed in to.
+    export STUB_SENTINEL=""
+    setup_gh_stub
     run bash "${H}/.git-hooks/scripts/weekly-audit.sh" --accept --as-of 2026-10-19T15:00:00Z "$(pwd)"
     [[ "${output}" != *"No such file"* && "${output}" != *"can't open file"* ]]
     [ -f "${GUARD_CONFIG_DIR}/audit/known/$(basename "$(pwd)").known" ] || \

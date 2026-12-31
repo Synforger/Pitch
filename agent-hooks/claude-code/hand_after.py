@@ -30,8 +30,9 @@ after it, is told as removed.
 
 A file git has already at a remote (clean and pushed) is not this session's writing and is left out, and so is a
 file of another user that this one may not write, in a folder it may not write either (a log of the system): no
-call of the session put it there. So is the record Claude Code keeps of a session (`~/.claude*/projects`): the entry
-guard lets no call write one, and each grows with every step, so a look would read it whole again and again.
+call of the session put it there. So are the record Claude Code keeps of a session (`~/.claude*/projects`) and its
+history of what was typed (`~/.claude*/history.jsonl`): the entry guard lets no call write one, and each grows as the
+sessions go on, so a look would read it whole again and again.
 Of a file the guard did not hand over by its own path (one below a folder it handed over is none), whose it is
 goes by when it changed and where the calls then running were: only in another session's call at that place, it is
 theirs and left out; in one of theirs there and in one of this session's, it cannot be told, so it is told with a
@@ -298,10 +299,12 @@ def _all_over(folders: set[Path]) -> set[Path]:
 
 
 def _no_call_wrote(path: Path, stat: os.stat_result) -> bool:
-    """Whether no call of the session can have put the file there: it is a record Claude Code keeps of a session, or it
-    is another user's, and this one may write neither it nor the folder it is in. A call has no `sudo`; in a folder it
-    may write, it can have put such a file all the same (one a container wrote through a mount, one moved there)."""
-    if conversation_records.is_own_record(path, {Path.home(), resolved(Path.home())}):
+    """Whether no call of the session can have put the file there: it is a record Claude Code keeps of a session, or its
+    history of what was typed, or it is another user's, and this one may write neither it nor the folder it is in. A
+    call has no `sudo`; in a folder it may write, it can have put such a file all the same (one a container wrote
+    through a mount, one moved there)."""
+    homes = {Path.home(), resolved(Path.home())}
+    if conversation_records.is_own_record(path, homes) or conversation_records.is_input_history(path, homes):
         return True
     return stat.st_uid != os.geteuid() and not os.access(path, os.W_OK) and not os.access(path.parent, os.W_OK)
 
@@ -1029,8 +1032,8 @@ class _Look:
 
 
 def _paragraph(head: str, lines: list[str]) -> str:
-    more = [f"... and {len(lines) - area_after.SHOWN_FILES} more"] if len(lines) > area_after.SHOWN_FILES else []
-    return head + "".join(f"\n  {line}" for line in lines[:area_after.SHOWN_FILES] + more)
+    # every file: each is told once, and one left to a count would not be told again
+    return head + "".join(f"\n  {line}" for line in lines)
 
 
 def _held_by_git(born: dict[Path, float], deadline: float = math.inf) -> set[Path]:
@@ -1205,20 +1208,6 @@ def _size(path: Path) -> int:
         return 0
 
 
-#: What anon-scan.sh says below the lines it found. Without it the output is not known to be whole.
-BELOW_THE_HITS = "\n\nPersonal identifiers detected."
-
-
-def _all_placed(output: str, unread: str, named: dict[str, Path]) -> bool:
-    """Whether every line the word scan found is known to be of the file `_Judge._named_lines` takes it for. Where one
-    is not (`notes:2` beside `notes`, a name that breaks a line), a file with a hit may stand there as one with none.
-    So may one the scan could not read, which it says in `unread`."""
-    lines, below, _ = f"\n{output}".rpartition(BELOW_THE_HITS)
-    return bool(below) and not any(":" in name for name in named) \
-        and all(area_after.named_by(line, named) is not None
-                for line in (*lines[1:].splitlines(), *unread.splitlines()))
-
-
 class _Judge:
     """What the four checks say of files, for a session with these marks."""
 
@@ -1386,17 +1375,6 @@ class _Judge:
             return True
         return self.guard.handoff_of(path) is not None or self.guard.may_write(path, self.marks, self.areas)
 
-    @staticmethod
-    def _named_lines(output: str, named: dict[str, Path]) -> dict[Path, list[int]]:
-        """The files a scan's output names (`<file>:<line>:...`), each with the numbers of its lines: none for a
-        place that is no line, as a run of text in a binary file."""
-        hits: dict[Path, list[int]] = {}
-        for line in output.splitlines():
-            if (path := area_after.named_by(line, named)) is not None:
-                number = line[len(str(path)) + 1:].partition(":")[0]
-                hits.setdefault(path, []).extend([int(number)] if number.isdigit() else [])
-        return hits
-
     def _names(self, groups: dict, found: dict, deadline: float) -> set[Path]:
         import subprocess
         left: set[Path] = set()
@@ -1418,29 +1396,23 @@ class _Judge:
                 try:
                     if remaining <= 0:
                         raise subprocess.TimeoutExpired("anon-scan", 0)
-                    r = area_after.run_scan(table, batch, remaining, cwd=folder)
+                    r, said = area_after.run_scan(table, batch, remaining, cwd=folder)
                 except subprocess.TimeoutExpired:
                     left |= set(batch)
                     continue
-                named = {str(path): path for path in batch}
-                hits, unread = self._named_lines(r.stdout, named), set()
-                for path, numbers in hits.items():
-                    found.setdefault(path, {}).setdefault("names", []).extend(numbers)
-                # a file the scan could not read is not known to be clean
-                for line in r.stderr.splitlines():
-                    if "NOT scanned" in line and (path := area_after.named_by(line, named)) is not None:
-                        unread.add(path)
-                        if path.exists():
-                            self.unread.add(path)
-                            found.setdefault(path, {}).setdefault("names", [])
-                # kept only where the run read every file it was given to its end, but those it names as unread
-                if "not a file" not in r.stderr and (r.returncode == 0 or r.returncode == 1 and (hits or unread)):
-                    # nor a zip a word is in: the scan names it `<file>!<member>`, which is not nothing found
-                    looked.save({path: hits.get(path) for path in batch
-                                 if path not in unread and f"{path}!" not in r.stdout
-                                 and (r.returncode == 0 or path in hits or _all_placed(r.stdout, r.stderr, named))})
+                for path, (flags, at) in said.items():
+                    if "h" in flags:
+                        found.setdefault(path, {}).setdefault("names", []).extend(filter(None, at))
+                    # a file the scan could not read is not known to be clean
+                    if "u" in flags and path.exists():
+                        self.unread.add(path)
+                        found.setdefault(path, {}).setdefault("names", [])
+                # kept for each file the scan read to its end; nor for an archive it said something of a member of,
+                # which is not nothing found
+                looked.save({path: list(filter(None, at)) if flags else None for path, (flags, at) in said.items()
+                             if "u" not in flags and "m" not in flags})
                 nothing = r.returncode == 2 and area_after.NOTHING_SCANNED in r.stderr
-                if r.returncode == 2 and not nothing:
+                if not said and not nothing:
                     self.unchecked.add("the words of files changed here")
         return left
 
@@ -1465,20 +1437,20 @@ class _Judge:
             try:
                 if remaining <= 0:
                     raise subprocess.TimeoutExpired("secret-scan", 0)
-                r = subprocess.run([sys.executable, str(SECRET_SCAN), *map(str, batch)],
-                                   capture_output=True, text=True, timeout=remaining)
+                _, said = area_after.run_reporting([sys.executable, str(SECRET_SCAN)], batch, remaining)
             except subprocess.TimeoutExpired:
                 left |= set(batch)
                 continue
-            if r.returncode == 2:
+            # no whole report: the scan did not look through them
+            if not said:
                 self.unchecked.add("key values in files changed here")
-            named = {str(path): path for path in batch}
-            hits = self._named_lines(r.stdout, named) if r.returncode == 1 else {}
-            for path, numbers in hits.items():
-                found.setdefault(path, {}).setdefault("secret", []).extend(numbers)
-            # 1 with no file named is a scan that broke before it looked
-            if r.returncode == 0 or r.returncode == 1 and hits:
-                looked.save({path: hits.get(path) for path in batch if path not in opening})
+            for path, (flags, at) in said.items():
+                if flags:
+                    found.setdefault(path, {}).setdefault("secret", []).extend(at)
+            # a run with a key in it keeps no file of it as clean
+            clean = not any(flags for flags, _ in said.values())
+            looked.save({path: at if flags else None for path, (flags, at) in said.items()
+                         if path not in opening and (flags or clean)})
         return left
 
     @staticmethod
@@ -1521,14 +1493,16 @@ class _Judge:
                 continue
             send.DOCUMENT_SCAN_SECONDS = max(1, round(remaining))
             status, why = send.judge_handed(target, taken, members, not_own)
+            # what was hit is told also where a later scan could not judge the rest (status 2)
+            hit: set[Path] = set()
+            for part in why.split("; ") if status else []:
+                if m := HANDED_LINE.match(part):
+                    kind = "names" if "(word list)" in m[2] else "copies"
+                    found.setdefault(held[int(m[1])], {})[kind] = [int(n) for n in m[3].split(",") if n.strip()]
+                    hit.add(held[int(m[1])])
             if status == 2:
                 if time.monotonic() >= deadline:
-                    left |= set(held)
+                    left |= set(held) - hit
                 else:
                     self.unchecked.add("copies of documents in files changed here")
-            elif status == 1:
-                for part in why.split("; "):
-                    if m := HANDED_LINE.match(part):
-                        kind = "names" if "(word list)" in m[2] else "copies"
-                        found.setdefault(held[int(m[1])], {})[kind] = [int(n) for n in m[3].split(",") if n.strip()]
         return left

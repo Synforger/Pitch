@@ -121,6 +121,33 @@ running() {
     denied "tabs remote-run"
 }
 
+# The client asks these two before it calls its backend, under the name `remote-run`, so that a program that runs
+# it under a name the command line does not show is held too.
+@test "remote-run: the client is told a conversation that has read inside a boundary, and a folder inside one" {
+    local peers="${GUARD_ROOT}/agent-hooks/claude-code/peers.py" session
+    marked s-company company
+    marked s-client client
+    marked s-exempt _exempt
+    for session in s-company s-client; do
+        run python3 "${peers}" --to remote-run --covers "${session}"
+        [ "${status}" -eq 1 ] || { echo "covered: ${session}: ${status} ${output}"; return 1; }
+    done
+    for session in s-exempt s-never-marked; do
+        run python3 "${peers}" --to remote-run --covers "${session}"
+        [ "${status}" -eq 0 ] || { echo "not covered: ${session}: ${status} ${output}"; return 1; }
+    done
+    run python3 "${peers}" --to remote-run --shown-folders \
+        < <(printf '%s\n' "${H}/repos/tool" "${H}/org/meetings" "${H}/org/clients/acme/received")
+    [ "${status}" -eq 0 ]
+    [ "${output}" = "${H}/repos/tool" ]
+    # A guard that cannot read its areas clears nothing.
+    printf 'company relative/path\n' > "${GUARD_CONFIG_DIR}/areas.txt"
+    run python3 "${peers}" --to remote-run --covers s-company
+    [ "${status}" -ne 0 ]
+    run python3 "${peers}" --to remote-run --shown-folders < <(printf '%s\n' "${H}/org/meetings")
+    [ "${status}" -ne 0 ]
+}
+
 # --- the receiving side -------------------------------------------------------------------
 
 @test "remote-run: a command that reads another boundary's file is refused, a test of the worktree runs" {

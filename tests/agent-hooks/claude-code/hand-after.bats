@@ -225,14 +225,22 @@ key_scan_stand_in() {
     cp -R "${GUARD_ROOT}/agent-hooks" "${GUARD_ROOT}/git-hooks" "${GUARD_ROOT}/_common" "${GUARD_ROOT}/scanners" \
         "${BATS_TEST_TMPDIR}/guard/"
     mkdir -p "${BATS_TEST_TMPDIR}/guard/scanners/secrets"
-    # a stand-in for the key scan: its contract is `<file>:<line>: <kind>`, exit 1 on a hit
+    # a stand-in for the key scan: its contract is `<file>:<line>: <kind>`, exit 1 on a hit, and for `--report-fd`
+    # `<number of the file> h|- <lines>|-` a line, then `end`
     cat > "${BATS_TEST_TMPDIR}/guard/scanners/secrets/secret-scan.py" <<'PY'
+import os
 import sys
 
-hits = [f"{name}:{number}: api key" for name in sys.argv[1:]
-        for number, line in enumerate(open(name, errors="replace"), 1) if "FAKE" + "KEY" in line]
-print("\n".join(hits))
-sys.exit(1 if hits else 0)
+files, report = sys.argv[1:], None
+if files[:1] == ["--report-fd"]:
+    report, files = int(files[1]), files[2:]
+at = [[number for number, line in enumerate(open(name, errors="replace"), 1) if "FAKE" + "KEY" in line]
+      for name in files]
+print("\n".join(f"{name}:{number}: api key" for name, numbers in zip(files, at) for number in numbers))
+if report is not None:
+    answers = [f"{n} {'h' if numbers else '-'} {','.join(map(str, numbers)) or '-'}\n" for n, numbers in enumerate(at)]
+    os.write(report, "".join([*answers, "end\n"]).encode())
+sys.exit(1 if any(at) else 0)
 PY
     AFTER="${BATS_TEST_TMPDIR}/guard/agent-hooks/claude-code/handed.py"
 }
@@ -892,6 +900,22 @@ PY
     told_of "${PUBLIC}/${id}.jsonl" secret:1
 }
 
+@test "hand-after: the history Claude Code keeps of what was typed is not looked at, and what lies beside it or is only named so is" {
+    key_scan_stand_in
+    local value="FAKE""KEY-4" config="${H}/.claude-work"
+    mkdir -p "${config}/skills"
+    began
+    printf 'key=%s\n' "${value}" | tee "${config}/history.jsonl" "${config}/notes.jsonl" "${config}/skills/history.jsonl" \
+        "${PUBLIC}/history.jsonl" > /dev/null
+    expects toolu_1 "[[\"${config}\", true]]"
+    after toolu_1 Bash "${PUBLIC}"
+    reported
+    [[ "${output}" != *".claude-work/history.jsonl"* ]] || { echo "${output}"; return 1; }
+    told_of "${config}/notes.jsonl" secret:1
+    told_of "${config}/skills/history.jsonl" secret:1
+    told_of "${PUBLIC}/history.jsonl" secret:1
+}
+
 @test "hand-after: a key file this session made and closed to writing is told, in a closed folder too" {
     key_scan_stand_in
     local shut="${PUBLIC}/shut"
@@ -930,6 +954,41 @@ PY
     told_of "${ORG}/team/a.txt" names:1
     [ "$(grep -o 'was cut off' <<< "${output}" | wc -l)" -eq 1 ]
     [[ "${output}" == *"changed under / was cut off"* ]]
+}
+
+@test "hand-after: names: every file told is named, however many" {
+    began
+    local i
+    for i in 1 2 3 4 5 6 7 8 9 10 11; do printf 'signed %s\n' "${SENTINEL}" > "${ORG}/team/f${i}.md"; done
+    expects toolu_1 "[[\"${ORG}/team\", true]]" "company"
+    after
+    reported
+    for i in 1 2 3 4 5 6 7 8 9 10 11; do told_of "${ORG}/team/f${i}.md" names:1; done
+}
+
+@test "hand-after: copies: a file with another client's name hides nothing another file carries from a document" {
+    read_in "${ACME}/received/notes.md"
+    began
+    printf 'order for acme\n' > "${BOLT}/named.md"
+    printf 'heading\n%s\n' "${CLIENT_TEXT}" > "${BOLT}/copied.md"
+    expects toolu_1 "[[\"${BOLT}\", true]]" "acme company"
+    after
+    reported
+    told_of "${BOLT}/named.md" copies:1
+    told_of "${BOLT}/copied.md" copies:2
+}
+
+@test "hand-after: copies: a document scan that fails after a name was found keeps the name, and says the rest is unchecked" {
+    read_in "${ACME}/received/notes.md"
+    began
+    printf 'order for acme\n' > "${BOLT}/named.md"
+    printf 'words of my own\n' > "${BOLT}/own.md"
+    expects toolu_1 "[[\"${BOLT}\", true]]" "acme company"
+    unjudging
+    after
+    reported
+    told_of "${BOLT}/named.md" copies:1
+    [[ "${output}" == *"copies of documents in files changed here"* ]]
 }
 
 # spelled_call <cwd> <command> — a session ($SESSION) that read in bolt alone makes the call as it goes: the check

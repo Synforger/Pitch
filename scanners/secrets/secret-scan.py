@@ -4,15 +4,20 @@
     secret-scan.py [--name <shown>] [<file>...]     standard input when no file is given
     secret-scan.py --staged                         the lines the staged changes add
     secret-scan.py --commits <rev>...               the lines the commits add (pre-push)
+    secret-scan.py --report-fd <n> <file>...        the same as above, and an answer a program reads
 
 One line per key, `<name>:<line>: <kind of key>`, never its value; `--fingerprints` adds the print that
 secret-allow.txt takes. Exit 0 nothing found, 1 found, 2 nothing could be looked through (gitleaks is
 missing or failed). The name is hyphenated as the other scanners' are (send-scan.py); what other code
 imports is secret_check.py.
+
+The answer of --report-fd is written to the descriptor once every file was looked through, a line a file,
+`<number of the file, from 0> h|- <lines>|-`, then `end`: `h` it holds a key, on these lines.
 """
 from __future__ import annotations
 
 import argparse
+import os
 import sys
 from pathlib import Path
 
@@ -43,10 +48,20 @@ def part_of(commit: str | None, path: str, lines: list[bytes], numbers: list[int
     return secret_check.Part(name, b"\n".join(lines), path, numbers, new_lines)
 
 
+def write_report(descriptor: int, files: list[Path], found: list[secret_check.Finding]) -> None:
+    said = []
+    for number, path in enumerate(files):
+        lines = sorted({one.line for one in found if one.name == str(path)})
+        said.append(f"{number} {'h' if lines else '-'} {','.join(map(str, lines)) or '-'}\n")
+    with os.fdopen(descriptor, "w", closefd=False) as report:
+        report.write("".join([*said, "end\n"]))
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--name", help="the name to tell findings under (standard input, or one file)")
     parser.add_argument("--fingerprints", action="store_true", help="add the print secret-allow.txt takes")
+    parser.add_argument("--report-fd", type=int, help="write what each file holds to this descriptor")
     what = parser.add_mutually_exclusive_group()
     what.add_argument("--staged", action="store_true")
     what.add_argument("--commits", nargs="+", metavar="REV")
@@ -54,6 +69,8 @@ def main() -> int:
     args = parser.parse_args()
     if args.name and len(args.files) > 1:
         parser.error("--name names one file")
+    if args.report_fd is not None and (args.name or not args.files):
+        parser.error("--report-fd answers for named files")
     # Every failure is 2: a traceback would exit 1, which reads as a key found.
     try:
         found = secret_check.findings(parts_asked(args))
@@ -65,6 +82,8 @@ def main() -> int:
         return 2
     for one in found:
         print(f"{one.told()} [{one.print_}]" if args.fingerprints else one.told())
+    if args.report_fd is not None:
+        write_report(args.report_fd, args.files, found)
     return 1 if found else 0
 
 

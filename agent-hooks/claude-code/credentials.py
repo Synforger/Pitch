@@ -469,6 +469,10 @@ def handed_lines(words: list[str]) -> list[str]:
 
 EXPECT_SPAWN = re.compile(r"\bspawn\s+([^;\n]+)")
 DO_SHELL_SCRIPT = re.compile(r'do shell script\s+"((?:[^"\\]|\\.)*)"')
+#: A chmod mode that begins as an option does (`-x`, `-w,g+r`): no option of chmod is made of these letters.
+MODE_AS_OPTION = re.compile(r"-[rwxXstugoa,=+-]*[rwxXst][rwxXstugoa,=+-]*")
+#: chmod's options that edit the access list, which take no mode (`chmod -N f`).
+ACL_OPTION = re.compile(r"-[hRfvHLP]*[NEiI][hRfvHLPNEiI]*")
 
 
 def changed_paths(words: list[str]) -> list[str]:
@@ -482,9 +486,25 @@ def changed_paths(words: list[str]) -> list[str]:
         return paths
     if program == "mv":
         return paths[:-1]
-    if program in registry.names_with("writes", changes_mode=True):
-        return paths[1:]
-    return []
+    return mode_targets(words)
+
+
+def mode_targets(words: list[str]) -> list[str]:
+    """The files a simple command changes the mode, flags or owner of (`chmod`, `chflags`, `chown`, `chgrp`),
+    as written; none for another program. The first operand says what to change them to, unless an option
+    does: then every operand is a file."""
+    program = os.path.basename(words[0]).lower() if words else ""
+    if program not in registry.names_with("writes", changes_mode=True):
+        return []
+    told_by_option = any(word.startswith("--reference=") for word in words) or program == "chmod" and any(
+        MODE_AS_OPTION.fullmatch(word) or ACL_OPTION.fullmatch(word) for word in words[1:])
+    operands = _positional(words[1:])
+    return operands if told_by_option else operands[1:]
+
+
+def changes_modes_below(words: list[str]) -> bool:
+    """Whether a command that changes modes, flags or owners goes on into the folders it is handed."""
+    return "R" in _letters(words) or "--recursive" in words
 
 
 def holds_credentials(path: Path, home: Path, *, own: bool = False) -> bool:

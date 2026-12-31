@@ -127,6 +127,47 @@ while (held := after_queue.claim(name)) is not None:
 with after_found.telling("s1") as (refused, notes):
     print("\n".join(refused + notes))' "${GUARD_ROOT}/agent-hooks/claude-code" "$1" "$2" "$3" "$4" <<< "$(ran s1 60000 make)"
 }
+# broken <kill|raise> <handed|gate|area> <function> <text> — run the after-call check of a Bash call in which the
+# first call of <function> (of handed.py, of its gate, or of area_after.py) with <text> among what it is handed ends
+# the process, as a time limit does, or raises.
+broken() {
+    keep_start s1
+    run python3 -c 'import os, signal, sys
+sys.path.insert(0, sys.argv[1])
+import handed, handed_gate
+owner = {"handed": handed, "gate": handed_gate.HandedGate, "area": handed.area_after}[sys.argv[3]]
+real = getattr(owner, sys.argv[4])
+def cut(*given, **named):
+    if any(sys.argv[5] in str(one) for one in given):
+        if sys.argv[2] == "kill":
+            os.kill(os.getpid(), signal.SIGKILL)
+        raise RuntimeError("made to fail")
+    return real(*given, **named)
+setattr(owner, sys.argv[4], cut)
+sys.exit(handed.main())' "${GUARD_ROOT}/agent-hooks/claude-code" "$1" "$2" "$3" "$4" <<< "$(ran s1 1000 make)"
+}
+# failing <area|handed> — run the after-call check of a Bash call in which the look into area folders, or the look at
+# the files left for the operator, begins and then fails. With `handed`, local writes are looked at after the call
+# (`tell`) and that look, which goes first, has something of its own to say.
+failing() {
+    keep_start s1
+    run python3 -c 'import sys
+sys.path.insert(0, sys.argv[1])
+import handed
+def fails(*given, **named):
+    raise RuntimeError("made to fail")
+def begins_and_fails(event, session, began):
+    began()
+    fails()
+if sys.argv[2] == "area":
+    handed.area_after.reasons = begins_and_fails
+else:
+    handed.hand_after.active = lambda: True
+    handed.hand_after.note = lambda event, session, ended: {}
+    handed.hand_after.look = lambda *given, **named: (["hand-after: a file made up for this test"], [], 0)
+    handed.handed_reasons = fails
+sys.exit(handed.main())' "${GUARD_ROOT}/agent-hooks/claude-code" "$1" <<< "$(ran s1 1000 make)"
+}
 # nested_zip <path> <depth> <text> — a zip that holds <text> in a file <depth> zips deep.
 nested_zip() {
     python3 -c 'import io, sys, zipfile
@@ -137,4 +178,20 @@ for depth in range(int(sys.argv[2])):
         archive.writestr(name, data)
     data, name = packed.getvalue(), f"level{depth}.zip"
 open(sys.argv[1], "wb").write(data)' "$1" "$2" "$3"
+}
+# zipped <zip> <text> — a zip holding one document that says <text>.
+zipped() {
+    python3 -c 'import sys, zipfile
+with zipfile.ZipFile(sys.argv[1], "w") as archive:
+    archive.writestr("in.md", sys.argv[2])' "$1" "$2"
+}
+# unjudging — a `python3` ahead on PATH under which every private-document scan fails.
+unjudging() {
+    export REAL_PYTHON
+    REAL_PYTHON="$(command -v python3)"
+    mkdir -p "${BATS_TEST_TMPDIR}/unjudging"
+    printf '#!/bin/sh\ncase "$1" in */corpus-scan.py) exit 3 ;; esac\nexec "${REAL_PYTHON}" "$@"\n' \
+        > "${BATS_TEST_TMPDIR}/unjudging/python3"
+    chmod +x "${BATS_TEST_TMPDIR}/unjudging/python3"
+    export PATH="${BATS_TEST_TMPDIR}/unjudging:${PATH}"
 }

@@ -49,11 +49,23 @@ stage() { printf '%s\n' "$2" > "$1" && git add -- "$1"; }
 passes() { commit_check; [ "${status}" -eq 0 ] || { echo "${output}"; return 1; }; }
 stops() { commit_check; [ "${status}" -eq 1 ] || { echo "status=${status} ${output}"; return 1; }; }
 kept_entries() { find "${KEPT}" -type f ! -name swept; }
-# forge <folder> <path> — an entry saying the word check found nothing in the staged content of <path>, written
+# age — every kept result was written 90000 s ago.
+age() {
+    python3 - $(kept_entries) <<'PY'
+import json
+import sys
+
+for path in sys.argv[1:]:
+    with open(path) as opened:
+        records = [json.loads(line) for line in opened.read().split("\n") if line]
+    with open(path, "w") as opened:
+        opened.write("".join(json.dumps([key, when - 90000, lines]) + "\n" for key, when, lines in records))
+PY
+}
+# forge <folder> <path> — a result saying the word check found nothing in the staged content of <path>, written
 # into <folder> under the very key the check asks for.
 forge() {
     python3 - "${GUARD}" "$1" "$2" "$(git rev-parse ":$2")" <<'PY'
-import json
 import sys
 from pathlib import Path
 
@@ -61,10 +73,8 @@ guard, folder, name, blob = sys.argv[1:]
 sys.path[:0] = [f"{guard}/agent-hooks/claude-code", f"{guard}/_common"]
 import looked_files
 
-looked = looked_files.LookedFiles.of_words(__import__("os").environ["ANON_WORDS_FILE"], Path.cwd())
-key = looked.key(Path(name).name, blob)
-Path(folder).mkdir(parents=True, exist_ok=True)
-Path(folder, key).write_text(json.dumps([key, None]))
+looked = looked_files.LookedFiles.of_words(__import__("os").environ["ANON_WORDS_FILE"], Path.cwd(), Path(folder))
+looked.keep({looked.key(Path(name).name, blob): None})
 PY
 }
 
@@ -146,7 +156,7 @@ PY
     for entry in $(kept_entries); do printf '["' > "${entry}"; done
     passes
     read_times 2 2
-    for entry in $(kept_entries); do printf '["another", null]' > "${entry}"; done
+    for entry in $(kept_entries); do printf '["another", %s, null]\n' "$(date +%s)" > "${entry}"; done
     passes
     read_times 3 3
 }
@@ -155,7 +165,7 @@ PY
     stage a.txt "nothing here"
     passes
     local entry
-    for entry in $(kept_entries); do printf '["%s", [1]]' "${entry##*/}" > "${entry}"; done
+    for entry in $(kept_entries); do sed -i.bak 's/null]$/[1]]/' "${entry}" && rm "${entry}.bak"; done
     passes
     [ "$(runs names)" -eq 2 ]
 }
@@ -163,7 +173,7 @@ PY
 @test "commit-checks: a kept result older than a day is read again" {
     stage a.txt "nothing here"
     passes
-    python3 -c 'import os, sys, time; [os.utime(p, (time.time() - 90000,) * 2) for p in sys.argv[1:]]' $(kept_entries)
+    age
     passes
     read_times 2 2
 }
@@ -268,7 +278,6 @@ import hand_after
 
 class Judge:
     unchecked, unread = set(), set()
-    _named_lines = staticmethod(hand_after._Judge._named_lines)
 
 
 path, found, deadline = Path(sys.argv[2]), {}, time.monotonic() + 30
@@ -300,7 +309,7 @@ PY
     wait $!
     local entry
     for entry in $(kept_entries); do
-        jq -e --arg key "${entry##*/}" '. == [$key, null]' "${entry}" > /dev/null
+        jq -es 'length > 0 and all(.[]; length == 3 and (.[0] | length) == 64 and .[2] == null)' "${entry}" > /dev/null
     done
     passes
 }

@@ -213,9 +213,10 @@ refused_as_ever() {
 
 @test "hand writes: tell hands on the areas read before a call beside those the call reads itself" {
     mode tell
-    shell s1 "cat ${A}/memo.md"; passed
+    # each call writes beside what it reads: a call that only reads hands nothing to the check after it
+    shell s1 "cat ${A}/memo.md; touch ${SCRATCH}/seen"; passed
     handed '.session == "s1" and .marks == ["a"] and .before == []'
-    shell s1 "true"; passed
+    shell s1 "touch ${SCRATCH}/seen"; passed
     handed '.session == "s1" and .marks == ["a"] and .before == ["a"]'
 }
 
@@ -331,6 +332,54 @@ reads_all() {
     each passed s1 "rm ${A}/plain/old.txt" "bash drop.sh ${A}/plain/old.txt"
 }
 
+# shared_name <last lines> — a program with two functions that name a parameter `words`: `run` hands a file of the
+# repository to another program, and `main` takes away what its own `words` lead to. The last lines call `main`.
+shared_name() {
+    printf '%s\n' 'from __future__ import annotations' 'import os, subprocess, sys, tempfile' 'from pathlib import Path' \
+        "SAMPLE = '${REPO}/old.txt'" 'def run(*words):' \
+        '    return subprocess.run(["deck", *words])' 'def main(words):' '    folder = Path(words[0]).resolve()' \
+        '    run("init", "--sample", SAMPLE)' '    for copy in folder.glob("n-*.txt"):' '        copy.unlink()' \
+        "$1" > "${SCRATCH}/check.py"
+}
+
+@test "hand writes: a file one function is handed is not taken away by another whose parameter has the same name" {
+    shared_name 'main(sys.argv[1:])'
+    mode tell
+    reads s1 "${A}/memo.md"
+    each passed s1 "python3 check.py ${A}/plain"
+    shared_name $'class Kept:\n    def text(self, words):\n        return open(words).read()\nmain(sys.argv[1:])'
+    each passed s1 "python3 check.py ${A}/plain"
+}
+
+@test "hand writes: ... and is where that function is handed it, or may be by a call that is not followed" {
+    local end wrong=()
+    mode tell
+    reads s1 "${A}/memo.md"
+    for end in 'main([SAMPLE])' 'main(words=[SAMPLE])' 'main(*[[SAMPLE]])' 'main(**{"words": [SAMPLE]})' \
+        'list(map(main, [[SAMPLE]]))' 'again = main; again([SAMPLE])' 'sys.modules["__main__"].main([SAMPLE])' \
+        'getattr(sys.modules["__main__"], "main")([SAMPLE])' 'globals()["main"]([SAMPLE])' \
+        $'def grow(words):\n    words.append(SAMPLE)\nkept = []\ngrow(kept)\nmain(kept)' \
+        $'def last(words=(SAMPLE,)):\n    os.unlink(words[0])\nlast()' \
+        $'def last(words):\n    (lambda words: os.unlink(words))(SAMPLE)\nlast("x")'; do
+        shared_name "${end}"
+        shell s1 "python3 check.py ${A}/plain"
+        denied || wrong+=("${end}")
+    done
+    # each of these after a call in sight, so that only the way it reaches `main` can hold it
+    for end in $'from __main__ import main as again\nagain([SAMPLE])' \
+        'getattr(sys.modules[__name__], sys.argv[1])([SAMPLE])' 'getattr(sys.modules[__name__], "ma" + "in")([SAMPLE])' \
+        'sys.modules[__name__].__dict__["ma" + "in"]([SAMPLE])' $'import builtins\nbuiltins.eval("main([SAMPLE])")' \
+        $'import timeit\ntimeit.timeit("main([SAMPLE])", "from __main__ import main, SAMPLE", number=1)' \
+        $'import cProfile\ncProfile.run("main([SAMPLE])")' \
+        $'import pkgutil\npkgutil.resolve_name("__main__:main")([SAMPLE])' 'sys._getframe().f_globals["ma" + "in"]([SAMPLE])' \
+        $'import inspect\ndict(inspect.getmembers(inspect.getmodule(run)))["ma" + "in"]([SAMPLE])'; do
+        shared_name $'main(sys.argv[1:])\n'"${end}"
+        shell s1 "python3 check.py ${A}/plain"
+        denied || wrong+=("${end}")
+    done
+    [ "${#wrong[@]}" -eq 0 ] || { printf 'passed: %s\n' "${wrong[@]}"; return 1; }
+}
+
 @test "hand writes: tell stops another language's code that names another boundary, which may take it away" {
     printf "require('fs').unlinkSync('%s/memo.md')\n" "${B}" > "${SCRATCH}/drop.js"
     printf "require('fs').unlinkSync(process.argv[2])\n" > "${SCRATCH}/told.js"
@@ -380,9 +429,11 @@ reads_all() {
         "python3 -c \"import shutil; shutil.copy('memo.md', '${B}')\"" "for f in memo.md; do echo x > ${B}/\$f; done"
     each passed s1 "python3 -c \"open('${A}/plain/old.txt','w').close()\"" \
         "python3 -c \"open('${REPO}/old.txt','w').write('x')\"" \
-        "python3 -c \"open('${SCRATCH}/plain.txt','w').write('x')\"" \
+        "python3 -c \"open('${SCRATCH}/plain.txt','w').write('x')\"" "for f in plain.txt; do echo x > ${A}/plain/\$f; done" \
         "python3 -c \"open('${B}/new.txt','w').write('x')\"" \
-        "python3 -c \"import shutil; shutil.copy('plain.txt', '${A}/plain')\"" "for f in plain.txt; do echo x > ${A}/plain/\$f; done"
+        "python3 -c \"import shutil; shutil.copy('plain.txt', '${A}/plain')\""
+    # having written into b, the session may not write into a: through a loop as with the path typed
+    each denied s1 "echo x > ${A}/plain/plain.txt" "for f in plain.txt; do echo x > ${A}/plain/\$f; done"
 }
 
 @test "hand writes: ... and lets code write its work folder, and a file the session itself left" {
