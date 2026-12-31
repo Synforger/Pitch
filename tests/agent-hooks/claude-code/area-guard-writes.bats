@@ -1507,3 +1507,20 @@ each_judged() {
         "echo '${py}' | timeout 9 python3 -" "echo '${py}' | python3 -u" "C='${py}'; echo \"\$C\" | python3" \
         "python3 /dev/stdin < fix.py"
 }
+
+@test "area guard: the files that feed an interpreter reading its code from standard input are read" {
+    read_case
+    local out="${PERSONAL}/fed.md"
+    printf "open('%s','w').write('x')\n" "${out}" > "${CASE}/fix.py"
+    printf 'echo x > %s\n' "${out}" > "${CASE}/fix.sh"
+    printf 'print(1)\n' > "${CASE}/ok.py"
+    each_judged denied \
+        "{ echo 'import os'; cat fix.py; } | python3 -" "(cat fix.py; echo 'print(1)') | python3" \
+        "echo 'import os' | cat fix.py - | python3" "{ echo 'import os'; head -5 fix.py; } | python3" \
+        "sed s/a/a/ fix.py | python3" "echo \"\$(cat fix.py)\" | python3" \
+        "X=\$(cat fix.py); { echo 'import os'; echo \"\$X\"; } | python3" "{ echo 'set -e'; cat fix.sh; } | bash" \
+        "bash < <(cat fix.sh)"
+    each_judged passed "echo '${out}' | python3 ok.py" "cat fix.py | python3 -m json.tool" \
+        "{ echo 'import os'; cat ok.py; } | python3" "sed s/a/a/ fix.py | grep -c open"
+}
+

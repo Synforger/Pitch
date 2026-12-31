@@ -1624,13 +1624,15 @@ def piped_code(steps: list[Step]) -> list[Step]:
     held = HeldValues(steps)
     for at, (words, redirects, here, ended_by) in enumerate(steps):
         held.begin(at)
-        rest = program_words(words)[0] if words else []
-        if here is None and rest and calls.language_of(rest[0]) is not None:
-            if ("<", "<(") in redirects:        # the words of a `<( … )` stand on the command it feeds
-                rest = list(itertools.takewhile(lambda word: os.path.basename(word) not in ECHOES, rest))
-            found = program_runs.run_of(list(rest), ".", None)
-            if found is not None and found[1] == program_runs.STDIN and (lines := held.input_of(at)):
+        if here is None and takes_code_from_input(words, redirects):
+            if lines := held.input_of(at):
                 steps[at] = (words, redirects, "\n".join(lines), ended_by)
+            elif ("<", "<(") in redirects:      # `bash < <(cat x.sh)`: what it reads is what `cat` is given
+                made = list(itertools.dropwhile(lambda word: word.startswith("-"), program_words(words)[0][1:]))
+                if made and os.path.basename(made[0]) not in ECHOES:
+                    given = [("<", word) for word in made[1:] if not word.startswith("-")]
+                    steps[at] = (words[:len(words) - len(made)],
+                                 [*(each for each in redirects if each != ("<", "<(")), *given], None, ended_by)
         held.read(at)
         held.end(at)
     return steps
@@ -3784,7 +3786,7 @@ def _names_read(command: str, cwd: str, depth: int, *, deployed_code: bool, dist
         own = False         # an assignment or a move, which `one` has taken in itself
         for _ in held.each_value(texts):    # once, and again for each other value a name it uses may hold
             written.extend((filled(target), standing.here) for operator, target in redirects if ">" in operator)
-            if one(words, stdin, fed_files(redirects, commands[index - 1] if index else None),
+            if one(words, stdin, fed_files(commands, index, standing.here),
                    echoed(commands[index - 1]) if index else [], index):
                 own = True
                 break
@@ -3869,15 +3871,50 @@ def code_command_lines(program: str, code: str) -> list[str]:
     return [text for text, whole in literals(code) if whole] if runs and runs.search(code) else []
 
 
-def fed_files(redirects: list[tuple[str, str]], previous: tuple | None) -> list[str]:
-    """The files a command's standard input comes from, where the line names them: a `<` redirection,
-    or the files of a plain `cat` piped into it (`previous` is the step before, as stepped_commands
-    gives it)."""
-    files = [target for operator, target in redirects if operator in ("<", "<>")]
+def takes_code_from_input(words: list[str], redirects: list[tuple[str, str]]) -> bool:
+    """Whether a command runs an interpreter that takes its code from standard input."""
+    rest = program_words(words)[0] if words else []
+    if not rest or calls.language_of(rest[0]) is None:
+        return False
+    if ("<", "<(") in redirects:        # the words of a `<( … )` stand on the command it feeds
+        rest = [rest[0], *itertools.takewhile(lambda word: word.startswith("-"), rest[1:])]
+    found = program_runs.run_of(list(rest), ".", None)
+    return found is not None and found[1] == program_runs.STDIN
+
+
+def fed_files(steps: list[Step], at: int, here: str) -> list[str]:
+    """The files the standard input of the command `at` comes from, where the line names them: a `<` redirection,
+    or the files of a plain `cat` piped into it. For a command that takes its code there, also every file on disk
+    that what feeds it names (files_feeding)."""
+    words, redirects = steps[at][0], steps[at][1]
+    files = [target for operator, target in redirects if operator in ("<", "<>") and target != "<("]
+    previous = steps[at - 1] if at else None
     if not files and previous is not None and previous[3] in ("|", "|&") and previous[0] \
             and os.path.basename(previous[0][0]) == "cat":
         files = [word for word in previous[0][1:] if not word.startswith("-")]
+    if takes_code_from_input(words, redirects):
+        files = list(dict.fromkeys([*files, *files_feeding(steps, at, here)]))
     return files
+
+
+def files_feeding(steps: list[Step], at: int, here: str) -> list[str]:
+    """The files on disk, from `here`, that the commands writing into the standard input of the command `at` name:
+    those piped into it, a whole group before a pipe and a `<( )`; where one of them uses a variable or a
+    substitution, those the whole line names."""
+    groups = HeldValues(steps)
+    start = at
+    while start and steps[start - 1][3] in ("|", "|&"):
+        start = groups.group_start(start - 1)
+    feeding = [*steps[start:at], *([steps[at]] if ("<", "<(") in steps[at][1] else [])]
+
+    def words_of(some: list[Step]) -> list[str]:
+        return [word for step in some for word in [*step[0], *(target for _, target in step[1])]]
+
+    words = words_of(feeding)
+    if any("$" in word or "`" in word for word in words):
+        words = words_of(steps)
+    named = dict.fromkeys(part for word in words for part in re.split(r"[\s$(){}<>;|&\"'`=]+", word) if part)
+    return [name for name in named if os.path.isfile(os.path.join(here, name))]
 
 
 def ran_scripts(command: str, cwd: str, depth: int = 0, *, fed_only: bool = False,
@@ -3950,7 +3987,7 @@ def _ran_scripts(command: str, cwd: str, depth: int, fed_only: bool, every_form:
                 found += ran_scripts_with_arguments(code, here, depth + 1, fed_only=fed_only, every_form=every_form,
                                                     led_by=links.made())
         if rest and not standing.move(os.path.basename(rest[0]), rest[1:]):
-            fed = tuple(fed_files(redirects, steps[index - 1] if index else None))
+            fed = tuple(fed_files(steps, index, standing.here))
             made: list[tuple[str, str]] = []
             for typed in calls.arguments.handed_calls(held, index, words[:len(words) - len(rest)], rest):
                 tool = os.path.basename(typed[0])
@@ -4004,7 +4041,7 @@ def read_or_run_paths(command: str, cwd: str, depth: int = 0) -> tuple[str, ...]
         if rest and not standing.move(os.path.basename(rest[0]), rest[1:]):
             tool, here = os.path.basename(rest[0]), standing.here
             found.append(rest[0])
-            fed = tuple(fed_files(redirects, steps[index - 1] if index else None))
+            fed = tuple(fed_files(steps, index, standing.here))
             if sources := calls.read(Call(tuple(rest), here, fed)).sources:
                 # Each reading takes the same words of the line as its arguments: they are counted once.
                 arguments = sources[0].arguments
@@ -5539,7 +5576,7 @@ def _program_walked_from(rest: list[str], steps: list, index: int, cwd: str, dep
     ended_by = steps[index][3]
     found: list[tuple[Path, list[str]]] = []
     if depth < NESTED:
-        fed = tuple(fed_files(steps[index][1], steps[index - 1] if index else None))
+        fed = tuple(fed_files(steps, index, cwd))
         reading = calls.read(Call(tuple(rest), cwd, fed))
         for source in (*reading.sources, *reading.startup):
             if SHELL_CODE.fullmatch(source.program):
@@ -5756,7 +5793,7 @@ def python_runs(command: str, cwd: str, depth: int = 0, source: Source = None,
                 yield from python_runs(code, here, depth + 1, source, filled)
         if rest and not standing.move(os.path.basename(rest[0]), rest[1:]):
             for here in places:
-                files = tuple(fed_files(redirects, steps[index - 1] if index else None))
+                files = tuple(fed_files(steps, index, standing.here))
                 called = calls.read(Call(tuple(rest), here, files))
                 readings = called.sources
                 yield from ((each.text, [], here, (each.file, each.text)) for each in called.imported)
@@ -6303,7 +6340,7 @@ def python_imports_of(command: str, cwd: str, depth: int = 0) -> tuple[calls.pyt
             for here in places:
                 found += python_imports_of(code, here, depth + 1)
         if rest and not standing.move(os.path.basename(rest[0]), rest[1:]):
-            fed = tuple(fed_files(redirects, steps[index - 1] if index else None))
+            fed = tuple(fed_files(steps, index, standing.here))
             looked_up = only_looked_up(words[:len(words) - len(rest)])
             for here in places:
                 reading = calls.read(Call(tuple(rest), here, fed))
@@ -7674,7 +7711,7 @@ def writing_parts(command: str, cwd: str, holds, *, written: list[Path], folders
             later = later or code_acts_later(step, standing.here)
             alone = reaches_no_area(steps, at, depth, writing)
             read = written_words.read_paths(
-                head, standing.here, fed_files(redirects, steps[at - 1] if at else None),
+                head, standing.here, fed_files(steps, at, standing.here),
                 system=SYSTEM_BINARIES, writes_no_file=reads_only) if alone and not line_is_written else frozenset()
             lead = len(words) - len(head)
             kept = [READ_PATH if at - lead in read else word for at, word in enumerate(words)]
