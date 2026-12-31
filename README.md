@@ -3377,8 +3377,9 @@ A call that may go on after it returns (a command the tool runs in the backgroun
 too, so that what is written after the call ended is told.
 
 **Made apart from the call.** The call does not wait for this look, nor for the look at the files left for the
-operator. As it returns, what cannot be told later is kept on a sheet (the places, what stood there, when the call
-ran, what the session had read, the variables the guard reads; never what the call printed, nor its command),
+operator. As it returns, what cannot be told later is kept on a sheet (the places, the folders its command
+names, what stood there, when the call ran, what the session had read, the variables the guard reads; never what the
+call printed, nor its command),
 readable by its owner alone under `<marks folder>/behind/`, and removed once looked at. A worker apart from the tab
 (`after_worker.py`; two at most on a machine, at a low priority, gone ten seconds after the last sheet) makes the
 look, one look of a session at a time, with longer limits than a look a call waits for. What it finds is kept until a
@@ -3446,6 +3447,10 @@ back and a pile is worked off over the next calls. A file larger than that is be
 time left; one not finished then is told once as too large, and is looked at again only once it changes.
 The top folders of the machine (`/Library`, `/usr`), where a call names several at once, as a `/*` in the text of the
 code it runs does, are looked at last, for the time of the broad folders (`GUARD_HAND_BROAD_LIMIT_S`), and told as one.
+A folder too large to be walked in the time (2 s for the places the guard named, 1 s for the broad ones) is walked from
+where a file of the call most likely lies: first the folders below it that the command names by their whole path, then
+at each level the folder something was put in or taken from last. Where the walk was cut off, a file rewritten in place
+deep in a folder nothing was added to for long is what it most likely missed.
 
 **Looked at once.** Every session working in a repository looks at the same changed files, and one run of the key scan
 or of the word scan takes about a second. What a run found in a file is therefore kept for all of them
