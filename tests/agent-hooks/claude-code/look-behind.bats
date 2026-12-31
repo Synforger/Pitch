@@ -352,7 +352,51 @@ left_text() {
         [[ "${output}" != *"still being looked at"* ]] || { echo "held: ${command}"; return 1; }
     done
     for command in "git add a.md && git commit -qm x" "git commit -qm x && git push" \
-        "git commit -qm x; tabs send AP other.md"; do
+        "git commit -qm x; tabs send AP a.md"; do
+        GUARD_LOOK_WAIT_S=0 GUARD_LOOK_BEFORE_S=0.01 about_to "${command}" "${PUBLIC}"
+        denied "still being looked at" || { echo "went: ${command} -> ${output}"; return 1; }
+    done
+}
+
+@test "look-behind: a commit or a send that carries no file of twenty waiting looks waits for none of them" {
+    printf 'a note\n' > "${PUBLIC}/clean.md"
+    sleep 1.1
+    hold s1
+    local number command written first
+    began
+    printf 'text\n' > "${OUT}/u.md"
+    expects toolu_1 "[[\"${OUT}/u.md\", false]]" ""
+    after toolu_1
+    first="$(sheets)"
+    # nineteen more of the same sheet: making each by its own call takes longer than a test is given
+    for number in $(seq 19); do cp -p "${first}" "${first}-${number}"; done
+    written="$(printf "cat > r.md <<'END'\nall done for \$HOME\nEND\ntabs report done r.md")"
+    for command in "git commit -qm x" "tabs deck log 5 --what 'all done'" "tabs deck done 5" \
+        "tabs deck set 5 --conclusion @clean.md" "tabs send AP clean.md" "tabs new child clean.md" \
+        "cd ${PUBLIC} && tabs report done clean.md 2>&1 | tail -1" "${written}"; do
+        GUARD_LOOK_WAIT_S=0 GUARD_LOOK_BEFORE_S=0.01 about_to "${command}" "${PUBLIC}"
+        [[ "${output}" != *"still being looked at"* ]] || { echo "held: ${command}"; return 1; }
+    done
+    # none of them was made here: what the calls passed by still waits
+    echo "sheets: $(sheets | wc -l)"
+    [ "$(sheets | wc -l)" -ge 20 ]
+}
+
+@test "look-behind: ... and a send waits where it carries a file a look may list, or its words may not tell which" {
+    read_in "${ACME}/received/notes.md"
+    printf 'note\n' > "${PUBLIC}/other.md"
+    mkdir "${PUBLIC}/sub"
+    sleep 1.1
+    hold s1
+    left_text a.md
+    left_text "my notes.md"
+    local command
+    for command in "tabs send AP a.md" "tabs report done a.md" "tabs new child a.md" \
+        "tabs deck set 5 --conclusion @a.md" "tabs deck log 5 --what '@my notes.md'" \
+        'tabs deck log 5 --what "$(cat a.md)"' 'tabs send AP "$F"' 'D=.; tabs send AP $D/a.md' \
+        "tabs send AP *.md" "tabs send AP {a,other}.md" "tabs send AP ~+/a.md" "tabs send AP 'hello'" \
+        "tabs report done absent.md" "tabs send AP sub" "grep -r note . | tabs deck log 5 --what -" \
+        "tabs ask AP other.md" "tabs deck done 5 && git push"; do
         GUARD_LOOK_WAIT_S=0 GUARD_LOOK_BEFORE_S=0.01 about_to "${command}" "${PUBLIC}"
         denied "still being looked at" || { echo "went: ${command} -> ${output}"; return 1; }
     done
