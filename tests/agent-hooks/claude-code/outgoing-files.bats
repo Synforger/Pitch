@@ -179,7 +179,9 @@ moved_files() {
     printf 'T=other\n' > "${H}/repos/tool/keeps.sh"
     not_told "only known when the command runs" 'S=sub; . ./moves.sh; cd "$S" && scp c.txt build1:/d/' \
         'S=sub; . ./none.sh; cd "$S" && scp c.txt build1:/d/' \
-        'S=sub; declare -n R=S; R=other; cd "$S" && scp c.txt build1:/d/'
+        'S=sub; declare -n R=S; R=other; cd "$S" && scp c.txt build1:/d/' \
+        'S=sub; eval ". ./moves.sh"; cd "$S" && scp c.txt build1:/d/' \
+        'S=sub; trap ". ./moves.sh" DEBUG; cd "$S" && scp c.txt build1:/d/'
     bash_call 'S=sub; . ./keeps.sh; cd "$S" && scp c.txt build1:/d/'    # it sets no name the folder holds
     passed
 }
