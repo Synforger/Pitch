@@ -116,9 +116,9 @@ rounds() {
     done
 }
 
-@test "python imports: what is kept of a text is what is read of it, and another version of the readings keeps none of it" {
+@test "python imports: what is kept of a text is what is read of it, and another version of the readings takes none of it" {
     run env HOME="${H}" AREA_GUARD_STATE="${AREA_GUARD_STATE}" python3 - "${HOOKS}" "${COMMON}" "${H}" <<'PY'
-import os, sys
+import os, sys, time
 hooks, common, home = sys.argv[1:]
 sys.path[:0] = [hooks, common]
 import code_walks, text_reads
@@ -145,16 +145,33 @@ assert again == fresh, (again, fresh)
 folders = sorted(os.listdir(os.path.join(os.environ["AREA_GUARD_STATE"], "text-reads")))
 assert len(folders) == 1, folders
 
+def as_version(home_folder):
+    """Go on as a new process of the version made for this home."""
+    os.environ["HOME"] = home_folder
+    text_reads.version.cache_clear()
+    text_reads._entries.clear()
+    text_reads._digests.clear()
+    text_reads._pruned = False
+
+
 # another version: the home it was made for is another one
-os.environ["HOME"] = os.path.join(home, "other-home")
-text_reads.version.cache_clear()
-text_reads._entries.clear()
-text_reads._digests.clear()
-text_reads._pruned = False
+as_version(os.path.join(home, "other-home"))
 assert text_reads.remember(samples[0]) is False
 text_reads.fill(samples[0])
-now = sorted(os.listdir(os.path.join(os.environ["AREA_GUARD_STATE"], "text-reads")))
-assert len(now) == 1 and now != folders, (now, folders)
+root = os.path.join(os.environ["AREA_GUARD_STATE"], "text-reads")
+both = sorted(os.listdir(root))
+assert len(both) == 2 and folders[0] in both, (both, folders)
+
+# the first version still has all it kept, and drops the other once nothing was written to it for a day
+as_version(home)
+assert all(text_reads.remember(code) for code in samples)
+other = next(name for name in both if name != folders[0])
+long_ago = time.time() - text_reads.UNWRITTEN_S - 60
+os.utime(os.path.join(root, other), (long_ago, long_ago))
+new = "import json\n"
+assert text_reads.remember(new) is False
+text_reads.fill(new)
+assert sorted(os.listdir(root)) == folders, os.listdir(root)
 print("ok")
 PY
     [ "${status}" -eq 0 ] && [[ "${output}" == *ok ]] || { echo "${output}"; return 1; }
