@@ -42,6 +42,8 @@ form = "subcommand"               # absent: the words after the options. "subcom
 subcommands = ["exec"]            # the subcommands of `form = "subcommand"`
 runs_files = [".py"]              # `form = "subcommand"`: files the program runs itself, so it stays (`uv run x.py`)
 dashes = true                     # the command follows `--` where one stands (`mise exec TOOL -- cmd`)
+started_as = ["heavy_run.py"]     # the files it is started by as a script (`python3 heavy_run.py --label L -- cmd`): the script
+                                  # is read as any other, and the command after its options as one it runs
 container = true                  # the command runs inside a container (`docker exec`, `docker run`: container_commands.py)
 groups = ["compose"]              # `container = true`: words that stand before the subcommand (`docker compose run`)
 global_options_with_value = ["-H"]  # `container = true`: options before the subcommand that take the next word,

@@ -55,6 +55,25 @@ def _runs_next() -> dict[str, tuple[frozenset[str], int]]:
 
 
 @functools.cache
+def _script_runners() -> dict[str, str]:
+    """The files such a program is started by as a script (`heavy_run.py`): the name of its row for each."""
+    return {file: name for name in _runs_next() for file in registry.words_of(name, "runs_rest", "started_as")}
+
+
+def _run_by_script(name: str, words: list[Word]) -> list[list[Word]]:
+    """The command a program that runs the next words is handed when a script starts it (`./heavy_run.py -- cmd`,
+    `python3 heavy_run.py -- cmd`), as the words of that program."""
+    at = 0
+    if name in registry.names_with("code_file"):
+        at = 1
+        takes = registry.words_of(name, "code_file", "options_with_value")
+        while at < len(words) and words[at].startswith("-"):
+            at += 2 if words[at] in takes else 1
+    runner = _script_runners().get(os.path.basename(words[at])) if at < len(words) else None
+    return [[Word(runner), *words[at + 1:]]] if runner else []
+
+
+@functools.cache
 def _verb_runners() -> dict[str, tuple[str, int]]:
     """The programs that run the words after a verb of theirs (`direnv exec DIR cmd`): (the verb, how
     many words after it are theirs before the command), from the program table."""
@@ -1097,6 +1116,7 @@ def program_of(words: list[Word]) -> tuple[list[Word], list[str], list[list[Word
         # xargs adds what it reads to the words, or writes it where its replace string stands.
         rest = [Word(w, expands=True) if replace and replace in w else w for w in rest]
         rest += [] if replace else [Word("", expands=True)]
+    tests += _run_by_script(name, rest)
     return rest, lines, [*tests, *(command for _, command in option_runs(name, rest) if command)]
 
 
