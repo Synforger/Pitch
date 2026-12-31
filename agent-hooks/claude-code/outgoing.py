@@ -658,25 +658,27 @@ def add_folder(folder: Path, send_scan: Path, texts: list[str],
                left_out: rsync_excluded.LeftOut | None = None, *, follows: bool = False) -> None:
     """Add to `texts` what can be read of the files under a folder that is sent, as far as the limits of one zip
     reach (`bounded`): past one, what was read by then is still judged. A link to a folder inside is followed only
-    where the copy takes what it leads to (`follows`), each folder read once, so a link back up ends; what the copy
-    leaves behind (`left_out`) is not read."""
+    where the copy takes what it leads to (`follows`), and not into a folder that stands over itself, so a link back
+    up ends. A folder two links lead to is read under each, since what the copy leaves behind (`left_out`, not read)
+    goes by the name a file is taken under."""
     import time
     limits = bounded()
     until = time.monotonic() + limits.seconds
     members = opened = said_bytes = 0
     if left_out and left_out(folder, (), True):
         return
-    walked: set[tuple[int, int]] = set()
+    over: dict[str, frozenset[tuple[int, int]]] = {}     # a folder walked: it and those it stands under
     for parent, folders, names in os.walk(folder, followlinks=follows):
         if time.monotonic() > until:    # folders with no file in them take time too
             return
         if follows:
             with contextlib.suppress(OSError):
                 stands = os.stat(parent)
-                if (stands.st_dev, stands.st_ino) in walked:
+                above = over.get(os.path.dirname(parent), frozenset())
+                if (stands.st_dev, stands.st_ino) in above:
                     folders[:] = []
                     continue
-                walked.add((stands.st_dev, stands.st_ino))
+                over[parent] = above | {(stands.st_dev, stands.st_ino)}
         if left_out:
             at = Path(parent).relative_to(folder).parts
             folders[:] = [name for name in folders if not left_out(folder, (*at, name), True)]
@@ -1753,6 +1755,17 @@ def line_assignments(command: str, values: dict[str, str]) -> list[str]:
             for step in assignment_steps(command) if step.kind == "set" and not step.removes]
 
 
+def copy_follows(tool: str, words: list[str]) -> bool:
+    """Whether a copy of `words` sends what a link to a folder leads to, by the program's table: always (`follows`:
+    scp, aws) but with an option that keeps links as they are (`keep_options`), else with an option that says so
+    (`follow_options`), alone or in a bundle of letters."""
+    always = tool in registry.names_with("walks", follows=True)
+    marks = registry.words_of(tool, "walks", "keep_options" if always else "follow_options")
+    said = any(word in marks or re.fullmatch(r"-[A-Za-z]+", word) is not None and not marks.isdisjoint(word[1:])
+               for word in words)
+    return always != said
+
+
 def copy_sends(tool: str, words: list[str], folder: CommandFolder, send_scan: Path, values: dict[str, str],
                command: str) -> list[Send]:
     """scp / rsync: local sources copied to a remote destination (the last path), and what ssh takes there beside them
@@ -1787,11 +1800,7 @@ def copy_sends(tool: str, words: list[str], folder: CommandFolder, send_scan: Pa
     if tool == "rsync":
         typed = split_options(words, valued_letters(tool), valued_long(tool))[1]     # as written, no value filled in
         excluded = rsync_excluded.patterns(words, options, typed[:-1], folder)
-    # scp always takes what a link to a folder leads to; rsync where an option says so (the program's table)
-    marks = registry.words_of(tool, "walks", "follow_options")
-    follows = tool in registry.names_with("walks", follows=True) or any(
-        word in marks or re.fullmatch(r"-[A-Za-z]+", word) is not None and not marks.isdisjoint(word[1:])
-        for word in words)
+    follows = copy_follows(tool, words)
     for source in local:
         text, files, why = local_payload(source, folder, send_scan, rsync_excluded.for_source(excluded, source),
                                          follows=follows)
@@ -2051,7 +2060,7 @@ def bucket_sends(tool: str, words: list[str], stdin, folder: CommandFolder, send
             for source in local:
                 # `-` is the standard input: read where the place is untold, so that what it carries is looked at
                 t, files, why = (stdin_payload(stdin, folder, send_scan) if unnamed and source == "-"
-                                 else local_payload(source, folder, send_scan))
+                                 else local_payload(source, folder, send_scan, follows=copy_follows(tool, words)))
                 texts.append(t)
                 unreadable += files
                 unknown = unknown or why

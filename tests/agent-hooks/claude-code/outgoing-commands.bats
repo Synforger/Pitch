@@ -176,6 +176,38 @@ env_folder() {
     passed || { echo "refused: ${output}"; return 1; }
 }
 
+@test "outgoing: a folder two links lead to is read under each, so an exclude of one leaves the other read" {
+    mk_key
+    mkdir -p "${H}/repos/tool/linked" "${H}/repos/tool/keys"
+    printf '%s\n' "${FAKE_KEY}" > "${H}/repos/tool/keys/token"
+    ln -s ../keys "${H}/repos/tool/linked/a"
+    ln -s ../keys "${H}/repos/tool/linked/b"
+    bash_call "rsync -aL --exclude=/a/token linked/ files.example.com:/srv/"
+    stopped_for_key || { echo "passed: ${output}"; return 1; }
+    bash_call "rsync -aL --exclude=token linked/ files.example.com:/srv/"
+    passed || { echo "refused: ${output}"; return 1; }
+}
+
+@test "outgoing: a key behind a link to a folder is read where a copy to a bucket takes what the link leads to" {
+    local c
+    mk_key
+    mkdir -p "${H}/repos/tool/linked" "${H}/repos/tool/keys" "${H}/repos/tool/site"
+    printf 'page\n' > "${H}/repos/tool/linked/index.html"
+    printf 'page\n' > "${H}/repos/tool/site/index.html"
+    printf '%s\n' "${FAKE_KEY}" > "${H}/repos/tool/keys/token"
+    ln -s ../keys "${H}/repos/tool/linked/more"
+    for c in "aws s3 cp --recursive linked s3://files-bucket/in" "aws s3 sync linked s3://files-bucket/in" \
+             "rclone copy -L linked store:in" "rclone sync --copy-links linked store:in"; do
+        bash_call "${c}"
+        stopped_for_key || { echo "passed: ${c}: ${output}"; return 1; }
+    done
+    for c in "aws s3 sync --no-follow-symlinks linked s3://files-bucket/in" "rclone copy linked store:in" \
+             "aws s3 sync site s3://files-bucket/in"; do
+        bash_call "${c}"
+        passed || { echo "refused: ${c}: ${output}"; return 1; }
+    done
+}
+
 @test "outgoing: ssh and nc scan what they send on standard input and the remote command" {
     body_files
     bash_call "ssh files.example.com 'cat > in.txt' < body.txt"

@@ -3088,7 +3088,8 @@ session read (`scanners/destinations/send-scan.py`, which any other entry point 
   files copied to a remote host, a host in brackets (`[host]:path`) read as the host; a folder
   counts as a file that cannot be scanned, and the files under it are read besides, as far as the limits of a zip
   reach, so that a key in one stops the send, those behind a link to a folder where the copy takes what the link leads to
-  (`scp -r`, `rsync -L` and its kind); what an `rsync` leaves out by an `--exclude` or `--exclude-from` written
+  (`scp -r`, `rsync -L` and its kind, and in a copy to a bucket or a remote `aws s3 cp --recursive` / `sync` unless
+  `--no-follow-symlinks`, and `rclone -L`); what an `rsync` leaves out by an `--exclude` or `--exclude-from` written
   out, a name or a `*`, is not read, unless another rule or a variable may send it after all), `ssh` / `nc` (the remote command and standard input), `mail` /
   `mailx` / `sendmail` (subject, body and attachments, named `mail:<domain>`),
   HTTPie (`http` / `https` / `xh`: request items and uploaded files),
