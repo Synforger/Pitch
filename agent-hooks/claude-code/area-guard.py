@@ -9728,9 +9728,10 @@ def writes_by_words(words: list[str], writes: bool, fed: bool) -> bool:
     if program == "tabs":
         # one fed by a pipe may take a file's text from it (`@/dev/stdin`), and an option before its word is not read
         return not fed and bool(rest) and not rest[0].startswith("-")
-    if program == "git":
-        return not writes and bool(rest) and rest[0] in {"add", "commit", *read_only.READ_COMMANDS["git"]}
-    if program != "printf" and program not in read_only.READ_COMMANDS:
+    if program == "git" and rest[:1] in (["add"], ["commit"]):
+        return not writes
+    # whether a command only reads is read_only's to say: an option may make one write or run a program
+    if program != "printf" and not read_only.command_reads([read_only.Word(word, False) for word in words]):
         return False
     return not writes or (program in WRITES_NAMED and not fed)
 

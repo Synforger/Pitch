@@ -435,6 +435,24 @@ left_text() {
     done
 }
 
+@test "look-behind: ... and where a command that reads by its name is told to write or to run something" {
+    read_in "${ACME}/received/notes.md"
+    printf 'note\n' > "${PUBLIC}/r.md"
+    printf 'note\n' > "${PUBLIC}/other.md"
+    printf '#!/bin/sh\ncp a.md r.md\n' > "${PUBLIC}/make.sh"
+    sleep 1.1
+    hold s1
+    left_text a.md
+    local command
+    for command in "git diff --output=r.md; tabs send AP r.md" "git diff --output r.md && tabs report done r.md" \
+        "git log -p --output=r.md; tabs send AP r.md" "git show --output=r.md; tabs send AP r.md" \
+        "git diff --ext-diff; tabs send AP r.md" "rg --pre ./make.sh x other.md; tabs send AP r.md" \
+        "rg --pre=./make.sh x other.md && tabs deck done 5 --evidence @r.md"; do
+        GUARD_LOOK_WAIT_S=0 GUARD_LOOK_BEFORE_S=0.01 about_to "${command}" "${PUBLIC}"
+        denied "still being looked at" || { echo "went: ${command} -> ${output}"; return 1; }
+    done
+}
+
 @test "look-behind: a command that hands a file to another tab or to a task waits for the look, one that lists tasks does not" {
     read_in "${ACME}/received/notes.md"
     hold s1
