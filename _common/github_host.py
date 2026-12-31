@@ -15,8 +15,8 @@ GitHub is
 ssh is asked with the user of the address, as git connects: an entry may hold for one user alone (`Match user`).
 A dot that closes a host's name is dropped. It cannot be told where ssh does not say (no ssh, or it fails), for a
 user written with other characters than names have, which is not handed to ssh, and for an alias `ssh -G` does not know
-where git is set to connect by an ssh command of its own (`core.sshCommand`), which may read other
-settings (`ssh -F FILE`).
+(a name with no dot, or `github.com-<name>`) where git is set to connect by an ssh command of its own
+(`core.sshCommand`, `GIT_SSH_COMMAND`), which may read other settings (`ssh -F FILE`).
 
 A hook call loads this file, so what only a question needs is imported where it is asked.
 """
@@ -36,6 +36,8 @@ SSH_HOSTNAMES = (remote_address.GITHUB_HOST, "ssh.github.com")
 SSH_ANSWER_TIMEOUT_S = 10
 # A user ssh is asked with. Its settings may write the name into a command of the shell (`Match exec "... %r"`).
 USER_NAME = re.compile(r"[\w.+-]+", re.ASCII)
+# The alias GitHub's help gives for one more key on the same host (`Host github.com-<name>`).
+KEYED_ALIAS = re.compile(rf"{re.escape(remote_address.GITHUB_HOST)}-[a-z0-9_-]+")
 
 
 @functools.lru_cache(maxsize=None)
@@ -85,7 +87,8 @@ def on_github(scheme: str, host: str, folder: str | None = None, *, user: str = 
         return None
     if hostname in SSH_HOSTNAMES:
         return True
-    # A name with no dot that ssh leaves as it is names no machine out there: it is an alias of other settings.
-    if hostname == name and "." not in name and has_own_ssh_command(folder):
+    # A name ssh leaves as it is, with no dot or written as KEYED_ALIAS, names no machine out there: it is an alias of
+    # other settings.
+    if hostname == name and ("." not in name or KEYED_ALIAS.fullmatch(name)) and has_own_ssh_command(folder):
         return None
     return False

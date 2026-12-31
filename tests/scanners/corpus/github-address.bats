@@ -88,6 +88,22 @@ ordered() {
     ordered "" "" || return 1
 }
 
+@test "github address: GitHub's alias for one more key, a name with a dot, cannot be told under an ssh command of git's own" {
+    printf 'repo:acme/tool company order\n' > "${GUARD_CONFIG_DIR}/destinations.txt"
+    local reader="${GUARD_ROOT}/scanners/words/_internal/audit_repository.py" url=git@github.com-repo-0:acme/tool.git
+    ordered "${url}" "" || return 1
+    [ -z "$(printf '%s' "${url}" | python3 "${reader}")" ]
+    export GIT_SSH_COMMAND="ssh -F /some/config"
+    ordered "${url}" order || return 1
+    [ "$(printf '%s' "${url}" | python3 "${reader}")" = "acme/tool" ]
+    # a host that only begins as GitHub's does is still another host
+    for url in git@github.com.example.org:acme/tool.git git@github.common.example:acme/tool.git \
+        git@github.com-x.example.org:acme/tool.git; do
+        ordered "${url}" "" || return 1
+        [ -z "$(printf '%s' "${url}" | python3 "${reader}")" ] || { echo "read as GitHub: ${url}"; return 1; }
+    done
+}
+
 # gh_sends <what -R names> — the repositories a `gh` call naming it sends to.
 gh_sends() { scan_call "' '.join(sorted(scan.gh_destinations(['pr', 'create', '-R', '$1'], Path('${CLIENT}/repo'))))"; }
 
