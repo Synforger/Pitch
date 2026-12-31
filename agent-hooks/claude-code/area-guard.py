@@ -6946,6 +6946,8 @@ def send_places(command: str, cwd: str, depth: int = 0, given: tuple[tuple[str, 
         if standing.move(name, args):
             return
         here = Path(standing.here)
+        if name not in ("", "git", "gh"):
+            new.add_command(name, args, standing.here)
 
         handed = () if startup_named else tuple(sorted(gives.items()))
 
@@ -7130,6 +7132,11 @@ def send_places(command: str, cwd: str, depth: int = 0, given: tuple[tuple[str, 
         new.add_outside(f"`{spelling}` sets a name only known as it runs")
     new.check_code(_without_comments(command), _without_comments(shell_text),
                    other_language_text(command) if takes_text_in else "")
+    if new.has_own_config:
+        try:
+            new.check_brought(redirected_outputs(command, filled), standing.here)
+        except ValueError:
+            new.add_outside("the line's redirections cannot be read")
     if new.has_own_config and not new.outside:
         found.extend((repo, []) for repo in fresh_pushes)
     else:
@@ -7188,6 +7195,23 @@ DECLARING_WORDS = frozenset({"declare", "typeset", "local", "readonly", "export"
 INTEGER_ATTRIBUTE = re.compile(r"[-+][A-Za-z]*i[A-Za-z]*")
 #: A substring expansion, whose offset and length are arithmetic (`${x:HOME=1}`), and the `:=` form beside it.
 SUBSTRING_ARITHMETIC = re.compile(r"\$\{[^}]*:[^}]*=")
+
+
+def redirected_outputs(command: str, filled: Callable[[str], str]) -> list:
+    """Every output a command line sends to a file, as brought_settings.Redirected, each word written out by
+    `filled`. Raises ValueError where the line cannot be split."""
+    found = []
+    piped = False
+    for words, redirects, _, ended_by in stepped_commands(split_heredocs(spell_home(command))[0]):
+        head = program_words(words)[0]
+        delimiters = {target for operator, target in redirects if operator in ("<<", "<<-")}     # stand among the words
+        args = tuple(filled(word) for word in head[1:] if word not in delimiters)
+        inputs = tuple(filled(target) for operator, target in redirects if operator == "<")
+        program = os.path.basename(head[0]) if head else ""
+        found += [new_repositories.Redirected(program, args, inputs, filled(target), piped)
+                  for operator, target in redirects if ">" in operator]
+        piped = ended_by in ("|", "|&")
+    return found
 
 
 def created_in(command: str, dest_args: list[str], areas) -> Path | None:

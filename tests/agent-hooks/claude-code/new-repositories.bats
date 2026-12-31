@@ -377,3 +377,27 @@ every_form() {
         "${MADE}"'; gh pr create --title t --body b' \
         "${MADE}"'; git -C "$T/r" commit --no-verify -m x'
 }
+
+@test "new repositories: a config brought in from a file is read before a push: one that moves the send is refused" {
+    printf '[url "git@github.com:o/"]\n\tinsteadOf = /\n' > "${H}/moved.cfg"
+    printf '[user]\n\tname = t\n\temail = t@example.invalid\n' > "${H}/plain.cfg"
+    local send='git -C "$T/r" push "$T/o.git" HEAD'
+    every_one denied \
+        "${MADE}"'; cp ~/moved.cfg "$T/gitconfig"; '"${send}" \
+        "${MADE}"'; cp ~/moved.cfg "$GIT_CONFIG_GLOBAL"; '"${send}" \
+        "${MADE}"'; mv ~/moved.cfg "$T/gitconfig"; '"${send}" \
+        "${MADE}"'; ln -sf ~/moved.cfg "$T/gitconfig"; '"${send}" \
+        "${MADE}"'; cat ~/moved.cfg > "$T/gitconfig"; '"${send}" \
+        "${MADE}"'; cat ~/moved.cfg >> "$GIT_CONFIG_GLOBAL"; '"${send}" \
+        "${MADE}"'; tee "$T/gitconfig" < ~/moved.cfg; '"${send}" \
+        "${MADE}"'; cd "$T" && cp ~/moved.cfg gitconfig && '"${send}" \
+        "${MADE}"'; cat ~/moved.cfg > "$T/r/.git/config"; '"${send}" \
+        "${MADE}"'; cat ~/moved.cfg | cat > "$T/gitconfig"; '"${send}" \
+        "${MADE}"'; cp ~/absent.cfg "$T/gitconfig"; '"${send}"
+    every_one passed \
+        "${MADE}"'; cp ~/plain.cfg "$T/gitconfig"; '"${send}" \
+        "${MADE}"'; cat ~/plain.cfg > "$GIT_CONFIG_GLOBAL"; '"${send}" \
+        "${MADE}"'; printf "[user]\n" >> "$GIT_CONFIG_GLOBAL"; '"${send}" \
+        "${MADE}"'; cp ~/moved.cfg "$T/r/notes.cfg"; '"${send}" \
+        "${MADE}"'; cp ~/moved.cfg "$T/gitconfig"; git -C "$T/r" commit -q --allow-empty -m two'
+}

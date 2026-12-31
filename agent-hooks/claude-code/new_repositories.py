@@ -2,7 +2,8 @@
 git config of its own (`export GIT_CONFIG_GLOBAL="$T/gitconfig"`, as a test sets one to keep the
 machine's hooks out of its throwaway repository) takes the hooks off nothing that was there and
 nothing that leaves the machine. area-guard.py (send_places) hands over, in the order it reads them,
-each variable the line sets and each git call.
+each variable the line sets, each git call and each other command. For a line that pushes, what those
+commands bring into the config from a file is read too (brought_settings.py).
 
 It judges names and words alone. Anything it does not know (a subcommand, an option that may take the
 word after it, a config key) counts as reaching outside.
@@ -16,6 +17,7 @@ from collections.abc import Callable, Sequence
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "_common"))
+from brought_settings import Configs, Redirected  # noqa: E402
 from later import later_pattern  # noqa: E402
 
 #: The variables that give git a config of the command's own in place of the machine's.
@@ -76,6 +78,9 @@ class NewRepositories:
         self._referred: list[str] = []      # the names a `declare -n` makes a name refer to
         self._outside: list[str] = []
         self._has_own_config = False
+        self._configs: set[Path] = set()    # the config files of the line's own, in its new folders
+        self._commands: list[tuple[str, tuple[str, ...], str]] = []     # (program, its words, its folder)
+        self._pushes = False
 
     @property
     def has_own_config(self) -> bool:
@@ -95,6 +100,8 @@ class NewRepositories:
         self._has_own_config = self._has_own_config or name in CONFIG_VARIABLES
         if self._is_new(value, folder):
             self._named.add(name)
+            if name in CONFIG_VARIABLES:
+                self._configs.add(self._resolve(value, folder))
         elif name in PLACE_VARIABLES and value != os.devnull:
             self._outside.append(f"{name}={value}")
 
@@ -102,10 +109,27 @@ class NewRepositories:
         """A name the line makes another name refer to (`declare -n r=T`): setting `r` then sets `T`."""
         self._referred.append(target)
 
+    def add_command(self, program: str, words: Sequence[str], folder: str) -> None:
+        """A command that is no git call, its words written out as far as they can be, run in `folder`."""
+        self._commands.append((program, tuple(words), folder))
+
+    def check_brought(self, redirected: Sequence[Redirected], folder: str) -> None:
+        """For a line that pushes under a config of its own, whether a command puts into that config, or into the
+        config of a repository the line makes, what may move where git sends. `redirected` are the outputs the line
+        sends to files, `folder` where the line ends."""
+        if not (self._pushes and self._has_own_config):
+            return
+        local = {made / name for made in self._made for name in (".git/config", "config")}
+        configs = Configs(self._configs | local, self._resolve, REWRITES)
+        found = [configs.brought_by_command(program, words, stood) for program, words, stood in self._commands]
+        found += [configs.brought_by_redirect(output, folder) for output in redirected]
+        self._outside.extend(dict.fromkeys(reason for reason in found if reason))
+
     def add_call(self, places: Sequence[Path], settings: Sequence[str], sub: str, words: Sequence[str]) -> None:
         """One git call: the folders it works in (where it runs first), the values of its `-c`, its
         subcommand and the words after it."""
         here = str(places[0])
+        self._pushes = self._pushes or sub == "push"
         for setting in settings:
             if not HARMLESS_KEYS.match(setting):
                 self._outside.append(f"git -c {setting.split('=', 1)[0]}")
