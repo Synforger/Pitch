@@ -1358,3 +1358,53 @@ write('${PERSONAL}/out.txt')" \
     done
     [ "${wrong}" -eq 0 ]
 }
+
+@test "area guard: a file handed to a script through a value the line holds is judged as the same word typed" {
+    read_case
+    printf 'import sys\nfor p in sys.argv[1:]:\n    open(p, "w").write("x")\n' > "${CASE}/w.py"
+    printf 'import sys\nfor p in sys.argv[1:]:\n    print(open(p).read())\n' > "${CASE}/r.py"
+    printf 'echo x > "$1"\n' > "${CASE}/w.sh"
+    local out="${PERSONAL}/note.md" form wrong=0
+    printf 'x\n' > "${out}"
+    for form in "P=${out}; python3 w.py \"\$P\"" \
+        "for p in mine.md ${out}; do python3 w.py \"\$p\"; done" \
+        "T=${PERSONAL}; for p in \$T/note.md; do bash w.sh \"\$p\"; done" \
+        "while read p; do python3 w.py \"\$p\"; done <<< \"${out}\"" \
+        "printf '%s\\n' mine.md ${out} | while read -r p; do python3 w.py \"\$p\"; done" \
+        $'while read -r p; do python3 w.py "$p"; done <<EOF\n'"${out}"$'\nEOF' \
+        "echo ${out} | xargs python3 w.py" \
+        "echo ${out} | xargs -I{} python3 w.py {}" \
+        "A=(mine.md ${out}); python3 w.py \"\${A[@]}\"" \
+        "A=(mine.md ${out}); for p in \"\${A[@]}\"; do python3 w.py \"\$p\"; done" \
+        "S=w.py; P=${out}; python3 \"\$S\" \"\$P\""; do
+        bash_in "${CASE}" "${form}"
+        denied || { echo "not denied: ${form}: ${output}"; wrong=1; }
+        # the same word handed to a script that only reads it
+        bash_in "${CASE}" "${form//w.py/r.py}"
+        [[ "${form}" == *w.sh* ]] || passed || { echo "not passed: ${form//w.py/r.py}: ${output}"; wrong=1; }
+    done
+    for form in "P=out.md; python3 w.py \"\$P\"" "for p in a b; do python3 w.py \"\$p.md\"; done" \
+        "for f in *.md; do python3 r.py \"\$f\"; done" "D=\$(pwd); python3 w.py \"\$D/o.md\""; do
+        bash_in "${CASE}" "${form}"
+        passed || { echo "not passed: ${form}: ${output}"; wrong=1; }
+    done
+    [ "${wrong}" -eq 0 ]
+}
+
+@test "area guard: a value the line holds is kept past a source and an eval" {
+    read_case
+    printf 'import sys\nfor p in sys.argv[1:]:\n    open(p, "w").write("x")\n' > "${CASE}/w.py"
+    printf 'export A_B=1\n' > "${CASE}/env.sh"
+    local out="${PERSONAL}/note.md" form wrong=0
+    printf 'x\n' > "${out}"
+    for form in ". ./env.sh" "source env.sh" "eval \"\$(echo A=1)\""; do
+        bash_in "${CASE}" "P=${out}; ${form}; python3 w.py \"\$P\""
+        denied || { echo "not denied, handed to a script: ${form}: ${output}"; wrong=1; }
+        bash_in "${CASE}" "P=${out}; ${form}; echo x > \"\$P\""
+        denied || { echo "not denied, written: ${form}: ${output}"; wrong=1; }
+    done
+    # a value set after the source is the one the line holds
+    bash_in "${CASE}" ". ./env.sh; P=out.md; python3 w.py \"\$P\""
+    passed || { echo "not passed: ${output}"; wrong=1; }
+    [ "${wrong}" -eq 0 ]
+}

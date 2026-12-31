@@ -604,3 +604,32 @@ code() { printf 'python3 -c %s' "'import subprocess, os; K = \"${KEPT}\"; D = \"
         "PATH=/tmp/x:\$PATH rm -f ${mark}"
 }
 
+
+@test "command reading: what a function's body declares its own is read inside it, and the outer value after it" {
+    judged denied \
+        "D=${REPO}; f() { local D=${GUARD_CONFIG_DIR}; rm -f \"\$D/orders.txt\"; }; f" \
+        "D=${REPO}; f() { declare D=${GUARD_CONFIG_DIR}; rm -f \"\$D/orders.txt\"; }; f" \
+        "D=${REPO}; f() { typeset D=\"${GUARD_CONFIG_DIR}\"; rm -f \"\$D/orders.txt\"; }; f" \
+        "D=${GUARD_CONFIG_DIR}; f() { local D=${REPO}; }; f; rm -f \"\$D/orders.txt\"" \
+        "D=${GUARD_CONFIG_DIR}; f() { [ -n \"\$X\" ] && local D=${REPO}; rm -f \"\$D/orders.txt\"; }; f"
+    judged passed \
+        "D=${GUARD_CONFIG_DIR}; f() { local D=${REPO}; rm -f \"\$D/x\"; }; f" \
+        "D=${REPO}; f() { local D=sub; rm -f \"\$D/x\"; }; f; rm -f \"\$D/y\""
+}
+
+@test "command reading: what a { } group or a called { } function sets holds for what follows, and only there" {
+    judged denied \
+        "f() { export D=${GUARD_CONFIG_DIR}; }; f; rm -f \$D/orders.txt" \
+        "f() { D=${GUARD_CONFIG_DIR}; }; f; rm -f \$D/orders.txt" \
+        "{ D=${GUARD_CONFIG_DIR}; }; rm -f \$D/orders.txt" \
+        "{ export D=${GUARD_CONFIG_DIR}; }; rm -f \$D/orders.txt" \
+        "g() { D=${GUARD_CONFIG_DIR}; }; f() { g; }; f; rm -f \$D/orders.txt" \
+        "D=${GUARD_CONFIG_DIR}; f() { :; D=${REPO}; }; rm -f \$D/orders.txt" \
+        "D=${GUARD_CONFIG_DIR}; { D=${REPO}; } | cat; rm -f \$D/orders.txt" \
+        "D=${GUARD_CONFIG_DIR}; false && { D=${REPO}; }; rm -f \$D/orders.txt"
+    judged passed \
+        "D=${REPO}; f() ( D=${GUARD_CONFIG_DIR} ); f; rm -f \$D/x" \
+        "D=${REPO}; ( D=${GUARD_CONFIG_DIR} ); rm -f \$D/x" \
+        "D=${REPO}; f() { D=${GUARD_CONFIG_DIR}; }; rm -f \$D/x" \
+        "{ D=${REPO}; }; rm -f \$D/x"
+}

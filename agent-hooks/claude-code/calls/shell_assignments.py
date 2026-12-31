@@ -14,6 +14,9 @@ or an expansion that assigns to one is an opaque step: what it writes cannot be 
 
 A value that spells the folder it was set in (`$PWD`) is filled there, so the moves are told beside the assignments.
 
+What each variable may hold as the commands of a line are read in order is kept by HeldValues, over the commands as
+area-guard.py cuts them, for its readers of what a line writes, hands to a script and reads.
+
 Every command line the line runs is read: a substitution, `eval` and `env -S`, what `find -exec` runs, a shell's
 `-c` string, the text a shell is fed on standard input, and a file the line writes and then has a shell run. Asked
 by the imports of a Python call (calls/python_imports.py).
@@ -21,13 +24,15 @@ by the imports of a Python call (calls/python_imports.py).
 
 from __future__ import annotations
 
+import itertools
 import os
 import re
 import shlex
-from collections.abc import Iterable, Iterator
+from collections.abc import Callable, Iterable, Iterator, Sequence
 from typing import NamedTuple
 
 import code_options
+import opened_loops
 from calls.languages import SHELL
 from shell_commands import ASSIGNMENT, HEADERS, LEADS, NESTED, RUNTIME, WRITES, Word, _tokens, program_of
 from later import later_pattern
@@ -368,3 +373,443 @@ def _arithmetic_targets(text: str) -> list[str]:
     UNSPELLED_NAME once for a target an expansion spells."""
     names = [first or second for first, second in ARITHMETIC_TARGET.findall(text)]
     return [*names, UNSPELLED_NAME] if ARITHMETIC_UNSPELLED.search(text) else names
+
+
+# --- what each variable may hold, command by command ----------------------------------------------------------------
+
+#: A command as area-guard.py cuts one: (words, redirections as (operator, word), here-string, the operator ending it).
+Command = tuple[list[str], list[tuple[str, str]], "str | None", str]
+#: The operators after which a command runs only as the one before came out, those that put the command after them
+#: in a shell of its own, and those that put the command before them there.
+CONDITIONAL = frozenset({"&&", "||"})
+PIPED_AFTER = frozenset({"|", "|&"})
+APART_BEFORE = PIPED_AFTER | {"&"}
+#: The words that may stand before the first word of a command, a `{` aside.
+BEFORE_COMMAND = frozenset({"!", "do", "then", "else", "elif", "if", "time", "while", "until"})
+#: The words that open and close a block whose commands may not run, or run over again.
+BLOCKS_OPEN = frozenset({"case", "for", "if", "select", "until", "while"})
+BLOCKS_CLOSE = frozenset({"done", "esac", "fi"})
+#: A use of a variable in a word: `$name`, `${name}`, `${name[0]}`, `${name[@]}`.
+HELD_USE = re.compile(r"\$\{([A-Za-z_]\w*)(?:\[(\d+|[@*])\])?\}|\$([A-Za-z_]\w*)")
+#: An array set to a list of words written out, as the line spells it.
+ARRAY_LITERAL = re.compile(r"(?<![\w$.-])([A-Za-z_]\w*)=\(([^()]*)\)")
+#: What stands in a value the line does not show.
+NOT_SPELLED = re.compile(r"[$`]")
+#: A `%` conversion of a printf format, and what ends a line of what echo and printf write.
+CONVERSION = re.compile(r"%[-+ #0-9.*]*[bdiqsu]")
+WRITTEN_BREAK = re.compile(r"\\n|\n")
+#: The options of `xargs` that hand its input over a round at a time, and those that put it where a word stands.
+XARGS_ROUNDS = ("-n", "-L", "-l", "--max-args", "--max-lines")
+XARGS_REPLACE = ("-I", "-J", "-i", "--replace")
+
+
+def printed_lines(words: Sequence[str]) -> list[str]:
+    """The lines an `echo` or a `printf` of these words writes out, as far as the words spell them."""
+    name = os.path.basename(words[0]) if words else ""
+    args = list(words[1:])
+    if name == "echo":
+        while args and re.fullmatch(r"-[neE]+", args[0]):
+            args.pop(0)
+        text = " ".join(args)
+    elif name == "printf":
+        args = args[1:] if args[:1] == ["--"] else args
+        if not args or args[0] == "-v":
+            return []
+        template, given = args[0], args[1:]
+        takes = len(CONVERSION.findall(template))
+        if not takes:
+            text = template
+        else:
+            rounds = []
+            for at in range(0, max(len(given), 1), takes):
+                handed = iter(given[at:at + takes])
+                rounds.append(CONVERSION.sub(lambda _: next(handed, ""), template))
+            text = "".join(rounds)
+    else:
+        return []
+    return [line for line in WRITTEN_BREAK.split(text) if line.strip()]
+
+
+def _bare(words: Sequence[str]) -> list[str]:
+    """The words of a command past the keywords and the `{` before its first word."""
+    at = 0
+    while at < len(words) and (words[at] == "{" or words[at] in BEFORE_COMMAND):
+        at += 1
+    return list(words[at:])
+
+
+class _Frame(NamedTuple):
+    """A stretch of commands whose assignments stand apart: a function's body, or a `{ }` group."""
+
+    function: str               # the function's name, "" for a group
+    start: int                  # the command that opens it
+    end: int                    # the command that closes it
+    values: dict[str, str]      # what was held as it opened
+    also: dict[str, tuple[str, ...]]
+    own: set[str]               # the names the body declares its own
+
+
+class HeldValues:
+    """What each variable may hold as the commands of a line are read in order, as the shell keeps it: a function's
+    definition sets nothing, and a call of it sets what its body does but for what the body declares its own; a
+    `{ }` group sets for what follows unless it runs in a shell of its own. A `( )` subshell is the reader's to
+    open and close (snapshot, restore).
+
+    `values` holds the value of each name, `also` what else it may hold where that cannot be told: after a
+    condition, after a `local` that may not run, and for the variable of a loop over words written out, of which
+    opened_loops.MOST_WORDS are followed. A value the line does not spell is held by no name.
+
+    `begin(at)` before the command `at` is read, `end(at)` after it. A reader that works values out itself writes
+    `values` and tells `writing` first; one that does not calls `read`."""
+
+    def __init__(self, commands: Sequence[Command], line: str = "", fed: Sequence[tuple[str, str]] = ()) -> None:
+        self.commands = commands
+        self.values: dict[str, str] = {}
+        self.also: dict[str, tuple[str, ...]] = {}
+        self.arrays: dict[str, list[str]] = {}
+        self._frames: list[_Frame] = []
+        self._functions: dict[str, tuple[dict[str, str], dict[str, tuple[str, ...]], set[str]]] = {}
+        self._opens: dict[int, list[tuple[str, int]]] = {}   # where a frame opens: (function's name or "", its end)
+        self._loops: dict[int, int] = {}                    # where a loop opens: the command of its `done`
+        self._inside: list[int] = []                        # of each command, how many blocks hold it
+        self._heredocs: dict[int, list[str]] = {}           # the bodies fed to the command
+        self._literals: dict[str, list[list[str]]] = {}
+        for name, listed in ARRAY_LITERAL.findall(line):
+            try:
+                self._literals.setdefault(name, []).append(shlex.split(listed, comments=True))
+            except ValueError:
+                pass
+        self._outline([body for _, body in fed])
+
+    def _outline(self, bodies: list[str]) -> None:
+        """Where the function bodies, the `{ }` groups and the loops of the commands open and close."""
+        braces: list[tuple[int, str]] = []
+        loops: list[int] = []
+        named = ""          # the function whose `( )` was just read
+        depth = 0
+        for at, (words, redirects, _, ended_by) in enumerate(self.commands):
+            for operator, _ in redirects:
+                if operator in ("<<", "<<-") and bodies:
+                    self._heredocs.setdefault(at, []).append(bodies.pop(0))
+            self._inside.append(depth)
+            keyword = next((word for word in words if word in BLOCKS_OPEN or word not in BEFORE_COMMAND | {"{"}), "")
+            if keyword in BLOCKS_OPEN:
+                depth += 1
+                if keyword != "if" and keyword != "case":
+                    loops.append(at)
+            elif keyword in BLOCKS_CLOSE:
+                depth = max(depth - 1, 0)
+                if keyword == "done" and loops:
+                    self._loops[loops.pop()] = at
+            if words[:1] == ["function"] and words[2:3] == ["{"]:
+                named, opened = words[1], 1
+            else:
+                opened = sum(1 for word in itertools.takewhile(lambda w: w == "{" or w in BEFORE_COMMAND, words)
+                             if word == "{")
+            for _ in range(opened):
+                braces.append((at, named))
+                named = ""
+            if words[:1] == ["}"] and braces:
+                start, function = braces.pop()
+                self._opens.setdefault(start, []).append((function, at))
+            if words and ended_by == "(" and at + 1 < len(self.commands) and not self.commands[at + 1][0] \
+                    and self.commands[at + 1][3] == ")":
+                named = words[-1]
+            elif words and not opened:
+                named = ""
+        for frames in self._opens.values():
+            frames.sort(key=lambda frame: -frame[1])     # the outer one opens first
+
+    # --- the frames ---------------------------------------------------------------------------------------------
+
+    def begin(self, at: int) -> None:
+        for function, end in self._opens.get(at, []):
+            self._frames.append(_Frame(function, at, end, dict(self.values), dict(self.also), set()))
+
+    def end(self, at: int) -> None:
+        while self._frames and self._frames[-1].end <= at:
+            frame = self._frames.pop()
+            if frame.function:
+                made = {name: value for name, value in self.values.items()
+                        if name not in frame.own and frame.values.get(name) != value}
+                also = {name: each for name, each in self.also.items() if name in made}
+                gone = {name for name in frame.values if name not in self.values and name not in frame.own}
+                self._functions[frame.function] = (made, also, gone)
+                self.restore((frame.values, frame.also))
+            elif self._apart(at, frame.start):
+                self.restore((frame.values, frame.also))
+            elif self._conditional(frame.start):
+                for name, value in frame.values.items():
+                    if self.values.get(name) != value:
+                        self._may_also(name, value)
+
+    def _apart(self, at: int, start: int) -> bool:
+        """Whether the commands from `start` to `at` ran in a shell of their own: in a pipe or in the background."""
+        return self.commands[at][3] in APART_BEFORE or (start > 0 and self.commands[start - 1][3] in PIPED_AFTER)
+
+    def _conditional(self, at: int) -> bool:
+        """Whether the command `at` runs only as another came out: after `&&` or `||`, or inside a block. The `{ }`
+        a call's body is written in (calls.function_calls) stands as the call does."""
+        if self.commands[at][0][:2] == ["{", ":"] and at >= 2 and self.commands[at - 2][3] in CONDITIONAL:
+            return True
+        return self._inside[at] > 0 or (at > 0 and self.commands[at - 1][3] in CONDITIONAL)
+
+    def snapshot(self) -> tuple[dict[str, str], dict[str, tuple[str, ...]]]:
+        return dict(self.values), dict(self.also)
+
+    def restore(self, held: tuple[dict[str, str], dict[str, tuple[str, ...]]]) -> None:
+        """Hold again what `snapshot` gave, in the same dicts: a reader keeps them."""
+        for kept, given in zip((self.values, self.also), held):
+            kept.clear()
+            kept.update(given)
+
+    # --- the values ---------------------------------------------------------------------------------------------
+
+    def _may_also(self, name: str, value: str) -> None:
+        if name not in self.values:
+            self.values[name] = value
+        elif value != self.values[name] and value not in self.also.get(name, ()):
+            self.also[name] = (*self.also.get(name, ()), value)[:opened_loops.MOST_WORDS - 1]
+
+    def writing(self, at: int, name: str, *, own: bool = False, maybe: bool = False) -> None:
+        """Say that the command `at` writes `name`, before the value is put in `values`. With `own` the body it
+        stands in declares it its own (`local`). With `own` or `maybe`, a command that may not run keeps what the
+        name held beside what it is given."""
+        if own:
+            body = next((frame for frame in reversed(self._frames) if frame.function), None)
+            if body is not None:
+                body.own.add(name)
+        if (own or maybe) and self._conditional(at):
+            if name in self.values:
+                self.also[name] = tuple(dict.fromkeys((*self.also.get(name, ()), self.values[name])))
+        else:
+            self.also.pop(name, None)
+        self.arrays.pop(name, None)
+
+    def hold(self, at: int, name: str, given: Sequence[str], *, own: bool = False, maybe: bool = True) -> None:
+        """The command `at` gives `name` one of the values of `given`; with none, one the line does not spell."""
+        self.writing(at, name, own=own, maybe=maybe)
+        kept = self.also.pop(name, ())
+        values = list(dict.fromkeys([*given, *kept]))[:opened_loops.MOST_WORDS]
+        if not values:
+            self.values.pop(name, None)
+            return
+        self.values[name] = values[0]
+        if values[1:]:
+            self.also[name] = tuple(values[1:])
+
+    def settle(self, name: str, others: Sequence[str] = ()) -> None:
+        """After a reader wrote `name`: keep `others` as what it may hold besides, and where the reader spelled no
+        value but the name may still hold one, hold that."""
+        for other in others:
+            self._may_also(name, other)
+        if name not in self.values and name in self.also:
+            first, *rest = self.also.pop(name)
+            self.values[name] = first
+            if rest:
+                self.also[name] = tuple(rest)
+
+    def other_fillings(self, text: str, fill: Callable[[str], str]) -> list[str]:
+        """`fill(text)` for each other value a name `text` uses may hold."""
+        out = []
+        for round_at, _ in enumerate(self.each_value([text])):
+            if round_at:
+                out.append(fill(text))
+        return out
+
+    def each_value(self, texts: Sequence[str]) -> Iterator[None]:
+        """Once with `values` as it is, and then once for each other value a name `texts` uses may hold, put in
+        `values` for that round: one name at a time."""
+        others = [(name, other) for name in self.also for other in self.also[name]
+                  if any(re.search(rf"\$\{{?{name}(?!\w)", text) for text in texts)]
+        yield
+        for name, other in others:
+            kept = self.values.get(name)
+            self.values[name] = other
+            try:
+                yield
+            finally:
+                if kept is None:
+                    self.values.pop(name, None)
+                else:
+                    self.values[name] = kept
+
+    def called(self, at: int, program: str) -> None:
+        """A call of a function of the line sets what its body set."""
+        made, also, gone = self._functions.get(program, ({}, {}, set()))
+        if not (made or gone) or self._apart(at, at):
+            return
+        conditional = self._conditional(at)
+        for name, value in made.items():
+            before = self.values.get(name)
+            self.values[name] = value
+            self.also.pop(name, None)
+            for other in (*also.get(name, ()), *([before] if conditional and before is not None else [])):
+                self._may_also(name, other)
+        for name in () if conditional else gone:
+            self.values.pop(name, None)
+            self.also.pop(name, None)
+
+    # --- the words written out ----------------------------------------------------------------------------------
+
+    def holds(self, word: str) -> bool:
+        """Whether `word` uses a variable whose value is held."""
+        return "$" in word and any((found[1] or found[3]) in self.values or (found[1] or found[3]) in self.arrays
+                                   for found in HELD_USE.finditer(word))
+
+    def variants(self, words: Sequence[str], keep: Sequence[int] = ()) -> list[list[str]]:
+        """`words` with the held values written out, once for each choice the held values leave, an array's `[@]`
+        standing alone as its elements. The words at `keep` are left as they are."""
+        used = [word for at, word in enumerate(words) if at not in keep and self.holds(word)]
+        if not used:
+            return [list(words)]
+        names = list(dict.fromkeys(name for word in used for found in HELD_USE.finditer(word)
+                                   if (name := found[1] or found[3]) in self.values))
+        choices = itertools.product(*([self.values[name], *self.also.get(name, ())] for name in names))
+        out = []
+        for choice in itertools.islice(choices, opened_loops.MOST_COMMANDS):
+            written = dict(zip(names, choice))
+            filled: list[str] = []
+            for at, word in enumerate(words):
+                if at in keep or "$" not in word:
+                    filled.append(word)
+                elif (whole := HELD_USE.fullmatch(word)) and whole[2] in ("@", "*") and whole[1] in self.arrays:
+                    filled += self.arrays[whole[1]]
+                else:
+                    filled.append(HELD_USE.sub(lambda found: self._used(found, written), word))
+            out.append(filled)
+        return out
+
+    def _used(self, found: re.Match, written: dict[str, str]) -> str:
+        name, place = found[1] or found[3], found[2]
+        if name in self.arrays:
+            elements = self.arrays[name]
+            if place in ("@", "*"):
+                return " ".join(elements)
+            at = int(place or 0)
+            return elements[at] if at < len(elements) else found[0]
+        return written.get(name, found[0]) if place is None else found[0]
+
+    def written_out(self, word: str) -> list[str]:
+        """What `word` may stand for, as far as the line spells it."""
+        return [each[0] for each in self.variants([word]) if len(each) == 1 and not NOT_SPELLED.search(each[0])]
+
+    # --- what a command reads that the line spells ----------------------------------------------------------------
+
+    def _printed(self, at: int) -> list[str]:
+        """The lines the command `at` writes out, when it is an `echo` or a `printf`."""
+        bare = _bare(self.commands[at][0])
+        if bare[:1] == ["done"]:
+            bare = bare[1:]             # `done < <(echo …)`: the words of the substitution stand on the `done`
+        return [line for each in self.variants(bare) for line in printed_lines(each)]
+
+    def input_of(self, at: int) -> list[str]:
+        """The lines the command `at` reads on its standard input, where the line spells them: from a here-string,
+        a heredoc, an `echo` or a `printf` piped or substituted into it, or into a loop or a group that holds it."""
+        holders = {at: [at]}
+        for start, end in self._loops.items():
+            if start <= at <= end:
+                holders[start] = [start, end]
+        for start, frames in self._opens.items():
+            for function, end in frames:
+                if not function and start <= at <= end:
+                    holders.setdefault(start, [start]).append(end)
+        for start in sorted(holders, reverse=True):      # the innermost first
+            if start > 0 and self.commands[start - 1][3] in PIPED_AFTER:
+                return self._printed(start - 1)
+            for each in dict.fromkeys(holders[start]):
+                _, redirects, here, _ = self.commands[each]
+                lines = [line for body in self._heredocs.get(each, []) for line in body.splitlines()]
+                lines += here.splitlines() if here is not None else []
+                lines += self._printed(each) if ("<", "<(") in redirects else []
+                if lines:
+                    return [filled for line in lines for filled in self.written_out(line)]
+        return []
+
+    def xargs_calls(self, at: int, before: Sequence[str], call: Sequence[str]) -> list[list[str]]:
+        """The calls `xargs` (among `before`, the words ahead of the program) makes of `call` with the words it
+        reads, where the line spells them."""
+        start = next((place for place, word in enumerate(before) if os.path.basename(word) == "xargs"), None)
+        lines = [] if start is None else self.input_of(at)
+        given = [word for line in lines for word in line.split()]
+        if not given:
+            return []
+        options = list(before[start + 1:])
+        for place, option in enumerate(options):
+            if option.startswith(XARGS_REPLACE):
+                attached = option[2:] if option[:2] in ("-I", "-J") else ""
+                after = options[place + 1] if option in ("-I", "-J") and place + 1 < len(options) else ""
+                mark = attached or after or "{}"
+                return [[word.replace(mark, line.strip()) for word in call]
+                        for line in lines[:opened_loops.MOST_WORDS]]
+        if any(option.startswith(XARGS_ROUNDS) for option in options):
+            return [[*call, word] for word in given[:opened_loops.MOST_WORDS]]
+        return [[*call, *given[:opened_loops.MOST_COMMANDS]]]
+
+    # --- reading a command ----------------------------------------------------------------------------------------
+
+    def read(self, at: int) -> None:
+        """Hold what the command `at` sets: an assignment on its own or after `export` and the like, an array, the
+        variable of a `for` loop, the names `read` takes; a name written another way is held no more. What `.`,
+        `source` and `eval` set is not read, so what was held before them is held after them."""
+        words, _, _, ended_by = self.commands[at]
+        bare = _bare(words)
+        ahead = sum(1 for _ in itertools.takewhile(ASSIGNMENT.fullmatch, bare))
+        if ahead < len(bare):
+            bare = bare[ahead:]     # what stands before a program (`IFS= read`) sets nothing for what follows
+        if not bare:
+            return
+        head = os.path.basename(bare[0])
+        if ended_by == "(" and bare[-1].endswith("=") and NAME.fullmatch(name := bare[-1].rstrip("+=")):
+            listed = self._literals.get(name)
+            self.writing(at, name)
+            self.values.pop(name, None)
+            if listed and not bare[-1].endswith("+="):
+                self.arrays[name] = [filled for word in listed.pop(0) for filled in self.written_out(word)]
+        elif head in LOOPS and len(bare) > 2 and bare[2] == "in":
+            items: list[str] = []
+            for word in bare[3:]:
+                if "$" not in word:
+                    items.append(word)
+                    continue
+                for each in self.variants([word]):
+                    # what a variable holds is cut at its blanks, as an unquoted use of it is
+                    items += [part for filled in each if not NOT_SPELLED.search(filled) for part in filled.split()]
+            self.hold(at, bare[1], items, maybe=False)
+        elif head == "read":
+            self._read_builtin(at, bare[1:])
+        elif head in ("unset", "printf", "mapfile", "readarray", "getopts", "let"):
+            for step in _builtin_steps(head, [Word(word) for word in bare[1:]], 0):
+                if step.kind == "set":
+                    self.hold(at, step.word.partition("=")[0], [], maybe=False)
+        else:
+            self._assigned(at, bare)
+
+    def _assigned(self, at: int, words: list[str]) -> None:
+        declares = words[0] in DECLARING
+        own = declares and words[0] not in ("export", "readonly") \
+            and not any(word.startswith("-") and "g" in word for word in words[1:])
+        operands = [word for word in words[declares:] if not (declares and word.startswith(("-", "+")))]
+        if not operands or not all(ASSIGNMENT.fullmatch(word) or (declares and NAME.fullmatch(word))
+                                   for word in operands):
+            return
+        for word in operands:
+            name, equals, value = word.partition("=")
+            added = name.endswith("+")
+            name = name.rstrip("+").partition("[")[0]
+            if equals:
+                self.hold(at, name, [] if added else self.written_out(value), own=own)
+            elif own:
+                self.hold(at, name, [], own=True)
+
+    def _read_builtin(self, at: int, arguments: list[str]) -> None:
+        names, _, _ = _options([Word(word) for word in arguments], READ_VALUED)
+        names = [str(name) for name in names if NAME.fullmatch(name)] or ["REPLY"]
+        lines = self.input_of(at)
+        for place, name in enumerate(names):
+            if len(names) == 1:
+                given = [line.strip() for line in lines]
+            else:
+                parts = [line.split(None, len(names) - 1) for line in lines]
+                given = [each[place] for each in parts if place < len(each)]
+            self.hold(at, name, [each for each in given if each], maybe=False)
