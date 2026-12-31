@@ -1017,8 +1017,8 @@ class _Look:
         parts = []
         if large := [path for path in sorted(judge.too_large)
                      if _new_to_tell(self.session, path, {"too-large"}, keep=True)]:
-            parts.append("too large to look at in the time of one look, so not known to be clean, and not looked at "
-                         "again until it changes:" + "".join(f"\n  {path}" for path in large[:area_after.SHOWN_FILES]))
+            parts.append(_paragraph("too large to look at in the time of one look, so not known to be clean, and "
+                                    "not looked at again until it changes:", [str(path) for path in large]))
         for folder in dict.fromkeys(Path("/") if folder in self.all_over else folder for folder in self.cut_folders):
             key = area_marks.AreaMark(CARRIED, str(folder), "", [(folder, True)], ())
             if not area_marks.cut_off_told(self.session, key):
