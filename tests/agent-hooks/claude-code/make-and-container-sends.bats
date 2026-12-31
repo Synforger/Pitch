@@ -599,3 +599,41 @@ inline_makefiles() {
     bash_in "${PERSONAL}" "cat clean.txt | docker build -"
     passed || { echo "refused: ${output}"; return 1; }
 }
+
+# readings <makefile> — how many recipes are read, as lines of their own, while the guard judges `make -f <makefile>`.
+readings() {
+    python3 - "${GUARD_ROOT}/agent-hooks/claude-code" "${PERSONAL}" "$1" <<'PY'
+import importlib.util, sys
+
+hooks, folder, makefile = sys.argv[1:]
+sys.path.insert(0, hooks)
+spec = importlib.util.spec_from_file_location("area_guard", hooks + "/area-guard.py")
+guard = importlib.util.module_from_spec(spec)
+sys.modules["area_guard"] = guard
+spec.loader.exec_module(guard)
+read, bypass = [], guard.bypass
+
+
+def counted(*words, **more):
+    read.append(1)
+    return bypass(*words, **more)
+
+
+guard.bypass = counted
+line = f"make -f {makefile} t1"
+refused = guard.made_or_contained_send(line, folder, [], 0, (line, folder), ())
+print(len(read), "refused" if refused else "passed")
+PY
+}
+
+@test "make: a recipe that calls its own makefile many times over is read once, and a send in it still stops" {
+    local at
+    for at in $(seq 1 16); do printf 't%s:\n\t$(MAKE) t%s\n' "${at}" "$((at % 16 + 1))"; done > "${PERSONAL}/self.mk"
+    run readings self.mk
+    [ "${status}" -eq 0 ] && [[ "${output}" =~ ^[1-4]\ passed$ ]] || { echo "read: ${output}"; return 1; }
+    mkdir -p "${PERSONAL}/sub"
+    printf 'push:\n\tgit push origin main\n' > "${PERSONAL}/sub/Makefile"
+    printf 'go:\n\t$(MAKE) -C sub push\n' >> "${PERSONAL}/self.mk"
+    bash_in "${PERSONAL}" "GUARD_X=1 make -f self.mk go"
+    denied "sends with" || { echo "not refused: ${output}"; return 1; }
+}

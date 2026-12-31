@@ -9237,6 +9237,26 @@ def container_send(words: tuple[str, ...], here: str, line: str) -> bool:
     return any(spells_call(text, leaves_the_image) for text in lines)
 
 
+#: What reading a recipe gave in this call of the hook, by the recipe, its folder and what it was read with: (the depth
+#: it was read at, the refusal or None).
+RECIPES_READ: dict[tuple, tuple[int, Refused | None]] = {}
+
+
+def recipe_refusal(script: str, here: str, areas, depth: int, outermost: tuple[str, str],
+                   given: tuple[str, ...], swapped: tuple[str, ...]) -> Refused | None:
+    """bypass on a recipe, read once for each recipe, folder and values: one that calls its own makefile again
+    (`$(MAKE) x`) would else be read once for each such call at every depth. A reading stands for a call no shallower
+    than its own, which would read no further into what the recipe calls; a shallower call reads again. While a recipe is
+    being read it answers None: what it holds is being looked at."""
+    key = (script, here, outermost, given, swapped)
+    if (kept := RECIPES_READ.get(key)) is not None and kept[0] <= depth:
+        return kept[1]
+    RECIPES_READ[key] = (depth, None)
+    reason = bypass(script, here, areas, depth, outermost, given, swapped)
+    RECIPES_READ[key] = (depth, reason)
+    return reason
+
+
 def made_or_contained_send(command: str, cwd: str, areas, depth: int, outermost: tuple[str, str],
                            given: tuple[str, ...], swapped: tuple[str, ...] = ()) -> Refused | None:
     """Why a `make` call, or a call that runs a command in a container, switches the guards off or around, or None. The
@@ -9251,7 +9271,7 @@ def made_or_contained_send(command: str, cwd: str, areas, depth: int, outermost:
             made = tuple(word.partition("=")[0] for word in words[1:]
                          if ASSIGNMENT.fullmatch(word) and send_program_variables.swaps(word.partition("=")[0]))
             for name, script in makefile_recipes.recipes_of(words, here, command):
-                if reason := bypass(script, here, areas, depth + 1, outermost, given, (*swapped, *made)):
+                if reason := recipe_refusal(script, here, areas, depth + 1, outermost, given, (*swapped, *made)):
                     return reason._replace(reason=f"{reason.reason}, in a recipe of {name}")
         elif container_send(words, here, spell_home(in_run_order(command))):
             return Refused(CONTAINER_SEND, operators=True)
