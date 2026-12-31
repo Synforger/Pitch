@@ -162,6 +162,20 @@ except BaseException as error:
     print(type(error).__name__)
 ' "${CLONE}/_common"
     [ "${output}" = "PartNotLoaded" ]
+    # nor past one that loads and lacks what is asked of it, as a part of another version does
+    run python3 -B -c '
+import sys
+sys.path.insert(0, sys.argv[1])
+from later import later_part
+part = later_part("cdpath")
+try:
+    part.no_such_name
+except Exception:
+    print("passed over")
+except BaseException as error:
+    print(type(error).__name__, hasattr(part, "__wrapped__"))
+' "${CLONE}/_common"
+    [ "${output}" = "PartNotLoaded False" ]
 }
 
 @test "fail-closed: a settings entry that names the hook itself refuses on a failure too" {

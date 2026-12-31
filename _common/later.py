@@ -47,7 +47,10 @@ class later_part(later):
     def __getattr__(self, attribute: str) -> Any:
         if attribute.startswith("__"):
             raise AttributeError(attribute)     # looking a name over (`__wrapped__`) loads nothing
-        return super().__getattr__(attribute)
+        try:
+            return super().__getattr__(attribute)
+        except AttributeError as error:     # a part of another version, met while the clone is being updated
+            raise PartNotLoaded(self._later_name, error) from error
 
     def __setattr__(self, attribute: str, value: Any) -> None:
         """A stand-in set from outside is set on the module itself, where its own functions look it up."""
