@@ -32,12 +32,15 @@ A file git has already at a remote (clean and pushed) is not this session's writ
 file of another user that this one may not write, in a folder it may not write either (a log of the system): no
 call of the session put it there. So are the record Claude Code keeps of a session (`~/.claude*/projects`) and its
 history of what was typed (`~/.claude*/history.jsonl`): the entry guard lets no call write one, and each grows as the
-sessions go on, so a look would read it whole again and again.
+sessions go on, so a look would read it whole again and again. So is the key it keeps for each session that runs
+(`~/.claude*/sessions/<process>.<digest>.key`), which another session told to remove it would take from the one it is of.
 Of a file the guard did not hand over by its own path (one below a folder it handed over is none), whose it is
 goes by when it changed and where the calls then running were: only in another session's call at that place, it is
 theirs and left out; in one of theirs there and in one of this session's, it cannot be told, so it is told with a
 word that says so and not listed; else it is looked at as this session's. A change that lies in no call of this
-session is told with a word that says who changed it cannot be told.
+session is told with a word that says who changed it cannot be told; where all that leads to the file is a temporary
+folder of the machine let write whole (code that makes a file there under a name of its own), it is not told: every
+session and every program writes there, and what this one took from there is looked at where it goes.
 
 A file is this session's to remove only where one of its calls made it: it was created during such a call, the
 path held no file before (as `expect` saw it, or a commit made earlier), and every change since lies in a call of
@@ -357,12 +360,13 @@ def _all_over(folders: set[Path]) -> set[Path]:
 
 
 def _no_call_wrote(path: Path, stat: os.stat_result) -> bool:
-    """Whether no call of the session can have put the file there: it is a record Claude Code keeps of a session, or its
-    history of what was typed, or it is another user's, and this one may write neither it nor the folder it is in. A
-    call has no `sudo`; in a folder it may write, it can have put such a file all the same (one a container wrote
-    through a mount, one moved there)."""
+    """Whether no call of the session can have put the file there: it is a record or the key Claude Code keeps of a
+    session, or its history of what was typed, or it is another user's, and this one may write neither it nor the
+    folder it is in. A call has no `sudo`; in a folder it may write, it can have put such a file all the same (one a
+    container wrote through a mount, one moved there)."""
     homes = {Path.home(), resolved(Path.home())}
-    if conversation_records.is_own_record(path, homes) or conversation_records.is_input_history(path, homes):
+    if conversation_records.is_own_record(path, homes) or conversation_records.is_input_history(path, homes) \
+            or conversation_records.is_session_key(path, homes):
         return True
     return stat.st_uid != os.geteuid() and not os.access(path, os.W_OK) and not os.access(path.parent, os.W_OK)
 
@@ -692,6 +696,9 @@ class _Look:
         # the folders the command line spells a path of, outside what the session may write
         self.spelled: list[tuple[Path, bool]] = []
         self.calls: _Calls | None = None
+        # the temporary folders of the machine, and the places that lead to a file which hold none of those whole
+        self.temporary: set[Path] = set()
+        self.narrower: list[Path] = []
         # (place, whether the guard handed it over) of the session's calls that may still be running
         self.running_on: list[tuple[Path, bool]] = []
         # the folders the command names, kept by `note`: the command itself is not there when the look is made
@@ -769,6 +776,9 @@ class _Look:
         areas = guard.load_areas()
         judge = _Judge(guard, areas, self._marks(guard, areas, set(noted["marks"]) | session_marks), self.session)
         judge.ended = self.until
+        self.temporary = {resolved(root) for root in (*guard.TEMPORARY_ROOTS, os.environ.get("TMPDIR") or "/tmp")}
+        led = {place for place, *_ in [*places, *self.broad, *self.spelled, *self.running_on]} | set(self.named)
+        self.narrower = [place for place in led if not any(holds(place, root) for root in self.temporary)]
         return judge, self._kept(judge), removed
 
     def _keep_rests(self) -> None:
@@ -1092,6 +1102,10 @@ class _Look:
         # what the guard itself keeps is no session's writing
         kept_by_guard = [resolved(guard_places.marks_folder()), resolved(guard_places.word_tables_folder())]
         for path, found in self.found.items():
+            own, ran = self.calls.in_own(found.moment), self.calls.ran(found.moment)
+            # asked before a file is put off: a file kept from an earlier look has passed it, by the places of that look
+            if not (own or ran or found.carried) and self._only_in_temporary(path):
+                continue
             if time.monotonic() >= self.deadline:
                 self.put_off.add(path)
                 continue
@@ -1101,8 +1115,6 @@ class _Look:
                    for root in judge.unreadable):
                 continue
             boundary = judge.boundary_of(path)
-            own = self.calls.in_own(found.moment)
-            ran = self.calls.ran(found.moment)
             # changed after the call looked at, by no call of this session: the look of whoever did takes it up
             if found.moment > self.until and not (found.handed or found.carried or own or self._made_then(path)):
                 continue
@@ -1121,6 +1133,11 @@ class _Look:
                 judge.untold.add(path)
             kept.append(path)
         return sorted(kept, key=lambda path: (self.found[path].named != path, -self.found[path].changed_ns))
+
+    def _only_in_temporary(self, path: Path) -> bool:
+        """Whether all that leads this look to the file is a temporary folder of the machine, whole."""
+        return any(holds(root, path) for root in self.temporary) \
+            and not any(holds(place, path) for place in self.narrower)
 
     def _told(self, judge: _Judge, findings: dict[Path, dict[str, list[int]]], left: set[Path]) -> list[str]:
         """The paragraphs for the files with something not told before of their content, those a call of the
