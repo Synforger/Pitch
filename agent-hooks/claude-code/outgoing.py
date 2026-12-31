@@ -653,6 +653,32 @@ def add_file(path: Path, send_scan: Path, texts: list[str], unreadable: list[tup
         unreadable.append((path, why_unread(path, unread)))
 
 
+def add_folder(folder: Path, send_scan: Path, texts: list[str]) -> None:
+    """Add to `texts` what can be read of the files under a folder that is sent, as far as the limits of one zip
+    reach (`bounded`): past one, what was read by then is still judged. A link to a folder inside is not followed."""
+    import time
+    limits = bounded()
+    until = time.monotonic() + limits.seconds
+    members = opened = said_bytes = 0
+    for parent, folders, names in os.walk(folder):
+        folders.sort(key=lambda name: (name == ".git", name))   # the history of a repository is read last
+        for name in sorted(names):
+            path = Path(parent, name)
+            if not os.path.isfile(path):    # a pipe or a socket is never opened
+                continue
+            members += 1
+            with contextlib.suppress(OSError):
+                opened += size if (size := path.stat().st_size) <= MAX_FILE else 0    # a larger one is not read
+            if members > limits.members or opened > limits.bytes or time.monotonic() > until:
+                return
+            if (text := file_text(path, send_scan)[0]) is None:
+                continue
+            length = len(text.encode("utf-8", "replace"))
+            if said_bytes + length <= limits.text:     # one too long leaves room for those after it
+                said_bytes += length
+                texts.append(text)
+
+
 def why_unread(path: Path, unread: list[Unread]) -> str:
     """What a refusal says of `unread`: the reason alone for the file itself (a zip as a whole
     comes first), else the first files in it by name, and how many more there are."""
@@ -1642,7 +1668,10 @@ def paths_payload(paths: list[Path], send_scan: Path) -> tuple[str, list[tuple[P
             unreadable.append((path, "a path that cannot be read"))
             continue
         if found == path_checks.FOLDER:
+            # it stays unread, since what a copy takes of it is not told here; its files are read besides, so that
+            # what they hold is judged as when each is named
             unreadable.append((path, "a folder"))
+            add_folder(path, send_scan, texts)
         elif found == path_checks.FILE:
             add_file(path, send_scan, texts, unreadable)
     if not texts and not unreadable:

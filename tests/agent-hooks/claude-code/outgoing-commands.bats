@@ -4,6 +4,7 @@
 
 load ../../_internal/helpers
 load ../../_internal/transcript
+load ../../_internal/secret-keys
 load _internal/outgoing
 
 # --- a network command ------------------------------------------------------------------
@@ -110,6 +111,24 @@ EOF"; do
     bash_call "rsync -av site/ files.example.com:/srv/site/"
     denied
     [[ "${output}" == *"(a folder)"* ]]
+}
+
+@test "outgoing: a key in a folder a copy takes is found by a session that read nothing; a folder with none goes" {
+    local c
+    mk_key
+    mkdir -p "${H}/repos/tool/out/sub" "${H}/repos/tool/site"
+    printf 'page\n' > "${H}/repos/tool/site/index.html"
+    printf 'bytes\0more\n' > "${H}/repos/tool/site/app.bin"
+    printf '%s\n' "${FAKE_KEY}" > "${H}/repos/tool/out/sub/token"
+    for c in "rsync -a out/ files.example.com:/srv/" "rsync -a out files.example.com:/srv/" \
+             "scp -r out files.example.com:in/" "scp -pr site out files.example.com:in/"; do
+        bash_call "${c}"
+        stopped_for_key || { echo "passed: ${c}: ${output}"; return 1; }
+    done
+    for c in "rsync -a site/ files.example.com:/srv/" "scp -r site files.example.com:in/"; do
+        bash_call "${c}"
+        passed || { echo "refused: ${c}: ${output}"; return 1; }
+    done
 }
 
 @test "outgoing: ssh and nc scan what they send on standard input and the remote command" {
