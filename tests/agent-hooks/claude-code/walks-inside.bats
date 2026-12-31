@@ -214,3 +214,39 @@ cat \$x" "local x=${pick}; python3 run.py \$x" "x=${pick}; ./echo \$x" "x=${pick
     from "${H}/data/plain" passed ". ./env.sh; d=base; cat \"\$d/../note.md\"" \
         "d=base; . ./env.sh; grep -r x \"\$d/..\""
 }
+
+# marks_after <marked|unmarked> <command>... -- each command, in a session of its own, marks the held area or not.
+marks_after() {
+    local want="$1" command at=0 wrong=0 got
+    shift
+    for command in "$@"; do
+        at=$((at + 1))
+        bash_in "${H}/out" "${command}" "${want}${at}"
+        got=unmarked
+        [ "$(jq -r '.areas | index("held")' "${AREA_GUARD_STATE}/${want}${at}.json" 2>/dev/null || echo null)" = null ] || got=marked
+        [ "${got}" = "${want}" ] || { echo "not ${want}: ${command}: ${output}"; wrong=1; }
+    done
+    [ "${wrong}" -eq 0 ]
+}
+
+@test "walks inside: a value the line holds marks the read in the code a shell or Python is handed" {
+    beside_an_area
+    unset GUARD_WORK_FOLDER      # a session with no folder of its own reads the area, and is marked with it
+    local data="${H}/data" tail="held/memo.md"
+    marks_after marked "export D=${data}; bash -c 'cat \$D/${tail}'" "D=${data} bash -c 'cat \$D/${tail}'" \
+        "D=${data}; bash -c \"cat \$D/${tail}\"" "D=${data}; eval 'cat \$D/${tail}'" \
+        "$(printf "export D=%s; bash <<'X'\ncat \$D/%s\nX" "${data}" "${tail}")" \
+        "D=${data}; python3 -c \"print(open('\$D/${tail}').read())\"" \
+        "export D=${data}; python3 -c \"import os; print(open(os.environ['D'] + '/${tail}').read())\"" \
+        "D=${data} python3 -c \"import os; print(open(os.getenv('D') + '/${tail}').read())\"" \
+        "export D=${data}; python3 -c \"import os; from pathlib import Path; print((Path(os.environ.get('D')) / '${tail}').read_text())\"" \
+        "$(printf "export D=%s; python3 - <<'PY'\nimport os\nd = os.environ['D']\nprint(open(f'{d}/%s').read())\nPY" "${data}" "${tail}")"
+    marks_after unmarked "D=${data}; echo 'cat \$D/${tail}'" "D=${data}; unset D; bash -c 'cat \$D/${tail}'" \
+        "D=${data}; D=${H}/out; bash -c 'cat \$D/${tail}'" "export D=${data}; bash -c 'cat \$E/${tail}'" \
+        "export D=${data}; python3 -c \"import os; print(os.environ['E'] + '/${tail}')\"" \
+        "export D=${data}; python3 -c \"print('${tail}')\"" \
+        "export D=${data}; python3 -c \"import os; print(os.environ['HOME'] + '/out')\"" \
+        "$(printf "D=%s; cat <<'X' > note.md\n\$D/%s\nX" "${data}" "${tail}")" \
+        "D=${data}; git commit -m 'read \$D/${tail} later'" \
+        "export D=${data}/plain; python3 -c \"import os; print(os.environ['D'] + '/x')\""
+}

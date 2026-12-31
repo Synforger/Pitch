@@ -181,13 +181,14 @@ import new_repositories  # noqa: E402
 import path_checks  # noqa: E402
 from calls import Call  # noqa: E402
 from calls.function_calls import defined_names, with_calls_filled  # noqa: E402
-from calls.shell_assignments import HeldValues  # noqa: E402
+from calls.shell_assignments import HELD_USE, HeldValues  # noqa: E402
 from programs import registry  # noqa: E402
 import push_options  # noqa: E402
 import records  # noqa: E402
 import refusal_hints  # noqa: E402
 import remote_runs  # noqa: E402
 import line_links  # noqa: E402
+import environment_paths  # noqa: E402
 import relative_links  # noqa: E402
 import search_call  # noqa: E402
 from path_forms import holds, holds_as_written, holds_below, line_holds, resolved  # noqa: E402
@@ -1825,7 +1826,11 @@ def said(command: str, cwd: str, depth: int = 0) -> Iterator[Said]:
     A sentence that mentions a path -- a message, a line of a note being written, a replacement
     string -- is one stretch that does not begin with the path, so the path in it names nothing
     (standing). A command line written as one string inside other code (`os.system("cat <path>")`)
-    is such a sentence too, and is not read."""
+    is such a sentence too, and is not read.
+
+    Code handed to a shell or an interpreter is read once more with the values the line holds written
+    out, and Python code also for the paths it composes from a value of the environment the line holds
+    (environment_paths)."""
     line, fed = split_heredocs(spell_home(command))
     standing = Standing(cwd, line=line)
 
@@ -1839,6 +1844,16 @@ def said(command: str, cwd: str, depth: int = 0) -> Iterator[Said]:
                         for stretch, whole in literals(text, globs=True))
         else:
             yield from (Said(each, here, FED_LINE) for each in text.splitlines())
+
+    def given(tool: str, text: str, here: str, environment: dict[str, list[str]]) -> Iterator[Said]:
+        """`handed`, and what the program makes of `text` with the values the line holds."""
+        yield from handed(tool, text, here)
+        if SHELL_CODE.fullmatch(tool) or code_options.hands_code(tool) \
+                or tool in registry.names_with_any(("code", "code_file"), in_this_shell=True):
+            for filled in with_held_written(text, environment):
+                yield from handed(tool, filled, here)
+            if tool.startswith("python"):
+                yield from (Said(path, here, WORD) for path in environment_paths.composed(text, environment))
 
     try:
         commands = list(stepped_commands(line))
@@ -1869,6 +1884,7 @@ def said(command: str, cwd: str, depth: int = 0) -> Iterator[Said]:
                                       for entry in registry.entries(tool, "reads"))
         moved = {first + place: folder for place, folder in packed_from(tool, rest[1:], here, line)}
         stands = standing.of_call(words)
+        environment = held_for(held, words[:first - 1])
         # the words that use a value the line holds, once more as what they stand for
         for shown in held.variants(words, keep=list(handed_at)):
             yield from (Said(each, stood, WORD) for word in shown if word not in words
@@ -1876,7 +1892,7 @@ def said(command: str, cwd: str, depth: int = 0) -> Iterator[Said]:
         for at, word in enumerate(words):
             if at in handed_at and not handed_at[at].attached:      # the code after `-c` / `-e`: read as what it is
                 for stood in stands:
-                    yield from handed(tool, word, stood)
+                    yield from given(tool, word, stood, environment)
             else:
                 pattern = word.split("=", 1)[0] in matched or (at > 0 and words[at - 1] in matched)
                 kind = None if pattern or at >= labels or (tiers and at >= first) else WORD
@@ -1886,17 +1902,21 @@ def said(command: str, cwd: str, depth: int = 0) -> Iterator[Said]:
                     yield from said(m.group(1) or m.group(2) or "", here, depth + 1)
                 if at in handed_at:             # code joined to its option (`-c'print(1)'`) is read as the word too
                     for stood in stands:
-                        yield from handed(tool, handed_at[at].text, stood)
+                        yield from given(tool, handed_at[at].text, stood, environment)
         for code in [*lines, *map(shlex.join, nested)] if depth < NESTED else []:
-            yield from said(code, here, depth + 1)
+            for each in [code, *with_held_written(code, environment)]:
+                yield from said(each, here, depth + 1)
+        # `eval` runs its words, joined, in this shell, which holds every value
+        for each in with_held_written(" ".join(rest[1:]), environment) if tool == "eval" and depth < NESTED else []:
+            yield from said(each, here, depth + 1)
         if here_string is not None:
             for stood in stands:
-                yield from handed(tool, here_string, stood)
+                yield from given(tool, here_string, stood, environment)
         for operator, _ in redirects:
             if operator in ("<<", "<<-") and waiting:
                 body = waiting.pop(0)
                 for stood in stands:
-                    yield from handed(*body, stood)
+                    yield from given(*body, stood, environment)
         if rest:
             standing.move(tool, rest[1:])
         held.read(index)
@@ -1924,6 +1944,30 @@ def mentioned_paths(command: str, areas, cwd: str) -> list[Path]:
     relative name from the folder the command stands in, through a shortcut symlink whose target is
     inside an area, or by a glob that matches one (`ls ~/or*` names ~/org)."""
     return [path for path in named_paths(command, cwd) if area_of(path, areas)]
+
+
+def held_for(held: HeldValues, ahead: list[str]) -> dict[str, list[str]]:
+    """What each name may hold for the program a command starts: what the line held before the command, and what
+    stands ahead of the program (`D=/a python3 x.py`)."""
+    environment = {name: [value, *held.also.get(name, ())] for name, value in held.values.items()}
+    for word in ahead:
+        name, equals, value = word.partition("=")
+        if equals and ASSIGNMENT.fullmatch(word) and (values := held.written_out(value)):
+            environment[name] = values
+    return environment
+
+
+def with_held_written(code: str, environment: dict[str, list[str]]) -> list[str]:
+    """`code`, handed to a program that runs it, once for each choice of what `environment` holds, with the
+    names it uses as `$NAME` written out; none where it uses none of them."""
+    uses = [found for found in HELD_USE.finditer(code) if (found[1] or found[3]) in environment and not found[2]]
+    if not uses:
+        return []
+    names = {found[1] or found[3] for found in uses}
+    choices = max(len(environment[name]) for name in names)
+    return [HELD_USE.sub(lambda found: found[0] if found[2] or (found[1] or found[3]) not in names else
+                         environment[found[1] or found[3]][min(at, len(environment[found[1] or found[3]]) - 1)], code)
+            for at in range(choices)]
 
 
 @functools.lru_cache(maxsize=None)
