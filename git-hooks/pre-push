@@ -48,6 +48,9 @@ fi
 # A push sends the objects as they are, so every check below reads them as they are: `git replace` only
 # changes what git shows.
 export GIT_NO_REPLACE_OBJECTS=1
+# One name for this push: a check on trial (_common/trials.py) keeps one line of record for it, however
+# many times it is judged.
+export GUARD_PUSH_ID="$$.${RANDOM}.${RANDOM}"
 
 # A push to a repository whose `repo:` line in destinations.txt says `order` must not rewrite a default branch.
 # area-guard.py holds the forces and deletions written on the command line; this

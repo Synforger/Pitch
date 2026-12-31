@@ -15,6 +15,9 @@ setup() {
     ASSETS="${CLIENT}/repos/assets"
     mkdir -p "${CLIENT}/received" "${GUARD_CONFIG_DIR}"
     printf 'client %s\n' "${CLIENT}" > "${GUARD_CONFIG_DIR}/areas.txt"
+    export AREA_GUARD_STATE="${BATS_TEST_TMPDIR}/state/marks"
+    RECORDS="${BATS_TEST_TMPDIR}/state/trials/same-files.jsonl"
+    trials_say 'same-files stop'
     printf '# notes\n%s of the sample\n' "${SENTENCE}" > "${CLIENT}/received/notes.md"
     mk_png "${BATS_TEST_TMPDIR}/logo.png" 1
     private_repo
@@ -22,6 +25,11 @@ setup() {
     seed_visibility synforger/fixture-repo public
     mk_repo synforger
     git update-ref refs/remotes/origin/develop HEAD
+}
+
+# trials_say <line>... — the machine's setting of the checks on trial.
+trials_say() {
+    printf '%s\n' "$@" > "${GUARD_CONFIG_DIR}/trials.txt"
 }
 
 # mk_png <path> <shade> — a small one-colour PNG; another shade, other bytes.
@@ -233,4 +241,105 @@ passes() {
     [ "$status" -eq 1 ]
     [[ "$output" == *"same_files: could not compare (CalledProcessError"* ]]
     [[ "$output" != *"${CLIENT}"* ]]
+}
+
+# --- on trial: trials.txt says whether this machine stops or only records ------
+
+ONLY_RECORDS="same_files: this machine only records this check (trials.txt): the push goes on"
+
+# recorded <jq filter> — one line of record, and the filter holds of it.
+recorded() {
+    [ "$(grep -c . "${RECORDS}")" -eq 1 ]
+    jq -e "$1" "${RECORDS}" > /dev/null
+}
+
+# nothing_of_the_private_side — neither the screen nor the record names the area, its repository or a path of it.
+nothing_of_the_private_side() {
+    local word
+    for word in "${CLIENT}" work/clients acme assets received; do
+        [[ "$output" != *"${word}"* ]]
+        [ "$(grep -cF -- "${word}" "${RECORDS}")" -eq 0 ]
+    done
+}
+
+# records_only — the push went, said the file and that this machine only records, and left one line.
+records_only() {
+    passes
+    [[ "$output" == *"    site/logo.png"* ]]
+    [[ "$output" == *"${ONLY_RECORDS}"* ]]
+    recorded '.answer == "stop" and .hits == 1 and .paths == ["site/logo.png"] and .error == null and .seconds >= 0'
+    nothing_of_the_private_side
+}
+
+@test "same files on trial: set to stop, the push is refused and leaves its line" {
+    send "${BATS_TEST_TMPDIR}/logo.png" site/logo.png
+    push
+    refused site/logo.png
+    [[ "$output" != *"${ONLY_RECORDS}"* ]]
+    recorded '.answer == "stop" and .hits == 1 and .paths == ["site/logo.png"]'
+    nothing_of_the_private_side
+}
+
+@test "same files on trial: set to record, the push goes and leaves its line" {
+    trials_say '# a machine that has not counted yet' '' 'same-files record'
+    send "${BATS_TEST_TMPDIR}/logo.png" site/logo.png
+    push
+    records_only
+}
+
+@test "same files on trial: with no line for the check, and with no file, it records only" {
+    trials_say '# nothing set'
+    send "${BATS_TEST_TMPDIR}/logo.png" site/logo.png
+    push
+    records_only
+    rm "${GUARD_CONFIG_DIR}/trials.txt" "${RECORDS}"
+    push
+    records_only
+}
+
+@test "same files on trial: a setting that cannot be taken as written stops the push, and says why in one line" {
+    trials_say 'same-files record' 'secret-scan record'
+    send "${BATS_TEST_TMPDIR}/logo.png" site/logo.png
+    push
+    refused site/logo.png
+    [ "$(grep -c "trials.txt: line 2 names no check on trial, so every check on trial stops" <<< "$output")" -eq 1 ]
+    [[ "$output" != *"secret-scan"* ]]
+}
+
+@test "same files on trial: a push that cannot be compared is refused when set to stop, and goes when recording" {
+    send "${BATS_TEST_TMPDIR}/logo.png" logo.png
+    rm "${ASSETS}/.git/HEAD"
+    push
+    [ "$status" -eq 1 ]
+    [[ "$output" == *"same_files: could not compare (CalledProcessError"*"the push is refused"* ]]
+    recorded '.answer == "unknown" and .hits == 0 and .error == "CalledProcessError"'
+    rm "${RECORDS}"
+    trials_say 'same-files record'
+    push
+    passes
+    [[ "$output" == *"same_files: could not compare (CalledProcessError"*"the push goes on"* ]]
+    recorded '.answer == "unknown" and .error == "CalledProcessError"'
+    nothing_of_the_private_side
+}
+
+@test "same files on trial: a push judged over all refs and again ref by ref leaves one line" {
+    send "${BATS_TEST_TMPDIR}/logo.png" logo.png
+    head="$(git rev-parse HEAD)"
+    run_pre_push_to "${SYNFORGER_URL}" "refs/heads/feature ${head} refs/heads/feature ${ZERO}" \
+        "refs/heads/other ${head} refs/heads/other ${ZERO}"
+    refused logo.png
+    recorded '.answer == "stop" and .hits == 1 and .paths == ["logo.png"]'
+}
+
+@test "same files on trial: a record that cannot be written stops nothing" {
+    trials_say 'same-files record'
+    mkdir -p "${BATS_TEST_TMPDIR}/state"
+    : > "${BATS_TEST_TMPDIR}/state/trials"
+    send "${BATS_TEST_TMPDIR}/logo.png" logo.png
+    push
+    passes
+    [[ "$output" == *"same_files: the trial's record could not be written ("* ]]
+    trials_say 'same-files stop'
+    push
+    refused logo.png
 }

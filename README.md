@@ -163,7 +163,7 @@ for a place: `python3 _common/guard_places.py marks`).
 |---|---|
 | `~/.config/guard/areas.txt`, `areas/`, `ignore.txt`, `patterns/` | `<root>/config/guard/boundaries/` (same names) |
 | `~/.config/guard/background.txt` | `<root>/config/guard/boundaries/public.txt` |
-| `~/.config/guard/agent-writes.txt`, `agent-off`, `guard-owners.txt`, `handoff.txt`, `work-folders.txt`, `closed.txt`, `no-put.txt`, `intake.txt`, `hand-writes.txt`, `trusted-scripts.txt`, `hook-repos.txt` | `<root>/config/guard/entry/` |
+| `~/.config/guard/agent-writes.txt`, `agent-off`, `guard-owners.txt`, `handoff.txt`, `work-folders.txt`, `closed.txt`, `no-put.txt`, `intake.txt`, `hand-writes.txt`, `trusted-scripts.txt`, `hook-repos.txt`, `trials.txt` | `<root>/config/guard/entry/` |
 | `~/.config/guard/allow.txt`, `destinations.txt`, `routes.txt`, `orders.txt`, `public-names.txt` | `<root>/config/guard/exit/` |
 | `~/.config/anon-words/` (the word lists) | `<root>/config/guard/exit/words/` |
 | `~/.config/guard-dispatcher/weekly-audit.conf`, `known/` | `<root>/config/guard/audit/` |
@@ -171,6 +171,7 @@ for a place: `python3 _common/guard_places.py marks`).
 | `~/.cache/area-guard/relayed/` (the prints of text each area's sessions relayed, inside the marks) | `<root>/state/guard/marks/relayed/` |
 | `~/.cache/area-guard/text-reads/` (what was read of the files a Python call imports, inside the marks) | `<root>/state/guard/marks/text-reads/` |
 | `~/.cache/word-tables/` (which words may go where, beside the marks) | `<root>/state/guard/word-tables/` |
+| `~/.cache/trials/` (what each check on trial answered, beside the marks) | `<root>/state/guard/trials/` |
 | `~/.local/state/guard-dispatcher/` (the audit's logs) | `<root>/state/guard/audit/` |
 | `~/.cache/guard-corpus/` (the tables of the areas' text) | `<root>/cache/guard/corpus/` |
 
@@ -359,6 +360,8 @@ documents themselves. Everything it reads is configured on this machine only:
 ~/.config/guard/hand-writes.txt         one line, `stop` or `tell`: whether a write on this
                                         machine is refused before the call or looked at after it
                                         (see *Writes on this machine*)
+~/.config/guard/trials.txt              `<check> stop` or `<check> record` per line: what this
+                                        machine does with a check on trial (see *A check on trial*)
 ~/.config/guard/trusted-scripts.txt     <sha256> <file name> per line, a `#` after a blank starts a
                                         reason: the scripts of an agent's tools the settings guard and
                                         the guard of a session's start do not read, as the text the
@@ -424,6 +427,40 @@ A comparison that cannot be made (git fails or takes over 60 s) refuses the push
 no object store and on no list is not found: an image outside any repository, or one a repository
 does not track, and a tracked file changed and not yet staged. `GUARD_CORPUS_SKIP=1` skips this
 with the text scan.
+
+##### A check on trial
+
+A new check can refuse pushes nobody expected, so this one starts on trial: what it says above about
+stopping a push holds only on a machine whose `trials.txt`, among the guard's entry settings, says
+
+```
+# trials.txt
+same-files stop
+```
+
+With `same-files record`, or no line for it, or no file, the push goes on. It says in one line that
+this machine only records the check, after the pushed paths it found or the kind of the error that
+kept it from comparing. Blank lines and lines that start with `#` count for none. A file that cannot
+be read, names a check that is not on trial, says another word or names a check twice makes every
+check on trial stop, and the push says so in one line; `doctor.sh` says the same.
+
+Either way each push leaves one line in `<root>/state/guard/trials/same-files.jsonl` (*Places*
+says where it is without a root): when, `stop`, `pass` or `unknown` (it could not be compared), how many pushed files were
+found, up to 20 of their pushed paths, the seconds it took and the kind of the error. No content, and
+no path, repository or area of the private side. Lines older than 30 days are dropped, and a record
+that cannot be written is said and stops nothing.
+
+`scripts/trials.sh` prints one line for each check on trial and exits 1 once one has recorded only for
+more than 3 days (2 when a record cannot be read):
+
+```
+trials: same-files records only, for 4 day(s): 3 of 41 pushes would have stopped, 1 not compared, median 0.3 s, longest 2.1 s
+```
+
+The checks on trial are listed in `_common/trials.py` (`ON_TRIAL`); a check that is not listed there
+always stops, whatever `trials.txt` says. **To end a trial, take the check's line out of `ON_TRIAL`**:
+it then stops on every machine, with no setting. Take its line out of each machine's `trials.txt` too,
+which would otherwise name a check that is not on trial.
 
 #### A boundary declared in a tier
 
@@ -4514,7 +4551,8 @@ scanners/           the judgement the entry points call, one folder per role:
 _common/            guard_places.py: where every setting, mark and cache sits
                     (read by the hooks, the scanners and the scripts);
                     guard_registration.py: whether a Claude Code settings file
-                    registers the guard's entry hook (read by doctor.sh and the entry guard)
+                    registers the guard's entry hook (read by doctor.sh and the entry guard);
+                    trials.py: the checks on trial, what a machine says of them and their record
 configs/            anon-words.example.txt, the format of a word list
 skills/             the plugin's skills (guard-settings), listed by
                     .claude-plugin/ (plugin.json and marketplace.json)
@@ -4524,7 +4562,8 @@ scripts/            setting up and checking a machine: bootstrap-machine.sh,
                     (whether a checkout's entry guard still judges calls),
                     hook-verdicts.sh and new-stops.sh (what a change of the
                     entry guard would stop), guard-alive.sh and record-copies.sh
-                    (noticing a cut guard, keeping the records recoverable)
+                    (noticing a cut guard, keeping the records recoverable), trials.sh (what
+                    each check on trial would have stopped)
 tests/              bats suite, the same tree as the parts it tests
   _internal/        helpers.bash, the fixtures every test loads
 docs/               documents for contributors: internals/verification.md

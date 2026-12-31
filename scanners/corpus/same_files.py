@@ -19,14 +19,19 @@ corpus-scan.py reads as no one's document (a license text, a lockfile); a blob a
 repository or folder of background.txt holds; a text whose every line is public or allowed;
 and a private copy in an ignored or vendored folder.
 
+The check is on trial (trials.py): unless the machine's trials.txt says `same-files stop`, it only
+records what it would have stopped, and lets the push go.
+
 The entry, the judgement and the reads are all here: together they are one check. corpus-scan.py,
 asked for the areas and the public text, has a name no import takes, so it is loaded from its path.
 
     same_files.py --range <revspec> [--dest <url>]
-        (GUARD_DEST_KNOWN and GUARD_DEST_KIN as dest-known.py writes them)
+        (GUARD_DEST_KNOWN and GUARD_DEST_KIN as dest-known.py writes them; GUARD_PUSH_ID as pre-push
+        names the push, so that judging it twice leaves one line of record)
 
-Exit: 0 nothing found, 1 the private side holds a pushed file, 2 it could not be compared. What
-is printed names the pushed paths alone: no path, repository or area of the private side.
+Exit: 0 nothing found, 1 the private side holds a pushed file, 2 it could not be compared; where
+the check records only, 0 in all three. What is printed names the pushed paths alone: no path,
+repository or area of the private side.
 """
 
 from __future__ import annotations
@@ -40,10 +45,16 @@ import json
 import os
 import subprocess
 import sys
+import time
 from array import array
 from pathlib import Path
 from types import ModuleType
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "_common"))
+import trials  # noqa: E402
+
+TRIAL = "same-files"
+RECORDS_ONLY = "this machine only records this check (trials.txt): the push goes on"
 CORPUS = Path(__file__).resolve().with_name("corpus-scan.py")
 GIT_TIMEOUT_S = 60
 # The modes of a tree entry that are no file: a link (its blob is a path) and a submodule.
@@ -378,31 +389,64 @@ def same_paths(revs: list[str], dest: str) -> list[str]:
     return sorted({path for oid in still_private(corpus, areas, found, algorithm) for path in files[oid]})
 
 
+def could_not_compare(error: BaseException) -> str:
+    where = error.__traceback__
+    while where.tb_next:
+        where = where.tb_next
+    # The kind and the place alone: an error's own words can name a folder of the private side.
+    return (f"same_files: could not compare ({type(error).__name__} in {where.tb_frame.f_code.co_name}() "
+            f"at line {where.tb_lineno})")
+
+
+def keep_record(paths: list[str], seconds: float, failure: BaseException | None) -> None:
+    """One line of the trial's record. A record that cannot be written is said, and stops nothing."""
+    answer = trials.UNKNOWN if failure else trials.STOPPED if paths else trials.PASSED
+    try:
+        trials.add_record(TRIAL, answer=answer, paths=paths, seconds=seconds,
+                          error=type(failure).__name__ if failure else None,
+                          push=os.environ.get("GUARD_PUSH_ID", ""))
+    except Exception as error:
+        print(f"same_files: the trial's record could not be written ({type(error).__name__})", file=sys.stderr)
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     parser.add_argument("--range", dest="span", required=True)
     parser.add_argument("--dest", default="", help="the remote URL (or owner/repo) pushed to")
     args = parser.parse_args(argv)
-    # What corpus-scan.py says on the way can name a folder or an area; its own run of this push has
-    # said what is to be said.
-    with contextlib.redirect_stderr(io.StringIO()):
-        paths = same_paths(args.span.split(), args.dest)
+    mode, broken = trials.load_mode(TRIAL)
+    if broken:
+        print(f"same_files: {broken}", file=sys.stderr)
+    paths: list[str] = []
+    failure = None
+    started = time.monotonic()
+    try:
+        # What corpus-scan.py says on the way can name a folder or an area; its own run of this push
+        # has said what is to be said.
+        with contextlib.redirect_stderr(io.StringIO()):
+            paths = same_paths(args.span.split(), args.dest)
+    except (Exception, SystemExit) as error:   # corpus-scan.py exits on a setting it cannot take
+        failure = error
+    keep_record(paths, time.monotonic() - started, failure)
+    if failure:
+        if mode != trials.RECORD:
+            raise failure
+        print(f"{could_not_compare(failure)}: {RECORDS_ONLY}", file=sys.stderr)
+        return 0
     if not paths:
         return 0
     print("same_files: a file on the private side has the same content as:", file=sys.stderr)
     for path in paths:
         print(f"    {path}", file=sys.stderr)
-    return 1
+    if mode != trials.RECORD:
+        return 1
+    print(f"same_files: {RECORDS_ONLY}", file=sys.stderr)
+    return 0
 
 
 if __name__ == "__main__":
     try:
         sys.exit(main())
     except Exception as error:   # nothing was compared: never read as clean
-        where = error.__traceback__
-        while where.tb_next:
-            where = where.tb_next
-        # The kind and the place alone: an error's own words can name a folder of the private side.
-        print(f"same_files: could not compare ({type(error).__name__} in {where.tb_frame.f_code.co_name}() "
-              f"at line {where.tb_lineno}): the push is refused", file=sys.stderr)
+        print(f"{could_not_compare(error)}: the push is refused", file=sys.stderr)
         sys.exit(2)
