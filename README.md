@@ -3612,6 +3612,9 @@ code it runs does, are looked at last, for the time of the broad folders (`GUARD
 A file of another user that this user may not write, in a folder it may not write either (a log of the system), is
 not looked at: no call of the session, which has no `sudo`, put it there. In a folder this user may write, such a file
 is looked at as any other, since a call can have put it there (a container through a mount, a `mv`).
+Nor is the record Claude Code keeps of a session or its subagents (`~/.claude*/projects/<folder>/<session id>.jsonl`):
+the entry guard lets no call write one, and it grows with every step, so each look would read it whole again. What lies
+beside the records is looked at.
 A folder too large to be walked in the time (2 s for the places the guard named, 1 s for the broad ones) is walked from
 where a file of the call most likely lies: first the folders below it that the command names by their whole path, then,
 of all the folders still to be read, the one something was put in or taken from last. Where the walk was cut off, it
