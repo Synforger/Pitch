@@ -103,6 +103,9 @@ if log := os.environ.get("WRITES_LOG"):
 class Judge:
     unchecked, unread, inside = set(), set(), set()
 
+    def _shared(self):     # one look of its own: no other sheet's answers
+        return None
+
 
 table, folder, check, files = sys.argv[2], sys.argv[3], sys.argv[4], [Path(name) for name in sys.argv[5:]]
 found, judge, deadline = {}, Judge(), time.monotonic() + 30

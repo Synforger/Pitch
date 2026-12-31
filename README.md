@@ -3129,7 +3129,11 @@ session read (`scanners/destinations/send-scan.py`, which any other entry point 
   `-e`) is read like one standing alone.
   Other network commands are read the same way: `scp` / `rsync` (the local
   files copied to a remote host, a host in brackets (`[host]:path`) read as the host; a folder
-  counts as a file that cannot be scanned), `ssh` / `nc` (the remote command and standard input), `mail` /
+  counts as a file that cannot be scanned, and the files under it are read besides, as far as the limits of a zip
+  reach, so that a key in one stops the send, those behind a link to a folder where the copy takes what the link leads to
+  (`scp -r`, `rsync -L` and its kind, and in a copy to a bucket or a remote `aws s3 cp --recursive` / `sync` unless
+  `--no-follow-symlinks`, and `rclone -L`); what an `rsync` leaves out by an `--exclude` or `--exclude-from` written
+  out, a name or a `*`, is not read, unless another rule or a variable may send it after all), `ssh` / `nc` (the remote command and standard input), `mail` /
   `mailx` / `sendmail` (subject, body and attachments, named `mail:<domain>`),
   HTTPie (`http` / `https` / `xh`: request items and uploaded files),
   `websocat` / `wscat` (standard input and the message given to send),
@@ -3670,6 +3674,13 @@ A file changed after its call ended, by no call of the session, and not made dur
 whoever changed it. A sheet whose looker died is looked at again, and after the
 second time the session is told it was not looked at. Where no sheet can be kept or no worker started, and with
 `GUARD_LOOK_IN_FRONT` set (which only makes the call wait), the call makes the look itself.
+
+Where several sheets of one session wait, a look takes what was found in a file by a check that began after its call
+had ended, under the same variables, while what the file held then is still at its start (a log that only grew): the
+check of an earlier sheet,
+or, where the later sheets go to places the first does not, one run of each check over the files of all of them
+(`GUARD_LOOK_AHEAD_S`, 5 s). A file written over or replaced since is checked again, as is one no run reached, and
+each sheet is told of its own files as it would be by itself.
 
 **Bounded.** The hook after a call answers within about a second of its start, whatever stage it is at
 (`GUARD_FRONT_LIMIT_S`): it does its work in a process of its own, and what is not done by then goes on there, with a
@@ -4889,7 +4900,8 @@ A conversation still being written is judged again, whole, once it holds a new c
 other files the guard looks at (a script that a script runs), the tables of private documents, the programs the guard calls and `PATH`: after a change of one of those, remove
 the folder to judge again. It holds no command, path or reason, only the owner reads it, and a file written over 14
 days ago is removed by the next run: `<platform root>/cache/guard/new-stops`, or `~/.cache/guard-new-stops`
-without a platform root. A conversation with a call the guard did not answer, and one judged after a setting changed, are not kept.
+without a platform root. A conversation with a call the guard did not answer or broke on (its verdict is `broke`, not `stop`), and one judged after a
+setting changed, are not kept.
 
 The calls counted are those made within the last `--days` whose tool fits a `--tool` glob (every tool when none is
 given) and that a `--match` pattern finds (and `--with` too, when given). The patterns search the command of a Bash

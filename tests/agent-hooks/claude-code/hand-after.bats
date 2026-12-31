@@ -991,57 +991,6 @@ PY
     [[ "${output}" == *"copies of documents in files changed here"* ]]
 }
 
-# spelled_call <cwd> <command> — a session ($SESSION) that read in bolt alone makes the call as it goes: the check
-# before it lets it run, it runs, the check after it.
-spelled_call() {
-    read_in "${BOLT}/n.md" "${SESSION}" || return 1
-    began
-    run hook_entry "${HOOK}" <<< "$(jq -n --arg x "$2" --arg c "$1" --arg s "${SESSION}" '{session_id: $s, tool_name: "Bash",
-        tool_use_id: "toolu_1", tool_input: {command: $x}, cwd: $c, hook_event_name: "PreToolUse"}')"
-    [ -z "${output}" ] || { echo "refused: ${output}"; return 1; }
-    (cd "$1" && bash -c "$2" < /dev/null)
-    after toolu_1 Bash "$1" "$2"
-}
-
-@test "hand-after: a folder the line spells a path of, in another boundary, is looked at: what is written and removed there" {
-    export GUARD_HAND_NAMED_LIMIT_S=10    # as the other limits of the fixtures: a loaded machine cuts nothing off
-    printf 'b\n' > "${BOLT}/n.md"
-    printf 'import sys\nfor p in sys.argv[1:]:\n    open(p, "w").write("changed\\n")\n' > "${OUT}/w.py"
-    printf 'keep\n' > "${ACME}/f.txt"
-    SESSION=s1 spelled_call "${OUT}" "P=\$(echo ${ACME}/f.txt); python3 w.py \"\$P\""
-    reported
-    told_of "${ACME}/f.txt" place
-    printf 'keep\n' > "${ACME}/g.txt"
-    SESSION=s2 spelled_call "${OUT}" "find ${ACME} -name 'g*' | xargs rm"
-    reported
-    [[ "${output}" == *"[removed] ${ACME}/g.txt"* ]]
-    git init -q "${ACME}/repo"
-    printf 'keep\n' > "${ACME}/repo/kept.txt"
-    git -C "${ACME}/repo" add kept.txt
-    git -C "${ACME}/repo" -c user.name=t -c user.email=t@example.invalid -c core.hooksPath=/dev/null commit -qm one
-    SESSION=s3 spelled_call "${OUT}" "P=\$(echo ${ACME}/repo/kept.txt); rm \"\$P\""
-    reported
-    [[ "${output}" == *"[removed] ${ACME}/repo/kept.txt"* ]]
-}
-
-@test "hand-after: ... and a removal where the session may remove, or by one that read nothing, says nothing" {
-    printf 'b\n' > "${BOLT}/n.md"
-    printf 'keep\n' > "${OUT}/g.txt"
-    SESSION=s1 spelled_call "${OUT}" "find ${OUT} -name 'g*' | xargs rm"
-    passed
-    printf 'keep\n' > "${BOLT}/g.txt"
-    SESSION=s2 spelled_call "${OUT}" "find ${BOLT} -name 'g*' | xargs rm"
-    passed
-    # a session that read nothing is held to no place
-    printf 'keep\n' > "${ACME}/g.txt"
-    began
-    run hook_entry "${HOOK}" <<< "$(jq -n --arg x "find ${ACME} -name 'g*' | xargs rm" --arg c "${OUT}" '{session_id: "s9",
-        tool_name: "Bash", tool_use_id: "toolu_1", tool_input: {command: $x}, cwd: $c, hook_event_name: "PreToolUse"}')"
-    rm "${ACME}/g.txt"
-    SESSION=s9 after toolu_1 Bash "${OUT}"
-    passed
-}
-
 # zipped <zip> <name> <text>... — a zip of those files. A text that starts with `zip:` is a zip of one file that holds
 # the rest of it; `torn` is what starts as a zip and is none.
 zipped() {
@@ -1100,4 +1049,113 @@ PY
     told_of "${PUBLIC}/both.zip" names copies
     told_of "${ORG}/team/held.zip" names
     ! jq -r .reason <<< "${output}" | grep -E '\.zip .*names line'
+}
+
+# spelled_call <cwd> <command> — a session ($SESSION) that read in bolt alone makes the call as it goes: the check
+# before it lets it run, it runs, the check after it.
+spelled_call() {
+    read_in "${BOLT}/n.md" "${SESSION}" || return 1
+    began
+    run hook_entry "${HOOK}" <<< "$(jq -n --arg x "$2" --arg c "$1" --arg s "${SESSION}" '{session_id: $s, tool_name: "Bash",
+        tool_use_id: "toolu_1", tool_input: {command: $x}, cwd: $c, hook_event_name: "PreToolUse"}')"
+    [ -z "${output}" ] || { echo "refused: ${output}"; return 1; }
+    (cd "$1" && bash -c "$2" < /dev/null)
+    after toolu_1 Bash "$1" "$2"
+}
+
+@test "hand-after: a folder the line spells a path of, in another boundary, is looked at: what is written and removed there" {
+    export GUARD_HAND_NAMED_LIMIT_S=10    # as the other limits of the fixtures: a loaded machine cuts nothing off
+    printf 'b\n' > "${BOLT}/n.md"
+    printf 'import sys\nfor p in sys.argv[1:]:\n    open(p, "w").write("changed\\n")\n' > "${OUT}/w.py"
+    printf 'keep\n' > "${ACME}/f.txt"
+    SESSION=s1 spelled_call "${OUT}" "P=\$(echo ${ACME}/f.txt); python3 w.py \"\$P\""
+    reported
+    told_of "${ACME}/f.txt" place
+    printf 'keep\n' > "${ACME}/g.txt"
+    SESSION=s2 spelled_call "${OUT}" "find ${ACME} -name 'g*' | xargs rm"
+    reported
+    [[ "${output}" == *"[removed] ${ACME}/g.txt"* ]]
+    git init -q "${ACME}/repo"
+    printf 'keep\n' > "${ACME}/repo/kept.txt"
+    git -C "${ACME}/repo" add kept.txt
+    git -C "${ACME}/repo" -c user.name=t -c user.email=t@example.invalid -c core.hooksPath=/dev/null commit -qm one
+    SESSION=s3 spelled_call "${OUT}" "P=\$(echo ${ACME}/repo/kept.txt); rm \"\$P\""
+    reported
+    [[ "${output}" == *"[removed] ${ACME}/repo/kept.txt"* ]]
+}
+
+@test "hand-after: ... and a removal where the session may remove, or by one that read nothing, says nothing" {
+    printf 'b\n' > "${BOLT}/n.md"
+    printf 'keep\n' > "${OUT}/g.txt"
+    SESSION=s1 spelled_call "${OUT}" "find ${OUT} -name 'g*' | xargs rm"
+    passed
+    printf 'keep\n' > "${BOLT}/g.txt"
+    SESSION=s2 spelled_call "${OUT}" "find ${BOLT} -name 'g*' | xargs rm"
+    passed
+    # a session that read nothing is held to no place
+    printf 'keep\n' > "${ACME}/g.txt"
+    began
+    run hook_entry "${HOOK}" <<< "$(jq -n --arg x "find ${ACME} -name 'g*' | xargs rm" --arg c "${OUT}" '{session_id: "s9",
+        tool_name: "Bash", tool_use_id: "toolu_1", tool_input: {command: $x}, cwd: $c, hook_event_name: "PreToolUse"}')"
+    rm "${ACME}/g.txt"
+    SESSION=s9 after toolu_1 Bash "${OUT}"
+    passed
+}
+
+@test "hand-after: every file too large for a look is named, however many" {
+    run python3 - "${GUARD_ROOT}/agent-hooks/claude-code" "${BATS_TEST_TMPDIR}" <<'PY'
+import sys
+from pathlib import Path
+
+sys.path.insert(0, sys.argv[1])
+import after_found
+import hand_after
+
+judge = type("Judge", (), {})()
+judge.too_large, judge.unchecked = set(), set()
+for at in range(11):
+    path = Path(sys.argv[2]) / f"large-{at}"
+    path.write_text(f"{at}")
+    judge.too_large.add(path)
+look = object.__new__(hand_after._Look)
+look.session, look.cut_folders, look.all_over = "s1", [], set()
+print("\n".join(look._notes(judge)))
+after_found.commit()
+print("again", look._notes(judge))
+PY
+    [ "${status}" -eq 0 ] || { echo "${output}"; false; }
+    local at
+    for at in 0 1 2 3 4 5 6 7 8 9 10; do
+        grep -qx "  .*/large-${at}" <<< "${output}" || { echo "not named: ${at}: ${output}"; false; }
+    done
+    [[ "${output}" == *"again []"* ]]
+}
+
+@test "hand-after: what was found is told though the look at the files left for the operator is killed at every try" {
+    printf '%s\n' 'file:~/out/* company' '* outside' > "${GUARD_CONFIG_DIR}/destinations.txt"
+    began
+    printf 'signed %s\n' "${SENTINEL}" > "${ORG}/team/found.md"
+    printf 'own words\n' > "${OUT}/handed.md"
+    expects toolu_1 "[[\"${ORG}/team\", true]]" "company"
+    local event check
+    for check in hand handed; do printf '%s\n' "${CALL_STARTED}" > "${AREA_GUARD_STATE}/s1.${check}"; done
+    event="$(jq -n --arg c "${OUT}" '{session_id: "s1", tool_name: "Bash", tool_input: {command: "make"},
+        tool_response: {}, tool_use_id: "toolu_1", cwd: $c, hook_event_name: "PostToolUse", duration_ms: 60000}')"
+    keep_start s1 toolu_1 "${CALL_STARTED}"
+    run python3 -c 'import json, os, signal, sys
+sys.path.insert(0, sys.argv[1])
+import after_found, after_queue, after_worker, handed
+sheet = handed.noted_sheet(json.load(sys.stdin), "s1")[0]
+name = after_queue.put(sheet)
+def killed(*given):
+    os.kill(os.getpid(), signal.SIGKILL)
+handed.read_to_judge = killed
+while (held := after_queue.claim(name)) is not None:
+    after_worker.finish(name, after_queue.read(after_queue.TAKEN / name), wide=False)
+    os.close(held)
+with after_found.telling("s1") as (refused, notes):
+    print(json.dumps({"reason": "\n\n".join(refused + notes)}))' "${GUARD_ROOT}/agent-hooks/claude-code" <<< "${event}"
+    [ "${status}" -eq 0 ] || { echo "${output}"; false; }
+    [[ "${output}" == *"could not be looked at: the look ended half way 2 times"* ]] || { echo "${output}"; false; }
+    told_of "${ORG}/team/found.md" names:1
 }

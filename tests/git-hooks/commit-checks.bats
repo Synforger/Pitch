@@ -279,6 +279,9 @@ import hand_after
 class Judge:
     unchecked, unread, inside = set(), set(), set()
 
+    def _shared(self):     # one look of its own: no other sheet's answers
+        return None
+
 
 path, found, deadline = Path(sys.argv[2]), {}, time.monotonic() + 30
 hand_after._Judge._names(Judge(), {(os.environ["ANON_WORDS_FILE"], None): [path]}, found, deadline)
