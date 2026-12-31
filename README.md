@@ -3714,7 +3714,12 @@ each sheet is told of its own files as it would be by itself.
 sheet that says so, which a later send waits for. That work is given up after 60 s and told. Where the marks cannot be
 written, the hook is ended at the same second and says the call's files were not looked at. One sheet's look puts off
 the files it has not reached after 50 s (`GUARD_LOOK_LIMIT_S`) and its process is ended at 60 s
-(`GUARD_LOOK_HARD_S`); a sheet cut off twice is told to its session.
+(`GUARD_LOOK_HARD_S`). Where files it put off are carried for the session, the sheet goes on with them under its own
+name, behind the sheets that wait, until all are looked at; it is given up and told only where two looks in a row finish
+not one more, and the files stay carried for a later call. While it waits, no other look of the session takes those
+files, a commit or a `tabs` command waits for it only where it carries one of them, and once it has run 5 s
+(`GUARD_LOOK_RUN_S`) with a sheet of another session waiting, it begins no other group of checks. With nothing carried,
+a sheet cut off twice is told to its session.
 
 What each changed file is held to:
 

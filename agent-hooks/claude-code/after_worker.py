@@ -38,9 +38,11 @@ AHEAD_S = float(os.environ.get("GUARD_LOOK_AHEAD_S", str(RUN_S)))
 #: where one step does not come back.
 LOOK_LIMIT_S = float(os.environ.get("GUARD_LOOK_LIMIT_S", "50"))
 LOOK_HARD_S = float(os.environ.get("GUARD_LOOK_HARD_S", "60"))
-#: How a look ended: all of it looked at; some put off for the time; broken or ended.
-DONE, CUT, BROKE = "done", "cut", "broke"
+#: How a look ended: all of it looked at; some put off for the time; some put off and not one file finished; broken or
+#: ended.
+DONE, CUT, STALLED, BROKE = "done", "cut", "stalled", "broke"
 CUT_STATUS = 3
+STALLED_STATUS = 4
 #: The records of calls no look came for (a call refused after the guard let it pass, a judgement run for itself)
 #: are removed by a worker as it starts, not in front of a call.
 #: The code whose change ends a worker: what it loaded is then no longer the guard.
@@ -102,9 +104,9 @@ def look(sheet: dict, *, wide: bool, limit_s: float) -> int:
 
 
 def look_apart(sheet: dict, *, wide: bool, limit_s: float = LOOK_LIMIT_S, hard_s: float = LOOK_HARD_S) -> str:
-    """`look` in a forked child, so that nothing it loads or reads stays here; DONE, CUT or BROKE. The child puts
-    off what it has not reached after `limit_s` and is ended after `hard_s`. Where no child can be forked, the look
-    is made here."""
+    """`look` in a forked child, so that nothing it loads or reads stays here; DONE, CUT, STALLED (cut with not one
+    file finished) or BROKE. The child puts off what it has not reached after `limit_s` and is ended after `hard_s`.
+    Where no child can be forked, the look is made here."""
     sys.stdout.flush()
     sys.stderr.flush()
     # where the sheets of a session are taken one after another, what the child lists and asks comes back by a pipe
@@ -117,7 +119,9 @@ def look_apart(sheet: dict, *, wide: bool, limit_s: float = LOOK_LIMIT_S, hard_s
         for opened in back or ():
             os.close(opened)
         try:
-            return CUT if look(sheet, wide=wide, limit_s=limit_s) else DONE
+            if not look(sheet, wide=wide, limit_s=limit_s):
+                return DONE
+            return STALLED if _stalled() else CUT
         except Exception:  # noqa: BLE001 -- a look that breaks is counted against its sheet
             log(traceback.format_exc())
             return BROKE
@@ -125,18 +129,25 @@ def look_apart(sheet: dict, *, wide: bool, limit_s: float = LOOK_LIMIT_S, hard_s
         if back is not None:
             _take_back(hand_after, back)
         _, status = os.waitpid(child, 0)
-        return {0: DONE, CUT_STATUS: CUT}.get(os.waitstatus_to_exitcode(status), BROKE)
+        return {0: DONE, CUT_STATUS: CUT, STALLED_STATUS: STALLED}.get(os.waitstatus_to_exitcode(status), BROKE)
     status = 1
     try:
         signal.signal(signal.SIGALRM, signal.SIG_DFL)
         signal.setitimer(signal.ITIMER_REAL, hard_s)
-        status = CUT_STATUS if look(sheet, wide=wide, limit_s=limit_s) else 0
+        status = 0
+        if look(sheet, wide=wide, limit_s=limit_s):
+            status = STALLED_STATUS if _stalled() else CUT_STATUS
         if back is not None:
             _send_back(hand_after, back)
     except BaseException:  # noqa: BLE001 -- the child ends here whatever happened
         log(traceback.format_exc())
     finally:
         os._exit(status)
+
+
+def _stalled() -> bool:
+    """Whether the look just made finished not one file, as hand_after.py says."""
+    return getattr(sys.modules.get("hand_after"), "stalled", False)
 
 
 def _send_back(hand_after: ModuleType, back: tuple[int, int]) -> None:
@@ -192,14 +203,36 @@ def finish(name: str, sheet: dict, *, wide: bool) -> str:
         if (lost := after_queue.give_back(name)) is not None:
             not_looked_at(lost)
     else:
+        put_back(name, sheet, ended)
+    return ended
+
+
+def put_back(name: str, sheet: dict, ended: str) -> None:
+    """A taken sheet whose look ran out of its time (CUT or STALLED). Where files it put off are carried for its
+    session, it goes on with them, behind the sheets that wait, until TRIES looks in a row finish not one more; where
+    another sheet of the session goes on already, that one has them and this one is done. With none carried it is
+    looked at TRIES times. The caller holds its lock. Raises OSError."""
+    import area_marks
+    import hand_after
+    hand = sheet.get("hand")
+    if hand is None or not area_marks.unlooked(sheet["session"], hand_after.CARRIED):
         sheet["cuts"] = sheet.get("cuts", 0) + 1
         if sheet["cuts"] < after_queue.TRIES:
             after_queue.put_again(name, sheet)
-        else:
-            after_queue.done(name)
-            tell(sheet, f"were not all looked at: the look was cut off after {LOOK_LIMIT_S:g} s "
-                        f"{after_queue.TRIES} times. The files left are looked at after a later call")
-    return ended
+            return
+        why = f"the look was cut off after {LOOK_LIMIT_S:g} s {after_queue.TRIES} times"
+    elif after_queue.goes_on(sheet["session"], but=name):
+        after_queue.done(name)
+        return
+    else:
+        sheet["stalls"] = sheet.get("stalls", 0) + 1 if ended == STALLED else 0
+        if sheet["stalls"] < after_queue.TRIES:
+            hand["goes_on"], sheet["again"] = True, time.time_ns()
+            after_queue.put_again(name, sheet)
+            return
+        why = f"{after_queue.TRIES} looks in a row, of {LOOK_LIMIT_S:g} s each, finished not one more of them"
+    after_queue.done(name)
+    tell(sheet, f"were not all looked at: {why}. The files left are looked at after a later call")
 
 
 def tell(sheet: dict, what: str) -> None:
@@ -252,17 +285,24 @@ def _preload() -> None:
     handed.load(handed.OUTGOING, "outgoing")
 
 
-def _of_session(session: str, key: int) -> tuple[list[str], str | None]:
-    """(the names of the sheets of the session that wait for this worker's kind, oldest first; the name of the oldest
-    sheet of another session that does, or None)."""
+def _in_line() -> list[tuple[str, dict]]:
+    """(name, sheet) of the waiting sheets, the first in line first."""
+    waiting = [(name, sheet) for name in after_queue.names(after_queue.JOBS)
+               if (sheet := after_queue.read(after_queue.JOBS / name)) is not None]
+    return sorted(waiting, key=lambda held: after_queue.turn(*held))
+
+
+def _of_session(session: str, key: int) -> tuple[list[tuple[int, str]], int | None]:
+    """((turn, name) of the sheets of the session that wait for this worker's kind, first in line first; the turn of
+    the first sheet of another session that does, or None)."""
     own, other = [], None
-    for name in after_queue.names(after_queue.JOBS):
-        if (sheet := after_queue.read(after_queue.JOBS / name)) is None or sheet.get("key") != key:
+    for name, sheet in _in_line():
+        if sheet.get("key") != key:
             continue
         if sheet["session"] == session:
-            own.append(name)
+            own.append((after_queue.turn(name, sheet), name))
         elif other is None:
-            other = name
+            other = after_queue.turn(name, sheet)
     return own, other
 
 
@@ -273,14 +313,15 @@ def _take_session(name: str, sheet: dict, opened: int, key: int, stamp: tuple[in
     for RUN_S. A look that does not get through ends the run, and what waits is taken one by one."""
     session, begun = sheet["session"], time.monotonic()
     hand_after = sys.modules.get("hand_after")
-    later: list[str] | None = None
+    later: list[tuple[int, str]] | None = None
     try:
         if hand_after is not None:
             hand_after.reused = {}
-            others = (after_queue.read(after_queue.JOBS / waiting) for waiting in _of_session(session, key)[0])
+            others = (after_queue.read(after_queue.JOBS / waiting) for _, waiting in _of_session(session, key)[0])
             # under the variables of one call, so only with the sheets of calls that ran with the same
             together = [one for one in (sheet, *others)
-                        if one is not None and one.get("hand") is not None and one["env"] == sheet["env"]]
+                        if one is not None and one.get("hand") is not None and not one["hand"].get("goes_on")
+                        and one["env"] == sheet["env"]]
             if len(together) > 1 and hand_after.comes_to_more(together):
                 _check_ahead(hand_after, together)
         while True:
@@ -293,8 +334,8 @@ def _take_session(name: str, sheet: dict, opened: int, key: int, stamp: tuple[in
             if later is None:
                 later, other = _of_session(session, key)
             while later:
-                name = later.pop(0)
-                if other is not None and name > other and time.monotonic() - begun >= RUN_S:
+                at, name = later.pop(0)
+                if other is not None and at > other and time.monotonic() - begun >= RUN_S:
                     return
                 if (opened := after_queue.claim(name)) is None:
                     continue
@@ -316,9 +357,7 @@ def _next_sheet(key: int) -> tuple[str, dict, int, int] | dict | None:
     """(name, sheet, its lock, the lock of its session) of the oldest waiting sheet this worker may take; the
     variables of an older one that no running worker serves, for this worker to give way to; or None."""
     busy, running = set(), None
-    for name in after_queue.names(after_queue.JOBS):
-        if (sheet := after_queue.read(after_queue.JOBS / name)) is None:
-            continue
+    for name, sheet in _in_line():
         if sheet.get("key") != key:
             running = after_queue.kinds_running() if running is None else running
             if str(sheet.get("key")) not in running:

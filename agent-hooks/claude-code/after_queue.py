@@ -161,6 +161,23 @@ def is_waiting(name: str) -> bool:
     return any((folder / name).exists() for folder in (JOBS, TAKEN, JOBS))
 
 
+def turn(name: str, sheet: dict) -> int:
+    """Where a waiting sheet stands in line: by when it was put, or last put back to go on."""
+    return sheet.get("again") or int(name.partition("-")[0])
+
+
+def goes_on(session: str, *, but: str | None = None) -> bool:
+    """Whether a sheet of the session, other than `but`, waits to go on with what its earlier looks left."""
+    return any(name != but and sheet.get("session") == session and (sheet.get("hand") or {}).get("goes_on")
+               for name, sheet in waiting_sheets())
+
+
+def others_wait(session: str) -> bool:
+    """Whether a sheet of another session waits for a worker."""
+    return any((sheet := read_head(JOBS / name)) is not None and sheet.get("session") != session
+               for name in names(JOBS))
+
+
 def lock(path: Path, *, create: bool = False) -> int | None:
     """A lock on the file at `path`, as an open descriptor, or None when another holds it or it is not there.
     The file met after the lock is had is the one still at `path`."""

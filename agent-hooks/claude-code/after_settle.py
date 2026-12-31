@@ -131,7 +131,14 @@ def before_commit(paths: list[Path], root: Path) -> str | None:
     told = {name: os.environ.pop(name) for name in list(os.environ) if name.startswith("GIT_")}
     try:
         now = time.monotonic()
-        made = _finish(wanted, min(now + WAIT_S, now + BEFORE_S), now + BEFORE_S)
+        made, end = False, now + BEFORE_S
+        # asked again once those are made: a sheet that was done for another to go on has left that one to wait for
+        for _ in range(ROUNDS):
+            if not _finish(wanted, min(now + WAIT_S, end), end):
+                break
+            if not (wanted := _may_list(after_queue.waiting_sheets(), paths, root=root)):
+                made = True
+                break
     finally:
         os.environ.update(told)
     return None if made else UNFINISHED_COMMIT
@@ -147,8 +154,20 @@ def _may_list(sheets: list[tuple[str, dict]], paths: list[Path], *, root: Path |
     return {name: sheet for name, sheet in sheets
             if (hand := sheet.get("hand"))
             and (hand["marks"] or sheet["marks"] or (session is not None and sheet.get("session") == session))
-            and any(_meet(at, path) and _changed_in(path, root or _root(path, at), hand["since"])
-                    for path in paths for at in _stands(hand))}
+            and _lists(sheet, paths, root)}
+
+
+def _lists(sheet: dict, paths: list[Path], root: Path | None) -> bool:
+    """Whether the look of a sheet may list one of these files: one that stands where the file is, of a call since
+    whose start it changed; a sheet that goes on with what earlier looks left, only a file those put off."""
+    hand = sheet["hand"]
+    if hand.get("goes_on"):
+        import area_marks
+        import hand_after   # loaded where they are used: only a sheet that goes on asks
+        carried = {str(path).casefold() for path in area_marks.unlooked(sheet["session"], hand_after.CARRIED)}
+        return any(str(path).casefold() in carried for path in paths)
+    return any(_meet(at, path) and _changed_in(path, root or _root(path, at), hand["since"])
+               for path in paths for at in _stands(hand))
 
 
 def _root(path: Path, at: Path) -> Path:
@@ -278,12 +297,16 @@ def _finish(wanted: dict[str, dict], first: float, end: float) -> bool:
                 made = not after_queue.is_waiting(name) and made
                 continue
             # one a worker holds is looked at here as well: what was told once is not told again
-            done = after_worker.look_apart(sheet, wide=False, limit_s=room * 0.7, hard_s=room) == after_worker.DONE
+            ended = after_worker.look_apart(sheet, wide=False, limit_s=room * 0.7, hard_s=room)
+            done = ended == after_worker.DONE
             if opened is not None:
                 if done:
                     after_queue.done(name)
-                else:
+                elif ended == after_worker.BROKE:     # that it broke here says nothing against it
                     after_queue.put_again(name, sheet)
+                    after_queue.ensure_worker(wanted[name]["env"])
+                else:
+                    after_worker.put_back(name, sheet, ended)
                     after_queue.ensure_worker(wanted[name]["env"])
             made = done and made
         finally:

@@ -1,0 +1,153 @@
+#!/usr/bin/env bats
+# agent-hooks/claude-code/{after_worker,hand_after,after_settle}.py — a look that runs out of its time goes on with
+# what it put off, behind the sheets that wait, until all of it is looked at; meanwhile no other look takes those
+# files, and a commit waits for it only where it carries one of them.
+
+load ../../_internal/helpers
+load ../../_internal/secret-keys
+load _internal/verdicts
+load _internal/hand-after
+load _internal/look-behind
+
+setup() {
+    hand_setup
+    unset GUARD_LOOK_IN_FRONT
+    export GUARD_LOOK_IDLE_S=1 GUARD_LOOK_WAIT_S=0.3
+    export GUARD_LOOK_BEFORE_S=60
+    export GUARD_FRONT_LIMIT_S=12
+    HOLDERS=()
+}
+
+teardown() {
+    [ "${#HOLDERS[@]}" -eq 0 ] || kill "${HOLDERS[@]}" 2> /dev/null || true
+    record_test_duration
+}
+
+# three_groups — a call that leaves three files, too large for two of them to share a group of checks; the word of
+# the list is in the one written first, which is checked last.
+three_groups() {
+    began
+    python3 - "${ORG}/team" "${SENTINEL}" <<'PY'
+import sys
+from pathlib import Path
+
+folder, word = Path(sys.argv[1]), sys.argv[2]
+for number in range(3):
+    text = "a plain line of a long file\n" * 45_000
+    (folder / f"long-{number}.txt").write_text(text + (f"signed {word}\n" if number == 0 else ""))
+PY
+    expects toolu_three "[[\"${ORG}/team\", true]]" "company"
+    after toolu_three
+}
+
+@test "cut-looks: a look cut with some finished goes on until all is looked at, and is not told as given up" {
+    export GUARD_TEST_LOOK_GROUPS=1
+    three_groups
+    passed
+    looked
+    next_call toolu_next
+    reported
+    told_of "${ORG}/team/long-0.txt" names
+    [[ "${output}" != *"were not all looked at"* ]]
+}
+
+@test "cut-looks: it ends while one of its files is written over and over" {
+    export GUARD_TEST_LOOK_GROUPS=1
+    three_groups
+    ( while :; do echo "another line" >> "${ORG}/team/long-2.txt"; sleep 0.05; done ) > /dev/null 2>&1 3>&- &
+    HOLDERS+=($!)
+    looked
+}
+
+# carried <file>... — these are what a cut look of the session left, and a sheet of it waits to go on with them.
+carried() {
+    python3 - "${GUARD_ROOT}/agent-hooks/claude-code" "$@" <<'PY'
+import os
+import sys
+from pathlib import Path
+
+sys.path.insert(0, sys.argv[1])
+import after_queue
+import area_marks
+import hand_after
+
+files = [Path(name).resolve() for name in sys.argv[2:]]
+area_marks.keep_unlooked("s1", hand_after.CARRIED, [(path, path.stat().st_ctime_ns) for path in files])
+variables = after_queue.environment()
+after_queue.put({"session": "s1", "event": {"tool_use_id": "toolu_left"}, "env": variables,
+                 "key": after_queue.key(variables), "marks": [], "handed": None,
+                 "hand": {"goes_on": True, "marks": [], "since": os.stat(files[0]).st_ctime, "places": [],
+                          "running_on": [], "broad": []}})
+PY
+}
+
+@test "cut-looks: while a sheet waits to go on, the look of a later call takes none of its files" {
+    printf 'signed %s\n' "${SENTINEL}" > "${ORG}/team/left.txt"
+    hold s1
+    carried "${ORG}/team/left.txt"
+    began
+    printf 'plain\n' > "${OUT}/made.txt"
+    GUARD_LOOK_IN_FRONT=1 after toolu_later
+    [[ "${output}" != *"left.txt"* ]] || { echo "${output}"; false; }
+    # with that sheet gone, the next call's look takes the file
+    find "${AREA_GUARD_STATE}/behind/jobs" -type f -delete
+    began
+    GUARD_LOOK_IN_FRONT=1 after toolu_last
+    [[ "${output}" == *"left.txt"* ]] || { echo "${output}"; false; }
+}
+
+@test "cut-looks: a commit waits for a sheet that goes on only where it holds one of its files" {
+    printf 'note\n' > "${OUT}/left.txt"
+    printf 'note\n' > "${OUT}/other.txt"
+    carried "${OUT}/left.txt"
+    run python3 - "${GUARD_ROOT}/agent-hooks/claude-code" "${OUT}" <<'PY'
+import sys
+from pathlib import Path
+
+sys.path.insert(0, sys.argv[1])
+import after_queue
+import after_settle
+
+out = Path(sys.argv[2]).resolve()
+sheets = after_queue.waiting_sheets()
+for name, listed in (("left.txt", True), ("other.txt", False)):
+    found = after_settle._may_list(sheets, [out / name], session="s1")
+    assert bool(found) is listed, (name, found)
+print("held")
+PY
+    [ "${status}" -eq 0 ] && [ "${output}" = held ] || { echo "${output}"; false; }
+}
+
+@test "cut-looks: a sheet put back to go on stands behind those that waited, and begins no other check for them" {
+    run python3 - "${GUARD_ROOT}/agent-hooks/claude-code" <<'PY'
+import sys
+import time
+
+sys.path.insert(0, sys.argv[1])
+import after_queue
+import after_worker
+import hand_after
+
+
+def sheet(session: str) -> dict:
+    variables = after_queue.environment()
+    return {"session": session, "event": {}, "env": variables, "key": after_queue.key(variables), "marks": [],
+            "hand": None, "handed": None}
+
+
+first = after_queue.put(sheet("s1"))
+time.sleep(0.01)
+after_queue.put(sheet("s2"))
+assert [one["session"] for _, one in after_worker._in_line()] == ["s1", "s2"]
+held = after_queue.claim(first)
+after_queue.put_again(first, {**sheet("s1"), "again": time.time_ns()})
+assert [one["session"] for _, one in after_worker._in_line()] == ["s2", "s1"]
+
+hand_after.YIELD_S = 0.0
+look = hand_after._Look({}, "s1")
+assert look._enough(True)(1) and look.yielded          # s2 waits
+assert not hand_after._Look({}, "s1")._enough(False)(1)  # a first look keeps its whole time
+print("held")
+PY
+    [ "${status}" -eq 0 ] && [ "${output}" = held ] || { echo "${output}"; false; }
+}

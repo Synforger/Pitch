@@ -78,6 +78,7 @@ from types import ModuleType
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "_common"))
 import after_found  # noqa: E402
+import after_queue  # noqa: E402
 import area_after  # noqa: E402
 import area_marks  # noqa: E402
 import browser_profiles  # noqa: E402
@@ -104,6 +105,11 @@ BROAD_LIMIT_S = float(os.environ.get("GUARD_HAND_BROAD_LIMIT_S", "0.2"))
 # How many files and folders of what an earlier walk left are looked at before the time is asked: however slow the
 # machine is, each look then comes further, and the walk ends. The variable shortens it for the tests.
 WALK_STEP = int(os.environ.get("GUARD_HAND_WALK_STEP", "500"))
+#: A look that goes on with what earlier looks left begins no other group of checks once it has run this long and a
+#: sheet of another session waits.
+YIELD_S = float(os.environ.get("GUARD_LOOK_RUN_S", "5"))
+#: The most groups of checks a look begins, read for the tests alone.
+TEST_LOOK_GROUPS = "GUARD_TEST_LOOK_GROUPS"
 # How long the walks before a call may take, all together: every call that may write waits for them, and a folder
 # cut off costs only that no file below it counts as the call's to remove.
 LIST_LIMIT_S = float(os.environ.get("GUARD_HAND_LIST_LIMIT_S", "0.05"))
@@ -146,6 +152,8 @@ SKIPPED_FOLDERS = frozenset({".git", "__pycache__"})
 reused: dict[tuple, tuple] | None = None
 #: What of `reused` this process put there, for a worker to keep of the process that looked.
 added: dict[tuple, tuple] = {}
+#: Whether the last look of this process ran out of its time without finishing one file (after_worker.py).
+stalled = False
 #: A folder changed this shortly before it was listed is listed again: a file system that keeps its times coarsely
 #: would give a change right after the listing the same time.
 SETTLE_S = 0.1
@@ -247,8 +255,12 @@ def look(noted: dict, event: dict, session: str, marks: Iterable[str],
     paragraph for the files to remove and one for the files to put back, and one note. `noted` is what `note` kept
     of the call, `marks` what the session had read as it returned. Files not reached by `deadline` (of
     time.monotonic) are put off to the session's next look, and counted."""
+    global stalled
+    looked = _Look(event, session, deadline=deadline)
     try:
-        return _Look(event, session, deadline=deadline).look(noted, set(marks))
+        said = looked.look(noted, set(marks))
+        stalled = looked.stalled
+        return said
     except Exception as error:  # noqa: BLE001 -- a look that fails says so and leaves the hook's other checks to run
         after_found.forget()
         return [failed(error)], [], 0
@@ -679,6 +691,12 @@ class _Found:
 class _Look:
     """One call's look: gather the changed files, judge them, tell."""
 
+    #: Whether the look stopped beginning checks before its time was over, and whether it ran out of its time or
+    #: stopped so without finishing one file.
+    yielded = stalled = False
+    #: The files carried from earlier looks that this one took, whose record it rewrites.
+    considered: frozenset[Path] | set[Path] = frozenset()
+
     #: The folders whose cut walks a later look goes on with, and those let go as too much to keep.
     going_on: frozenset[str] | set[str] = frozenset()
     let_go: Sequence[str] = ()
@@ -749,7 +767,7 @@ class _Look:
         """Gather the changed files, judge them, tell."""
         if (collected := self._collect(noted, session_marks)) is None:
             self._keep_rests()
-            area_marks.keep_unlooked(self.session, CARRIED, [])
+            self._keep_later(set())
             return [], ["hand-after: " + "\n".join(lines)] if (lines := self._let_go_lines()) else [], 0
         judge, files, removed = collected
         listed = not left_outside.empty()
@@ -757,16 +775,40 @@ class _Look:
             # where it cannot be told who changed it, its digest alone keeps it from being anyone's own
             if listed and path not in judge.ambiguous:
                 left_outside.changed_by(path, self.session)
-        findings, left = judge.findings(files, min(self.deadline, time.monotonic() + area_after.CHECK_LIMIT_S))
+        findings, left = judge.findings(files, min(self.deadline, time.monotonic() + area_after.CHECK_LIMIT_S),
+                                        self._enough(bool(noted.get("goes_on"))))
         judge.keep_clean(files, findings, left)
         told = self._told(judge, findings, left)
         if lines := [line for path, moment in removed if (line := self._removed_line(judge, path, moment))]:
             told.append(_paragraph(REMOVED_HEAD, lines))
         self._keep_rests()
-        notes, later = self._notes(judge), left | self.put_off
-        area_marks.keep_unlooked(self.session, CARRIED, [(path, self.found[path].changed_ns) for path in self.found
-                                                         if path in later | self.once_more])
-        return told, notes, len(later) if time.monotonic() >= self.deadline else 0
+        later = left | self.put_off
+        notes = self._notes(judge)     # first: it says which files a check did not run over (`once_more`)
+        self._keep_later(later | self.once_more)
+        cut = self.yielded or time.monotonic() >= self.deadline
+        self.stalled = cut and all(path in later for path in files)
+        return told, notes, len(later) if cut else 0
+
+    def _keep_later(self, later: set[Path]) -> None:
+        """Keep for a later look the files of `later` beside those carried that this look did not take."""
+        kept = {path: ns or 0 for path, ns in area_marks.unlooked(self.session, CARRIED).items()
+                if path not in self.considered}
+        kept.update((path, held.changed_ns) for path, held in self.found.items() if path in later)
+        area_marks.keep_unlooked(self.session, CARRIED, list(kept.items()))
+
+    def _enough(self, goes_on: bool) -> Callable[[int], bool]:
+        """What says, given how many groups of checks were begun, that no other is to be: with `goes_on`, once the
+        look has run YIELD_S and a sheet of another session waits."""
+        named = os.environ.get(TEST_LOOK_GROUPS, "")
+        most = int(named) if named.isdigit() and int(named) else math.inf
+        began = time.monotonic()
+
+        def enough(begun: int) -> bool:
+            self.yielded = self.yielded or begun >= most or goes_on and time.monotonic() - began >= YIELD_S \
+                and after_queue.others_wait(self.session)
+            return self.yielded
+
+        return enough
 
     def check(self, noted: dict, session_marks: set[str], *, limit_s: float) -> None:
         """Gather and judge as `look` does, for what the checks leave in `reused` alone; the checks have `limit_s`."""
@@ -789,8 +831,13 @@ class _Look:
         self.watched = [Path(folder) for folder in noted.get("watched", ())]
         self.before, self.gone_before = set(noted.get("before", ())), set(noted.get("gone_before", ()))
         self.spelled = [(Path(folder), deep) for folder, deep in noted.get("spelled", ())]
-        self._gather(places)
-        removed = self._removed(noted)
+        # a sheet that goes on takes what earlier looks left and nothing else; while one waits, no other takes its files
+        if noted.get("goes_on"):
+            self._take_left(carried=True)
+            removed = []
+        else:
+            self._gather(places)
+            removed = self._removed(noted)
         if not self.found and not self.cut_folders and not removed:
             return None
         guard = _guard()
@@ -950,11 +997,18 @@ class _Look:
             elif place.is_dir():
                 # what still runs there writes on, which what was listed before this look does not show
                 self._read_folder(place, whole=False, deadline=deadline, after=None)
+        self._take_left(carried=not after_queue.goes_on(self.session))
+
+    def _take_left(self, *, carried: bool) -> None:
+        """Add to `found` what earlier looks left: what their walks did not reach and, with `carried`, the files they
+        put off."""
         deadline = time.monotonic() + area_after.WALK_LIMIT_S
         for rest in walk_rests.load(self.session):
             if (left := self._go_on(rest, deadline)) is not None:
                 self.rests.append(left)
-        for path, kept_ns in area_marks.unlooked(self.session, CARRIED).items():
+        put_off = area_marks.unlooked(self.session, CARRIED) if carried else {}
+        self.considered = set(put_off)
+        for path, kept_ns in put_off.items():
             with contextlib.suppress(OSError):
                 if path not in self.found:
                     if not _no_call_wrote(path, stat := path.stat()):
@@ -1595,19 +1649,22 @@ class _Judge:
             self._boundaries[path.parent] = found
         return found
 
-    def findings(self, files: list[Path], deadline: float) -> tuple[dict[Path, dict[str, list[int]]], set[Path]]:
+    def findings(self, files: list[Path], deadline: float, enough: Callable[[int], bool] = lambda begun: False) \
+            -> tuple[dict[Path, dict[str, list[int]]], set[Path]]:
         """(the kinds each file is held for, with their lines; the files not looked at in full because
         `time.monotonic()` passed `deadline`, which the next look takes up). Each group is looked at to its end before
         the next, so that a look out of time has finished some, and those do not come back."""
         limit_s = deadline - time.monotonic()
         found: dict[Path, dict[str, list[int]]] = {}
         left: set[Path] = set()
+        begun = 0
         for group in _groups(files):
             remaining = deadline - time.monotonic()
             large = _size(group[0]) > GROUP_BYTES
-            if remaining <= 0 or (large and remaining < LARGE_FILE_SHARE * limit_s):
+            if remaining <= 0 or begun and enough(begun) or (large and remaining < LARGE_FILE_SHARE * limit_s):
                 left |= set(group)
                 continue
+            begun += 1
             held, missed = self._group_findings(group, deadline)
             found.update(held)
             if large:
