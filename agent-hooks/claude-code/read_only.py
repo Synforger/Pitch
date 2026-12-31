@@ -58,7 +58,7 @@ def reads_only(tool: object, args: object) -> bool:
     if tool != "Bash" or not isinstance(args, dict) or not isinstance(command := args.get("command"), str):
         return False
     found = simple_commands(command)
-    return found is not None and all(_command_reads(words) for words in found)
+    return found is not None and all(command_reads(words) for words in found)
 
 
 def simple_commands(command: str) -> list[list[Word]] | None:
@@ -200,7 +200,9 @@ class _Reader:
         return self.at >= len(self.line) or self.line[self.at] in BLANKS + SEPARATORS
 
 
-def _command_reads(words: list[Word]) -> bool:
+def command_reads(words: list[Word]) -> bool:
+    """Whether one simple command can change nothing but what its redirections write: one of READ_COMMANDS, with no
+    argument that makes it write or run something."""
     program, rest = words[0], words[1:]
     if program.open or program.text not in READ_COMMANDS:
         return False

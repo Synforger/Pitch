@@ -40,7 +40,7 @@ class HandedValues:
             return None
         values = [self._given(store) for store in self._stores.get(name, ())]
         for function in self._takers.get(name, ()):
-            handed = self._handed(function, name)
+            handed = self.handed_to(function, name)
             values += handed if handed is not None else [None]
         return None if any(value is None for value in values) else values
 
@@ -54,7 +54,7 @@ class HandedValues:
             return above.context_expr
         return None
 
-    def _handed(self, function: ast.AST, parameter: str) -> list[ast.expr] | None:
+    def handed_to(self, function: ast.AST, parameter: str) -> list[ast.expr] | None:
         """What the calls of `function` hand its `parameter`. None where not every call is in sight (a lambda, a
         method, a decorated function, one whose name is bound twice or named other than to be called, one never
         called) or a call does not show the argument (spread arguments, a default)."""
