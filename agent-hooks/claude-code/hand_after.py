@@ -115,6 +115,15 @@ LISTED_FOOT = ("\nA file told as `[place]` is listed as left outside: it is not 
                "another session until it is removed or moved, or is back to what git holds; where none of these "
                "fits, the guard's own tab takes it off the list (`left_outside.py --clear <path>`).")
 SKIPPED_FOLDERS = frozenset({".git", "__pycache__"})
+#: Set by a worker while it takes the sheets of one session one after another: the folders its looks listed and
+#: the states they asked git for, which the looks after them take. A look takes what was listed or asked after its
+#: own call ended. None: every look lists and asks for itself.
+reused: dict[tuple, tuple] | None = None
+#: What of `reused` this process put there, for a worker to keep of the process that looked.
+added: dict[tuple, tuple] = {}
+#: A folder changed this shortly before it was listed is listed again: a file system that keeps its times coarsely
+#: would give a change right after the listing the same time.
+SETTLE_S = 0.1
 # A command that leaves something running after it returns: a `&` that is no part of `&&` or of a redirection,
 # `nohup`, `setsid`. A `&` in a quoted word may match, which only adds places to read.
 LEFT_RUNNING = re.compile(r"""(?<![&>|<\\])&(?=\s|$|[;)}"'])|(?:^|[;&|\n(])\s*(?:nohup|setsid)\s""")
@@ -285,10 +294,13 @@ class _CutOff(Exception):
 
 def _files_below(folder: Path, *, deep: bool, deadline: float,
                  moved: Callable[[os.stat_result], float | None] = lambda stat: None,
-                 first: Sequence[Path] = ()) -> Iterator[tuple[Path, float | None]]:
+                 first: Sequence[Path] = (), after: float | None = None,
+                 since: float = -math.inf) -> Iterator[tuple[Path, float | None]]:
     """The files in `folder`, and below it with `deep`, each with what `moved` says of the folder it came in. A walk
     of a large folder is cut off, so what a call most likely wrote comes first: the folders below it named in `first`
-    with all below them, then of all the folders still to be read the one something was put in or taken from last."""
+    with all below them, then of all the folders still to be read the one something was put in or taken from last.
+    With `after`, what was listed after that moment serves (`reused`), and of the files listed with their times only
+    those that changed since `since` or came in with a folder are given."""
     # (NAMED or not, the time it changed, turned round, its path, what `moved` says): the least is read next
     try:
         waiting = [(OTHERS, -math.inf, str(folder), moved(folder.stat()))]
@@ -305,18 +317,64 @@ def _files_below(folder: Path, *, deep: bool, deadline: float,
     while waiting:
         rank, _, where, moved_at = heapq.heappop(waiting)
         try:
-            with os.scandir(where) as entries:
-                for entry in entries:
-                    if time.monotonic() > deadline:
-                        raise _CutOff
-                    if entry.is_dir(follow_symlinks=False):
-                        if deep and entry.name not in SKIPPED_FOLDERS and entry.path not in ahead:
-                            stat = entry.stat(follow_symlinks=False)
-                            heapq.heappush(waiting, (rank, -stat.st_mtime, entry.path, moved_at or moved(stat)))
-                    elif entry.is_file():
-                        yield Path(entry.path), moved_at
+            for name, path, is_dir, changed_ns in _listing(where, after):
+                if time.monotonic() > deadline:
+                    raise _CutOff
+                if is_dir:
+                    if deep and name not in SKIPPED_FOLDERS and path not in ahead:
+                        stat = os.stat(path, follow_symlinks=False)
+                        heapq.heappush(waiting, (rank, -stat.st_mtime, path, moved_at or moved(stat)))
+                elif changed_ns is None or moved_at is not None or changed_ns / 1e9 >= since:
+                    yield Path(path), moved_at
         except OSError:
             continue
+
+
+def _listing(where: str, after: float | None) -> Iterable[tuple[str, str, bool, int | None]]:
+    """(name, path, whether a folder, when a file last changed in ns) of the folders and files `where` holds. With
+    `after` and `reused`, what was listed after that moment serves while the folder's times stand, and what is listed
+    here is kept; else the times of the files are not read (None). Raises OSError."""
+    if after is None or reused is None:
+        return _scanned(where, timed=False)
+    stat = os.stat(where)
+    times = (stat.st_mtime_ns, stat.st_ctime_ns)
+    key = ("listed", where)
+    if (kept := reused.get(key)) is not None and kept[1] == times and kept[0] > after:
+        return kept[2]
+    listed_at = time.time()
+    listed = list(_scanned(where, timed=True))
+    if max(times) / 1e9 < listed_at - SETTLE_S:
+        reused[key] = added[key] = (listed_at, times, listed)
+    return listed
+
+
+def _scanned(where: str, *, timed: bool) -> Iterator[tuple[str, str, bool, int | None]]:
+    with os.scandir(where) as entries:
+        for entry in entries:
+            if entry.is_dir(follow_symlinks=False):
+                yield entry.name, entry.path, True, None
+            elif entry.is_file():
+                changed_ns = None   # its time is not known: it is given, and whoever takes it asks
+                if timed:
+                    # one removed as the folder is read must not end the listing of the others
+                    with contextlib.suppress(OSError):
+                        changed_ns = call_changes.change_ns(entry.stat())
+                yield entry.name, entry.path, False, changed_ns
+
+
+def _status_after(top: Path, within: Path, after: float | None) -> list[tuple[str, str]] | None:
+    """`_status`, or with `after` and `reused` what git said after that moment, while every file it named that was
+    there is there still: one renamed or removed since is asked about again."""
+    if after is None or reused is None:
+        return _status(top, within)
+    key = ("status", str(top), str(within))
+    if (kept := reused.get(key)) is not None and kept[0] > after \
+            and all("D" in letters or os.path.lexists(top / name) for letters, name in kept[1]):
+        return kept[1]
+    asked_at = time.time()
+    if (status := _status(top, within)) is not None:
+        reused[key] = added[key] = (asked_at, status)
+    return status
 
 
 def _status(top: Path, within: Path) -> list[tuple[str, str]] | None:
@@ -531,13 +589,14 @@ class _Look:
         self._look_at([place for place in places if place[0] in self.all_over], BROAD_LIMIT_S)
         deadline = time.monotonic() + BROAD_LIMIT_S
         for folder, work in self._broad():
-            self._read_folder(folder, whole=not work, deadline=deadline)
+            self._read_folder(folder, whole=not work, deadline=deadline, after=self.until)
         deadline = time.monotonic() + BROAD_LIMIT_S
         for place, handed in self.running_on:
             if place.is_file():
                 self._add(place, named=place if handed else None)
             elif place.is_dir():
-                self._read_folder(place, whole=False, deadline=deadline)
+                # what still runs there writes on, which what was listed before this look does not show
+                self._read_folder(place, whole=False, deadline=deadline, after=None)
         for path, kept_ns in area_marks.unlooked(self.session, CARRIED).items():
             with contextlib.suppress(OSError):
                 if path not in self.found:
@@ -553,18 +612,19 @@ class _Look:
             if place.is_file():
                 self._add(place, named=place, handed=handed)
                 if deep:
-                    self._walk(place.parent, deep=False, deadline=deadline, named=place.parent)
+                    self._walk(place.parent, deep=False, deadline=deadline, named=place.parent,
+                               after=self.until)
             elif place.is_dir():
                 # a folder handed over says nothing of whose a file below it is
-                self._walk(place, deep=deep, deadline=deadline, named=place)
+                self._walk(place, deep=deep, deadline=deadline, named=place, after=self.until)
 
-    def _read_folder(self, folder: Path, *, whole: bool, deadline: float) -> None:
+    def _read_folder(self, folder: Path, *, whole: bool, deadline: float, after: float | None) -> None:
         """Look into a folder the guard did not hand over: as git names the changes where it is in a repository
         (with `whole`, those of all the repository), else by walking it."""
         if (top := _repository(folder)) is not None:
-            self._from_git(top, top if whole else folder, deadline)
+            self._from_git(top, top if whole else folder, deadline, after)
         else:
-            self._walk(folder, deep=not _is_too_wide(folder), deadline=deadline)
+            self._walk(folder, deep=not _is_too_wide(folder), deadline=deadline, after=after)
 
     def _broad(self) -> list[tuple[Path, bool]]:
         """The folders read whatever the command said (`_broad_folders`)."""
@@ -593,10 +653,12 @@ class _Look:
             held.handed = held.handed or handed
             held.of_git = held.of_git or of_git
 
-    def _walk(self, folder: Path, *, deep: bool, deadline: float, named: Path | None = None) -> None:
+    def _walk(self, folder: Path, *, deep: bool, deadline: float, named: Path | None = None,
+              after: float | None) -> None:
         try:
             for path, moved_at in _files_below(folder, deep=deep, deadline=deadline, moved=self._moved,
-                                               first=self._named_below(folder) if deep else ()):
+                                               first=self._named_below(folder) if deep else (),
+                                               after=after, since=self.since):
                 self._add(path, moved_at=moved_at, named=named)
         except _CutOff:
             self.cut_folders.append(folder)
@@ -615,11 +677,11 @@ class _Look:
         below = [path for path in self.named if holds_below(folder, path)]
         return [path for path in below if not any(holds_below(other, path) for other in below)]
 
-    def _from_git(self, top: Path, within: Path, deadline: float) -> None:
+    def _from_git(self, top: Path, within: Path, deadline: float, after: float | None) -> None:
         """The changed files of a repository under `within`, as git names them: not clean, or committed
         in the window and at no remote. What git ignores is not named; the guard's places hold that."""
         scope = ["--", str(within)]
-        status = _status(top, within)
+        status = _status_after(top, within, after)
         committed = _git(top, "log", "--branches", "HEAD", "--not", "--remotes", f"--since=@{int(self.since) - 1}",
                          "--name-only", "-z", "--pretty=format:", *scope)
         if status is None:
@@ -631,7 +693,7 @@ class _Look:
         for name in filter(None, names):
             path = top / name
             if name.endswith("/"):                      # a repository nested in this one
-                self._walk(path, deep=True, deadline=deadline)
+                self._walk(path, deep=True, deadline=deadline, after=after)
                 continue
             if SKIPPED_FOLDERS & set(Path(name).parts[:-1]):
                 continue
