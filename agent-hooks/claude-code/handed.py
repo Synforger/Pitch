@@ -473,8 +473,7 @@ def handed_reasons(event: dict, began: Callable[[], float], notes: list[str],
     files told as ones that could not be checked are added to `unchecked`.
 
     A file there is something to say of stays among those being judged, in this check's log, until that reply is
-    written: a check cut off after it counts one stop at it. While another file is judged it does not, so that
-    the file that stops a check is the one counted."""
+    written: a check cut off before then counts one stop at it."""
     judged = load(SEND_SCAN, "send_scan")
     if not (patterns := judged.file_patterns()):
         return []
@@ -540,6 +539,10 @@ def handed_reasons(event: dict, began: Callable[[], float], notes: list[str],
     waiting: list[Waiting] = []             # read, and to be judged together
     waiting_size = 0
 
+    def judging(paths: list[str]) -> None:
+        # those there is something to say of stay on the line; a path written twice would count two stops
+        write_log(log, list(dict.fromkeys([*telling, *paths])))
+
     def tell(path: Path, changed_ns: int, why: str | None) -> None:
         if why:
             told.append((path, changed_ns))
@@ -549,7 +552,7 @@ def handed_reasons(event: dict, began: Callable[[], float], notes: list[str],
 
     def judge_waiting() -> None:
         nonlocal waiting_size
-        write_log(log, [str(one.path) for one in waiting])
+        judging([str(one.path) for one in waiting])
         worded = [one for one in waiting if one.read.text is not None]
         whys = dict(zip((one.path for one in worded),
                         worded_refusals([(one.name, one.read.text, one.path) for one in worded], judged)))
@@ -563,7 +566,7 @@ def handed_reasons(event: dict, began: Callable[[], float], notes: list[str],
             tell(one.path, one.changed_ns, why)
         waiting.clear()
         waiting_size = 0
-        write_log(log, telling)
+        judging([])
 
     for path, name, copies, changed_ns, stops in todo:
         if stops >= STOPPED_CHECKS:
@@ -585,7 +588,7 @@ def handed_reasons(event: dict, began: Callable[[], float], notes: list[str],
             remember(path, changed_ns)
             continue
         outgoing = outgoing or load(OUTGOING, "outgoing")
-        write_log(log, [str(path)])
+        judging([str(path)])
         in_gate = copies and handed_contents.takes(path)
         try:
             if in_gate:
@@ -621,15 +624,15 @@ def handed_reasons(event: dict, began: Callable[[], float], notes: list[str],
     if waiting:
         judge_waiting()
     found = [why for why in found if why]
-    write_log(log, telling)
+    judging([])
     if held or still:
         keep_held(held, still)
     if gate is not None:
-        write_log(log, packed)
+        judging(packed)
         with gate:
             held_back = gate.judge()
         telling += packed if held_back else []
-        write_log(log, telling)
+        judging([])
         found += held_back
         passed = [name for name in gate.looked if not any(name in why for why in found)]
         if passed:

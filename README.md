@@ -3233,8 +3233,9 @@ passes, or once the reply that tells of it is written. A check that stops before
 that (an error, the hook's time limit) leaves the files it had taken up, and they
 are looked at again after the next call. A file two checks in a row stopped at is
 told once as one that could not be checked, and is looked at again when it
-changes. A check cut off after it found something in a file counts one such stop
-at it, so that a file is not judged again and again without being told. The
+changes. A file a check found something in stays one of those it had taken up
+until the reply is written, so a check cut off before that counts a stop at it
+too, and a file is not judged again and again without being told. The
 reply that tells a file could not be checked leaves out the look at what the call
 wrote into area folders, which may be what cuts the check off. When that look
 fails, what was found in the files handed to people is told all the same, with a

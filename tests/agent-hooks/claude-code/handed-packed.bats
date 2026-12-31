@@ -530,3 +530,12 @@ alone_and_together() {
     }
     alone_and_together clean.md word.md name.md text.md both.md
 }
+
+@test "handed packed: a file there is something to say of stays among those being judged while the packed files are" {
+    printf 'signed %s\n' "${SENTINEL}" > "${OUT}/a.md"
+    app "${W}/bad/App.app" "a build made for acme"
+    cp -R "${W}/bad/App.app" "${OUT}/"
+    stopped gate judge ""
+    [ "${status}" -eq 137 ]
+    tail -n 1 "${AREA_GUARD_STATE}"/handed/taken/* | grep -q 'handout/a.md'
+}
