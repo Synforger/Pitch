@@ -25,8 +25,11 @@ if TYPE_CHECKING:
     import tarfile
     import zipfile
 
+sys.path.append(str(Path(__file__).resolve().parents[2] / "_common"))
 sys.path.append(str(Path(__file__).resolve().parents[2] / "scanners/secrets"))
+import guard_places  # noqa: E402
 import program_keys  # noqa: E402
+from path_forms import holds, resolved  # noqa: E402
 
 BUNDLE_SUFFIXES = frozenset({".app", ".framework", ".bundle", ".plugin", ".appex", ".xpc", ".kext"})
 # Where a bundle says what it is: a folder that only has the suffix is no bundle.
@@ -58,11 +61,13 @@ INSTALLER_UNOPENED = "an installer package that cannot be opened"
 ARCHIVE_UNOPENED = "an archive that cannot be opened"
 
 
-def takes(path: Path, *, alone: bool = False) -> bool:
-    """Whether the file is read here (or as a zip is) rather than as one document or one text. `alone`: it
-    is handed on by itself, so an app bundle it lies in now does not go with it. A link handed on as a link is
-    read here too: the path written in it and the file it leads to."""
-    if path.is_symlink() or path.suffix.lower() == ".zip" or takes_name(path.name) or (not alone and bundled(path)):
+def takes(path: Path, *, in_app: bool | None = None) -> bool:
+    """Whether the file is read here (or as a zip is) rather than as one document or one text. `in_app`: whether
+    it lies in an app bundle where it is handed on, where that is not where it lies now (None). A link handed on as
+    a link is read here too: the path written in it and the file it leads to."""
+    if in_app is None:
+        in_app = bundled(path)
+    if path.is_symlink() or path.suffix.lower() == ".zip" or takes_name(path.name) or in_app:
         return True
     try:
         return is_program(head_of(path))
@@ -87,6 +92,27 @@ def is_bundle(folder: Path) -> bool:
     """Whether the folder is an app bundle: the suffix, what says so, and a program in it."""
     return folder.suffix.lower() in BUNDLE_SUFFIXES and any((folder / info).is_file() for info in BUNDLE_INFOS) \
         and holds_program(folder)
+
+
+def lands_in_bundle(file: Path, copied: Path, root: Path) -> bool:
+    """Whether `file`, of the folder `copied` whose files are put under `root`, lies in an app bundle once it is
+    there: a folder of the landing that is one then, by what is there now and what the copy brings. A bundle the
+    copied folder itself lies in does not go with it."""
+    inside = file.relative_to(copied).parts
+    for folder in (*root.parents, *(root.joinpath(*inside[:depth]) for depth in range(len(inside)))):
+        if folder.suffix.lower() not in BUNDLE_SUFFIXES:
+            continue
+        said = any((folder / info).is_file() or _brings(folder / info, copied, root) for info in BUNDLE_INFOS)
+        # what the copy brings under this folder: all of it where the folder is above where it lands
+        brought = copied / folder.relative_to(root) if folder.is_relative_to(root) else copied
+        if said and (holds_program(brought) or folder.is_dir() and holds_program(folder)):
+            return True
+    return False
+
+
+def _brings(landed: Path, copied: Path, root: Path) -> bool:
+    """Whether the copy of `copied` to `root` puts a file at `landed`."""
+    return landed.is_relative_to(root) and (copied / landed.relative_to(root)).is_file()
 
 
 # cached: `bundled` asks it again for every file of the folder
@@ -130,13 +156,24 @@ def member_is_program(archive: zipfile.ZipFile, info: zipfile.ZipInfo) -> bool:
         return False
 
 
+def leads_to_own(link: Path) -> bool:
+    """Whether the link leads into an agent's own folder or the platform's settings: a path there names the
+    agent, and no word list is held to what names it (guard_places.own_folders)."""
+    target = resolved(link)
+    return any(holds(resolved(folder), target) for folder in guard_places.own_folders())
+
+
 def read(path: Path, label: str, gate, *, packaged: bool, depth: int = 0, follow: bool = False) -> None:
     """Hand `gate` (handed_gate.HandedGate) everything the file or folder holds, named `label`. Of a link that
     is the path written in it, and with `follow` the file it leads to as well: a link to a folder, a device or
-    another link in a ring gives the path alone."""
+    another link in a ring gives the path alone. The path written takes the recipient's word list too, unless it
+    leads to the agent's own folder."""
     try:
         if path.is_symlink():
-            gate.strings(label, io.BytesIO(os.readlink(path).encode("utf-8", "replace")), inside=False)
+            written = os.readlink(path)
+            gate.strings(label, io.BytesIO(written.encode("utf-8", "replace")), inside=False)
+            if not leads_to_own(path):
+                gate.written(label, written)
             if follow and path.is_file():
                 _file(Path(os.path.realpath(path)), label, gate, packaged=packaged, depth=depth)
         elif path.is_dir():
