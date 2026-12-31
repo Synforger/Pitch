@@ -126,7 +126,7 @@ def _value(target: str, line: str, occurrence: int, *, child: bool = False) -> s
     the line starts gets."""
     if "CDPATH" not in line:
         return None
-    line = without_bodies(line)
+    line = _without_bodies(line)
     masked = QUOTED.sub(lambda m: m.group(0)[0] + "_" * (len(m.group(0)) - 2) + m.group(0)[-1]
                         if len(m.group(0)) > 1 and m.group(0)[0] in "'\"" else "__", line)
     moves = list(re.finditer(rf"(?<![\w./-])(?:cd|pushd)(?:[ \t]+-[-\w@]*)*[ \t]+[\"']?{re.escape(target)}(?![\w.-])",
@@ -148,7 +148,7 @@ def _value(target: str, line: str, occurrence: int, *, child: bool = False) -> s
     return value
 
 
-def without_bodies(line: str) -> str:
+def _without_bodies(line: str) -> str:
     """The line without the bodies of its heredocs: text a command is fed sets nothing in the shell that reads
     the line (a body a shell runs is read as code of its own)."""
     at = 0

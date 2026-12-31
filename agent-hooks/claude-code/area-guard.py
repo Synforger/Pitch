@@ -1054,8 +1054,13 @@ def _standing_names(code: str) -> collections.Counter:
     (`export` before them or not), and sent to no pipeline or job. `code` has its comments left out; the
     bodies of its heredocs are no statements of it. None counted where it cannot be split."""
     found: collections.Counter = collections.Counter()
+    # each heredoc's body out, its closing line kept: without it what follows would read as more of the body
+    statements, at = [], 0
+    for line_end, body_end, _ in heredocs(code):
+        statements.append(code[at:line_end + 1])
+        at = body_end
     try:
-        steps = list(stepped_commands(MKTEMP_CALL.sub("made", cdpath.without_bodies(code))))
+        steps = list(stepped_commands(MKTEMP_CALL.sub("made", "".join([*statements, code[at:]]))))
     except ValueError:
         return found
     depth, before = 0, ""
