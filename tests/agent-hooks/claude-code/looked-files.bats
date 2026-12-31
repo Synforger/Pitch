@@ -148,6 +148,31 @@ entries() { find "${LOOKED}" -type f ! -name swept | wc -l | tr -d ' '; }
     [ "$(cat "${SCAN_LOG}.names")" = "$(printf 'a.zip b.txt \na.zip ')" ] || { cat "${SCAN_LOG}.names"; return 1; }
 }
 
+@test "looked-files: a file whose hit may be taken for another file's is not kept as clean" {
+    local odd
+    odd="$(printf 'no\342\200\250te.txt')"
+    printf 'the plan of %s\n' "${SENTINEL}" | tee "${W}/notes" "${W}/notes:2" "${W}/a.txt" > "${W}/${odd}"
+    settle
+    look names "${W}/notes" "${W}/notes:2"
+    look names "${W}/a.txt" "${W}/${odd}"
+    [ "$(runs names)" -eq 2 ]
+    # asked for alone, each is scanned again
+    look names "${W}/notes:2"
+    look names "${W}/${odd}"
+    [ "$(runs names)" -eq 4 ] || { cat "${SCAN_LOG}.names"; return 1; }
+}
+
+@test "looked-files: a file that could not be read, under a name that breaks a line, is not kept as clean" {
+    local odd
+    odd="$(printf 'no\342\200\250te.zip')"
+    printf 'the plan of %s\n' "${SENTINEL}" > "${W}/a.txt"
+    printf 'PK\003\004broken' > "${W}/${odd}"
+    settle
+    look names "${W}/a.txt" "${W}/${odd}"
+    look names "${W}/${odd}"
+    [ "$(runs names)" -eq 2 ] || { cat "${SCAN_LOG}.names"; return 1; }
+}
+
 @test "looked-files: content changed with the size and the modification time kept is scanned again" {
     printf 'nothing\n' > "${W}/a.txt"
     cp -p "${W}/a.txt" "${W}/times"
@@ -220,6 +245,18 @@ entries() { find "${LOOKED}" -type f ! -name swept | wc -l | tr -d ' '; }
     printf '*/a.txt # a fixture\n' > "${GUARD_CONFIG_DIR}/secret-allow.txt"
     said secret "${W}/a.txt" ""
     [ "$(runs secret)" -eq 3 ]
+}
+
+@test "looked-files: where git does not name the repository's list in time, nothing kept is taken" {
+    printf 'the plan of zebrafish\n' > "${PUBLIC}/a.txt"
+    settle
+    mkdir -p "${BATS_TEST_TMPDIR}/slow"
+    printf '#!/bin/sh\ncase "$*" in *guard.wordlist*) sleep 2.5 ;; esac\nexec "%s" "$@"\n' "$(command -v git)" \
+        > "${BATS_TEST_TMPDIR}/slow/git"
+    chmod +x "${BATS_TEST_TMPDIR}/slow/git"
+    PATH="${BATS_TEST_TMPDIR}/slow:${PATH}" WORDS_IN="${PUBLIC}" said names "${PUBLIC}/a.txt" ""
+    PATH="${BATS_TEST_TMPDIR}/slow:${PATH}" WORDS_IN="${PUBLIC}" said names "${PUBLIC}/a.txt" ""
+    [ "$(runs names)" -eq 2 ]
 }
 
 @test "looked-files: what was found in a file rewritten while it was scanned is not kept" {

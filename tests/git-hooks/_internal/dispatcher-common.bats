@@ -200,3 +200,12 @@ setup() {
     printf '%s\n' "${lines[@]}" | grep -Fqv 'bot' || true
     ! printf '%s\n' "${lines[@]}" | grep -Fq '[bot]'
 }
+
+@test "detect_repo_kind: of a setting written twice the last one stands, one written with no value too" {
+    mk_repo synforger
+    git config --add guard.scope exempt
+    git config --add guard.scope enforced
+    [ "$(dispatcher::detect_repo_kind)" = "enforced" ]
+    printf '[guard]\n\tscope\n' >> .git/config
+    [ "$(dispatcher::detect_repo_kind)" = "synforger" ]
+}
