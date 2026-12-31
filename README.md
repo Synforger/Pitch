@@ -1846,7 +1846,10 @@ step earlier, before each tool call, from the same `areas.txt`:
   follows its `)` belongs to the same call (`git -C $(pwd) push`, `X=$(pwd)/x git push`). A line
   where a command goes on past one is read a second time with the substitution kept in its word
   (`substitution_words.py`), beside the reading that cuts at its brackets, so that either one may
-  refuse it.
+  refuse it. A `"` inside the substitution of a quoted string (`git commit -m "$(echo "a; b")" -n`)
+  opens a string of its own: such a line is read once more with the outer string kept one word. The
+  reading that cuts at that `"` stays, so `F="$(grep -lE "a|b" *.py)"; python3 r.py $F` may be refused
+  for its `|`; the pattern in `'…'` passes.
 - A word the shell may fill with nothing in front of a `git` leaves `git` the command: a variable
   that neither the line nor the environment sets, one set empty, or a substitution in backticks
   (``` `true` git commit --no-verify ```, `$EMPTY git push`). In front of any other command such a word
