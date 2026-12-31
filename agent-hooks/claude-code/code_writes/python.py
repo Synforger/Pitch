@@ -48,7 +48,6 @@ every call is known as above holds its URLs as text and sends nothing.
 
 from __future__ import annotations
 
-import argparse
 import ast
 import copy
 import functools
@@ -75,7 +74,7 @@ LOCAL_MODULES = ("os", "posixpath", "sys", "io", "codecs", "pathlib", "shutil", 
                  "fnmatch", "glob", "json", "shlex", "urllib.parse", "html", "textwrap", "string", "math",
                  "datetime", "time", "hashlib", "base64", "collections", "itertools", "functools", "difflib",
                  "unicodedata", "operator", "statistics", "decimal", "fractions", "uuid", "typing",
-                 "dataclasses", "enum", "copy", "pprint", "csv")
+                 "dataclasses", "enum", "copy", "pprint", "csv", "bisect")
 #: The path functions of `os.path`, which _canonical names `posixpath`.
 _PATH_FUNCTIONS = ("join", "basename", "dirname", "exists", "lexists", "isfile", "isdir", "islink", "isabs", "abspath",
                    "realpath", "relpath", "normpath", "expanduser", "expandvars", "splitext", "split", "getsize",
@@ -103,6 +102,7 @@ _MODULE_FUNCTIONS = {
     "hashlib": ("sha256", "sha1", "sha512", "md5"),
     "base64": ("b64encode", "b64decode", "urlsafe_b64encode", "urlsafe_b64decode"),
     "collections": ("Counter", "OrderedDict", "defaultdict", "deque"),
+    "bisect": ("bisect", "bisect_left", "bisect_right"),
     "itertools": ("chain", "chain.from_iterable", "islice", "groupby", "product", "permutations", "combinations",
                   "count", "repeat", "zip_longest", "accumulate"),
     "functools": ("reduce", "cmp_to_key"),
@@ -372,6 +372,8 @@ VALUE_ATTRIBUTES = frozenset({
     "name", "stem", "suffix", "suffixes", "parent", "parents", "parts", "anchor", "root", "drive", "path",
     "string", "pos", "endpos", "lastindex", "lastgroup", "pattern", "flags", "groupindex",
     "year", "month", "day", "hour", "minute", "second", "microsecond", "tzinfo", "days", "seconds",
+    "tm_year", "tm_mon", "tm_mday", "tm_hour", "tm_min", "tm_sec", "tm_wday", "tm_yday", "tm_isdst", "tm_zone",
+    "tm_gmtoff",
     "mode", "closed", "encoding",
     "real", "imag", "numerator", "denominator", "stdout", "stderr", "returncode",
 })
@@ -2244,11 +2246,9 @@ class _WordsRefused(Exception):
     """The parser the reading built would have refused the words it was given (argparse exits)."""
 
 
-class _WordParser(argparse.ArgumentParser):
-    """An `argparse` parser that raises instead of printing and exiting, so the words can be tried on it."""
-
-    def error(self, message: str) -> typing.NoReturn:
-        raise _WordsRefused(message)
+def _refuse_words(message: str) -> typing.NoReturn:
+    """What a parser the words are tried on does with an error, in place of printing it and exiting."""
+    raise _WordsRefused(message)
 
 
 class _Walked:
@@ -2491,7 +2491,9 @@ class _Arguments(ast.NodeTransformer):
                 not isinstance(parents[id(add)], ast.Expr) or parents[id(parents[id(add)])] is not scope
                 for add in additions):
             return {}
-        parser = _WordParser(add_help=False, allow_abbrev=abbreviations.value)
+        import argparse   # only code that builds a parser asks for it; the entry guard loads this file on every call
+        parser = argparse.ArgumentParser(add_help=False, allow_abbrev=abbreviations.value)
+        parser.error = _refuse_words
         for add in additions:
             names = [argument.value for argument in add.args if isinstance(argument, ast.Constant)
                      and isinstance(argument.value, str)]
@@ -2589,8 +2591,12 @@ def _canonical(name: str) -> str:
     module starts the name again at that module's own name (`glob.os.system` is `os.system`,
     `os.path.join` is `posixpath.join`), the name PURE_FUNCTIONS is read by.
     Only LOCAL_MODULES are imported, all of the standard library; a name under none of them is kept.
-    A step this Python does not have is unknown (`?.` in front), since the code's Python may have it."""
+    A step this Python does not have is unknown (`?.` in front), since the code's Python may have it; a path's
+    copy and move, which came with 3.14, are known to every Python."""
     parts = name.split(".")
+    owner, _, method = name.rpartition(".")
+    if owner in PATH_CLASSES and method in PATH_TRANSFERS:
+        return name
     module = None
     for size in range(len(parts), 0, -1):
         prefix = ".".join(parts[:size])

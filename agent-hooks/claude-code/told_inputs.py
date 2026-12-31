@@ -12,11 +12,13 @@ may write files, a name the shell fills in, a substitution that writes) leaves t
 
 from __future__ import annotations
 
+import functools
 import os
 import re
 from pathlib import Path
 from typing import NamedTuple
 
+import cdpath
 import path_checks
 import replaced_files
 from calls import line_writes
@@ -55,7 +57,7 @@ def told(command: Command, start: CommandFolder, folder: CommandFolder, *, typed
     if not stdin or not command.places:
         return stdin
     line, _ = command.places[0]
-    writes = [line_writes.of(each, here) for each in lines_of(line) for here in start.paths]
+    writes = _written(line, start.paths, cdpath.judged_line(), os.environ.get(cdpath.OFF))
     inputs = (stdin, *getattr(stdin, "also", ()))
     read, *also = [_told_one(each, command.places, writes, folder, typed) for each in inputs]
     if read is stdin and all(new is old for new, old in zip(also, inputs[1:])):
@@ -63,7 +65,15 @@ def told(command: Command, start: CommandFolder, folder: CommandFolder, *, typed
     return Input(*read, also=tuple(also), inherited=getattr(stdin, "inherited", False))
 
 
-def _told_one(stdin: tuple, places: tuple[tuple[str, int], ...], writes: list[line_writes.Writes],
+@functools.lru_cache(maxsize=None)
+def _written(line: str, paths: tuple[str, ...], *_told: object) -> tuple[line_writes.Writes, ...]:
+    """What `line` and each line inside it write, from each folder of `paths`: found once a call of the hook, as
+    every command of a script asks it of the whole script. `_told` is what the answer reads beside its own
+    arguments: what CDPATH is told (calls.line_writes)."""
+    return tuple(line_writes.of(each, here) for each in lines_of(line) for here in paths)
+
+
+def _told_one(stdin: tuple, places: tuple[tuple[str, int], ...], writes: tuple[line_writes.Writes, ...],
               folder: CommandFolder, typed: bool) -> tuple:
     """One input of a command that stands at `places`, as ("told", Told) where its line tells it, else as it is."""
     if stdin[0] == "file" and _there(stdin[1], folder):
@@ -95,7 +105,7 @@ def _told_one(stdin: tuple, places: tuple[tuple[str, int], ...], writes: list[li
                         tuple(text for each in found for text in each.texts))
 
 
-def _as_rewritten(stdin: tuple, folder: CommandFolder, writes: list[line_writes.Writes]) -> tuple:
+def _as_rewritten(stdin: tuple, folder: CommandFolder, writes: tuple[line_writes.Writes, ...]) -> tuple:
     """A file that is there, as the line leaves it for the command: what the line writes into it from its own text is
     read with what the disk holds, and one the line puts something else into cannot be told. A copy's sources are
     read in its place (replaced_files), and nothing is ever read back from /dev/null."""
@@ -107,7 +117,8 @@ def _as_rewritten(stdin: tuple, folder: CommandFolder, writes: list[line_writes.
     return ("told", found) if found is not None and found.texts else stdin
 
 
-def _put_there(name: str, folder: CommandFolder, writes: list[line_writes.Writes], *, but_copies: bool = False) -> bool:
+def _put_there(name: str, folder: CommandFolder, writes: tuple[line_writes.Writes, ...], *,
+               but_copies: bool = False) -> bool:
     """Whether the line puts into the file `name` what it does not hold itself, in part or as a whole. With `but_copies`, what
     replaced_files reads in its place is left out: the sources of a copy, where the line writes no text of its own
     there too."""
@@ -156,7 +167,7 @@ def _there(name: str, folder: CommandFolder) -> bool:
     return paths is None or any(path_checks.exists(path, untold=True) for path in paths)
 
 
-def _content(name: str, folder: CommandFolder, writes: list[line_writes.Writes]) -> Told | None:
+def _content(name: str, folder: CommandFolder, writes: tuple[line_writes.Writes, ...]) -> Told | None:
     """What the file `name` holds as the command reads it; None when that cannot be told."""
     if (paths := folder.paths_of(name)) is None:
         return None
