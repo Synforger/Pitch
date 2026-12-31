@@ -661,49 +661,23 @@ later() { GUARD_CALL_SLACK_S=0 after 3000; }
     [[ "${output}" == *"handout/page.md"* ]]
 }
 
-@test "handed: what a check stopped before telling is looked at again after the next call" {
+@test "handed: a look ended before it told finds the same again when its sheet is looked at again" {
     printf 'naming %s\n' "${SENTINEL}" > "${H}/out/first.md"
     printf 'naming %s\n' "${SENTINEL}" > "${H}/out/second.md"
-    stopped handed refusal second.md
-    [ "${status}" -eq 137 ]
-    after
-    reported
+    looked 1 handed refusal second.md
+    [ "${status}" -eq 0 ]
     [[ "${output}" == *"file:~/out/first.md (in company)"* && "${output}" == *"file:~/out/second.md (in company)"* ]]
     after
     passed
-    [ -z "$(ls "${AREA_GUARD_STATE}/handed/taken")" ]
 }
 
-@test "handed: a file two checks in a row stopped at is told once as one that could not be checked" {
-    printf 'naming %s\n' "${SENTINEL}" > "${H}/out/other.md"
+@test "handed: a look ended at every try is told as not made, and no file of it is taken for judged" {
+    printf 'naming %s\n' "${SENTINEL}" > "${H}/out/first.md"
     printf 'naming %s\n' "${SENTINEL}" > "${H}/out/stops.md"
-    stopped handed refusal stops.md
-    [ "${status}" -eq 137 ]
-    stopped handed refusal stops.md
-    [ "${status}" -eq 137 ]
-    after
-    reported
-    [[ "${output}" == *"file:~/out/stops.md could not be checked"* && "${output}" != *"stops.md (in company)"* ]]
-    [[ "${output}" == *"file:~/out/other.md (in company)"* && "${output}" != *"other.md could not"* ]]
-    after
-    passed
-    printf 'naming %s again\n' "${SENTINEL}" > "${H}/out/stops.md"
-    after
-    reported
-    [[ "${output}" == *"file:~/out/stops.md (in company)"* ]]
-}
-
-@test "handed: a file a running check has taken up is left to that check" {
-    printf 'naming %s\n' "${SENTINEL}" > "${H}/out/page.md"
-    ran s2 10000 make > "${BATS_TEST_TMPDIR}/other.json"
-    keep_start s1
-    keep_start s2 toolu_1 "$(($(date +%s) - 10))"
-    meanwhile handed refusal \
-        "python3 '${AFTER}' < '${BATS_TEST_TMPDIR}/other.json' > '${BATS_TEST_TMPDIR}/other.out'" "$(ran s1 10 make)"
-    reported
-    [[ "${output}" == *"file:~/out/page.md (in company)"* ]]
-    # the other check says what it has of its own (the settings a test writes), and nothing of the file
-    [[ "$(cat "${BATS_TEST_TMPDIR}/other.out")" != *"page.md"* ]]
+    looked 2 handed refusal stops.md
+    [ "${status}" -eq 0 ]
+    [[ "${output}" == *"could not be looked at: the look ended half way 2 times"* ]]
+    [ -z "$(find "${AREA_GUARD_STATE}/handed" -maxdepth 1 -type f ! -name held.json)" ]
 }
 
 @test "handed: a file a running check holds stays held when another looks meanwhile" {

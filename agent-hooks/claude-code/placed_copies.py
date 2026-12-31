@@ -90,7 +90,7 @@ def refusal(command: str, cwd: str | CommandFolder, judged: ModuleType, split_op
             alone = walked is None
             if handed_contents.takes(read_from, alone=alone):
                 told = resolved(source) if program in NAMES_SOURCE else None
-                text, unread = None, gate.add(name, read_from, source=told, alone=alone, beside=walked)
+                text, unread = None, gate.add(name, read_from, source=told, alone=alone)
             else:
                 text, unread = text_of(read_from)
             if why := held_unread(judged, name, read_from, landing, unread):

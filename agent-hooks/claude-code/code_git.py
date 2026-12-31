@@ -1,6 +1,7 @@
 """The commands that code handed to an interpreter runs, each as a command line and the folder it runs in, read for
 area-guard.py (code_lines): in a session that read inside an area, a commit, a push or another send written in code is
-judged as one written on the command line. Pure: it reads no file and runs nothing.
+judged as one written on the command line. It runs nothing, and reads no file but what was kept of the same code
+(text_reads).
 
 Python is read as a syntax tree: the calls that run a command, the folder each runs in (`cwd=`, an `os.chdir` before
 it) and what the words are made of, through assignments, loops, the arguments of the code's own functions and the path
@@ -14,6 +15,7 @@ language's own (`qw(…)`, `%w[…]`, `qx{…}`, `%x(…)`).
 from __future__ import annotations
 
 import ast
+import contextlib
 import functools
 import itertools
 import json
@@ -22,10 +24,12 @@ import posixpath
 import re
 import shlex
 import tempfile
+from collections.abc import Iterator
 from typing import NamedTuple
 
 import code_writes
-from code_writes.python import RUNS_COMMAND, RUNS_COMMAND_TOO
+import text_reads
+from code_writes.python import ENTRY_HOOK, RUNS_COMMAND, RUNS_COMMAND_TOO
 from syntax_trees import parsed, walked
 
 #: A variable inside a value, apart from a `$` the code writes out: a NUL on each side of its name.
@@ -90,13 +94,15 @@ def command_line(run: Run, here: str) -> str:
     folder = os.path.expanduser(run.folder)
     if not folder.startswith(("/", "\x00")):
         folder = os.path.join(here, folder)
-    return f"cd {_quoted(folder)} && {run.line}"
+    return f"cd {quoted(folder)} && {run.line}"
 
 
 #: A module that runs a command: code naming none of them runs none.
 _RUNNERS = re.compile(r"\b(?:subprocess|os|asyncio|pty)\b")
 
 
+@functools.lru_cache(maxsize=None)
+@text_reads.kept("is_parsed")
 def is_parsed(code: str) -> bool:
     """Whether `code` is Python this interpreter reads."""
     try:
@@ -119,7 +125,16 @@ def python_runs(code: str, file: str | None, words: tuple[str, ...] = ()) -> tup
     The words are put into the code only where they can tell something (words_tell). What is left unfilled is untold,
     so it passes nothing that filling would stop by its folder or address, and a script started with many sets of such
     words is read once."""
-    return _runs(code, file, words if words_tell(words) else ())
+    told = words if words_tell(words) else ()
+    return _runs_alone(code) if file is None and not told else _runs(code, file, told)
+
+
+@functools.lru_cache(maxsize=None)
+@text_reads.kept("python_runs", encode=lambda runs: [list(run) for run in runs],
+                 decode=lambda kept: tuple(Run(line, folder) for line, folder in kept))
+def _runs_alone(code: str) -> tuple[Run, ...]:
+    """What `code` runs as its text alone says it, with no file it was read from and no words handed to it."""
+    return _runs(code, None, ())
 
 
 @functools.lru_cache(maxsize=None)
@@ -135,16 +150,83 @@ def _runs(code: str, file: str | None, words: tuple[str, ...]) -> tuple[Run, ...
         return ()
 
 
-def python_taken(code: str) -> list[str]:
+#: A word after which Python is handed no file to run: `-c CODE`, `-m MODULE`, also bundled behind its flags.
+_RUNS_NO_FILE = re.compile(r"-[bBdEiIOPqRsSuvx]*[cm]")
+
+
+def python_starts(code: str, file: str | None) -> list[tuple[str, str, str]]:
+    """(command line, folder, "" for the code's own, the file) for each file Python `code` starts with a Python, its
+    path as python_runs reads it (`[sys.executable, str(P / "x.py")]`, `cwd=`). Left out where the code does not say
+    the file or the folder; an argument it does not say is written `_`."""
+    found = []
+    for line, folder in python_runs(code, file):
+        try:
+            words = shlex.split(line)
+        except ValueError:
+            continue
+        if not words or not os.path.basename(words[0]).startswith("python") or "\x00" in (folder or ""):
+            continue
+        rest = iter(words[1:])
+        for word in rest:
+            if word in ("-W", "-X"):
+                next(rest, None)
+            elif _RUNS_NO_FILE.match(word):
+                break
+            elif not word.startswith("-"):
+                if "$" not in word:
+                    told = line if "$" not in line else shlex.join("_" if "$" in w else w for w in words)
+                    found.append((told, os.path.expanduser(folder or ""), os.path.expanduser(word)))
+                break
+    return found
+
+
+#: The files whose starts are being read, one inside the other.
+_STARTING: list[str] = []
+
+
+@contextlib.contextmanager
+def starts_read(code: str, file: str | None, base: str) -> Iterator[list[tuple[str, str]]]:
+    """(command line, folder) for each file `code`, read from `file` and running in `base`, starts with a Python
+    (python_starts), to be read while this holds. Not a file already being read here, which would be read again at
+    every level, nor one that names the entry guard: a tool that asks it what it only answers is taken for writing
+    it where the tool is typed."""
+    if file:
+        _STARTING.append(os.path.realpath(file))
+    try:
+        starts = []
+        for line, folder, script in python_starts(code, file):
+            folder = os.path.join(base, folder) if folder else base     # as the lines read beside it
+            path = os.path.realpath(os.path.join(folder, script))
+            if path not in _STARTING and not _names_the_entry_guard(path):
+                starts.append((line, folder))
+        yield starts
+    finally:
+        if file:
+            _STARTING.pop()
+
+
+def _names_the_entry_guard(path: str) -> bool:
+    if not os.path.isfile(path):
+        return False
+    try:
+        with open(path, errors="replace") as handle:
+            return ENTRY_HOOK in handle.read().casefold()
+    except OSError:
+        return False
+
+
+@functools.lru_cache(maxsize=None)
+@text_reads.kept("python_taken", encode=list, decode=tuple)
+def python_taken(code: str) -> tuple[str, ...]:
     """The paths Python `code` moves away or removes, each as the code makes it, for code that makes a path of a path
     (`.parent`, `os.path.dirname`, `with_name`, a cut or a replacement of its text); none for other code, whose
     literals name what it takes."""
     if not _MAKES_A_PATH.search(code):
-        return []
+        return ()
     try:
-        return list(dict.fromkeys(posixpath.normpath(path) for path in _Python(parsed(code), None).taken()))
+        return tuple(dict.fromkeys(posixpath.normpath(path) for path in _Python(parsed(code), None).taken()))
     except (SyntaxError, ValueError, RecursionError):
-        return []
+        return ()
 
 
 def unparsed_runs(code: str, strings: list[str], *, python: bool = False) -> list[Run]:
@@ -171,7 +253,7 @@ def _variable(name: object) -> str:
     return f"\x00{name}\x00"
 
 
-def _quoted(word: str) -> str:
+def quoted(word: str) -> str:
     """`word` as one word of a command line, each variable in it left in double quotes for the shell to fill."""
     parts = _VARIABLE.split(word)       # text, name, text, ..., text
     if len(parts) == 1:
@@ -183,7 +265,7 @@ def _spelled(value: str | tuple) -> str:
     """The command line `value` stands for: a list of words quoted, a string as the shell is handed it, a variable in
     it spelled so that the quotes around its place do not turn it into text."""
     if isinstance(value, tuple):
-        return " ".join(_quoted(word) for word in value)
+        return " ".join(quoted(word) for word in value)
     out, quote, at = [], "", 0
     while at < len(value):
         if found := _VARIABLE.match(value, at):

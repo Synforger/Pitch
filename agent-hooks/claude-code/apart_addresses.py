@@ -10,6 +10,7 @@ path, so it closes what the operator closed and nothing else.
 from __future__ import annotations
 
 import ast
+import functools
 import re
 from collections.abc import Iterable, Sequence
 from fnmatch import fnmatchcase
@@ -119,7 +120,8 @@ def _parts(strings: Iterable[str], numbers: Iterable[str]) -> Parts:
                  list(dict.fromkeys(ports)), list(dict.fromkeys(path for path in paths if path)))
 
 
-def _python_literals(code: str) -> tuple[list[str], list[str]]:
+@functools.cache
+def _python_literals(code: str) -> tuple[Sequence[str], Sequence[str]]:
     """The strings and the whole numbers Python code holds, but for the strings that stand alone (docstrings)."""
     try:
         tree = parsed(code)
@@ -132,7 +134,7 @@ def _python_literals(code: str) -> tuple[list[str], list[str]]:
             numbers.append(str(node.value))
         elif id(node) not in alone and isinstance(node.value, (str, bytes)):
             strings.append(node.value if isinstance(node.value, str) else node.value.decode("latin-1"))
-    return strings, numbers
+    return tuple(strings), tuple(numbers)
 
 
 def _quoted_literals(code: str) -> tuple[list[str], list[str]]:

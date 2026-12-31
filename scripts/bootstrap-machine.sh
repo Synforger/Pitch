@@ -14,7 +14,8 @@
 #      scanner は master 直読するので per-repo 配信は不要)
 #   4. 外部 binary の存在確認 (= gitleaks / git-filter-repo / task / gh /
 #      perl、 不在は install ヒント表示。 hard fail にはしない)
-#   5. 総仕上げの診断 (= hooks doctor、 マシン診断軸込み)
+#   5. 印の置き場の古い添えの掃除 (= area_marks.py。 落ちても導入は止めない)
+#   6. 総仕上げの診断 (= hooks doctor、 マシン診断軸込み)
 #
 # Exit:
 #   0 = 配備完了 + doctor clean
@@ -128,6 +129,11 @@ if [ "${missing}" -gt 0 ]; then
     log_warn "${missing} optional binaries missing — features degrade gracefully but install them for full coverage"
 fi
 
-# --- 5. final diagnosis -------------------------------------------------------
+# --- 5. old side files of the marks -------------------------------------------
+# Housekeeping only: a sweep that fails leaves the files where they are and stops nothing.
+python3 "${GUARD_ROOT}/agent-hooks/claude-code/area_marks.py" \
+    || log_warn "side files of old conversations were not swept (area_marks.py)"
+
+# --- 6. final diagnosis -------------------------------------------------------
 echo ""
 bash "${GUARD_ROOT}/scripts/doctor.sh" "$(git rev-parse --show-toplevel 2>/dev/null || pwd)"

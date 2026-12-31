@@ -3,7 +3,7 @@
 Nothing the scanned repository or folder holds can turn a rule off: the config is the guard's own
 (gitleaks.toml beside this file), `gitleaks:allow` comments are ignored, and gitleaks runs in an empty
 folder that is also where it looks for a `.gitleaksignore`. The value of a hit is redacted by gitleaks
-and never read here.
+and never read here: the lines it stands on are read from where gitleaks put the mark in its place.
 """
 from __future__ import annotations
 
@@ -23,11 +23,22 @@ HEADER = b"guard secret scan\n\n"
 # What stands between two blocks, so that no rule reads the end of one and the start of the next as one key. A blank
 # line does not part them: several rules pass line breaks, gitleaks' curl rules as far as 5 lines on. Measured: 4 of
 # these lines still join a curl to the next block and 5 part them; one more than that here. The blank lines around
-# them are where gitleaks may cut a long input. The private-key rule has no bound and reads across.
+# them are where gitleaks may cut a long input. The private-key rule has no bound and reads across, but only within
+# what gitleaks happens to read at once: a key split between blocks is found or not by where it lies in the input,
+# in one run as in several.
 LINES_BETWEEN = 6
 BETWEEN = b"\n" + b"#\n" * LINES_BETWEEN + b"\n"
 FOUND_STATUS = 3     # apart from gitleaks' own 1, which it also exits with when it fails
-TIMEOUT_S = 170      # inside the 180 s the send checks are given
+TIMEOUT_S = 170      # inside the 180 s the send checks are given; each gitleaks of a shared input has it
+# Input of SHARE_LINES lines or more is cut into SHARES runs of blocks, one gitleaks each (fewer on a machine with
+# fewer processors): one gitleaks reads a few MB a second, so the push of a long history spent most of its time
+# waiting for it. Measured on 8 processors, four overtake one at about 2,000 lines (5,000 lines: 0.13 s -> 0.09 s,
+# 100,000: 1.9 s -> 0.6 s); below SHARE_LINES the one run is kept.
+SHARE_LINES = 5_000
+SHARES = 4
+TEST_SHARE_LINES = "GUARD_TEST_SHARE_LINES"      # read for the tests alone, and only lowers SHARE_LINES
+REDACTED = "REDACTED"      # what gitleaks puts where the value stood, in the text a rule matched
+DECODED = "decoded:"       # the tag of a hit in what gitleaks decoded: its text is not the lines of the block
 MISSING = "gitleaks is not installed, so nothing can be looked through for secret keys: brew install gitleaks"
 
 
@@ -40,13 +51,43 @@ class Hit(NamedTuple):
     first_line: int   # in that block, from 1
     last_line: int
     rule: str
+    value_first: int  # the lines the value stands on, or all those of the hit when they cannot be told
+    value_last: int
 
 
-def hits(blocks: list[bytes]) -> list[Hit]:
-    """Where gitleaks finds a key in the blocks, all of them read in one run."""
+def hits(blocks: list[bytes], files: list[str]) -> list[Hit]:
+    """Where gitleaks finds a key in the blocks; `files` names the file each block is of. Many lines are shared out
+    among several gitleaks, cut only where that name changes, the order of the blocks kept."""
     program = shutil.which("gitleaks")
     if not program or not os.path.isabs(program):
         raise CannotScan(MISSING)
+    shares = _shares(blocks, files)
+    if len(shares) == 1:
+        return _read(program, blocks, 0)
+    from concurrent.futures import ThreadPoolExecutor   # most calls hold a few lines: not loaded for them
+    with ThreadPoolExecutor(len(shares)) as pool:
+        found = pool.map(lambda share: _read(program, blocks[share.start:share.stop], share.start), shares)
+        return [hit for part in found for hit in part]
+
+
+def _shares(blocks: list[bytes], files: list[str]) -> list[range]:
+    """The blocks as runs of one after another, of about one size, each read by one gitleaks."""
+    named = os.environ.get(TEST_SHARE_LINES, "")
+    least = min(int(named), SHARE_LINES) if named.isdigit() and int(named) else SHARE_LINES
+    count = min(SHARES, os.cpu_count() or 1)
+    if sum(block.count(b"\n") + 1 for block in blocks) < least:
+        count = 1
+    total = sum(map(len, blocks))
+    cuts, before = [0], 0
+    for at, block in enumerate(blocks):
+        if at and len(cuts) < count and before * count >= total * len(cuts) and files[at] != files[at - 1]:
+            cuts.append(at)
+        before += len(block)
+    return [range(start, end) for start, end in zip(cuts, [*cuts[1:], len(blocks)])]
+
+
+def _read(program: str, blocks: list[bytes], first_block: int) -> list[Hit]:
+    """The keys one gitleaks finds in the blocks, told by their number counted from `first_block`."""
     stream = bytearray(HEADER)
     starts = []
     line = HEADER.count(b"\n") + 1
@@ -66,7 +107,7 @@ def hits(blocks: list[bytes]) -> list[Hit]:
         if run.returncode not in (0, FOUND_STATUS):
             raise CannotScan(f"gitleaks failed (exit {run.returncode})")
         rows = json.loads(run.stdout or b"[]")
-        found = [(int(row["StartLine"]), int(row["EndLine"]), str(row["RuleID"])) for row in rows]
+        found = [(int(row["StartLine"]), int(row["EndLine"]), str(row["RuleID"]), *_value_lines(row)) for row in rows]
     except subprocess.TimeoutExpired:
         raise CannotScan(f"gitleaks did not finish within {TIMEOUT_S} s") from None
     except (OSError, ValueError, KeyError, TypeError) as error:
@@ -74,7 +115,19 @@ def hits(blocks: list[bytes]) -> list[Hit]:
     if run.returncode == FOUND_STATUS and not found:
         raise CannotScan("gitleaks reported a key and did not say where")
     out = []
-    for first, last, rule in found:
+    for first, last, rule, value_first, value_last in found:
         block = max(bisect.bisect_right(starts, first) - 1, 0)
-        out.append(Hit(block, max(first - starts[block] + 1, 1), max(last - starts[block] + 1, 1), rule))
+        inside = [max(line - starts[block] + 1, 1) for line in (first, last, value_first, value_last)]
+        out.append(Hit(first_block + block, inside[0], inside[1], rule, inside[2], inside[3]))
     return out
+
+
+def _value_lines(row: dict) -> tuple[int, int]:
+    """The first and last line of the value of one finding, in the input."""
+    first, last = int(row["StartLine"]), int(row["EndLine"])
+    text = str(row["Match"])
+    if REDACTED not in text or any(str(tag).startswith(DECODED) for tag in row.get("Tags") or []):
+        return first, last
+    ahead = text[:text.index(REDACTED)].count("\n")
+    behind = text[text.rindex(REDACTED):].count("\n")
+    return (first + ahead, last - behind) if first + ahead <= last - behind else (first, last)

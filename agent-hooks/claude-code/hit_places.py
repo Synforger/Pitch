@@ -110,6 +110,7 @@ class _Alone:
     def __init__(self, reading: Any, sources: tuple) -> None:
         self._reading = reading
         self.sources = sources
+        self.every_form = sources
         self.imported = ()
         self.startup = ()
 
@@ -225,7 +226,7 @@ class _Search:
             if only is None:
                 return _Alone(reading, ())
             if only.file is None:
-                sources = tuple(dataclasses.replace(each, text=text) for each in reading.sources
+                sources = tuple(dataclasses.replace(each, text=text) for each in reading.every_form
                                 if each.text == only.text)
             else:
                 sources = (dataclasses.replace(only, text=text),) if reading.file == only.file else ()
@@ -243,7 +244,7 @@ class _Search:
     def _forget(self) -> None:
         """Drop what area-guard kept of the command lines it read: the same line is read again here with
         other code behind it."""
-        for kept in list(self._guard.values()):
+        for kept in filter(callable, list(self._guard.values())):
             code = getattr(getattr(kept, "__wrapped__", None), "__code__", None)
             if code is not None and code.co_varnames[:1] == ("command",) and hasattr(kept, "cache_clear"):
                 kept.cache_clear()

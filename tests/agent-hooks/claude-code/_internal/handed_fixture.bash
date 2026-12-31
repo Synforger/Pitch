@@ -101,21 +101,30 @@ app() {
     printf '<plist/>\n' > "$1/Contents/Info.plist"
     program "$1/Contents/MacOS/app" "$2"
 }
-# stopped <handed|gate> <function> <text> — run the after-call check of a Bash call, killed as a time limit kills it
-# at the first call of <function> (of handed.py, or of its gate) with <text> among what it is handed.
-stopped() {
+# looked <tries ended> <handed|gate> <function> <text> — look at the sheet of a Bash call as a worker does, the first
+# <tries ended> tries killed as a time limit kills them, at the first call of <function> (of handed.py, or of its
+# gate) with <text> among what it is handed; then say what the session is told.
+looked() {
     keep_start s1
-    run python3 -c 'import os, signal, sys
+    run python3 -c 'import json, os, signal, sys
 sys.path.insert(0, sys.argv[1])
-import handed, handed_gate
-owner = {"handed": handed, "gate": handed_gate.HandedGate}[sys.argv[2]]
-real = getattr(owner, sys.argv[3])
+import after_found, after_queue, after_worker, handed, handed_gate
+sheet = handed.noted_sheet(json.load(sys.stdin), "s1")[0]
+name = after_queue.put(sheet)
+owner = {"handed": handed, "gate": handed_gate.HandedGate}[sys.argv[3]]
+real = getattr(owner, sys.argv[4])
 def cut(*given):
-    if any(sys.argv[4] in str(one) for one in given):
+    if any(sys.argv[5] in str(one) for one in given):
         os.kill(os.getpid(), signal.SIGKILL)
     return real(*given)
-setattr(owner, sys.argv[3], cut)
-sys.exit(handed.main())' "${GUARD_ROOT}/agent-hooks/claude-code" "$1" "$2" "$3" <<< "$(ran s1 1000 make)"
+ended = int(sys.argv[2])
+while (held := after_queue.claim(name)) is not None:
+    setattr(owner, sys.argv[4], cut if ended > 0 else real)
+    ended -= 1
+    after_worker.finish(name, after_queue.read(after_queue.TAKEN / name), wide=False)
+    os.close(held)
+with after_found.telling("s1") as (refused, notes):
+    print("\n".join(refused + notes))' "${GUARD_ROOT}/agent-hooks/claude-code" "$1" "$2" "$3" "$4" <<< "$(ran s1 1000 make)"
 }
 # nested_zip <path> <depth> <text> — a zip that holds <text> in a file <depth> zips deep.
 nested_zip() {

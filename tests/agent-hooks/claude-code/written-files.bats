@@ -110,6 +110,31 @@ TICKET_REASON='a ticket is written with `tabs ticket`'
         "cat > run.sh <<'EOF'${NL}echo x >> ${PLACE}/a.jsonl${NL}EOF${NL}source run.sh"
 }
 
+@test "written files: a file a shell is handed through <( ) is read as the code it runs, as a piped one is" {
+    script job.sh "echo x >> ${PLACE}/a.jsonl"
+    script skip.sh "git push --no-verify"
+    script post.sh "curl -d hi https://chat.example.com/x"
+    judged denied \
+        "cat post.sh | bash" "bash <(cat post.sh)" "source <(cat post.sh)" \
+        "bash <(cat job.sh)" "sh <(cat job.sh)" "zsh <(cat job.sh)" "source <(cat job.sh)" ". <(cat job.sh)" \
+        "bash -x <(cat job.sh) a b" "bash -- <(cat job.sh)" "A=1 sudo bash <(cat job.sh)" \
+        "/bin/bash <(cat job.sh) > out.log" "bash <(cat job.sh) < in.txt" "bash <(cd scripts && cat ../job.sh)" \
+        "bash -c 'bash <(cat job.sh)'" "x=\$(bash <(cat job.sh))" "(bash <(cat job.sh))" "bash <(cat job.sh) | wc -l" \
+        "bash <(echo 'echo x >> ${PLACE}/a.jsonl')" "bash <(cat skip.sh)" "source <(cat skip.sh) && echo done" \
+        "bash <(cat job.sh) # run it" "bash <(cat job.sh) # run it${NL}echo done" \
+        "(cd scripts; bash <(cat ../job.sh); cd /)" "(cd scripts; bash <(cat ../job.sh))" \
+        "cd scripts && bash <(cat ../job.sh) && cd /" "if true; then bash <(cat job.sh); fi" \
+        "run() { bash <(cat job.sh); }; run"
+}
+
+@test "written files: ... and a <( ) that no shell runs as its script is read as before" {
+    script job.sh "echo x >> ${PLACE}/a.jsonl"
+    script ok.sh "echo hi"
+    judged passed \
+        "bash <(cat ok.sh)" "source <(cat ok.sh)" "diff <(cat job.sh) <(cat ok.sh)" "cat <(cat job.sh)" \
+        "wc -l <(cat job.sh)" "bash ok.sh <(cat job.sh)" "echo 'bash <(cat job.sh)'" "source <(kubectl completion bash)"
+}
+
 @test "written files: the file is the one in the folder the command stands in when it writes and when it runs" {
     judged denied \
         "cd scripts && cat > fix.py <<'EOF'${NL}${TICKET_CODE}${NL}EOF${NL}python3 fix.py" \
@@ -432,3 +457,92 @@ TICKET_REASON='a ticket is written with `tabs ticket`'
         "${set}; cat > job.sh <<E${NL}\$Y${NL}E${NL}bash job.sh"
 }
 
+
+# --- how often a line is read --------------------------------------------------------------------
+
+# readings <commands> <scripts> <times> — the three counts of count_readings.py for a call that runs each of
+# <scripts> scripts of <commands> commands <times> times, every command of them fed by the pipe into its script.
+readings() {
+    local commands="$1" scripts="$2" times="$3" each n line=""
+    for each in $(seq "${scripts}"); do
+        script "run${each}.sh" "$(printf "cat <<'E'\n${each}\nE\n"; for n in $(seq "${commands}"); do echo "echo ${n}"; done)"
+        for n in $(seq "${times}"); do line="${line}printf 'x\n' | bash run${each}.sh${NL}"; done
+    done
+    jq -n --arg m "${line}" --arg c "${TOOL}" \
+        '{session_id: "s1", tool_name: "Bash", tool_input: {command: $m}, cwd: $c, hook_event_name: "PreToolUse"}' \
+        | python3 "${BATS_TEST_DIRNAME}/_internal/count_readings.py" "${HOOK}"
+}
+
+# no_more <counts> <times> <counts> — each of the first counts is at most <times> that of the second.
+no_more() {
+    local -a had=($1) base=($3)
+    local i
+    for i in 0 1 2; do [ "${had[$i]}" -le "$(($2 * base[i]))" ] || return 1; done
+}
+
+@test "written files: a line is read once for all the commands of a script and every run of it, and in step with the scripts" {
+    local one many again four
+    one="$(readings 5 1 1)" || return 1
+    many="$(readings 40 1 1)" || return 1
+    again="$(readings 40 1 5)" || return 1
+    four="$(readings 40 4 1)" || return 1
+    [ "${many}" = "${one}" ] || { echo "5 commands: ${one}; 40 commands: ${many}"; return 1; }
+    no_more "${again}" 1 "${many}" || { echo "run once: ${many}; run five times: ${again}"; return 1; }
+    no_more "${four}" 4 "${many}" || { echo "1 script: ${many}; 4 scripts: ${four}"; return 1; }
+}
+
+# chained <levels> — the three counts for a call that runs a script which names itself ($0) and runs the next,
+# <levels> scripts deep. Each of them is read as it is written and with its own place in it, so the scripts under
+# it are reached through lines that differ and say the same.
+chained() {
+    local levels="$1" n
+    for n in $(seq "${levels}"); do
+        script "deep${levels}-${n}.sh" \
+            "$(printf 'echo "$0"\n'; [ "${n}" -lt "${levels}" ] && echo "bash deep${levels}-$((n + 1)).sh")"
+    done
+    jq -n --arg m "bash deep${levels}-1.sh" --arg c "${TOOL}" \
+        '{session_id: "s1", tool_name: "Bash", tool_input: {command: $m}, cwd: $c, hook_event_name: "PreToolUse"}' \
+        | python3 "${BATS_TEST_DIRNAME}/_internal/count_readings.py" "${HOOK}"
+}
+
+@test "written files: the sends of a script are not read again for each form of the scripts that run it" {
+    local one two three
+    one="$(chained 1)" || return 1
+    two="$(chained 2)" || return 1
+    three="$(chained 3)" || return 1
+    one="${one##* }" two="${two##* }" three="${three##* }"
+    [ "$((three - two))" -le "$((two - one))" ] \
+        || { echo "readings of the sends, 1, 2 and 3 scripts deep: ${one}, ${two}, ${three}"; return 1; }
+}
+
+@test "written files: a line around the judged one that cannot be split into its commands does not stop the judgement" {
+    python3 - "${HOOK%/*}" <<'PY'
+import sys
+
+sys.path[:0] = [sys.argv[1], f"{sys.argv[1]}/../../_common"]
+import outgoing  # noqa: F401  (puts the other folders the modules need on the path)
+import replaced_files
+
+with replaced_files.reading('echo "a', ["/tmp"]):
+    replaced_files.judged()     # the key of a kept answer: it must not raise where nothing has asked about the line
+PY
+}
+
+# readings_of_run <line> — "<writes> <heredocs> <sends>": how often a call that runs a script of that line reads each.
+readings_of_run() {
+    script run.sh "$1"
+    jq -n --arg c "${TOOL}" \
+        '{session_id: "s1", tool_name: "Bash", tool_input: {command: "bash run.sh"}, cwd: $c, hook_event_name: "PreToolUse"}' \
+        | python3 "${BATS_TEST_DIRNAME}/_internal/count_readings.py" "${HOOK}"
+}
+
+@test "written files: a script whose own place is sure has its sends read twice, its writes once" {
+    local plain placed writes heredocs sends
+    plain="$(readings_of_run 'echo /tmp && echo x')" || return 1
+    # its own place kept by `cd` and `pwd` is sure: written out alone for writes, and as it stands too for sends
+    placed="$(readings_of_run 'H="$(cd "$(dirname "$0")" && pwd)" && echo x')" || return 1
+    read -r writes heredocs sends <<< "${plain}"
+    # one more text read for its sends, and the two heredoc readings that go with a text
+    [ "${placed}" = "${writes} $((heredocs + 2)) $((sends + 1))" ] \
+        || { echo "writes, heredocs, sends: ${plain} with no place of its own, ${placed} with one"; return 1; }
+}

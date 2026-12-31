@@ -130,14 +130,6 @@ def member_is_program(archive: zipfile.ZipFile, info: zipfile.ZipInfo) -> bool:
         return False
 
 
-def leads_within(link: Path, folder: Path) -> bool:
-    """Whether the link leads to something under `folder` that no hidden name covers: it is read there as
-    itself."""
-    target, top = os.path.realpath(link), os.path.realpath(folder)
-    return target.startswith(f"{top}{os.sep}") \
-        and not any(part.startswith(".") for part in Path(target[len(top) + 1:]).parts)
-
-
 def read(path: Path, label: str, gate, *, packaged: bool, depth: int = 0, follow: bool = False) -> None:
     """Hand `gate` (handed_gate.HandedGate) everything the file or folder holds, named `label`. Of a link that
     is the path written in it, and with `follow` the file it leads to as well: a link to a folder, a device or

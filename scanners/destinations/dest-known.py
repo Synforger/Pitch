@@ -36,13 +36,15 @@ rewrite they stopped it one after another, for the same reason.
                   (GIT_SSH_COMMAND, GIT_SSH, GIT_EXEC_PATH, GIT_PROXY_COMMAND, *_PROXY, HOME) can
                   send a question for a name somewhere else. A remote that does not answer holds
                   nothing for this.
-                  The question is put once per ref of a rewrite, by `kin`, which writes what it
-                  found into a file (GUARD_DEST_KIN); every check of the push reads that file and
-                  none asks again: the document scan leaves out the lines the original commit adds
-                  too, the word scans (patch, messages, authors) and the identity check leave out
-                  the matched commits, and the patch and the history leave out the paths the
-                  original commit touches too. A push that is no rewrite asks for this only when a check
-                  refused it, and is then judged once more (`left` says what that leaves out).
+                  The question is put once per ref of a rewrite, by `kin`, which writes what it found into a
+                  file (GUARD_DEST_KIN); every check of the push reads that file and none asks again: the
+                  document scan leaves out the lines the original commit adds too, the word scans (patch,
+                  messages, authors) and the identity check leave out the matched commits, and the patch and
+                  the history leave out the paths the original commit touches too. A push that only goes
+                  further asks the same way when a remote besides the destination is declared in the boundary
+                  (a history cut out and sent in pieces: `range` and `ranges` say so in a third line,
+                  `beside`), and otherwise only when a check refused it, and is then judged once more (`left`
+                  says what that leaves out).
 
 pre-push fetches the destination once, for a rewrite only, and hands every check the folder
 `build` wrote. An empty folder argument means the destination is known to hold nothing more than
@@ -50,7 +52,9 @@ its remote-tracking refs say.
 
     dest-known.py range <remote> <local sha> <remote sha> [^<tip>...]
                                             "rewritten" or "follows", then the revspec of the
-                                            commits that go out; nothing when none do
+                                            commits that go out; nothing when none do. A third line,
+                                            "beside", when a push that only goes further has a remote
+                                            of another repository in the destination's boundary
     dest-known.py ranges <remote>           the same for every ref line pre-push reads (on stdin)
                                             together: one revspec of all they send
     dest-known.py build <dir> <ref>...      write what the refs hold into <dir>
@@ -70,8 +74,9 @@ its remote-tracking refs say.
     dest-known.py kin <destination> <rev>...
                                             write, into a new file, a JSON object of every commit
                                             of the revs a remote of <destination>'s boundary holds
-                                            under another hash: its sha -> {"lines", "paths"} that
-                                            remote's commit adds and touches; print the file's path
+                                            under another hash: its sha -> {"lines", "paths", "blobs"}
+                                            that remote's commit adds, touches and holds whole
+                                            files as; print the file's path
     dest-known.py left <dir> <rev>...       "<commits> <lines> <paths>": the commits of revs the file
                                             GUARD_DEST_KIN names matches, and the added lines and the
                                             paths of them that are left out for it
@@ -89,6 +94,7 @@ import re
 import subprocess
 import sys
 import tempfile
+from collections.abc import Iterable
 from pathlib import Path
 from typing import NamedTuple
 
@@ -105,11 +111,17 @@ IDENTITIES = "identities.txt"
 KIN_VARIABLE = "GUARD_DEST_KIN"
 
 
-def git(*args: str) -> str:
+def git(*args: str, stdin: str | None = None) -> str:
     """What git prints. A path with a letter outside ASCII is printed as it is, where git would write `\\343...`: the
     words are looked for in the paths too."""
-    return subprocess.run(["git", "-c", "core.quotepath=off", *args], capture_output=True, text=True, errors="replace",
-                          check=True).stdout
+    return subprocess.run(["git", "-c", "core.quotepath=off", *args], input=stdin, capture_output=True, text=True,
+                          errors="replace", check=True).stdout
+
+
+def one_a_line(shas: Iterable[str]) -> str:
+    """The numbers of commits as `git --stdin` reads them. A history has more of them than an argument list holds
+    (ARG_MAX), so they never go as arguments."""
+    return "".join(f"{sha}\n" for sha in shas)
 
 
 def is_commit(sha: str) -> bool:
@@ -122,10 +134,11 @@ def text_id(text: str) -> str:
     return hashlib.sha256(text.encode("utf-8", "surrogateescape")).hexdigest()
 
 
-def log_rows(fields: str, *revs: str) -> list[list[str]]:
+def log_rows(fields: str, *revs: str, stdin: str | None = None) -> list[list[str]]:
     """One row per commit of `git log`, a column per git placeholder of `fields` (`%H`, `%B`, ...)."""
     names = fields.split()
-    out = git("log", "--date=raw", "--format=" + "".join(f"%x00{name}" for name in names) + "%x00", *revs).split("\0")
+    placeholders = "".join(f"%x00{name}" for name in names) + "%x00"
+    out = git("log", "--date=raw", f"--format={placeholders}", *revs, stdin=stdin).split("\0")
     width = len(names) + 1
     return [out[i:i + len(names)] for i in range(1, len(out) - len(names), width)]
 
@@ -135,11 +148,11 @@ def commits(*revs: str) -> list[tuple[str, str, str, str, str, str]]:
     return [tuple(row) for row in log_rows("%H %B %an %ae %cn %ce", *revs)]  # type: ignore[misc]
 
 
-def stamps(*revs: str) -> list[tuple[str, str, str, tuple[str, ...]]]:
+def stamps(*revs: str, stdin: str | None = None) -> list[tuple[str, str, str, tuple[str, ...]]]:
     """(sha, author address, committer address, who and when and what) of each commit: the last is what
     makes two commits the same one under another hash, the tree apart."""
     return [(sha, ae, ce, (an, ae, ad, cn, ce, cd, text_id(text)))
-            for sha, text, an, ae, ad, cn, ce, cd in log_rows("%H %B %an %ae %ad %cn %ce %cd", *revs)]
+            for sha, text, an, ae, ad, cn, ce, cd in log_rows("%H %B %an %ae %ad %cn %ce %cd", *revs, stdin=stdin)]
 
 
 def held(folder: Path | None, name: str) -> set[str]:
@@ -197,19 +210,45 @@ def declared_place(url: str) -> str | None:
     return None if place is None or place.lower() == "outside" else place
 
 
-def kin_urls(destination: str) -> list[str]:
-    """The push addresses of the remotes whose `repo:` line declares the boundary the destination's does
-    (`destination` is a remote's name, or the URL itself): the address a boundary is drawn from is the one
-    to ask."""
+def boundary_remotes(destination: str) -> tuple[str, list[str]]:
+    """(the destination's address, the push addresses of the remotes whose `repo:` line declares the boundary the
+    destination's does, its own among them); `destination` is a remote's name, or the URL itself. Read from the
+    settings alone: no remote is asked."""
     url = {name: git("remote", "get-url", "--push", name).strip() for name in git("remote").split()}
     target = url.get(destination, destination)
     place = declared_place(target)
+    if place is None:
+        return target, []
+    return target, sorted({address for address in url.values() if declared_place(address) == place})
+
+
+def beside_another(remote: str) -> bool:
+    """Whether a repository other than the destination is a remote declared in its boundary: a history cut out
+    of that one is what a push that only goes further may be sending in pieces. Looked at only when a remote is
+    checked against the same areas (same_boundary, which the range already asked), so a push from a repository
+    with no such remote does nothing more."""
+    if not same_boundary(remote):
+        return False
+    target, urls = boundary_remotes(remote)
+    return any(corpus_scan().github_repo(address) != corpus_scan().github_repo(target) for address in urls)
+
+
+def kin_urls(destination: str) -> list[str]:
+    """The remotes of the destination's boundary to ask (boundary_remotes): the address a boundary is drawn from
+    is the one to ask."""
+    target, urls = boundary_remotes(destination)
     # A `repo:` line names a boundary, but a public repository is outside every boundary whatever a line says
     # (corpus-scan's destination): only a destination GitHub answers is private has remotes of its boundary.
     slug = corpus_scan().github_repo(target)
-    if place is None or slug is None or corpus_scan().visibility(slug) != "private":
+    if not urls or slug is None:
         return []
-    return sorted({address for address in url.values() if declared_place(address) == place})
+    seen = corpus_scan().visibility(slug)
+    if seen == "private":
+        return urls
+    if seen != "public":       # no answer about it, which is not the same as public: the one who pushes is told
+        sys.stderr.write(f"dest-known.py: could not tell whether {without_userinfo(target)} is private, so nothing "
+                         "a remote of its boundary holds is left out: every line, text and author is judged\n")
+    return []
 
 
 # What the question to a remote keeps of the environment. A push line can carry any variable, and it
@@ -362,16 +401,33 @@ def added_by(log: str, objects: set[str]) -> list[tuple[str, str, list[tuple[str
     return rows
 
 
-def patch_log(*revs: str) -> str:
+def patch_log(*revs: str, stdin: str | None = None) -> str:
     """The commits of revs with their patches, each as \\0<sha>\\0<text>\\0<patch>. --cc gives a merge the
     same patch `git show` would; --full-index names each blob in full."""
-    return git("log", "--format=%x00%H%x00%B%x00", "-p", "--cc", "--full-index", "--no-color", "--no-ext-diff", *revs)
+    return git("log", "--format=%x00%H%x00%B%x00", "-p", "--cc", "--full-index", "--no-color", "--no-ext-diff", *revs,
+               stdin=stdin)
 
 
 class Kin(NamedTuple):
-    """What the commit a remote of the boundary holds adds and touches, for one commit sent under another hash."""
+    """What the commit a remote of the boundary holds adds and touches, for one commit sent under another hash:
+    the lines, the paths, and the ids of the files as that commit leaves them, wherever they lie."""
     lines: set[str]
     paths: set[str]
+    blobs: set[str]
+
+
+def written_blobs(commits: str) -> dict[str, set[str]]:
+    """The ids of the files each of the commits (one_a_line) adds or changes, as it leaves them."""
+    found: dict[str, set[str]] = {}
+    blobs: set[str] = set()
+    for line in git("log", "--no-walk", "--format=%x00%H", "--raw", "--no-abbrev", "--no-renames", "--root", "-c",
+                    "--stdin", stdin=commits).splitlines():
+        if line.startswith("\0"):
+            blobs = found.setdefault(line[1:], set())
+        elif line.startswith(":"):
+            parents = len(line) - len(line.lstrip(":"))
+            blobs.add(line[parents:].split()[2 * parents + 1])
+    return found
 
 
 def kin_commits(destination: str, revs: list[str]) -> dict[str, Kin]:
@@ -379,22 +435,23 @@ def kin_commits(destination: str, revs: list[str]) -> dict[str, Kin]:
     when and what, as `addresses` compares), what that remote's commit adds and touches: sha -> Kin. Nothing when
     the boundary has no other remote, none answers, or the commit it holds is not here.
 
-    Only the commits that match are read, in one git call; a line or a path a cut-out commit has that the
+    Only the commits that match are read, in two git calls; a line or a path a cut-out commit has that the
     original did not (a `--replace-text` or a `--path-rename` made it) is not among them."""
     urls = kin_urls(destination)
     if not urls or not (tips := [tip for url in urls for tip in reported_tips(url)]):
         return {}
     origins: dict[tuple[str, ...], list[str]] = {}
-    for sha, _, _, who in stamps(*tips):
+    for sha, _, _, who in stamps("--stdin", stdin=one_a_line(tips)):
         origins.setdefault(who, []).append(sha)
     matched = {sha: origins[who] for sha, _, _, who in stamps(*revs) if who in origins}
     if not matched:
         return {}
-    read = {sha: Kin({line for _, line in added}, set(paths))
-            for sha, _, added, paths in added_by(patch_log("--no-walk", *{o for found in matched.values() for o in found}), set())}
-    nothing = Kin(set(), set())
-    return {sha: Kin(set().union(*(read.get(o, nothing).lines for o in found)),
-                     set().union(*(read.get(o, nothing).paths for o in found)))
+    originals = one_a_line({o for found in matched.values() for o in found})
+    blobs = written_blobs(originals)
+    read = {sha: Kin({line for _, line in added}, set(paths), blobs.get(sha, set()))
+            for sha, _, added, paths in added_by(patch_log("--no-walk", "--stdin", stdin=originals), set())}
+    nothing = Kin(set(), set(), set())
+    return {sha: Kin(*(set().union(*held) for held in zip(*(read.get(o, nothing) for o in found))))
             for sha, found in matched.items()}
 
 
@@ -406,7 +463,7 @@ def kin_file() -> dict[str, Kin] | None:
     if not path:
         return None
     try:
-        return {sha: Kin(set(found["lines"]), set(found["paths"]))
+        return {sha: Kin(set(found["lines"]), set(found["paths"]), set(found.get("blobs", ())))
                 for sha, found in json.loads(Path(path).read_text()).items()}
     except (OSError, ValueError, AttributeError, TypeError, KeyError):
         sys.stderr.write(f"dest-known.py: {KIN_VARIABLE} ({path}) cannot be read: nothing is left out for it\n")
@@ -503,7 +560,7 @@ def addresses(folder: Path | None, rest: list[str]) -> None:
         kin: set[tuple[str, ...]] = set()
         if sent and (urls := kin_urls(destination)):
             if tips := [tip for url in urls for tip in reported_tips(url)]:
-                kin = {row[3] for row in stamps(*tips)}
+                kin = {row[3] for row in stamps("--stdin", stdin=one_a_line(tips))}
         found = {a for _, ae, ce, who in sent if who not in kin for a in (ae, ce)}
     for address in sorted(found - known):
         sys.stdout.write(f"{address}\n")
@@ -514,7 +571,7 @@ def write_kin(destination: str, revs: list[str]) -> None:
     found = kin_commits(destination, revs)
     handle, path = tempfile.mkstemp(prefix="guard-dest-kin-", suffix=".json")
     with os.fdopen(handle, "w") as out:
-        json.dump({sha: {"lines": sorted(kin.lines), "paths": sorted(kin.paths)} for sha, kin in found.items()}, out)
+        json.dump({sha: {name: sorted(held) for name, held in kin._asdict().items()} for sha, kin in found.items()}, out)
     sys.stdout.write(f"{path}\n")
 
 
@@ -535,6 +592,8 @@ def main(argv: list[str]) -> int:
             decided = push_ranges(argv[1], sys.stdin.read().splitlines())
         if decided:
             sys.stdout.write(f"{'rewritten' if decided[0] else 'follows'}\n{decided[1]}\n")
+            if not decided[0] and beside_another(argv[1]):
+                sys.stdout.write("beside\n")
         return 0
     folder, rest = (Path(argv[1]) if argv[1] else None), argv[2:]
     if command == "left":

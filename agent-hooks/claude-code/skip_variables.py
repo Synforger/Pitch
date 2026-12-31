@@ -18,8 +18,12 @@ from __future__ import annotations
 
 import os
 import re
+import sys
+from pathlib import Path
 
-from programs import registry
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "_common"))
+from programs import registry  # noqa: E402
+from later import later_pattern  # noqa: E402
 
 #: The names that switch the guards off, as a pattern: the ones of `GUARD_*`, the skip of `gh`, the file of the words
 #: the anonymity scan reads, the hook runner of husky, and git's own settings that reach a hook.
@@ -64,7 +68,7 @@ CODE_SEND = re.compile(r"(?<![\w./-])git\b[^\n]{0,60}?\b(?:push|commit)\b|(?<![\
 #: A name written with a value, and a send after it in the same simple command with nothing but other
 #: assignments and `env`-like words between (`X=1 git push`, `X=1 env Y=2 git commit`).
 _SEND_AFTER = (r"(?:git\b[^;&|\n]{0,40}?\b(?:push|commit)\b|gh\s)")
-SPELLED_SEND = re.compile(rf"(?<![\w-])(?:{NAMES}|{_BUILT_NAME})[+:]?=\S*(?:\s+[A-Za-z_]\w*=\S*)*\s+"
+SPELLED_SEND = later_pattern(rf"(?<![\w-])(?:{NAMES}|{_BUILT_NAME})[+:]?=\S*(?:\s+[A-Za-z_]\w*=\S*)*\s+"
                           rf"(?:(?:env|nohup|command|sudo|time)\s+)*{_SEND_AFTER}")
 
 

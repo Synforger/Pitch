@@ -7,6 +7,12 @@ line of that kind is handed over twice: first as written, not a character of it 
 that reading stops is still stopped (`env $(cat .env) git push` is seen by it alone), and after it, in a
 subshell, with each such substitution quoted. What a substitution runs is read from the first.
 
+shlex also ends a quoted string at the first `"` inside a substitution of it: in `X="$(grep "a|b" f)"` the
+`|` was read as a pipe, and in `git commit -m "$(echo "a; b")" -n` the `-n` as a word of another command.
+Such a line is handed over once more, in a subshell, with those quotes escaped, so that the string is one word.
+The reading that cuts there stays before it: code a program is handed inside such a substitution
+(`X="$(python3 -c "print(open('f').read())")"`) is seen by it alone.
+
 A heredoc body bash expands is text but for the substitutions in it, which substituted_commands gives."""
 
 from __future__ import annotations
@@ -16,16 +22,19 @@ import shlex
 from collections.abc import Callable
 
 from shell_commands import _backticks, _closing, _double
+from later import later_pattern
 
 #: What ends a word, or a part of one, for shlex: a substitution holding none of these stays whole as it is.
 SPLITS = re.compile(r"[\s;&|()<>]")
 #: The command goes on past this place: what stands next, blanks aside, ends no command.
 GOES_ON = re.compile(r"[ \t]*[^ \t;&|)]")
+#: A `"` no backslash stands before: one shlex takes for the end of the string around it.
+BARE_QUOTE = re.compile(r'''(?<!\\)"''')
 #: What can put a `)` that closes nothing before the end of a substitution: a label of `case`, a comment, a
 #: `$'…'` string, the body of a heredoc.
 MAY_END_EARLY = re.compile(r"\bcase\b|(?:^|[\s;&|(])#|\$'|<<")
 #: An assignment of what `mktemp` makes, as the copy spells its value.
-MADE = re.compile(r"""(?<![\w$])[A-Za-z_]\w*=(?:"\$\(\s*mktemp\b[^"]*\)"|'(?:\$\(|`)\s*mktemp\b[^']*'"""
+MADE = later_pattern(r"""(?<![\w$])[A-Za-z_]\w*=(?:"\$\(\s*mktemp\b[^"]*\)"|'(?:\$\(|`)\s*mktemp\b[^']*'"""
                   r"""|\$\(\s*mktemp\b[^()]*\)|`\s*mktemp\b[^`]*`)""")
 
 
@@ -52,17 +61,27 @@ def substituted_commands(body: str) -> list[str]:
 
 
 def with_substitutions_held(line: str) -> str:
-    """`line`, comments out and line breaks written as `;` (shell_lines.with_line_breaks), or, where a
-    command goes on past an unquoted substitution, `line ; ( line with each such substitution quoted )`.
-    As it is where its quotes and brackets cannot be followed.
+    """`line`, comments out and line breaks written as `;` (shell_lines.with_line_breaks), and after it, each in a
+    subshell of its own, the other ways to read it: with each unquoted substitution quoted, where a command goes on
+    past one, and with the quotes inside the substitutions of a quoted string escaped, where there are any
+    (_inner_quotes_escaped). As it is where its quotes and brackets cannot be followed, or shlex finds no end of a
+    quoted string in it: what is put after such a line would be read as more of that string.
 
-    The copy sets no name from `mktemp`: it has the value the line as written gave, and a second `mktemp` to a
+    The copies set no name from `mktemp`: it has the value the line as written gave, and a second `mktemp` to a
     name that holds one is read as a folder not told."""
     try:
         held = _held(line)
     except ValueError:
         return line
-    return line if held is None else f"{line} ; ( {MADE.sub(':', held)} )"
+    copies = [] if held is None else [held]
+    read = line if held is None else held
+    try:
+        escaped = _inner_quotes_escaped(read)
+    except ValueError:
+        escaped = read
+    if escaped != read and _closes(line):
+        copies.append(escaped)
+    return "".join([line, *(f" ; ( {MADE.sub(':', copy)} )" for copy in copies)])
 
 
 def with_substitutions_quoted(line: str) -> str:
@@ -103,6 +122,39 @@ def _held(line: str, quoted: Callable[[str], str] = shlex.quote) -> str | None:
             done = at
             goes_on = goes_on or GOES_ON.match(line, at) is not None
     return "".join([*out, line[done:]]) if goes_on else None
+
+
+def _closes(line: str) -> bool:
+    """Whether shlex finds the end of every quoted string of `line`."""
+    try:
+        shlex.split(line)
+    except ValueError:
+        return False
+    return True
+
+
+def _inner_quotes_escaped(line: str) -> str:
+    """`line` with the text of each substitution that stands in a `"…"` and holds a bare `"` escaped, so that shlex
+    gives the string as one word, the substitution in it as it is written. Raises ValueError where its quotes and
+    brackets cannot be followed."""
+    out: list[str] = []
+    done = at = 0
+    while at < len(line):
+        if line[at] == "\\":
+            at += 2
+        elif line[at] == "'" or line.startswith("$'", at):
+            at = _single_quoted(line, at)
+        elif line[at] == '"':
+            filled: list[tuple[int, int]] = []
+            at = _double(line, at + 1, [], filled)[2]
+            for start, end in filled:
+                span = line[start:end]
+                if span.startswith(("$(", "`")) and BARE_QUOTE.search(span):
+                    out += [line[done:start], span.replace("\\", "\\\\").replace('"', '\\"')]
+                    done = end
+        else:
+            at += 1
+    return "".join([*out, line[done:]])
 
 
 def _single_quoted(line: str, at: int) -> int:

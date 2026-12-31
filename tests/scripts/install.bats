@@ -771,3 +771,32 @@ PY
     [ "$(ls -di "${H}/.local/bin/gh")" = "${before}" ]
     [ ! -e "${H}/ln-called" ]
 }
+
+@test "bootstrap: the side files of a conversation not written for 14 days go, the marks and what would loosen stay" {
+    local marks="${H}/marks" name
+    mkdir -p "${marks}/old.orders" "${marks}/folder.ide" "${marks}/area-writes"
+    for name in old.ide old.work old.json old.calls old.seen old.hand old.area old.handed old.orders/1.1.a \
+                area-writes/old.ide fresh.ide fresh.work; do
+        printf 'x\n' > "${marks}/${name}"
+    done
+    touch -t 202001010000 "${marks}"/old.* "${marks}/old.orders/1.1.a" "${marks}/folder.ide" "${marks}/area-writes/old.ide"
+    AREA_GUARD_STATE="${marks}" run bash "${GUARD_ROOT}/scripts/bootstrap-machine.sh"
+    [ "${status}" -eq 0 ]
+    [ ! -e "${marks}/old.ide" ]
+    [ ! -e "${marks}/old.work" ]
+    for name in old.json old.calls old.seen old.hand old.area old.handed old.orders/1.1.a folder.ide area-writes/old.ide \
+                fresh.ide fresh.work; do
+        [ -e "${marks}/${name}" ] || { echo "removed: ${name}"; return 1; }
+    done
+}
+
+@test "bootstrap: a sweep of the side files that fails is said, and the machine is armed all the same" {
+    mkdir -p "${H}/bin"
+    printf '#!/bin/sh\ncase "$1" in */area_marks.py) exit 9 ;; esac\nexec "%s" "$@"\n' "$(command -v python3)" \
+        > "${H}/bin/python3"
+    chmod +x "${H}/bin/python3"
+    PATH="${H}/bin:${PATH}" run bash "${GUARD_ROOT}/scripts/bootstrap-machine.sh"
+    [ "${status}" -eq 0 ]
+    [[ "${output}" == *"side files of old conversations were not swept"* ]]
+    [[ "${output}" == *"doctor: clean"* ]]
+}
