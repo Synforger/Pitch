@@ -6,10 +6,12 @@ reading is looked up under the text's sha256 in a folder of the version of the r
 where it is not there (`fill`). A text no call imports (the code of the command line itself) is read as before, and
 nothing of it is kept.
 
-The version is a hash of every file the readings run on (the hook's code and tables, the shared modules), the
-Python that runs them and the home folder (some readings write it out), so a changed reading never meets what an
-older one kept. Versions stand side by side (the one deployed and the ones being tried), so a folder of another version
-is removed only once nothing has been written to it for UNWRITTEN_S. A kept reading that cannot be read back, or is not what its reader gives, is made again: keeping fails towards reading, never towards passing.
+The version is a hash of every file the readings run on (the hook's code and tables, the shared modules), the Python
+that runs them, the home folder and the variables that say where temporary files go (some readings write these out), so
+a changed reading never meets what an older one kept. Versions stand side by side (the one deployed and the ones being
+tried), so a folder of another version is removed only once nothing has been written to it for UNWRITTEN_S. A kept
+reading that cannot be read back, or is not what its reader gives, is made again: keeping fails towards reading, never
+towards passing.
 
 Called by the readers that carry `kept` (python_imports, code_walks, code_writes.python, area-guard) and by
 python_imports, which asks `remember` and `fill` for each file a call imports.
@@ -30,6 +32,8 @@ from typing import Any
 VERSIONED_ENDINGS = (".py", ".toml")
 #: How many characters of the version's hash name its folder.
 VERSION_NAME_LENGTH = 16
+#: The variables Python's `tempfile` takes the folder of temporary files from.
+TEMPORARY_VARIABLES = ("TMPDIR", "TEMP", "TMP")
 #: How long after the last text was put into it another version's folder is left alone. A folder of a large package is
 #: about 16 MB, so the versions tried in one day stay small; a version still in use is written to within a day.
 UNWRITTEN_S = 24 * 3600.0
@@ -203,11 +207,13 @@ def _prune() -> None:
 
 @functools.cache
 def version() -> str:
-    """The hash of what the kept readings were made on: the files of the guard they run on, the Python, the home."""
+    """The hash of what the kept readings were made on: the files of the guard they run on, the Python, the home and
+    the folder of temporary files."""
     import hashlib
 
     digest = hashlib.sha256()
-    digest.update(f"{sys.version}\0{Path.home()}\0".encode())
+    temporary = "\0".join(os.environ.get(name, "") for name in TEMPORARY_VARIABLES)
+    digest.update(f"{sys.version}\0{Path.home()}\0{temporary}\0".encode())
     for folder in _guard_folders():
         for path in _versioned_files(folder):
             digest.update(str(path.relative_to(folder)).encode() + b"\0")

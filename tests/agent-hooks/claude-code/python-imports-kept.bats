@@ -176,3 +176,41 @@ print("ok")
 PY
     [ "${status}" -eq 0 ] && [[ "${output}" == *ok ]] || { echo "${output}"; return 1; }
 }
+
+@test "python imports: the paths an imported file takes away are read once and kept, apart for each folder of temporary files" {
+    run env HOME="${H}" AREA_GUARD_STATE="${AREA_GUARD_STATE}" TMPDIR="${BATS_TEST_TMPDIR}" \
+        python3 - "${HOOKS}" "${COMMON}" <<'PY'
+import importlib.util, os, sys
+hooks, common = sys.argv[1:]
+sys.path[:0] = [hooks, common]
+spec = importlib.util.spec_from_file_location("area_guard", os.path.join(hooks, "area-guard.py"))
+guard = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(guard)
+import code_git, text_reads
+
+sample = ("import os, tempfile\nfrom pathlib import Path\nplace = Path('/a/b/c.txt')\nos.remove(place.parent)\n"
+          "os.rmdir(os.path.join(tempfile.mkdtemp(), 'x'))\n")
+asked = []
+read = code_git.python_taken
+code_git.python_taken = lambda code: asked.append(code) or read(code)
+assert text_reads.remember(sample) is False
+text_reads.fill(sample)
+first = guard.made_paths_taken(sample)
+assert first == tuple(read(sample)) and "/a/b" in first, first
+assert any(path.startswith(os.environ["TMPDIR"]) for path in first), first
+assert guard.made_paths_taken(sample) is first and len(asked) == 1, asked
+
+# a later call takes it from what was kept
+guard.made_paths_taken.cache_clear()
+text_reads._entries.clear()
+assert text_reads.remember(sample) is True
+assert guard.made_paths_taken(sample) == first and len(asked) == 1, asked
+
+here = text_reads.version()
+os.environ["TMPDIR"] = "/elsewhere"
+text_reads.version.cache_clear()
+assert text_reads.version() != here
+print("ok")
+PY
+    [ "${status}" -eq 0 ] && [[ "${output}" == *ok ]] || { echo "${output}"; return 1; }
+}
