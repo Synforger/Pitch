@@ -1930,7 +1930,7 @@ def said(command: str, cwd: str, depth: int = 0) -> Iterator[Said]:
                     yield from given(*body, stood, environment)
         if rest:
             standing.move(tool, rest[1:])
-        held.read(index)
+        held.read(index, here)
         if rest:
             held.called(index, rest[0])
         held.end(index)
@@ -2515,6 +2515,7 @@ class Standing:
         self._unread_dirs: list[str | None] = []
         self.unread_name: str | None = None
         self._unknown_stays = unknown_stays
+        self.beside: tuple[str, ...] = ()       # the other folders the line may stand in (stand_beside)
 
     def move(self, tool: str, args: list[str]) -> bool:
         """Follow `cd` / `pushd` / `popd` (= True when the command was one of them).
@@ -2540,6 +2541,8 @@ class Standing:
                 self.unread_name = None
             new = self.previous if target == "-" else str(real(searched or target or str(Path.home()), self.here))
             self.previous, self.here = self.here, new
+            relative = target is not None and not target.startswith(("/", "~", "-"))
+            self.beside = tuple(str(real(target, folder)) for folder in self.beside) if relative else ()
             return True
         if tool == "popd":
             if self.dirs:
@@ -2553,12 +2556,17 @@ class Standing:
         options move it to (`env -C DIR`, `git -C DIR`; moved_by_options) stand beside it for that call only.
         The next call stands where the line does, as no `cd` was made. A folder spelled from a variable is
         read from `line` (the command line the reader holds), the one this was made with when none is given."""
-        return [self.here, *moved_by_options(words, self.here, self._line if line is None else line)]
+        return [self.here, *self.beside, *moved_by_options(words, self.here, self._line if line is None else line)]
+
+    def stand_beside(self, targets: list[str], start: str) -> None:
+        """Say that the `cd` just followed from `start` may as well have gone to one of `targets`."""
+        self.beside = tuple(dict.fromkeys((*self.beside, *(str(real(target, start)) for target in targets
+                                                           if not UNKNOWN.search(target)))))
 
     def open(self, carried: object = None) -> None:
         """A subshell opens: remember the place, and whatever else the reader keeps per subshell."""
         self._subshells.append((self.here, self.previous, list(self.dirs), list(self._unread_dirs),
-                                self.unread_name, carried))
+                                self.unread_name, self.beside, carried))
 
     def inside(self) -> bool:
         """Whether a subshell is open."""
@@ -2568,7 +2576,8 @@ class Standing:
         """A subshell closes: the place it opened at comes back, with what was carried (= None when none is open)."""
         if not self._subshells:
             return None
-        self.here, self.previous, self.dirs, self._unread_dirs, self.unread_name, carried = self._subshells.pop()
+        (self.here, self.previous, self.dirs, self._unread_dirs, self.unread_name, self.beside,
+         carried) = self._subshells.pop()
         return carried
 
 
@@ -3352,7 +3361,11 @@ def _names_read(command: str, cwd: str, depth: int, *, deployed_code: bool, dist
             return False
         tool = os.path.basename(words[0])
         args = registry.long_forms(tool, "writes", [filled(a) for a in words[1:]])
+        start = standing.here
         if standing.move(tool, args):
+            if tool in ("cd", "pushd"):     # a sourced file may have named another folder
+                standing.stand_beside([other for word in words[1:]
+                                       for other in held.sourced_fillings(word, filled)], start)
             if certain and tool in ("cd", "pushd") and any(map(UNKNOWN.search, args)):
                 standing.here = os.path.join(standing.here, UNTOLD_FOLDER)     # leaves the names after it out
             return True
@@ -3449,12 +3462,14 @@ def _names_read(command: str, cwd: str, depth: int, *, deployed_code: bool, dist
         texts = [*words, *(target for _, target in redirects)]
         since = len(written), len(removed), len(unread_names), len(folder_orders)
         for _ in held.each_value(texts):    # once, and again for each other value a name it uses may hold
-            written.extend((filled(target), standing.here) for operator, target in redirects if ">" in operator)
+            written.extend((filled(target), here) for operator, target in redirects if ">" in operator
+                           for here in (standing.here, *standing.beside))
             if one(words, stdin, fed_files(redirects, commands[index - 1] if index else None),
                    echoed(commands[index - 1]) if index else [], index):
                 break
         if rest:
             held.called(index, rest[0])
+            held.sourced(index, rest, standing.here)
         for operator, _ in redirects:
             if operator in ("<<", "<<-") and waiting:
                 run(*waiting.pop(0), standing.here)
@@ -3613,7 +3628,7 @@ def ran_scripts_with_arguments(command: str, cwd: str, depth: int = 0, *, fed_on
                                                                 led_by=links.made())
             for place, target in made:
                 links.add(place, target)
-        held.read(index)
+        held.read(index, places[0])
         if rest:
             held.called(index, rest[0])
         held.end(index)
@@ -4953,7 +4968,7 @@ def _line_walked(line: str, written: str, cwd: str, depth: int, listings: bool) 
             if shown != words and rest and os.path.basename(rest[0]) not in MOVES:
                 filled = [*steps[:index], (shown, *steps[index][1:]), *steps[index + 1:]]
                 found += _walked(shown, filled, index, standing, depth, line, listings, made)
-        held.read(index)
+        held.read(index, here)
         if rest := program_words(words)[0]:
             held.called(index, rest[0])
         held.end(index)

@@ -33,6 +33,8 @@ from typing import NamedTuple
 
 import code_options
 import opened_loops
+from calls import line as judged_line
+from calls import texts
 from calls.languages import SHELL
 from shell_commands import ASSIGNMENT, HEADERS, LEADS, NESTED, RUNTIME, WRITES, Word, _tokens, program_of
 
@@ -77,7 +79,7 @@ class Step(NamedTuple):
     """One thing a command line does that bears on what a variable holds."""
 
     kind: str           # "set", "move" (a builtin of MOVING), "opaque" (`eval`, `source`) or "function" (one is defined)
-    word: str           # the assignment; the folder a move names, "~" where it names none
+    word: str           # the assignment; the folder a move names, "~" where it names none; the file `source` runs
     handed: bool        # in a command line the line hands on: a substitution, `-c`, `eval`, a heredoc, a file
     before: str = ""    # for an assignment that stands before a program (`X=1 git push`): that program's words, as a line
     removes: bool = False   # a "set" that takes the name away (`unset`): it gives it no value
@@ -169,7 +171,7 @@ def _of_command(words: list[Word], fed: list[str], depth: int, written: dict[str
             named = (str(word) for word in program[1:] if word == "-" or not word.startswith("-"))
             yield Step("move", "~" if name == "popd" else next(named, "~"), depth > 0)
         elif name == "eval" or name in SOURCING:
-            yield Step("opaque", "", depth > 0)
+            yield Step("opaque", str(program[1]) if name in SOURCING and program[1:] else "", depth > 0)
         ran = [program[0]]      # a file run by its own path
         if SHELL.fullmatch(name):
             codes += code_options.first_code("bash", program[1:])
@@ -455,8 +457,9 @@ class HeldValues:
     open and close (snapshot, restore).
 
     `values` holds the value of each name, `also` what else it may hold where that cannot be told: after a
-    condition, after a `local` that may not run, and for the variable of a loop over words written out, of which
-    opened_loops.MOST_WORDS are followed. A value the line does not spell is held by no name.
+    condition, after a `local` that may not run, for what a file sourced may set, and for the variable of a loop
+    over words written out, of which opened_loops.MOST_WORDS are followed. A value the line does not spell is held by
+    no name, but where a sourced file may have set the name: then `values` keeps the use itself (`${name}`).
 
     `begin(at)` before the command `at` is read, `end(at)` after it. A reader that works values out itself writes
     `values` and tells `writing` first; one that does not calls `read`."""
@@ -466,6 +469,8 @@ class HeldValues:
         self.values: dict[str, str] = {}
         self.also: dict[str, tuple[str, ...]] = {}
         self.arrays: dict[str, list[str]] = {}
+        self.sourced_texts: list[str] = []      # the files sourced so far whose assignments were read
+        self.sourced_names: set[str] = set()    # the names a sourced file may have set
         self._frames: list[_Frame] = []
         self._functions: dict[str, tuple[dict[str, str], dict[str, tuple[str, ...]], set[str]]] = {}
         self._opens: dict[int, list[tuple[str, int]]] = {}   # where a frame opens: (function's name or "", its end)
@@ -564,6 +569,10 @@ class HeldValues:
 
     # --- the values ---------------------------------------------------------------------------------------------
 
+    def may_not_run(self, at: int) -> bool:
+        """Whether the command `at` may not run, or runs in a shell of its own."""
+        return self._conditional(at) or self._apart(at, at)
+
     def _may_also(self, name: str, value: str) -> None:
         if name not in self.values:
             self.values[name] = value
@@ -650,6 +659,12 @@ class HeldValues:
             self.also.pop(name, None)
 
     # --- the words written out ----------------------------------------------------------------------------------
+
+    def sourced_fillings(self, word: str, fill: Callable[[str], str]) -> list[str]:
+        """`fill(word)` for each other value, where `word` uses a name a sourced file may have set."""
+        if not any(re.search(rf"\$\{{?{name}(?!\w)", word) for name in self.sourced_names):
+            return []
+        return self.other_fillings(word, fill)
 
     def holds(self, word: str) -> bool:
         """Whether `word` uses a variable whose value is held."""
@@ -745,12 +760,62 @@ class HeldValues:
             return [[*call, word] for word in given[:opened_loops.MOST_WORDS]]
         return [[*call, *given[:opened_loops.MOST_COMMANDS]]]
 
+    # --- what a sourced file sets ---------------------------------------------------------------------------------
+
+    def sourced(self, at: int, words: Sequence[str], here: str) -> None:
+        """When the command `at`, whose words from its program on are `words`, sources a file from the folder `here`:
+        hold what the file spells it may set beside what each name held before. The file is one the disk holds or the
+        line writes, named by the line or by a value held; it is opened only where a later command uses a variable."""
+        if len(words) < 2 or words[0] not in SOURCING or not self._uses_after(at):
+            return
+        for name in self.written_out(words[1]):
+            for target, value in self._file_values(name, here, dict(self.values), followed=False):
+                if target not in self.values:
+                    self.values[target] = f"${{{target}}}"      # what it held before, which the line does not spell
+                self._may_also(target, value)
+                self.sourced_names.add(target)
+
+    def _uses_after(self, at: int) -> bool:
+        """Whether a command after `at` uses a variable."""
+        return any("$" in word for words, redirects, here, _ in self.commands[at + 1:]
+                   for word in (*words, *(target for _, target in redirects), here or "")) \
+            or any("$" in body for place, bodies in self._heredocs.items() if place > at for body in bodies)
+
+    def _file_values(self, name: str, here: str, known: dict[str, str], *,
+                     followed: bool) -> Iterator[tuple[str, str]]:
+        """(name, value) of each assignment the file `name` spells out, under a condition or in a function too, and
+        those of a file it sources in turn (one step: not where `followed`). `known` is what is held as it runs."""
+        text = texts.text(name, here, judged_line.current())
+        if text is None:
+            return
+        self.sourced_texts.append(text)
+        for step in steps(text):
+            if step.handed:
+                continue
+            if step.kind == "opaque" and step.word and not followed:
+                if not NOT_SPELLED.search(inner := _spelled_value(step.word, known)):
+                    yield from self._file_values(inner, here, known, followed=True)
+            elif step.kind == "set" and not step.before and not step.removes:
+                target, _, value = step.word.partition("=")
+                added, target = target.endswith("+"), target.rstrip("+")
+                if not NAME.fullmatch(target):
+                    continue
+                value = _spelled_value(value, known)
+                if added:
+                    value = known.get(target, "$") + value
+                if NOT_SPELLED.search(value):
+                    known.pop(target, None)
+                elif value:
+                    known[target] = value
+                    yield target, value
+
     # --- reading a command ----------------------------------------------------------------------------------------
 
-    def read(self, at: int) -> None:
+    def read(self, at: int, here: str = "") -> None:
         """Hold what the command `at` sets: an assignment on its own or after `export` and the like, an array, the
-        variable of a `for` loop, the names `read` takes; a name written another way is held no more. What `.`,
-        `source` and `eval` set is not read, so what was held before them is held after them."""
+        variable of a `for` loop, the names `read` takes; a name written another way is held no more. With `here`,
+        the folder the command stands in, what a file it sources spells is held too (`sourced`). What `eval` sets is
+        not read, so what was held before it is held after it."""
         words, _, _, ended_by = self.commands[at]
         bare = _bare(words)
         ahead = sum(1 for _ in itertools.takewhile(ASSIGNMENT.fullmatch, bare))
@@ -759,7 +824,9 @@ class HeldValues:
         if not bare:
             return
         head = os.path.basename(bare[0])
-        if ended_by == "(" and bare[-1].endswith("=") and NAME.fullmatch(name := bare[-1].rstrip("+=")):
+        if head in SOURCING and here:
+            self.sourced(at, bare, here)
+        elif ended_by == "(" and bare[-1].endswith("=") and NAME.fullmatch(name := bare[-1].rstrip("+=")):
             listed = self._literals.get(name)
             self.writing(at, name)
             self.values.pop(name, None)
@@ -812,3 +879,11 @@ class HeldValues:
                 parts = [line.split(None, len(names) - 1) for line in lines]
                 given = [each[place] for each in parts if place < len(each)]
             self.hold(at, name, [each for each in given if each], maybe=False)
+
+
+def _spelled_value(value: str, known: dict[str, str]) -> str:
+    """A value of a file's assignment with the home folder and the names of `known` written out."""
+    value = os.path.expanduser(value) if value.startswith("~/") else value
+    known = {"HOME": os.path.expanduser("~"), **known}
+    return HELD_USE.sub(
+        lambda found: known.get(found[1] or found[3], found[0]) if found[2] is None else found[0], value)

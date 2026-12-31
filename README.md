@@ -1209,7 +1209,8 @@ step earlier, before each tool call, from the same `areas.txt`:
   from an `echo`, an element of an array). Code handed to a shell or an interpreter (`bash -c`, `eval`, a
   heredoc) is read with those values written out too, and Python that composes a path from `os.environ` or
   `os.getenv` with them. A value the line does not spell (`$(…)`, an argument) fills nothing. A value set
-  ahead of `.`, `source` or `eval` is still that value after it: what they set is not read. A path that Python code composes (`Path(d) / ".."`) is read only where
+  ahead of `.`, `source` or `eval` is still that value after it; what a sourced file may set is held beside
+  it (below), and what `eval` sets is not read. A path that Python code composes (`Path(d) / ".."`) is read only where
   the code walks it. A folder that
   `grep --exclude-dir` keeps out of the walk is not read.
   `diff <(cd A && find .) <(cd B && find .)` lists under `A` and `B`: a `cd` inside `<( … )` is followed
@@ -1406,7 +1407,16 @@ step earlier, before each tool call, from the same `areas.txt`:
   (`D=/a/b; echo x > $D/out`) is written out, and so are its braces
   (`{orders,x}.txt` is both names). Where neither can be read
   (`cd $X`, a value that comes from a substitution), the name is judged as it
-  was written, from where the command stood. A shell's `-c` string, and a heredoc fed to a
+  was written, from where the command stood.
+
+  A file the line reads with `.` or `source` may change what a variable holds, so the assignments it spells
+  are read and held **beside** what each name held before: a place is judged with both. That takes in an
+  assignment under a condition or in a function of the file, and the files it sources in turn (one step).
+  The file is one the disk holds or the line writes, named by the line or by a value held, and it is opened
+  only where a later command of the line uses a variable. A value the file does not spell (`$(…)`) adds
+  nothing. A `cd` to such a name is read from each folder it may name.
+
+  A shell's `-c` string, and a heredoc fed to a
   shell (straight, or through a `( )` or `{ }` group or `tee`; what the shell fills in standing as written), is
   read as a command line of its own. Python code written into the
   command (`python3 -c`, a heredoc or a here-string fed to it) is read as a
