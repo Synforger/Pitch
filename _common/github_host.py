@@ -28,7 +28,7 @@ import remote_address
 
 WEB_SCHEMES = ("https", "http")
 WEB_HOSTS = (remote_address.GITHUB_HOST, "www.github.com")
-SSH_SCHEMES = ("ssh", "scp")
+SSH_SCHEMES = ("ssh", "scp", "git+ssh", "ssh+git")
 SSH_HOSTNAMES = (remote_address.GITHUB_HOST, "ssh.github.com")
 SSH_ANSWER_TIMEOUT_S = 10
 

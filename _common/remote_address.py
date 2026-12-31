@@ -1,8 +1,9 @@
 """The scheme, host, owner and repository a git remote address names.
 
-Read by the trust of a repository's own hooks (git-hooks/_internal/hook_trust.py) and by the deep
-audit's GitHub sources (scanners/words/_internal/audit_repository.py). Which hosts count, and which
-names, is for each of them to say: this file takes an address apart, and holds the host names both know.
+Read by the trust of a repository's own hooks (git-hooks/_internal/hook_trust.py), by the deep audit's
+GitHub sources (scanners/words/_internal/audit_repository.py) and by the private-document scan
+(scanners/corpus/corpus-scan.py). Which hosts count, and which names, is not said here: this file takes
+an address apart, and holds the host names its readers share.
 
 An address is a URL (`scheme://[user@]host[:port]/owner/repository`) or `[user@]host:owner/repository`.
 One leading `/`, one closing `/` and one `.git` of the path are dropped.
@@ -11,7 +12,7 @@ One leading `/`, one closing `/` and one `.git` of the path are dropped.
 from __future__ import annotations
 
 import re
-from typing import NamedTuple
+from collections import namedtuple
 
 GITHUB_HOST = "github.com"
 # The name of an ssh host entry for one more GitHub account.
@@ -20,15 +21,13 @@ GITHUB_ALIAS_HOST = re.compile(r"github-[a-z0-9_-]+")
 _UNREADABLE_CHARACTERS = re.compile(r"[\s\\\x00-\x1f\x7f]")
 
 
-class RemoteAddress(NamedTuple):
-    scheme: str  # the lower-cased scheme of a URL, or "scp" for `host:path`
-    host: str  # as written, without the user and the port
-    owner: str
-    repository: str
+# scheme: the lower-cased scheme of a URL, or "scp" for `host:path`. host: as written, without the user and
+# the port. A named tuple of `collections`, not of `typing`: every hook call loads this file.
+RemoteAddress = namedtuple("RemoteAddress", "scheme host owner repository")
 
 
-def read(url: str) -> RemoteAddress | None:
-    """The parts of `url`, or None when it is not an address of one repository of one owner."""
+def split(url: str) -> tuple[str, str, str] | None:
+    """(scheme, host, path) of `url`, or None when it is not written as an address of a host."""
     if not url or _UNREADABLE_CHARACTERS.search(url):
         return None
     if "://" in url:
@@ -44,6 +43,15 @@ def read(url: str) -> RemoteAddress | None:
             return None
         host = authority.rpartition("@")[2]
         scheme = "scp"
+    return scheme, host, path
+
+
+def read(url: str) -> RemoteAddress | None:
+    """The parts of `url`, or None when it is not an address of one repository of one owner."""
+    parts = split(url)
+    if parts is None:
+        return None
+    scheme, host, path = parts
     segments = path.removeprefix("/").removesuffix("/").split("/")
     if len(segments) != 2:
         return None

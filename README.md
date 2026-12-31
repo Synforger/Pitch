@@ -963,6 +963,7 @@ the current folder's remote — never the folder the command was typed in:
 | private, cloned on this machine | where that clone lives |
 | private with no local clone, visibility unknown, or not determinable (a gist, `gh repo create`) | outside every area (fail-closed) |
 | not on GitHub (a local path, another host) | where the sending repository lives |
+| on GitHub or not, or which repository, cannot be told (ssh does not say what a host is, a GitHub path of more than one repository) | outside every area (fail-closed), unless it is a root `areas.txt` declares on another machine |
 
 One creation is read by its owner instead: `area-guard.py` reads a private repository being created
 (`gh repo create <owner>/<name> --private`, or `gh api -X POST orgs/<owner>/repos`, read as `gh-shim/_internal/created_repository.py`
@@ -3151,7 +3152,9 @@ session read (`scanners/destinations/send-scan.py`, which any other entry point 
   ```
 
   The first `repo:` line that fits the repository decides, the machine's lines
-  before an area's own. Two checks hold it: area-guard.py, which reads the
+  before an area's own. Where some line says `order` and the repository a push
+  goes to cannot be told, the push is held as if its line said so; a place known
+  not to be on GitHub (a folder, another host) is not. Two checks hold it: area-guard.py, which reads the
   command line before it runs (see below), and the pre-push hook, which sees what
   the command line did not show.
 

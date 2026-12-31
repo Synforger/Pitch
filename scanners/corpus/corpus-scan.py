@@ -106,6 +106,8 @@ a public repository leaves the client all the same:
                                      the area of the innermost root holding the path
     not on GitHub (a local path, another host)
                                      where the sending repository lives
+    whether it is on GitHub, or which repository, cannot be told (_common/github_host.py)
+                                     outside every area (fail-closed)
 
     corpus-scan.py --range <from>..<to> [--dest <url>]   a push (pre-push passes the push URL;
                                           several bases come as "<to> ^<from> ^<from>")
@@ -121,7 +123,8 @@ a public repository leaves the client all the same:
     corpus-scan.py --force-order --dest <url>
                                           print `order` when a push that rewrites history to <url> needs
                                           the operator's approval (the first `repo:` line that fits it
-                                          ends with `order`), and nothing otherwise
+                                          ends with `order`, or some line does and the repository cannot
+                                          be told), and nothing otherwise
     corpus-scan.py --refresh              rebuild the fingerprints now, in the folder of this version's PRINT_KEY
                                           only: run from a copy of a version before it is deployed, it builds
                                           what that version will need and leaves the running version's alone
@@ -161,7 +164,9 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "_common"))
 sys.path.insert(0, str(Path(__file__).resolve().parent / "_internal"))
+import github_host  # noqa: E402
 import guard_places  # noqa: E402
+import remote_address  # noqa: E402
 import relayed_text  # noqa: E402
 from path_forms import composed, holds, holds_below, line_holds, named_by, resolved  # noqa: E402
 from own_conversations import own_conversation_ids, without_own_conversation_ids  # noqa: E402
@@ -385,12 +390,13 @@ CLONES_TTL = 3600
 OUTSIDE = "OUTSIDE"
 #: The third word of a destination line that holds a send (a forced push, for a `repo:` line) to the operator's order.
 ORDER = "order"
-GITHUB_URL = [
-    re.compile(r"^(?:[a-z+]+://)?(?:[^@/]+@)?github\.com[:/]([\w.-]+)/([\w.-]+?)(?:\.git)?/?$", re.I),
-    # an ssh host alias (`git@github-work:owner/repo`) still lands on github.com
-    re.compile(r"^(?:ssh://)?git@github[\w.-]*[:/]([\w.-]+)/([\w.-]+?)(?:\.git)?/?$", re.I),
+#: A repository named without a scheme: `gh -R` takes `<owner>/<name>` and `github.com/<owner>/<name>`.
+GITHUB_NAMED = (
+    re.compile(r"^(?:[^@/]+@)?github\.com/([\w.-]+)/([\w.-]+?)(?:\.git)?/?$", re.I),
     re.compile(r"^([\w.-]+)/([\w.-]+)$"),
-]
+)
+#: What the owner and the name of a repository are written with.
+GITHUB_NAME = re.compile(r"[\w.-]+")
 #: The `<owner>/<name>` an endpoint of `gh api` names: `repos/<owner>/<name>...`, or a team's permission on a
 #: repository (`orgs/<org>/teams/<team>/repos/<owner>/<name>`, `teams/<id>/repos/<owner>/<name>`).
 GH_API_REPO = re.compile(r"^/?(?:(?:orgs/[\w.-]+/teams/[\w.-]+|teams/\d+)/)?repos/([\w.-]+)/([\w.-]+)")
@@ -2986,22 +2992,41 @@ def load(areas: dict[str, list[Path]], refresh: bool, deadline: float | None = N
 
 # --- where the text is going --------------------------------------------------
 
-def github_repo(url: str) -> str | None:
-    """owner/repo (lower case) of a GitHub remote URL or slug; None for anything else."""
+def github_reading(url: str, folder: Path | None = None) -> tuple[bool | None, str | None]:
+    """(whether a remote URL or slug, used from `folder`, goes to GitHub, the `owner/repo` (lower case) it names
+    there). The answer is False for a place that is not on GitHub (a folder of this machine, another host) and
+    None when that cannot be told (github_host, or a GitHub path that is not one repository); the repository is
+    None unless the answer is True."""
     url = url.strip()
-    if not url or url.startswith(("/", ".", "~", "file:")):
-        return None
-    for shape in GITHUB_URL:
-        m = shape.match(url)
-        if m:
-            return f"{m.group(1)}/{m.group(2)}".lower()
-    return None
+    if url.startswith(("/", ".", "~", "file:")):
+        return False, None
+    for shape in GITHUB_NAMED:
+        if m := shape.match(url):
+            return True, f"{m.group(1)}/{m.group(2)}".lower()
+    if url and "://" not in url and ":" not in url.split("/", 1)[0]:
+        return False, None                  # a path from the current folder, as git reads it
+    written = re.sub(r"\.git(/?)$", r".git\1", url, flags=re.I)
+    if (parts := remote_address.split(written)) is None:
+        return None, None
+    scheme, host, _ = parts
+    answer = github_host.on_github(scheme, host, str(folder) if folder else None)
+    if not answer:
+        return answer, None
+    address = remote_address.read(written)
+    if address is None or not GITHUB_NAME.fullmatch(address.owner) or not GITHUB_NAME.fullmatch(address.repository):
+        return None, None
+    return True, f"{address.owner}/{address.repository}".lower()
+
+
+def github_repo(url: str, folder: Path | None = None) -> str | None:
+    """owner/repo (lower case) of a GitHub remote URL or slug; None for anything else (github_reading)."""
+    return github_reading(url, folder)[1]
 
 
 def remote_repos(folder: Path) -> set[str]:
     out = git_in(folder, "remote", "-v", text=True).stdout
     return {slug for line in out.splitlines() if len(line.split()) >= 2
-            and (slug := github_repo(line.split()[1]))}
+            and (slug := github_repo(line.split()[1], folder))}
 
 
 def authenticated_visibility(slug: str) -> str:
@@ -3122,13 +3147,17 @@ def repo_rules() -> list[tuple[str, str, bool]]:
     return out
 
 
-def forced_push_needs_order(dest: str) -> bool:
-    """Whether the first `repo:` line that fits the GitHub repository a push goes to is marked
-    `order`: a push that rewrites its history waits for the operator's approval."""
-    slug = github_repo(dest)
-    rule = next(((target, ordered) for pattern, target, ordered in repo_rules()
-                 if slug and fnmatch.fnmatchcase(slug, pattern)), None)
-    return bool(rule and rule[1])
+def forced_push_needs_order(dest: str, sender: Path | None = None) -> bool:
+    """Whether a push to `dest` that rewrites history waits for the operator's approval: the first `repo:` line
+    that fits its GitHub repository is marked `order`. Where some line is marked so and the repository cannot be
+    told, it waits; a place known not to be on GitHub never does."""
+    rules = repo_rules()
+    if not any(ordered for _, _, ordered in rules):
+        return False
+    answer, slug = github_reading(dest, sender)
+    if slug is None:
+        return answer is None
+    return next((ordered for pattern, _, ordered in rules if fnmatch.fnmatchcase(slug, pattern)), False)
 
 
 #: The areas a `repo:` line of destinations.txt names as the owner of the repository a push goes
@@ -3540,7 +3569,7 @@ def main(argv: list[str] | None = None) -> int:
         return 0
     if args.force_order:
         # Only the `repo:` lines are read, so a machine with no area still holds its forced pushes.
-        if forced_push_needs_order(args.dest or ""):
+        if forced_push_needs_order(args.dest or "", args.repo):
             print(ORDER)
         return 0
     if args.walk:
@@ -3615,8 +3644,8 @@ def main(argv: list[str] | None = None) -> int:
         gh_args = [a for a in args.gh_argv.read_bytes().decode("utf-8", "replace").split("\0")]
         here = destination(gh_destinations(gh_args[:-1] if gh_args[-1:] == [""] else gh_args, sender),
                            sender, areas)
-    elif args.dest and (slug := github_repo(args.dest)):
-        here = destination({slug}, sender, areas)
+    elif args.dest and (reading := github_reading(args.dest, sender))[1]:
+        here = destination({reading[1]}, sender, areas)
     elif args.dest and (place := push_place(args.dest)):
         try:
             area = remote_area(*place, load_remote_areas())
@@ -3626,6 +3655,10 @@ def main(argv: list[str] | None = None) -> int:
         if area is not None:
             # A folder on another machine has no text here: the area stands in by its folder here.
             here = areas[area][0]
+        elif reading[0] is None:
+            here = destination(set(), sender, areas)       # it may be a repository on GitHub
+    elif args.dest and reading[0] is None:
+        here = destination(set(), sender, areas)
     elif args.dest_area:
         # A service has no folder: the area it sits in is declared, and stands in by its first
         # root. Several areas (`a,b`) are a session that has read in all.
