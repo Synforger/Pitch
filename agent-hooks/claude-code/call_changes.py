@@ -72,7 +72,7 @@ def writes_nothing(event: dict) -> bool:
     """Whether the call of this event can have written no file: a tool that writes none, or a command each part of
     which is known to read only (`only_reads`). Nothing is kept for a look at such a call and none is made: what was
     written meanwhile, by a command left running or by a program git's own settings run, is seen by the next one. So
-    only a look that goes back to the one before it may ask this."""
+    only a look that goes back to the one before it, and learns nothing from the call itself, may ask this."""
     tool = event.get("tool_name")
     return tool in NO_WRITE_TOOLS or only_reads(tool, event.get("tool_input"))
 

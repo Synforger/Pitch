@@ -3365,7 +3365,8 @@ of which is on the short list of what only reads (`read_only.py`: `ls`, `cat`, `
 no substitution and no redirection but to `/dev/null`): like a `Read`, it is given no look, and what a command left
 running wrote meanwhile is seen by the next call that may write. So is what a program wrote that git ran for such a
 command (`core.fsmonitor`, a hook, `diff.external`, a `textconv` or a filter): the call that set it up may write and has
-its look. A change of the guard's settings is told after such a command too. A folder that is no repository is
+its look. A change of the guard's settings is told after such a command too, and the folders of files left for the
+operator are walked after it as after any call. A folder that is no repository is
 read with all below it, but for home, what is above it, the root of the platform and the folders right below that
 root: everyone writes below those, so only the files right in them are read, besides the places the guard named.
 
