@@ -15,6 +15,7 @@ language's own (`qw(…)`, `%w[…]`, `qx{…}`, `%x(…)`).
 from __future__ import annotations
 
 import ast
+import contextlib
 import functools
 import itertools
 import json
@@ -23,11 +24,12 @@ import posixpath
 import re
 import shlex
 import tempfile
+from collections.abc import Iterator
 from typing import NamedTuple
 
 import code_writes
 import text_reads
-from code_writes.python import RUNS_COMMAND, RUNS_COMMAND_TOO
+from code_writes.python import ENTRY_HOOK, RUNS_COMMAND, RUNS_COMMAND_TOO
 from syntax_trees import parsed, walked
 
 #: A variable inside a value, apart from a `$` the code writes out: a NUL on each side of its name.
@@ -146,6 +148,71 @@ def _runs(code: str, file: str | None, words: tuple[str, ...]) -> tuple[Run, ...
         return tuple(dict.fromkeys(reading.runs()))
     except (SyntaxError, ValueError, RecursionError):
         return ()
+
+
+#: A word after which Python is handed no file to run: `-c CODE`, `-m MODULE`, also bundled behind its flags.
+_RUNS_NO_FILE = re.compile(r"-[bBdEiIOPqRsSuvx]*[cm]")
+
+
+def python_starts(code: str, file: str | None) -> list[tuple[str, str, str]]:
+    """(command line, folder, "" for the code's own, the file) for each file Python `code` starts with a Python, its
+    path as python_runs reads it (`[sys.executable, str(P / "x.py")]`, `cwd=`). Left out where the code does not say
+    the file or the folder; an argument it does not say is written `_`."""
+    found = []
+    for line, folder in python_runs(code, file):
+        try:
+            words = shlex.split(line)
+        except ValueError:
+            continue
+        if not words or not os.path.basename(words[0]).startswith("python") or "\x00" in (folder or ""):
+            continue
+        rest = iter(words[1:])
+        for word in rest:
+            if word in ("-W", "-X"):
+                next(rest, None)
+            elif _RUNS_NO_FILE.match(word):
+                break
+            elif not word.startswith("-"):
+                if "$" not in word:
+                    told = line if "$" not in line else shlex.join("_" if "$" in w else w for w in words)
+                    found.append((told, os.path.expanduser(folder or ""), os.path.expanduser(word)))
+                break
+    return found
+
+
+#: The files whose starts are being read, one inside the other.
+_STARTING: list[str] = []
+
+
+@contextlib.contextmanager
+def starts_read(code: str, file: str | None, base: str) -> Iterator[list[tuple[str, str]]]:
+    """(command line, folder) for each file `code`, read from `file` and running in `base`, starts with a Python
+    (python_starts), to be read while this holds. Not a file already being read here, which would be read again at
+    every level, nor one that names the entry guard: a tool that asks it what it only answers is taken for writing
+    it where the tool is typed."""
+    if file:
+        _STARTING.append(os.path.realpath(file))
+    try:
+        starts = []
+        for line, folder, script in python_starts(code, file):
+            folder = os.path.join(base, folder) if folder else base     # as the lines read beside it
+            path = os.path.realpath(os.path.join(folder, script))
+            if path not in _STARTING and not _names_the_entry_guard(path):
+                starts.append((line, folder))
+        yield starts
+    finally:
+        if file:
+            _STARTING.pop()
+
+
+def _names_the_entry_guard(path: str) -> bool:
+    if not os.path.isfile(path):
+        return False
+    try:
+        with open(path, errors="replace") as handle:
+            return ENTRY_HOOK in handle.read().casefold()
+    except OSError:
+        return False
 
 
 @functools.lru_cache(maxsize=None)

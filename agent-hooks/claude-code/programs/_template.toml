@@ -49,6 +49,23 @@ global_flag_options = ["--debug"]   # and those that take none
 flag_options = ["--rm"]           # `container = true`: options between the subcommand and the image that take none (`options_with_value` takes one);
                                   # a word of neither is an option the table does not know, and the image's place is then unknown
 entrypoint_options = ["--entrypoint"]  # `container = true`: options that name the program run in place of the image's own
+image_subcommands = ["run"]       # `container = true`: subcommands whose first word after the options is an image, and
+image_programs = ["git"]          # the programs an image is named after (`alpine/git`), each read as its entrypoint
+compose_groups = ["compose"]      # `container = true`: the words of `groups` after which the word is a service of compose,
+compose = true                    # and a program that is compose by itself (`docker-compose`)
+compose_subcommands = ["up"]      # `container = true`: subcommands of compose that start the services of its files
+                                  # (compose_files.py), and the options after them that take the next word
+compose_options_with_value = ["--scale"]
+compose_file_options = ["-f"]     # `container = true`: options of compose that name a file of the project,
+project_directory_options = ["--project-directory"]  # its folder,
+env_file_options = ["--env-file"]  # the file its variables are read from,
+profile_options = ["--profile"]   # a profile whose services start too,
+no_dependency_options = ["--no-deps"]  # and leave out the services another depends on
+build_groups = ["buildx"]         # `container = true`: words that may stand before a subcommand that builds an image
+build_subcommands = ["build"]     # from a Dockerfile (dockerfile_runs.py), its options that take the next word,
+build_options_with_value = ["-f"]
+build_file_options = ["-f"]       # those that name the Dockerfile,
+target_options = ["--target"]     # and the stage the build ends at
 words_taken = 1                   # `form = "leading"`: the words that stand before the command
 verb = "exec"                     # `form = "leading"`: the word before them
 in_this_shell = true              # what it runs, it runs in this shell (`exec`, `eval`, `source`)
@@ -61,6 +78,8 @@ option = ["-e"]                   # options that hand it its code (`python -c`),
                                   # no other option of it as code, and a program with none here is read with every one of `-c -e --eval -E -r`.
                                   # A short one may stand in a bundle (`-Ec`, `-pe`) or joined to its code (`-c'...'`): code_options.py reads it so
 interpreter = true                # the program is the interpreter of a language, and `option` hands it code
+subcommand = ["eval"]             # with `interpreter`, beside or instead of `option`: the subcommand whose first operand is the code (`deno eval`)
+reads_shell_calls = true          # what `shell_calls` finds is also read for what it reads, as a command line (area-guard.py)
 shell_option = ["-c"]             # a shell and the option that hands it a command line
 operand = "rest"                  # the words after its options are the code, joined (`watch`, `parallel`)
 options_with_value = ["-n"]       # options before the code that take the next word; for a program with `option` or `shell_option`, the options
@@ -100,8 +119,8 @@ default_folders = [".git/hooks"]  # folders whose files it runs
 read_as_text = "recipes"          # how the text is read: "recipes" (a makefile), "scripts" (a package.json), "strings"
                                   # (each quoted string too), "crontab" (without the times); absent: as shell
 
-# The program reads the code from its standard input (not used by a reader yet).
-# stdin_code = "sh"
+# The program runs what a heredoc feeds it as code of a language other than shell (area-guard.py): the language.
+# stdin_code = "node"
 
 # The program only checks the syntax of the file it is handed, and runs nothing of it: `no_exec` (calls/syntax_only.py).
 [[no_exec]]
@@ -180,6 +199,10 @@ default_mode = "write"                                  # a program with no mode
 archive_operand = "first"                               # `zip`: the archive is the first operand
 read_options = ["-T"]                                   # options of such a program that only read the archive (`unzip -l`)
 test_options = ["-T"]                                   # options that test the archive: a read only where no file is named beside it (`zip -T`)
+test_companions = ["-q"]                                # the options that may stand beside such a test and write nothing; with any other it is no read
+two_letter_options = ["-db"]                            # options of two characters, told apart from two letters run together (`zip -db`)
+also_written = ["-lf"]                                  # options whose value such a program writes besides the archive (`zip -lf log`)
+command_options = ["-TT"]                               # options whose value is a command line it runs (`zip -TT cmd`)
 attached_value_options = ["-d"]                         # such a program's options whose value may follow in the same word (`unzip -dout`)
 options_with_value = ["-b"]                             # such a program's options that take the next word
 

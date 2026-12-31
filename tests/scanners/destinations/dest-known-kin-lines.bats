@@ -271,13 +271,34 @@ push_cut() {
     run bash -c "printf 'refs/heads/x %s refs/heads/x %s\n' '$1' '$2' | bash '${GUARD_ROOT}/git-hooks/pre-push' origin git@github.com:acme/app.git"
 }
 
+# noted_ssh <slug> — an ssh that notes the address of every question in ${ASKED} and answers those for <slug> with
+# the bare repository.
+noted_ssh() {
+    ASKED="${BATS_TEST_TMPDIR}/asked"
+    : > "${ASKED}"
+    printf '#!/bin/sh\necho "$*" >> "%s"\ncase "$*" in *%s*) exec "%s/git-upload-pack" "%s" ;; *) exit 1 ;; esac\n' \
+        "${ASKED}" "$1" "$(git --exec-path)" "${bare}" > "${BATS_TEST_TMPDIR}/bin/ssh"
+}
+
+# plain_commit — a commit of this machine's own on the seed that adds a line no document holds; prints it.
+plain_commit() {
+    git config user.email "${ALLOWED_EMAIL}"
+    printf 'nothing shared\n' > plain.txt
+    git add plain.txt
+    commit_bypassing_hooks "add a plain line"
+    git rev-parse HEAD
+}
+
 # A history cut out of another, sent in pieces: after the first, a push only goes further.
-@test "dest-known: a push that only goes further and is refused is judged again without what the boundary holds" {
+@test "dest-known: with another remote in the boundary, a push that only goes further asks ahead of the checks" {
     kin_remote acme/lib $'repo:acme/* client'
+    noted_ssh acme/lib
     cut="$(cut_commit "$(tree_of notes/shared.txt "${COMPANY_TEXT}")" "${seed}")"
     push_cut "${cut}" "${seed}"
     [ "$status" -eq 0 ] || { echo "${output}"; return 1; }
-    [[ "$output" == *"holds 1 commits of refs/heads/x under another hash: judging it again without their 1 lines and 0 paths"* ]]
+    [[ "$output" == *"1 lines a remote of the destination's boundary already holds"* ]]
+    [[ "$output" != *"judging it again"* ]]
+    [ "$(grep -c acme/lib "${ASKED}")" -eq 1 ]
 }
 
 @test "dest-known: a line the cut made new still refuses a push that only goes further" {
@@ -299,18 +320,40 @@ push_cut() {
     [[ "$output" == *"same_files: a file on the private side has the same content as:"*"    shared.txt"* ]]
 }
 
-@test "dest-known: a clean push that only goes further puts no question to the boundary's remote" {
-    kin_remote acme/lib $'repo:acme/* client'
-    log="${BATS_TEST_TMPDIR}/asked"
-    printf '#!/bin/sh\ncase "$*" in *acme/lib*) echo asked >> "%s"; exec "%s/git-upload-pack" "%s" ;; *) exit 1 ;; esac\n' \
-        "${log}" "$(git --exec-path)" "${bare}" > "${BATS_TEST_TMPDIR}/bin/ssh"
-    git config user.email "${ALLOWED_EMAIL}"
-    printf 'nothing shared\n' > plain.txt
-    git add plain.txt
-    commit_bypassing_hooks "add a plain line"
-    push_cut "$(git rev-parse HEAD)" "${seed}"
+@test "dest-known: with no other remote in the boundary, a push that only goes further puts no question" {
+    kin_remote acme/lib $'repo:acme/far outside\nrepo:acme/* client'
+    noted_ssh acme/lib
+    head="$(plain_commit)"
+    git remote remove lib
+    push_cut "${head}" "${seed}"
     [ "$status" -eq 0 ] || { echo "${output}"; return 1; }
-    [ ! -e "${log}" ]
+    [ ! -s "${ASKED}" ] || { cat "${ASKED}"; return 1; }
+    # nor for a remote the settings put outside every boundary
+    git remote add far git@github.com:acme/far.git
+    push_cut "${head}" "${seed}"
+    [ "$status" -eq 0 ] || { echo "${output}"; return 1; }
+    [ ! -s "${ASKED}" ] || { cat "${ASKED}"; return 1; }
+}
+
+@test "dest-known: a push refused with no other remote to ask ahead is judged again without what the destination holds" {
+    kin_remote acme/lib $'repo:acme/* client'
+    noted_ssh acme/app
+    git remote remove lib
+    cut="$(cut_commit "$(tree_of notes/shared.txt "${COMPANY_TEXT}")" "${seed}")"
+    push_cut "${cut}" "${seed}"
+    [ "$status" -eq 0 ] || { echo "${output}"; return 1; }
+    [[ "$output" == *"holds 1 commits of refs/heads/x under another hash: judging it again without their 1 lines and 0 paths"* ]]
+}
+
+@test "dest-known: a question ahead that gets no answer leaves every line judged, and refuses nothing by itself" {
+    kin_remote acme/lib $'repo:acme/* client'
+    noted_ssh nobody/at-all
+    head="$(plain_commit)"
+    push_cut "${head}" "${seed}"
+    [ "$status" -eq 0 ] || { echo "${output}"; return 1; }
+    cut="$(cut_commit "$(tree_of notes/shared.txt "${COMPANY_TEXT}")" "${seed}")"
+    push_cut "${cut}" "${seed}"
+    [ "$status" -eq 1 ]
 }
 
 @test "dest-known: a public destination compares every line, whatever repo: line puts it in the boundary" {
@@ -320,6 +363,33 @@ push_cut() {
     scan_sent "${cut}"
     [ "$status" -eq 1 ]
     [[ "$output" == *"company text"* ]]
+}
+
+# asked_of <rev> — `kin` over what <rev> sends; sets left (how many commits it matched) and said (its stderr).
+asked_of() {
+    local answer
+    answer="$(python3 "${GUARD_ROOT}/scanners/destinations/dest-known.py" kin git@github.com:acme/app.git "${seed}..$1" \
+        2> "${BATS_TEST_TMPDIR}/said")"
+    left="$(python3 -c 'import json, sys; print(len(json.load(open(sys.argv[1]))))' "${answer}")"
+    said="$(cat "${BATS_TEST_TMPDIR}/said")"
+    rm -f "${answer}"
+}
+
+@test "dest-known: a destination GitHub does not say is private leaves nothing out and says so, a public one is silent" {
+    kin_remote acme/lib $'repo:acme/* client'
+    cut="$(cut_commit "$(tree_of notes/shared.txt "${COMPANY_TEXT}")" "${seed}")"
+    seed_visibility acme/app unknown
+    asked_of "${cut}"
+    [ "${left}" -eq 0 ]
+    [[ "${said}" == *"could not tell whether git@github.com:acme/app.git is private"* ]] || { echo "${said}"; return 1; }
+    seed_visibility acme/app public
+    asked_of "${cut}"
+    [ "${left}" -eq 0 ]
+    [[ "${said}" != *"could not tell"* ]]
+    seed_visibility acme/app private
+    asked_of "${cut}"
+    [ "${left}" -eq 1 ]
+    [[ "${said}" != *"could not tell"* ]]
 }
 
 @test "dest-known: the identity check takes no author of a remote of the boundary for a public destination" {
@@ -332,4 +402,36 @@ push_cut() {
     run python3 "${GUARD_ROOT}/scanners/destinations/dest-known.py" addresses "" git@github.com:acme/app.git "${seed}..${cut}"
     [ "$status" -eq 0 ]
     [[ "$output" == *"colleague@example.com"* ]]
+}
+
+# capped_git <bytes> — a `git` first in PATH that refuses an argument list longer than <bytes>, the way the system
+# refuses one longer than ARG_MAX.
+capped_git() {
+    local real
+    real="$(command -v git)"
+    printf '#!/bin/sh\n[ "$(printf "%%s " "$@" | wc -c)" -le %s ] || { echo "Argument list too long" >&2; exit 126; }\nexec "%s" "$@"\n' \
+        "$1" "${real}" > "${BATS_TEST_TMPDIR}/bin/git"
+    chmod +x "${BATS_TEST_TMPDIR}/bin/git"
+}
+
+@test "dest-known: the commits of a long history go to git on its input, not in its argument list" {
+    kin_remote acme/lib $'repo:acme/* client'
+    held_tree="$(git rev-parse "${held}^{tree}")"
+    tree="$(tree_of notes/shared.txt "${COMPANY_TEXT}")"
+    original="${held}" cut="$(cut_commit "${tree}" "${seed}")"
+    for i in $(seq 1 60); do
+        original="$(CUT_MESSAGE="part ${i}" cut_commit "${held_tree}" "${original}")"
+        cut="$(CUT_MESSAGE="part ${i}" cut_commit "${tree}" "${cut}")"
+        printf 'create refs/tags/t%s %s\n' "${i}" "${original}" >> "${BATS_TEST_TMPDIR}/tags"
+    done
+    git -c core.hooksPath=/dev/null push -q "${bare}" "${original}:refs/heads/develop"
+    git -C "${bare}" update-ref --stdin < "${BATS_TEST_TMPDIR}/tags"
+    # 61 numbers of 40 digits each: the tips the remote reports, and the originals of what is sent
+    capped_git 2000
+    ask_kin "${cut}"
+    [ "$(python3 -c 'import json, sys; print(len(json.load(open(sys.argv[1]))))' "${GUARD_DEST_KIN}")" -eq 61 ]
+    unset GUARD_DEST_KIN
+    run python3 "${GUARD_ROOT}/scanners/destinations/dest-known.py" addresses "" git@github.com:acme/app.git "${seed}..${cut}"
+    [ "$status" -eq 0 ] || { echo "${output}"; return 1; }
+    [[ "$output" != *"colleague@example.com"* ]]
 }
