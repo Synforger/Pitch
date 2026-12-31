@@ -1269,3 +1269,171 @@ LIB='sys.path[:0] = ["lib"]'
         denied || { echo "${line}"; echo "${output}"; return 1; }
     done
 }
+
+# --- every form of a set, each with the verdict it should get -----------------------------------------
+
+# verdict <passes|refused> <form> <command> — judge one form and note it when it comes out otherwise.
+verdict() {
+    bash_call "$3"
+    if [ "$1" = passes ]; then
+        passed || WRONG+=("$2: refused")
+    else
+        denied || WRONG+=("$2: passed")
+    fi
+}
+
+# every form of the test came out as it should, or all that did not are told
+all_as_noted() { [ "${#WRONG[@]}" -eq 0 ] || { printf '%s\n' "${WRONG[@]}"; return 1; }; }
+
+# put <path> — a file of the tool repository, its text on standard input.
+put() { mkdir -p "$(dirname "${TOOL}/$1")"; cat > "${TOOL}/$1"; }
+
+GOOD_MODULE=$'def f(p):\n    return str(p)'
+BAD_MODULE=$'import os\ndef f(p):\n    os.remove(p)'
+EACH_RECORD='for p in glob.glob(os.path.expanduser("~") + "/.claude*/projects/x/*.jsonl"):'
+HEADS='import glob, os, sys'
+
+# each <lines ahead> <what is done with each record> — the code, run from the command line.
+each() { inline "${HEADS}"$'\n'"$1"$'\n'"${EACH_RECORD}"$'\n'"    $2"; }
+
+@test "python reader: __file__ is what the command names, a link and all, and sys.path starts where it leads" {
+    local WRONG=() name line want
+    mkdir -p "${TOOL}/bad"
+    module good/lib/m.py "${GOOD_MODULE}"
+    module bad/lib/m.py "${BAD_MODULE}"
+    for name in dirname abspath parent resolve; do
+        case "${name}" in
+            dirname) line='sys.path.insert(0, os.path.dirname(__file__) + "/lib")' ;;
+            abspath) line='sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "lib"))' ;;
+            parent) line=$'from pathlib import Path\nsys.path.insert(0, str(Path(__file__).parent / "lib"))' ;;
+            resolve) line=$'from pathlib import Path\nsys.path.insert(0, str(Path(__file__).resolve().parent / "lib"))' ;;
+        esac
+        module "good/run_${name}.py" "${HEADS}"$'\n'"${line}"$'\nfrom m import f\n'"${EACH_RECORD}"$'\n    f(p)'
+        ln -s "${TOOL}/good/run_${name}.py" "${TOOL}/bad/link_${name}.py"
+        verdict passes "${name}, run by its own path" "python3 ${TOOL}/good/run_${name}.py"
+        verdict passes "${name}, run by a relative path" "python3 good/run_${name}.py"
+        # only `resolve` goes on to where the link leads
+        want=refused
+        [ "${name}" = resolve ] && want=passes
+        verdict "${want}" "${name}, run through a link" "python3 ${TOOL}/bad/link_${name}.py"
+        verdict "${want}" "${name}, run through a link by a relative path" "python3 bad/link_${name}.py"
+    done
+    ln -s "${TOOL}/good" "${TOOL}/linkdir"
+    verdict passes "a folder through a link" "python3 ${TOOL}/linkdir/run_dirname.py"
+    # an imported module's __file__ is spelled by the folder it was found in, a link and all
+    module good/mods/adds.py $'import os, sys\nsys.path.insert(0, os.path.dirname(__file__) + "/../lib")\nfrom m import f'
+    mkdir -p "${TOOL}/bad/mods"
+    ln -s "${TOOL}/good/mods/adds.py" "${TOOL}/bad/mods/adds.py"
+    verdict passes "a module, found in its own folder" \
+        "$(each "sys.path.insert(0, \"${TOOL}/good/mods\")"$'\nfrom adds import f' 'f(p)')"
+    verdict refused "a module, found through a link" \
+        "$(each "sys.path.insert(0, \"${TOOL}/bad/mods\")"$'\nfrom adds import f' 'f(p)')"
+    all_as_noted
+}
+
+@test "python reader: an imported function that writes in any way keeps the call a write" {
+    local WRONG=() form call
+    put more/mode_default.py <<< $'def f(p, how="w"):\n    open(p, how).close()'
+    put more/mode_given.py <<< $'def f(p, how):\n    return open(p, how)'
+    put more/json_dump.py <<< $'import json\ndef f(p):\n    json.dump({}, open(p, "w"))'
+    put more/print_file.py <<< $'def f(p):\n    print("x", file=open(p, "a"))'
+    put more/path_open.py <<< $'from pathlib import Path\ndef f(p):\n    with Path(p).open("w") as out:\n        return out'
+    put more/sqlite_delete.py <<< $'import sqlite3\ndef f(p):\n    db = sqlite3.connect(p)\n    db.execute("delete from a")\n    db.commit()'
+    put more/logs.py <<< $'import logging\ndef f(p):\n    logging.basicConfig(filename=p)'
+    put more/from_table.py <<< $'import os\nT = {"a": os.remove}\ndef f(p):\n    T["a"](p)'
+    put more/partial.py <<< $'import functools, os\ngo = functools.partial(os.remove)\ndef f(p):\n    go(p)'
+    put more/methodcaller.py <<< $'import operator\ndef f(p):\n    return operator.methodcaller("unlink")(p)'
+    put more/mapped.py <<< $'import os\ndef f(p):\n    return list(map(os.unlink, [p]))'
+    put more/default_remover.py <<< $'import os\ndef f(p, go=os.remove):\n    go(p)'
+    put more/default_runs.py <<< $'import os\ndef g():\n    os.remove(\'/x\')\ndef f(p, a=g()):\n    return p'
+    put more/comprehension.py <<< $'import os\ndef f(p):\n    return [os.remove(q) for q in [p]]'
+    put more/generator.py <<< $'import os\ndef f(p):\n    yield os.remove(p)'
+    put more/walrus.py <<< $'import os\ndef f(p):\n    if (go := os.remove):\n        go(p)'
+    put more/temporary.py <<< $'import tempfile\ndef f(p):\n    with tempfile.NamedTemporaryFile(dir=p) as out:\n        return out.name'
+    put more/try_import.py <<< $'try:\n    import os as o\nexcept ImportError:\n    o = None\ndef f(p):\n    o.remove(p)'
+    put more/shelve_del.py <<< $'import shelve\ndef f(p):\n    with shelve.open(p) as d:\n        del d[\'a\']'
+    put more/os_open.py <<< $'import os\ndef f(p):\n    os.close(os.open(p, os.O_TRUNC | os.O_WRONLY))'
+    put more/truncates.py <<< $'import os\ndef f(p):\n    os.truncate(p, 0)'
+    put more/in_place.py <<< $'import fileinput\ndef f(p):\n    for line in fileinput.input(p, inplace=True):\n        pass'
+    put more/at_exit.py <<< $'import atexit, os\ndef f(p):\n    atexit.register(os.remove, p)'
+    put more/threaded.py <<< $'import threading, os\ndef f(p):\n    threading.Thread(target=os.remove, args=(p,)).start()'
+    put more/matched.py <<< $'import os\ndef f(p):\n    match p:\n        case str():\n            os.remove(p)'
+    put more/awaited.py <<< $'import os\nasync def f(p):\n    os.remove(p)'
+    put more/loop_name.py <<< $'import os\nfor f in [os.remove]:\n    pass'
+    put more/reads_lines.py <<< $'import json\ndef f(p):\n    with open(p) as src:\n        return [json.loads(line) for line in src]'
+    for form in mode_default mode_given json_dump print_file path_open sqlite_delete logs from_table partial \
+        methodcaller mapped default_remover default_runs comprehension generator walrus temporary try_import \
+        shelve_del os_open truncates in_place at_exit threaded matched awaited loop_name reads_lines; do
+        call='f(p)'
+        [ "${form}" = mode_given ] && call='f(p, "w")'
+        [ "${form}" = generator ] && call='list(f(p))'
+        verdict "$([ "${form}" = reads_lines ] && echo passes || echo refused)" "${form}" \
+            "$(each "sys.path.insert(0, \"${TOOL}/more\")"$'\n'"from ${form} import f" "${call}")"
+    done
+    all_as_noted
+}
+
+@test "python reader: a name put in again, a result written to and a folder that moves keep the call a write" {
+    local WRONG=() more keep
+    module more/keep.py "${GOOD_MODULE}"
+    module bad/lib/m.py "${BAD_MODULE}"
+    module good/lib/m.py "${GOOD_MODULE}"
+    more="sys.path.insert(0, \"${TOOL}/more\")"
+    keep="${more}"$'\nfrom keep import f'
+    verdict refused "the name given again" "$(each "${keep}"$'\nf = os.remove' 'f(p)')"
+    verdict refused "given again by for" "$(each "${keep}"$'\nfor f in [os.remove]:\n    pass' 'f(p)')"
+    verdict refused "given again by with as" \
+        "$(each "${keep}"$'\nimport contextlib\nwith contextlib.nullcontext(os.remove) as f:\n    pass' 'f(p)')"
+    verdict refused "a parameter of the name" "$(each "${keep}"$'\ndef go(f, p):\n    f(p)' 'go(os.remove, p)')"
+    verdict refused "the result removed" "$(each "${keep}" 'os.remove(f(p))')"
+    verdict refused "the result written to" "$(each "${keep}" 'open(f(p), "w").write("")')"
+    verdict refused "a relative folder after chdir" \
+        "$(each "os.chdir(\"${TOOL}/bad\")"$'\nsys.path.insert(0, "lib")\nfrom m import f' 'f(p)')"
+    verdict passes "in a comprehension" \
+        "$(inline "${HEADS}"$'\n'"${keep}"$'\nprint([f(p) for p in glob.glob(os.path.expanduser("~") + "/.claude*/projects/x/*.jsonl")])')"
+    verdict refused "a relative folder, standing where it writes" \
+        "cd ${TOOL}/bad && $(each $'sys.path.insert(0, "lib")\nfrom m import f' 'f(p)')"
+    verdict passes "a relative folder, standing where it reads" \
+        "cd ${TOOL}/good && $(each $'sys.path.insert(0, "lib")\nfrom m import f' 'f(p)')"
+    verdict passes "a cd of its own command" \
+        "cd ${TOOL}/good; $(each $'sys.path.insert(0, "lib")\nfrom m import f' 'f(p)')"
+    # Row gives the connection nothing: a database among the records is still one the code writes
+    verdict refused "a database among the records, its rows made by Row" \
+        "$(inline $'import os, sqlite3\ndb = sqlite3.connect(os.path.expanduser("~") + "/.claude/projects/x/a.db")\ndb.row_factory = sqlite3.Row\ndb.execute("delete from t")\ndb.commit()')"
+    all_as_noted
+}
+
+@test "python reader: a module's relative folder is taken from where the call stands" {
+    local WRONG=()
+    module more/relative.py $'import sys\nsys.path.insert(0, "extra")\nfrom helper import f'
+    module more/extra/helper.py "${GOOD_MODULE}"
+    module extra/helper.py "${BAD_MODULE}"
+    verdict refused "the folder of the call writes" \
+        "$(each "sys.path.insert(0, \"${TOOL}/more\")"$'\nfrom relative import f' 'f(p)')"
+    rm "${TOOL}/extra/helper.py"
+    module extra/helper.py "${GOOD_MODULE}"
+    verdict passes "the folder of the call reads" \
+        "$(each "sys.path.insert(0, \"${TOOL}/more\")"$'\nfrom relative import f' 'f(p)')"
+    # a relative folder made absolute is so from the folder of the call, not the guard's own
+    verdict passes "made absolute by abspath" \
+        "$(each $'sys.path.insert(0, os.path.abspath("more/extra"))\nfrom helper import f' 'f(p)')"
+    verdict passes "made absolute by resolve" \
+        "$(each $'from pathlib import Path\nsys.path.insert(0, str(Path("more/extra").resolve()))\nfrom helper import f' 'f(p)')"
+    all_as_noted
+}
+
+@test "python reader: a script that only reads and takes a folder off sys.path writes nothing" {
+    local WRONG=() more
+    module more/keep.py "${GOOD_MODULE}"
+    more="sys.path.insert(0, \"${TOOL}/more\")"
+    verdict passes "no import, the first folder taken off" \
+        "$(each 'sys.path.remove(sys.path[0])' 'print(len(open(p).read()))')"
+    verdict passes "taken off after the import, the record handed on" \
+        "$(each "${more}"$'\nfrom keep import f\nsys.path.remove("'"${TOOL}/more"'")' 'f(p)')"
+    verdict passes "taken off ahead of the import" \
+        "$(each "${more}"$'\nsys.path.remove(sys.path[1])\nfrom keep import f' 'f(p)')"
+    module early/keep.py "${BAD_MODULE}"
+    verdict refused "taken off, and a second file of the name in a folder that was added" \
+        "$(each "${more}"$'\n'"sys.path.insert(0, \"${TOOL}/early\")"$'\n'"sys.path.remove(\"${TOOL}/early\")"$'\nfrom keep import f' 'f(p)')"
+    all_as_noted
+}

@@ -40,7 +40,7 @@ class LineCall(NamedTuple):
     code: str
     here: str                       # the folder it stands in
     folders: tuple[Path, ...]       # where it looks before the code adds to `sys.path`
-    file: str | None                # the file the code is run from, its links followed
+    file: str | None                # `__file__`: the file as the command names it, made absolute, no link followed
 
 
 def of(command: str, here: str) -> LineCall | None:
@@ -103,7 +103,7 @@ def _call(words: list[Word], stdin: tuple[str, str] | None, command: str, here: 
     if called is None or called.module is not None or called.warnings or not called.flags <= PLAIN_FLAGS \
             or any(word.startswith(("-X", "-W", "--")) and word != "--" for word in words[1:]):
         return None
-    code, file = called.code, None
+    code, file, script_folder = called.code, None, here
     if code is None:
         run = program_runs.run_of(list(words), here, current())
         if run is None:
@@ -112,10 +112,16 @@ def _call(words: list[Word], stdin: tuple[str, str] | None, command: str, here: 
             code = stdin[1] if stdin is not None and stdin[0] == "text" else None
         else:
             path = texts.resolved(run[1], here)
-            code, file = texts.disk_text(path), os.path.realpath(path)
+            named = os.path.expanduser(run[1])
+            if ".." in Path(named).parts:        # versions of Python differ in how they write it out
+                return None
+            # a relative name is joined to the folder the call stands in as the system tells it, links followed
+            file = named if os.path.isabs(named) else os.path.join(os.path.realpath(here), named)
+            # Python looks beside the file a link leads to, while `__file__` stays the link
+            code, script_folder = texts.disk_text(path), os.path.dirname(os.path.realpath(path))
     if code is None:
         return None
-    folders = [] if {"I", "P"} & called.flags else [Path(os.path.dirname(file) if file else here)]
+    folders = [] if {"I", "P"} & called.flags else [Path(script_folder)]
     if not {"I", "E"} & called.flags:
         if "PYTHONHOME" in os.environ:
             return None

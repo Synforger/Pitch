@@ -32,7 +32,7 @@ def of(reader: python._Reader) -> frozenset[str]:
     added = import_folders.of(reader, call.file, call.here)
     if added is None:
         return frozenset()
-    proof = module_proof.ModuleProof([*call.folders, *added])
+    proof = module_proof.ModuleProof([*call.folders, *added], call.here)
     modules, symbols = module_proof.local_imports(walked_of(reader._tree, ast.Import, ast.ImportFrom))
     if not all(map(proof.load, [*modules.values(), *(source for source, _ in symbols.values())])):
         return frozenset()
@@ -76,6 +76,7 @@ def _imports_first(reader: python._Reader) -> bool:
         for node in ast.walk(ran):
             if isinstance(node, ast.Call) and not (
                     reader._only_reads(node) or reader._dotted(node.func) in python.BASE_FOLDERS
+                    or reader._dotted(node.func) == "sys.path.remove"
                     or isinstance(node.func, ast.Attribute) and node.func.attr in ("resolve", "expanduser")):
                 return False
     return True

@@ -3,14 +3,17 @@ stands for. read_only_imports asks it of the code of the line, module_proof of e
 
 A code is not told when it runs code by a string or takes a name by its spelling, writes or removes an attribute
 of anything but its own value or a connection it made, changes a part of what it imported, hands a module on, or
-touches `sys.path` in a way other than `insert`, `append`, `[:0] =` and asking what is in it. What it adds has
-to be spelled: a string, strings joined, or a path made of `__file__`.
+touches `sys.path` in a way other than `insert`, `append`, `[:0] =`, `remove` and asking what is in it. What it
+adds has to be spelled: a string, strings joined, or a path made of `__file__`. What it takes off is not asked: the
+folders told stay those the code ever names, so the one file of a name is the one among them all.
 """
 
 from __future__ import annotations
 
 import ast
+import functools
 import os
+from collections.abc import Callable
 from pathlib import Path
 
 from code_writes import python
@@ -74,7 +77,8 @@ def of(reader: python._Reader, file: str | None, here: str) -> list[Path] | None
                 and isinstance(node.value.value, ast.Name) and node.value.value.id in system
             if isinstance(root, ast.Name) and root.id in reader._modules and not is_search_path:
                 return None
-    folders = [_spelled(reader, each, file, frozenset()) for each in added]
+    spelled = functools.partial(_spelled, reader, file=file, here=os.path.realpath(here))
+    folders = [spelled(each) for each in added]
     if any(folder is None for folder in folders):
         return None
     return [Path(os.path.join(here, folder)) for folder in folders]
@@ -92,11 +96,17 @@ def _own_values(tree: ast.Module) -> dict[int, tuple[str, ...]]:
 
 
 def _added_through(path: ast.Attribute, parents: dict[int, ast.AST]) -> list[ast.expr] | None:
-    """What this use of `sys.path` adds (nothing where it only asks what is in it), or None for any other use."""
+    """What this use of `sys.path` adds (nothing where it only asks what is in it or takes a folder off), or None
+    for any other use."""
     above = parents[id(path)]
+    if isinstance(above, ast.Subscript) and above.value is path and isinstance(above.ctx, ast.Load):
+        return []
     if isinstance(above, ast.Compare) and path in above.comparators \
             and all(isinstance(op, (ast.In, ast.NotIn)) for op in above.ops):
         return []
+    if isinstance(above, ast.Attribute) and above.attr == "remove":
+        call = parents[id(above)]
+        return [] if isinstance(call, ast.Call) and call.func is above else None
     if isinstance(above, ast.Attribute) and above.attr in ("insert", "append"):
         call = parents[id(above)]
         place = 1 if above.attr == "insert" else 0
@@ -111,10 +121,12 @@ def _added_through(path: ast.Attribute, parents: dict[int, ast.AST]) -> list[ast
     return None
 
 
-def _spelled(reader: python._Reader, node: ast.expr, file: str | None, seen: frozenset[str]) -> str | None:
-    """The path `node` spells, or None where the code alone does not say."""
+def _spelled(reader: python._Reader, node: ast.expr, *, file: str | None, here: str,
+             seen: frozenset[str] = frozenset()) -> str | None:
+    """The path `node` spells, or None where the code alone does not say. `here` is the folder the call stands in,
+    its links followed: a relative path made absolute is so from there."""
     def again(part: ast.expr) -> str | None:
-        return _spelled(reader, part, file, seen)
+        return _spelled(reader, part, file=file, here=here, seen=seen)
 
     if isinstance(node, ast.Constant):
         return node.value if isinstance(node.value, str) else None
@@ -123,7 +135,7 @@ def _spelled(reader: python._Reader, node: ast.expr, file: str | None, seen: fro
             return file
         if node.id in seen or node.id not in reader._given_once:
             return None
-        return _spelled(reader, reader._given_once[node.id], file, seen | {node.id})
+        return _spelled(reader, reader._given_once[node.id], file=file, here=here, seen=seen | {node.id})
     if isinstance(node, ast.BinOp) and isinstance(node.op, (ast.Add, ast.Div)):
         left, right = again(node.left), again(node.right)
         if left is None or right is None:
@@ -147,7 +159,7 @@ def _spelled(reader: python._Reader, node: ast.expr, file: str | None, seen: fro
         if not isinstance(node.func, ast.Attribute) or node.func.attr not in PATH_METHODS or node.args:
             return None
         inner = again(node.func.value)
-        return None if inner is None else PATH_METHODS[node.func.attr](inner)
+        return None if inner is None else _respelled(PATH_METHODS[node.func.attr], inner, here)
     parts = [again(argument) for argument in node.args]
     if not parts or any(part is None for part in parts):
         return None
@@ -155,4 +167,13 @@ def _spelled(reader: python._Reader, node: ast.expr, file: str | None, seen: fro
         return os.path.join(*parts)
     if len(parts) != 1:
         return None
-    return parts[0] if name in SAME_PLACE_CALLS else RESPELLINGS[name](parts[0]) if name in RESPELLINGS else None
+    if name in SAME_PLACE_CALLS:
+        return parts[0]
+    return _respelled(RESPELLINGS[name], parts[0], here) if name in RESPELLINGS else None
+
+
+def _respelled(respelling: Callable[[str], str], path: str, here: str) -> str:
+    """`path` as `respelling` gives it to a call that stands in `here`."""
+    if respelling in (os.path.abspath, os.path.realpath):
+        return respelling(os.path.join(here, path))
+    return respelling(path)

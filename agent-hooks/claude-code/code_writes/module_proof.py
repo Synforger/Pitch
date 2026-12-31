@@ -58,10 +58,12 @@ def local_imports(nodes: Iterable[ast.AST]) -> tuple[dict[str, str], dict[str, t
 
 
 class ModuleProof:
-    """The local modules of one call, loaded as they are asked for."""
+    """The local modules of one call, loaded as they are asked for. `here` is the folder the call stands in, which a
+    relative entry of `sys.path` is taken from, whichever module adds it."""
 
-    def __init__(self, folders: Iterable[Path]) -> None:
+    def __init__(self, folders: Iterable[Path], here: str) -> None:
         self._folders = list(dict.fromkeys(folders))
+        self._here = here
         self._modules: dict[str, _Module] = {}
         self._places: dict[str, Path] = {}
         self._characters = 0
@@ -86,7 +88,7 @@ class ModuleProof:
             return False
         self._places[name] = path
         reader = python._Reader(text, tree)
-        added = import_folders.of(reader, str(path), str(path.parent))
+        added = import_folders.of(reader, str(path), self._here)
         if added is None:
             return False
         self._folders += [folder for folder in added if folder not in self._folders]
