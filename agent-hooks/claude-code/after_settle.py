@@ -192,8 +192,21 @@ def _changed_since(path: Path, since: float) -> bool:
 
 
 def _meet(one: Path, other: Path) -> bool:
-    """Whether one of two resolved places holds the other."""
-    return one == other or one in other.parents or other in one.parents
+    """Whether one of two resolved places holds the other, however their names are spelled."""
+    return _holds(one, other) or _holds(other, one)
+
+
+def _holds(folder: Path, path: Path) -> bool:
+    """Whether `path` is `folder` or lies in it, by the files the two name: a disk that takes `A.md` for `a.md`
+    gives one file two names."""
+    return folder == path or folder in path.parents or any(_same(folder, each) for each in (path, *path.parents))
+
+
+def _same(one: Path, other: Path) -> bool:
+    try:
+        return os.path.samefile(one, other)
+    except OSError:     # one that is not there is told by its name, in either case of its letters
+        return str(one).casefold() == str(other).casefold()
 
 
 def wait_for_session(session: str) -> None:

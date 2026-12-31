@@ -194,7 +194,7 @@ import syntax_checks  # noqa: E402
 import text_reads  # noqa: E402
 import ticket_places  # noqa: E402
 import work_reads  # noqa: E402
-from shell_commands import _tokens as shell_tokens, begins_word, env_split, find_runs, option_runs, program_of, runner_option, simple_commands as line_commands, with_inner_first, xargs_replace  # noqa: E402
+from shell_commands import _tokens as shell_tokens, begins_word, env_split, find_runs, option_runs, program_of, runner_option, with_inner_first, xargs_replace, WRITES as SHELL_WRITES  # noqa: E402
 import shell_lines  # noqa: E402
 from shell_lines import CONTINUES, with_line_breaks  # noqa: E402
 from substitution_words import substituted_commands, with_substitutions_held  # noqa: E402
@@ -9634,13 +9634,16 @@ def named_to_read(command: str, cwd: str) -> tuple[Path, ...]:
 
 #: A call that may take something out of this machine or hand it on, told from its words alone; the send check's
 #: own reading (outgoing.sends) is asked too. Of `tabs deck`, the words that only show what is kept hand nothing on.
-#: The `tabs` commands that carry no more than the words of the line and the files those name.
-TABS_CARRIES = re.compile(r"\btabs\s+(?:send|report|new)\b"
-                          r"|\btabs\s+deck\s+(?!(?:mine|show|list|review|record|totals|books|proposals|outlook)\b)")
+#: The `tabs` commands that carry no more than the words of the line and the files those name. Options may stand
+#: between `tabs` and its word, as between git and its subcommand.
+TABS_CARRIES = re.compile(r"\btabs\b[^|;&]*?\s(?:send|report|new)\b"
+                          r"|\btabs\b[^|;&]*?\sdeck\s+"
+                          r"(?!(?:mine|show|list|review|record|totals|books|proposals|outlook)\b)")
 #: With a commit, which takes nothing out by itself (git's own hook waits for what it holds): what a call hands on
 #: by the files its words name.
 HANDS_ON_BY_NAME = re.compile(rf"\bgit\b[^|;&]*?\scommit\b|{TABS_CARRIES.pattern}")
-HANDS_ON_OTHERWISE = re.compile(r"\bgit\b[^|;&]*?\spush\b|\bhand-over\.sh\b|\btabs\s+ask\b")
+HANDS_ON_OTHERWISE = re.compile(r"\bgit\b[^|;&]*?\spush\b|\bhand-over\.sh\b"
+                                r"|\btabs\b(?:(?!\sdeck\b)[^|;&])*?\sask\b")
 HANDS_ON = re.compile(f"{HANDS_ON_BY_NAME.pattern}|{HANDS_ON_OTHERWISE.pattern}")
 
 
@@ -9655,45 +9658,91 @@ def takes_out(tool: str, args: dict, cwd: str, tabs: dict, hands_on: re.Pattern 
         return True
 
 
-def filled_in(command: str) -> bool:
-    """Whether the shell fills part of the line in as it runs (a variable, a substitution, a pattern), so that a
-    file the line hands on may go unnamed. A line that cannot be read counts."""
+#: Of the programs that only read (read_only), those whose redirections write what their words name, where no pipe
+#: feeds them.
+WRITES_NAMED = frozenset({"cat", "echo", "printf", "head", "tail"})
+
+
+def filled_in(word) -> bool:
+    """Whether the shell makes something else of a word as it runs (a variable, a substitution, a pattern)."""
+    return bool(word.expands or word.globs or re.match(r"~[^/]", word.bare)
+                or ("{" in word.bare and ("," in word.bare or ".." in word.bare)))
+
+
+def writes_by_words(words: list[str], writes: bool, fed: bool) -> bool:
+    """Whether one command of a line with a `tabs` command writes and hands on only what its words name: `writes`
+    says it redirects into a file, `fed` that a pipe feeds it. Every program that runs something of its own, or is
+    not known to only read, is one that does not."""
+    import read_only   # loaded where it is used: only a send with a look waiting is asked
+    program, rest = words[0], words[1:]
+    if program == "tabs":
+        # one fed by a pipe may take a file's text from it (`@/dev/stdin`), and an option before its word is not read
+        return not fed and bool(rest) and not rest[0].startswith("-")
+    if program == "git":
+        return not writes and bool(rest) and rest[0] in {"add", "commit", *read_only.READ_COMMANDS["git"]}
+    if program != "printf" and program not in read_only.READ_COMMANDS:
+        return False
+    return not writes or (program in WRITES_NAMED and not fed)
+
+
+def commands_told(command: str) -> list[list[str]] | None:
+    """The words of each command of a line, or None where the line may write or hand on a file no word of it names:
+    the shell fills part of it in as it runs, or a command of it is not one writes_by_words knows. A line that
+    cannot be read counts."""
     try:
         tokens = shell_tokens(command)
     except ValueError:
-        return True
-    for kind, value, *_ in (token for token in tokens if token[0] in ("word", "heredoc", "inner")):
+        return None
+    commands, words, writes, fed, redirect = [], [], False, False, ""
+    for token in (*tokens, ("break",)):
+        kind = token[0]
         if kind == "inner":
-            return True
+            return None
         if kind == "heredoc":
-            if value[0] is None or value[0].expands:
-                return True
-        elif value.expands or value.globs or re.match(r"~[^/]", value.bare) \
-                or ("{" in value.bare and ("," in value.bare or ".." in value.bare)):
-            return True
-    return False
+            if token[1][0] is None or token[1][0].expands:
+                return None
+            redirect = ""
+        elif kind == "redirect":
+            redirect = token[1]
+        elif kind == "word":
+            if filled_in(token[1]):
+                return None
+            if redirect in SHELL_WRITES:
+                writes = writes or token[1] != "/dev/null"
+            elif not redirect:
+                words.append(str(token[1]))
+            redirect = ""
+        elif words or writes:
+            if not words or not writes_by_words(words, writes, fed):
+                return None
+            commands.append(words)
+            words, writes, fed = [], False, kind == "control" and token[1] in ("|", "|&")
+        elif kind == "control":     # a line break after a `|` leaves what follows fed
+            fed = token[1] in ("|", "|&")
+    return commands
 
 
 def carried_by_name(command: str, cwd: str) -> list[Path] | None:
     """The files a line that hands on only by name (HANDS_ON_BY_NAME) may carry, or None where its words may not
     tell them all. git's own hook looks again at what a commit holds; a `tabs` command has no such second wait, so
-    a line with one is told only where the shell fills nothing in, each file it sends is there or written by the
-    line, and it names no folder but those it moves into."""
+    a line with one is told only where every command of it writes what its words tell (commands_told), each file it
+    sends is there or written by the line, and it names no folder but those it moves into."""
     found = [real(place, cwd) for place in named_to_read(command, cwd)]
     if not TABS_CARRIES.search(command):
         return found
-    if filled_in(command):
+    if (commands := commands_told(command)) is None:
         return None
-    folder, moved, sent = real(cwd), [], []
-    for words in (each.words for each in line_commands(command)):
+    folder, moved, sent, values = real(cwd), [], [], []
+    for words in commands:
         if len(words) == 2 and words[0] == "cd":
             folder = real(words[1], str(folder))
             moved.append(folder)
-        elif os.path.basename(words[0]) == "tabs" and words[1:2] in (["send"], ["report"], ["new"]):
-            sent.append(os.path.basename(words[3]) if len(words) > 3 else "")
-    # a value of `tabs deck` that starts with `@` is a file, however its name is spelled
-    found += [path for token in shell_tokens(command) if token[0] == "word" and token[1].startswith("@")
-              for at in (real(cwd), *moved) if (path := real(token[1][1:], str(at))).is_file()]
+        elif words[0] == "tabs":
+            if words[1] in ("send", "report", "new"):
+                sent.append(os.path.basename(words[3]) if len(words) > 3 else "")
+            # a value that starts with `@` is a file, however its name is spelled
+            values += [word[1:] for word in words if word.startswith("@")]
+    found += [path for value in values for at in (real(cwd), *moved) if (path := real(value, str(at))).is_file()]
     told = {path.name for path in (*found, *named(command, cwd)[0])}
     if any(name not in told for name in sent) or any(path.is_dir() and path not in moved for path in found):
         return None

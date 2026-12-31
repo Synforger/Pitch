@@ -3572,9 +3572,12 @@ folder waits 1 s and passes. Where 10 s are not enough the call is refused, to b
 
 A call that takes something out only by a commit or by `tabs` commands (`send`, `report`, `new`, the writing words of
 `deck`) waits for less, where its words tell every file it may carry: only the looks that may list one of those files,
-and none where it carries no file, as for a `tabs deck log` whose words are written on the line. The words may not tell
-them where the shell fills part of the line in (a variable, a substitution, a pattern), where a file sent is neither
-there nor written by the line, or where a folder is named: such a `tabs` line waits as any send does.
+and none where it carries no file, as for a `tabs deck log` whose words are written on the line. A `tabs` line is told
+only where every command of it writes what its words tell: `tabs`, a program that only reads, `git add` and `git
+commit`, with a file written by a redirection only from `cat`, `echo`, `printf`, `head` or `tail` that no pipe feeds. A
+line that runs a program (`python3`, `make`, a script, `bash -c`), one the shell fills part of in (a variable, a
+substitution, a pattern), one that sends a file neither there nor written by it, or that names a folder, waits as any
+send does.
 
 A commit is not always to be told from the words of a call (`make`, a script that is run), so `pre-commit` waits,
 however the commit was started (`left_outside.py --before-commit`): for the looks, of any session that had read an
