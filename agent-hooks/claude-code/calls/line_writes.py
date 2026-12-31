@@ -41,6 +41,7 @@ from __future__ import annotations
 import collections
 import os
 import re
+import shlex
 from pathlib import Path
 from typing import NamedTuple
 
@@ -197,6 +198,62 @@ def _past_runners(words: list[Word]) -> tuple[str, list[Word]]:
     if not rest or any(os.path.basename(word) == "xargs" for word in words[:len(words) - len(rest)]):
         return os.path.basename(words[0]), words[1:]
     return os.path.basename(rest[0]), rest[1:]
+
+
+def with_substituted_input(command: str) -> str:
+    """`command` with the code a process substitution writes from words the line holds into an interpreter handed no
+    file (`python3 < <(echo '…')`, `< <(printf …)`) written as the here-string it amounts to, so every reader takes it
+    as fed. A substitution that prints anything only the run tells, or that is more than that one command, and input
+    a program reads as data stand as written."""
+    if "<(" not in command:
+        return command
+    try:
+        tokens = _tokens(command)
+    except ValueError:
+        return command
+    code, data, words = collections.Counter(), set(), []
+    for at, token in enumerate(tokens):
+        if token[0] in ("control", "break"):
+            words = []
+        elif token[0] == "word" and not (at and tokens[at - 1][0] == "redirect"):
+            words.append(token[1])
+        elif token[0] == "redirect" and token[1] == "<" and at + 1 < len(tokens) and tokens[at + 1][0] == "word":
+            word = str(tokens[at + 1][1])
+            if word.startswith("<(") and word.endswith(")"):
+                if words and _reads_its_code(words):
+                    code[word] += 1
+                else:
+                    data.add(word)
+    for word, times in code.items():
+        written = re.compile(r"(?<![<\d])<[ \t]*" + re.escape(word))
+        if word not in data and (text := _substitution_prints(word[2:-1])) is not None \
+                and len(written.findall(command)) == times:
+            command = written.sub(lambda _: f"<<< {shlex.quote(text)}", command)
+    return command
+
+
+def _reads_its_code(words: list[Word]) -> bool:
+    """Whether the command is an interpreter that reads its code from its input."""
+    from calls import program_runs     # it reads calls.line, which reads this module
+    program, args = _past_runners(words)
+    found = program_runs.run_of([program, *map(str, args)], "", None)
+    return found is not None and found[1] == program_runs.STDIN
+
+
+def _substitution_prints(code: str) -> str | None:
+    """What the one `echo` or `printf` that `code` is prints, without the line end a here-string puts back; None for
+    any other code, and for words only the run tells."""
+    try:
+        tokens = _tokens(code)
+    except ValueError:
+        return None
+    if not tokens or any(token[0] != "word" for token in tokens):
+        return None
+    program, args = _past_runners([token[1] for token in tokens])
+    printed = _printed(program, args, None, {}) if program in ("echo", "printf") else None
+    if not printed:
+        return None
+    return (printed[-1] if program == "echo" and "-e" in args else printed[0]).removesuffix("\n")
 
 
 def _steps(tokens: list[tuple]):

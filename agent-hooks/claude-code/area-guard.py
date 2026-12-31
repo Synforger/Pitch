@@ -9666,7 +9666,8 @@ def main() -> int:
         return 0
     shown = monitor_calls.as_shell(tool, args)[1]       # the call as the operator sees it: a send's order is held against it
     if tool == "Bash" and "command" in args:
-        args = {**args, "command": syntax_checks.as_reads(args["command"])}
+        from calls import line_writes   # read as fed: what `< <(echo …)` writes
+        args = {**args, "command": line_writes.with_substituted_input(syntax_checks.as_reads(args["command"]))}
         HINTS.extend(refusal_hints.for_syntax_check(split_heredocs(args["command"])[0]))
         HINTS.extend(refusal_hints.for_carried_find(args["command"]))
     cdpath.judging(split_heredocs(monitor_calls.as_shell(tool, args)[1].get("command", ""))[0])

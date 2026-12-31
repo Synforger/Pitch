@@ -93,8 +93,19 @@ goes() {
         "if true; then ${py} | python3; fi"
 }
 
+@test "piped code: what a process substitution writes from the line's words into the input is read" {
+    local write="open('${BOLT}/n.md','w').write('x')" note="${ACME}/received/notes.md"
+    held "python3 < <(echo \"${write}\")" "bash < <(echo 'rm ${BOLT}/n.md')" "python3 < <(printf '%s' \"${write}\")" \
+        "node < <(printf '%s' \"require('fs').writeFileSync('${BOLT}/n.md','x')\")" \
+        "timeout 9 python3 - < <(echo \"${write}\")"
+    call "python3 < <(echo \"print(open('${note}').read())\")"
+    grep -q acme "${AREA_GUARD_STATE}/${SESSION}.json"
+}
+
 @test "piped code: words piped to xargs, or into a program that reads them as data, are no code" {
     local write="open('${BOLT}/n.md','w').write('x')"
     goes "echo ${OUT}/x.json | xargs cat" "echo a | xargs python3 -c 'print(1)'" "echo \"${write}\" | xargs python3 script.py" \
-        "echo \"${write}\" | timeout 9 python3 -c 'print(1)'"
+        "echo \"${write}\" | timeout 9 python3 -c 'print(1)'" "grep -c open < <(echo \"${write}\")" \
+        "python3 script.py < <(echo \"${write}\")" "diff <(echo a) <(echo b) || true" \
+        "while read -r line; do echo \"\$line\"; done < <(echo \"${write}\")"
 }
