@@ -194,15 +194,21 @@ for arg in "$@"; do
     prev="${arg}"
 done
 
+# A file or an input taken into the payload, its NULs as line breaks: one NUL near the head has the word scan take
+# all that is sent for a binary file and look at its long runs of print alone, so a short word in a title would pass.
+take() {
+    LC_ALL=C tr '\0' '\n' < "${1}" >> "${payload}"
+}
+
 if [ "${wants_stdin}" -eq 1 ]; then
     stdin_file="$(mktemp)"
     cat > "${stdin_file}"
-    cat "${stdin_file}" >> "${payload}"
+    take "${stdin_file}"
 fi
 
 # File-backed bodies, notes, templates and API fields.
 add_file() {
-    [ -n "${1}" ] && [ -f "${1}" ] && cat "${1}" >> "${payload}"
+    [ -n "${1}" ] && [ -f "${1}" ] && take "${1}"
 }
 prev=""
 for arg in "$@"; do

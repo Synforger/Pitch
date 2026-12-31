@@ -526,3 +526,14 @@ sends() {
     sends pr create -t "Fix the build" -b "Tests pass"
     sends issue comment 1 -b "see worded.md"
 }
+
+@test "gh-guard: a file or an input with a NUL in it does not hide a short word in the arguments" {
+    cd "${BATS_TEST_TMPDIR}" || return 1
+    printf 'a\0b\n' > bin.dat
+    holds pr create -t "${SENTINEL}" -Fbin.dat
+    holds pr create -t "${SENTINEL}" -F bin.dat
+    holds gist create bin.dat -d "${SENTINEL}"
+    rm -f "${RAN_MARKER}"
+    run bash -c "printf 'a\0b\n' | gh pr create -t '${SENTINEL}' -F -"
+    if [ "${status}" -eq 0 ] || ran; then echo "sent with a NUL on the input"; return 1; fi
+}
