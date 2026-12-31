@@ -464,6 +464,61 @@ print(subprocess.run(command, capture_output=True, text=True).returncode)' \
     done
 }
 
+@test "guard clone: a tool that runs the hook's may-write as a list in Python does not write the clone, as a file, as code or started by another file" {
+    ask_setup
+    local body c
+    for body in \
+'HOOK = Path(os.environ.get("AREA_GUARD_HOOK", Path.home() / ".git-hooks/agent-hooks/claude-code/area-guard.py"))
+def main(argv):
+    session = os.environ.get("CLAUDE_CODE_SESSION_ID", "")
+    if not session or not HOOK.is_file():
+        return 0
+    done = subprocess.run([sys.executable, str(HOOK), "may-write", session, *argv], stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=60)
+    return done.returncode
+sys.exit(main(sys.argv[1:]))' \
+'hook = Path.home() / ".git-hooks/agent-hooks/claude-code/area-guard.py"
+command = [sys.executable, str(hook), "may-write", "s1", *sys.argv[1:]]
+print(subprocess.run(command, capture_output=True, text=True).returncode)' \
+'subprocess.run([sys.executable, "'"${G}"'/agent-hooks/claude-code/area-guard.py", "may-write", "s1", "x"])'; do
+        asks "${body}"
+        for c in "python3 ${H}/tool/ask.py a b" "cd ${H}/tool && python3 ask.py a"; do
+            bash_in "${H}" "${c}"
+            passed || { echo "refused: ${c}: ${output}"; echo "${body}"; return 1; }
+        done
+        bash_in "${H}" "python3 -c '$(sed 's/'"'"'/'"'"'"'"'"'"'"'"'/g' "${H}/tool/ask.py")'"
+        passed || { echo "refused as code: ${output}"; echo "${body}"; return 1; }
+        local start
+        for start in "subprocess.run([sys.executable, '${H}/tool/ask.py', 'a'])" \
+                     "P = Path('${H}/tool/ask.py'); subprocess.run([sys.executable, str(P), 'a'])"; do
+            printf '%s\n' 'import subprocess' 'import sys' 'from pathlib import Path' "${start}" > "${H}/tool/start.py"
+            bash_in "${H}" "python3 ${H}/tool/start.py"
+            passed || { echo "refused as a started file: ${start}: ${output}"; echo "${body}"; return 1; }
+        done
+    done
+}
+
+# A started file is read for what it writes whether or not it names the entry guard.
+@test "guard clone: a file another file starts that names the entry guard is still read for what it writes" {
+    ask_setup
+    printf '%s\n' 'import subprocess' 'import sys' 'from pathlib import Path' "P = Path('${H}/tool/ask.py')" \
+        'subprocess.run([sys.executable, str(P)])' > "${H}/tool/start.py"
+    local body
+    for body in \
+'hook = Path.home() / ".git-hooks/agent-hooks/claude-code/area-guard.py"
+hook.write_text("x")' \
+'# asks area-guard.py before it writes
+open("'"${G}"'/a.txt", "w").write("x")' \
+'hook = Path.home() / ".git-hooks/agent-hooks/claude-code/area-guard.py"
+subprocess.run([sys.executable, str(hook), "may-write", "s1", "a"])
+subprocess.run(["cp", "/etc/hosts", "'"${G}"'/a.txt"])' \
+'hook = Path.home() / ".git-hooks/agent-hooks/claude-code/area-guard.py"
+subprocess.run([sys.executable, str(hook), "export-words"])'; do
+        asks "${body}"
+        bash_in "${H}" "python3 ${H}/tool/start.py"
+        refused_as_clone || { echo "not refused as the clone's: ${output}"; echo "${body}"; return 1; }
+    done
+}
+
 @test "guard clone: a module that runs a program of the clone on Python reads it: importing the module writes nothing" {
     ask_setup
     deploy agent-hooks/claude-code/peers.py 'import sys; sys.exit(0)'
@@ -579,7 +634,25 @@ subprocess.run([${program}, str(hook), \"may-read\", \"a\"])"
 'hook = Path.home() / ".git-hooks/agent-hooks/claude-code/area-guard.py"
 subprocess.run([sys.executable, str(hook), "child", "add", "x"])' \
 'hook = Path.home() / ".git-hooks/agent-hooks/claude-code/area-guard.py"
-subprocess.run([sys.executable, str(hook), "may-write", "s1", "a"])' \
+subprocess.run([sys.executable, str(hook), "export-words"])' \
+'hook = Path.home() / ".git-hooks/agent-hooks/claude-code/area-guard.py"
+subprocess.run([sys.executable, str(hook), "child", "may-write", "a"])' \
+'hook = Path.home() / ".git-hooks/agent-hooks/claude-code/area-guard.py"
+subprocess.run([sys.executable, str(hook), "--command", "may-write", "a"])' \
+'hook = Path.home() / ".git-hooks/agent-hooks/claude-code/area-guard.py"
+subprocess.run([sys.executable, str(hook), "may-write", "s1", "a"])
+open(hook, "w").write("x")' \
+'hook = Path.home() / ".git-hooks/agent-hooks/claude-code/area-guard.py"
+subprocess.run([sys.executable, str(hook), "may-write", "s1", "a"]); subprocess.run(["cp", "/etc/hosts", "'"${G}"'/a.txt"])' \
+'hook = Path.home() / ".git-hooks/agent-hooks/claude-code/area-guard.py"
+subprocess.run([sys.executable, str(hook), "may-write", "s1", "a"], stdout=open("'"${G}"'/a.txt", "w"))' \
+'hook = Path.home() / ".git-hooks/agent-hooks/claude-code/area-guard.py"
+command = [sys.executable, str(hook), "may-write", "s1", "a"]
+subprocess.run(command)
+open(command[1], "w").write("x")' \
+'subprocess.run([sys.executable, "'"${H}"'/tool/area-guard.py", "may-write", "s1", "'"${G}"'/a.txt"])' \
+'hook = Path.home() / ".git-hooks/agent-hooks/claude-code/area-guard.py"
+subprocess.run(["/tmp/python3", str(hook), "may-write", "s1", "a"])' \
 'hook = Path.home() / ".git-hooks/agent-hooks/claude-code/area-guard.py"
 subprocess.run([sys.executable, str(hook)])' \
 'hook = Path.home() / ".git-hooks/agent-hooks/claude-code/area-guard.py"
@@ -611,6 +684,9 @@ subprocess.run([sys.executable, str(hook), "may-read", "a"], cwd="'"${G}"'/agent
 subprocess.run([sys.executable, str(hook), "may-read", *sys.argv[1:]])'
     bash_in "${H}" "python3 ${H}/tool/ask.py a"; passed
     printf '# changed by hand\n' >> "${G}/agent-hooks/claude-code/area-guard.py"
+    bash_in "${H}" "python3 ${H}/tool/ask.py a"; refused_as_clone
+    asks 'hook = Path.home() / ".git-hooks/agent-hooks/claude-code/area-guard.py"
+subprocess.run([sys.executable, str(hook), "may-write", "s1", *sys.argv[1:]])'
     bash_in "${H}" "python3 ${H}/tool/ask.py a"; refused_as_clone
     for c in 'python3 "$HOME/.git-hooks/agent-hooks/claude-code/area-guard.py" may-read a > "$HOME/.git-hooks/agent-hooks/claude-code/area-guard.py"' \
              "cp /etc/hosts ${H}/${HOOK_LINK}" "echo x > ${H}/${HOOK_LINK}" "tee ${H}/${HOOK_LINK} < /dev/null"; do

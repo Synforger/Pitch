@@ -152,9 +152,27 @@ goes() {
     [ $((SECONDS - began)) -lt 15 ] || { echo "took $((SECONDS - began)) s"; return 1; }
 }
 
-# The tools that ask the hook (`may-write`) stay unread here: typed, such a tool is taken for writing the hook.
-@test "launched code: a started file that names the entry guard is not followed" {
+# No hook is deployed here, so the one the file asks is any other program: started, the file is judged as
+# the same question written into the code. A question to the deployed hook passes (guard-clone.bats).
+@test "launched code: a started file that asks a hook never deployed is judged as the question written into the code" {
     printf 'import subprocess, sys\nsubprocess.run([sys.executable, "%s", "may-write", "s", "p"])\n' "${HOOK}" \
         > "${PUBLIC}/lib/ask.py"
-    goes 'P = Path("lib/ask.py"); subprocess.run([sys.executable, str(P)])'
+    local mode line
+    for line in "subprocess.run([sys.executable, \"${HOOK}\", \"may-write\", \"s\", \"p\"])" \
+                'P = Path("lib/ask.py"); subprocess.run([sys.executable, str(P)])'; do
+        for mode in tell stop; do
+            printf '%s\n' "${mode}" > "${GUARD_CONFIG_DIR}/hand-writes.txt"
+            runs "${line}"
+            if [ "${mode}" = tell ]; then
+                [ "${status}" -eq 0 ] && [ -z "${output}" ] || { echo "${mode}: ${line} :: ${output}"; return 1; }
+            else
+                denied || { echo "${mode}: not refused: ${line} :: ${output}"; return 1; }
+            fi
+        done
+    done
+}
+
+@test "launched code: a started file that names the entry guard is read for what it writes" {
+    printf '# asks area-guard.py first\nopen("%s", "w").write("changed")\n' "${BOLT}/n.md" > "${PUBLIC}/lib/named.py"
+    held 'P = Path("lib/named.py"); subprocess.run([sys.executable, str(P)])'
 }
