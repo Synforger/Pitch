@@ -61,10 +61,13 @@ its remote-tracking refs say.
     dest-known.py patch <dir> <rev>...      "+++ b/<path>" for every file a commit touches and
                                             "+<line>" for every line it adds to a file whose blob
                                             <dir> does not hold, less what `kin` wrote
-    dest-known.py messages <dir> <rev>...   "<sha> <subject>\\n<body>" of the commits whose text
-                                            <dir> does not hold
-    dest-known.py authors <dir> <rev>...    "<name> <<address>> / <name> <<address>>" of the
-                                            commits whose author or committer <dir> does not hold
+    dest-known.py sent <dir> <out> <rev>...
+                                            what the word scan of a push reads, each part into a file of the
+                                            folder <out>: `patch` (as above), `messages` ("<sha> <subject>\\n<body>"
+                                            of the commits whose text <dir> does not hold) and `authors` ("<name>
+                                            <<address>> / <name> <<address>>" of the commits whose author or
+                                            committer <dir> does not hold). A part that cannot be answered leaves
+                                            no file.
     dest-known.py addresses <dir> <destination> <rev>...
                                             the author and committer addresses of the commits no
                                             remote holds, less those <dir> holds and those of
@@ -94,7 +97,9 @@ import re
 import subprocess
 import sys
 import tempfile
+import traceback
 from collections.abc import Iterable
+from contextlib import redirect_stdout
 from pathlib import Path
 from typing import NamedTuple
 
@@ -546,6 +551,22 @@ def authors(folder: Path | None, revs: list[str]) -> None:
             sys.stdout.write(f"{an} <{ae}> / {cn} <{ce}>\n")
 
 
+def sent(folder: Path | None, rest: list[str]) -> None:
+    """`patch`, `messages` and `authors` of one range, each into a file of the folder rest[0] named after it. One
+    that cannot be answered leaves no file, its error said, and the others are answered all the same."""
+    out, revs = Path(rest[0]), rest[1:]
+    for name, answer in (("patch", patch), ("messages", messages), ("authors", authors)):
+        part = out / f"{name}.part"
+        try:
+            with part.open("w", encoding=sys.stdout.encoding, errors=sys.stdout.errors) as written, \
+                    redirect_stdout(written):
+                answer(folder, revs)
+        except Exception:  # noqa: BLE001 — the reader of the folder takes a part with no file as not judged
+            traceback.print_exc()
+        else:
+            part.rename(out / name)
+
+
 def addresses(folder: Path | None, rest: list[str]) -> None:
     # Only commits no remote holds yet were made here: a colleague's commit or a workflow's, fetched
     # from the org and pushed on to another remote, has its own right author. So is one that a remote
@@ -576,8 +597,8 @@ def write_kin(destination: str, revs: list[str]) -> None:
 
 
 def main(argv: list[str]) -> int:
-    commands = {"range", "ranges", "build", "patch", "messages", "authors", "addresses", "kin", "left"}
-    needs = {"range": 4, "addresses": 3, "kin": 3}
+    commands = {"range", "ranges", "build", "patch", "sent", "addresses", "kin", "left"}
+    needs = {"range": 4, "addresses": 3, "kin": 3, "sent": 3}
     if not argv or argv[0] not in commands or len(argv) < needs.get(argv[0], 2):
         sys.stderr.write(__doc__ or "")
         return 2
@@ -605,7 +626,7 @@ def main(argv: list[str]) -> int:
             return 2
         build(folder, rest)
     else:
-        {"patch": patch, "messages": messages, "authors": authors, "addresses": addresses}[command](folder, rest)
+        {"patch": patch, "sent": sent, "addresses": addresses}[command](folder, rest)
     return 0
 
 
