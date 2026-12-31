@@ -75,7 +75,7 @@ LOCAL_MODULES = ("os", "posixpath", "sys", "io", "codecs", "pathlib", "shutil", 
                  "fnmatch", "glob", "json", "shlex", "urllib.parse", "html", "textwrap", "string", "math",
                  "datetime", "time", "hashlib", "base64", "collections", "itertools", "functools", "difflib",
                  "unicodedata", "operator", "statistics", "decimal", "fractions", "uuid", "typing",
-                 "dataclasses", "enum", "copy", "pprint", "csv")
+                 "dataclasses", "enum", "copy", "pprint", "csv", "bisect")
 #: The path functions of `os.path`, which _canonical names `posixpath`.
 _PATH_FUNCTIONS = ("join", "basename", "dirname", "exists", "lexists", "isfile", "isdir", "islink", "isabs", "abspath",
                    "realpath", "relpath", "normpath", "expanduser", "expandvars", "splitext", "split", "getsize",
@@ -103,6 +103,7 @@ _MODULE_FUNCTIONS = {
     "hashlib": ("sha256", "sha1", "sha512", "md5"),
     "base64": ("b64encode", "b64decode", "urlsafe_b64encode", "urlsafe_b64decode"),
     "collections": ("Counter", "OrderedDict", "defaultdict", "deque"),
+    "bisect": ("bisect", "bisect_left", "bisect_right"),
     "itertools": ("chain", "chain.from_iterable", "islice", "groupby", "product", "permutations", "combinations",
                   "count", "repeat", "zip_longest", "accumulate"),
     "functools": ("reduce", "cmp_to_key"),
@@ -372,6 +373,8 @@ VALUE_ATTRIBUTES = frozenset({
     "name", "stem", "suffix", "suffixes", "parent", "parents", "parts", "anchor", "root", "drive", "path",
     "string", "pos", "endpos", "lastindex", "lastgroup", "pattern", "flags", "groupindex",
     "year", "month", "day", "hour", "minute", "second", "microsecond", "tzinfo", "days", "seconds",
+    "tm_year", "tm_mon", "tm_mday", "tm_hour", "tm_min", "tm_sec", "tm_wday", "tm_yday", "tm_isdst", "tm_zone",
+    "tm_gmtoff",
     "mode", "closed", "encoding",
     "real", "imag", "numerator", "denominator", "stdout", "stderr", "returncode",
 })

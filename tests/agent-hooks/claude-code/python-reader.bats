@@ -740,6 +740,54 @@ print(wanted.union(seen), wanted.intersection(seen), wanted.difference(seen), wa
     [ -z "${refused}" ] || { echo "refused:${refused}"; return 1; }
 }
 
+@test "python reader: a script that counts the times of files, or looks a place up in a sorted list, writes nothing it names" {
+    script day.py "import os, time
+when = os.stat('${TRANSCRIPT}').st_mtime
+day = time.localtime(when).tm_yday
+print(day, [time.gmtime(at).tm_wday for at in (when, 0)])"
+    script place.py "import bisect, os
+times = sorted(entry.stat().st_mtime for entry in os.scandir(os.path.dirname('${TRANSCRIPT}')))
+print(bisect.bisect_right(times, 3), bisect.bisect_left(times, 3), bisect.bisect(times, 3))
+print(max(range(len(times)), key=lambda i: bisect.bisect_right(times, times[i] + 660) - i))"
+    script lib_first.py "import sys
+sys.path.insert(0, 'lib')
+import json
+sys.path.remove('lib')
+print(len(json.loads(open('${TRANSCRIPT}').readline())))"
+    local shape refused=""
+    for shape in day place lib_first; do
+        bash_call "python3 ${shape}.py"
+        passed || refused="${refused} ${shape}"
+    done
+    [ -z "${refused}" ] || { echo "refused:${refused}"; return 1; }
+}
+
+@test "python reader: ... and one that removes or writes the file by what it looked up is stopped" {
+    script day_gone.py "import os, time
+if time.localtime(os.stat('${TRANSCRIPT}').st_mtime).tm_yday > 3:
+    os.remove('${TRANSCRIPT}')"
+    script place_gone.py "import bisect, os
+files = ['${TRANSCRIPT}']
+os.remove(files[bisect.bisect_left(files, 'a')])"
+    script place_key.py "import bisect, os
+bisect.bisect_left(['${TRANSCRIPT}'], 'a', key=os.remove)"
+    script lib_gone.py "import os, sys
+sys.path.insert(0, 'lib')
+sys.path.remove('lib')
+os.remove('${TRANSCRIPT}')"
+    script field_key.py "import os
+class Files:
+    def tm_clear(self, path):
+        os.remove(path)
+sorted(['${TRANSCRIPT}'], key=Files().tm_clear)"
+    local shape missed=""
+    for shape in day_gone place_gone place_key lib_gone field_key; do
+        bash_call "python3 ${shape}.py"
+        denied "${TRANSCRIPT_REASON}" || missed="${missed} ${shape}"
+    done
+    [ -z "${missed}" ] || { echo "passed:${missed}"; return 1; }
+}
+
 # asked_of <line> — a file that reads the record, holds a value it took in (`found`) and runs the line. The line
 # hands nothing on when the file passes; when it does, every path the file names counts as written.
 asked_of() {
