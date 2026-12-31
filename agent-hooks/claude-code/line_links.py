@@ -91,12 +91,13 @@ class LineLinks:
 
     def calls(self, call: Sequence[str], stood: str) -> list[list[str]]:
         """`call`, a program and its words run from `stood`, and where a word leads through a link made, the call
-        with each such word written as where it leads."""
+        with each such word written as where it leads: once for each place a link made twice may lead to."""
         if not self._targets:
             return [list(call)]
-        led = list(call[:1])
+        led: list[tuple[str, str, list[str]]] = []      # each word: what stands ahead of the name, the name, its places
         for word in call[1:]:
             head, equals, value = word.partition("=") if word.startswith("-") else ("", "", word)
-            places = self.led_name(value, stood) if value else []
-            led.append(f"{head}{equals}{places[0]}" if places else word)
-        return [list(call)] if led == list(call) else [list(call), led]
+            led.append((head + equals, value, self.led_name(value, stood) if value else []))
+        return [list(call), *([*call[:1], *(ahead + (places[min(at, len(places) - 1)] if places else value)
+                                           for ahead, value, places in led)]
+                              for at in range(max((len(places) for _, _, places in led), default=0)))]
