@@ -1,0 +1,132 @@
+#!/usr/bin/env bats
+# agent-hooks/claude-code/area-guard.py — a write typed on a command line whose folder is not told is
+# refused of a session that read an area where it may be a folder the session may not write: what the line sets
+# the name at its head from spells one, or nothing sets that name. A value the line settles is judged where it
+# lands.
+#
+# A throwaway HOME holds a client's folder, a folder of another area and a public repository. The session
+# `s1` has read the client's folder and stands in it unless a test says otherwise.
+
+load ../../_internal/helpers
+load _internal/verdicts
+
+HOOK="${GUARD_ROOT}/agent-hooks/claude-code/area-guard.py"
+
+setup() {
+    setup_words
+    H="$(cd -P "${BATS_TEST_TMPDIR}" && pwd)/home"
+    OWN="${H}/clients/acme"
+    OTHER="${H}/other"
+    mkdir -p "${OWN}/sub" "${OTHER}" "${H}/pub" "${GUARD_CONFIG_DIR}" "${H}/state"
+    printf 'a\n' > "${OWN}/memo.md"
+    printf "open(__import__('sys').argv[1], 'w').write('x')\n" > "${OWN}/w.py"
+    printf 'P=%s/f\n' "${OTHER}" > "${OWN}/moves.sh"
+    printf 'UNRELATED=1\n' > "${OWN}/env.sh"
+    printf 'for p in a b; do dst="$(cd "$(dirname "$0")" && pwd)/sub/$p"; echo x > "$dst"; done\n' > "${OWN}/sync.sh"
+    printf 'cd "$(git rev-parse --show-toplevel)" && echo x > out.txt\n' > "${OWN}/inner.sh"
+    printf "import sys\nopen('out-%%s' %% sys.argv[1], 'w').write('x')\n" > "${OWN}/part.py"
+    export HOME="${H}"
+    export TAB_NAME=t1
+    export AREA_GUARD_STATE="${H}/state"
+    export GUARD_CORPUS_MAX_AGE=0
+    unset CLAUDE_CONFIG_DIR TMUX TMUX_PANE
+    printf '%s\n' 'client ~/clients/acme' 'other ~/other' > "${GUARD_CONFIG_DIR}/areas.txt"
+    printf '%s\n' '* outside' > "${GUARD_CONFIG_DIR}/destinations.txt"
+    printf '{"areas": ["client"], "tabs": {}}\n' > "${H}/state/s1.json"
+}
+
+# run_line <command> [session] — the hook's answer to the command, run from $CWD, else the client's folder.
+run_line() {
+    local event
+    event="$(jq -n --arg c "$1" --arg d "${CWD:-${OWN}}" --arg s "${2:-s1}" \
+        '{session_id: $s, tool_name: "Bash", tool_input: {command: $c}, cwd: $d, hook_event_name: "PreToolUse"}')"
+    run hook_entry "${HOOK}" <<< "${event}"
+}
+
+refused_each() {
+    local command
+    for command in "$@"; do
+        run_line "${command}"
+        denied || { echo "not refused: ${command}"; return 1; }
+    done
+}
+
+pass_each() {
+    local command
+    for command in "$@"; do
+        run_line "${command}"
+        passed || { echo "refused: ${command}: ${output}"; return 1; }
+    done
+}
+
+passed() { [ "${status}" -eq 0 ] && [ -z "${output}" ]; }
+
+@test "unplaced writes: a place no value of the line settles is refused of a session that read an area" {
+    refused_each \
+        "cp memo.md ${OTHER}/f" \
+        'cp memo.md "$X/f"' \
+        "cp memo.md \"\$(echo ${OTHER})/f\"" \
+        "read -r D <<< ${OTHER}; cp memo.md \"\$D/f\"" \
+        "cd \"\$(echo ${OTHER})\" && cp memo.md f" \
+        "cp memo.md \"\${E:-${OTHER}/f}\"" \
+        'rm -f "$X/f"' \
+        'echo x > "$X/f"'
+}
+
+@test "unplaced writes: a new folder made in another area is another area" {
+    refused_each \
+        "T=\$(mktemp -d -p ${OTHER}); cp memo.md \"\$T/f\"" \
+        "TMPDIR=${OTHER}; T=\$(mktemp -d); cp memo.md \"\$T/f\""
+}
+
+@test "unplaced writes: a name a function sets for itself is not written out with the outer value" {
+    CWD="${OTHER}" refused_each "D=${OWN}; f() { local D=sub; touch \"\$D/x\"; }; f"
+}
+
+@test "unplaced writes: a value the line no longer holds is not written out" {
+    refused_each \
+        "D=${OWN}/sub; read -r D <<< ${OTHER}; cp memo.md \"\$D/f\"" \
+        'P=memo2.md; . ./moves.sh; python3 w.py "$P"' \
+        "for D in ${OTHER}; do cp memo.md \"\$D/f\"; done"
+}
+
+@test "unplaced writes: a word handed to a script is judged as the path it stands for" {
+    refused_each \
+        "P=${OTHER}/f; python3 w.py \"\$P\"" \
+        "python3 w.py \"\$(echo ${OTHER})/f\""
+    pass_each \
+        'P=sub/f; python3 w.py "$P"' \
+        "for n in 1 2; do python3 w.py \"sub/\$n\"; ls ${H}/pub; done" \
+        "N=\$(date +%s); python3 part.py \"\$N\"; ls ${H}/pub"
+}
+
+@test "unplaced writes: a place the line settles is judged where it lands" {
+    pass_each \
+        'D=sub; cp memo.md "$D/f"' \
+        'for D in sub .; do cp memo.md "$D/f"; done' \
+        'D=$PWD/sub; cp memo.md "$D/f"' \
+        "D=${OWN}/sub/\$\$; cp memo.md \"\$D/f\"" \
+        'cp memo.md "sub/$X.txt"' \
+        "T=\$(mktemp -d -p ${OWN}); cp memo.md \"\$T/f\"" \
+        'T=$(mktemp -d); cp memo.md "$T/f"' \
+        'P=sub/f; . ./env.sh; python3 w.py "$P"' \
+        'bash sync.sh' \
+        'bash inner.sh' \
+        "cp memo.md \"sub/\$TAB_NAME\"; D=sub/\$TAB_NAME; cp memo.md \"\$D\"; ls ${H}/pub" \
+        "d=\$(mktemp -d) && cd \"\$d\" && echo x > f; ls ${H}/pub" \
+        'echo "$X/f"' \
+        'cd "$X" && cp memo.md f' \
+        'for f in $(ls); do cp memo.md "$f"; done' \
+        'for f in *.md; do echo x >> "$f"; done 2>/dev/null' \
+        'D=$(git rev-parse --show-toplevel); cp memo.md "$D/f"' \
+        'T=$(mktemp); python3 w.py "$T"' \
+        "E=sub; cp memo.md \"\${E:-${OTHER}}/f\""
+}
+
+@test "unplaced writes: a session that read no area writes where it likes" {
+    local command
+    for command in 'cp memo.md "$X/f"' 'cd "$X" && cp memo.md f'; do
+        CWD="${H}" run_line "${command}" fresh
+        passed || { echo "refused: ${command}: ${output}"; return 1; }
+    done
+}

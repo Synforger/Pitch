@@ -1491,7 +1491,14 @@ step earlier, before each tool call, from the same `areas.txt`:
   (`D=/a/b; echo x > $D/out`) is written out, and so are its braces
   (`{orders,x}.txt` is both names). Where neither can be read
   (`cd $X`, a value that comes from a substitution), the name is judged as it
-  was written, from where the command stood. A shell's `-c` string, and a heredoc fed to a
+  was written, from where the command stood. A session that read an area is also
+  refused a write or removal typed on the line whose folder is not told so, where
+  it may be a folder the session may not write: what the line or a file it
+  sources sets the name it begins with from spells one, the call already stands
+  in one, or nothing sets that name (it is empty, so the path starts at the
+  root). A value the line
+  no longer holds (`read`, a loop, a function's `local`, a sourced file) is not
+  written out for this. A shell's `-c` string, and a heredoc fed to a
   shell (straight, or through a `( )` or `{ }` group or `tee`; what the shell fills in standing as written), is
   read as a command line of its own. Python code written into the
   command (`python3 -c`, a heredoc or a here-string fed to it) is read as a
