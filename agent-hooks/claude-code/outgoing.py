@@ -1893,6 +1893,7 @@ def shell_sends(tool: str, words: list[str], stdin, folder: CommandFolder, send_
         stdin = None
     host_word = destination_words.filled(machine, values)
     host = url_host(host_word) or host_word.rsplit("@", 1)[-1]
+    host = host.rstrip(".") or host     # the roots on that machine are looked up by it below
     signs_in = [host_word.rsplit("@", 1)[0]] if "@" in host_word else []
     if tool == "ssh":
         signs_in += signed_in_as(options, ("-l", "-J"))
@@ -2936,6 +2937,10 @@ PRINTS_A_SECRET = re.compile(
     r"|(?:^|[\s/'\"=<(])\.env(?:\.(?!example|sample|template)\w+)?(?![\w.])")
 
 
+# The dots that end the host of a destination's name (`host:blocked.`, `host:blocked.:/x`).
+ENDING_DOTS = re.compile(r"^(host:[^:]*[^.:])\.+(?=:|$)")
+
+
 def check(tool: str, args: dict, cwd: str, send_scan: Path,
           marks: frozenset[str] = frozenset(), area_of=lambda path: None, tabs: dict | None = None,
           event: dict | None = None, state: Path | None = None, *, shown: dict | None = None,
@@ -3140,7 +3145,8 @@ def check(tool: str, args: dict, cwd: str, send_scan: Path,
 
     def every_send(typed_in: dict, behind: str) -> list[Send]:
         found = [*sends(tool, typed_in, cwd, send_scan, tabs, behind=behind), *made]
-        return [send for send in found if not send.held_only]
+        # A host is named once here for every reader: with a dot at its end it is the same machine.
+        return [send._replace(dest=ENDING_DOTS.sub(r"\1", send.dest)) for send in found if not send.held_only]
 
     def ordered_there(send: Send) -> bool:
         if send.keys_only:

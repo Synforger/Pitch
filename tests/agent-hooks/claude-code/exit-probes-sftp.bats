@@ -95,3 +95,12 @@ base() {
         "K=${KEY}; bash -c 'echo \$K | ssh other'" "K=${KEY} bash -c 'echo hello | ssh other'" \
         "bash -c 'echo ls | ssh other'" "bash -c 'echo \$HOME | ssh other'" "export LANG=C; ssh demo ls"
 }
+
+@test "a host written with a dot at its end is the host without it" {
+    base
+    local url="https://blocked./x"
+    each denied fresh "sftp -b a.cpp sftp://blocked./x" "ssh blocked. ls" "ssh ssh://blocked./ ls" \
+        "scp a.cpp blocked.:/x" "curl ${url} -d a" "ssh -J blocked. other ls" "sftp -J blocked.. other" \
+        "rsync a.cpp blocked.:/x"
+    not_refused "ssh other. ls" "scp a.cpp demo.:/x" "curl https://paste.example.org./x -d a"
+}

@@ -2952,7 +2952,7 @@ session read (`scanners/destinations/send-scan.py`, which any other entry point 
   input) and what `ssh` carries beside them; where the line does not tell them, the send gate judges them. A host that
   is blocked for sending takes neither, nor does anything go by way of one: a blocked jump host (`-J`,
   `-o ProxyJump`) of `sftp`, `scp` or an `rsync` over `ssh` stops the send. A machine written as an address
-  (`sftp://`, `ssh://`) is judged by its host. A `!` line of the commands, where the line tells them, and the command
+  (`sftp://`, `ssh://`) is judged by its host, and a dot at the end of a host (`blocked.`) is not part of its name. A `!` line of the commands, where the line tells them, and the command
   of `-D` run on this machine and are read as command lines of their own (`-D` with no shell between, as `sftp`
   starts it). Not read: the files the commands upload (`put`), the program `-S` names (`sftp` runs the whole value
   as one program's name, so nothing written in it is sent; what that program does is not read), a `-b` file that is
