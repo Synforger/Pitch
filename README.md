@@ -3360,7 +3360,9 @@ repository that is what git does not hold as it is: changed, new, or committed d
 remote. So the look does not rest on the guard having read the command right. The one exception is a command each part
 of which is on the short list of what only reads (`read_only.py`: `ls`, `cat`, `grep`, `git status` and the like, with
 no substitution and no redirection but to `/dev/null`): like a `Read`, it is given no look, and what a command left
-running wrote meanwhile is seen by the next call that may write. A folder that is no repository is
+running wrote meanwhile is seen by the next call that may write. So is what a program wrote that git ran for such a
+command (`core.fsmonitor`, a hook, `diff.external`, a `textconv` or a filter): the call that set it up may write and has
+its look. A change of the guard's settings is told after such a command too. A folder that is no repository is
 read with all below it, but for home, what is above it, the root of the platform and the folders right below that
 root: everyone writes below those, so only the files right in them are read, besides the places the guard named.
 

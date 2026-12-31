@@ -54,7 +54,7 @@ STARTED = "settings-started"
 def started(event: dict) -> None:
     """Keep that the call of a PreToolUse event starts now. A call that writes nothing, or carries no id, keeps none."""
     record = _start_file(event)
-    if record is None or call_changes.writes_nothing(event):
+    if record is None or event.get("tool_name") in call_changes.NO_WRITE_TOOLS:
         return
     try:
         try:
@@ -92,7 +92,9 @@ def _since_ns(event: dict) -> int:
 
 def reasons(event: dict, session: str) -> list[str]:
     """What the agent has to act on about the settings this call changed: one line, or nothing."""
-    if call_changes.writes_nothing(event):
+    # A command that only reads is looked at too: this look goes back to the start of its own call and no further, so what
+    # changed meanwhile would be told by no later one, and git runs programs its settings name (`core.fsmonitor`).
+    if event.get("tool_name") in call_changes.NO_WRITE_TOOLS:
         return []
     since_ns = _since_ns(event)
     if (kept := guard_places.marks_folder() / STARTED).is_dir():

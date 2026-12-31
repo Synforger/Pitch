@@ -60,7 +60,8 @@ Within = Callable[[float], bool]
 def writes_nothing(event: dict) -> bool:
     """Whether the call of this event can have written no file: a tool that writes none, or a command each part of
     which is known to read only (read_only.py, which answers no to whatever it does not know). Nothing is kept for a
-    look at such a call and none is made: what a command left running wrote meanwhile is seen by the next one."""
+    look at such a call and none is made: what was written meanwhile, by a command left running or by a program git's own
+    settings run, is seen by the next one. So only a look that goes back to the one before it may ask this."""
     tool = event.get("tool_name")
     return tool in NO_WRITE_TOOLS or read_only.reads_only(tool, event.get("tool_input"))
 
