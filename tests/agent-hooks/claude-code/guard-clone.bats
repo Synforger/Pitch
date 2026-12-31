@@ -923,3 +923,38 @@ every_denied() {
         passed || { echo "refused: ${c}: ${output}"; return 1; }
     done
 }
+
+# An assignment that may not run leaves what the name held before it: a write through the name is judged with both.
+@test "guard clone: a name set in a condition keeps the folder of the clone it held before" {
+    local form
+    for form in 'd=%s\nif false; then\n d="$(mktemp -d)"\nfi\nrm "$d/README.md"' \
+                'd=%s\n[ -n "$z" ] && d="$(mktemp -d)"\nrm "$d/README.md"' \
+                'f() {\n local d=%s\n if [ -n "$1" ]; then\n  d="$(mktemp -d)"\n fi\n > "$d/README.md"\n}\nf' \
+                'd=%s\n[ -n "$z" ] && d=/tmp/elsewhere\nrm "$d/README.md"' \
+                'd=%s\n[ -n "$z" ] && d="$(cat where)"\nrm "$d/README.md"'; do
+        printf "${form}\n" "${G}" > "${H}/s.sh"
+        bash_in "${G}" "bash ${H}/s.sh"
+        refused_as_clone || { echo "passed: ${form}: ${output}"; return 1; }
+    done
+    # a value the line does not tell takes the place of none: the name is read as written too, from the clone
+    for form in 'd=/tmp/elsewhere\n[ -n "$z" ] && d="$(cat where)"\nrm "$d/README.md"' \
+                'd=/tmp/elsewhere\n[ -n "$z" ] && d="$(cat where)"\nf="$d/y"\nrm "$f"'; do
+        printf '%b\n' "${form}" > "${H}/s.sh"
+        bash_in "${G}" "bash ${H}/s.sh"
+        refused_as_clone || { echo "passed: ${form}: ${output}"; return 1; }
+    done
+    # one the shell always reaches takes the place of what was held
+    for form in 'd=%s\nd="$(mktemp -d)"\nrm "$d/README.md"' 'd=%s\n{ d="$(mktemp -d)"; }\nrm "$d/README.md"'; do
+        printf "${form}\n" "${G}" > "${H}/s.sh"
+        bash_in "${G}" "bash ${H}/s.sh"
+        passed || { echo "refused: ${form}: ${output}"; return 1; }
+    done
+}
+
+@test "guard clone: ... and the folder of a conversation's record it held before" {
+    mkdir -p "${H}/.claude/projects/p"
+    printf '{}\n' > "${H}/.claude/projects/p/s.jsonl"
+    printf 'd=%s\n[ -n "$z" ] && d="$(mktemp -d)"\nrm "$d/s.jsonl"\n' "${H}/.claude/projects/p" > "${H}/s.sh"
+    bash_in "${H}" "bash ${H}/s.sh"
+    denied || { echo "passed: ${output}"; return 1; }
+}

@@ -552,7 +552,23 @@ class HeldValues:
         a call's body is written in (calls.function_calls) stands as the call does."""
         if self.commands[at][0][:2] == ["{", ":"] and at >= 2 and self.commands[at - 2][3] in CONDITIONAL:
             return True
-        return self._inside[at] > 0 or (at > 0 and self.commands[at - 1][3] in CONDITIONAL)
+        return self._inside[at] > 0 or self._ran_after(at) in CONDITIONAL
+
+    def _ran_after(self, at: int) -> str:
+        """The operator the command `at` runs after, "" for the first. What its substitutions run stands ahead of
+        it as `( … ) ;` (area-guard's in_run_order), and is stepped over: `x && d=$(mktemp -d)` runs after the `&&`."""
+        back = at - 1
+        if any("$(" in word or "`" in word for word in self.commands[at][0]):
+            while back > 0 and not self.commands[back][0] and self.commands[back - 1][3] == ")":
+                back, depth = back - 1, 0
+                while back >= 0:
+                    ended_by = self.commands[back][3]
+                    depth += (ended_by == ")") - (ended_by == "(")
+                    if not depth:
+                        break
+                    back -= 1
+                back -= 1
+        return self.commands[back][3] if back >= 0 else ""
 
     def snapshot(self) -> tuple[dict[str, str], dict[str, tuple[str, ...]]]:
         return dict(self.values), dict(self.also)
@@ -598,9 +614,14 @@ class HeldValues:
         if values[1:]:
             self.also[name] = tuple(values[1:])
 
-    def settle(self, name: str, others: Sequence[str] = ()) -> None:
+    def settle(self, name: str, others: Sequence[str] = (), *, untold: bool = False) -> None:
         """After a reader wrote `name`: keep `others` as what it may hold besides, and where the reader spelled no
-        value but the name may still hold one, hold that."""
+        value but the name may still hold one, hold that. With `untold`, the value written is one the line does not
+        tell: none takes its place, so that a use of the name is read as written too, beside each it may hold."""
+        if untold:
+            if beside := tuple(dict.fromkeys((*self.also.get(name, ()), *others)))[:opened_loops.MOST_WORDS - 1]:
+                self.also[name] = beside
+            return
         for other in others:
             self._may_also(name, other)
         if name not in self.values and name in self.also:

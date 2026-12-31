@@ -3370,8 +3370,9 @@ def _names_read(command: str, cwd: str, depth: int, *, deployed_code: bool, dist
                         held.settle(name)
                     continue
                 others = held.other_fillings(value, filled)
-                held.writing(at, name, own=own)
+                held.writing(at, name, own=own, maybe=True)     # one that may not run leaves what was held too
                 value = filled(value)
+                untold = False
                 if fresh_temporary and (fresh := fresh_folder(value, files_too=True)) is not None:
                     values[name] = fresh        # `T=$(mktemp)`: a new file or folder where mktemp makes it
                     fresh_places.add(fresh)
@@ -3386,9 +3387,10 @@ def _names_read(command: str, cwd: str, depth: int, *, deployed_code: bool, dist
                     values[name] = head if head.endswith(f"/{FRESH_FOLDER_NAME}") else f"{head}/{FRESH_FOLDER_NAME}"
                 elif UNKNOWN.search(value):
                     values.pop(name, None)
+                    untold = True
                 else:
                     values[name] = value
-                held.settle(name, [other for other in others if not UNKNOWN.search(other)])
+                held.settle(name, [other for other in others if not UNKNOWN.search(other)], untold=untold)
             return True
         leading = words
         words, lines, nested = program_words(words)
