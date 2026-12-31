@@ -309,6 +309,35 @@ feature_names() {
     for n in 1 2 3 4 5 6 7; do [[ "${output}" == *"${n}.json:1:"* ]] || { echo "not told: ${n}"; return 1; }; done
 }
 
+# stored <field> <value> — one field of a JSON object. The hash is put in as the test runs: written out, these lines are
+# what gitleaks takes for keys.
+stored() { printf '{"%s": "%s", "met": true}\n' "$1" "$2"; }
+
+@test "secret-scan: a stored file named by a short hash under key is no key" {
+    local hash=774f6a1b3add
+    stored key "scene/${hash}" > 1.json
+    stored background_key "rooms/scene/${hash}.webp" > 2.json
+    printf '{"places":[{"key":"scene/%s","name":"a"},{"key":"scene/%s"}]}\n' "${hash}" "${hash}0f1e" > 3.json
+    run python3 "${SCAN}" 1.json 2.json 3.json
+    [ "$status" -eq 0 ] || { echo "told: ${output}"; return 1; }
+    [ -z "${output}" ]
+}
+
+@test "secret-scan: a key under, behind or beside the name of a stored file is told" {
+    local plain n hash=774f6a1b3add
+    plain="$(python3 -c 'import random, string; print("".join(random.Random(4).sample(string.ascii_letters + string.digits, 40)))')"
+    stored key "${plain}" > 1.json
+    stored key "scene/${plain}" > 2.json
+    stored key "scene/${hash}${hash}${hash}" > 3.json      # longer than 64 bits
+    stored api_key "scene/${hash}" > 4.json
+    stored key "scene/${hash}" | sed "s|true|\"token\": \"${plain}\"|" > 5.json
+    printf '{"key": "scene/%s", "token": "%s"}\n' "${hash}" "${FAKE_KEY}" > 6.json
+    printf 'key = "scene/%s"\n' "${hash}" > 7.json       # no field of JSON
+    run python3 "${SCAN}" 1.json 2.json 3.json 4.json 5.json 6.json 7.json
+    [ "$status" -eq 1 ]
+    for n in 1 2 3 4 5 6 7; do [[ "${output}" == *"${n}.json:1:"* ]] || { echo "not told: ${n}: ${output}"; return 1; }; done
+}
+
 @test "secret-scan: a long chain of members that ends in no emptying is read once, however it is spaced" {
     # read again from each member, 200 KB would take over a minute
     run timeout 10 python3 - "${GUARD_ROOT}/scanners/secrets/_internal" <<'PY'
