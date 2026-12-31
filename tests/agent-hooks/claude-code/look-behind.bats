@@ -292,6 +292,72 @@ left_text() {
     committed old.md
 }
 
+@test "look-behind: a commit is held by git's hook alone, and only for the files it holds" {
+    hooked
+    read_in "${ACME}/received/notes.md"
+    printf 'note\n' > "${PUBLIC}/other.md"
+    sleep 1.1    # changed before the call whose look waits, so no look of it can list it
+    hold s1
+    left_text a.md
+    # a tab that read no boundary: the entry guard refuses such a commit to the one that did
+    SESSION=s2 GUARD_LOOK_WAIT_S=0 GUARD_LOOK_BEFORE_S=0.01 about_to "git commit -qm a" "${PUBLIC}"
+    passed
+    git -C "${PUBLIC}" add other.md
+    GUARD_LOOK_WAIT_S=0 GUARD_LOOK_BEFORE_S=0.01 run git -C "${PUBLIC}" commit -qm other
+    [ "${status}" -eq 0 ]
+    # the command the entry guard let by: git's hook holds what it would commit
+    git -C "${PUBLIC}" add a.md
+    GUARD_LOOK_WAIT_S=0 GUARD_LOOK_BEFORE_S=0.01 run git -C "${PUBLIC}" commit -qm a
+    [ "${status}" -ne 0 ]
+    [[ "${output}" == *"still being looked at"* ]]
+    ! committed a.md
+    # once looked at it is listed and no commit takes it, so nothing is there for a push to send
+    GUARD_LOOK_WAIT_S=0.3 run git -C "${PUBLIC}" commit -qm a
+    [ "${status}" -ne 0 ]
+    [[ "${output}" == *"was left outside the folder it belongs to"* ]]
+    listed "${PUBLIC}/a.md"
+    ! committed a.md
+}
+
+@test "look-behind: a command that commits and pushes waits as a send does" {
+    read_in "${ACME}/received/notes.md"
+    hold s1
+    left_text a.md
+    GUARD_LOOK_WAIT_S=0 GUARD_LOOK_BEFORE_S=0.01 about_to "git add a.md && git commit -m a && git push" "${PUBLIC}"
+    denied "still being looked at"
+}
+
+@test "look-behind: what a commit was not stopped for is told after it" {
+    read_in "${ACME}/received/notes.md"
+    hold s1
+    worded toolu_1
+    GUARD_LOOK_WAIT_S=0 GUARD_LOOK_BEFORE_S=0.01 about_to "git commit -qm x" "${OUT}"
+    passed
+    release
+    looked
+    next_call toolu_2
+    reported
+    [[ "${output}" == *"a.txt"* ]]
+}
+
+@test "look-behind: a commit waits before the call for no look that cannot list what it names" {
+    read_in "${ACME}/received/notes.md"
+    printf 'note\n' > "${PUBLIC}/other.md"
+    sleep 1.1    # changed before the call whose look waits, so no look of it can list it
+    hold s1
+    left_text a.md
+    local command
+    for command in "git commit -qm x" "git add other.md && git commit -qm x"; do
+        GUARD_LOOK_WAIT_S=0 GUARD_LOOK_BEFORE_S=0.01 about_to "${command}" "${PUBLIC}"
+        [[ "${output}" != *"still being looked at"* ]] || { echo "held: ${command}"; return 1; }
+    done
+    for command in "git add a.md && git commit -qm x" "git commit -qm x && git push" \
+        "git commit -qm x; tabs send AP other.md"; do
+        GUARD_LOOK_WAIT_S=0 GUARD_LOOK_BEFORE_S=0.01 about_to "${command}" "${PUBLIC}"
+        denied "still being looked at" || { echo "went: ${command} -> ${output}"; return 1; }
+    done
+}
+
 @test "look-behind: a command that hands a file to another tab or to a task waits for the look, one that lists tasks does not" {
     read_in "${ACME}/received/notes.md"
     hold s1

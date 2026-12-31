@@ -14,13 +14,14 @@ is not enough it is refused, to be run again; the sheets stay, and a worker goes
 
 A look matters to a send when it is of this session, and to a send or a read when it is of another session, stands
 where the call reads or sends from, and was made with an area the caller has not read: only such a look can list a file
-that this session is refused. A session's own looks never change what its own reads get, as its areas only grow. A
-read of one file by another session's look matters only where the file changed since that call began, which is all
-such a look lists. A read of a folder waits BRIEF_S for such a look and then passes: it read what was there before
-the look, as it would have before that call's own check had ended.
+that this session is refused. A session's own looks never change what its own reads get, as its
+areas only grow. A read of one file by another session's look matters only where the file changed since that call
+began, which is all such a look lists. A read of a folder waits BRIEF_S for such a look and then passes: it read what
+was there before the look, as it would have before that call's own check had ended.
 
-A commit is waited for in git's own hook as well, since the words of a call do not always show one (`make`, a script
-that is run). There only the looks count that may list a file the commit holds, of whichever session.
+A commit is waited for in git's own hook, as the words of a call do not always show one (`make`, a script that is
+run): there only the looks count that may list a file the commit holds, of whichever session. Before a call that takes
+something out only by committing, the looks count that may list a file its words name, and no other.
 
 A send that finds something to act on, in a look just made or one made before and not yet told, is stopped once and
 told it.
@@ -53,11 +54,12 @@ STOPPED = ("area-guard: what your earlier calls left was looked at before this c
 
 
 def before(session: str, *, reading: bool, takes_out: Callable[[], bool], places: Callable[[], list[Path]],
-           marks: set[str]) -> tuple[str | None, bool]:
+           committed: Callable[[], list[Path] | None], marks: set[str]) -> tuple[str | None, bool]:
     """(why this call is not to run yet, or None; whether it waited, so that the session's marks may have grown
     since they were read). `reading`: the call is a reading tool's; `takes_out`: whether it sends, commits, pushes
-    or hands on; `places`: what it reads, and for a send where it stands; `marks`: the areas this session has read.
-    The last three are asked only when a look or a finding waits."""
+    or hands on; `places`: what it reads, and for a send where it stands; `committed`: the files named by a call that
+    takes something out only by committing, else None; `marks`: the areas this session has read. The callables are
+    asked only when a look or a finding waits."""
     if not after_queue.any_waiting():
         return None, False
     end = time.monotonic() + BEFORE_S
@@ -73,11 +75,15 @@ def before(session: str, *, reading: bool, takes_out: Callable[[], bool], places
         if not after_found.any_for(session):
             return None, waited
     sends = takes_out()
-    where = places()
+    files = committed() if sends else None
+    where = places() if files is None else []
     first = min(time.monotonic() + WAIT_S, end)
     # asked again once those are made: the check in front of a call, waited for, puts its sheet as it ends
     for _ in range(ROUNDS):
-        wanted, brief = _matter(sheets, session, where, sends=sends, marks=marks)
+        if files is None:
+            wanted, brief = _matter(sheets, session, where, sends=sends, marks=marks)
+        else:
+            wanted, brief = _may_list(sheets, files, session=session), {}
         if brief:
             waited = True
             wait(list(brief), min(time.monotonic() + BRIEF_S, end))
@@ -100,15 +106,8 @@ def before(session: str, *, reading: bool, takes_out: Callable[[], bool], places
 
 def before_commit(paths: list[Path], root: Path) -> str | None:
     """Why a commit of these files of the repository at `root` is not to be made yet, or None. It waits for each look
-    that may list one of them as left outside: one made with an area read, that stands where the file is, of a call
-    since whose start the file changed or a folder that holds it was moved in."""
-    sheets = after_queue.waiting_sheets()
-    paths = [path for path in paths if not guard_places.in_own_folder(path)] if sheets else []
-    wanted = {name: sheet for name, sheet in sheets
-              if (hand := sheet.get("hand")) and (hand["marks"] or sheet["marks"])
-              and any(_changed_in(path, root, hand["since"]) and any(_meet(at, path) for at in _stands(hand))
-                      for path in paths)}
-    if not wanted:
+    that may list one of them as left outside (_may_list)."""
+    if not (wanted := _may_list(after_queue.waiting_sheets(), paths, root=root)):
         return None
     # git tells its hook the index and the folder of this commit; a look reads other repositories too
     told = {name: os.environ.pop(name) for name in list(os.environ) if name.startswith("GIT_")}
@@ -118,6 +117,26 @@ def before_commit(paths: list[Path], root: Path) -> str | None:
     finally:
         os.environ.update(told)
     return None if made else UNFINISHED_COMMIT
+
+
+def _may_list(sheets: list[tuple[str, dict]], paths: list[Path], *, root: Path | None = None,
+              session: str | None = None) -> dict[str, dict]:
+    """The waiting sheets, by name, whose look may list one of these files as left outside: one made with an area
+    read, that stands where the file is, of a call since whose start the file changed or a folder that holds it was
+    moved in. A look of `session` counts without an area too: what it finds in the file stops that session's send.
+    `root`: the repository of the files, where the caller knows it."""
+    paths = [path for path in paths if not guard_places.in_own_folder(path)] if sheets else []
+    return {name: sheet for name, sheet in sheets
+            if (hand := sheet.get("hand"))
+            and (hand["marks"] or sheet["marks"] or (session is not None and sheet.get("session") == session))
+            and any(_meet(at, path) and _changed_in(path, root or _root(path, at), hand["since"])
+                    for path in paths for at in _stands(hand))}
+
+
+def _root(path: Path, at: Path) -> Path:
+    """The folder below which a move of a folder holding the file is seen: its repository, else the one that holds
+    the place a look stands at."""
+    return next((folder for folder in path.parents if (folder / ".git").exists()), at.parent)
 
 
 def _changed_in(path: Path, root: Path, since: float) -> bool:
