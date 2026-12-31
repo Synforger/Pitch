@@ -58,20 +58,36 @@ told() { [[ "${output}" == *'"decision": "block"'* && "${output}" == *"$1 change
     || { echo "not told of $1: ${output}"; return 1; }; }
 silent() { [ "${status}" -eq 0 ] && [ -z "${output}" ] || { echo "told: ${output}"; return 1; }; }
 
-# The forms that hand a script a file the reading of the command does not follow.
+# The forms that hand a script a file the line does not spell: only the run tells which it is.
 forms() {
+    printf '%s\n' "F=\$(echo $1); python3 fix.py \"\$F\"" "for f in \$(echo $1); do python3 fix.py \"\$f\"; done" \
+        "find ${GUARD_CONFIG_DIR} -name $(basename "$1") | while read f; do python3 fix.py \"\$f\"; done" \
+        "find ${GUARD_CONFIG_DIR} -name $(basename "$1") | xargs python3 fix.py" \
+        "A=(\$(echo $1)); python3 fix.py \"\${A[@]}\""
+}
+# The forms that hand it one the line spells.
+spelled_forms() {
     printf '%s\n' "F=$1; python3 fix.py \"\$F\"" "for f in $1; do python3 fix.py \"\$f\"; done" \
         "printf '%s\\n' $1 | while read f; do python3 fix.py \"\$f\"; done" "echo $1 | xargs python3 fix.py" \
         "A=($1); python3 fix.py \"\${A[@]}\""
 }
 
-@test "settings watch: a setting a script was handed through a variable or a loop is told after the call" {
+@test "settings watch: a setting a script was handed by a value only the run tells is told after the call" {
     local command
     while IFS= read -r command; do
         calls "${command}" || return 1
         told "${AREAS_FILE}" || { echo "${command}"; return 1; }
         [[ "${output}" == *"have the guard's tab put it back"* && "${output}" == *"if it did not, do nothing"* ]]
     done < <(forms "${AREAS_FILE}")
+}
+
+@test "settings watch: one the line spells through a variable or a loop is stopped before the call" {
+    local command
+    while IFS= read -r command; do
+        run began s1 "${command}"
+        [[ "${output}" == *"stopped before the call"*"does not write or remove the guard's settings"* ]] \
+            || { echo "not stopped: ${command}: ${output}"; return 1; }
+    done < <(spelled_forms "${AREAS_FILE}")
 }
 
 @test "settings watch: a script named through a variable is read, so its write of a setting is stopped before the call" {
@@ -87,14 +103,14 @@ forms() {
         '{session_id: "s1", tool_name: "Read", tool_input: {file_path: $f}, cwd: $c, hook_event_name: "PreToolUse"}')"
     run hook_entry "${HOOK}" <<< "${event}"
     [ -z "${output}" ]
-    calls "F=${AREAS_FILE}; python3 fix.py \"\$F\""
+    calls "F=\$(echo ${AREAS_FILE}); python3 fix.py \"\$F\""
     told "${AREAS_FILE}"
 }
 
 @test "settings watch: a setting taken away is told by the folder it was in" {
     printf 'x\n' > "${GUARD_CONFIG_DIR}/allow.txt"
     printf 'import os, sys\nos.remove(sys.argv[1])\n' > "${OUT}/drop.py"
-    calls "F=${GUARD_CONFIG_DIR}/allow.txt; python3 drop.py \"\$F\""
+    calls "F=\$(echo ${GUARD_CONFIG_DIR}/allow.txt); python3 drop.py \"\$F\""
     told "${GUARD_CONFIG_DIR}"
 }
 

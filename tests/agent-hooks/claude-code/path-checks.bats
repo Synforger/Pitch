@@ -108,6 +108,21 @@ mark() {
     [ "${status}" -eq 0 ]
 }
 
+@test "path-checks: one call asks git for the repository of a folder once, however many words name it" {
+    mark
+    mkdir -p "${H}/shim"
+    printf '#!/bin/sh\necho "$*" >> "%s"\nexec "%s" "$@"\n' "${H}/git-calls" "$(command -v git)" > "${H}/shim/git"
+    chmod +x "${H}/shim/git"
+    export PATH="${H}/shim:${PATH}"
+    printf 'import sys\nfor p in sys.argv[1:]:\n    open(p, "w").write("x")\n' > "${CASE_REPO}/w.py"
+    local words
+    words="$(printf 'w%s.txt ' {1..40})"
+    bash_call "python3 w.py ${words}"; passed
+    # the repository of the folder was asked for, and once
+    [ "$(grep -c -- "-C ${CASE_REPO} rev-parse --show-toplevel\$" "${H}/git-calls")" -eq 1 ] \
+        || { echo "asked: $(sort "${H}/git-calls" | uniq -c | sort -rn | head -5)"; return 1; }
+}
+
 # --- what a command names as written ------------------------------------------------
 
 @test "path-checks: an in-place edit whose words cannot be answered for counts them as written" {

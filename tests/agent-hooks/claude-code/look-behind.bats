@@ -490,6 +490,41 @@ left_text() {
     passed
 }
 
+# The look is held until the other removals are done, one of them in the folder of the call's own: what the call
+# took away is what was gone as it returned, a plain file and a clean file of a repository alike.
+@test "look-behind: a file the call removed is told by a later look, one removed after the call is not" {
+    export GUARD_HAND_NAMED_LIMIT_S=10
+    printf 'b\n' > "${BOLT}/n.md"
+    printf 'keep\n' > "${ACME}/g.txt"
+    printf 'keep\n' > "${ACME}/h.txt"
+    git init -q "${ACME}/repo"
+    mkdir -p "${ACME}/repo/one"
+    printf 'keep\n' > "${ACME}/repo/one/kept.txt"
+    printf 'keep\n' > "${ACME}/repo/one/later.txt"
+    git -C "${ACME}/repo" add .
+    git -C "${ACME}/repo" -c user.name=t -c user.email=t@example.invalid -c core.hooksPath=/dev/null commit -qm one
+    read_in "${BOLT}/n.md"
+    # no folder above the repository is spelled for a walk: the clean file is in no list made before the call
+    command="G=\$(echo ${ACME}/g.txt); P=\$(echo ${ACME}/repo/one/kept.txt); rm \"\$G\" \"\$P\""
+    hold s1
+    began
+    about_to "${command}"
+    passed
+    (cd "${OUT}" && bash -c "${command}" < /dev/null)
+    after toolu_about Bash "${OUT}" "${command}"
+    passed
+    sleep 0.5
+    rm "${ACME}/h.txt" "${ACME}/repo/one/later.txt"
+    release
+    looked
+    next_call toolu_2
+    reported
+    [[ "${output}" == *"[removed] ${ACME}/g.txt"* ]]
+    [[ "${output}" == *"[removed] ${ACME}/repo/one/kept.txt"* ]]
+    [[ "${output}" != *"${ACME}/h.txt"* ]]
+    [[ "${output}" != *"later.txt"* ]]
+}
+
 @test "look-behind: twenty calls in a row are all looked at, by two workers at most, and no sheet stays" {
     hold s1
     worded toolu_1
