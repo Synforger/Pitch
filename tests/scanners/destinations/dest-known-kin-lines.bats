@@ -288,6 +288,16 @@ push_cut() {
     [ "$status" -eq 1 ]
 }
 
+@test "dest-known: a whole file the cut made new refuses the push, at a path the original has too" {
+    kin_remote acme/lib $'repo:acme/* client'
+    # too short to be compared as text: only the comparison of whole files tells it
+    printf 'a,b\n1,2\n' > "${WORK}/meetings/table.csv"
+    cut="$(cut_commit "$(tree_of shared.txt 'a,b' '1,2')" "${seed}")"
+    push_cut "${cut}" "${seed}"
+    [ "$status" -eq 1 ]
+    [[ "$output" == *"same_files: a file on the private side has the same content as:"*"    shared.txt"* ]]
+}
+
 @test "dest-known: a clean push that only goes further puts no question to the boundary's remote" {
     kin_remote acme/lib $'repo:acme/* client'
     log="${BATS_TEST_TMPDIR}/asked"

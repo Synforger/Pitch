@@ -70,8 +70,9 @@ its remote-tracking refs say.
     dest-known.py kin <destination> <rev>...
                                             write, into a new file, a JSON object of every commit
                                             of the revs a remote of <destination>'s boundary holds
-                                            under another hash: its sha -> {"lines", "paths"} that
-                                            remote's commit adds and touches; print the file's path
+                                            under another hash: its sha -> {"lines", "paths", "blobs"}
+                                            that remote's commit adds, touches and holds whole
+                                            files as; print the file's path
     dest-known.py left <dir> <rev>...       "<commits> <lines> <paths>": the commits of revs the file
                                             GUARD_DEST_KIN names matches, and the added lines and the
                                             paths of them that are left out for it
@@ -369,9 +370,25 @@ def patch_log(*revs: str) -> str:
 
 
 class Kin(NamedTuple):
-    """What the commit a remote of the boundary holds adds and touches, for one commit sent under another hash."""
+    """What the commit a remote of the boundary holds adds and touches, for one commit sent under another hash:
+    the lines, the paths, and the ids of the files as that commit leaves them, wherever they lie."""
     lines: set[str]
     paths: set[str]
+    blobs: set[str]
+
+
+def written_blobs(commits: list[str]) -> dict[str, set[str]]:
+    """The ids of the files each of the commits adds or changes, as it leaves them."""
+    found: dict[str, set[str]] = {}
+    blobs: set[str] = set()
+    for line in git("log", "--no-walk", "--format=%x00%H", "--raw", "--no-abbrev", "--no-renames", "--root", "-c",
+                    *commits).splitlines():
+        if line.startswith("\0"):
+            blobs = found.setdefault(line[1:], set())
+        elif line.startswith(":"):
+            parents = len(line) - len(line.lstrip(":"))
+            blobs.add(line[parents:].split()[2 * parents + 1])
+    return found
 
 
 def kin_commits(destination: str, revs: list[str]) -> dict[str, Kin]:
@@ -379,7 +396,7 @@ def kin_commits(destination: str, revs: list[str]) -> dict[str, Kin]:
     when and what, as `addresses` compares), what that remote's commit adds and touches: sha -> Kin. Nothing when
     the boundary has no other remote, none answers, or the commit it holds is not here.
 
-    Only the commits that match are read, in one git call; a line or a path a cut-out commit has that the
+    Only the commits that match are read, in two git calls; a line or a path a cut-out commit has that the
     original did not (a `--replace-text` or a `--path-rename` made it) is not among them."""
     urls = kin_urls(destination)
     if not urls or not (tips := [tip for url in urls for tip in reported_tips(url)]):
@@ -390,11 +407,12 @@ def kin_commits(destination: str, revs: list[str]) -> dict[str, Kin]:
     matched = {sha: origins[who] for sha, _, _, who in stamps(*revs) if who in origins}
     if not matched:
         return {}
-    read = {sha: Kin({line for _, line in added}, set(paths))
-            for sha, _, added, paths in added_by(patch_log("--no-walk", *{o for found in matched.values() for o in found}), set())}
-    nothing = Kin(set(), set())
-    return {sha: Kin(set().union(*(read.get(o, nothing).lines for o in found)),
-                     set().union(*(read.get(o, nothing).paths for o in found)))
+    originals = sorted({o for found in matched.values() for o in found})
+    blobs = written_blobs(originals)
+    read = {sha: Kin({line for _, line in added}, set(paths), blobs.get(sha, set()))
+            for sha, _, added, paths in added_by(patch_log("--no-walk", *originals), set())}
+    nothing = Kin(set(), set(), set())
+    return {sha: Kin(*(set().union(*held) for held in zip(*(read.get(o, nothing) for o in found))))
             for sha, found in matched.items()}
 
 
@@ -406,7 +424,7 @@ def kin_file() -> dict[str, Kin] | None:
     if not path:
         return None
     try:
-        return {sha: Kin(set(found["lines"]), set(found["paths"]))
+        return {sha: Kin(set(found["lines"]), set(found["paths"]), set(found.get("blobs", ())))
                 for sha, found in json.loads(Path(path).read_text()).items()}
     except (OSError, ValueError, AttributeError, TypeError, KeyError):
         sys.stderr.write(f"dest-known.py: {KIN_VARIABLE} ({path}) cannot be read: nothing is left out for it\n")
@@ -514,7 +532,7 @@ def write_kin(destination: str, revs: list[str]) -> None:
     found = kin_commits(destination, revs)
     handle, path = tempfile.mkstemp(prefix="guard-dest-kin-", suffix=".json")
     with os.fdopen(handle, "w") as out:
-        json.dump({sha: {"lines": sorted(kin.lines), "paths": sorted(kin.paths)} for sha, kin in found.items()}, out)
+        json.dump({sha: {name: sorted(held) for name, held in kin._asdict().items()} for sha, kin in found.items()}, out)
     sys.stdout.write(f"{path}\n")
 
 

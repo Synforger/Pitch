@@ -4180,7 +4180,7 @@ contract:
   The question is put once per ref of a rewrite, and only for a rewrite (a
   whole history sent again counts as one): `dest-known.py kin` writes, for each
   commit of the range a remote of the boundary holds under another hash, the
-  lines the original adds and the paths it touches into a file, and every check of that ref reads the
+  lines the original adds, the paths it touches and the ids of the files it writes into a file, and every check of that ref reads the
   file named in `GUARD_DEST_KIN` and asks nothing more. A push that only goes
   further puts no question, so a clean one asks no remote; when a check refuses
   one of its refs, the question is put then, and if a remote of the boundary
@@ -4192,7 +4192,8 @@ contract:
   `clean (...)` line says how many it left out. The deep word audit leaves out
   the same: those lines, the commit's text and its author and committer, which
   are the original's whatever the cut did to the tree, and a path the original
-  touches too. A line or a path the cut made new
+  touches too. The comparison of whole files leaves out a file the original
+  writes with the same bytes, at whatever path. A line, a path or a file the cut made new
   is still compared and scanned. A `GUARD_DEST_KIN` that cannot be read leaves
   out nothing and says so; a question that fails refuses the push.
   Only a destination GitHub answers is private has remotes of its boundary: a

@@ -104,7 +104,8 @@ def is_nobodys_name(corpus: ModuleType, path: str) -> bool:
 def pushed_files(corpus: ModuleType, revs: list[str]) -> dict[str, set[str]]:
     """blob id -> paths, for every file a commit of the push adds or changes, one a later commit
     takes out again included. A merge gives what differs from all its parents. Of a rewrite, what
-    the destination already holds is left out, as dest-known.py leaves it out of the other checks."""
+    the destination already holds is left out, as dest-known.py leaves it out of the other checks; so
+    is a file the same commit has at another remote of the destination's boundary, at whatever path."""
     sender = corpus.dest_known()
     folder = os.environ.get("GUARD_DEST_KNOWN")
     known = sender.held(Path(folder) if folder else None, sender.OBJECTS)
@@ -126,7 +127,7 @@ def pushed_files(corpus: ModuleType, revs: list[str]) -> dict[str, set[str]]:
         mode, oid = words[parents], words[2 * parents + 1]
         path = next(tokens)
         if (mode in NOT_FILES or not oid.strip("0") or oid in known or is_nobodys_name(corpus, path)
-                or (commit in kin and path in kin[commit].paths)):
+                or (commit in kin and oid in kin[commit].blobs)):
             continue
         files.setdefault(oid, set()).add(path)
     return files
