@@ -211,11 +211,11 @@ def _judged(session: str, mark: AreaMark, changed: list[tuple[Path, int]], walke
              for path, count in counts.items()]
     lines += [f"{path}: could not be read for {name}, so it is not known to be clean{_noted(path, during_other)}"
               for path in unread]
-    shown = lines[:SHOWN_FILES] + ([f"... and {len(lines) - SHOWN_FILES} more"] if len(lines) > SHOWN_FILES else [])
+    # every file: each is judged once, so one left to a count would not be told again
     found = (f"area-guard: during this call files changed in {mark.folder}, in {mark.area}, and hold a word "
              f"{mark.area}'s readers must not meet ({name}); this call may have written them, or another hand "
              f"changed them at the same time. The file stays where it is until it "
-             f"is rewritten or removed:" + "".join(f"\n  {line}" for line in shown)) if lines else ""
+             f"is rewritten or removed:" + "".join(f"\n  {line}" for line in lines)) if lines else ""
     # A walk cut off says the same of the same places at every call, so a session is told it once; a scan
     # cut off before this call's own files were all held is told at every call it happens in. The files an
     # earlier look left are held quietly in the time that remains: a word found in one is told, and

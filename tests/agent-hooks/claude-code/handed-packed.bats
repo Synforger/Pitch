@@ -397,3 +397,204 @@ said() {
     GUARD_HANDED_SETTLE_S=0 after
     [[ "${output}" != *'"decision"'* ]]
 }
+
+# told <name>... / untold <name>... — the report names each of these files of beta's folder, or none of them.
+told() {
+    local one
+    for one in "$@"; do [[ "${output}" == *"handout/${one}:"* ]] || { echo "not told: ${one}: ${output}"; return 1; }; done
+}
+untold() {
+    local one
+    for one in "$@"; do [[ "${output}" != *"handout/${one}:"* ]] || { echo "told: ${one}: ${output}"; return 1; }; done
+}
+
+@test "handed packed: a link put there is told after the call though what it leads to is old, a link to a folder or to nothing too, once" {
+    local acme="${H}/org/clients/acme/work"
+    mkdir -p "${acme}/folder" "${W}/own" "${W}/pack"
+    printf '%s\n' "${ACME_TEXT}" > "${W}/own/plan.md"
+    printf 'a note of its own\n' > "${W}/own/note.md"
+    ln -s "${acme}/folder" "${W}/pack/inner"
+    sleep 4
+    ln -s "${W}/own/plan.md" "${OUT}/plan.md"
+    ln -s "${acme}/folder" "${OUT}/folder"
+    ln -s "${acme}/gone.md" "${OUT}/gone.md"
+    ln -s "${W}/own/note.md" "${OUT}/note.md"
+    ln -s "${W}/own" "${OUT}/own"
+    mv "${W}/pack" "${OUT}/pack"
+    GUARD_HANDED_SETTLE_S=0 GUARD_CALL_SLACK_S=0 after 3000
+    reported
+    told plan.md folder gone.md pack/inner
+    untold note.md own
+    unnamed
+    after
+    passed
+    # what a link leads to changing is a change of the link, by the later of the two times
+    printf '%s again\n' "${ACME_TEXT}" >> "${W}/own/note.md"
+    GUARD_HANDED_SETTLE_S=0 after
+    reported
+    told note.md
+    untold plan.md own
+}
+
+@test "handed packed: a link beside a file of a kind its line does not hold is judged by that file, before and after" {
+    destinations 'file:~/org/*handout/*.txt @here copies'
+    mkdir -p "${W}/pack" "${W}/same"
+    printf '%s\n' "${ACME_TEXT}" > "${W}/pack/data.md"
+    ln -s data.md "${W}/pack/a.txt"
+    both "a boundary other than the one it is handed to" pack
+    rm -rf "${OUT:?}"/*
+    # one that the line holds is judged there as itself, and told once
+    printf '%s\n' "${ACME_TEXT}" > "${W}/same/data.txt"
+    ln -s data.txt "${W}/same/a.txt"
+    cp -R "${W}/same" "${OUT}/"
+    GUARD_HANDED_SETTLE_S=0 after
+    reported
+    told same/data.txt same/a.txt
+}
+
+@test "handed packed: the path written in a link takes the recipient's word list too, but not one into an agent's own folder" {
+    export AGENT_PLATFORM_ROOT="${H}/platform"
+    mkdir -p "${H}/platform/agents/${SENTINEL}/notes" "${W}/${SENTINEL}"
+    ln -s "${W}/${SENTINEL}" "${W}/worded"
+    ln -s "${H}/platform/agents/${SENTINEL}/notes" "${W}/mine"
+    bash_call "mv worded ${OUT}/"
+    denied "word list"
+    bash_call "mv mine ${OUT}/"
+    passed
+    mv "${W}/worded" "${W}/mine" "${OUT}/"
+    GUARD_HANDED_SETTLE_S=0 after
+    reported
+    told worded
+    untold mine
+}
+
+# shaped <passes|stopped> <command> — what the check before <command> says of it, run from the work folder, and the
+# check after it has run, on a work folder that holds `My.app` with a text of acme's in its data: an app is looked at
+# for names alone, so the text passes where it lands in an app and stops it elsewhere. Beta's folder starts empty
+# but for what `into` puts there, and each command is a session of its own.
+shaped() {
+    local text="a boundary other than the one it is handed to" session="form-$((forms += 1))"
+    rm -rf "${OUT:?}"/* "${W}/My.app" "${W}/pack" "${W}/extra"
+    app "${W}/My.app" "a build of its own"
+    data "${W}/My.app/Contents/Resources/strings.json"
+    app "${W}/pack/Inner.app" "a build of its own"
+    data "${W}/pack/Inner.app/Contents/Resources/strings.json"
+    data "${W}/extra/more.json"
+    [ -z "${into:-}" ] || eval "${into}"
+    bash_call "$2"
+    if [ "$1" = passes ]; then passed || { echo "before $2: ${output}"; return 1; }
+    else denied "${text}" || { echo "before $2: ${output}"; return 1; }; fi
+    # only macOS has ditto: elsewhere a copy that leaves the same files stands in, so both checks are still made
+    (command -v ditto > /dev/null || ditto() { mkdir -p "$2" && cp -R "$1/." "$2/"; }
+     cd "${W}" && eval "$2")
+    GUARD_HANDED_SETTLE_S=0 after 1000 "${session}"
+    if [ "$1" = passes ]; then [[ "${output}" != *'"decision"'* ]] || { echo "after $2: ${output}"; return 1; }
+    else reported && [[ "${output}" == *"${text}"* ]] || { echo "after $2: ${output}"; return 1; }; fi
+}
+
+@test "handed packed: whether a copied folder is an app is told by what it is where it lands, before as after" {
+    local forms=0
+    shaped passes "cp -R My.app ${OUT}/"
+    shaped stopped "cp -R My.app/Contents/Resources ${OUT}/"
+    shaped passes "cp -R pack ${OUT}/"
+    shaped stopped "cp -R My.app/ ${OUT}/plain"
+    shaped passes "ditto My.app ${OUT}/New.app"
+    shaped stopped "ditto My.app ${OUT}/plain"
+}
+
+@test "handed packed: a copy into an app that is there, and rsync and mv, are told the same before as after" {
+    local forms=0
+    into='app "${OUT}/There.app" "a build of its own"'
+    shaped passes "cp -R extra ${OUT}/There.app/Contents/Resources/"
+    into='mkdir -p "${OUT}/Empty.app"'
+    shaped passes "cp -R My.app/Contents ${OUT}/Empty.app/"
+    into=""
+    shaped passes "rsync -a My.app ${OUT}/"
+    shaped stopped "rsync -a My.app/Contents/Resources/ ${OUT}/res/"
+    shaped stopped "mv My.app/Contents/Resources ${OUT}/"
+    shaped passes "mv My.app ${OUT}/"
+}
+
+# alone_and_together <name>... — what the check after a call says of these files of beta's folder put there at once
+# is what it says of each put there alone, in the same words; the files are made by `made <name>`.
+alone_and_together() {
+    local one together alone="" at=0
+    for one in "$@"; do made "${one}"; done
+    GUARD_HANDED_SETTLE_S=0 after 1000 together
+    together="$(items)"
+    for one in "$@"; do
+        rm -rf "${OUT:?}"/*
+        made "${one}"
+        GUARD_HANDED_SETTLE_S=0 after 1000 "alone-$((at += 1))"
+        [ -z "${output}" ] || alone+="$(items)"$'\n'
+    done
+    diff <(printf '%s\n' "${alone}" | grep . | sort -u) <(printf '%s\n' "${together}" | grep .)
+}
+# items — what the report tells, one thing a line, without where the file belongs.
+items() {
+    jq -r '.reason // empty' <<< "${output}" | grep -v '^handed: ' \
+        | awk '{ gsub(/; not sent to /, "\n  not sent to "); print }' | sed 's/ -- put it in .*$//' | grep . | sort -u
+}
+
+@test "handed packed: files told together are each told in the words used for one alone" {
+    made() {
+        case "$1" in
+            clean.md) printf 'own words\n' > "${OUT}/$1" ;;
+            word.md) printf 'one\nsigned %s here\n' "${SENTINEL}" > "${OUT}/$1" ;;
+            name.md) printf 'one\ntwo\nAC-1234\n' > "${OUT}/$1" ;;
+            text.md) printf 'cover\n%s\n' "${ACME_TEXT}" > "${OUT}/$1" ;;
+            both.md) printf '%s\nsigned %s\n' "${ACME_TEXT}" "${SENTINEL}" > "${OUT}/$1" ;;
+            # a NUL too late to make it no text, and a start like a zip's
+            late.md) python3 -c 'import sys; open(sys.argv[1], "w").write("own words\n" * 900 + "a\0b\nsigned " + sys.argv[2])' \
+                "${OUT}/$1" "${SENTINEL}" ;;
+            zip.md) printf 'PK\003\004 %s\n' "${SENTINEL}" > "${OUT}/$1" ;;
+        esac
+    }
+    alone_and_together clean.md word.md name.md text.md both.md late.md zip.md
+}
+
+@test "handed packed: packed files read together are each named for what they are named for alone" {
+    made() {
+        case "$1" in
+            word.zip) zipped "${OUT}/$1" "signed ${SENTINEL}" ;;
+            text.zip) zipped "${OUT}/$1" "${ACME_TEXT}" ;;
+            number.zip) zipped "${OUT}/$1" "AC-1234" ;;
+            clean.zip) zipped "${OUT}/$1" "own words" ;;
+            broken.zip) printf 'PK\0\1\2' > "${OUT}/$1" ;;
+        esac
+    }
+    alone_and_together word.zip text.zip number.zip clean.zip broken.zip
+}
+
+@test "handed packed: seven packed files with another client's text are all named, in two recipients' folders too" {
+    made() { zipped "${OUT}/$1" "${ACME_TEXT}"; }
+    alone_and_together b1.zip b2.zip b3.zip b4.zip b5.zip b6.zip b7.zip
+    rm -rf "${OUT:?}"/*
+    zipped "${OUT}/for-beta.zip" "${ACME_TEXT}"
+    zipped "${H}/org/clients/acme/handout/for-acme.zip" "${BETA_TEXT}"
+    GUARD_HANDED_SETTLE_S=0 after 1000 two
+    [[ "${output}" == *"beta/handout/for-beta.zip"* && "${output}" == *"acme/handout/for-acme.zip"* ]]
+}
+
+@test "handed packed: every program with another client's part number is named after a call, and five before a copy" {
+    local i
+    for i in 1 2 3 4 5 6 7; do program "${W}/tools/t${i}" "part AC-1234"; done
+    bash_call "cp -R tools ${OUT}/"
+    denied "and 2 more files that carry one"
+    cp -R "${W}/tools" "${OUT}/"
+    after
+    reported
+    for i in 1 2 3 4 5 6 7; do [[ "${output}" == *"handout/tools/t${i}:"* ]] || { echo "not named: t${i}"; false; }; done
+}
+
+@test "handed packed: a scan that cannot judge keeps the hits before it, and every file it left is named" {
+    zipped "${OUT}/word.zip" "signed ${SENTINEL}"
+    zipped "${OUT}/one.zip" "own words"
+    zipped "${OUT}/two.zip" "own words too"
+    unjudging
+    GUARD_HANDED_SETTLE_S=0 after
+    reported
+    [[ "${output}" == *"word.zip: it carries a word"* ]]
+    [[ "${output}" == *"one.zip: the private-document scan could not judge it"* ]]
+    [[ "${output}" == *"two.zip: the private-document scan could not judge it"* ]]
+}

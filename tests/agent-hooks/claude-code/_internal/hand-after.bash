@@ -117,3 +117,13 @@ told_of() {
             || { echo "line=${line}"; return 1; }
     done
 }
+# unjudging — a `python3` ahead on PATH under which every private-document scan fails.
+unjudging() {
+    export REAL_PYTHON
+    REAL_PYTHON="$(command -v python3)"
+    mkdir -p "${BATS_TEST_TMPDIR}/unjudging"
+    printf '#!/bin/sh\ncase "$1" in */corpus-scan.py) exit 3 ;; esac\nexec "${REAL_PYTHON}" "$@"\n' \
+        > "${BATS_TEST_TMPDIR}/unjudging/python3"
+    chmod +x "${BATS_TEST_TMPDIR}/unjudging/python3"
+    export PATH="${BATS_TEST_TMPDIR}/unjudging:${PATH}"
+}
