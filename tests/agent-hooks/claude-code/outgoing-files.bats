@@ -172,6 +172,18 @@ moved_files() {
         $'cat <<EOF\nS=sub\nEOF\ncd "$S" && scp c.txt build1:/d/'
 }
 
+@test "outgoing cd: a cd to a variable that a sourced file or a name reference may set tells no folder" {
+    moved_files
+    destinations 'host:build1 company'
+    printf 'S=other\n' > "${H}/repos/tool/moves.sh"
+    printf 'T=other\n' > "${H}/repos/tool/keeps.sh"
+    not_told "only known when the command runs" 'S=sub; . ./moves.sh; cd "$S" && scp c.txt build1:/d/' \
+        'S=sub; . ./none.sh; cd "$S" && scp c.txt build1:/d/' \
+        'S=sub; declare -n R=S; R=other; cd "$S" && scp c.txt build1:/d/'
+    bash_call 'S=sub; . ./keeps.sh; cd "$S" && scp c.txt build1:/d/'    # it sets no name the folder holds
+    passed
+}
+
 @test "outgoing cd: a name after a cd to a folder only known when the command runs is refused to a declared destination" {
     moved_files
     not_told "only known when the command runs" 'cd "$X" && scp c.txt build1:/d/' 'cd $(pwd) && rsync c.txt build1:/d/' \

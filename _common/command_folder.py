@@ -62,9 +62,10 @@ PREVIOUS = "-"
 # The root of the repository the command stands in, as a `cd` is given it.
 TOPLEVEL = re.compile(r"\$\(\s*git\s+rev-parse\s+--show-toplevel\s*\)|`\s*git\s+rev-parse\s+--show-toplevel\s*`")
 
-#: (a `cd`'s folder, the line it stands in) -> the folder with each variable written out whose value the line surely
-#: holds there. The entry guard hands in its own reading of them (area-guard.py); without one a variable stays.
-values_held = lambda target, line: target
+#: (a `cd`'s folder, the line it stands in, the folders it may stand in) -> the folder with each variable written out
+#: whose value the line surely holds there. The entry guard hands in its own reading of them (area-guard.py); without
+#: one a variable stays.
+values_held = lambda target, line, folders: target
 
 
 def git_root(folder: str | os.PathLike) -> Path | None:
@@ -140,7 +141,7 @@ class CommandFolder(NamedTuple):
         if TOPLEVEL.fullmatch(target):
             return self._moved_to_root()
         if line and expands(target):
-            target = values_held(target, line)
+            target = values_held(target, line, self.paths)
         if target == PREVIOUS or expands(target) or globs(target) or (program == "pushd" and target[:1] in ("+", "-")):
             return self._with_unknown()
         return self._moved_to(target)
