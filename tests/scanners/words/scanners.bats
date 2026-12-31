@@ -1497,3 +1497,16 @@ PY
     [ "$status" -eq 0 ] || { echo "${output}"; return 1; }
     [ -s "${record}.local" ]
 }
+
+@test "deep audit: a read for the head of a record that fails records nothing, with no source to count it" {
+    export STUB_SENTINEL=""
+    setup_gh_stub
+    git init -q "${BATS_TEST_TMPDIR}/empty"
+    cd "${BATS_TEST_TMPDIR}/empty" || return 1
+    local record="${BATS_TEST_TMPDIR}/known/empty.known"
+    failing_git for-each-ref
+    PATH="${BROKEN}" audit --record-known "${record}" --as-of 2030-01-01T00:00:00Z
+    [ "$status" -eq 1 ] || { echo "${output}"; return 1; }
+    [[ "${output}" == *"not everything was read (git for-each-ref failed)"* ]] || { echo "${output}"; return 1; }
+    [ ! -e "${record}" ]
+}
