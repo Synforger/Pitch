@@ -1261,20 +1261,6 @@ def _size(path: Path) -> int:
         return 0
 
 
-#: What anon-scan.sh says below the lines it found. Without it the output is not known to be whole.
-BELOW_THE_HITS = "\n\nPersonal identifiers detected."
-
-
-def _all_placed(output: str, unread: str, named: dict[str, Path]) -> bool:
-    """Whether every line the word scan found is known to be of the file `_Judge._named_lines` takes it for. Where one
-    is not (`notes:2` beside `notes`, a name that breaks a line), a file with a hit may stand there as one with none.
-    So may one the scan could not read, which it says in `unread`."""
-    lines, below, _ = f"\n{output}".rpartition(BELOW_THE_HITS)
-    return bool(below) and not any(":" in name for name in named) \
-        and all(area_after.named_by(line, named) is not None
-                for line in (*lines[1:].splitlines(), *unread.splitlines()))
-
-
 class _Judge:
     """What the four checks say of files, for a session with these marks."""
 
@@ -1444,17 +1430,6 @@ class _Judge:
             return True
         return self.guard.handoff_of(path) is not None or self.guard.may_write(path, self.marks, self.areas)
 
-    @staticmethod
-    def _named_lines(output: str, named: dict[str, Path]) -> dict[Path, list[int]]:
-        """The files a scan's output names (`<file>:<line>:...`), each with the numbers of its lines: none for a
-        place that is no line, as a run of text in a binary file."""
-        hits: dict[Path, list[int]] = {}
-        for line in output.splitlines():
-            if (path := area_after.named_by(line, named)) is not None:
-                number = line[len(str(path)) + 1:].partition(":")[0]
-                hits.setdefault(path, []).extend([int(number)] if number.isdigit() else [])
-        return hits
-
     def _names(self, groups: dict, found: dict, deadline: float) -> set[Path]:
         import subprocess
         left: set[Path] = set()
@@ -1478,29 +1453,23 @@ class _Judge:
                 try:
                     if remaining <= 0:
                         raise subprocess.TimeoutExpired("anon-scan", 0)
-                    r = area_after.run_scan(table, batch, remaining, cwd=folder)
+                    r, said = area_after.run_scan(table, batch, remaining, cwd=folder)
                 except subprocess.TimeoutExpired:
                     left |= set(batch)
                     continue
-                named = {str(path): path for path in batch}
-                hits, unread = self._named_lines(r.stdout, named), set()
-                for path, numbers in hits.items():
-                    found.setdefault(path, {}).setdefault("names", []).extend(numbers)
-                # a file the scan could not read is not known to be clean
-                for line in r.stderr.splitlines():
-                    if "NOT scanned" in line and (path := area_after.named_by(line, named)) is not None:
-                        unread.add(path)
-                        if path.exists():
-                            self.unread.add(path)
-                            found.setdefault(path, {}).setdefault("names", [])
-                # kept only where the run read every file it was given to its end, but those it names as unread
-                if "not a file" not in r.stderr and (r.returncode == 0 or r.returncode == 1 and (hits or unread)):
-                    # nor a zip a word is in: the scan names it `<file>!<member>`, which is not nothing found
-                    looked.save({path: hits.get(path) for path in batch
-                                 if path not in unread and f"{path}!" not in r.stdout
-                                 and (r.returncode == 0 or path in hits or _all_placed(r.stdout, r.stderr, named))})
+                for path, (flags, at) in said.items():
+                    if "h" in flags:
+                        found.setdefault(path, {}).setdefault("names", []).extend(filter(None, at))
+                    # a file the scan could not read is not known to be clean
+                    if "u" in flags and path.exists():
+                        self.unread.add(path)
+                        found.setdefault(path, {}).setdefault("names", [])
+                # kept for each file the scan read to its end; nor for an archive it said something of a member of,
+                # which is not nothing found
+                looked.save({path: list(filter(None, at)) if flags else None for path, (flags, at) in said.items()
+                             if "u" not in flags and "m" not in flags})
                 nothing = r.returncode == 2 and area_after.NOTHING_SCANNED in r.stderr
-                if r.returncode == 2 and not nothing:
+                if not said and not nothing:
                     self.unchecked.add("the words of files changed here")
         return left
 
@@ -1527,20 +1496,20 @@ class _Judge:
             try:
                 if remaining <= 0:
                     raise subprocess.TimeoutExpired("secret-scan", 0)
-                r = subprocess.run([sys.executable, str(SECRET_SCAN), *map(str, batch)],
-                                   capture_output=True, text=True, timeout=remaining)
+                _, said = area_after.run_reporting([sys.executable, str(SECRET_SCAN)], batch, remaining)
             except subprocess.TimeoutExpired:
                 left |= set(batch)
                 continue
-            if r.returncode == 2:
+            # no whole report: the scan did not look through them
+            if not said:
                 self.unchecked.add("key values in files changed here")
-            named = {str(path): path for path in batch}
-            hits = self._named_lines(r.stdout, named) if r.returncode == 1 else {}
-            for path, numbers in hits.items():
-                found.setdefault(path, {}).setdefault("secret", []).extend(numbers)
-            # 1 with no file named is a scan that broke before it looked
-            if r.returncode == 0 or r.returncode == 1 and hits:
-                looked.save({path: hits.get(path) for path in batch if path not in opening})
+            for path, (flags, at) in said.items():
+                if flags:
+                    found.setdefault(path, {}).setdefault("secret", []).extend(at)
+            # a run with a key in it keeps no file of it as clean
+            clean = not any(flags for flags, _ in said.values())
+            looked.save({path: at if flags else None for path, (flags, at) in said.items()
+                         if path not in opening and (flags or clean)})
         return left
 
     @staticmethod
