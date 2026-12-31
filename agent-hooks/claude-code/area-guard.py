@@ -2510,7 +2510,10 @@ calls.python_imports.with_values_held = startup_value_held
 def folder_value_held(folder: str, line: str) -> str:
     """The folder of a `cd` for the readers that follow one by its set of folders (command_folder), as
     startup_value_held writes it, a value set after `&&` included: they add it to the folders they read in, and take
-    none away for it."""
+    none away for it. One that says more than variables (`$(dirname "$0")`) is not known with their values either, so
+    the line is not read for it."""
+    if command_folder.expands(VARIABLE.sub("", folder)):
+        return folder
     return with_values_held(folder, split_heredocs(line)[0], chained=True)
 
 
