@@ -527,3 +527,22 @@ with replaced_files.reading('echo "a', ["/tmp"]):
     replaced_files.judged()     # the key of a kept answer: it must not raise where nothing has asked about the line
 PY
 }
+
+# readings_of_run <line> — "<writes> <heredocs> <sends>": how often a call that runs a script of that line reads each.
+readings_of_run() {
+    script run.sh "$1"
+    jq -n --arg c "${TOOL}" \
+        '{session_id: "s1", tool_name: "Bash", tool_input: {command: "bash run.sh"}, cwd: $c, hook_event_name: "PreToolUse"}' \
+        | python3 "${BATS_TEST_DIRNAME}/_internal/count_readings.py" "${HOOK}"
+}
+
+@test "written files: a script whose own place is sure has its sends read twice, its writes once" {
+    local plain placed writes heredocs sends
+    plain="$(readings_of_run 'echo /tmp && echo x')" || return 1
+    # its own place kept by `cd` and `pwd` is sure: written out alone for writes, and as it stands too for sends
+    placed="$(readings_of_run 'H="$(cd "$(dirname "$0")" && pwd)" && echo x')" || return 1
+    read -r writes heredocs sends <<< "${plain}"
+    # one more text read for its sends, and the two heredoc readings that go with a text
+    [ "${placed}" = "${writes} $((heredocs + 2)) $((sends + 1))" ] \
+        || { echo "writes, heredocs, sends: ${plain} with no place of its own, ${placed} with one"; return 1; }
+}
