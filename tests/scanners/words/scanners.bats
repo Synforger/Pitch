@@ -1510,3 +1510,107 @@ PY
     [[ "${output}" == *"not everything was read (git for-each-ref failed)"* ]] || { echo "${output}"; return 1; }
     [ ! -e "${record}" ]
 }
+
+# --- anon-audit-deep.sh: which origin is a GitHub repository ---
+
+# stub_ssh — an ssh that answers `-G -- <host>` from the list here, so that no setting of this machine is read.
+stub_ssh() {
+    mkdir -p "${BATS_TEST_TMPDIR}/stub-ssh"
+    cat > "${BATS_TEST_TMPDIR}/stub-ssh/ssh" <<'STUB'
+#!/bin/sh
+[ "$1" = "-G" ] && [ "$2" = "--" ] || exit 2
+case "$3" in
+    work) echo "hostname github.com" ;;
+    over443) echo "hostname ssh.github.com" ;;
+    broken) exit 255 ;;
+    *) echo "hostname $3" ;;
+esac
+STUB
+    chmod +x "${BATS_TEST_TMPDIR}/stub-ssh/ssh"
+    export PATH="${BATS_TEST_TMPDIR}/stub-ssh:${PATH}"
+}
+
+@test "deep audit: an origin is read as the GitHub repository it names, and as none for another host" {
+    stub_ssh
+    local reader="${GUARD_ROOT}/scanners/words/_internal/audit_repository.py"
+    while IFS='|' read -r url want; do
+        got="$(printf '%s' "${url}" | python3 "${reader}")" || { echo "${url}: failed"; return 1; }
+        [ "${got}" = "${want}" ] || { echo "${url}: '${got}', not '${want}'"; return 1; }
+    done <<'TABLE'
+git@github.com:o/r.git|o/r
+git@github.com:o/my.repo.git|o/my.repo
+git@github.com:o/r.git.git|o/r.git
+ssh://git@github.com/o/repo.git|o/repo
+ssh://git@github.com:22/o/r.git|o/r
+ssh://git@ssh.github.com:443/o/r.git|o/r
+https://github.com/o/repo/|o/repo
+https://www.github.com/o/r|o/r
+https://user:token@GitHub.com/o/r.git|o/r
+http://github.com/o/r|o/r
+git@github-work:o/r.git|o/r
+ssh://git@github-work/o/r.git|o/r
+git@work:o/r.git|o/r
+ssh://git@over443:443/o/r.git|o/r
+work:o/r|o/r
+git@broken:o/r|o/r
+git@gitlab.com:o/r.git|
+ssh://git@gitlab.com/o/r.git|
+https://gitlab.com/o/r.git|
+https://work/o/r.git|
+git://github.com/o/r.git|
+file:///srv/o/r.git|
+/srv/o/r.git|
+../o/r.git|
+git@github.com:o|
+git@github.com:o/r/extra|
+|
+TABLE
+    # with no ssh on the machine a host it would have asked about is still read
+    mkdir -p "${BATS_TEST_TMPDIR}/nothing"
+    got="$(printf 'git@gitlab.com:o/r' | PATH="${BATS_TEST_TMPDIR}/nothing" "$(command -v python3)" "${reader}")"
+    [ "${got}" = "o/r" ] || { echo "no ssh: '${got}'"; return 1; }
+}
+
+@test "deep audit: a repository on another host records known findings, whatever gh can reach" {
+    local record="${BATS_TEST_TMPDIR}/known/repo.known" url gh
+    stub_ssh
+    mk_repo synforger
+    for gh in setup_gh_stub_api_error unsigned_gh; do
+        "${gh}"
+        for url in git@gitlab.com:o/r.git https://gitlab.com/o/r.git; do
+            git remote set-url origin "${url}"
+            rm -f "${record}"
+            audit --record-known "${record}"
+            [ "$status" -eq 0 ] || { echo "${gh} ${url}: ${output}"; return 1; }
+            [ -s "${record}" ] || { echo "${gh} ${url}: not recorded"; return 1; }
+        done
+    done
+}
+
+@test "deep audit: a GitHub origin with a dot in its name, over ssh:// or with a closing slash is not passed over" {
+    local record="${BATS_TEST_TMPDIR}/known/repo.known" url
+    stub_ssh
+    mk_repo synforger
+    unsigned_gh
+    for url in git@github.com:o/my.repo.git ssh://git@github.com/o/repo.git https://github.com/o/repo/; do
+        git remote set-url origin "${url}"
+        audit --record-known "${record}"
+        [ "$status" -eq 1 ] || { echo "${url}: ${output}"; return 1; }
+        [ ! -e "${record}" ] || { echo "${url}: recorded"; return 1; }
+    done
+}
+
+@test "deep audit: an origin that could not be read records nothing, and fails" {
+    local record="${BATS_TEST_TMPDIR}/known/repo.known"
+    mk_repo synforger
+    export STUB_SENTINEL=""
+    setup_gh_stub
+    mkdir -p "${BATS_TEST_TMPDIR}/broken-python"
+    printf '#!/bin/sh\ncase " $* " in *audit_repository.py*) exit 1 ;; esac\nexec "%s" "$@"\n' "$(command -v python3)" \
+        > "${BATS_TEST_TMPDIR}/broken-python/python3"
+    chmod +x "${BATS_TEST_TMPDIR}/broken-python/python3"
+    PATH="${BATS_TEST_TMPDIR}/broken-python:${PATH}" audit --record-known "${record}"
+    [ "$status" -eq 1 ] || { echo "${output}"; return 1; }
+    [[ "${output}" == *"reading the origin address failed"* ]] || { echo "${output}"; return 1; }
+    [ ! -e "${record}" ]
+}

@@ -4203,6 +4203,13 @@ contract:
   source counts against the run. Silence is not proof — an erroring API call
   used to collapse into empty output, which a scan reports as clean, leaving
   a whole organisation green forever. Pinned in `tests/scanners/words/scanners.bats`.
+- **The GitHub-side sources are asked for an `origin` that names a repository on
+  GitHub**: over https, `github.com` or `www.github.com`; over ssh, `github.com`,
+  a `github-<alias>`, or a host that `ssh -G` resolves to `github.com` or
+  `ssh.github.com` (one ssh cannot be asked about counts as GitHub). An `origin`
+  on any other host has none of them to read. This is wider than what lets a
+  repository's own hooks run, which takes no other ssh name than
+  `github-<alias>`.
 
 ### Outside the purpose — not watched
 

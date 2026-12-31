@@ -559,14 +559,12 @@ total=$((total + n))
 
 # --- source 7-11: GitHub metadata (= gh CLI 経由) ---
 # range mode では skip (= 全部 push 境界と直交)
-# github_repo — <owner>/<name> read from the URL of origin, nothing when it is not one GitHub uses (github.com and
-# the github-* SSH aliases). BSD sed の ERE が alternation + quantifier で詰むので python に逃す。
+# github_repo — <owner>/<name> of origin when it is a GitHub repository (_internal/audit_repository.py says which
+# addresses are), nothing otherwise. It fails when the address could not be read.
 github_repo() {
-    git remote get-url origin 2>/dev/null | python3 -c "
-import re, sys
-m = re.match(r'^(?:git@[^:]+:|https?://[^/]+/)([^/]+)/([^/.]+)(?:\.git)?$', sys.stdin.read().strip())
-print(f'{m.group(1)}/{m.group(2)}' if m else '')
-"
+    local url
+    url="$(git remote get-url origin 2>/dev/null)" || url=""
+    printf '%s' "${url}" | python3 "${SCRIPT_DIR}/_internal/audit_repository.py"
 }
 
 if [ -z "${RANGE}" ]; then
@@ -576,9 +574,13 @@ if [ -z "${RANGE}" ]; then
     elif ! gh auth status >/dev/null 2>&1; then
         log_warn "gh CLI not authenticated, skipping GitHub-side sources 7-11"
         UNREACHED=1
-        [ -z "$(github_repo)" ] || GITHUB_MISSED=1
+        if ! repo="$(github_repo)"; then
+            mark_unread "reading the origin address failed"
+        elif [ -n "${repo}" ]; then
+            GITHUB_MISSED=1
+        fi
     else
-        repo="$(github_repo)"
+        repo="$(github_repo)" || mark_unread "reading the origin address failed"
 
         if [ -z "${repo}" ]; then
             log_warn "remote origin is not a GitHub URL, skipping GitHub-side sources 7-11"
