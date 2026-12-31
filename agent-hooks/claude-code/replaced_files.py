@@ -54,9 +54,22 @@ def script(files: Iterable[Path]) -> Iterator[None]:
         _stored.reset(token)
 
 
+def judged() -> tuple[tuple[tuple[str, str], ...], bool]:
+    """What the answers here read beside their arguments: the lines `reading` judges, and whether `script` reads
+    a stored one. Part of the key of an answer that is kept."""
+    return _lines.get(), _stored.get()
+
+
 def lines_of(line: str) -> list[str]:
     """The line and each command line inside it (`$(...)`), whose writes a command beside them reads."""
-    return [line, *(each for token in _tokens(line) if token[0] == "inner" for each in lines_of(token[1]))]
+    return list(_lines_within(line))
+
+
+@functools.lru_cache(maxsize=None)
+def _lines_within(line: str) -> tuple[str, ...]:
+    """lines_of, found once a call of the hook for each line: every command of a script asks it of the whole
+    script. It reads nothing but the line."""
+    return (line, *(each for token in _tokens(line) if token[0] == "inner" for each in _lines_within(token[1])))
 
 
 def copiers() -> frozenset[str]:

@@ -16,6 +16,7 @@ sys.path.insert(0, str(HERE / "_internal"))
 import dated_names  # noqa: E402
 import empty_assignments  # noqa: E402
 import gitleaks_run  # noqa: E402
+import integer_constants  # noqa: E402
 import secret_allow  # noqa: E402
 
 CannotScan = gitleaks_run.CannotScan
@@ -30,6 +31,7 @@ class Part(NamedTuple):
     data: bytes
     path: str | None = None                # the file a pattern of secret-allow.txt is held against
     numbers: list[int] | None = None       # the line number of each line in that file, when not 1, 2, ...
+    new_lines: frozenset[int] | None = None   # lines of data, from 1: a key counts only with its value on one
 
 
 class Finding(NamedTuple):
@@ -44,13 +46,17 @@ class Finding(NamedTuple):
 
 def findings(parts: list[Part]) -> list[Finding]:
     """Every key in the parts that secret-allow.txt does not let through. Raises CannotScan."""
-    parts = [part for part in parts if part.data.strip()]
-    if not parts or not (hits := gitleaks_run.hits([dated_names.blanked(empty_assignments.blanked(part.data)) for part in parts])):
+    # Parts that hold lines beside the new ones are read after all the others: what the others are read as is then
+    # the same with them as without.
+    parts = sorted((part for part in parts if part.data.strip()), key=lambda part: part.new_lines is not None)
+    if not parts or not (hits := gitleaks_run.hits([_shown(part.data) for part in parts])):
         return []
     allowed = secret_allow.load()
     found: dict[tuple[str, int, str], Finding] = {}
     for hit in hits:
         part = parts[hit.block]
+        if part.new_lines is not None and part.new_lines.isdisjoint(range(hit.value_first, hit.value_last + 1)):
+            continue
         lines = part.data.split(b"\n")
         stands_on = b"\n".join(line.strip() for line in lines[hit.first_line - 1:hit.last_line])
         print_ = "fp:" + hashlib.sha256(hit.rule.encode() + b"\n" + stands_on).hexdigest()[:16]
@@ -59,6 +65,11 @@ def findings(parts: list[Part]) -> list[Finding]:
         line = part.numbers[min(hit.first_line, len(part.numbers)) - 1] if part.numbers else hit.first_line
         found.setdefault((part.name, line, hit.rule), Finding(part.name, line, hit.rule, print_))
     return list(found.values())
+
+
+def _shown(data: bytes) -> bytes:
+    """What of the data the scanner is shown: what only reads as a key is blanked, byte for byte."""
+    return integer_constants.blanked(dated_names.blanked(empty_assignments.blanked(data)))
 
 
 def why_parts(parts: list[Part]) -> tuple[int, str]:

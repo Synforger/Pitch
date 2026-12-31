@@ -1017,6 +1017,17 @@ found, 2 nothing could be looked through. Every way out asks it:
 | a message to another session, a ticket | its text |
 | `gh`, `scripts/pr-create.sh` | the arguments, the bodies and the files sent (`gh secret set` is left out: a secret store is where a key belongs) |
 
+Only lines that stand together are read as one text. A run of added lines ends where the file holds a line
+that was not added (an empty one too), and each run, each file and each commit is read apart, so a `curl`
+on one and the `-u` of another command further down are not one key. Lines only taken out between two added
+lines do not part them. A private key's rule has no limit of distance: its `BEGIN` line and its `END` line
+are still found as one, wherever the two stand in what is read.
+
+Lines a trailing backslash joins are also read whole, as the new file holds them: a commit that puts a user or
+a token into a `curl` already there, and leaves its first line, is stopped. Such a key counts only when its
+value stands on a line the commit adds, so changing another line of a command beside a key that was there
+passes. Nothing else joins lines: not an empty line, the indents of YAML or an open bracket.
+
 A push or a send is refused when gitleaks is not installed, with the line to install it. A commit goes on
 and says nothing was looked for, since it has not left the machine, and so does a reading call (a search,
 a fetch), which is stopped only for a key that was found. gitleaks is looked for on `PATH`, that of the
@@ -1037,6 +1048,13 @@ path in the repository for a commit or a push. A line without a reason lets noth
 Not looked through, or not found:
 
 - What stays on this machine: `local:` (the loopback host), a `curl --unix-socket` and `tmux:`.
+- A key split over lines that do not stand together: a commit that adds a name and, past a kept line, its
+  value (the rules of gitleaks do not read a name past a backslash to its value either), or the `-u` or the
+  token of the `-H` of a `curl` that no trailing backslash joins to it; the two halves in two files or two
+  commits.
+- In a command of several lines: the `-u` or `-H` of a `curl` more than 5 lines below the `curl` (the rules of
+  gitleaks reach no further), and a key put into a `curl` that already holds another in the file (one is told
+  per `curl`, and it may be the one that was there).
 - Headers, the user and cookies of a `curl` (`-H`, `--proxy-header`, `-u`, `-b`), in the command or in a file of credential
   headers: they sign the sender in. A key put in a header of another name, or in a cookie, goes out
   unseen. The file `-b` or `-H @file` names is left unlooked only where that option reads it: the same
@@ -1047,6 +1065,13 @@ Not looked through, or not found:
   whose text cannot be taken out (a compressed or binary file, such as a `.p12` keystore, or UTF-16 text with no byte order mark).
 - Commit messages, tag texts and branch names: only the lines a commit adds are read by the key rules.
 - A key of no known shape, such as a short password, and one encoded or split up on purpose.
+- A number that code assigns or lists: `0x`, 16 hexadecimal digits at the most (what 64 bits hold) and
+  nothing behind them but the suffix of an integer type (`U`, `L`, `ULL`, `n`, `u64`, `_u64` and the like),
+  with `=`, `{`, `(`, `[` or `,` ahead of it; behind a `=` or a `,`, one with no suffix only where a blank
+  stands between. A hash or a generator sets published constants to variables it calls keys. A secret of this shape
+  passes too (`password = 0x...;`), and so does a longer key split over several such variables (a 256-bit one
+  as four lines `secret_key_0 = 0x...`). Told as before: a longer number, a quoted one, one behind `:` or a word,
+  and `NAME=0x...` or `name,0x...` with no suffix.
 
 A key written into code that a command runs, or into a URL it reads, is stopped like any other.
 
@@ -3397,7 +3422,7 @@ What each changed file is held to:
 | Kind | Told when |
 |---|---|
 | `place` | the session read inside a boundary, may not write there (the same judgement as before a write), and the file is in another boundary or in a repository that publishes outside every boundary. No word is needed |
-| `names` | a word of the list of an area that holds the file; in a repository outside every area, a word of the list that repository is committed with |
+| `names` | a word of the list of an area that holds the file; in a repository outside every area, a word of the list that repository is committed with. Not the `.git` file at the root of a worktree (a plain file of that name, of the one line `gitdir: <folder>`, where the `gitdir` file of that folder names it back), here or in the check of an area's folders |
 | `copies` | text of a document of an area other than the one the file is in and those around it, as a file handed to people is compared. Compared only where the session has read something that would count |
 | `secret` | a key value found by the key scan (nothing is told where that scan is not installed with the guard), except in a `secrets/` folder, a `.env` file, a file git ignores, or a profile a Chromium browser made (`Default`, `Profile 1` and the like, right below a folder that holds `Local State` and `Last Version`): a new one already holds a dozen values that read as keys. What is committed or sent from there is scanned as ever |
 
@@ -3830,6 +3855,32 @@ include ~/tools/client/contracts/openings.txt
 
 `order.py --openings` prints every opening, one per line with its `>` or `>>`,
 for whatever else has to tell a relayed message apart.
+
+#### A message written on the screen of a row
+
+A client may have the operator write on the screen of a row of its Deck (its
+task board), which shows no block of the conversation. It types the words as
+they are and ends them with a line of their own, naming the book and the number
+of the row:
+
+```
+<the operator's words>
+[Deck の行の画面から personal#123]
+```
+
+Such a message is the operator's like any other they typed, and it takes an
+earlier order back, but it orders nothing: they order the send in the
+conversation, where the block is. A message counts as written there when any of
+its lines is that line and nothing else (spaces around it apart), so words
+after it or a paste around it change nothing; a shorter line, or the line with
+other words on it, is no mark. A client that joins the line to the words with a
+space instead of a line break is therefore not seen. An order carried from
+another tab (below) is taken back by such a message written in the receiving
+session after the turn the order opened.
+
+The mark only takes away. Whether a message is the operator's is told from the
+transcript's row first, so a relayed message, a tool's result or a hook's text
+holding the line stays what it was.
 
 #### A message relayed with the operator's answer
 

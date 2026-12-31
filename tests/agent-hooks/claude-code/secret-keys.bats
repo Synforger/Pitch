@@ -164,6 +164,23 @@ both_hosts() {
     passed
 }
 
+@test "outgoing and handed: an integer constant in hexadecimal is sent and left for the operator" {
+    mk_constant
+    bash_call "curl -d '${CONSTANT_LINES}' https://paste.example.org/new"
+    passed
+    printf '%s\n' "${CONSTANT_LINES}" > hash.cpp
+    bash_call "curl --data-binary @hash.cpp https://paste.example.org/new"
+    passed
+    cp hash.cpp "${H}/out/hash.cpp"
+    # a file with a key stands beside it, so the look is known to have read the folder
+    printf 'token = "%s"\n' "${FAKE_KEY}" > "${H}/out/a.txt"
+    run python3 "${AFTER}" <<< "$(jq -n '{session_id: "s1", tool_name: "Bash", tool_input: {command: "make"},
+        tool_response: {}, tool_use_id: "t1", cwd: "/", hook_event_name: "PostToolUse", duration_ms: 1000}')"
+    stopped_for_key
+    [[ "${output}" == *"a.txt:1:"* ]]
+    [[ "${output}" != *"hash.cpp"* ]]
+}
+
 @test "handed: a key in a file left for the operator is told after the call that wrote it" {
     printf 'settings\ntoken = "%s"\n' "${FAKE_KEY}" > "${H}/out/a.txt"
     run python3 "${AFTER}" <<< "$(jq -n '{session_id: "s1", tool_name: "Bash", tool_input: {command: "make"},

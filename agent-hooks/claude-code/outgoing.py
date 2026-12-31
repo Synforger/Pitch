@@ -113,6 +113,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "scanners/secrets")
 import apart_addresses  # noqa: E402
 import apple_events  # noqa: E402
 import calls  # noqa: E402
+import cdpath  # noqa: E402
 from beside import Beside  # noqa: E402
 import bucket_copies  # noqa: E402
 import code_opens  # noqa: E402
@@ -136,6 +137,7 @@ from calls.function_calls import DEFINES as DEFINES_FUNCTION  # noqa: E402
 from calls.shell_assignments import steps as assignment_steps  # noqa: E402
 from programs import registry  # noqa: E402
 from command_folder import CommandFolder  # noqa: E402
+from command_inputs import held_by  # noqa: E402
 from service_reads import rclone_reads, rclone_writes  # noqa: E402
 from path_forms import resolved  # noqa: E402
 from shell_commands import NESTED, Command, Input, Word, expands, globs, simple_commands  # noqa: E402
@@ -2793,9 +2795,29 @@ def sends(tool: str, args: dict, cwd: str | CommandFolder, send_scan: Path, tabs
         command = args.get("command", "")
         if unread_line(command):
             return [Send(UNREAD_LINE, "", [])]
-        rounds = written_loops.opened(command)
-        typed = depth == 0 and not from_code
-        start = cwd if isinstance(cwd, CommandFolder) else CommandFolder((cwd,))
+        found, gate_wanted = _line_sends(command, cwd, send_scan, depth, from_code, fed, behind,
+                                         calls.current(), calls.read, replaced_files.judged(), cdpath.judged_line(),
+                                         os.environ.get(cdpath.OFF), held_by(fed))
+        if gate_wanted:
+            gated_words.want()
+        return list(found)
+    s = tool_send(tool, args, cwd, send_scan, tabs)
+    return [s] if s is not None else []
+
+
+@functools.lru_cache(maxsize=None)
+def _line_sends(command: str, cwd: str | CommandFolder, send_scan: Path, depth: int, from_code: bool,
+                fed: Input | None, behind: str, *_told: object) -> tuple[tuple[Send, ...], bool]:
+    """`sends` of a Bash command line, read once a call of the hook, and whether it asked for the send gate
+    (gated_words.want): a script is reached from every command that runs it, at every level. `_told` is what the
+    answer reads beside its own arguments: the judged line, whose writes are read with the files it runs
+    (calls.current), how a call is read (calls.read, which hit_places puts its own in the place of), the lines
+    around this one (replaced_files.judged), what CDPATH is told, and what the input it is fed holds beside the
+    pair it is compared by."""
+    rounds = written_loops.opened(command)
+    typed = depth == 0 and not from_code
+    start = cwd if isinstance(cwd, CommandFolder) else CommandFolder((cwd,))
+    with gated_words.noting() as wanted:
         with replaced_files.reading(rounds, start.paths):
             found = (curl_sends(rounds, cwd, send_scan, fed)
                      + other_sends(rounds, cwd, send_scan, typed=typed, fed=fed)
@@ -2803,9 +2825,7 @@ def sends(tool: str, args: dict, cwd: str | CommandFolder, send_scan: Path, tabs
         if typed:
             found += filled_sends(command, cwd, send_scan, fed, behind)
             found += handed_key_sends(command, cwd, send_scan, fed)
-        return found
-    s = tool_send(tool, args, cwd, send_scan, tabs)
-    return [s] if s is not None else []
+    return tuple(found), bool(wanted)
 
 
 #: What to do instead of handing filled words to code the gate cannot stand ahead of.

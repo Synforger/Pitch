@@ -447,6 +447,18 @@ def read_heredocs(command: str) -> Iterator[Heredoc]:
     """Each heredoc of the command as a Heredoc, in order. Who runs a body is told here alone: the program it is fed
     (opened_heredocs), and, where that is no shell, what the line does with what goes through it (heredoc_runs).
     The second is added to the first (`runs_as`): the body is still read as what the program is fed."""
+    return iter(_heredocs_read(command, calls.current()))
+
+
+@functools.lru_cache(maxsize=None)
+def _heredocs_read(command: str, *_told: object) -> tuple[Heredoc, ...]:
+    """read_heredocs, read once a call of the hook for each command line: the readers of a line each ask it again,
+    and finding its heredocs reads the line from its head once for each `<<`. `_told` is what the answer reads
+    beside its own argument: the judged line, which settles the names of the files the line runs (calls.current)."""
+    return tuple(_heredocs_of(command))
+
+
+def _heredocs_of(command: str) -> Iterator[Heredoc]:
     opened = list(opened_heredocs(command))
     if not opened:
         return
@@ -1524,11 +1536,19 @@ def split_steps(line: str) -> list[Step]:
     the reader of shell_commands (reread_tokens). A line with a `$'…'` string is read by that reader
     first, and by shlex where that reader cannot. Raises ValueError where neither reads it (a quote
     really left open)."""
+    return [(list(words), list(redirects), here, ended_by)
+            for words, redirects, here, ended_by in _split_steps(line)]
+
+
+@functools.lru_cache(maxsize=None)
+def _split_steps(line: str) -> tuple[Step, ...]:
+    """split_steps, read once a call of the hook for each line: it reads nothing but the line. Each caller of
+    split_steps gets lists of its own."""
     readers = (reread_tokens, line_tokens) if ANSI_C_OPENING in line else (line_tokens, reread_tokens)
     try:
-        return elements_emptied(list(steps_of(readers[0](line))))
+        return tuple(elements_emptied(list(steps_of(readers[0](line)))))
     except ValueError:
-        return elements_emptied(list(steps_of(readers[1](line))))
+        return tuple(elements_emptied(list(steps_of(readers[1](line)))))
 
 
 def elements_emptied(steps: list[Step]) -> list[Step]:

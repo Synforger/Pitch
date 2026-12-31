@@ -432,3 +432,36 @@ TICKET_REASON='a ticket is written with `tabs ticket`'
         "${set}; cat > job.sh <<E${NL}\$Y${NL}E${NL}bash job.sh"
 }
 
+
+# --- how often a line is read --------------------------------------------------------------------
+
+# readings <commands> <scripts> <times> — the three counts of count_readings.py for a call that runs each of
+# <scripts> scripts of <commands> commands <times> times, every command of them fed by the pipe into its script.
+readings() {
+    local commands="$1" scripts="$2" times="$3" each n line=""
+    for each in $(seq "${scripts}"); do
+        script "run${each}.sh" "$(printf "cat <<'E'\n${each}\nE\n"; for n in $(seq "${commands}"); do echo "echo ${n}"; done)"
+        for n in $(seq "${times}"); do line="${line}printf 'x\n' | bash run${each}.sh${NL}"; done
+    done
+    jq -n --arg m "${line}" --arg c "${TOOL}" \
+        '{session_id: "s1", tool_name: "Bash", tool_input: {command: $m}, cwd: $c, hook_event_name: "PreToolUse"}' \
+        | python3 "${BATS_TEST_DIRNAME}/_internal/count_readings.py" "${HOOK}"
+}
+
+# no_more <counts> <times> <counts> — each of the first counts is at most <times> that of the second.
+no_more() {
+    local -a had=($1) base=($3)
+    local i
+    for i in 0 1 2; do [ "${had[$i]}" -le "$(($2 * base[i]))" ] || return 1; done
+}
+
+@test "written files: a line is read once for all the commands of a script and every run of it, and in step with the scripts" {
+    local one many again four
+    one="$(readings 5 1 1)" || return 1
+    many="$(readings 40 1 1)" || return 1
+    again="$(readings 40 1 5)" || return 1
+    four="$(readings 40 4 1)" || return 1
+    [ "${many}" = "${one}" ] || { echo "5 commands: ${one}; 40 commands: ${many}"; return 1; }
+    no_more "${again}" 1 "${many}" || { echo "run once: ${many}; run five times: ${again}"; return 1; }
+    no_more "${four}" 4 "${many}" || { echo "1 script: ${many}; 4 scripts: ${four}"; return 1; }
+}
