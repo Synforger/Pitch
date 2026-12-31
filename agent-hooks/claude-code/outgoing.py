@@ -655,17 +655,28 @@ def add_file(path: Path, send_scan: Path, texts: list[str], unreadable: list[tup
 
 
 def add_folder(folder: Path, send_scan: Path, texts: list[str],
-               left_out: rsync_excluded.LeftOut | None = None) -> None:
+               left_out: rsync_excluded.LeftOut | None = None, *, follows: bool = False) -> None:
     """Add to `texts` what can be read of the files under a folder that is sent, as far as the limits of one zip
-    reach (`bounded`): past one, what was read by then is still judged. A link to a folder inside is not followed,
-    and what the copy leaves behind (`left_out`) is not read."""
+    reach (`bounded`): past one, what was read by then is still judged. A link to a folder inside is followed only
+    where the copy takes what it leads to (`follows`), each folder read once, so a link back up ends; what the copy
+    leaves behind (`left_out`) is not read."""
     import time
     limits = bounded()
     until = time.monotonic() + limits.seconds
     members = opened = said_bytes = 0
     if left_out and left_out(folder, (), True):
         return
-    for parent, folders, names in os.walk(folder):
+    walked: set[tuple[int, int]] = set()
+    for parent, folders, names in os.walk(folder, followlinks=follows):
+        if time.monotonic() > until:    # folders with no file in them take time too
+            return
+        if follows:
+            with contextlib.suppress(OSError):
+                stands = os.stat(parent)
+                if (stands.st_dev, stands.st_ino) in walked:
+                    folders[:] = []
+                    continue
+                walked.add((stands.st_dev, stands.st_ino))
         if left_out:
             at = Path(parent).relative_to(folder).parts
             folders[:] = [name for name in folders if not left_out(folder, (*at, name), True)]
@@ -1653,7 +1664,8 @@ def remote_paths(command: str, cwd: str, send_scan: Path) -> list[tuple[str, str
 
 
 def local_payload(ref: str, folder: CommandFolder, send_scan: Path,
-                  left_out: rsync_excluded.LeftOut | None = None) -> tuple[str, list[tuple[Path, str]], str | None]:
+                  left_out: rsync_excluded.LeftOut | None = None, *,
+                  follows: bool = False) -> tuple[str, list[tuple[Path, str]], str | None]:
     """(text, unreadable, unknown) of sending a local path, a relative one read from each folder the
     command may stand in: a file's text, or the path itself when it cannot be scanned (a folder, or a
     file whose text cannot be taken out). A path that is not there in any of them, or that folders not
@@ -1662,12 +1674,13 @@ def local_payload(ref: str, folder: CommandFolder, send_scan: Path,
     if (paths := folder.paths_of(ref)) is None:
         return "", [], FOLDER_UNKNOWN
     paths, replaced = replaced_files.with_sources(paths)
-    text, unreadable, unknown = paths_payload(paths, send_scan, left_out)
+    text, unreadable, unknown = paths_payload(paths, send_scan, left_out, follows=follows)
     return text, unreadable, replaced or unknown
 
 
 def paths_payload(paths: list[Path], send_scan: Path,
-                  left_out: rsync_excluded.LeftOut | None = None) -> tuple[str, list[tuple[Path, str]], str | None]:
+                  left_out: rsync_excluded.LeftOut | None = None, *,
+                  follows: bool = False) -> tuple[str, list[tuple[Path, str]], str | None]:
     """(text, unreadable, unknown) of sending every one of `paths` that is there; FILE_ABSENT when none is."""
     texts: list[str] = []
     unreadable: list[tuple[Path, str]] = []
@@ -1681,7 +1694,7 @@ def paths_payload(paths: list[Path], send_scan: Path,
             # it stays unread, since what a copy takes of it is not told here; its files are read besides, so that
             # what they hold is judged as when each is named
             unreadable.append((path, "a folder"))
-            add_folder(path, send_scan, texts, left_out)
+            add_folder(path, send_scan, texts, left_out, follows=follows)
         elif found == path_checks.FILE:
             add_file(path, send_scan, texts, unreadable)
     if not texts and not unreadable:
@@ -1774,8 +1787,14 @@ def copy_sends(tool: str, words: list[str], folder: CommandFolder, send_scan: Pa
     if tool == "rsync":
         typed = split_options(words, valued_letters(tool), valued_long(tool))[1]     # as written, no value filled in
         excluded = rsync_excluded.patterns(words, options, typed[:-1], folder)
+    # scp always takes what a link to a folder leads to; rsync where an option says so (the program's table)
+    marks = registry.words_of(tool, "walks", "follow_options")
+    follows = tool in registry.names_with("walks", follows=True) or any(
+        word in marks or re.fullmatch(r"-[A-Za-z]+", word) is not None and not marks.isdisjoint(word[1:])
+        for word in words)
     for source in local:
-        text, files, why = local_payload(source, folder, send_scan, rsync_excluded.for_source(excluded, source))
+        text, files, why = local_payload(source, folder, send_scan, rsync_excluded.for_source(excluded, source),
+                                         follows=follows)
         if not why and replaced_files.written_by_line(folder.paths_of(source) or ()):
             why = WRITTEN_BY_LINE
         texts.append(text)

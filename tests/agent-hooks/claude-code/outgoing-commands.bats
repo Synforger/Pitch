@@ -160,6 +160,22 @@ env_folder() {
     done
 }
 
+@test "outgoing: a key behind a link to a folder is read where the copy takes what the link leads to" {
+    local c
+    mk_key
+    mkdir -p "${H}/repos/tool/linked" "${H}/repos/tool/keys"
+    printf 'page\n' > "${H}/repos/tool/linked/index.html"
+    printf '%s\n' "${FAKE_KEY}" > "${H}/repos/tool/keys/token"
+    ln -s ../keys "${H}/repos/tool/linked/more"
+    ln -s .. "${H}/repos/tool/linked/up"      # a link back up ends
+    for c in "scp -r linked" "rsync -aL linked/" "rsync -a --copy-dirlinks linked/"; do
+        bash_call "${c} files.example.com:/srv/"
+        stopped_for_key || { echo "passed: ${c}: ${output}"; return 1; }
+    done
+    bash_call "rsync -a linked/ files.example.com:/srv/"      # the link goes as a link
+    passed || { echo "refused: ${output}"; return 1; }
+}
+
 @test "outgoing: ssh and nc scan what they send on standard input and the remote command" {
     body_files
     bash_call "ssh files.example.com 'cat > in.txt' < body.txt"
