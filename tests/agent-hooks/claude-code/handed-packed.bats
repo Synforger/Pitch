@@ -501,3 +501,32 @@ shaped() {
     shaped stopped "mv My.app/Contents/Resources ${OUT}/"
     shaped passes "mv My.app ${OUT}/"
 }
+
+# alone_and_together <name>... — what the check after a call says of these files of beta's folder put there at once
+# is what it says of each put there alone, in the same words; the files are made by `made <name>`.
+alone_and_together() {
+    local one together alone="" at=0
+    for one in "$@"; do made "${one}"; done
+    GUARD_HANDED_SETTLE_S=0 after 1000 together
+    together="$(jq -r '.reason' <<< "${output}" | grep -v '^handed: ' | sort)"
+    for one in "$@"; do
+        rm -rf "${OUT:?}"/*
+        made "${one}"
+        GUARD_HANDED_SETTLE_S=0 after 1000 "alone-$((at += 1))"
+        [ -z "${output}" ] || alone+="$(jq -r '.reason // empty' <<< "${output}" | grep -v '^handed: ')"$'\n'
+    done
+    diff <(printf '%s\n' "${alone}" | grep . | sort) <(printf '%s\n' "${together}" | grep .)
+}
+
+@test "handed packed: files told together are each told in the words used for one alone" {
+    made() {
+        case "$1" in
+            clean.md) printf 'own words\n' > "${OUT}/$1" ;;
+            word.md) printf 'one\nsigned %s here\n' "${SENTINEL}" > "${OUT}/$1" ;;
+            name.md) printf 'one\ntwo\nAC-1234\n' > "${OUT}/$1" ;;
+            text.md) printf 'cover\n%s\n' "${ACME_TEXT}" > "${OUT}/$1" ;;
+            both.md) printf '%s\nsigned %s\n' "${ACME_TEXT}" "${SENTINEL}" > "${OUT}/$1" ;;
+        esac
+    }
+    alone_and_together clean.md word.md name.md text.md both.md
+}

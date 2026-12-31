@@ -3248,6 +3248,11 @@ link leads into an agent's own folder or the platform's settings. A link counts
 as changed when it or what it leads to does, so one put there to an old file is
 told, and it is not told again until one of the two changes.
 
+The texts of the files a call left are scanned together, one scan of each kind
+for all the files of a destination, and each file is told as it would be alone.
+A file a check stopped at before is judged by itself, so that it takes no other
+file with it.
+
 A line may name a folder of one name wherever it stands (`file:~/org/*handout/*`). The
 tree around such folders is not walked after each call: the folders are kept in a list
 (`<marks folder>/handed/folders.json`, `handed_folders.py`), and only those are looked

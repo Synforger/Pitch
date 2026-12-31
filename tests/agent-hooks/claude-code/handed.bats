@@ -664,7 +664,7 @@ later() { GUARD_CALL_SLACK_S=0 after 3000; }
 @test "handed: what a check stopped before telling is looked at again after the next call" {
     printf 'naming %s\n' "${SENTINEL}" > "${H}/out/first.md"
     printf 'naming %s\n' "${SENTINEL}" > "${H}/out/second.md"
-    stopped handed refusal second.md
+    stopped handed read_to_judge second.md
     [ "${status}" -eq 137 ]
     after
     reported
@@ -677,9 +677,9 @@ later() { GUARD_CALL_SLACK_S=0 after 3000; }
 @test "handed: a file two checks in a row stopped at is told once as one that could not be checked" {
     printf 'naming %s\n' "${SENTINEL}" > "${H}/out/other.md"
     printf 'naming %s\n' "${SENTINEL}" > "${H}/out/stops.md"
-    stopped handed refusal stops.md
+    stopped handed read_to_judge stops.md
     [ "${status}" -eq 137 ]
-    stopped handed refusal stops.md
+    stopped handed read_to_judge stops.md
     [ "${status}" -eq 137 ]
     after
     reported
@@ -698,7 +698,7 @@ later() { GUARD_CALL_SLACK_S=0 after 3000; }
     ran s2 10000 make > "${BATS_TEST_TMPDIR}/other.json"
     keep_start s1
     keep_start s2 toolu_1 "$(($(date +%s) - 10))"
-    meanwhile handed refusal \
+    meanwhile handed read_to_judge \
         "python3 '${AFTER}' < '${BATS_TEST_TMPDIR}/other.json' > '${BATS_TEST_TMPDIR}/other.out'" "$(ran s1 10 make)"
     reported
     [[ "${output}" == *"file:~/out/page.md (in company)"* ]]
@@ -795,4 +795,56 @@ later() { GUARD_CALL_SLACK_S=0 after 3000; }
     [[ "${output}" != *"out/note.md"* && "${output}" != *"out/plain ("* && "${output}" != *"out/mine"* ]]
     after
     passed
+}
+
+# scans_counted — a `python3` ahead on PATH that notes each send scan it is asked to run, in ${SCANS}.
+scans_counted() {
+    export SCANS="${BATS_TEST_TMPDIR}/scans" REAL_PYTHON
+    REAL_PYTHON="$(command -v python3)"
+    mkdir -p "${BATS_TEST_TMPDIR}/counting" && : > "${SCANS}"
+    cat > "${BATS_TEST_TMPDIR}/counting/python3" <<'SHIM'
+#!/bin/sh
+case "$1" in */send-scan.py) echo "$*" >> "${SCANS}" ;; esac
+exec "${REAL_PYTHON}" "$@"
+SHIM
+    chmod +x "${BATS_TEST_TMPDIR}/counting/python3"
+    export PATH="${BATS_TEST_TMPDIR}/counting:${PATH}"
+}
+# reply — the lines of the report, one for each thing told.
+reply() { jq -r '.reason' <<< "${output}" | grep -v '^handed: '; }
+
+@test "handed: many files are judged together, with no scan process for each" {
+    local i
+    for i in 1 2 3 4; do printf 'own words %s\n' "$i" > "${H}/out/$i.md"; done
+    printf 'signed %s\n' "${SENTINEL}" > "${H}/out/signed.md"
+    scans_counted
+    after
+    reported
+    [[ "$(reply)" == *"out/signed.md (in company): it carries a flagged identifier (word list)"* ]]
+    [ "$(wc -l < "${SCANS}")" -eq 0 ] || { cat "${SCANS}"; false; }
+}
+
+@test "handed: a file a check stopped at before is judged by itself, the others still together" {
+    printf 'own words\n' > "${H}/out/clean.md"
+    printf 'signed %s\n' "${SENTINEL}" > "${H}/out/stops.md"
+    stopped handed read_to_judge stops.md
+    [ "${status}" -eq 137 ]
+    printf 'own words too\n' > "${H}/out/new.md"
+    scans_counted
+    after
+    reported
+    [[ "$(reply)" == *"out/stops.md (in company)"* ]]
+    grep -q 'out/stops.md' "${SCANS}"
+    ! grep -q 'out/new.md' "${SCANS}"
+}
+
+@test "handed: files a shared scan cannot judge are each asked about by itself, and none passes for that" {
+    printf 'own words\n' > "${H}/out/a.md"
+    printf 'own words too\n' > "${H}/out/b.md"
+    # a line of the list that does not compile
+    printf '(\n' >> "${H}/.config/anon-words/company.txt"
+    after
+    reported
+    [[ "$(reply)" == *"out/a.md: the word-list scan could not judge it"* ]]
+    [[ "$(reply)" == *"out/b.md: the word-list scan could not judge it"* ]]
 }
