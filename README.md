@@ -3521,7 +3521,8 @@ the file. The one exception is a path the guard named itself where no file was: 
 
 A call that may go on after it returns (a command the tool runs in the background or that holds `&`, `nohup` or
 `setsid`, a Monitor watch) leaves those places with its session, the newest 64, and every later look reads them
-too, so that what is written after the call ended is told.
+too, so that what is written after the call ended is told. Of those places, the top folders of the machine that came
+several at once (below) are not kept: every later look would read through each of them.
 
 **Made apart from the call.** The call does not wait for this look, nor for the look at the files left for the
 operator. As it returns, what cannot be told later is kept on a sheet (the places, the folders its command
@@ -3594,6 +3595,9 @@ back and a pile is worked off over the next calls. A file larger than that is be
 time left; one not finished then is told once as too large, and is looked at again only once it changes.
 The top folders of the machine (`/Library`, `/usr`), where a call names several at once, as a `/*` in the text of the
 code it runs does, are looked at last, for the time of the broad folders (`GUARD_HAND_BROAD_LIMIT_S`), and told as one.
+A file of another user that this user may not write, in a folder it may not write either (a log of the system), is
+not looked at: no call of the session, which has no `sudo`, put it there. In a folder this user may write, such a file
+is looked at as any other, since a call can have put it there (a container through a mount, a `mv`).
 A folder too large to be walked in the time (2 s for the places the guard named, 1 s for the broad ones) is walked from
 where a file of the call most likely lies: first the folders below it that the command names by their whole path, then,
 of all the folders still to be read, the one something was put in or taken from last. Where the walk was cut off, it

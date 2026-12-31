@@ -23,7 +23,9 @@ Each changed file is held to four things:
 - secret: key values (scanners/secrets/secret-scan.py), but not where keys are kept by rule, nor in a browser's
   own profile (browser_profiles.py).
 
-A file git has already at a remote (clean and pushed) is not this session's writing and is left out.
+A file git has already at a remote (clean and pushed) is not this session's writing and is left out, and so is a
+file of another user that this one may not write, in a folder it may not write either (a log of the system): no
+call of the session put it there.
 Of a file the guard did not hand over by its own path (one below a folder it handed over is none), whose it is goes by when it changed and where the
 calls then running were: only in another session's call at that place, it is theirs and left out; in one of
 theirs there and in one of this session's, it cannot be told, so it is told with a word that says so and not
@@ -243,6 +245,20 @@ def _tops() -> set[Path]:
     and `/lib` of a Linux may be `/usr/lib`."""
     root = Path("/")
     return {root, *(resolved(folder) for folder in root.iterdir())}
+
+
+def _all_over(folders: set[Path]) -> set[Path]:
+    """The top folders of the machine among `folders` where there is more than one: what a text `/*` in the code a
+    call runs comes to, and no one place of the call."""
+    tops = folders & _tops() if len(folders) > 1 else set()
+    return tops if len(tops) > 1 else set()
+
+
+def _no_call_wrote(path: Path, stat: os.stat_result) -> bool:
+    """Whether no call of the session can have put the file there: it is another user's, and this one may write
+    neither it nor the folder it is in. A call has no `sudo`; in a folder it may write, it can have put such a file
+    all the same (one a container wrote through a mount, one moved there)."""
+    return stat.st_uid != os.geteuid() and not os.access(path, os.W_OK) and not os.access(path.parent, os.W_OK)
 
 
 def _git(folder: Path, *words: str, fed: str | None = None) -> str | None:
@@ -496,16 +512,17 @@ class _Look:
                 or isinstance(command, str) and LEFT_RUNNING.search(command)):
             return []
         stood = [(folder if work else _repository(folder) or folder, False) for folder, work in self._broad()]
-        return [(str(place), handed) for place, handed in [*((place, handed) for place, _, handed in places), *stood]]
+        # what `/*` came to is not kept: every later look of the session would read each of them again
+        all_over = _all_over({place for place, deep, _ in places if deep})
+        named = [(place, handed) for place, _, handed in places if place not in all_over]
+        return [(str(place), handed) for place, handed in [*named, *stood]]
 
     def _gather(self, places: list[tuple[Path, bool, bool]]) -> None:
         """Fill `found`: the guard's places first, then the folders the command stands in and the session
         works in, the places of the calls that may still be running, and what earlier looks left."""
         # A text `/*` in the code a call runs is read as a place, and comes to every top folder of the machine: no
         # look reads those through, so they wait behind the other places and have only the time of the broad ones.
-        folders = {place for place, deep, _ in places if deep}
-        tops = folders & _tops() if len(folders) > 1 else set()
-        self.all_over = tops if len(tops) > 1 else set()
+        self.all_over = _all_over({place for place, deep, _ in places if deep})
         self._look_at([place for place in places if place[0] not in self.all_over], area_after.WALK_LIMIT_S)
         self._look_at([place for place in places if place[0] in self.all_over], BROAD_LIMIT_S)
         deadline = time.monotonic() + BROAD_LIMIT_S
@@ -520,7 +537,8 @@ class _Look:
         for path, kept_ns in area_marks.unlooked(self.session, CARRIED).items():
             with contextlib.suppress(OSError):
                 if path not in self.found:
-                    self.found[path] = _Found(path.stat(), carried=True)
+                    if not _no_call_wrote(path, stat := path.stat()):
+                        self.found[path] = _Found(stat, carried=True)
                 elif kept_ns is not None:
                     self.found[path].carried = True
 
@@ -564,7 +582,8 @@ class _Look:
             stat = path.stat()
         except OSError:
             return
-        if path.name != ".DS_Store" and (moved_at is not None or self._changed(stat)):
+        if path.name != ".DS_Store" and (moved_at is not None or self._changed(stat)) \
+                and not _no_call_wrote(path, stat):
             held = self.found.setdefault(path, _Found(stat, moved_at=moved_at, named=named))
             held.named = held.named or named
             held.handed = held.handed or handed
@@ -793,9 +812,13 @@ def _running_on(session: str, more: list[tuple[str, bool]]) -> list[tuple[Path, 
         os.utime(record)    # a session still looking keeps its places past the clean of old records
     except (OSError, ValueError, TypeError):
         kept = {}
-    if more:
-        for place, handed in more:
-            kept[place] = kept.pop(place, False) or handed
+    for place, handed in more:
+        kept[place] = kept.pop(place, False) or handed
+    # a record may hold what `/*` came to: dropped as it is read, from the record too
+    dropped = _all_over({Path(place) for place in kept})
+    for top in dropped:
+        kept.pop(str(top), None)
+    if more or dropped:
         kept = dict(list(kept.items())[-RUNNING_ON_KEPT:])
         record.parent.mkdir(parents=True, exist_ok=True)
         area_marks.remove_stale(record.parent)
