@@ -541,8 +541,8 @@ class Send(NamedTuple):
     closed: str = ""                     # why no place a line names takes it, whatever it holds
     # Why what goes may not be what was read. It is scanned as it was read, and where that would let it go, it is not told.
     doubt: str = ""
-    # What names who signs in at a machine and where a copy lands there: it reaches the machine and is looked at for a
-    # key only, as a login's name is no text to hold to a word list.
+    # What names who signs in at a machine and where a copy lands there, and what an `echo` writes into the pipe of an
+    # `ssh`: it reaches the machine and is looked at for a key only, held to no word list here.
     addressed: str = ""
     keys_only: bool = False              # nothing else goes: a bare login
     # For the key look alone, where `payload` holds the text of files a curl reads to sign in (`-b`, `-H @file`):
@@ -1566,6 +1566,19 @@ def remote_host(arg: str) -> str | None:
     return head.rsplit("@", 1)[-1] or None
 
 
+def url_host(word: str) -> str | None:
+    """The host of a machine written as an address (`ssh://[user@]host[:port]`, `sftp://host/path`); None for any
+    other word, and for an address the shell has yet to fill in."""
+    return remote_host(word) if destination_words.SCHEME.match(word) and not expands(word) else None
+
+
+def jumped_by(options: list[tuple[str, str | None]], values: dict[str, str]) -> list[Send]:
+    """A send of nothing to each jump host among `options` (`-J`, `-o ProxyJump`): the connection goes through it, so
+    nothing goes by way of a machine that is blocked for sending. One only known as the line runs is left out."""
+    hosts = [destination_words.filled(jump, values) for jump in jump_hosts.of(options)]
+    return [Send(f"host:{host}", "", []) for host in hosts if not expands(host)]
+
+
 def remote_path(arg: str) -> str | None:
     """The path a remote argument names on its host: absolute (`host:/srv/x`, `scp://host/srv/x`), or
     under the remote home as `~/…` (`host:~/x`, and `host:x`, which scp and rsync read from the home),
@@ -1768,7 +1781,8 @@ def copy_sends(tool: str, words: list[str], folder: CommandFolder, send_scan: Pa
         # its colons are not the one before a path: the whole address is the machine, and no root is named so
         host, landing = bracketed.group(1), None
     place = f"host:{host}:{landing}" if landing else f"host:{host}"
-    return [Send(place, "\n".join(texts), unreadable, unknown, doubt=doubt, addressed=addressed)]
+    return [Send(place, "\n".join(texts), unreadable, unknown, doubt=doubt, addressed=addressed),
+            *jumped_by(ssh_options, values)]
 
 
 # A word that starts as a path does (`/x`, `~/x`, `./x`, `$D/x`, `name/x`, `--dir=/x`, `2>/x`). A sentence in
@@ -1829,11 +1843,11 @@ def sftp_sends(words: list[str], stdin: tuple | None, folder: CommandFolder, sen
     # who signs in there and the paths named reach the machine too: looked at for a key only
     addressed = "\n".join([machine, *behind, *signed_in_as(options, ("-J",))])
     host = bracketed.group(1) if (bracketed := BRACKETED_ADDRESS.match(machine)) \
-        else machine.rsplit("@", 1)[-1].split(":", 1)[0]
+        else url_host(machine) or machine.rsplit("@", 1)[-1].split(":", 1)[0]
     payload = "\n".join([*beside, text]) if beside else text
     closed = "" if any(option == "-b" for option, _ in options) else SFTP_AS_IT_RUNS
     return [Send(f"host:{host}", payload, unreadable, unknown, remedy=remedy, doubt=doubt, closed=closed,
-                 addressed=addressed)]
+                 addressed=addressed), *jumped_by(options, values)]
 
 
 def shell_sends(tool: str, words: list[str], stdin, folder: CommandFolder, send_scan: Path,
@@ -1854,10 +1868,14 @@ def shell_sends(tool: str, words: list[str], stdin, folder: CommandFolder, send_
     if tool == "ssh" and gate_checks.reads_nothing(words) and getattr(stdin, "inherited", False):
         stdin = None
     host_word = destination_words.filled(machine, values)
-    host = host_word.rsplit("@", 1)[-1]
+    host = url_host(host_word) or host_word.rsplit("@", 1)[-1]
     signs_in = [host_word.rsplit("@", 1)[0]] if "@" in host_word else []
     if tool == "ssh":
         signs_in += signed_in_as(options, ("-l", "-J"))
+    # What an `echo` or a `printf` writes into the pipe is on the line: a key there is looked for now, also where the
+    # gate will leave this input unread (a `bash -c` to a machine no line names).
+    if (written := written_into_pipe(stdin)) is not stdin and not (tool == "ssh" and gate_checks.reads_nothing(words)):
+        signs_in.append(written[1])
     addressed = "\n".join(signs_in)
     text, unreadable, unknown = stdin_payload(stdin, folder, send_scan)
     doubt = UNPLACED if tool == "ssh" and reads_a_file(stdin) and replaced_files.unplaced() else ""
@@ -2221,11 +2239,42 @@ def local_commands(tool: str, args: list[str], assignments: Sequence[str] = ()) 
         named = [v for o, v in options if v and o in ("-e", "--rsh")] + \
             [o.split("=", 1)[1] for o, _ in options if o.startswith("--rsh=")]
         return named or [value for name, _, value in (one.partition("=") for one in assignments) if name == "RSYNC_RSH"]
+    servers: list[str] = []
     if tool == "sftp":
         options = gate_checks.sftp_words(args)[0]
+        servers = [server_line(v) for o, v in options if o == "-D" and v]
     else:
         options, _ = split_options(args, valued_letters("scp" if tool == "scp" else "ssh"))
-    return [m.group(1) for o, v in options if o == "-o" and v and (m := LOCAL_COMMAND.match(v))]
+    return servers + [m.group(1) for o, v in options if o == "-o" and v and (m := LOCAL_COMMAND.match(v))]
+
+
+def server_line(value: str) -> str:
+    """The command `sftp -D` runs, as a command line: sftp splits the value into words itself and starts the first,
+    with no shell between, so a `;` or a `|` in it is a word. A value the shell has yet to fill in is read as written."""
+    if expands(value):
+        return value
+    try:
+        return shlex.join(shlex.split(value))
+    except ValueError:
+        return value
+
+
+#: A command of sftp that runs on this machine, behind the `-` and `@` a line of a batch may start with.
+SFTP_LOCAL = re.compile(r"^[\s@-]*!(.*\S)")
+
+
+def sftp_local_commands(args: list[str], stdin: Input | None, folder: CommandFolder, send_scan: Path) -> list[str]:
+    """The `!<command>` lines of what sftp takes its commands from (the file `-b` names, else its standard input),
+    which it runs on this machine; none where the line does not tell those commands."""
+    batch = gate_checks.batch_file(gate_checks.sftp_words(args)[0])
+    if batch is None:
+        source = written_into_pipe(stdin)
+        text, _, unknown = stdin_payload(source, folder, send_scan)
+        if source is not stdin:
+            text = text.replace("\\n", "\n")    # an `echo` or a `printf` wrote it: its `\n` ends a line
+    else:
+        text, _, unknown = local_payload(batch, folder, send_scan)
+    return [] if unknown else [found.group(1) for line in text.split("\n") if (found := SFTP_LOCAL.match(line))]
 
 
 def fed_files(stdin, previous) -> list[str]:
@@ -2475,7 +2524,10 @@ def _code_form_sends(words: list[str], stdin, script: tuple[str, str] | None, bo
         return out
     if tool in ("ssh", "scp", "sftp", "rsync") and depth < NESTED:
         assignments = line_assignments(command, destination_words.known_values(command)) if tool == "rsync" else []
-        for code in local_commands(tool, words[1:], assignments):
+        codes = local_commands(tool, words[1:], assignments)
+        if tool == "sftp":
+            codes += sftp_local_commands(words[1:], handed_on, folder, send_scan)
+        for code in codes:
             out += sends("Bash", {"command": code}, folder, send_scan, depth=depth + 1, from_code=from_code)
         return out
     if tool not in registry.names_with("code", sends_in_code=True) and not tool.startswith("python"):

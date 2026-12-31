@@ -2875,7 +2875,8 @@ session read (`scanners/destinations/send-scan.py`, which any other entry point 
   - `bash -p`, `bash --posix`, `bash -i`
   - a python's `subprocess`, or any other program that starts `ssh` with no bash between
   - a bash function of the line's own named `ssh`, `scp`, `sftp` or `rsync`, and a `BASH_ENV` the line sets
-  - the input of `ssh`, such as a text one `echo` pipes into another, at a machine no line names
+  - the input of `ssh`, such as a text one `echo` pipes into another, at a machine no line names (a secret key
+    written there is still looked for, as the line is judged)
 - **What a shell fills into code another shell runs** is a value there, never the name the line writes
   (`T=$(cat k); bash -c "ssh h 'echo $T'"`). The code a line hands on (the words of an `eval` or of a shell, what
   `echo` and `printf` print into a pipe or a file) is read once more with an unknown word in each such place
@@ -2886,8 +2887,9 @@ session read (`scanners/destinations/send-scan.py`, which any other entry point 
   functions at the line's head (above) judge what a bash among them sends as it runs; what those do not reach is
   listed there.
   A key written as who signs in at a machine (`-l`, `user@`, `-o User=`, a jump's), in the path a `scp` or `rsync`
-  lands at or in the destination of an `sftp` is looked for too, and only a key: neither is held to a word list. Not read: the login and path of a copy
-  taken from another machine (`scp <user>@h:<path> .`).
+  lands at or in the destination of an `sftp` is looked for too, and only a key: neither is held to a word list. So is
+  a key in what a single `echo` or `printf` writes into the pipe of an `ssh` or `nc`, as the line is judged. Not read:
+  the login and path of a copy taken from another machine (`scp <user>@h:<path> .`).
 - **Where a file is looked for**: a relative file name, in `curl` and in every command below, is looked for in
   every folder the command may stand in: the folder the line starts in, and the folder of each `cd` and
   `pushd` written before it (`_common/command_folder.py`). A `cd` in a subshell, a pipeline, the
@@ -2944,10 +2946,14 @@ session read (`scanners/destinations/send-scan.py`, which any other entry point 
   another host is refused, since what it sends is only known as it runs, and so is `sftp` with no `-b` to a host a
   line names. Otherwise what `sftp` is handed is judged as what goes: its commands (the file `-b` names, else standard
   input) and what `ssh` carries beside them; where the line does not tell them, the send gate judges them. A host that
-  is blocked for sending takes neither. Not read:
-  the files the commands upload (`put`), a `!` line of those commands (which `sftp` runs on this machine) as a command
-  of its own, the command of `-D` or `-S`, a `-b` file that is only there as the line runs (`<( … )`), and a jump
-  host of `sftp` (`-J`, `-o ProxyJump`) as a machine of its own.
+  is blocked for sending takes neither, nor does anything go by way of one: a blocked jump host (`-J`,
+  `-o ProxyJump`) of `sftp`, `scp` or an `rsync` over `ssh` stops the send. A machine written as an address
+  (`sftp://`, `ssh://`) is judged by its host. A `!` line of the commands, where the line tells them, and the command
+  of `-D` run on this machine and are read as command lines of their own (`-D` with no shell between, as `sftp`
+  starts it). Not read: the files the commands upload (`put`), the program `-S` names (`sftp` runs the whole value
+  as one program's name, so nothing written in it is sent; what that program does is not read), a `-b` file that is
+  only there as the line runs (`<( … )`), what a jump host is sent as words (only a key and whether it is blocked),
+  and a `!` line of commands the line does not tell (a pipe from another program).
   A folder on another machine joins an area with a `host:<host>:<path>` root
   on the area's line in `areas.txt` (`client host:build1:/srv/work/acme`; the
   area needs a folder on this machine too, which holds the text scanned). A
