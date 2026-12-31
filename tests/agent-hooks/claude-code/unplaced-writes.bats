@@ -100,6 +100,8 @@ passed() { [ "${status}" -eq 0 ] && [ -z "${output}" ]; }
         "N=\$(date +%s); python3 part.py \"\$N\"; ls ${H}/pub"
 }
 
+# `cd "$X"` with an empty X does not move the shell (bash 5.3 fails it: "cd: null directory"), so the write
+# after it stays in the folder of the call and passes.
 @test "unplaced writes: a place the line settles is judged where it lands" {
     pass_each \
         'D=sub; cp memo.md "$D/f"' \
