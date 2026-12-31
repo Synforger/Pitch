@@ -1,5 +1,10 @@
 """Running gitleaks over blocks of bytes: the one place of the guard that calls it.
 
+A block this gitleaks found nothing in, in this version of the guard, is not shown to it again, whoever asks
+(a commit, a push, a send, the look after a call): the results are kept by the block's hash
+(agent-hooks/claude-code/looked_files.py). Where a block holds the header of a private key, every block is shown
+and nothing is kept: the rule for a private key reads from one block into the next.
+
 Nothing the scanned repository or folder holds can turn a rule off: the config is the guard's own
 (gitleaks.toml beside this file), `gitleaks:allow` comments are ignored, and gitleaks runs in an empty
 folder that is also where it looks for a `.gitleaksignore`. The value of a hit is redacted by gitleaks
@@ -12,6 +17,7 @@ import json
 import os
 import shutil
 import subprocess
+import sys
 import tempfile
 from pathlib import Path
 from typing import NamedTuple
@@ -39,6 +45,7 @@ SHARES = 4
 TEST_SHARE_LINES = "GUARD_TEST_SHARE_LINES"      # read for the tests alone, and only lowers SHARE_LINES
 REDACTED = "REDACTED"      # what gitleaks puts where the value stood, in the text a rule matched
 DECODED = "decoded:"       # the tag of a hit in what gitleaks decoded: its text is not the lines of the block
+KEPT_AT_ONCE = 1_000      # blocks kept of one run: the push of a long history has thousands, each a file to write
 MISSING = "gitleaks is not installed, so nothing can be looked through for secret keys: brew install gitleaks"
 
 
@@ -61,6 +68,37 @@ def hits(blocks: list[bytes], files: list[str]) -> list[Hit]:
     program = shutil.which("gitleaks")
     if not program or not os.path.isabs(program):
         raise CannotScan(MISSING)
+    kept, keys = _kept_of(program, blocks)
+    asked = [at for at in range(len(blocks)) if kept is None or not kept.found_nothing(keys[at])]
+    if not asked:
+        return []
+    found = _shared(program, [blocks[at] for at in asked], [files[at] for at in asked])
+    found = [hit._replace(block=asked[hit.block]) for hit in found]
+    if kept is not None and not found:      # a hit placed on the wrong block would keep the right one as clean
+        kept.keep({keys[at]: None for at in asked[:KEPT_AT_ONCE]})
+    return found
+
+
+def _kept_of(program: str, blocks: list[bytes]) -> tuple[object, list[str]]:
+    """The results kept of blocks and the key of each block; (None, []) where none may be taken or kept."""
+    try:
+        for folder in ("agent-hooks/claude-code", "_common"):
+            if (place := str(Path(__file__).resolve().parents[3] / folder)) not in sys.path:
+                sys.path.append(place)
+        import looked_files
+        folder = looked_files.gate_folder()
+        if folder is None or any(map(looked_files.holds_private_key_header, blocks)):
+            return None, []
+        import hashlib
+        kept = looked_files.LookedFiles.of_key_blocks(program, folder)
+        # a block with its last line ended is the same input to gitleaks (_read)
+        return kept, [kept.key("", hashlib.sha256(block.removesuffix(b"\n")).hexdigest()) for block in blocks]
+    except Exception:  # noqa: BLE001 — a kept result only saves a run
+        return None, []
+
+
+def _shared(program: str, blocks: list[bytes], files: list[str]) -> list[Hit]:
+    """The keys in the blocks, read by as many gitleaks as their size asks for."""
     shares = _shares(blocks, files)
     if len(shares) == 1:
         return _read(program, blocks, 0)
