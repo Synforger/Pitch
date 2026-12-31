@@ -548,3 +548,54 @@ inline_makefiles() {
     bash_in "${PERSONAL}" "make -f ssh.mk push"
     denied "GIT_SSH_COMMAND" || { echo "not refused: ssh.mk"; return 1; }
 }
+
+@test "make: \$(MAKE), what define holds and a program a value only looks up are read" {
+    mkdir -p "${PERSONAL}/sub"
+    printf 'push:\n\tgit push origin main\n' > "${PERSONAL}/sub/Makefile"
+    printf 'go:\n\t$(MAKE) -C sub push\n' > "${PERSONAL}/builtin.mk"
+    printf 'define SEND\ngit push origin main\nendef\ngo:\n\t$(SEND)\n' > "${PERSONAL}/held.mk"
+    printf 'GIT := $(shell command -v git)\ngo:\n\t$(GIT) push origin main\n' > "${PERSONAL}/looked.mk"
+    local file
+    for file in builtin.mk held.mk looked.mk; do
+        bash_in "${PERSONAL}" "GUARD_X=1 make -f ${file} go"
+        denied "sends with" || { echo "not refused: ${file}"; return 1; }
+    done
+}
+
+@test "compose: the file COMPOSE_FILE names, a build of a service and a variable of its environment are read" {
+    mkdir -p "${PERSONAL}/held" "${PERSONAL}/listed" "${PERSONAL}/built" "${PERSONAL}/clean"
+    printf 'services:\n  a:\n    image: x\n    command: git push origin main\n' > "${PERSONAL}/other.yaml"
+    printf 'services:\n  a:\n    image: x\n    environment:\n      CMD: git push\n    command: sh -c "$$CMD"\n' \
+        > "${PERSONAL}/held/compose.yaml"
+    printf 'services:\n  a:\n    image: x\n    env_file: [env.list]\n    command: sh -c "$$CMD"\n' \
+        > "${PERSONAL}/listed/compose.yaml"
+    printf 'CMD=git push\n' > "${PERSONAL}/listed/env.list"
+    printf 'services:\n  a:\n    build: .\n' > "${PERSONAL}/built/compose.yaml"
+    cp "${PERSONAL}/built/compose.yaml" "${PERSONAL}/clean/compose.yaml"
+    printf 'FROM x\nRUN git push\n' > "${PERSONAL}/built/Dockerfile"
+    printf 'FROM x\nRUN echo hi\n' > "${PERSONAL}/clean/Dockerfile"
+    bash_in "${PERSONAL}" "COMPOSE_FILE=other.yaml docker compose up"
+    denied "git hooks do not reach" || { echo "not refused: COMPOSE_FILE"; return 1; }
+    local folder
+    for folder in held listed built; do
+        bash_in "${PERSONAL}/${folder}" "docker compose up"
+        denied "git hooks do not reach" || { echo "not refused: ${folder}"; return 1; }
+    done
+    bash_in "${PERSONAL}/built" "docker compose build"
+    denied "git hooks do not reach" || { echo "not refused: compose build"; return 1; }
+    bash_in "${PERSONAL}/clean" "docker compose build"
+    passed || { echo "refused: ${output}"; return 1; }
+}
+
+@test "build: what a pipe, or a heredoc, feeds a build of - is read" {
+    printf 'FROM x\nRUN git push\n' > "${PERSONAL}/d.txt"
+    printf 'FROM x\nRUN echo hi\n' > "${PERSONAL}/clean.txt"
+    local command
+    for command in "cat d.txt | docker build -" "printf 'FROM x\\nRUN git push\\n' | docker build -t x -" \
+                   $'docker build - <<EOF\nFROM x\nRUN git push\nEOF' $'docker build -t x - <<\'EOF\'\nFROM x\nRUN git push\nEOF'; do
+        bash_in "${PERSONAL}" "${command}"
+        denied "git hooks do not reach" || { echo "not refused: ${command}"; return 1; }
+    done
+    bash_in "${PERSONAL}" "cat clean.txt | docker build -"
+    passed || { echo "refused: ${output}"; return 1; }
+}

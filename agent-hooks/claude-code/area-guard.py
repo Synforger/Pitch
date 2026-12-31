@@ -8579,7 +8579,8 @@ def guards_reached(command: str, cwd: str) -> str | None:
     leads). The spelled and the led-to path are both held against the place. The switch and the hooks are
     read from the command line alone (at the depth where named_with_folders follows no file the line runs
     and no line inside it), as the spellings are. The marks are read from the files of code the line runs
-    too: with a mark gone, no line holds what the session read back from a way out. The guard's own
+    too: with a mark gone, no line holds what the session read back from a way out; a file handed the folder
+    of marks in its words is read with them in place (script_argument_orders). The guard's own
     deployed programs keep their state there as their work, and are not read."""
     written, removed, _ = named_with_folders(command, cwd, NESTED)
     folders = {*(Path(os.path.abspath(p)) for p in (STATE, guard_places.word_tables_folder())),
@@ -8587,7 +8588,9 @@ def guards_reached(command: str, cwd: str) -> str | None:
     switches = {Path(os.path.abspath(OFF)), real(OFF)}
     hooks = {real(Path.home() / ".git-hooks"), real(Path.home() / ".git-hooks" / "agent-hooks")}
     of_files = named_with_folders(command, cwd, deployed_code=False)
-    for path in [*written, *removed, *of_files[0], *of_files[1]]:
+    by_words = script_argument_orders(command, cwd, None, deployed_code=False, plain_guesses=False,
+                                      refuses=lambda path: any(holds(folder, path) for folder in folders))[0]
+    for path in [*written, *removed, *of_files[0], *of_files[1], *by_words]:
         if any(holds(folder, path) for folder in folders):
             return MARKS_REWRITE
     for path in written:
@@ -9194,14 +9197,18 @@ def spells_send(line: str, depth: int = 0) -> bool:
 
 def fed_to(line: str, words: tuple[str, ...]) -> tuple[list[str], list[str]]:
     """(the texts, the files) the line feeds the standard input of the call `words`: the heredocs of its program, its
-    here-string and the file `<` names."""
+    here-string, the file `<` names, and what a `cat`, `echo` or `printf` piped into it writes (fed_files)."""
     bare, bodies = split_heredocs(line)
     texts = [body for program, body in bodies if program == os.path.basename(words[0])]
     files: list[str] = []
-    for step, redirects, here_string, _ in read_steps(bare, written=line):
-        if tuple(program_words(step)[0]) == words:
-            texts += [here_string] if here_string else []
-            files += [target for operator, target in redirects if operator == "<"]
+    previous = None
+    for step in read_steps(bare, written=line):
+        if tuple(program_words(step[0])[0]) == words:
+            texts += [step[2]] if step[2] else []
+            files += fed_files(step[1], previous)
+            if previous is not None and previous[3] in ("|", "|&"):
+                texts.append("\n".join(shell_assignments.printed_lines(previous[0])))
+        previous = step
     return texts, files
 
 
@@ -9221,7 +9228,8 @@ def container_send(words: tuple[str, ...], here: str, line: str) -> bool:
                 return True
         elif found.words and spells_send(shlex.join(found.words)):
             return True
-    if any(spells_send(text) for text in compose_files.command_lines(words, here, line)):
+    if any(spells_send(text) for text in compose_files.command_lines(words, here, line)) \
+            or any(spells_call(text, leaves_the_image) for text in compose_files.built(words, here, line)):
         return True
     if not container_commands.build_call(words):
         return False
