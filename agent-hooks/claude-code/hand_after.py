@@ -223,6 +223,18 @@ def _broad_folders(cwd: str | None, command: object) -> list[tuple[Path, bool]]:
     return list(kept.items())
 
 
+def _is_too_wide(folder: Path) -> bool:
+    """Whether a folder that is no repository holds the things of everyone rather than of one work, so that only the
+    files right in it are read: home and what is above it, the root of the platform, and a folder of one job right
+    below that root (`agents`, `tools`, `state`), where every session and every service writes at any moment."""
+    if holds(folder, Path.home()):
+        return True
+    if (named := guard_places.platform_root()) is None:
+        return False
+    root = resolved(named)
+    return holds(folder, root) or folder.parent == root
+
+
 def _tops() -> set[Path]:
     """The real paths of the root of the machine and of the folders right below it: `/tmp` of macOS is `/private/tmp`,
     and `/lib` of a Linux may be `/usr/lib`."""
@@ -309,8 +321,8 @@ def _standing(session: str, cwd: str | None, command: str | None,
     walked: list[tuple[Path, bool]] = []      # (folder, whether what is below it too)
     for folder, narrow in folders:
         if (top := _repository(folder)) is None:
-            # as the look walks it: home and what is above it are too wide, only the files in them
-            walked.append((folder, not holds(folder, Path.home())))
+            # as the look walks it
+            walked.append((folder, not _is_too_wide(folder)))
         else:
             within = folder if narrow else top
             if any(top == other and holds(done, within) for other, done in listed):
@@ -509,8 +521,7 @@ class _Look:
         if (top := _repository(folder)) is not None:
             self._from_git(top, top if whole else folder, deadline)
         else:
-            # home and what is above it are too wide to walk: only the files in them
-            self._walk(folder, deep=not holds(folder, Path.home()), deadline=deadline)
+            self._walk(folder, deep=not _is_too_wide(folder), deadline=deadline)
 
     def _broad(self) -> list[tuple[Path, bool]]:
         """The folders read whatever the command said (`_broad_folders`)."""

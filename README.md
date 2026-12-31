@@ -3357,7 +3357,9 @@ the files stay where they are.
 Where it looks: the places the entry guard let the call write (`hand_after.expect`), the repository the
 command stands in and one it `cd`s to or names with `git -C`, and the session's work folder. In a
 repository that is what git does not hold as it is: changed, new, or committed during the window and at no
-remote. So the look does not rest on the guard having read the command right.
+remote. So the look does not rest on the guard having read the command right. A folder that is no repository is
+read with all below it, but for home, what is above it, the root of the platform and the folders right below that
+root: everyone writes below those, so only the files right in them are read, besides the places the guard named.
 
 Before the call, `hand_after.expect` keeps the names of the files that stand where that look will read: in a
 repository those git does not call clean (untracked and added ones among them), in a folder that is no

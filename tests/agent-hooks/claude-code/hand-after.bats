@@ -341,6 +341,33 @@ PY
     told_of "${PUBLIC}/b.txt" names
 }
 
+@test "hand-after: a call at the root of the platform or right below it is not held to what lies deeper, but where it was let write" {
+    key_scan_stand_in
+    local root="${H}/platform" folder
+    export AGENT_PLATFORM_ROOT="${root}"
+    mkdir -p "${root}/state/tool/logs" "${root}/tools/one"
+    for folder in "${root}" "${root}/state"; do
+        SESSION="s-${folder##*/}"
+        began
+        printf 'key=%s\n' "FAKE""KEY-1" > "${root}/state/tool/logs/service.log"
+        printf 'key=%s\n' "FAKE""KEY-2" > "${folder}/here.txt"
+        printf 'key=%s\n' "FAKE""KEY-3" > "${root}/tools/one/named.txt"
+        expects "toolu_${folder##*/}" "[[\"${root}/tools/one/named.txt\", false]]" "" "${folder}"
+        after "toolu_${folder##*/}" Bash "${folder}"
+        reported
+        told_of "${folder}/here.txt" secret:1
+        told_of "${root}/tools/one/named.txt" secret:1
+        [[ "${output}" != *"service.log"* ]] || { echo "${folder}: ${output}"; false; }
+    done
+    # a folder further down is read with all below it
+    began
+    printf 'key=%s\n' "FAKE""KEY-4" > "${root}/state/tool/logs/service.log"
+    SESSION=s-deep
+    after toolu_deep Bash "${root}/state/tool"
+    reported
+    told_of "${root}/state/tool/logs/service.log" secret:1
+}
+
 @test "hand-after: a write where it belongs says nothing and lists nothing" {
     export GUARD_WORK_FOLDER="${ACME}"
     read_in "${ACME}/received/notes.md"
