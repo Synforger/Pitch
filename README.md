@@ -1285,9 +1285,9 @@ step earlier, before each tool call, from the same `areas.txt`:
   `$d` / `${d}` (`read d`, `((d++))`), runs code the words do not show (`eval`, a function the line defines) or
   leaves a round early (`opened_loops.py`). What a command names to read, and what
   it walks, is judged with the values the line holds written out too (`d=a; cat "$d/../x"`, the name `read` takes
-  from an `echo`, an element of an array). A value set ahead of `.`, `source` or `eval` is still that value
-  after it: what they set is not read. A path that Python code composes (`Path(d) / ".."`) is read only where
-  the code walks it. A folder that
+  from an `echo`, an element of an array, what `xargs` takes from an `echo`). A value set ahead of `.`, `source`
+  or `eval` is still that value after it: what they set is not read. A path that Python code composes
+  (`Path(d) / ".."`) is read only where the code walks it. A folder that
   `grep --exclude-dir` keeps out of the walk is not read, and the word `--exclude-dir`,
   `--exclude` or `--include` takes is no folder or pattern of the call, in a word of its own
   as after `=`.

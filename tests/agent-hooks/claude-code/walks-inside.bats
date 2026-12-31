@@ -203,6 +203,16 @@ cat \$x" "local x=${pick}; python3 run.py \$x" "x=${pick}; ./echo \$x" "x=${pick
         "echo base | while read d; do cat \"\$d/../note.md\"; done"
 }
 
+@test "walks inside: the words xargs puts in a place of its own are read as typed" {
+    beside_an_area
+    printf 'x\n' > "${H}/data/plain/note.md"
+    local from_here="${H}/data/plain"
+    from "${from_here}" denied "echo base | xargs -I@ cat @/../../held/memo.md" \
+        "echo base | xargs -I {} cat {}/../../held/memo.md" \
+        "echo base | xargs -I@ grep -r x @/../../held"
+    from "${from_here}" passed "echo base | xargs -I@ cat @/../note.md"
+}
+
 @test "walks inside: a value the line holds is kept past a source and an eval" {
     beside_an_area
     printf 'x\n' > "${H}/data/plain/note.md"

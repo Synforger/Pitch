@@ -409,6 +409,16 @@ marks_case() {
     done
 }
 
+@test "area-guard: ... nor one the line names to the program through a loop or a read" {
+    local M="${AREA_GUARD_STATE}" c
+    printf 'import os\nos.remove("%s/s1.json")\n' "${M}" > "${H}/removes.py"
+    for c in "for s in removes.py; do python3 \"\$s\"; done" "for s in none.py removes.py; do python3 \$s; done" \
+             "echo removes.py | while read s; do python3 \"\$s\"; done"; do
+        bash_in "${H}" "${c}"
+        { denied && [[ "${output}" == *"marks"* ]]; } || { echo "passed: ${c}: ${output}"; return 1; }
+    done
+}
+
 @test "area-guard: ... and a file of code that only reads or names them runs" {
     local M="${AREA_GUARD_STATE}" c
     printf 'print(open("%s/s1.json").read())\n' "${M}" > "${H}/reads.py"

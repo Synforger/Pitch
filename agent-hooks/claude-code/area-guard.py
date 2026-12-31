@@ -1952,8 +1952,9 @@ def said(command: str, cwd: str, depth: int = 0) -> Iterator[Said]:
                                       for entry in registry.entries(tool, "reads"))
         moved = {first + place: folder for place, folder in packed_from(tool, rest[1:], here, line)}
         stands = standing.of_call(words)
-        # the words that use a value the line holds, once more as what they stand for
-        for shown in held.variants(words, keep=list(handed_at)):
+        # the words that use a value the line holds, and those `xargs` reads, once more as what they stand for
+        for shown in [*held.variants(words, keep=list(handed_at)),
+                      *held.xargs_calls(index, words[:len(words) - len(rest)], rest)]:
             yield from (Said(each, stood, WORD) for word in shown if word not in words
                         for stood in stands for each in with_braces(word))
         for at, word in enumerate(words):
@@ -3481,11 +3482,15 @@ def _names_read(command: str, cwd: str, depth: int, *, deployed_code: bool, dist
         held.begin(index)
         rest = program_words(words)[0]
         texts = [*words, *(target for _, target in redirects)]
+        own = False         # an assignment or a move, which `one` has taken in itself
         for _ in held.each_value(texts):    # once, and again for each other value a name it uses may hold
             written.extend((filled(target), standing.here) for operator, target in redirects if ">" in operator)
             if one(words, stdin, fed_files(redirects, commands[index - 1] if index else None),
                    echoed(commands[index - 1]) if index else [], index):
+                own = True
                 break
+        if not own:
+            held.read(index)        # the variable of a `for`, the names `read` takes
         if rest:
             held.called(index, rest[0])
         for operator, _ in redirects:
