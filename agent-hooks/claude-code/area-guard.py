@@ -59,7 +59,8 @@ such a command: the machine's hooks cover the repository again.
 What the guard judges from is kept the same way: the agent writes nothing in the guard's settings
 folder (`$GUARD_CONFIG_DIR`: where the areas are, what is public, what is fine to send, where a
 destination sits, what counts as an order), nor removes it, nor writes a session's transcript
-(`~/.claude*/projects/**/*.jsonl`), through Edit / Write or the shell. Reading the settings, and
+(`~/.claude*/projects/**/*.jsonl`) or the history of what was typed to Claude Code
+(`~/.claude*/history.jsonl`), through Edit / Write or the shell. Reading the settings, and
 copying them out, pass. The operator may hand some of the settings to the agent
 (`agent-writes.txt`, one name per line, `*` for all): a session that has read inside no area,
 counting the call itself, writes those.
@@ -3740,6 +3741,7 @@ OPENINGS_NAME = "openings.txt"
 ADDS_ONLY = "an agent only adds openings to it, with an Edit or a Write"
 TRANSCRIPT_WHY = "an order for a send is judged from it"
 COPIES_WHY = "a record that is lost is put back from it"
+HISTORY_WHY = "Claude Code alone writes it, and what changes in it is not looked at after a call"
 OPENED_WHY = "a change of its mode counts, since a hook that may not run, or a mark that cannot be read, is as one removed"
 UNREAD_LIST_WHY = ("the call takes away each file it packs and the list that names them cannot be read (the standard input, "
                    "a name the line does not spell, a file that is not there yet, or one with an option in it), so the "
@@ -3997,6 +3999,8 @@ def kept(path: Path, transcript: str | None, marks: set[str] | None = None) -> t
         return "the table of the tabs' conversations", TRANSCRIPT_WHY
     if records.in_copies(path, {Path.home(), real(Path.home())}):
         return "a copy of the conversation records", COPIES_WHY
+    if records.is_input_history(path, {Path.home(), real(Path.home())}):
+        return "the history of what was typed to Claude Code", HISTORY_WHY
     # Last: an agent adds include lines itself, so one only ever holds a file that nothing else holds.
     if only_takes_openings(path):
         return f"a file openings.txt includes ({path.name})", f"{SETTINGS_WHY}, and {ADDS_ONLY}"
