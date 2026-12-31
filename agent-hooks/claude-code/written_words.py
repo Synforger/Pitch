@@ -44,8 +44,14 @@ PLAIN_SED_COMMAND = re.compile(
     rf"\s*(?:{_ADDRESS}(?:\s*,\s*\+?{_ADDRESS})?)?\s*!?\s*"
     r"(?:[pdq=]|s([^\\\n\w\s])(?:\\.|(?!\1)[^\\\n])*\1(?:\\.|(?!\1)[^\\\n])*\1[gpiIm0-9]*)")
 SED_SEPARATOR = re.compile(r"\s*(?:[;\n][\s;]*|$)")
-#: The file a `w` or `W` command of a `sed` script, or the `w` flag of a substitution, names.
-SED_WRITES = re.compile(r"(?<![A-Za-z_])[gpiImM0-9]*[wW](?:[ \t]+|(?=[/~.]))([^\s;}]+)")
+#: What stands before a command of a `sed` script: separators, braces, and the addresses with their `!`.
+SED_BEFORE = re.compile(rf"(?:[\s;{{}},!]|{_ADDRESS}|\\(?P<mark>.)(?:\\.|(?!(?P=mark)).)*(?P=mark)I?|[+~]\d+)*")
+#: One command of a `sed` script, with the file it writes (`w`, `W`, the `w` flag of a substitution). A text
+#: (`a`, `i`, `c`), a file read (`r`), a command run (`e`) and a comment go to the end of their line.
+SED_COMMAND = re.compile(
+    r"[sy](?P<d>[^\\\n])(?:\\[\s\S]|(?!(?P=d))[^\\\n])*(?P=d)(?:\\[\s\S]|(?!(?P=d))[^\\\n])*(?P=d)"
+    r"[gpiImMe0-9]*(?:[ \t]*w[ \t]*(?P<flagged>[^\n]+))?"
+    r"|[wW][ \t]*(?P<written>[^\n]+)|[aicrRe#](?:\\[\s\S]|[^\\\n])*|[:btT][^;\n]*|[\s\S]")
 #: `-i` of `sed` run together with other flags (`-ni`).
 BUNDLED_IN_PLACE = re.compile(r"-[nErsz]+[iI]")
 #: The options of `sed` that neither give a script nor name a file of one.
@@ -99,11 +105,17 @@ def plain_sed(args: Sequence[str]) -> bool:
 
 
 def sed_written(args: Sequence[str]) -> list[str]:
-    """The files the scripts of a `sed` call write by themselves (SED_WRITES), as the scripts spell them. A script
+    """The files the scripts of a `sed` call write by themselves (SED_COMMAND), as the scripts spell them. A script
     in a file (`-f`) is not read."""
     if any(word.startswith(("-f", "--file")) for word in args):
         return []
-    return [name for script in sed_scripts(args)[0] if not _plain_script(script) for name in SED_WRITES.findall(script)]
+    names: list[str] = []
+    for script in sed_scripts(args)[0]:
+        at = 0
+        while (found := SED_COMMAND.match(script, SED_BEFORE.match(script, at).end())):
+            at = found.end()
+            names += [name for name in (found["flagged"], found["written"]) if name]
+    return names
 
 
 def _cannot_write_its_folder(command: Command, system: frozenset[str]) -> bool:

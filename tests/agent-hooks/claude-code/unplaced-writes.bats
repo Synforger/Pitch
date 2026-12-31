@@ -142,6 +142,7 @@ passed() { [ "${status}" -eq 0 ] && [ -z "${output}" ]; }
         "sed 'w ${OTHER}/f' memo.md" \
         "sed -n 's/a/b/w ${OTHER}/f' memo.md" \
         "awk '{print > \"${OTHER}/f\"}' memo.md" \
+        "awk '{print (\$1 > \"a\"), \$2 > \"${OTHER}/f\"}' memo.md" \
         "python3 -c 'import subprocess; subprocess.run([\"bash\", \"-c\", \"sed \\\"\$1\\\" memo.md\", \"_\", \"w ${OTHER}/f\"])'" \
         "python3 -c 'import subprocess; subprocess.run([\"bash\", \"-c\", \"awk \\\"\$1\\\" memo.md\", \"_\", \"{print > \\\"${OTHER}/f\\\"}\"])'"
     pass_each \
@@ -151,4 +152,11 @@ passed() { [ "${status}" -eq 0 ] && [ -z "${output}" ]; }
         "awk '{print > \"sub/f\"}' memo.md" \
         'N=1; sed -n "${N}p" memo.md' \
         "python3 -c 'import subprocess; subprocess.run([\"bash\", \"-c\", \"sed \\\"\$1\\\" memo.md\", \"_\", \"p\"])'"
+    # from a folder the session may not write, a comparison or the text of a pattern is no file written
+    CWD="${OTHER}" pass_each \
+        "awk '\$1 > \"2026-12-01\" {print \$2}' ${OWN}/memo.md" \
+        "awk '{ if (\$3 > \"m\") n++ } END {print n}' ${OWN}/memo.md" \
+        "awk '{print (\$1 > \"a\"), \$2}' ${OWN}/memo.md" \
+        "sed -E '/\\w \\w+/{s/a/b/;d}' ${OWN}/memo.md" \
+        "sed '/how to w it/{p;q}' ${OWN}/memo.md"
 }

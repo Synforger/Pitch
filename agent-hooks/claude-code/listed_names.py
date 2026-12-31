@@ -32,8 +32,8 @@ SINKS: dict[str, tuple[frozenset[str], tuple[str, ...]]] = {
 }
 AWKS = frozenset({"awk", "gawk", "mawk", "nawk"})
 AWK_VALUED = frozenset({"-F", "-v"})
-#: The file an `awk` program writes by name: a string after `>` or `>>`.
-AWK_WRITES = re.compile(r'>>?\s*"((?:[^"\\\n]|\\.)*)"')
+#: A string, a comment or a regular expression of an `awk` program: their marks are no statement's.
+AWK_LITERAL = re.compile(r'"(?P<string>(?:\\.|[^"\\\n])*)"|#[^\n]*|(?:(?<=[~(,{};!&|\n])|^)[ \t]*/(?:\\.|[^/\\\n])*/')
 #: What an `awk` program holds to run a command, open a file or write to one (`ARGV` and `ARGC` set the files it
 #: reads: any word of them tips it over, even a read).
 AWK_REACHES_OUT = re.compile(r"system|getline|close\s*\(|ENVIRON|ARGV|ARGC|@(?:include|load)|[>|]")
@@ -144,7 +144,28 @@ def _awk_passes(args: list[str]) -> bool:
 
 
 def awk_written(args: list[str]) -> list[str]:
-    """The files an `awk` program writes by name (AWK_WRITES). A program in a file (`-f`) is not read."""
+    """The files an `awk` program writes by a name it spells: the string after a `>` or `>>` that stands outside
+    every `( )` of a `print` or `printf` statement. Anywhere else `>` compares. A program in a file (`-f`) is not
+    read."""
     if any(word.startswith(("-f", "--file")) for word in args):
         return []
-    return [name for program in _awk_words(args)[0][:1] for name in AWK_WRITES.findall(program)]
+    strings: list[str] = []
+
+    def folded(found: re.Match) -> str:
+        if found["string"] is None:
+            return " "
+        strings.append(found["string"])
+        return f"\0{len(strings) - 1}\0"
+
+    names = []
+    for program in _awk_words(args)[0][:1]:
+        for statement in re.split(r"[;{}\n]", AWK_LITERAL.sub(folded, program.replace("\\\n", " "))):
+            printing = re.search(r"\bprintf?\b", statement)
+            depth = 0
+            for at in range(printing.end() if printing else len(statement), len(statement)):
+                depth += {"(": 1, ")": -1}.get(statement[at], 0)
+                if statement[at] == ">" and depth == 0:
+                    if target := re.match(r">>?[ \t(]*\0(\d+)\0", statement[at:]):
+                        names.append(strings[int(target[1])])
+                    break
+    return names
