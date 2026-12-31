@@ -36,7 +36,7 @@ purpose, and a gap is counted against it (see *Scan guarantee*).
 | secret keys, every way out | `scanners/secrets/secret-scan.py` | a key in what is committed, pushed, sent, handed on or written to another session stops it, wherever it goes (*Secret keys*) |
 | push (refs) | `pre-push` | branch/tag names scanned; direct pushes to main/develop refused (initial branch-creating push exempt; `GUARD_ALLOW_PROTECTED_PUSH=1` overrides once) |
 | PR | `scripts/pr-create.sh` | PR title/body scanned before `gh pr create` |
-| any `gh` send | `gh-shim/gh-guard.sh` (PATH shim) | argument vector, body/notes/template files and stdin payloads scanned before the CLI runs; read-only subcommands pass through |
+| any `gh` send | `gh-shim/gh-guard.sh` (PATH shim) | argument vector, body/notes/template files, release assets and stdin payloads scanned before the CLI runs; read-only subcommands pass through |
 | AI agent tool call | `agent-hooks/claude-code/area-guard.py` (Claude Code PreToolUse hook) | a session that names the folder it works in reads only inside the areas that hold it; a session that read inside a private area cannot write a repository outside it, nor commit, push or send through `gh` there; no session can switch the guards off or around, start a Claude Code session of its own, or write Claude Code's settings |
 | AI agent send (tool, network) | `agent-hooks/claude-code/outgoing.py` (called by the same hook) finds the send, `scanners/destinations/send-scan.py` judges it | what a tool sends to a service (MCP tools, Artifact) or a `curl` / `wget` sends with a body is scanned like a push, against the areas its declared destination is outside of; a destination can be blocked for sending outright |
 | AI agent message to another session | `agent-hooks/claude-code/peers.py` (called by the same hook, and by a client that relays messages) | a message is judged by where the receiving session has read: text of an area it has not read inside is refused, words of the sender's own pass, in every direction |
@@ -4105,14 +4105,22 @@ contract:
   scanned before `gh pr create` runs.
 - **Nothing the `gh` CLI sends leaves unscanned** while the PATH shim is
   installed: the argument vector, any file passed as a body, notes,
-  template or request payload, and a payload piped in on stdin are all
-  scanned first. Read-only subcommands (`view`, `list`, `status`, a plain
+  template or request payload, the assets of `gh release create|upload`
+  and a payload piped in on stdin are all scanned first. An asset is read
+  by its name and by its text: a text file whole, an Office document, a
+  PDF and a zip as a file `curl` uploads is read, the files a pattern finds
+  where `gh` expands the pattern itself, and the file before a
+  `#<label>`. Not read: what a program, a disk image, a `.tar.gz` or
+  another file with no text holds, and what of a zip is past the limits of
+  *Private documents* -- the asset goes, its name scanned, and the call
+  prints one `not read` line. An asset that is not a regular file (a pipe)
+  is refused. Read-only subcommands (`view`, `list`, `status`, a plain
   `GET` through `api`, …) pass through untouched, because those
   legitimately name accounts and repositories. An unrecognised subcommand
   is scanned rather than assumed harmless, and an unresolvable scanner
   refuses the command. The word list is the one of the repository the call
   sends to (see *Word list*), not of the folder it is typed in. Pinned in
-  `tests/gh-shim/gh-guard.bats`.
+  `tests/gh-shim/gh-guard.bats` and `tests/gh-shim/release-assets.bats`.
 - **A Claude Code session with the agent entry guard registered** does not
   write a repository outside the areas it read, and does not commit, push or
   send through `gh` outside them; with or without areas, it does not run a

@@ -149,6 +149,7 @@ agent-hooks/claude-code/hand_writes.py      | tests/agent-hooks/claude-code/hand
 # --- the gh command guard ---
 gh-shim/gh-guard.sh                         | tests/gh-shim/gh-guard.bats                                 | A gh call that carries text (arguments, a body file, stdin, an api payload, a gist) is scanned before it runs and refused when flagged; a call that only reads passes.
 gh-shim/gh-guard.sh                         | tests/gh-shim/secret-bodies.bats                            | A secret key in the text of a pull request or in what else gh sends refuses it; a secret set into a repository's secret store goes through.
+gh-shim/_internal/release_assets.py         | tests/gh-shim/release-assets.bats                           | The files `gh release create` and `gh release upload` send are scanned as the rest of the call is, by their names and their text; one with no text goes, its name scanned and the call saying it was not read.
 
 # --- the git hooks ---
 git-hooks/_internal/dispatcher-common.sh    | tests/git-hooks/_internal/dispatcher-common.bats            | The dispatchers' shared helpers tell a repository's kind from its remote, which branches are protected, and which identities a commit may carry.
