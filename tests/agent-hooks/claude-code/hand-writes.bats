@@ -322,6 +322,42 @@ reads_all() {
     each passed s1 "rm ${A}/plain/old.txt" "bash drop.sh ${A}/plain/old.txt"
 }
 
+# shared_name <last lines> — a program with two functions that name a parameter `words`: `run` hands a file of the
+# repository to another program, and `main` takes away what its own `words` lead to. The last lines call `main`.
+shared_name() {
+    printf '%s\n' 'import os, subprocess, sys' 'from pathlib import Path' \
+        "SAMPLE = '${REPO}/old.txt'" 'def run(*words):' \
+        '    return subprocess.run(["deck", *words])' 'def main(words):' '    folder = Path(words[0]).resolve()' \
+        '    run("init", "--sample", SAMPLE)' '    for copy in folder.glob("n-*.txt"):' '        copy.unlink()' \
+        "$1" > "${SCRATCH}/check.py"
+}
+
+@test "hand writes: a file one function is handed is not taken away by another whose parameter has the same name" {
+    shared_name 'main(sys.argv[1:])'
+    mode tell
+    reads s1 "${A}/memo.md"
+    each passed s1 "python3 check.py ${A}/plain"
+    shared_name $'class Kept:\n    def text(self, words):\n        return open(words).read()\nmain(sys.argv[1:])'
+    each passed s1 "python3 check.py ${A}/plain"
+}
+
+@test "hand writes: ... and is where that function is handed it, or may be by a call that is not followed" {
+    local end wrong=()
+    mode tell
+    reads s1 "${A}/memo.md"
+    for end in 'main([SAMPLE])' 'main(words=[SAMPLE])' 'main(*[[SAMPLE]])' 'main(**{"words": [SAMPLE]})' \
+        'list(map(main, [[SAMPLE]]))' 'again = main; again([SAMPLE])' 'sys.modules["__main__"].main([SAMPLE])' \
+        'getattr(sys.modules["__main__"], "main")([SAMPLE])' 'globals()["main"]([SAMPLE])' \
+        $'def grow(words):\n    words.append(SAMPLE)\nkept = []\ngrow(kept)\nmain(kept)' \
+        $'def last(words=(SAMPLE,)):\n    os.unlink(words[0])\nlast()' \
+        $'def last(words):\n    (lambda words: os.unlink(words))(SAMPLE)\nlast("x")'; do
+        shared_name "${end}"
+        shell s1 "python3 check.py ${A}/plain"
+        denied || wrong+=("${end}")
+    done
+    [ "${#wrong[@]}" -eq 0 ] || { printf 'passed: %s\n' "${wrong[@]}"; return 1; }
+}
+
 @test "hand writes: tell stops another language's code that names another boundary, which may take it away" {
     printf "require('fs').unlinkSync('%s/memo.md')\n" "${B}" > "${SCRATCH}/drop.js"
     printf "require('fs').unlinkSync(process.argv[2])\n" > "${SCRATCH}/told.js"

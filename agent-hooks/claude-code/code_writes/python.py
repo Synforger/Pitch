@@ -1118,18 +1118,43 @@ class _Reader:
 
     def _values_at(self, node: ast.AST, key: str) -> list[ast.AST] | None:
         """The values the name `key`, read at `node`, may hold: in a function that alone holds it, those given
-        there, as Python finds the name; elsewhere every value the code gives a name of that spelling."""
+        there, as Python finds the name; for a parameter whose every call is in sight, those _values_handed gives;
+        elsewhere every value the code gives a name of that spelling."""
         values = self._values.get(key)
         if values is None or len(values) < 2 or (function := self._function_at(node)) is None:
             return values
         if (names := self._own_names.get(id(function))) is None:
             names = self._own_names[id(function)] = _held_alone(function)
         if key not in names:
-            return values
+            return self._values_handed(function, key) or values
         if (own := self._own_values.get((id(function), key))) is None:
             own = self._own_values[id(function), key] = [
                 value for target, value in self._assigned.get(key, ()) if self._function_at(target) is function]
         return own or values
+
+    def _values_handed(self, function: ast.FunctionDef | ast.AsyncFunctionDef, name: str) -> list[ast.AST]:
+        """The values of the parameter `name` of `function`: what its calls hand it, and every value the code gives a
+        name of that spelling other than by a call (an `append` in another function may be to the list handed here).
+        What is left out is what calls hand to a parameter of that name of another function. None at all where
+        `name` is no parameter of it, a lambda in it takes the same name, or a call of it may be out of sight: a
+        default, or a function reached by its spelling (`globals()`, an attribute or a string of its name)."""
+        if (own := self._own_values.get((id(function), name))) is None:
+            takers = [function, *(each for each in ast.walk(function) if isinstance(each, ast.Lambda))]
+            taking = [each for each in takers if any(isinstance(arg, ast.arg) and arg.arg == name
+                                                     for arg in ast.walk(each.args))]
+            handed = None
+            if taking == [function] and not self._reaches_names and not self._takes_all_names \
+                    and function.name not in self._spelled:
+                handed = self._handed_values.handed_to(function, name)
+            own = self._own_values[id(function), name] = \
+                [] if handed is None else [*handed, *(value for _, value in self._assigned.get(name, ()))]
+        return own
+
+    @functools.cached_property
+    def _spelled(self) -> set[str]:
+        """The attributes the code names and the strings it holds: either may reach a function of the code."""
+        return {node.attr if isinstance(node, ast.Attribute) else node.value for node in self._nodes
+                if isinstance(node, ast.Attribute) or isinstance(node, ast.Constant) and isinstance(node.value, str)}
 
     def _key(self, node: ast.AST) -> str | None:
         """`name` or `name.attr...` for a name and the attributes read off it, else None."""
