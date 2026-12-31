@@ -3386,7 +3386,7 @@ def _names_read(command: str, cwd: str, depth: int, *, deployed_code: bool, dist
         if piped and any(os.path.basename(word) == "xargs" for word in leading[:len(leading) - len(words)]):
             words = [*words, *piped]        # xargs adds the words it reads to the command
         for code in lines:
-            for here in folders([code]):
+            for here in dict.fromkeys((standing.here, plain.here)):     # it may move back itself (`trap 'cd -; …' EXIT`)
                 run("bash", code, here)
         for inner in nested:
             one(inner, None, [], at=at)

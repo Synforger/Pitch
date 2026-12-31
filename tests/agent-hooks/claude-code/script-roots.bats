@@ -213,6 +213,7 @@ program() { local name="$1"; shift; script "${name}" "$@"; printf 'bash %s' "${D
         "${MADE}; f() { cd \"\$1\"; }; false && f \"\$T\"; rm -rf *; cd \"\$T\"" \
         "${MADE}; for d in ; do cd \"\$T\"; done; rm -rf *" \
         "${MADE}; cd \"\$T\"; cd -; rm -rf *" \
+        "${MADE}; cd \"\$T\"; trap 'cd -; rm -rf *' EXIT" "${MADE}; cd \"\$T\"; trap 'popd; rm -rf *' EXIT" \
         "${MADE}; (cd \"\$T\"); rm -rf *"
 }
 
