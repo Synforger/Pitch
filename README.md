@@ -1705,7 +1705,8 @@ step earlier, before each tool call, from the same `areas.txt`:
   follows its `)` belongs to the same call (`git -C $(pwd) push`, `X=$(pwd)/x git push`). A line
   where a command goes on past one is read a second time with the substitution kept in its word
   (`substitution_words.py`), beside the reading that cuts at its brackets, so that either one may
-  refuse it.
+  refuse it. A `"` inside the substitution of a quoted string (`git commit -m "$(echo "a; b")" -n`,
+  `F="$(grep -lE "a|b" *.py)"`) opens a string of its own, so the outer one stays one word.
 - A commit or a push under a `HOME` or `XDG_CONFIG_HOME` the command moves (`HOME=… git push`,
   `export HOME=…`, `unset HOME`, `env -i`, `env -u HOME`, the same before a shell or a script that
   commits or pushes) is refused as a switch of the guards, unless it runs in a folder the command

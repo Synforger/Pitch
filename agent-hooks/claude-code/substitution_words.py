@@ -3,9 +3,13 @@ a line with shlex (outgoing.shell_words, area-guard.py's line_tokens, children/r
 
 shlex ends a word at the `(` of `$(…)` and at its `)`: in `git -C $(pwd) push` and `X=$(pwd)/x git push`
 the words after the `)` were read as a command of their own, and the call they belong to was not seen. A
-line of that kind is handed over twice: first as written, not a character of it changed, so that whatever
-that reading stops is still stopped (`env $(cat .env) git push` is seen by it alone), and after it, in a
+line of that kind is handed over twice: first as written, cut where shlex cuts it, so that whatever that
+reading stops is still stopped (`env $(cat .env) git push` is seen by it alone), and after it, in a
 subshell, with each such substitution quoted. What a substitution runs is read from the first.
+
+shlex also ends a quoted string at the first `"` inside a substitution of it: in `X="$(grep "a|b" f)"` the
+`|` was read as a pipe, and in `git commit -m "$(echo "a; b")" -n` the `-n` as a word of another command.
+Those quotes are escaped before shlex reads the line, so the string stays one word, as it does with `'` there.
 
 A heredoc body bash expands is text but for the substitutions in it, which substituted_commands gives."""
 
@@ -21,6 +25,8 @@ from shell_commands import _backticks, _closing, _double
 SPLITS = re.compile(r"[\s;&|()<>]")
 #: The command goes on past this place: what stands next, blanks aside, ends no command.
 GOES_ON = re.compile(r"[ \t]*[^ \t;&|)]")
+#: A `"` no backslash stands before: one shlex takes for the end of the string around it.
+BARE_QUOTE = re.compile(r'''(?<!\\)"''')
 #: What can put a `)` that closes nothing before the end of a substitution: a label of `case`, a comment, a
 #: `$'…'` string, the body of a heredoc.
 MAY_END_EARLY = re.compile(r"\bcase\b|(?:^|[\s;&|(])#|\$'|<<")
@@ -54,6 +60,7 @@ def substituted_commands(body: str) -> list[str]:
 def with_substitutions_held(line: str) -> str:
     """`line`, comments out and line breaks written as `;` (shell_lines.with_line_breaks), or, where a
     command goes on past an unquoted substitution, `line ; ( line with each such substitution quoted )`.
+    The quotes inside the substitutions of a quoted string are escaped in both (_inner_quotes_escaped).
     As it is where its quotes and brackets cannot be followed.
 
     The copy sets no name from `mktemp`: it has the value the line as written gave, and a second `mktemp` to a
@@ -61,8 +68,9 @@ def with_substitutions_held(line: str) -> str:
     try:
         held = _held(line)
     except ValueError:
-        return line
-    return line if held is None else f"{line} ; ( {MADE.sub(':', held)} )"
+        held = None
+    written = _inner_quotes_escaped(line)
+    return written if held is None else f"{written} ; ( {_inner_quotes_escaped(MADE.sub(':', held))} )"
 
 
 def with_substitutions_quoted(line: str) -> str:
@@ -103,6 +111,38 @@ def _held(line: str, quoted: Callable[[str], str] = shlex.quote) -> str | None:
             done = at
             goes_on = goes_on or GOES_ON.match(line, at) is not None
     return "".join([*out, line[done:]]) if goes_on else None
+
+
+def _inner_quotes_escaped(line: str) -> str:
+    """`line` with the text of each substitution that stands in a `"…"` and holds a bare `"` escaped, so that shlex
+    gives the string as one word, the substitution in it as it is written. As it is where its quotes and brackets
+    cannot be followed."""
+    try:
+        return _with_spans_escaped(line)
+    except ValueError:
+        return line
+
+
+def _with_spans_escaped(line: str) -> str:
+    """_inner_quotes_escaped for a line whose quotes close. Raises ValueError on another."""
+    out: list[str] = []
+    done = at = 0
+    while at < len(line):
+        if line[at] == "\\":
+            at += 2
+        elif line[at] == "'" or line.startswith("$'", at):
+            at = _single_quoted(line, at)
+        elif line[at] == '"':
+            filled: list[tuple[int, int]] = []
+            at = _double(line, at + 1, [], filled)[2]
+            for start, end in filled:
+                span = line[start:end]
+                if span.startswith(("$(", "`")) and BARE_QUOTE.search(span):
+                    out += [line[done:start], span.replace("\\", "\\\\").replace('"', '\\"')]
+                    done = end
+        else:
+            at += 1
+    return "".join([*out, line[done:]])
 
 
 def _single_quoted(line: str, at: int) -> int:

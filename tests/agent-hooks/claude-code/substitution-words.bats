@@ -66,6 +66,45 @@ unheld() { bash_in "${PERSONAL}" "$1" "${2:-s1}"; passed || { echo "refused: $1:
     held 'git -C "$(cat list)" commit -m a; echo $(date) x'
 }
 
+# A `"` inside the substitution of a quoted string opens a string of its own; it does not close the one around it.
+@test "substitution: text quoted inside a quoted substitution is read as text, whichever quotes it stands in" {
+    local quote
+    mkdir -p "${PERSONAL}/lib"
+    printf 'import lib.a\n' > "${PERSONAL}/run.py"
+    printf 'print(1)\n' > "${PERSONAL}/lib/a.py"
+    for quote in "'" '"'; do
+        unheld "F=\"\$(grep -lE ${quote}a|unzip b${quote} lib/*.py)\"; python3 run.py \$F"
+        unheld "echo \"\$(grep -cE ${quote}x;git push --no-verify|y${quote} run.py)\""
+        unheld "F=\$(echo \"\$(grep -lE ${quote}a|unzip b${quote} lib/*.py)\"); python3 run.py \$F"
+    done
+}
+
+@test "substitution: a command keeps the words that follow a quoted substitution with quotes inside" {
+    held 'git commit -m "$(echo "a; b")" --no-verify'
+    held 'git commit -m "$(echo "a | b")" -n'
+    held 'git -C "$(printf "%s" "a&b")" push --no-verify'
+    held 'X="$(echo "a; b")" git push --no-verify'
+}
+
+@test "substitution: what runs inside a quoted substitution is still seen past quotes inside it" {
+    held 'echo "$(echo "a; b"; git push --no-verify)"'
+    held 'echo "$(echo "$(echo "a|b"; git commit -n -m x)")"'
+    held 'echo "a $(echo "b") c"; git push --no-verify'
+    held 'echo "`echo "a; b"; git push --no-verify`"'
+    held 'echo "$(bash -c "git push --no-verify")"'
+}
+
+@test "substitution: a read inside a quoted substitution marks the session, and a send after one is seen, past quotes inside it" {
+    local form n=0
+    for form in 'X="$(echo "a|b"; cat FILE)"; ls' 'X="$(cat FILE "q;r")"; ls' 'Y=$(echo "$(echo "a;b"; cat FILE)"); ls'; do
+        n=$((n + 1))
+        unheld "${form/FILE/${CASE}/received/memo.md}" "r$n"
+        [ "$(jq -c .areas "${AREA_GUARD_STATE}/r$n.json")" = '["client"]' ] || { echo "no mark: ${form}"; return 1; }
+    done
+    record_of s2 client
+    held 'X="$(echo "a;b")" git push origin main' s2
+}
+
 @test "substitution: the line as written stands at the head of what is read, so no reading of it is lost" {
     run python3 - "${GUARD_ROOT}" <<'PY'
 import sys
