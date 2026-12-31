@@ -1735,6 +1735,11 @@ step earlier, before each tool call, from the same `areas.txt`:
   copied over or removed, count as the full path does. A link a command makes and then goes
   through in the same line is not followed. The marks are held in the files of code the line runs too (a file
   of Python that removes or writes one; reading or naming one passes), but for the guard's own deployed programs.
+  A change of mode, flags or owner (`chmod`, `chflags`, `chown`, `chgrp`, typed, run by `find -exec`, `fd -x` or
+  `xargs`, or written in a shell script the line runs) is refused on what the agent may not write, on the
+  installed hooks, the marks and the word tables, and, with `-R`, on a folder that holds one of these, a deployed
+  clone or the settings: a hook that may not run is as one removed. Elsewhere it passes, and so does the one the
+  guard's own deployment makes.
   A command line that Python code runs (code written into the command or handed to it in a
   file: `subprocess`, `os.system`, `os.exec*`, `os.spawn*`, with the variables an `env=` mapping
   sets) is held to the same. There the interpreter the code runs under (`sys.executable`,
@@ -4449,8 +4454,12 @@ contract:
   file is unchanged since; a record that names no commit scans the files whole
   (`anon-audit-deep.sh --known FILE` / `--record-known FILE`).
   A run whose word scan did not read everything (a `perl` that failed, a tracked
-  file that could not be read) writes no record, `--next-known` or
-  `--record-known`: what it did not read stays to be read.
+  file that could not be read, a `git log`, `branch`, `tag` or `for-each-ref`
+  that failed) is not clean and writes no record, `--next-known` or
+  `--record-known`: what it did not read stays to be read. Nor does
+  `--record-known` write one, and it fails, when a GitHub source was not reached
+  (a `gh` that is not signed in, a call that failed); a machine with no `gh`
+  records what it can read.
   A finding stays reported, week after week, until the operator decides to
   accept it: one no one has looked at is not taken as seen. With
   `ACCEPT_REPORTED=1` in `weekly-audit.conf`, each weekly run instead writes the
@@ -4509,6 +4518,14 @@ contract:
   source counts against the run. Silence is not proof — an erroring API call
   used to collapse into empty output, which a scan reports as clean, leaving
   a whole organisation green forever. Pinned in `tests/scanners/words/scanners.bats`.
+- **The GitHub-side sources are asked for an `origin` that names a repository on
+  GitHub**: over https, `github.com` or `www.github.com`; over ssh, `github.com`,
+  a `github-<alias>`, or a host that `ssh -G` resolves to `github.com` or
+  `ssh.github.com` (one ssh cannot be asked about counts as GitHub, and so does an
+  alias it does not know where `core.sshCommand` is set). An `origin`
+  on any other host has none of them to read. This is wider than what lets a
+  repository's own hooks run, which takes no other ssh name than
+  `github-<alias>`.
 
 ### Outside the purpose — not watched
 

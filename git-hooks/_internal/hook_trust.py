@@ -39,14 +39,12 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "_common"))
 import guard_places  # noqa: E402
+import remote_address  # noqa: E402
 
 BUILTIN_OWNERS = ("synforger",)
-GITHUB_HOST = "github.com"
 
-_ALIAS_HOST = re.compile(r"github-[a-z0-9_-]+")
 _OWNER_NAME = re.compile(r"[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?")
 _REPO_NAME = re.compile(r"[A-Za-z0-9._-]+")
-_UNREADABLE_CHARACTERS = re.compile(r"[\s\\\x00-\x1f\x7f]")
 _COMMENT = re.compile(r"(?:^|\s)#")
 _OBJECT_ID = re.compile(r"[0-9a-f]{40}|[0-9a-f]{64}")
 
@@ -57,24 +55,14 @@ HOOK_NOT_ON_ORIGIN = 2
 
 def github_owner(url: str) -> str | None:
     """The lower-cased owner of the GitHub repository `url` names, or None when it names none."""
-    if not url or _UNREADABLE_CHARACTERS.search(url):
+    address = remote_address.read(url)
+    if address is None or not _is_github_host(address.host.lower(), address.scheme):
         return None
-    if "://" in url:
-        scheme, _, rest = url.partition("://")
-        authority, _, path = rest.partition("/")
-        host, has_port, port = authority.rpartition("@")[2].partition(":")
-        if has_port and not port.isdigit():
-            return None
-        scheme = scheme.lower()
-    else:
-        authority, has_colon, path = url.partition(":")
-        if not has_colon or "/" in authority:
-            return None
-        host = authority.rpartition("@")[2]
-        scheme = "scp"
-    if not _is_github_host(host.lower(), scheme):
+    if _OWNER_NAME.fullmatch(address.owner) is None or _REPO_NAME.fullmatch(address.repository) is None:
         return None
-    return _owner_of_path(path)
+    if address.repository in (".", ".."):
+        return None
+    return address.owner.lower()
 
 
 def hook_owners(setting: str) -> set[str]:
@@ -133,19 +121,9 @@ def hook_verdict(local_hooks: str, owners_setting: str, url: str, hook_object: s
 
 
 def _is_github_host(host: str, scheme: str) -> bool:
-    if host == GITHUB_HOST:
+    if host == remote_address.GITHUB_HOST:
         return scheme in ("https", "ssh", "scp")
-    return scheme in ("ssh", "scp") and _ALIAS_HOST.fullmatch(host) is not None
-
-
-def _owner_of_path(path: str) -> str | None:
-    segments = path.removeprefix("/").removesuffix("/").split("/")
-    if len(segments) != 2:
-        return None
-    owner, repo = segments[0], segments[1].removesuffix(".git")
-    if _OWNER_NAME.fullmatch(owner) is None or _REPO_NAME.fullmatch(repo) is None or repo in (".", ".."):
-        return None
-    return owner.lower()
+    return scheme in ("ssh", "scp") and remote_address.GITHUB_ALIAS_HOST.fullmatch(host) is not None
 
 
 def main() -> int:
