@@ -506,9 +506,9 @@ def run_code(command: str, found: Heredoc) -> str:
 
 def heredoc_places(command: str) -> Iterator[tuple[re.Match, int, int, int, str, int]]:
     """Where each heredoc of the command stands: (the match of its `<<`, where the line that opens it ends,
-    where its body ends, where its closing line ends, the command up to the last of these with the earlier bodies
-    taken out, and that last: where the body before this one ended, 0 for the first). A `<<` in a quote, a comment
-    or arithmetic opens none: the lines after it are code (opens_outside_quotes)."""
+    where its body ends, where its closing line ends, `before`, `pos`). `pos` is where the body before this one
+    ended (0 for the first) and `before` the command up to there with the earlier bodies taken out. A `<<` in a
+    quote, a comment or arithmetic opens none: the lines after it are code (opens_outside_quotes)."""
     pos = search_from = 0
     outside: list[str] = []     # the command before `pos`, its heredoc bodies taken out
     while (m := HEREDOC.search(command, search_from)):
