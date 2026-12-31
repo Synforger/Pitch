@@ -3087,7 +3087,8 @@ session read (`scanners/destinations/send-scan.py`, which any other entry point 
   Other network commands are read the same way: `scp` / `rsync` (the local
   files copied to a remote host, a host in brackets (`[host]:path`) read as the host; a folder
   counts as a file that cannot be scanned, and the files under it are read besides, as far as the limits of a zip
-  reach, so that a key in one stops the send), `ssh` / `nc` (the remote command and standard input), `mail` /
+  reach, so that a key in one stops the send; what an `rsync` leaves out by an `--exclude` or `--exclude-from` written
+  out, a name or a `*`, is not read, unless another rule or a variable may send it after all), `ssh` / `nc` (the remote command and standard input), `mail` /
   `mailx` / `sendmail` (subject, body and attachments, named `mail:<domain>`),
   HTTPie (`http` / `https` / `xh`: request items and uploaded files),
   `websocat` / `wscat` (standard input and the message given to send),

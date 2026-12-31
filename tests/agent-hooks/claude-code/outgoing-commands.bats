@@ -131,6 +131,35 @@ EOF"; do
     done
 }
 
+# env_folder — a folder a copy takes whose `.env` holds a made-up key.
+env_folder() {
+    mk_key
+    mkdir -p "${H}/repos/tool/app/conf"
+    printf 'page\n' > "${H}/repos/tool/app/index.html"
+    printf 'TOKEN=%s\n' "${FAKE_KEY}" > "${H}/repos/tool/app/.env"
+    printf '# not sent\n.env\n' > "${H}/repos/tool/skip.txt"
+}
+
+@test "outgoing: a file an rsync excludes by its name or a star is not read" {
+    local c
+    env_folder
+    for c in "rsync -a --exclude=.env app/" "rsync -a --exclude '*.env' app" "rsync -a --exclude-from=skip.txt app/" \
+             "rsync -a --exclude=/.env app/" "rsync -a --exclude=app/ app"; do
+        bash_call "${c} files.example.com:/srv/"
+        passed || { echo "refused: ${c}: ${output}"; return 1; }
+    done
+}
+
+@test "outgoing: ... and one it does not exclude, or takes back with --include, is read" {
+    local c
+    env_folder
+    for c in "rsync -a app/" "rsync -a --include=.env --exclude='.*' app/" "rsync -a --exclude=/.env app" \
+             "rsync -a --exclude=.env/ app/" "rsync -a --exclude=\"\$SKIP\" --exclude=.env app/"; do
+        bash_call "${c} files.example.com:/srv/"
+        stopped_for_key || { echo "passed: ${c}: ${output}"; return 1; }
+    done
+}
+
 @test "outgoing: ssh and nc scan what they send on standard input and the remote command" {
     body_files
     bash_call "ssh files.example.com 'cat > in.txt' < body.txt"
