@@ -203,6 +203,11 @@ def _keep_work_folder(session: str) -> None:
         pass
 
 
+def within_spans(spans: list[tuple[float, float]]) -> call_changes.Within:
+    """The test of whether a time falls in one of the spans (start, end)."""
+    return _within([(started, ended, False) for started, ended in spans])
+
+
 def _within(calls: Calls) -> call_changes.Within:
     """The test of whether a time falls in one of the calls: they are put in order and the ones that
     overlap are joined, so a time is looked up in the call that began last before it."""

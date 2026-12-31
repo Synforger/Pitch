@@ -8,7 +8,8 @@ only when all of these hold, read from the transcript Claude Code keeps for the 
    does not go on with one of the file's cancelling tails. Only a message the operator typed
    counts -- one that opens a turn, or one typed while the agent works (Claude Code keeps that
    one as a queued command): a tool result, a hook's text, a task's notice or a skill's text
-   never does.
+   never does. A message written on the screen of a row of the client's Deck orders nothing
+   (see below).
 2. In its replies just before that message (after the operator's previous one), the agent showed
    this very call in a fenced block:
 
@@ -43,6 +44,16 @@ transcript or the guard's settings (area-guard refuses it), so it cannot make an
 orders.txt holds one phrase per line; a line starting with `!` is a cancelling tail (the words
 right after a phrase that turn it into something else: asking leave, a negation, the past).
 With no file, nothing is ever ordered.
+
+A client may have the operator write on the screen of a row of its Deck, which shows no block of
+the conversation. It types those words as they are and ends them with a line of their own,
+`[Deck の行の画面から <book>#<number>]` (ROW_SCREEN_LINE). Such a message is the operator's like any
+other they typed -- it is their last, and it takes an earlier order back -- but it orders nothing:
+a message one of whose lines is that line and nothing else is no order, wherever the line stands in
+it. An order carried from another tab is taken back too by such a message written in this session
+after the turn the order opened. The line only takes away: whether a message is the operator's is
+told from the transcript's row before it is looked for, so a relayed message or a tool's result that
+holds it is what it was.
 
 A line starting with `>` is how a relayed message opens. A client that carries messages between
 agent sessions types them into the receiver's terminal, where they are recorded as typed text;
@@ -92,6 +103,7 @@ from typing import NamedTuple
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "_common"))
 import guard_places  # noqa: E402
+from later import later_pattern  # noqa: E402
 
 ORDERS = guard_places.setting("orders.txt")
 #: Which conversation each tab of the client runs, kept by the client: tab id -> {jsonl_path, confirmed}.
@@ -110,10 +122,14 @@ UNREAD: dict[str, str] = {}
 BLOCK = re.compile(r"^(`{3,})send[ \t]*\n(.*?)^\1[ \t]*$", re.S | re.M)
 KEY = re.compile(r"^([A-Za-z_][A-Za-z0-9_]*):(.*)$")
 # Quoted text and pasted text are what someone else wrote or what is to be sent, not an order.
-QUOTED = re.compile(r"「[^」]*」|『[^』]*』|<pasted_content[^>]*>.*?</pasted_content[^>]*>", re.S)
+QUOTED = later_pattern(r"「[^」]*」|『[^』]*』|<pasted_content[^>]*>.*?</pasted_content[^>]*>", re.S)
 # How pasted text opens: Claude Code records a multi-line paste wrapped in this tag.
 PASTED_OPENING = re.compile(r"^\s*<pasted_content[^>\n]*>\s*")
-SENTENCE_END = re.compile(r"[。．！!\n]")
+PASTED_TAG = re.compile(r"</?pasted_content[^>\n]*>")
+# The line the client ends a message with when the operator wrote it on the screen of a Deck row: the
+# name of the book and the number of the row. A contract with the client, which writes these words.
+ROW_SCREEN_LINE = re.compile(r"\[Deck の行の画面から [^\n]+#[0-9]+\]")
+SENTENCE_END = later_pattern(r"[。．！!\n]")
 # Line breaks `str.splitlines()` splits at that JSON writes as they are, and their escapes.
 LINE_BREAKS_IN_JSON = str.maketrans({c: f"\\u{ord(c):04x}" for c in "\x85\u2028\u2029"})
 # A tool whose last part says it drafts keeps the text in the operator's own account.
@@ -259,7 +275,17 @@ def from_another_machine(text: str) -> bool:
     return any(text.startswith(opening) for opening in settings()[3])
 
 
+def from_row_screen(text: str) -> bool:
+    """Whether a message was written on the screen of a Deck row: one of its lines is ROW_SCREEN_LINE
+    and nothing else. Any line counts, since words and other lines can follow it in one message. Ask
+    it only of a message already told to be the operator's."""
+    return any(ROW_SCREEN_LINE.fullmatch(line.strip()) for line in PASTED_TAG.sub("\n", text).splitlines())
+
+
 def orders_a_send(text: str) -> bool:
+    """Whether a message of the operator orders a send. One written on a Deck row's screen orders none."""
+    if from_row_screen(text):
+        return False
     orders, tails = phrases()
     return holds_phrase(text, orders, tails)
 
@@ -587,6 +613,9 @@ def answered_elsewhere(opened: str, tool: str, args: dict, after: list[dict]) ->
     if not matching:
         return (f"the sending tab {tab} did not show this call just before the operator's answer (a ```send "
                 f"block with the same tool and the same input). {show}"), None
+    if any(from_row_screen(t) for r in after if (t := typed(r)) is not None):
+        return ("the operator wrote on a Deck row's screen since this turn was opened, which takes back the order "
+                f"the message carries. {show}"), None
     failed = {b.get("tool_use_id") for r in after if r.get("type") == "user"
               for b in content(r) if b.get("type") == "tool_result" and b.get("is_error")}
     return None, Ordered(str(history[last].get("uuid") or last), digest_of(tool, args), matching,
@@ -617,6 +646,9 @@ def ordered(tool: str, args: dict, event: dict | None) -> tuple[str | None, Orde
     if not prompt or not holds:
         return ("the session's transcript does not hold the operator's latest message yet, so the "
                 "order cannot be seen. Try the call again"), None
+    if from_row_screen(message):
+        return ("the operator's last message was written on a Deck row's screen, which shows no block, so it orders "
+                f"no send: the order is given in this conversation. {show}"), None
     if not orders_a_send(message):
         return f"the operator's last message orders no send. {show}", None
     shown = [c for r in history[before + 1:last] if r.get("type") == "assistant"

@@ -47,6 +47,10 @@ def _compared_names(path: Path) -> tuple[str, ...]:
     return tuple(unicodedata.normalize("NFC", name).casefold() for name in path.parts)
 
 
+#: A path's names as `holds` compares them, for a caller that keeps many places to ask about.
+compared_names = _compared_names
+
+
 def holds(root: Path, path: Path) -> bool:
     """Whether `path` is the folder `root` or lies under it, in whatever case and composition either
     is written. Both are real paths (`resolved`)."""

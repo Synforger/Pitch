@@ -39,6 +39,7 @@ cannot read) is listed as unread, with how it writes: those files run as the dis
 from __future__ import annotations
 
 import collections
+import functools
 import os
 import re
 from pathlib import Path
@@ -103,7 +104,16 @@ class _HereString(str):
 
 def of(command: str, cwd: str, home: str | None = None) -> Writes:
     """The writes of a command line, standing in `cwd` (see the module's docstring). An unclosed
-    quote leaves nothing read: the shell refuses to run such a line."""
+    quote leaves nothing read: the shell refuses to run such a line.
+
+    Read once a call of the hook for each line and folder: every command that is fed, and every file
+    the line runs, asks again. The readers share the answer and change nothing of it."""
+    return _read(command, cwd, home, cdpath.judged_line(), os.environ.get(cdpath.OFF))
+
+
+@functools.lru_cache(maxsize=None)
+def _read(command: str, cwd: str, home: str | None, *_told: object) -> Writes:
+    """`of`. `_told` is what the answer reads beside its own arguments: what CDPATH is told."""
     out = Writes({}, {}, [], frozenset(m.group(3) for m in HEREDOC.finditer(command)), [], [])
     try:
         tokens = _tokens(command)

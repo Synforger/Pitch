@@ -1,0 +1,7 @@
+# heavy-run: runs the command after its options once the machine has room for it
+names = ["heavy-run"]
+
+[[runs_rest]]
+options_with_value = ["--label", "--where", "--remote-after-seconds", "--remote-timeout-minutes", "--poll-seconds",
+                      "--report-seconds", "--settle-seconds"]
+started_as = ["heavy_run.py"]

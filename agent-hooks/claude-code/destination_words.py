@@ -22,6 +22,7 @@ from typing import NamedTuple
 from urllib.parse import urlsplit
 
 from shell_commands import Word, expands, globs
+from later import later_pattern
 
 # Addresses one word may stand for before they are no longer listed: more is read by what stands
 # before the first pattern.
@@ -246,6 +247,13 @@ def known_values(command: str) -> dict[str, str]:
     folder). A value may begin with either of those two (`D=$HOME/x`), outside single quotes. A name
     that is set another way too (`NAME+=`, `read NAME`, a loop, a substitution, ahead of one command)
     is left out, as the value it has at a word cannot be told."""
+    return dict(_known_values(command))
+
+
+@functools.lru_cache(maxsize=None)
+def _known_values(command: str) -> tuple[tuple[str, str], ...]:
+    """known_values, found once a call of the hook for each line: every file a script runs by a name with a
+    variable asks it of the whole line. It reads nothing but the line and HOME, which a call does not change."""
     given = _given(command)
     found: dict[str, list[str]] = {}
     for name, written in LITERAL_ASSIGNMENT.findall(command):
@@ -258,7 +266,7 @@ def known_values(command: str) -> dict[str, str]:
         if _set_at(command, name) == len(written) and not _rebound(command, name) \
                 and len(set(written)) == 1 and PLAIN_VALUE.fullmatch(written[0]):
             values[name] = written[0]
-    return {**given, **values}
+    return tuple({**given, **values}.items())
 
 
 def _given(command: str) -> dict[str, str]:
@@ -319,14 +327,14 @@ def filled(word: str, values: dict[str, str]) -> str:
 # --- a file named through a variable the line sets ---------------------------------------------------
 
 #: The body of a heredoc with its closing line: it sets no variable of the shell that runs the line.
-HEREDOC_BODY = re.compile(r"(<<-?[ \t]*(['\"]?)([A-Za-z_][\w.-]*)\2[^\n]*\n)(?:[^\n]*\n)*?[ \t]*\3[ \t]*(?=\n|$)")
+HEREDOC_BODY = later_pattern(r"(<<-?[ \t]*(['\"]?)([A-Za-z_][\w.-]*)\2[^\n]*\n)(?:[^\n]*\n)*?[ \t]*\3[ \t]*(?=\n|$)")
 #: A quoted stretch of a line, double or single: told apart so that only what stands between single quotes goes.
 QUOTED_STRETCH = re.compile(r'"(?:\\.|[^"\\])*"' + r"|'[^']*'")
 #: What opens and what closes a block whose commands may not run, or run over again.
 BLOCK_OPENS = re.compile(r"(?<![\w$.-])(?:case|for|if|select|until|while)(?![\w.-])")
 BLOCK_CLOSES = re.compile(r"(?<![\w$.-])(?:done|esac|fi)(?![\w.-])")
 #: An assignment as it is typed: a value bare or in double quotes, variables and all, or in single quotes.
-TYPED_ASSIGNMENT = re.compile(
+TYPED_ASSIGNMENT = later_pattern(
     r"(?:^|(?<=[;&|(\n]))[ \t]*(?:(?:export|local|readonly)[ \t]+)?([A-Za-z_]\w*)="
     r"('[^'\n]*'|\"[^\"`\\\n]*\"|[^\s;&|<>()`\"'\\]*)(?=[ \t]*(?:[;&|)\n]|$))")
 
