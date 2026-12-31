@@ -32,6 +32,8 @@ SINKS: dict[str, tuple[frozenset[str], tuple[str, ...]]] = {
 }
 AWKS = frozenset({"awk", "gawk", "mawk", "nawk"})
 AWK_VALUED = frozenset({"-F", "-v"})
+#: A string, a comment or a regular expression of an `awk` program: their marks are no statement's.
+AWK_LITERAL = re.compile(r'"(?P<string>(?:\\.|[^"\\\n])*)"|#[^\n]*|(?:(?<=[~(,{};!&|\n])|^)[ \t]*/(?:\\.|[^/\\\n])*/')
 #: What an `awk` program holds to run a command, open a file or write to one (`ARGV` and `ARGC` set the files it
 #: reads: any word of them tips it over, even a read).
 AWK_REACHES_OUT = re.compile(r"system|getline|close\s*\(|ENVIRON|ARGV|ARGC|@(?:include|load)|[>|]")
@@ -114,22 +116,56 @@ def _gives(word: str, option: str) -> bool:
     return word.startswith("-") and not word.startswith("--") and option[1] in word[1:]
 
 
-def _awk_passes(args: list[str]) -> bool:
-    """Whether an `awk` is given one program of its own that reaches out to nothing, and no file: its options are
-    only `-F` and `-v`."""
-    program: list[str] = []
+def _awk_words(args: list[str]) -> tuple[list[str], bool]:
+    """The words of an `awk` call that are no option and no option's value, the program first, and whether its
+    options are only `-F` and `-v`."""
+    words: list[str] = []
+    known = True
     skip = False
     for at, word in enumerate(args):
         if skip:
             skip = False
         elif word == "--":
-            program += args[at + 1:]
+            words += args[at + 1:]
             break
         elif word in AWK_VALUED:
             skip = True
         elif word.startswith("-") and word != "-":
-            if word[:2] not in AWK_VALUED:
-                return False
+            known = known and word[:2] in AWK_VALUED
         else:
-            program.append(word)
-    return len(program) == 1 and not AWK_REACHES_OUT.search(program[0])
+            words.append(word)
+    return words, known
+
+
+def _awk_passes(args: list[str]) -> bool:
+    """Whether an `awk` is given one program of its own that reaches out to nothing, and no file."""
+    words, known = _awk_words(args)
+    return known and len(words) == 1 and not AWK_REACHES_OUT.search(words[0])
+
+
+def awk_written(args: list[str]) -> list[str]:
+    """The files an `awk` program writes by a name it spells: the string after a `>` or `>>` that stands outside
+    every `( )` of a `print` or `printf` statement. Anywhere else `>` compares. A program in a file (`-f`) is not
+    read."""
+    if any(word.startswith(("-f", "--file")) for word in args):
+        return []
+    strings: list[str] = []
+
+    def folded(found: re.Match) -> str:
+        if found["string"] is None:
+            return " "
+        strings.append(found["string"])
+        return f"\0{len(strings) - 1}\0"
+
+    names = []
+    for program in _awk_words(args)[0][:1]:
+        for statement in re.split(r"[;{}\n]", AWK_LITERAL.sub(folded, program.replace("\\\n", " "))):
+            printing = re.search(r"\bprintf?\b", statement)
+            depth = 0
+            for at in range(printing.end() if printing else len(statement), len(statement)):
+                depth += {"(": 1, ")": -1}.get(statement[at], 0)
+                if statement[at] == ">" and depth == 0:
+                    if target := re.match(r">>?[ \t(]*\0(\d+)\0", statement[at:]):
+                        names.append(strings[int(target[1])])
+                    break
+    return names
