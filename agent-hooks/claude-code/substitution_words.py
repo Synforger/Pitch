@@ -11,7 +11,9 @@ shlex also ends a quoted string at the first `"` inside a substitution of it: in
 `|` was read as a pipe, and in `git commit -m "$(echo "a; b")" -n` the `-n` as a word of another command.
 Such a line is handed over once more, in a subshell, with those quotes escaped, so that the string is one word.
 The reading that cuts there stays before it: code a program is handed inside such a substitution
-(`X="$(python3 -c "print(open('f').read())")"`) is seen by it alone.
+(`X="$(python3 -c "print(open('f').read())")"`) is seen by it alone among the readers of shlex's words.
+area-guard.py's steps of a line are read as the shell reads them where a string is cut so (cuts_a_string), since
+the cut reading makes a `|` of a quoted pattern a pipe.
 
 A heredoc body bash expands is text but for the substitutions in it, which substituted_commands gives."""
 
