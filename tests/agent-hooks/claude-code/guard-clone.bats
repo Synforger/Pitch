@@ -651,6 +651,48 @@ ${body}"
     passed || { echo "refused after: ${output}"; return 1; }
 }
 
+# A list split from text the code holds is the list written there: what the code then does with its words is read.
+@test "guard clone: what is done with the words split from a text is read as for a list written so" {
+    local f="${G}/a.txt" body
+    for body in "c = 'ls $f'.split(); c[0] = 'rm'; subprocess.run(c)" \
+                "c = 'ls $f'.split(); c[:1] = ['rm']; subprocess.run(c)" \
+                "c = 'cat $f'.split(); c.insert(0, 'rm'); subprocess.run(c)" \
+                "c = 'ls $f'.split(); d = c; d[0] = 'rm'; subprocess.run(c)" \
+                "open('x $f'.split()[1], 'w')" \
+                "a, b = 'x $f'.split(); open(b, 'w')" \
+                "[open(w, 'w') for w in 'x $f'.split()]" \
+                "import shlex
+c = shlex.split('ls $f'); c[0] = 'rm'; subprocess.run(c)" \
+                "def go(c):
+    w = c.split()
+    w[0] = 'rm'
+    subprocess.run(w)
+go('ls $f')" \
+                "c = ('ls '
+     '$f').split(
+); c[0] = 'rm'; subprocess.run(c)"; do
+        printf 'import subprocess\n%s\n' "${body}" > "${H}/s.py"
+        bash_in "${H}" "python3 ${H}/s.py"
+        refused_as_clone || { echo "not refused as the clone's: ${output}"; echo "${body}"; return 1; }
+    done
+    for body in "subprocess.run('ls $f'.split())" \
+                "c = 'ls $f'.split(); c[0] = 'cat'; print(c)" \
+                "for w in 'a b c'.split(): print(w)" \
+                "print(f\"{'a b'.split()}\", 'x,y'.split(','), ''.split(), 'a  b'.split(' '))" \
+                "rows = \"\"\"a
+b\"\"\".split()
+print(rows)"; do
+        printf 'import subprocess\n%s\n' "${body}" > "${H}/s.py"
+        bash_in "${H}" "python3 ${H}/s.py"
+        passed || { echo "refused: ${output}"; echo "${body}"; return 1; }
+    done
+    # a question to the hook split from a text is the question written as a list
+    ask_setup
+    printf 'import subprocess\nsubprocess.run("python3 %s may-write s a".split())\n' "${H}/${HOOK_LINK}" > "${H}/s.py"
+    bash_in "${H}" "python3 ${H}/s.py"
+    passed || { echo "refused the question split from a text: ${output}"; return 1; }
+}
+
 # A started file is read for what it writes whether or not it names the entry guard.
 @test "guard clone: a file another file starts that names the entry guard is still read for what it writes" {
     ask_setup

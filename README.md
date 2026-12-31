@@ -1641,8 +1641,9 @@ step earlier, before each tool call, from the same `areas.txt`:
   A command line that Python code runs (code written into the command or handed to it in a
   file: `subprocess`, `os.system`, `os.exec*`, `os.spawn*`, with the variables an `env=` mapping
   sets) is held to the same. A list of words split from text the code holds (`"…".split()`,
-  `.split(" ")`, `shlex.split`) is the command it runs, and a lambda whose body runs the words it
-  is handed binds them as a function of the code does. A copy or a move into a folder spelled by
+  `.split(" ")`, `shlex.split`) is read as that list written there, so what the code does with the
+  words (changes one, takes one out, hands them on) is read as for a written list, and a lambda
+  whose body runs the words it is handed binds them as a function of the code does. A copy or a move into a folder spelled by
   dots alone (`shutil.copytree("lib", ".")`, `Path(a).rename("..")`) writes that folder. There the interpreter the code runs under (`sys.executable`,
   `shutil.which("python3")`) at the head of a command is `python3`, so the file it starts is read
   and what that file writes is judged. A file started with a Python is also read where the code

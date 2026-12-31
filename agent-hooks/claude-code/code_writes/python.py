@@ -52,6 +52,7 @@ import argparse
 import ast
 import copy
 import functools
+import itertools
 import importlib
 import posixpath
 import re
@@ -443,8 +444,14 @@ DYNAMIC = frozenset({"eval", "exec", "compile", "getattr", "setattr", "delattr",
                      "breakpoint", "help"})
 
 
-@functools.lru_cache(maxsize=None)
 def _reader(code: str) -> _Reader:
+    """The reading of `code` with each split of text it holds written there as the list of words it gives
+    (`"rm x".split()` is `['rm', 'x']`), so that what is done with those words is read as for a list written so."""
+    return _plain_reader(_plain_reader(code).splits_spelled())
+
+
+@functools.lru_cache(maxsize=None)
+def _plain_reader(code: str) -> _Reader:
     """The one reading of `code`: every question of a call of the hook is asked of it, so each code is parsed and
     its names read once, however many files a call runs and however often it asks. No question changes the tree.
     Raises what parsing raises for code that does not parse."""
@@ -465,6 +472,7 @@ def _writes_reader(code: str) -> _Reader:
     reader = _reader(code)
     if not reader.asking_lists():
         return reader
+    code = reader.code          # with its splits written as lists, so that a question split from a text is one
     tree = own_tree(code)       # a tree of its own: the words are dropped from it
     dropped = []
     for line in _Reader(code, tree).asking_lists():
@@ -598,7 +606,7 @@ def _commands_run(code: str) -> tuple[str, ...]:
 def read_nodes(code: str) -> list[tuple[ast.Call, ast.expr]]:
     """(the call, the path it reads) for each call of `code` that reads a file, as nodes of syntax_trees.parsed(code)."""
     try:
-        return _reader(code).read_nodes()
+        return _plain_reader(code).read_nodes()
     except (SyntaxError, ValueError):
         return []
 
@@ -606,7 +614,7 @@ def read_nodes(code: str) -> list[tuple[ast.Call, ast.expr]]:
 def written_nodes(code: str) -> list[tuple[ast.Call, ast.AST]]:
     """(the call, what it writes) for each call of `code` known to write, as nodes of syntax_trees.parsed(code)."""
     try:
-        return _reader(code).written_nodes()
+        return _plain_reader(code).written_nodes()
     except (SyntaxError, ValueError):
         return []
 
@@ -686,8 +694,6 @@ class _Reader:
         self._rebound: set[str] = set()          # names something other than one def or one import binds
         self._aliases: dict[str, ast.expr] = {}  # a name one plain assignment alone binds -> what it is given
         self._given_once: dict[str, ast.expr] = {}   # the same, whatever the value is (_joined)
-        self._splits: dict[int, ast.List | None] = {}    # by the id of a split, the list it gives (_split_words)
-        self._split_lists: dict[int, ast.List] = {}      # those lists, by their own id
         self._resolving: set[str] = set()        # the aliases being followed, so a cycle stops
         self.asks_by_environment = False         # a question to the hook is composed from the environment
         self._nodes = walked(tree)               # the tree, walked once for every reading of it
@@ -1165,9 +1171,9 @@ class _Reader:
                 self._values.setdefault(parameter.arg, []).append(arg)
 
     def _unpacked(self, arg: ast.expr) -> list[ast.expr]:
-        """The words `*"…".split()` hands a call one by one; any other argument as it stands."""
-        words = self._split_words(self._value(arg.value)) if isinstance(arg, ast.Starred) else None
-        return [arg] if words is None else words.elts
+        """The words `*[…]` of a list written there hands a call one by one; any other argument as it stands."""
+        words = self._value(arg.value) if isinstance(arg, ast.Starred) else None
+        return words.elts if isinstance(words, ast.List) else [arg]
 
     def _hands_on_to_command(self, function: ast.Lambda) -> bool:
         """Whether a lambda's body is one call that runs a command, handed a parameter of the lambda as it is
@@ -2206,39 +2212,57 @@ class _Reader:
         return words
 
     def _value(self, node: ast.AST | None) -> ast.AST | None:
-        """`node`, or the one value a name standing for it was given; a split of text the code holds as the list it
-        gives (_split_words)."""
+        """`node`, or the one value a name standing for it was given."""
         seen: set[str] = set()
         while isinstance(node, ast.Name) and node.id not in seen and len(self._values.get(node.id, [])) == 1:
             seen.add(node.id)
             node = self._values[node.id][0]
-        words = self._split_words(node)
-        return node if words is None else words
+        return node
 
-    def _split_words(self, node: ast.AST | None) -> ast.List | None:
-        """The list a split of text the code holds gives: `"…".split()`, `.split(" ")` and `shlex.split("…")`, the
-        same node however often it is asked; None for any other expression, and where only the run tells the text."""
-        if isinstance(node, ast.List) and id(node) in self._split_lists:
-            return node
-        if not isinstance(node, ast.Call) or node.keywords or not isinstance(node.func, ast.Attribute) \
-                or node.func.attr != "split":
+    @property
+    def code(self) -> str:
+        """The code this reader reads."""
+        return self._code
+
+    def splits_spelled(self) -> str:
+        """The code with each split of text it holds (_split_words) written as the list of its words, on as many
+        lines as the split stood on; the code as it is where there is none."""
+        found = [(call, words) for call in self._calls if (words := self._split_words(call)) is not None]
+        if not found:
+            return self._code
+        data = self._code.encode("utf-8", "surrogatepass")
+        starts = [0, *itertools.accumulate(len(line.encode("utf-8", "surrogatepass"))
+                                           for line in _lines_of(self._code))]
+        parts, done = [], 0
+        for start, end, text in sorted(
+                (starts[call.lineno - 1] + call.col_offset, starts[call.end_lineno - 1] + call.end_col_offset,
+                 "[" + ", ".join(map(repr, words)) + "\n" * (call.end_lineno - call.lineno) + "]")
+                for call, words in found):
+            if start >= done:       # a split inside one already written is gone with it
+                parts += [data[done:start], text.encode("utf-8", "surrogatepass")]
+                done = end
+        spelled = b"".join([*parts, data[done:]]).decode("utf-8", "surrogatepass")
+        try:
+            parsed(spelled)
+        except (SyntaxError, ValueError):
+            return self._code
+        return spelled
+
+    def _split_words(self, call: ast.Call) -> list[str] | None:
+        """The words a split of text the code holds gives: `"…".split()`, `.split(" ")` and `shlex.split("…")`; None
+        for any other call, and where only the run tells the text."""
+        if call.keywords or not isinstance(call.func, ast.Attribute) or call.func.attr != "split":
             return None
-        if id(node) not in self._splits or not self._bound:    # while binding, a name may still be given more
-            shell_words = self._dotted(node.func) == "shlex.split"
-            read = [self._value(each) for each in (node.args if shell_words else [node.func.value, *node.args])]
-            words = None
-            if len(read) <= (1 if shell_words else 2) and read \
-                    and all(isinstance(each, ast.Constant) and isinstance(each.value, str) for each in read):
-                try:
-                    words = shlex.split(read[0].value) if shell_words \
-                        else read[0].value.split(*(each.value for each in read[1:]))
-                except ValueError:
-                    words = None
-            made = None if words is None else ast.List(elts=[ast.Constant(value=w) for w in words], ctx=ast.Load())
-            if made is not None:
-                self._split_lists[id(made)] = made
-            self._splits[id(node)] = made
-        return self._splits[id(node)]
+        shell_words = self._dotted(call.func) == "shlex.split"
+        read = [self._value(each) for each in (call.args if shell_words else [call.func.value, *call.args])]
+        if not 1 <= len(read) <= (1 if shell_words else 2) \
+                or not all(isinstance(each, ast.Constant) and isinstance(each.value, str) for each in read):
+            return None
+        try:
+            return shlex.split(read[0].value) if shell_words \
+                else read[0].value.split(*(each.value for each in read[1:]))
+        except ValueError:
+            return None
 
     def _word(self, node: ast.AST) -> str:
         """The word `node` stands for when it is a string the code holds, else `_`."""
