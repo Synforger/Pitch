@@ -120,6 +120,8 @@ OFF = guard_places.setting("agent-off")
 WALK_S = float(os.environ.get("GUARD_HANDED_WALK_S", "3"))
 SEND_SCAN_TIMEOUT_S = 180
 QUARANTINE = "com.apple.quarantine"
+# The most of a mark that is read: one is some 60 bytes, and one longer than this says nothing.
+MARK_BYTES = 1024
 # How long after its mark a file may still be the one that arrived: the application marks it when
 # the download starts or ends. Over the marked files of a working Downloads folder the longest was
 # 13 s. A download that takes longer is judged like any other file.
@@ -180,15 +182,30 @@ def _write_judged(record: Path, mtime_ns: int) -> None:
         pass
 
 
+def arrival_mark(path: Path) -> bytes | None:
+    """The file's quarantine attribute, or None where it has none, one too long, or this system keeps none. Read in
+    this process: a program started for each file of a folder took longer than judging them."""
+    if sys.platform != "darwin":
+        return None
+    import ctypes   # loaded only where there is a file to ask about: most calls leave none
+    read = ctypes.CDLL(None).getxattr
+    read.argtypes = (ctypes.c_char_p, ctypes.c_char_p, ctypes.c_void_p, ctypes.c_size_t, ctypes.c_uint32, ctypes.c_int)
+    read.restype = ctypes.c_ssize_t
+    mark = ctypes.create_string_buffer(MARK_BYTES)
+    size = read(os.fsencode(path), QUARANTINE.encode(), mark, len(mark), 0, 0)
+    return mark.raw[:size] if size > 0 else None
+
+
 def arrived_unchanged(path: Path, mtime_ns: int) -> bool:
     """Whether the file carries an application's quarantine mark (`flags;<hex seconds>;app;id`) and
     has not changed since it arrived. No mark, or one that cannot be read, is False."""
-    try:
-        r = subprocess.run(["xattr", "-p", QUARANTINE, str(path)], capture_output=True, text=True, timeout=10)
-        marked_s = int(r.stdout.split(";")[1], 16) if r.returncode == 0 else None
-    except (OSError, subprocess.TimeoutExpired, IndexError, ValueError):
+    if (mark := arrival_mark(path)) is None:
         return False
-    return marked_s is not None and mtime_ns / 1e9 <= marked_s + ARRIVING_S
+    try:
+        marked_s = int(mark.split(b";")[1], 16)
+    except (IndexError, ValueError):
+        return False
+    return mtime_ns / 1e9 <= marked_s + ARRIVING_S
 
 
 class Read(NamedTuple):

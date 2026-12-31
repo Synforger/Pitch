@@ -834,6 +834,18 @@ reply() { jq -r '.reason' <<< "${output}" | grep -v '^handed: '; }
     [ "$(wc -l < "${SCANS}")" -eq 0 ] || { cat "${SCANS}"; false; }
 }
 
+@test "handed: whether a file arrived from outside is told with no program started for it" {
+    local i
+    for i in 1 2 3 4; do printf 'own words %s\n' "$i" > "${H}/out/$i.md"; done
+    export ASKED="${BATS_TEST_TMPDIR}/asked"
+    mkdir -p "${BATS_TEST_TMPDIR}/asking" && : > "${ASKED}"
+    printf '#!/bin/sh\necho "$*" >> "${ASKED}"\nexit 1\n' > "${BATS_TEST_TMPDIR}/asking/xattr"
+    chmod +x "${BATS_TEST_TMPDIR}/asking/xattr"
+    PATH="${BATS_TEST_TMPDIR}/asking:${PATH}" after
+    passed
+    [ ! -s "${ASKED}" ] || { cat "${ASKED}"; false; }
+}
+
 @test "handed: files a shared scan cannot judge are each asked about by itself, and none passes for that" {
     printf 'own words\n' > "${H}/out/a.md"
     printf 'own words too\n' > "${H}/out/b.md"
