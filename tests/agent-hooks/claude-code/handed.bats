@@ -664,7 +664,7 @@ later() { GUARD_CALL_SLACK_S=0 after 3000; }
 @test "handed: a look ended before it told finds the same again when its sheet is looked at again" {
     printf 'naming %s\n' "${SENTINEL}" > "${H}/out/first.md"
     printf 'naming %s\n' "${SENTINEL}" > "${H}/out/second.md"
-    looked 1 handed refusal second.md
+    looked 1 handed read_to_judge second.md
     [ "${status}" -eq 0 ]
     [[ "${output}" == *"file:~/out/first.md (in company)"* && "${output}" == *"file:~/out/second.md (in company)"* ]]
     after
@@ -674,7 +674,7 @@ later() { GUARD_CALL_SLACK_S=0 after 3000; }
 @test "handed: a look ended at every try is told as not made, and no file of it is taken for judged" {
     printf 'naming %s\n' "${SENTINEL}" > "${H}/out/first.md"
     printf 'naming %s\n' "${SENTINEL}" > "${H}/out/stops.md"
-    looked 2 handed refusal stops.md
+    looked 2 handed read_to_judge stops.md
     [ "${status}" -eq 0 ]
     [[ "${output}" == *"could not be looked at: the look ended half way 2 times"* ]]
     [ -z "$(find "${AREA_GUARD_STATE}/handed" -maxdepth 1 -type f ! -name held.json)" ]
@@ -707,4 +707,258 @@ later() { GUARD_CALL_SLACK_S=0 after 3000; }
     [[ "${output}" == *"file:~/out/four.zip was not looked at all the way inside (a zip nested more than 2 deep)"* ]]
     after
     passed
+}
+
+@test "handed: when the look into area folders fails, what was found is told with the look that failed, which begins again where it did" {
+    printf 'naming %s\n' "${SENTINEL}" > "${H}/out/page.md"
+    failing area
+    reported
+    [[ "${output}" == *"file:~/out/page.md (in company)"* && "${output}" == *"(area_after) failed (RuntimeError)"* ]]
+    [ ! -e "${AREA_GUARD_STATE}/s1.area" ]
+    after
+    passed
+    failing area
+    reported
+    [[ "${output}" == *"(area_after) failed"* && "${output}" != *"page.md"* ]]
+}
+
+@test "handed: what was found is told after the next call though the look into area folders is cut off every time" {
+    local i
+    for i in 1 2 3 4 5 6 7; do printf 'signed %s\n' "${SENTINEL}" > "${H}/out/${i}.md"; done
+    broken kill area reasons ""
+    [ "${status}" -eq 137 ]
+    broken kill area reasons ""
+    [ "${status}" -eq 137 ]
+    GUARD_CALL_SLACK_S=0 after 10
+    reported
+    for i in 1 2 3 4 5 6 7; do
+        [[ "${output}" == *"out/${i}.md (in company)"* ]] || { echo "not told: ${i}: ${output}"; false; }
+    done
+    after
+    passed
+}
+
+@test "handed: a look that fails part way takes none of its files for judged, and is begun again once" {
+    recipients
+    printf '%s\n' "${ACME_TEXT}" > "${H}/org/clients/beta/handout/plan.md"
+    zipped "${H}/org/clients/beta/handout/pack.zip" "${ACME_TEXT}"
+    broken raise gate judge ""
+    reported
+    [[ "${output}" == *"(handed) failed (RuntimeError)"* && "${output}" != *"plan.md"* ]]
+    GUARD_CALL_SLACK_S=0 after 10
+    reported
+    [[ "${output}" == *"handout/plan.md"* && "${output}" == *"handout/pack.zip"* ]]
+    after
+    passed
+}
+
+@test "handed: a file left while the destination table cannot be read is judged once the table is mended" {
+    printf 'signed %s\n' "${SENTINEL}" > "${H}/out/page.md"
+    destinations 'file:~/out/* nowhere'
+    after
+    after
+    destinations 'file:~/out/* company'
+    GUARD_CALL_SLACK_S=0 after 10
+    reported
+    [[ "${output}" == *"out/page.md (in company): it carries"* ]]
+}
+
+@test "handed: a look that fails twice in a row is not begun a third time" {
+    printf 'signed %s\n' "${SENTINEL}" > "${H}/out/page.md"
+    broken raise handed read_to_judge page.md
+    [[ "${output}" == *"(handed) failed (RuntimeError)"* ]]
+    broken raise handed read_to_judge page.md
+    [[ "${output}" == *"(handed) failed (RuntimeError)"* ]]
+    GUARD_CALL_SLACK_S=0 after 10
+    passed
+}
+
+@test "handed: with local writes looked at after the call, a failing look at the handed files leaves what the other look found told" {
+    printf 'naming %s\n' "${SENTINEL}" > "${H}/out/page.md"
+    failing handed
+    reported
+    [[ "${output}" == *"a file made up for this test"* && "${output}" == *"(handed) failed (RuntimeError)"* ]]
+    GUARD_CALL_SLACK_S=0 after 10
+    reported
+    [[ "${output}" == *"file:~/out/page.md (in company)"* ]]
+}
+
+@test "handed: under a line without copies the path written in a link takes the word list, and so does the file it leads to" {
+    export AGENT_PLATFORM_ROOT="${H}/platform"
+    local own="${H}/platform/agents/${SENTINEL}/notes" repo="${H}/repos/tool"
+    mkdir -p "${own}" "${repo}/${SENTINEL}" "${repo}/plain"
+    printf 'signed %s\n' "${SENTINEL}" > "${repo}/plain/signed.md"
+    printf 'a note of its own\n' > "${repo}/plain/note.md"
+    older
+    ln -s "${repo}/${SENTINEL}" "${H}/out/folder"
+    ln -s "${repo}/${SENTINEL}/gone.md" "${H}/out/gone.md"
+    ln -s "${repo}/plain/signed.md" "${H}/out/signed.md"
+    ln -s "${repo}/plain/note.md" "${H}/out/note.md"
+    ln -s "${repo}/plain" "${H}/out/plain"
+    ln -s "${own}" "${H}/out/mine"
+    later
+    reported
+    local name
+    for name in folder gone.md signed.md; do
+        [[ "${output}" == *"out/${name} (in company)"* ]] || { echo "not told: ${name}: ${output}"; false; }
+    done
+    [[ "${output}" != *"out/note.md"* && "${output}" != *"out/plain ("* && "${output}" != *"out/mine"* ]]
+    after
+    passed
+}
+
+# scans_counted — a `python3` ahead on PATH that notes each send scan it is asked to run, in ${SCANS}.
+scans_counted() {
+    export SCANS="${BATS_TEST_TMPDIR}/scans" REAL_PYTHON
+    REAL_PYTHON="$(command -v python3)"
+    mkdir -p "${BATS_TEST_TMPDIR}/counting" && : > "${SCANS}"
+    cat > "${BATS_TEST_TMPDIR}/counting/python3" <<'SHIM'
+#!/bin/sh
+case "$1" in */send-scan.py) echo "$*" >> "${SCANS}" ;; esac
+exec "${REAL_PYTHON}" "$@"
+SHIM
+    chmod +x "${BATS_TEST_TMPDIR}/counting/python3"
+    export PATH="${BATS_TEST_TMPDIR}/counting:${PATH}"
+}
+# reply — the lines of the report, one for each thing told.
+reply() { jq -r '.reason' <<< "${output}" | grep -v '^handed: '; }
+
+@test "handed: many files are judged together, with no scan process for each" {
+    local i
+    for i in 1 2 3 4; do printf 'own words %s\n' "$i" > "${H}/out/$i.md"; done
+    printf 'signed %s\n' "${SENTINEL}" > "${H}/out/signed.md"
+    scans_counted
+    after
+    reported
+    [[ "$(reply)" == *"out/signed.md (in company): it carries a flagged identifier (word list)"* ]]
+    [ "$(wc -l < "${SCANS}")" -eq 0 ] || { cat "${SCANS}"; false; }
+}
+
+@test "handed: whether a file arrived from outside is told with no program started for it" {
+    local i
+    for i in 1 2 3 4; do printf 'own words %s\n' "$i" > "${H}/out/$i.md"; done
+    export ASKED="${BATS_TEST_TMPDIR}/asked"
+    mkdir -p "${BATS_TEST_TMPDIR}/asking" && : > "${ASKED}"
+    printf '#!/bin/sh\necho "$*" >> "${ASKED}"\nexit 1\n' > "${BATS_TEST_TMPDIR}/asking/xattr"
+    chmod +x "${BATS_TEST_TMPDIR}/asking/xattr"
+    PATH="${BATS_TEST_TMPDIR}/asking:${PATH}" after
+    passed
+    [ ! -s "${ASKED}" ] || { cat "${ASKED}"; false; }
+}
+
+@test "handed: files a shared scan cannot judge are each asked about by itself, and none passes for that" {
+    printf 'own words\n' > "${H}/out/a.md"
+    printf 'own words too\n' > "${H}/out/b.md"
+    # a line of the list that does not compile
+    printf '(\n' >> "${H}/.config/anon-words/company.txt"
+    after
+    reported
+    [[ "$(reply)" == *"out/a.md: the word-list scan could not judge it"* ]]
+    [[ "$(reply)" == *"out/b.md: the word-list scan could not judge it"* ]]
+}
+
+@test "handed: a text that a scan would read as bytes or as a zip makes no other file of the shared scan read so" {
+    recipients
+    # a word short enough that a scan reading bytes, which takes runs of twelve, would not see it
+    printf 'qzjv\n' >> "${H}/.config/anon-words/company.txt"
+    run python3 -c 'import importlib.util, sys
+spec = importlib.util.spec_from_file_location("send_scan", sys.argv[1])
+judged = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(judged)
+for first in ("a\0b", "PK\x03\x04 and more"):
+    files = [(f"{sys.argv[2]}/a.md", first), (f"{sys.argv[2]}/b.md", "qzjv")]
+    refused, unjudged = judged.judge_each(files)
+    print(sorted(unjudged), sorted(refused))' "${GUARD_ROOT}/scanners/destinations/send-scan.py" \
+        "file:~/org/clients/beta/handout"
+    [ "${output}" = "[] [1]"$'\n'"[] [1]" ] || { echo "${output}"; false; }
+}
+
+# judged <python> — run a piece of code with send-scan.py as `judged`, and as `name(n)` the destination of the file
+# `n`.md in beta's folder.
+judged() {
+    run python3 -c 'import importlib.util, sys
+spec = importlib.util.spec_from_file_location("send_scan", sys.argv[1])
+judged = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(judged)
+def name(n):
+    return f"file:~/org/clients/beta/handout/{n}.md"
+exec(sys.argv[2])' "${GUARD_ROOT}/scanners/destinations/send-scan.py" "$1"
+}
+
+@test "handed: a file the shared scan could not read is asked about by itself, though other files of it hit" {
+    printf 'x\0y %s here\n' "${SENTINEL}" > "${H}/out/a.md"
+    printf 'signed %s\n' "${SENTINEL}" > "${H}/out/b.md"
+    printf 'own words\n' > "${H}/out/c.md"
+    # starts as a zip does, and opens as none
+    printf 'PK\003\004 %s\n' "${SENTINEL}" > "${H}/out/d.md"
+    after
+    reported
+    local one
+    for one in b d; do
+        [[ "$(reply)" == *"out/${one}.md (in company)"* ]] || { echo "not told: ${one}: ${output}"; false; }
+    done
+    # a NUL this early makes a file no text: it passes, as it does alone
+    [[ "$(reply)" != *"out/a.md"* && "$(reply)" != *"out/c.md"* ]]
+    # a text that holds one, handed to the scan as it stands, is hit beside another as it is alone
+    SENTINEL="${SENTINEL}" judged 'import os
+word = os.environ["SENTINEL"]
+refused, unjudged = judged.judge_each([("file:~/out/a.md", f"x\0y {word} here"), ("file:~/out/b.md", f"signed {word}")])
+print(sorted(refused), sorted(unjudged))'
+    [ "${output}" = "[0, 1] []" ] || { echo "${output}"; false; }
+}
+
+@test "handed: a joined payload the word-list scan cannot read passes none of its files" {
+    recipients
+    printf '#!/bin/sh\necho "$ANON_SCAN_PATHS" | while read -r one; do echo "$one: could not be read; NOT scanned" >&2; done\nexit 1\n' \
+        > "${BATS_TEST_TMPDIR}/unreading.sh"
+    UNREADING="${BATS_TEST_TMPDIR}/unreading.sh" judged 'import os, pathlib
+judged.ANON = pathlib.Path(os.environ["UNREADING"])
+refused, unjudged = judged.judge_each([(name("a"), "own words"), (name("b"), "own words too")])
+print(sorted(refused), sorted(unjudged))'
+    [ "${output}" = "[] [0, 1]" ] || { echo "${output}"; false; }
+}
+
+@test "handed: files handed to one area together are told as each alone, one read as bytes or as a zip among them" {
+    recipients
+    printf 'qzjv\n' >> "${H}/.config/anon-words/company.txt"
+    SENTINEL="${SENTINEL}" judged 'import os
+word = os.environ["SENTINEL"]
+texts = {"a": f"x\0y {word} here", "b": "qzjv", "c": "own words", "d": f"PK\x03\x04 {word}", "e": "a\0b"}
+def told(keys):
+    status, why = judged.judge_texts([(name(k), name(k), texts[k], None) for k in keys])
+    return status, sorted(k for k in keys if f"/{k}.md" in why)
+alone = {k: told([k]) for k in texts}
+print(alone)
+for keys in (list("abcde"), list("eb"), list("db"), list("ba"), list("cd"), list("ce")):
+    expected = (max(alone[k][0] for k in keys), sorted(n for k in keys for n in alone[k][1]))
+    if told(keys) != expected:
+        print("".join(keys), "alone", expected, "together", told(keys))'
+    [ "${output}" = "{'a': (1, ['a']), 'b': (1, ['b']), 'c': (0, []), 'd': (1, ['d']), 'e': (0, [])}" ] || { echo "${output}"; false; }
+}
+
+@test "handed: a text the word-list scan cannot read hides nothing a later scan finds in another file of the area" {
+    recipients
+    # reads nothing of the payload a text like a zip's is put in
+    printf '#!/bin/sh\necho "$ANON_SCAN_PATHS" | grep words-0 | while read -r one; do echo "$one: could not be read; NOT scanned" >&2; done\nexit 1\n' \
+        > "${BATS_TEST_TMPDIR}/unreading.sh"
+    UNREADING="${BATS_TEST_TMPDIR}/unreading.sh" ACME_TEXT="${ACME_TEXT}" judged 'import os, pathlib
+judged.ANON = pathlib.Path(os.environ["UNREADING"])
+status, why = judged.judge_texts([(name("a"), name("a"), "PK\x03\x04 words of my own", None),
+                                  (name("b"), name("b"), os.environ["ACME_TEXT"], None)])
+print(status, "/a.md: the word-list scan could not read it" in why, "/b.md: it carries what belongs" in why)'
+    [ "${output}" = "1 True True" ] || { echo "${output}"; false; }
+}
+
+@test "handed: every file the joined judgement refuses is named in the form the look after a call reads" {
+    recipients
+    SENTINEL="${SENTINEL}" HOOKS="${GUARD_ROOT}/agent-hooks/claude-code" judged 'import os
+sys.path.insert(0, os.environ["HOOKS"])
+import hand_after
+word = os.environ["SENTINEL"]
+texts = [f"x\0y {word} here", f"PK\x03\x04 {word}", f"signed {word}"]
+target, _, taken, _ = judged.placed(name("a"))
+status, why = judged.judge_handed(target, taken, [(f"#{at}", [text], None) for at, text in enumerate(texts)], None)
+read = [hand_after.HANDED_LINE.match(part) for part in why.split("; ")]
+print(status, [(m[1], m[3]) for m in read if m], len([m for m in read if not m]))'
+    [ "${output}" = "1 [('0', '1'), ('1', '1'), ('2', '1')] 0" ] || { echo "${output}"; false; }
 }
