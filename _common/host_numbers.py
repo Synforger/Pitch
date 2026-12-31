@@ -5,6 +5,7 @@ Called by the agent hooks' local_names.py and by scanners/destinations/send-scan
 from __future__ import annotations
 
 import fnmatch
+import functools
 import ipaddress
 import re
 import socket
@@ -24,12 +25,18 @@ WITH_PORT = re.compile(r"([^:]+):\d+")
 
 def numbers(host: str) -> list[ipaddress.IPv4Address | ipaddress.IPv6Address]:
     """The addresses a host written as a number can be read as."""
+    return list(_numbers(host))
+
+
+@functools.cache
+def _numbers(host: str) -> tuple[ipaddress.IPv4Address | ipaddress.IPv6Address, ...]:
+    """`numbers`, read once a spelling: the code of one call names the same few hosts many times over."""
     readings = [host]
     if NUMERIC.fullmatch(host):
         parts = ["0" if part == "0x" else part for part in host.split(".")]     # `0x` alone reads as nought
         # a leading zero is octal to one resolver and nothing to another
         readings += [".".join(parts), ".".join((p.lstrip("0") or "0") if p.isdigit() else p for p in parts)]
-    return [getattr(found, "ipv4_mapped", None) or found for found in filter(None, map(address, readings))]
+    return tuple(getattr(found, "ipv4_mapped", None) or found for found in filter(None, map(address, readings)))
 
 
 def address(host: str) -> ipaddress.IPv4Address | ipaddress.IPv6Address | None:
