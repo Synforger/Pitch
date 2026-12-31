@@ -4090,7 +4090,8 @@ A turn that such a message opened takes that answer as the operator's order for 
 send when all of these hold in the sending tab's
 conversation, found through the client's table of which conversation each tab
 runs (`<root>/state/claude-pwa-client/data/jsonl_bindings.json`, an entry the
-client confirmed; `GUARD_TAB_BINDINGS` names another file):
+client confirmed; `GUARD_TAB_BINDINGS` names another file; no agent writes or
+removes that table):
 
 - the words are the last message the operator typed there,
 - they order the send, as above,
