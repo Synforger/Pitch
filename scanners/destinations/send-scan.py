@@ -155,6 +155,8 @@ MEDIA_SUFFIXES = frozenset({".png", ".jpg", ".jpeg", ".gif", ".webp", ".heic", "
                             ".mp3", ".m4a", ".aac", ".flac", ".ogg"})
 # How many word-list hits a refusal shows; the rest are counted.
 SHOWN_HITS = 5
+# How a zip starts: the word-list scan reads a file that does as an archive, and one with a NUL as bytes.
+ZIP_START = "PK\x03\x04"
 # The seconds the private-document scan is given: corpus-scan.py waits for a walk only in what is
 # left of them (--budget), so a scan that first reads many changed documents still answers in time.
 DOCUMENT_SCAN_SECONDS = 120
@@ -892,6 +894,9 @@ def judge_each(files: list[tuple[str, str]]) -> tuple[dict[int, str], set[int]]:
     for at, (name, text) in enumerate(files):
         try:
             destination, _, taken, copies = placed(name)
+            if copies and ("\0" in text or text.startswith(ZIP_START)):
+                unjudged.add(at)      # joined with others it would have them all read as it is: bytes, or a zip
+                continue
             if copies:
                 key = (destination, taken, box_globs(name, destination))
                 boxes.setdefault(key, []).append((at, name, text.splitlines()))

@@ -848,3 +848,19 @@ reply() { jq -r '.reason' <<< "${output}" | grep -v '^handed: '; }
     [[ "$(reply)" == *"out/a.md: the word-list scan could not judge it"* ]]
     [[ "$(reply)" == *"out/b.md: the word-list scan could not judge it"* ]]
 }
+
+@test "handed: a text that a scan would read as bytes or as a zip makes no other file of the shared scan read so" {
+    recipients
+    # a word short enough that a scan reading bytes, which takes runs of twelve, would not see it
+    printf 'qzjv\n' >> "${H}/.config/anon-words/company.txt"
+    run python3 -c 'import importlib.util, sys
+spec = importlib.util.spec_from_file_location("send_scan", sys.argv[1])
+judged = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(judged)
+for first in ("a\0b", "PK\x03\x04 and more"):
+    files = [(f"{sys.argv[2]}/a.md", first), (f"{sys.argv[2]}/b.md", "qzjv")]
+    refused, unjudged = judged.judge_each(files)
+    print(sorted(unjudged), sorted(refused))' "${GUARD_ROOT}/scanners/destinations/send-scan.py" \
+        "file:~/org/clients/beta/handout"
+    [ "${output}" = "[0] [1]"$'\n'"[0] [1]" ] || { echo "${output}"; false; }
+}
