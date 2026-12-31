@@ -45,6 +45,16 @@ class Input(tuple):
         return made
 
 
+def held_by(read: Input | None) -> tuple | None:
+    """All an input holds, for the key of an answer that is kept: an Input is compared by its pair alone, and the words
+    piping into it, each with how the shell takes it, its file and the inputs beside it change what is read."""
+    if read is None:
+        return None
+    words = tuple((str(word), *(getattr(word, name, None) for name in ("expands", "globs", "found", "bare")))
+                  for word in read.fed_by)
+    return tuple(read), words, read.file, tuple(map(held_by, read.also)), read.inherited
+
+
 def joined(reads: list[Input], *, inherited: bool = False) -> Input:
     """Several inputs of one command as one: the last as the pair, the others beside it."""
     every = [each for read in reads for each in (*read.also, read)]

@@ -170,7 +170,8 @@ MSG
 # reports the missing hook and a copy that differs.
 AGENT_HOOK_COMMAND='f="$HOME/.git-hooks/agent-hooks/claude-code/area-guard.py"; s="$HOME/.git-hooks/fail-closed/fail_closed.py"; l=; if [ -f "$s" ]; then while IFS= read -r line; do l=$line; done < "$s"; fi; [ "$l" = "'"${FAIL_CLOSED_MARK}"'" ] && exec python3 "$s" "$f"; [ -f "$f" ] || exit 0; exec python3 "$f"'
 # The files a call leaves for the operator to hand to people are judged after it, whether it
-# succeeded or failed (agent-hooks/claude-code/handed.py).
+# succeeded or failed (agent-hooks/claude-code/handed.py). The looks are made apart from the
+# call, so the same hook runs as a conversation stops (Stop) and tells what they found then.
 AFTER_CALL_COMMAND='f="$HOME/.git-hooks/agent-hooks/claude-code/handed.py"; [ -f "$f" ] || exit 0; exec python3 "$f"'
 for settings in ${claude_settings[@]+"${claude_settings[@]}"}; do
     python3 - "${settings}" "${AGENT_HOOK_COMMAND}" "${AFTER_CALL_COMMAND}" <<'PY'
@@ -190,12 +191,14 @@ pre[:] = [g for g in pre if g["hooks"]]
 # Every tool: a send can go through any tool (an MCP tool, the Artifact tools), not only the file
 # and shell tools; a call the guard is not asked about is a call it cannot judge.
 pre.append({"matcher": "*", "hooks": [{"type": "command", "command": command}]})
-for event in ("PostToolUse", "PostToolUseFailure"):
+for event in ("PostToolUse", "PostToolUseFailure", "Stop"):
     post = settings["hooks"].setdefault(event, [])
     for group in post:
         group["hooks"] = [h for h in group.get("hooks", []) if "handed.py" not in h.get("command", "")]
     post[:] = [g for g in post if g["hooks"]]
-    post.append({"matcher": "*", "hooks": [{"type": "command", "command": after}]})
+    # Stop has no tool to match.
+    group = {} if event == "Stop" else {"matcher": "*"}
+    post.append({**group, "hooks": [{"type": "command", "command": after}]})
 rendered = json.dumps(settings, indent=2, ensure_ascii=False) + "\n"
 # A file that already reads as it should is left as it is, and a changed one is replaced whole, so
 # the agent never reads it half written. A link to the file is written through, not replaced.

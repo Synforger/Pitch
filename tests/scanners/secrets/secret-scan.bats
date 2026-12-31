@@ -260,6 +260,30 @@ feature_names() {
         "${day//-/}" "${day}" "${day}" "${day}" "$1"
 }
 
+@test "secret-scan: members a compiler empties in one chain hold no key" {
+    # the names are put in as the test runs: written out, these lines are what gitleaks takes for keys
+    local first=FourKeyMap next=TwoKeyMap
+    printf '%s\n' "x=1;Object.defineProperty(t,\"__esModule\",{value:!0}),t.${first}=t.${next}=void 0;class n{}" \
+        "exports.${first} = exports.${next} = exports.createTokenLookup = void 0;" > built.js
+    run python3 "${SCAN}" built.js
+    [ "$status" -eq 0 ]
+    [ -z "${output}" ]
+}
+
+@test "secret-scan: a key set in, behind or beside a chain of emptied members is told" {
+    local plain first=FourKeyMap next=TwoKeyMap
+    plain="$(python3 -c 'import random, string; print("".join(random.Random(4).sample(string.ascii_letters + string.digits, 40)))')"
+    printf 't.%s=t.%s="%s";\n' "${first}" "${next}" "${plain}" > 1.js              # the chain sets a value
+    printf 't.%s=t.%s=void 0,t.apiKey="%s";\n' "${first}" "${next}" "${plain}" > 2.js
+    printf 'apiKey="%s",t.%s=t.%s=void 0;\n' "${plain}" "${first}" "${next}" > 3.js
+    printf 't.%s=t.%s=void 0\n' "${first}" "${FAKE_KEY}" > 4.js                    # a key with a shape, as a name
+    printf 't.%s=u.%s=void 0\n' "${first}" "a${plain}" > 5.js                      # not members of one object
+    printf 't.%s=%s=void 0\n' "${first}" "a${plain}" > 6.js                        # not a member
+    run python3 "${SCAN}" 1.js 2.js 3.js 4.js 5.js 6.js
+    [ "$status" -eq 1 ]
+    for n in 1 2 3 4 5 6; do [[ "${output}" == *"${n}.js:1:"* ]] || { echo "not told: ${n}"; return 1; }; done
+}
+
 @test "secret-scan: a list of names that end in a day holds no key, on one line or on several" {
     feature_names "advanced-tool-use-2025-11-20" > one.json
     python3 -c 'import json; print(json.dumps(json.load(open("one.json")), indent=2))' > several.json
@@ -283,6 +307,22 @@ feature_names() {
     run python3 "${SCAN}" 1.json 2.json 3.json 4.json 5.json 6.json 7.json
     [ "$status" -eq 1 ]
     for n in 1 2 3 4 5 6 7; do [[ "${output}" == *"${n}.json:1:"* ]] || { echo "not told: ${n}"; return 1; }; done
+}
+
+@test "secret-scan: a long chain of members that ends in no emptying is read once, however it is spaced" {
+    # read again from each member, 200 KB would take over a minute
+    run timeout 10 python3 - "${GUARD_ROOT}/scanners/secrets/_internal" <<'PY'
+import sys
+
+sys.path.insert(0, sys.argv[1])
+import emptied_members
+
+for gap in (b"", b" ", b"  ", b"   ", b"\t \t"):
+    chain = (b"t.a =" + gap) * (200_000 // (5 + len(gap)))
+    assert emptied_members.blanked(chain + b"1") == chain + b"1", gap
+    assert b"=" not in emptied_members.blanked(chain + b"t.a = void 0"), gap
+PY
+    [ "${status}" -eq 0 ] || { echo "${status} ${output}"; false; }
 }
 
 @test "secret-scan: a key behind an emptied token is told, whatever name it is given" {

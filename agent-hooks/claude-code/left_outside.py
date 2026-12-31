@@ -2,12 +2,15 @@
 
 hand_after.py puts a file here when a session that read inside a boundary wrote it outside that
 boundary: into another boundary, or into a repository that publishes outside every boundary. What is
-listed is not committed (git-hooks, `--check`), not handed on (handed.py) and not read by another
+listed is not committed (git-hooks, `--before-commit`), not handed on (handed.py) and not read by another
 session that names it (area-guard.py). A file is the own of the tab that left it, which may then remove and
 read it, only where one of that tab's calls made it: a file that was there before is to be put back as it
 was, not removed.
 
     python3 left_outside.py --check <path>...   exit 1 when any of them is listed, else 0
+    python3 left_outside.py --before-commit <path>...
+                                                the same for the files of a commit, run where the repository stands:
+                                                the looks that may yet list one are waited for (after_settle.py)
     python3 left_outside.py --clear <path>      take a wrong entry off; the guard's own tab only
 
 A record goes when its file is gone, or when the file is back to what git holds: tracked, neither
@@ -33,7 +36,7 @@ from path_forms import resolved  # noqa: E402
 LEDGER = guard_places.marks_folder() / "left-outside"
 # The tab a conversation runs in, where a client says it.
 TAB = "PWA_SID"
-USAGE = "usage: left_outside.py --check <path>... | --clear <path>"
+USAGE = "usage: left_outside.py --check <path>... | --before-commit <path>... | --clear <path>"
 # statx(2): "relative to the current folder", the mask bit of the creation time, the size of its answer and where
 # the creation time lies in it.
 AT_FDCWD = -100
@@ -214,8 +217,20 @@ def _clear(path: str) -> int:
     return 0
 
 
+def _unfinished(paths: list[str]) -> str | None:
+    """Why a commit of these paths of the repository of this folder is to wait, or None."""
+    import after_queue
+    if not after_queue.any_waiting():
+        return None
+    import after_settle   # loaded where it is used: the entry guard asks nothing of it here
+    return after_settle.before_commit([resolved(path) for path in paths], resolved("."))
+
+
 def main(argv: list[str]) -> int:
-    if len(argv) >= 2 and argv[0] == "--check":
+    if len(argv) >= 2 and argv[0] in ("--check", "--before-commit"):
+        if argv[0] == "--before-commit" and (why := _unfinished(argv[1:])):
+            print(why, file=sys.stderr)
+            return 1
         listed = [(path, found) for path in argv[1:] if (found := entry(path)) is not None]
         for path, found in listed:
             print(f"left_outside: {path} was left outside the folder it belongs to: {remedy(found)}",

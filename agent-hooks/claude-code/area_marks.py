@@ -126,12 +126,20 @@ def keep_unlooked(session: str, area: str, files: list[tuple[Path, int]]) -> Non
 
 
 def take_unlooked(session: str, area: str) -> dict[Path, int | None]:
+    """`unlooked`, removed."""
+    found = unlooked(session, area)
+    if found:
+        _unlooked_file(session, area).unlink(missing_ok=True)
+    return found
+
+
+def unlooked(session: str, area: str) -> dict[Path, int | None]:
     """The files the session's earlier looks in the area did not reach, with the change time each was
-    found with (None when kept without one), removed; empty when there are none."""
+    found with (None when kept without one); empty when there are none. They stay kept, for a look that may end
+    before it says what it keeps (`keep_unlooked`)."""
     record = _unlooked_file(session, area)
     try:
         kept_session, kept_area, files = json.loads(record.read_text())
-        record.unlink(missing_ok=True)
         if (kept_session, kept_area) != (session, area):
             return {}
         if all(isinstance(item, str) for item in files):        # kept by a version that kept names alone
