@@ -704,6 +704,22 @@ def parts_unread(parts: list[str]) -> str:
     return f"{', '.join(parts)} could not be read"
 
 
+# What UTF-16 text starts with where it says which way round it is written.
+UTF16_MARKS = (b"\xff\xfe", b"\xfe\xff")
+
+
+def from_utf16(data: bytes) -> bytes:
+    """`data` as UTF-8 where it is UTF-16 text behind its mark, else as it is: bytes that only start so, and do not
+    read as text all through, stay what they are."""
+    if not data.startswith(UTF16_MARKS):
+        return data
+    try:
+        text = data.decode("utf-16")
+    except UnicodeError:
+        return data
+    return data if "\0" in text else text.encode("utf-8")
+
+
 def read_as(suffix: str, source: Path | bytes, corpus, until: float | None = None) -> tuple[str, list[str]]:
     """(text, parts) of one document that is not a zip, by the kind its suffix names (`source`: its
     path, or its bytes); `parts` names what no page shows and could not be read. NoText when it gives
@@ -721,6 +737,7 @@ def read_as(suffix: str, source: Path | bytes, corpus, until: float | None = Non
             data = fh.read(TEXT_PROBE)
     else:
         data = source.read_bytes()
+    data = from_utf16(data)
     if b"\0" in data[:TEXT_PROBE]:
         raise NoText(NOT_TEXT)
     if size > MAX_FILE:

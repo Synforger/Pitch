@@ -1044,7 +1044,7 @@ Not looked through, or not found:
 - The files that code which sends opens (`open('token.txt')` in `python -c` or a script): the same line reads
   the key it signs in with, so a key that code takes out of a file and sends as its body goes out unseen.
 - A body known only when the command runs (a variable, a pipe) to an undeclared destination, and a file
-  whose text cannot be taken out (a compressed or binary file, such as a `.p12` keystore).
+  whose text cannot be taken out (a compressed or binary file, such as a `.p12` keystore, or UTF-16 text with no byte order mark).
 - Commit messages, tag texts and branch names: only the lines a commit adds are read by the key rules.
 - A key of no known shape, such as a short password, and one encoded or split up on purpose.
 

@@ -79,7 +79,7 @@ def text_of(path: Path) -> tuple[bytes, str]:
     import outgoing   # loaded only for a call that sends a file
     text, unread = outgoing.file_text(path, SEND_SCAN)
     if unread and unread[0].over == "file":
-        return path.read_bytes(), ""    # a text file past what is read of a document: taken whole
+        return outgoing.from_utf16(path.read_bytes()), ""    # a text file past what is read of a document: taken whole
     why = outgoing.count_unread(path, unread) if unread else ""
     return (text or "").encode("utf-8", "replace"), why
 
