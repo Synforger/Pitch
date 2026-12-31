@@ -277,7 +277,7 @@ import hand_after
 
 
 class Judge:
-    unchecked, unread = set(), set()
+    unchecked, unread, inside = set(), set(), set()
 
 
 path, found, deadline = Path(sys.argv[2]), {}, time.monotonic() + 30
