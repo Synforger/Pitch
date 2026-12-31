@@ -956,6 +956,13 @@ def _size(path: Path) -> int:
         return 0
 
 
+def _all_placed(output: str, named: dict[str, Path]) -> bool:
+    """Whether every line of a scan's output is known to be of the file `_Judge._named_lines` takes it for. Where one
+    is not (`notes:2` beside `notes`, a name that breaks a line), a file with a hit may stand there as one with none."""
+    return not any(":" in name for name in named) \
+        and all(area_after.named_by(line, named) is not None for line in output.splitlines())
+
+
 class _Judge:
     """What the four checks say of files, for a session with these marks."""
 
@@ -1134,13 +1141,6 @@ class _Judge:
                 hits.setdefault(path, []).extend([int(number)] if number.isdigit() else [])
         return hits
 
-    @staticmethod
-    def _all_placed(output: str, named: dict[str, Path]) -> bool:
-        """Whether every line of a scan's output is known to be of the file `_named_lines` takes it for. Where one is
-        not (`notes:2` beside `notes`, a name that breaks a line), a file with a hit may stand there as one with none."""
-        return not any(":" in name for name in named) \
-            and all(area_after.named_by(line, named) is not None for line in output.splitlines())
-
     def _names(self, groups: dict, found: dict, deadline: float) -> set[Path]:
         import subprocess
         left: set[Path] = set()
@@ -1182,7 +1182,7 @@ class _Judge:
                     # nor a zip a word is in: the scan names it `<file>!<member>`, which is not nothing found
                     looked.save({path: hits.get(path) for path in batch
                                  if path not in unread and f"{path}!" not in r.stdout
-                                 and (path in hits or self._all_placed(r.stdout, named))})
+                                 and (path in hits or _all_placed(r.stdout, named))})
                 nothing = r.returncode == 2 and area_after.NOTHING_SCANNED in r.stderr
                 if r.returncode == 2 and not nothing:
                     self.unchecked.add("the words of files changed here")
