@@ -1,0 +1,7 @@
+# xml.etree.ElementTree.XML: reads XML out of a text; a parser it is handed may be the code's own, which does as it is written
+call = "xml.etree.ElementTree.XML"
+
+[[reads]]
+only = true
+writes_with = ["parser"]
+writes_at = [1]

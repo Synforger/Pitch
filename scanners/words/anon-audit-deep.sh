@@ -232,15 +232,89 @@ dest_known_failed() { printf 'dest-known.py %s failed: nothing was judged\n' "$1
 # 共通 perl scanner (= 全 source で再利用)
 # NFKC で全角 / 互換文字を canonical 形に畳んでから照合する (= 半角 word list
 # を全角表記がすり抜けるのを防ぐ)。 (?i) で大小も畳む。
+# A source of SCAN_SHARE_LINES lines or more is read by SCAN_PROCESSES processes (fewer on a machine with fewer
+# processors): a long list of patterns takes some 45 µs a line, so the push of a long history spent most of its
+# time here. Fewer lines are read by the one process as they come. Measured on 8 processors, four processes
+# overtake one at about 1,000 lines with some ninety patterns and at about 7,000 with as many plain words; at
+# 10,000 lines neither list is slower shared (0.84 s -> 0.31 s, 0.08 s -> 0.06 s).
+SCAN_SHARE_LINES=10000
+SCAN_PROCESSES=4
+# GUARD_TEST_SHARE_LINES is read for the tests alone, and only lowers the number: every line is read either way.
+if [[ "${GUARD_TEST_SHARE_LINES:-}" =~ ^[1-9][0-9]{0,8}$ ]] && [ "${GUARD_TEST_SHARE_LINES}" -lt "${SCAN_SHARE_LINES}" ]; then
+    SCAN_SHARE_LINES="${GUARD_TEST_SHARE_LINES}"
+fi
+
+# Prints the words the lines on standard input hold, `$&` a line. Arguments: the lines from which the work is
+# shared out, and among how many. Each process of a shared scan keeps what it found until its input ends and is
+# waited for alone, so no two write at once; one that fails fails the whole.
+SCAN_PROGRAM='
+my ($share, $most) = splice(@ARGV, 0, 2);
+my $pat = NFKC(decode_utf8($ENV{ANON_PATTERN}));
+my $re = qr{(?i)$pat};
+my @head;
+while (@head < $share) {
+    my $line = <STDIN>;
+    last unless defined $line;
+    push @head, $line;
+}
+if (@head < $share) {
+    for (@head) { print "$&\n" if NFKC($_) =~ /$re/ }
+    exit 0;
+}
+my $processors = `getconf _NPROCESSORS_ONLN`;
+$most = int($processors) if $processors =~ /^[1-9]/ && $processors < $most;
+my (@pids, @writers);
+for (1 .. $most) {
+    pipe(my $read, my $write) or die "pipe: $!\n";
+    my $pid = fork() // die "fork: $!\n";
+    if (!$pid) {
+        close $_ for @writers, $write;
+        binmode $read, ":utf8";
+        my %found;
+        while (my $line = <$read>) { $found{$&} = 1 if NFKC($line) =~ /$re/ }
+        print "$_\n" for keys %found;
+        close STDOUT or exit 1;
+        exit 0;
+    }
+    close $read;
+    binmode $write, ":utf8";
+    push @pids, $pid;
+    push @writers, $write;
+}
+my $given = 0;
+sub give { print { $writers[int($given++ / 500) % @writers] } $_[0] or die "write: $!\n" }
+give($_) for @head;
+while (defined(my $line = <STDIN>)) { give($line) }
+my $failed = 0;
+for my $i (0 .. $#pids) {
+    close $writers[$i] or $failed = 1;
+    waitpid $pids[$i], 0;
+    $failed = 1 if $?;
+}
+exit $failed;
+'
+
+# A scan that failed has judged nothing: it prints this line, counted as one hit (= 空の出力を clean と読まない)
+SCAN_FAILED='the word scan failed: nothing was judged'
+# UNREAD_MARK is a file, made for a run that writes a record, that every scan which did not read all it was given
+# writes to: the scans run inside $( ), where a variable set would be lost.
+UNREAD_MARK=""
+mark_unread() { [ -z "${UNREAD_MARK}" ] || printf 'x' >> "${UNREAD_MARK}"; }
+scan_failed() {
+    mark_unread
+    printf '%s\n' "${SCAN_FAILED}"
+}
 scan_perl() {
-    perl -CSD -MUnicode::Normalize -MEncode -ne 'BEGIN { my $pat = NFKC(decode_utf8($ENV{ANON_PATTERN})); $re = qr{(?i)$pat} } my $n = NFKC($_); if ($n =~ /$re/) { print "$&\n" }' 2>/dev/null | sort -u
+    perl -CSD -MUnicode::Normalize -MEncode -e "${SCAN_PROGRAM}" "${SCAN_SHARE_LINES}" "${SCAN_PROCESSES}" 2>/dev/null | sort -u \
+        || scan_failed
 }
 
 # scan_lines — like scan_perl, but prints each matching line whole. Sources that cannot be cut
 # by time (names, metadata, releases) are known by the line, so a new branch or release that
 # carries a known word is still a new line.
 scan_lines() {
-    perl -CSD -MUnicode::Normalize -MEncode -ne 'BEGIN { my $pat = NFKC(decode_utf8($ENV{ANON_PATTERN})); $re = qr{(?i)$pat} } my $n = NFKC($_); chomp $n; if ($n =~ /$re/) { print "$n\n" }' 2>/dev/null | sort -u
+    perl -CSD -MUnicode::Normalize -MEncode -ne 'BEGIN { my $pat = NFKC(decode_utf8($ENV{ANON_PATTERN})); $re = qr{(?i)$pat} } my $n = NFKC($_); chomp $n; if ($n =~ /$re/) { print "$n\n" }' 2>/dev/null | sort -u \
+        || scan_failed
 }
 # scan_untimed — what a source without a time cut reports: whole lines once known findings are in play.
 scan_untimed() {
@@ -296,6 +370,9 @@ known_header() {
 RECORD_TMP=""
 NEXT_TMP=""
 UNREACHED=0
+if [ -n "${NEXT}${RECORD}" ]; then
+    UNREAD_MARK="$(mktemp -t audit-unread.XXXXXX)" || exit 2
+fi
 if [ -n "${NEXT}" ]; then
     mkdir -p "$(dirname "${NEXT}")" || exit 2
     NEXT_TMP="$(mktemp -t audit-next.XXXXXX)" || exit 2
@@ -323,12 +400,13 @@ fi
 
 # known_filter <source> <hits> — the hits not accepted as known for that source. While
 # recording, every hit is written down as known instead, and none is left. Every hit also goes
-# into the next record.
+# into the next record. The line of a failed scan (SCAN_FAILED) is no finding: it is never written
+# down and never taken out.
 known_filter() {
     local label="$1" hits="$2" h
     if [ -n "${NEXT_TMP}" ]; then
         printf '%s\n' "${hits}" | while IFS= read -r h; do
-            [ -n "${h}" ] && printf 'hit %s\t%s\n' "${label}" "${h}" >> "${NEXT_TMP}"
+            [ -n "${h}" ] && [ "${h}" != "${SCAN_FAILED}" ] && printf 'hit %s\t%s\n' "${label}" "${h}" >> "${NEXT_TMP}"
         done
     fi
     if [ -z "${KNOWN}" ]; then
@@ -337,7 +415,9 @@ known_filter() {
     fi
     printf '%s\n' "${hits}" | while IFS= read -r h; do
         [ -n "${h}" ] || continue
-        if [ -n "${RECORD_TMP}" ]; then
+        if [ "${h}" = "${SCAN_FAILED}" ]; then
+            printf '%s\n' "${h}"
+        elif [ -n "${RECORD_TMP}" ]; then
             printf 'hit %s\t%s\n' "${label}" "${h}" >> "${RECORD_TMP}"
         elif ! grep -qxF "$(printf 'hit %s\t%s' "${label}" "${h}")" "${KNOWN}"; then
             printf '%s\n' "${h}"
@@ -351,12 +431,17 @@ if [ -z "${RANGE}" ]; then
     printf '\n=== source 1/11: tracked files (= anon-scan.sh) ===\n' >&2
     known_tree="$( { [ -n "${KNOWN}" ] && sed -n 's/^tree //p' "${KNOWN}" | head -1; } || true)"
     scan_err="$(mktemp -t audit-scan.XXXXXX)" || exit 2
-    if scanned="$(bash "${SCRIPT_DIR}/anon-scan.sh" 2>"${scan_err}")"; then
+    # anon-scan.sh: 0 nothing found; 1 a word, or a file that could not be read; 2 the scan did not finish
+    scan_status=0
+    scanned="$(bash "${SCRIPT_DIR}/anon-scan.sh" 2>"${scan_err}")" || scan_status=$?
+    if [ "${scan_status}" -eq 0 ]; then
         log_ok "tracked files: clean"
-    elif [ -n "${known_tree}" ] && ! grep -q "NOT scanned" "${scan_err}" \
-            && [ -z "$(printf '%s\n' "${scanned}" | python3 "${SCRIPT_DIR}/_internal/known_tree.py" "${known_tree}")" ]; then
+    elif [ "${scan_status}" -eq 1 ] && [ -n "${known_tree}" ] && ! grep -q "NOT scanned" "${scan_err}" \
+            && left="$(printf '%s\n' "${scanned}" | python3 "${SCRIPT_DIR}/_internal/known_tree.py" "${known_tree}")" \
+            && [ -z "${left}" ]; then
         log_ok "tracked files: clean (every hit stood in the tree at ${known_tree:0:12})"
     else
+        if [ "${scan_status}" -ne 1 ] || grep -q "NOT scanned" "${scan_err}"; then mark_unread; fi
         log_fail "tracked files: leak found (run bash anon-scan.sh for details)"
         total=$((total + 1))
     fi
@@ -605,14 +690,27 @@ ${api_out}"
 fi
 
 printf '\n' >&2
-if [ -n "${RECORD_TMP}" ]; then
-    mv "${RECORD_TMP}" "${RECORD}" && log_ok "known findings recorded: ${RECORD}"
+# What a run did not read stays to be read: a word scan that did not read everything leaves both records as they
+# were, and a GitHub source that was not reached leaves the next one.
+unread=""
+if [ -n "${UNREAD_MARK}" ]; then
+    [ ! -s "${UNREAD_MARK}" ] || unread="the word scan did not read everything"
+    rm -f "${UNREAD_MARK}"
 fi
-if [ -n "${NEXT_TMP}" ] && [ "${UNREACHED}" -eq 0 ]; then
+if [ -n "${RECORD_TMP}" ]; then
+    if [ -z "${unread}" ]; then
+        mv "${RECORD_TMP}" "${RECORD}" && log_ok "known findings recorded: ${RECORD}"
+    else
+        rm -f "${RECORD_TMP}"
+        log_warn "${unread}: the known findings were not recorded"
+    fi
+fi
+if [ -n "${NEXT_TMP}" ] && [ "${UNREACHED}" -eq 0 ] && [ -z "${unread}" ]; then
     mv "${NEXT_TMP}" "${NEXT}" && log_ok "what this run looked at is known to the next: ${NEXT}"
 elif [ -n "${NEXT_TMP}" ]; then
     rm -f "${NEXT_TMP}"
-    log_warn "a GitHub source was not reached: the known findings stay as they were"
+    [ "${UNREACHED}" -eq 0 ] || log_warn "a GitHub source was not reached: the known findings stay as they were"
+    [ -z "${unread}" ] || log_warn "${unread}: the known findings stay as they were"
 fi
 if [ "${total}" -eq 0 ]; then
     if [ -n "${RANGE}" ]; then

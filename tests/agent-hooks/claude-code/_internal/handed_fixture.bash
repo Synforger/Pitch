@@ -101,3 +101,40 @@ app() {
     printf '<plist/>\n' > "$1/Contents/Info.plist"
     program "$1/Contents/MacOS/app" "$2"
 }
+# looked <tries ended> <handed|gate> <function> <text> — look at the sheet of a Bash call as a worker does, the first
+# <tries ended> tries killed as a time limit kills them, at the first call of <function> (of handed.py, or of its
+# gate) with <text> among what it is handed; then say what the session is told. The call is given a minute, so that
+# what the test laid down counts as changed during it however slowly the programs here start.
+looked() {
+    keep_start s1
+    run python3 -c 'import json, os, signal, sys
+sys.path.insert(0, sys.argv[1])
+import after_found, after_queue, after_worker, handed, handed_gate
+sheet = handed.noted_sheet(json.load(sys.stdin), "s1")[0]
+name = after_queue.put(sheet)
+owner = {"handed": handed, "gate": handed_gate.HandedGate}[sys.argv[3]]
+real = getattr(owner, sys.argv[4])
+def cut(*given):
+    if any(sys.argv[5] in str(one) for one in given):
+        os.kill(os.getpid(), signal.SIGKILL)
+    return real(*given)
+ended = int(sys.argv[2])
+while (held := after_queue.claim(name)) is not None:
+    setattr(owner, sys.argv[4], cut if ended > 0 else real)
+    ended -= 1
+    after_worker.finish(name, after_queue.read(after_queue.TAKEN / name), wide=False)
+    os.close(held)
+with after_found.telling("s1") as (refused, notes):
+    print("\n".join(refused + notes))' "${GUARD_ROOT}/agent-hooks/claude-code" "$1" "$2" "$3" "$4" <<< "$(ran s1 60000 make)"
+}
+# nested_zip <path> <depth> <text> — a zip that holds <text> in a file <depth> zips deep.
+nested_zip() {
+    python3 -c 'import io, sys, zipfile
+data, name = sys.argv[3].encode() + b"\n", "note.txt"
+for depth in range(int(sys.argv[2])):
+    packed = io.BytesIO()
+    with zipfile.ZipFile(packed, "w") as archive:
+        archive.writestr(name, data)
+    data, name = packed.getvalue(), f"level{depth}.zip"
+open(sys.argv[1], "wb").write(data)' "$1" "$2" "$3"
+}

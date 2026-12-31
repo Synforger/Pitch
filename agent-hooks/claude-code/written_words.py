@@ -30,6 +30,7 @@ TAKE_PATTERNS = frozenset({"egrep", "fgrep", "grep"})
 TELLS_FOLDER = re.compile(
     r"PWD|DIRSTACK|CDPATH|BASH_EXECUTION_STRING|/proc/|`|\$\(|[<>]\(|\$\{!|\$\{?_(?![A-Za-z0-9_])|~[-+0-9]"
     r"|(?<![\w./-])(?:pwd|dirs)(?![\w./-])"
+    r"|(?<![\w./-])cd\s+(?:-[LPe@]+\s+)*-(?![\w-])"
     r"|(?:(?<=[\s/'\"=:{,])|^)\.\.(?=$|[\s/'\";|&)<>},])", re.M)
 #: A pattern that matches `..`, the folder above (`.*`, `.?`).
 DOT_PATTERN = re.compile(r"(?:^|/)\.[*?\[]")

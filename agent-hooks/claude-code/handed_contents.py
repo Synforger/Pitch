@@ -58,9 +58,11 @@ INSTALLER_UNOPENED = "an installer package that cannot be opened"
 ARCHIVE_UNOPENED = "an archive that cannot be opened"
 
 
-def takes(path: Path) -> bool:
-    """Whether the file is read here (or as a zip is) rather than as one document or one text."""
-    if path.suffix.lower() == ".zip" or takes_name(path.name) or bundled(path):
+def takes(path: Path, *, alone: bool = False) -> bool:
+    """Whether the file is read here (or as a zip is) rather than as one document or one text. `alone`: it
+    is handed on by itself, so an app bundle it lies in now does not go with it. A link handed on as a link is
+    read here too: the path written in it and the file it leads to."""
+    if path.is_symlink() or path.suffix.lower() == ".zip" or takes_name(path.name) or (not alone and bundled(path)):
         return True
     try:
         return is_program(head_of(path))
@@ -128,17 +130,21 @@ def member_is_program(archive: zipfile.ZipFile, info: zipfile.ZipInfo) -> bool:
         return False
 
 
-def read(path: Path, label: str, gate, *, packaged: bool, depth: int = 0) -> None:
-    """Hand `gate` (handed_gate.HandedGate) everything the file or folder holds, named `label`."""
+def read(path: Path, label: str, gate, *, packaged: bool, depth: int = 0, follow: bool = False) -> None:
+    """Hand `gate` (handed_gate.HandedGate) everything the file or folder holds, named `label`. Of a link that
+    is the path written in it, and with `follow` the file it leads to as well: a link to a folder, a device or
+    another link in a ring gives the path alone."""
     try:
         if path.is_symlink():
-            gate.strings(label, io.BytesIO(os.readlink(path).encode("utf-8", "replace")))
+            gate.strings(label, io.BytesIO(os.readlink(path).encode("utf-8", "replace")), inside=False)
+            if follow and path.is_file():
+                _file(Path(os.path.realpath(path)), label, gate, packaged=packaged, depth=depth)
         elif path.is_dir():
             _folder(path, label, gate, packaged=packaged or is_bundle(path), depth=depth)
         elif depth > gate.depth_limit:
             gate.unreadable(label, f"packed more than {gate.depth_limit} deep")
         elif path.is_file():
-            _file(path, label, gate, packaged=packaged or bundled(path), depth=depth)
+            _file(path, label, gate, packaged=packaged, depth=depth)
     except Exception:  # noqa: BLE001 — whatever stops the reading, the file counts as unread
         gate.unreadable(label, gate.not_taken_out)
 

@@ -39,8 +39,7 @@ hold echo $'don\'t'; sh -c "gh auth login"
 hold echo $'don\'t'; env bash -c "gh auth login"
 hold echo $'don\'t'; bash <<< "gh auth login"
 hold echo $'don\'t'; echo "gh auth login" | bash
-# Passes, though a shell runs it: the script a shell takes from <( ) is not read. An older gap.
-pass echo $'don\'t'; bash <(echo "gh auth login")
+hold echo $'don\'t'; bash <(echo "gh auth login")
 # D. $' inside double quotes, after a backslash, and $" (where readers disagree)
 hold echo $'don\'t' "$'"; gh auth login; echo "'"
 hold echo $'don\'t' "a$'b"; gh auth login; echo "c'd"

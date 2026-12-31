@@ -14,6 +14,7 @@ from typing import NamedTuple
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE / "_internal"))
 import dated_names  # noqa: E402
+import emptied_members  # noqa: E402
 import empty_assignments  # noqa: E402
 import gitleaks_run  # noqa: E402
 import integer_constants  # noqa: E402
@@ -49,7 +50,8 @@ def findings(parts: list[Part]) -> list[Finding]:
     # Parts that hold lines beside the new ones are read after all the others: what the others are read as is then
     # the same with them as without.
     parts = sorted((part for part in parts if part.data.strip()), key=lambda part: part.new_lines is not None)
-    if not parts or not (hits := gitleaks_run.hits([_shown(part.data) for part in parts])):
+    shown, files = [_shown(part.data) for part in parts], [part.name for part in parts]
+    if not parts or not (hits := gitleaks_run.hits(shown, files)):
         return []
     allowed = secret_allow.load()
     found: dict[tuple[str, int, str], Finding] = {}
@@ -69,7 +71,7 @@ def findings(parts: list[Part]) -> list[Finding]:
 
 def _shown(data: bytes) -> bytes:
     """What of the data the scanner is shown: what only reads as a key is blanked, byte for byte."""
-    return integer_constants.blanked(dated_names.blanked(empty_assignments.blanked(data)))
+    return integer_constants.blanked(dated_names.blanked(empty_assignments.blanked(emptied_members.blanked(data))))
 
 
 def why_parts(parts: list[Part]) -> tuple[int, str]:

@@ -35,6 +35,7 @@ import code_options
 import opened_loops
 from calls.languages import SHELL
 from shell_commands import ASSIGNMENT, HEADERS, LEADS, NESTED, RUNTIME, WRITES, Word, _tokens, program_of
+from later import later_pattern
 
 #: The builtins whose operands are assignments.
 DECLARING = frozenset({"declare", "export", "local", "readonly", "typeset"})
@@ -60,10 +61,10 @@ WAIT_VALUED = "p"
 CALLBACK_OPTION = "C"
 #: An arithmetic expression that assigns: `name = `, `name op= `, `name++`, `++name`, with an optional subscript.
 ARITHMETIC_OPERATOR = r"(?:(?:<<|>>|[-+*/%&^|])?=(?!=)|\+\+|--)"
-ARITHMETIC_TARGET = re.compile(rf"(?<![\w$\]])({NAME.pattern})\s*(?:\[[^\]]*\]\s*)?{ARITHMETIC_OPERATOR}"
+ARITHMETIC_TARGET = later_pattern(rf"(?<![\w$\]])({NAME.pattern})\s*(?:\[[^\]]*\]\s*)?{ARITHMETIC_OPERATOR}"
                                rf"|(?:\+\+|--)\s*({NAME.pattern})")
 #: The same for a target an expansion spells (`$n = 1`, `${a}++`, `` `cmd` = 1 ``).
-ARITHMETIC_UNSPELLED = re.compile(rf"(?:\$\w+|\$\{{[^}}]*\}}|`[^`]*`)\s*(?:\[[^\]]*\]\s*)?{ARITHMETIC_OPERATOR}")
+ARITHMETIC_UNSPELLED = later_pattern(rf"(?:\$\w+|\$\{{[^}}]*\}}|`[^`]*`)\s*(?:\[[^\]]*\]\s*)?{ARITHMETIC_OPERATOR}")
 #: An expansion that assigns: `${name:=word}`, `${name=word}`, `${name[sub]:=word}`; `${!name:=word}` assigns to
 #: the variable `name` holds the name of.
 EXPANSION_TARGET = re.compile(rf"\$\{{(!?)({NAME.pattern})(?:\[[^\]]*\])?:?=")
