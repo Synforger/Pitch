@@ -1217,7 +1217,9 @@ step earlier, before each tool call, from the same `areas.txt`:
   word, so `cd $S/$d` in its body goes where each word says, unless the body names the variable in any way but
   `$d` / `${d}` (`read d`, `((d++))`), runs code the words do not show (`eval`, a function the line defines) or
   leaves a round early (`opened_loops.py`). A folder that
-  `grep --exclude-dir` keeps out of the walk is not read.
+  `grep --exclude-dir` keeps out of the walk is not read, and the word `--exclude-dir`,
+  `--exclude` or `--include` takes is no folder or pattern of the call, in a word of its own
+  as after `=`.
   `diff <(cd A && find .) <(cd B && find .)` lists under `A` and `B`: a `cd` inside `<( … )` is followed
   where every `<( … )` of the line is `cd <folder> && find …` (piped at most into commands that pass
   the names on) and `diff`, `comm` or `cmp` only compares them (`compared_listings.py`). Anywhere a
@@ -1463,7 +1465,10 @@ step earlier, before each tool call, from the same `areas.txt`:
   `otool`, `readlink`, `realpath`, `stat`), a git subcommand that writes none
   (`rev-parse`, `rev-list`, `cat-file`, `ls-files`, `ls-tree`, `merge-base`,
   `for-each-ref`, `show-ref`) and `diff`, `log`, `show` or `status` with every
-  word written out and no `--output`. What the command gave back
+  word written out and no `--output`. So does such a list that runs a shell on code handed words,
+  when the code is nothing but such commands joined by `;`, `&&`, `||`, `|` and line ends, with no
+  redirect, substitution or variable but `$1` and `$@` (`["bash", "-c", 'cat "$1"', "_", path]`).
+  What the command gave back
   (`.stdout`, `.returncode`) is a value and names no file. A name the code
   rebinds (loops over, takes as a parameter, binds twice) is a call the guard
   does not know, whatever it is spelled; a name one plain assignment alone
@@ -1490,9 +1495,10 @@ step earlier, before each tool call, from the same `areas.txt`:
   `xml.dom.minidom.parseString`) with no parser handed to it. Python that does not parse, that hands on other than by calling it a
   function the guard does not know, or a method of a value that is neither
   pure nor data (`key=shutil.copy`, `starmap(shutil.copy, …)`,
-  `key=p.write_text`), and every other interpreter's code (`node -e`, `ruby -e`), counts
-  every path it names, since code that reads a file cannot be told apart from
-  code that writes it. An attribute of a value that is only compared
+  `key=p.write_text`), and every other interpreter's code (`node -e`, `deno eval`, `ruby -e`,
+  or a heredoc fed to it), counts every path it names, since code that reads a file cannot be
+  told apart from code that writes it. What an `osascript` has a shell do (`do shell script`)
+  is also read as a command line, for what it reads. An attribute of a value that is only compared
   (`parts.scheme in ("http", "https")`), written into an f-string, used as a
   subscript or handed by position to `print`, `str`, `repr`, `int`, `float`,
   `len`, `bool` or `format` (where the code gives none of these names a value of
@@ -1660,7 +1666,15 @@ step earlier, before each tool call, from the same `areas.txt`:
   of Python that removes or writes one; reading or naming one passes), but for the guard's own deployed programs.
   A command line that Python code runs (code written into the command or handed to it in a
   file: `subprocess`, `os.system`, `os.exec*`, `os.spawn*`, with the variables an `env=` mapping
-  sets) is held to the same. So is a call that runs a command (or one made by name: `exec`,
+  sets) is held to the same. There the interpreter the code runs under (`sys.executable`,
+  `shutil.which("python3")`) at the head of a command is `python3`, so the file it starts is read
+  and what that file writes is judged. A file started with a Python is also read where the code
+  spells its path from what it holds (`str(P)`, `P / "x.py"`, `os.path.join`, `__file__`, an
+  f-string, `cwd=`); one only the run tells (an argument, a variable of the environment, a walk) is
+  not. Such a file is not followed where it is one already being read there (a script that starts
+  itself) or names the entry guard. The code of a shell handed words (`["bash", "-c", code,
+  name, word, …]`, each word spelled there) is read with the words in place of `$1` and `$@`.
+  So is a call that runs a command (or one made by name: `exec`,
   `getattr`, `__import__`) whose arguments hold git and a skip however the code builds them (`" ".join`,
   `+`, an f-string, a name given such strings), and git run while the code sets a skip variable for
   the whole program (`os.environ[…]`, `os.putenv`). Another language's code is not read for the
@@ -1691,7 +1705,12 @@ step earlier, before each tool call, from the same `areas.txt`:
   `pnpm dlx`, `yarn exec`, `mise exec`, `poetry run`, `pipx run`, `bundle exec`, `op run`, `npx`,
   `uvx`, `bunx`, `pnpx`), and the line `su -c` or `npm exec -c` hands on. `uv run x.py` stays `uv`
   running that file. What runs in a container (`docker exec`) is not read this way. `env -S '…'` is read as the words it splits, `script -c '…'` as the line it runs,
-  and `env -C DIR cmd` as `( cd DIR; cmd )`.
+  and `env -C DIR cmd` as `( cd DIR; cmd )`. For what it reads and writes too, the program `env`
+  runs in one folder stands there alone; a second folder, an `env` that is a word of the
+  program, or a word before `env` that may name a file (`xargs -a FILE env -C DIR cmd`), leaves the
+  folder of the line standing beside it. So does a line that spells a folder it
+  stands or stood in anywhere (`$PWD`, `$(pwd)`, `~+`, `cd -`, also `$(…)`, backquotes and `..`), since
+  the shell fills those before `env` moves.
   Taking a repository's own `core.hooksPath` away (`--unset` in the repository's config) is not
   refused at all: it puts the repository back under the machine's hooks. The same unset in the
   global or system config, or in a file named with `--file`, is refused like any other change.
@@ -1753,6 +1772,10 @@ step earlier, before each tool call, from the same `areas.txt`:
   where a command goes on past one is read a second time with the substitution kept in its word
   (`substitution_words.py`), beside the reading that cuts at its brackets, so that either one may
   refuse it.
+- A word the shell may fill with nothing in front of a `git` leaves `git` the command: a variable
+  that neither the line nor the environment sets, one set empty, or a substitution in backticks
+  (``` `true` git commit --no-verify ```, `$EMPTY git push`). In front of any other command such a word
+  is read as the program, as before.
 - A commit or a push under a `HOME` or `XDG_CONFIG_HOME` the command moves (`HOME=… git push`,
   `export HOME=…`, `unset HOME`, `env -i`, `env -u HOME`, the same before a shell or a script that
   commits or pushes) is refused as a switch of the guards, unless it runs in a folder the command

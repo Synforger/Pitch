@@ -1,5 +1,6 @@
 # perl: runs the code an option hands it
 names = ["perl"]
+stdin_code = "perl"
 
 [[writes]]
 operand = "all"
