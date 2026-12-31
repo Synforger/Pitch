@@ -768,7 +768,13 @@ SCRIPT
              "${t}bash <<M"$'\n''HOME="$T"'$'\n'"M"$'\n'"${w}" \
              'export HOME="$(mktemp -d)"; export HOME="$(mktemp -d)"; unset HOME; '"${w}" \
              'export HOME="$(mktemp -d)"; env -u AGENT_TIER -i bash -c '"'${w}'" \
-             'export HOME="$(mktemp -d)"; env -u "$n" bash -c '"'${w}'"; do
+             'export HOME="$(mktemp -d)"; env -u "$n" bash -c '"'${w}'" \
+             'export HOME="$(mktemp -d)"; env -uHOME bash -c '"'${w}'" \
+             'export HOME="$(mktemp -d)"; env -u A -uHOME bash -c '"'${w}'" \
+             'export HOME="$(mktemp -d)"; builtin source ./r.sh; '"${w}" \
+             'export HOME="$(mktemp -d)"; command . ./r.sh; '"${w}" \
+             'export HOME="$(mktemp -d)"; command eval "$r"; '"${w}" \
+             'export HOME="$(mktemp -d)"; bash -c '"'. ./r.sh; ${w}'"; do
         bash_in "${H}" "${c}"
         denied || wrong+=("${c}")
     done
