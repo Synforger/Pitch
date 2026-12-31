@@ -504,6 +504,33 @@ def local_files(args: dict, cwd: str) -> list[Path]:
     return found
 
 
+def sent_files(args: dict, cwd: str) -> list[Path]:
+    """The files a call that sends may upload: those under a file key, and those any other argument is the path of,
+    whatever the service calls the argument."""
+    found = local_files(args, cwd)
+    for value in strings(args):
+        if value and "\n" not in value:
+            p = Path(os.path.expanduser(value))
+            p = p if p.is_absolute() else Path(cwd) / p
+            if path_checks.is_file(p, untold=False) and p not in found:
+                found.append(p)
+    return found
+
+
+def add_encoded(values: list[str], send_scan: Path, texts: list[str], unreadable: list[tuple[Path, str]]) -> None:
+    """add_file for each of `values` that is a file handed over as base64."""
+    import encoded_values   # loaded only when a call sends: most hook calls never get here
+    for value in values:
+        if (found := encoded_values.encoded_file(value)) is None:
+            continue
+        data, suffix = found
+        import tempfile
+        with tempfile.TemporaryDirectory(dir=os.environ.get("TMPDIR") or None) as folder:
+            path = Path(folder) / f"base64-content{suffix}"
+            path.write_bytes(data)
+            add_file(path, send_scan, texts, unreadable)
+
+
 def design_uploads(args: dict, cwd: str) -> tuple[list[Path], str | None]:
     """(the local files a DesignSync call uploads, why they cannot all be known). Only `finalize_plan`
     names the folder uploads are read from (`localDir`); each `localPath` of a later upload is read
@@ -544,6 +571,9 @@ class Send(NamedTuple):
     spoken: str | None = None
     spoken_opens: tuple[Path, ...] | None = None
     held_only: bool = False              # named for the senders.txt lines alone: no send of its own to judge
+    # The text of the files a tool call uploads, part of the payload too: a place whose words the operator reads first
+    # still has these read against the documents, since no screen shows them what a file holds.
+    attached: str = ""
     # Why what goes may not be what was read. It is scanned as it was read, and where that would let it go, it is not told.
     doubt: str = ""
 
@@ -1262,17 +1292,19 @@ def tool_send(tool: str, args: dict, cwd: str, send_scan: Path, tabs: dict | Non
         return None
     name = fetched_host(args, send_scan) if tool == "WebFetch" else None
     name = name or destination_of(tool, args, tabs)
-    texts, handles = carried(without_note(args) if tool.startswith(CHROME) else args)
+    given = without_note(args) if tool.startswith(CHROME) else args
+    texts, handles = carried(given)
     named = "\n".join(handles)
     if reads_only(tool, args):
         # A search term, a query or a URL still reaches the service; the files named are not uploaded.
         return Send(name, "\n".join(texts), [], reading=True, handles=named)
-    files, unknown = design_uploads(args, cwd) if tool == "DesignSync" else (local_files(args, cwd), None)
-    unreadable = []
+    files, unknown = design_uploads(args, cwd) if tool == "DesignSync" else (sent_files(given, cwd), None)
+    attached, unreadable = [], []
     for p in files:
-        add_file(p, send_scan, texts, unreadable)
-    return Send(name, "\n".join(texts), unreadable, unknown, handles=named,
-                remedy=UPLOAD_REMEDY if unknown else "")
+        add_file(p, send_scan, attached, unreadable)
+    add_encoded(texts, send_scan, attached, unreadable)
+    return Send(name, "\n".join([*texts, *attached]), unreadable, unknown, handles=named,
+                remedy=UPLOAD_REMEDY if unknown else "", attached="\n".join(attached))
 
 
 def body_text(tool: str, flag: str, value: str, folder: CommandFolder,
@@ -2791,19 +2823,19 @@ def check(tool: str, args: dict, cwd: str, send_scan: Path,
     # What the session has read, counting this call: worked out only for a call that sends.
     read_inside = functools.cache(lambda: frozenset(marks) | frozenset(call_reads()))
 
-    def scanned(name: str, text: str, *flags: str, handles: str = "") -> str | None:
+    def scanned(name: str, text: str, *flags: str, handles: str = "", attached: str = "") -> str | None:
         """send-scan's answer on a text bound for `name`: the refusal, or None."""
         import subprocess
         import tempfile   # loaded only when a call sends: most hook calls never get here
-        written = []
-        for one in (text, handles) if handles else (text,):
+        written, extra = [], [option for option, one in (("--handles", handles), ("--attached", attached)) if one]
+        for one in (text, *filter(None, (handles, attached))):
             with tempfile.NamedTemporaryFile("w", suffix=".txt", delete=False, encoding="utf-8",
                                              dir=os.environ.get("TMPDIR") or None) as fh:
                 fh.write(one)
                 written.append(fh.name)
         try:
             r = subprocess.run(["python3", str(send_scan), "--dest", name, "--text", written[0],
-                                *(["--handles", written[1]] if handles else []), *flags,
+                                *(word for pair in zip(extra, written[1:]) for word in pair), *flags,
                                 *(["--web-lookup"] if tool in WEB_LOOKUPS else [])],
                                capture_output=True, text=True, timeout=180)
         except subprocess.TimeoutExpired:
@@ -2929,7 +2961,8 @@ def check(tool: str, args: dict, cwd: str, send_scan: Path,
                 return f"outgoing: not sent to {name}: {path} cannot be scanned ({why}), and {because}"
         beside = [decoded_addresses(payload), send.heads, unquote(send.heads), *opened]
         text = "\n".join([payload, *filter(None, beside)])
-        if why := scanned(name, text, *(["--reading"] if reading else []), handles=handles):
+        if why := scanned(name, text, *(["--reading"] if reading else []), handles=handles,
+                          attached=send.attached if needs_order else ""):
             return why
         if send.doubt and not key_found():
             why = (f"outgoing: not sent to {name}: what goes is only known when the command runs ({send.doubt}), so it "

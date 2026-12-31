@@ -1372,3 +1372,97 @@ list(itertools.starmap(operator.methodcaller('system', ${curl}), [(m['os'],)]))"
         denied || { echo "passed: ${c}"; return 1; }
     done
 }
+
+# --- the files a tool call hands over, at the places a document reaches people through ------------
+
+DRIVE=mcp__claude_ai_Google_Drive__create_file
+MAIL=mcp__claude_ai_Gmail__create_draft
+CHAT=mcp__claude_ai_Slack__slack_send_message_draft
+
+# company_places — Drive, Gmail and Slack sit in the company, and the two drafts wait for the operator, who reads the
+# words of a call and not what a file of it holds. OTHER is a file with the client's text, OWN one of the company's.
+company_places() {
+    held
+    destinations '*drive* company' '*gmail* company order' '*slack* company order'
+    OTHER="${H}/repos/tool/other.txt" OWN="${H}/repos/tool/own.txt"
+    printf '%s\n%s\n' "${CLIENT_TEXT}" "${CLIENT_TEXT}" > "${OTHER}"
+    printf '%s\n%s\n' "${COMPANY_TEXT}" "${COMPANY_TEXT}" > "${OWN}"
+}
+
+# handing <tool> <jq filter over $f> <file or value> — the hook on one call that hands $f over.
+handing() { ordered "$1" "$(jq -n --arg f "$3" "$2")"; }
+stops_the_copy() { handing "$@"; denied "private area" || { echo "not stopped: $1 $2 :: ${output}"; return 1; }; }
+takes() { handing "$@"; passed || { echo "stopped: $1 $2 :: ${output}"; return 1; }; }
+
+@test "outgoing files: a file attached to a draft the operator sends is read against the documents" {
+    company_places
+    local tool given
+    for tool in "${MAIL}" "${CHAT}"; do
+        for given in '{body: "see attached", attachments: [$f]}' \
+            '{body: "see attached", attachments: [{filename: "n.txt", path: $f}]}'; do
+            stops_the_copy "${tool}" "${given}" "${OTHER}"
+            stops_the_copy "${tool}" "${given}" other.txt
+            takes "${tool}" "${given}" "${OWN}"
+        done
+        takes "${tool}" '{body: $f}' "${CLIENT_TEXT}"      # the words of the draft are on the screen
+    done
+}
+
+# any_name <tool> — a file of the client's under an argument no list names does not go through this tool; the company's does.
+any_name() {
+    company_places
+    local given
+    for given in '{title: "n", local_file: $f}' '{title: "n", media: {source: $f}}'; do
+        stops_the_copy "$1" "${given}" "${OTHER}" || return 1
+        stops_the_copy "$1" "${given}" other.txt || return 1
+        takes "$1" "${given}" "${OWN}" || return 1
+    done
+}
+
+@test "outgoing files: Drive reads a file under an argument of any name, and a call that only reads takes none of it" {
+    any_name "${DRIVE}"
+    takes mcp__claude_ai_Google_Drive__search_files '{local_file: $f}' "${OTHER}"
+}
+
+@test "outgoing files: a mail draft reads a file under an argument of any name" { any_name "${MAIL}"; }
+
+@test "outgoing files: a chat draft reads a file under an argument of any name" { any_name "${CHAT}"; }
+
+# as_base64 <tool> — a file of the client's handed as base64 does not go through this tool; the company's does.
+as_base64() {
+    company_places
+    local plain url own office
+    plain="$(base64 < "${OTHER}" | tr -d '\n')"
+    url="$(printf '%s' "${plain}" | tr '+/' '-_' | tr -d '=')"
+    own="$(base64 < "${OWN}" | tr -d '\n')"
+    office="$(python3 -c 'import base64, io, sys, zipfile
+held = io.BytesIO()
+with zipfile.ZipFile(held, "w") as made:
+    made.writestr("word/document.xml", "<w:document><w:p><w:t>" + sys.argv[1] + "</w:t></w:p></w:document>")
+print(base64.b64encode(held.getvalue()).decode())' "${CLIENT_TEXT}")"
+    stops_the_copy "$1" '{title: "n.txt", content: $f}' "${plain}" || return 1
+    stops_the_copy "$1" '{attachments: [{filename: "n.txt", content: $f}]}' "${url}" || return 1
+    stops_the_copy "$1" '{content: ("data:text/plain;base64," + $f)}' "${plain}" || return 1
+    stops_the_copy "$1" '{title: "n.docx", content: $f}' "${office}" || return 1
+    takes "$1" '{title: "n.txt", content: $f}' "${own}"
+}
+
+@test "outgoing files: Drive decodes a file handed as base64 and reads it" { as_base64 "${DRIVE}"; }
+
+@test "outgoing files: a mail draft decodes a file handed as base64 and reads it" { as_base64 "${MAIL}"; }
+
+@test "outgoing files: a chat draft decodes a file handed as base64 and reads it" { as_base64 "${CHAT}"; }
+
+@test "outgoing files: base64 that holds no text is a file that cannot be read, and a digest is none" {
+    body_files
+    local bytes digest
+    bytes="$(python3 -c 'import base64; print(base64.b64encode(bytes(range(256)) * 3).decode())')"
+    digest="$(printf 'x' | shasum -a 256 | cut -c1-64)"
+    read_client
+    call "${DRIVE}" "$(jq -n --arg f "${bytes}" '{title: "n.bin", content: $f}')"
+    denied "cannot be scanned"
+    call "${DRIVE}" "$(jq -n --arg f "${digest}" '{title: "n", checksum: $f}')"
+    passed || { echo "${output}"; return 1; }
+    call "${DRIVE}" "$(jq -n '{title: "n", content: "QUJDREVGR0hJSktMTU5PUA"}')"
+    passed || { echo "${output}"; return 1; }
+}
