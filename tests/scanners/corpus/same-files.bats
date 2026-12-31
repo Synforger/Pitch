@@ -243,6 +243,22 @@ passes() {
     [[ "$output" != *"${CLIENT}"* ]]
 }
 
+@test "same files: the private repositories are asked side by side" {
+    local second="${CLIENT}/repos/second"
+    git init -q "${second}"
+    # a git that answers a question about a repository's objects only once another such question is open
+    mkdir -p "${BATS_TEST_TMPDIR}/meet" "${BATS_TEST_TMPDIR}/bin"
+    printf '%s\n' '#!/bin/sh' 'case "$*" in *--git-dir=*--batch-check*)' \
+        "    : > \"${BATS_TEST_TMPDIR}/meet/\$\$\"" '    n=0' \
+        "    while [ \"\$(ls \"${BATS_TEST_TMPDIR}/meet\" | wc -l)\" -lt 2 ]; do" \
+        '        n=$((n + 1)); [ "$n" -lt 40 ] || exit 9; sleep 0.1' '    done ;;' 'esac' \
+        "exec \"$(command -v git)\" \"\$@\"" > "${BATS_TEST_TMPDIR}/bin/git"
+    chmod +x "${BATS_TEST_TMPDIR}/bin/git"
+    send "${BATS_TEST_TMPDIR}/logo.png" site/logo.png
+    PATH="${BATS_TEST_TMPDIR}/bin:${PATH}" push
+    refused site/logo.png
+}
+
 # --- on trial: trials.txt says whether this machine stops or only records ------
 
 ONLY_RECORDS="same_files: this machine only records this check (trials.txt): the push goes on"

@@ -1731,6 +1731,11 @@ step earlier, before each tool call, from the same `areas.txt`:
   copied over or removed, count as the full path does. A link a command makes and then goes
   through in the same line is not followed. The marks are held in the files of code the line runs too (a file
   of Python that removes or writes one; reading or naming one passes), but for the guard's own deployed programs.
+  A change of mode, flags or owner (`chmod`, `chflags`, `chown`, `chgrp`, typed, run by `find -exec`, `fd -x` or
+  `xargs`, or written in a shell script the line runs) is refused on what the agent may not write, on the
+  installed hooks, the marks and the word tables, and, with `-R`, on a folder that holds one of these, a deployed
+  clone or the settings: a hook that may not run is as one removed. Elsewhere it passes, and so does the one the
+  guard's own deployment makes.
   A command line that Python code runs (code written into the command or handed to it in a
   file: `subprocess`, `os.system`, `os.exec*`, `os.spawn*`, with the variables an `env=` mapping
   sets) is held to the same. There the interpreter the code runs under (`sys.executable`,
@@ -3380,7 +3385,11 @@ zip file by file, and what should give text and does not is reported, a `.zip`
 that does not open as one among it; a file with no words to take out (an image, a
 disk image), alone or in a zip, passes. A zip too large to be read here (below) is
 not reported under a line without `copies`: a large download may lie there without
-being handed on.
+being handed on. One holding zips nested deeper than is opened is reported there
+too, as not looked at all the way inside.
+
+A file is recorded as judged once what the look found is kept: a look that stops
+before that judges it again when its sheet is looked at again.
 
 A line may name a folder of one name wherever it stands (`file:~/org/*handout/*`). The
 tree around such folders is not walked after each call: the folders are kept in a list
@@ -3410,7 +3419,13 @@ holds is refused until the line is fixed. Under such a line:
   the line leaves in no doubt (`placed_copies.py`). A file a program writes, a
   source the same line makes, a file from another machine or an archive being
   made, and a command another command runs (`bash -c`, a script) are judged
-  after the call
+  after the call. A link copied as what it leads to (`cp`, `install`) is judged
+  as that file. One that lands as a link (`mv`; `cp -P`, `-R`, `-r` or `-a`;
+  `rsync -l` or `-a`; a link in a folder `ditto` copies) is judged by the path
+  written in it and by the file it leads to. The check after a call does both for
+  a link it finds, and it does not find one whose file has not changed during the
+  call. A file named by itself out of an app bundle is judged as the same file
+  anywhere else
 - that later look takes a file as changed when anything about it changed, not
   only its content: one moved there or copied with its old time kept is told,
   and so are the files of a folder moved there whole. Opening or renaming a file
@@ -3540,7 +3555,7 @@ operator. As it returns, what cannot be told later is kept on a sheet (the place
 names, what stood there, when the call ran, what the session had read, the variables the guard reads; never what the
 call printed, nor its command),
 readable by its owner alone under `<marks folder>/behind/`, and removed once looked at. A worker apart from the tab
-(`after_worker.py`; two at most on a machine, at a low priority, gone ten seconds after the last sheet) makes the
+(`after_worker.py`; two at most on a machine, gone ten seconds after the last sheet) makes the
 look, one look of a session at a time, with longer limits than a look a call waits for. What it finds is kept until a
 conversation is told it (`after_found.py`):
 
@@ -3560,7 +3575,10 @@ is a send, or a read of a file, where another session's look not yet made stands
 not: that look may list the file. A read waits only for a file changed since that look's call began, and a read of a
 folder waits 1 s and passes. Where 10 s are not enough the call is refused, to be run again.
 
-A commit is not always to be told from the words of a call (`make`, a script that is run), so `pre-commit` waits too,
+A call that takes something out only by committing waits for less: the looks that may list a file its words name, and
+none where they name no such file, as `pre-commit` waits for what the commit holds.
+
+A commit is not always to be told from the words of a call (`make`, a script that is run), so `pre-commit` waits,
 however the commit was started (`left_outside.py --before-commit`): for the looks, of any session that had read an
 area, that may list a file the commit holds, which is one changed, or moved in with its folder, since that look's
 call began. Where 10 s are not enough the commit is stopped, to be run again.
@@ -3609,29 +3627,42 @@ code it runs does, are looked at last, for the time of the broad folders (`GUARD
 A file of another user that this user may not write, in a folder it may not write either (a log of the system), is
 not looked at: no call of the session, which has no `sudo`, put it there. In a folder this user may write, such a file
 is looked at as any other, since a call can have put it there (a container through a mount, a `mv`).
+Nor is the record Claude Code keeps of a session or its subagents (`~/.claude*/projects/<folder>/<session id>.jsonl`):
+the entry guard lets no call write one, and it grows with every step, so each look would read it whole again. What lies
+beside the records is looked at.
 A folder too large to be walked in the time (2 s for the places the guard named, 1 s for the broad ones) is walked from
 where a file of the call most likely lies: first the folders below it that the command names by their whole path, then,
 of all the folders still to be read, the one something was put in or taken from last. Where the walk was cut off, it
 missed what lies in the folders that changed longest ago: a file rewritten in place there, or one below a folder
 nothing was put in or taken from for long.
 
-**Looked at once.** Every session working in a repository looks at the same changed files, and one run of the key scan
-or of the word scan takes about a second. What a run found in a file is therefore kept for all of them
-(`looked_files.py`, under the marks folder, in `looked/`), and a later look of any session takes it without the scan.
-It is taken only while everything it goes by is as it was: the file (its path as given and with links followed,
-device, inode, size, change and modification times), the folder a word scan picked its list in, the code of the scan
-and of what reads its output, the word list, `secret-allow.txt`, and the gitleaks and perl installed. Kept are the
-line numbers, or that nothing was found: never a word, a value, a line or a path. Who was told is each session's own,
-as before.
+**Looked at once.** The same content is checked again and again: by every session working in a repository after its
+calls, by its commit, by its push. What a check found is therefore kept for all of them (`looked_files.py`, under the
+marks folder, in `looked/`), by the content, and a later asker takes it without the check:
+
+- the looks after a call keep the key scan's and the word scan's answer for each file;
+- `pre-commit` takes the word scan's answer for a staged content, by git's object id, and reads only what has none;
+- gitleaks is not shown a block it found nothing in before (a commit, a push, a send, a look), before
+  `secret-allow.txt` is asked.
+
+An answer is taken only while everything it goes by is as it was: the content, the part of the name the check goes by
+(the file's own name for the word scan, its path for `secret-allow.txt`), the code of the check and of what reads its
+output, the word list, `secret-allow.txt`, the gitleaks and perl installed and the variables that change what they do.
+Kept are the line numbers, or that nothing was found: never a word, a value, a line or a path. Who was told is each
+session's own, as before. A commit message is new each time and is always read.
 
 Nothing is kept of a run that did not finish or could not be made, of a file it could not read, of one that changed
-while it was read or less than 0.1 s before (2 s where the file system keeps whole seconds), or of one that holds
-the header of a private key: gitleaks reads such a key across the files of one run, so what a run finds there goes
-by the other files. Those files go last in the run and are scanned at every look. The comparison of copies goes by
-what each session read and is not kept. An entry is taken for 24 hours, and at most 10,000 stay (cleared once an
-hour). The marks folder is not an agent's to write (the entry guard refuses a command that writes or removes it); a
-program that builds the path itself is not read as writing it, and an entry it put there saying nothing was found
-would keep that file from being told until the file or the scan changes.
+while it was read or less than 0.1 s before (2 s where the file system keeps whole seconds), of an object git
+replaces, or of one that holds the header of a private key: gitleaks reads such a key across all it is given, so
+where one is, every block is shown to it and none is kept. The comparison of copies goes by what each session read and
+is not kept. An entry is taken for 24 hours, and at most 10,000 stay (cleared once an hour).
+
+What the git hooks take, and gitleaks' answers, are kept only by a guard installed as `<platform root>/tools/<name>/`, under that
+root's marks, whatever `AREA_GUARD_STATE` and the other variables say: a hook inherits what is written ahead of its
+command. A guard installed any other way reads every time there. The marks folder is not an agent's to write (the
+entry guard refuses a command that writes or removes it); a program that builds the path itself is not read as
+writing it, and an entry it put there saying nothing was found would
+keep that content from being told until the content or the check changes.
 
 **Left outside.** A file told as `[place]` is listed (`left_outside.py`, under the marks folder, which no
 session writes). A listed file is not handed on to people, whatever it holds; the commit hooks ask
@@ -4090,7 +4121,8 @@ A turn that such a message opened takes that answer as the operator's order for 
 send when all of these hold in the sending tab's
 conversation, found through the client's table of which conversation each tab
 runs (`<root>/state/claude-pwa-client/data/jsonl_bindings.json`, an entry the
-client confirmed; `GUARD_TAB_BINDINGS` names another file):
+client confirmed; `GUARD_TAB_BINDINGS` names another file; no agent writes or
+removes that table):
 
 - the words are the last message the operator typed there,
 - they order the send, as above,

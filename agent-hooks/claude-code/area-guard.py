@@ -1406,13 +1406,24 @@ def program_words(words: list[str]) -> tuple[list[str], list[str], list[list[str
     past keywords, assignments and every program that runs the words after it (`sudo -u root`,
     `timeout 5`, `ionice -c3`, `xargs`, ...). `eval`, `trap`, `env -S` and `watch` hand on a command
     line, `find -exec` the words up to its `;`. The program's words are the ones of `words`, as the
-    readers here hold them."""
+    readers here hold them.
+
+    Plain words are read once a call of the hook: many judgements ask of the same commands. A word of the reader of
+    shell_commands says how the shell fills it in beside its letters, so such words are read each time."""
+    read = _words_read if set(map(type, words)) <= {str} else _words_read.__wrapped__
+    rest, lines, nested = read(tuple(words))
+    return list(rest), list(lines), [list(inner) for inner in nested]
+
+
+@functools.lru_cache(maxsize=None)
+def _words_read(words: tuple[str, ...]) -> tuple[tuple[str, ...], tuple[str, ...], tuple[tuple[str, ...], ...]]:
+    """program_words, as values no reader can change."""
     program, lines, nested = program_of(list(words))
     at = next((i for i in range(len(words) + 1) if list(words[i:]) == list(program[:len(words) - i])), len(words))
-    rest = list(words[at:])
-    if rest and os.path.basename(rest[0]) in MOVING and in_substitution_of(words[:at]):
-        rest = []
-    return rest, list(lines), [list(inner) for inner in nested]
+    rest = words[at:]
+    if rest and os.path.basename(rest[0]) in MOVING and in_substitution_of(list(words[:at])):
+        rest = ()
+    return rest, tuple(lines), tuple(tuple(inner) for inner in nested)
 
 
 #: The commands that move where a command line stands.
@@ -2571,6 +2582,11 @@ class Standing:
 RECORDS = "records"
 CONFIG_HOMES = "config homes"
 ABOVE_HOME = "above home"
+# An order of another kind: the mode, flags or owner of a place change. It takes nothing away and puts nothing there,
+# so only the guard's own places are held against it (mode_change_refusal): that one alone, or all that lies in it.
+MODE_ALONE = "mode"
+MODE_BELOW = "mode below"
+MODE_REACHES = frozenset({MODE_ALONE, MODE_BELOW})
 REMOTE = re.compile(r"[^/]*:")
 
 
@@ -2668,13 +2684,20 @@ def copy_arrivals(tool: str, args: list[str], sources: list[str], destination: s
 
 def find_deletes(args: list[str]) -> list[str]:
     """The folders a `find` takes away what it finds in (`-delete`, or `-exec rm ...`), else nothing."""
+    removes = registry.names_with("removes", operand="all")
+    return find_roots(args) if "-delete" in args or find_executes(args, removes) else []
+
+
+def find_roots(args: list[str]) -> list[str]:
+    """The folders a `find` searches."""
     roots = list(itertools.takewhile(lambda w: not w.startswith(("-", "(", "!")) or w in ("-H", "-L", "-P"), args))
-    roots = [root for root in roots if root not in ("-H", "-L", "-P")] or ["."]
-    deletes = "-delete" in args or any(
-        word in find_runs() and at + 1 < len(args)
-        and os.path.basename(args[at + 1]) in registry.names_with("removes", operand="all")
-        for at, word in enumerate(args))
-    return roots if deletes else []
+    return [root for root in roots if root not in ("-H", "-L", "-P")] or ["."]
+
+
+def find_executes(args: list[str], programs: frozenset[str]) -> bool:
+    """Whether a `find` runs one of `programs` on what it finds (`-exec`)."""
+    return any(word in find_runs() and at + 1 < len(args) and os.path.basename(args[at + 1]) in programs
+               for at, word in enumerate(args))
 
 
 # Options that name the file a program writes its output, a log or a record to: the long ones any
@@ -3201,8 +3224,14 @@ def _names_read(command: str, cwd: str, depth: int, *, deployed_code: bool, dist
             return word
         return TMPDIR_READ.sub(lambda m: os.environ.get("TMPDIR") or m.group(1) or m.group(0), word)
 
+    lines_read: set[tuple[str, str]] = set()
+
     def inner_names(code: str, base: str) -> tuple:
-        """The names of a command line the code hands to a shell, one level down."""
+        """The names of a command line the code hands to a shell, one level down. Each line is read once from
+        each folder: its names are in `found` and `reached` from then on."""
+        if (code, base) in lines_read:
+            return (), (), ()
+        lines_read.add((code, base))
         if reached is None:
             return named_with_folders(code, base, depth + 1, deployed_code=deployed_code,
                                       distribution_code=distribution_code, fresh_temporary=fresh_temporary,
@@ -3366,7 +3395,8 @@ def _names_read(command: str, cwd: str, depth: int, *, deployed_code: bool, dist
                     removed.extend((o, here) for o in gone)
                     folder_orders.extend((o, here, ABOVE_HOME) for o in gone)
             elif (roots := find_deletes(args) if tool in FIND_NAMES else
-                  search_deletes(tool, args) if tool in registry.names_with("walks", recursive_when="search") else []):
+                  search_runs_on(tool, args, registry.names_with("removes", operand="all"))
+                  if tool in registry.names_with("walks", recursive_when="search") else []):
                 removed.extend((root, here) for root in roots)
                 folder_orders.extend((root, here, ABOVE_HOME) for root in roots)
             elif tool in registry.names_with("archive") and (unpacked := unpacks_into(tool, args)) is not None:
@@ -3383,11 +3413,20 @@ def _names_read(command: str, cwd: str, depth: int, *, deployed_code: bool, dist
             elif tool in registry.names_with("removes", operand="all"):
                 removed.extend((p, here) for p in paths)
                 folder_orders.extend((p, here, ABOVE_HOME) for p in operands)
+            elif tool in registry.names_with("writes", changes_mode=True):
+                reach = MODE_BELOW if credentials.changes_modes_below(args) else MODE_ALONE
+                folder_orders.extend((p, here, reach) for p in credentials.mode_targets([tool, *args]))
             elif ((in_place := registry.words_of(tool, "writes", "when_option_prefix"))
                   and any(a.startswith(tuple(in_place)) for a in args)) or option_letters_write(tool, args):
                 written.extend((p, here) for p in paths if path_checks.is_file(Path(real(p, here)), untold=True))
             elif tool == "dd":
                 written.extend((a[3:], here) for a in args if a.startswith("of="))
+            modes = registry.names_with("writes", changes_mode=True)
+            if tool in FIND_NAMES:
+                if find_executes(args, modes):
+                    folder_orders.extend((root, here, MODE_BELOW) for root in find_roots(args))
+            elif tool in registry.names_with("walks", recursive_when="search"):
+                folder_orders.extend((root, here, MODE_BELOW) for root in search_runs_on(tool, args, modes))
             beside, commands_run = archive_beside(tool, args)
             written.extend((value, here) for value in [*output_options(tool, args), *downloaded(tool, args), *beside])
             for handed_text in code_options.code_words(tool, args):
@@ -3528,13 +3567,20 @@ def words_after_substitutions(steps: list[Step]) -> frozenset[int]:
 Ran = tuple[calls.Source, str]
 
 
-@functools.lru_cache(maxsize=None)
 def ran_scripts_with_arguments(command: str, cwd: str, depth: int = 0, *,
                                fed_only: bool = False, every_form: bool = False) -> tuple[Ran, ...]:
     """ran_scripts, and the words the command hands each file as its arguments and the file the code
     was read from. A call of the hook reads each command line from each folder once, and names each
     file run the same way once. `every_form` reads each script as it stands as well as with its own place
     written out (CallReading.every_form): a judgement of what is sent asks for it."""
+    return _ran_scripts(command, cwd, depth, fed_only, every_form, calls.current())
+
+
+@functools.lru_cache(maxsize=None)
+def _ran_scripts(command: str, cwd: str, depth: int, fed_only: bool, every_form: bool,
+                 _judged: object) -> tuple[Ran, ...]:
+    """ran_scripts_with_arguments, kept by one spelling of what was asked, however its caller wrote it. `_judged`
+    is what calls.read reads beside the arguments: the line being judged."""
     written = spell_home(in_run_order(command))
     line, _ = split_heredocs(written)
     steps = read_steps(line, written=written)
@@ -3626,6 +3672,7 @@ OPENINGS_NAME = "openings.txt"
 ADDS_ONLY = "an agent only adds openings to it, with an Edit or a Write"
 TRANSCRIPT_WHY = "an order for a send is judged from it"
 COPIES_WHY = "a record that is lost is put back from it"
+OPENED_WHY = "a change of its mode counts, since a hook that may not run, or a mark that cannot be read, is as one removed"
 UNREAD_LIST_WHY = ("the call takes away each file it packs and the list that names them cannot be read (the standard input, "
                    "a name the line does not spell, a file that is not there yet, or one with an option in it), so the "
                    "files it takes away are not known, and the settings and the transcripts may be among them: name the "
@@ -3878,6 +3925,8 @@ def kept(path: Path, transcript: str | None, marks: set[str] | None = None) -> t
     for home in {Path.home(), real(Path.home())}:
         if home in path.parents and TRANSCRIPT.fullmatch(path.relative_to(home).as_posix()):
             return "a session's transcript", TRANSCRIPT_WHY
+    if (table := guard_places.tab_bindings()) is not None and same_file(path, real(table)):
+        return "the table of the tabs' conversations", TRANSCRIPT_WHY
     if records.in_copies(path, {Path.home(), real(Path.home())}):
         return "a copy of the conversation records", COPIES_WHY
     # Last: an agent adds include lines itself, so one only ever holds a file that nothing else holds.
@@ -4203,16 +4252,36 @@ def script_argument_orders(command: str, cwd: str, transcript: str | None, marks
 def clone_writes_by_line(command: str, cwd: str, transcript: str | None, marks: set[str] | None) -> set[Path]:
     """The paths of a deployed clone of the guard a Bash command writes or removes by its own words, the code
     written into the line and the files of code it runs included, but for the guard's own programs as the
-    deployment placed them (deployed_program): what one of them writes as it runs is the guard at work.
+    deployment placed them (deployed_program): what one of them writes as it runs is the guard at work. With
+    them every place the command changes the mode of by those words, in a clone or not.
     A plain word handed to a script whose use of its words cannot be read (`306`, `--squash`) is a guess at
     a file of the folder the command stands in, and is not counted here; a name holding a variable set to
     `$(mktemp ...)` is a new temporary place (`2> "$tmp"` after `tmp=$(mktemp)`), unless the command
     names TMPDIR. Any other value the command does not show is read from where the command stands."""
     fresh = not re.search(r"\bTMPDIR\b", command)
-    written, removed, _ = named_with_folders(command, cwd, deployed_code=False, fresh_temporary=fresh)
-    script_paths, _ = script_argument_orders(command, cwd, transcript, marks, deployed_code=False,
-                                             plain_guesses=False, fresh_temporary=fresh)
-    return {path for path in [*written, *removed, *script_paths] if in_guard_clone(path)}
+    written, removed, orders = named_with_folders(command, cwd, deployed_code=False, fresh_temporary=fresh)
+    script_paths, script_orders = script_argument_orders(command, cwd, transcript, marks, deployed_code=False,
+                                                         plain_guesses=False, fresh_temporary=fresh)
+    return {path for path in [*written, *removed, *script_paths] if in_guard_clone(path)} \
+        | {order.resolved for order in [*orders, *script_orders] if order.reach in MODE_REACHES}
+
+
+def mode_change_refusal(order: FolderOrder, transcript: str | None,
+                        marks: set[str] | None) -> tuple[str, str] | None:
+    """What a change of mode, flags or owner reaches that the agent may not change (and why), or None: a place
+    `kept` judges, the installed hooks, the guard's marks and word tables, and, for a change that goes on into
+    folders, a folder holding one of these, a deployed clone or the guard's settings."""
+    own = (Path.home() / ".git-hooks", STATE, guard_places.word_tables_folder())
+    places = [*(Path(os.path.abspath(place)) for place in own), *map(real, own)]
+    for path in (order.resolved, order.spelled):
+        if what := kept(path, transcript, marks):
+            return what
+        if any(holds(place, path) for place in places):
+            return "a place the guard runs from", OPENED_WHY
+        if order.reach == MODE_BELOW and any(
+                holds(path, place) for place in [*places, *deployed_clones(str(Path.home())), real(CONFIG)]):
+            return "a folder holding a place the guard runs from", OPENED_WHY
+    return None
 
 
 def kept_by(command: str, cwd: str, transcript: str | None,
@@ -4225,10 +4294,18 @@ def kept_by(command: str, cwd: str, transcript: str | None,
     (clone_writes_by_line), not when only a program of the guard's own does as it runs."""
     written, removed, orders = named_with_folders(command, cwd)
     script_paths, script_orders = script_argument_orders(command, cwd, transcript, marks)
+    opened: list[FolderOrder] = []
     for order in [*orders, *script_orders]:
-        if holds_transcripts(order.resolved, order.reach) or holds_transcripts(order.spelled, order.reach):
+        if order.reach in MODE_REACHES:
+            opened.append(order)
+        elif holds_transcripts(order.resolved, order.reach) or holds_transcripts(order.spelled, order.reach):
             return "the folder holding a session's transcripts", TRANSCRIPT_WHY
     by_line: set[Path] | None = None
+    for order in opened:
+        if what := mode_change_refusal(order, transcript, marks):
+            by_line = clone_writes_by_line(command, cwd, transcript, marks) if by_line is None else by_line
+            if order.resolved in by_line:
+                return f"{what[0]} ({order.spelled})", what[1]
     for path in [*written, *removed, *script_paths]:
         if what := kept(path, transcript, marks):
             if what[1].endswith(ADDS_ONLY) and search_call.searches_only(command):
@@ -4746,13 +4823,12 @@ def _search_parts(tool: str, args: list[str],
     return before, operands, operands[1:] or ["."]
 
 
-def search_deletes(tool: str, args: list[str]) -> list[str]:
-    """The folders a search (`fd`) takes away what it finds in, by a command it runs, else nothing."""
+def search_runs_on(tool: str, args: list[str], programs: frozenset[str]) -> list[str]:
+    """The folders a search (`fd`) runs one of `programs` on what it finds in, else nothing."""
     runs = option_runs(tool, [tool, *args])
-    deletes = any(program_words(command)[0][:1]
-                  and os.path.basename(program_words(command)[0][0]) in registry.names_with("removes", operand="all")
-                  for _, command in runs)
-    return _search_parts(tool, args, runs)[2] if deletes else []
+    hands_over = any(program_words(command)[0][:1] and os.path.basename(program_words(command)[0][0]) in programs
+                     for _, command in runs)
+    return _search_parts(tool, args, runs)[2] if hands_over else []
 
 
 def _searched_by_subcommand(tool: str, args: list[str]) -> list[str] | None:
@@ -9608,13 +9684,18 @@ def named_to_read(command: str, cwd: str) -> tuple[Path, ...]:
 
 #: A call that may take something out of this machine or hand it on, told from its words alone; the send check's
 #: own reading (outgoing.sends) is asked too. Of `tabs deck`, the words that only show what is kept hand nothing on.
-HANDS_ON = re.compile(r"\bgit\b[^|;&]*?\s(?:commit|push)\b|\bhand-over\.sh\b|\btabs\s+(?:send|report|ask|new)\b"
-                      r"|\btabs\s+deck\s+(?!(?:mine|show|list|review|record|totals|books|proposals|outlook)\b)")
+#: A commit: it takes nothing out by itself, and git's own hook waits for what it holds.
+COMMITS = re.compile(r"\bgit\b[^|;&]*?\scommit\b")
+HANDS_ON_PAST_COMMITS = re.compile(r"\bgit\b[^|;&]*?\spush\b|\bhand-over\.sh\b|\btabs\s+(?:send|report|ask|new)\b"
+                                   r"|\btabs\s+deck\s+"
+                                   r"(?!(?:mine|show|list|review|record|totals|books|proposals|outlook)\b)")
+HANDS_ON = re.compile(f"{COMMITS.pattern}|{HANDS_ON_PAST_COMMITS.pattern}")
 
 
-def takes_out(tool: str, args: dict, cwd: str, tabs: dict) -> bool:
-    """Whether the call sends, commits, pushes or hands on. One that cannot be read counts."""
-    if tool == "Bash" and HANDS_ON.search(args.get("command", "")):
+def takes_out(tool: str, args: dict, cwd: str, tabs: dict, hands_on: re.Pattern = HANDS_ON) -> bool:
+    """Whether the call sends, commits, pushes or hands on. One that cannot be read counts. `hands_on`: the words
+    that tell it."""
+    if tool == "Bash" and hands_on.search(args.get("command", "")):
         return True
     try:
         return bool(outgoing_module().sends(tool, args, cwd, SEND_SCAN, tabs))
@@ -9638,7 +9719,15 @@ def earlier_looks_refusal(tool: str, args: dict, cwd: str, areas, marks: set[str
         written = args.get("file_path") or args.get("notebook_path")
         return [real(place, cwd) for place in (*found, *([written] if written else []), *([cwd] if sends() else []))]
 
-    return after_settle.before(session, reading=tool in READS, takes_out=sends, places=places, marks=marks)
+    def committed() -> list[Path] | None:
+        """The files named by a call that takes something out only by committing, else None."""
+        command = args.get("command", "") if tool == "Bash" else ""
+        if not COMMITS.search(command) or takes_out(tool, args, cwd, tabs, HANDS_ON_PAST_COMMITS):
+            return None
+        return [real(place, cwd) for place in named_to_read(command, cwd)]
+
+    return after_settle.before(session, reading=tool in READS, takes_out=sends, places=places, committed=committed,
+                               marks=marks)
 
 
 def left_file_refusal(tool: str, args: dict, cwd: str, places: list[Path], marks: set[str],

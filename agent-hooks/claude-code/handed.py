@@ -38,10 +38,14 @@ after_worker.py, after_queue.py). What it finds is told after the session's next
 who is told. Where no worker can be started or no sheet kept, and with GUARD_LOOK_IN_FRONT set, the call makes
 the look itself and waits for it. The other checks named above are made in front, as is area_after.py.
 
-Under a `copies` line a program, a zip or another packed file, or a file of an app bundle, is read by
+Under a `copies` line a program, a zip or another packed file, a file of an app bundle, or a link, is read by
 handed_gate.py (its documents in full, the rest for names and identifiers alone, which is said once it
 passes), and a file `scripts/hand-over.sh` placed is not judged while it holds what was looked through
-(cleared_files.py). Under a line without `copies`, a zip too large to be read here is not reported.
+(cleared_files.py). Under a line without `copies`, a zip too large to be read here is not reported; one
+that holds zips nested deeper than is opened is, as one not looked at all the way inside.
+
+A change is recorded as judged once what the look found is kept (after_found.py), so a look that stops
+before that judges it again when its sheet is looked at again.
 
 A file whose text cannot be taken out while it is still being written (a PDF an application is
 saving) is held, not reported: it is looked at again at each later call, and reported only once it
@@ -269,8 +273,8 @@ def refusal(name: str, path: Path, changed_ns: int, copies: bool, judged: Module
     """Why the file may not be handed on, or None. What can be read of it is judged. A file that
     arrived from outside as it is, and one that holds no words (an image), pass; so does such a file
     inside a zip. Under a `copies` line a file that arrived is judged too, and of what cannot be read
-    only pictures, video and sound pass. Raises Unsettled for a file that cannot be read and changed
-    within SETTLE_S."""
+    only pictures, video and sound pass. A zip holding zips nested deeper than is opened is told under
+    either line. Raises Unsettled for a file that cannot be read and changed within SETTLE_S."""
     if not copies and arrived_unchanged(path, changed_ns):
         return None
     text, unread = outgoing.file_text(path, SEND_SCAN)
@@ -287,6 +291,9 @@ def refusal(name: str, path: Path, changed_ns: int, copies: bool, judged: Module
         if status:
             found = f"{name}: {keys}" if found is None else f"{found}\n  {name}: {keys}"
     if not why_unread:
+        too_deep = f"a zip nested more than {outgoing.ZIP_DEPTH} deep"
+        if not copies and any(one.why == too_deep for one in unread):
+            return f"{name} was not looked at all the way inside ({too_deep}), so what it holds is not known"
         return found
     if found is None and time.time() - changed_ns / 1e9 < SETTLE_S:
         raise Unsettled

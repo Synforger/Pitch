@@ -546,3 +546,132 @@ readings_of_run() {
     [ "${placed}" = "${writes} $((heredocs + 2)) $((sends + 1))" ] \
         || { echo "writes, heredocs, sends: ${plain} with no place of its own, ${placed} with one"; return 1; }
 }
+
+@test "written files: the same words, the same file run and the same command line are each read once a call" {
+    script run.sh 'echo x'
+    python3 - "${HOOK%/*}" "${TOOL}" <<'PY'
+import sys
+
+hooks, tool = sys.argv[1], sys.argv[2]
+sys.path[:0] = [hooks, f"{hooks}/../../_common"]
+import importlib.util
+
+spec = importlib.util.spec_from_file_location("area_guard", f"{hooks}/area-guard.py")
+guard = importlib.util.module_from_spec(spec)
+sys.modules[spec.name] = guard
+spec.loader.exec_module(guard)
+
+from calls import program_runs, readings
+from calls.call import Call
+from shell_commands import Word
+
+counts = {}
+
+
+def counted(module, name):
+    real = getattr(module, name)
+
+    def count(*args, **kwargs):
+        counts[name] = counts.get(name, 0) + 1
+        return real(*args, **kwargs)
+
+    setattr(module, name, count)
+
+
+counted(guard, "program_of")
+for _ in range(3):
+    got = guard.program_words(["sudo", "-u", "root", "ls", "-l"])
+    assert got == (["ls", "-l"], [], []), got
+    got[0].append("changed by its reader")
+assert counts["program_of"] == 1, counts
+# a word that says how the shell fills it in is handed back as it was given, whatever was read of the same letters
+for expands in (False, True):
+    word = Word("x", expands=expands)
+    assert guard.program_words([Word("sudo"), Word("cat"), word])[0][1] is word
+
+counted(program_runs, "run_of")
+call = Call(("bash", "run.sh", "a"), tool)
+first = readings.reading_of(call, None)
+assert first == readings.reading_of(call, None) and counts["run_of"] == 1, counts
+word = Word("a", expands=True)
+assert readings.reading_of(Call(("bash", "run.sh", word), tool), None)[2][0] is word, "the caller's own words"
+assert readings.reading_of(Call(("bash", "run.sh", "b"), tool), None)[2] == ("b",)
+# words of the reader of shell_commands are read once too, apart by what the shell fills in
+ran = counts["run_of"]
+for _ in range(3):
+    words = (Word("bash"), Word("run.sh"), Word("c", expands=False))
+    assert readings.reading_of(Call(words, tool), None)[2][0] is words[2]
+assert counts["run_of"] == ran + 1, counts
+
+counted(guard, "read_steps")
+one = guard.ran_scripts("bash run.sh", tool)
+made = counts["read_steps"]
+assert one and [source.text for source, _ in guard.ran_scripts_with_arguments("bash run.sh", tool)] == [one[0][1]]
+assert counts["read_steps"] == made, "asked in another spelling, the same line is read once"
+
+counted(guard, "split_heredocs")     # once for each reading of the names a command line gives
+# two codes of the line hand a shell the same line; the reading that says what is reached is not kept whole
+line = "python3 -c \"import os; os.system('rm -f kept.txt')\""
+again = "python3 -c \"import os; os.system('rm -f kept.txt')#\""
+counts["split_heredocs"] = 0
+guard.named_with_links(line, tool)
+once = counts["split_heredocs"]
+counts["split_heredocs"] = 0
+names = guard.named_with_links(f"{line}; {again}", tool)[0]
+assert counts["split_heredocs"] == once, ("the line two codes hand to the shell is read once", once, counts)
+assert [path.name for path in names[1]] == ["kept.txt"], names
+PY
+}
+
+@test "written files: words spelled alike that the shell fills in differently are not read as one" {
+    script run.sh 'echo x'
+    python3 - "${HOOK%/*}" "${TOOL}" <<'PY'
+import sys
+
+hooks, tool = sys.argv[1], sys.argv[2]
+sys.path[:0] = [hooks, f"{hooks}/../../_common"]
+import calls
+from calls import readings
+from calls.call import Call
+from shell_commands import Word
+
+calls.judging('D=.; bash "$D/run.sh"', tool)
+filled = Call(("bash", "$D/run.sh"), tool)
+kept = Call(("bash", Word("$D/run.sh")), tool)      # single quoted: the shell fills nothing into it
+assert readings.reading_of(filled, None) is not None
+assert readings.reading_of(kept, None) is None, "read as the plain word of the same letters"
+PY
+}
+
+@test "written files: a call asked again under the same judged line is answered by the parts already looked for" {
+    script run.sh 'echo x'
+    python3 - "${HOOK%/*}" "${TOOL}" <<'PY'
+import sys
+
+hooks, tool = sys.argv[1], sys.argv[2]
+sys.path[:0] = [hooks, f"{hooks}/../../_common"]
+import calls
+from calls.call import Call
+from shell_commands import Word
+
+calls.judging("bash run.sh", tool)
+plain = calls.read(Call(("bash", "run.sh", "a"), tool))
+assert calls.read(Call(("bash", "run.sh", "a"), tool)) is plain, "the same call is read again"
+
+
+def worded(**said):
+    return calls.read(Call((Word("bash"), Word("run.sh"), Word("a", **said)), tool))
+
+
+first = worded()
+assert worded() is first and first is not plain
+# letters alone do not tell words apart: what the shell fills in, matches or finds does
+for said in ({"expands": True}, {"globs": True}, {"found": True}, {"bare": "a"}):
+    other = worded(**said)
+    assert other is not first and other.sources[0].arguments[0].__dict__ == Word("a", **said).__dict__, said
+assert calls.read(Call(("bash", "run.sh", "a"), tool, environment=(("X", "1"),))) is not plain
+with calls.judged_as("bash run.sh b", tool):
+    assert calls.read(Call(("bash", "run.sh", "a"), tool)) is not plain, "another judged line"
+assert calls.read(Call(("bash", "run.sh", "a"), tool)) is plain
+PY
+}

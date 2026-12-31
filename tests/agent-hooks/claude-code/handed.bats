@@ -660,3 +660,51 @@ later() { GUARD_CALL_SLACK_S=0 after 3000; }
     reported
     [[ "${output}" == *"handout/page.md"* ]]
 }
+
+@test "handed: a look ended before it told finds the same again when its sheet is looked at again" {
+    printf 'naming %s\n' "${SENTINEL}" > "${H}/out/first.md"
+    printf 'naming %s\n' "${SENTINEL}" > "${H}/out/second.md"
+    looked 1 handed refusal second.md
+    [ "${status}" -eq 0 ]
+    [[ "${output}" == *"file:~/out/first.md (in company)"* && "${output}" == *"file:~/out/second.md (in company)"* ]]
+    after
+    passed
+}
+
+@test "handed: a look ended at every try is told as not made, and no file of it is taken for judged" {
+    printf 'naming %s\n' "${SENTINEL}" > "${H}/out/first.md"
+    printf 'naming %s\n' "${SENTINEL}" > "${H}/out/stops.md"
+    looked 2 handed refusal stops.md
+    [ "${status}" -eq 0 ]
+    [[ "${output}" == *"could not be looked at: the look ended half way 2 times"* ]]
+    [ -z "$(find "${AREA_GUARD_STATE}/handed" -maxdepth 1 -type f ! -name held.json)" ]
+}
+
+@test "handed: a file a running check holds stays held when another looks meanwhile" {
+    python3 -c "open('${H}/out/big.log', 'w').write('x' * (9 * 1024 * 1024))"
+    after
+    passed
+    # this check holds it still; another looks before it is done, and leaves the file to it
+    ran s2 10000 make > "${BATS_TEST_TMPDIR}/other.json"
+    keep_start s1
+    keep_start s2 toolu_1 "$(($(date +%s) - 10))"
+    GUARD_CALL_SLACK_S=0 meanwhile handed keep_held \
+        "python3 '${AFTER}' < '${BATS_TEST_TMPDIR}/other.json' > /dev/null" "$(ran s1 10 make)"
+    passed
+    GUARD_HANDED_SETTLE_S=0 GUARD_CALL_SLACK_S=0 after 10
+    reported
+    [[ "${output}" == *"out/big.log cannot be scanned"* ]]
+}
+
+@test "handed: a zip nested deeper than is opened is told as not looked at inside, under a line without copies" {
+    nested_zip "${H}/out/three.zip" 3 "${SENTINEL}"
+    after
+    reported
+    [[ "${output}" == *"file:~/out/three.zip (in company)"* && "${output}" != *"all the way inside"* ]]
+    nested_zip "${H}/out/four.zip" 4 "nothing of note"
+    after
+    reported
+    [[ "${output}" == *"file:~/out/four.zip was not looked at all the way inside (a zip nested more than 2 deep)"* ]]
+    after
+    passed
+}

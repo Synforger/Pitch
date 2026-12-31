@@ -10,19 +10,40 @@ one that is not text (a compiled AppleScript), and what the code imports or star
 
 from __future__ import annotations
 
+import functools
 from pathlib import Path
 
 from calls import program_runs, texts
 from calls.call import Call
 from calls.languages import kind_row
-from calls.line import Line
+from calls.line import Line, current
 
 Reading = tuple[str, str, tuple[str, ...]]
 
 
 def reading_of(call: Call, line: Line | None) -> Reading | None:
     """The reading of the file `call` runs with what `line` writes and feeds (as the disk alone holds it
-    when `line` is None), or None when no such code is found."""
+    when `line` is None), or None when no such code is found.
+
+    Read once a call of the hook (see texts.text)."""
+    # beside its letters, a word of the reader of shell_commands says whether the shell fills it in, which decides
+    # what is written out of it (destination_words.with_line_values); a plain word counts as filled
+    filled = tuple(getattr(word, "expands", True) for word in call.words)
+    found = _reading(call.words, call.cwd, call.fed, filled, line, current())
+    if found is None:
+        return None
+    program, text, handed = found
+    # the caller's own words: two that are spelled alike may differ in how the shell fills them in
+    return program, text, tuple(call.words[len(call.words) - handed:])
+
+
+@functools.lru_cache(maxsize=None)
+def _reading(words: tuple[str, ...], cwd: str, fed: tuple[str, ...], _filled: tuple[bool, ...], line: Line | None,
+             _judged: Line | None) -> tuple[str, str, int] | None:
+    """reading_of, with how many of the last words are handed to the file in the place of the words. `_filled` and
+    `_judged` are what program_runs reads beside its arguments: which words the shell fills in (words that are
+    spelled alike are equal as keys) and the line being judged."""
+    call = Call(words, cwd, fed)
     found = program_runs.run_of(list(call.words), call.cwd, line)
     if found is None:
         return None
@@ -32,7 +53,7 @@ def reading_of(call: Call, line: Line | None) -> Reading | None:
         text = None if not fed or None in fed else "\n".join(fed)
     else:
         text = texts.text(name, call.cwd, line)
-    return None if text is None else (kind_row(kind)["read_as"], text, tuple(arguments))
+    return None if text is None else (kind_row(kind)["read_as"], text, len(arguments))
 
 
 def file_named(call: Call, line: Line | None) -> Path | None:

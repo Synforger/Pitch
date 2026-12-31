@@ -874,6 +874,24 @@ assert hand_after._no_call_wrote(Path("/etc/hosts"), os.stat("/etc/hosts"))
 PY
 }
 
+@test "hand-after: the record a session keeps of itself is not looked at, and what lies beside it or is only named so is" {
+    key_scan_stand_in
+    local value="FAKE""KEY-3" id="0f0e0d0c-1111-4222-8333-444455556666" kept="${H}/.claude-work/projects/-home-x"
+    mkdir -p "${kept}/${id}/subagents" "${kept}/${id}/tool-results" "${kept}/memory"
+    began
+    printf 'key=%s\n' "${value}" | tee "${kept}/${id}.jsonl" "${kept}/${id}/subagents/agent-1.jsonl" \
+        "${kept}/${id}/tool-results/a.txt" "${kept}/memory/notes.md" "${kept}/notes.jsonl" \
+        "${PUBLIC}/${id}.jsonl" > /dev/null
+    expects toolu_1 "[[\"${H}/.claude-work/projects\", true]]"
+    after toolu_1 Bash "${PUBLIC}"
+    reported
+    [[ "${output}" != *"-home-x/${id}.jsonl"* && "${output}" != *agent-1.jsonl* ]] || { echo "${output}"; return 1; }
+    told_of "${kept}/${id}/tool-results/a.txt" secret:1
+    told_of "${kept}/memory/notes.md" secret:1
+    told_of "${kept}/notes.jsonl" secret:1
+    told_of "${PUBLIC}/${id}.jsonl" secret:1
+}
+
 @test "hand-after: a key file this session made and closed to writing is told, in a closed folder too" {
     key_scan_stand_in
     local shut="${PUBLIC}/shut"
