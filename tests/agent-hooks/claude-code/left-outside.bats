@@ -355,3 +355,19 @@ goes() { [ "${status}" -eq 0 ] || { echo "status=${status} output=${output}"; re
     [ "${status}" -ne 0 ] && [[ "${output}" == *"left_outside: sub/a.md was left outside"* ]] \
         || { echo "status=${status} output=${output}"; return 1; }
 }
+
+@test "left-outside: pre-commit reads the index being committed, where git was given one of its own" {
+    unset GUARD_WORK_FOLDER
+    cd "${PUBLIC}"
+    mkdir sub
+    printf 'as before\n' > sub/a.md
+    based
+    printf 'left words\n' > sub/a.md
+    note "${PUBLIC}/sub/a.md"
+    GIT_INDEX_FILE="${PUBLIC}/.git/other-index" git read-tree HEAD
+    GIT_INDEX_FILE="${PUBLIC}/.git/other-index" git add sub/a.md
+    printf 'as before\n' > sub/a.md
+    GIT_INDEX_FILE="${PUBLIC}/.git/other-index" run_pre_commit
+    [ "${status}" -ne 0 ] && [[ "${output}" == *"left_outside: sub/a.md was left outside"* ]] \
+        || { echo "status=${status} output=${output}"; return 1; }
+}
