@@ -741,13 +741,14 @@ SCRIPT
 }
 
 @test "area-guard: a HOME set again, or through a variable under a fresh folder, stays followed" {
-    local w='printf x > ~/.claude/projects/-w/s1.jsonl' c
+    local w='printf x > "$HOME/.claude/projects/-w/s1.jsonl"' c
     # a test script that makes one throwaway home, then another, and drops a variable for one command
     printf '%s\n' 'T="$(mktemp -d)"' 'FAKE="${T}/home" # the first one' 'export HOME="${FAKE}"' "${w}" \
         'env -u AGENT_TIER true' 'out="$(cat <<'\''EOF'\''' 'print(1)' 'EOF' ')"' 'for want in a b; do :; done' \
         'export HOME="${T}/marks"' \
         'cat > "${HOME}/.claude/projects/-w/s9.jsonl" <<'\''JSONL'\''' '{}' 'JSONL' > "${H}/two-homes.sh"
     for c in "bash ${H}/two-homes.sh" \
+             "function f { :; }; "'T="$(mktemp -d)"; export HOME="${T}"; '"${w}" \
              'T="$(mktemp -d)"; export HOME="${T}/a"; '"${w}"'; export HOME="${T}/b"; '"${w}" \
              'T=$(mktemp -d); F="${T}/home"; export HOME="${F}"; '"${w}" \
              'T="$(mktemp -d)"; export HOME="${T}" && env -u AGENT_TIER -u TEAM true; '"${w}" \
@@ -774,7 +775,16 @@ SCRIPT
              'export HOME="$(mktemp -d)"; builtin source ./r.sh; '"${w}" \
              'export HOME="$(mktemp -d)"; command . ./r.sh; '"${w}" \
              'export HOME="$(mktemp -d)"; command eval "$r"; '"${w}" \
-             'export HOME="$(mktemp -d)"; bash -c '"'. ./r.sh; ${w}'"; do
+             'export HOME="$(mktemp -d)"; bash -c '"'. ./r.sh; ${w}'" \
+             "${t}coproc { :"$'\n''export HOME="$T"'$'\n'"}"$'\n'"${w}" \
+             "${t}coproc N { :"$'\n''export HOME="$T"'$'\n'"}"$'\n'"${w}" \
+             "${t}coproc while false; do"$'\n''export HOME="$T"'$'\n'"done"$'\n'"${w}" \
+             "${t}repeat 0; do"$'\n''export HOME="$T"'$'\n'"done"$'\n'"${w}" \
+             "${t}foreach a ()"$'\n''export HOME="$T"'$'\n'"end"$'\n'"${w}" \
+             "${t}function f {"$'\n''export HOME="$T"'$'\n'"}"$'\n'"${w}" \
+             'export HOME="$(mktemp -d)"; v=HO; v="${v}ME"; unset "$v"; '"${w}" \
+             "${t}"'export HOME="${T}/a"; export HOME="${T}/b"; '"${w}" \
+             "${t}"'F="${T}/home"; export HOME="${F}"; '"${w}"; do
         bash_in "${H}" "${c}"
         denied || wrong+=("${c}")
     done
