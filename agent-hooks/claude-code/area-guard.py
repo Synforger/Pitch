@@ -1604,6 +1604,23 @@ def rough_commands(line: str) -> list[Step]:
 ANSI_C_OPENING = "$'"
 
 
+def piped_code(steps: list[Step]) -> list[Step]:
+    """The steps, where an `echo` or a `printf` pipes words to an interpreter that takes its code from standard
+    input (no file, `-c` or `-e` of its own), with those words as its here-string: they are its code."""
+    for at in range(1, len(steps)):
+        words, redirects, here, ended_by = steps[at]
+        if here is not None or not (text := echoed(steps[at - 1])):
+            continue
+        rest = program_words(words)[0]
+        if not rest or calls.language_of(rest[0]) is None \
+                or not all(word.startswith("-") or word == "run" for word in rest[1:]):
+            continue
+        if os.path.basename(steps[at - 1][0][0]) == "printf" and "%" in text[0]:
+            text = text[1:]
+        steps[at] = (words, redirects, " ".join(text), ended_by)
+    return steps
+
+
 def split_steps(line: str) -> list[Step]:
     """The commands of a line as stepped_commands gives them, a line shlex cannot split read by
     the reader of shell_commands (reread_tokens). A line with a `$'…'` string is read by that reader
@@ -1619,9 +1636,9 @@ def _split_steps(line: str) -> tuple[Step, ...]:
     split_steps gets lists of its own."""
     readers = (reread_tokens, line_tokens) if ANSI_C_OPENING in line else (line_tokens, reread_tokens)
     try:
-        return tuple(elements_emptied(list(steps_of(readers[0](line)))))
+        return tuple(piped_code(elements_emptied(list(steps_of(readers[0](line))))))
     except ValueError:
-        return tuple(elements_emptied(list(steps_of(readers[1](line)))))
+        return tuple(piped_code(elements_emptied(list(steps_of(readers[1](line))))))
 
 
 def elements_emptied(steps: list[Step]) -> list[Step]:

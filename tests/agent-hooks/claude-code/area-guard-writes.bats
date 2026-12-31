@@ -1408,3 +1408,32 @@ write('${PERSONAL}/out.txt')" \
     passed || { echo "not passed: ${output}"; wrong=1; }
     [ "${wrong}" -eq 0 ]
 }
+
+@test "area guard: words made by split or taken by *args, and code piped to an interpreter, are read" {
+    read_case
+    local out="${PERSONAL}/piped.md" form wrong=0
+    local js="require(\"fs\").writeFileSync(\"${out}\", \"x\")"
+    printf 'x\n' > "${CASE}/s.js"
+    for form in \
+        "python3 -c 'import subprocess; subprocess.run(\"cp note.md ${out}\".split())'" \
+        "python3 -c 'import shlex, subprocess; subprocess.run(shlex.split(\"cp note.md ${out}\"))'" \
+        "python3 -c 'import subprocess; run = lambda *a: subprocess.run(list(a)); run(\"cp\", \"note.md\", \"${out}\")'" \
+        "$(printf 'python3 - <<E\nimport subprocess\ndef run(*a):\n    subprocess.run(a)\nrun("cp", "note.md", "%s")\nE' "${out}")" \
+        "echo '${js}' | node" \
+        "printf '%s\\n' '${js}' | node -" \
+        "echo 'File.write(\"${out}\", \"x\")' | ruby" \
+        "echo 'open(F, \">\", \"${out}\")' | perl" \
+        "echo 'Deno.writeTextFileSync(\"${out}\", \"x\")' | deno run -" \
+        "echo 'open(\"${out}\", \"w\")' | python3" \
+        "echo 'touch ${out}' | bash"; do
+        bash_in "${CASE}" "${form}"
+        denied || { echo "not denied: ${form}: ${output}"; wrong=1; }
+    done
+    # a program that is handed a file of code, or code of its own, reads what is piped to it as data
+    for form in "echo '${out}' | node s.js" "echo '${out}' | python3 -c 'print(input())'" "echo '${out}' | python3 -m json.tool" \
+        "python3 -c 'import subprocess; subprocess.run(\"ls -l\".split())'" "echo 'console.log(1)' | node"; do
+        bash_in "${CASE}" "${form}"
+        passed || { echo "not passed: ${form}: ${output}"; wrong=1; }
+    done
+    [ "${wrong}" -eq 0 ]
+}
