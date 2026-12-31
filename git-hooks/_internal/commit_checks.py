@@ -1,0 +1,231 @@
+#!/usr/bin/env python3
+"""The checks of a commit, run as one program: git-hooks/pre-commit hands over to it once the repository's own
+hook has run and the repository's kind is told.
+
+    commit_checks.py <repository kind> <status of the repository's hook> <allowed committer addresses, a line each>
+
+In order, the first that refuses ending the run: the tab's own files (staged_places.py), the files left outside
+(left_outside.py), a secret key in the added lines (scanners/secrets/secret-scan.py), then by the repository's
+kind the private documents (scanners/corpus/corpus-scan.py) or the committer and the word list
+(scanners/words/anon-scan.sh). A staged content the word scan found nothing in, in this version of the scan and
+the list, is not read again (agent-hooks/claude-code/looked_files.py). Exit 0: the commit goes on.
+"""
+
+from __future__ import annotations
+
+import io
+import os
+import runpy
+import subprocess
+import sys
+import tempfile
+from contextlib import redirect_stdout
+from pathlib import Path
+
+GUARD = Path(__file__).resolve().parents[2]
+HOOKS = GUARD / "agent-hooks/claude-code"
+sys.path[:0] = [str(Path(__file__).resolve().parent), str(HOOKS), str(GUARD / "_common")]
+from clean_contents import CleanContents, Staged  # noqa: E402
+
+GIT = ("git", "-c", "core.quotepath=off")
+#: The kinds of a repository whose commits must carry one of the allowed addresses.
+ENFORCED = ("synforger", "no-remote", "enforced")
+#: The mode git gives a submodule, which has no blob to read.
+GITLINK = b"160000"
+#: The statuses of the changes that bring a content into the commit.
+BRINGING = (b"A", b"C", b"M", b"R", b"T")
+
+
+def git(*args: str) -> bytes:
+    return subprocess.run([*GIT, *args], capture_output=True, check=True).stdout
+
+
+def setting(name: str) -> str:
+    """A setting of git as it was written, or empty."""
+    run = subprocess.run(["git", "config", "--get", name], capture_output=True)
+    return os.fsdecode(run.stdout).rstrip("\n")
+
+
+def staged_changes() -> list[Staged]:
+    fields = git("diff", "--cached", "--raw", "-z", "--no-renames", "--no-abbrev").split(b"\0")
+    changes = []
+    for head, name in zip(fields[0::2], fields[1::2]):
+        _, mode, _, blob, status = head.split()
+        changes.append(Staged(os.fsdecode(name), mode, blob.decode("ascii"), status))
+    return changes
+
+
+def run_script(path: Path, arguments: list[str]) -> object:
+    """Run a script of the guard in this interpreter, as `python3 <path> <arguments>` would, and return what it
+    exits with: a program of its own would cost a start."""
+    before = sys.argv
+    sys.argv = [str(path), *arguments]
+    try:
+        runpy.run_path(str(path), run_name="__main__")
+    except SystemExit as ended:
+        return ended.code
+    finally:
+        sys.argv = before
+    return 0
+
+
+def held_elsewhere(changes: list[Staged]) -> bool:
+    """Whether a staged path is another tab's to commit, told on stderr."""
+    if not os.environ.get("GUARD_WORK_FOLDER"):
+        return False
+    import staged_places
+    top = os.fsdecode(git("rev-parse", "--show-toplevel")).rstrip("\n")
+    before = sys.stdin
+    sys.stdin = io.StringIO("".join(f"{change.name}\0" for change in changes))
+    try:
+        return staged_places.main([top]) != 0
+    finally:
+        sys.stdin = before
+
+
+def left_outside(names: list[str]) -> bool:
+    """Whether a staged file may not be committed: a session that had read another boundary left it outside."""
+    script = HOOKS / "left_outside.py"
+    if not script.is_file():
+        return False
+    ended = run_script(script, ["--before-commit", *names])
+    if isinstance(ended, str):
+        print(ended, file=sys.stderr)
+    return ended not in (0, None)
+
+
+def adds_a_key() -> bool:
+    """Whether the lines the commit adds hold a secret key. A scan that could not look lets the commit through
+    (said on stderr): it stays on this machine, and the push is what stops then."""
+    sys.stdout.flush()
+    with redirect_stdout(sys.stderr):
+        ended = run_script(GUARD / "scanners/secrets/secret-scan.py", ["--staged", "--fingerprints"])
+    return ended == 1
+
+
+def carries_documents() -> bool:
+    """Whether the lines the commit adds hold text of the private documents the repository lies outside of."""
+    corpus = GUARD / "scanners/corpus/corpus-scan.py"
+    if not corpus.is_file():
+        print("[pre-commit] corpus-scan.py could not be resolved — re-run install.sh from a healthy checkout",
+              file=sys.stderr)
+        return True
+    added = git("diff", "--cached", "-U0", "--no-color", "--no-ext-diff", "--no-prefix", "--diff-filter=ACMRT")
+    if not added:
+        return False
+    with tempfile.NamedTemporaryFile(prefix="guard-added.") as diff:
+        diff.write(added)
+        diff.flush()
+        top = os.fsdecode(git("rev-parse", "--show-toplevel")).rstrip("\n")
+        return subprocess.run([sys.executable, str(corpus), "--diff", diff.name, "--repo", top,
+                               "--commit"]).returncode != 0
+
+
+def wrong_committer(allowed: list[str]) -> bool:
+    address = setting("user.email")
+    if address in allowed:
+        return False
+    print("[pre-commit] identity mismatch on an enforced repo.\n"
+          f"             user.email = {address or '<unset>'}\n"
+          "             allowed:\n" + "".join(f"               {one}\n" for one in allowed)
+          + "             Fix: git config user.email <one of the above>", file=sys.stderr)
+    return True
+
+
+def mirror(changes: list[Staged], folder: Path) -> tuple[list[str], list[tuple[Staged, bytes]]]:
+    """Write each staged content under `folder` at its path, and return the files and what each holds. The staged
+    contents are scanned, not the files of the work tree: the two differ once a file is edited after `git add`."""
+    renamed = Path(f"{folder}.renamed")
+    paths, read, apart = [], [], 0
+    for change in changes:
+        flat = change.name.replace("\n", "_")        # the scanner takes one name a line
+        copy = folder / flat
+        # Two names of the index may be one name here (the newline replaced, or a file system that takes `A` for
+        # `a`): no copy is written over another.
+        try:
+            if copy.exists():
+                raise FileExistsError(copy)
+            copy.parent.mkdir(parents=True, exist_ok=True)
+        except OSError:
+            apart += 1
+            copy = renamed / str(apart) / flat
+            copy.parent.mkdir(parents=True)
+        shown = subprocess.run(["git", "show", f":0:{change.name}"], capture_output=True)
+        if shown.returncode != 0:
+            # Anything that cannot be read is not let through unread.
+            raise SystemExit(f"[pre-commit] the staged content of {change.name} could not be read, so it was not "
+                             f"scanned")
+        copy.write_bytes(shown.stdout)
+        paths.append(str(copy))
+        read.append((change, shown.stdout))
+    return paths, read
+
+
+def holds_a_word(changes: list[Staged]) -> bool:
+    """Whether a staged content holds a word of the list, told by the scanner."""
+    clean = CleanContents()
+    unread = [change for change in changes if not clean.holds(change)]
+    if not unread:
+        print("anon-scan: clean")
+        return False
+    with tempfile.TemporaryDirectory(prefix="guard-staged.") as temporary:
+        folder = Path(temporary) / "staged"
+        folder.mkdir()
+        paths, read = mirror(unread, folder)
+        environment = {**os.environ, "ANON_SCAN_PATHS": "\n".join(paths)}
+        if clean.looked is not None:
+            environment["ANON_WORDS_FILE"] = clean.table   # the list the results are kept under
+        sys.stdout.flush()
+        if subprocess.run(["bash", str(GUARD / "scanners/words/anon-scan.sh")], env=environment).returncode != 0:
+            print(f"[pre-commit] the leak is in the STAGED content (paths above mirror the repo layout under "
+                  f"{folder})", file=sys.stderr)
+            return True
+        # a copy taken away under the scan was not read, though the scan passes over it
+        if all(os.path.isfile(path) for path in paths):
+            clean.add(read)
+    return False
+
+
+def main(argv: list[str]) -> int:
+    kind, local_status, allowed = argv[0], int(argv[1]), argv[2].splitlines()
+    changes = staged_changes()
+    # It runs before the `exempt` exit: an exempt repository skips the scans, not the tabs' folders.
+    if held_elsewhere(changes):
+        return 1
+    brought = [change for change in changes if change.status in BRINGING]
+    # Two checks hold every repository, `exempt` and `corpus` too: no scope makes them safe to publish.
+    if brought:
+        if left_outside([change.name for change in brought]):
+            return 1
+        if adds_a_key():
+            print("[pre-commit] the staged changes add what looks like a secret key (file:line above; the value "
+                  "is not shown)", file=sys.stderr)
+            return 1
+    # `exempt` is the only hard skip (an explicit opt-out). Every other repository, `other` too, gets the word
+    # scan by default: a personal identifier leaking is a concern wherever the repository points.
+    if kind == "exempt":
+        return local_status
+    # `corpus`: only the private-document scan, over the lines this commit adds. GUARD_CORPUS_SKIP=1 is the
+    # audited escape hatch.
+    if kind == "corpus":
+        if os.environ.get("GUARD_CORPUS_SKIP") == "1":
+            return local_status
+        return 1 if carries_documents() else local_status
+    if kind in ENFORCED and wrong_committer(allowed):
+        return 1
+    if not (GUARD / "scanners/words/anon-scan.sh").is_file():
+        print("[pre-commit] anon-scan.sh could not be resolved.\n"
+              "             It is looked up in the guard-dispatcher checkout's scanners/\n"
+              "             directory, and it is not there — the guard checkout is likely\n"
+              "             missing or moved. Re-run guard-dispatcher's install.sh from a\n"
+              "             healthy checkout.", file=sys.stderr)
+        return 1
+    # A submodule's commit is no file: with no file named, anon-scan would read the whole tree.
+    files = [change for change in brought if change.mode != GITLINK]
+    if files and holds_a_word(files):
+        return 1
+    return local_status
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

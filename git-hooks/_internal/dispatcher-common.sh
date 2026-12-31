@@ -67,12 +67,20 @@ dispatcher::is_synforger_url() {
 dispatcher::in_agent_folder() {
     [ -n "${AGENT_PLATFORM_ROOT:-}" ] || return 1
     local agents top
-    agents="$(python3 "$(dispatcher::guard_root)/_common/guard_places.py" agents 2>/dev/null || true)"
-    [ -n "${agents}" ] && [ -d "${agents}" ] || return 1
-    agents="$(cd -P "${agents}" && pwd)"
     top="$(git rev-parse --show-toplevel 2>/dev/null || true)"
     [ -n "${top}" ] || return 1
     top="$(cd -P "${top}" && pwd)"
+    # The agents' folder is `<root>/agents`: unless that is a link, only a path through a folder of that name
+    # lies in it, and no program is started to ask where it is.
+    if [ ! -L "${AGENT_PLATFORM_ROOT}/agents" ]; then
+        case "${top}/" in
+            */[Aa][Gg][Ee][Nn][Tt][Ss]/*/*) ;;
+            *) return 1 ;;
+        esac
+    fi
+    agents="$(python3 "$(dispatcher::guard_root)/_common/guard_places.py" agents 2>/dev/null || true)"
+    [ -n "${agents}" ] && [ -d "${agents}" ] || return 1
+    agents="$(cd -P "${agents}" && pwd)"
     case "${top}/" in
         "${agents}"/*/*) return 0 ;;
     esac

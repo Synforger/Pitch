@@ -222,6 +222,18 @@ entries() { find "${LOOKED}" -type f ! -name swept | wc -l | tr -d ' '; }
     [ "$(runs secret)" -eq 3 ]
 }
 
+@test "looked-files: where git does not name the repository's list in time, nothing kept is taken" {
+    printf 'the plan of zebrafish\n' > "${PUBLIC}/a.txt"
+    settle
+    mkdir -p "${BATS_TEST_TMPDIR}/slow"
+    printf '#!/bin/sh\ncase "$*" in *guard.wordlist*) sleep 2.5 ;; esac\nexec "%s" "$@"\n' "$(command -v git)" \
+        > "${BATS_TEST_TMPDIR}/slow/git"
+    chmod +x "${BATS_TEST_TMPDIR}/slow/git"
+    PATH="${BATS_TEST_TMPDIR}/slow:${PATH}" WORDS_IN="${PUBLIC}" said names "${PUBLIC}/a.txt" ""
+    PATH="${BATS_TEST_TMPDIR}/slow:${PATH}" WORDS_IN="${PUBLIC}" said names "${PUBLIC}/a.txt" ""
+    [ "$(runs names)" -eq 2 ]
+}
+
 @test "looked-files: what was found in a file rewritten while it was scanned is not kept" {
     printf 'nothing\n' > "${W}/a.txt"
     settle

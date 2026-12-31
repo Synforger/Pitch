@@ -3615,23 +3615,33 @@ of all the folders still to be read, the one something was put in or taken from 
 missed what lies in the folders that changed longest ago: a file rewritten in place there, or one below a folder
 nothing was put in or taken from for long.
 
-**Looked at once.** Every session working in a repository looks at the same changed files, and one run of the key scan
-or of the word scan takes about a second. What a run found in a file is therefore kept for all of them
-(`looked_files.py`, under the marks folder, in `looked/`), and a later look of any session takes it without the scan.
-It is taken only while everything it goes by is as it was: the file (its path as given and with links followed,
-device, inode, size, change and modification times), the folder a word scan picked its list in, the code of the scan
-and of what reads its output, the word list, `secret-allow.txt`, and the gitleaks and perl installed. Kept are the
-line numbers, or that nothing was found: never a word, a value, a line or a path. Who was told is each session's own,
-as before.
+**Looked at once.** The same content is checked again and again: by every session working in a repository after its
+calls, by its commit, by its push. What a check found is therefore kept for all of them (`looked_files.py`, under the
+marks folder, in `looked/`), by the content, and a later asker takes it without the check:
+
+- the looks after a call keep the key scan's and the word scan's answer for each file;
+- `pre-commit` takes the word scan's answer for a staged content, by git's object id, and reads only what has none;
+- gitleaks is not shown a block it found nothing in before (a commit, a push, a send, a look), before
+  `secret-allow.txt` is asked.
+
+An answer is taken only while everything it goes by is as it was: the content, the part of the name the check goes by
+(the file's own name for the word scan, its path for `secret-allow.txt`), the code of the check and of what reads its
+output, the word list, `secret-allow.txt`, the gitleaks and perl installed and the variables that change what they do.
+Kept are the line numbers, or that nothing was found: never a word, a value, a line or a path. Who was told is each
+session's own, as before. A commit message is new each time and is always read.
 
 Nothing is kept of a run that did not finish or could not be made, of a file it could not read, of one that changed
-while it was read or less than 0.1 s before (2 s where the file system keeps whole seconds), or of one that holds
-the header of a private key: gitleaks reads such a key across the files of one run, so what a run finds there goes
-by the other files. Those files go last in the run and are scanned at every look. The comparison of copies goes by
-what each session read and is not kept. An entry is taken for 24 hours, and at most 10,000 stay (cleared once an
-hour). The marks folder is not an agent's to write (the entry guard refuses a command that writes or removes it); a
-program that builds the path itself is not read as writing it, and an entry it put there saying nothing was found
-would keep that file from being told until the file or the scan changes.
+while it was read or less than 0.1 s before (2 s where the file system keeps whole seconds), of an object git
+replaces, or of one that holds the header of a private key: gitleaks reads such a key across all it is given, so
+where one is, every block is shown to it and none is kept. The comparison of copies goes by what each session read and
+is not kept. An entry is taken for 24 hours, and at most 10,000 stay (cleared once an hour).
+
+What the git hooks take, and gitleaks' answers, are kept only by a guard installed as `<platform root>/tools/<name>/`, under that
+root's marks, whatever `AREA_GUARD_STATE` and the other variables say: a hook inherits what is written ahead of its
+command. A guard installed any other way reads every time there. The marks folder is not an agent's to write (the
+entry guard refuses a command that writes or removes it); a program that builds the path itself is not read as
+writing it, and an entry it put there saying nothing was found would
+keep that content from being told until the content or the check changes.
 
 **Left outside.** A file told as `[place]` is listed (`left_outside.py`, under the marks folder, which no
 session writes). A listed file is not handed on to people, whatever it holds; the commit hooks ask
