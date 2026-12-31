@@ -964,9 +964,9 @@ x=\$(${go} && rm -f \"\$H/t.jsonl\")"
 ${go}
 ${by}
 EOF"
-    script scripts/child.sh "${go}
+    script scripts/child.sh "cd \"\$2\"
 rm -f \"\$1/t.jsonl\""
-    script scripts/handed.sh "bash scripts/child.sh \"${own}\""
+    script scripts/handed.sh "bash scripts/child.sh \"${own}\" ${PLACE}"
     for name in subst quoted process kept env fed handed; do
         bash_call "bash scripts/${name}.sh"
         denied "a ticket is written with" || wrong+=("${name} -> ${output}")
