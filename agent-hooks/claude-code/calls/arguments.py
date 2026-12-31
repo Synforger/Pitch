@@ -12,7 +12,7 @@ words when it uses its arguments and spells a call that writes.
 A shell script is also read with its own place and the words it was handed written out
 (`with_own_place`), so that what it runs by them (`python3 "$(dirname "$0")/x.py"`, `python3 "$1/x.py"`)
 is read as the same call typed. Where that reading is sure to say all the script as it stands does, it is
-the only one.
+the only one, but for what judges what is sent: it reads the script as it stands as well (call_reading.every_form).
 """
 
 from __future__ import annotations
@@ -20,8 +20,9 @@ from __future__ import annotations
 import os
 import re
 import shlex
-from collections.abc import Collection, Sequence
+from collections.abc import Sequence
 from pathlib import Path
+from typing import NamedTuple
 
 import code_writes
 from calls.source import Source
@@ -51,12 +52,23 @@ BLOCK_CLOSES = re.compile(r"\b(?:done|fi|esac)\b|\}")
 
 #: A shell script's own path (`$0`, `${BASH_SOURCE[0]}`) and its folder (`${0%/*}`).
 OWN_PATH = re.compile(r"\$(?:0(?!\d)|BASH_SOURCE\b|\{(?:0|BASH_SOURCE(?:\[0\])?)(?P<folder>%/\*)?\})")
-#: A substitution that takes a folder from a path, which writing out replaces where the path is written.
-TAKES_FOLDER = r"\$\(\s*(?:dirname|cd)\b"
-#: A substitution's code that only goes to a folder to print it.
-PRINTS_FOLDER = re.compile(r"\s*cd\s[^;&|]*(?:&&|;)\s*pwd(?:\s+-P)?\s*")
-#: The commands that move a script to another folder.
-MOVES_FOLDER = frozenset({"cd", "pushd"})
+#: An assignment word.
+ASSIGNS = re.compile(r"[A-Za-z_]\w*(?:\[[^\]]*\])?\+?=")
+#: An assignment that keeps a folder as `cd` found it, which stays right wherever the script moves.
+CAPTURES_FOLDER = re.compile(r'''[A-Za-z_]\w*="?\$\(\s*cd\s+(?:-P\s+)?(?:--\s+)?[^;&|]+?(?:\s*>\s*/dev/null(?:\s+2>&1)?)?'''
+                             r'''\s*(?:&&|;)\s*pwd(?:\s+-P)?\s*\)"?''')
+#: The builtins that move the shell that runs them.
+FOLDER_BUILTINS = frozenset({"cd", "pushd", "popd"})
+#: The commands that run text of elsewhere in this shell, where it may move.
+RUNS_HERE = frozenset({"source", ".", "eval"})
+#: The words that may stand before a command's name.
+BEFORE_PROGRAM = frozenset({"!", "builtin", "command", "do", "elif", "else", "if", "then", "time", "until", "while", "{"})
+#: The words that open a block.
+OPENS_BLOCK = frozenset({"case", "for", "function", "if", "select", "until", "while", "{"})
+#: What stands before a command that may then not run, or runs beside what moves.
+MAY_SKIP = frozenset({"&&", "||", "|", "|&"})
+#: The commands that keep a word they are given for later.
+KEEPS_WORDS = frozenset({"getopts", "let", "mapfile", "printf", "read", "readarray", "set"})
 #: A folder written as one word, quoted or not, that nothing is left to fill in.
 _WRITTEN = r'''(?:"(?P<quoted>[^"$`]*)"|(?P<bare>[^\s"'$`();&|<>]+))'''
 #: `$(dirname <written>)`.
@@ -82,8 +94,8 @@ def with_own_place(code: str, file: Path, words: Sequence[str], *, named: bool) 
 
     It is not sure to say all where a word it was handed may have been written in (the script as it stands is read
     with them in more ways, `shell_variants`), where the call does not run the file by its name (`named` false:
-    `source` and a script fed on standard input have another `$0`), and where `_read_elsewhere` finds a part of the
-    text that another reader may take."""
+    `source` and a script fed on standard input have another `$0`), and where the script may move before it reads its
+    own path (`_stays_put`)."""
     lines = code.splitlines(keepends=True)
     handed = list(words)
     if MOVES_WORDS.search(code) or UNREADABLE.search(code) or DEFINES_FUNCTION.search(code):
@@ -95,10 +107,10 @@ def with_own_place(code: str, file: Path, words: Sequence[str], *, named: bool) 
         if PLAIN_WORD.fullmatch(own):
             line = OWN_PATH.sub(lambda found: os.path.dirname(own) if found["folder"] else own, line)
         lines[number] = _given(line, handed)
-    written, set_names = _set_from_own_place(code, _folders_worked_out("".join(lines)))
+    written = _set_from_own_place(code, _folders_worked_out("".join(lines)))
     sure = not (words and POSITIONAL.search(code)) \
         and (named or not OWN_PATH.search(code)) \
-        and not _read_elsewhere(code, set_names)
+        and _stays_put(code)
     return written, sure
 
 
@@ -233,54 +245,91 @@ def _folders_worked_out(text: str) -> str:
         text = worked
 
 
-def _read_elsewhere(code: str, set_names: Collection[str]) -> bool:
-    """Whether a part of the script that writing out changes may not be what the shell that runs it holds there: it
-    stands in a word that quotes with `'` or keeps a `$` with a `\\` (another shell may read it, or none), or in the
-    body of a heredoc; a word names a variable of the own place bare, as `read`, `for` and `+=` do to set it again;
-    or the script moves to a folder of its own place (`cd "$ROOT"`), where a file it then runs by a relative name
-    and that is not there is refused only as long as the folder is read as unknown. An `awk` line, which writing
-    out leaves alone, counts for nothing. A script whose words cannot be split is not sure."""
+def _stays_put(code: str) -> bool:
+    """Whether every place the script writes its own path is sure to be read from the folder it was started in: the
+    script moves nowhere, or each such place stands at its top level ahead of the first move, or is where that first
+    move goes, and a variable keeps the path only as `$(cd <folder> && pwd)` gives it. `$0` is the name the call gave,
+    so after a move a relative one names another file. Every other shape is not sure: in a block (a function, `( )`,
+    `if`, a loop), beside `&&`, `||`, `|` or `&`, with a redirection, kept by `read` or `set`, or in a heredoc's
+    body."""
     try:
         places: list[tuple[int, int]] = []
         tokens = _tokens(code, places=places)
     except ValueError:
+        return False
+    commands, bodies = _top_commands(code, tokens, places)
+    moves = [index for index, command in enumerate(commands) if _moves(command.words)]
+    if not moves:
         return True
-    names = "|".join(map(re.escape, sorted(set_names)))
-    changed = re.compile("|".join(filter(None, (
-        OWN_PATH.pattern, TAKES_FOLDER, names and rf"\$\{{?(?:{names})(?!\w)"))))
-    set_again = re.compile(rf"(?<![\w$])(?<!\$\{{)(?:{names})(?![\w=])") if names else None
-    if _moves_to(tokens, changed):
-        return True
+    in_block = False
+    for index, command in enumerate(commands):
+        in_block = in_block or command.opens_block
+        own = [written for _, written, begin, end in command.words
+               if OWN_PATH.search(written) and not _on_an_awk_line(code, begin, end)]
+        if not own:
+            continue
+        if in_block or index > moves[0] or command.conditional or command.redirected:
+            return False
+        program = _program(command.words)
+        if index == moves[0] and program in ("cd", "pushd"):
+            continue
+        if any(not CAPTURES_FOLDER.fullmatch(word) if ASSIGNS.match(word) else program in KEEPS_WORDS
+               for word in own):
+            return False
+    return not any(OWN_PATH.search(body) for body in bodies)
+
+
+class _TopCommand(NamedTuple):
+    words: tuple[tuple[str, str, int, int], ...]    # (as the shell reads it, as written, where it starts and ends)
+    opens_block: bool                               # a block begins here, ahead of or with this command
+    conditional: bool                               # joined by `&&`, `||`, `|` or `&`, so it may not run here
+    redirected: bool
+
+
+def _top_commands(code: str, tokens: list[tuple], places: list[tuple[int, int]]) -> tuple[list[_TopCommand], list[str]]:
+    """(the commands of the script's own lines in the order they stand, the bodies of its heredocs). A command line
+    inside a substitution is not one of them: what it moves ends with it."""
+    commands: list[_TopCommand] = []
+    bodies: list[str] = []
+    words: list[tuple[str, str, int, int]] = []
+    opens, redirected, before = False, False, ""
+
+    def ended(after: str) -> None:
+        nonlocal words, opens, redirected, before
+        if words:
+            opens = opens or any(str(word) in OPENS_BLOCK for word, *_ in words)
+            commands.append(_TopCommand(tuple(words), opens, before in MAY_SKIP or after in ("|", "|&", "&"), redirected))
+            opens = False
+        words, redirected, before = [], False, after
+
     for token, (begin, end) in zip(tokens, places):
-        if token[0] == "heredoc" and changed.search(token[1][0] or ""):
-            return True
-        if token[0] != "word":
-            continue
-        word = code[begin:end]
-        if set_again and set_again.search(word):
-            return True
-        if ("'" in word or "\\$" in word) and changed.search(word) and not _on_an_awk_line(code, begin, end):
-            return True
-    return False
-
-
-def _moves_to(tokens: list[tuple], folder: re.Pattern[str]) -> bool:
-    """Whether a `cd` or `pushd` among the tokens, or in a command line inside them, takes a folder `folder` finds."""
-    moving = False
-    for token in tokens:
         if token[0] == "word":
-            if moving and folder.search(token[1]):
-                return True
-            moving = str(token[1]) in MOVES_FOLDER or moving and token[1].startswith("-")
-            continue
-        moving = False
-        if token[0] == "inner" and not PRINTS_FOLDER.fullmatch(token[1]):
-            try:
-                if _moves_to(_tokens(token[1]), folder):
-                    return True
-            except ValueError:
-                return True
-    return False
+            words.append((str(token[1]), code[begin:end], begin, end))
+        elif token[0] == "redirect":
+            redirected = True
+        elif token[0] == "heredoc":
+            bodies.append(str(token[1][0] or ""))
+        elif token[0] == "control":
+            ended(token[1])
+            opens = opens or token[1] == "("
+        elif token[0] == "break":
+            ended(";" if words else before)
+    ended("")
+    return commands, bodies
+
+
+def _program(words: tuple[tuple[str, str, int, int], ...]) -> str:
+    """The command's name: its first word past the words that stand before one, and past assignments."""
+    return next((word for word, written, *_ in words if word not in BEFORE_PROGRAM and not ASSIGNS.match(written)), "")
+
+
+def _moves(words: tuple[tuple[str, str, int, int], ...]) -> bool:
+    """Whether the command may move the script: `cd`, `pushd` or `popd` anywhere among its words, or a name that runs
+    text of elsewhere in this shell (`source`, `eval`) or is only known as it runs (`$CD`)."""
+    if any(word in FOLDER_BUILTINS for word, *_ in words):
+        return True
+    name = _program(words)
+    return name in RUNS_HERE or name.startswith(("$", "`")) and "/" not in name
 
 
 def _on_an_awk_line(code: str, begin: int, end: int) -> bool:
@@ -291,11 +340,10 @@ def _on_an_awk_line(code: str, begin: int, end: int) -> bool:
     return bool(AWK.search(code[code.rfind("\n", 0, begin) + 1:after if after >= 0 else len(code)]))
 
 
-def _set_from_own_place(code: str, written: str) -> tuple[str, list[str]]:
-    """(`written`, the script `code` with its place and words written out, with the variables set from them written
-    out too: `HERE=<folder>` and then `$HERE/x.py`; the names of those variables). Only a variable the script sets
-    once, on a line of its own, whose value the writing out changed: every other one is read as the script spells
-    it."""
+def _set_from_own_place(code: str, written: str) -> str:
+    """`written` (the script `code` with its place and words written out) with the variables set from them written
+    out too: `HERE=<folder>` and then `$HERE/x.py`. Only a variable the script sets once, on a line of its own, whose
+    value the writing out changed: every other one is read as the script spells it."""
     lines = written.splitlines(keepends=True)
     as_spelled = code.splitlines(keepends=True)
     values: dict[str, str] = {}
@@ -309,7 +357,7 @@ def _set_from_own_place(code: str, written: str) -> tuple[str, list[str]]:
         name = found["name"]
         if len(re.findall(rf"(?<![\w$]){name}=", code)) == 1:
             values[name] = found["quoted"] if found["quoted"] is not None else found["bare"]
-    return "".join(lines), list(values)
+    return "".join(lines)
 
 
 def _without_shifts(code: str, words: list[str], keep_escaped: bool) -> tuple[str, bool]:

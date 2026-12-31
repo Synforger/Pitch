@@ -46,15 +46,25 @@ class CallReading:
         line writes or feeds, where that reads otherwise. A shell script whose own place written out reads
         otherwise is read that way, and also as it stands where that is not sure to say all it does
         (arguments.with_own_place). None when the call runs no file of code."""
+        return (*(source for source, own in self._forms if own is None or not own[1]),
+                *(own[0] for _, own in self._forms if own is not None))
+
+    @functools.cached_property
+    def every_form(self) -> tuple[Source, ...]:
+        """`sources` with every script as it stands as well, sure or not: what a judgement of what is sent reads, so
+        that nothing written out of its own place can let a send by."""
+        return (*(source for source, _ in self._forms), *(own[0] for _, own in self._forms if own is not None))
+
+    @functools.cached_property
+    def _forms(self) -> tuple[tuple[Source, tuple[Source, bool] | None], ...]:
+        """Each reading of the file, with its shell script's own place written out where that reads otherwise."""
         written = readings.reading_of(self._call, line.current())
         reading = written if written != self._on_disk_reading else None
         found = [source for source in (self.on_disk, self._source(reading, written=True)) if source is not None]
         if not found:
             return ()
         named = self._runs_by_name()
-        placed = [(source, _placed(source, named=named)) for source in found]
-        return (*(source for source, own in placed if own is None or not own[1]),
-                *(own[0] for _, own in placed if own is not None))
+        return tuple((source, _placed(source, named=named)) for source in found)
 
     @functools.cached_property
     def imports(self) -> python_imports.Imported:
