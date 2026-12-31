@@ -1672,8 +1672,9 @@ step earlier, before each tool call, from the same `areas.txt`:
   `uvx`, `bunx`, `pnpx`), and the line `su -c` or `npm exec -c` hands on. `uv run x.py` stays `uv`
   running that file. What runs in a container (`docker exec`) is not read this way. `env -S '…'` is read as the words it splits, `script -c '…'` as the line it runs,
   and `env -C DIR cmd` as `( cd DIR; cmd )`. For what it reads and writes too, the program `env`
-  runs in one folder stands there alone; a second folder, or an `env` that is a word of the
-  program, leaves the folder of the line standing beside it. So does a line that spells a folder it
+  runs in one folder stands there alone; a second folder, an `env` that is a word of the
+  program, or a word before `env` that may name a file (`xargs -a FILE env -C DIR cmd`), leaves the
+  folder of the line standing beside it. So does a line that spells a folder it
   stands or stood in anywhere (`$PWD`, `$(pwd)`, `~+`, `cd -`, also `$(…)`, backquotes and `..`), since
   the shell fills those before `env` moves.
   Taking a repository's own `core.hooksPath` away (`--unset` in the repository's config) is not

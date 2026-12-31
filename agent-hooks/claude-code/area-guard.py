@@ -1391,14 +1391,23 @@ def program_words(words: list[str]) -> tuple[list[str], list[str], list[list[str
 MOVING = frozenset({"cd", "popd", "pushd"})
 
 
+# A word before `env` that names no file, the name of a program that runs the rest aside: an option of one letter, a
+# number or a length of time (`nice -n 5`, `timeout 10s`).
+NAMES_NO_FILE = re.compile(r"-[A-Za-z]|-?\d+(?:\.\d+)?[smhd]?")
+
+
 def env_runs_elsewhere(words: list[str]) -> bool:
     """Whether `env`, standing in front of the call's program, is given one folder to run it in (`env -C DIR cmd`,
     `timeout 5 env --chdir=DIR cmd`): the program and the words handed to it then stand there and nowhere else. A
-    second folder, or an `env` that is a word of the program (`grep env -C 3`), narrows nothing."""
+    second folder, an `env` that is a word of the program (`grep env -C 3`), or a word before `env` that may name a
+    file (`xargs -a FILE env -C DIR cmd` reads it where the line stands) narrows nothing."""
     program, _, _ = program_words(words)
     leading = words[:len(words) - len(program)]
     envs = [at for at, word in enumerate(leading) if os.path.basename(word) == "env"]
     if not program or len(envs) != 1:
+        return False
+    if not all(word in KEYWORDS or ASSIGNMENT.fullmatch(word) or NAMES_NO_FILE.fullmatch(word)
+               or os.path.basename(word) in registry.runners() for word in leading[:envs[0]]):
         return False
     return sum(word.partition("=")[0] in chdir_options_of("env") for word in leading[envs[0] + 1:]) == 1
 

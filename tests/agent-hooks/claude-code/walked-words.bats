@@ -57,7 +57,8 @@ all() { local c; for c in "${@:2}"; do reads "$1" "${c}" || { echo "not marked: 
         "env --chdir=${WORK} python3 s.py" \
         "env -u UNUSED -C ${WORK} python3 s.py" \
         "timeout 5 env -C ${WORK} python3 s.py" \
-        "env -C ${WORK} A=1 python3 s.py"
+        "env -C ${WORK} A=1 python3 s.py" \
+        "A=1 nice -n 5 env -C ${WORK} python3 s.py" "printf 's.py' | xargs -n 1 env -C ${WORK} python3"
     # a relative name is the one in that folder, not the one in the folder the line stands in
     none "${H}" "env -C ${WORK} cat org/clients/acme/received/notes.md"
     all "${WORK}" "env -C ${H} python3 ${WORK}/s.py" "env --chdir=${H} python3 ${WORK}/s.py" \
@@ -73,6 +74,15 @@ all() { local c; for c in "${@:2}"; do reads "$1" "${c}" || { echo "not marked: 
         "env -C \"\$(cat where)\" cat ${file}" \
         "cat ${file} && env -C ${WORK} true" \
         "echo env -C ${WORK} && cat ${file}"
+}
+
+# What stands before `env` runs where the line stands, and may be handed a file there.
+@test "walked words: a file a program before env is handed is the one where the line stands" {
+    local file="org/clients/acme/received/notes.md"
+    all "${H}" "xargs -a ${file} env -C ${WORK} cat" \
+        "xargs --arg-file=${file} env -C ${WORK} cat" \
+        "xargs -a${file} env -C ${WORK} cat" \
+        "timeout 5 xargs -n 1 -a ${file} env -C ${WORK} cat"
 }
 
 # The shell opens a redirect where the line stands, whatever folder `env` then runs the program in.
