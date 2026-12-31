@@ -514,7 +514,8 @@ readings_of_run() {
 @test "written files: a script whose own place is sure has its sends read twice, its writes once" {
     local plain placed writes heredocs sends
     plain="$(readings_of_run 'echo /tmp && echo x')" || return 1
-    placed="$(readings_of_run 'echo "$(dirname "$0")" && echo x')" || return 1
+    # its own place kept by `cd` and `pwd` is sure: written out alone for writes, and as it stands too for sends
+    placed="$(readings_of_run 'H="$(cd "$(dirname "$0")" && pwd)" && echo x')" || return 1
     read -r writes heredocs sends <<< "${plain}"
     # one more text read for its sends, and the two heredoc readings that go with a text
     [ "${placed}" = "${writes} $((heredocs + 2)) $((sends + 1))" ] \

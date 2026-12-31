@@ -1703,10 +1703,13 @@ step earlier, before each tool call, from the same `areas.txt`:
   (`$1`) written out, so what it runs by them is read as the same call typed; a parameter no word was handed
   stays as written, and so do all of them in a script that shifts its words or defines functions. What judges what
   is sent reads the script as it stands as well, always. For writes, reads and the rest, the written-out reading is
-  the only one where it is sure to say all the script does: the script moves nowhere (`cd`, `pushd`, `popd`,
-  `source`, `eval`), or each place it writes its own path stands at its top level ahead of the first move or is where
-  that move goes, kept in a variable only as `$(cd <folder> && pwd)` gives it. It is read as it stands as well where
-  a parameter it names was handed words, and where it is sourced or fed on standard input and names its own path.
+  the only one where it is sure to say all the script does: each place it writes its own path stands at its top level,
+  not beside `||`, `&&`, `|` or `&` and not redirected, and is either the folder kept as `$(cd <folder> && pwd)` gives
+  it ahead of the first move (`cd`, `pushd`, `popd`, `source`, `eval`), or the folder or a file that the first move
+  takes (`cd "$(dirname "$0")"`, `. "$(dirname "$0")/lib.sh"`). With its own path anywhere else (in a substitution, a
+  heredoc's body, a trap, an argument of another command) it is read as it stands as well, since a relative `$0` read
+  from another folder names another file. So it is where a parameter it names was handed words, and where it is sourced
+  or fed on standard input and names its own path.
   Not filled: a function a script file or a sourced file defines, and the calls past the 200th body of one
   command. What the operator types is not judged: the hook sees an agent's calls only.
 - An unquoted `$( … )`, backtick or process substitution stands among its command's words: what

@@ -950,3 +950,32 @@ rm \"\$(dirname \"\$0\")/t-1.jsonl\""
     bash_call "cd scripts && bash rm.sh"
     denied "a ticket is written with" || { echo "not denied: ${output}"; return 1; }
 }
+
+@test "script files: a script that reads its own path where it may have moved is judged where a relative one leads" {
+    local own='$(dirname "$0")' go="cd ${PLACE}" name wrong=()
+    local by="rm -f \"${own}/t.jsonl\""
+    script scripts/subst.sh "x=\$(${go} && ${by})"
+    script scripts/quoted.sh "echo \"\$(${go}; ${by})\""
+    script scripts/process.sh "cat <(${go}; ${by})"
+    script scripts/kept.sh "H=\"${own}\"
+x=\$(${go} && rm -f \"\$H/t.jsonl\")"
+    script scripts/env.sh "env -C ${PLACE} ${by}"
+    script scripts/fed.sh "bash <<EOF
+${go}
+${by}
+EOF"
+    script scripts/child.sh "${go}
+rm -f \"\$1/t.jsonl\""
+    script scripts/handed.sh "bash scripts/child.sh \"${own}\""
+    for name in subst quoted process kept env fed handed; do
+        bash_call "bash scripts/${name}.sh"
+        denied "a ticket is written with" || wrong+=("${name} -> ${output}")
+    done
+    [ "${#wrong[@]}" -eq 0 ] || { printf 'not denied: %s\n' "${wrong[@]}"; return 1; }
+    # the folder kept as `cd` found it is the one the script was started in, wherever it moves afterwards
+    script scripts/found.sh "H=\"\$(cd \"${own}\" && pwd)\"
+${go}
+rm -f \"\$H/t.jsonl\""
+    bash_call "bash scripts/found.sh"
+    passed || { echo "not passed: a folder kept by cd and pwd -> ${output}"; return 1; }
+}
