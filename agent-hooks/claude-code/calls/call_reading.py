@@ -14,6 +14,7 @@ from calls import arguments, line, program_runs, python_imports, readings, start
 from calls.call import Call
 from calls.languages import language_of
 from calls.source import Source
+from shell_commands import Word
 
 
 def is_deployed(path: Path) -> bool:
@@ -147,6 +148,23 @@ def _placed(source: Source, *, named: bool) -> tuple[Source, bool] | None:
 
 
 def read(call: Call) -> CallReading:
-    """What the file `call` runs holds, as code; nothing when the call runs no file of code."""
+    """What the file `call` runs holds, as code; nothing when the call runs no file of code.
+
+    A call of the hook answers the same call under the same judged line with the same object, so that each part is
+    looked for once however many readers ask."""
     fed = tuple(program_runs.settled(name) for name in call.fed)
-    return CallReading(call if fed == call.fed else dataclasses.replace(call, fed=fed))
+    call = call if fed == call.fed else dataclasses.replace(call, fed=fed)
+    words = (*call.words, *call.fed, *(word for pair in call.environment for word in pair))
+    return _answer(call, tuple(map(_said_beside_letters, words)), line.current())
+
+
+def _said_beside_letters(word: str) -> tuple[object, ...] | None:
+    """What a word of the reader of shell_commands says of itself beside its letters, which alone make two words equal
+    as keys; None for a plain word."""
+    return (word.expands, word.globs, word.found, word.bare) if isinstance(word, Word) else None
+
+
+@functools.lru_cache(maxsize=None)
+def _answer(call: Call, _said: tuple[object, ...], _judged: line.Line | None) -> CallReading:
+    """The one object `read` answers with. `_said` and `_judged` are what the parts read beside the call."""
+    return CallReading(call)

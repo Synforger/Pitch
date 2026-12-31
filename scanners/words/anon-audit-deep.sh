@@ -458,7 +458,12 @@ printf '
 === source 2/11: git history blob (all diffs of all commits) ===
 ' >&2
 if [ -n "${RANGE}" ]; then
-    if sent="$("${DEST_KNOWN[@]}" patch "${GUARD_DEST_KNOWN:-}" "${RANGE_REVS[@]}")"; then
+    # What the range sends (sources 2, 3 and 6) is asked of one start of dest-known.py: each part it answered is a
+    # file of this folder, and a part with no file was not judged.
+    sent_dir="$(mktemp -d -t audit-sent.XXXXXX)" || exit 2
+    trap 'rm -rf "${sent_dir}"' EXIT
+    "${DEST_KNOWN[@]}" sent "${GUARD_DEST_KNOWN:-}" "${sent_dir}" "${RANGE_REVS[@]}" || true
+    if sent="$(cat "${sent_dir}/patch" 2>/dev/null)"; then
         hits=$(printf '%s\n' "${sent}" | scan_perl)
     else
         hits="$(dest_known_failed patch)"
@@ -472,7 +477,7 @@ total=$((total + n))
 # --- source 3: commit message ---
 printf '\n=== source 3/11: commit messages ===\n' >&2
 if [ -n "${RANGE}" ]; then
-    if sent="$("${DEST_KNOWN[@]}" messages "${GUARD_DEST_KNOWN:-}" "${RANGE_REVS[@]}")"; then
+    if sent="$(cat "${sent_dir}/messages" 2>/dev/null)"; then
         hits=$(printf '%s\n' "${sent}" | scan_perl)
     else
         hits="$(dest_known_failed messages)"
@@ -507,7 +512,7 @@ fi
 # --- source 6: author + committer ---
 printf '\n=== source 6/11: author + committer email / name ===\n' >&2
 if [ -n "${RANGE}" ]; then
-    if ! sent="$("${DEST_KNOWN[@]}" authors "${GUARD_DEST_KNOWN:-}" "${RANGE_REVS[@]}")"; then
+    if ! sent="$(cat "${sent_dir}/authors" 2>/dev/null)"; then
         hits="$(dest_known_failed authors)"
     elif ! judged="$(printf '%s\n' "${sent}" | python3 "${SCRIPT_DIR}/_internal/owner_identity.py" "${DEST_URL}")"; then
         # an empty output of a script that died is not a clean source

@@ -642,3 +642,36 @@ assert readings.reading_of(filled, None) is not None
 assert readings.reading_of(kept, None) is None, "read as the plain word of the same letters"
 PY
 }
+
+@test "written files: a call asked again under the same judged line is answered by the parts already looked for" {
+    script run.sh 'echo x'
+    python3 - "${HOOK%/*}" "${TOOL}" <<'PY'
+import sys
+
+hooks, tool = sys.argv[1], sys.argv[2]
+sys.path[:0] = [hooks, f"{hooks}/../../_common"]
+import calls
+from calls.call import Call
+from shell_commands import Word
+
+calls.judging("bash run.sh", tool)
+plain = calls.read(Call(("bash", "run.sh", "a"), tool))
+assert calls.read(Call(("bash", "run.sh", "a"), tool)) is plain, "the same call is read again"
+
+
+def worded(**said):
+    return calls.read(Call((Word("bash"), Word("run.sh"), Word("a", **said)), tool))
+
+
+first = worded()
+assert worded() is first and first is not plain
+# letters alone do not tell words apart: what the shell fills in, matches or finds does
+for said in ({"expands": True}, {"globs": True}, {"found": True}, {"bare": "a"}):
+    other = worded(**said)
+    assert other is not first and other.sources[0].arguments[0].__dict__ == Word("a", **said).__dict__, said
+assert calls.read(Call(("bash", "run.sh", "a"), tool, environment=(("X", "1"),))) is not plain
+with calls.judged_as("bash run.sh b", tool):
+    assert calls.read(Call(("bash", "run.sh", "a"), tool)) is not plain, "another judged line"
+assert calls.read(Call(("bash", "run.sh", "a"), tool)) is plain
+PY
+}
