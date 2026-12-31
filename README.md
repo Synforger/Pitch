@@ -3388,12 +3388,20 @@ conversation is told it (`after_found.py`):
 
 A later call may run before those looks, so some wait. Every call but a reading tool's waits while the check in
 front of an earlier call of the session is still under way, and is then judged with the marks that check left. A call
-that takes something out (a send, a commit, a push, `hand-over.sh`) waits for the session's looks, 4 s at most, and
+that takes something out (a send, a commit, a push, `hand-over.sh`, a `tabs` command that hands a text or a file to
+another tab or to a task) waits for the session's looks, 4 s at most, and
 then makes the ones left itself, 10 s in all; where there is something to act on, it is stopped once and told it. So
 is a send, or a read of a file, where another session's look not yet made stands there and read an area the caller has
 not: that look may list the file. A read waits only for a file changed since that look's call began, and a read of a
-folder waits 1 s and passes. Where 10 s are not enough the call is refused, to be run again. A file changed after its call ended, by no call of the session, and not made during
-the call, is left to the look of whoever changed it. A sheet whose looker died is looked at again, and after the
+folder waits 1 s and passes. Where 10 s are not enough the call is refused, to be run again.
+
+A commit is not always to be told from the words of a call (`make`, a script that is run), so `pre-commit` waits too,
+however the commit was started (`left_outside.py --before-commit`): for the looks, of any session that had read an
+area, that may list a file the commit holds, which is one changed, or moved in with its folder, since that look's
+call began. Where 10 s are not enough the commit is stopped, to be run again.
+
+A file changed after its call ended, by no call of the session, and not made during the call, is left to the look of
+whoever changed it. A sheet whose looker died is looked at again, and after the
 second time the session is told it was not looked at. Where no sheet can be kept or no worker started, and with
 `GUARD_LOOK_IN_FRONT` set (which only makes the call wait), the call makes the look itself.
 
@@ -3454,7 +3462,8 @@ would keep that file from being told until the file or the scan changes.
 
 **Left outside.** A file told as `[place]` is listed (`left_outside.py`, under the marks folder, which no
 session writes). A listed file is not handed on to people, whatever it holds; the commit hooks ask
-`left_outside.py --check <path>...` (1 when one is listed), and the entry guard asks `entry` and `own`
+`left_outside.py --before-commit <path>...` (1 when one is listed, or a look that may yet list one is not made in
+time; `--check` asks the list alone), and the entry guard asks `entry` and `own`
 before another session reads it by name: by a reading tool, or by a command that names it (`cat`,
 `grep <word> <file>`, `cp`, code that opens it), inside a boundary or outside every one. A command that only asks
 about the file or lists it, one that only takes it away (`rm`, `trash`) and the guard's `left_outside.py` read

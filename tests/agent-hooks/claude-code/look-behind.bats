@@ -173,6 +173,76 @@ about_to() {
     listed "${PUBLIC}/a.md"
 }
 
+# hooked — git runs the guard's hooks, as on a machine it is installed on.
+hooked() {
+    git config --global core.hooksPath "${GUARD_ROOT}/git-hooks"
+    git config --global user.name fixture
+    git config --global user.email fixture@example.invalid
+}
+# committed <file> — whether a commit of the public repository holds the file.
+committed() { git -C "${PUBLIC}" log --oneline -- "$1" 2> /dev/null | grep -q .; }
+# left_text <file> — a call of a session that read a boundary leaves a text in the public repository.
+left_text() {
+    began
+    mkdir -p "$(dirname "${PUBLIC}/$1")"
+    printf '%s\n' "${PARAPHRASE}" > "${PUBLIC}/$1"
+    expects toolu_1 "[[\"${PUBLIC}/$1\", false]]" "acme company"
+    after toolu_1
+}
+
+@test "look-behind: a commit the entry guard does not see, made by a program, waits for the look in its hook" {
+    hooked
+    read_in "${ACME}/received/notes.md"
+    hold s1
+    left_text a.md
+    printf 'all:\n\tgit add a.md\n\tgit commit -qm x\npart:\n\tgit commit -qm x a.md\n' > "${PUBLIC}/Makefile"
+    GUARD_LOOK_WAIT_S=0 GUARD_LOOK_BEFORE_S=0.01 run make -C "${PUBLIC}"
+    [ "${status}" -ne 0 ]
+    [[ "${output}" == *"still being looked at"* ]]
+    ! committed a.md
+    # a commit of a path by its name goes through an index of its own
+    GUARD_LOOK_WAIT_S=0.3 run make -C "${PUBLIC}" part
+    [ "${status}" -ne 0 ]
+    [[ "${output}" == *"was left outside the folder it belongs to"* ]]
+    ! committed a.md
+}
+
+@test "look-behind: ... for a folder moved in whole too, and not for a file that was there before the call" {
+    hooked
+    read_in "${ACME}/received/notes.md"
+    mkdir "${OUT}/moved"
+    printf '%s\n' "${PARAPHRASE}" > "${OUT}/moved/b.md"
+    printf 'old\n' > "${PUBLIC}/old.md"
+    sleep 1.2
+    hold s1
+    began
+    mv "${OUT}/moved" "${PUBLIC}/moved"
+    after toolu_1 Bash "${PUBLIC}"
+    git -C "${PUBLIC}" add moved/b.md
+    GUARD_LOOK_WAIT_S=0 GUARD_LOOK_BEFORE_S=0.01 run git -C "${PUBLIC}" commit -qm moved
+    [ "${status}" -ne 0 ]
+    [[ "${output}" == *"still being looked at"* ]]
+    git -C "${PUBLIC}" reset -q
+    git -C "${PUBLIC}" add old.md
+    GUARD_LOOK_WAIT_S=0 GUARD_LOOK_BEFORE_S=0.01 run git -C "${PUBLIC}" commit -qm old
+    echo "${output}"
+    [ "${status}" -eq 0 ]
+    committed old.md
+}
+
+@test "look-behind: a command that hands a file to another tab or to a task waits for the look, one that lists tasks does not" {
+    read_in "${ACME}/received/notes.md"
+    hold s1
+    left_text a.md
+    local command
+    for command in "tabs deck log 12 --what @a.md" "tabs deck add task t --description @a.md" "tabs new child a.md"; do
+        GUARD_LOOK_WAIT_S=0 GUARD_LOOK_BEFORE_S=0.01 about_to "${command}" "${PUBLIC}"
+        denied "still being looked at" || { echo "went: ${command}"; return 1; }
+    done
+    GUARD_LOOK_WAIT_S=0 GUARD_LOOK_BEFORE_S=0.01 about_to "tabs deck mine" "${PUBLIC}"
+    passed
+}
+
 @test "look-behind: a read of a file another tab's look may list waits for that look" {
     read_in "${ACME}/received/notes.md"
     hold s1

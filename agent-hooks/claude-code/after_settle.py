@@ -1,4 +1,5 @@
-"""Finish the looks a call depends on before it runs (area-guard.py calls `before`).
+"""Finish the looks a call depends on before it runs (area-guard.py calls `before`), and those a commit depends on
+before it is made (left_outside.py calls `before_commit` for the hook of git).
 
 A look after a call is made apart from the tab (after_queue.py), so a later call may run before it. Three kinds of
 call must not:
@@ -18,6 +19,9 @@ read of one file by another session's look matters only where the file changed s
 such a look lists. A read of a folder waits BRIEF_S for such a look and then passes: it read what was there before
 the look, as it would have before that call's own check had ended.
 
+A commit is waited for in git's own hook as well, since the words of a call do not always show one (`make`, a script
+that is run). There only the looks count that may list a file the commit holds, of whichever session.
+
 A send that finds something to act on, in a look just made or one made before and not yet told, is stopped once and
 told it.
 """
@@ -30,6 +34,7 @@ from collections.abc import Callable
 from pathlib import Path
 
 import after_queue
+import guard_places
 
 WAIT_S = float(os.environ.get("GUARD_LOOK_WAIT_S", "4"))
 #: The longest a call is held before it runs, waiting and looking together.
@@ -41,6 +46,8 @@ STEP_S = 0.05
 ROUNDS = 4
 UNFINISHED = ("area-guard: what an earlier call of yours or of another tab left is still being looked at, so this "
               "call is not run yet. Run it again in a little while.")
+UNFINISHED_COMMIT = ("[pre-commit] what an earlier call left in this repository is still being looked at, so this "
+                     "commit is not made yet. Run it again in a little while.")
 STOPPED = ("area-guard: what your earlier calls left was looked at before this call takes anything out, and there is "
            "something to act on. Nothing of this call ran. Act on it, then run the call again.")
 
@@ -89,6 +96,34 @@ def before(session: str, *, reading: bool, takes_out: Callable[[], bool], places
         return "\n\n".join([STOPPED, *refused, *notes]), waited
 
 
+def before_commit(paths: list[Path], root: Path) -> str | None:
+    """Why a commit of these files of the repository at `root` is not to be made yet, or None. It waits for each look
+    that may list one of them as left outside: one made with an area read, that stands where the file is, of a call
+    since whose start the file changed or a folder that holds it was moved in."""
+    sheets = after_queue.waiting_sheets()
+    paths = [path for path in paths if not guard_places.in_own_folder(path)] if sheets else []
+    wanted = {name: sheet for name, sheet in sheets
+              if (hand := sheet.get("hand")) and (hand["marks"] or sheet["marks"])
+              and any(_changed_in(path, root, hand["since"]) and any(_meet(at, path) for at in _stands(hand))
+                      for path in paths)}
+    if not wanted:
+        return None
+    # git tells its hook the index and the folder of this commit; a look reads other repositories too
+    told = {name: os.environ.pop(name) for name in list(os.environ) if name.startswith("GIT_")}
+    try:
+        now = time.monotonic()
+        made = _finish(wanted, min(now + WAIT_S, now + BEFORE_S), now + BEFORE_S)
+    finally:
+        os.environ.update(told)
+    return None if made else UNFINISHED_COMMIT
+
+
+def _changed_in(path: Path, root: Path, since: float) -> bool:
+    """Whether the file, or a folder of `root` that holds it, changed since then: a folder moved in whole leaves the
+    times of its files as they were."""
+    return any(_changed_since(each, since) for each in (path, *(at for at in path.parents if root in at.parents)))
+
+
 def _in_front(session: str) -> list[str]:
     """The checks in front of earlier calls of the session that are still under way."""
     return [name for name, sheet in after_queue.waiting_sheets()
@@ -107,9 +142,7 @@ def _matter(sheets: list[tuple[str, dict]], session: str, places: list[Path], *,
         hand = sheet.get("hand")
         if not hand or set(hand["marks"]) | set(sheet["marks"]) <= marks:
             continue
-        stands = [Path(at) for at in [*(place for place, _, _ in hand["places"]),
-                                      *(place for place, _ in hand["running_on"]),
-                                      *(folder for folder, _ in hand["broad"])]]
+        stands = _stands(hand)
         met = [place for place in places if any(_meet(at, place) for at in stands)]
         if sends:
             if met:
@@ -119,6 +152,13 @@ def _matter(sheets: list[tuple[str, dict]], session: str, places: list[Path], *,
         elif any(place.is_dir() for place in met):
             brief[name] = sheet
     return wanted, brief
+
+
+def _stands(hand: dict) -> list[Path]:
+    """The places a look looks at."""
+    return [Path(at) for at in [*(place for place, _, _ in hand["places"]),
+                                *(place for place, _ in hand["running_on"]),
+                                *(folder for folder, _ in hand["broad"])]]
 
 
 def _changed_since(path: Path, since: float) -> bool:

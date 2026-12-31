@@ -9383,8 +9383,9 @@ def named_to_read(command: str, cwd: str) -> tuple[Path, ...]:
 
 
 #: A call that may take something out of this machine or hand it on, told from its words alone; the send check's
-#: own reading (outgoing.sends) is asked too.
-HANDS_ON = re.compile(r"\bgit\b[^|;&]*?\s(?:commit|push)\b|\bhand-over\.sh\b|\btabs\s+(?:send|report|ask)\b")
+#: own reading (outgoing.sends) is asked too. Of `tabs deck`, the words that only show what is kept hand nothing on.
+HANDS_ON = re.compile(r"\bgit\b[^|;&]*?\s(?:commit|push)\b|\bhand-over\.sh\b|\btabs\s+(?:send|report|ask|new)\b"
+                      r"|\btabs\s+deck\s+(?!(?:mine|show|list|review|record|totals|books|proposals|outlook)\b)")
 
 
 def takes_out(tool: str, args: dict, cwd: str, tabs: dict) -> bool:
