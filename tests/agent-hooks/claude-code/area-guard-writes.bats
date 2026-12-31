@@ -1524,3 +1524,15 @@ each_judged() {
         "{ echo 'import os'; cat ok.py; } | python3" "sed s/a/a/ fix.py | grep -c open"
 }
 
+@test "area guard: a file whose content is the code a shell is handed is read, and one only parsed is not" {
+    read_case
+    local out="${PERSONAL}/handed.md"
+    printf 'echo x > %s\n' "${out}" > "${CASE}/fix.sh"
+    printf 'echo 1\n' > "${CASE}/ok.sh"
+    each_judged denied \
+        "eval \"\$(cat fix.sh)\"" "bash -c \"\$(cat fix.sh)\"" "sh -c \"\$(< fix.sh)\"" "eval \"\`cat fix.sh\`\"" \
+        "bash -lc \"\$(cat -- ok.sh fix.sh)\"" "S='echo x > ${out}'; eval \"\$S\""
+    each_judged passed "eval \"\$(cat ok.sh)\"" "echo \"\$(cat fix.sh)\"" "eval \"\$(ssh-agent -s)\"" \
+        "bash -n <(sed s/a/a/ fix.sh)" "bash -n < <(cat fix.sh)"
+}
+

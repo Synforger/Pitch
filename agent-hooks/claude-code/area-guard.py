@@ -1449,7 +1449,23 @@ def _words_read(words: tuple[str, ...]) -> tuple[tuple[str, ...], tuple[str, ...
     rest = words[at:]
     if rest and os.path.basename(rest[0]) in MOVING and in_substitution_of(list(words[:at])):
         rest = ()
-    return rest, tuple(lines), tuple(tuple(inner) for inner in nested)
+    return rest, (*lines, *files_handed(rest, lines)), tuple(tuple(inner) for inner in nested)
+
+
+#: A substitution that is the whole of a code word and writes what files hold: `$(cat f)`, `$(< f)`, `` `cat f` ``.
+FILES_AS_CODE = re.compile(r"\s*(?:\$\(\s*(?:(?:\S*/)?cat\s|<)|`\s*(?:\S*/)?cat\s)([^()`;&|<>$\n]+)[)`]\s*")
+
+
+def files_handed(rest: Sequence[str], lines: Sequence[str]) -> list[str]:
+    """`bash f` for each file whose content is the code a shell is handed (`eval "$(cat f)"`, `bash -c "$(< f)"`):
+    the line that runs the same code."""
+    codes = list(lines)
+    if list(rest[:1]) == ["eval"]:      # an `eval` of a substitution hands on no line of its own
+        codes.append(" ".join(rest[1:]))
+    if rest and SHELL_CODE.fullmatch(os.path.basename(rest[0])):
+        codes += code_options.first_code(os.path.basename(rest[0]), list(rest[1:]))
+    return [f"bash {name}" for code in codes if (found := FILES_AS_CODE.fullmatch(code))
+            for name in found[1].split() if not name.startswith("-")]
 
 
 #: The commands that move where a command line stands.
@@ -1627,7 +1643,7 @@ def piped_code(steps: list[Step]) -> list[Step]:
         if here is None and takes_code_from_input(words, redirects):
             if lines := held.input_of(at):
                 steps[at] = (words, redirects, "\n".join(lines), ended_by)
-            elif ("<", "<(") in redirects:      # `bash < <(cat x.sh)`: what it reads is what `cat` is given
+            elif ("<", "<(") in redirects and not parses_only(words):   # `bash < <(cat x.sh)` reads x.sh
                 made = list(itertools.dropwhile(lambda word: word.startswith("-"), program_words(words)[0][1:]))
                 if made and os.path.basename(made[0]) not in ECHOES:
                     given = [("<", word) for word in made[1:] if not word.startswith("-")]
@@ -3656,6 +3672,8 @@ def _names_read(command: str, cwd: str, depth: int, *, deployed_code: bool, dist
         words, lines, nested = program_words(words)
         if piped and any(os.path.basename(word) == "xargs" for word in leading[:len(leading) - len(words)]):
             words = [*words, *piped]        # xargs adds the words it reads to the command
+        if words[:1] == ["eval"]:       # `eval "$S"` runs what the line set S to
+            lines = list(dict.fromkeys([*lines, " ".join(map(filled, words[1:]))]))
         for code in lines:
             run("bash", code, standing.here)
         for inner in nested:
@@ -3882,6 +3900,16 @@ def takes_code_from_input(words: list[str], redirects: list[tuple[str, str]]) ->
     return found is not None and found[1] == program_runs.STDIN
 
 
+def parses_only(words: list[str]) -> bool:
+    """Whether a shell is told to read its code and run none of it (`bash -n`, `zsh -xn`)."""
+    rest = program_words(words)[0]
+    if not rest or not SHELL_CODE.fullmatch(os.path.basename(rest[0])):
+        return False
+    flags = list(itertools.takewhile(lambda word: word.startswith(("-", "+")), rest[1:]))
+    return any(re.fullmatch(r"-[A-Za-z]*n[A-Za-z]*", word) for word in flags) \
+        and not any(word.startswith("+") and "n" in word for word in flags)
+
+
 def fed_files(steps: list[Step], at: int, here: str) -> list[str]:
     """The files the standard input of the command `at` comes from, where the line names them: a `<` redirection,
     or the files of a plain `cat` piped into it. For a command that takes its code there, also every file on disk
@@ -3892,7 +3920,7 @@ def fed_files(steps: list[Step], at: int, here: str) -> list[str]:
     if not files and previous is not None and previous[3] in ("|", "|&") and previous[0] \
             and os.path.basename(previous[0][0]) == "cat":
         files = [word for word in previous[0][1:] if not word.startswith("-")]
-    if takes_code_from_input(words, redirects):
+    if takes_code_from_input(words, redirects) and not parses_only(words):
         files = list(dict.fromkeys([*files, *files_feeding(steps, at, here)]))
     return files
 
