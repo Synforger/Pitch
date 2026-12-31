@@ -130,7 +130,7 @@ import string
 import sys
 import unicodedata
 import urllib.parse
-from collections.abc import Callable, Iterable, Iterator, Sequence
+from collections.abc import Callable, Iterable, Iterator, Sequence, Set
 from pathlib import Path
 from typing import NamedTuple, TypeVar
 
@@ -181,7 +181,8 @@ import new_repositories  # noqa: E402
 import path_checks  # noqa: E402
 from calls import Call  # noqa: E402
 from calls.function_calls import defined_names, with_calls_filled  # noqa: E402
-from calls.shell_assignments import HELD_USE, HeldValues  # noqa: E402
+import script_roots  # noqa: E402
+from calls.shell_assignments import HELD_USE, SOURCING, HeldValues  # noqa: E402
 from programs import registry  # noqa: E402
 import push_options  # noqa: E402
 import records  # noqa: E402
@@ -3062,6 +3063,7 @@ def named_with_folders(command: str, cwd: str, depth: int = 0, *, deployed_code:
                        distribution_code: bool = True, fresh_temporary: bool = False, printed_paths: bool = True,
                        outer: tuple[str, ...] = (), operands: bool = True, put: bool = False,
                        certain: bool = False, led_by: tuple[tuple[str, str], ...] = (),
+                       script: tuple[str, tuple[str, ...]] = ("", ()),
                        ) -> tuple[tuple[Path, ...], tuple[Path, ...], tuple[FolderOrder, ...]]:
     """(paths a Bash command names as a place it writes, paths it names as removed, the orders that
     replace, empty or fill a folder: see FolderOrder).
@@ -3108,10 +3110,13 @@ def named_with_folders(command: str, cwd: str, depth: int = 0, *, deployed_code:
     A name that goes through a link the line made before it (`ln -s <target> zz && echo x >> zz`, links_of) is
     also named where the link leads (line_links); `led_by` are the links of the lines this one is read from.
 
+    A path under a root a `$(…)` gives a variable (script_roots) is named there; `script` is the file the command
+    was read from and what holds its path in it, for a root taken from that place.
+
     A call of the hook reads each command line from each folder once, and names each path once."""
     return _names_read(command, cwd, depth, deployed_code=deployed_code, distribution_code=distribution_code,
                        fresh_temporary=fresh_temporary, printed_paths=printed_paths, reached=None, outer=outer,
-                       operands=operands, put=put, certain=certain, led_by=led_by)
+                       operands=operands, put=put, certain=certain, led_by=led_by, script=script)
 
 
 @functools.lru_cache(maxsize=None)
@@ -3174,10 +3179,11 @@ def _names_read(command: str, cwd: str, depth: int, *, deployed_code: bool, dist
                 fresh_temporary: bool, printed_paths: bool, reached: Reached | None,
                 outer: tuple[str, ...] = (), operands: bool = True, put: bool = False,
                 certain: bool = False, led_by: tuple[tuple[str, str], ...] = (),
+                script: tuple[str, tuple[str, ...]] = ("", ()),
                 ) -> tuple[tuple[Path, ...], tuple[Path, ...], tuple[FolderOrder, ...]]:
     """What named_with_folders gives, and with `reached` also what the command reaches that those paths do not say,
     put into it (named_with_links). Not cached: the two callers are."""
-    written_line = spell_home(in_run_order(command))
+    written_line = script_roots.as_one_word(spell_home(in_run_order(command)))
     fresh_temporary = fresh_temporary and not re.search(r"\bTMPDIR\b", command)
     if fresh_temporary:
         # An unquoted `T=$(mktemp -d)` splits at its spaces: quoted, it stays one assignment (as send_places reads it).
@@ -3199,6 +3205,9 @@ def _names_read(command: str, cwd: str, depth: int, *, deployed_code: bool, dist
     unread_names: list[tuple[str, str]] = []   # (the name as written, the folder it is read from) of Reached.may_take
     kept_places: list[list[Path]] = []  # kept_roots, read once and only when a value has a literal head
     handed: set[tuple[str, str, str, bool]] = set()
+    command_roots = script_roots.Roots(command, *script, mktemp=fresh_folder,
+                                       may_root=lambda folder: may_be_root(folder, kept_places))
+    rooted_names: set[str] = set()      # the names command_roots gave a value
 
     reads_tmpdir = only_reads_tmpdir(command)
     environment_reads: dict[str, bool] = {}     # a variable name: whether the command and what it is read from only read it
@@ -3218,10 +3227,12 @@ def _names_read(command: str, cwd: str, depth: int, *, deployed_code: bool, dist
             return value if value else match.group(0)
         return value if value or (value is not None and operator == "-") else default
 
-    def filled(word: str) -> str:
-        """The word with the variables this command line set to a literal written out, and TMPDIR, where the
-        command only reads it (only_reads_tmpdir), as the environment holds it (as fresh_folder reads it)."""
-        word = VARIABLE.sub(lambda m: values.get(m.group(1) or m.group(2), m.group(0)), word)
+    def filled(word: str, unwritten: Set[str] = frozenset()) -> str:
+        """The word with the variables this command line set to a literal written out, but for those in `unwritten`,
+        and TMPDIR, where the command only reads it (only_reads_tmpdir), as the environment holds it (as
+        fresh_folder reads it)."""
+        word = VARIABLE.sub(lambda m: m.group(0) if (name := m.group(1) or m.group(2)) in unwritten
+                            else values.get(name, m.group(0)), word)
         for _ in range(NESTED_DEFAULTS):
             if (read := ENVIRONMENT_READ.sub(environment_read, word)) == word:
                 break
@@ -3230,18 +3241,26 @@ def _names_read(command: str, cwd: str, depth: int, *, deployed_code: bool, dist
             return word
         return TMPDIR_READ.sub(lambda m: os.environ.get("TMPDIR") or m.group(1) or m.group(0), word)
 
-    def inner_names(code: str, base: str) -> tuple:
+    def unwritten_roots() -> set[str]:
+        """The names whose value is a root a `$(…)` gives, or a path under one, and is nothing without it (with
+        fresh_temporary, what mktemp makes is read in any case)."""
+        return {name for name in rooted_names if command_roots.relies(values.get(name, ""))
+                and not (fresh_temporary and FRESH_FOLDER_NAME in values[name])}
+
+    def inner_names(code: str, base: str, script: tuple[str, tuple[str, ...]] = ("", ())) -> tuple:
         """The names of a command line the code hands to a shell, one level down."""
         if reached is None:
             return named_with_folders(code, base, depth + 1, deployed_code=deployed_code,
                                       distribution_code=distribution_code, fresh_temporary=fresh_temporary,
                                       printed_paths=printed_paths, outer=(*outer, command), operands=operands,
-                                      put=put, certain=certain, led_by=links.made())
+                                      put=put, certain=certain, led_by=links.made(), script=script)
         return _names_read(code, base, depth + 1, deployed_code=deployed_code, distribution_code=distribution_code,
                            fresh_temporary=fresh_temporary, printed_paths=printed_paths, reached=reached,
-                           outer=(*outer, command), operands=operands, put=put, certain=certain, led_by=links.made())
+                           outer=(*outer, command), operands=operands, put=put, certain=certain, led_by=links.made(),
+                           script=script)
 
-    def run(tool: str, code: str, base: str, *, from_file: bool = False, look_in: str | None = None) -> None:
+    def run(tool: str, code: str, base: str, *, from_file: bool = False, look_in: str | None = None,
+            script: tuple[str, tuple[str, ...]] = ("", ())) -> None:
         """Code handed to a program that runs it. Code read from a file (`python3 fix.py`) is a
         program the command only starts: a relative path in it is a file of the command's folder
         only where it reaches a call known to write it (`open(name, "w")`); handed to a call the
@@ -3254,7 +3273,7 @@ def _names_read(command: str, cwd: str, depth: int, *, deployed_code: bool, dist
         if SHELL_CODE.fullmatch(tool):
             if depth >= NESTED:
                 return
-            inner = inner_names(code, base)
+            inner = inner_names(code, base, script)
             found[0].extend(inner[0])
             found[1].extend(inner[1])
             found[2].extend(inner[2])
@@ -3330,7 +3349,14 @@ def _names_read(command: str, cwd: str, depth: int, *, deployed_code: bool, dist
                     continue
                 others = held.other_fillings(value, filled)
                 held.writing(at, name, own=own)
-                value = filled(value)
+                spelled, value = value, filled(value)
+                if (rooted := command_roots.value(name, value, sure=not held.may_not_run(at),
+                                                  beside=(*outer, *held.sourced_texts))) is not None:
+                    values[name] = rooted       # a root a `$(…)` gives, or a path somewhere under it
+                    rooted_names.add(name)
+                    held.settle(name, others)
+                    continue
+                value = filled(spelled, unwritten_roots())     # a root goes into no name that is not given one
                 if fresh_temporary and (fresh := fresh_folder(value, files_too=True)) is not None:
                     values[name] = fresh        # `T=$(mktemp)`: a new file or folder where mktemp makes it
                     fresh_places.add(fresh)
@@ -3361,6 +3387,10 @@ def _names_read(command: str, cwd: str, depth: int, *, deployed_code: bool, dist
             return False
         tool = os.path.basename(words[0])
         args = registry.long_forms(tool, "writes", [filled(a) for a in words[1:]])
+        if tool in ("cd", "pushd") and (target := next((a for a in args if not a.startswith("-")), None)) \
+                and command_roots.relies(target) and not command_roots.enters(
+                    target, commands[at][3], commands[at + 1][0] if at + 1 < len(commands) else []):
+            args = words[1:]        # it may fail, and leave the shell where it stands: the word is read as spelled
         start = standing.here
         if standing.move(tool, args):
             if tool in ("cd", "pushd"):     # a sourced file may have named another folder
@@ -3376,6 +3406,7 @@ def _names_read(command: str, cwd: str, depth: int, *, deployed_code: bool, dist
             if tool == "mkdir":
                 for name in _operands(args, set()):
                     links.add_folder(from_folder(name, here))
+                    command_roots.made(str(from_folder(name, here)))
             if put:
                 written.extend((name, here) for name in no_put.made(tool, args, _operands, git_valued()))
             paths = [a for a in args if not a.startswith("-")]
@@ -3438,7 +3469,12 @@ def _names_read(command: str, cwd: str, depth: int, *, deployed_code: bool, dist
             if stdin is not None:
                 run(tool, stdin, here)
             if depth < NESTED:
-                for call in links.calls((filled(words[0]), *args), here):
+                # The files a call runs are looked for without the roots: they say where a write lands, and the
+                # scripts below a script's own folder are read no further than before.
+                unwritten = unwritten_roots()
+                run_args = args if not unwritten else registry.long_forms(
+                    tool, "writes", [filled(a, unwritten) for a in words[1:]])
+                for call in links.calls((filled(words[0], unwritten), *run_args), here):
                     reading = calls.read(Call(tuple(call), here, tuple(filled(f) for f in fed)))
                     for source in (*reading.sources, *reading.imported, *reading.startup):
                         if (deployed_code or not deployed_program(source)) \
@@ -3446,7 +3482,8 @@ def _names_read(command: str, cwd: str, depth: int, *, deployed_code: bool, dist
                             # a module the call imports ("") is read as it stands
                             look_in = "" if source in reading.imported \
                                 else str(source.file.parent) if source.file else None
-                            run(source.program, source.text, here, from_file=True, look_in=look_in)
+                            run(source.program, source.text, here, from_file=True, look_in=look_in,
+                                script=script_place(tool, call, source, here))
         return False
 
     # The command line is read in order, following where it stands, as sends_of does for a send:
@@ -6185,6 +6222,38 @@ def holds_kept_place(folder: str, cache: list[list[Path]]) -> bool:
     roots = cache[0]
     return any(lies_below(place, roots) for place in (where, *linked_from(where))) \
         or any(lies_in(place, roots) for place in linked_from(where))
+
+
+def may_be_root(folder: str, cache: list[list[Path]]) -> bool:
+    """Whether a folder a `$(…)` gives may be taken for the root of the paths spelled under it (script_roots): a
+    name made under it is told to lie in it (holds_kept_place), it is none of the places the guard keeps, and it lies
+    in no area but in the agents' own folders, whose scripts are run from inside an area. `cache` as for
+    holds_kept_place."""
+    where = real(folder)
+    if holds_kept_place(str(where), cache):
+        return False
+    agents = guard_places.agents_folder()
+    kept = [root for root in cache[0] if agents is None or root != real(agents)]
+    return not lies_in(where, kept) or (agents is not None and lies_in(where, [real(agents)]))
+
+
+def script_place(tool: str, call: Sequence[str], source: calls.Source, here: str) -> tuple[str, tuple[str, ...]]:
+    """(the file of a shell script a call runs, what holds its path inside it): `BASH_SOURCE` alone for a file the
+    shell reads into itself, `$0` too for a file the call names to run, and neither for code a shell is fed. A shell
+    that has no `BASH_SOURCE` gives `$0` alone."""
+    if source.file is None:
+        return "", ()
+    script = str(source.file)
+    first = source.text.partition("\n")[0]
+    bashlike = not re.search(r"(?:zsh|dash|ksh)\b", f"{tool} {first}" if first.startswith("#!") else tool)
+    if tool in SOURCING:
+        names = ["BASH_SOURCE"]
+    elif any(os.path.normpath(os.path.join(here, os.path.expanduser(word))) == os.path.normpath(script)
+             for word in call):
+        names = ["0", "BASH_SOURCE"]
+    else:
+        return "", ()
+    return script, tuple(name for name in names if bashlike or name == "0")
 
 
 def linked_from(folder: Path) -> list[Path]:
