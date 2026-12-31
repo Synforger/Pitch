@@ -123,3 +123,11 @@ with zipfile.ZipFile("doc.docx", "w") as z:
     sends release upload v1 looks.bin
     [[ "${output}" == *"not read: looks.bin"* ]]
 }
+
+@test "release assets: large UTF-16 text that does not read as text to its end is said to be unread" {
+    # just past the 8 MB a document is read whole to: beyond it the head alone tells text from the rest
+    { yes "$(printf 'a%.0s' {1..79})" | head -n 54000; printf '%s\n' "${SENTINEL}"; } | iconv -f UTF-8 -t UTF-16 > half.txt
+    printf 'x' >> half.txt
+    sends release upload v1 half.txt
+    [[ "${output}" == *"not read: half.txt (not a text file); only its name was looked at"* ]]
+}

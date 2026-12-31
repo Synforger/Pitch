@@ -4171,7 +4171,8 @@ contract:
   and a payload piped in on stdin are all scanned first. A body, notes or
   template file is read however its option is written (`-F f`, `-Ff`,
   `-F=f`, `-dF f`, `-T f`, and `-F -` for stdin). Not read: a field of `api`
-  or `workflow run` joined to its option (`-Fkey=@f`, `-fkey=value`). An asset is read
+  or `workflow run` joined to its option (`-Fkey=@f`, `-fkey=value`), and the words of a
+  body, notes or template file in UTF-16. An asset is read
   by its name and by its text: a text file whole, an Office document, a
   PDF and a zip as a file `curl` uploads is read, the files a pattern finds
   where `gh` expands the pattern itself, and the file before a
