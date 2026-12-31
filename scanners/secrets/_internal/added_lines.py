@@ -3,7 +3,8 @@
 What the repository's own settings could hide is read all the same: a file its attributes call binary
 is shown as text, no textconv or external diff runs, and replaced objects are not followed. Which
 commits a push sends, and what of a rewritten history the destination already holds, are decided in
-scanners/destinations/dest-known.py; this file only takes the lines with their numbers.
+scanners/destinations/dest-known.py; this file only takes the lines with their numbers, and reads from
+the new file the lines a trailing backslash joins to them.
 """
 from __future__ import annotations
 
@@ -18,7 +19,9 @@ from typing import NamedTuple
 DEST_KNOWN = Path(__file__).resolve().parents[2] / "destinations/dest-known.py"
 COMMIT_MARK = b"guard-secret-commit "     # no line of a patch's content starts so: each has a sign ahead
 GIT = ("git", "-c", "core.quotepath=off", "-c", "diff.suppressBlankEmpty=false")
-PATCH = ("--text", "--no-textconv", "--no-ext-diff", "--no-color", "--no-relative", "--full-index", "-U0",
+# One line of context: whether the line ahead of an added one ends in a backslash is in the patch, so that no new
+# file is read where none does. The lines added are the same as with none, and a merge's too.
+PATCH = ("--text", "--no-textconv", "--no-ext-diff", "--no-color", "--no-relative", "--full-index", "-U1",
          "--src-prefix=a/", "--dst-prefix=b/", "--submodule=short", "--find-renames")
 NEW_START = re.compile(rb" \+(\d+)")
 
@@ -29,6 +32,7 @@ class Added(NamedTuple):
     blob: bytes               # the file's new blob
     numbers: list[int]        # the line number of each line, in the new file
     lines: list[bytes]
+    continued: set[int]       # lines of the new file the patch shows, added or not, that end in a backslash
 
 
 def staged() -> list[Added]:
@@ -59,6 +63,65 @@ def runs(added: Added) -> list[Added]:
             for start, end in zip(cuts, cuts[1:])]
 
 
+def commands(found: list[Added]) -> list[tuple[Added, frozenset[int]]]:
+    """The commands `found` adds only a part of: lines joined by a trailing backslash, each command whole as the
+    new file holds it, with the lines of it, from 1, that are added. A new file is read only when the patch shows
+    such a backslash on the line ahead of added ones or on their last, all of them in one call."""
+    joined = [(added, [run for run in runs(added)
+                       if run.numbers[0] - 1 in added.continued or run.numbers[-1] in added.continued])
+              for added in found]
+    files = new_files({added.blob for added, open_runs in joined if open_runs})
+    out = []
+    for added, open_runs in joined:
+        if not open_runs:
+            continue
+        lines = files[added.blob]
+        spans: list[list[int]] = []          # first and last line of each command, in the order of the file
+        for run in open_runs:
+            first, last = run.numbers[0], run.numbers[-1]
+            if spans and last <= spans[-1][1]:
+                continue
+            while first > 1 and goes_on(lines[first - 2]):
+                first -= 1
+            while last < len(lines) and goes_on(lines[last - 1]):
+                last += 1
+            if spans and first <= spans[-1][1]:
+                spans[-1][1] = last
+            else:
+                spans.append([first, last])
+        numbers = set(added.numbers)
+        for first, last in spans:
+            among = numbers.intersection(range(first, last + 1))
+            if len(among) <= last - first:      # all of it added: its run holds it already
+                out.append((added._replace(numbers=list(range(first, last + 1)), lines=lines[first - 1:last]),
+                            frozenset(number - first + 1 for number in among)))
+    return out
+
+
+def goes_on(line: bytes) -> bool:
+    """Whether the line ends in the backslash that joins the next one to it."""
+    return line.rstrip(b"\r").endswith(b"\\")
+
+
+def new_files(blobs: set[bytes]) -> dict[bytes, list[bytes]]:
+    """The lines of each blob, all read by one git."""
+    if not blobs:
+        return {}
+    wanted = sorted(blobs)
+    out = run_git("cat-file", "--batch", sent=b"".join(blob + b"\n" for blob in wanted))
+    files, at = {}, 0
+    for blob in wanted:
+        end = out.index(b"\n", at)
+        head = out[at:end].split()          # `<id> blob <bytes>`, or `<id> missing`
+        if len(head) != 3:
+            raise ValueError(f"git has no object {blob.decode('ascii', 'replace')}")
+        at = end + 1 + int(head[2])
+        lines = out[end + 1:at].split(b"\n")
+        files[blob] = lines[:-1] if lines[-1] == b"" else lines
+        at += 1
+    return files
+
+
 def committed(revs: list[str]) -> list[Added]:
     """What the commits of `revs` add, per commit and file, less what the destination of a rewritten
     history already holds (GUARD_DEST_KNOWN and GUARD_DEST_KIN, as the other checks of a push read them).
@@ -81,9 +144,9 @@ def committed(revs: list[str]) -> list[Added]:
     return [added for added in out if added.lines]
 
 
-def run_git(*args: str) -> bytes:
+def run_git(*args: str, sent: bytes | None = None) -> bytes:
     environment = {**os.environ, "GIT_NO_REPLACE_OBJECTS": "1"}
-    return subprocess.run([*GIT, *args], capture_output=True, check=True, env=environment).stdout
+    return subprocess.run([*GIT, *args], input=sent, capture_output=True, check=True, env=environment).stdout
 
 
 def dest_known_module() -> ModuleType:
@@ -114,9 +177,12 @@ def parse(patch: bytes) -> list[Added]:
             columns = line[:signs]
             if not columns or columns.startswith(b"\\") or b"-" in columns:
                 continue
-            if current is not None and columns == b"+" * signs:
-                current.numbers.append(number)
-                current.lines.append(line[signs:])
+            if current is not None:
+                if columns == b"+" * signs:
+                    current.numbers.append(number)
+                    current.lines.append(line[signs:])
+                if goes_on(line[signs:]):
+                    current.continued.add(number)
             number += 1
         elif line.startswith(b"index ") and b".." in line:
             blob = (line.split(b"..", 1)[1].split() or [b""])[0]
@@ -125,6 +191,6 @@ def parse(patch: bytes) -> list[Added]:
             if name.startswith(b'"') and name.endswith(b'"'):
                 name = name[1:-1]
             if name.startswith(b"b/"):
-                current = Added(commit, name[2:].decode("utf-8", "replace"), blob, [], [])
+                current = Added(commit, name[2:].decode("utf-8", "replace"), blob, [], [], set())
                 out.append(current)
     return [added for added in out if added.lines]
