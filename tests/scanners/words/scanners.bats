@@ -1361,3 +1361,85 @@ record_survives_a_failed_run() {
     [ "$status" -eq 1 ] || { echo "${output}"; return 1; }
     [ ! -e "${next}" ]
 }
+
+# --- anon-audit-deep.sh: a read that failed, and a run that did not reach GitHub ---
+
+# failing_git <subcommand> — puts in ${BROKEN} a PATH whose git fails every <subcommand>.
+failing_git() {
+    mkdir -p "${BATS_TEST_TMPDIR}/broken-git"
+    printf '#!/bin/sh\ncase " $* " in *" %s "*) exit 128 ;; esac\nexec "%s" "$@"\n' "$1" "$(command -v git)" \
+        > "${BATS_TEST_TMPDIR}/broken-git/git"
+    chmod +x "${BATS_TEST_TMPDIR}/broken-git/git"
+    BROKEN="${BATS_TEST_TMPDIR}/broken-git:${PATH}"
+}
+
+@test "deep audit: a git read that fails is not clean, whichever source it feeds" {
+    mk_repo synforger
+    export STUB_SENTINEL=""
+    setup_gh_stub
+    git tag v1
+    for read in "log|git history blob" "branch|branch names" "tag|tags"; do
+        failing_git "${read%|*}"
+        PATH="${BROKEN}" audit
+        [ "$status" -eq 1 ] || { echo "${read}: ${output}"; return 1; }
+        [[ "${output}" == *"${read#*|}: not read (git ${read%|*} failed)"* ]] || { echo "${read}: ${output}"; return 1; }
+        [[ "${output}" != *"${read#*|}: clean"* ]] || { echo "${read}: ${output}"; return 1; }
+    done
+}
+
+@test "deep audit: a git read that fails leaves both records of known findings as they were" {
+    mk_repo synforger
+    export STUB_SENTINEL=""
+    setup_gh_stub
+    local record="${BATS_TEST_TMPDIR}/known/repo.known" next="${BATS_TEST_TMPDIR}/known/next.known"
+    audit --record-known "${record}"
+    [ "$status" -eq 0 ] || { echo "${output}"; return 1; }
+    cp "${record}" "${record}.before"
+    leak_in_history new
+    failing_git log
+    PATH="${BROKEN}" audit --record-known "${record}"
+    [ "$status" -eq 1 ]
+    cmp "${record}" "${record}.before" || { echo "replaced by a run that did not read the history"; return 1; }
+    PATH="${BROKEN}" audit --next-known "${next}"
+    [ "$status" -eq 1 ]
+    [ ! -e "${next}" ]
+    audit --known "${record}"
+    [ "$status" -eq 1 ]
+    [[ "${output}" == *"git history blob"* ]]
+}
+
+# clean_and_recorded — the audit of the repository here is clean in every way of running it, and writes its records.
+clean_and_recorded() {
+    local record="${BATS_TEST_TMPDIR}/known/$1.known" next="${BATS_TEST_TMPDIR}/known/$1.next"
+    audit
+    [ "$status" -eq 0 ] || { echo "$1: ${output}"; return 1; }
+    audit --record-known "${record}" --as-of 2030-01-01T00:00:00Z
+    [ "$status" -eq 0 ] || { echo "$1 record: ${output}"; return 1; }
+    [ -s "${record}" ]
+    audit --next-known "${next}"
+    [ "$status" -eq 0 ] || { echo "$1 next: ${output}"; return 1; }
+    [ -s "${next}" ]
+}
+
+@test "deep audit: a repository with no commit, and one with tags on a file and a folder, are clean" {
+    export STUB_SENTINEL=""
+    setup_gh_stub
+    git init -q "${BATS_TEST_TMPDIR}/empty"
+    cd "${BATS_TEST_TMPDIR}/empty" || return 1
+    clean_and_recorded empty
+    mk_repo synforger
+    git tag on-a-file HEAD:seed.txt
+    git tag on-a-folder "HEAD^{tree}"
+    clean_and_recorded tagged
+}
+
+@test "deep audit: a shallow clone is clean" {
+    export STUB_SENTINEL=""
+    setup_gh_stub
+    mk_repo synforger
+    echo more > more.txt && git add more.txt && commit_bypassing_hooks "more"
+    git clone -q --depth 1 "file://$(pwd)" "${BATS_TEST_TMPDIR}/shallow"
+    cd "${BATS_TEST_TMPDIR}/shallow" || return 1
+    [ "$(git rev-parse --is-shallow-repository)" = true ]
+    clean_and_recorded shallow
+}
