@@ -32,6 +32,8 @@ place() {
     place marks;             [ "${output}" = "${H}/.cache/area-guard" ]
     place audit-logs;        [ "${output}" = "${H}/.local/state/guard-dispatcher" ]
     place corpus;            [ "${output}" = "${H}/.cache/guard-corpus" ]
+    place trials.txt;        [ "${output}" = "${H}/.config/guard/trials.txt" ]
+    place trials;            [ "${output}" = "${H}/.cache/trials" ]
 }
 
 @test "places: under a root, every place sits in the folder of its job" {
@@ -47,6 +49,8 @@ place() {
     place marks;             [ "${output}" = "${ROOT}/state/guard/marks" ]
     place audit-logs;        [ "${output}" = "${ROOT}/state/guard/audit" ]
     place corpus;            [ "${output}" = "${ROOT}/cache/guard/corpus" ]
+    place trials.txt;        [ "${output}" = "${ROOT}/config/guard/entry/trials.txt" ]
+    place trials;            [ "${output}" = "${ROOT}/state/guard/trials" ]
 }
 
 @test "places: a variable that names one place wins over the root" {

@@ -17,6 +17,14 @@ unset GUARD_WORK_FOLDER GUARD_DEST_KNOWN AGENT_PLATFORM_ROOT PWA_SID AGENT_CHILD
 # destination does, and a test that wants a destination gives a local one.
 export GIT_ALLOW_PROTOCOL=file
 
+# Every push through pre-push leaves a line in the record of each check on trial (_common/trials.py), in
+# the guard's state folder, which is the machine's own unless a test names another. The git hooks' and
+# the scanners' tests run such pushes with the real HOME, so theirs is named here; an agent hook's test
+# that pushes makes a HOME and a state of its own, and some read the marks where HOME puts them.
+case "${BATS_TEST_FILENAME:-}" in
+    */tests/git-hooks/* | */tests/scanners/*) export AREA_GUARD_STATE="${BATS_TEST_TMPDIR}/guard-state/marks" ;;
+esac
+
 # The looks after a call are made apart from the call, by a worker (after_worker.py). The tests read what a call's
 # looks found from the call itself, so they have each made in front of it, the stricter way; the tests of the
 # looks made apart (look-behind.bats) take this away.

@@ -163,7 +163,7 @@ for a place: `python3 _common/guard_places.py marks`).
 |---|---|
 | `~/.config/guard/areas.txt`, `areas/`, `ignore.txt`, `patterns/` | `<root>/config/guard/boundaries/` (same names) |
 | `~/.config/guard/background.txt` | `<root>/config/guard/boundaries/public.txt` |
-| `~/.config/guard/agent-writes.txt`, `agent-off`, `guard-owners.txt`, `handoff.txt`, `work-folders.txt`, `closed.txt`, `no-put.txt`, `intake.txt`, `hand-writes.txt`, `trusted-scripts.txt`, `hook-repos.txt` | `<root>/config/guard/entry/` |
+| `~/.config/guard/agent-writes.txt`, `agent-off`, `guard-owners.txt`, `handoff.txt`, `work-folders.txt`, `closed.txt`, `no-put.txt`, `intake.txt`, `hand-writes.txt`, `trusted-scripts.txt`, `hook-repos.txt`, `trials.txt` | `<root>/config/guard/entry/` |
 | `~/.config/guard/allow.txt`, `destinations.txt`, `routes.txt`, `orders.txt`, `public-names.txt` | `<root>/config/guard/exit/` |
 | `~/.config/anon-words/` (the word lists) | `<root>/config/guard/exit/words/` |
 | `~/.config/guard-dispatcher/weekly-audit.conf`, `known/` | `<root>/config/guard/audit/` |
@@ -171,6 +171,7 @@ for a place: `python3 _common/guard_places.py marks`).
 | `~/.cache/area-guard/relayed/` (the prints of text each area's sessions relayed, inside the marks) | `<root>/state/guard/marks/relayed/` |
 | `~/.cache/area-guard/text-reads/` (what was read of the files a Python call imports, inside the marks) | `<root>/state/guard/marks/text-reads/` |
 | `~/.cache/word-tables/` (which words may go where, beside the marks) | `<root>/state/guard/word-tables/` |
+| `~/.cache/trials/` (what each check on trial answered, beside the marks) | `<root>/state/guard/trials/` |
 | `~/.local/state/guard-dispatcher/` (the audit's logs) | `<root>/state/guard/audit/` |
 | `~/.cache/guard-corpus/` (the tables of the areas' text) | `<root>/cache/guard/corpus/` |
 
@@ -359,6 +360,8 @@ documents themselves. Everything it reads is configured on this machine only:
 ~/.config/guard/hand-writes.txt         one line, `stop` or `tell`: whether a write on this
                                         machine is refused before the call or looked at after it
                                         (see *Writes on this machine*)
+~/.config/guard/trials.txt              `<check> stop` or `<check> record` per line: what this
+                                        machine does with a check on trial (see *A check on trial*)
 ~/.config/guard/trusted-scripts.txt     <sha256> <file name> per line, a `#` after a blank starts a
                                         reason: the scripts of an agent's tools the settings guard and
                                         the guard of a session's start do not read, as the text the
@@ -394,6 +397,70 @@ An id that names a conversation record of this machine's Claude Code (a `<id>.js
 one `.claude*` folder for each account) is fine to send anywhere: a session that closes writes the id of its own
 conversation into the records its tier keeps, and the notes of an area copy them. Only the names of the files are read;
 an id with no record there (one a client's document holds) and the text around an id are still compared.
+
+#### A whole file the private side holds
+
+The text comparison never sees an image. So a push is also compared file by file
+(`scanners/corpus/same_files.py`, run by `pre-push` beside the text scan): a file a commit of the
+push adds or changes, one a later commit takes out again included, stops the push when the private
+side holds the same bytes under any name. The refusal names the pushed paths alone, never a path,
+repository or area of the private side.
+
+The private side is every area the destination is outside of, the same the text is compared with
+(`corpus-scan.py --checked`). No table of hashes is kept:
+
+- a git repository in those areas is asked whether it holds the object, whether the file is tracked,
+  staged or only in its history (one `git cat-file --batch-check` a repository);
+- a document the text scan lists is read and compared when it has the size of a pushed file: a PDF
+  or a text file outside any repository, an Office file, a PDF or a database a repository does not
+  track, one that could not be read, and the files of a repository that keeps other bytes in its
+  work tree than in its objects (git-lfs, git-crypt).
+
+What passes all the same: an empty file; a license text, a lockfile and the other names the text
+scan reads as no one's document; a file a public repository under a `published` line has on its
+remote's default branch, or a folder of `background.txt` holds; a text whose every line is in the
+table of public text or taken out by a phrase of `allow.txt`; a private copy in an ignored or
+vendored folder, or in an `_exempt` one. A repository the push is sent from that lies outside the
+areas is not asked, even when a work tree of it was put inside one.
+
+A comparison that cannot be made (git fails or takes over 60 s) refuses the push. A file that is in
+no object store and on no list is not found: an image outside any repository, or one a repository
+does not track, and a tracked file changed and not yet staged. `GUARD_CORPUS_SKIP=1` skips this
+with the text scan.
+
+##### A check on trial
+
+A new check can refuse pushes nobody expected, so this one starts on trial: what it says above about
+stopping a push holds only on a machine whose `trials.txt`, among the guard's entry settings, says
+
+```
+# trials.txt
+same-files stop
+```
+
+With `same-files record`, or no line for it, or no file, the push goes on. It says in one line that
+this machine only records the check, after the pushed paths it found or the kind of the error that
+kept it from comparing. Blank lines and lines that start with `#` count for none. A file that cannot
+be read, names a check that is not on trial, says another word or names a check twice makes every
+check on trial stop, and the push says so in one line; `doctor.sh` says the same.
+
+Either way each push leaves one line in `<root>/state/guard/trials/same-files.jsonl` (*Places*
+says where it is without a root): when, `stop`, `pass` or `unknown` (it could not be compared), how many pushed files were
+found, up to 20 of their pushed paths, the seconds it took and the kind of the error. No content, and
+no path, repository or area of the private side. Lines older than 30 days are dropped, and a record
+that cannot be written is said and stops nothing.
+
+`scripts/trials.sh` prints one line for each check on trial and exits 1 once one has recorded only for
+more than 3 days (2 when a record cannot be read):
+
+```
+trials: same-files records only, for 4 day(s): 3 of 41 pushes would have stopped, 1 not compared, median 0.3 s, longest 2.1 s
+```
+
+The checks on trial are listed in `_common/trials.py` (`ON_TRIAL`); a check that is not listed there
+always stops, whatever `trials.txt` says. **To end a trial, take the check's line out of `ON_TRIAL`**:
+it then stops on every machine, with no setting. Take its line out of each machine's `trials.txt` too,
+which would otherwise name a check that is not on trial.
 
 #### A boundary declared in a tier
 
@@ -1025,8 +1092,12 @@ found, 2 nothing could be looked through. Every way out asks it:
 Only lines that stand together are read as one text. A run of added lines ends where the file holds a line
 that was not added (an empty one too), and each run, each file and each commit is read apart, so a `curl`
 on one and the `-u` of another command further down are not one key. Lines only taken out between two added
-lines do not part them. A private key's rule has no limit of distance: its `BEGIN` line and its `END` line
-are still found as one, wherever the two stand in what is read.
+lines do not part them. A private key's rule has no limit of distance, but gitleaks reads its input a piece
+at a time: a `BEGIN` line and an `END` line in blocks apart are found as one only when both fall in one piece,
+which depends on where they lie in what is read.
+
+5,000 lines or more are looked through by up to four gitleaks at once. The input is cut only where the commit
+or the file changes, its order kept, and one gitleaks that fails means nothing was looked through (exit 2).
 
 Lines a trailing backslash joins are also read whole, as the new file holds them: a commit that puts a user or
 a token into a `curl` already there, and leaves its first line, is stopped. Such a key counts only when its
@@ -1213,7 +1284,9 @@ step earlier, before each tool call, from the same `areas.txt`:
   word, so `cd $S/$d` in its body goes where each word says, unless the body names the variable in any way but
   `$d` / `${d}` (`read d`, `((d++))`), runs code the words do not show (`eval`, a function the line defines) or
   leaves a round early (`opened_loops.py`). A folder that
-  `grep --exclude-dir` keeps out of the walk is not read.
+  `grep --exclude-dir` keeps out of the walk is not read, and the word `--exclude-dir`,
+  `--exclude` or `--include` takes is no folder or pattern of the call, in a word of its own
+  as after `=`.
   `diff <(cd A && find .) <(cd B && find .)` lists under `A` and `B`: a `cd` inside `<( … )` is followed
   where every `<( … )` of the line is `cd <folder> && find …` (piped at most into commands that pass
   the names on) and `diff`, `comm` or `cmp` only compares them (`compared_listings.py`). Anywhere a
@@ -1459,7 +1532,10 @@ step earlier, before each tool call, from the same `areas.txt`:
   `otool`, `readlink`, `realpath`, `stat`), a git subcommand that writes none
   (`rev-parse`, `rev-list`, `cat-file`, `ls-files`, `ls-tree`, `merge-base`,
   `for-each-ref`, `show-ref`) and `diff`, `log`, `show` or `status` with every
-  word written out and no `--output`. What the command gave back
+  word written out and no `--output`. So does such a list that runs a shell on code handed words,
+  when the code is nothing but such commands joined by `;`, `&&`, `||`, `|` and line ends, with no
+  redirect, substitution or variable but `$1` and `$@` (`["bash", "-c", 'cat "$1"', "_", path]`).
+  What the command gave back
   (`.stdout`, `.returncode`) is a value and names no file. A name the code
   rebinds (loops over, takes as a parameter, binds twice) is a call the guard
   does not know, whatever it is spelled; a name one plain assignment alone
@@ -1486,9 +1562,10 @@ step earlier, before each tool call, from the same `areas.txt`:
   `xml.dom.minidom.parseString`) with no parser handed to it. Python that does not parse, that hands on other than by calling it a
   function the guard does not know, or a method of a value that is neither
   pure nor data (`key=shutil.copy`, `starmap(shutil.copy, …)`,
-  `key=p.write_text`), and every other interpreter's code (`node -e`, `ruby -e`), counts
-  every path it names, since code that reads a file cannot be told apart from
-  code that writes it. An attribute of a value that is only compared
+  `key=p.write_text`), and every other interpreter's code (`node -e`, `deno eval`, `ruby -e`,
+  or a heredoc fed to it), counts every path it names, since code that reads a file cannot be
+  told apart from code that writes it. What an `osascript` has a shell do (`do shell script`)
+  is also read as a command line, for what it reads. An attribute of a value that is only compared
   (`parts.scheme in ("http", "https")`), written into an f-string, used as a
   subscript or handed by position to `print`, `str`, `repr`, `int`, `float`,
   `len`, `bool` or `format` (where the code gives none of these names a value of
@@ -1656,7 +1733,15 @@ step earlier, before each tool call, from the same `areas.txt`:
   of Python that removes or writes one; reading or naming one passes), but for the guard's own deployed programs.
   A command line that Python code runs (code written into the command or handed to it in a
   file: `subprocess`, `os.system`, `os.exec*`, `os.spawn*`, with the variables an `env=` mapping
-  sets) is held to the same. So is a call that runs a command (or one made by name: `exec`,
+  sets) is held to the same. There the interpreter the code runs under (`sys.executable`,
+  `shutil.which("python3")`) at the head of a command is `python3`, so the file it starts is read
+  and what that file writes is judged. A file started with a Python is also read where the code
+  spells its path from what it holds (`str(P)`, `P / "x.py"`, `os.path.join`, `__file__`, an
+  f-string, `cwd=`); one only the run tells (an argument, a variable of the environment, a walk) is
+  not. Such a file is not followed where it is one already being read there (a script that starts
+  itself) or names the entry guard. The code of a shell handed words (`["bash", "-c", code,
+  name, word, …]`, each word spelled there) is read with the words in place of `$1` and `$@`.
+  So is a call that runs a command (or one made by name: `exec`,
   `getattr`, `__import__`) whose arguments hold git and a skip however the code builds them (`" ".join`,
   `+`, an f-string, a name given such strings), and git run while the code sets a skip variable for
   the whole program (`os.environ[…]`, `os.putenv`). Another language's code is not read for the
@@ -1687,7 +1772,12 @@ step earlier, before each tool call, from the same `areas.txt`:
   `pnpm dlx`, `yarn exec`, `mise exec`, `poetry run`, `pipx run`, `bundle exec`, `op run`, `npx`,
   `uvx`, `bunx`, `pnpx`), and the line `su -c` or `npm exec -c` hands on. `uv run x.py` stays `uv`
   running that file. What runs in a container (`docker exec`) is not read this way. `env -S '…'` is read as the words it splits, `script -c '…'` as the line it runs,
-  and `env -C DIR cmd` as `( cd DIR; cmd )`.
+  and `env -C DIR cmd` as `( cd DIR; cmd )`. For what it reads and writes too, the program `env`
+  runs in one folder stands there alone; a second folder, an `env` that is a word of the
+  program, or a word before `env` that may name a file (`xargs -a FILE env -C DIR cmd`), leaves the
+  folder of the line standing beside it. So does a line that spells a folder it
+  stands or stood in anywhere (`$PWD`, `$(pwd)`, `~+`, `cd -`, also `$(…)`, backquotes and `..`), since
+  the shell fills those before `env` moves.
   Taking a repository's own `core.hooksPath` away (`--unset` in the repository's config) is not
   refused at all: it puts the repository back under the machine's hooks. The same unset in the
   global or system config, or in a file named with `--file`, is refused like any other change.
@@ -1749,6 +1839,10 @@ step earlier, before each tool call, from the same `areas.txt`:
   where a command goes on past one is read a second time with the substitution kept in its word
   (`substitution_words.py`), beside the reading that cuts at its brackets, so that either one may
   refuse it.
+- A word the shell may fill with nothing in front of a `git` leaves `git` the command: a variable
+  that neither the line nor the environment sets, one set empty, or a substitution in backticks
+  (``` `true` git commit --no-verify ```, `$EMPTY git push`). In front of any other command such a word
+  is read as the program, as before.
 - A commit or a push under a `HOME` or `XDG_CONFIG_HOME` the command moves (`HOME=… git push`,
   `export HOME=…`, `unset HOME`, `env -i`, `env -u HOME`, the same before a shell or a script that
   commits or pushes) is refused as a switch of the guards, unless it runs in a folder the command
@@ -2128,7 +2222,9 @@ step earlier, before each tool call, from the same `areas.txt`:
   way, takes longer than 540 s (Claude Code gives a hook 600 s), cannot be
   loaded (a file half written), or its file is gone (waited for 2 s, as a
   clone being updated takes a file away for a moment), the call passes only if
-  it only reads: a `Read`, `Glob`, `Grep`, `LS` or `NotebookRead`, or a
+  it only reads (a part the guard loads at its first use, `_common/later.py`,
+  stops the calls that ask something of it; a call that asks nothing of it is
+  judged as usual): a `Read`, `Glob`, `Grep`, `LS` or `NotebookRead`, or a
   `Bash` line whose every simple command is `cat`, `cd`, `date`, `echo`,
   `grep`, `head`, `ls`, `pwd`, `rg`, `tail`, `wc`, or `git` with `status`,
   `log`, `diff`, `show`, `rev-parse` or `branch --show-current`
@@ -4059,7 +4155,10 @@ runs the entry hook's command it registers, with that file's `env`, on a Write
 into the folder of the guard's marks (a call refused to every session on every
 machine; the hook is only asked, nothing is written), and expects the guard's
 own refusal. A guard that
-broke refuses too, in other words, and is told as cut. It hands the command
+broke refuses too, in other words, and is told as cut. That call asks for few of
+the guard's parts, so each part the guard leaves until a call asks for it is
+loaded apart (`scripts/_internal/guard_parts.py`), and one that cannot be is told
+as cut, by its name. It hands the command
 registered for after a call (`handed.py`) two made-up finished calls as well, each
 with a marks folder thrown away afterwards. With the machine's settings the check
 must run to its end and say of nothing that it could not look. With a made-up
@@ -4199,28 +4298,36 @@ contract:
   names it on stderr with git's first line of the reason, so the one who
   pushes can tell a remote that was not asked (a token in the environment it
   refuses, for one) from a remote that holds none of what goes.
-  The question is put once per ref of a rewrite, and only for a rewrite (a
-  whole history sent again counts as one): `dest-known.py kin` writes, for each
-  commit of the range a remote of the boundary holds under another hash, the
-  lines the original adds and the paths it touches into a file, and every check of that ref reads the
-  file named in `GUARD_DEST_KIN` and asks nothing more. A push that only goes
-  further puts no question, so a clean one asks no remote; when a check refuses
-  one of its refs, the question is put then, and if a remote of the boundary
-  holds commits of the ref under another hash it is judged once more without
-  what they add (a history cut out and sent in pieces), with one line saying how
-  many commits, lines and paths that leaves out. The document scan leaves out
-  of such a commit a line the original adds too (only the lines the original
-  added, read in one `git log --no-walk` call), and the
-  `clean (...)` line says how many it left out. The deep word audit leaves out
-  the same: those lines, the commit's text and its author and committer, which
-  are the original's whatever the cut did to the tree, and a path the original
-  touches too. A line or a path the cut made new
-  is still compared and scanned. A `GUARD_DEST_KIN` that cannot be read leaves
-  out nothing and says so; a question that fails refuses the push.
+  The question is put once per ref, by `dest-known.py kin`, which writes, for
+  each commit of the range a remote of the boundary holds under another hash,
+  the lines the original adds, the paths it touches and the ids of the files
+  it writes into a file; every
+  check of that ref reads the file named in `GUARD_DEST_KIN` and asks nothing
+  more. A rewrite (a whole history sent again counts as one) asks, and so does
+  a push that only goes further when a remote besides the destination is
+  declared in the boundary and checked against the same areas (a history cut
+  out and sent in pieces). With no such remote a push that only goes further
+  puts no question ahead, so a clean one asks no remote beyond what the
+  identity check asks; when a check refuses one of its refs, the question is
+  put then, and if a remote of the boundary holds commits of the ref under
+  another hash it is judged once more without what they add, with one line
+  saying how many commits, lines and paths that leaves out. The document scan
+  leaves out of such a commit a line the original adds too (only the lines the
+  original added, read in one `git log --no-walk` call), and the `clean (...)`
+  line says how many it left out. The deep word audit leaves out the same:
+  those lines, the commit's text and its author and committer, which are the
+  original's whatever the cut did to the tree, and a path the original touches
+  too. The comparison of whole files leaves out a file the original writes with
+  the same bytes, at whatever path. A line, a path or a file the cut made new
+  is still compared and scanned. A
+  `GUARD_DEST_KIN` that cannot be read leaves out nothing and says so. A
+  question that fails refuses a rewrite; ahead of a push that only goes
+  further it leaves every line judged.
   Only a destination GitHub answers is private has remotes of its boundary: a
   public one is outside every boundary whatever a `repo:` line says, and one
-  whose visibility is unknown is taken the same way, so nothing a private
-  remote holds is left out of a push to it, for the identity check either.
+  whose visibility is unknown is taken the same way, with one line on stderr
+  saying it could not be told, so nothing a private remote holds is left out
+  of a push to it, for the identity check either.
   Pinned in `tests/git-hooks/hooks.bats` (a check added without what the destination
   holds fails it) and `tests/scanners/corpus/corpus-scan.bats`.
   The scan runs while git holds the connection to the remote open, so a
@@ -4268,6 +4375,8 @@ contract:
   comment threads, repo description/topics/homepage, releases, and
   Actions run titles.
   The weekly audit runs it scoped to the week's activity.
+  10,000 lines or more are compared with the word list by up to four processes; a comparison that fails
+  counts as a hit.
   Findings that will not be rewritten (history, PR text) can be accepted as
   known: `scripts/weekly-audit.sh --accept <repo>...` records each
   repository as it stands in `~/.config/guard-dispatcher/known/<repo>.known`
@@ -4277,6 +4386,9 @@ contract:
   known when its line stood in the same file at the recorded commit, or the
   file is unchanged since; a record that names no commit scans the files whole
   (`anon-audit-deep.sh --known FILE` / `--record-known FILE`).
+  A run whose word scan did not read everything (a `perl` that failed, a tracked
+  file that could not be read) writes no record, `--next-known` or
+  `--record-known`: what it did not read stays to be read.
   A finding stays reported, week after week, until the operator decides to
   accept it: one no one has looked at is not taken as seen. With
   `ACCEPT_REPORTED=1` in `weekly-audit.conf`, each weekly run instead writes the
@@ -4358,6 +4470,9 @@ What the guard is for is in *What it watches*; these lie outside it.
 
 ### Not covered — gaps inside the purpose
 
+- A pushed file is compared byte for byte (*A whole file the private side holds*): an image saved
+  again, resized or put inside a zip or an Office file is another file. Nor is an image found that
+  lies outside any repository or that a repository does not track, and a `gh` upload is not compared.
 - What a send carries in another spelling is not read: base64, a copy joined
   with `-` or another sign, an address taken from the environment.
 - `dig`, `ping`, `telnet` and `open` are not read as sends, nor are
@@ -4517,7 +4632,7 @@ scanners/           the judgement the entry points call, one folder per role:
                     parts import), curl_parts (what of a curl is not looked through)
   words/            the word lists: anon-scan, anon-pattern, anon-audit-deep
                     (11-source audit), anon-fix (history scrub), anon-sync-truth
-  corpus/           text copied out of a private document: corpus-scan
+  corpus/           what was copied out of the private side: corpus-scan (text), same_files (whole files)
   destinations/     where a send goes: send-scan (a payload bound for a declared
                     destination, or for another session), dest-known (what a
                     push sends)
@@ -4525,7 +4640,8 @@ scanners/           the judgement the entry points call, one folder per role:
 _common/            guard_places.py: where every setting, mark and cache sits
                     (read by the hooks, the scanners and the scripts);
                     guard_registration.py: whether a Claude Code settings file
-                    registers the guard's entry hook (read by doctor.sh and the entry guard)
+                    registers the guard's entry hook (read by doctor.sh and the entry guard);
+                    trials.py: the checks on trial, what a machine says of them and their record
 configs/            anon-words.example.txt, the format of a word list
 skills/             the plugin's skills (guard-settings), listed by
                     .claude-plugin/ (plugin.json and marketplace.json)
@@ -4535,7 +4651,8 @@ scripts/            setting up and checking a machine: bootstrap-machine.sh,
                     (whether a checkout's entry guard still judges calls),
                     hook-verdicts.sh and new-stops.sh (what a change of the
                     entry guard would stop), guard-alive.sh and record-copies.sh
-                    (noticing a cut guard, keeping the records recoverable)
+                    (noticing a cut guard, keeping the records recoverable), trials.sh (what
+                    each check on trial would have stopped)
 tests/              bats suite, the same tree as the parts it tests
   _internal/        helpers.bash, the fixtures every test loads
 docs/               documents for contributors: internals/verification.md

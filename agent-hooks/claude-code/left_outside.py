@@ -106,6 +106,8 @@ def empty() -> bool:
 def entry(path: str | os.PathLike) -> dict | None:
     """The record of the file (`path`, `session`, `tab`, `marks`, `digest`, `mixed`, `made`, `born`, `at`), or
     None when it is not listed. A record whose file is gone or back to what git holds is removed here."""
+    if empty():     # the name of a record takes hashlib, which a call that passes does without
+        return None
     real = resolved(path)
     record = _record(real)
     if (found := _read(record)) is None:

@@ -26,6 +26,7 @@ from command_folder import CommandFolder
 from replaced_files import REPEATS, lines_of, same_file
 from shell_commands import ASSIGNMENT, ENDS, HEADERS, LEADS, PIPES, WRITES, Command, Input, Word, _tokens
 from written_loops import READ_BY_SHELL
+from later import later_pattern
 
 #: Commands that write no file by themselves; what one of them prints goes where the line says.
 QUIET = frozenset({"cat", "cd", "chmod", "date", "diff", "echo", "false", "file", "grep", "head", "hostname", "ls",
@@ -39,7 +40,7 @@ READS = frozenset({"<", "<<", "<<-", "<<<", "<>", "<&"})
 #: A name the shell may read as another: `~name/x`, `~-/x`, and `=name` in zsh.
 OTHER_NAME = re.compile(r"~[^/]|=")
 #: Options of ssh that run a command here, write a log, or read settings that may do either.
-SSH_RUNS = re.compile(r"(?i).*(?:Local|Proxy|KnownHosts)Command.*|-[A-Za-z0-9]*[EF].*", re.S)
+SSH_RUNS = later_pattern(r"(?i).*(?:Local|Proxy|KnownHosts)Command.*|-[A-Za-z0-9]*[EF].*", re.S)
 
 
 class Told(NamedTuple):

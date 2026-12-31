@@ -74,11 +74,12 @@ def before(session: str, *, reading: bool, takes_out: Callable[[], bool], places
         waited = True
         if wait(front, end):
             return UNFINISHED, waited
-    import after_found
     sheets = after_queue.waiting_sheets()
     # a finding left for another conversation costs this call no reading of what it sends
-    if not sheets and not after_found.any_for(session):
-        return None, waited
+    if not sheets:
+        import after_found   # loaded where it is used: most calls find nothing left
+        if not after_found.any_for(session):
+            return None, waited
     sends = takes_out()
     where = places()
     unnamed = functools.cache(unnamed)
@@ -100,6 +101,7 @@ def before(session: str, *, reading: bool, takes_out: Callable[[], bool], places
         sheets = after_queue.waiting_sheets()
     if not sends:
         return None, waited
+    import after_found
     with after_found.telling(session, only_refused=True) as (refused, notes):
         if not refused:
             return None, waited
