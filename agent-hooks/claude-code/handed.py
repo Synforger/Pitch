@@ -592,8 +592,14 @@ def noted_sheet(event: dict, session: str) -> tuple[dict | None, list[str]]:
 
 
 def failed(what: str, error: Exception) -> str:
-    """What is said in place of a look that failed."""
-    return f"handed: the look at {what} failed ({type(error).__name__}), so it is not known to be clean"
+    """What is said in place of a look that failed: the error, and the guard's own file it came out of."""
+    root, part, step = Path(__file__).resolve().parents[2], "", error.__traceback__
+    while step is not None:
+        source = Path(step.tb_frame.f_code.co_filename).resolve()
+        part = f" in {source.name}" if source.is_relative_to(root) else part
+        step = step.tb_next
+    return (f"handed: the look at {what} failed ({type(error).__name__}){part}: {error}, "
+            f"so it is not known to be clean")
 
 
 def look(sheet: dict, *, limit_s: float = math.inf) -> tuple[list[str], list[str], int]:
