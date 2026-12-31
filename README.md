@@ -1629,8 +1629,12 @@ step earlier, before each tool call, from the same `areas.txt`:
   The three are also held by where a command's paths lead, not only by how it spells them: a
   link to the folder of marks, to the switch or to the folder of the installed hooks, and a name
   relative to the folder the command stands in (its working folder, a `cd`, `env -C`), written,
-  copied over or removed, count as the full path does. A link a command makes and then goes
-  through in the same line is not followed. The marks are held in the files of code the line runs too (a file
+  copied over or removed, count as the full path does. A name that goes through a link the line
+  made before it (`ln -s <target> zz && echo x >> zz`; `ln`, `cp -s`, `cp -l`) is judged also as
+  where the link leads, for what is written or removed and for the words a file of code is handed,
+  here as for the areas (`line_links.py`); what is done to the link itself (`rm zz`, `mv zz yy`)
+  is not. A link that Python code makes, and a `git` pointed through a link (`git -C zz …`), are
+  not followed. The marks are held in the files of code the line runs too (a file
   of Python that removes or writes one; reading or naming one passes), but for the guard's own deployed programs.
   A command line that Python code runs (code written into the command or handed to it in a
   file: `subprocess`, `os.system`, `os.exec*`, `os.spawn*`, with the variables an `env=` mapping

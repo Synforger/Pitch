@@ -1408,3 +1408,38 @@ write('${PERSONAL}/out.txt')" \
     passed || { echo "not passed: ${output}"; wrong=1; }
     [ "${wrong}" -eq 0 ]
 }
+
+@test "area guard: a write through a link the line makes is judged as a write where the link leads" {
+    local other="${PERSONAL}" form wrong=0 at=0
+    mkdir -p "${other}/sub" "${CASE}/own"
+    printf 'x\n' > "${other}/note.md"
+    printf 'x\n' > "${other}/sub/a"
+    printf 'import sys\nfor p in sys.argv[1:]:\n    open(p, "w").write("x")\n' > "${CASE}/w.py"
+    for form in "ln -s ${other}/note.md zz && echo x >> zz" "ln -sf ${other}/note.md zz; echo x > zz" \
+        "ln -s ${other} zz && echo x > zz/new.md" "ln -s ${other} zz && cd zz && echo x > new.md" \
+        "ln -s ${other} zz && tee zz/new.md < w.py" "ln -s ${other} zz && cp w.py zz/" \
+        "ln -s ${other} zz && rm zz/note.md" "ln -s ${other}/sub zz && rm -r zz/" \
+        "ln -s -t own ${other}/note.md && echo x > own/note.md" "ln --sym ${other}/note.md zz && echo x > zz" \
+        "ln ${other}/note.md zz && echo x >> zz" "cp -s ${other}/note.md zz && echo x >> zz" \
+        "ln -s ${other}/note.md zz && python3 w.py zz" "ln -s ${other} zz && python3 w.py zz/new.md" \
+        "ln -s ${other}/note.md zz && bash -c 'echo x > zz'" "bash -c 'ln -s ${other}/note.md zz && echo x > zz'" \
+        "ln -s ${other}/note.md zz && python3 -c \"open('zz', 'w').write('x')\"" \
+        "D=${other}; ln -s \$D/note.md zz && echo x > zz" "N=zz; ln -s ${other}/note.md \$N && echo x > \$N" \
+        "ln -s ${other} zz && sed -i '' s/x/y/ zz/note.md" "ln -s ${other}/note.md a && ln -s a b && echo x > b" \
+        "mkdir d && ln -s ${other}/note.md d && echo x > d/note.md"; do
+        at=$((at + 1))      # a session of its own: one that passed a read of the other area has read inside it
+        read_case "s${at}"
+        bash_in "${CASE}" "${form}" "s${at}"
+        denied || { echo "not denied: ${form}: ${output}"; wrong=1; }
+    done
+    # a link into the session's own folder, a link only made or read, and what is done to the link itself
+    for form in "ln -s ${CASE}/own zz && echo x > zz/new.md" "ln -s ${CASE}/own zz && python3 w.py zz/a" \
+        "ln -s ${other}/note.md zz" "ln -s ${other}/note.md zz && cat zz" "ln -s ${other}/note.md zz && rm zz" \
+        "ln -s ${other} zz && rm -rf zz" "ln -s ${other} zz && mv zz yy" "echo x > zz; ln -s ${other}/note.md zz"; do
+        at=$((at + 1))      # a session of its own: one that passed a read of the other area has read inside it
+        read_case "s${at}"
+        bash_in "${CASE}" "${form}" "s${at}"
+        passed || { echo "not passed: ${form}: ${output}"; wrong=1; }
+    done
+    [ "${wrong}" -eq 0 ]
+}
