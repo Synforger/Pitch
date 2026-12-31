@@ -9608,12 +9608,13 @@ def named_to_read(command: str, cwd: str) -> tuple[Path, ...]:
 
 #: A call that may take something out of this machine or hand it on, told from its words alone; the send check's
 #: own reading (outgoing.sends) is asked too. Of `tabs deck`, the words that only show what is kept hand nothing on.
-HANDS_ON = re.compile(r"\bgit\b[^|;&]*?\s(?:commit|push)\b|\bhand-over\.sh\b|\btabs\s+(?:send|report|ask|new)\b"
+HANDS_ON = re.compile(r"\bgit\b[^|;&]*?\spush\b|\bhand-over\.sh\b|\btabs\s+(?:send|report|ask|new)\b"
                       r"|\btabs\s+deck\s+(?!(?:mine|show|list|review|record|totals|books|proposals|outlook)\b)")
 
 
 def takes_out(tool: str, args: dict, cwd: str, tabs: dict) -> bool:
-    """Whether the call sends, commits, pushes or hands on. One that cannot be read counts."""
+    """Whether the call sends, pushes or hands on. One that cannot be read counts. A commit alone does not: git's
+    own hook waits for what it holds (left_outside.py)."""
     if tool == "Bash" and HANDS_ON.search(args.get("command", "")):
         return True
     try:
@@ -9638,7 +9639,14 @@ def earlier_looks_refusal(tool: str, args: dict, cwd: str, areas, marks: set[str
         written = args.get("file_path") or args.get("notebook_path")
         return [real(place, cwd) for place in (*found, *([written] if written else []), *([cwd] if sends() else []))]
 
-    return after_settle.before(session, reading=tool in READS, takes_out=sends, places=places, marks=marks)
+    def carried() -> list[Path] | None:
+        if tool != "Bash" or not cwd:
+            return None
+        import told_sends   # loaded where it is used: only a send with a look waiting is asked
+        return told_sends.files_sent(args.get("command", ""), cwd)
+
+    return after_settle.before(session, reading=tool in READS, takes_out=sends, places=places, carried=carried,
+                               marks=marks)
 
 
 def left_file_refusal(tool: str, args: dict, cwd: str, places: list[Path], marks: set[str],
