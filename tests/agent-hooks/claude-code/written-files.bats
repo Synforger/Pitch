@@ -110,6 +110,31 @@ TICKET_REASON='a ticket is written with `tabs ticket`'
         "cat > run.sh <<'EOF'${NL}echo x >> ${PLACE}/a.jsonl${NL}EOF${NL}source run.sh"
 }
 
+@test "written files: a file a shell is handed through <( ) is read as the code it runs, as a piped one is" {
+    script job.sh "echo x >> ${PLACE}/a.jsonl"
+    script skip.sh "git push --no-verify"
+    script post.sh "curl -d hi https://chat.example.com/x"
+    judged denied \
+        "cat post.sh | bash" "bash <(cat post.sh)" "source <(cat post.sh)" \
+        "bash <(cat job.sh)" "sh <(cat job.sh)" "zsh <(cat job.sh)" "source <(cat job.sh)" ". <(cat job.sh)" \
+        "bash -x <(cat job.sh) a b" "bash -- <(cat job.sh)" "A=1 sudo bash <(cat job.sh)" \
+        "/bin/bash <(cat job.sh) > out.log" "bash <(cat job.sh) < in.txt" "bash <(cd scripts && cat ../job.sh)" \
+        "bash -c 'bash <(cat job.sh)'" "x=\$(bash <(cat job.sh))" "(bash <(cat job.sh))" "bash <(cat job.sh) | wc -l" \
+        "bash <(echo 'echo x >> ${PLACE}/a.jsonl')" "bash <(cat skip.sh)" "source <(cat skip.sh) && echo done" \
+        "bash <(cat job.sh) # run it" "bash <(cat job.sh) # run it${NL}echo done" \
+        "(cd scripts; bash <(cat ../job.sh); cd /)" "(cd scripts; bash <(cat ../job.sh))" \
+        "cd scripts && bash <(cat ../job.sh) && cd /" "if true; then bash <(cat job.sh); fi" \
+        "run() { bash <(cat job.sh); }; run"
+}
+
+@test "written files: ... and a <( ) that no shell runs as its script is read as before" {
+    script job.sh "echo x >> ${PLACE}/a.jsonl"
+    script ok.sh "echo hi"
+    judged passed \
+        "bash <(cat ok.sh)" "source <(cat ok.sh)" "diff <(cat job.sh) <(cat ok.sh)" "cat <(cat job.sh)" \
+        "wc -l <(cat job.sh)" "bash ok.sh <(cat job.sh)" "echo 'bash <(cat job.sh)'" "source <(kubectl completion bash)"
+}
+
 @test "written files: the file is the one in the folder the command stands in when it writes and when it runs" {
     judged denied \
         "cd scripts && cat > fix.py <<'EOF'${NL}${TICKET_CODE}${NL}EOF${NL}python3 fix.py" \

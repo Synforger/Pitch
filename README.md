@@ -943,7 +943,12 @@ goes on with the tables on disk when it is not done. Only one process at a
 time walks or writes the fingerprints; the rest use what is already on disk
 rather than wait or walk beside it, and every file is written whole (a
 temporary file, then renamed into place) so a reader never opens a half-written
-one. A document that could not be read is listed by `--status`, with why —
+one. A scan that cannot have the lock reads the documents changed since the last
+look itself and judges with them as well, writing no table; past `MAX_DELTA` of
+them, or past the time it has, it says so and judges with the tables as they are;
+it says so too where one of those documents cannot be read, and judges with the
+others.
+A document that could not be read is listed by `--status`, with why —
 timed out, its extractor is not installed, or its exit code — and `--summary`
 / `doctor.sh` show the same grouped by why, without naming any of them.
 
@@ -1346,6 +1351,13 @@ step earlier, before each tool call, from the same `areas.txt`:
   agent compacting its context; they are only ever added, also by calls that run
   at the same time, and a read that passed while the guard could not judge
   (*A guard that cannot judge*) is counted before the session's next call.
+  Beside the marks lie files the checks keep for each conversation. `bootstrap-machine.sh`, after a new version
+  is in place, removes two kinds of them once they were not written for 14 days: how far the editor's lines of
+  the record were read (`.ide`; read from the start again) and the session's work folder (`.work`; written again
+  by its next call). The marks stay however old, and so do the files without which a returning conversation would
+  be judged more loosely: when its calls ran and where they looked (`.calls`, `.seen`), since when a look is
+  due (`.hand`, `.area`, `.handed`) and which blocks of an order are spent (`.orders`). A sweep that fails says
+  so and stops nothing.
 - A marked session may write a file inside a git repository, commit there,
   push or send through `gh`, when the place is one it may carry its marks to
   (a folder no repository holds is judged by a wider line, below):
@@ -1377,7 +1389,10 @@ step earlier, before each tool call, from the same `areas.txt`:
   redirection, `tee`, `touch`, `truncate`, the destination of `cp` / `mv` /
   `install` / `ln`, `sed -i`, `dd of=`, the archive `tar` makes, adds to or changes (`-c`, `-r`, `-u`, `-A`,
   `--delete`, with or without a dash: `cf`, `czf`; its `-f` / `--file`) and the one `zip` names first (every call of
-  it but `-T` and `-sf`), the folder `tar -x` and `unzip` open an archive into (`tar -t` reads, and so does `unzip`
+  it but `-sf`, and `-T` on an archive named alone with no option that writes it: `-f`, `-u`, `-z`, `-@`, `--out` and
+  any option the table does not list beside the test make it a write; options run together are read letter by
+  letter, so that the value in `zip -rP word a.zip` is no archive; the log `-lf` names and the folder `-b` builds
+  the archive in are written too, and the command of `-TT` is read as one), the folder `tar -x` and `unzip` open an archive into (`tar -t` reads, and so does `unzip`
   with an option that only lists, tests or prints: `-l`, `-v`, `-t`, `-p`, `-c`, `-z`, `-Z` with its `-Z1` and `-Z2`;
   a letter in the value of `-d` or `-P` written in the same word is no such option), the file an option names as output: `--output`,
   `--output-file`, `--log-file` and the like for any program, and the short ones of a
@@ -1464,7 +1479,11 @@ step earlier, before each tool call, from the same `areas.txt`:
   `for i in z.infolist()`, `i = z.getinfo(n)`). The `.open` of a name is a zip's, which takes a member's name and
   then its mode, where every value the name may hold is a zip made in the code, also as a parameter of a function
   that is only called, with that argument shown by every call. `map` or `filter` of a function that is one `return`
-  of calls that only read, run on `.namelist()` or `.infolist()`, writes nothing. Python that does not parse, that hands on other than by calling it a
+  of calls that only read, run on values shown to be data (what an archive lists, texts and numbers written out,
+  `range`, `os.listdir`, `glob`, `.splitlines()` and the like; on other than what an archive lists, only where its
+  body names nothing of the code that it could call, spreads no arguments and no parameter has a default), writes
+  nothing, and nor does reading XML out of a text (`xml.etree.ElementTree.fromstring`, `XML`, `fromstringlist`,
+  `xml.dom.minidom.parseString`) with no parser handed to it. Python that does not parse, that hands on other than by calling it a
   function the guard does not know, or a method of a value that is neither
   pure nor data (`key=shutil.copy`, `starmap(shutil.copy, …)`,
   `key=p.write_text`), and every other interpreter's code (`node -e`, `ruby -e`), counts
@@ -1550,8 +1569,11 @@ step earlier, before each tool call, from the same `areas.txt`:
   shell, a text that spells a send after the setting (`alias p='GUARD_X=1 git push'`, `ssh host '…'`, `eval "$(echo …)"`,
   a pipe into a shell), code that puts it in its own environment (`os.environ[…]`, `process.env.X`, `$ENV{X}`), code
   a command hands the variable to (`GUARD_X=1 python3 push.py`, `env GUARD_X=1 bash push.sh`: a send the code runs is read with
-  the variable in front of it, and code of another language that spells a send is refused; `make push GUARD_X=1` hands it
-  to the recipes of the makefile `make` reads, which are read the same way); not
+  the variable in front of it, and code of another language that spells a send is refused; `make push GUARD_X=1` hands
+  it to the recipes of the makefile `make` reads, which are read the same way, with those of the files it `include`s,
+  and once more with each variable given a literal value there, by the call or in front of it (`GIT = git`, `make
+  GIT=git`, `GIT=git make`; with `make -e` that one stands over the makefile's) put in, and with the variables the
+  makefile `export`s (`PATH` aside) set ahead of them; a value `$(shell …)` or a function makes is not read); not
   spelled in a sentence a command only carries: a commit message, a pull request's text, an `echo`),
   `git -c core.hooksPath=…`, a variable that swaps the git or the program it connects with
   (`PATH`, `GIT_SSH_COMMAND`, `GIT_SSH`, `GIT_SSH_VARIANT`, `GIT_EXEC_PATH`, `GIT_PROXY_COMMAND`, `GIT_SSL_NO_VERIFY`,
@@ -1582,7 +1604,8 @@ step earlier, before each tool call, from the same `areas.txt`:
   `guard.exemptPrefix`, widening the trust in a repository's own hooks
   (`guard.localHooks` / `guard.hookOwners`, set or given to one call with `git -c`), clearing the marks, creating the off switch, removing
   the installed hooks, or sending from a repository the git hooks do not reach (a `git commit`, `git push` or `gh` call that
-  `docker run`, `docker exec`, `docker compose run` or `podman` runs in a container is one, with or without a variable). No yes of the
+  `docker run`, `docker exec`, `docker compose run` or `podman` runs in a container is one, with or without a variable; a
+  `run` of an image whose name ends in `git` or `gh` (`alpine/git push`) is read with that program as its entrypoint). No yes of the
   operator's opens one (see *A change an agent does not make* below). Setting `core.hooksPath` /
   `guard.scope` / `guard.exemptPrefix`, a skip, a git skip in code, sending from a repository the
   hooks do not reach and clearing the marks are the operator's own to do by hand; creating the off
@@ -1642,6 +1665,10 @@ step earlier, before each tool call, from the same `areas.txt`:
   Writing `guard.scope corpus` into the own config of a repository inside an agent's own folder
   passes: it is what the hooks read there anyway (`git config guard.scope corpus` in that
   folder, or `git -C <folder> config ...`; a command that moves with `cd` is judged as any other).
+  A `git config` of a guard key is held the same in a command line the line hands to a shell
+  (`bash -c`, `sh -c`, `eval`, `trap`, `find -exec sh -c`, `ssh <host> …`, one inside another, four
+  deep), and `guard.scope corpus` passes there only through a plain `eval` or a shell's `-c` of a
+  line that moves to no folder. A sentence nothing runs (`echo '…'`, a commit message) is none.
   The skips are read on the words of each git call as the shell splits them, not on the text of the
   line: quoted, followed by `;`, `&&` or `|`, inside a shell's `-c` string or `eval`. `--no-verify` is
   also matched shortened, as git accepts it (`--no-verif`), and `-c` / `--config-env` that set
@@ -1664,6 +1691,19 @@ step earlier, before each tool call, from the same `areas.txt`:
   Taking a repository's own `core.hooksPath` away (`--unset` in the repository's config) is not
   refused at all: it puts the repository back under the machine's hooks. The same unset in the
   global or system config, or in a file named with `--file`, is refused like any other change.
+- What the files of a container call run is held like the words of the call. A `docker compose up`, `run`, `create` or
+  `start` (and `docker-compose`) is read from the project's files (`-f`, else `compose.yaml`, `compose.yml`,
+  `docker-compose.yml` or `docker-compose.yaml` in the folder or above it, with the override file beside it): the
+  `entrypoint` and `command` of each service it starts, those it depends on too, with `extends` and `include` one file
+  deep, and `${X}` filled from what the line, `.env` or `--env-file` writes out, else from the default. `environment`
+  and `env_file` are not read, as no value that `docker run -e` or `--env-file` gives a container is. A file that is
+  missing, larger than 256 KiB or written in a form the reader does not know (a tag such as `!reset`, an alias of an
+  alias, a `\u` escape) passes as before. Not read: `COMPOSE_FILE`, and what `build`, `healthcheck` and `post_start` of
+  a service run. A `docker build` (buildx's and podman's too) is read from its Dockerfile (`-f`, else `Dockerfile` or
+  `Containerfile` of the context), or from what the line feeds it on standard input (a heredoc, a here-string, `<`): the
+  `RUN` lines of the stages it builds. A `RUN` line is refused for what leaves the image, a `git push` or a `gh` call
+  that sends; its `git commit` and a `gh` call that only reads pass. Not read: a context that is an address, a
+  Dockerfile with an `escape` directive, the values of `ENV` and `ARG`, what a pipe feeds, and `docker compose build`.
 - On every machine, an agent's call that changes how the operator signs in is refused, and no yes of
   the operator's opens it (*A change an agent does not make*), as with switching the guards: a
   password, a PIN, a key, a token or a login (`credentials.py`). That is the machine's
@@ -1950,8 +1990,11 @@ step earlier, before each tool call, from the same `areas.txt`:
   A git that runs in the clone, wherever it is told to run (`-C`, `--git-dir`, `--work-tree`, `GIT_DIR`,
   `GIT_WORK_TREE`, `cd`), is judged from closed tables of subcommands: a subcommand in none of them (an
   alias, `fast-import`, one git adds later) is refused, since the guard does not know what it changes, and so
-  is any but a reading one given a setting for the call (`-c`, `--config-env`), which may change where it
-  writes. A `git archive` reads: to standard output, or into a file that `-o` names outside the clone, spelled out
+  is any but a reading one given a setting for the call (`-c`, `--config-env`, or a `GIT_CONFIG_*` variable the
+  line sets, `GIT_CONFIG_NOSYSTEM` aside), which may change where it writes or name a program it runs. A merge
+  driver that the settings of the repository or of the operator already name runs under `merge-tree` as it does
+  under a merge: the guard lets no session write the clone's settings.
+  A `git archive` reads: to standard output, or into a file that `-o` names outside the clone, spelled out
   (`--exec` is refused). It is refused when it changes what the guard runs from or what the deployment reads: the working
   tree, the index or HEAD (`checkout`, `switch`, `restore`, `reset`, `merge`, `pull`, `rebase`, `commit`,
   `add`, `clean`, `stash` that writes, `apply`, `bisect`, …), what every worktree shares (`replace`,
@@ -1967,7 +2010,9 @@ step earlier, before each tool call, from the same `areas.txt`:
   clone or a worktree of it (a path, a `file://` URL, or a remote whose URL is one) is refused whatever ref it
   writes. Every other ref is made and removed (`branch <name>`, `branch -D <merged branch>`,
   `tag <name> <commit>`, `tag -d`, `update-ref` on another ref, `fetch origin pull/5/head:refs/remotes/pr/5`),
-  and `push`, `worktree add -b` / `remove`, `gc`, `prune`, `repack`, `notes`, `reflog` and `maintenance run`
+  and `push`, `worktree add -b` / `remove`, `gc`, `prune`, `repack`, `notes`, `reflog`, `maintenance run` and
+  `merge-tree` (it adds at most objects; one given a strategy option, `-X`, which may run a filter of the
+  repository's settings, is refused)
   pass, as do the shape `guard-update.sh` takes (a fetch, `checkout [-q] -B develop origin/develop`, a
   fast-forward or reset to `origin/develop`) and every read (`status`, `log`, `diff`, `show`, `rev-parse`,
   `ls-files`, `ls-remote`, `for-each-ref`, `config --get`, `config get`, `config list`, `branch --list`).
@@ -4540,6 +4585,13 @@ code with what the command line being judged writes there first (`cat > fix.py <
 fix.py`), the words handed to it and the file it came from. `calls/arguments.py` puts those words into the code
 (`$1`, `$@`, `shift`, `sys.argv[1]`) for a script that writes where its arguments say. What the code does with
 a path, a folder or a host is still judged by the reader that asked.
+
+A shell handed a process substitution as its script (`bash <(cat run.sh) a`, `sh <(…)`, `source <(…)`, `. <(…)`) is
+judged as the pipe that runs the same code (`cat run.sh | bash -s -- a`;
+`agent-hooks/claude-code/calls/substituted_scripts.py`), so
+`<(curl …)` is judged as `curl … | bash` is. A `<( )` handed to a program that is no shell (`diff <(cat a) <(cat b)`)
+is read as before. What the pipe does not read stays unread this way too: the output of anything but a plain `cat`
+of named files or a text the line spells, and `bash < <(…)`.
 
 ### Reading a command line from its syntax tree (side by side)
 
