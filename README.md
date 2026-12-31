@@ -2660,6 +2660,9 @@ places the call names and whether there is one it does not say. A place is
 redirection of the command line (a shell's `-c` string and a heredoc fed to a shell
 included). A place read out of Python or another language's code, out of a script
 the command runs, or out of a value the line does not show is a **guess**.
+A file Python is known to write at a path it composes (`__file__` among what it
+composes from), also in a file it starts with a Python, is handed to the check
+after the call; nothing is refused before the call for it.
 
 A session that read inside an area is still refused before the call:
 

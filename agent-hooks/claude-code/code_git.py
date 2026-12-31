@@ -202,6 +202,23 @@ def _names_the_entry_guard(path: str) -> bool:
         return False
 
 
+def python_paths(code: str, file: str | None, picked: list[tuple[ast.Call, ast.AST]]) -> list[str]:
+    """The paths the expressions of `picked` (a call of `code`, and what it is handed) stand for, as the code composes
+    them from what it holds (`..` between parts, an f-string, `__file__`), `~` written out. One that only the run tells
+    is left out. `file` is the file the code was read from, None for code written into a command."""
+    if not picked:
+        return []
+    try:
+        reading = _Python(parsed(code), file)
+        found = [value for call, node in picked
+                 for env, _ in reading._environments(reading._inside.get(id(call)), 0)
+                 for value in reading._values(node, env)
+                 if isinstance(value, str) and value not in ("", ".", "..") and not _VARIABLE.search(value)]
+    except (SyntaxError, ValueError, RecursionError):
+        return []
+    return list(dict.fromkeys(map(os.path.expanduser, found)))
+
+
 def python_taken(code: str) -> list[str]:
     """The paths Python `code` moves away or removes, each as the code makes it, for code that makes a path of a path
     (`.parent`, `os.path.dirname`, `with_name`, a cut or a replacement of its text); none for other code, whose

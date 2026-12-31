@@ -551,6 +551,14 @@ def _commands_run(code: str) -> tuple[str, ...]:
         return ()
 
 
+def written_nodes(code: str) -> list[tuple[ast.Call, ast.AST]]:
+    """(the call, what it writes) for each call of `code` known to write, as nodes of syntax_trees.parsed(code)."""
+    try:
+        return _reader(code).written_nodes()
+    except (SyntaxError, ValueError):
+        return []
+
+
 def without_printed_text(code: str) -> str:
     """`code` with every string it only prints written as an empty one: what `print` (to a standard
     stream), a write to one or `sys.exit` is handed as a plain string or an f-string that calls
@@ -1940,6 +1948,17 @@ class _Reader:
                 for value in self._values.get(inner.id, []):
                     if all(isinstance(part, BUILT_OF) for part in ast.walk(value)):
                         self._all_strings(value, seen, strings)
+
+    def written_nodes(self) -> list[tuple[ast.Call, ast.AST]]:
+        return [(call, target) for call, _ in self._calls_of_code()
+                for target in self._targets(call, known_writes_only=True)]
+
+    def _calls_of_code(self) -> Iterator[tuple[ast.Call, str | None]]:
+        """Each call that runs no command, with its dotted name; a command is read as the line it runs."""
+        for call in self._calls:
+            name = self._dotted(call.func)
+            if not (name and (RUNS_COMMAND.fullmatch(name) or RUNS_COMMAND_TOO.fullmatch(name))):
+                yield call, name
 
     def commands_run(self) -> list[str]:
         lines: list[str] = []
