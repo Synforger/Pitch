@@ -948,6 +948,41 @@ PY
     [[ "${output}" == *"changed under / was cut off"* ]]
 }
 
+@test "hand-after: names: every file told is named, however many" {
+    began
+    local i
+    for i in 1 2 3 4 5 6 7 8 9 10 11; do printf 'signed %s\n' "${SENTINEL}" > "${ORG}/team/f${i}.md"; done
+    expects toolu_1 "[[\"${ORG}/team\", true]]" "company"
+    after
+    reported
+    for i in 1 2 3 4 5 6 7 8 9 10 11; do told_of "${ORG}/team/f${i}.md" names:1; done
+}
+
+@test "hand-after: copies: a file with another client's name hides nothing another file carries from a document" {
+    read_in "${ACME}/received/notes.md"
+    began
+    printf 'order for acme\n' > "${BOLT}/named.md"
+    printf 'heading\n%s\n' "${CLIENT_TEXT}" > "${BOLT}/copied.md"
+    expects toolu_1 "[[\"${BOLT}\", true]]" "acme company"
+    after
+    reported
+    told_of "${BOLT}/named.md" copies:1
+    told_of "${BOLT}/copied.md" copies:2
+}
+
+@test "hand-after: copies: a document scan that fails after a name was found keeps the name, and says the rest is unchecked" {
+    read_in "${ACME}/received/notes.md"
+    began
+    printf 'order for acme\n' > "${BOLT}/named.md"
+    printf 'words of my own\n' > "${BOLT}/own.md"
+    expects toolu_1 "[[\"${BOLT}\", true]]" "acme company"
+    unjudging
+    after
+    reported
+    told_of "${BOLT}/named.md" copies:1
+    [[ "${output}" == *"copies of documents in files changed here"* ]]
+}
+
 # spelled_call <cwd> <command> — a session ($SESSION) that read in bolt alone makes the call as it goes: the check
 # before it lets it run, it runs, the check after it.
 spelled_call() {

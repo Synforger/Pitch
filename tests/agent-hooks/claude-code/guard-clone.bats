@@ -958,3 +958,21 @@ every_denied() {
     bash_in "${H}" "bash ${H}/s.sh"
     denied || { echo "passed: ${output}"; return 1; }
 }
+
+# A line whose string holds quotes inside a substitution is read a second time, as a copy. What a function body
+# declares its own is not carried out of the body, so the copy has to take it from mktemp again.
+@test "guard clone: a body's own name set from mktemp keeps its value where the line is read a second time" {
+    local form tail
+    tail="$(printf '%s\n' 'read -r a b <<< "$(cat v \' "    -q '.a + \" \" + .b')\"")"
+    for form in 'f() {\n local d x\n d="$(mktemp -d)"\n x="${d}/a"\n > "${x}"\n}' \
+                'f() {\n local d="$(mktemp -d)"\n x="${d}/a"\n > "${x}"\n}' \
+                'f() {\n local d="$(mktemp -d)"\n x="${d}/a"\n > "${x}"\n}\ny="$(f)"'; do
+        printf '%b\n%s\n' "${form}" "${tail}" > "${H}/s.sh"
+        bash_in "${G}" "bash ${H}/s.sh"
+        passed || { echo "refused: ${form}: ${output}"; return 1; }
+    done
+    # a name the body declares its own and gives no value holds none: the write is read from where the line stands
+    printf '%b\n%s\n' 'd="$(mktemp -d)"\nf() {\n local d\n > "${d}a"\n}' "${tail}" > "${H}/s.sh"
+    bash_in "${G}" "bash ${H}/s.sh"
+    refused_as_clone || { echo "passed: a body's own name with no value: ${output}"; return 1; }
+}
