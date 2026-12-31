@@ -137,6 +137,8 @@ from typing import NamedTuple
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "_common"))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "git-hooks" / "_internal"))
+import after_queue  # noqa: E402
+import after_settle  # noqa: E402
 import agent_roots  # noqa: E402
 import agent_tooling  # noqa: E402
 import area_marks  # noqa: E402
@@ -6674,15 +6676,21 @@ def load_state(session: str) -> dict:
     an area read under the area's name now (corpus-scan's load_renames: a renamed area's marks keep
     its old name, as no mark is taken away)."""
     state = session_state.load(STATE, session)
-    if not state["areas"]:
-        return state
+    state["areas"] = under_names_now(state["areas"])
+    return state
+
+
+def under_names_now(marks: list[str]) -> list[str]:
+    """The marks, each read under the name its area has now."""
+    if not marks:
+        return marks
     try:
         module = corpus_module()
-        if set(state["areas"]) - set(module.load_areas(AREAS)) - {EXEMPT, NO_AREA}:
-            state["areas"] = module.renamed(state["areas"], module.load_renames(AREAS))
+        if set(marks) - set(module.load_areas(AREAS)) - {EXEMPT, NO_AREA}:
+            return module.renamed(marks, module.load_renames(AREAS))
     except Exception:  # noqa: BLE001 -- a broken areas.txt refuses every call through load_areas
         pass
-    return state
+    return marks
 
 
 def add_marks(session: str, names: set[str]) -> None:
@@ -9374,6 +9382,40 @@ def named_to_read(command: str, cwd: str) -> tuple[Path, ...]:
     return named_paths(command, cwd)
 
 
+#: A call that may take something out of this machine or hand it on, told from its words alone; the send check's
+#: own reading (outgoing.sends) is asked too.
+HANDS_ON = re.compile(r"\bgit\b[^|;&]*?\s(?:commit|push)\b|\bhand-over\.sh\b|\btabs\s+(?:send|report|ask)\b")
+
+
+def takes_out(tool: str, args: dict, cwd: str, tabs: dict) -> bool:
+    """Whether the call sends, commits, pushes or hands on. One that cannot be read counts."""
+    if tool == "Bash" and HANDS_ON.search(args.get("command", "")):
+        return True
+    try:
+        return bool(outgoing_module().sends(tool, args, cwd, SEND_SCAN, tabs))
+    except Exception:  # noqa: BLE001 -- the send check says why; the looks are finished first either way
+        return True
+
+
+def earlier_looks_refusal(tool: str, args: dict, cwd: str, areas, marks: set[str], session: str,
+                          *, tabs: dict) -> str | None:
+    """Why this call is not to run yet, or None: the looks after earlier calls are made apart from the tab, and a
+    call that takes something out, or reads a file one of them may list, waits for them (after_settle)."""
+    if not after_queue.any_waiting():
+        return None
+    sends = functools.cache(lambda: takes_out(tool, args, cwd, tabs))
+
+    def places() -> list[Path]:
+        if tool in READS:
+            found = read_places(tool, args, cwd, areas)
+        else:
+            found = named_to_read(args.get("command", ""), cwd) if tool == "Bash" else []
+        written = args.get("file_path") or args.get("notebook_path")
+        return [real(place, cwd) for place in (*found, *([written] if written else []), *([cwd] if sends() else []))]
+
+    return after_settle.before(session, takes_out=sends, places=places, marks=marks)
+
+
 def left_file_refusal(tool: str, args: dict, cwd: str, places: list[Path], marks: set[str],
                       session: str) -> str | None:
     """Why a call that names a file may not read it, or None: the record of files left where they do not belong
@@ -9641,6 +9683,9 @@ def main() -> int:
     state = load_state(session) if areas or mending else {"areas": [], "tabs": {}}
     read_marks = set(state["areas"])
     marks = children.registry.held_marks(child, read_marks)
+    if keeps and (why := earlier_looks_refusal(tool, args, cwd, areas, marks, session, tabs=state.get("tabs", {}))):
+        deny(why)
+        return 0
     # A send whose folder is only known as the command runs cannot be held to that folder's hooks
     # or areas: the agent writes the folder out.
     if tool == "Bash" and (unread := send_places(args.get("command", ""), cwd)[1]):

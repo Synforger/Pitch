@@ -44,6 +44,10 @@ HOOK_TIMEOUT_S = 60
 #: The hook that looks after a call, as every settings file names it, and the events it is registered for.
 AFTER_HOOK = ".git-hooks/agent-hooks/claude-code/handed.py"
 AFTER_EVENTS = ("PostToolUse", "PostToolUseFailure")
+#: The event a conversation stops with, at which the same hook tells what was found apart from the calls.
+STOP_EVENT = "Stop"
+#: How long the probe of that event waits for a worker to look, and how long the worker it starts stays after.
+PROBE_LOOK = {"GUARD_LOOK_WAIT_S": "30", "GUARD_LOOK_IDLE_S": "1"}
 #: The made-up boundary of the after-call probe, and the one word of its list.
 PROBE_AREA = "probe"
 PROBE_WORD = "zz-guard-alive-probe"
@@ -170,6 +174,8 @@ def probe_after(command: str, event_name: str, environment: dict[str, str], fold
     """Ask one after-call command about a call with this machine's settings and about one in a made-up setup.
     None when it looks in both, else what it did."""
     apart = {name: value for name, value in environment.items() if name != "GUARD_WORK_FOLDER"}
+    # asked for its answer in the same run, the hook makes the call's looks itself (probe_stop asks the workers)
+    apart["GUARD_LOOK_IN_FRONT"] = "1"
     tell = writes_are_told(apart)
     with tempfile.TemporaryDirectory(dir=folder) as made:
         here = Path(made).resolve()
@@ -186,6 +192,32 @@ def probe_after(command: str, event_name: str, environment: dict[str, str], fold
         if fault or notice in told:
             return fault
         return f"the after-call hook did not tell of the probe's file: {' '.join(told.split())[:SHOWN] or 'it said nothing'}"
+
+
+def probe_stop(command: str, environment: dict[str, str], folder: str) -> str | None:
+    """Ask one command about a finished call in a made-up setup, which leaves its looks to a worker, and then as the
+    conversation stops. None when it then tells of the file, else what it did."""
+    apart = {name: value for name, value in environment.items()
+             if name not in ("GUARD_WORK_FOLDER", "GUARD_LOOK_IN_FRONT")}
+    tell = writes_are_told(apart)
+    with tempfile.TemporaryDirectory(dir=folder, ignore_cleanup_errors=True) as made:
+        variables, file = lay_out_probe(Path(made).resolve() / "made", tell)
+        setup = {**apart, **variables, **PROBE_LOOK}
+        fault, told = after_call(command, "PostToolUse", setup, str(file.parent))
+        if fault:
+            return fault
+        event = {"session_id": PROBE_SESSION, "hook_event_name": STOP_EVENT, "transcript_path": None,
+                 "cwd": str(file.parent), "stop_hook_active": False}
+        if (said := run_hook(command, event, setup, str(file.parent))) is None:
+            return f"the hook did not answer as a conversation stops in {HOOK_TIMEOUT_S} s"
+        try:
+            told += "\n" + str(json.loads(said.stdout)["reason"])
+        except (ValueError, KeyError, TypeError):
+            pass
+        if (f"[names] {file}" if tell else f"not sent to file:{file}") in told:
+            return None
+        return (f"a look left to a worker was not told as the conversation stops: "
+                f"{' '.join(said.stdout.split())[:SHOWN] or 'it said nothing'}")
 
 
 def after_faults(commands: dict[str, list[str]], environment: dict[str, str], folder: str) -> list[str]:
@@ -220,11 +252,15 @@ def hook_faults(path: Path, folder: str, switched_off: bool) -> list[str]:
         environment = probe_environment(settings)
         entry = hook_commands(settings, "PreToolUse", guard_registration.ENTRY_HOOK)
         after = {event_name: hook_commands(settings, event_name, AFTER_HOOK) for event_name in AFTER_EVENTS}
+        stop = hook_commands(settings, STOP_EVENT, AFTER_HOOK)
     except (OSError, ValueError, AttributeError, TypeError):
         return [f"hook line: {path} cannot be read"]
     if settings.get("disableAllHooks"):
         return [f"hook line: {path} sets disableAllHooks"]
     faults = [*entry_faults(entry, environment, folder, switched_off), *after_faults(after, environment, folder)]
+    # a command already cut at a call is not asked again; none registered for Stop is doctor's to tell
+    if stop and not faults and (fault := probe_stop(stop[0], environment, folder)):
+        faults.append(fault)
     return [f"hook line: {path}: {fault}" for fault in faults]
 
 

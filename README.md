@@ -3236,7 +3236,7 @@ value the line does not show, and its files are told after the next call; where 
 tree is small, the look is made at every call. A word that only looks like such a folder
 (`grep handout`) asks for a look too, so the looks calls ask for stand apart by 20 times
 what the last one took. The walk after a call ends after 3 seconds whatever the lines
-say. A note beside the call's result names the folders it left, and the next call looks
+say. A note names the folders it left, once to a session, and a later call looks
 at them first, from the time they were left out (`unwalked_folders.py`).
 
 **`copies`** holds the file to the private documents and the identifier shapes
@@ -3371,6 +3371,29 @@ A call that may go on after it returns (a command the tool runs in the backgroun
 `setsid`, a Monitor watch) leaves those places with its session, the newest 64, and every later look reads them
 too, so that what is written after the call ended is told.
 
+**Made apart from the call.** The call does not wait for this look, nor for the look at the files left for the
+operator. As it returns, what cannot be told later is kept on a sheet (the places, what stood there, when the call
+ran, what the session had read, the variables the guard reads; never what the call printed, nor its command),
+readable by its owner alone under `<marks folder>/behind/`, and removed once looked at. A worker apart from the tab
+(`after_worker.py`; two at most on a machine, at a low priority, gone ten seconds after the last sheet) makes the
+look, one look of a session at a time, with longer limits than a look a call waits for. What it finds is kept until a
+conversation is told it (`after_found.py`):
+
+- after the next call of the conversation
+- as the conversation stops (the `Stop` hook waits 4 s at most for the looks still to be made, and holds it once
+  where there is something to act on)
+- after the conversation was replaced, to the next one of the same tab
+- told to none for an hour, to a conversation that works in the same work folder, with the tab that left it named
+  and without the lines that show a word
+
+A call that takes something out (a send, a commit, a push, `hand-over.sh`) waits for the session's looks first, 4 s at
+most, and then makes the ones left itself; where there is something to act on, it is stopped once and told it. So is
+a send, or a read of a file, where another session's look not yet made stands there and read an area the caller has
+not: that look may list the file. A file changed after its call ended, by no call of the session, and not made during
+the call, is left to the look of whoever changed it. A sheet whose looker died is looked at again, and after the
+second time the session is told it was not looked at. Where no sheet can be kept or no worker started, and with
+`GUARD_LOOK_IN_FRONT` set (which only makes the call wait), the call makes the look itself.
+
 What each changed file is held to:
 
 | Kind | Told when |
@@ -3394,10 +3417,10 @@ here: only one that began after the call being looked at is taken to be still ru
 The session is told once of each content of a file, in one notice, a line a file: a tag for each kind at
 its head (`[place]`, `[names]`, `[copies]`, `[secret]`), the path and the lines, never the word, the text,
 the value or an area's name. A look
-that runs out of time says so, and the next call looks at the files it left.
+that runs out of time says nothing of it: the next look of the session takes up the files it left.
 The files are taken in groups of 2 MiB, each looked at to its end before the next, so what a look finished does not come
 back and a pile is worked off over the next calls. A file larger than that is begun only with three quarters of the look's
-time left; one not finished then is told as too large, and is looked at again only once it changes.
+time left; one not finished then is told once as too large, and is looked at again only once it changes.
 The top folders of the machine (`/Library`, `/usr`), where a call names several at once, as a `/*` in the text of the
 code it runs does, are looked at last, for the time of the broad folders (`GUARD_HAND_BROAD_LIMIT_S`), and told as one.
 
@@ -3961,7 +3984,9 @@ with a marks folder thrown away afterwards. With the machine's settings the chec
 must run to its end and say of nothing that it could not look. With a made-up
 setup (a boundary, a list of one word, a file holding it, `hand-writes.txt` as the
 machine has it) it must tell of that file, since a check that catches its own
-errors ends well all the same. It also tells the
+errors ends well all the same. Where the command is registered as a conversation stops too, it is
+handed a finished call that leaves its look to a worker and then that `Stop` event, and must tell of the file
+then. It also tells the
 operator's switch (`agent-off`), a deployed clone whose guard code is not what
 `origin/develop` holds (as last fetched; a clone that is only behind, with no
 change of its own in the guard, is what each merge makes until the clone's

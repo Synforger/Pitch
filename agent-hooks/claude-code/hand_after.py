@@ -3,7 +3,9 @@ writes run (`hand-writes.txt` says `tell`; with `stop`, or no file, this does no
 looks as before).
 
 area-guard.py calls `expect` before a call with the places it lets the call write; handed.py calls
-`reasons` after every call. The look does not rest on the reading of the command: besides those places
+`note` as every call returns, which keeps what cannot be told later and looks at nothing, and `look` with what it
+kept, mostly from a worker apart from the tab (after_worker.py). A look made later leaves to other looks a file
+changed after its call that no call of this session changed or made. The look does not rest on the reading of the command: besides those places
 it reads the repository the command stands in (and one it `cd`s to) and the session's work folder. A call
 that may go on after it returns (run in the background, `&`, `nohup`, `setsid`, a watch) leaves its places with
 the session, and every later look reads them too.
@@ -148,14 +150,35 @@ def expect(session: str, tool_use_id: str | None, places: Iterable[tuple[str | o
                                   "there": standing, "unlisted": unlisted}))
 
 
-def reasons(event: dict, session: str) -> tuple[list[str], list[str]]:
-    """(what the agent has to act on, notes) about what this call left on the machine: a paragraph for the
-    files to remove and one for the files to put back, and one note."""
+def note(event: dict, session: str) -> dict | None:
+    """What a look at this call needs that is only there as it returns, kept as words and numbers: the places,
+    what stood there before, when the call ran. None where no look is called for. Nothing is walked or judged."""
+    return _Look(event, session).note()
+
+
+def look(noted: dict, event: dict, session: str, marks: Iterable[str]) -> tuple[list[str], list[str]]:
+    """(what the agent has to act on, notes) about what a call left on the machine: a paragraph for the files to
+    remove and one for the files to put back, and one note. `noted` is what `note` kept of the call, `marks` what
+    the session had read as it returned."""
     try:
-        return _Look(event, session).run()
+        return _Look(event, session).look(noted, set(marks))
     except Exception as error:  # noqa: BLE001 -- a look that fails says so and leaves the hook's other checks to run
-        return [f"hand-after: the files this call changed could not be looked at ({type(error).__name__}: {error}), "
-                f"so they are not known to be clean"], []
+        return [failed(error)], []
+
+
+def failed(error: Exception) -> str:
+    return (f"hand-after: the files this call changed could not be looked at ({type(error).__name__}: {error}), "
+            f"so they are not known to be clean")
+
+
+#: area-guard.py as loaded ahead of the looks (`preload`), by a process that makes many.
+_loaded: ModuleType | None = None
+
+
+def preload() -> None:
+    """Load what every look takes of area-guard.py, for the processes forked from this one."""
+    global _loaded
+    _loaded = _guard()
 
 
 def _expected_file(session: str, call: str | None) -> Path:
@@ -164,6 +187,8 @@ def _expected_file(session: str, call: str | None) -> Path:
 
 def _guard() -> ModuleType:
     """area-guard.py, for its judgement of where a session may write and its reading of the areas."""
+    if _loaded is not None:
+        return _loaded
     spec = importlib.util.spec_from_file_location("area_guard", HERE / "area-guard.py")
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
@@ -325,6 +350,8 @@ class _Look:
         self.all_over: set[Path] = set()
         # when the call began, where an `expect` record says it
         self.expected_at: float | None = None
+        # the folders read whatever the command said, where `note` kept them
+        self.broad: list[tuple[Path, bool]] | None = None
         # the files that were there before the call, in lower case (a file system without case), and the folders
         # whose files could not be listed then, each of which counts as there
         self.was_there: set[str] = set()
@@ -335,20 +362,36 @@ class _Look:
         # (place, whether the guard handed it over) of the session's calls that may still be running
         self.running_on: list[tuple[Path, bool]] = []
 
-    def run(self) -> tuple[list[str], list[str]]:
+    def note(self) -> dict | None:
+        """What `look` takes of this call (see `note`)."""
         places, marks = self._taken()
         call_records.record(self.event, self.session, marked=True)
         if self.event.get("tool_name") in NO_WRITE_TOOLS and not places:
-            return [], []
-        self.since = call_changes.call_began(self.event, self.session, check=LOOK)
+            return None
+        since = call_changes.call_began(self.event, self.session, check=LOOK)
         self._keep_seen([place for place, _, handed in places if handed])
-        self.running_on = _running_on(self.session, self._goes_on(places))
+        running_on = _running_on(self.session, self._goes_on(places))
+        return {"places": [[str(place), deep, handed] for place, deep, handed in places], "marks": sorted(marks),
+                "there": sorted(self.was_there), "unlisted": [str(path) for path in self.unlisted],
+                "absent": sorted(self.absent), "since": since, "until": time.time(),
+                "began": self.expected_at if self.expected_at is not None else call_changes.call_started(self.event),
+                "broad": [[str(folder), work] for folder, work in self._broad()],
+                "running_on": [[str(place), handed] for place, handed in running_on]}
+
+    def look(self, noted: dict, session_marks: set[str]) -> tuple[list[str], list[str]]:
+        """Gather the changed files, judge them, tell."""
+        places = [(Path(place), deep, handed) for place, deep, handed in noted["places"]]
+        self.since, self.until, self.began = noted["since"], noted["until"], noted["began"]
+        self.was_there, self.absent = set(noted["there"]), set(noted["absent"])
+        self.unlisted = [Path(path) for path in noted["unlisted"]]
+        self.broad = [(Path(folder), work) for folder, work in noted["broad"]]
+        self.running_on = [(Path(place), handed) for place, handed in noted["running_on"]]
         self._gather(places)
         if not self.found and not self.cut_folders:
             return [], []
         guard = _guard()
         areas = guard.load_areas()
-        judge = _Judge(guard, areas, self._marks(guard, areas, marks), self.session)
+        judge = _Judge(guard, areas, self._marks(guard, areas, set(noted["marks"]) | session_marks), self.session)
         files = self._kept(judge)
         for path in files:
             # where it cannot be told who changed it, its digest alone keeps it from being anyone's own
@@ -357,7 +400,7 @@ class _Look:
         findings, left = judge.findings(files, time.monotonic() + area_after.CHECK_LIMIT_S)
         area_marks.keep_unlooked(self.session, CARRIED, [(path, self.found[path].changed_ns) for path in files
                                                          if path in left])
-        return self._told(judge, findings, left), self._notes(judge, files, left)
+        return self._told(judge, findings, left), self._notes(judge)
 
     def _taken(self) -> tuple[list[tuple[Path, bool, bool]], set[str]]:
         """(the places to look at, the marks `expect` kept for this call). A place is (path, all below it,
@@ -456,6 +499,8 @@ class _Look:
 
     def _broad(self) -> list[tuple[Path, bool]]:
         """The folders read whatever the command said (`_broad_folders`)."""
+        if self.broad is not None:
+            return self.broad
         return _broad_folders(self.event.get("cwd"), (self.event.get("tool_input") or {}).get("command"))
 
     def _changed(self, stat: os.stat_result) -> bool:
@@ -517,9 +562,10 @@ class _Look:
                 moved_at = moved_folders[folder]
             self._add(path, moved_at=moved_at, of_git=True)
 
-    def _marks(self, guard: ModuleType, areas: list, expected: set[str]) -> set[str]:
-        """What the session has read inside: what the guard handed over, keeps for it, and its parent's."""
-        marks = expected | set(guard.load_state(self.session)["areas"])
+    def _marks(self, guard: ModuleType, areas: list, kept: set[str]) -> set[str]:
+        """What the session had read inside as the call returned: what the guard handed over and kept for it
+        (`kept`), and its parent's."""
+        marks = set(guard.under_names_now(sorted(kept)))
         if areas:
             child = guard.children.registry.registration_of(os.environ.get("PWA_SID"))
             marks = set(guard.children.registry.held_marks(child, marks))
@@ -535,8 +581,8 @@ class _Look:
         during_other = {}
         kept = []
         # read back to the oldest moment asked: a file an earlier look left changed before this window
-        began = self.expected_at if self.expected_at is not None else call_changes.call_started(self.event)
-        self.calls = _Calls(self.session, min((held.moment for held in self.found.values()), default=self.since), began)
+        self.calls = _Calls(self.session, min((held.moment for held in self.found.values()), default=self.since),
+                            self.began)
         # what the guard itself keeps is no session's writing
         kept_by_guard = [resolved(guard_places.marks_folder()), resolved(guard_places.word_tables_folder())]
         for path, found in self.found.items():
@@ -548,6 +594,9 @@ class _Look:
             boundary = judge.boundary_of(path)
             own = self.calls.in_own(found.moment)
             ran = self.calls.ran(found.moment)
+            # changed after the call looked at, by no call of this session: the look of whoever did takes it up
+            if found.moment > self.until and not (found.handed or found.carried or own or self._made_then(path)):
+                continue
             if not found.handed:
                 other = self.calls.in_other(path, found.moment, boundary)
                 if other and not own:
@@ -604,6 +653,11 @@ class _Look:
             told[-1] += LISTED_FOOT
         return told
 
+    def _made_then(self, path: Path) -> bool:
+        """Whether the file was created during the call looked at."""
+        born = left_outside.born(path)
+        return born is not None and self.since <= born <= self.until
+
     def _born_here(self, judge: _Judge, path: Path) -> float | None:
         """When the file was created, where that lies in a call of this session and in no call of another at
         that place; else None."""
@@ -612,19 +666,15 @@ class _Look:
             return None
         return when
 
-    def _notes(self, judge: _Judge, files: list[Path], left: set[Path]) -> list[str]:
-        """What was not looked at: the files a look ran out of time for (the next call looks at them), and
-        the folders too large to walk, each told once."""
+    def _notes(self, judge: _Judge) -> list[str]:
+        """What no look will look at, each told once: a file too large for a look's time, a folder a walk was cut
+        off in, a check that could not run. The files a look ran out of time for are not told: the next look of
+        the session takes them up."""
         parts = []
-        if own := [path for path in files if path in left and not self.found[path].carried]:
-            folders = list(dict.fromkeys(str(path.parent) for path in own))
-            parts.append(f"{len(files) - len(left)} of {len(files)} changed files were looked at in full; the rest "
-                         f"is looked at after the next call. Not yet looked at in:"
-                         + "".join(f"\n  {folder}" for folder in folders[:area_after.SHOWN_FILES]))
-        if judge.too_large:
+        if large := [path for path in sorted(judge.too_large)
+                     if _new_to_tell(self.session, path, {"too-large"}, keep=True)]:
             parts.append("too large to look at in the time of one look, so not known to be clean, and not looked at "
-                         "again until it changes:"
-                         + "".join(f"\n  {path}" for path in sorted(judge.too_large)[:area_after.SHOWN_FILES]))
+                         "again until it changes:" + "".join(f"\n  {path}" for path in large[:area_after.SHOWN_FILES]))
         for folder in dict.fromkeys(Path("/") if folder in self.all_over else folder for folder in self.cut_folders):
             key = area_marks.AreaMark(CARRIED, str(folder), "", [(folder, True)], ())
             if not area_marks.cut_off_told(self.session, key):

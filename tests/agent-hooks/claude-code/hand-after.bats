@@ -616,13 +616,12 @@ another() {
     [ "${output}" = true ]
 }
 
-@test "hand-after: a look cut off is said, and the next call looks at what was left" {
+@test "hand-after: what a look cut off left is looked at after the next call, and nothing is said of it till then" {
     began
     printf 'signed %s\n' "${SENTINEL}" > "${ORG}/team/a.txt"
     expects toolu_1 "[[\"${ORG}/team/a.txt\", false]]" "company"
     GUARD_AREA_CHECK_LIMIT_S=0 after
-    noted
-    [[ "${output}" == *"looked at after the next call"* ]]
+    passed
     began
     after toolu_2
     reported
