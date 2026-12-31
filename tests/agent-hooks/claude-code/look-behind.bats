@@ -353,7 +353,101 @@ left_text() {
         [[ "${output}" != *"still being looked at"* ]] || { echo "held: ${command}"; return 1; }
     done
     for command in "git add a.md && git commit -qm x" "git commit -qm x && git push" \
-        "git commit -qm x; tabs send AP other.md"; do
+        "git commit -qm x; tabs send AP a.md"; do
+        GUARD_LOOK_WAIT_S=0 GUARD_LOOK_BEFORE_S=0.01 about_to "${command}" "${PUBLIC}"
+        denied "still being looked at" || { echo "went: ${command} -> ${output}"; return 1; }
+    done
+}
+
+@test "look-behind: a commit or a send that carries no file of twenty waiting looks waits for none of them" {
+    printf 'a note\n' > "${PUBLIC}/clean.md"
+    sleep 1.1
+    hold s1
+    local number command written first
+    began
+    printf 'text\n' > "${OUT}/u.md"
+    expects toolu_1 "[[\"${OUT}/u.md\", false]]" ""
+    after toolu_1
+    first="$(sheets)"
+    # nineteen more of the same sheet: making each by its own call takes longer than a test is given
+    for number in $(seq 19); do cp -p "${first}" "${first}-${number}"; done
+    written="$(printf "cat > r.md <<'END'\nall done for \$HOME\nEND\ntabs report done r.md")"
+    local waiting
+    waiting="$(sheets | wc -l)"
+    [ "${waiting}" -ge 19 ]
+    for command in "git commit -qm x" "tabs deck log 5 --what 'all done'" "tabs deck done 5" \
+        "tabs deck set 5 --conclusion @clean.md" "tabs send AP clean.md" "tabs new child clean.md" \
+        "cd ${PUBLIC} && tabs report done clean.md 2>&1 | tail -1" "${written}"; do
+        GUARD_LOOK_WAIT_S=0 GUARD_LOOK_BEFORE_S=0.01 about_to "${command}" "${PUBLIC}"
+        [[ "${output}" != *"still being looked at"* ]] || { echo "held: ${command}"; return 1; }
+    done
+    # none of them was made here: what the calls passed by still waits
+    [ "$(sheets | wc -l)" -ge "${waiting}" ]
+}
+
+@test "look-behind: ... and a send waits where it carries a file a look may list, or its words may not tell which" {
+    read_in "${ACME}/received/notes.md"
+    printf 'note\n' > "${PUBLIC}/other.md"
+    printf 'note\n' > "${PUBLIC}/r.md"
+    mkdir "${PUBLIC}/sub"
+    sleep 1.1
+    hold s1
+    left_text a.md
+    left_text "my notes.md"
+    local command
+    for command in "tabs send AP a.md" "tabs report done a.md" "tabs new child a.md" \
+        "tabs deck set 5 --conclusion @a.md" "tabs deck log 5 --what '@my notes.md'" \
+        'tabs deck log 5 --what "$(cat a.md)"'; do
+        GUARD_LOOK_WAIT_S=0 GUARD_LOOK_BEFORE_S=0.01 about_to "${command}" "${PUBLIC}"
+        denied "still being looked at" || { echo "went: ${command} -> ${output}"; return 1; }
+    done
+}
+
+@test "look-behind: ... and where the shell fills a name in, or what is named is not the file sent" {
+    read_in "${ACME}/received/notes.md"
+    printf 'note\n' > "${PUBLIC}/other.md"
+    mkdir "${PUBLIC}/sub"
+    sleep 1.1
+    hold s1
+    left_text a.md
+    local command
+    for command in 'tabs send AP "$F"' 'D=.; tabs send AP $D/a.md' \
+        "tabs send AP *.md" "tabs send AP {a,other}.md" "tabs send AP ~+/a.md" "tabs send AP 'hello'" \
+        "tabs report done absent.md" "tabs send AP sub" "grep -r note . | tabs deck log 5 --what -" \
+        "tabs ask AP other.md" "tabs deck done 5 && git push"; do
+        GUARD_LOOK_WAIT_S=0 GUARD_LOOK_BEFORE_S=0.01 about_to "${command}" "${PUBLIC}"
+        denied "still being looked at" || { echo "went: ${command} -> ${output}"; return 1; }
+    done
+}
+
+@test "look-behind: ... and where a command of the line may write what no word names, or a file has another spelling" {
+    read_in "${ACME}/received/notes.md"
+    printf 'note\n' > "${PUBLIC}/r.md"
+    sleep 1.1
+    hold s1
+    left_text a.md
+    local command
+    for command in "python3 make.py; tabs send AP r.md" "make r.md && tabs report done r.md" \
+        "bash -c 'tabs send AP \$F'" "git diff > r.md && tabs send AP r.md" \
+        "git diff | tabs deck log 5 --what @/dev/stdin" "tabs --agent-dir . send AP a.md" "tabs send AP A.md"; do
+        GUARD_LOOK_WAIT_S=0 GUARD_LOOK_BEFORE_S=0.01 about_to "${command}" "${PUBLIC}"
+        denied "still being looked at" || { echo "went: ${command} -> ${output}"; return 1; }
+    done
+}
+
+@test "look-behind: ... and where a command that reads by its name is told to write or to run something" {
+    read_in "${ACME}/received/notes.md"
+    printf 'note\n' > "${PUBLIC}/r.md"
+    printf 'note\n' > "${PUBLIC}/other.md"
+    printf '#!/bin/sh\ncp a.md r.md\n' > "${PUBLIC}/make.sh"
+    sleep 1.1
+    hold s1
+    left_text a.md
+    local command
+    for command in "git diff --output=r.md; tabs send AP r.md" "git diff --output r.md && tabs report done r.md" \
+        "git log -p --output=r.md; tabs send AP r.md" "git show --output=r.md; tabs send AP r.md" \
+        "git diff --ext-diff; tabs send AP r.md" "rg --pre ./make.sh x other.md; tabs send AP r.md" \
+        "rg --pre=./make.sh x other.md && tabs deck done 5 --evidence @r.md"; do
         GUARD_LOOK_WAIT_S=0 GUARD_LOOK_BEFORE_S=0.01 about_to "${command}" "${PUBLIC}"
         denied "still being looked at" || { echo "went: ${command} -> ${output}"; return 1; }
     done
@@ -394,6 +488,41 @@ left_text() {
     looked
     next_call toolu_2
     passed
+}
+
+# The look is held until the other removals are done, one of them in the folder of the call's own: what the call
+# took away is what was gone as it returned, a plain file and a clean file of a repository alike.
+@test "look-behind: a file the call removed is told by a later look, one removed after the call is not" {
+    export GUARD_HAND_NAMED_LIMIT_S=10
+    printf 'b\n' > "${BOLT}/n.md"
+    printf 'keep\n' > "${ACME}/g.txt"
+    printf 'keep\n' > "${ACME}/h.txt"
+    git init -q "${ACME}/repo"
+    mkdir -p "${ACME}/repo/one"
+    printf 'keep\n' > "${ACME}/repo/one/kept.txt"
+    printf 'keep\n' > "${ACME}/repo/one/later.txt"
+    git -C "${ACME}/repo" add .
+    git -C "${ACME}/repo" -c user.name=t -c user.email=t@example.invalid -c core.hooksPath=/dev/null commit -qm one
+    read_in "${BOLT}/n.md"
+    # no folder above the repository is spelled for a walk: the clean file is in no list made before the call
+    command="G=\$(echo ${ACME}/g.txt); P=\$(echo ${ACME}/repo/one/kept.txt); rm \"\$G\" \"\$P\""
+    hold s1
+    began
+    about_to "${command}"
+    passed
+    (cd "${OUT}" && bash -c "${command}" < /dev/null)
+    after toolu_about Bash "${OUT}" "${command}"
+    passed
+    sleep 0.5
+    rm "${ACME}/h.txt" "${ACME}/repo/one/later.txt"
+    release
+    looked
+    next_call toolu_2
+    reported
+    [[ "${output}" == *"[removed] ${ACME}/g.txt"* ]]
+    [[ "${output}" == *"[removed] ${ACME}/repo/one/kept.txt"* ]]
+    [[ "${output}" != *"${ACME}/h.txt"* ]]
+    [[ "${output}" != *"later.txt"* ]]
 }
 
 @test "look-behind: twenty calls in a row are all looked at, by two workers at most, and no sheet stays" {
@@ -467,6 +596,35 @@ assert q.read(q.JOBS / name)["hand"]["there"]' "${GUARD_ROOT}/agent-hooks/claude
     GUARD_LOOK_WAIT_S=0.3 about_to "tabs send AP 'hello'"
     denied "looked at before this call takes anything out"
     [[ "${output}" == *"a.txt"* ]]
+}
+
+@test "look-behind: a sheet put back while the folders of the sheets are read is still seen to wait" {
+    hold s1
+    worded toolu_1
+    run python3 -c 'import pathlib, sys; sys.path.insert(0, sys.argv[1]); import after_queue as q
+[name] = q.names(q.JOBS)
+sheet = q.read(q.JOBS / name)
+assert q.claim(name) is not None
+listed = q.names
+def put_back_after_the_first_listing(folder):
+    found = listed(folder)
+    if folder == q.JOBS and (q.TAKEN / name).exists():
+        q.put_again(name, sheet)
+    return found
+q.names = put_back_after_the_first_listing
+assert name in [each for each, _ in q.waiting_sheets()], "waiting_sheets lost it"
+q.names = listed
+assert q.claim(name) is not None
+asked = pathlib.Path.exists
+def put_back_after_the_first_question(path):
+    found = asked(path)
+    if path == q.JOBS / name and not found:
+        pathlib.Path.exists = asked
+        q.put_again(name, sheet)
+    return found
+pathlib.Path.exists = put_back_after_the_first_question
+assert q.is_waiting(name), "is_waiting lost it"' "${GUARD_ROOT}/agent-hooks/claude-code"
+    [ "${status}" -eq 0 ] || { echo "${output}"; return 1; }
 }
 
 @test "look-behind: a sheet two lookers died with is told to its session as not looked at" {

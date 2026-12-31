@@ -1035,6 +1035,7 @@ the current folder's remote — never the folder the command was typed in:
 | private, cloned on this machine | where that clone lives |
 | private with no local clone, visibility unknown, or not determinable (a gist, `gh repo create`) | outside every area (fail-closed) |
 | not on GitHub (a local path, another host) | where the sending repository lives |
+| on GitHub or not, or which repository, cannot be told (ssh does not say what a host is, a GitHub path of more than one repository) | outside every area (fail-closed), unless it is a root `areas.txt` declares on another machine |
 
 One creation is read by its owner instead: `area-guard.py` reads a private repository being created
 (`gh repo create <owner>/<name> --private`, or `gh api -X POST orgs/<owner>/repos`, read as `gh-shim/_internal/created_repository.py`
@@ -1283,7 +1284,11 @@ step earlier, before each tool call, from the same `areas.txt`:
   place back (`cd /b && grep -r x .` walks `/b`). A `for` over words written out (16 at most) is walked once a
   word, so `cd $S/$d` in its body goes where each word says, unless the body names the variable in any way but
   `$d` / `${d}` (`read d`, `((d++))`), runs code the words do not show (`eval`, a function the line defines) or
-  leaves a round early (`opened_loops.py`). A folder that
+  leaves a round early (`opened_loops.py`). What a command names to read, and what
+  it walks, is judged with the values the line holds written out too (`d=a; cat "$d/../x"`, the name `read` takes
+  from an `echo`, an element of an array, what `xargs` takes from an `echo`). A value set ahead of `.`, `source`
+  or `eval` is still that value after it: what they set is not read. A path that Python code composes
+  (`Path(d) / ".."`) is read only where the code walks it. A folder that
   `grep --exclude-dir` keeps out of the walk is not read, and the word `--exclude-dir`,
   `--exclude` or `--include` takes is no folder or pattern of the call, in a word of its own
   as after `=`.
@@ -1837,9 +1842,15 @@ step earlier, before each tool call, from the same `areas.txt`:
   `launchctl asuser`). Taking away, moving away or opening up (`rm`, `trash`, `mv`, `chmod`) a file that
   keeps one, or a folder that holds one, is refused too. A shell function the command defines is read
   where it is defined, and its body once more behind each call of it with the call's words in place
-  (`$1`, `$@`, `$*`, a loop over them), whatever the function is called. The `cd` and the variables of a
-  `{ }` function hold for what follows the call, as in the shell; those of a `( )` function and of a body that
-  declares variables of its own (`local`) do not. A program held in a variable the line set to an interpreter or a
+  (`$1`, `$@`, `$*`, a loop over them), whatever the function is called. The `cd` of a `{ }` function holds
+  for what follows the call, as in the shell, but for a body that declares variables of its own (`local`). The
+  variables a called `{ }` function sets hold for what follows too, with or without words handed to it, and so do
+  those a `{ }` group sets (not one in a pipe or in the background; behind `&&` or `||` the old and the new value
+  are both judged). A definition alone sets nothing, and a `( )` function or group keeps what it sets. What a
+  body declares its own (`local`, `declare`, `typeset`)
+  holds inside the body, also where the body is read at its definition, and the outer value holds after it; where
+  the declaration may not run (behind `&&` or `||`, inside an `if` or a loop), the name is judged with both values.
+  A program held in a variable the line set to an interpreter or a
   shell (`PY=python3; $PY x.py`, `PY=$(which python3)`) is read as that program. A shell script run from a file is
   read with its own path (`$0`, `${BASH_SOURCE[0]}`, `$(dirname ...)`) and the words it was handed
   (`$1`) written out, so what it runs by them is read as the same call typed; a parameter no word was handed
@@ -1851,7 +1862,11 @@ step earlier, before each tool call, from the same `areas.txt`:
   takes (`cd "$(dirname "$0")"`, `. "$(dirname "$0")/lib.sh"`). With its own path anywhere else (in a substitution, a
   heredoc's body, a trap, an argument of another command) it is read as it stands as well, since a relative `$0` read
   from another folder names another file. So it is where a parameter it names was handed words, and where it is sourced
-  or fed on standard input and names its own path.
+  or fed on standard input and names its own path. The words a file of code is handed, and its path, are read with the
+  values the line holds written out, each as the same word typed: a variable set to a literal, the variable of a `for`
+  over words written out (16 followed), an array set to such words, what `read` takes from an `echo`, a `printf`, a
+  here-string or a heredoc, and what `xargs` takes from an `echo` or a `printf`. A value known only as the command
+  runs (`$(…)`, what `find` pipes on) is not filled.
   Not filled: a function a script file or a sourced file defines, and the calls past the 200th body of one
   command. What the operator types is not judged: the hook sees an agent's calls only.
 - An unquoted `$( … )`, backtick or process substitution stands among its command's words: what
@@ -3315,7 +3330,9 @@ session read (`scanners/destinations/send-scan.py`, which any other entry point 
   ```
 
   The first `repo:` line that fits the repository decides, the machine's lines
-  before an area's own. Two checks hold it: area-guard.py, which reads the
+  before an area's own. Where some line says `order` and the repository a push
+  goes to cannot be told, the push is held as if its line said so; a place known
+  not to be on GitHub (a folder, another host) is not. Two checks hold it: area-guard.py, which reads the
   command line before it runs (see below), and the pre-push hook, which sees what
   the command line did not show.
 
@@ -3545,6 +3562,12 @@ operator are walked after it as after any call. A folder that is no repository i
 read with all below it, but for home, what is above it, the root of the platform and the folders right below that
 root: everyone writes below those, so only the files right in them are read, besides the places the guard named.
 
+It also looks at the folders the command line spells a path of (as a script's argument, in the list of a loop,
+inside a string) that are another boundary's to the session as it was before the call: 4 at
+most, listed for 0.03 s before the call and walked for 0.03 s after it (`GUARD_HAND_NAMED_LIMIT_S`), a repository
+as git names it, git stopped at the same time. What could not be looked through in that time is said once. A file that stood there, or in the command's folder where that is such a place, and is gone after
+the call is told as removed; one the session left there itself is not.
+
 Before the call, `hand_after.expect` keeps the names of the files that stand where that look will read: in a
 repository those git does not call clean (untracked and added ones among them), in a folder that is no
 repository and in a repository nested in one, its files. A program that replaces a file by renaming another over
@@ -3583,8 +3606,14 @@ is a send, or a read of a file, where another session's look not yet made stands
 not: that look may list the file. A read waits only for a file changed since that look's call began, and a read of a
 folder waits 1 s and passes. Where 10 s are not enough the call is refused, to be run again.
 
-A call that takes something out only by committing waits for less: the looks that may list a file its words name, and
-none where they name no such file, as `pre-commit` waits for what the commit holds.
+A call that takes something out only by a commit or by `tabs` commands (`send`, `report`, `new`, the writing words of
+`deck`) waits for less, where its words tell every file it may carry: only the looks that may list one of those files,
+and none where it carries no file, as for a `tabs deck log` whose words are written on the line. A `tabs` line is told
+only where every command of it writes what its words tell: `tabs`, a program that only reads, `git add` and `git
+commit`, with a file written by a redirection only from `cat`, `echo`, `printf`, `head` or `tail` that no pipe feeds. A
+line that runs a program (`python3`, `make`, a script, `bash -c`), one the shell fills part of in (a variable, a
+substitution, a pattern), one that sends a file neither there nor written by it, or that names a folder, waits as any
+send does.
 
 A commit is not always to be told from the words of a call (`make`, a script that is run), so `pre-commit` waits,
 however the commit was started (`left_outside.py --before-commit`): for the looks, of any session that had read an
@@ -4442,8 +4471,12 @@ contract:
   file is unchanged since; a record that names no commit scans the files whole
   (`anon-audit-deep.sh --known FILE` / `--record-known FILE`).
   A run whose word scan did not read everything (a `perl` that failed, a tracked
-  file that could not be read) writes no record, `--next-known` or
-  `--record-known`: what it did not read stays to be read.
+  file that could not be read, a `git log`, `branch`, `tag` or `for-each-ref`
+  that failed) is not clean and writes no record, `--next-known` or
+  `--record-known`: what it did not read stays to be read. Nor does
+  `--record-known` write one, and it fails, when a GitHub source was not reached
+  (a `gh` that is not signed in, a call that failed); a machine with no `gh`
+  records what it can read.
   A finding stays reported, week after week, until the operator decides to
   accept it: one no one has looked at is not taken as seen. With
   `ACCEPT_REPORTED=1` in `weekly-audit.conf`, each weekly run instead writes the
@@ -4502,6 +4535,15 @@ contract:
   source counts against the run. Silence is not proof — an erroring API call
   used to collapse into empty output, which a scan reports as clean, leaving
   a whole organisation green forever. Pinned in `tests/scanners/words/scanners.bats`.
+- **The GitHub-side sources are asked for an `origin` that names a repository on
+  GitHub**: over https, `github.com` or `www.github.com`; over ssh, `github.com`,
+  a `github-<alias>`, or a host that `ssh -G <user>@<host>` resolves to `github.com` or
+  `ssh.github.com` (a dot that closes the host's name is dropped; one ssh cannot be asked about counts as GitHub, and so does an
+  alias it does not know where `core.sshCommand` or `GIT_SSH_COMMAND` is set, if its name has no dot or is
+  `github.com-<name>`). An `origin`
+  on any other host has none of them to read. This is wider than what lets a
+  repository's own hooks run, which takes no other ssh name than
+  `github-<alias>`.
 
 ### Outside the purpose — not watched
 

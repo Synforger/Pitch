@@ -304,13 +304,23 @@ goes() {
     told_of "${PUBLIC}/a.md" place
 }
 
-@test "hand writes watched: a local name that shadows an outer one writes where the look after it finds it" {
+@test "hand writes watched: a local name that shadows an outer one is stopped as the same place typed" {
     mkdir -p "${BOLT}/sub"
     git init -q "${BOLT}"
     read_in "${ACME}/received/notes.md"
-    goes "${BOLT}" "D=\"${OUT}\"; f() { local D=\"sub\"; echo '${PARAPHRASE}' > \"\$D/x\"; }; f"
-    reported
-    told_of "${BOLT}/sub/x" place
+    local command
+    # typed, by a value the line spells, and by one only the run tells, which counts as below the folder stood in
+    for command in "echo '${PARAPHRASE}' > sub/x" \
+                   "D=\"${OUT}\"; f() { local D=\"sub\"; echo '${PARAPHRASE}' > \"\$D/x\"; }; f" \
+                   "f() { local D=\"\$(echo sub)\"; echo '${PARAPHRASE}' > \"\$D/x\"; }; f" \
+                   "D=\"${OUT}\"; f() { local D=\"\$(echo sub)\"; echo '${PARAPHRASE}' > \"\$D/x\"; }; f"; do
+        run goes "${BOLT}" "${command}"
+        [[ "${output}" == *"stopped before the call"* ]] || { echo "not stopped: ${command}: ${output}"; return 1; }
+        [ ! -e "${BOLT}/sub/x" ]
+    done
+    # the same function where the session may write runs
+    goes "${OUT}" "mkdir -p sub; D=\"${BOLT}\"; f() { local D=\"sub\"; echo x > \"\$D/x\"; }; f"
+    [ -e "${OUT}/sub/x" ]
 }
 
 @test "hand writes watched: a destination a script builds from a variable stops nothing" {
