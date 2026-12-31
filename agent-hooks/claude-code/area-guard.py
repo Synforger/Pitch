@@ -3597,6 +3597,9 @@ def _names_read(command: str, cwd: str, depth: int, *, deployed_code: bool, dist
                 folder_orders.extend((root, here, MODE_BELOW) for root in search_runs_on(tool, args, modes))
             beside, commands_run = archive_beside(tool, args)
             written.extend((value, here) for value in [*output_options(tool, args), *downloaded(tool, args), *beside])
+            # what a `sed` or `awk` script writes by itself (`w x`, `print > "x"`)
+            written.extend((value, here) for value in (written_words.sed_written(args) if tool in ("sed", "gsed") else
+                           listed_names.awk_written(args) if tool in listed_names.AWKS else []))
             for handed_text in code_options.code_words(tool, args):
                 run(tool, handed_text.text, here)
             for command_line in commands_run:

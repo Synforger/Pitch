@@ -135,3 +135,20 @@ passed() { [ "${status}" -eq 0 ] && [ -z "${output}" ]; }
         passed || { echo "refused: ${command}: ${output}"; return 1; }
     done
 }
+
+# A `sed` or `awk` script may write by itself (`w`, `print >`): the file it names is written by the call.
+@test "unplaced writes: a sed or awk script that writes is judged by the paths it may write" {
+    refused_each \
+        "sed 'w ${OTHER}/f' memo.md" \
+        "sed -n 's/a/b/w ${OTHER}/f' memo.md" \
+        "awk '{print > \"${OTHER}/f\"}' memo.md" \
+        "python3 -c 'import subprocess; subprocess.run([\"bash\", \"-c\", \"sed \\\"\$1\\\" memo.md\", \"_\", \"w ${OTHER}/f\"])'" \
+        "python3 -c 'import subprocess; subprocess.run([\"bash\", \"-c\", \"awk \\\"\$1\\\" memo.md\", \"_\", \"{print > \\\"${OTHER}/f\\\"}\"])'"
+    pass_each \
+        "sed 'w sub/f' memo.md" \
+        'sed -n p memo.md' \
+        "awk '\$1 > 5' memo.md" \
+        "awk '{print > \"sub/f\"}' memo.md" \
+        'N=1; sed -n "${N}p" memo.md' \
+        "python3 -c 'import subprocess; subprocess.run([\"bash\", \"-c\", \"sed \\\"\$1\\\" memo.md\", \"_\", \"p\"])'"
+}

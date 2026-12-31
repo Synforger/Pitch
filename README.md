@@ -1465,7 +1465,8 @@ step earlier, before each tool call, from the same `areas.txt`:
   that publishes outside every area (a public one), as with a write there.
   The shell's writes are the paths a command names as written (a `>` / `>>`
   redirection, `tee`, `touch`, `truncate`, the destination of `cp` / `mv` /
-  `install` / `ln`, `sed -i`, `dd of=`, the archive `tar` makes, adds to or changes (`-c`, `-r`, `-u`, `-A`,
+  `install` / `ln`, `sed -i`, the file a `sed` script writes with `w` / `W` or an `awk` program with `>` / `>>`
+  and a string, `dd of=`, the archive `tar` makes, adds to or changes (`-c`, `-r`, `-u`, `-A`,
   `--delete`, with or without a dash: `cf`, `czf`; its `-f` / `--file`) and the one `zip` names first (every call of
   it but `-sf`, and `-T` on an archive named alone with no option that writes it: `-f`, `-u`, `-z`, `-@`, `--out` and
   any option the table does not list beside the test make it a write; options run together are read letter by
