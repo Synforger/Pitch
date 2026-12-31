@@ -275,6 +275,66 @@ SH
     [ ! -e "${COPIES}/${TODAY}" ]
 }
 
+@test "record copies: a folder that cannot be read is named, and its records stand as the day before had them" {
+    copy_records
+    as_of_yesterday
+    chmod 000 "${H}/.claude/projects/-work"
+    copy_records
+    chmod 700 "${H}/.claude/projects/-work"
+    [ "${status}" -eq 1 ] || { echo "${output}"; return 1; }
+    [[ "${output}" == *"0 removed"*"NOT all: 1 left out as unreadable: .claude/projects/-work/"* ]] \
+        || { echo "${output}"; return 1; }
+    cmp "${RECORD}" "${COPY}"
+    mv "${COPIES}/${TODAY}" "${COPIES}/2000-01-02"
+    copy_records
+    [ "${status}" -eq 0 ] || { echo "${output}"; return 1; }
+}
+
+@test "record copies: a record removed while its folder could not be read is counted once the folder is read" {
+    copy_records
+    as_of_yesterday
+    chmod 000 "${H}/.claude/projects/-work"
+    copy_records
+    mv "${COPIES}/${TODAY}" "${COPIES}/2000-01-02"
+    copy_records
+    mv "${COPIES}/${TODAY}" "${COPIES}/2000-01-03"
+    chmod 700 "${H}/.claude/projects/-work"
+    rm "${RECORD}"
+    copy_records
+    [ "${status}" -eq 1 ]
+    [[ "${output}" == *"gone since 2000-01-03: 1 removed"* ]] || { echo "${output}"; return 1; }
+}
+
+@test "record copies: a record that cannot be read keeps what the day before had of it" {
+    copy_records
+    as_of_yesterday
+    chmod 000 "${OTHER}"
+    copy_records
+    chmod 600 "${OTHER}"
+    cmp "${OTHER}" "${COPIES}/${TODAY}/.claude-work/projects/-other/${OTHER_ID}.jsonl"
+}
+
+@test "record copies: a day holding a folder its owner may not write is still removed, and so is a half made one" {
+    local day shut
+    for day in 1999-01-01 .partial-999999; do
+        shut="${COPIES}/${day}/.claude/projects/-shut"
+        mkdir -p "${shut}"
+        printf '{}\n' > "${shut}/x.jsonl"
+        chmod 500 "${shut}"
+    done
+    printf '{"folders": [".claude/projects"], "status": 0, "line": ""}\n' > "${COPIES}/1999-01-01/result.json"
+    for day in $(seq -w 1 14); do
+        mkdir -p "${COPIES}/2000-01-${day}"
+        printf '{"folders": [], "status": 0, "line": ""}\n' > "${COPIES}/2000-01-${day}/result.json"
+    done
+    copy_records
+    local copied="${status}" said="${output}"
+    find "${COPIES}" -type d -name -shut -exec chmod 700 {} +
+    [ "${copied}" -eq 0 ] || { echo "${said}"; return 1; }
+    [ ! -e "${COPIES}/1999-01-01" ]
+    [ ! -e "${COPIES}/.partial-999999" ]
+}
+
 # --- a copy is the record it is -------------------------------------------------
 
 @test "record copies guarded: a session that may not read the client reads no copy of its record" {
