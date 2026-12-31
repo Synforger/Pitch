@@ -4141,7 +4141,10 @@ contract:
   A run whose word scan did not read everything (a `perl` that failed, a tracked
   file that could not be read, a `git log`, `branch`, `tag` or `for-each-ref`
   that failed) is not clean and writes no record, `--next-known` or
-  `--record-known`: what it did not read stays to be read.
+  `--record-known`: what it did not read stays to be read. Nor does
+  `--record-known` write one, and it fails, when a GitHub source was not reached
+  (a `gh` that is not signed in, a call that failed); a machine with no `gh`
+  records what it can read.
   A finding stays reported, week after week, until the operator decides to
   accept it: one no one has looked at is not taken as seen. With
   `ACCEPT_REPORTED=1` in `weekly-audit.conf`, each weekly run instead writes the

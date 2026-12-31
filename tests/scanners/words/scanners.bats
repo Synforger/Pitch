@@ -1443,3 +1443,57 @@ clean_and_recorded() {
     [ "$(git rev-parse --is-shallow-repository)" = true ]
     clean_and_recorded shallow
 }
+
+# unsigned_gh — a gh that is installed and signed in to nothing.
+unsigned_gh() {
+    mkdir -p "${BATS_TEST_TMPDIR}/unsigned"
+    printf '#!/bin/sh\nexit 1\n' > "${BATS_TEST_TMPDIR}/unsigned/gh"
+    chmod +x "${BATS_TEST_TMPDIR}/unsigned/gh"
+    export PATH="${BATS_TEST_TMPDIR}/unsigned:${PATH}"
+}
+
+# without_gh — a PATH that holds every program of this one but gh.
+without_gh() {
+    python3 - "${BATS_TEST_TMPDIR}/no-gh" <<'PY'
+import os, sys
+farm = sys.argv[1]
+os.makedirs(farm, exist_ok=True)
+for folder in os.environ["PATH"].split(os.pathsep):
+    try:
+        names = os.listdir(folder)
+    except OSError:
+        continue
+    for name in names:
+        if name != "gh" and not os.path.lexists(os.path.join(farm, name)):
+            os.symlink(os.path.join(folder, name), os.path.join(farm, name))
+PY
+    printf '%s' "${BATS_TEST_TMPDIR}/no-gh"
+}
+
+@test "deep audit: a run that does not reach GitHub records no known findings, and fails" {
+    mk_repo synforger
+    local record="${BATS_TEST_TMPDIR}/known/repo.known"
+    for gh in setup_gh_stub_api_error unsigned_gh; do
+        "${gh}"
+        audit --record-known "${record}"
+        [ "$status" -eq 1 ] || { echo "${gh}: ${output}"; return 1; }
+        [ ! -e "${record}" ] || { echo "${gh}: recorded"; return 1; }
+        [[ "${output}" == *"a GitHub source was not reached: the known findings were not recorded"* ]] \
+            || { echo "${gh}: ${output}"; return 1; }
+    done
+}
+
+@test "deep audit: with no gh on the machine, and for a repository GitHub does not hold, known findings are recorded" {
+    local record="${BATS_TEST_TMPDIR}/known/repo.known" bare
+    bare="$(without_gh)"
+    mk_repo synforger
+    PATH="${bare}" audit --record-known "${record}"
+    [ "$status" -eq 0 ] || { echo "${output}"; return 1; }
+    [[ "${output}" == *"gh CLI not installed"* ]]
+    [ -s "${record}" ]
+    unsigned_gh
+    mk_repo no-remote
+    audit --record-known "${record}.local"
+    [ "$status" -eq 0 ] || { echo "${output}"; return 1; }
+    [ -s "${record}.local" ]
+}

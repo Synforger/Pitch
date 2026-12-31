@@ -381,7 +381,9 @@ total=0
 # --next-known writes, once the audit has run through, a record of what this run looked at: its
 # start, the tips and HEAD then, and every match of the sources that cannot be cut by time. What a
 # run reported is then known to the next one, which reports only what came after. A run that could
-# not reach a GitHub source writes none: what it did not read stays to be read.
+# not reach a GitHub source writes none: what it did not read stays to be read. Nor does --record-known write one
+# when a GitHub source was not reached (a gh that is not signed in, a call that failed): the run fails. A machine
+# with no gh reads none of them on any run, and records the rest.
 # known_header <time> — the lines that open a record: the time, the ref tips and HEAD's commit then.
 known_header() {
     printf '# findings accepted as known by anon-audit-deep.sh (%s)\n' "${PROJECT_ROOT}"
@@ -399,6 +401,7 @@ known_header() {
 RECORD_TMP=""
 NEXT_TMP=""
 UNREACHED=0
+GITHUB_MISSED=0
 if [ -n "${KNOWN}" ] && [ ! -f "${KNOWN}" ]; then
     echo "error: --known file not found: ${KNOWN}" >&2
     exit 2
@@ -556,6 +559,16 @@ total=$((total + n))
 
 # --- source 7-11: GitHub metadata (= gh CLI 経由) ---
 # range mode では skip (= 全部 push 境界と直交)
+# github_repo — <owner>/<name> read from the URL of origin, nothing when it is not one GitHub uses (github.com and
+# the github-* SSH aliases). BSD sed の ERE が alternation + quantifier で詰むので python に逃す。
+github_repo() {
+    git remote get-url origin 2>/dev/null | python3 -c "
+import re, sys
+m = re.match(r'^(?:git@[^:]+:|https?://[^/]+/)([^/]+)/([^/.]+)(?:\.git)?$', sys.stdin.read().strip())
+print(f'{m.group(1)}/{m.group(2)}' if m else '')
+"
+}
+
 if [ -z "${RANGE}" ]; then
     if ! command -v gh >/dev/null 2>&1; then
         log_warn "gh CLI not installed, skipping GitHub-side sources 7-11"
@@ -563,15 +576,9 @@ if [ -z "${RANGE}" ]; then
     elif ! gh auth status >/dev/null 2>&1; then
         log_warn "gh CLI not authenticated, skipping GitHub-side sources 7-11"
         UNREACHED=1
+        [ -z "$(github_repo)" ] || GITHUB_MISSED=1
     else
-        # repo 名を git remote から推定。 github.com / github-* SSH alias 両対応。
-        # BSD sed の ERE が alternation + quantifier で詰むので python に逃す。
-        remote_url=$(git remote get-url origin 2>/dev/null || echo "")
-        repo=$(printf '%s' "${remote_url}" | python3 -c "
-import re, sys
-m = re.match(r'^(?:git@[^:]+:|https?://[^/]+/)([^/]+)/([^/.]+)(?:\.git)?$', sys.stdin.read().strip())
-print(f'{m.group(1)}/{m.group(2)}' if m else '')
-")
+        repo="$(github_repo)"
 
         if [ -z "${repo}" ]; then
             log_warn "remote origin is not a GitHub URL, skipping GitHub-side sources 7-11"
@@ -632,6 +639,7 @@ print(f'{m.group(1)}/{m.group(2)}' if m else '')
                 log_fail "$1: UNREACHABLE (= counted as a finding, never clean)"
                 total=$((total + 1))
                 UNREACHED=1
+                GITHUB_MISSED=1
             }
             # --- source 7-8: PR + Issue title/body + comment threads ---
             # The issues endpoint returns PRs too, so one paginated walk
@@ -724,7 +732,7 @@ fi
 
 printf '\n' >&2
 # What a run did not read stays to be read: a word scan that did not read everything leaves both records as they
-# were, and a GitHub source that was not reached leaves the next one.
+# were, and a GitHub source that was not reached leaves the next one and records no known findings.
 unread=""
 if [ -n "${UNREAD_MARK}" ]; then
     take_unread >/dev/null
@@ -732,11 +740,12 @@ if [ -n "${UNREAD_MARK}" ]; then
     rm -f "${UNREAD_MARK}" "${UNREAD_MARK}.seen"
 fi
 if [ -n "${RECORD_TMP}" ]; then
-    if [ -z "${unread}" ]; then
+    if [ -z "${unread}" ] && [ "${GITHUB_MISSED}" -eq 0 ]; then
         mv "${RECORD_TMP}" "${RECORD}" && log_ok "known findings recorded: ${RECORD}"
     else
         rm -f "${RECORD_TMP}"
-        log_warn "${unread}: the known findings were not recorded"
+        [ -z "${unread}" ] || log_warn "${unread}: the known findings were not recorded"
+        [ "${GITHUB_MISSED}" -eq 0 ] || log_warn "a GitHub source was not reached: the known findings were not recorded"
     fi
 fi
 if [ -n "${NEXT_TMP}" ] && [ "${UNREACHED}" -eq 0 ] && [ -z "${unread}" ]; then
@@ -746,9 +755,10 @@ elif [ -n "${NEXT_TMP}" ]; then
     [ "${UNREACHED}" -eq 0 ] || log_warn "a GitHub source was not reached: the known findings stay as they were"
     [ -z "${unread}" ] || log_warn "${unread}: the known findings stay as they were"
 fi
-# A read that failed outside the sources (the head of a record) has counted nothing, and the run is not clean.
-if [ "${total}" -eq 0 ] && [ -n "${unread}" ]; then
-    log_fail "deep audit: not everything was read (${unread})"
+# A read that failed outside the sources (the head of a record), and a record that was asked for and not made for
+# a GitHub source that was not reached, have counted nothing: the run is not clean.
+if [ "${total}" -eq 0 ] && { [ -n "${unread}" ] || { [ -n "${RECORD}" ] && [ "${GITHUB_MISSED}" -ne 0 ]; }; }; then
+    log_fail "deep audit: not everything was read${unread:+ (${unread})}"
     exit 1
 fi
 if [ "${total}" -eq 0 ]; then
