@@ -1731,6 +1731,11 @@ step earlier, before each tool call, from the same `areas.txt`:
   copied over or removed, count as the full path does. A link a command makes and then goes
   through in the same line is not followed. The marks are held in the files of code the line runs too (a file
   of Python that removes or writes one; reading or naming one passes), but for the guard's own deployed programs.
+  A change of mode, flags or owner (`chmod`, `chflags`, `chown`, `chgrp`, typed, run by `find -exec`, `fd -x` or
+  `xargs`, or written in a shell script the line runs) is refused on what the agent may not write, on the
+  installed hooks, the marks and the word tables, and, with `-R`, on a folder that holds one of these, a deployed
+  clone or the settings: a hook that may not run is as one removed. Elsewhere it passes, and so does the one the
+  guard's own deployment makes.
   A command line that Python code runs (code written into the command or handed to it in a
   file: `subprocess`, `os.system`, `os.exec*`, `os.spawn*`, with the variables an `env=` mapping
   sets) is held to the same. There the interpreter the code runs under (`sys.executable`,
