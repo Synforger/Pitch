@@ -47,7 +47,7 @@ from typing import NamedTuple
 import cdpath
 import relative_links
 from programs import registry
-from shell_commands import ASSIGNMENT, PIPES, RUNTIME, VARIABLE, WRITES, Word, _tokens
+from shell_commands import ASSIGNMENT, PIPES, RUNTIME, VARIABLE, WRITES, Word, _tokens, program_of
 from shell_lines import HEREDOC
 
 #: The operators that write a command's standard output into a file.
@@ -168,10 +168,11 @@ def _written_by(words: list[Word], step: _Step, piped: list[str] | None, place: 
     holds it and no redirection takes it away."""
     program, args = os.path.basename(words[0]), words[1:]
     fed = _fed(step.stdin, piped)
-    printed = _printed(program, args, fed, values)
+    reader, reader_args = _past_runners(words)
+    printed = _printed(reader, reader_args, fed, values)
     catted = _catted(program, args, place, values)
     if fed is not None:
-        out.fed.extend((program, text) for text in fed)
+        out.fed.extend((reader, text) for text in fed)
     _note_unplaced([target for _, target in step.redirects], place, values, out)
     if catted and any(target != os.devnull for _, target in step.redirects):
         _note_unplaced(args, place, values, out)
@@ -186,6 +187,16 @@ def _written_by(words: list[Word], step: _Step, piped: list[str] | None, place: 
             out.texts.setdefault(path, []).extend(printed)
     _file_writes(program, args, fed, place, values, out)
     return None if step.redirects else printed
+
+
+def _past_runners(words: list[Word]) -> tuple[str, list[Word]]:
+    """The program of a command and its arguments, past what only runs it (`env X=1`, `timeout 9`, `then`; as
+    program_of reads them): what reads the command's input and prints into a pipe. Behind `xargs` the input is words,
+    not what the program reads, so the command stands as written."""
+    rest = program_of(list(words))[0]
+    if not rest or any(os.path.basename(word) == "xargs" for word in words[:len(words) - len(rest)]):
+        return os.path.basename(words[0]), words[1:]
+    return os.path.basename(rest[0]), rest[1:]
 
 
 def _steps(tokens: list[tuple]):

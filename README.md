@@ -4453,7 +4453,8 @@ A command that hands a file to a program (`python3 fix.py`, `bash run.sh`, a scr
 code the guard has not been shown in the line, so it reads that code as if it had been written there.
 An interpreter handed no file (none, `-`, `/dev/stdin`) runs what it is fed: the text the line holds for it
 (`echo '<code>' | node`, `printf`, a heredoc, a here-string) is read the same way, in every language. What is
-piped into one that has its code (a file, `-c`, `-e`, `-m`) is data.
+piped into one that has its code (a file, `-c`, `-e`, `-m`) is data. The interpreter is the one behind what
+only runs it (`… | timeout 9 python3 -`, `| env X=1 bash`; behind `xargs` the input is words, not code).
 `agent-hooks/claude-code/calls/` is the one place that does it. A reader builds a `Call` (the program and
 its words, the folder the command stands in, the files its standard input comes from, the variables it was
 given) and asks `calls.read(call)`: the answer holds the code of the file as the disk holds it, the same

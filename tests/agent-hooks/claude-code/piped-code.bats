@@ -81,3 +81,20 @@ goes() {
         "echo \"open('${BOLT}/n.md','w')\" | python3 script.py" "echo \"open('${BOLT}/n.md','w')\" | python3 -c 'print(1)'" \
         "echo \"open('${BOLT}/n.md','w')\" | python3 -m json.tool" "echo \"print(1)\" | python3" "echo 'console.log(1)' | node"
 }
+
+# The program that reads the input is the one behind what only runs it, as the shell reads the line.
+@test "piped code: what is piped into an interpreter behind a runner or a keyword is read" {
+    local py="echo \"open('${BOLT}/n.md','w').write('x')\"" sh="echo 'rm ${BOLT}/n.md'" runner
+    for runner in "env X=1 python3" "timeout 9 python3 -" "nice python3" "nohup python3" "sudo -n python3" \
+        "/usr/bin/env python3" "uv run python3 -"; do
+        held "${py} | ${runner}"
+    done
+    held "${sh} | env X=1 bash" "${sh} | timeout 9 bash" "echo \"require('fs').writeFileSync('${BOLT}/n.md','x')\" | command node" \
+        "if true; then ${py} | python3; fi"
+}
+
+@test "piped code: words piped to xargs, or into a program that reads them as data, are no code" {
+    local write="open('${BOLT}/n.md','w').write('x')"
+    goes "echo ${OUT}/x.json | xargs cat" "echo a | xargs python3 -c 'print(1)'" "echo \"${write}\" | xargs python3 script.py" \
+        "echo \"${write}\" | timeout 9 python3 -c 'print(1)'"
+}
