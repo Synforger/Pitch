@@ -137,6 +137,21 @@ node_files() {
     [[ "${output}" != *"does not start Claude Code"* ]]
 }
 
+@test "nested-claude: claude auth status only prints, alone or with --text or --json" {
+    runs_free s1 'claude auth status' 'claude auth status --text' 'claude auth status --json' \
+        'claude auth status 2>&1 | head -3' 'claude auth status --json > /dev/null 2>&1' \
+        'CLAUDE_CONFIG_DIR=/tmp/d claude auth status --text' \
+        "python3 -c \"import subprocess; subprocess.run(['claude', 'auth', 'status', '--json'])\""
+}
+
+@test "nested-claude: claude auth passes for no other word, and not for status with another argument" {
+    starts_refused s1 'claude auth' 'claude auth login' 'claude auth logout' 'claude auth login --console' \
+        'claude auth status --json --text' 'claude auth status x' 'claude auth status "$X"' 'claude auth "$X"' \
+        'claude auth --json status' 'claude --settings /tmp/s.json auth status' 'claude auth status --settings /tmp/s.json' \
+        'claude auth status; claude auth login' 'claude auth status && claude -p "hello"' \
+        "python3 -c \"import subprocess; subprocess.run(['claude', 'auth', 'login'])\""
+}
+
 @test "nested-claude: a helper passes for a session that read inside an area too" {
     read_case
     runs_free s1 'claude --version' 'CLAUDE_CONFIG_DIR=/tmp/d claude doctor' 'claude update'
