@@ -177,34 +177,41 @@ PY
     [ "${status}" -eq 0 ] && [[ "${output}" == *ok ]] || { echo "${output}"; return 1; }
 }
 
-@test "python imports: the paths an imported file takes away are read once and kept, apart for each folder of temporary files" {
+@test "python imports: what a file takes away, runs, imports and gives is kept, apart for each temporary folder" {
     run env HOME="${H}" AREA_GUARD_STATE="${AREA_GUARD_STATE}" TMPDIR="${BATS_TEST_TMPDIR}" \
         python3 - "${HOOKS}" "${COMMON}" <<'PY'
-import importlib.util, os, sys
-hooks, common = sys.argv[1:]
-sys.path[:0] = [hooks, common]
-spec = importlib.util.spec_from_file_location("area_guard", os.path.join(hooks, "area-guard.py"))
-guard = importlib.util.module_from_spec(spec)
-spec.loader.exec_module(guard)
-import code_git, text_reads
+import os, sys
+sys.path[:0] = sys.argv[1:]
+import text_reads
 
-sample = ("import os, tempfile\nfrom pathlib import Path\nplace = Path('/a/b/c.txt')\nos.remove(place.parent)\n"
-          "os.rmdir(os.path.join(tempfile.mkdtemp(), 'x'))\n")
-asked = []
-read = code_git.python_taken
-code_git.python_taken = lambda code: asked.append(code) or read(code)
-assert text_reads.remember(sample) is False
-text_reads.fill(sample)
-first = guard.made_paths_taken(sample)
-assert first == tuple(read(sample)) and "/a/b" in first, first
-assert any(path.startswith(os.environ["TMPDIR"]) for path in first), first
-assert guard.made_paths_taken(sample) is first and len(asked) == 1, asked
+sample = ("import os, subprocess, tempfile\nimport a.b as c\nfrom pathlib import Path\nfrom . import near\n"
+          "NAME = 'x.txt'\nPLACE = Path('/a/b') / 'c.txt'\nos.remove(PLACE.parent)\n"
+          "os.rmdir(os.path.join(tempfile.mkdtemp(), 'x'))\nsubprocess.run(['git', 'push'], cwd='/a')\n")
+broken = "import os\ndef broken(:\n"
+assert text_reads.remember(sample) is False and text_reads.remember(broken) is False
+import code_git, imported_constants, syntax_trees
+readers = [code_git.python_taken, lambda code: code_git.python_runs(code, None), imported_constants._imports,
+           imported_constants._own_constants]
+cached = [code_git.python_taken, code_git._runs_alone, code_git._runs, imported_constants._imports,
+          imported_constants._own_constants, syntax_trees.parsed]
 
-# a later call takes it from what was kept
-guard.made_paths_taken.cache_clear()
+# as code no call imports is read: a text one letter longer, of which nothing is kept
+fresh = [[reader(code + "#") for reader in readers] for code in (sample, broken)]
+taken, runs, imports, given = fresh[0]
+assert "/a/b" in taken and any(path.startswith(os.environ["TMPDIR"]) for path in taken), taken
+assert runs == (code_git.Run("git push", "/a"),), runs
+assert imports[1] == (None, 0, (("a.b", "c"),)) and imports[-1] == ("", 1, (("near", "near"),)), imports
+assert given == {"NAME": ("x.txt", True), "PLACE": ("/a/b/c.txt", False)}, given
+assert fresh[1] == [(), (), (), {}], fresh[1]
+
+for code in (sample, broken):
+    text_reads.fill(code)
 text_reads._entries.clear()
-assert text_reads.remember(sample) is True
-assert guard.made_paths_taken(sample) == first and len(asked) == 1, asked
+for reader in cached:
+    reader.cache_clear()
+assert text_reads.remember(sample) is True and text_reads.remember(broken) is True
+assert [[reader(code) for reader in readers] for code in (sample, broken)] == fresh
+assert syntax_trees.parsed.cache_info().misses == 0, "parsed again"
 
 here = text_reads.version()
 os.environ["TMPDIR"] = "/elsewhere"

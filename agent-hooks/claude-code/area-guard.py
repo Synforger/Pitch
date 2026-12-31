@@ -3015,16 +3015,6 @@ def named_with_links(command: str, cwd: str, depth: int = 0, *, deployed_code: b
     return names, distinct(reached.links), distinct(reached.unplaced)
 
 
-@functools.lru_cache(maxsize=None)
-@text_reads.kept("made_paths_taken", encode=list, decode=tuple)
-def made_paths_taken(code: str) -> tuple[str, ...]:
-    """code_git.python_taken, read once for each code however many readers of the line ask, and kept for a file a call
-    imports. Declared here and not there: code_git is loaded late, and what is kept is known from the start."""
-    import code_git   # only a call that runs Python
-
-    return tuple(code_git.python_taken(code))
-
-
 def removals_unread(program: str, code: str) -> bool:
     """Whether what `code` removes or moves away is not read: code of another language than Python, whose calls
     are not told apart, and Python that does not parse here, which another Python may still run."""
@@ -3155,7 +3145,8 @@ def _names_read(command: str, cwd: str, depth: int, *, deployed_code: bool, dist
                 removed.extend((path, base) for path in code_paths(
                     taken, base, relative=not from_file, known_writes=taken if from_file else "", printed_paths=printed_paths))
             if is_python:
-                made_paths = [os.path.expanduser(path) for path in made_paths_taken(code)]
+                import code_git   # only a call that runs Python
+                made_paths = [os.path.expanduser(path) for path in code_git.python_taken(code)]
                 removed.extend((path, base) for path in made_paths)
                 folder_orders.extend((path, base, RECORDS) for path in made_paths)
             if reached is not None and is_python and (made := code_writes.python.linked_code(code)):

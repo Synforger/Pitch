@@ -13,13 +13,14 @@ tried), so a folder of another version is removed only once nothing has been wri
 reading that cannot be read back, or is not what its reader gives, is made again: keeping fails towards reading, never
 towards passing.
 
-Called by the readers that carry `kept` (python_imports, code_walks, code_writes.python, area-guard) and by
-python_imports, which asks `remember` and `fill` for each file a call imports.
+Called by the readers that carry `kept` (python_imports, code_walks, code_writes.python, area-guard, and those of
+LATE_READERS) and by python_imports, which asks `remember` and `fill` for each file a call imports.
 """
 
 from __future__ import annotations
 
 import functools
+import importlib
 import json
 import os
 import sys
@@ -30,6 +31,9 @@ from typing import Any
 
 #: Which files of the guard the readings run on, by their ending.
 VERSIONED_ENDINGS = (".py", ".toml")
+#: The modules that declare a kept reading and are loaded only for a call that runs Python: they are loaded before the
+#: first text is remembered, so that what is kept of a text is the same in every call.
+LATE_READERS = ("code_git", "imported_constants")
 #: How many characters of the version's hash name its folder.
 VERSION_NAME_LENGTH = 16
 #: The variables Python's `tempfile` takes the folder of temporary files from.
@@ -110,9 +114,16 @@ def kept(name: str, *, variants: tuple[dict[str, Any], ...] = ({},), encode: Cal
     return decorate
 
 
+@functools.cache
+def _load_late_readers() -> None:
+    for name in LATE_READERS:
+        importlib.import_module(name)
+
+
 def remember(text: str) -> bool:
     """Take `text` as one a call imports, so that its kept readings are used from now on. Whether they are all kept
     already (what `fill` makes), that is whether the text costs no more than reading them back."""
+    _load_late_readers()
     if text not in _digests:
         import hashlib
 
