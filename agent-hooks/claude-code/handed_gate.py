@@ -90,12 +90,13 @@ class HandedGate:
         """The destinations of the files whose inside was looked at for names and part numbers only."""
         return list(self._looked)
 
-    def add(self, name: str, path: Path, *, source: Path | None = None) -> list:
-        """Read the file at `path`, handed on as `name` (`source`: the file a copy takes it from).
-        What of it could not be read is returned (outgoing.Unread)."""
+    def add(self, name: str, path: Path, *, source: Path | None = None, alone: bool = False) -> list:
+        """Read the file at `path`, handed on as `name` (`source`: the file a copy takes it from; `alone`:
+        handed on by itself, out of whatever app bundle it lies in). A link is read for the path written in it
+        and for the file it leads to. What could not be read is returned (outgoing.Unread)."""
         self._name, self._path, self._source, self._unread = name, path, source, []
         try:
-            handed_contents.read(path, name, self, packaged=handed_contents.bundled(path))
+            handed_contents.read(path, name, self, packaged=not alone and handed_contents.bundled(path), follow=True)
         except _Full:
             self._unread = [self._readers.Unread(str(path), f"more than {PACKED_BYTES >> 20} MB of programs "
                                                  "and packed files to look through", False, over="file")]
@@ -160,9 +161,10 @@ class HandedGate:
         if self.unlimited and self._text_size > TEXT_BATCH_BYTES:
             self._judge_texts()
 
-    def strings(self, label: str, stream: BinaryIO, *, settings: bool = False) -> None:
+    def strings(self, label: str, stream: BinaryIO, *, settings: bool = False, inside: bool = True) -> None:
         """Bytes to look through for names, identifiers and keys alone. `settings`: a settings file,
-        which the key scanner is shown whole; of anything else, only what has the shape of a key."""
+        which the key scanner is shown whole; of anything else, only what has the shape of a key. `inside`:
+        they are what a file holds, so that file is one whose inside was looked at this way (`looked`)."""
         scan = self._scan(self._name)
         for chunk in _chunks(stream):
             self._looked_size += len(chunk)
@@ -172,7 +174,8 @@ class HandedGate:
             self._found.setdefault((self._name, label), set()).update(scan.kinds(chunk, strings))
             if SECRET_SCAN.is_file():
                 self._add_keys(self.shown(self._name, label), chunk if settings else strings, whole=settings)
-        self._looked[self._name] = None
+        if inside:
+            self._looked[self._name] = None
 
     def litter(self, label: str, path: Path) -> None:
         """A file macOS writes of itself."""
