@@ -589,6 +589,14 @@ def read_nodes(code: str) -> list[tuple[ast.Call, ast.expr]]:
         return []
 
 
+def written_nodes(code: str) -> list[tuple[ast.Call, ast.AST]]:
+    """(the call, what it writes) for each call of `code` known to write, as nodes of syntax_trees.parsed(code)."""
+    try:
+        return _reader(code).written_nodes()
+    except (SyntaxError, ValueError, RecursionError):
+        return []
+
+
 def without_printed_text(code: str) -> str:
     """`code` with every string it only prints written as an empty one: what `print` (to a standard
     stream), a write to one or `sys.exit` is handed as a plain string or an f-string that calls
@@ -709,6 +717,10 @@ class _Reader:
 
     def read_nodes(self) -> list[tuple[ast.Call, ast.expr]]:
         return [(call, path) for call in self._calls for path in self._read_from(call)]
+
+    def written_nodes(self) -> list[tuple[ast.Call, ast.AST]]:
+        return [(call, target) for call in self._calls if not self._runs_command(call)
+                for target in self._targets(call, known_writes_only=True)]
 
     def _read_from(self, call: ast.Call) -> list[ast.expr]:
         """What names the file `call` reads: what a function that opens, or one the program table says reads a file

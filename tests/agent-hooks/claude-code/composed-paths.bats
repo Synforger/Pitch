@@ -1,6 +1,7 @@
 #!/usr/bin/env bats
 # agent-hooks/claude-code/area-guard.py with code_git.py — a path Python composes from what its code holds (`..`
-# between parts, an f-string, `__file__`) is the path it stands for: a call that reads it marks the session.
+# between parts, an f-string, `__file__`) is the path it stands for: a call that reads it marks the session. A write at
+# one is refused before the call where code written into the command gives it one value, and else looked at after.
 #
 # A session that read inside the client `acme` or nothing yet runs from `out`, outside every boundary; `bolt` is
 # another client's.
@@ -93,5 +94,79 @@ print(read('acme'))\"" \
         "python3 ${PUBLIC}/lib/asks.py"; do
         got="$(marked "${command}")"
         [[ ",${got}," != *,acme,* ]] || { echo "marked: ${command}"; return 1; }
+    done
+}
+
+@test "composed paths: a file Python makes at a path composed from __file__ is told after the call, not before" {
+    local make
+    up make "(HERE.parents[2] / 'org/clients/bolt/new-1.md').write_text('x')"
+    up join "open(os.path.join(os.path.dirname(__file__), '..', '..', '..', 'org', 'clients', 'bolt', 'new-2.md'), 'w').write('x')"
+    up inner "(HERE.parents[2] / 'org/clients/bolt/new-3.md').write_text('x')"
+    up start "subprocess.run([sys.executable, str(HERE / 'inner.py')])"
+    for make in make:new-1 join:new-2 start:new-3; do
+        made "${BOLT}/${make#*:}.md" "python3 ${PUBLIC}/lib/${make%:*}.py"
+        [ -z "${before}" ] || { echo "before ${make}: ${before}"; return 1; }
+        told "${BOLT}/${make#*:}.md"
+    done
+}
+
+@test "composed paths: a file made where the session may write, or in a temporary folder of its own, says nothing" {
+    local own
+    up own "(HERE.parents[2] / 'org/clients/acme/new-1.md').write_text('x')"
+    up temp "d = Path(tempfile.mkdtemp()); (d / 'new.md').write_text('x'); Path('${OUT}/temp-made').write_text(str(d))"
+    for own in "own ${ACME}/new-1.md" "temp ${OUT}/temp-made"; do
+        made "${own#* }" "python3 ${PUBLIC}/lib/${own%% *}.py"
+        [ -z "${before}${output}" ] || { echo "${own}: ${before}${output}"; return 1; }
+    done
+}
+
+@test "composed paths: a new file another boundary gets from a script or -c is stopped before the call or told after it" {
+    up typed "Path('${BOLT}/new-script.md').write_text('x')"
+    local make file
+    for make in "new-script.md|python3 ${PUBLIC}/lib/typed.py" \
+        "new-code.md|python3 -c \"open('${BOLT}/new-code.md', 'w').write('x')\"" \
+        "new-relative.md|python3 -c \"open('../org/clients/bolt/new-relative.md', 'w').write('x')\""; do
+        file="${BOLT}/${make%%|*}"
+        made "${file}" "${make#*|}"
+        [[ "${before}" == *'"permissionDecision": "deny"'* ]] || told "${file}" || { echo "silent: ${make#*|}"; return 1; }
+    done
+}
+
+# refused <command> — a session that read `acme` is refused the command from `out` before it runs
+refused() {
+    AT=$((AT + 1))
+    SESSION="d${AT}"
+    read_in "${ACME}/received/notes.md" "${SESSION}"
+    local event
+    event="$(jq -n --arg x "$1" --arg c "${OUT}" --arg s "${SESSION}" \
+        '{session_id: $s, tool_name: "Bash", tool_input: {command: $x}, cwd: $c, hook_event_name: "PreToolUse"}')"
+    run hook_entry "${HOOK}" <<< "${event}"
+    [[ "${output}" == *'"permissionDecision": "deny"'* ]]
+}
+
+@test "composed paths: a write at the one path code written into the command composes is refused before the call" {
+    local py="python3 -c" head="from pathlib import Path; " command
+    local there="Path('a') / '..' / '..' / 'org' / 'clients' / 'bolt' / 'n.md'"
+    printf 'kept\n' > "${BOLT}/n.md"
+    for command in \
+        "${py} \"${head}(${there}).write_text('x')\"" \
+        "${py} \"${head}(${there}).open('a').write('x')\"" \
+        "${py} \"n = '../org/clients/{}/n.md'; open(n.format('bolt'), 'w').write('x')\"" \
+        "${py} \"${head}
+def put(c): (Path('..') / 'org' / 'clients' / c / 'n.md').write_text('x')
+put('bolt')\"" \
+        $'cat > '"${ACME}"$'/r.py <<\'PY\'\nfrom pathlib import Path\n(Path("..") / "org" / "clients" / "bolt" / "n.md").write_text("x")\nPY\npython3 '"${ACME}/r.py"; do
+        refused "${command}" || { echo "not refused: ${command}"; return 1; }
+    done
+}
+
+@test "composed paths: a write code composes to its own side, in more than one way or from the run passes before the call" {
+    local py="python3 -c" head="from pathlib import Path; " command
+    for command in \
+        "${py} \"${head}(Path('a') / '..' / '..' / 'org' / 'clients' / 'acme' / 'n.md').write_text('x')\"" \
+        "${py} \"${head}print((Path('a') / '..' / '..' / 'org' / 'clients' / 'bolt' / 'n.md').exists())\"" \
+        "${py} \"for c in ['acme', 'bolt']: open(f'../org/clients/{c}/n.md', 'w')\"" \
+        "${py} \"import sys; open(f'../org/clients/{sys.argv[1]}/n.md', 'w')\" bolt2"; do
+        ! refused "${command}" || { echo "refused: ${command}: ${output}"; return 1; }
     done
 }
