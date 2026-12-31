@@ -1571,6 +1571,18 @@ TABLE
     [ "${got}" = "o/r" ] || { echo "no ssh: '${got}'"; return 1; }
 }
 
+@test "deep audit: an alias only git's own ssh command knows is read as GitHub, and a host with a dot is not" {
+    stub_ssh
+    mk_repo synforger
+    local reader="${GUARD_ROOT}/scanners/words/_internal/audit_repository.py"
+    unset GIT_SSH GIT_SSH_COMMAND
+    [ -z "$(printf 'git@elsewhere:o/r.git' | python3 "${reader}")" ]
+    [ "$(printf 'git@elsewhere:o/r.git' | GIT_SSH_COMMAND='ssh -F x' python3 "${reader}")" = "o/r" ]
+    git config core.sshCommand 'ssh -F x'
+    [ "$(printf 'git@elsewhere:o/r.git' | python3 "${reader}")" = "o/r" ]
+    [ -z "$(printf 'git@gitlab.com:o/r.git' | python3 "${reader}")" ]
+}
+
 @test "deep audit: a repository on another host records known findings, whatever gh can reach" {
     local record="${BATS_TEST_TMPDIR}/known/repo.known" url gh
     stub_ssh

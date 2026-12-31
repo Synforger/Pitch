@@ -12,11 +12,14 @@ An address names one when it is
                   `ssh -G <host>` resolves to github.com or ssh.github.com
 
 A host that ssh cannot be asked about (no ssh, or it fails) is taken as GitHub: a repository asked for
-without need fails loudly when GitHub does not hold it, one passed over is called clean.
+without need fails loudly when GitHub does not hold it, one passed over is called clean. So is an alias
+`ssh -G` does not know where git is set to connect by an ssh command of its own (`core.sshCommand`), which
+may read other settings (`ssh -F FILE`).
 """
 
 from __future__ import annotations
 
+import os
 import subprocess
 import sys
 from pathlib import Path
@@ -47,6 +50,15 @@ def ssh_hostname(host: str) -> str | None:
     return None
 
 
+def has_own_ssh_command() -> bool:
+    """Whether git connects from here by an ssh command that is set for it."""
+    if os.environ.get("GIT_SSH_COMMAND") or os.environ.get("GIT_SSH"):
+        return True
+    asked = subprocess.run(["git", "config", "--get", "core.sshCommand"], stdin=subprocess.DEVNULL,
+                           capture_output=True, text=True, errors="replace")
+    return bool(asked.stdout.strip())
+
+
 def is_github(address: remote_address.RemoteAddress) -> bool:
     host = address.host.lower()
     if address.scheme in WEB_SCHEMES:
@@ -57,7 +69,10 @@ def is_github(address: remote_address.RemoteAddress) -> bool:
         return True
     # As written: the Host entries of an ssh configuration tell upper case from lower.
     hostname = ssh_hostname(address.host)
-    return hostname is None or hostname in SSH_HOSTNAMES
+    if hostname is None or hostname in SSH_HOSTNAMES:
+        return True
+    # A name with no dot that ssh leaves as it is names no machine out there: it is an alias of other settings.
+    return hostname == host and "." not in host and has_own_ssh_command()
 
 
 def main() -> int:
