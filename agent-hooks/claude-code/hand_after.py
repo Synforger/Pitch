@@ -648,14 +648,16 @@ class _Found:
     """One changed file: when it last changed, the moment it came to be where it is (its own change time, or
     that of the folder moved in with it), whether it came with a folder, the place of the guard or the walk
     it was found under, whether the guard handed over its own path as a destination, whether git named it as changed,
-    and whether an earlier look left it."""
+    whether an earlier look left it unchecked, and what an earlier walk had left where going on with that found it."""
 
     def __init__(self, stat: os.stat_result, *, moved_at: float | None = None, named: Path | None = None,
-                 handed: bool = False, of_git: bool = False, carried: bool = False) -> None:
+                 handed: bool = False, of_git: bool = False, carried: bool = False,
+                 rest: walk_rests.Rest | None = None) -> None:
         self.changed_ns = call_changes.change_ns(stat)
         self.moved = moved_at is not None
         self.moment = stat.st_ctime if moved_at is None else moved_at
         self.named, self.handed, self.of_git, self.carried = named, handed, of_git, carried
+        self.rest = rest
 
 
 class _Look:
@@ -949,7 +951,7 @@ class _Look:
         looked = 0
         while looked < len(rest.files) and (looked < WALK_STEP or time.monotonic() <= deadline):
             path, moved_at = rest.files[looked]
-            self._add(Path(path), moved_at=moved_at, named=named, since=rest.since, carried=True)
+            self._add(Path(path), moved_at=moved_at, named=named, rest=rest)
             looked += 1
         if files := rest.files[looked:]:
             return rest._replace(files=files)
@@ -959,7 +961,7 @@ class _Look:
             for path, moved_at in _files_below(folder, deep=rest.deep, deadline=deadline, since=rest.since,
                                                moved=functools.partial(self._moved, since=rest.since),
                                                resumed=rest.folders, at_least=max(WALK_STEP - looked, 1)):
-                self._add(path, moved_at=moved_at, named=named, since=rest.since, carried=True)
+                self._add(path, moved_at=moved_at, named=named, rest=rest)
         except _CutOff as cut:
             files, folders = cut.left()
             return rest._replace(files=files, folders=folders)
@@ -999,15 +1001,16 @@ class _Look:
         return stat.st_ctime if stat.st_ctime >= since > stat.st_mtime else None
 
     def _add(self, path: Path, *, moved_at: float | None = None, named: Path | None = None,
-             handed: bool = False, of_git: bool = False, since: float | None = None, carried: bool = False) -> None:
-        """Take the file into `found` where it changed since `since`, this call's where not given."""
+             handed: bool = False, of_git: bool = False, rest: walk_rests.Rest | None = None) -> None:
+        """Take the file into `found` where it changed since this call began, or with `rest` since the earliest of
+        the calls whose walks left it."""
         try:
             stat = path.stat()
         except OSError:
             return
-        changed = call_changes.change_ns(stat) / 1e9 >= (self.since if since is None else since)
+        changed = call_changes.change_ns(stat) / 1e9 >= (self.since if rest is None else rest.since)
         if path.name != ".DS_Store" and (moved_at is not None or changed) and not _no_call_wrote(path, stat):
-            held = self.found.setdefault(path, _Found(stat, moved_at=moved_at, named=named, carried=carried))
+            held = self.found.setdefault(path, _Found(stat, moved_at=moved_at, named=named, rest=rest))
             held.named = held.named or named
             held.handed = held.handed or handed
             held.of_git = held.of_git or of_git
@@ -1024,7 +1027,8 @@ class _Look:
             # what `/*` came to is named and let go: it is the whole machine
             if folder not in self.all_over:
                 files, folders = cut.left()
-                self.rests.append(walk_rests.Rest(str(folder), deep, named is not None, self.since, files, folders))
+                spans = [(self.since, self.until)]
+                self.rests.append(walk_rests.Rest(str(folder), deep, named is not None, spans, files, folders))
 
     def _named(self) -> list[Path]:
         """The folders the command names by their whole path, or that hold a file it names so."""
@@ -1103,8 +1107,10 @@ class _Look:
         kept_by_guard = [resolved(guard_places.marks_folder()), resolved(guard_places.word_tables_folder())]
         for path, found in self.found.items():
             own, ran = self.calls.in_own(found.moment), self.calls.ran(found.moment)
-            # asked before a file is put off: a file kept from an earlier look has passed it, by the places of that look
-            if not (own or ran or found.carried) and self._only_in_temporary(path):
+            # asked before a file is put off: a file kept from an earlier look has passed these, by that look
+            if not (own or ran or found.carried) and self._only_in_temporary(path, found.rest):
+                continue
+            if found.rest is not None and not own and not self._of_the_cut_calls(path, found):
                 continue
             if time.monotonic() >= self.deadline:
                 self.put_off.add(path)
@@ -1116,7 +1122,8 @@ class _Look:
                 continue
             boundary = judge.boundary_of(path)
             # changed after the call looked at, by no call of this session: the look of whoever did takes it up
-            if found.moment > self.until and not (found.handed or found.carried or own or self._made_then(path)):
+            if found.moment > self.until \
+                    and not (found.handed or found.carried or found.rest or own or self._made_then(path)):
                 continue
             if not found.handed:
                 other = self.calls.in_other(path, found.moment, boundary)
@@ -1134,10 +1141,20 @@ class _Look:
             kept.append(path)
         return sorted(kept, key=lambda path: (self.found[path].named != path, -self.found[path].changed_ns))
 
-    def _only_in_temporary(self, path: Path) -> bool:
-        """Whether all that leads this look to the file is a temporary folder of the machine, whole."""
+    def _only_in_temporary(self, path: Path, rest: walk_rests.Rest | None) -> bool:
+        """Whether all that leads this look to the file is a temporary folder of the machine, whole. A walk gone on
+        with (`rest`) leads to it from the folder it was of."""
+        places = self.narrower
+        if rest is not None and not any(holds(Path(rest.folder), root) for root in self.temporary):
+            places = [*places, Path(rest.folder)]
         return any(holds(root, path) for root in self.temporary) \
-            and not any(holds(place, path) for place in self.narrower)
+            and not any(holds(place, path) for place in places)
+
+    def _of_the_cut_calls(self, path: Path, found: _Found) -> bool:
+        """Whether a file a walk went on to changed, or was made, during a call whose walk was cut off. What changed
+        it later, in no call of this session, is not what that walk was looking for."""
+        born = left_outside.born(path)
+        return found.rest.covers(found.moment) or born is not None and found.rest.covers(born)
 
     def _told(self, judge: _Judge, findings: dict[Path, dict[str, list[int]]], left: set[Path]) -> list[str]:
         """The paragraphs for the files with something not told before of their content, those a call of the

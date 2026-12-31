@@ -23,15 +23,24 @@ KEPT_ENTRIES = 50_000
 
 #: (path, when the folder it came in was moved into place, or None)
 Entry = tuple[str, float | None]
+#: (since, until) of a call whose walk was cut off: what changed then is still to be looked at.
+Span = tuple[float, float]
 
 
 class Rest(NamedTuple):
     folder: str                 # the folder the walk was of
     deep: bool                  # whether all below it
     named: bool                 # whether the guard named it: a file found in it carries its name
-    since: float                # its changes since this time are still to be looked at
+    spans: list[Span]           # what changed in one of these is still to be looked at
     files: list[Entry]          # listed and not looked at
     folders: list[Entry]        # not listed yet
+
+    @property
+    def since(self) -> float:
+        return min(since for since, _ in self.spans)
+
+    def covers(self, moment: float) -> bool:
+        return any(since <= moment <= until for since, until in self.spans)
 
     def size(self) -> int:
         return len(self.files) + len(self.folders)
@@ -43,9 +52,9 @@ def load(session: str) -> list[Rest]:
         kept_session, rests = json.loads(_record(session).read_text(encoding="utf-8"))
         if kept_session != session:
             return []
-        return [Rest(folder, deep, named, float(since), [(path, moved) for path, moved in files],
-                     [(path, moved) for path, moved in folders])
-                for folder, deep, named, since, files, folders in rests]
+        return [Rest(folder, deep, named, [(float(since), float(until)) for since, until in spans],
+                     [(path, moved) for path, moved in files], [(path, moved) for path, moved in folders])
+                for folder, deep, named, spans, files, folders in rests]
     except (OSError, ValueError, TypeError):
         return []
 
@@ -56,11 +65,11 @@ def kept(session: str) -> bool:
 
 
 def merged(rests: list[Rest]) -> list[Rest]:
-    """The rests with those of one folder, walked alike, made one: what either left, since the earlier time."""
+    """The rests with those of one folder, walked alike, made one: what either left, over the spans of both."""
     by_walk: dict[tuple[str, bool], Rest] = {}
     for rest in rests:
         if (other := by_walk.get((rest.folder, rest.deep))) is not None:
-            rest = Rest(rest.folder, rest.deep, rest.named or other.named, min(rest.since, other.since),
+            rest = Rest(rest.folder, rest.deep, rest.named or other.named, sorted({*other.spans, *rest.spans}),
                         list(dict([*other.files, *rest.files]).items()),
                         list(dict([*other.folders, *rest.folders]).items()))
         by_walk[rest.folder, rest.deep] = rest

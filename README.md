@@ -3749,8 +3749,9 @@ where a file of the call most likely lies: first the folders below it that the c
 of all the folders still to be read, the one something was put in or taken from last. What a walk cut off has not
 reached is kept for the session (`walk_rests.py`), and its later looks go on from there, after any call, one that only
 reads too: each looks at 500 entries at the least before it asks the time, so the walk comes to an end however slow
-the machine is, and a file changed since the walk began is told as any other. Two walks are not gone on with and are
-named as cut off: the top folders of the machine a `/*` came to, and what would take the kept entries of a session
+the machine is. What it goes on to is held to what the cut calls changed or made: what was changed later, in no call of
+this session, is not told, and in a temporary folder let write whole neither is what no call of this session wrote at
+all. Two walks are not gone on with and are named as cut off: the top folders of the machine a `/*` came to, and what would take the kept entries of a session
 past 50,000. A call of `git` that runs out of time is not asked again either.
 
 **Looked at once.** The same content is checked again and again: by every session working in a repository after its

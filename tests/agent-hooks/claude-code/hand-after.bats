@@ -1234,15 +1234,74 @@ import sys
 sys.path.insert(0, sys.argv[1])
 import walk_rests
 
-older = walk_rests.Rest("/r", True, False, 20.0, [("/r/a", None)], [("/r/d", None)])
-newer = walk_rests.Rest("/r", True, True, 10.0, [("/r/a", None), ("/r/b", None)], [])
+older = walk_rests.Rest("/r", True, False, [(20.0, 21.0)], [("/r/a", None)], [("/r/d", None)])
+newer = walk_rests.Rest("/r", True, True, [(10.0, 11.0)], [("/r/a", None), ("/r/b", None)], [])
 [one] = walk_rests.merged([older, newer])
 print(one.since, one.named, [path for path, _ in one.files], [path for path, _ in one.folders])
+print([one.covers(moment) for moment in (10.5, 15.0, 20.5)])
 walk_rests.KEPT_ENTRIES = 3
-keeping, let_go = walk_rests.within_bounds([one, walk_rests.Rest("/s", True, False, 1.0, [("/s/x", None)], [])])
+other = walk_rests.Rest("/s", True, False, [(1.0, 2.0)], [("/s/x", None)], [])
+keeping, let_go = walk_rests.within_bounds([one, other])
 print([rest.folder for rest in keeping], let_go)
 PY
     [ "${status}" -eq 0 ] || { echo "${output}"; false; }
     [ "${lines[0]}" = "10.0 True ['/r/a', '/r/b'] ['/r/d']" ]
-    [ "${lines[1]}" = "['/r'] ['/s']" ]
+    [ "${lines[1]}" = "[True, False, True]" ]
+    [ "${lines[2]}" = "['/r'] ['/s']" ]
+}
+
+# cut_in_temporary <place the second call was let write> <file> <between|within> — a key is put into <file> of the
+# temporary folder between the two calls, or in the second one; the walk of that call is cut off before it, and a later
+# call that only reads goes on with it.
+cut_in_temporary() {
+    key_scan_stand_in
+    export TMPDIR="${H}/tmp"
+    mkdir -p "$(dirname "$2")"
+    began
+    expects toolu_1 "[[\"$1\", true]]"
+    after toolu_1 Bash "${OUT}" "python3 gen.py"
+    passed
+    sleep 1.5
+    [ "$3" != between ] || { printf 'key=%s\n' "FAKE""KEY-6" > "$2"; sleep 1.5; }
+    began
+    expects toolu_2 "[[\"$1\", true]]"
+    [ "$3" != within ] || printf 'key=%s\n' "FAKE""KEY-6" > "$2"
+    GUARD_AREA_WALK_LIMIT_S=0 GUARD_HAND_BROAD_LIMIT_S=0 after toolu_2 Bash "${OUT}" "python3 gen.py"
+    [[ "${output}" != *kept.json* ]] || { echo "told before the walk went on: ${output}"; return 1; }
+    began
+    after toolu_3 Bash "${OUT}" true
+}
+
+@test "hand-after: cut off: a walk of a temporary folder let write whole goes on, and says nothing of what no call wrote" {
+    cut_in_temporary "${H}/tmp" "${H}/tmp/theirs/kept.json" between
+    passed
+}
+
+@test "hand-after: cut off: ... but of what was changed there in a call of the session" {
+    cut_in_temporary "${H}/tmp" "${H}/tmp/mine/kept.json" within
+    reported
+    told_of "${H}/tmp/mine/kept.json" secret:1
+}
+
+@test "hand-after: cut off: ... and the walk of a narrower place there tells as before" {
+    cut_in_temporary "${H}/tmp/job" "${H}/tmp/job/kept.json" between
+    reported
+    told_of "${H}/tmp/job/kept.json" secret:1
+}
+
+@test "hand-after: cut off: what no call wrote after the walk was cut is not told; what the cut call made still is" {
+    mkdir -p "${ORG}/team/below"     # not listed yet where the walk is cut: what is put there later is met later
+    began
+    printf 'signed %s\n' "${SENTINEL}" > "${ORG}/team/late.md"
+    expects toolu_1 "[[\"${ORG}/team\", true]]" "company"
+    GUARD_AREA_WALK_LIMIT_S=0 after
+    sleep 1.5
+    printf 'signed %s\n' "${SENTINEL}" > "${ORG}/team/below/theirs.md"
+    printf 'more\n' >> "${ORG}/team/late.md"       # changed again by another: the call made it all the same
+    sleep 1.5
+    began
+    after toolu_2 Bash "${OUT}" true
+    reported
+    told_of "${ORG}/team/late.md" names:1
+    [[ "${output}" != *theirs.md* ]] || { echo "${output}"; false; }
 }
