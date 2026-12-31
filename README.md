@@ -1385,7 +1385,7 @@ step earlier, before each tool call, from the same `areas.txt`:
   stands before the command:
   a variable, and every program that runs the next words, read past its options
   as a send is (`sudo -u USER`, `timeout 5`, `nice -n 10`, `ionice`, `stdbuf`,
-  `script <file>`, `xargs`, …). A command line handed on (`eval`, `trap`, `env -S`, `script -c`, `watch`, the
+  `heavy-run --label L --`, also as `python3 heavy_run.py`, `script <file>`, `xargs`, …). A command line handed on (`eval`, `trap`, `env -S`, `script -c`, `watch`, the
   command after `find -exec` or `fd -x`) is read as one standing alone, and the words an
   `echo` or a `printf` pipes into `xargs` are words of the command it runs.
   So is a command line code of another language hands to a shell: the ones
