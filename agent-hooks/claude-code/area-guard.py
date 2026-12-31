@@ -325,14 +325,20 @@ LINK_NAMES = registry.names_with("writes", makes_links=True)
 LINKS = "|".join(re.escape(name) for name in sorted(LINK_NAMES))
 # A heredoc: `<<` or `<<-`, an optional quote and the delimiter (not a `<<<` here-string).
 HEREDOC = re.compile(r"(?<!<)<<(-?)[ \t]*(['\"]?)([A-Za-z_][\w.-]*)\2(?!<)")
+# The interpreters of a language other than shell that run a heredoc as their code (`stdin_code` of the program
+# table), every `python3.12` among them.
+INTERPRETERS = "|".join([r"python[\d.]*", *map(re.escape, sorted(registry.names_with("stdin_code")))])
 # Programs that run what a heredoc feeds them as code, and those that only pass on to the next word.
-RUNS_BODY = re.compile(rf"(?:\S*/)?(?:{SHELLS}|python[\d.]*|node|perl|ruby|osascript|eval|xargs|source|\.)")
+RUNS_BODY = re.compile(rf"(?:\S*/)?(?:{SHELLS}|{INTERPRETERS}|eval|xargs|source|\.)")
 # Of those, the ones whose body is shell: the commands in it can send. The body of an interpreter of
 # another language is code the guard reads as that language (code_paths, code_writes), not as words.
 RUNS_SHELL_BODY = re.compile(rf"(?:\S*/)?(?:{SHELLS}|eval|xargs|source|\.)")
 # The ones whose body is code of another language: what the shell never reads as its own words. A file
 # written by `cat` or `tee` is not among them: a later `. file` reads it as shell.
-RUNS_OTHER_LANGUAGE_BODY = re.compile(rf"(?:\S*/)?(?:python[\d.]*|node|perl|ruby|osascript)")
+RUNS_OTHER_LANGUAGE_BODY = re.compile(rf"(?:\S*/)?(?:{INTERPRETERS})")
+# A word the shell may fill with nothing: a variable still spelled after what the line and the environment set is
+# written out, or a substitution in backticks, whose output is not told (the words of `$( … )` split apart from it).
+MAY_BE_NOTHING = re.compile(r"\$[A-Za-z_]\w*|\$\{[A-Za-z_]\w*\}|`[^`]*`")
 # The names a program reads its own standard input by.
 STDIN_FILES = {"/dev/stdin", "/dev/fd/0", "-"}
 # A `cat` inside a command or process substitution, up to where its heredoc opens.
@@ -1400,6 +1406,34 @@ def program_words(words: list[str]) -> tuple[list[str], list[str], list[list[str
 MOVING = frozenset({"cd", "popd", "pushd"})
 
 
+# A word before `env` that names no file, the name of a program that runs the rest aside: an option of one letter, a
+# number or a length of time (`nice -n 5`, `timeout 10s`).
+NAMES_NO_FILE = re.compile(r"-[A-Za-z]|-?\d+(?:\.\d+)?[smhd]?")
+
+
+def env_runs_elsewhere(words: list[str]) -> bool:
+    """Whether `env`, standing in front of the call's program, is given one folder to run it in (`env -C DIR cmd`,
+    `timeout 5 env --chdir=DIR cmd`): the program and the words handed to it then stand there and nowhere else. A
+    second folder, an `env` that is a word of the program (`grep env -C 3`), or a word before `env` that may name a
+    file (`xargs -a FILE env -C DIR cmd` reads it where the line stands) narrows nothing."""
+    program, _, _ = program_words(words)
+    leading = words[:len(words) - len(program)]
+    envs = [at for at, word in enumerate(leading) if os.path.basename(word) == "env"]
+    if not program or len(envs) != 1:
+        return False
+    if not all(word in KEYWORDS or ASSIGNMENT.fullmatch(word) or NAMES_NO_FILE.fullmatch(word)
+               or os.path.basename(word) in registry.runners() for word in leading[:envs[0]]):
+        return False
+    return sum(word.partition("=")[0] in chdir_options_of("env") for word in leading[envs[0] + 1:]) == 1
+
+
+def names_folder_left(line: str) -> bool:
+    """Whether the line being read, or the command line judged, spells a folder it stands or stood in (`$PWD`,
+    `$(pwd)`, `~+`, `cd -`): the shell fills `$PWD` before `env` moves. Quoted text and heredocs count too."""
+    judged = calls.line.current()
+    return any(written_words.TELLS_FOLDER.search(text) for text in (line, judged.command if judged else ""))
+
+
 def in_substitution_of(leading: list[str]) -> bool:
     """Whether the words that stand before a program open a `<( ... )` the program is inside of, taken as an
     option's value (`xargs -a <(cd a && ...)`): a `cd` there is the substitution's own, and the line stays."""
@@ -1848,6 +1882,9 @@ def said(command: str, cwd: str, depth: int = 0) -> Iterator[Said]:
         elif code_options.hands_code(tool):
             yield from (Said(stretch, here, STRING_OF_CODE if whole else None)
                         for stretch, whole in literals(text, globs=True))
+            if tool in registry.names_with("code", reads_shell_calls=True) and depth < NESTED:
+                for command_line in code_command_lines(tool, text):
+                    yield from said(command_line, here, depth + 1)
         else:
             yield from (Said(each, here, FED_LINE) for each in text.splitlines())
 
@@ -2488,10 +2525,15 @@ class Standing:
 
     def of_call(self, words: list[str], line: str | None = None) -> list[str]:
         """The folders one call of the command line stands in, the one the line stands in first: the folders its
-        options move it to (`env -C DIR`, `git -C DIR`; moved_by_options) stand beside it for that call only.
+        options move it to (`env -C DIR`, `git -C DIR`; moved_by_options) stand beside it for that call only, and
+        stand alone where `env` runs the program there (env_runs_elsewhere) and no word of the line can name the
+        folder it left (names_folder_left).
         The next call stands where the line does, as no `cd` was made. A folder spelled from a variable is
         read from `line` (the command line the reader holds), the one this was made with when none is given."""
-        return [self.here, *moved_by_options(words, self.here, self._line if line is None else line)]
+        read = self._line if line is None else line
+        moved = moved_by_options(words, self.here, read)
+        alone = moved and env_runs_elsewhere(words) and not names_folder_left(read)
+        return moved if alone else [self.here, *moved]
 
     def open(self, carried: object = None) -> None:
         """A subshell opens: remember the place, and whatever else the reader keeps per subshell."""
@@ -3157,16 +3199,17 @@ def _names_read(command: str, cwd: str, depth: int, *, deployed_code: bool, dist
                            fresh_temporary=fresh_temporary, printed_paths=printed_paths, reached=reached,
                            outer=(*outer, command), operands=operands, put=put, certain=certain)
 
-    def run(tool: str, code: str, base: str, *, from_file: bool = False, look_in: str | None = None) -> None:
+    def run(tool: str, code: str, base: str, *, from_file: bool = False, look_in: str | None = None,
+            file: str | None = None) -> None:
         """Code handed to a program that runs it. Code read from a file (`python3 fix.py`) is a
         program the command only starts: a relative path in it is a file of the command's folder
         only where it reaches a call known to write it (`open(name, "w")`); handed to a call the
         guard does not know, that call places it (`setting("areas.txt")`). Its absolute and home
         paths count as in code written into the command. Each is read once, however often the line
         hands it on."""
-        if (tool, code, base, from_file) in handed or certain and (from_file or not SHELL_CODE.fullmatch(tool)):
+        if (tool, code, base, from_file, file) in handed or certain and (from_file or not SHELL_CODE.fullmatch(tool)):
             return
-        handed.add((tool, code, base, from_file))
+        handed.add((tool, code, base, from_file, file))
         if SHELL_CODE.fullmatch(tool):
             if depth >= NESTED:
                 return
@@ -3180,7 +3223,7 @@ def _names_read(command: str, cwd: str, depth: int, *, deployed_code: bool, dist
                 if is_python:
                     written.extend((path, base) for path in no_put.python_writes(code, lambda source: code_paths(
                         source, base, relative=False, known_writes=source, printed_paths=False)))
-                lines_run(tool, code, base)
+                lines_run(tool, code, base, file)
                 return
             without = {} if operands else {"operands": False}
             parts = code_writes.python.written_code(code, **without) if is_python else code
@@ -3206,20 +3249,29 @@ def _names_read(command: str, cwd: str, depth: int, *, deployed_code: bool, dist
             if reached is not None and is_python and (made := code_writes.python.linked_code(code)):
                 link_names.extend((path, base) for path in code_paths(
                     made, base, relative=not from_file, known_writes=made if from_file else "", printed_paths=printed_paths))
-            lines_run(tool, code, base)
+            lines_run(tool, code, base, file)
             if is_python and look_in != "":
                 import imported_constants   # only a call that runs Python
                 filled_in = imported_constants.written_in(code, look_in or base, command)
                 if filled_in != code:       # read after the code as it is, never in its place
-                    run(tool, filled_in, base, from_file=from_file, look_in=look_in)
+                    run(tool, filled_in, base, from_file=from_file, look_in=look_in, file=file)
 
-    def lines_run(tool: str, code: str, base: str) -> None:
-        """The command lines code runs, read as lines of their own."""
-        for line in code_command_lines(tool, code) if depth < NESTED else []:
-            inner = inner_names(line, base)
-            found[0].extend(inner[0])
-            found[1].extend(inner[1])
-            found[2].extend(inner[2])
+    def lines_run(tool: str, code: str, base: str, file: str | None) -> None:
+        """The command lines code runs, read as lines of their own, and the files Python starts with a Python
+        (code_git.starts_read), `file` being the one the code was read from."""
+        if depth >= NESTED:
+            return
+        lines = [(line, base) for line in code_command_lines(tool, code)]
+        starting = contextlib.nullcontext([])
+        if tool.startswith("python"):
+            import code_git   # only a call that runs Python
+            starting = code_git.starts_read(code, file, base)
+        with starting as starts:
+            for line, folder in [*lines, *(start for start in starts if start not in lines)]:
+                inner = inner_names(line, folder)
+                found[0].extend(inner[0])
+                found[1].extend(inner[1])
+                found[2].extend(inner[2])
 
     def one(words: list[str], stdin: str | None, fed: list[str], piped: list[str] | None = None) -> None:
         declares = bool(words) and words[0] in DECLARES
@@ -3339,7 +3391,8 @@ def _names_read(command: str, cwd: str, depth: int, *, deployed_code: bool, dist
                             and (distribution_code or not committed_settings_script(source)):
                         # a module the call imports ("") is read as it stands
                         look_in = "" if source in reading.imported else str(source.file.parent) if source.file else None
-                        run(source.program, source.text, here, from_file=True, look_in=look_in)
+                        run(source.program, source.text, here, from_file=True, look_in=look_in,
+                            file=str(source.file) if source.file else None)
 
     # The command line is read in order, following where it stands, as sends_of does for a send:
     # `cd`, `pushd` / `popd` move it and a `( ... )` subshell gives the place back, so
@@ -6195,6 +6248,15 @@ def own_tilde_written_out(name: str, value: str, values: dict[str, str]) -> str:
     return home + held[1:] if held.startswith("~") else held
 
 
+def git_past_nothing(words: list[str]) -> list[str] | None:
+    """`words` from their `git` on, where each word before it may be filled with nothing (MAY_BE_NOTHING), so that
+    the shell takes `git` for the command; None where they are another command."""
+    at = 0
+    while at < len(words) and (not words[at] or MAY_BE_NOTHING.fullmatch(words[at])):
+        at += 1
+    return words[at:] if at and at < len(words) and os.path.basename(words[at]) == "git" else None
+
+
 @functools.lru_cache(maxsize=None)
 def send_places(command: str, cwd: str, depth: int = 0, given: tuple[tuple[str, str], ...] = (),
                 found_in: str | None = None) -> tuple[
@@ -6339,6 +6401,8 @@ def send_places(command: str, cwd: str, depth: int = 0, given: tuple[tuple[str, 
                     if not UNKNOWN.search(value):
                         gives[name] = value
                 argv = argv[1:]
+            elif (after := git_past_nothing(argv)) is not None:
+                argv = after
             # A wrapper's options that take the next word as their value (`env -u NAME`, `sudo -u USER`,
             # `nice -n 10`): that word is no command. `env -C DIR` also runs the command in DIR.
             elif (wrapper := os.path.basename(argv[0])) in registry.runners() \
