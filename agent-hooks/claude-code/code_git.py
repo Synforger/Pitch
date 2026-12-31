@@ -1,6 +1,7 @@
 """The commands that code handed to an interpreter runs, each as a command line and the folder it runs in, read for
 area-guard.py (code_lines): in a session that read inside an area, a commit, a push or another send written in code is
-judged as one written on the command line. Pure: it reads no file and runs nothing.
+judged as one written on the command line. It runs nothing, and reads no file but what was kept of the same code
+(text_reads).
 
 Python is read as a syntax tree: the calls that run a command, the folder each runs in (`cwd=`, an `os.chdir` before
 it) and what the words are made of, through assignments, loops, the arguments of the code's own functions and the path
@@ -27,6 +28,7 @@ from collections.abc import Iterator
 from typing import NamedTuple
 
 import code_writes
+import text_reads
 from code_writes.python import ENTRY_HOOK, RUNS_COMMAND, RUNS_COMMAND_TOO
 from syntax_trees import parsed, walked
 
@@ -92,13 +94,15 @@ def command_line(run: Run, here: str) -> str:
     folder = os.path.expanduser(run.folder)
     if not folder.startswith(("/", "\x00")):
         folder = os.path.join(here, folder)
-    return f"cd {_quoted(folder)} && {run.line}"
+    return f"cd {quoted(folder)} && {run.line}"
 
 
 #: A module that runs a command: code naming none of them runs none.
 _RUNNERS = re.compile(r"\b(?:subprocess|os|asyncio|pty)\b")
 
 
+@functools.lru_cache(maxsize=None)
+@text_reads.kept("is_parsed")
 def is_parsed(code: str) -> bool:
     """Whether `code` is Python this interpreter reads."""
     try:
@@ -121,7 +125,16 @@ def python_runs(code: str, file: str | None, words: tuple[str, ...] = ()) -> tup
     The words are put into the code only where they can tell something (words_tell). What is left unfilled is untold,
     so it passes nothing that filling would stop by its folder or address, and a script started with many sets of such
     words is read once."""
-    return _runs(code, file, words if words_tell(words) else ())
+    told = words if words_tell(words) else ()
+    return _runs_alone(code) if file is None and not told else _runs(code, file, told)
+
+
+@functools.lru_cache(maxsize=None)
+@text_reads.kept("python_runs", encode=lambda runs: [list(run) for run in runs],
+                 decode=lambda kept: tuple(Run(line, folder) for line, folder in kept))
+def _runs_alone(code: str) -> tuple[Run, ...]:
+    """What `code` runs as its text alone says it, with no file it was read from and no words handed to it."""
+    return _runs(code, None, ())
 
 
 @functools.lru_cache(maxsize=None)
@@ -202,16 +215,18 @@ def _names_the_entry_guard(path: str) -> bool:
         return False
 
 
-def python_taken(code: str) -> list[str]:
+@functools.lru_cache(maxsize=None)
+@text_reads.kept("python_taken", encode=list, decode=tuple)
+def python_taken(code: str) -> tuple[str, ...]:
     """The paths Python `code` moves away or removes, each as the code makes it, for code that makes a path of a path
     (`.parent`, `os.path.dirname`, `with_name`, a cut or a replacement of its text); none for other code, whose
     literals name what it takes."""
     if not _MAKES_A_PATH.search(code):
-        return []
+        return ()
     try:
-        return list(dict.fromkeys(posixpath.normpath(path) for path in _Python(parsed(code), None).taken()))
+        return tuple(dict.fromkeys(posixpath.normpath(path) for path in _Python(parsed(code), None).taken()))
     except (SyntaxError, ValueError, RecursionError):
-        return []
+        return ()
 
 
 def unparsed_runs(code: str, strings: list[str], *, python: bool = False) -> list[Run]:
@@ -238,7 +253,7 @@ def _variable(name: object) -> str:
     return f"\x00{name}\x00"
 
 
-def _quoted(word: str) -> str:
+def quoted(word: str) -> str:
     """`word` as one word of a command line, each variable in it left in double quotes for the shell to fill."""
     parts = _VARIABLE.split(word)       # text, name, text, ..., text
     if len(parts) == 1:
@@ -250,7 +265,7 @@ def _spelled(value: str | tuple) -> str:
     """The command line `value` stands for: a list of words quoted, a string as the shell is handed it, a variable in
     it spelled so that the quotes around its place do not turn it into text."""
     if isinstance(value, tuple):
-        return " ".join(_quoted(word) for word in value)
+        return " ".join(quoted(word) for word in value)
     out, quote, at = [], "", 0
     while at < len(value):
         if found := _VARIABLE.match(value, at):

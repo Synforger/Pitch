@@ -17,6 +17,11 @@ unset GUARD_WORK_FOLDER GUARD_DEST_KNOWN AGENT_PLATFORM_ROOT PWA_SID AGENT_CHILD
 # destination does, and a test that wants a destination gives a local one.
 export GIT_ALLOW_PROTOCOL=file
 
+# The looks after a call are made apart from the call, by a worker (after_worker.py). The tests read what a call's
+# looks found from the call itself, so they have each made in front of it, the stricter way; the tests of the
+# looks made apart (look-behind.bats) take this away.
+export GUARD_LOOK_IN_FRONT=1
+
 # A test that sets GUARD_CORPUS_MAX_AGE=0 means "every scan walks, and judges by the walk": it waits for the
 # walk a due scan starts, which a scan does not do by default. A test of the default unsets this.
 export GUARD_CORPUS_DUE_WALK_WAIT=60
