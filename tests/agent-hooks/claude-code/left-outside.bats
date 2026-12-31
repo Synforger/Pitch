@@ -211,20 +211,35 @@ goes() { [ "${status}" -eq 0 ] || { echo "status=${status} output=${output}"; re
     held "${PUBLIC}/memo.txt"
 }
 
-@test "left-outside: pre-push refuses commits that hold a listed file, of one ref or several, in an exempt repository too" {
-    cd "${PUBLIC}"
+# a_listed — the repository this is run in has b.md, and a listed a.md that is not committed.
+a_listed() {
     printf 'b\n' > b.md
     commits b
     printf 'a\n' > a.md
     note "${PUBLIC}/a.md"
-    sends
-    goes
+}
+
+@test "left-outside: pre-push refuses commits that hold a listed file, and names no file made before it" {
+    cd "${PUBLIC}"
+    a_listed
     commits a
     sends
     held "${PUBLIC}/a.md"
     [[ "${output}" != *"b.md"* ]]
+}
+
+@test "left-outside: pre-push refuses a listed file in a push of several refs" {
+    cd "${PUBLIC}"
+    a_listed
+    commits a
     sends feat other
     held "${PUBLIC}/a.md"
+}
+
+@test "left-outside: pre-push refuses a listed file in an exempt repository too" {
+    cd "${PUBLIC}"
+    a_listed
+    commits a
     git config guard.scope exempt
     sends
     held "${PUBLIC}/a.md"
