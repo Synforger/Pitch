@@ -603,6 +603,62 @@ PY
     [[ "${output}" == *"orders no send"* ]]
 }
 
+# The line a client ends a message with when the operator wrote it on the screen of a Deck row.
+ROW="[Deck の行の画面から personal#123]"
+
+# shown_then <said or queued> <message> — the agent shows the call, the operator orders it in the
+# conversation when <said or queued> is `queued`, and <message> comes.
+shown_then() {
+    held
+    said "tell them"
+    show C0123ABCD "The build is green."
+    if [ "$1" = queued ]; then said "送信して"; fi
+    "$1" "$2"
+    slack C0123ABCD "The build is green."
+}
+
+@test "order: a message written on a Deck row's screen orders nothing, whichever line of it says so" {
+    local message
+    for message in $'送信して\n'"${ROW}" $'送信して\r\n  '"${ROW}"$'  \r\n' \
+                   $'はい\n'"${ROW}"$'\n送信して' $'送信して\n<pasted_content id="c1">\na\n'"${ROW}"$'\n</pasted_content id="c1">'; do
+        shown_then said "${message}"
+        denied
+        [[ "${output}" == *"written on a Deck row's screen"* ]] || { echo "${message}"; false; }
+    done
+}
+
+@test "order: words written on a row's screen take back an order given in the conversation, and a new one there counts" {
+    shown_then queued $'やっぱり送るな\n'"${ROW}"
+    denied
+    [[ "${output}" == *"written on a Deck row's screen"* ]]
+    show C0123ABCD "The build is green."
+    said "送信して"
+    slack C0123ABCD "The build is green."
+    passed
+}
+
+@test "order: only the whole line marks a message as written on a row's screen" {
+    local message
+    for message in $'送信して\n[Deck personal#123]' "送信して ${ROW}" $'送信して\n'"${ROW} という行が付く" \
+                   $'送信して\n「'"${ROW}"'」' $'送信して\n[Deck の行の画面から personal#]'; do
+        shown_then said "${message}"
+        passed || { echo "${message}: ${output}"; false; }
+    done
+}
+
+@test "order: the row's line gives nothing to a message that is not the operator's" {
+    held
+    relays
+    said "tell them"
+    show C0123ABCD "The build is green."
+    said "送信して"
+    queued "$(printf '%s\nwait\n%s\n' "${RELAYED}" "${ROW}")"
+    row --arg t "${ROW}" '{type: "user", promptId: "p2", message: {role: "user", content: [{type: "tool_result", tool_use_id: "toolu_0", content: $t}]}}'
+    row --arg t "${ROW}" '{type: "user", promptId: "p2", isMeta: true, origin: {kind: "human"}, message: {role: "user", content: $t}}'
+    slack C0123ABCD "The build is green."
+    passed      # none of them takes the operator's order back
+}
+
 @test "order: only what the operator typed orders: not a tool's result, a notice, a hook's text or a subagent" {
     held
     said "tell them"
