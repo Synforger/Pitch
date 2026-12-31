@@ -158,6 +158,7 @@ git-hooks                                   | tests/git-hooks/secret-keys.bats  
 git-hooks/_internal/hook_trust.py           | tests/git-hooks/local-hooks.bats                            | A repository's own hooks run only for a repository the machine trusts, and for a trusted owner only a hook a branch of origin carries; for any other, one line names the hook left unrun and the dispatcher's own checks still run.
 _common/remote_address.py                   | tests/git-hooks/local-hooks.bats                           | A git remote address is taken apart in one place, for the trust of a repository's own hooks and for the deep audit: which repositories are trusted does not depend on who else reads it.
 scanners/words/_internal/audit_repository.py | tests/scanners/words/scanners.bats                         | The deep audit asks GitHub for an origin that names a repository there, through an ssh alias or with a dot in its name included, and not for one on another host; an address it could not read is not clean.
+_common/github_host.py                      | tests/scanners/words/scanners.bats                         | Which hosts are GitHub's is said in one place, with a third answer for one that cannot be told, which each caller takes the way that is safe for it.
 
 # --- the scanners ---
 scanners/corpus/corpus-scan.py              | tests/scanners/corpus/_internal/sqlite-text.bats            | Text copied out of a table of an area's SQLite database does not leave the area, whatever the database file is called.

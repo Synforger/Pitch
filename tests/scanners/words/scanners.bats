@@ -1513,23 +1513,6 @@ PY
 
 # --- anon-audit-deep.sh: which origin is a GitHub repository ---
 
-# stub_ssh — an ssh that answers `-G -- <host>` from the list here, so that no setting of this machine is read.
-stub_ssh() {
-    mkdir -p "${BATS_TEST_TMPDIR}/stub-ssh"
-    cat > "${BATS_TEST_TMPDIR}/stub-ssh/ssh" <<'STUB'
-#!/bin/sh
-[ "$1" = "-G" ] && [ "$2" = "--" ] || exit 2
-case "$3" in
-    work) echo "hostname github.com" ;;
-    over443) echo "hostname ssh.github.com" ;;
-    broken) exit 255 ;;
-    *) echo "hostname $3" ;;
-esac
-STUB
-    chmod +x "${BATS_TEST_TMPDIR}/stub-ssh/ssh"
-    export PATH="${BATS_TEST_TMPDIR}/stub-ssh:${PATH}"
-}
-
 @test "deep audit: an origin is read as the GitHub repository it names, and as none for another host" {
     stub_ssh
     local reader="${GUARD_ROOT}/scanners/words/_internal/audit_repository.py"
