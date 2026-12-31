@@ -1406,13 +1406,24 @@ def program_words(words: list[str]) -> tuple[list[str], list[str], list[list[str
     past keywords, assignments and every program that runs the words after it (`sudo -u root`,
     `timeout 5`, `ionice -c3`, `xargs`, ...). `eval`, `trap`, `env -S` and `watch` hand on a command
     line, `find -exec` the words up to its `;`. The program's words are the ones of `words`, as the
-    readers here hold them."""
+    readers here hold them.
+
+    Plain words are read once a call of the hook: many judgements ask of the same commands. A word of the reader of
+    shell_commands says how the shell fills it in beside its letters, so such words are read each time."""
+    read = _words_read if set(map(type, words)) <= {str} else _words_read.__wrapped__
+    rest, lines, nested = read(tuple(words))
+    return list(rest), list(lines), [list(inner) for inner in nested]
+
+
+@functools.lru_cache(maxsize=None)
+def _words_read(words: tuple[str, ...]) -> tuple[tuple[str, ...], tuple[str, ...], tuple[tuple[str, ...], ...]]:
+    """program_words, as values no reader can change."""
     program, lines, nested = program_of(list(words))
     at = next((i for i in range(len(words) + 1) if list(words[i:]) == list(program[:len(words) - i])), len(words))
-    rest = list(words[at:])
-    if rest and os.path.basename(rest[0]) in MOVING and in_substitution_of(words[:at]):
-        rest = []
-    return rest, list(lines), [list(inner) for inner in nested]
+    rest = words[at:]
+    if rest and os.path.basename(rest[0]) in MOVING and in_substitution_of(list(words[:at])):
+        rest = ()
+    return rest, tuple(lines), tuple(tuple(inner) for inner in nested)
 
 
 #: The commands that move where a command line stands.
@@ -3201,8 +3212,14 @@ def _names_read(command: str, cwd: str, depth: int, *, deployed_code: bool, dist
             return word
         return TMPDIR_READ.sub(lambda m: os.environ.get("TMPDIR") or m.group(1) or m.group(0), word)
 
+    lines_read: set[tuple[str, str]] = set()
+
     def inner_names(code: str, base: str) -> tuple:
-        """The names of a command line the code hands to a shell, one level down."""
+        """The names of a command line the code hands to a shell, one level down. Each line is read once from
+        each folder: its names are in `found` and `reached` from then on."""
+        if (code, base) in lines_read:
+            return (), (), ()
+        lines_read.add((code, base))
         if reached is None:
             return named_with_folders(code, base, depth + 1, deployed_code=deployed_code,
                                       distribution_code=distribution_code, fresh_temporary=fresh_temporary,
@@ -3528,13 +3545,20 @@ def words_after_substitutions(steps: list[Step]) -> frozenset[int]:
 Ran = tuple[calls.Source, str]
 
 
-@functools.lru_cache(maxsize=None)
 def ran_scripts_with_arguments(command: str, cwd: str, depth: int = 0, *,
                                fed_only: bool = False, every_form: bool = False) -> tuple[Ran, ...]:
     """ran_scripts, and the words the command hands each file as its arguments and the file the code
     was read from. A call of the hook reads each command line from each folder once, and names each
     file run the same way once. `every_form` reads each script as it stands as well as with its own place
     written out (CallReading.every_form): a judgement of what is sent asks for it."""
+    return _ran_scripts(command, cwd, depth, fed_only, every_form, calls.current())
+
+
+@functools.lru_cache(maxsize=None)
+def _ran_scripts(command: str, cwd: str, depth: int, fed_only: bool, every_form: bool,
+                 _judged: object) -> tuple[Ran, ...]:
+    """ran_scripts_with_arguments, kept by one spelling of what was asked, however its caller wrote it. `_judged`
+    is what calls.read reads beside the arguments: the line being judged."""
     written = spell_home(in_run_order(command))
     line, _ = split_heredocs(written)
     steps = read_steps(line, written=written)

@@ -3380,7 +3380,11 @@ zip file by file, and what should give text and does not is reported, a `.zip`
 that does not open as one among it; a file with no words to take out (an image, a
 disk image), alone or in a zip, passes. A zip too large to be read here (below) is
 not reported under a line without `copies`: a large download may lie there without
-being handed on.
+being handed on. One holding zips nested deeper than is opened is reported there
+too, as not looked at all the way inside.
+
+A file is recorded as judged once what the look found is kept: a look that stops
+before that judges it again when its sheet is looked at again.
 
 A line may name a folder of one name wherever it stands (`file:~/org/*handout/*`). The
 tree around such folders is not walked after each call: the folders are kept in a list
@@ -3410,7 +3414,13 @@ holds is refused until the line is fixed. Under such a line:
   the line leaves in no doubt (`placed_copies.py`). A file a program writes, a
   source the same line makes, a file from another machine or an archive being
   made, and a command another command runs (`bash -c`, a script) are judged
-  after the call
+  after the call. A link copied as what it leads to (`cp`, `install`) is judged
+  as that file. One that lands as a link (`mv`; `cp -P`, `-R`, `-r` or `-a`;
+  `rsync -l` or `-a`; a link in a folder `ditto` copies) is judged by the path
+  written in it and by the file it leads to. The check after a call does both for
+  a link it finds, and it does not find one whose file has not changed during the
+  call. A file named by itself out of an app bundle is judged as the same file
+  anywhere else
 - that later look takes a file as changed when anything about it changed, not
   only its content: one moved there or copied with its old time kept is told,
   and so are the files of a folder moved there whole. Opening or renaming a file
@@ -3615,6 +3625,9 @@ code it runs does, are looked at last, for the time of the broad folders (`GUARD
 A file of another user that this user may not write, in a folder it may not write either (a log of the system), is
 not looked at: no call of the session, which has no `sudo`, put it there. In a folder this user may write, such a file
 is looked at as any other, since a call can have put it there (a container through a mount, a `mv`).
+Nor is the record Claude Code keeps of a session or its subagents (`~/.claude*/projects/<folder>/<session id>.jsonl`):
+the entry guard lets no call write one, and it grows with every step, so each look would read it whole again. What lies
+beside the records is looked at.
 A folder too large to be walked in the time (2 s for the places the guard named, 1 s for the broad ones) is walked from
 where a file of the call most likely lies: first the folders below it that the command names by their whole path, then,
 of all the folders still to be read, the one something was put in or taken from last. Where the walk was cut off, it

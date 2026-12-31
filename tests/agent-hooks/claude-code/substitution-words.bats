@@ -180,3 +180,26 @@ PY
         unheld "${call}"
     done
 }
+
+@test "substitution: a second copy of a line is made only where its quoted substitutions are cut apart without it" {
+    run python3 - "${GUARD_ROOT}" <<'PY'
+import sys
+
+sys.path[:0] = [sys.argv[1] + "/agent-hooks/claude-code", sys.argv[1] + "/_common"]
+from substitution_words import with_substitutions_held as held
+
+# the quotes inside hold nothing that ends a word: the line as written already gives the string as one word
+for line in ('X="$(dirname "$0")"', 'X="$(cat "$0"; ls)"', 'echo "$(basename "$f")" -n', 'git -m "$(cat "a.txt")" --no-verify', 'X="$(cat "$A" "$B".c)"x'):
+    assert held(line) == line, (line, held(line))
+# they hold what ends one, or what stands among them cannot be told: the copy stays
+for line in ('X="$(echo "a b")"', 'X="$(echo "a|b")"', 'X="$(echo "a;b")"', 'X="$(cat "f" "q&r")"', 'X="$(cat "(x)")"',
+             'X="$(echo "a<b")"', 'X="$(echo "a>b")"', "X=\"$(echo \"'a'\")\"", 'X="$(echo "a\\ b")"',
+             'X="$(cd "$(dirname "$0")" && pwd)"', 'X="$(echo "a\tb")"', 'X="$(echo "#x y")"',
+             'X="$(cat "\\$f")"', 'X="$(cat \\$f "a")"'):
+    assert held(line) != line, line
+# one quoted substitution of the line that needs it is enough, and the copy escapes them all as before
+both = 'A="$(cat "a")" B="$(echo "c;d")"'
+assert held(both) == both + ' ; ( A="$(cat \\"a\\")" B="$(echo \\"c;d\\")" )', held(both)
+PY
+    [ "${status}" -eq 0 ] || { echo "${output}"; return 1; }
+}
