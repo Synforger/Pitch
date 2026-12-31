@@ -246,6 +246,13 @@ def known_values(command: str) -> dict[str, str]:
     folder). A value may begin with either of those two (`D=$HOME/x`), outside single quotes. A name
     that is set another way too (`NAME+=`, `read NAME`, a loop, a substitution, ahead of one command)
     is left out, as the value it has at a word cannot be told."""
+    return dict(_known_values(command))
+
+
+@functools.lru_cache(maxsize=None)
+def _known_values(command: str) -> tuple[tuple[str, str], ...]:
+    """known_values, found once a call of the hook for each line: every file a script runs by a name with a
+    variable asks it of the whole line. It reads nothing but the line and HOME, which a call does not change."""
     given = _given(command)
     found: dict[str, list[str]] = {}
     for name, written in LITERAL_ASSIGNMENT.findall(command):
@@ -258,7 +265,7 @@ def known_values(command: str) -> dict[str, str]:
         if _set_at(command, name) == len(written) and not _rebound(command, name) \
                 and len(set(written)) == 1 and PLAIN_VALUE.fullmatch(written[0]):
             values[name] = written[0]
-    return {**given, **values}
+    return tuple({**given, **values}.items())
 
 
 def _given(command: str) -> dict[str, str]:
