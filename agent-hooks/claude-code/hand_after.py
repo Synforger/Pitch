@@ -30,8 +30,9 @@ after it, is told as removed.
 
 A file git has already at a remote (clean and pushed) is not this session's writing and is left out, and so is a
 file of another user that this one may not write, in a folder it may not write either (a log of the system): no
-call of the session put it there. So is the record Claude Code keeps of a session (`~/.claude*/projects`): the entry
-guard lets no call write one, and each grows with every step, so a look would read it whole again and again.
+call of the session put it there. So are the record Claude Code keeps of a session (`~/.claude*/projects`) and its
+history of what was typed (`~/.claude*/history.jsonl`): the entry guard lets no call write one, and each grows as the
+sessions go on, so a look would read it whole again and again.
 Of a file the guard did not hand over by its own path (one below a folder it handed over is none), whose it is
 goes by when it changed and where the calls then running were: only in another session's call at that place, it is
 theirs and left out; in one of theirs there and in one of this session's, it cannot be told, so it is told with a
@@ -298,10 +299,12 @@ def _all_over(folders: set[Path]) -> set[Path]:
 
 
 def _no_call_wrote(path: Path, stat: os.stat_result) -> bool:
-    """Whether no call of the session can have put the file there: it is a record Claude Code keeps of a session, or it
-    is another user's, and this one may write neither it nor the folder it is in. A call has no `sudo`; in a folder it
-    may write, it can have put such a file all the same (one a container wrote through a mount, one moved there)."""
-    if conversation_records.is_own_record(path, {Path.home(), resolved(Path.home())}):
+    """Whether no call of the session can have put the file there: it is a record Claude Code keeps of a session, or its
+    history of what was typed, or it is another user's, and this one may write neither it nor the folder it is in. A
+    call has no `sudo`; in a folder it may write, it can have put such a file all the same (one a container wrote
+    through a mount, one moved there)."""
+    homes = {Path.home(), resolved(Path.home())}
+    if conversation_records.is_own_record(path, homes) or conversation_records.is_input_history(path, homes):
         return True
     return stat.st_uid != os.geteuid() and not os.access(path, os.W_OK) and not os.access(path.parent, os.W_OK)
 

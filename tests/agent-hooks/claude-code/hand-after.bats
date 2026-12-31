@@ -892,6 +892,22 @@ PY
     told_of "${PUBLIC}/${id}.jsonl" secret:1
 }
 
+@test "hand-after: the history Claude Code keeps of what was typed is not looked at, and what lies beside it or is only named so is" {
+    key_scan_stand_in
+    local value="FAKE""KEY-4" config="${H}/.claude-work"
+    mkdir -p "${config}/skills"
+    began
+    printf 'key=%s\n' "${value}" | tee "${config}/history.jsonl" "${config}/notes.jsonl" "${config}/skills/history.jsonl" \
+        "${PUBLIC}/history.jsonl" > /dev/null
+    expects toolu_1 "[[\"${config}\", true]]"
+    after toolu_1 Bash "${PUBLIC}"
+    reported
+    [[ "${output}" != *".claude-work/history.jsonl"* ]] || { echo "${output}"; return 1; }
+    told_of "${config}/notes.jsonl" secret:1
+    told_of "${config}/skills/history.jsonl" secret:1
+    told_of "${PUBLIC}/history.jsonl" secret:1
+}
+
 @test "hand-after: a key file this session made and closed to writing is told, in a closed folder too" {
     key_scan_stand_in
     local shut="${PUBLIC}/shut"
