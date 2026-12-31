@@ -330,6 +330,19 @@ RUNS_COMMAND = re.compile(r"subprocess\.\w+|os\.(?:system|popen|exec\w*|spawn\w*
 ASKS_THE_HOOK = "may-read"
 #: A Python interpreter's file name: `python`, `python3`, `python3.12`.
 PYTHON_PROGRAM = re.compile(r"python(?:\d+(?:\.\d+)*)?")
+#: The shells whose code the program table says an option hands them, and that option, alone or in a bundle (`-lc`).
+SHELL_PROGRAMS = registry.names_with("code", shell_option="-c")
+SHELL_CODE_OPTION = re.compile(r"-[A-Za-z]*c")
+#: Where a shell the code names is the machine's own: found on the PATH, or in a system folder.
+SYSTEM_SHELL_FOLDERS = frozenset({"", "/bin", "/usr/bin"})
+#: `$1` `${2}` `$@` `$*`: a word the shell was handed.
+ARGUMENT_REFERENCE = re.compile(r"\$(?:[1-9@*]|\{[1-9@*]\})")
+#: What makes shell code more than plain commands in a row, once the words it was handed are out of it: a redirect,
+#: a group, a substitution, a variable, an escape, or a command put behind with a single `&`.
+NOT_PLAIN_SHELL = re.compile(r"[<>(){}`\\$]|(?<!&)&(?!&)")
+#: `"$1"` standing as a word of its own: its quotes go with the reference, so that what `eval` or `.` is handed is
+#: read as the word itself.
+ARGUMENT_ALONE = re.compile(r'(?<![^\s;|&()<>=])"\$(?:([1-9])|\{([1-9])\})"(?![^\s;|&()<>])')
 #: The interpreters of the machine, by their whole path: the system's and the package managers'.
 SYSTEM_PYTHON = re.compile(r"/(?:usr/bin|usr/local/bin|opt/homebrew/bin)/python(?:\d+(?:\.\d+)*)?"
                            r"|/Library/Frameworks/Python\.framework/Versions/\d+(?:\.\d+)*/bin/python(?:\d+(?:\.\d+)*)?")
@@ -1517,7 +1530,7 @@ class _Reader:
             return False
         program, script = command.elts[:2]
         if isinstance(program, ast.Starred) or isinstance(script, ast.Starred) \
-                or self._dotted(program) != "sys.executable" and not _is_an_interpreter(self._word(program)):
+                or not self._is_this_python(program) and not _is_an_interpreter(self._word(program)):
             return False
         word = self._value(script)
         if isinstance(word, ast.Constant) and isinstance(word.value, str) and word.value.startswith("-"):
@@ -1627,8 +1640,17 @@ class _Reader:
             first = self._given_alone(first.id)
         return _spelled_list(first) and self._dotted(call.func) in LIST_RUNNERS and len(call.args) == 1 \
             and all(k.arg in PLAIN_RUN_KEYWORDS for k in call.keywords) \
-            and only_reads([self._held_word(each) for each in first.elts], False) \
+            and (only_reads([self._held_word(each) for each in first.elts], False) or self._shell_only_reads(first)) \
             and self._runs_as_spelled()    # last: it walks the whole code, and few lists only read
+
+    def _shell_only_reads(self, line: ast.List | ast.Tuple) -> bool:
+        """Whether `line` runs a shell's code handed words, that code is plain commands in a row (_plain_commands),
+        and each of them only reads (only_reads): what it is handed is then read and nothing more."""
+        if not self._words_handed_to_shell(line) \
+                or posixpath.dirname(self._held_word(line.elts[0])) not in SYSTEM_SHELL_FOLDERS:
+            return False
+        commands = _plain_commands(self._held_word(line.elts[2]))
+        return bool(commands) and all(only_reads(words, False) for words in commands)
 
     def _runs_as_spelled(self) -> bool:
         """Whether a call of the code does what its words say: the code is plain (_plain) and what it imports of
@@ -2036,10 +2058,59 @@ class _Reader:
             line = args[0] if args else None
         line = self._value(line)
         if isinstance(line, (ast.List, ast.Tuple)):
-            return " ".join(shlex.quote(self._word(word)) for word in line.elts)
+            return " ".join(map(shlex.quote, self._list_words(line)))
         if isinstance(line, ast.Constant) and isinstance(line.value, str):
             return line.value
-        return None
+        return self._line_of_this_python(line)
+
+    def _list_words(self, line: ast.List | ast.Tuple) -> list[str]:
+        """The words of a command handed as a list, as a shell reads them: the program that is the interpreter the
+        code runs under is `python3`, and the code of a shell stands with the words it is handed in place."""
+        if not line.elts:
+            return []
+        words = ["python3" if self._is_this_python(line.elts[0]) else self._word(line.elts[0]),
+                 *map(self._word, line.elts[1:])]
+        if handed := self._words_handed_to_shell(line):
+            words[2] = _with_handed(words[2], handed)
+        return words
+
+    def _is_this_python(self, node: ast.expr) -> bool:
+        """Whether `node` names the interpreter the code runs under: `sys.executable`, or `shutil.which` of a Python."""
+        node = self._value(node)
+        if isinstance(node, ast.Call):
+            return self._dotted(node.func) == "shutil.which" and len(node.args) == 1 and not node.keywords \
+                and PYTHON_PROGRAM.fullmatch(self._word(node.args[0])) is not None
+        return self._dotted(node) == "sys.executable"
+
+    def _line_of_this_python(self, line: ast.AST | None) -> str | None:
+        """`python3 …` for a command line written as `sys.executable + " …"` or `f"{sys.executable} …"` with the rest
+        spelled there; else None."""
+        if isinstance(line, ast.JoinedStr) and line.values and isinstance(line.values[0], ast.FormattedValue) \
+                and line.values[0].conversion == -1 and line.values[0].format_spec is None:
+            program, rest = line.values[0].value, line.values[1:]
+        elif isinstance(line, ast.BinOp) and isinstance(line.op, ast.Add):
+            program, rest = line.left, [line.right]
+        else:
+            return None
+        spelled = [part.value for part in rest if isinstance(part, ast.Constant) and isinstance(part.value, str)]
+        if len(spelled) != len(rest) or not self._is_this_python(program):
+            return None
+        arguments = "".join(spelled)
+        return "python3" + arguments if arguments[:1].isspace() else None
+
+    def _words_handed_to_shell(self, line: ast.List | ast.Tuple) -> list[str]:
+        """The words a shell's code is handed as `$1` on (`["bash", "-c", code, name, word, …]`), where the code and
+        every word are strings the program holds; else none."""
+        if len(line.elts) < 5 or posixpath.basename(self._word(line.elts[0])) not in SHELL_PROGRAMS \
+                or not SHELL_CODE_OPTION.fullmatch(self._word(line.elts[1])) or self._word(line.elts[2]) == "_":
+            return []
+        words = []
+        for node in line.elts[4:]:
+            value = self._value(node)
+            if not isinstance(value, ast.Constant) or not isinstance(value.value, str):
+                return []
+            words.append(value.value)
+        return words
 
     def _value(self, node: ast.AST | None) -> ast.AST | None:
         """`node`, or the one value a name standing for it was given."""
@@ -2783,6 +2854,41 @@ def _data_attribute(attribute: str) -> bool:
     """Whether the attribute of a value is data, which handed on is not a method a known call may call: one of
     VALUE_ATTRIBUTES, a field of a stat result (STAT_FIELD) or a dunder that holds text (DATA_DUNDERS)."""
     return attribute in VALUE_ATTRIBUTES or attribute in DATA_DUNDERS or STAT_FIELD.fullmatch(attribute) is not None
+
+
+def _with_handed(code: str, words: list[str]) -> str:
+    """A shell's code with `$1`, `$@` and the like written out from the words it is handed."""
+    from calls.arguments import shell_variants   # loaded here: calls reads Python through this module
+    from calls.source import Source
+
+    def alone(match: re.Match[str]) -> str:
+        number = int(match[1] or match[2])
+        return shlex.quote(words[number - 1]) if number <= len(words) else match[0]
+
+    source = Source("bash", ARGUMENT_ALONE.sub(alone, code), tuple(words), None, True)
+    return "\n".join(shell_variants(source)[0])
+
+
+def _plain_commands(code: str) -> list[list[str]]:
+    """The commands of shell code that is nothing but commands joined by `;`, `&&`, `||`, `|` and line ends, each as
+    its words, a word it was handed written `_`; none when the code holds anything more (NOT_PLAIN_SHELL)."""
+    code = ARGUMENT_REFERENCE.sub("_", code)
+    if NOT_PLAIN_SHELL.search(code):
+        return []
+    commands: list[list[str]] = [[]]
+    for line in code.split("\n"):
+        lexer = shlex.shlex(line, posix=True, punctuation_chars=True)
+        lexer.whitespace_split = True
+        try:
+            for token in lexer:
+                if token in (";", "&&", "||", "|"):
+                    commands.append([])
+                else:
+                    commands[-1].append(token)
+        except ValueError:
+            return []
+        commands.append([])
+    return [words for words in commands if words]
 
 
 def _is_an_interpreter(word: str) -> bool:

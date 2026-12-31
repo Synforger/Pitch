@@ -43,6 +43,37 @@ flag_options = [
   "--quiet-pull", "--replace",
 ]
 entrypoint_options = ["--entrypoint"]
+# `image_programs` are the programs an image is named after (`alpine/git`): the image a `run` of `image_subcommands`
+# names is read as having that program as its entrypoint.
+image_subcommands = ["run"]
+image_programs = ["gh", "git"]
+compose_groups = ["compose"]
+
+# A `compose` call of `compose_subcommands` starts services, whose commands its files give (compose_files.py).
+# `compose_options_with_value` take the next word after `up`, `create` and `start`.
+compose_subcommands = ["create", "run", "start", "up"]
+compose_options_with_value = [
+  "--attach", "--exit-code-from", "--no-attach", "--pull", "--scale", "--timeout", "-t", "--wait-timeout",
+]
+compose_file_options = ["--file", "-f"]
+project_directory_options = ["--project-directory"]
+env_file_options = ["--env-file"]
+profile_options = ["--profile"]
+no_dependency_options = ["--no-deps"]
+
+# A call of `build_subcommands`, after a word of `build_groups` or not, builds from a Dockerfile (dockerfile_runs.py):
+# `build_file_options` name it, `target_options` the stage the build ends at.
+build_groups = ["builder", "buildx", "image"]
+build_subcommands = ["build"]
+build_file_options = ["--file", "-f"]
+target_options = ["--target"]
+build_options_with_value = [
+  "--add-host", "--allow", "--annotation", "--attest", "--authfile", "--build-arg", "--build-context", "--builder",
+  "--cache-from", "--cache-to", "--cgroup-parent", "--cpu-shares", "-c", "--cpus", "--file", "-f", "--format",
+  "--iidfile", "--isolation", "--jobs", "--label", "--memory", "-m", "--memory-swap", "--metadata-file", "--network",
+  "--no-cache-filter", "--output", "-o", "--platform", "--progress", "--secret", "--shm-size", "--ssh", "--tag", "-t",
+  "--target", "--ulimit", "--volume", "-v",
+]
 
 [[changes_credential]]
 service = true
