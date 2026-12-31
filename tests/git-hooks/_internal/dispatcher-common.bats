@@ -19,6 +19,23 @@ setup() {
     [ "$(dispatcher::detect_repo_kind)" = "synforger" ]
 }
 
+@test "detect_repo_kind: the org by an ssh alias of github.com, or on a host that cannot be told; not the same path on another host" {
+    stub_ssh
+    unset GIT_SSH_COMMAND GIT_SSH
+    mk_repo no-remote
+    git remote add origin git@work:Synforger/x.git
+    local url
+    for url in git@work:Synforger/x.git ssh://git@over443:443/synforger/x.git git@broken:Synforger/x.git; do
+        git remote set-url origin "${url}"
+        [ "$(dispatcher::detect_repo_kind)" = "synforger" ] || { echo "not the org: ${url}"; return 1; }
+    done
+    for url in git@gitlab.com:synforger/x.git git@work:someone/x.git git@work:team/synforger/x.git \
+        /srv/synforger/x.git; do
+        git remote set-url origin "${url}"
+        [ "$(dispatcher::detect_repo_kind)" = "other" ] || { echo "taken for the org: ${url}"; return 1; }
+    done
+}
+
 @test "detect_repo_kind: https form" {
     mk_repo no-remote
     git remote add origin "https://github.com/Synforger/x.git"
@@ -50,7 +67,9 @@ setup() {
     stub_ssh
     unset GIT_SSH_COMMAND GIT_SSH
     local url
-    for url in git@work:org/repo.git ssh://git@over443:443/org/repo.git git@broken:org/repo.git; do
+    # a host whose name begins with github may be a GitHub Enterprise one, which has pull requests
+    for url in git@work:org/repo.git ssh://git@over443:443/org/repo.git git@broken:org/repo.git \
+        git@github.example.com:org/repo.git https://code.github.example.com/org/repo.git; do
         dispatcher::merges_through_prs "${url}" || { echo "not held: ${url}"; return 1; }
     done
     for url in rail-host:pipeline.git git@gitlab.com:github-tools/x.git /srv/github/pipeline.git \

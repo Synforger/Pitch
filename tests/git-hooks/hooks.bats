@@ -375,6 +375,19 @@ in_agent_folder() {
     done
 }
 
+@test "pre-push: direct push to develop is refused when origin and destination name the org by an ssh alias" {
+    stub_ssh
+    unset GIT_SSH_COMMAND GIT_SSH
+    mk_repo no-remote
+    git remote add origin git@work:Synforger/x.git
+    base="$(git rev-parse HEAD)"
+    echo "more" > more.txt && git add more.txt && commit_bypassing_hooks "feat: clean"
+    head="$(git rev-parse HEAD)"
+    run_pre_push_to git@work:Synforger/x.git "refs/heads/develop ${head} refs/heads/develop ${base}"
+    [ "$status" -eq 1 ]
+    [[ "$output" == *"direct push to refs/heads/develop refused"* ]]
+}
+
 @test "pre-push: direct push to develop is refused when only the destination is the org's" {
     # A clone made from a bundle or a local path: origin names no host.
     mk_repo other
