@@ -3401,6 +3401,24 @@ time left; one not finished then is told as too large, and is looked at again on
 The top folders of the machine (`/Library`, `/usr`), where a call names several at once, as a `/*` in the text of the
 code it runs does, are looked at last, for the time of the broad folders (`GUARD_HAND_BROAD_LIMIT_S`), and told as one.
 
+**Looked at once.** Every session working in a repository looks at the same changed files, and one run of the key scan
+or of the word scan takes about a second. What a run found in a file is therefore kept for all of them
+(`looked_files.py`, under the marks folder, in `looked/`), and a later look of any session takes it without the scan.
+It is taken only while everything it goes by is as it was: the file (its path as given and with links followed,
+device, inode, size, change and modification times), the folder a word scan picked its list in, the code of the scan
+and of what reads its output, the word list, `secret-allow.txt`, and the gitleaks and perl installed. Kept are the
+line numbers, or that nothing was found: never a word, a value, a line or a path. Who was told is each session's own,
+as before.
+
+Nothing is kept of a run that did not finish or could not be made, of a file it could not read, of one that changed
+while it was read or less than 0.1 s before (2 s where the file system keeps whole seconds), or of one that holds
+the header of a private key: gitleaks reads such a key across the files of one run, so what a run finds there goes
+by the other files. Those files go last in the run and are scanned at every look. The comparison of copies goes by
+what each session read and is not kept. An entry is taken for 24 hours, and at most 10,000 stay (cleared once an
+hour). The marks folder is not an agent's to write (the entry guard refuses a command that writes or removes it); a
+program that builds the path itself is not read as writing it, and an entry it put there saying nothing was found
+would keep that file from being told until the file or the scan changes.
+
 **Left outside.** A file told as `[place]` is listed (`left_outside.py`, under the marks folder, which no
 session writes). A listed file is not handed on to people, whatever it holds; the commit hooks ask
 `left_outside.py --check <path>...` (1 when one is listed), and the entry guard asks `entry` and `own`

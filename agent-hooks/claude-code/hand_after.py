@@ -950,14 +950,34 @@ class _Judge:
             return True
         return self.guard.handoff_of(path) is not None or self.guard.may_write(path, self.marks, self.areas)
 
+    @staticmethod
+    def _named_lines(output: str, named: dict[str, Path]) -> dict[Path, list[int]]:
+        """The files a scan's output names (`<file>:<line>:...`), each with the numbers of its lines: none for a
+        place that is no line, as a run of text in a binary file."""
+        hits: dict[Path, list[int]] = {}
+        for line in output.splitlines():
+            if (path := area_after.named_by(line, named)) is not None:
+                number = line[len(str(path)) + 1:].partition(":")[0]
+                hits.setdefault(path, []).extend([int(number)] if number.isdigit() else [])
+        return hits
+
     def _names(self, groups: dict, found: dict, deadline: float) -> set[Path]:
         import subprocess
         left: set[Path] = set()
         if not area_after.ANON_SCAN.is_file():
             return left
+        import looked_files   # loaded where it is used: most calls find no changed file
         for (table, folder), files in groups.items():
-            heavy = {path for path in files if area_after.weight(path) == area_after.HEAVY}
-            for batch in area_after.batches(sorted(files, key=heavy.__contains__), heavy):
+            looked = looked_files.LookedFiles.of_words(table, folder)
+            unknown = []
+            for path in files:
+                if (kept := looked.load(path)) is None:
+                    unknown.append(path)
+                elif kept.lines is not None:
+                    found.setdefault(path, {}).setdefault("names", []).extend(kept.lines)
+            heavy = {path for path in unknown if area_after.weight(path) == area_after.HEAVY}
+            # no batch of no file: with no path named, the scan reads all the folder it is run in
+            for batch in filter(None, area_after.batches(sorted(unknown, key=heavy.__contains__), heavy)):
                 remaining = deadline - time.monotonic()
                 try:
                     if remaining <= 0:
@@ -967,17 +987,21 @@ class _Judge:
                     left |= set(batch)
                     continue
                 named = {str(path): path for path in batch}
-                for line in r.stdout.splitlines():
-                    if (path := area_after.named_by(line, named)) is not None:
-                        number = line[len(str(path)) + 1:].partition(":")[0]
-                        lines = found.setdefault(path, {}).setdefault("names", [])
-                        lines.extend([int(number)] if number.isdigit() else [])
+                hits, unread = self._named_lines(r.stdout, named), set()
+                for path, numbers in hits.items():
+                    found.setdefault(path, {}).setdefault("names", []).extend(numbers)
                 # a file the scan could not read is not known to be clean
                 for line in r.stderr.splitlines():
-                    if "NOT scanned" in line and (path := area_after.named_by(line, named)) is not None \
-                            and path.exists():
-                        self.unread.add(path)
-                        found.setdefault(path, {}).setdefault("names", [])
+                    if "NOT scanned" in line and (path := area_after.named_by(line, named)) is not None:
+                        unread.add(path)
+                        if path.exists():
+                            self.unread.add(path)
+                            found.setdefault(path, {}).setdefault("names", [])
+                # kept only where the run read every file it was given to its end, but those it names as unread
+                if "not a file" not in r.stderr and (r.returncode == 0 or r.returncode == 1 and (hits or unread)):
+                    # nor a zip a word is in: the scan names it `<file>!<member>`, which is not nothing found
+                    looked.save({path: hits.get(path) for path in batch
+                                 if path not in unread and f"{path}!" not in r.stdout})
                 nothing = r.returncode == 2 and area_after.NOTHING_SCANNED in r.stderr
                 if r.returncode == 2 and not nothing:
                     self.unchecked.add("the words of files changed here")
@@ -988,7 +1012,18 @@ class _Judge:
         left: set[Path] = set()
         if not files or not SECRET_SCAN.is_file():
             return left
-        for batch in area_after.batches(files, set()):
+        import looked_files   # loaded where it is used: most calls find no changed file
+        looked = looked_files.LookedFiles.of_key_values()
+        unknown = []
+        for path in files:
+            if (kept := looked.load(path)) is None:
+                unknown.append(path)
+            elif kept.lines is not None:
+                found.setdefault(path, {}).setdefault("secret", []).extend(kept.lines)
+        # those go last in the run, so that no other file is read on from them, and what is found in them is not kept
+        opening = {path for path in unknown if looked_files.opens_private_key(path)}
+        # no batch of no file: with no file named, the scan reads its standard input
+        for batch in filter(None, area_after.batches(sorted(unknown, key=opening.__contains__), set())):
             remaining = deadline - time.monotonic()
             try:
                 if remaining <= 0:
@@ -1001,11 +1036,12 @@ class _Judge:
             if r.returncode == 2:
                 self.unchecked.add("key values in files changed here")
             named = {str(path): path for path in batch}
-            for line in r.stdout.splitlines() if r.returncode == 1 else []:
-                if (path := area_after.named_by(line, named)) is not None:
-                    number = line[len(str(path)) + 1:].partition(":")[0]
-                    lines = found.setdefault(path, {}).setdefault("secret", [])
-                    lines.extend([int(number)] if number.isdigit() else [])
+            hits = self._named_lines(r.stdout, named) if r.returncode == 1 else {}
+            for path, numbers in hits.items():
+                found.setdefault(path, {}).setdefault("secret", []).extend(numbers)
+            # 1 with no file named is a scan that broke before it looked
+            if r.returncode == 0 or r.returncode == 1 and hits:
+                looked.save({path: hits.get(path) for path in batch if path not in opening})
         return left
 
     @staticmethod
