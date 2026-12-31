@@ -23,6 +23,16 @@ teardown() {
     record_test_duration
 }
 
+# A worker outlives the test that started it by its idle time, and one that still writes as the runner removes the
+# folder of the run makes that removal, and with it the file, fail.
+teardown_file() {
+    local _
+    for _ in $(seq 200); do
+        pgrep -f "(${GUARD_ROOT}|${BATS_RUN_TMPDIR}).*/(after_worker|handed)[.]py" > /dev/null || return 0
+        sleep 0.1
+    done
+}
+
 # hold <session> — no worker looks at a sheet of the session until `release`.
 hold() {
     python3 -c 'import fcntl, os, sys, time
