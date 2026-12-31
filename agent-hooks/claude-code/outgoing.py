@@ -1549,11 +1549,21 @@ def machine_unknown(arg: str) -> bool:
 BRACKETED_HOST = re.compile(r"^(?:[^@/\[\]]+@)?\[([^\[\]]+)\]:(.*)$", re.S)
 
 
+#: The user of an address OpenSSH reads: all of it before the first `@`, a `/`, a `?` or a `#` too.
+OPENSSH_USER = re.compile(r"^((?:ssh|sftp|scp)://)[^@]*@", re.I)
+
+
+def without_user(address: str) -> str:
+    """An address without its user where OpenSSH reads it: `sftp://a/x@b/y` goes to `b`, not to `a`. Any other
+    address as it stands."""
+    return OPENSSH_USER.sub(r"\1", address)
+
+
 def remote_host(arg: str) -> str | None:
     """The host of a remote path (`user@host:path`, `user@[host]:path`, `host::module`, `scp://`/`rsync://`
     URLs), or None for a local path. A `:` inside an expansion of the shell (`${d:-/tmp}/x`) is not the path's."""
     if destination_words.SCHEME.match(arg):
-        return next((reading.host for reading in destination_words.read(arg) or []), None)
+        return next((reading.host for reading in destination_words.read(without_user(arg)) or []), None)
     if bracketed := BRACKETED_HOST.match(arg):
         return bracketed.group(1)
     if expands(arg):
@@ -1584,7 +1594,7 @@ def remote_path(arg: str) -> str | None:
     under the remote home as `~/…` (`host:~/x`, and `host:x`, which scp and rsync read from the home),
     or None (an rsync module, a local path)."""
     if destination_words.SCHEME.match(arg):
-        path = destination_words.path_of(arg)
+        path = destination_words.path_of(without_user(arg))
     elif "::" in arg or remote_host(arg) is None:
         return None
     else:

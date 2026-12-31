@@ -28,6 +28,15 @@ base() {
     each passed fresh "sftp sftp://other/x" "ssh ssh://other ls"
 }
 
+@test "sftp, ssh and scp: the machine of an address stands behind its first @, wherever that is" {
+    base
+    each denied fresh "ssh 'ssh://demo/x@blocked' ls" "ssh 'ssh://other/x@blocked' ls" "ssh 'ssh://demo?@blocked' ls" \
+        "sftp -b a.cpp 'sftp://demo/x@blocked'" "sftp -b a.cpp 'sftp://other/x@blocked/z'" \
+        "sftp -b a.cpp 'SFTP://demo/x@blocked'" "sftp -b a.cpp 'sftp://u@blocked/x@other/y'" \
+        "scp a.cpp 'scp://other/x@blocked/y'" "scp a.cpp 'scp://u@blocked/x@other/y'"
+    each passed fresh "ssh 'ssh://blocked/x@other' ls" "sftp -b a.cpp sftp://user@other/x"
+}
+
 @test "sftp and scp: a jump host that is blocked takes nothing, whatever the machine behind it" {
     base
     each denied fresh "sftp -J blocked other" "sftp -J demo,blocked other" "sftp -o ProxyJump=blocked other" \
