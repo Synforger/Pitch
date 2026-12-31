@@ -256,3 +256,144 @@ with zipfile.ZipFile(sys.argv[1], "w") as archive:
     reported
     [[ "${output}" == *"broken.zip cannot be scanned"* ]]
 }
+
+@test "handed packed: a file named by itself out of an app is judged as it is anywhere else" {
+    app "${W}/code/App.app" "a build of its own"
+    printf '{"label": "%s"}\n' "${ACME_TEXT}" > "${W}/code/App.app/Contents/Resources/strings.json"
+    both "a boundary other than the one it is handed to" code/App.app/Contents/Resources/strings.json
+    unnamed
+}
+
+@test "handed packed: a link to a zip, as the source of a copy, is judged by the file it leads to" {
+    mkdir -p "${W}/pack" && printf '%s\n' "${ACME_TEXT}" > "${W}/pack/note.txt"
+    mk_zip "${W}/real.zip" "${W}/pack"
+    ln -s real.zip "${W}/link.zip"
+    ln -s real.zip "${W}/bare"
+    bash_call "cp link.zip ${OUT}/"
+    denied "a boundary other than the one it is handed to"
+    bash_call "cp bare ${OUT}/"
+    denied "a boundary other than the one it is handed to"
+    printf 'a note of its own\n' > "${W}/pack/note.txt"
+    rm "${W}/real.zip" && mk_zip "${W}/real.zip" "${W}/pack"
+    bash_call "cp link.zip ${OUT}/"
+    passed
+}
+
+@test "handed packed: a look ended while the packed files are judged judges them again" {
+    app "${W}/bad/App.app" "a build made for acme"
+    cp -R "${W}/bad/App.app" "${OUT}/"
+    GUARD_HANDED_SETTLE_S=0 looked 1 gate judge ""
+    [ "${status}" -eq 0 ]
+    [[ "${output}" == *"it carries a name of a boundary"* ]]
+    after
+    passed
+}
+
+# linked <path> — a clean zip in a folder of acme's, and a link to it at <path>.
+linked() {
+    mkdir -p "${H}/org/clients/acme/work" "${W}/own" "$(dirname "$1")"
+    printf 'a note of its own\n' > "${W}/own/note.txt"
+    mk_zip "${H}/org/clients/acme/work/clean.zip" "${W}/own"
+    ln -s "${H}/org/clients/acme/work/clean.zip" "$1"
+}
+# said <command> <passes|refusal> — what the check before the command says of it, copying into beta's folder.
+said() {
+    bash_call "$1 ${OUT}/"
+    case "$2" in
+        passes) passed || { echo "$1: ${output}"; return 1; } ;;
+        *) denied "$2" || { echo "$1: ${output}"; return 1; } ;;
+    esac
+}
+
+@test "handed packed: a link that lands as a link is judged by the path written in it, whatever it is named" {
+    local name="it carries a name of a boundary" one
+    linked "${W}/path.zip"
+    linked "${W}/folder/path.zip"
+    ln -s "${H}/org/clients/acme/work/gone.md" "${W}/note.md"
+    ln -s "${H}/org/clients/acme/work/clean.zip" "${W}/bare"
+    for one in "mv path.zip" "mv note.md" "mv bare" "cp -P path.zip" "cp -R folder"; do
+        said "${one}" "${name}"
+    done
+    said "cp path.zip" passes
+    mk_zip "${W}/own.zip" "${W}/own"
+    ln -s own.zip "${W}/to-own.zip"
+    said "mv to-own.zip" passes
+    printf '%s\n' "${ACME_TEXT}" > "${W}/own/note.txt"
+    mk_zip "${W}/dirty.zip" "${W}/own"
+    ln -s dirty.zip "${W}/to-dirty.zip"
+    said "mv to-dirty.zip" "a boundary other than the one it is handed to"
+}
+
+@test "handed packed: which copies leave a link a link, by the program and the options written last" {
+    local one
+    linked "${W}/path.zip"
+    linked "${W}/folder/path.zip"
+    for one in "cp -a path.zip" "cp -r path.zip" "cp -RP path.zip" "cp -L -a path.zip" "rsync -a path.zip" \
+        "rsync -l path.zip" "cp -R -H folder" "rsync -a folder" "ditto folder"; do
+        said "${one}" "it carries a name of a boundary"
+    done
+}
+
+@test "handed packed: which copies put what a link leads to, by the program and the options written last" {
+    local one
+    linked "${W}/path.zip"
+    linked "${W}/folder/path.zip"
+    for one in "cp -L path.zip" "cp -R -L path.zip" "cp -a -L path.zip" "cp -R -H path.zip" "cp -P -L path.zip" \
+        "rsync -aL path.zip" "rsync path.zip" "ditto path.zip" "install path.zip" "cp -R -L folder"; do
+        said "${one}" passes
+    done
+}
+
+@test "handed packed: a link left in a folder is judged by the file it leads to, also where that file lies beside it" {
+    printf '%s\n' "${ACME_TEXT}" > "${W}/plan.md"
+    mkdir -p "${W}/pack" && cp "${W}/plan.md" "${W}/pack/" && mk_zip "${W}/dirty.zip" "${W}/pack"
+    ln -s "${W}/dirty.zip" "${OUT}/a.zip"
+    ln -s "${W}/plan.md" "${OUT}/b.md"
+    GUARD_HANDED_SETTLE_S=0 after
+    reported
+    [[ "${output}" == *"not sent to file:~/org/clients/beta/handout/a.zip"* ]]
+    [[ "${output}" == *"not sent to file:~/org/clients/beta/handout/b.md"* ]]
+    unnamed
+    rm -rf "${OUT:?}"/*
+    cp "${W}/dirty.zip" "${OUT}/real.zip"
+    ln -s real.zip "${OUT}/again.zip"
+    GUARD_HANDED_SETTLE_S=0 after
+    reported
+    [[ "${output}" == *"handout/real.zip"* && "${output}" == *"handout/again.zip"* ]]
+}
+
+@test "handed packed: a link whose file beside it no line takes, or another line takes, is judged by that file" {
+    destinations 'file:~/org/*handout/*.md @here copies'
+    mkdir -p "${W}/pack"
+    printf '%s\n' "${ACME_TEXT}" > "${W}/pack/data.dat"
+    ln -s data.dat "${W}/pack/a.md"
+    bash_call "cp -R pack ${OUT}/"
+    denied "a boundary other than the one it is handed to"
+    printf '%s\n' "${ACME_TEXT}" > "${OUT}/data.dat"
+    touch -t 202001010000 "${OUT}/data.dat"
+    ln -s data.dat "${OUT}/a.md"
+    GUARD_HANDED_SETTLE_S=0 after
+    reported
+    [[ "${output}" == *"handout/a.md"* ]]
+    destinations 'file:~/org/clients/beta/handout/pack/own/* acme copies' 'file:~/org/*handout/* @here copies'
+    rm -rf "${OUT:?}"/* "${W}/pack"
+    mkdir -p "${W}/pack/own"
+    printf '%s\n' "${ACME_TEXT}" > "${W}/pack/own/plan.md"
+    ln -s own/plan.md "${W}/pack/plan.md"
+    bash_call "cp -R pack ${OUT}/"
+    denied "a boundary other than the one it is handed to"
+}
+
+@test "handed packed: a link in a ring, and one to a folder, are read for the path alone" {
+    mkdir -p "${W}/folder"
+    ln -s "${H}" "${W}/folder/home"
+    ln -s ring "${W}/folder/ring"
+    ln -s turn "${W}/ring"
+    ln -s ring "${W}/turn"
+    said "cp -R folder" passes
+    # a link in a ring named by itself is refused before this check: the entry guard cannot follow it
+    said "mv ring" "cannot answer for"
+    cp -R "${W}/folder" "${OUT}/"
+    GUARD_HANDED_SETTLE_S=0 after
+    [[ "${output}" != *'"decision"'* ]]
+}

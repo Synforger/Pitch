@@ -30,6 +30,8 @@ SPLITS = re.compile(r"[\s;&|()<>]")
 GOES_ON = re.compile(r"[ \t]*[^ \t;&|)]")
 #: A `"` no backslash stands before: one shlex takes for the end of the string around it.
 BARE_QUOTE = re.compile(r'''(?<!\\)"''')
+#: What, standing outside the quotes shlex pairs up, ends a word or changes what it gives of the word.
+CHANGES_WORD = re.compile(r"[\s;&|()<>'#]")
 #: What can put a `)` that closes nothing before the end of a substitution: a label of `case`, a comment, a
 #: `$'…'` string, the body of a heredoc.
 MAY_END_EARLY = re.compile(r"\bcase\b|(?:^|[\s;&|(])#|\$'|<<")
@@ -135,8 +137,9 @@ def _closes(line: str) -> bool:
 
 def _inner_quotes_escaped(line: str) -> str:
     """`line` with the text of each substitution that stands in a `"…"` and holds a bare `"` escaped, so that shlex
-    gives the string as one word, the substitution in it as it is written. Raises ValueError where its quotes and
-    brackets cannot be followed."""
+    gives the string as one word, the substitution in it as it is written. As it is where shlex already gives each
+    such string as one word (_cuts). Raises ValueError where its quotes and brackets cannot be followed."""
+    cut = False
     out: list[str] = []
     done = at = 0
     while at < len(line):
@@ -152,9 +155,19 @@ def _inner_quotes_escaped(line: str) -> str:
                 if span.startswith(("$(", "`")) and BARE_QUOTE.search(span):
                     out += [line[done:start], span.replace("\\", "\\\\").replace('"', '\\"')]
                     done = end
+                    cut = cut or _cuts(span)
         else:
             at += 1
-    return "".join([*out, line[done:]])
+    return "".join([*out, line[done:]]) if cut else line
+
+
+def _cuts(span: str) -> bool:
+    """Whether shlex, taking each bare `"` of a substitution in a `"…"` for the end or the start of that string,
+    gives other words than the string with the substitution in it. It does not where the quotes pair up, nothing
+    between an odd and an even one ends a word or is taken away and no backslash is in it (what shlex takes of one
+    differs with the quotes around it): the quotes alone are then gone from the word."""
+    parts = BARE_QUOTE.split(span)
+    return "\\" in span or len(parts) % 2 == 0 or any(CHANGES_WORD.search(part) for part in parts[1::2])
 
 
 def _single_quoted(line: str, at: int) -> int:
