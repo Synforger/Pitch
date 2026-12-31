@@ -2451,35 +2451,11 @@ def startup_value_held(value: str, command: str) -> str:
 calls.python_imports.with_values_held = startup_value_held
 
 
-#: A name reference (`declare -n R=S`), by which a line sets a name under another one.
-NAME_REFERENCE = re.compile(r"(?<![\w.-])(?:declare|local|typeset)(?:[ \t]+-[A-Za-z]+)*?[ \t]+-[A-Za-z]*n")
-#: Text the line runs in its own shell (`eval`, `trap`), which may source a file or set any name.
-TEXT_RUN_HERE = re.compile(r"(?<![\w./-])(?:eval|trap)(?![\w./=-])")
-
-
-def sourced_may_set(names: set[str], line: str, written: str, folders: Sequence[str]) -> bool:
-    """Whether a file the line sources (`.`, `source`) may set one of `names`: one it sets, or any where it cannot be
-    read from the folders or may set any (names_set), as unspell_sourced holds them for a write."""
-    for words, *_ in read_steps(line, written=written):
-        rest = program_words(words)[0]
-        if not rest or os.path.basename(rest[0]) not in (".", "source"):
-            continue
-        texts = [text for folder in folders if len(rest) > 1 and (text := text_of(rest[1], folder)) is not None]
-        if not texts or any((known := names_set(text)) is None or names & known for text in texts):
-            return True
-    return False
-
-
-def folder_value_held(folder: str, line: str, folders: Sequence[str]) -> str:
+def folder_value_held(folder: str, line: str) -> str:
     """The folder of a `cd` for the readers that follow one by its set of folders (command_folder), as
-    startup_value_held writes it, a value set after `&&` included: the folders before the `cd` stay in the set.
-    As written where a name reference, text the line runs in its own shell or a file it sources may set it to what
-    the line does not spell."""
-    typed = split_heredocs(line)[0]
-    names = {m.group(1) or m.group(2) for m in VARIABLE.finditer(folder)}
-    if NAME_REFERENCE.search(typed) or TEXT_RUN_HERE.search(typed) or sourced_may_set(names, typed, line, folders):
-        return folder
-    return with_values_held(folder, typed, chained=True)
+    startup_value_held writes it, a value set after `&&` included: they add it to the folders they read in, and take
+    none away for it."""
+    return with_values_held(folder, split_heredocs(line)[0], chained=True)
 
 
 command_folder.values_held = folder_value_held

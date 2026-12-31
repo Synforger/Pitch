@@ -23,8 +23,8 @@ A `cd` to a folder only known as the command runs (`cd "$X"`, `cd $(...)`, `cd -
 that is not there yet, adds no folder: the set is marked unknown, and stays so. A reader of a file
 refuses to name a relative one in an unknown set, since the file may be in the folder the `cd` goes to
 (`cd "$X" && scp priv.txt h:/`). An absolute name does not depend on the folder.
-A variable whose value the line leaves in no doubt (`D=/a; cd "$D"`) is written out first (`values_held`), so
-that such a `cd` moves as the folder written out does.
+Where the line sets the variable (`D=/a; cd "$D"`), the folder it leads to joins the set (`values_held`) and the
+set stays unknown: what stands there is read too, and the shell has more ways to set `D` anew than are read here.
 
 Two things are told that make the set larger, not the refusal smaller. A `cd` to
 `$(git rev-parse --show-toplevel)` goes to the root of the git repository each folder of the set is
@@ -62,10 +62,9 @@ PREVIOUS = "-"
 # The root of the repository the command stands in, as a `cd` is given it.
 TOPLEVEL = re.compile(r"\$\(\s*git\s+rev-parse\s+--show-toplevel\s*\)|`\s*git\s+rev-parse\s+--show-toplevel\s*`")
 
-#: (a `cd`'s folder, the line it stands in, the folders it may stand in) -> the folder with each variable written out
-#: whose value the line surely holds there. The entry guard hands in its own reading of them (area-guard.py); without
-#: one a variable stays.
-values_held = lambda target, line, folders: target
+#: (a `cd`'s folder, the line it stands in) -> the folder with each variable written out whose value the line sets.
+#: The entry guard hands in its own reading of them (area-guard.py); without one a variable stays.
+values_held = lambda target, line: target
 
 
 def git_root(folder: str | os.PathLike) -> Path | None:
@@ -140,8 +139,8 @@ class CommandFolder(NamedTuple):
         target = operands[0]
         if TOPLEVEL.fullmatch(target):
             return self._moved_to_root()
-        if line and expands(target):
-            target = values_held(target, line, self.paths)
+        if line and expands(target) and not expands(spelled := values_held(target, line)) and not globs(spelled):
+            return self._moved_to(spelled)._with_unknown()
         if target == PREVIOUS or expands(target) or globs(target) or (program == "pushd" and target[:1] in ("+", "-")):
             return self._with_unknown()
         return self._moved_to(target)

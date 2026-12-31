@@ -145,7 +145,7 @@ moved_files() {
     [[ "${output}" == *"host:build1"* ]]
 }
 
-@test "outgoing cd: a cd to a variable the line sets moves as the folder written out does" {
+@test "outgoing cd: code run after a cd to a variable the line sets is read in that folder" {
     moved_files
     local sub="${H}/repos/tool/sub" c
     destinations 'host:build1 company' 'local:9999/pty/* block'
@@ -159,31 +159,22 @@ moved_files() {
     done
 }
 
-@test "outgoing cd: a cd to a variable reads the clean file there, the folder before it, and no value not written out" {
+# The shell has more ways to set the variable anew than a reader counts, so the folder the line spells is one more to
+# read in and never the only one: a relative name after such a `cd` is refused though the file there is clean.
+@test "outgoing cd: a cd to a variable the line sets tells no folder for a relative name" {
     moved_files
     destinations 'host:build1 company' 'local:9999/pty/* block'
     printf 'curl -s -d x http://127.0.0.1:9999/pty/a/send\n' > "${H}/repos/tool/sub/type.sh"
-    bash_call 'S=sub; cd "$S" && scp c.txt build1:/d/'            # as `cd sub` does: the file there is clean
-    passed
+    printf 'S=other\n' > "${H}/repos/tool/moves.sh"
     bash_call 'S=none; cd "$S" || true; bash sub/type.sh'          # the folder before a cd that fails is still read
     denied "local:9999/pty/"
-    # A value the line does not spell, or one only a heredoc's body sets, tells no folder, as before.
-    not_told "only known when the command runs" 'S=$(echo sub); cd "$S" && scp c.txt build1:/d/' \
-        $'cat <<EOF\nS=sub\nEOF\ncd "$S" && scp c.txt build1:/d/'
-}
-
-@test "outgoing cd: a cd to a variable that a sourced file or a name reference may set tells no folder" {
-    moved_files
-    destinations 'host:build1 company'
-    printf 'S=other\n' > "${H}/repos/tool/moves.sh"
-    printf 'T=other\n' > "${H}/repos/tool/keeps.sh"
-    not_told "only known when the command runs" 'S=sub; . ./moves.sh; cd "$S" && scp c.txt build1:/d/' \
-        'S=sub; . ./none.sh; cd "$S" && scp c.txt build1:/d/' \
-        'S=sub; declare -n R=S; R=other; cd "$S" && scp c.txt build1:/d/' \
-        'S=sub; eval ". ./moves.sh"; cd "$S" && scp c.txt build1:/d/' \
-        'S=sub; trap ". ./moves.sh" DEBUG; cd "$S" && scp c.txt build1:/d/'
-    bash_call 'S=sub; . ./keeps.sh; cd "$S" && scp c.txt build1:/d/'    # it sets no name the folder holds
-    passed
+    local set_anew
+    local -a lines=('S=sub' 'S=$(echo sub)' 'S=sub; . ./moves.sh' 'D=.; S=sub; $D ./moves.sh' 'S=sub; eval ". ./moves.sh"' \
+        'S=sub; declare -n R=S; R=other' "S=sub; printf -v 'S' '%s' other" 'S=sub; R=S; printf -v "$R" other' \
+        'S=sub; R=S; declare "$R=other"' 'S=sub; f() { declare -g "$1=other"; }; f S' 'S=sub; S[0]=other' 'false && S=sub')
+    for set_anew in "${lines[@]}"; do
+        not_told "only known when the command runs" "${set_anew}; cd \"\$S\" && scp c.txt build1:/d/"
+    done
 }
 
 @test "outgoing cd: a name after a cd to a folder only known when the command runs is refused to a declared destination" {

@@ -3085,11 +3085,10 @@ session read (`scanners/destinations/send-scan.py`, which any other entry point 
   is in none of them is a file that is not there, and cannot be scanned. A `cd` inside a `$(…)`,
   backtick or process substitution runs in a shell of its own and moves nothing outside it
   (`HERE="$(cd "$(dirname "$0")" && pwd)"; scp a.tar host:/x/` sends the start folder's `a.tar`);
-  the commands inside it see it. A variable the line sets to a value written out (`D=/a; cd "$D"`) is
-  written out first, so such a `cd` moves as the folder written out does; not where a `declare -n` of the line,
-  a file it sources or text it runs in its own shell (`eval`, `trap`) may set the name. After a `cd` to a folder only known
-  when the command runs (`cd "$X"`, `cd $(…)`, `cd -`, `popd`) or not there yet, a relative name cannot be
-  scanned. A file of code run
+  the commands inside it see it. After a `cd` to a folder only known when the command runs (`cd "$X"`,
+  `cd $(…)`, `cd -`, `popd`) or not there yet, a relative name cannot be scanned. Where the line sets the
+  variable to a value written out (`D=/a; cd "$D"`), what is run there is read in that folder too, and a relative
+  name still cannot be scanned: the shell has more ways to set `D` anew than are read. A file of code run
   by a relative name (`bash run.sh`, `python3 tool.py`, `source env.sh`, or a program named by a path from
   the folder, as in a `./` or a `scripts/` path, whose name ends as a file of code does, such as `.sh` or
   `.py`) is read in the folders known before that `cd`, and is
