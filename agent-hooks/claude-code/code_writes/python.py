@@ -369,8 +369,9 @@ def _unchanged(name: str) -> bool:
 #: Whether the call being judged sets `name` (a variable of the environment, or `sys.executable`) to other than what
 #: code reading it assumes. area-guard.py sets it for each command it judges.
 set_on_this_call = _unchanged
-#: A variable of the environment read by a name the code spells: `environ.get("X", …)`, `environ["X"]`, `getenv("X")`.
-NAMED_READ = re.compile(r"""\b(?:environ(?:\.get)?\s*[\[(]|getenv\s*\()\s*["'](\w+)["']""")
+#: A variable of the environment read by name: `environ.get("X", …)`, `environ["X"]`, `getenv(NAME)`; the first group
+#: is a name written there, the second a name of the code that holds it.
+NAMED_READ = re.compile(r"""\b(?:environ(?:\.get)?\s*[\[(]|getenv\s*\()\s*(?:["'](\w+)["']|([A-Za-z_]\w*)(?=\s*[,)\]]))""")
 #: What reads HOME without naming it, and what reads whatever its text names.
 HOME_READ = re.compile(r"""\bhome\s*\(|\bexpand(?:user|vars)\b""")
 VARIABLE_IN_TEXT = re.compile(r"\$\{?([A-Za-z_]\w*)")
@@ -1992,13 +1993,15 @@ class _Reader:
         readers = {"environ", "getenv",
                    *(bound for bound, full in self._modules.items() if full in ("os.environ", "os.getenv"))}
         mentions = len(re.findall(rf"\b(?:{'|'.join(map(re.escape, readers))})\b", source))
-        names = NAMED_READ.findall(source)
+        names = [written or self._word(ast.Name(id=held, ctx=ast.Load()))
+                 for written, held in NAMED_READ.findall(source)]
+        read_by_name = len(names) - names.count("_")     # `_`: a name the code does not hold
         if HOME_READ.search(source):
             names += ["HOME", *VARIABLE_IN_TEXT.findall(source)]
         if not mentions and not names:
             return True
         self.asks_by_environment = True
-        if mentions > len(NAMED_READ.findall(source)) or put & set(names):
+        if mentions > read_by_name or put & set(names):
             return False
         return not any(set_on_this_call(name) for name in dict.fromkeys(names))
 

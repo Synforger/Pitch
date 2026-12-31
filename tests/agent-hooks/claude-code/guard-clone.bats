@@ -607,6 +607,25 @@ subprocess.run([sys.executable, str(hook), \"${k}\", \"s\"])"; do
     done
 }
 
+# A tool may keep the name of the variable in a constant of its own.
+@test "guard clone: a question whose variable is named by a constant of the code is judged by that name" {
+    other_hook
+    local ask="python3 ${H}/tool/ask.py" body
+    body='NAME = "AREA_GUARD_HOOK"
+DEFAULT = Path.home() / ".git-hooks/agent-hooks/claude-code/area-guard.py"
+def ask(folders):
+    hook = Path(os.environ.get(NAME, DEFAULT))
+    subprocess.run([sys.executable, str(hook), "may-read", *map(str, folders)])
+ask(sys.argv[1:])'
+    asks "${body}"
+    bash_in "${H}" "${ask}"
+    passed || { echo "refused: ${output}"; return 1; }
+    refused_asking "AREA_GUARD_HOOK=${H}/tool/evil.py ${ask}"
+    asks "${body}
+NAME = sys.argv[1]"
+    refused_asking "${ask}"
+}
+
 # The Python that answers reads first what its environment names, so a question asked with Python's own names set is
 # any other program.
 @test "guard clone: a question asked with Python's own environment set is refused, another name passes" {
