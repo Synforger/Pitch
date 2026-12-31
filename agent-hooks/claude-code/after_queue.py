@@ -10,6 +10,9 @@ sheets (`claim`, `done`, `give_back`); after_settle.py asks before a call which 
     locks/<session> one look of a session at a time: its looks carry files and told records from one to the next
     slot.<n>        a lock each running worker holds, WORKERS of them at most
 
+A sheet is two lines: what a call asks of it before it runs, and the files that were there before its own call, which
+only the look takes and which are nearly all of its size. Every call reads the first line of every sheet that waits.
+
 A sheet is removed once it is looked at. The entry guard imports this file on every call, so it imports little.
 """
 
@@ -40,6 +43,8 @@ IN_FRONT = "GUARD_LOOK_IN_FRONT"
 STUCK_S = 60.0
 #: How often a sheet may be left by a looker that died before the session is told it was not looked at.
 TRIES = 2
+#: What of a sheet's `hand` stands on its second line.
+THERE = "there"
 WORKER = Path(__file__).with_name("after_worker.py")
 #: The variables a sheet keeps: those the guard reads. No other leaves the call's process.
 KEPT_PREFIXES = ("GUARD_", "ANON_", "AREA_GUARD_")
@@ -76,10 +81,33 @@ def write_private(path: Path, text: str) -> None:
     os.replace(scratch, path)
 
 
+def _written(sheet: dict) -> str:
+    """The text of a sheet: its first line, and the files that were there before the call, if any, on a second."""
+    hand = sheet.get("hand")
+    if not hand or not hand.get(THERE):
+        return json.dumps(sheet)
+    head = {**sheet, "hand": {name: value for name, value in hand.items() if name != THERE}}
+    return f"{json.dumps(head)}\n{json.dumps(hand[THERE])}"
+
+
 def read(path: Path) -> dict | None:
     """What a sheet holds, or None when it is gone or does not read."""
     try:
-        held = json.loads(path.read_text(encoding="utf-8", errors="surrogateescape"))
+        head, _, there = path.read_text(encoding="utf-8", errors="surrogateescape").partition("\n")
+        held = json.loads(head)
+        if there:
+            held["hand"][THERE] = json.loads(there)
+    except (OSError, ValueError, KeyError, TypeError):
+        return None
+    return held if isinstance(held, dict) else None
+
+
+def read_head(path: Path) -> dict | None:
+    """What the first line of a sheet holds, or None when it is gone or does not read. No look is made from it and
+    it is not written back: the files that were there are not in it."""
+    try:
+        with path.open(encoding="utf-8", errors="surrogateescape") as lines:
+            held = json.loads(lines.readline())
     except (OSError, ValueError):
         return None
     return held if isinstance(held, dict) else None
@@ -88,7 +116,7 @@ def read(path: Path) -> dict | None:
 def put(sheet: dict) -> str:
     """Keep a sheet to be looked at; its name, which sorts by the time it was put. Raises OSError."""
     name = f"{time.time_ns():020d}-{os.getpid()}"
-    write_private(JOBS / name, json.dumps(sheet))
+    write_private(JOBS / name, _written(sheet))
     return name
 
 
@@ -119,11 +147,11 @@ def any_waiting() -> bool:
 
 
 def waiting_sheets() -> list[tuple[str, dict]]:
-    """(name, sheet) of every look not finished, waiting or under way, oldest first."""
+    """(name, the first line of its sheet) of every look not finished, waiting or under way, oldest first."""
     found = {}
     for folder in (JOBS, TAKEN):
         for name in names(folder):
-            if (sheet := read(folder / name)) is not None:
+            if (sheet := read_head(folder / name)) is not None:
                 found[name] = sheet
     return sorted(found.items())
 
@@ -188,7 +216,7 @@ def give_back(name: str) -> dict | None:
         (TAKEN / name).unlink(missing_ok=True)
         return sheet
     try:
-        write_private(JOBS / name, json.dumps(sheet))
+        write_private(JOBS / name, _written(sheet))
         (TAKEN / name).unlink(missing_ok=True)
     except OSError:
         pass
@@ -198,7 +226,7 @@ def give_back(name: str) -> dict | None:
 def put_again(name: str, sheet: dict) -> None:
     """A taken sheet whose look did not get through in its time waits once more, under the same name. The caller
     holds its lock. Raises OSError."""
-    write_private(JOBS / name, json.dumps(sheet))
+    write_private(JOBS / name, _written(sheet))
     (TAKEN / name).unlink(missing_ok=True)
 
 

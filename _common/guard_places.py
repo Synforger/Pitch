@@ -35,6 +35,8 @@ import sys
 from pathlib import Path
 
 ROOT_VARIABLE = "AGENT_PLATFORM_ROOT"
+#: Where the client keeps the table `tab_bindings` names, under the platform root.
+TAB_BINDINGS = "state/claude-pwa-client/data/jsonl_bindings.json"
 #: The folder of the word tables, beside the folder of the marks.
 WORD_TABLES = "word-tables"
 #: The folder of the records of the checks on trial, beside the folder of the marks.
@@ -84,6 +86,14 @@ def platform_root() -> Path | None:
     """The platform's root folder, or None when the guard runs on its own."""
     root = os.environ.get(ROOT_VARIABLE)
     return Path(root).expanduser() if root else None
+
+
+def tab_bindings() -> Path | None:
+    """The client's table of which conversation each tab runs (tab id -> {jsonl_path, confirmed}), or None without a
+    platform root."""
+    named = os.environ.get("GUARD_TAB_BINDINGS")
+    root = platform_root()
+    return Path(named) if named else (root / TAB_BINDINGS if root else None)
 
 
 def setting(name: str) -> Path:

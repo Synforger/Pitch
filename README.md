@@ -3540,7 +3540,7 @@ operator. As it returns, what cannot be told later is kept on a sheet (the place
 names, what stood there, when the call ran, what the session had read, the variables the guard reads; never what the
 call printed, nor its command),
 readable by its owner alone under `<marks folder>/behind/`, and removed once looked at. A worker apart from the tab
-(`after_worker.py`; two at most on a machine, at a low priority, gone ten seconds after the last sheet) makes the
+(`after_worker.py`; two at most on a machine, gone ten seconds after the last sheet) makes the
 look, one look of a session at a time, with longer limits than a look a call waits for. What it finds is kept until a
 conversation is told it (`after_found.py`):
 
@@ -4096,7 +4096,8 @@ A turn that such a message opened takes that answer as the operator's order for 
 send when all of these hold in the sending tab's
 conversation, found through the client's table of which conversation each tab
 runs (`<root>/state/claude-pwa-client/data/jsonl_bindings.json`, an entry the
-client confirmed; `GUARD_TAB_BINDINGS` names another file):
+client confirmed; `GUARD_TAB_BINDINGS` names another file; no agent writes or
+removes that table):
 
 - the words are the last message the operator typed there,
 - they order the send, as above,
