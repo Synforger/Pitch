@@ -6547,12 +6547,7 @@ def send_places(command: str, cwd: str, depth: int = 0, given: tuple[tuple[str, 
                         forcing.append((repo, url, *deleted))
         elif name == "gh":
             args = [a for a in args if a != ADDED_WORD]
-            rest = [a for a in args if not a.startswith("-")]
-            if rest[:1] == ["api"]:   # GET by default; it sends only with a body or a method
-                sends = any(re.match(r"-[XfF]|--(method|field|raw-field|input)(=|$)", a) for a in args)
-            else:
-                reading = registry.words_of("gh", "sends", "except_subcommands")
-                sends = len(rest) >= 2 and rest[0] != "search" and rest[1] not in reading
+            sends = gh_sends(args)
             if sends:
                 new.add_outside("a gh call that sends")
             if sends and (lost or standing.unread_name or in_found):
@@ -8628,21 +8623,70 @@ def is_send(words: list[str]) -> bool:
     return program == "gh" or (program == "git" and git_subcommand(words) in ("commit", "push"))
 
 
+def gh_sends(args: list[str]) -> bool:
+    """Whether the words after `gh` send: `api` with a body or a method, else a subcommand that is none of the reading
+    ones (programs/gh.toml)."""
+    rest = [a for a in args if not a.startswith("-")]
+    if rest[:1] == ["api"]:   # GET by default; it sends only with a body or a method
+        return any(re.match(r"-[XfF]|--(method|field|raw-field|input)(=|$)", a) for a in args)
+    reading = registry.words_of("gh", "sends", "except_subcommands")
+    return len(rest) >= 2 and rest[0] != "search" and rest[1] not in reading
+
+
+def leaves_the_image(words: list[str]) -> bool:
+    """Whether a command of a RUN line writes outside the image it builds: a `git push`, or a gh call that sends
+    (gh_sends), one of `api` that names GET as its method not among them. A commit stays in the image."""
+    program = os.path.basename(words[0]) if words else ""
+    if program != "gh":
+        return program == "git" and git_subcommand(words) == "push"
+    args = words[1:]
+    methods = [value for option, value in zip(args, args[1:]) if option in ("-X", "--method")]
+    methods += [a.removeprefix("--method=").removeprefix("-X") for a in args
+                if a.startswith("--method=") or (a.startswith("-X") and a != "-X")]
+    got = [a for a in args if not a.startswith("-")][:1] == ["api"] and {m.upper() for m in methods} == {"GET"}
+    return not got and gh_sends(args)
+
+
 def spells_send(line: str, depth: int = 0) -> bool:
     """Whether a command line has a command that is a `git commit`, a `git push` or a `gh` call (spells_call)."""
     return spells_call(line, is_send, depth)
 
 
-def container_send(words: tuple[str, ...]) -> bool:
-    """Whether a `docker run`, `exec` or `compose run` call (or podman's) runs a send inside its container: the command
-    after the image is one (spells_send), or, where an option the table does not know leaves the image's place unknown,
-    the call spells a send anywhere (skip_variables.SENDING)."""
+def fed_to(line: str, words: tuple[str, ...]) -> tuple[list[str], list[str]]:
+    """(the texts, the files) the line feeds the standard input of the call `words`: the heredocs of its program, its
+    here-string and the file `<` names."""
+    bare, bodies = split_heredocs(line)
+    texts = [body for program, body in bodies if program == os.path.basename(words[0])]
+    files: list[str] = []
+    for step, redirects, here_string, _ in read_steps(bare, written=line):
+        if tuple(program_words(step)[0]) == words:
+            texts += [here_string] if here_string else []
+            files += [target for operator, target in redirects if operator == "<"]
+    return texts, files
+
+
+def container_send(words: tuple[str, ...], here: str, line: str) -> bool:
+    """Whether a call that runs in a container, made in the folder `here` by `line`, runs a send there: the command
+    after the image of a `docker run`, `exec` or `compose run` (or podman's), the command of a service a compose call
+    starts (compose_files). Of a RUN line of the Dockerfile a build reads (dockerfile_runs), only what leaves the image
+    is one (leaves_the_image). Where an option the table does not know leaves the image's place unknown, a send spelled
+    anywhere in the call is one (skip_variables.SENDING)."""
+    import compose_files
+    import dockerfile_runs
+
     found = container_commands.inside(words)
-    if found is None:
+    if found is not None:
+        if not found.readable:
+            if skip_variables.SENDING.search(shlex.join(found.words)):
+                return True
+        elif found.words and spells_send(shlex.join(found.words)):
+            return True
+    if any(spells_send(text) for text in compose_files.command_lines(words, here, line)):
+        return True
+    if not container_commands.build_call(words):
         return False
-    if found.readable:
-        return bool(found.words) and spells_send(shlex.join(found.words))
-    return bool(skip_variables.SENDING.search(shlex.join(found.words)))
+    lines = dockerfile_runs.command_lines(words, here, *fed_to(line, words))
+    return any(spells_call(text, leaves_the_image) for text in lines)
 
 
 def made_or_contained_send(command: str, cwd: str, areas, depth: int, outermost: tuple[str, str],
@@ -8658,10 +8702,10 @@ def made_or_contained_send(command: str, cwd: str, areas, depth: int, outermost:
         if os.path.basename(words[0]) in makefile_recipes.programs():
             made = tuple(word.partition("=")[0] for word in words[1:]
                          if ASSIGNMENT.fullmatch(word) and send_program_variables.swaps(word.partition("=")[0]))
-            for name, script in makefile_recipes.recipes_of(words, here):
+            for name, script in makefile_recipes.recipes_of(words, here, command):
                 if reason := bypass(script, here, areas, depth + 1, outermost, given, (*swapped, *made)):
                     return reason._replace(reason=f"{reason.reason}, in a recipe of {name}")
-        elif container_send(words):
+        elif container_send(words, here, spell_home(in_run_order(command))):
             return Refused(CONTAINER_SEND, operators=True)
     return None
 
