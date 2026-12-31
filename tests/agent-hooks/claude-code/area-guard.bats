@@ -779,10 +779,11 @@ state_of() { cat "${AREA_GUARD_STATE}/${1:-s1}.json"; }
     local event module
     event="$(jq -n --arg cwd "${H}" \
         '{session_id: "s1", tool_name: "Bash", tool_input: {command: "ls"}, cwd: $cwd, hook_event_name: "PreToolUse"}')"
-    run python3 -X importtime "${HOOK}" <<< "${event}"
+    run python3 -X importtime "${GUARD_ROOT}/agent-hooks/claude-code/fail_closed.py" "${HOOK}" <<< "${event}"
     [ "${status}" -eq 0 ]
     [[ "${output}" != *permissionDecision* ]]
-    for module in subprocess tempfile hashlib zipfile shutil uuid; do
+    [[ "${output}" == *"| code_writes"* || "${output}" == *" code_writes"* ]]     # the guard itself was loaded
+    for module in subprocess tempfile hashlib zipfile shutil uuid argparse traceback; do
         ! grep -qE "\| +${module}\$" <<< "${output}" || { echo "loaded: ${module}"; return 1; }
     done
 }

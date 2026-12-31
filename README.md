@@ -1071,6 +1071,9 @@ Not looked through, or not found:
   passes too (`password = 0x...;`), and so does a longer key split over several such variables (a 256-bit one
   as four lines `secret_key_0 = 0x...`). Told as before: a longer number, a quoted one, one behind `:` or a word,
   and `NAME=0x...` or `name,0x...` with no suffix.
+- The members of one object that a compiler empties in one chain (`t.a=t.b=void 0`), where a name that holds `key`
+  reads as set to the next one. Only the `=` of the chain are kept from the rules, so a key with a shape of its own is
+  told in a name too, and so is any value a chain sets.
 
 A key written into code that a command runs, or into a URL it reads, is stopped like any other.
 
@@ -3362,7 +3365,13 @@ the files stay where they are.
 Where it looks: the places the entry guard let the call write (`hand_after.expect`), the repository the
 command stands in and one it `cd`s to or names with `git -C`, and the session's work folder. In a
 repository that is what git does not hold as it is: changed, new, or committed during the window and at no
-remote. So the look does not rest on the guard having read the command right. A folder that is no repository is
+remote. So the look does not rest on the guard having read the command right. The one exception is a command each part
+of which is on the short list of what only reads (`read_only.py`: `ls`, `cat`, `grep`, `git status` and the like, with
+no substitution and no redirection but to `/dev/null`): like a `Read`, it is given no look, and what a command left
+running wrote meanwhile is seen by the next call that may write. So is what a program wrote that git ran for such a
+command (`core.fsmonitor`, a hook, `diff.external`, a `textconv` or a filter): the call that set it up may write and has
+its look. A change of the guard's settings is told after such a command too, and the folders of files left for the
+operator are walked after it as after any call. A folder that is no repository is
 read with all below it, but for home, what is above it, the root of the platform and the folders right below that
 root: everyone writes below those, so only the files right in them are read, besides the places the guard named.
 
@@ -3379,8 +3388,9 @@ A call that may go on after it returns (a command the tool runs in the backgroun
 too, so that what is written after the call ended is told.
 
 **Made apart from the call.** The call does not wait for this look, nor for the look at the files left for the
-operator. As it returns, what cannot be told later is kept on a sheet (the places, what stood there, when the call
-ran, what the session had read, the variables the guard reads; never what the call printed, nor its command),
+operator. As it returns, what cannot be told later is kept on a sheet (the places, the folders its command
+names, what stood there, when the call ran, what the session had read, the variables the guard reads; never what the
+call printed, nor its command),
 readable by its owner alone under `<marks folder>/behind/`, and removed once looked at. A worker apart from the tab
 (`after_worker.py`; two at most on a machine, at a low priority, gone ten seconds after the last sheet) makes the
 look, one look of a session at a time, with longer limits than a look a call waits for. What it finds is kept until a
@@ -3448,6 +3458,11 @@ back and a pile is worked off over the next calls. A file larger than that is be
 time left; one not finished then is told once as too large, and is looked at again only once it changes.
 The top folders of the machine (`/Library`, `/usr`), where a call names several at once, as a `/*` in the text of the
 code it runs does, are looked at last, for the time of the broad folders (`GUARD_HAND_BROAD_LIMIT_S`), and told as one.
+A folder too large to be walked in the time (2 s for the places the guard named, 1 s for the broad ones) is walked from
+where a file of the call most likely lies: first the folders below it that the command names by their whole path, then,
+of all the folders still to be read, the one something was put in or taken from last. Where the walk was cut off, it
+missed what lies in the folders that changed longest ago: a file rewritten in place there, or one below a folder
+nothing was put in or taken from for long.
 
 **Looked at once.** Every session working in a repository looks at the same changed files, and one run of the key scan
 or of the word scan takes about a second. What a run found in a file is therefore kept for all of them

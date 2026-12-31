@@ -112,7 +112,6 @@ leaves out the paths it is answered with:
 
 from __future__ import annotations
 
-import ast
 import collections
 import contextlib
 import dataclasses
@@ -3020,11 +3019,8 @@ def removals_unread(program: str, code: str) -> bool:
     are not told apart, and Python that does not parse here, which another Python may still run."""
     if not program.startswith("python"):
         return True
-    try:
-        ast.parse(code)
-    except (SyntaxError, ValueError, RecursionError):
-        return True
-    return False
+    import code_git   # only a call that runs Python
+    return not code_git.is_parsed(code)
 
 
 def may_take_away(command: str, cwd: str) -> list[Path]:
@@ -9885,7 +9881,10 @@ def main() -> int:
 
     def expect_after(marks_now: set[str]) -> None:
         # the gate's question about one send is no call of its own: no look comes for what it would keep
-        if telling and not at_gate and (tool in WRITES or tool == "Bash"):
+        if not telling or at_gate or tool not in WRITES and tool != "Bash":
+            return
+        import call_changes
+        if not call_changes.only_reads(tool, args):
             import hand_after
             hand_after.expect(session, event.get("tool_use_id"), written_places(tool, args, cwd, argument_writes),
                               marks_now - {EXEMPT, NO_AREA}, cwd=cwd, command=args.get("command"))

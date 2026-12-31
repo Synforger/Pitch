@@ -29,6 +29,9 @@ from calls import program_runs
 HELPER_ARGUMENTS = frozenset({"--version", "-v", "--help", "-h", "doctor", "update", "setup-token"})
 #: What follows `mcp` where `claude mcp` only lists the servers it knows: `mcp serve` and `mcp add` are not these.
 MCP_LISTINGS = frozenset({"list", "get"})
+#: The whole of the arguments of `claude auth` that only print how the machine is signed in and when that ends. Compared
+#: whole: `auth login` and `auth logout` change the sign-in, and another word after `status` is not one known to print.
+SIGN_IN_LOOKS = (["auth", "status"], ["auth", "status", "--text"], ["auth", "status", "--json"])
 #: The package `npx`, `bunx` and `pnpm dlx` run to start a session.
 PACKAGE = "@anthropic-ai/claude-code"
 #: The file of the launcher of a machine's agents, which starts a session with the settings of its account.
@@ -55,7 +58,7 @@ _SETTINGS_FOLDER_PREFIX = ".claude"
 
 SESSION_WHY = ("a session it starts has its own hooks, settings and environment, so it can leave the guard "
                "out or swap the guard's settings, marks and owner. Open a tab with `tabs new` "
-               "(`claude --version`, `-h`, `doctor`, `update` and `mcp list` start no session and pass)")
+               "(`claude --version`, `-h`, `doctor`, `update`, `mcp list` and `auth status` start no session and pass)")
 SETTINGS_WHY = ("Claude Code's settings (the hooks and `disableAllHooks` among them) are written by the "
                 "operator or by the distribution script `sync-claude-settings.sh`")
 REMOVAL_WHY = ("a tab opened after it has no hooks: Claude Code's settings are kept by the operator and the "
@@ -79,7 +82,8 @@ def session_started_by(words: list[str], launchers: frozenset[str] = frozenset()
     package's cli or the launcher file (`program_runs.run_of` says which file, past the runtime's own options): one named
     after code python reads from standard input (`python3 - <launcher>`), from a word (`-c`) or as a module is an
     argument of that code. The first three start none when their first argument is one of
-    HELPER_ARGUMENTS (`claude --version`); the launcher file and a launcher start one whatever they are given."""
+    HELPER_ARGUMENTS (`claude --version`) or all of them are one of SIGN_IN_LOOKS (`claude auth status`); the
+    launcher file and a launcher start one whatever they are given."""
     if not words:
         return None
     name = os.path.basename(words[0]).casefold()
@@ -104,9 +108,11 @@ def only_looks_up(words: list[str]) -> bool:
 
 
 def _unless_helper(spelled: str, arguments: list[str]) -> str | None:
-    """`spelled` when the arguments start a session, None when they only print (HELPER_ARGUMENTS, `mcp list`)."""
+    """`spelled` when the arguments start a session, None when they only print (HELPER_ARGUMENTS, `mcp list`,
+    SIGN_IN_LOOKS)."""
     lists = arguments[:1] == ["mcp"] and arguments[1:2] != [] and arguments[1] in MCP_LISTINGS
-    return None if (arguments[:1] and arguments[0] in HELPER_ARGUMENTS) or lists else spelled
+    helps = arguments[:1] != [] and arguments[0] in HELPER_ARGUMENTS
+    return None if helps or lists or arguments in SIGN_IN_LOOKS else spelled
 
 
 def is_settings_name(name: str) -> bool:

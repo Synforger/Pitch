@@ -36,10 +36,11 @@ CUT_STATUS = 3
 #: The code whose change ends a worker: what it loaded is then no longer the guard.
 CODE = (HERE, HERE.parents[1] / "_common", HERE.parents[1] / "scanners")
 LOG_BYTES = 64 << 10
-#: How long the walks and checks of a look may take here, where nobody waits for them. A variable of the same
-#: meaning set for the call (the tests) stands over these.
-WIDE = (("GUARD_HAND_BROAD_LIMIT_S", "hand_after", "BROAD_LIMIT_S", 5.0),
-        ("GUARD_AREA_WALK_LIMIT_S", "area_after", "WALK_LIMIT_S", 10.0),
+#: How long the walks and checks of a look may take here. No call waits for its own look, but the next call that sends
+#: or commits waits for it, ten seconds at most, so a walk that would not end anyway is cut off well before that. A
+#: variable of the same meaning set for the call (the tests) stands over these.
+WIDE = (("GUARD_HAND_BROAD_LIMIT_S", "hand_after", "BROAD_LIMIT_S", 1.0),
+        ("GUARD_AREA_WALK_LIMIT_S", "area_after", "WALK_LIMIT_S", 2.0),
         ("GUARD_AREA_CHECK_LIMIT_S", "area_after", "CHECK_LIMIT_S", 60.0),
         ("GUARD_HANDED_WALK_S", "handed", "WALK_S", 15.0))
 
