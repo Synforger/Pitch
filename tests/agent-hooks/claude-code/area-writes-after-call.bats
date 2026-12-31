@@ -875,3 +875,23 @@ held_after_the_text() {
 @test "after-call: a large HDF5 file or array of strings of no known form is held to the list after the text files of the same call, which are looked at first" {
     held_after_the_text hdf5 npy_str
 }
+
+@test "after-call: every folder a walk did not finish is named, however many" {
+    run python3 - "${GUARD_ROOT}/agent-hooks/claude-code" <<'PY'
+import sys
+from pathlib import Path
+
+sys.path.insert(0, sys.argv[1])
+import area_after
+from area_marks import AreaMark
+
+walks = [(Path(f"/org/d{at}"), True) for at in range(11)]
+mark = AreaMark("company", "/org", "", walks, ())
+print(area_after._cut_off_notice(mark, "company.txt", walked=False, seen_count=0, found_count=0, left=[]))
+PY
+    [ "${status}" -eq 0 ] || { echo "${output}"; false; }
+    local at
+    for at in 0 1 2 3 4 5 6 7 8 9 10; do
+        grep -qx "  /org/d${at}" <<< "${output}" || { echo "not named: ${at}: ${output}"; false; }
+    done
+}

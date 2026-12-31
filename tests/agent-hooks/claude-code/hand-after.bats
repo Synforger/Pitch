@@ -1099,3 +1099,89 @@ with after_found.telling("s1") as (refused, notes):
     [[ "${output}" == *"could not be looked at: the look ended half way 2 times"* ]] || { echo "${output}"; false; }
     told_of "${ORG}/team/found.md" names:1
 }
+
+# cut_off_then <later command> — a file is written where the walk of the call is cut off before it reaches it, and
+# then a call that runs <later command> returns.
+cut_off_then() {
+    began
+    printf 'signed %s\n' "${SENTINEL}" > "${ORG}/team/late.md"
+    expects toolu_1 "[[\"${ORG}/team\", true]]" "company"
+    GUARD_AREA_WALK_LIMIT_S=0 after
+    [[ "${output}" == *"was cut off"* && "${output}" != *"late.md"* ]] || { echo "${output}"; return 1; }
+    began
+    after toolu_2 Bash "${OUT}" "$1"
+}
+
+@test "hand-after: cut off: a file the walk did not reach is told after a later call that writes" {
+    cut_off_then make
+    reported
+    told_of "${ORG}/team/late.md" names:1
+}
+
+@test "hand-after: cut off: ... and after one that only reads" {
+    cut_off_then true
+    reported
+    told_of "${ORG}/team/late.md" names:1
+}
+
+@test "hand-after: cut off: a walk goes on from where it was cut until every file is told once, however slow each look" {
+    local call file told="" names
+    mkdir -p "${ORG}/team/a/b" "${H}/staged"
+    printf 'signed %s\n' "${SENTINEL}" > "${H}/staged/moved.md"
+    began
+    names=(f1.md f2.md f3.md f4.md f5.md a/g1.md a/b/h1.md a/b/h2.md came/moved.md)
+    for file in "${names[@]:0:8}"; do printf 'signed %s\n' "${SENTINEL}" > "${ORG}/team/${file}"; done
+    mv "${H}/staged" "${ORG}/team/came"     # a folder moved in: the times of its files are those of before
+    expects toolu_1 "[[\"${ORG}/team\", true]]" "company"
+    GUARD_HAND_WALK_STEP=3 GUARD_AREA_WALK_LIMIT_S=0 after
+    [[ "${output}" == *"was cut off; the rest of it is looked at after later calls"* ]] || { echo "${output}"; false; }
+    for call in 2 3 4 5 6 7 8; do
+        began
+        GUARD_HAND_WALK_STEP=3 GUARD_AREA_WALK_LIMIT_S=0 after "toolu_${call}" Bash "${OUT}" true
+        told+="${output}"
+    done
+    for file in "${names[@]}"; do
+        [ "$(grep -o "/team/${file}" <<< "${told}" | wc -l)" -eq 1 ] || { echo "${file}: ${told}"; false; }
+    done
+    [ -z "$(find "${AREA_GUARD_STATE}" -path '*walk-rests/*')" ]
+}
+
+@test "hand-after: cut off: after 3,644 files at once, the word in the last file a walk reaches is told" {
+    local call
+    mkdir -p "${ORG}/team/gen/z"
+    began
+    # the files of a folder are read before the folders below it, so the one below is reached last
+    python3 -c 'import sys; [open(f"{sys.argv[1]}/{at}.txt", "w").write(f"{at}\n") for at in range(3643)]' \
+        "${ORG}/team/gen"
+    printf 'signed %s\n' "${SENTINEL}" > "${ORG}/team/gen/z/last.md"
+    expects toolu_1 "[[\"${ORG}/team/gen\", true]]" "company"
+    GUARD_HAND_WALK_STEP=1000 GUARD_AREA_WALK_LIMIT_S=0 after
+    [[ "${output}" != *"last.md"* ]] || { echo "${output}"; false; }
+    for call in 2 3 4 5 6 7; do
+        began
+        GUARD_HAND_WALK_STEP=1000 GUARD_AREA_WALK_LIMIT_S=0 after "toolu_${call}" Bash "${OUT}" true
+        [[ "${output}" != *"last.md"* ]] || break
+    done
+    reported
+    told_of "${ORG}/team/gen/z/last.md" names:1
+}
+
+@test "hand-after: cut off: walks of one folder are kept as one, and what is past the bound is named" {
+    run python3 - "${GUARD_ROOT}/agent-hooks/claude-code" <<'PY'
+import sys
+
+sys.path.insert(0, sys.argv[1])
+import walk_rests
+
+older = walk_rests.Rest("/r", True, False, 20.0, [("/r/a", None)], [("/r/d", None)])
+newer = walk_rests.Rest("/r", True, True, 10.0, [("/r/a", None), ("/r/b", None)], [])
+[one] = walk_rests.merged([older, newer])
+print(one.since, one.named, [path for path, _ in one.files], [path for path, _ in one.folders])
+walk_rests.KEPT_ENTRIES = 3
+keeping, let_go = walk_rests.within_bounds([one, walk_rests.Rest("/s", True, False, 1.0, [("/s/x", None)], [])])
+print([rest.folder for rest in keeping], let_go)
+PY
+    [ "${status}" -eq 0 ] || { echo "${output}"; false; }
+    [ "${lines[0]}" = "10.0 True ['/r/a', '/r/b'] ['/r/d']" ]
+    [ "${lines[1]}" = "['/r'] ['/s']" ]
+}

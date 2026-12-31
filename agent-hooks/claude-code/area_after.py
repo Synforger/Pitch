@@ -347,9 +347,13 @@ def _cut_off_notice(mark: AreaMark, name: str, *, walked: bool, seen_count: int,
     # a place inside a folder the session may not read is not named
     places = [] if walked else [folder for folder, _ in mark.walks
                                 if not any(holds(skipped, folder) for skipped in mark.skips)]
-    unlooked = list(dict.fromkeys(map(str, [*places, *sorted(path.parent for path in left)])))
-    shown = unlooked[:SHOWN_FILES] + ([f"... and {len(unlooked) - SHOWN_FILES} more"]
-                                      if len(unlooked) > SHOWN_FILES else [])
+    # every folder a walk did not finish is named: that it was cut off is told once, and one left to a count would
+    # never be. The folders of the files left are looked at again, so those may be counted.
+    places = list(dict.fromkeys(map(str, places)))
+    parents = [folder for folder in dict.fromkeys(map(str, sorted(path.parent for path in left)))
+               if folder not in places]
+    shown = places + parents[:SHOWN_FILES] + ([f"... and {len(parents) - SHOWN_FILES} more"]
+                                              if len(parents) > SHOWN_FILES else [])
     return (f"area-guard: this call may have changed files in {mark.folder}, in {mark.area}, but {slow} took "
             f"longer than {limit_s:g}s and was cut off. Files looked at: {seen_count}; of the {found_count} files "
             f"that changed there {found_count - len(left)} were held to {name}, the rest were not looked at{more}. "
