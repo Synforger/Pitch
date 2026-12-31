@@ -88,7 +88,7 @@ about_to() {
     # the sheet is its owner's alone, and holds neither what the call printed nor its command
     sheet="$(sheets)"
     [ "$(python3 -c 'import os, sys; print(oct(os.stat(sys.argv[1]).st_mode & 0o777))' "${sheet}")" = 0o600 ]
-    jq -e '(.event | has("tool_input") or has("tool_response")) | not' "${sheet}"
+    head -1 "${sheet}" | jq -e '(.event | has("tool_input") or has("tool_response")) | not'
     ! grep -q '"make"' "${sheet}"
     release
     looked
@@ -143,7 +143,7 @@ kept_for_look() {
     after toolu_1 Bash "${OUT}" "WORD=unspoken python3 x.py --out=${ORG}/team/a.txt ${ORG}/not-there/b.txt"
     passed
     sheet="$(sheets)"
-    jq -e --arg f "${ORG}/team" '.hand.named == [$f]' "${sheet}" || { jq .hand "${sheet}"; false; }
+    head -1 "${sheet}" | jq -e --arg f "${ORG}/team" '.hand.named == [$f]' || { cat "${sheet}"; false; }
     ! grep -q 'unspoken' "${sheet}"
     release
     looked
@@ -436,6 +436,36 @@ os.kill(os.getpid(), signal.SIGKILL)' "${GUARD_ROOT}/agent-hooks/claude-code" ||
     looked
     next_call toolu_3
     [[ "${told}${output}" == *"[names] ${ORG}/team/a.txt"* ]] || { echo "${told} ${output}"; return 1; }
+}
+
+@test "look-behind: a call reads of a sheet all but the files that were there, and no sheet written again loses them" {
+    printf 'old\n' > "${ORG}/team/old.txt"
+    hold s1
+    began
+    printf 'signed %s\n' "${SENTINEL}" > "${ORG}/team/a.txt"
+    expects toolu_1 "[[\"${ORG}/team\", true]]" "company"
+    after toolu_1
+    passed
+    run python3 -c 'import sys; sys.path.insert(0, sys.argv[1]); import after_queue as q
+[(name, head)] = q.waiting_sheets()
+assert "there" not in head["hand"] and head["hand"]["places"], head
+kept = q.read(q.JOBS / name)
+assert any(path.endswith("/team/old.txt") for path in kept["hand"]["there"]), kept
+assert {**kept["hand"], "there": None} == {**head["hand"], "there": None}
+assert q.claim(name) is not None
+q.put_again(name, kept)
+assert q.read(q.JOBS / name) == kept' "${GUARD_ROOT}/agent-hooks/claude-code"
+    [ "${status}" -eq 0 ] || { echo "${output}"; return 1; }
+    die_looking
+    run python3 -c 'import sys; sys.path.insert(0, sys.argv[1]); import after_queue as q
+assert q.abandoned() == []
+[name] = q.names(q.JOBS)
+assert q.read(q.JOBS / name)["hand"]["there"]' "${GUARD_ROOT}/agent-hooks/claude-code"
+    [ "${status}" -eq 0 ] || { echo "${output}"; return 1; }
+    # the look a send makes itself has them too
+    GUARD_LOOK_WAIT_S=0.3 about_to "tabs send AP 'hello'"
+    denied "looked at before this call takes anything out"
+    [[ "${output}" == *"a.txt"* ]]
 }
 
 @test "look-behind: a sheet two lookers died with is told to its session as not looked at" {

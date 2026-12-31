@@ -213,6 +213,15 @@ def wait(names: list[str], until: float) -> list[str]:
     return left
 
 
+def _whole(name: str) -> dict | None:
+    """The sheet with all its look takes, wherever it is, or None. A worker may take it or put it back between the
+    two places, so the first is asked again."""
+    for folder in (after_queue.TAKEN, after_queue.JOBS, after_queue.TAKEN):
+        if (sheet := after_queue.read(folder / name)) is not None:
+            return sheet
+    return None
+
+
 def _finish(wanted: dict[str, dict], first: float, end: float) -> bool:
     """Wait for the looks of these sheets until `first`; make those left then here, until `end`. Whether all are
     made. A sheet whose look did not get through here stays for a worker: that it was cut off here says nothing
@@ -233,16 +242,17 @@ def _finish(wanted: dict[str, dict], first: float, end: float) -> bool:
             return False
         opened = after_queue.claim(name)
         try:
-            if opened is None and not after_queue.is_waiting(name):
+            if (sheet := _whole(name)) is None:
+                # gone once its look was made; one that is there and does not read is not looked at here
+                made = not after_queue.is_waiting(name) and made
                 continue
             # one a worker holds is looked at here as well: what was told once is not told again
-            done = after_worker.look_apart(wanted[name], wide=False, limit_s=room * 0.7, hard_s=room) \
-                == after_worker.DONE
+            done = after_worker.look_apart(sheet, wide=False, limit_s=room * 0.7, hard_s=room) == after_worker.DONE
             if opened is not None:
                 if done:
                     after_queue.done(name)
                 else:
-                    after_queue.put_again(name, wanted[name])
+                    after_queue.put_again(name, sheet)
                     after_queue.ensure_worker(wanted[name]["env"])
             made = done and made
         finally:
