@@ -9557,7 +9557,16 @@ def earlier_looks_refusal(tool: str, args: dict, cwd: str, areas, marks: set[str
         written = args.get("file_path") or args.get("notebook_path")
         return [real(place, cwd) for place in (*found, *([written] if written else []), *([cwd] if sends() else []))]
 
-    return after_settle.before(session, reading=tool in READS, takes_out=sends, places=places, marks=marks)
+    def unnamed() -> bool:
+        """Whether code that sends opens a file the words do not name; what cannot be read counts."""
+        try:
+            # the reading of the line `takes_out` asked for is kept (outgoing.sends): it is not made a second time
+            return any(send.untold for send in outgoing_module().sends(tool, args, cwd, SEND_SCAN, tabs))
+        except Exception:  # noqa: BLE001 -- the send check says why
+            return True
+
+    return after_settle.before(session, reading=tool in READS, takes_out=sends, places=places, marks=marks,
+                               unnamed=unnamed)
 
 
 def left_file_refusal(tool: str, args: dict, cwd: str, places: list[Path], marks: set[str],

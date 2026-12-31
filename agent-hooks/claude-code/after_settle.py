@@ -24,8 +24,9 @@ that is run). There only the looks count that may list a file the commit holds, 
 
 A sheet of what an earlier look did not reach (after_queue.py) waits behind all others and holds no call for being of
 its session. A call depends on the files of it that it takes: for a send, those in a place it reads, stands in or
-names, or in the repository of one; for a commit, those it commits; for another session's read of a file, that file.
-Those are taken out into a sheet looked at like any call's, and waited for.
+names, or in the repository of one, and all of them where code that sends opens a file the words do not name; for a
+commit, those it commits; for another session's read of a file, that file. Those are taken out into a sheet looked at
+like any call's, and waited for.
 
 A send that finds something to act on, in a look just made or one made before and not yet told, is stopped once and
 told it.
@@ -33,6 +34,7 @@ told it.
 
 from __future__ import annotations
 
+import functools
 import os
 import time
 from collections.abc import Callable
@@ -58,11 +60,12 @@ STOPPED = ("area-guard: what your earlier calls left was looked at before this c
 
 
 def before(session: str, *, reading: bool, takes_out: Callable[[], bool], places: Callable[[], list[Path]],
-           marks: set[str]) -> tuple[str | None, bool]:
+           marks: set[str], unnamed: Callable[[], bool] = lambda: False) -> tuple[str | None, bool]:
     """(why this call is not to run yet, or None; whether it waited, so that the session's marks may have grown
     since they were read). `reading`: the call is a reading tool's; `takes_out`: whether it sends, commits, pushes
     or hands on; `places`: what it reads, and for a send where it stands; `marks`: the areas this session has read.
-    The last three are asked only when a look or a finding waits."""
+    `unnamed`: whether code that sends opens a file the words do not name, asked only where files of the session
+    wait behind all others. All but `session` and `reading` are asked only when a look or a finding waits."""
     if not after_queue.any_waiting():
         return None, False
     end = time.monotonic() + BEFORE_S
@@ -78,12 +81,13 @@ def before(session: str, *, reading: bool, takes_out: Callable[[], bool], places
         return None, waited
     sends = takes_out()
     where = places()
+    unnamed = functools.cache(unnamed)
     first = min(time.monotonic() + WAIT_S, end)
     looked = False
     # asked again once those are made: the check in front of a call, waited for, puts its sheet as it ends, and a
     # look leaves what it did not reach as a sheet of its own
     while True:
-        wanted, brief, behind = _matter(sheets, session, where, sends=sends, marks=marks)
+        wanted, brief, behind = _matter(sheets, session, where, sends=sends, unnamed=unnamed, marks=marks)
         if brief:
             waited = True
             wait(list(brief), min(time.monotonic() + BRIEF_S, end))
@@ -189,6 +193,7 @@ def _in_front(session: str) -> list[str]:
 
 
 def _matter(sheets: list[tuple[str, dict]], session: str, places: list[Path], *, sends: bool,
+            unnamed: Callable[[], bool],
             marks: set[str]) -> tuple[dict[str, dict], dict[str, dict], dict[str, set[str]]]:
     """(the waiting sheets this call depends on, by name; those it only waits a moment for; of the sheets that wait
     behind all others, the files it depends on, by the sheet's name)."""
@@ -196,7 +201,10 @@ def _matter(sheets: list[tuple[str, dict]], session: str, places: list[Path], *,
     for name, sheet in sheets:
         if after_queue.named_files(sheet):
             if sheet.get("session") == session:
-                taken = _taken_by(sheet, [], places) if sends else set()
+                if sends and unnamed():
+                    taken = {path for path, *_ in after_queue.named_files(sheet)}
+                else:
+                    taken = _taken_by(sheet, [], places) if sends else set()
             elif _read_inside(sheet) <= marks:
                 taken = set()
             else:
