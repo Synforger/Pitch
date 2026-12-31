@@ -300,6 +300,26 @@ owners() { printf '%s\n' "$@" > "${GUARD_CONFIG_DIR}/guard-owners.txt"; }
     done
 }
 
+@test "approval: guard.scope corpus handed to a shell of the line passes where the typed one does" {
+    export AGENT_PLATFORM_ROOT="${H}/platform"
+    local tier="${AGENT_PLATFORM_ROOT}/agents/agent-a/projects/tier-a" set="git config guard.scope corpus" command
+    mkdir -p "${tier}"
+    git init -q "${tier}"
+    said "set the tier up"
+    for command in "bash -c '${set}'" "sh -c '${set}'" "eval '${set}'" "bash -c \"bash -c '${set}'\""; do
+        bash_in "${tier}" "${command}"
+        passed || { echo "refused: ${command}: ${output}"; return 1; }
+    done
+    for command in "cd ${COMPANY_REPO} && bash -c '${set}'" "bash -c 'cd ${COMPANY_REPO} && ${set}'" \
+                   "GIT_DIR=${COMPANY_REPO}/.git bash -c '${set}'" "env -C ${COMPANY_REPO} bash -c '${set}'" \
+                   "find ${COMPANY_REPO} -execdir sh -c '${set}' \\;" "ssh host '${set}'"; do
+        bash_in "${tier}" "${command}"
+        denied || { echo "passed: ${command}"; return 1; }
+    done
+    bash_in "${COMPANY_REPO}" "bash -c '${set}'"
+    denied
+}
+
 @test "approval: guard.scope corpus only lowers no stricter scope a repository in an agent's folder holds" {
     export AGENT_PLATFORM_ROOT="${H}/platform"
     local tier="${AGENT_PLATFORM_ROOT}/agents/agent-a/projects/tier-a"

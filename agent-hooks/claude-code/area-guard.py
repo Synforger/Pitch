@@ -182,6 +182,7 @@ import new_repositories  # noqa: E402
 import path_checks  # noqa: E402
 from calls import Call  # noqa: E402
 from calls.function_calls import defined_names, with_calls_filled  # noqa: E402
+from calls.substituted_scripts import with_scripts_piped  # noqa: E402
 from programs import registry  # noqa: E402
 import push_options  # noqa: E402
 import records  # noqa: E402
@@ -1371,12 +1372,13 @@ def distinct(found: list) -> tuple:
 def in_run_order(command: str) -> str:
     """The command with what runs inside its words written ahead of them (shell_commands), for the
     readers here, which take quoted text as one word: what it writes, sends and switches off. A new
-    folder spelled with its links followed is read as the folder (plain_mktemp), and a call of a
-    function the judged command line defines is followed by its body with the call's words
-    (calls.function_calls)."""
+    folder spelled with its links followed is read as the folder (plain_mktemp), a shell handed
+    `<( ... )` as its script is followed by the pipe that runs the same code (calls.substituted_scripts),
+    and a call of a function the judged command line defines is followed by its body with the call's
+    words (calls.function_calls)."""
     judged = calls.line.current()
     names = None if judged is None else defined_names(judged.command)
-    return with_calls_filled(with_inner_first(plain_mktemp(command)), names)
+    return with_calls_filled(with_scripts_piped(with_inner_first(plain_mktemp(command))), names)
 
 
 def program_words(words: list[str]) -> tuple[list[str], list[str], list[list[str]]]:
@@ -5631,8 +5633,10 @@ def clone_git_refusal(command: str, cwd: str) -> str | None:
     clones = deployed_clones(str(Path.home()))
     if not clones:
         return None
+    # A setting a variable of the line gives (GIT_CONFIG_*) may name a program as `-c` may; NOSYSTEM gives none.
+    injected = any(name.startswith("GIT_CONFIG_") and name != "GIT_CONFIG_NOSYSTEM" for name in variables_set(command))
     for places, sub, rest, settings in send_places(command, cwd)[4]:
-        configured = bool(settings)
+        configured = bool(settings) or injected
         folders = [real(place) for place in places]
         lands_outside = functools.partial(named_outside_clone, folders=folders)
         if any(in_guard_clone(folder) for folder in folders):
@@ -7678,6 +7682,48 @@ def guard_key_writes(command: str) -> list[tuple[list[str], set[str], list[str]]
     return found
 
 
+def lines_handed_to_shells(command: str, stands_here: bool = True, depth: int = 0) -> Iterator[tuple[str, bool]]:
+    """The command line in run order, then each command line it hands to a shell (`bash -c`, `eval`, `trap`,
+    `find -exec sh -c`, `ssh <host> …`, a here-string or a heredoc fed to a shell), at every depth up to NESTED.
+    With each, whether it runs where the line stands: handed over by a plain `eval` or shell, from a line
+    that moves to no folder and sets nothing git reads."""
+    ordered = in_run_order(command)
+    yield ordered, stands_here
+    if depth >= NESTED:
+        return
+    line, fed = split_heredocs(ordered)
+    stands_here = stands_here and not any(REDIRECTS.match(word) for word in shell_words(ordered))
+    for program, body in fed:
+        if SHELL_CODE.fullmatch(program):
+            yield from lines_handed_to_shells(body, stands_here, depth + 1)
+    for words, _, here_string, _ in read_steps(line, written=command):
+        rest, lines, nested = program_words(words)
+        tool = os.path.basename(rest[0]) if rest else ""
+        shell = bool(SHELL_CODE.fullmatch(tool))
+        if shell:
+            lines += code_options.first_code(tool, rest[1:])
+            lines += [] if here_string is None else [here_string]
+        lines += [*map(shlex.join, nested), *credentials.handed_lines(rest)]
+        plain = words[:1] == ["eval"] or (shell and words == rest)
+        for each in lines:
+            yield from lines_handed_to_shells(each, stands_here and plain, depth + 1)
+
+
+def guard_key_change(command: str, cwd: str) -> Refused | None:
+    """Why the guard keys the command writes are refused, or None: in the line itself and in each line it
+    hands to a shell. `guard.scope corpus` passes where the repository written is the one judged
+    (writes_derived_scope)."""
+    writes = []
+    for line, stands_here in lines_handed_to_shells(command):
+        if (found := guard_key_writes(line)) and not (stands_here and writes_derived_scope(line, cwd)):
+            writes += found
+    if not writes:
+        return None
+    if writes_only_trust(writes):
+        return Refused("a git config that widens the trust in a repository's own hooks")
+    return Refused("a git config that switches the hooks off", operators=True)
+
+
 def config_arguments(args: list[str]) -> tuple[set[str], list[str]]:
     """(the options, the other words) of the words after `config` in a `git config`."""
     flags, positional, skip = set(), [], False
@@ -8620,10 +8666,8 @@ def bypass(command: str, cwd: str, areas, depth: int = 0,
     if reached == HOOKS_REMOVED or any(
             re.search(rf"\b(rm|mv|unlink|{LINKS})\b[^|;&]*\.git-hooks(/agent-hooks)?/?(\s|$|[;&|])", text) for text in texts):
         return Refused(HOOKS_REMOVED)
-    ordered_line = in_run_order(command)
-    if (writes := guard_key_writes(ordered_line)) and not writes_derived_scope(ordered_line, cwd):
-        return Refused("a git config that widens the trust in a repository's own hooks") if writes_only_trust(writes) \
-            else Refused("a git config that switches the hooks off", operators=True)
+    if refused := guard_key_change(command, cwd):
+        return refused
     sends, _, skipping, _, _, outside = send_places(command, cwd)
     hidden = skip_variables.hands_a_send_to_a_runner(command) or (
         not sends and not skipping and bool(skip_variables.MENTIONED.search(command))

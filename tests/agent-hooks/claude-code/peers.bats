@@ -13,6 +13,8 @@ tell() { call SendMessage "$(jq -n --arg to "$1" --arg m "$2" '{to: $to, message
     tell plain "seen here: ${CLIENT_TEXT}"
     denied
     [[ "${output}" == *"session:plain (a session that has read inside no area)"* ]]
+    # What was refused may be a sample the receiver asked for: the refusal says how one is handed over.
+    [[ "${output}" == *"A sample is written from the start outside the area"* ]]
     tell plain "seen here: ${COMPANY_TEXT}"
     denied
     tell plain "${OWN_TEXT}"
