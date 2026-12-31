@@ -48,17 +48,19 @@ waited() {
     return 1
 }
 # each_waits <command>... — each is held for a sheet of its own. report.md is written after the sheet, so that the
-# sheet may list it; linked.md, here/ and sub/ are there for the commands that name them.
+# sheet may list it, and so is a/report.md, which a `cd a` names; linked.md, here/ and sub/ are there for the
+# commands that name them.
 each_waits() {
     local command
     ln -s report.md "${OUT}/linked.md"
     ln -s . "${OUT}/here"
-    mkdir "${OUT}/sub"
+    mkdir "${OUT}/sub" "${OUT}/a"
     for command in "$@"; do
         # the sheet of the round before would be looked at again by this one
         find "${AREA_GUARD_STATE}/behind/jobs" -type f -delete 2> /dev/null || true
         waiting
         printf 'all done\n' > "${OUT}/report.md"
+        printf 'all done\n' > "${OUT}/a/report.md"
         waited "${command}"
     done
 }
@@ -87,7 +89,10 @@ went() {
     waiting
     printf 'all done\n' > "${OUT}/report.md"
     local command
+    mkdir "${OUT}/a"
+    printf 'all done\n' > "${OUT}/a/report.md"
     for command in "tabs send AP report.md" "tabs new child report.md" \
+        "cd a && tabs report done report.md 2>&1 | tail -1" \
         "cd ${OUT} && tabs report stuck ${OUT}/report.md 2>&1 | tail -1" "tabs send AP report.md 2>/dev/null"; do
         went "${command}"
     done
@@ -140,6 +145,26 @@ went() {
 
 @test "carried-check: a file handed to the Deck waits as before" {
     each_waits "tabs deck set 5 --conclusion @report.md"
+}
+
+@test "carried-check: a cd that a pipe ends in another shell waits as before" {
+    each_waits "cd a | cat; tabs report done report.md" \
+        "cd a |& cat; tabs report done report.md"
+}
+
+@test "carried-check: a cd sent to the background waits as before" {
+    each_waits "cd a & tabs report done report.md" \
+        "cd a && echo x & tabs report done report.md"
+}
+
+@test "carried-check: a cd in a subshell or behind a condition waits as before" {
+    each_waits "(cd a && ls); tabs report done report.md" \
+        "false && cd a; tabs report done report.md"
+}
+
+@test "carried-check: a cd that may not take the folder it names waits as before" {
+    each_waits "cd -P a && tabs report done report.md" \
+        "cd a || tabs report done report.md"
 }
 
 @test "carried-check: a sheet whose call ran with other settings of the guard is waited for" {

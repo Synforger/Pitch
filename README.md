@@ -3656,7 +3656,10 @@ A call that takes something out only by a commit or by `tabs` commands (`send`, 
 `deck`) waits for less, where its words tell every file it may carry: only the looks that may list one of those files,
 and none where it carries no file, as for a `tabs deck log` whose words are written on the line. A `tabs` line is told
 only where every command of it writes what its words tell: `tabs`, a program that only reads, `git add` and `git
-commit`, with a file written by a redirection only from `cat`, `echo`, `printf`, `head` or `tail` that no pipe feeds. A
+commit`, with a file written by a redirection only from `cat`, `echo`, `printf`, `head` or `tail` that no pipe feeds,
+and with a `cd` only where it surely moves the shell that runs what follows: the `cd`s lead the line as
+`cd <folder>` followed by `&&`, `;` or a line break, no parenthesis stands on the line, and the list they begin is
+not sent to the background. A
 line that runs a program (`python3`, `make`, a script, `bash -c`), one the shell fills part of in (a variable, a
 substitution, a pattern), one that sends a file neither there nor written by it, or that names a folder, waits as any
 send does.
