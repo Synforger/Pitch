@@ -3671,6 +3671,13 @@ whoever changed it. A sheet whose looker died is looked at again, and after the
 second time the session is told it was not looked at. Where no sheet can be kept or no worker started, and with
 `GUARD_LOOK_IN_FRONT` set (which only makes the call wait), the call makes the look itself.
 
+Where several sheets of one session wait, a look takes what was found in a file by a check that began after its call
+had ended, under the same variables, while what the file held then is still at its start (a log that only grew): the
+check of an earlier sheet,
+or, where the later sheets go to places the first does not, one run of each check over the files of all of them
+(`GUARD_LOOK_AHEAD_S`, 5 s). A file written over or replaced since is checked again, as is one no run reached, and
+each sheet is told of its own files as it would be by itself.
+
 **Bounded.** The hook after a call answers within about a second of its start, whatever stage it is at
 (`GUARD_FRONT_LIMIT_S`): it does its work in a process of its own, and what is not done by then goes on there, with a
 sheet that says so, which a later send waits for. That work is given up after 60 s and told. Where the marks cannot be
