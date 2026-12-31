@@ -1068,3 +1068,21 @@ runs_of() { grep -cx "scan $1" "$2" || true; }
     scanning_worker "${log}" "if [ -e $(printf %q "${first}") ]; then ${write}; else touch $(printf %q "${first}"); fi"
     [ "$(told_under "${log}")" = "toolu_s1_1 ${held}" ] || { cat "${log}"; return 1; }
 }
+
+@test "look-behind: what a word scan with an unknown list found is not shared with the next sheet" {
+    printf 'a line\n' > "${OUT}/held.md"
+    run python3 -c 'import sys, time; from pathlib import Path
+sys.path.insert(0, sys.argv[1])
+import hand_after   # it puts the common parts on the path
+import looked_files, shared_checks
+looked_files.list_of = lambda *words, **more: None      # git did not name the list in time
+path, held, added = Path(sys.argv[2]), {}, {}
+answers = []
+for _ in range(2):
+    looked = looked_files.LookedFiles.of_words(None, path.parent)
+    looked.share(shared_checks.SharedChecks(held, added, time.time() - 60))
+    answers.append(looked.load(path))
+    looked.save({path: None})
+assert answers == [None, None] and not held, (answers, held)' "${GUARD_ROOT}/agent-hooks/claude-code" "${OUT}/held.md"
+    [ "${status}" -eq 0 ] || { echo "${output}"; return 1; }
+}

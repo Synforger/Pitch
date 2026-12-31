@@ -116,8 +116,10 @@ class LookedFiles:
         return cls("names", inputs, also, folder, told=listed is not None)   # None: which list is not known
 
     def share(self, shared: SharedChecks) -> None:
-        """Also take and give the answers a worker holds for the sheets of one session (shared_checks.py)."""
-        self._shared = shared
+        """Also take and give the answers a worker holds for the sheets of one session (shared_checks.py). Not where
+        what the check goes by is not all known: its version does not tell one such check from another."""
+        if self.told:
+            self._shared = shared
 
     def key(self, name: str, content: str) -> str:
         """The key of a content (its id or hash) under `name`, the part of its name the check goes by."""
