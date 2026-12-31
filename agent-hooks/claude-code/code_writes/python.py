@@ -1136,25 +1136,18 @@ class _Reader:
         """The values of the parameter `name` of `function`: what its calls hand it, and every value the code gives a
         name of that spelling other than by a call (an `append` in another function may be to the list handed here).
         What is left out is what calls hand to a parameter of that name of another function. None at all where
-        `name` is no parameter of it, a lambda in it takes the same name, or a call of it may be out of sight: a
-        default, or a function reached by its spelling (`globals()`, an attribute or a string of its name)."""
+        `name` is no parameter of it, a lambda in it takes the same name, or a call of it may be out of sight (a
+        default, or code that may reach the function other than by its name: _shows_every_call)."""
         if (own := self._own_values.get((id(function), name))) is None:
             takers = [function, *(each for each in ast.walk(function) if isinstance(each, ast.Lambda))]
             taking = [each for each in takers if any(isinstance(arg, ast.arg) and arg.arg == name
                                                      for arg in ast.walk(each.args))]
             handed = None
-            if taking == [function] and not self._reaches_names and not self._takes_all_names \
-                    and function.name not in self._spelled:
+            if taking == [function] and self._shows_every_call:
                 handed = self._handed_values.handed_to(function, name)
             own = self._own_values[id(function), name] = \
                 [] if handed is None else [*handed, *(value for _, value in self._assigned.get(name, ()))]
         return own
-
-    @functools.cached_property
-    def _spelled(self) -> set[str]:
-        """The attributes the code names and the strings it holds: either may reach a function of the code."""
-        return {node.attr if isinstance(node, ast.Attribute) else node.value for node in self._nodes
-                if isinstance(node, ast.Attribute) or isinstance(node, ast.Constant) and isinstance(node.value, str)}
 
     def _key(self, node: ast.AST) -> str | None:
         """`name` or `name.attr...` for a name and the attributes read off it, else None."""
@@ -1668,18 +1661,28 @@ class _Reader:
 
     @functools.cached_property
     def _plain(self) -> bool:
-        """Whether nothing in the code can make a run of a list do other than the list spells: it imports only
-        PLAIN_IMPORTS and binds each imported name once, looks no name up by a string and runs none (DYNAMIC, a
-        dunder, `sys.modules`), reads no frame, writes or removes no attribute, hands no module on as a value and
-        leaves the environment as it found it."""
+        """Whether nothing in the code can make a run of a list do other than the list spells: it reaches nothing
+        it does not name (_names_all_it_reaches) and leaves the environment as it found it."""
+        return self._names_all_it_reaches(PLAIN_IMPORTS) and not self._changes_environment
+
+    @functools.cached_property
+    def _shows_every_call(self) -> bool:
+        """Whether no function of the code can be called but by its name: the code reaches nothing it does not
+        name (_names_all_it_reaches)."""
+        return self._names_all_it_reaches(SIGHT_IMPORTS)
+
+    def _names_all_it_reaches(self, imports: frozenset[str]) -> bool:
+        """Whether the code imports only `imports` and binds each imported name once, looks no name up by a string
+        and runs none (DYNAMIC, a dunder, `sys.modules`), reads no frame, writes or removes no attribute and hands
+        no module on as a value."""
         if any(self._counts.get(name) != 1 for name in self._modules):
             return False
         # the imports first: they tell most large modules apart before the whole of the code is walked
         for node in walked_of(self._tree, ast.Import, ast.ImportFrom):
             if isinstance(node, ast.Import):
-                if any(alias.name not in PLAIN_IMPORTS for alias in node.names):
+                if any(alias.name not in imports for alias in node.names):
                     return False
-            elif node.level or node.module not in PLAIN_IMPORTS or any(
+            elif node.level or node.module not in imports or any(
                     alias.name == "*" or _reaches_in(alias.name)
                     or node.module == "sys" and alias.name not in SYS_DATA for alias in node.names):
                 return False
@@ -1688,14 +1691,14 @@ class _Reader:
             if isinstance(node, ast.Name):
                 if node.id in DYNAMIC or node.id.startswith("__") and node.id not in PLAIN_DUNDERS:
                     return False
-                if self._modules.get(node.id) in PLAIN_IMPORTS and id(node) not in roots:
+                if self._modules.get(node.id) in imports and id(node) not in roots:
                     return False
             elif isinstance(node, ast.Attribute):
                 owner, _, rest = (self._dotted(node) or "").partition(".")
                 if not isinstance(node.ctx, ast.Load) or _reaches_in(node.attr) \
                         or owner == "sys" and rest.partition(".")[0] not in SYS_DATA:
                     return False
-        return not self._changes_environment
+        return True
 
     @functools.cached_property
     def _changes_environment(self) -> bool:
@@ -2810,6 +2813,8 @@ PLAIN_RUN_KEYWORDS = frozenset({"capture_output", "text", "universal_newlines", 
 #: What a plain code imports (_Reader._plain): modules that hand it no frame, no loader and no memory.
 PLAIN_IMPORTS = frozenset({"collections", "datetime", "fnmatch", "glob", "hashlib", "itertools", "json", "os",
                            "os.path", "pathlib", "re", "shutil", "subprocess", "sys", "textwrap", "time"})
+#: What a code that shows every call imports (_Reader._shows_every_call): none of these calls a function by its name.
+SIGHT_IMPORTS = PLAIN_IMPORTS | {"__future__", "tempfile"}
 #: What of `sys` a plain code reads: data and the streams.
 SYS_DATA = frozenset({"argv", "executable", "exit", "maxsize", "platform", "prefix", "stderr", "stdin", "stdout",
                       "version", "version_info"})
