@@ -2691,6 +2691,7 @@ class ArchiveUse(NamedTuple):
     archive: str | None         # the archive a "write" names, None when it goes to the standard output
     folder: str | None          # the folder an "unpack" puts the files in, None for the one the command stands in
     into: str | None = None     # the operand a copy of a tree puts it in (`pax -rw`, `cpio -p`)
+    opened: str | None = None   # the archive an "unpack" opens, None when it comes from the standard input
 
 
 def archive_words(args: list[str], valued: frozenset[str]) -> list[tuple[str | None, str | None, int]]:
@@ -2762,7 +2763,8 @@ def archive_use(tool: str, args: list[str]) -> ArchiveUse:
         folder = folder or next((word[2:] for word in args if re.fullmatch(r"-[A-Za-z].+", word) and word[:2] in folder_options), None)
         folder = folder or next((value for option, equals, value in (word.partition("=") for word in args)
                                  if equals and option in folder_options), None)
-        return ArchiveUse(mode, archive, folder if mode == "unpack" else None)
+        opened = next(iter(_operands(args, listed("options_with_value") | folder_options)), None)
+        return ArchiveUse(mode, archive, folder if mode == "unpack" else None, opened=opened if mode == "unpack" else None)
     file_options = listed("file_options")
     mode = archive = folder = None
     if tool in registry.names_with("archive", dashed_modes=True):
@@ -2786,7 +2788,9 @@ def archive_use(tool: str, args: list[str]) -> ArchiveUse:
         return ArchiveUse("write", None, None, into)
     if mode == "write" and archive is None:
         archive = _archive_operand(tool, operands)
-    return ArchiveUse(mode, archive if mode == "write" and archive != "-" else None, folder if mode == "unpack" else None)
+    named = None if archive == "-" else archive
+    return ArchiveUse(mode, named if mode == "write" else None, folder if mode == "unpack" else None,
+                      opened=named if mode == "unpack" else None)
 
 
 def _copied_into(tool: str, given: set[str], operands: list[str]) -> str | None:
@@ -2847,7 +2851,9 @@ def _whole_word_use(tool: str, args: list[str]) -> ArchiveUse:
     if mode == "unpack" and folder is None and tool in registry.names_with("archive", unpacks_only_into_folder=True):
         mode = "read"       # what it opens goes to a place of its own (`hdiutil attach` mounts under /Volumes)
     archive = value_of("file_options") or _archive_operand(tool, operands)
-    return ArchiveUse(mode, archive if mode == "write" and archive != "-" else None, folder if mode == "unpack" else None)
+    opened = value_of("file_options") or next(iter(operands), None)
+    return ArchiveUse(mode, archive if mode == "write" and archive != "-" else None, folder if mode == "unpack" else None,
+                      opened=opened if mode == "unpack" else None)
 
 
 def _packing_words(tool: str, args: list[str], here: str, line: str) -> Iterator[tuple[str | None, str | None, int, str]]:
@@ -6981,12 +6987,17 @@ NAMES_FILES = re.compile(r"--verbose|-[A-Za-z0-9]*v[A-Za-z0-9]*")
 # A redirection of the standard error (`2>`, `2>&1`, `&>`, `|&`): a program's error names the file it
 # could not read, so the files it is handed may then be written as names.
 ERRORS_REDIRECTED = re.compile(r"(?<![\w$])2>|&>|>&|\|&")
+# What takes up the output of a command of the line (a redirection, a pipe, a substitution): what a program prints may
+# then be written.
+OUTPUT_TAKEN = re.compile(r">|(?<!\|)\|(?!\|)|\$\(|`")
 
 
-def put_words(words: list[str], head: list[str], here: str, *, errors_redirected: bool = False) -> list[str]:
+def put_words(words: list[str], head: list[str], here: str, *, errors_redirected: bool = False,
+              output_taken: bool = False) -> list[str]:
     """The words of a command that can be put where it writes. A copy (cp, mv, install, ln) puts the
     last name of each path it is handed, not the folders above it, except the paths a symbolic link is made
-    to (it holds them as typed). A program that writes what a file
+    to (it holds them as typed). A call that opens an archive puts the last name of the archive alone, unless
+    the line takes up what it prints (`output_taken`: unzip prints the path of the archive). A program that writes what a file
     holds (`prints` all of a file) puts none of the files it is handed that are there now: what it writes of
     them is not seen, as what any program reads is not -- unless the line redirects the standard error
     (`errors_redirected`), where an error names the file, or a sed script holds an `F` (GNU sed writes
@@ -6999,6 +7010,9 @@ def put_words(words: list[str], head: list[str], here: str, *, errors_redirected
             if makes_symbolic_links(tool, head[1:]) else set()
         return lead + [head[0]] + [word if word.startswith("-") or word in leads_to
                                    else os.path.basename(word.rstrip("/")) for word in head[1:]]
+    if not output_taken and tool in registry.names_with("archive") and (opened := archive_use(tool, head[1:]).opened):
+        return lead + [head[0]] + [word.removesuffix(opened) + os.path.basename(opened) if word.endswith(opened) else word
+                                   for word in head[1:]]
     if tool in registry.names_with("reads", prints=("all", "one")) and not errors_redirected:
         files = [word for word in head[1:]
                  if not word.startswith("-") and path_checks.is_file(Path(real(word, here)), untold=False)]
@@ -7103,7 +7117,7 @@ def writing_parts(command: str, cwd: str, holds, *, written: list[Path], folders
         return whole
     standing = Standing(cwd, line=line)
     bodies = list(fed)
-    errors_redirected = bool(ERRORS_REDIRECTED.search(line))
+    errors_redirected, output_taken = bool(ERRORS_REDIRECTED.search(line)), bool(OUTPUT_TAKEN.search(line))
     puts: list[Put] = []
     commands: list[written_words.Command] = []
     line_is_written = written_words.WRITES_THE_LINE.search(command) is not None
@@ -7139,7 +7153,8 @@ def writing_parts(command: str, cwd: str, holds, *, written: list[Path], folders
                 system=SYSTEM_BINARIES, writes_no_file=reads_only) if alone and not line_is_written else frozenset()
             lead = len(words) - len(head)
             kept = [READ_PATH if at - lead in read else word for at, word in enumerate(words)]
-            put = Put(put_words(kept, kept[lead:], standing.here, errors_redirected=errors_redirected),
+            put = Put(put_words(kept, kept[lead:], standing.here, errors_redirected=errors_redirected,
+                                output_taken=output_taken),
                       [mask(body) for _, body in mine]
                       + ([mask(here_string)] if here_string is not None else [])
                       + [code for _, code, _ in ran_scripts(step, standing.here)], alone,

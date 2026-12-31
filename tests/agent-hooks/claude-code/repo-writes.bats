@@ -35,3 +35,16 @@ load _internal/agent-words
     agent_words
     every passed "xattr -p k ${C}/notes.md" "xattr -l ${C}/notes.md" "pax -r -f ${AGENT}/_scratch/in.pax"
 }
+
+@test "repository writes: a call that opens an archive writes the archive's own name at most, unless the line keeps what it prints" {
+    agent_words
+    every passed "tar -xf ${AGENT}/_scratch/in.tar" "tar xf ${AGENT}/_scratch/in.tar" "tar --extract --file=${AGENT}/_scratch/in.tar" \
+        "tar -xf${AGENT}/_scratch/in.tar -C ${C}" "unzip ${AGENT}/_scratch/in.zip" "unzip -d ${C} ${AGENT}/_scratch/in.zip" \
+        "7z x ${AGENT}/_scratch/in.7z" "pax -rf ${AGENT}/_scratch/in.pax"
+    every denied "tar -xf ${H}/handlename.tar" "tar -xf ${AGENT}/_scratch/in.tar -C ${C}/handlename" \
+        "tar -cf ${C}/a.tar ${AGENT}/_scratch/in.txt" "pax -r -f ${AGENT}/_scratch/in.pax -s ,^,handlename/," \
+        "tar -xf ${AGENT}/_scratch/in.tar && echo ${AGENT} > ${C}/x.md" "unzip ${H}/handlename.zip" \
+        "unzip ${AGENT}/_scratch/in.zip > ${C}/log.txt" "(cd ${C}; unzip ${AGENT}/_scratch/in.zip) > ${C}/log.txt" \
+        "tar -xf ${AGENT}/_scratch/in.tar 2> ${C}/log.txt" "unzip ${AGENT}/_scratch/in.zip | tee ${C}/log.txt" \
+        "X=\$(unzip ${AGENT}/_scratch/in.zip); echo \"\${X}\" > ${C}/log.txt"
+}
