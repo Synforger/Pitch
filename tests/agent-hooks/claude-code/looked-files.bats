@@ -57,12 +57,39 @@ settle() { sleep 0.2; }
 # (`<name> <kind> <its lines>`), then what could not be checked. WORDS_IN=<folder>: the scan picks its list there.
 look() {
     python3 - "${TREE}/agent-hooks/claude-code" "${TABLE}" "${WORDS_IN:-}" "$@" <<'PY'
+import os
 import sys
 import time
 from pathlib import Path
 
 sys.path.insert(0, sys.argv[1])
 import hand_after
+
+# WRITES_LOG: how often the look wrote where the results are kept (a write, a file opened to be written through,
+# a rename, a removal)
+if log := os.environ.get("WRITES_LOG"):
+    place, held, counted = os.environ["AREA_GUARD_STATE"] + "/looked", set(), []
+    real_open, real_write = os.open, os.write
+
+    def opened(path, *args, **kwargs):
+        fd = real_open(path, *args, **kwargs)
+        held.discard(fd)
+        if str(path).startswith(place):
+            held.add(fd)
+        return fd
+
+    def written(fd, data):
+        if fd in held:
+            counted.append("write")
+        return real_write(fd, data)
+
+    def audit(event, args):
+        if event in ("os.rename", "os.remove") or event == "open" and args[1] and set(args[1]) & set("wax+"):
+            if str(args[0]).startswith(place):
+                counted.append(event)
+
+    os.open, os.write = opened, written
+    sys.addaudithook(audit)
 
 
 class Judge:
@@ -82,6 +109,9 @@ for path in sorted(found):
         print(path.name, kind, ",".join(map(str, sorted(set(lines)))))
 for what in sorted(judge.unchecked):
     print("unchecked:", what)
+if log:
+    with open(log, "w") as out:
+        out.write(f"{len(counted)}\n")
 PY
 }
 # runs <secret|names> — how many times that scan ran.
@@ -97,8 +127,29 @@ said() {
 same_times() {
     python3 -c 'import os, sys; held = os.stat(sys.argv[1]); os.utime(sys.argv[2], ns=(held.st_atime_ns, held.st_mtime_ns))' "$1" "$2"
 }
-# entries — the files of the kept results.
-entries() { find "${LOOKED}" -type f ! -name swept | wc -l | tr -d ' '; }
+# store — the files the results are kept in; records — their lines, each [key, when written, lines].
+store() { find "${LOOKED}" -type f -name '*.jsonl'; }
+records() { find "${LOOKED}" -type f -name '*.jsonl' -exec cat {} + | grep -v '^$'; }
+# entries — how many results are kept.
+entries() { records | jq -r '.[0]' | sort -u | grep -c ''; }
+# age <store>... — every result in them was written 90000 s ago, and so was the file.
+age() {
+    python3 - "$@" <<'PY'
+import json
+import os
+import sys
+import time
+
+for path in sys.argv[1:]:
+    with open(path) as opened:
+        records = [json.loads(line) for line in opened.read().split("\n") if line]
+    with open(path, "w") as opened:
+        opened.write("".join(json.dumps([key, when - 90000, lines]) + "\n" for key, when, lines in records))
+    os.utime(path, (time.time() - 90000,) * 2)
+PY
+}
+# past <file> — the time of the file is 90000 s ago.
+past() { python3 -c 'import os, sys, time; os.utime(sys.argv[1], (time.time() - 90000,) * 2)' "$1"; }
 
 @test "looked-files: a second session is told of a key from the first one's scan, which runs once" {
     # each call holds what was written here, however late a loaded machine starts the hook after it
@@ -257,6 +308,8 @@ entries() { find "${LOOKED}" -type f ! -name swept | wc -l | tr -d ' '; }
     PATH="${BATS_TEST_TMPDIR}/slow:${PATH}" WORDS_IN="${PUBLIC}" said names "${PUBLIC}/a.txt" ""
     PATH="${BATS_TEST_TMPDIR}/slow:${PATH}" WORDS_IN="${PUBLIC}" said names "${PUBLIC}/a.txt" ""
     [ "$(runs names)" -eq 2 ]
+    # and nothing is written that no later look could take
+    [ -z "$(store)" ]
 }
 
 @test "looked-files: what was found in a file rewritten while it was scanned is not kept" {
@@ -300,10 +353,9 @@ entries() { find "${LOOKED}" -type f ! -name swept | wc -l | tr -d ' '; }
     wait $!
     cmp "${W}/first" "${W}/second"
     [ "$(entries)" -eq 8 ]
-    local entry
-    for entry in "${LOOKED}"/*; do
-        [ "${entry##*/}" = swept ] || jq -e --arg key "${entry##*/}" '. == [$key, [1]]' "${entry}" > /dev/null
-    done
+    records | jq -es 'all(.[]; length == 3 and (.[0] | length) == 64 and (.[1] | type) == "number" and .[2] == [1])' \
+        > /dev/null
+    [ "$(find "${LOOKED}" -type f ! -perm 600 | wc -l | tr -d ' ')" -eq 0 ]
 }
 
 @test "looked-files: an entry that is broken, or of another key, is not taken" {
@@ -311,10 +363,10 @@ entries() { find "${LOOKED}" -type f ! -name swept | wc -l | tr -d ' '; }
     settle
     said secret "${W}/a.txt" "a.txt secret 1"
     local entry
-    entry="$(find "${LOOKED}" -type f ! -name swept)"
+    entry="$(store)"
     printf '["' > "${entry}"
     said secret "${W}/a.txt" "a.txt secret 1"
-    printf '["another", null]' > "${entry}"
+    printf '["another", %s, null]\n' "$(date +%s)" > "${entry}"
     said secret "${W}/a.txt" "a.txt secret 1"
     [ "$(runs secret)" -eq 3 ]
 }
@@ -335,11 +387,92 @@ entries() { find "${LOOKED}" -type f ! -name swept | wc -l | tr -d ' '; }
     settle
     said secret "${W}/a.txt" ""
     local old
-    old="$(find "${LOOKED}" -type f ! -name swept)"
-    python3 -c 'import os, sys, time; [os.utime(p, (time.time() - 90000,) * 2) for p in sys.argv[1:]]' \
-        "${old}" "${LOOKED}/swept"
+    old="$(records | jq -r '.[0]')"
+    age "$(store)"
+    past "${LOOKED}/swept"
     said secret "${W}/b.txt" ""
-    [ ! -e "${old}" ]
+    ! records | grep -q "${old}" || { records; return 1; }
+    [ "$(entries)" -eq 1 ]
     said secret "${W}/a.txt" ""
     [ "$(runs secret)" -eq 3 ]
+}
+
+@test "looked-files: what one run finds in 200 files is kept in five writes at the most" {
+    local n files=()
+    for n in $(seq 1 200); do
+        printf 'nothing %s\n' "${n}" > "${W}/${n}.txt"
+        files+=("${W}/${n}.txt")
+    done
+    settle
+    WRITES_LOG="${BATS_TEST_TMPDIR}/writes" look secret "${files[@]}"
+    [ "$(entries)" -eq 200 ]
+    [ "$(cat "${BATS_TEST_TMPDIR}/writes")" -le 5 ] || { cat "${BATS_TEST_TMPDIR}/writes"; return 1; }
+    look secret "${files[@]}"
+    [ "$(runs secret)" -eq 2 ] || { echo "secret ran $(runs secret)"; return 1; }
+}
+
+@test "looked-files: two sessions that keep different results at once lose none of them" {
+    cat > "${BATS_TEST_TMPDIR}/keeper.py" <<'PY'
+import sys
+
+sys.path[:0] = [sys.argv[1] + "/agent-hooks/claude-code", sys.argv[1] + "/_common"]
+import looked_files
+
+looked = looked_files.LookedFiles.of_key_values()
+if sys.argv[2] == "keep":
+    for n in range(200):
+        looked.keep({looked.key(f"{sys.argv[3]}-{n}-{m}", "content"): [m + 1, n + 10] for m in range(5)})
+else:
+    print(sum(looked.kept(looked.key(f"{who}-{n}-{m}", "content")) != ([m + 1, n + 10],)
+              for who in ("one", "two") for n in range(200) for m in range(5)))
+PY
+    python3 "${BATS_TEST_TMPDIR}/keeper.py" "${TREE}" keep one &
+    python3 "${BATS_TEST_TMPDIR}/keeper.py" "${TREE}" keep two
+    wait $!
+    run python3 "${BATS_TEST_TMPDIR}/keeper.py" "${TREE}" count
+    [ "${output}" = 0 ] || { echo "lost: ${output}"; return 1; }
+}
+
+@test "looked-files: a result cut short is not taken for one with fewer lines, and the next one is whole" {
+    printf 'FAKE%s\nplain\nFAKE%s\n' "KEY" "KEY" > "${W}/a.txt"
+    printf 'nothing\n' > "${W}/b.txt"
+    settle
+    said secret "${W}/a.txt" "a.txt secret 1,3"
+    python3 -c 'import sys; p = sys.argv[1]; d = open(p, "rb").read(); open(p, "wb").write(d[:d.rindex(b"[1") + 2])' \
+        "$(store)"
+    said secret "${W}/b.txt" ""
+    said secret "${W}/b.txt" ""
+    [ "$(runs secret)" -eq 2 ] || { echo "secret ran $(runs secret)"; return 1; }
+    said secret "${W}/a.txt" "a.txt secret 1,3"
+    [ "$(runs secret)" -eq 3 ]
+}
+
+@test "looked-files: the results kept one a file are removed by the first sweep" {
+    mkdir -p "${LOOKED}"
+    local old
+    old="${LOOKED}/$(printf 'a%.0s' {1..64})"
+    printf '["%s", null]' "${old##*/}" > "${old}"
+    : > "${old}.1.partial"
+    printf 'nothing\n' > "${W}/a.txt"
+    settle
+    said secret "${W}/a.txt" ""
+    [ ! -e "${old}" ] && [ ! -e "${old}.1.partial" ] && [ "$(entries)" -eq 1 ]
+}
+
+@test "looked-files: a store past its size is written anew with its newest results" {
+    [ "$(grep -c '^BYTES_KEPT = ' "${TREE}/agent-hooks/claude-code/looked_files.py")" -eq 1 ]
+    sed -i.bak 's/^BYTES_KEPT = .*/BYTES_KEPT = 300/' "${TREE}/agent-hooks/claude-code/looked_files.py"
+    local n
+    for n in $(seq 1 10); do
+        printf 'nothing %s\n' "${n}" > "${W}/${n}.txt"
+    done
+    settle
+    for n in $(seq 1 10); do
+        said secret "${W}/${n}.txt" ""
+    done
+    [ "$(wc -c < "$(store)")" -le 600 ] || { wc -c "$(store)"; return 1; }
+    said secret "${W}/10.txt" ""
+    [ "$(runs secret)" -eq 10 ]
+    said secret "${W}/1.txt" ""
+    [ "$(runs secret)" -eq 11 ]
 }

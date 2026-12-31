@@ -11,11 +11,18 @@ kind of check, and the version of the check: the content of its code and of what
 `secret-allow.txt`), and the programs it runs.
 
 Kept are the numbers of the lines the check named, or that it named none: never a word, a key value, a line or
-a path. Who was told is not kept here (hand_after.py keeps that for each session). The entries lie under the
-marks folder, where the entry guard (area-guard.py) refuses a command it reads as writing or removing: an entry
-put there to say that nothing was found would keep a file from being told. A git hook inherits the variables
-written ahead of its command, so what it takes is read from a folder named by where this code lies, never by a
-variable (`gate_folder`), and a guard installed any other way keeps nothing for its hooks.
+a path. Who was told is not kept here (hand_after.py keeps that for each session).
+
+One store file holds the results of one kind of check in one version of it, one result a line: `[key, when it was
+written, lines]`, a JSON array, which cut short anywhere is no JSON and is not taken. The results of one run are
+added with one write at the end of the file, which the writes of other sessions do not overwrite; a store grown
+past its size, or holding results of more than a day ago, is written anew. A result that is lost on the way is a
+content read once more.
+
+The stores lie under the marks folder, where the entry guard (area-guard.py) refuses a command it reads as writing
+or removing: a result put there to say that nothing was found would keep a file from being told. A git hook
+inherits the variables written ahead of its command, so what it takes is read from a folder named by where this
+code lies, never by a variable (`gate_folder`), and a guard installed any other way keeps nothing for its hooks.
 """
 
 from __future__ import annotations
@@ -40,12 +47,14 @@ READERS = (HERE / "hand_after.py", HERE / "area_after.py", HERE / "looked_files.
 FOLDER = "looked"
 # How long a look after a call waits for git to name the word list. A commit waits as long as the scan itself would.
 LIST_ASKED_S = 2.0
-# How long an entry is taken, and how many are kept: an entry is some 100 bytes in a block of 4 KB, so 40 MB.
+# How long a result is taken, and what of a store is held on to: a result is some 90 bytes, so 11,000 of them. A
+# store is written anew at BYTES_KEPT once it is twice that large.
 KEPT_S = 24 * 3600.0
-ENTRIES_KEPT = 10_000
-# Old entries are cleared by the first write after this long, not by every write.
+BYTES_KEPT = 1 << 20
+# Old results are cleared by the first write after this long, not by every write.
 SWEEP_EVERY_S = 3600.0
 SWEPT = "swept"
+STORE_SUFFIX = ".jsonl"
 # The variables that change what a check's programs do: a result made under them is not one for a run without.
 SCAN_VARIABLES = ("LANG", "LC_ALL", "LC_CTYPE", "PERL5LIB", "PERL5OPT", "PERLLIB", "PERL_UNICODE", "BASH_ENV")
 # A file written again within one tick of the file system's clock keeps its stamps, so one changed this lately is
@@ -66,12 +75,17 @@ Kept = namedtuple("Kept", ["lines"])
 class LookedFiles:
     """What one check, in one version of it, found in contents."""
 
-    def __init__(self, kind: str, inputs: list[Path], also: list[str], folder: Path | None = None) -> None:
+    def __init__(self, kind: str, inputs: list[Path], also: list[str], folder: Path | None = None, *,
+                 told: bool = True) -> None:
         """`inputs` are the files whose content the check goes by, `also` what else it goes by. `folder` is where
-        the entries lie, when not under the marks folder."""
-        self.kind, self.inputs, self.also = kind, inputs, also
+        the stores lie, when not under the marks folder. Not `told`: what the check goes by is not all known, so
+        nothing is taken and nothing is kept."""
+        self.kind, self.inputs, self.also, self.told = kind, inputs, also, told
         self.folder = folder or guard_places.marks_folder() / FOLDER
         self.version = self._version()
+        self.store = self.folder / f"{kind}.{self.version[:32]}{STORE_SUFFIX}"
+        # by key, the last line of each result in the store, read at the first ask
+        self._lines: dict[bytes, bytes] | None = None
         # what each file asked for held, and its stamps, as they were before the check read it
         self._asked: dict[Path, tuple] = {}
 
@@ -95,11 +109,9 @@ class LookedFiles:
         words = SCANNERS / "words"
         listed = Path(table) if table is not None else list_of(directory)
         also = [_program("perl"), *(os.environ.get(name, "") for name in SCAN_VARIABLES)]
-        if listed is None:
-            also.append(os.urandom(16).hex())   # which list the scan reads is not known: a key that matches nothing
         inputs = [words / "anon-scan.sh", words / "anon-pattern.sh", words / "_internal/scan_files.pl",
                   *([listed] if listed is not None else []), *READERS]
-        return cls("names", inputs, also, folder)
+        return cls("names", inputs, also, folder, told=listed is not None)   # None: which list is not known
 
     def key(self, name: str, content: str) -> str:
         """The key of a content (its id or hash) under `name`, the part of its name the check goes by."""
@@ -108,15 +120,19 @@ class LookedFiles:
 
     def kept(self, key: str) -> Kept | None:
         """What is kept under the key, or None where nothing whole and recent is."""
-        entry = self.folder / key
-        try:
-            if time.time() - entry.stat().st_mtime > KEPT_S:
-                return None
-            kept_key, lines = json.loads(entry.read_bytes())
-        except (OSError, ValueError, TypeError):
+        if not self.told:
             return None
-        whole = lines is None or isinstance(lines, list) and all(type(number) is int for number in lines)
-        return Kept(lines) if kept_key == key and whole else None
+        if self._lines is None:
+            try:
+                held = self.store.read_bytes()
+            except OSError:
+                held = b""
+            # a line starts with `["`, then the 64 letters of its key
+            self._lines = {line[2:66]: line for line in held.split(b"\n")}
+        record = _record(self._lines.get(key.encode(), b""))
+        if record is None or record[0] != key or time.time() - record[1] > KEPT_S:
+            return None
+        return Kept(record[2])
 
     def found_nothing(self, key: str) -> bool:
         """Whether it is kept that the check found nothing in the content of the key."""
@@ -124,17 +140,20 @@ class LookedFiles:
         return kept is not None and kept.lines is None
 
     def keep(self, results: dict[str, list[int] | None]) -> None:
-        """Keep, by key, what the check found in contents it read to their end. Nothing is kept where what the
-        check goes by changed since this object was made, or the folder cannot be written."""
-        if not results or self._version() != self.version:
+        """Keep, by key, what the check found in contents it read to their end, all of them with one write. Nothing
+        is kept where what the check goes by changed since this object was made, or the store cannot be written."""
+        if not self.told or not results or self._version() != self.version:
             return
+        now = int(time.time())
+        records = [json.dumps([key, now, None if lines is None else sorted(set(lines))], separators=(",", ":"))
+                   for key, lines in results.items()]
+        # the newline ahead ends a line another writer left cut short, so that it takes none of these with it
+        data = "".join(["\n", *(f"{record}\n" for record in records)]).encode()
         try:
             self.folder.mkdir(mode=0o700, parents=True, exist_ok=True)
-            for key, lines in results.items():
-                partial = self.folder / f"{key}.{os.getpid()}.partial"
-                with open(partial, "w", opener=lambda name, flags: os.open(name, flags, 0o600)) as opened:
-                    json.dump([key, None if lines is None else sorted(set(lines))], opened)
-                os.replace(partial, self.folder / key)     # whole or not at all, whoever else writes it
+            if _write(self.store, data, os.O_APPEND) > 2 * BYTES_KEPT:
+                _rewrite(self.store, BYTES_KEPT)
+            self._lines = None
             self._sweep()
         except OSError:
             pass
@@ -183,8 +202,7 @@ class LookedFiles:
         return digest.hexdigest()
 
     def _sweep(self) -> None:
-        """Remove the entries older than KEPT_S and the oldest beyond ENTRIES_KEPT, where none did so for
-        SWEEP_EVERY_S."""
+        """Remove the results older than KEPT_S, where none did so for SWEEP_EVERY_S."""
         swept = self.folder / SWEPT
         try:
             if time.time() - swept.stat().st_mtime < SWEEP_EVERY_S:
@@ -192,22 +210,65 @@ class LookedFiles:
         except FileNotFoundError:
             pass
         swept.touch(mode=0o600)
-        held = []
         with os.scandir(self.folder) as entries:
-            for entry in entries:
-                try:
-                    if entry.name != SWEPT:
-                        held.append((entry.stat().st_mtime, entry.path))
-                except OSError:
-                    continue
-        held.sort(reverse=True)
-        limit = time.time() - KEPT_S
-        for place, (written, name) in enumerate(held):
-            if place >= ENTRIES_KEPT or written < limit:
-                try:
-                    os.unlink(name)
-                except OSError:
-                    continue      # another session removed it
+            names = [entry.name for entry in entries if entry.name != SWEPT]
+        for name in names:
+            try:
+                if name.endswith(STORE_SUFFIX):
+                    _rewrite(self.folder / name, BYTES_KEPT)
+                else:       # a result in a file of its own, as they were kept before, or a rewrite cut off
+                    os.unlink(self.folder / name)
+            except OSError:
+                continue      # another session removed it
+
+
+def _record(line: bytes) -> tuple[str, int, list[int] | None] | None:
+    """(key, when it was written, lines) of a line of a store, or None where it is no whole result."""
+    try:
+        record = json.loads(line)
+    except (ValueError, RecursionError):
+        return None
+    if not (isinstance(record, list) and len(record) == 3):
+        return None
+    key, written, lines = record
+    whole = isinstance(key, str) and type(written) is int and (
+        lines is None or isinstance(lines, list) and all(type(number) is int for number in lines))
+    return (key, written, lines) if whole else None
+
+
+def _write(path: Path, data: bytes, how: int) -> int:
+    """Write the bytes with one write, into a file of its owner alone, and give the size of the file after it. A
+    write the system cuts short leaves a line that is not taken."""
+    opened = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_NOFOLLOW | how, 0o600)
+    try:
+        os.write(opened, data)
+        return os.fstat(opened).st_size
+    finally:
+        os.close(opened)
+
+
+def _rewrite(store: Path, size: int) -> None:
+    """Write the store anew with its newest whole results of the last KEPT_S, `size` bytes of them at the most,
+    or remove it where none is left. A store with nothing to drop stays as it is."""
+    held = store.read_bytes()
+    newest: dict[str, bytes] = {}
+    for line in held.split(b"\n"):
+        if (record := _record(line)) is not None and time.time() - record[1] <= KEPT_S:
+            newest.pop(record[0], None)     # the order of the last write of each key
+            newest[record[0]] = line
+    taken: list[bytes] = []
+    for line in reversed(newest.values()):
+        if (size := size - len(line) - 1) < 0:
+            break
+        taken.append(line)
+    if taken[::-1] == [line for line in held.split(b"\n") if line]:
+        return
+    if not taken:
+        store.unlink()
+        return
+    partial = store.with_name(f"{store.name}.{os.getpid()}.partial")
+    _write(partial, b"".join(line + b"\n" for line in reversed(taken)), os.O_TRUNC)
+    os.replace(partial, store)      # whole or not at all; what another session added meanwhile is read once more
 
 
 def gate_folder() -> Path | None:

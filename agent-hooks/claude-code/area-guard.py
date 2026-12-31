@@ -59,7 +59,8 @@ such a command: the machine's hooks cover the repository again.
 What the guard judges from is kept the same way: the agent writes nothing in the guard's settings
 folder (`$GUARD_CONFIG_DIR`: where the areas are, what is public, what is fine to send, where a
 destination sits, what counts as an order), nor removes it, nor writes a session's transcript
-(`~/.claude*/projects/**/*.jsonl`), through Edit / Write or the shell. Reading the settings, and
+(`~/.claude*/projects/**/*.jsonl`) or the history of what was typed to Claude Code
+(`~/.claude*/history.jsonl`), through Edit / Write or the shell. Reading the settings, and
 copying them out, pass. The operator may hand some of the settings to the agent
 (`agent-writes.txt`, one name per line, `*` for all): a session that has read inside no area,
 counting the call itself, writes those.
@@ -195,7 +196,7 @@ import syntax_checks  # noqa: E402
 import text_reads  # noqa: E402
 import ticket_places  # noqa: E402
 import work_reads  # noqa: E402
-from shell_commands import _tokens as shell_tokens, begins_word, env_split, find_runs, option_runs, program_of, runner_option, with_inner_first, xargs_replace  # noqa: E402
+from shell_commands import _tokens as shell_tokens, begins_word, env_split, find_runs, option_runs, program_of, runner_option, with_inner_first, xargs_replace, WRITES as SHELL_WRITES  # noqa: E402
 import shell_lines  # noqa: E402
 from shell_lines import CONTINUES, with_line_breaks  # noqa: E402
 from substitution_words import substituted_commands, with_substitutions_held  # noqa: E402
@@ -3740,6 +3741,8 @@ OPENINGS_NAME = "openings.txt"
 ADDS_ONLY = "an agent only adds openings to it, with an Edit or a Write"
 TRANSCRIPT_WHY = "an order for a send is judged from it"
 COPIES_WHY = "a record that is lost is put back from it"
+INPUT_HISTORY = ("the history of what was typed to Claude Code",
+                 "Claude Code alone writes it, and what changes in it is not looked at after a call")
 OPENED_WHY = "a change of its mode counts, since a hook that may not run, or a mark that cannot be read, is as one removed"
 UNREAD_LIST_WHY = ("the call takes away each file it packs and the list that names them cannot be read (the standard input, "
                    "a name the line does not spell, a file that is not there yet, or one with an option in it), so the "
@@ -3997,6 +4000,8 @@ def kept(path: Path, transcript: str | None, marks: set[str] | None = None) -> t
         return "the table of the tabs' conversations", TRANSCRIPT_WHY
     if records.in_copies(path, {Path.home(), real(Path.home())}):
         return "a copy of the conversation records", COPIES_WHY
+    if records.is_input_history(path, {Path.home(), real(Path.home())}):
+        return INPUT_HISTORY
     # Last: an agent adds include lines itself, so one only ever holds a file that nothing else holds.
     if only_takes_openings(path):
         return f"a file openings.txt includes ({path.name})", f"{SETTINGS_WHY}, and {ADDS_ONLY}"
@@ -4358,7 +4363,7 @@ def kept_by(command: str, cwd: str, transcript: str | None,
     a setting counts: with no destinations.txt a destination held to an order is undeclared, and
     with no areas.txt nothing is an area. So does taking away, replacing or filling the folder of
     transcripts, or one that holds it, as writing a transcript does (each path is judged as it is
-    written and as its links lead). A path of the guard's clone counts only when the line writes it
+    written and as its links lead), and a copy into a config folder that may bring a history of what was typed. A path of the guard's clone counts only when the line writes it
     (clone_writes_by_line), not when only a program of the guard's own does as it runs."""
     written, removed, orders = named_with_folders(command, cwd)
     script_paths, script_orders = script_argument_orders(command, cwd, transcript, marks)
@@ -4368,6 +4373,9 @@ def kept_by(command: str, cwd: str, transcript: str | None,
             opened.append(order)
         elif holds_transcripts(order.resolved, order.reach) or holds_transcripts(order.spelled, order.reach):
             return "the folder holding a session's transcripts", TRANSCRIPT_WHY
+        elif any(records.may_be_input_history(arrival.place, {Path.home(), real(Path.home())})
+                 for arrival in order.arrivals):
+            return INPUT_HISTORY
     by_line: set[Path] | None = None
     for order in opened:
         if what := mode_change_refusal(order, transcript, marks):
@@ -9771,12 +9779,17 @@ def named_to_read(command: str, cwd: str) -> tuple[Path, ...]:
 
 #: A call that may take something out of this machine or hand it on, told from its words alone; the send check's
 #: own reading (outgoing.sends) is asked too. Of `tabs deck`, the words that only show what is kept hand nothing on.
-#: A commit: it takes nothing out by itself, and git's own hook waits for what it holds.
-COMMITS = re.compile(r"\bgit\b[^|;&]*?\scommit\b")
-HANDS_ON_PAST_COMMITS = re.compile(r"\bgit\b[^|;&]*?\spush\b|\bhand-over\.sh\b|\btabs\s+(?:send|report|ask|new)\b"
-                                   r"|\btabs\s+deck\s+"
-                                   r"(?!(?:mine|show|list|review|record|totals|books|proposals|outlook)\b)")
-HANDS_ON = re.compile(f"{COMMITS.pattern}|{HANDS_ON_PAST_COMMITS.pattern}")
+#: The `tabs` commands that carry no more than the words of the line and the files those name. Options may stand
+#: between `tabs` and its word, as between git and its subcommand.
+TABS_CARRIES = re.compile(r"\btabs\b[^|;&]*?\s(?:send|report|new)\b"
+                          r"|\btabs\b[^|;&]*?\sdeck\s+"
+                          r"(?!(?:mine|show|list|review|record|totals|books|proposals|outlook)\b)")
+#: With a commit, which takes nothing out by itself (git's own hook waits for what it holds): what a call hands on
+#: by the files its words name.
+HANDS_ON_BY_NAME = re.compile(rf"\bgit\b[^|;&]*?\scommit\b|{TABS_CARRIES.pattern}")
+HANDS_ON_OTHERWISE = re.compile(r"\bgit\b[^|;&]*?\spush\b|\bhand-over\.sh\b"
+                                r"|\btabs\b(?:(?!\sdeck\b)[^|;&])*?\sask\b")
+HANDS_ON = re.compile(f"{HANDS_ON_BY_NAME.pattern}|{HANDS_ON_OTHERWISE.pattern}")
 
 
 def takes_out(tool: str, args: dict, cwd: str, tabs: dict, hands_on: re.Pattern = HANDS_ON) -> bool:
@@ -9788,6 +9801,98 @@ def takes_out(tool: str, args: dict, cwd: str, tabs: dict, hands_on: re.Pattern 
         return bool(outgoing_module().sends(tool, args, cwd, SEND_SCAN, tabs))
     except Exception:  # noqa: BLE001 -- the send check says why; the looks are finished first either way
         return True
+
+
+#: Of the programs that only read (read_only), those whose redirections write what their words name, where no pipe
+#: feeds them.
+WRITES_NAMED = frozenset({"cat", "echo", "printf", "head", "tail"})
+
+
+def filled_in(word) -> bool:
+    """Whether the shell makes something else of a word as it runs (a variable, a substitution, a pattern)."""
+    return bool(word.expands or word.globs or re.match(r"~[^/]", word.bare)
+                or ("{" in word.bare and ("," in word.bare or ".." in word.bare)))
+
+
+def writes_by_words(words: list[str], writes: bool, fed: bool) -> bool:
+    """Whether one command of a line with a `tabs` command writes and hands on only what its words name: `writes`
+    says it redirects into a file, `fed` that a pipe feeds it. Every program that runs something of its own, or is
+    not known to only read, is one that does not."""
+    import read_only   # loaded where it is used: only a send with a look waiting is asked
+    program, rest = words[0], words[1:]
+    if program == "tabs":
+        # one fed by a pipe may take a file's text from it (`@/dev/stdin`), and an option before its word is not read
+        return not fed and bool(rest) and not rest[0].startswith("-")
+    if program == "git" and rest[:1] in (["add"], ["commit"]):
+        return not writes
+    # whether a command only reads is read_only's to say: an option may make one write or run a program
+    if program != "printf" and not read_only.command_reads([read_only.Word(word, False) for word in words]):
+        return False
+    return not writes or (program in WRITES_NAMED and not fed)
+
+
+def commands_told(command: str) -> list[list[str]] | None:
+    """The words of each command of a line, or None where the line may write or hand on a file no word of it names:
+    the shell fills part of it in as it runs, or a command of it is not one writes_by_words knows. A line that
+    cannot be read counts."""
+    try:
+        tokens = shell_tokens(command)
+    except ValueError:
+        return None
+    commands, words, writes, fed, redirect = [], [], False, False, ""
+    for token in (*tokens, ("break",)):
+        kind = token[0]
+        if kind == "inner":
+            return None
+        if kind == "heredoc":
+            if token[1][0] is None or token[1][0].expands:
+                return None
+            redirect = ""
+        elif kind == "redirect":
+            redirect = token[1]
+        elif kind == "word":
+            if filled_in(token[1]):
+                return None
+            if redirect in SHELL_WRITES:
+                writes = writes or token[1] != "/dev/null"
+            elif not redirect:
+                words.append(str(token[1]))
+            redirect = ""
+        elif words or writes:
+            if not words or not writes_by_words(words, writes, fed):
+                return None
+            commands.append(words)
+            words, writes, fed = [], False, kind == "control" and token[1] in ("|", "|&")
+        elif kind == "control":     # a line break after a `|` leaves what follows fed
+            fed = token[1] in ("|", "|&")
+    return commands
+
+
+def carried_by_name(command: str, cwd: str) -> list[Path] | None:
+    """The files a line that hands on only by name (HANDS_ON_BY_NAME) may carry, or None where its words may not
+    tell them all. git's own hook looks again at what a commit holds; a `tabs` command has no such second wait, so
+    a line with one is told only where every command of it writes what its words tell (commands_told), each file it
+    sends is there or written by the line, and it names no folder but those it moves into."""
+    found = [real(place, cwd) for place in named_to_read(command, cwd)]
+    if not TABS_CARRIES.search(command):
+        return found
+    if (commands := commands_told(command)) is None:
+        return None
+    folder, moved, sent, values = real(cwd), [], [], []
+    for words in commands:
+        if len(words) == 2 and words[0] == "cd":
+            folder = real(words[1], str(folder))
+            moved.append(folder)
+        elif words[0] == "tabs":
+            if words[1] in ("send", "report", "new"):
+                sent.append(os.path.basename(words[3]) if len(words) > 3 else "")
+            # a value that starts with `@` is a file, however its name is spelled
+            values += [word[1:] for word in words if word.startswith("@")]
+    found += [path for value in values for at in (real(cwd), *moved) if (path := real(value, str(at))).is_file()]
+    told = {path.name for path in (*found, *named(command, cwd)[0])}
+    if any(name not in told for name in sent) or any(path.is_dir() and path not in moved for path in found):
+        return None
+    return [path for path in found if path not in moved]
 
 
 def earlier_looks_refusal(tool: str, args: dict, cwd: str, areas, marks: set[str], session: str,
@@ -9806,14 +9911,13 @@ def earlier_looks_refusal(tool: str, args: dict, cwd: str, areas, marks: set[str
         written = args.get("file_path") or args.get("notebook_path")
         return [real(place, cwd) for place in (*found, *([written] if written else []), *([cwd] if sends() else []))]
 
-    def committed() -> list[Path] | None:
-        """The files named by a call that takes something out only by committing, else None."""
+    def carried() -> list[Path] | None:
         command = args.get("command", "") if tool == "Bash" else ""
-        if not COMMITS.search(command) or takes_out(tool, args, cwd, tabs, HANDS_ON_PAST_COMMITS):
+        if not HANDS_ON_BY_NAME.search(command) or takes_out(tool, args, cwd, tabs, HANDS_ON_OTHERWISE):
             return None
-        return [real(place, cwd) for place in named_to_read(command, cwd)]
+        return carried_by_name(command, cwd)
 
-    return after_settle.before(session, reading=tool in READS, takes_out=sends, places=places, committed=committed,
+    return after_settle.before(session, reading=tool in READS, takes_out=sends, places=places, carried=carried,
                                marks=marks)
 
 
