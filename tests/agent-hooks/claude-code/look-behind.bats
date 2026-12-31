@@ -88,7 +88,7 @@ about_to() {
     # the sheet is its owner's alone, and holds neither what the call printed nor its command
     sheet="$(sheets)"
     [ "$(python3 -c 'import os, sys; print(oct(os.stat(sys.argv[1]).st_mode & 0o777))' "${sheet}")" = 0o600 ]
-    jq -e '(.event | has("tool_input") or has("tool_response")) | not' "${sheet}"
+    head -1 "${sheet}" | jq -e '(.event | has("tool_input") or has("tool_response")) | not'
     ! grep -q '"make"' "${sheet}"
     release
     looked
@@ -143,7 +143,7 @@ kept_for_look() {
     after toolu_1 Bash "${OUT}" "WORD=unspoken python3 x.py --out=${ORG}/team/a.txt ${ORG}/not-there/b.txt"
     passed
     sheet="$(sheets)"
-    jq -e --arg f "${ORG}/team" '.hand.named == [$f]' "${sheet}" || { jq .hand "${sheet}"; false; }
+    head -1 "${sheet}" | jq -e --arg f "${ORG}/team" '.hand.named == [$f]' || { cat "${sheet}"; false; }
     ! grep -q 'unspoken' "${sheet}"
     release
     looked
@@ -292,6 +292,72 @@ left_text() {
     committed old.md
 }
 
+@test "look-behind: a commit is held by git's hook alone, and only for the files it holds" {
+    hooked
+    read_in "${ACME}/received/notes.md"
+    printf 'note\n' > "${PUBLIC}/other.md"
+    sleep 1.1    # changed before the call whose look waits, so no look of it can list it
+    hold s1
+    left_text a.md
+    # a tab that read no boundary: the entry guard refuses such a commit to the one that did
+    SESSION=s2 GUARD_LOOK_WAIT_S=0 GUARD_LOOK_BEFORE_S=0.01 about_to "git commit -qm a" "${PUBLIC}"
+    passed
+    git -C "${PUBLIC}" add other.md
+    GUARD_LOOK_WAIT_S=0 GUARD_LOOK_BEFORE_S=0.01 run git -C "${PUBLIC}" commit -qm other
+    [ "${status}" -eq 0 ]
+    # the command the entry guard let by: git's hook holds what it would commit
+    git -C "${PUBLIC}" add a.md
+    GUARD_LOOK_WAIT_S=0 GUARD_LOOK_BEFORE_S=0.01 run git -C "${PUBLIC}" commit -qm a
+    [ "${status}" -ne 0 ]
+    [[ "${output}" == *"still being looked at"* ]]
+    ! committed a.md
+    # once looked at it is listed and no commit takes it, so nothing is there for a push to send
+    GUARD_LOOK_WAIT_S=0.3 run git -C "${PUBLIC}" commit -qm a
+    [ "${status}" -ne 0 ]
+    [[ "${output}" == *"was left outside the folder it belongs to"* ]]
+    listed "${PUBLIC}/a.md"
+    ! committed a.md
+}
+
+@test "look-behind: a command that commits and pushes waits as a send does" {
+    read_in "${ACME}/received/notes.md"
+    hold s1
+    left_text a.md
+    GUARD_LOOK_WAIT_S=0 GUARD_LOOK_BEFORE_S=0.01 about_to "git add a.md && git commit -m a && git push" "${PUBLIC}"
+    denied "still being looked at"
+}
+
+@test "look-behind: what a commit was not stopped for is told after it" {
+    read_in "${ACME}/received/notes.md"
+    hold s1
+    worded toolu_1
+    GUARD_LOOK_WAIT_S=0 GUARD_LOOK_BEFORE_S=0.01 about_to "git commit -qm x" "${OUT}"
+    passed
+    release
+    looked
+    next_call toolu_2
+    reported
+    [[ "${output}" == *"a.txt"* ]]
+}
+
+@test "look-behind: a commit waits before the call for no look that cannot list what it names" {
+    read_in "${ACME}/received/notes.md"
+    printf 'note\n' > "${PUBLIC}/other.md"
+    sleep 1.1    # changed before the call whose look waits, so no look of it can list it
+    hold s1
+    left_text a.md
+    local command
+    for command in "git commit -qm x" "git add other.md && git commit -qm x"; do
+        GUARD_LOOK_WAIT_S=0 GUARD_LOOK_BEFORE_S=0.01 about_to "${command}" "${PUBLIC}"
+        [[ "${output}" != *"still being looked at"* ]] || { echo "held: ${command}"; return 1; }
+    done
+    for command in "git add a.md && git commit -qm x" "git commit -qm x && git push" \
+        "git commit -qm x; tabs send AP other.md"; do
+        GUARD_LOOK_WAIT_S=0 GUARD_LOOK_BEFORE_S=0.01 about_to "${command}" "${PUBLIC}"
+        denied "still being looked at" || { echo "went: ${command} -> ${output}"; return 1; }
+    done
+}
+
 @test "look-behind: a command that hands a file to another tab or to a task waits for the look, one that lists tasks does not" {
     read_in "${ACME}/received/notes.md"
     hold s1
@@ -370,6 +436,36 @@ os.kill(os.getpid(), signal.SIGKILL)' "${GUARD_ROOT}/agent-hooks/claude-code" ||
     looked
     next_call toolu_3
     [[ "${told}${output}" == *"[names] ${ORG}/team/a.txt"* ]] || { echo "${told} ${output}"; return 1; }
+}
+
+@test "look-behind: a call reads of a sheet all but the files that were there, and no sheet written again loses them" {
+    printf 'old\n' > "${ORG}/team/old.txt"
+    hold s1
+    began
+    printf 'signed %s\n' "${SENTINEL}" > "${ORG}/team/a.txt"
+    expects toolu_1 "[[\"${ORG}/team\", true]]" "company"
+    after toolu_1
+    passed
+    run python3 -c 'import sys; sys.path.insert(0, sys.argv[1]); import after_queue as q
+[(name, head)] = q.waiting_sheets()
+assert "there" not in head["hand"] and head["hand"]["places"], head
+kept = q.read(q.JOBS / name)
+assert any(path.endswith("/team/old.txt") for path in kept["hand"]["there"]), kept
+assert {**kept["hand"], "there": None} == {**head["hand"], "there": None}
+assert q.claim(name) is not None
+q.put_again(name, kept)
+assert q.read(q.JOBS / name) == kept' "${GUARD_ROOT}/agent-hooks/claude-code"
+    [ "${status}" -eq 0 ] || { echo "${output}"; return 1; }
+    die_looking
+    run python3 -c 'import sys; sys.path.insert(0, sys.argv[1]); import after_queue as q
+assert q.abandoned() == []
+[name] = q.names(q.JOBS)
+assert q.read(q.JOBS / name)["hand"]["there"]' "${GUARD_ROOT}/agent-hooks/claude-code"
+    [ "${status}" -eq 0 ] || { echo "${output}"; return 1; }
+    # the look a send makes itself has them too
+    GUARD_LOOK_WAIT_S=0.3 about_to "tabs send AP 'hello'"
+    denied "looked at before this call takes anything out"
+    [[ "${output}" == *"a.txt"* ]]
 }
 
 @test "look-behind: a sheet two lookers died with is told to its session as not looked at" {

@@ -404,6 +404,20 @@ print(why or f"ordered:{found.session}")
     [[ "${output}" == *"do not order the send"* ]]
 }
 
+@test "approval: the table that says which conversation a tab runs is not the agent's to write" {
+    sender_tab
+    local command
+    write_to "${GUARD_TAB_BINDINGS}" "{}"; denied
+    [[ "${output}" == *"the table of the tabs' conversations"* ]]
+    for command in "echo {} > ${GUARD_TAB_BINDINGS}" "rm ${GUARD_TAB_BINDINGS}" "cp forged.json ${GUARD_TAB_BINDINGS}" \
+        "python3 -c \"open('${GUARD_TAB_BINDINGS}', 'w').write('{}')\""; do
+        bash_in "${H}" "${command}"
+        denied || { echo "passed: ${command}"; return 1; }
+    done
+    bash_in "${H}" "cat ${GUARD_TAB_BINDINGS}"; passed
+    write_to "${H}/other.json" "{}"; passed
+}
+
 @test "approval: words written on a row's screen take back an order another tab relayed, in either tab" {
     local row="[Deck の行の画面から personal#123]"
     sender_tab

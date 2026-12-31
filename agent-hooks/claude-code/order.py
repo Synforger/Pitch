@@ -83,7 +83,7 @@ A message relayed from a session on this machine does not lift the hold: only ty
 A turn a relayed message opened takes an order in one case: the operator answered in the
 tab that sent it. A client may put the operator's last message in the sender's tab at the head of
 what it relays (`<operator-said>`, written by the client, never by the sender), and keeps which
-conversation each tab runs (`tab_bindings`). The call then passes when, in the sender's
+conversation each tab runs (`guard_places.tab_bindings`). The call then passes when, in the sender's
 conversation, that message is the last one the operator typed, it orders the send, and the sender's
 agent showed this very call in a block just before it, as above. So the
 operator still saw the call they answered, only in another tab; one shown block lets the call
@@ -106,8 +106,6 @@ import guard_places  # noqa: E402
 from later import later_pattern  # noqa: E402
 
 ORDERS = guard_places.setting("orders.txt")
-#: Which conversation each tab of the client runs, kept by the client: tab id -> {jsonl_path, confirmed}.
-TAB_BINDINGS = "state/claude-pwa-client/data/jsonl_bindings.json"
 OPENINGS = guard_places.setting("openings.txt")
 INCLUDE = "include "
 #: The fewest characters the opening of a `>` or `>>` line holds. A shorter one (`>> h`) opens messages
@@ -557,16 +555,9 @@ class Ordered(NamedTuple):
     session: str | None = None   # the session whose blocks these are, when not the caller's
 
 
-def tab_bindings() -> Path | None:
-    """The client's table of which conversation each tab runs, or None without a platform root."""
-    named = os.environ.get("GUARD_TAB_BINDINGS")
-    root = guard_places.platform_root()
-    return Path(named) if named else (root / TAB_BINDINGS if root else None)
-
-
 def tab_transcript(tab: str) -> str | None:
     """The transcript of the conversation a tab of this machine runs, when the client confirmed it."""
-    table = tab_bindings()
+    table = guard_places.tab_bindings()
     try:
         entry = json.loads(table.read_text(encoding="utf-8")).get(tab) if table else None
     except (OSError, ValueError, AttributeError):

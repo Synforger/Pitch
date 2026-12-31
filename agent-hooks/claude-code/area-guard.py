@@ -3878,6 +3878,8 @@ def kept(path: Path, transcript: str | None, marks: set[str] | None = None) -> t
     for home in {Path.home(), real(Path.home())}:
         if home in path.parents and TRANSCRIPT.fullmatch(path.relative_to(home).as_posix()):
             return "a session's transcript", TRANSCRIPT_WHY
+    if (table := guard_places.tab_bindings()) is not None and same_file(path, real(table)):
+        return "the table of the tabs' conversations", TRANSCRIPT_WHY
     if records.in_copies(path, {Path.home(), real(Path.home())}):
         return "a copy of the conversation records", COPIES_WHY
     # Last: an agent adds include lines itself, so one only ever holds a file that nothing else holds.
@@ -9608,13 +9610,18 @@ def named_to_read(command: str, cwd: str) -> tuple[Path, ...]:
 
 #: A call that may take something out of this machine or hand it on, told from its words alone; the send check's
 #: own reading (outgoing.sends) is asked too. Of `tabs deck`, the words that only show what is kept hand nothing on.
-HANDS_ON = re.compile(r"\bgit\b[^|;&]*?\s(?:commit|push)\b|\bhand-over\.sh\b|\btabs\s+(?:send|report|ask|new)\b"
-                      r"|\btabs\s+deck\s+(?!(?:mine|show|list|review|record|totals|books|proposals|outlook)\b)")
+#: A commit: it takes nothing out by itself, and git's own hook waits for what it holds.
+COMMITS = re.compile(r"\bgit\b[^|;&]*?\scommit\b")
+HANDS_ON_PAST_COMMITS = re.compile(r"\bgit\b[^|;&]*?\spush\b|\bhand-over\.sh\b|\btabs\s+(?:send|report|ask|new)\b"
+                                   r"|\btabs\s+deck\s+"
+                                   r"(?!(?:mine|show|list|review|record|totals|books|proposals|outlook)\b)")
+HANDS_ON = re.compile(f"{COMMITS.pattern}|{HANDS_ON_PAST_COMMITS.pattern}")
 
 
-def takes_out(tool: str, args: dict, cwd: str, tabs: dict) -> bool:
-    """Whether the call sends, commits, pushes or hands on. One that cannot be read counts."""
-    if tool == "Bash" and HANDS_ON.search(args.get("command", "")):
+def takes_out(tool: str, args: dict, cwd: str, tabs: dict, hands_on: re.Pattern = HANDS_ON) -> bool:
+    """Whether the call sends, commits, pushes or hands on. One that cannot be read counts. `hands_on`: the words
+    that tell it."""
+    if tool == "Bash" and hands_on.search(args.get("command", "")):
         return True
     try:
         return bool(outgoing_module().sends(tool, args, cwd, SEND_SCAN, tabs))
@@ -9638,7 +9645,15 @@ def earlier_looks_refusal(tool: str, args: dict, cwd: str, areas, marks: set[str
         written = args.get("file_path") or args.get("notebook_path")
         return [real(place, cwd) for place in (*found, *([written] if written else []), *([cwd] if sends() else []))]
 
-    return after_settle.before(session, reading=tool in READS, takes_out=sends, places=places, marks=marks)
+    def committed() -> list[Path] | None:
+        """The files named by a call that takes something out only by committing, else None."""
+        command = args.get("command", "") if tool == "Bash" else ""
+        if not COMMITS.search(command) or takes_out(tool, args, cwd, tabs, HANDS_ON_PAST_COMMITS):
+            return None
+        return [real(place, cwd) for place in named_to_read(command, cwd)]
+
+    return after_settle.before(session, reading=tool in READS, takes_out=sends, places=places, committed=committed,
+                               marks=marks)
 
 
 def left_file_refusal(tool: str, args: dict, cwd: str, places: list[Path], marks: set[str],

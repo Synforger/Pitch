@@ -3570,7 +3570,10 @@ is a send, or a read of a file, where another session's look not yet made stands
 not: that look may list the file. A read waits only for a file changed since that look's call began, and a read of a
 folder waits 1 s and passes. Where 10 s are not enough the call is refused, to be run again.
 
-A commit is not always to be told from the words of a call (`make`, a script that is run), so `pre-commit` waits too,
+A call that takes something out only by committing waits for less: the looks that may list a file its words name, and
+none where they name no such file, as `pre-commit` waits for what the commit holds.
+
+A commit is not always to be told from the words of a call (`make`, a script that is run), so `pre-commit` waits,
 however the commit was started (`left_outside.py --before-commit`): for the looks, of any session that had read an
 area, that may list a file the commit holds, which is one changed, or moved in with its folder, since that look's
 call began. Where 10 s are not enough the commit is stopped, to be run again.
@@ -4100,7 +4103,8 @@ A turn that such a message opened takes that answer as the operator's order for 
 send when all of these hold in the sending tab's
 conversation, found through the client's table of which conversation each tab
 runs (`<root>/state/claude-pwa-client/data/jsonl_bindings.json`, an entry the
-client confirmed; `GUARD_TAB_BINDINGS` names another file):
+client confirmed; `GUARD_TAB_BINDINGS` names another file; no agent writes or
+removes that table):
 
 - the words are the last message the operator typed there,
 - they order the send, as above,
