@@ -49,10 +49,12 @@ class HandedGate:
     """Reads files handed on and says why they may not be."""
 
     def __init__(self, judged: ModuleType, readers: object, *, unlimited: bool = False,
-                 names_members: bool = False) -> None:
+                 names_members: bool = False, every_name: bool = False) -> None:
         """`judged` is send-scan.py and `readers` outgoing.py (or what it names of itself for
         placed_copies.py). `unlimited` reads to the end, whatever the size. With `names_members` a
-        refusal names the file inside, unless its own name carries what may not be handed on."""
+        refusal names the file inside, unless its own name carries what may not be handed on. With
+        `every_name` no file refused is left to a count: for the look after a call, which tells a file once."""
+        self._every_name = every_name
         self.unlimited = unlimited
         self.depth_limit = UNBOUNDED_DEPTH if unlimited else BOUNDED_DEPTH
         self._judged = judged
@@ -71,6 +73,7 @@ class HandedGate:
         self._text_size = 0
         self._sources: dict[str, Path] = {}
         self._found: dict[tuple[str, str], set[str]] = {}
+        self._written: list[tuple[str, str, str]] = []
         self._refusals: list[str] = []
         self._looked: dict[str, None] = {}
         self._scans: dict[str, object] = {}
@@ -90,13 +93,15 @@ class HandedGate:
         """The destinations of the files whose inside was looked at for names and part numbers only."""
         return list(self._looked)
 
-    def add(self, name: str, path: Path, *, source: Path | None = None, alone: bool = False) -> list:
-        """Read the file at `path`, handed on as `name` (`source`: the file a copy takes it from; `alone`:
-        handed on by itself, out of whatever app bundle it lies in). A link is read for the path written in it
-        and for the file it leads to. What could not be read is returned (outgoing.Unread)."""
+    def add(self, name: str, path: Path, *, source: Path | None = None, in_app: bool | None = None) -> list:
+        """Read the file at `path`, handed on as `name` (`source`: the file a copy takes it from; `in_app`:
+        whether it lies in an app bundle where it is handed on, None where that is where it lies now). A link is
+        read for the path written in it and for the file it leads to. What could not be read is returned
+        (outgoing.Unread)."""
         self._name, self._path, self._source, self._unread = name, path, source, []
         try:
-            handed_contents.read(path, name, self, packaged=not alone and handed_contents.bundled(path), follow=True)
+            packaged = handed_contents.bundled(path) if in_app is None else in_app
+            handed_contents.read(path, name, self, packaged=packaged, follow=True)
         except _Full:
             self._unread = [self._readers.Unread(str(path), f"more than {PACKED_BYTES >> 20} MB of programs "
                                                  "and packed files to look through", False, over="file")]
@@ -109,11 +114,14 @@ class HandedGate:
             f"not sent to {self.shown(name, label)}: it carries {' and '.join(sorted(kinds))} of a boundary other "
             f"than the one it is handed to, inside it" for (name, label), kinds in self._found.items() if kinds))
         if hits:
-            if len(hits) > SHOWN_FILES:
+            if len(hits) > SHOWN_FILES and not self._every_name:
                 hits[SHOWN_FILES:] = [f"and {len(hits) - SHOWN_FILES} more files that carry one"]
             hits[-1] += self._judged.wrong_place_hint()
             self._refusals += hits
         self._found = {}
+        if self._written:
+            self._refusals += self._judged.judge_written(self._written)
+            self._written = []
         self._refusals += self._keys.finish()
         found, self._refusals = self._refusals, []
         return list(dict.fromkeys(found))
@@ -160,6 +168,10 @@ class HandedGate:
         self._text_size += len(text)
         if self.unlimited and self._text_size > TEXT_BATCH_BYTES:
             self._judge_texts()
+
+    def written(self, label: str, text: str) -> None:
+        """A text to hold to the recipient's word list alone: the path written in a link."""
+        self._written.append((self._name, self.shown(self._name, label), text))
 
     def strings(self, label: str, stream: BinaryIO, *, settings: bool = False, inside: bool = True) -> None:
         """Bytes to look through for names, identifiers and keys alone. `settings`: a settings file,
@@ -286,7 +298,7 @@ class HandedGate:
             return
         status, why = self._judged.judge_texts(
             [(name, self.shown(name, label), "\n".join(pieces), self._sources.get(label))
-             for (name, label), pieces in texts.items()])
+             for (name, label), pieces in texts.items()], every_name=self._every_name)
         if status:
             self._refusals.append(why)
 

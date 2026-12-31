@@ -40,6 +40,15 @@ MADE = later_pattern(r"""(?<![\w$])[A-Za-z_]\w*=(?:"\$\(\s*mktemp\b[^"]*\)"|'(?:
                   r"""|\$\(\s*mktemp\b[^()]*\)|`\s*mktemp\b[^`]*`)""")
 
 
+def _held_already(made: re.Match) -> str:
+    """What a copy puts for an assignment of MADE: nothing (`:`), for the name holds what the line as written gave
+    it, but the assignment itself for a name declared ahead of it (`local d`): what a function body declares its
+    own is not carried out of the body, so the copy takes it from `mktemp` again."""
+    name = made[0].partition("=")[0]
+    declared = rf"(?:^|(?<=[\s;&|(){{]))(?:local|declare|typeset)(?=[ \t])[^;&|\n]*?[ \t]{name}(?![\w])"
+    return made[0] if re.search(declared, made.string[:made.start() + len(name)]) else ":"
+
+
 def substituted_commands(body: str) -> list[str]:
     """The command line of each command substitution bash runs in a heredoc body it expands: `$( … )` and
     backticks wherever they stand, a quote in the body being a character like any other, a `\\` escaping the
@@ -69,8 +78,8 @@ def with_substitutions_held(line: str) -> str:
     (_inner_quotes_escaped). As it is where its quotes and brackets cannot be followed, or shlex finds no end of a
     quoted string in it: what is put after such a line would be read as more of that string.
 
-    The copies set no name from `mktemp`: it has the value the line as written gave, and a second `mktemp` to a
-    name that holds one is read as a folder not told."""
+    The copies set no name from `mktemp` that holds the value the line as written gave (_held_already): a second
+    `mktemp` to a name that holds one is read as a folder not told."""
     try:
         held = _held(line)
     except ValueError:
@@ -83,7 +92,7 @@ def with_substitutions_held(line: str) -> str:
         escaped = read
     if escaped != read and _closes(line):
         copies.append(escaped)
-    return "".join([line, *(f" ; ( {MADE.sub(':', copy)} )" for copy in copies)])
+    return "".join([line, *(f" ; ( {MADE.sub(_held_already, copy)} )" for copy in copies)])
 
 
 def with_substitutions_quoted(line: str) -> str:

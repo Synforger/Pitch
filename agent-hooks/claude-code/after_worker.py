@@ -93,7 +93,7 @@ def look(sheet: dict, *, wide: bool, limit_s: float) -> int:
     import handed
     with _as_called(sheet, wide=wide):
         try:
-            refused, notes, put_off = handed.look(sheet, apart=True, limit_s=limit_s)
+            refused, notes, put_off = handed.look(sheet, limit_s=limit_s)
             after_found.keep(sheet["session"], refused, notes, sheet["env"])
             after_found.commit()
             return put_off
