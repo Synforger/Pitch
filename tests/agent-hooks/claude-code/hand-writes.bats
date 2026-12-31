@@ -213,9 +213,10 @@ refused_as_ever() {
 
 @test "hand writes: tell hands on the areas read before a call beside those the call reads itself" {
     mode tell
-    shell s1 "cat ${A}/memo.md"; passed
+    # each call writes beside what it reads: a call that only reads hands nothing to the check after it
+    shell s1 "cat ${A}/memo.md; touch ${SCRATCH}/seen"; passed
     handed '.session == "s1" and .marks == ["a"] and .before == []'
-    shell s1 "true"; passed
+    shell s1 "touch ${SCRATCH}/seen"; passed
     handed '.session == "s1" and .marks == ["a"] and .before == ["a"]'
 }
 
@@ -380,9 +381,11 @@ reads_all() {
         "python3 -c \"import shutil; shutil.copy('memo.md', '${B}')\"" "for f in memo.md; do echo x > ${B}/\$f; done"
     each passed s1 "python3 -c \"open('${A}/plain/old.txt','w').close()\"" \
         "python3 -c \"open('${REPO}/old.txt','w').write('x')\"" \
-        "python3 -c \"open('${SCRATCH}/plain.txt','w').write('x')\"" \
+        "python3 -c \"open('${SCRATCH}/plain.txt','w').write('x')\"" "for f in plain.txt; do echo x > ${A}/plain/\$f; done" \
         "python3 -c \"open('${B}/new.txt','w').write('x')\"" \
-        "python3 -c \"import shutil; shutil.copy('plain.txt', '${A}/plain')\"" "for f in plain.txt; do echo x > ${A}/plain/\$f; done"
+        "python3 -c \"import shutil; shutil.copy('plain.txt', '${A}/plain')\""
+    # having written into b, the session may not write into a: through a loop as with the path typed
+    each denied s1 "echo x > ${A}/plain/plain.txt" "for f in plain.txt; do echo x > ${A}/plain/\$f; done"
 }
 
 @test "hand writes: ... and lets code write its work folder, and a file the session itself left" {

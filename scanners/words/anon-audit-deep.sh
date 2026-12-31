@@ -296,10 +296,35 @@ exit $failed;
 
 # A scan that failed has judged nothing: it prints this line, counted as one hit (= 空の出力を clean と読まない)
 SCAN_FAILED='the word scan failed: nothing was judged'
-# UNREAD_MARK is a file, made for a run that writes a record, that every scan which did not read all it was given
-# writes to: the scans run inside $( ), where a variable set would be lost.
+# UNREAD_MARK is a file, made for every audit of a whole repository, that each scan which did not read all it was
+# given writes a line of its reason to: the scans run inside $( ), where a variable set would be lost.
 UNREAD_MARK=""
-mark_unread() { [ -z "${UNREAD_MARK}" ] || printf 'x' >> "${UNREAD_MARK}"; }
+mark_unread() { [ -z "${UNREAD_MARK}" ] || printf '%s\n' "${1:-the word scan did not read everything}" >> "${UNREAD_MARK}"; }
+# take_unread — the reasons marked since the last call, on one line (nothing when none was); they are kept in
+# ${UNREAD_MARK}.seen for the end of the run.
+take_unread() {
+    [ -n "${UNREAD_MARK}" ] && [ -s "${UNREAD_MARK}" ] || return 0
+    cat "${UNREAD_MARK}" >> "${UNREAD_MARK}.seen"
+    sort -u "${UNREAD_MARK}" | paste -s -d ';' -
+    : > "${UNREAD_MARK}"
+}
+# git — every git of this script: a read that feeds a scan and fails is marked, since what it did not give the scan
+# reads as clean. These are the commands that exit 0 in every repository they can read; rev-list is not one of them
+# (it fails in a repository with no commit, and on a tag of a file or a folder).
+git() {
+    local status=0 arg
+    command git "$@" || status=$?
+    [ "${status}" -ne 0 ] || return 0
+    for arg in "$@"; do
+        case "${arg}" in
+            log | branch | tag | for-each-ref)
+                mark_unread "git ${arg} failed"
+                break
+                ;;
+        esac
+    done
+    return "${status}"
+}
 scan_failed() {
     mark_unread
     printf '%s\n' "${SCAN_FAILED}"
@@ -323,12 +348,16 @@ scan_untimed() {
 
 count_hits() {
     local label="$1" hits="$2"
-    local n
+    local n unread
+    unread="$(take_unread)"
     n=$(printf "%s" "${hits}" | grep -c . 2>/dev/null || true)
-    if [ "${n}" -eq 0 ]; then
-        log_ok "${label}: clean"
-    else
+    if [ "${n}" -ne 0 ]; then
         log_fail "${label}: ${n} hit(s) = $(printf "%s" "${hits}" | tr '\n' ' ')"
+    elif [ -n "${unread}" ]; then
+        log_fail "${label}: not read (${unread})"
+        n=1
+    else
+        log_ok "${label}: clean"
     fi
     echo "${n}"
 }
@@ -352,7 +381,9 @@ total=0
 # --next-known writes, once the audit has run through, a record of what this run looked at: its
 # start, the tips and HEAD then, and every match of the sources that cannot be cut by time. What a
 # run reported is then known to the next one, which reports only what came after. A run that could
-# not reach a GitHub source writes none: what it did not read stays to be read.
+# not reach a GitHub source writes none: what it did not read stays to be read. Nor does --record-known write one
+# when a GitHub source was not reached (a gh that is not signed in, a call that failed): the run fails. A machine
+# with no gh reads none of them on any run, and records the rest.
 # known_header <time> — the lines that open a record: the time, the ref tips and HEAD's commit then.
 known_header() {
     printf '# findings accepted as known by anon-audit-deep.sh (%s)\n' "${PROJECT_ROOT}"
@@ -370,7 +401,12 @@ known_header() {
 RECORD_TMP=""
 NEXT_TMP=""
 UNREACHED=0
-if [ -n "${NEXT}${RECORD}" ]; then
+GITHUB_MISSED=0
+if [ -n "${KNOWN}" ] && [ ! -f "${KNOWN}" ]; then
+    echo "error: --known file not found: ${KNOWN}" >&2
+    exit 2
+fi
+if [ -z "${RANGE}" ]; then
     UNREAD_MARK="$(mktemp -t audit-unread.XXXXXX)" || exit 2
 fi
 if [ -n "${NEXT}" ]; then
@@ -383,9 +419,6 @@ if [ -n "${RECORD}" ]; then
     RECORD_TMP="$(mktemp -t audit-known.XXXXXX)" || exit 2
     known_header "${AS_OF:-$(date -u +%Y-%m-%dT%H:%M:%SZ)}" > "${RECORD_TMP}"
     KNOWN="${RECORD_TMP}"
-elif [ -n "${KNOWN}" ] && [ ! -f "${KNOWN}" ]; then
-    echo "error: --known file not found: ${KNOWN}" >&2
-    exit 2
 fi
 HISTORY_REVS=(--all)
 if [ -n "${KNOWN}" ]; then
@@ -447,6 +480,9 @@ if [ -z "${RANGE}" ]; then
     fi
     rm -f "${scan_err}"
 fi
+# What was marked up to here is not the history's: source 1 has counted itself, and a read for the head of a record
+# is answered at the end of the run.
+take_unread >/dev/null
 
 # --- source 2: git history blob ---
 # full mode = 全 history の全 diff (= 削除行も対象、 「履歴に残っているか」 が主題)。
@@ -458,7 +494,12 @@ printf '
 === source 2/11: git history blob (all diffs of all commits) ===
 ' >&2
 if [ -n "${RANGE}" ]; then
-    if sent="$("${DEST_KNOWN[@]}" patch "${GUARD_DEST_KNOWN:-}" "${RANGE_REVS[@]}")"; then
+    # What the range sends (sources 2, 3 and 6) is asked of one start of dest-known.py: each part it answered is a
+    # file of this folder, and a part with no file was not judged.
+    sent_dir="$(mktemp -d -t audit-sent.XXXXXX)" || exit 2
+    trap 'rm -rf "${sent_dir}"' EXIT
+    "${DEST_KNOWN[@]}" sent "${GUARD_DEST_KNOWN:-}" "${sent_dir}" "${RANGE_REVS[@]}" || true
+    if sent="$(cat "${sent_dir}/patch" 2>/dev/null)"; then
         hits=$(printf '%s\n' "${sent}" | scan_perl)
     else
         hits="$(dest_known_failed patch)"
@@ -472,7 +513,7 @@ total=$((total + n))
 # --- source 3: commit message ---
 printf '\n=== source 3/11: commit messages ===\n' >&2
 if [ -n "${RANGE}" ]; then
-    if sent="$("${DEST_KNOWN[@]}" messages "${GUARD_DEST_KNOWN:-}" "${RANGE_REVS[@]}")"; then
+    if sent="$(cat "${sent_dir}/messages" 2>/dev/null)"; then
         hits=$(printf '%s\n' "${sent}" | scan_perl)
     else
         hits="$(dest_known_failed messages)"
@@ -507,7 +548,7 @@ fi
 # --- source 6: author + committer ---
 printf '\n=== source 6/11: author + committer email / name ===\n' >&2
 if [ -n "${RANGE}" ]; then
-    if ! sent="$("${DEST_KNOWN[@]}" authors "${GUARD_DEST_KNOWN:-}" "${RANGE_REVS[@]}")"; then
+    if ! sent="$(cat "${sent_dir}/authors" 2>/dev/null)"; then
         hits="$(dest_known_failed authors)"
     elif ! judged="$(printf '%s\n' "${sent}" | python3 "${SCRIPT_DIR}/_internal/owner_identity.py" "${DEST_URL}")"; then
         # an empty output of a script that died is not a clean source
@@ -523,6 +564,14 @@ total=$((total + n))
 
 # --- source 7-11: GitHub metadata (= gh CLI 経由) ---
 # range mode では skip (= 全部 push 境界と直交)
+# github_repo — <owner>/<name> of origin when it is a GitHub repository (_internal/audit_repository.py says which
+# addresses are), nothing otherwise. It fails when the address could not be read.
+github_repo() {
+    local url
+    url="$(git remote get-url origin 2>/dev/null)" || url=""
+    printf '%s' "${url}" | python3 "${SCRIPT_DIR}/_internal/audit_repository.py"
+}
+
 if [ -z "${RANGE}" ]; then
     if ! command -v gh >/dev/null 2>&1; then
         log_warn "gh CLI not installed, skipping GitHub-side sources 7-11"
@@ -530,15 +579,13 @@ if [ -z "${RANGE}" ]; then
     elif ! gh auth status >/dev/null 2>&1; then
         log_warn "gh CLI not authenticated, skipping GitHub-side sources 7-11"
         UNREACHED=1
+        if ! repo="$(github_repo)"; then
+            mark_unread "reading the origin address failed"
+        elif [ -n "${repo}" ]; then
+            GITHUB_MISSED=1
+        fi
     else
-        # repo 名を git remote から推定。 github.com / github-* SSH alias 両対応。
-        # BSD sed の ERE が alternation + quantifier で詰むので python に逃す。
-        remote_url=$(git remote get-url origin 2>/dev/null || echo "")
-        repo=$(printf '%s' "${remote_url}" | python3 -c "
-import re, sys
-m = re.match(r'^(?:git@[^:]+:|https?://[^/]+/)([^/]+)/([^/.]+)(?:\.git)?$', sys.stdin.read().strip())
-print(f'{m.group(1)}/{m.group(2)}' if m else '')
-")
+        repo="$(github_repo)" || mark_unread "reading the origin address failed"
 
         if [ -z "${repo}" ]; then
             log_warn "remote origin is not a GitHub URL, skipping GitHub-side sources 7-11"
@@ -599,6 +646,7 @@ print(f'{m.group(1)}/{m.group(2)}' if m else '')
                 log_fail "$1: UNREACHABLE (= counted as a finding, never clean)"
                 total=$((total + 1))
                 UNREACHED=1
+                GITHUB_MISSED=1
             }
             # --- source 7-8: PR + Issue title/body + comment threads ---
             # The issues endpoint returns PRs too, so one paginated walk
@@ -691,18 +739,20 @@ fi
 
 printf '\n' >&2
 # What a run did not read stays to be read: a word scan that did not read everything leaves both records as they
-# were, and a GitHub source that was not reached leaves the next one.
+# were, and a GitHub source that was not reached leaves the next one and records no known findings.
 unread=""
 if [ -n "${UNREAD_MARK}" ]; then
-    [ ! -s "${UNREAD_MARK}" ] || unread="the word scan did not read everything"
-    rm -f "${UNREAD_MARK}"
+    take_unread >/dev/null
+    [ ! -s "${UNREAD_MARK}.seen" ] || unread="$(sort -u "${UNREAD_MARK}.seen" | paste -s -d ';' -)"
+    rm -f "${UNREAD_MARK}" "${UNREAD_MARK}.seen"
 fi
 if [ -n "${RECORD_TMP}" ]; then
-    if [ -z "${unread}" ]; then
+    if [ -z "${unread}" ] && [ "${GITHUB_MISSED}" -eq 0 ]; then
         mv "${RECORD_TMP}" "${RECORD}" && log_ok "known findings recorded: ${RECORD}"
     else
         rm -f "${RECORD_TMP}"
-        log_warn "${unread}: the known findings were not recorded"
+        [ -z "${unread}" ] || log_warn "${unread}: the known findings were not recorded"
+        [ "${GITHUB_MISSED}" -eq 0 ] || log_warn "a GitHub source was not reached: the known findings were not recorded"
     fi
 fi
 if [ -n "${NEXT_TMP}" ] && [ "${UNREACHED}" -eq 0 ] && [ -z "${unread}" ]; then
@@ -711,6 +761,12 @@ elif [ -n "${NEXT_TMP}" ]; then
     rm -f "${NEXT_TMP}"
     [ "${UNREACHED}" -eq 0 ] || log_warn "a GitHub source was not reached: the known findings stay as they were"
     [ -z "${unread}" ] || log_warn "${unread}: the known findings stay as they were"
+fi
+# A read that failed outside the sources (the head of a record), and a record that was asked for and not made for
+# a GitHub source that was not reached, have counted nothing: the run is not clean.
+if [ "${total}" -eq 0 ] && { [ -n "${unread}" ] || { [ -n "${RECORD}" ] && [ "${GITHUB_MISSED}" -ne 0 ]; }; }; then
+    log_fail "deep audit: not everything was read${unread:+ (${unread})}"
+    exit 1
 fi
 if [ "${total}" -eq 0 ]; then
     if [ -n "${RANGE}" ]; then
