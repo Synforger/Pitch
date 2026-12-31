@@ -642,6 +642,8 @@ class _Reader:
         self._rebound: set[str] = set()          # names something other than one def or one import binds
         self._aliases: dict[str, ast.expr] = {}  # a name one plain assignment alone binds -> what it is given
         self._given_once: dict[str, ast.expr] = {}   # the same, whatever the value is (_joined)
+        self._splits: dict[int, ast.List | None] = {}    # by the id of a split, the list it gives (_split_words)
+        self._split_lists: dict[int, ast.List] = {}      # those lists, by their own id
         self._resolving: set[str] = set()        # the aliases being followed, so a cycle stops
         self._nodes = walked(tree)               # the tree, walked once for every reading of it
         self._calls = walked_of(tree, ast.Call)
@@ -1066,6 +1068,8 @@ class _Reader:
         for node in calls:
             if (function := self._function(node.func)) is not None:
                 self._bind_parameters(function, node)
+            elif (handed := self._lambda(node.func)) is not None and self._hands_on_to_command(handed):
+                self._bind_parameters(handed, node)
             elif isinstance(node.func, ast.Attribute) and node.func.attr in GROWS:
                 for arg in [*node.args, *(k.value for k in node.keywords)]:
                     self._bind(node.func.value, arg)
@@ -1098,9 +1102,10 @@ class _Reader:
             self._values.setdefault(key, []).append(value)
             self._assigned.setdefault(key, []).append((target, value))
 
-    def _bind_parameters(self, function: ast.FunctionDef | ast.AsyncFunctionDef, call: ast.Call) -> None:
+    def _bind_parameters(self, function: ast.FunctionDef | ast.AsyncFunctionDef | ast.Lambda, call: ast.Call) -> None:
         parameters = [*function.args.posonlyargs, *function.args.args]
-        for parameter, arg in zip(parameters, call.args):
+        args = [word for arg in call.args for word in self._unpacked(arg)]
+        for parameter, arg in zip(parameters, args):
             self._values.setdefault(parameter.arg, []).append(arg)
         names = {p.arg for p in [*parameters, *function.args.kwonlyargs]}
         for keyword in call.keywords:
@@ -1109,8 +1114,27 @@ class _Reader:
         rest = [*([function.args.vararg] if function.args.vararg else []),
                 *([function.args.kwarg] if function.args.kwarg else [])]
         for parameter in rest:
-            for arg in [*call.args[len(parameters):], *(k.value for k in call.keywords if k.arg not in names)]:
+            for arg in [*args[len(parameters):], *(k.value for k in call.keywords if k.arg not in names)]:
                 self._values.setdefault(parameter.arg, []).append(arg)
+
+    def _unpacked(self, arg: ast.expr) -> list[ast.expr]:
+        """The words `*"…".split()` hands a call one by one; any other argument as it stands."""
+        words = self._split_words(self._value(arg.value)) if isinstance(arg, ast.Starred) else None
+        return [arg] if words is None else words.elts
+
+    def _hands_on_to_command(self, function: ast.Lambda) -> bool:
+        """Whether a lambda's body is one call that runs a command, handed a parameter of the lambda as it is
+        (`a`, `*a`, `list(a)`, `tuple(a)`)."""
+        body = function.body
+        if not isinstance(body, ast.Call) or not body.args or not RUNS_COMMAND.fullmatch(self._dotted(body.func) or ""):
+            return False
+        line = body.args[0]
+        if isinstance(line, ast.Call) and self._dotted(line.func) in ("list", "tuple") and len(line.args) == 1:
+            line = line.args[0]
+        line = line.value if isinstance(line, ast.Starred) else line
+        arguments = function.args
+        names = {p.arg for p in [*arguments.posonlyargs, *arguments.args, arguments.vararg] if p is not None}
+        return isinstance(line, ast.Name) and line.id in names
 
     def _function_at(self, node: ast.AST) -> ast.FunctionDef | ast.AsyncFunctionDef | None:
         """The innermost function in whose body `node` stands, told by where it is written; None outside one."""
@@ -2059,12 +2083,39 @@ class _Reader:
         return words
 
     def _value(self, node: ast.AST | None) -> ast.AST | None:
-        """`node`, or the one value a name standing for it was given."""
+        """`node`, or the one value a name standing for it was given; a split of text the code holds as the list it
+        gives (_split_words)."""
         seen: set[str] = set()
         while isinstance(node, ast.Name) and node.id not in seen and len(self._values.get(node.id, [])) == 1:
             seen.add(node.id)
             node = self._values[node.id][0]
-        return node
+        words = self._split_words(node)
+        return node if words is None else words
+
+    def _split_words(self, node: ast.AST | None) -> ast.List | None:
+        """The list a split of text the code holds gives: `"…".split()`, `.split(" ")` and `shlex.split("…")`, the
+        same node however often it is asked; None for any other expression, and where only the run tells the text."""
+        if isinstance(node, ast.List) and id(node) in self._split_lists:
+            return node
+        if not isinstance(node, ast.Call) or node.keywords or not isinstance(node.func, ast.Attribute) \
+                or node.func.attr != "split":
+            return None
+        if id(node) not in self._splits or not self._bound:    # while binding, a name may still be given more
+            shell_words = self._dotted(node.func) == "shlex.split"
+            read = [self._value(each) for each in (node.args if shell_words else [node.func.value, *node.args])]
+            words = None
+            if len(read) <= (1 if shell_words else 2) and read \
+                    and all(isinstance(each, ast.Constant) and isinstance(each.value, str) for each in read):
+                try:
+                    words = shlex.split(read[0].value) if shell_words \
+                        else read[0].value.split(*(each.value for each in read[1:]))
+                except ValueError:
+                    words = None
+            made = None if words is None else ast.List(elts=[ast.Constant(value=w) for w in words], ctx=ast.Load())
+            if made is not None:
+                self._split_lists[id(made)] = made
+            self._splits[id(node)] = made
+        return self._splits[id(node)]
 
     def _word(self, node: ast.AST) -> str:
         """The word `node` stands for when it is a string the code holds, else `_`."""

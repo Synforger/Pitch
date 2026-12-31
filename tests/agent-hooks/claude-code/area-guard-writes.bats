@@ -765,6 +765,39 @@ module_code() {
     done
 }
 
+@test "area-guard: a list of words a module splits from its text, or hands on through a lambda, is the command it runs" {
+    local body c
+    for body in 'subprocess.run("cp -R build/. scripts".split())' \
+        'subprocess.run("cp -R build/. scripts".split(" "))' \
+        $'import shlex\nsubprocess.run(shlex.split("cp -R build/. scripts"))' \
+        $'C = "cp -R build/. scripts".split()\nsubprocess.run(C)' \
+        $'run = lambda *a: subprocess.run(list(a))\nrun("cp", "-R", "build/.", "scripts")' \
+        $'run = lambda c: subprocess.run(c, check=True)\nrun(["cp", "-R", "build/.", "scripts"])' \
+        $'run = lambda *a: subprocess.run(a)\nrun(*"cp -R build/. scripts".split())' \
+        $'def go(c):\n    subprocess.run(c.split())\ngo("cp -R build/. scripts")' \
+        $'def go(*a):\n    subprocess.run(a)\ngo(*"cp -R build/. scripts".split())'; do
+        module_code "${body}"
+        for c in "python3 w.py && python3 -m scripts.ci.ok" "python3 -m scripts.ci.lint && python3 -m scripts.ci.ok"; do
+            bash_in "${H}" "${c}"
+            denied || { echo "passed: ${c} with ${body}"; return 1; }
+            [[ "${output}" == *"write the file in one command and run it in the next"* ]] || { echo "${c}: ${output}"; return 1; }
+        done
+    done
+}
+
+@test "area-guard: a split or a lambda that only reads a package's folder, or whose words only the run tells, holds nothing" {
+    local body
+    for body in 'subprocess.run("flake8 scripts".split())' \
+        $'run = lambda *a: subprocess.run(list(a))\nrun("flake8", "scripts")' \
+        $'show = lambda c: print(c)\nshow("cp -R build/. scripts".split())' \
+        'subprocess.run(sys.argv[1].split())' \
+        'print("cp -R build/. scripts".split())'; do
+        module_code "${body}"
+        bash_in "${H}" "python3 -m scripts.ci.lint && python3 -m scripts.ci.ok"
+        passed || { echo "held: ${body} :: ${output}"; return 1; }
+    done
+}
+
 @test "area-guard: a module that hands a list of names to the lint it runs by a function is not held for writing the folders it names" {
     mkdir -p "${H}/scripts/ci"
     : > "${H}/scripts/__init__.py"
