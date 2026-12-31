@@ -3878,6 +3878,8 @@ def kept(path: Path, transcript: str | None, marks: set[str] | None = None) -> t
     for home in {Path.home(), real(Path.home())}:
         if home in path.parents and TRANSCRIPT.fullmatch(path.relative_to(home).as_posix()):
             return "a session's transcript", TRANSCRIPT_WHY
+    if (table := guard_places.tab_bindings()) is not None and same_file(path, real(table)):
+        return "the table of the tabs' conversations", TRANSCRIPT_WHY
     if records.in_copies(path, {Path.home(), real(Path.home())}):
         return "a copy of the conversation records", COPIES_WHY
     # Last: an agent adds include lines itself, so one only ever holds a file that nothing else holds.
