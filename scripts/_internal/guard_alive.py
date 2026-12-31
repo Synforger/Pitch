@@ -3,6 +3,8 @@
 For each Claude Code config folder, the hook command its settings register is handed a call the guard refuses on
 every machine (a Write into the folder of the guard's marks: the hook is only asked, nothing is written), with the
 `env` of those settings, and must refuse it in the guard's own words: a guard that broke refuses too, but says so.
+That call asks for few of the guard's parts, so every part it leaves until a call asks for it is loaded apart
+(guard_parts.py), and one that cannot be is told as a guard that refuses without judging.
 The command registered for after a call is handed two made-up calls as well, each with a marks folder thrown away
 with the probe, so nothing of a real session is taken for seen. With the settings of the machine it must run to its
 end and say of nothing that it could not look. With a made-up setup (a boundary, its list of one word, a file
@@ -41,6 +43,9 @@ PROBE_FILE = "guard-alive-probe.json"
 #: What the guard says when it refuses the probe (area-guard.py, the refusal of a write of its marks).
 PROBE_REFUSAL = "does not rewrite the entry guard's marks"
 HOOK_TIMEOUT_S = 60
+#: Loads what the entry guard leaves until a call asks for it, and the guard it is handed.
+PARTS_CHECK = Path(__file__).resolve().with_name("guard_parts.py")
+ENTRY_FILE = "claude-code/area-guard.py"
 #: The hook that looks after a call, as every settings file names it, and the events it is registered for.
 AFTER_HOOK = ".git-hooks/agent-hooks/claude-code/handed.py"
 AFTER_EVENTS = ("PostToolUse", "PostToolUseFailure")
@@ -117,6 +122,26 @@ def probe(command: str, environment: dict[str, str], folder: str) -> str | None:
     if refused:
         return f"the guard refuses without judging: {reason[:SHOWN]}"
     return f"the hook let the probe call through (exit {said.returncode})"
+
+
+def part_faults(environment: dict[str, str], folder: str) -> list[str]:
+    """What is cut about the parts the deployed entry guard loads only when a call asks for one. A missing guard is
+    the clone check's to tell."""
+    hook = Path.home() / DEPLOYED / ENTRY_FILE
+    if not hook.is_file():
+        return []
+    try:
+        said = subprocess.run([sys.executable, str(PARTS_CHECK), str(hook)], env=environment, cwd=folder,
+                              capture_output=True, text=True, timeout=HOOK_TIMEOUT_S, check=False)
+    except subprocess.TimeoutExpired:
+        return [f"the guard's parts did not load in {HOOK_TIMEOUT_S} s"]
+    broke = "the guard refuses without judging:"
+    if said.returncode:
+        # the kind of the error alone: its words may carry the name of an area
+        last = (said.stderr.strip().splitlines() or ["it said nothing"])[-1]
+        return [f"{broke} it cannot be loaded ({last.split(':')[0][:SHOWN]})"]
+    return [f"{broke} {name}, which it loads when a call asks for it, cannot be loaded ({kind})"
+            for name, kind in json.loads(said.stdout)]
 
 
 def after_call(command: str, event_name: str, environment: dict[str, str], cwd: str) -> tuple[str | None, str]:
@@ -257,7 +282,10 @@ def hook_faults(path: Path, folder: str, switched_off: bool) -> list[str]:
         return [f"hook line: {path} cannot be read"]
     if settings.get("disableAllHooks"):
         return [f"hook line: {path} sets disableAllHooks"]
-    faults = [*entry_faults(entry, environment, folder, switched_off), *after_faults(after, environment, folder)]
+    faults = entry_faults(entry, environment, folder, switched_off)
+    if entry and not faults:    # a guard already cut at the probe is told once
+        faults = part_faults(environment, folder)
+    faults += after_faults(after, environment, folder)
     # a command already cut at a call is not asked again; none registered for Stop is doctor's to tell
     if stop and not faults and (fault := probe_stop(stop[0], environment, folder)):
         faults.append(fault)

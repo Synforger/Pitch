@@ -27,6 +27,7 @@ from calls.reading_budget import MAX_KEPT_FILES, ReadingBudget, Verdict
 from calls.shell_assignments import steps
 from shell_commands import program_of
 from syntax_trees import parsed, walked_of
+from later import later_pattern
 
 #: A variable of Python's as an assignment of the command line sets it (`PYTHONPATH=src python3`, `export …`, `env …`).
 STARTUP_ASSIGNMENT = re.compile(r"(PYTHON(?:PATH|STARTUP|HOME|USERBASE|WARNINGS|BREAKPOINT))=(.*)", re.S)
@@ -39,7 +40,7 @@ STARTUP_MODULES = ("sitecustomize", "usercustomize")
 #: A word of options before the code: its letters, then one that takes the rest or the next word.
 VALUED_OPTION = re.compile(r"-([bBdEhiIOPqRsStuvVx]*)([cmWX])(.*)", re.S)
 #: An import as a line of code spells it, for code this Python cannot parse.
-IMPORT_LINE = re.compile(r"(?:^|;)[ \t]*(?:from[ \t]+(\.*[\w.]*)[ \t]+import\b|import[ \t]+([\w.]+(?:[ \t]*,[ \t]*[\w.]+)*))",
+IMPORT_LINE = later_pattern(r"(?:^|;)[ \t]*(?:from[ \t]+(\.*[\w.]*)[ \t]+import\b|import[ \t]+([\w.]+(?:[ \t]*,[ \t]*[\w.]+)*))",
                          re.M)
 #: The folder a call stands in as the shell spells it; with `-P` (the group), as it is with its links followed.
 HERE_SPELLED = re.compile(r"\$\{PWD\}|\$PWD\b|\$\(\s*pwd(\s+-P)?\s*\)|`\s*pwd(\s+-P)?\s*`")

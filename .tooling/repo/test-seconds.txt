@@ -2,6 +2,7 @@ tests/_common/places.bats 6.7
 tests/_common/relayed-text.bats 0.7
 tests/_common/shell_commands.bats 10.3
 tests/_common/shell_tree.bats 5.6
+tests/_common/trials.bats 3.0
 tests/agent-hooks/claude-code/after-walk.bats 3.3
 tests/agent-hooks/claude-code/agent-folder-args.bats 26.8
 tests/agent-hooks/claude-code/agent-tooling.bats 36.7
@@ -142,4 +143,5 @@ tests/scripts/record-copies.bats 10.7
 tests/scripts/self-test.bats 130.0
 tests/scripts/tier-archive.bats 8.4
 tests/scripts/tree-parallel.bats 3.0
+tests/scripts/trials.bats 2.0
 tests/scripts/weekly-recheck.bats 15.6

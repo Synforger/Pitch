@@ -103,6 +103,7 @@ from typing import NamedTuple
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "_common"))
 import guard_places  # noqa: E402
+from later import later_pattern  # noqa: E402
 
 ORDERS = guard_places.setting("orders.txt")
 #: Which conversation each tab of the client runs, kept by the client: tab id -> {jsonl_path, confirmed}.
@@ -121,14 +122,14 @@ UNREAD: dict[str, str] = {}
 BLOCK = re.compile(r"^(`{3,})send[ \t]*\n(.*?)^\1[ \t]*$", re.S | re.M)
 KEY = re.compile(r"^([A-Za-z_][A-Za-z0-9_]*):(.*)$")
 # Quoted text and pasted text are what someone else wrote or what is to be sent, not an order.
-QUOTED = re.compile(r"「[^」]*」|『[^』]*』|<pasted_content[^>]*>.*?</pasted_content[^>]*>", re.S)
+QUOTED = later_pattern(r"「[^」]*」|『[^』]*』|<pasted_content[^>]*>.*?</pasted_content[^>]*>", re.S)
 # How pasted text opens: Claude Code records a multi-line paste wrapped in this tag.
 PASTED_OPENING = re.compile(r"^\s*<pasted_content[^>\n]*>\s*")
 PASTED_TAG = re.compile(r"</?pasted_content[^>\n]*>")
 # The line the client ends a message with when the operator wrote it on the screen of a Deck row: the
 # name of the book and the number of the row. A contract with the client, which writes these words.
 ROW_SCREEN_LINE = re.compile(r"\[Deck の行の画面から [^\n]+#[0-9]+\]")
-SENTENCE_END = re.compile(r"[。．！!\n]")
+SENTENCE_END = later_pattern(r"[。．！!\n]")
 # Line breaks `str.splitlines()` splits at that JSON writes as they are, and their escapes.
 LINE_BREAKS_IN_JSON = str.maketrans({c: f"\\u{ord(c):04x}" for c in "\x85\u2028\u2029"})
 # A tool whose last part says it drafts keeps the text in the operator's own account.
