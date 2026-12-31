@@ -395,6 +395,36 @@ one `.claude*` folder for each account) is fine to send anywhere: a session that
 conversation into the records its tier keeps, and the notes of an area copy them. Only the names of the files are read;
 an id with no record there (one a client's document holds) and the text around an id are still compared.
 
+#### A whole file the private side holds
+
+The text comparison never sees an image. So a push is also compared file by file
+(`scanners/corpus/same_files.py`, run by `pre-push` beside the text scan): a file a commit of the
+push adds or changes, one a later commit takes out again included, stops the push when the private
+side holds the same bytes under any name. The refusal names the pushed paths alone, never a path,
+repository or area of the private side.
+
+The private side is every area the destination is outside of, the same the text is compared with
+(`corpus-scan.py --checked`). No table of hashes is kept:
+
+- a git repository in those areas is asked whether it holds the object, whether the file is tracked,
+  staged or only in its history (one `git cat-file --batch-check` a repository);
+- a document the text scan lists is read and compared when it has the size of a pushed file: a PDF
+  or a text file outside any repository, an Office file, a PDF or a database a repository does not
+  track, one that could not be read, and the files of a repository that keeps other bytes in its
+  work tree than in its objects (git-lfs, git-crypt).
+
+What passes all the same: an empty file; a license text, a lockfile and the other names the text
+scan reads as no one's document; a file a public repository under a `published` line has on its
+remote's default branch, or a folder of `background.txt` holds; a text whose every line is in the
+table of public text or taken out by a phrase of `allow.txt`; a private copy in an ignored or
+vendored folder, or in an `_exempt` one. A repository the push is sent from that lies outside the
+areas is not asked, even when a work tree of it was put inside one.
+
+A comparison that cannot be made (git fails or takes over 60 s) refuses the push. A file that is in
+no object store and on no list is not found: an image outside any repository, or one a repository
+does not track, and a tracked file changed and not yet staged. `GUARD_CORPUS_SKIP=1` skips this
+with the text scan.
+
 #### A boundary declared in a tier
 
 Under a platform root, an agent's folder is a tree of tiers, and a tier that is a boundary can
@@ -4306,6 +4336,9 @@ What the guard is for is in *What it watches*; these lie outside it.
 
 ### Not covered — gaps inside the purpose
 
+- A pushed file is compared byte for byte (*A whole file the private side holds*): an image saved
+  again, resized or put inside a zip or an Office file is another file. Nor is an image found that
+  lies outside any repository or that a repository does not track, and a `gh` upload is not compared.
 - What a send carries in another spelling is not read: base64, a copy joined
   with `-` or another sign, an address taken from the environment.
 - `dig`, `ping`, `telnet` and `open` are not read as sends, nor are
@@ -4465,7 +4498,7 @@ scanners/           the judgement the entry points call, one folder per role:
                     parts import), curl_parts (what of a curl is not looked through)
   words/            the word lists: anon-scan, anon-pattern, anon-audit-deep
                     (11-source audit), anon-fix (history scrub), anon-sync-truth
-  corpus/           text copied out of a private document: corpus-scan
+  corpus/           what was copied out of the private side: corpus-scan (text), same_files (whole files)
   destinations/     where a send goes: send-scan (a payload bound for a declared
                     destination, or for another session), dest-known (what a
                     push sends)
