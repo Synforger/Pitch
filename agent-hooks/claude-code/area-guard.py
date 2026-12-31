@@ -3725,6 +3725,12 @@ def _names_read(command: str, cwd: str, depth: int, *, deployed_code: bool, dist
                 folder_orders.extend((root, here, MODE_BELOW) for root in search_runs_on(tool, args, modes))
             beside, commands_run = archive_beside(tool, args)
             written.extend((value, here) for value in [*output_options(tool, args), *downloaded(tool, args), *beside])
+            if tool == "mktemp" and not {"-u", "--dry-run"} & set(args):     # it makes a file or a folder where it says
+                given = next((word[7:] for word in leading if word.startswith("TMPDIR=")), values.get("TMPDIR", ""))
+                written.append((os.path.join(mktemp_parent(args, filled(given)), FRESH_FOLDER_NAME), here))
+            # what a `sed` or `awk` script writes by itself (`w x`, `print > "x"`)
+            written.extend((value, here) for value in (written_words.sed_written(args) if tool in ("sed", "gsed") else
+                           listed_names.awk_written(args) if tool in listed_names.AWKS else []))
             for handed_text in code_options.code_words(tool, args):
                 run(tool, handed_text.text, here)
             for command_line in commands_run:
@@ -4642,6 +4648,8 @@ def kept_by(command: str, cwd: str, transcript: str | None,
     written and as its links lead), and a copy into a config folder that may bring a history of what was typed. A path of the guard's clone counts only when the line writes it
     (clone_writes_by_line), not when only a program of the guard's own does as it runs."""
     written, removed, orders = named_with_folders(command, cwd)
+    # a name under a folder `$(mktemp ...)` makes lies where that folder does: judged there too
+    under_new = named_with_folders(command, cwd, fresh_temporary=not re.search(r"\bTMPDIR\b", command))
     script_paths, script_orders = script_argument_orders(command, cwd, transcript, marks)
     opened: list[FolderOrder] = []
     for order in [*orders, *script_orders]:
@@ -4658,7 +4666,7 @@ def kept_by(command: str, cwd: str, transcript: str | None,
             by_line = clone_writes_by_line(command, cwd, transcript, marks) if by_line is None else by_line
             if order.resolved in by_line:
                 return f"{what[0]} ({order.spelled})", what[1]
-    for path in [*written, *removed, *script_paths]:
+    for path in distinct([*written, *removed, *under_new[0], *under_new[1], *script_paths]):
         if what := kept(path, transcript, marks):
             if what[1].endswith(ADDS_ONLY) and search_call.searches_only(command):
                 continue
@@ -6600,10 +6608,11 @@ def fresh_folder(value: str, *, files_too: bool = False) -> str | None:
     return str(Path(os.path.expanduser(parent)) / FRESH_FOLDER_NAME)
 
 
-def mktemp_parent(words: list[str]) -> str:
+def mktemp_parent(words: list[str], tmpdir: str = "") -> str:
     """The folder `mktemp` makes its file or folder in, given the words after it: the folder of a
     template that holds a `/`; else the one `-p` or `--tmpdir=` names; else `$TMPDIR` with `-t`, a bare
-    `--tmpdir` or no template; else the folder the command stands in (an empty string). Short options
+    `--tmpdir` or no template; else the folder the command stands in (an empty string). `tmpdir` is
+    the TMPDIR the line gives the call, over the environment's. Short options
     may be written together (`-dt`, `-dp <folder>`)."""
     named = template = ""
     in_tmpdir = False
@@ -6630,7 +6639,7 @@ def mktemp_parent(words: list[str]) -> str:
     if named:
         return named
     if in_tmpdir or not template:
-        return os.environ.get("TMPDIR") or "/tmp"
+        return tmpdir or os.environ.get("TMPDIR") or "/tmp"
     return ""
 
 
@@ -6722,7 +6731,8 @@ def send_places(command: str, cwd: str, depth: int = 0, given: tuple[tuple[str, 
     (commit_options), the pushes that force their refs (push_options) as (repository it runs in,
     the URL it sends to, the form that forces it), wherever they stand, and every git call whose folder
     can be read as (the folders it works in: where it runs, `--git-dir`, `GIT_DIR`, `GIT_WORK_TREE`; its
-    subcommand; the words after it; the settings given for the call, `-c k=v` or `--config-env`), for what
+    subcommand; the words after it; the settings given for the call, `-c k=v`, `--config-env` or a moved
+    variable of config_home.NAMES), for what
     it does to a repository (clone_git_refusal), and what of its git reaches past the repositories the
     command makes in new folders (new_repositories)). A commit
     stays local, so its arguments are empty. So are those of a push from a new folder when the command
@@ -6955,7 +6965,8 @@ def send_places(command: str, cwd: str, depth: int = 0, given: tuple[tuple[str, 
             unread.extend(unreadable)
             skipping.extend(skips)
             forcing.extend([] if lost else forces)
-            git_calls.extend([] if lost else calls_of_git)
+            git_calls.extend([] if lost else [(places, sub, rest, (*settings, *sorted(under)))
+                                              for places, sub, rest, settings in calls_of_git])
             for places, sub, _, _ in calls_of_git:
                 if sub in ("commit", "push"):
                     held_as_moved(under, places[:1])
@@ -7036,7 +7047,7 @@ def send_places(command: str, cwd: str, depth: int = 0, given: tuple[tuple[str, 
                         git_dirs.append(real(given_to, str(here)))
                         place = unknown(given_to, place)
             if sub and not place:
-                git_calls.append(((repo, *git_dirs), sub, tuple(rest), tuple(settings)))
+                git_calls.append(((repo, *git_dirs), sub, tuple(rest), (*settings, *sorted(under))))
                 new.add_call((repo, *git_dirs), settings, sub, rest)
             elif sub:
                 new.add_outside(f"git {sub} in a folder only known as it runs ({place})")
