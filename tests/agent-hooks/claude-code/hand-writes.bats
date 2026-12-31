@@ -444,6 +444,15 @@ shared_name() {
     each passed s1 "d=${B}; d=${SCRATCH}; echo x > \$d/memo.md"
 }
 
+@test "hand writes: ... and of many values a name may hold, the folder of another boundary is not let go" {
+    mode tell
+    reads s1 "${A}/memo.md"
+    local n many=""
+    for n in $(seq 1 20); do many+="[ -n \"\$z\" ] && d=w${n}; "; done
+    each passed s1 "d=${SCRATCH}; ${many}[ -n \"\$z\" ] && d=${SCRATCH}/y; echo x > \$d/memo.md"
+    each denied s1 "d=${SCRATCH}; ${many}[ -n \"\$z\" ] && d=${B}; [ -n \"\$z\" ] && d=${SCRATCH}/y; echo x > \$d/memo.md"
+}
+
 @test "hand writes: ... and lets code write its work folder, and a file the session itself left" {
     reads_all
     printf 'old\n' > "${DESK}/old.txt"

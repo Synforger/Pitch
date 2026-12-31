@@ -3339,6 +3339,7 @@ def _names_read(command: str, cwd: str, depth: int, *, deployed_code: bool, dist
     link_names: list[tuple[str, str]] = []     # (the name as written, the folder it is read from) of what a link leads to
     unread_names: list[tuple[str, str]] = []   # (the name as written, the folder it is read from) of Reached.may_take
     kept_places: list[list[Path]] = []  # kept_roots, read once and only when a value has a literal head
+    weigh = functools.cache(lambda value: held_weight(value, kept_places))
     handed: set[tuple[str, str, str, bool]] = set()
 
     reads_tmpdir = only_reads_tmpdir(command)
@@ -3489,7 +3490,7 @@ def _names_read(command: str, cwd: str, depth: int, *, deployed_code: bool, dist
                         held.settle(name)
                     continue
                 others = held.other_fillings(value, filled)
-                held.writing(at, name, own=own, maybe=True)     # one that may not run leaves what was held too
+                held.writing(at, name, own=own, maybe=True, weigh=weigh)     # one that may not run leaves the rest
                 value = filled(value)
                 untold = False
                 if fresh_temporary and (fresh := fresh_folder(value, files_too=True)) is not None:
@@ -6403,6 +6404,26 @@ def holds_kept_place(folder: str, cache: list[list[Path]]) -> bool:
     roots = cache[0]
     return any(lies_below(place, roots) for place in (where, *linked_from(where))) \
         or any(lies_in(place, roots) for place in linked_from(where))
+
+
+def held_weight(value: str, cache: list[list[Path]]) -> tuple[tuple[str, str | None], bool]:
+    """What HeldValues.writing weighs a value a name held by (calls.shell_assignments.Weigh). Paths written in full
+    that go the same way as far as anything is there stand for one another: a write below either meets the same
+    boundary and repository. One in or over a boundary or a place the guard keeps (kept_roots, kept) is never let
+    go. A word that is no such path (an option, a relative name, words) stands for itself. A broken areas.txt holds
+    every path. `cache` holds kept_roots once read."""
+    if not value.startswith("/") or re.search(r"[\s$`]", value):
+        return (value, None), False
+    path = real(value)
+    there = next((str(each) for each in (path, *path.parents) if os.path.lexists(each)), os.sep)
+    try:
+        if not cache:
+            cache.append(kept_roots())
+    except AreasBroken:
+        return (value, None), True
+    held = kept(path, None)
+    what = held[0] if held else None
+    return (there, what), held is not None or lies_in(path, cache[0]) or lies_below(path, cache[0])
 
 
 def linked_from(folder: Path) -> list[Path]:

@@ -951,6 +951,23 @@ every_denied() {
     done
 }
 
+# Of many values a name held, those that go the same way stand for one, and the rest are held up to a number: the
+# folder of the clone is past both and stays held.
+@test "guard clone: ... and of many values a name held, the folder of the clone is not let go" {
+    local n many="" folder
+    for n in $(seq 1 20); do many+="[ -n \"\$z\" ] && d=w${n}\n[ -n \"\$z\" ] && d=/tmp/p${n}\n"; done
+    for folder in "${G}" "${H}/pub"; do
+        printf "d=/tmp/elsewhere\n${many}[ -n \"\$z\" ] && d=%s\n[ -n \"\$z\" ] && d=/tmp/other\nrm \"\$d/README.md\"\n" \
+            "${folder}" > "${H}/s.sh"
+        bash_in "${OTHER}" "bash ${H}/s.sh"
+        if [ "${folder}" = "${G}" ]; then
+            refused_as_clone || { echo "passed: ${folder}: ${output}"; return 1; }
+        else
+            passed || { echo "refused: ${folder}: ${output}"; return 1; }
+        fi
+    done
+}
+
 @test "guard clone: ... and the folder of a conversation's record it held before" {
     mkdir -p "${H}/.claude/projects/p"
     printf '{}\n' > "${H}/.claude/projects/p/s.jsonl"
