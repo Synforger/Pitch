@@ -1004,6 +1004,27 @@ in_temporary() {
     [ "$(wc -l < "${H}/asked")" -lt 10 ] || { echo "asked $(wc -l < "${H}/asked") times"; false; }
 }
 
+@test "hand-after: the home folder's links are followed once for all the files a walk meets, not once a file" {
+    mkdir -p "${OUT}/many"
+    (cd "${OUT}/many" && touch {1..200})
+    run python3 - "${GUARD_ROOT}/agent-hooks/claude-code" "${OUT}/many" <<'PY'
+import sys
+import time
+from pathlib import Path
+
+sys.path.insert(0, sys.argv[1])
+import hand_after
+
+followed, resolved = [], hand_after.resolved
+hand_after.resolved = lambda path: (followed.append(path), resolved(path))[1]
+look = hand_after._Look({}, "s1")
+look.since = 0.0
+look._walk(Path(sys.argv[2]), deep=True, deadline=time.monotonic() + 15, after=None)
+print(len(look.found), len(followed) <= 1)
+PY
+    [ "${output}" = "200 True" ] || { echo "${output}"; return 1; }
+}
+
 @test "hand-after: the top folders of the machine, named all at once, take no time from a place of the call and are told as one" {
     local tops
     tops="$(top_places)"
