@@ -567,6 +567,17 @@ code_file() {
     runs_free s1 "python3 plain.py"
 }
 
+@test "nested-claude: python that runs a command in a folder a variable of the environment names is read" {
+    local root='root = Path(os.environ["TOOLS_ROOT"]) / "tools/app"'
+    code_file status.py 'import os, subprocess' 'from pathlib import Path' "${root}" \
+        'subprocess.run(["git", "status", "--short"], cwd=root)' \
+        'subprocess.run(["git", "log", "-1"], cwd=str(root) + "/it'"'"'s here")'
+    runs_free s1 "python3 status.py"
+    code_file starts.py 'import os, subprocess' 'from pathlib import Path' "${root}" \
+        'subprocess.run(["claude"] + ["-p", "hi"], cwd=root)'
+    starts_refused s1 "python3 starts.py"
+}
+
 @test "nested-claude: a session in a heredoc that reaches a shell through a group, a tee or with a substitution is refused" {
     starts_refused s1 $'(cat <<\'E\') | bash\nclaude -p hi\nE' $'{ cat <<\'E\'; } | bash\nclaude -p hi\nE' \
         $'cat <<\'E\' | tee x | bash\nclaude -p hi\nE' $'cat <<E | bash\nclaude -p hi\necho $(date)\nE'

@@ -8853,7 +8853,7 @@ def session_command_lines(program: str, code: str) -> list[str]:
     for run in code_git.python_runs(code, None):
         line = run.line
         if run.folder and code_git.UNTOLD not in run.folder:
-            line = f"cd {shlex.quote(os.path.expanduser(run.folder))} && {line}"
+            line = f"cd {code_git.quoted(os.path.expanduser(run.folder))} && {line}"
         if line not in lines:
             lines = [*lines, line]
     return lines
