@@ -225,14 +225,22 @@ key_scan_stand_in() {
     cp -R "${GUARD_ROOT}/agent-hooks" "${GUARD_ROOT}/git-hooks" "${GUARD_ROOT}/_common" "${GUARD_ROOT}/scanners" \
         "${BATS_TEST_TMPDIR}/guard/"
     mkdir -p "${BATS_TEST_TMPDIR}/guard/scanners/secrets"
-    # a stand-in for the key scan: its contract is `<file>:<line>: <kind>`, exit 1 on a hit
+    # a stand-in for the key scan: its contract is `<file>:<line>: <kind>`, exit 1 on a hit, and for `--report-fd`
+    # `<number of the file> h|- <lines>|-` a line, then `end`
     cat > "${BATS_TEST_TMPDIR}/guard/scanners/secrets/secret-scan.py" <<'PY'
+import os
 import sys
 
-hits = [f"{name}:{number}: api key" for name in sys.argv[1:]
-        for number, line in enumerate(open(name, errors="replace"), 1) if "FAKE" + "KEY" in line]
-print("\n".join(hits))
-sys.exit(1 if hits else 0)
+files, report = sys.argv[1:], None
+if files[:1] == ["--report-fd"]:
+    report, files = int(files[1]), files[2:]
+at = [[number for number, line in enumerate(open(name, errors="replace"), 1) if "FAKE" + "KEY" in line]
+      for name in files]
+print("\n".join(f"{name}:{number}: api key" for name, numbers in zip(files, at) for number in numbers))
+if report is not None:
+    answers = [f"{n} {'h' if numbers else '-'} {','.join(map(str, numbers)) or '-'}\n" for n, numbers in enumerate(at)]
+    os.write(report, "".join([*answers, "end\n"]).encode())
+sys.exit(1 if any(at) else 0)
 PY
     AFTER="${BATS_TEST_TMPDIR}/guard/agent-hooks/claude-code/handed.py"
 }
