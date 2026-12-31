@@ -178,6 +178,29 @@ pty.spawn(["git", "push", "--no-verify"])'; do
     done
 }
 
+@test "area-guard: a guard key written in a command line handed to a shell is refused, as one typed is" {
+    local set="git config core.hooksPath /dev/null" command
+    for command in "bash -c '${set}'" "sh -c '${set}'" "zsh -c '${set}'" "eval '${set}'" "sudo sh -ec '${set}'" \
+                   "bash -c \"bash -c '${set}'\"" "bash -c 'x=\$(${set})'" "trap '${set}' EXIT" \
+                   "find . -exec sh -c '${set}' \\;" "ssh host '${set}'" $'bash <<\'EOF\'\n'"bash -c '${set}'"$'\nEOF' \
+                   "bash -c 'git config --global guard.scope exempt'" "eval 'git config guard.exemptPrefix ~/x'"; do
+        bash_in "${PERSONAL}" "${command}"
+        denied "a git config that switches the hooks off" || { echo "not refused: ${command}: ${output}"; return 1; }
+    done
+    bash_in "${PERSONAL}" "bash -c 'git config guard.localHooks true'"
+    denied "a git config that widens the trust"
+}
+
+@test "area-guard: a guard key only read, or only named in a text nothing runs, passes inside a shell too" {
+    local set="git config core.hooksPath /dev/null" command
+    for command in "bash -c 'git config --get core.hooksPath'" "eval 'git config core.hooksPath'" \
+                   "bash -c 'git config --unset core.hooksPath'" "echo '${set}'" "bash -c \"echo '${set}'\"" \
+                   "git commit -m \"bash -c '${set}'\"" $'cat > notes.md <<\'EOF\'\n'"bash -c '${set}'"$'\nEOF'; do
+        bash_in "${PERSONAL}" "${command}"
+        passed || { echo "refused: ${command}: ${output}"; return 1; }
+    done
+}
+
 @test "area-guard: taking a repository's own hooksPath away passes, and the machine's hooks cover it again" {
     for command in "git config --unset core.hooksPath" "git config --local --unset core.hooksPath" \
                    "git config --unset-all core.hooksPath" "git config unset core.hooksPath" \
@@ -751,6 +774,27 @@ SCRIPT
              "rm ${H}/destinations.copy" "echo destinations.txt orders.txt areas.txt"; do
         bash_in "${H}" "${c}"
         passed || { echo "refused: ${c}"; return 1; }
+    done
+}
+
+# look_script <line of the loop> — a command that writes a .py by a heredoc and runs it: it walks the settings' folder
+# with rglob, does the line for each file and prints how many it saw.
+look_script() {
+    printf '%s\n' "cat > ${PERSONAL}/look.py <<'PY'" 'from pathlib import Path' "root = Path('${GUARD_CONFIG_DIR}')" \
+        'found = [path for path in root.rglob("*") if path.is_file()]' 'for path in found:' "    $1" \
+        'print(len(found), "files under", root)' 'PY' "python3 ${PERSONAL}/look.py"
+}
+
+@test "area-guard: python written to a file that only walks the settings and prints what it saw runs; one that writes there is held" {
+    session_files
+    local line
+    for line in 'print(path)' 'print(path.relative_to(root), path.stat().st_size)' 'print(f"{path}: {len(path.read_text())}")'; do
+        bash_in "${H}" "$(look_script "${line}")"
+        passed || { echo "refused: ${line}: ${output}"; return 1; }
+    done
+    for line in 'path.write_text("x")' 'path.unlink()' 'open(path, "a").write("x")' '(root / "orders.txt").write_text(path.name)'; do
+        bash_in "${H}" "$(look_script "${line}")"
+        denied || { echo "passed: ${line}: ${output}"; return 1; }
     done
 }
 

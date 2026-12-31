@@ -718,13 +718,15 @@ print(json.dumps(module.question_environment(), sort_keys=True))"
     [ "$status" -eq 1 ]
 }
 
-@test "pre-push: the remotes of the boundary are asked once per ref of a rewrite, and by another push only when refused" {
+@test "pre-push: the remotes of the boundary are asked once per ref, by a rewrite and by a push that only goes further" {
     hook="${GUARD_ROOT}/git-hooks/pre-push"
-    # `kin` (the question) is put in three places: the at-once pass and the ref-by-ref pass, each inside the
-    # branch that starts with the rewrite test, and once more for a ref a check refused that only goes further
-    [ "$(grep -cF 'load_kin "${revspec}"' "${hook}")" -eq 3 ]
-    [ "$(grep -B4 -F 'load_kin "${revspec}"' "${hook}" | grep -cF '"${change}" = rewritten')" -eq 2 ]
-    grep -qF 'if [ "${status}" -ne 0 ] && [ "${change}" = follows ] && load_kin "${revspec}"; then' "${hook}"
+    # `kin` (the question) is put in five places: in the at-once pass and in the ref-by-ref pass inside the branch of
+    # a rewrite and, ahead of the checks, inside the branch of a push dest-known.py says has a remote `beside`; and
+    # once more for a ref a check refused that was not asked about yet
+    [ "$(grep -cF 'load_kin "${revspec}"' "${hook}")" -eq 5 ]
+    [ "$(grep -A4 -F 'if [ "${change}" = rewritten ]; then' "${hook}" | grep -cF 'load_kin "${revspec}"')" -eq 2 ]
+    [ "$(grep -cF 'elif [ "${beside}" = beside ] && load_kin "${revspec}"; then' "${hook}")" -eq 2 ]
+    grep -qF 'if [ "${status}" -ne 0 ] && [ "${change}" = follows ] && [ -z "${kin_env}" ] && load_kin "${revspec}"; then' "${hook}"
     run grep -nF 'dest_tool}" kin ' "${hook}"
     [ "$status" -eq 0 ]
     [ "$(printf '%s\n' "${output}" | wc -l)" -eq 1 ]

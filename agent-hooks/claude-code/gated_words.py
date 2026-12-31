@@ -39,6 +39,7 @@ from destination_words import known_values
 from programs import registry
 from shell_commands import (ASSIGNMENT, LEADS, NESTED, PIPES, RUNTIME, VARIABLE, Word, _commands, _tokens, expands,
                             filled_parts, globs, program_of, simple_commands)
+from later import later_pattern
 
 GATED = frozenset({"ssh", "scp", "rsync"})
 SCRIPT_SHELL = "bash"
@@ -56,7 +57,7 @@ MARKS_FROM = 100
 INPUT_UNREAD = "--input-unread"
 _NAMES = "|".join(sorted(GATED))
 #: What takes a function of a gated program's name away, or puts another in its place.
-UNDOES_FUNCTIONS = re.compile(rf"\b(?:unset|alias|function|declare|typeset|enable)\b[^\n;&|]*(?:\b(?:{_NAMES})\b|[$`])"
+UNDOES_FUNCTIONS = later_pattern(rf"\b(?:unset|alias|function|declare|typeset|enable)\b[^\n;&|]*(?:\b(?:{_NAMES})\b|[$`])"
                               rf"|(?<![\w./-])(?:{_NAMES})\s*\(\s*\)|\bset\s+-o\s+posix\b")
 #: The programs that start the word after their own as this user, on this machine.
 STARTS_HERE = frozenset({"caffeinate", "command", "env", "exec", "find", "gtimeout", "nice", "nohup", "stdbuf", "time",
@@ -106,7 +107,7 @@ zsh_scheduled_events
 """.split())
 #: What sets a variable in the grammar, with no word of the shell's own where a program stands: arithmetic, a default
 #: that assigns, a redirection that names its descriptor (`{S}>x`), and the headers no command is read from.
-SETS_BY_GRAMMAR = re.compile(r"\(\(|\$\[|\$\{[A-Za-z_]\w*(?:\[[^\]]*\])?:?="
+SETS_BY_GRAMMAR = later_pattern(r"\(\(|\$\[|\$\{[A-Za-z_]\w*(?:\[[^\]]*\])?:?="
                              r"|(?<!\$)\{[A-Za-z_]\w*\}[<>]"
                              r"|(?:^|[;&|\n(){}]|\b(?:then|do|else)\b)\s*(?:function|select|coproc)\b")
 #: `$HOME`, the one variable a value the line sets may be built from and still be what the line reads.

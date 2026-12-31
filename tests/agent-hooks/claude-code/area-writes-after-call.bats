@@ -81,6 +81,30 @@ setup() { after_call_setup; }
     passed
 }
 
+@test "after-call: the .git file of a worktree is not held to the area's list, and one git does not name back is" {
+    local main="${H}/${SENTINEL}/main"
+    printf 'import sys\nfrom pathlib import Path\n\nPath(sys.argv[1]).write_text(Path(sys.argv[2]).read_text())\n' \
+        > "${TOOL}/put.py"
+    git init -q "${main}"
+    git -C "${main}" -c user.name=t -c user.email=t@example.invalid commit -q --allow-empty -m base
+    git -C "${main}" worktree add -q --detach "${H}/org/team/wt"
+    cp "${H}/org/team/wt/.git" "${TOOL}/pointer.txt"
+    grep -q "^gitdir: .*${SENTINEL}" "${TOOL}/pointer.txt"
+    printf 'gitdir: /x/%s\n' "${SENTINEL}" > "${TOOL}/hand.txt"
+    command="python3 put.py ${H}/org/team/wt/.git pointer.txt"
+    before "${command}"
+    passed
+    ran "${command}"
+    after
+    passed
+    command="python3 put.py ${H}/org/team/wt/.git hand.txt"
+    before "${command}" toolu_2
+    ran "${command}"
+    after toolu_2
+    reported
+    [[ "${output}" == *"${H}/org/team/wt/.git"* ]]
+}
+
 @test "after-call: a file written outside every area is not looked at" {
     command="python3 build.py ${H}/out/settings.txt notes-dirty.txt"
     before "${command}"

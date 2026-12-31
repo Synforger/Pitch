@@ -66,6 +66,45 @@ unheld() { bash_in "${PERSONAL}" "$1" "${2:-s1}"; passed || { echo "refused: $1:
     held 'git -C "$(cat list)" commit -m a; echo $(date) x'
 }
 
+# A `"` inside the substitution of a quoted string opens a string of its own; it does not close the one around it.
+@test "substitution: a command keeps the words that follow a quoted substitution with quotes inside" {
+    held 'git commit -m "$(echo "a; b")" --no-verify'
+    held 'git commit -m "$(echo "a | b")" -n'
+    held 'git -C "$(printf "%s" "a&b")" push --no-verify'
+    held 'X="$(echo "a; b")" git push --no-verify'
+}
+
+@test "substitution: what runs inside a quoted substitution is still seen past quotes inside it" {
+    held 'echo "$(echo "a; b"; git push --no-verify)"'
+    held 'echo "$(echo "$(echo "a|b"; git commit -n -m x)")"'
+    held 'echo "a $(echo "b") c"; git push --no-verify'
+    held 'echo "`echo "a; b"; git push --no-verify`"'
+    held 'echo "$(bash -c "git push --no-verify")"'
+}
+
+@test "substitution: code a program is handed in double quotes inside a quoted substitution is read as before" {
+    local form n=0
+    for form in "python3 -c \"print(open('FILE').read())\"" "node -e \"console.log(require('fs').readFileSync('FILE','utf8'))\""; do
+        n=$((n + 1))
+        unheld "X=\"\$(${form/FILE/${CASE}/received/memo.md})\"; ls" "c$n"
+        [ "$(jq -c .areas "${AREA_GUARD_STATE}/c$n.json")" = '["client"]' ] || { echo "no mark: ${form}"; return 1; }
+    done
+    for form in "bash -c" "eval" "env A=1 sh -c"; do
+        held "X=\"\$(${form} \"true; git config --global core.hooksPath /dev/null\")\""
+    done
+}
+
+@test "substitution: a read inside a quoted substitution marks the session, and a send after one is seen, past quotes inside it" {
+    local form n=0
+    for form in 'X="$(echo "a|b"; cat FILE)"; ls' 'X="$(cat FILE "q;r")"; ls' 'Y=$(echo "$(echo "a;b"; cat FILE)"); ls'; do
+        n=$((n + 1))
+        unheld "${form/FILE/${CASE}/received/memo.md}" "r$n"
+        [ "$(jq -c .areas "${AREA_GUARD_STATE}/r$n.json")" = '["client"]' ] || { echo "no mark: ${form}"; return 1; }
+    done
+    record_of s2 client
+    held 'X="$(echo "a;b")" git push origin main' s2
+}
+
 @test "substitution: the line as written stands at the head of what is read, so no reading of it is lost" {
     run python3 - "${GUARD_ROOT}" <<'PY'
 import sys
@@ -77,6 +116,12 @@ for line in ("git -C $(pwd) push", "diff <(sed -n 1p a) b && echo x", "case $(un
 for line in ("ls", "echo \"$(date) x\"", "V=$(date)", "V=$(date) && ls", "echo '$(date) x'", "echo ${HOME}/x y",
              "echo \\$(date) x", "echo $(unclosed x"):
     assert held(line) == line, (line, held(line))
+# quotes inside a quoted substitution: the readings of before, and the one with those quotes escaped after them
+nested = 'git -C $(pwd) commit -m "$(echo "a;b")" -n'
+quoted = "git -C '$(pwd)' commit -m "
+assert held(nested) == nested + " ; ( " + quoted + '"$(echo "a;b")" -n ) ; ( ' + quoted + '"$(echo \\"a;b\\")" -n )', held(nested)
+assert held('X="$(echo "a;b")"') == 'X="$(echo "a;b")" ; ( X="$(echo \\"a;b\\")" )', held('X="$(echo "a;b")"')
+assert held('X="$(echo "it\'s")" ls') == 'X="$(echo "it\'s")" ls'      # shlex finds no end: nothing can follow it
 PY
     [ "${status}" -eq 0 ] || { echo "${output}"; return 1; }
 }
@@ -111,5 +156,27 @@ PY
         'tail -n $(echo 9) ./notes.md | bash'; do
         held "${call}"
         [[ "${output}" != *"${hint}"* ]] || { echo "hinted: ${call}"; return 1; }
+    done
+}
+
+# A word the shell fills with nothing leaves the word after it as the command, as `$(true)` does.
+@test "substitution: a git behind a word that may be filled with nothing is read as the git call" {
+    local call
+    for call in '`true` git commit --no-verify -m x' '`: a b` git commit -n -m x' '$EMPTY git commit --no-verify -m x' \
+        '${EMPTY} git push --no-verify' 'EMPTY=; $EMPTY git commit --no-verify -m x' \
+        'A= B=; $A $B git push --no-verify' 'true && $EMPTY git -c core.hooksPath=/dev/null commit -m x'; do
+        held "${call}"
+    done
+    record_of s2 client
+    held '`true` git push origin main' s2
+    held '$EMPTY git push origin main' s2
+}
+
+# Only a git is read past such a word: a `cd` behind one is no move of the line, and a word the line sets is its program.
+@test "substitution: a word the line sets, or one in front of another command, is read as before" {
+    local call
+    for call in 'E=echo; $E git commit --no-verify' '`true` ls' '$EMPTY git status' 'echo `true` git commit --no-verify' \
+        '$EMPTY cd /nowhere; git status' '`true` git commit -m x'; do
+        unheld "${call}"
     done
 }

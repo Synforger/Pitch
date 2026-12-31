@@ -22,13 +22,15 @@ nothing.
 
 from __future__ import annotations
 
-import argparse
 import sys
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Callable
+from typing import TYPE_CHECKING, Callable
 
 from children import registry, rules
+
+if TYPE_CHECKING:
+    import argparse
 
 COMMANDS = {"child", "marks"}
 
@@ -47,6 +49,7 @@ class Guard:
 
 
 def _parser() -> argparse.ArgumentParser:
+    import argparse   # the entry guard loads this file on every call, and few calls run a command of it
     parser = argparse.ArgumentParser(prog="area-guard.py")
     top = parser.add_subparsers(dest="command", required=True)
     child = top.add_parser("child").add_subparsers(dest="action", required=True)

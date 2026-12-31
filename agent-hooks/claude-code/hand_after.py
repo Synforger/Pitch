@@ -3,7 +3,9 @@ writes run (`hand-writes.txt` says `tell`; with `stop`, or no file, this does no
 looks as before).
 
 area-guard.py calls `expect` before a call with the places it lets the call write; handed.py calls
-`reasons` after every call. The look does not rest on the reading of the command: besides those places
+`note` as every call returns, which keeps what cannot be told later and looks at nothing, and `look` with what it
+kept, mostly from a worker apart from the tab (after_worker.py). A look made later leaves to other looks a file
+changed after its call that no call of this session changed or made. The look does not rest on the reading of the command: besides those places
 it reads the repository the command stands in (and one it `cd`s to) and the session's work folder. A call
 that may go on after it returns (run in the background, `&`, `nohup`, `setsid`, a watch) leaves its places with
 the session, and every later look reads them too.
@@ -15,13 +17,15 @@ Each changed file is held to four things:
   Such a file is listed (left_outside.py), words of an area in it or not. The session's own work folder,
   the agents' folders and the settings are never listed.
 - names: the word lists of the areas that hold the file; in a repository outside every area, the list
-  that repository is committed with.
+  that repository is committed with. Not the `.git` file of a worktree (area_after.is_worktree_pointer).
 - copies: text of the documents of other areas (send-scan.py `judge_handed`), where the session has
   read something that comparison would count.
 - secret: key values (scanners/secrets/secret-scan.py), but not where keys are kept by rule, nor in a browser's
   own profile (browser_profiles.py).
 
-A file git has already at a remote (clean and pushed) is not this session's writing and is left out.
+A file git has already at a remote (clean and pushed) is not this session's writing and is left out, and so is a
+file of another user that this one may not write, in a folder it may not write either (a log of the system): no
+call of the session put it there.
 Of a file the guard did not hand over by its own path (one below a folder it handed over is none), whose it is goes by when it changed and where the
 calls then running were: only in another session's call at that place, it is theirs and left out; in one of
 theirs there and in one of this session's, it cannot be told, so it is told with a word that says so and not
@@ -44,18 +48,22 @@ from __future__ import annotations
 
 import contextlib
 import fnmatch
+import functools
+import heapq
 import importlib.util
 import json
+import math
 import os
 import re
 import sys
 import time
 import zlib
-from collections.abc import Callable, Iterable, Iterator
+from collections.abc import Callable, Iterable, Iterator, Sequence
 from pathlib import Path
 from types import ModuleType
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "_common"))
+import after_found  # noqa: E402
 import area_after  # noqa: E402
 import area_marks  # noqa: E402
 import browser_profiles  # noqa: E402
@@ -65,7 +73,7 @@ import guard_places  # noqa: E402
 import hand_writes  # noqa: E402
 import left_outside  # noqa: E402
 import monitor_calls  # noqa: E402
-from path_forms import holds, resolved  # noqa: E402
+from path_forms import compared_names, holds, holds_below, resolved  # noqa: E402
 
 HERE = Path(__file__).resolve().parent
 SEND_SCAN = HERE.parents[1] / "scanners/destinations/send-scan.py"
@@ -104,18 +112,21 @@ KEPT_HEAD = ("hand-after: files changed during this call that may not stay as th
 LISTED_FOOT = ("\nA file told as `[place]` is listed as left outside: it is not committed, handed on or read by "
                "another session until it is removed or moved, or is back to what git holds; where none of these "
                "fits, the guard's own tab takes it off the list (`left_outside.py --clear <path>`).")
-# Tools that write no file: nothing is looked at for them unless the guard named a place. What a command
-# left running wrote is seen by the next call that is looked at.
-NO_WRITE_TOOLS = frozenset({"Read", "Grep", "Glob", "AskUserQuestion", "TodoWrite", "ToolSearch", "Skill"})
 SKIPPED_FOLDERS = frozenset({".git", "__pycache__"})
 # A command that leaves something running after it returns: a `&` that is no part of `&&` or of a redirection,
 # `nohup`, `setsid`. A `&` in a quoted word may match, which only adds places to read.
 LEFT_RUNNING = re.compile(r"""(?<![&>|<\\])&(?=\s|$|[;)}"'])|(?:^|[;&|\n(])\s*(?:nohup|setsid)\s""")
+# A path a command writes from the root, and how many of a command are looked at.
+WHOLE_PATH = re.compile(r"""(?<![\w.~/}*-])/[^\s'"`$;|&<>(){}*?\\]+""")
+NAMED_KEPT = 64
+# Which folders a walk reads first: those the command names, then the others.
+NAMED, OTHERS = 0, 1
 # How many places of such calls a session keeps, the newest.
 RUNNING_ON_KEPT = 64
 CHANGE_OF_FOLDER = re.compile(r"""(?:(?:^|[;&|\n(])\s*(?:cd|pushd)|\bgit\s+-C)\s+("[^"]*"|'[^']*'|[^\s;&|)<>]+)""")
-# A line of judge_handed's refusal, for the files it is given under the names `#<number>`.
-HANDED_LINE = re.compile(r"not sent to #(\d+): it carries (.*), on line ([\d, ]+)(?: and \d+ more)?$")
+# A line of judge_handed's refusal, for the files it is given under the names `#<number>`. The last one may end with
+# where the file belongs (send-scan.py `wrong_place_hint`).
+HANDED_LINE = re.compile(r"not sent to #(\d+): it carries (.*), on line ([\d, ]+)(?: and \d+ more)?(?: -- .*)?$")
 SHOWN_LINES = 5
 KINDS = ("place", "names", "copies", "secret")
 
@@ -135,7 +146,6 @@ def expect(session: str, tool_use_id: str | None, places: Iterable[tuple[str | o
         return
     record = _expected_file(session, tool_use_id)
     record.parent.mkdir(parents=True, exist_ok=True)
-    area_marks.remove_stale(record.parent)
     # where the call stands, for the looks of other sessions while it runs; what it `cd`s to is not told here
     stands = [*filter(None, [os.environ.get(call_records.WORK_FOLDER)])]
     with contextlib.suppress(OSError):
@@ -143,18 +153,44 @@ def expect(session: str, tool_use_id: str | None, places: Iterable[tuple[str | o
     places = [[None if path is None else os.fspath(path), bool(deep)] for path, deep in places]
     # what the call did not make
     standing, unlisted = _standing(session, cwd, command, places)
-    record.write_text(json.dumps({"session": session, "places": places, "marks": sorted(marks), "stands": stands,
-                                  "there": standing, "unlisted": unlisted}))
+    # two lines: a look reads the first of every running call's record, and the second, which may be long, of its own
+    record.write_text(json.dumps({"session": session, "places": places, "marks": sorted(marks), "stands": stands})
+                      + "\n" + json.dumps({"there": standing, "unlisted": unlisted}))
 
 
-def reasons(event: dict, session: str) -> tuple[list[str], list[str]]:
-    """(what the agent has to act on, notes) about what this call left on the machine: a paragraph for the
-    files to remove and one for the files to put back, and one note."""
+def note(event: dict, session: str, *, ended: float | None = None) -> dict | None:
+    """What a look at this call needs that is only there as it returns, kept as words and numbers: the places,
+    what stood there before, when the call ran (it had ended by `ended`, now when None). None where no look is
+    called for. Nothing is walked or judged."""
+    return _Look(event, session).note(time.time() if ended is None else ended)
+
+
+def look(noted: dict, event: dict, session: str, marks: Iterable[str],
+         *, deadline: float = math.inf) -> tuple[list[str], list[str], int]:
+    """(what the agent has to act on, notes, how many files were put off) about what a call left on the machine: a
+    paragraph for the files to remove and one for the files to put back, and one note. `noted` is what `note` kept
+    of the call, `marks` what the session had read as it returned. Files not reached by `deadline` (of
+    time.monotonic) are put off to the session's next look, and counted."""
     try:
-        return _Look(event, session).run()
+        return _Look(event, session, deadline=deadline).look(noted, set(marks))
     except Exception as error:  # noqa: BLE001 -- a look that fails says so and leaves the hook's other checks to run
-        return [f"hand-after: the files this call changed could not be looked at ({type(error).__name__}: {error}), "
-                f"so they are not known to be clean"], []
+        after_found.forget()
+        return [failed(error)], [], 0
+
+
+def failed(error: Exception) -> str:
+    return (f"hand-after: the files this call changed could not be looked at ({type(error).__name__}: {error}), "
+            f"so they are not known to be clean")
+
+
+#: area-guard.py as loaded ahead of the looks (`preload`), by a process that makes many.
+_loaded: ModuleType | None = None
+
+
+def preload() -> None:
+    """Load what every look takes of area-guard.py, for the processes forked from this one."""
+    global _loaded
+    _loaded = _guard()
 
 
 def _expected_file(session: str, call: str | None) -> Path:
@@ -163,6 +199,8 @@ def _expected_file(session: str, call: str | None) -> Path:
 
 def _guard() -> ModuleType:
     """area-guard.py, for its judgement of where a session may write and its reading of the areas."""
+    if _loaded is not None:
+        return _loaded
     spec = importlib.util.spec_from_file_location("area_guard", HERE / "area-guard.py")
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
@@ -190,11 +228,37 @@ def _broad_folders(cwd: str | None, command: object) -> list[tuple[Path, bool]]:
     return list(kept.items())
 
 
+def _is_too_wide(folder: Path) -> bool:
+    """Whether a folder that is no repository holds the things of everyone rather than of one work, so that only the
+    files right in it are read: home and what is above it, the root of the platform, and a folder of one job right
+    below that root (`agents`, `tools`, `state`), where every session and every service writes at any moment."""
+    if holds(folder, Path.home()):
+        return True
+    if (named := guard_places.platform_root()) is None:
+        return False
+    root = resolved(named)
+    return holds(folder, root) or folder.parent == root
+
+
 def _tops() -> set[Path]:
     """The real paths of the root of the machine and of the folders right below it: `/tmp` of macOS is `/private/tmp`,
     and `/lib` of a Linux may be `/usr/lib`."""
     root = Path("/")
     return {root, *(resolved(folder) for folder in root.iterdir())}
+
+
+def _all_over(folders: set[Path]) -> set[Path]:
+    """The top folders of the machine among `folders` where there is more than one: what a text `/*` in the code a
+    call runs comes to, and no one place of the call."""
+    tops = folders & _tops() if len(folders) > 1 else set()
+    return tops if len(tops) > 1 else set()
+
+
+def _no_call_wrote(path: Path, stat: os.stat_result) -> bool:
+    """Whether no call of the session can have put the file there: it is another user's, and this one may write
+    neither it nor the folder it is in. A call has no `sudo`; in a folder it may write, it can have put such a file
+    all the same (one a container wrote through a mount, one moved there)."""
+    return stat.st_uid != os.geteuid() and not os.access(path, os.W_OK) and not os.access(path.parent, os.W_OK)
 
 
 def _git(folder: Path, *words: str, fed: str | None = None) -> str | None:
@@ -216,23 +280,35 @@ class _CutOff(Exception):
 
 
 def _files_below(folder: Path, *, deep: bool, deadline: float,
-                 moved: Callable[[os.stat_result], float | None] = lambda stat: None
-                 ) -> Iterator[tuple[Path, float | None]]:
-    """The files in `folder`, and below it with `deep`, each with what `moved` says of the folder it came in."""
+                 moved: Callable[[os.stat_result], float | None] = lambda stat: None,
+                 first: Sequence[Path] = ()) -> Iterator[tuple[Path, float | None]]:
+    """The files in `folder`, and below it with `deep`, each with what `moved` says of the folder it came in. A walk
+    of a large folder is cut off, so what a call most likely wrote comes first: the folders below it named in `first`
+    with all below them, then of all the folders still to be read the one something was put in or taken from last."""
+    # (NAMED or not, the time it changed, turned round, its path, what `moved` says): the least is read next
     try:
-        waiting = [(str(folder), moved(folder.stat()))]
+        waiting = [(OTHERS, -math.inf, str(folder), moved(folder.stat()))]
     except OSError:
         return
+    ahead, root_moved = set(), waiting[0][3]
+    for path in first if deep else ():
+        with contextlib.suppress(OSError, ValueError):
+            between = [path, *path.parents][:len(path.relative_to(folder).parts)]
+            if between:
+                came = next(filter(None, (moved(at.stat()) for at in between)), None)
+                ahead.add(str(path))
+                heapq.heappush(waiting, (NAMED, -math.inf, str(path), came or root_moved))
     while waiting:
-        where, moved_at = waiting.pop()
+        rank, _, where, moved_at = heapq.heappop(waiting)
         try:
             with os.scandir(where) as entries:
                 for entry in entries:
                     if time.monotonic() > deadline:
                         raise _CutOff
                     if entry.is_dir(follow_symlinks=False):
-                        if deep and entry.name not in SKIPPED_FOLDERS:
-                            waiting.append((entry.path, moved_at or moved(entry.stat(follow_symlinks=False))))
+                        if deep and entry.name not in SKIPPED_FOLDERS and entry.path not in ahead:
+                            stat = entry.stat(follow_symlinks=False)
+                            heapq.heappush(waiting, (rank, -stat.st_mtime, entry.path, moved_at or moved(stat)))
                     elif entry.is_file():
                         yield Path(entry.path), moved_at
         except OSError:
@@ -276,8 +352,8 @@ def _standing(session: str, cwd: str | None, command: str | None,
     walked: list[tuple[Path, bool]] = []      # (folder, whether what is below it too)
     for folder, narrow in folders:
         if (top := _repository(folder)) is None:
-            # as the look walks it: home and what is above it are too wide, only the files in them
-            walked.append((folder, not holds(folder, Path.home())))
+            # as the look walks it
+            walked.append((folder, not _is_too_wide(folder)))
         else:
             within = folder if narrow else top
             if any(top == other and holds(done, within) for other, done in listed):
@@ -316,14 +392,19 @@ class _Found:
 class _Look:
     """One call's look: gather the changed files, judge them, tell."""
 
-    def __init__(self, event: dict, session: str) -> None:
+    def __init__(self, event: dict, session: str, *, deadline: float = math.inf) -> None:
         self.event, self.session = event, session
+        # past this the look puts off what it has not reached
+        self.deadline = deadline
+        self.put_off: set[Path] = set()
         self.found: dict[Path, _Found] = {}
         self.cut_folders: list[Path] = []
         # the top folders of the machine, where the guard named several of them at once
         self.all_over: set[Path] = set()
         # when the call began, where an `expect` record says it
         self.expected_at: float | None = None
+        # the folders read whatever the command said, where `note` kept them
+        self.broad: list[tuple[Path, bool]] | None = None
         # the files that were there before the call, in lower case (a file system without case), and the folders
         # whose files could not be listed then, each of which counts as there
         self.was_there: set[str] = set()
@@ -333,30 +414,56 @@ class _Look:
         self.calls: _Calls | None = None
         # (place, whether the guard handed it over) of the session's calls that may still be running
         self.running_on: list[tuple[Path, bool]] = []
+        # the folders the command names, kept by `note`: the command itself is not there when the look is made
+        self.named: list[Path] = []
 
-    def run(self) -> tuple[list[str], list[str]]:
+    def note(self, ended: float) -> dict | None:
+        """What `look` takes of this call (see `note`)."""
         places, marks = self._taken()
         call_records.record(self.event, self.session, marked=True)
-        if self.event.get("tool_name") in NO_WRITE_TOOLS and not places:
-            return [], []
-        self.since = call_changes.call_began(self.event, self.session, check=LOOK)
-        self._keep_seen([place for place, _, handed in places if handed])
-        self.running_on = _running_on(self.session, self._goes_on(places))
+        # nothing is looked at for a call that writes nothing, unless the guard named a place
+        if not places and call_changes.writes_nothing(self.event):
+            return None
+        since = call_changes.call_began(self.event, self.session, check=LOOK)
+        self._keep_seen([place for place, _, handed in places if handed], ended)
+        running_on = _running_on(self.session, self._goes_on(places))
+        return {"places": [[str(place), deep, handed] for place, deep, handed in places], "marks": sorted(marks),
+                "there": sorted(self.was_there), "unlisted": [str(path) for path in self.unlisted],
+                "absent": sorted(self.absent), "since": since, "until": ended,
+                "began": self.expected_at if self.expected_at is not None else call_changes.call_started(self.event),
+                "broad": [[str(folder), work] for folder, work in self._broad()],
+                "running_on": [[str(place), handed] for place, handed in running_on],
+                "named": [str(folder) for folder in self._named()]}
+
+    def look(self, noted: dict, session_marks: set[str]) -> tuple[list[str], list[str]]:
+        """Gather the changed files, judge them, tell."""
+        places = [(Path(place), deep, handed) for place, deep, handed in noted["places"]]
+        self.since, self.until, self.began = noted["since"], noted["until"], noted["began"]
+        self.was_there, self.absent = set(noted["there"]), set(noted["absent"])
+        self.unlisted = [Path(path) for path in noted["unlisted"]]
+        self.broad = [(Path(folder), work) for folder, work in noted["broad"]]
+        self.running_on = [(Path(place), handed) for place, handed in noted["running_on"]]
+        # a sheet kept before a guard that names these has none
+        self.named = [Path(folder) for folder in noted.get("named", ())]
         self._gather(places)
         if not self.found and not self.cut_folders:
-            return [], []
+            area_marks.keep_unlooked(self.session, CARRIED, [])
+            return [], [], 0
         guard = _guard()
         areas = guard.load_areas()
-        judge = _Judge(guard, areas, self._marks(guard, areas, marks), self.session)
+        judge = _Judge(guard, areas, self._marks(guard, areas, set(noted["marks"]) | session_marks), self.session)
         files = self._kept(judge)
+        listed = not left_outside.empty()
         for path in files:
             # where it cannot be told who changed it, its digest alone keeps it from being anyone's own
-            if path not in judge.ambiguous:
+            if listed and path not in judge.ambiguous:
                 left_outside.changed_by(path, self.session)
-        findings, left = judge.findings(files, time.monotonic() + area_after.CHECK_LIMIT_S)
-        area_marks.keep_unlooked(self.session, CARRIED, [(path, self.found[path].changed_ns) for path in files
-                                                         if path in left])
-        return self._told(judge, findings, left), self._notes(judge, files, left)
+        findings, left = judge.findings(files, min(self.deadline, time.monotonic() + area_after.CHECK_LIMIT_S))
+        told = self._told(judge, findings, left)
+        later = left | self.put_off
+        area_marks.keep_unlooked(self.session, CARRIED, [(path, self.found[path].changed_ns) for path in self.found
+                                                         if path in later])
+        return told, self._notes(judge), len(later) if time.monotonic() >= self.deadline else 0
 
     def _taken(self) -> tuple[list[tuple[Path, bool, bool]], set[str]]:
         """(the places to look at, the marks `expect` kept for this call). A place is (path, all below it,
@@ -367,7 +474,9 @@ class _Look:
         places, marks = [], set()
         try:
             began = record.stat().st_mtime
-            kept = json.loads(record.read_text())
+            kept = {}
+            for line in filter(None, record.read_text().split("\n")):
+                kept.update(json.loads(line))
             record.unlink(missing_ok=True)
             places = [(resolved(path), deep, True) for path, deep in kept["places"] if path]
             marks = set(kept["marks"])
@@ -383,10 +492,9 @@ class _Look:
                        *((path, False, True) for path in mark.named)]
         return places, marks
 
-    def _keep_seen(self, handed: list[Path]) -> None:
+    def _keep_seen(self, handed: list[Path], ended: float) -> None:
         """Keep when this call ran and at which places, for the looks of other sessions and the later ones of
         this session."""
-        ended = time.time()
         duration_ms = self.event.get("duration_ms")
         timed = isinstance(duration_ms, (int, float)) and not isinstance(duration_ms, bool)
         # with no duration the call is taken as long as the look takes it: its own writing must not pass for others'
@@ -404,16 +512,17 @@ class _Look:
                 or isinstance(command, str) and LEFT_RUNNING.search(command)):
             return []
         stood = [(folder if work else _repository(folder) or folder, False) for folder, work in self._broad()]
-        return [(str(place), handed) for place, handed in [*((place, handed) for place, _, handed in places), *stood]]
+        # what `/*` came to is not kept: every later look of the session would read each of them again
+        all_over = _all_over({place for place, deep, _ in places if deep})
+        named = [(place, handed) for place, _, handed in places if place not in all_over]
+        return [(str(place), handed) for place, handed in [*named, *stood]]
 
     def _gather(self, places: list[tuple[Path, bool, bool]]) -> None:
         """Fill `found`: the guard's places first, then the folders the command stands in and the session
         works in, the places of the calls that may still be running, and what earlier looks left."""
         # A text `/*` in the code a call runs is read as a place, and comes to every top folder of the machine: no
         # look reads those through, so they wait behind the other places and have only the time of the broad ones.
-        folders = {place for place, deep, _ in places if deep}
-        tops = folders & _tops() if len(folders) > 1 else set()
-        self.all_over = tops if len(tops) > 1 else set()
+        self.all_over = _all_over({place for place, deep, _ in places if deep})
         self._look_at([place for place in places if place[0] not in self.all_over], area_after.WALK_LIMIT_S)
         self._look_at([place for place in places if place[0] in self.all_over], BROAD_LIMIT_S)
         deadline = time.monotonic() + BROAD_LIMIT_S
@@ -425,10 +534,11 @@ class _Look:
                 self._add(place, named=place if handed else None)
             elif place.is_dir():
                 self._read_folder(place, whole=False, deadline=deadline)
-        for path, kept_ns in area_marks.take_unlooked(self.session, CARRIED).items():
+        for path, kept_ns in area_marks.unlooked(self.session, CARRIED).items():
             with contextlib.suppress(OSError):
                 if path not in self.found:
-                    self.found[path] = _Found(path.stat(), carried=True)
+                    if not _no_call_wrote(path, stat := path.stat()):
+                        self.found[path] = _Found(stat, carried=True)
                 elif kept_ns is not None:
                     self.found[path].carried = True
 
@@ -450,11 +560,12 @@ class _Look:
         if (top := _repository(folder)) is not None:
             self._from_git(top, top if whole else folder, deadline)
         else:
-            # home and what is above it are too wide to walk: only the files in them
-            self._walk(folder, deep=not holds(folder, Path.home()), deadline=deadline)
+            self._walk(folder, deep=not _is_too_wide(folder), deadline=deadline)
 
     def _broad(self) -> list[tuple[Path, bool]]:
         """The folders read whatever the command said (`_broad_folders`)."""
+        if self.broad is not None:
+            return self.broad
         return _broad_folders(self.event.get("cwd"), (self.event.get("tool_input") or {}).get("command"))
 
     def _changed(self, stat: os.stat_result) -> bool:
@@ -471,7 +582,8 @@ class _Look:
             stat = path.stat()
         except OSError:
             return
-        if path.name != ".DS_Store" and (moved_at is not None or self._changed(stat)):
+        if path.name != ".DS_Store" and (moved_at is not None or self._changed(stat)) \
+                and not _no_call_wrote(path, stat):
             held = self.found.setdefault(path, _Found(stat, moved_at=moved_at, named=named))
             held.named = held.named or named
             held.handed = held.handed or handed
@@ -479,10 +591,25 @@ class _Look:
 
     def _walk(self, folder: Path, *, deep: bool, deadline: float, named: Path | None = None) -> None:
         try:
-            for path, moved_at in _files_below(folder, deep=deep, deadline=deadline, moved=self._moved):
+            for path, moved_at in _files_below(folder, deep=deep, deadline=deadline, moved=self._moved,
+                                               first=self._named_below(folder) if deep else ()):
                 self._add(path, moved_at=moved_at, named=named)
         except _CutOff:
             self.cut_folders.append(folder)
+
+    def _named(self) -> list[Path]:
+        """The folders the command names by their whole path, or that hold a file it names so."""
+        command = (self.event.get("tool_input") or {}).get("command")
+        words = WHOLE_PATH.findall(command)[:NAMED_KEPT] if isinstance(command, str) else ()
+        named = dict.fromkeys(resolved(word) for word in words)
+        folders = dict.fromkeys(path if path.is_dir() else path.parent for path in named)
+        return [path for path in folders if path.is_dir()]
+
+    def _named_below(self, folder: Path) -> list[Path]:
+        """Those of the folders the command names that lie below `folder`, without one inside another, which is
+        walked with it."""
+        below = [path for path in self.named if holds_below(folder, path)]
+        return [path for path in below if not any(holds_below(other, path) for other in below)]
 
     def _from_git(self, top: Path, within: Path, deadline: float) -> None:
         """The changed files of a repository under `within`, as git names them: not clean, or committed
@@ -516,9 +643,10 @@ class _Look:
                 moved_at = moved_folders[folder]
             self._add(path, moved_at=moved_at, of_git=True)
 
-    def _marks(self, guard: ModuleType, areas: list, expected: set[str]) -> set[str]:
-        """What the session has read inside: what the guard handed over, keeps for it, and its parent's."""
-        marks = expected | set(guard.load_state(self.session)["areas"])
+    def _marks(self, guard: ModuleType, areas: list, kept: set[str]) -> set[str]:
+        """What the session had read inside as the call returned: what the guard handed over and kept for it
+        (`kept`), and its parent's."""
+        marks = set(guard.under_names_now(sorted(kept)))
         if areas:
             child = guard.children.registry.registration_of(os.environ.get("PWA_SID"))
             marks = set(guard.children.registry.held_marks(child, marks))
@@ -534,11 +662,14 @@ class _Look:
         during_other = {}
         kept = []
         # read back to the oldest moment asked: a file an earlier look left changed before this window
-        began = self.expected_at if self.expected_at is not None else call_changes.call_started(self.event)
-        self.calls = _Calls(self.session, min((held.moment for held in self.found.values()), default=self.since), began)
+        self.calls = _Calls(self.session, min((held.moment for held in self.found.values()), default=self.since),
+                            self.began)
         # what the guard itself keeps is no session's writing
         kept_by_guard = [resolved(guard_places.marks_folder()), resolved(guard_places.word_tables_folder())]
         for path, found in self.found.items():
+            if time.monotonic() >= self.deadline:
+                self.put_off.add(path)
+                continue
             if judge.at_remote(path) or any(holds(folder, path) for folder in kept_by_guard):
                 continue
             if any(holds(root, path) and not (found.named and holds(root, found.named))
@@ -547,6 +678,9 @@ class _Look:
             boundary = judge.boundary_of(path)
             own = self.calls.in_own(found.moment)
             ran = self.calls.ran(found.moment)
+            # changed after the call looked at, by no call of this session: the look of whoever did takes it up
+            if found.moment > self.until and not (found.handed or found.carried or own or self._made_then(path)):
+                continue
             if not found.handed:
                 other = self.calls.in_other(path, found.moment, boundary)
                 if other and not own:
@@ -572,9 +706,13 @@ class _Look:
         unseen = {path for path in born_here if str(path).casefold() not in self.was_there | self.absent}
         was_there |= {path for path in unseen
                       if judge.ignores(path) or any(holds(folder, path) for folder in self.unlisted)}
-        was_there |= _held_by_git({path: when for path, when in born_here.items() if path not in was_there})
+        was_there |= _held_by_git({path: when for path, when in born_here.items() if path not in was_there},
+                                  self.deadline)
         made_lines, kept_lines, listing = [], [], False
         for path, kinds in findings.items():
+            if time.monotonic() >= self.deadline:
+                self.put_off.add(path)
+                continue
             untold = path in judge.untold
             made = path in born_here and path not in was_there and not untold and path not in judge.ambiguous
             listed = "place" in kinds and path not in judge.ambiguous
@@ -603,6 +741,11 @@ class _Look:
             told[-1] += LISTED_FOOT
         return told
 
+    def _made_then(self, path: Path) -> bool:
+        """Whether the file was created during the call looked at."""
+        born = left_outside.born(path)
+        return born is not None and self.since <= born <= self.until
+
     def _born_here(self, judge: _Judge, path: Path) -> float | None:
         """When the file was created, where that lies in a call of this session and in no call of another at
         that place; else None."""
@@ -611,23 +754,19 @@ class _Look:
             return None
         return when
 
-    def _notes(self, judge: _Judge, files: list[Path], left: set[Path]) -> list[str]:
-        """What was not looked at: the files a look ran out of time for (the next call looks at them), and
-        the folders too large to walk, each told once."""
+    def _notes(self, judge: _Judge) -> list[str]:
+        """What no look will look at, each told once: a file too large for a look's time, a folder a walk was cut
+        off in, a check that could not run. The files a look ran out of time for are not told: the next look of
+        the session takes them up."""
         parts = []
-        if own := [path for path in files if path in left and not self.found[path].carried]:
-            folders = list(dict.fromkeys(str(path.parent) for path in own))
-            parts.append(f"{len(files) - len(left)} of {len(files)} changed files were looked at in full; the rest "
-                         f"is looked at after the next call. Not yet looked at in:"
-                         + "".join(f"\n  {folder}" for folder in folders[:area_after.SHOWN_FILES]))
-        if judge.too_large:
+        if large := [path for path in sorted(judge.too_large)
+                     if _new_to_tell(self.session, path, {"too-large"}, keep=True)]:
             parts.append("too large to look at in the time of one look, so not known to be clean, and not looked at "
-                         "again until it changes:"
-                         + "".join(f"\n  {path}" for path in sorted(judge.too_large)[:area_after.SHOWN_FILES]))
+                         "again until it changes:" + "".join(f"\n  {path}" for path in large[:area_after.SHOWN_FILES]))
         for folder in dict.fromkeys(Path("/") if folder in self.all_over else folder for folder in self.cut_folders):
             key = area_marks.AreaMark(CARRIED, str(folder), "", [(folder, True)], ())
             if not area_marks.cut_off_told(self.session, key):
-                area_marks.remember_cut_off(self.session, key)
+                after_found.once_kept(functools.partial(area_marks.remember_cut_off, self.session, key))
                 parts.append(f"looking for what changed under {folder} was cut off; files changed there may not "
                              f"have been seen.")
         if judge.unchecked:
@@ -641,10 +780,10 @@ def _paragraph(head: str, lines: list[str]) -> str:
     return head + "".join(f"\n  {line}" for line in lines[:area_after.SHOWN_FILES] + more)
 
 
-def _held_by_git(born: dict[Path, float]) -> set[Path]:
+def _held_by_git(born: dict[Path, float], deadline: float = math.inf) -> set[Path]:
     """Those of the files, given with when each was created, whose path a commit made before then holds: git
     wrote such a file anew (a checkout, a stash), it did not come to be. A repository git cannot answer for holds
-    all of them."""
+    all of them, as do the files not asked about by `deadline`: the session is then not told to remove them."""
     by_top: dict[Path, list[Path]] = {}
     for path in born:
         if (top := _repository(path.parent)) is not None:
@@ -654,8 +793,9 @@ def _held_by_git(born: dict[Path, float]) -> set[Path]:
         for batch in area_after.batches(files, set()):
             # git keeps the second of a commit: one made in the second the file was created is the same call's
             before = int(min(born[path] for path in batch)) - 1
-            names = _git(top, "log", "--all", f"--until=@{before}", "--name-only", "-z", "--pretty=format:", "--",
-                         *(str(path.relative_to(top)) for path in batch))
+            names = None if time.monotonic() >= deadline else _git(
+                top, "log", "--all", f"--until=@{before}", "--name-only", "-z", "--pretty=format:", "--",
+                *(str(path.relative_to(top)) for path in batch))
             if names is None:
                 held |= set(batch)
                 continue
@@ -672,9 +812,13 @@ def _running_on(session: str, more: list[tuple[str, bool]]) -> list[tuple[Path, 
         os.utime(record)    # a session still looking keeps its places past the clean of old records
     except (OSError, ValueError, TypeError):
         kept = {}
-    if more:
-        for place, handed in more:
-            kept[place] = kept.pop(place, False) or handed
+    for place, handed in more:
+        kept[place] = kept.pop(place, False) or handed
+    # a record may hold what `/*` came to: dropped as it is read, from the record too
+    dropped = _all_over({Path(place) for place in kept})
+    for top in dropped:
+        kept.pop(str(top), None)
+    if more or dropped:
         kept = dict(list(kept.items())[-RUNNING_ON_KEPT:])
         record.parent.mkdir(parents=True, exist_ok=True)
         area_marks.remove_stale(record.parent)
@@ -701,9 +845,13 @@ def _new_to_tell(session: str, path: Path, kinds: set[str], *, keep: bool) -> bo
     if kinds <= before:
         return False
     if keep:
-        record.parent.mkdir(parents=True, exist_ok=True)
-        record.write_text(json.dumps([*key, sorted(kinds | before)]))
+        after_found.once_kept(functools.partial(_write_told, record, [*key, sorted(kinds | before)]))
     return True
+
+
+def _write_told(record: Path, told: list) -> None:
+    record.parent.mkdir(parents=True, exist_ok=True)
+    record.write_text(json.dumps(told))
 
 
 def _stood_at(paths: Iterable[str | os.PathLike]) -> list[str]:
@@ -717,50 +865,68 @@ def _stood_at(paths: Iterable[str | os.PathLike]) -> list[str]:
 class _Calls:
     """When the calls of this session and of the others ran, and where those of the others were: from what the
     looks kept (call_records.seen_calls), and for a call still running, from its `expect` record. `began` is when
-    the call being looked at began."""
+    the call being looked at began.
+
+    The others' calls are kept by the place they were at (its names, as `holds` compares them), each place with
+    the times a call was there: a file asks the places above it, however many calls ran."""
 
     def __init__(self, session: str, since: float, began: float) -> None:
         now = time.time()
         seen = call_records.seen_calls(since - LEAD_S)
-        self.own = [(started, ended) for started, ended, _ in seen.get(session, [])]
-        self.others = [call for other, calls in seen.items() if other != session for call in calls]
+        own = [(started, ended) for started, ended, _ in seen.get(session, [])]
         # the calls of this session that are known to have run: an `expect` record no look has taken is also
         # left by a call refused at the permission prompt or broken off, so one older than this call is not one
-        self.known = list(self.own)
+        known = list(own)
+        others: dict[tuple[str, ...], list[tuple[float, float]]] = {}
+        names = functools.cache(lambda path: compared_names(Path(path)))
+        written = functools.cache(lambda places: tuple(map(names, json.loads(places))))
+        for other, calls in seen.items():
+            if other != session:
+                for started, ended, places in calls:
+                    for place in written(places):
+                        others.setdefault(place, []).append((started, ended))
+        stood = functools.cache(lambda path: _stood_at([path]))
+        last = functools.cache(call_records.last_seen)
         records = area_marks.STATE / "expected"
         for record in records.iterdir() if records.is_dir() else ():
             try:
                 started = record.stat().st_mtime
                 if now - started > RUNNING_S:
                     continue
-                kept = json.loads(record.read_text())
+                with record.open() as opened:
+                    kept = json.loads(opened.readline())
                 if kept["session"] == session:
-                    self.own.append((started, now))
+                    own.append((started, now))
                     if started >= began:
-                        self.known.append((started, now))
+                        known.append((started, now))
                     continue
                 # where it stands: what it said, and where its session's last call stood, however long ago
-                places = _stood_at([*kept["stands"], *(path for path, _ in kept["places"] if path),
-                                    *json.loads(call_records.last_seen(kept["session"]))])
-                self.others.append((started, now, json.dumps(places)))
+                for path in [*kept["stands"], *(path for path, _ in kept["places"] if path),
+                             *json.loads(last(kept["session"]))]:
+                    for place in stood(path):
+                        others.setdefault(names(place), []).append((started, now))
             except (OSError, ValueError, KeyError, TypeError):
                 continue
+        self._own, self._known = call_records.within_spans(own), call_records.within_spans(known)
+        self._others = {place: call_records.within_spans(spans) for place, spans in others.items()}
 
     def in_own(self, moment: float) -> bool:
         """Whether the moment may be in a call of this session: one that ran, or one an `expect` record stands for."""
-        return any(started <= moment <= ended for started, ended in self.own)
+        return self._own(moment)
 
     def ran(self, moment: float) -> bool:
         """Whether the moment is in a call of this session that is known to have run."""
-        return any(started <= moment <= ended for started, ended in self.known)
+        return self._known(moment)
 
     def in_other(self, path: Path, moment: float, boundary: Path) -> bool:
         """Whether the moment is in a call of another session that was where the file is: at a place inside
         `boundary`, the file's repository or boundary, that holds it. A place above the boundary holds too much
         to say anything of the file."""
-        return any(started <= moment <= ended
-                   and any(holds(boundary, place) and holds(place, path) for place in map(Path, json.loads(places)))
-                   for started, ended, places in self.others)
+        names, top = compared_names(path), compared_names(boundary)
+        if names[:len(top)] != top:
+            return False
+        return any((there := self._others.get(names[:length])) is not None and there(moment)
+                   for length in range(len(top), len(names) + 1))
 
 
 def _groups(files: list[Path]) -> list[list[Path]]:
@@ -806,6 +972,7 @@ class _Judge:
         self.too_large: set[Path] = set()
         self._ignored: set[Path] = set()
         self._remote: set[Path] = set()
+        self._boundaries: dict[Path, Path] = {}
         self._ask_git_once()
 
     def _ask_git_once(self) -> None:
@@ -860,9 +1027,12 @@ class _Judge:
 
     def boundary_of(self, path: Path) -> Path:
         """The folder whose sessions may have written the file: its repository, else its area's folder."""
-        held = [root for name, root in self.areas
-                if name not in (self.guard.EXEMPT, self.guard.NO_AREA) and holds(root, path)]
-        return _repository(path.parent) or max(held, key=lambda root: len(root.parts), default=path.parent)
+        if (found := self._boundaries.get(path.parent)) is None:
+            held = [root for name, root in self.areas
+                    if name not in (self.guard.EXEMPT, self.guard.NO_AREA) and holds(root, path.parent)]
+            found = _repository(path.parent) or max(held, key=lambda root: len(root.parts), default=path.parent)
+            self._boundaries[path.parent] = found
+        return found
 
     def findings(self, files: list[Path], deadline: float) -> tuple[dict[Path, dict[str, list[int]]], set[Path]]:
         """(the kinds each file is held for, with their lines; the files not looked at in full because
@@ -909,7 +1079,7 @@ class _Judge:
             if not (path in self._ignored or "secrets" in parts or path.name == ".env"
                     or path.name.startswith(".env.") or browser_profiles.in_profile(path, top)):
                 secrets.append(path)
-            if own_folder or exempt:
+            if own_folder or exempt or area_after.is_worktree_pointer(path):
                 continue
             listed = False
             for name, _ in self.areas:
@@ -949,14 +1119,34 @@ class _Judge:
             return True
         return self.guard.handoff_of(path) is not None or self.guard.may_write(path, self.marks, self.areas)
 
+    @staticmethod
+    def _named_lines(output: str, named: dict[str, Path]) -> dict[Path, list[int]]:
+        """The files a scan's output names (`<file>:<line>:...`), each with the numbers of its lines: none for a
+        place that is no line, as a run of text in a binary file."""
+        hits: dict[Path, list[int]] = {}
+        for line in output.splitlines():
+            if (path := area_after.named_by(line, named)) is not None:
+                number = line[len(str(path)) + 1:].partition(":")[0]
+                hits.setdefault(path, []).extend([int(number)] if number.isdigit() else [])
+        return hits
+
     def _names(self, groups: dict, found: dict, deadline: float) -> set[Path]:
         import subprocess
         left: set[Path] = set()
         if not area_after.ANON_SCAN.is_file():
             return left
+        import looked_files   # loaded where it is used: most calls find no changed file
         for (table, folder), files in groups.items():
-            heavy = {path for path in files if area_after.weight(path) == area_after.HEAVY}
-            for batch in area_after.batches(sorted(files, key=heavy.__contains__), heavy):
+            looked = looked_files.LookedFiles.of_words(table, folder)
+            unknown = []
+            for path in files:
+                if (kept := looked.load(path)) is None:
+                    unknown.append(path)
+                elif kept.lines is not None:
+                    found.setdefault(path, {}).setdefault("names", []).extend(kept.lines)
+            heavy = {path for path in unknown if area_after.weight(path) == area_after.HEAVY}
+            # no batch of no file: with no path named, the scan reads all the folder it is run in
+            for batch in filter(None, area_after.batches(sorted(unknown, key=heavy.__contains__), heavy)):
                 remaining = deadline - time.monotonic()
                 try:
                     if remaining <= 0:
@@ -966,17 +1156,21 @@ class _Judge:
                     left |= set(batch)
                     continue
                 named = {str(path): path for path in batch}
-                for line in r.stdout.splitlines():
-                    if (path := area_after.named_by(line, named)) is not None:
-                        number = line[len(str(path)) + 1:].partition(":")[0]
-                        lines = found.setdefault(path, {}).setdefault("names", [])
-                        lines.extend([int(number)] if number.isdigit() else [])
+                hits, unread = self._named_lines(r.stdout, named), set()
+                for path, numbers in hits.items():
+                    found.setdefault(path, {}).setdefault("names", []).extend(numbers)
                 # a file the scan could not read is not known to be clean
                 for line in r.stderr.splitlines():
-                    if "NOT scanned" in line and (path := area_after.named_by(line, named)) is not None \
-                            and path.exists():
-                        self.unread.add(path)
-                        found.setdefault(path, {}).setdefault("names", [])
+                    if "NOT scanned" in line and (path := area_after.named_by(line, named)) is not None:
+                        unread.add(path)
+                        if path.exists():
+                            self.unread.add(path)
+                            found.setdefault(path, {}).setdefault("names", [])
+                # kept only where the run read every file it was given to its end, but those it names as unread
+                if "not a file" not in r.stderr and (r.returncode == 0 or r.returncode == 1 and (hits or unread)):
+                    # nor a zip a word is in: the scan names it `<file>!<member>`, which is not nothing found
+                    looked.save({path: hits.get(path) for path in batch
+                                 if path not in unread and f"{path}!" not in r.stdout})
                 nothing = r.returncode == 2 and area_after.NOTHING_SCANNED in r.stderr
                 if r.returncode == 2 and not nothing:
                     self.unchecked.add("the words of files changed here")
@@ -987,7 +1181,18 @@ class _Judge:
         left: set[Path] = set()
         if not files or not SECRET_SCAN.is_file():
             return left
-        for batch in area_after.batches(files, set()):
+        import looked_files   # loaded where it is used: most calls find no changed file
+        looked = looked_files.LookedFiles.of_key_values()
+        unknown = []
+        for path in files:
+            if (kept := looked.load(path)) is None:
+                unknown.append(path)
+            elif kept.lines is not None:
+                found.setdefault(path, {}).setdefault("secret", []).extend(kept.lines)
+        # those go last in the run, so that no other file is read on from them, and what is found in them is not kept
+        opening = {path for path in unknown if looked_files.opens_private_key(path)}
+        # no batch of no file: with no file named, the scan reads its standard input
+        for batch in filter(None, area_after.batches(sorted(unknown, key=opening.__contains__), set())):
             remaining = deadline - time.monotonic()
             try:
                 if remaining <= 0:
@@ -1000,12 +1205,27 @@ class _Judge:
             if r.returncode == 2:
                 self.unchecked.add("key values in files changed here")
             named = {str(path): path for path in batch}
-            for line in r.stdout.splitlines() if r.returncode == 1 else []:
-                if (path := area_after.named_by(line, named)) is not None:
-                    number = line[len(str(path)) + 1:].partition(":")[0]
-                    lines = found.setdefault(path, {}).setdefault("secret", [])
-                    lines.extend([int(number)] if number.isdigit() else [])
+            hits = self._named_lines(r.stdout, named) if r.returncode == 1 else {}
+            for path, numbers in hits.items():
+                found.setdefault(path, {}).setdefault("secret", []).extend(numbers)
+            # 1 with no file named is a scan that broke before it looked
+            if r.returncode == 0 or r.returncode == 1 and hits:
+                looked.save({path: hits.get(path) for path in batch if path not in opening})
         return left
+
+    @staticmethod
+    def _by_box(send, groups: dict) -> list[tuple[str, tuple[str, ...], tuple[str, ...] | None, list[Path]]]:
+        """The groups of `_copies`, those that go into an intake box apart: (the area, the areas its line takes, what
+        judge_handed is told of the box, the files). A file in a box is not compared with itself where it already
+        lies. The folder a file is in, its links followed, decides the box, so each such folder is asked about once."""
+        apart: dict[tuple, list[Path]] = {}
+        boxes: dict[tuple[str, Path], tuple[str, ...] | None] = {}
+        for (target, taken), files in groups.items():
+            for path in files:
+                if (at := (target, resolved(path).parent)) not in boxes:
+                    boxes[at] = send.box_globs(send.file_name(path), target)
+                apart.setdefault((target, taken, boxes[at]), []).append(path)
+        return [(*key, files) for key, files in apart.items()]
 
     def _copies(self, groups: dict, found: dict, deadline: float) -> set[Path]:
         left: set[Path] = set()
@@ -1013,7 +1233,7 @@ class _Judge:
             return left
         outgoing = self.guard.outgoing_module()
         send = outgoing.send_scan_module(SEND_SCAN)
-        for (target, taken), files in groups.items():
+        for target, taken, not_own, files in self._by_box(send, groups):
             members, held = [], []
             for path in files:
                 if "names" in found.get(path, {}):
@@ -1032,7 +1252,7 @@ class _Judge:
                 left |= set(held)
                 continue
             send.DOCUMENT_SCAN_SECONDS = max(1, round(remaining))
-            status, why = send.judge_handed(target, taken, members, None)
+            status, why = send.judge_handed(target, taken, members, not_own)
             if status == 2:
                 if time.monotonic() >= deadline:
                     left |= set(held)

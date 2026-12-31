@@ -27,12 +27,20 @@ def parts_asked(args: argparse.Namespace) -> list[secret_check.Part]:
     if args.staged or args.commits:
         import added_lines
         found = added_lines.staged() if args.staged else added_lines.committed(args.commits)
-        return [secret_check.Part(f"{added.commit[:10]}:{added.path}" if added.commit else added.path,
-                                  b"\n".join(added.lines), added.path, added.numbers) for added in found]
+        return ([part_of(run.commit, run.path, run.lines, run.numbers)
+                 for whole in found for run in added_lines.runs(whole)]
+                + [part_of(command.commit, command.path, command.lines, command.numbers, new_lines)
+                   for command, new_lines in added_lines.commands(found)])
     if not args.files:
         return [secret_check.Part(args.name or STDIN_NAME, sys.stdin.buffer.read())]
     return [secret_check.Part(args.name or str(path), path.read_bytes(), str(path.absolute()))
             for path in args.files]
+
+
+def part_of(commit: str | None, path: str, lines: list[bytes], numbers: list[int],
+            new_lines: frozenset[int] | None = None) -> secret_check.Part:
+    name = f"{commit[:10]}:{path}" if commit else path
+    return secret_check.Part(name, b"\n".join(lines), path, numbers, new_lines)
 
 
 def main() -> int:

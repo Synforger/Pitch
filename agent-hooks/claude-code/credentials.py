@@ -11,10 +11,13 @@ from __future__ import annotations
 import fnmatch
 import os
 import re
+import sys
 from pathlib import Path
 
-import path_checks
-from programs import registry
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "_common"))
+import path_checks  # noqa: E402
+from programs import registry  # noqa: E402
+from later import later_pattern  # noqa: E402
 
 
 #: Subcommands that sign in or out, or make a token to sign in with.
@@ -50,7 +53,7 @@ SUBCOMMAND_WORDS = 4
 
 #: A configuration key that holds a credential (`credential.helper`, `//registry/:_authToken`,
 #: `pypi-token.pypi`, `http.extraHeader`).
-CREDENTIAL_KEY = re.compile(
+CREDENTIAL_KEY = later_pattern(
     r"(?:^|[._:/-])(?:token|_?authtoken|_auth|password|passwd|secret|credentials?|api[-_]?key"
     r"|private[-_]?key|extraheader)(?:$|[._:/-])", re.IGNORECASE)
 CONFIG_SET_VERBS = {"set", "add", "unset", "delete", "rm", "remove"}
@@ -58,7 +61,7 @@ CONFIG_WRITE_OPTIONS = {"--unset", "--unset-all", "--add", "--replace-all", "--r
 CONFIG_READ_OPTIONS = {"--get", "--get-all", "--get-regexp", "--get-urlmatch", "--list", "-l"}
 
 #: A URL that holds a user and a password or token (`https://user:token@host/...`).
-URL_WITH_LOGIN = re.compile(r"^[a-z][a-z0-9+.-]*://[^/@\s:]+:[^/@\s]+@", re.IGNORECASE)
+URL_WITH_LOGIN = later_pattern(r"^[a-z][a-z0-9+.-]*://[^/@\s:]+:[^/@\s]+@", re.IGNORECASE)
 TAILSCALE_REAUTH = re.compile(r"^--(?:auth-?key|force-reauth)(?:=|$)")
 #: `gh api` endpoints of keys, tokens and secrets.
 GH_API_CREDENTIALS = re.compile(

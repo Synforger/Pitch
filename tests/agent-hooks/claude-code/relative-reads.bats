@@ -154,9 +154,9 @@ EOF"
         'find projects -name acme' 'cd projects && find . -name "*.md" -not -path acme'
 }
 
-@test "relative reads: a value grep takes in a word of its own is read as a folder the walk is given" {
-    # Refused today: the recursive read takes the separated value of --exclude-dir for a folder (turn this to passed once it is read as the option's value).
-    all refused 'cd projects && grep -rn client --exclude-dir acme .'
+@test "relative reads: a value grep takes in a word of its own is no folder the walk is given" {
+    all passed 'cd projects && grep -rn client --exclude-dir acme .'
+    all refused 'cd projects && grep -rn client --exclude-dir own acme'
 }
 
 @test "relative reads: a pattern a word is only held against names nothing" {
