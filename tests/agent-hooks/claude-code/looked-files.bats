@@ -162,6 +162,17 @@ entries() { find "${LOOKED}" -type f ! -name swept | wc -l | tr -d ' '; }
     [ "$(runs names)" -eq 4 ] || { cat "${SCAN_LOG}.names"; return 1; }
 }
 
+@test "looked-files: a file that could not be read, under a name that breaks a line, is not kept as clean" {
+    local odd
+    odd="$(printf 'no\342\200\250te.zip')"
+    printf 'the plan of %s\n' "${SENTINEL}" > "${W}/a.txt"
+    printf 'PK\003\004broken' > "${W}/${odd}"
+    settle
+    look names "${W}/a.txt" "${W}/${odd}"
+    look names "${W}/${odd}"
+    [ "$(runs names)" -eq 2 ] || { cat "${SCAN_LOG}.names"; return 1; }
+}
+
 @test "looked-files: content changed with the size and the modification time kept is scanned again" {
     printf 'nothing\n' > "${W}/a.txt"
     cp -p "${W}/a.txt" "${W}/times"
