@@ -986,11 +986,15 @@ plain_run = subprocess.run
 def run(args, *rest, **more):
     for word in map(str, args[:2]):
         if word.endswith(("secret-scan.py", "anon-scan.sh")):
+            names = more["input"].split("\0")[:-1] if more.get("input") else list(map(str, args[4:]))
             note("scan " + os.path.basename(word))
+            note("looked " + os.path.basename(word) + " " + " ".join(map(os.path.basename, names)))
         # stands for a check whose answer goes by a variable of the call: it hits where the variable is set
         if word.endswith("secret-scan.py") and os.environ.get("HITS_WHERE_KNOWN") \
                 and os.environ.get("GUARD_DEST_KNOWN"):
-            return subprocess.CompletedProcess(args, 1, "".join(f"{path}:1: key\n" for path in args[2:]), "")
+            told = args.index("--report-fd") + 1
+            os.write(int(args[told]), "".join(f"{n} h 1\n" for n in range(len(args[told + 1:]))).encode() + b"end\n")
+            return subprocess.CompletedProcess(args, 1, "", "")
     return plain_run(args, *rest, **more)
 subprocess.run = run
 import after_queue, after_worker
@@ -1019,14 +1023,17 @@ after_worker._serve(after_queue.key(after_queue.environment()), after_worker._co
 told_under() { awk '$1 == "sheet" { call = $2 } $1 == "told" { print call, $3 }' "$1"; }
 runs_of() { grep -cx "scan $1" "$2" || true; }
 
-@test "look-behind: the waiting sheets of one session run each scan once for their files, though a log of theirs grows" {
+@test "look-behind: the waiting sheets of one session are looked through together, though a log of theirs grows" {
     mk_key
     export GUARD_LOOK_AHEAD_S=60
     local log="${BATS_TEST_TMPDIR}/log"
     running s1 "${PUBLIC}"
     ALSO_WRITE="${PUBLIC}/service.log" waits s1 "${PUBLIC}" 4
     scanning_worker "${log}" "echo one more line >> $(printf %q "${PUBLIC}/service.log")"
-    [ "$(runs_of secret-scan.py "${log}")" -eq 1 ] && [ "$(runs_of anon-scan.sh "${log}")" -eq 1 ] \
+    # a run of the key scan with a key in it keeps none of its files as clean (looked-files.bats): the one that is
+    # clean is looked through once more, and the sheets after that one run no scan
+    [ "$(runs_of secret-scan.py "${log}")" -eq 2 ] && [ "$(runs_of anon-scan.sh "${log}")" -eq 1 ] \
+        && [ "$(grep '^looked secret-scan.py' "${log}" | tail -1)" = "looked secret-scan.py service.log" ] \
         || { cat "${log}"; return 1; }
     [ "$(told_under "${log}" | awk '{ print $2 }' | sed "s|${PUBLIC}/||" | sort | tr '\n' ' ')" \
         = "s1-00.md s1-01.md s1-02.md s1-03.md " ] || { cat "${log}"; return 1; }
