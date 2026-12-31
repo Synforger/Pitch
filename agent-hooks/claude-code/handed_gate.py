@@ -71,6 +71,7 @@ class HandedGate:
         self._text_size = 0
         self._sources: dict[str, Path] = {}
         self._found: dict[tuple[str, str], set[str]] = {}
+        self._written: list[tuple[str, str, str]] = []
         self._refusals: list[str] = []
         self._looked: dict[str, None] = {}
         self._scans: dict[str, object] = {}
@@ -91,15 +92,15 @@ class HandedGate:
         return list(self._looked)
 
     def add(self, name: str, path: Path, *, source: Path | None = None, alone: bool = False,
-            beside: Path | None = None) -> list:
+            follow: bool = True) -> list:
         """Read the file at `path`, handed on as `name` (`source`: the file a copy takes it from; `alone`:
         handed on by itself, out of whatever app bundle it lies in). A link is read for the path written in it,
-        and for the file it leads to unless that lies under `beside`, a folder whose files are read as
-        themselves. What could not be read is returned (outgoing.Unread)."""
+        and with `follow` for the file it leads to: a caller that judges that file as itself passes False.
+        What could not be read is returned (outgoing.Unread)."""
         self._name, self._path, self._source, self._unread = name, path, source, []
         try:
             handed_contents.read(path, name, self, packaged=not alone and handed_contents.bundled(path),
-                                 follow=beside is None or not handed_contents.leads_within(path, beside))
+                                 follow=follow)
         except _Full:
             self._unread = [self._readers.Unread(str(path), f"more than {PACKED_BYTES >> 20} MB of programs "
                                                  "and packed files to look through", False, over="file")]
@@ -117,6 +118,9 @@ class HandedGate:
             hits[-1] += self._judged.wrong_place_hint()
             self._refusals += hits
         self._found = {}
+        if self._written:
+            self._refusals += self._judged.judge_written(self._written)
+            self._written = []
         self._refusals += self._keys.finish()
         found, self._refusals = self._refusals, []
         return list(dict.fromkeys(found))
@@ -163,6 +167,10 @@ class HandedGate:
         self._text_size += len(text)
         if self.unlimited and self._text_size > TEXT_BATCH_BYTES:
             self._judge_texts()
+
+    def written(self, label: str, text: str) -> None:
+        """A text to hold to the recipient's word list alone: the path written in a link."""
+        self._written.append((self._name, self.shown(self._name, label), text))
 
     def strings(self, label: str, stream: BinaryIO, *, settings: bool = False, inside: bool = True) -> None:
         """Bytes to look through for names, identifiers and keys alone. `settings`: a settings file,

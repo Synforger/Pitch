@@ -3240,6 +3240,14 @@ wrote into area folders, which may be what cuts the check off. When that look
 fails, what was found in the files handed to people is told all the same, with a
 line naming the look that failed, and the next call looks from the same time.
 
+A link in such a folder is judged by the path written in it and, where it leads
+to a file, by that file; a link to a folder or to nothing by the path alone. The
+path takes the word list of the area handed to (under a `copies` line the names
+and identifier shapes of other areas as well), but not the word list where the
+link leads into an agent's own folder or the platform's settings. A link counts
+as changed when it or what it leads to does, so one put there to an old file is
+told, and it is not told again until one of the two changes.
+
 A line may name a folder of one name wherever it stands (`file:~/org/*handout/*`). The
 tree around such folders is not walked after each call: the folders are kept in a list
 (`<marks folder>/handed/folders.json`, `handed_folders.py`), and only those are looked
@@ -3271,9 +3279,9 @@ holds is refused until the line is fixed. Under such a line:
   after the call. A link copied as what it leads to (`cp`, `install`) is judged
   as that file. One that lands as a link (`mv`; `cp -P`, `-R`, `-r` or `-a`;
   `rsync -l` or `-a`; a link in a folder `ditto` copies) is judged by the path
-  written in it and by the file it leads to. The check after a call does both for
-  a link it finds, and it does not find one whose file has not changed during the
-  call. A file named by itself out of an app bundle is judged as the same file
+  written in it and by the file it leads to. The file it leads to is left to be
+  judged as itself only where it goes with the link and a `copies` line holds it
+  too. A file named by itself out of an app bundle is judged as the same file
   anywhere else
 - that later look takes a file as changed when anything about it changed, not
   only its content: one moved there or copied with its old time kept is told,

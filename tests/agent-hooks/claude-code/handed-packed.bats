@@ -342,6 +342,12 @@ said() {
         "rsync -l path.zip" "cp -R -H folder" "rsync -a folder" "ditto folder"; do
         said "${one}" "${name}"
     done
+}
+
+@test "handed packed: which copies take what a link leads to, by the program and the options written last" {
+    local one
+    linked "${W}/path.zip"
+    linked "${W}/folder/path.zip"
     for one in "cp -L path.zip" "cp -R -L path.zip" "cp -a -L path.zip" "cp -R -H path.zip" "cp -P -L path.zip" \
         "rsync -aL path.zip" "rsync path.zip" "ditto path.zip" "install path.zip" "cp -R -L folder"; do
         said "${one}" passes
@@ -378,4 +384,75 @@ said() {
     cp -R "${W}/folder" "${OUT}/"
     GUARD_HANDED_SETTLE_S=0 after
     [[ "${output}" != *'"decision"'* ]]
+}
+
+# told <name>... / untold <name>... — the report names each of these files of beta's folder, or none of them.
+told() {
+    local one
+    for one in "$@"; do [[ "${output}" == *"handout/${one}:"* ]] || { echo "not told: ${one}: ${output}"; return 1; }; done
+}
+untold() {
+    local one
+    for one in "$@"; do [[ "${output}" != *"handout/${one}:"* ]] || { echo "told: ${one}: ${output}"; return 1; }; done
+}
+
+@test "handed packed: a link put there is told after the call though what it leads to is old, a link to a folder or to nothing too, once" {
+    local acme="${H}/org/clients/acme/work"
+    mkdir -p "${acme}/folder" "${W}/own" "${W}/pack"
+    printf '%s\n' "${ACME_TEXT}" > "${W}/own/plan.md"
+    printf 'a note of its own\n' > "${W}/own/note.md"
+    ln -s "${acme}/folder" "${W}/pack/inner"
+    sleep 4
+    ln -s "${W}/own/plan.md" "${OUT}/plan.md"
+    ln -s "${acme}/folder" "${OUT}/folder"
+    ln -s "${acme}/gone.md" "${OUT}/gone.md"
+    ln -s "${W}/own/note.md" "${OUT}/note.md"
+    ln -s "${W}/own" "${OUT}/own"
+    mv "${W}/pack" "${OUT}/pack"
+    GUARD_HANDED_SETTLE_S=0 GUARD_CALL_SLACK_S=0 after 3000
+    reported
+    told plan.md folder gone.md pack/inner
+    untold note.md own
+    unnamed
+    after
+    passed
+    # what a link leads to changing is a change of the link, by the later of the two times
+    printf '%s again\n' "${ACME_TEXT}" >> "${W}/own/note.md"
+    GUARD_HANDED_SETTLE_S=0 after
+    reported
+    told note.md
+    untold plan.md own
+}
+
+@test "handed packed: a link beside a file of a kind its line does not hold is judged by that file, before and after" {
+    destinations 'file:~/org/*handout/*.txt @here copies'
+    mkdir -p "${W}/pack" "${W}/same"
+    printf '%s\n' "${ACME_TEXT}" > "${W}/pack/data.md"
+    ln -s data.md "${W}/pack/a.txt"
+    both "a boundary other than the one it is handed to" pack
+    rm -rf "${OUT:?}"/*
+    # one that the line holds is judged there as itself, and told once
+    printf '%s\n' "${ACME_TEXT}" > "${W}/same/data.txt"
+    ln -s data.txt "${W}/same/a.txt"
+    cp -R "${W}/same" "${OUT}/"
+    GUARD_HANDED_SETTLE_S=0 after
+    reported
+    told same/data.txt
+    untold same/a.txt
+}
+
+@test "handed packed: the path written in a link takes the recipient's word list too, but not one into an agent's own folder" {
+    export AGENT_PLATFORM_ROOT="${H}/platform"
+    mkdir -p "${H}/platform/agents/${SENTINEL}/notes" "${W}/${SENTINEL}"
+    ln -s "${W}/${SENTINEL}" "${W}/worded"
+    ln -s "${H}/platform/agents/${SENTINEL}/notes" "${W}/mine"
+    bash_call "mv worded ${OUT}/"
+    denied "word list"
+    bash_call "mv mine ${OUT}/"
+    passed
+    mv "${W}/worded" "${W}/mine" "${OUT}/"
+    GUARD_HANDED_SETTLE_S=0 after
+    reported
+    told worded
+    untold mine
 }

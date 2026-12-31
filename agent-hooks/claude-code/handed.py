@@ -287,7 +287,7 @@ def changed_in(places: dict[Path, float], *, moved: bool) -> tuple[list[Path], d
             cut[folder] = unwalked_folders.Left(start, begun=False)
             continue
         changed, whole = call_changes.changed_files_within([(folder, True)], start, deadline=deadline,
-                                                           stamp=call_changes.change_ns)
+                                                           stamp=call_changes.change_ns, links=True)
         found += [path for path, _ in changed]
         if whole and moved:
             try:
@@ -324,15 +324,17 @@ def moved_folder_files(folders: list[Path], since: float, deadline: float) -> It
                     if time.monotonic() > deadline:
                         raise TimeoutError
                     below[:] = [n for n in below if not n.startswith(".")]
-                    yield from (Path(inner) / n for n in files if not n.startswith("."))
+                    linked = [n for n in below if os.path.islink(os.path.join(inner, n))]     # not walked into
+                    yield from (Path(inner) / n for n in (*files, *linked) if not n.startswith("."))
 
 
 def packed_refusal(name: str, path: Path, changed_ns: int, gate: handed_gate.HandedGate,
-                   judged: ModuleType, outgoing: ModuleType) -> str | None:
+                   judged: ModuleType, outgoing: ModuleType, held_there: Callable[[Path], bool]) -> str | None:
     """What of a file the gate reads could not be read, or None; what it holds is told by the gate
     once every file is read. Raises Unsettled as refusal does."""
-    # a link's file that lies beside it, or under, is judged there as itself
-    unread = gate.add(name, path, beside=path.parent)
+    # a link's file that lies beside it, or under, is judged there as itself, where a line holds it
+    within = handed_contents.leads_within(path, path.parent) if path.is_symlink() else None
+    unread = gate.add(name, path, follow=within is None or not held_there(path.parent / within))
     why_unread = outgoing.held_unread(judged, name, path, path, unread)
     if why_unread and time.time() - changed_ns / 1e9 < SETTLE_S:
         raise Unsettled
@@ -346,7 +348,7 @@ def refusal(name: str, path: Path, changed_ns: int, copies: bool, judged: Module
     inside a zip. Under a `copies` line a file that arrived is judged too, and of what cannot be read
     only pictures, video and sound pass. A zip holding zips nested deeper than is opened is told under
     either line. Raises Unsettled for a file that cannot be read and changed within SETTLE_S."""
-    if not copies and arrived_unchanged(path, changed_ns):
+    if not copies and not path.is_symlink() and arrived_unchanged(path, changed_ns):
         return None
     text, unread = outgoing.file_text(path, SEND_SCAN)
     if copies:
@@ -355,12 +357,7 @@ def refusal(name: str, path: Path, changed_ns: int, copies: bool, judged: Module
         # a zip too large to be read here may lie in a folder like this one without being handed on
         worded = [one for one in unread if not one.wordless and one.over != "zip"]
         why_unread = outgoing.why_unread(path, worded) if worded else None
-    found = None if text is None else text_refusal(name, text)
-    if text is not None:
-        import secret_check   # loaded only for a file there is to judge: most calls leave none
-        status, keys = secret_check.why(name, text, path=str(path))
-        if status:
-            found = f"{name}: {keys}" if found is None else f"{found}\n  {name}: {keys}"
+    found = None if text is None else worded_refusal(name, text, path)
     if not why_unread:
         too_deep = f"a zip nested more than {outgoing.ZIP_DEPTH} deep"
         if not copies and any(one.why == too_deep for one in unread):
@@ -370,6 +367,25 @@ def refusal(name: str, path: Path, changed_ns: int, copies: bool, judged: Module
         raise Unsettled
     cannot = f"{name} cannot be scanned ({why_unread})"
     return cannot if found is None else f"{found}\n  {cannot}"
+
+
+def worded_refusal(name: str, text: str, path: Path) -> str | None:
+    """Why a text of the file at `path` may not be handed on as `name`, keys and all, or None."""
+    found = text_refusal(name, text)
+    import secret_check   # loaded only for a file there is to judge: most calls leave none
+    status, keys = secret_check.why(name, text, path=str(path))
+    if status:
+        found = f"{name}: {keys}" if found is None else f"{found}\n  {name}: {keys}"
+    return found
+
+
+def link_refusal(name: str, path: Path, changed_ns: int, judged: ModuleType, outgoing: ModuleType) -> str | None:
+    """Why a link may not be handed on under a line without `copies`, or None: the path written in it is judged,
+    unless it leads to the agent's own folder, and the file it leads to. Raises Unsettled as refusal does."""
+    found = [None if handed_contents.leads_to_own(path) else worded_refusal(name, os.readlink(path), path)]
+    if path.is_file():
+        found.append(refusal(name, path, changed_ns, False, judged, outgoing))
+    return "\n  ".join(filter(None, found)) or None
 
 
 def text_refusal(name: str, text: str) -> str | None:
@@ -408,6 +424,10 @@ def handed_reasons(event: dict, began: Callable[[], float], notes: list[str],
     since = began()
     has_copies = judged.has_copies_lines()
     # Every file changed in any way; a line without `copies` then keeps those whose content changed.
+    def held_there(path: Path) -> bool:
+        name = judged.file_name(path)
+        return judged.file_matches(name, patterns) and judged.compares_copies(name)
+
     left = unwalked_folders.load()
     places = handed_folders.places(patterns, event, judged.file_name, left)
     late = {folder for folder, own in places if own is not None}
@@ -429,7 +449,7 @@ def handed_reasons(event: dict, began: Callable[[], float], notes: list[str],
             continue
         copies = has_copies and judged.compares_copies(name)
         try:
-            changed_ns = (call_changes.change_ns if copies else call_changes.content_ns)(path.stat())
+            changed_ns = call_changes.stamp_of(path, call_changes.change_ns if copies else call_changes.content_ns)
         except OSError:
             continue
         asked_since = min([since, *(starts[folder] for folder in path.parents if folder in starts)])
@@ -473,7 +493,8 @@ def handed_reasons(event: dict, began: Callable[[], float], notes: list[str],
                 told.append((outside, changed_ns))
                 telling.append(str(path))
             continue
-        if copies and cleared_files.matches(path):
+        # a link put where a file was cleared has a path of its own to judge
+        if copies and not path.is_symlink() and cleared_files.matches(path):
             remember(path, changed_ns)
             continue
         outgoing = outgoing or load(OUTGOING, "outgoing")
@@ -482,7 +503,9 @@ def handed_reasons(event: dict, began: Callable[[], float], notes: list[str],
         try:
             if in_gate:
                 gate = gate or handed_gate.HandedGate(judged, outgoing)
-                why = packed_refusal(name, path, changed_ns, gate, judged, outgoing)
+                why = packed_refusal(name, path, changed_ns, gate, judged, outgoing, held_there)
+            elif path.is_symlink():
+                why = link_refusal(name, path, changed_ns, judged, outgoing)
             else:
                 why = refusal(name, path, changed_ns, copies, judged, outgoing)
         except Unsettled:

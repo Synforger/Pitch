@@ -805,29 +805,22 @@ def judge_handed(target: str, taken: tuple[str, ...], members: list[tuple[str, l
     module = corpus_module()
     areas = area_roots()
     around = around_areas(target, areas)
-    # One payload of all the files, a blank line between two so that no run of hit lines spans both;
-    # `starts` gives the payload's line each file begins at.
-    joined, starts, parts = [], [], []
-    for name, lines, source in members:
-        starts.append((len(joined) + 1, name))
-        parts.append((len(joined) + 1, len(joined) + len(lines), str(source or "")))
-        joined += [*lines, ""]
+    joined, starts = joined_payload([(name, lines) for name, lines, _ in members])
+    parts = [(start, start + len(lines) - 1, str(source or ""))
+             for (start, _), (_, lines, source) in zip(starts, members)]
     label = members[0][0] + (f" and {len(members) - 1} more" if len(members) > 1 else "")
     with tempfile.TemporaryDirectory(dir=os.environ.get("TMPDIR") or None) as scratch:
         payload = Path(scratch) / "handed.txt"
         payload.write_text("\n".join(joined) + "\n", encoding="utf-8")
         env = dict(os.environ)
-        # The list of the area handed to, or of the nearest area around it that keeps one.
-        innermost_first = sorted(around, key=lambda n: max(len(r.parts) for r in areas[n]), reverse=True)
-        words = next((p for n in [target, *innermost_first] if (p := WORD_LISTS / f"{n}.txt").is_file()), None)
+        words = recipient_words(target, around, areas)
         if words is not None:
             env["ANON_WORDS_FILE"] = str(words)
             status, printed = word_list(label, [payload], env)
             if status == 2:
                 return status, printed
             if status:
-                found = [line[len(f"{payload}:"):] for line in printed.splitlines() if line.startswith(f"{payload}:")]
-                return 1, handed_why(starts, found, "a word it may not carry to its recipient (word list)")
+                return 1, handed_why(starts, payload_lines(printed, payload), WORD_HIT)
         # What goes into an intake box is left to its documents: the box's sender names its own boundary there.
         if not_own is None and (lines := other_boundaries([target, *taken], payload.read_text(encoding="utf-8"))):
             return 1, handed_why(starts, [f"{number}:" for number in lines],
@@ -843,6 +836,58 @@ def judge_handed(target: str, taken: tuple[str, ...], members: list[tuple[str, l
         found = [line.strip().removeprefix(f"{payload.name}:") for line in hits]
         why = handed_why(starts, found, "what belongs to a boundary other than the one it is handed to")
         return 1, why + wrong_place_hint()
+
+
+WORD_HIT = "a word it may not carry to its recipient (word list)"
+
+
+def joined_payload(members: list[tuple[str, list[str]]]) -> tuple[list[str], list[tuple[int, str]]]:
+    """(the lines of one payload of all the files, a blank line between two so that no run of hit lines spans
+    both, and the payload's line each file begins at, with its name)."""
+    joined, starts = [], []
+    for name, lines in members:
+        starts.append((len(joined) + 1, name))
+        joined += [*lines, ""]
+    return joined, starts
+
+
+def recipient_words(target: str, around: list[str], areas: dict[str, list[Path]]) -> Path | None:
+    """The word list of the area handed to, or of the nearest area around it that keeps one."""
+    innermost_first = sorted(around, key=lambda n: max(len(r.parts) for r in areas[n]), reverse=True)
+    return next((p for n in [target, *innermost_first] if (p := WORD_LISTS / f"{n}.txt").is_file()), None)
+
+
+def payload_lines(printed: str, payload: Path) -> list[str]:
+    """The word-list scan's hits in the payload, each from its line number on."""
+    return [line[len(f"{payload}:"):] for line in printed.splitlines() if line.startswith(f"{payload}:")]
+
+
+def judge_written(texts: list[tuple[str, str, str]]) -> list[str]:
+    """Why each of these texts may not be handed on by the word list of its recipient alone, each as
+    (destination name, how the line why names it, the text): the path written in a link, which names no document.
+    Those of one list are scanned together."""
+    import tempfile
+    areas = area_roots()
+    groups: dict[Path, list[tuple[str, list[str]]]] = {}
+    for name, shown, text in texts:
+        try:
+            target = placed(name)[0]
+        except Broken as broken:
+            return [f"{broken}; nothing is sent until it is fixed"]
+        if words := recipient_words(target, around_areas(target, areas), areas):
+            groups.setdefault(words, []).append((shown, text.splitlines()))
+    found = []
+    for words, members in groups.items():
+        joined, starts = joined_payload(members)
+        with tempfile.TemporaryDirectory(dir=os.environ.get("TMPDIR") or None) as scratch:
+            payload = Path(scratch) / "written.txt"
+            payload.write_text("\n".join(joined) + "\n", encoding="utf-8", errors="replace")
+            status, printed = word_list(members[0][0], [payload], {**os.environ, "ANON_WORDS_FILE": str(words)})
+            if status == 2:
+                found.append(printed)
+            elif status:
+                found.append(handed_why(starts, payload_lines(printed, payload), WORD_HIT))
+    return found
 
 
 def handed_why(starts: list[tuple[int, str]], found: list[str], what: str) -> str:

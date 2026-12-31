@@ -25,8 +25,11 @@ if TYPE_CHECKING:
     import tarfile
     import zipfile
 
+sys.path.append(str(Path(__file__).resolve().parents[2] / "_common"))
 sys.path.append(str(Path(__file__).resolve().parents[2] / "scanners/secrets"))
+import guard_places  # noqa: E402
 import program_keys  # noqa: E402
+from path_forms import holds, resolved  # noqa: E402
 
 BUNDLE_SUFFIXES = frozenset({".app", ".framework", ".bundle", ".plugin", ".appex", ".xpc", ".kext"})
 # Where a bundle says what it is: a folder that only has the suffix is no bundle.
@@ -130,21 +133,34 @@ def member_is_program(archive: zipfile.ZipFile, info: zipfile.ZipInfo) -> bool:
         return False
 
 
-def leads_within(link: Path, folder: Path) -> bool:
-    """Whether the link leads to something under `folder` that no hidden name covers: it is read there as
-    itself."""
+def leads_within(link: Path, folder: Path) -> Path | None:
+    """Where the link leads under `folder`, as a path from it; None where it leads elsewhere, or to something a
+    hidden name covers. What lies there is read as itself, where a line holds it."""
     target, top = os.path.realpath(link), os.path.realpath(folder)
-    return target.startswith(f"{top}{os.sep}") \
-        and not any(part.startswith(".") for part in Path(target[len(top) + 1:]).parts)
+    if not target.startswith(f"{top}{os.sep}"):
+        return None
+    within = Path(target[len(top) + 1:])
+    return None if any(part.startswith(".") for part in within.parts) else within
+
+
+def leads_to_own(link: Path) -> bool:
+    """Whether the link leads into an agent's own folder or the platform's settings: a path there names the
+    agent, and no word list is held to what names it (guard_places.own_folders)."""
+    target = resolved(link)
+    return any(holds(resolved(folder), target) for folder in guard_places.own_folders())
 
 
 def read(path: Path, label: str, gate, *, packaged: bool, depth: int = 0, follow: bool = False) -> None:
     """Hand `gate` (handed_gate.HandedGate) everything the file or folder holds, named `label`. Of a link that
     is the path written in it, and with `follow` the file it leads to as well: a link to a folder, a device or
-    another link in a ring gives the path alone."""
+    another link in a ring gives the path alone. The path written takes the recipient's word list too, unless it
+    leads to the agent's own folder."""
     try:
         if path.is_symlink():
-            gate.strings(label, io.BytesIO(os.readlink(path).encode("utf-8", "replace")), inside=False)
+            written = os.readlink(path)
+            gate.strings(label, io.BytesIO(written.encode("utf-8", "replace")), inside=False)
+            if not leads_to_own(path):
+                gate.written(label, written)
             if follow and path.is_file():
                 _file(Path(os.path.realpath(path)), label, gate, packaged=packaged, depth=depth)
         elif path.is_dir():

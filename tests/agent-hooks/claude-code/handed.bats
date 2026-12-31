@@ -772,3 +772,27 @@ later() { GUARD_CALL_SLACK_S=0 after 3000; }
     reported
     [[ "${output}" == *"file:~/out/page.md (in company)"* ]]
 }
+
+@test "handed: under a line without copies the path written in a link takes the word list, and so does the file it leads to" {
+    export AGENT_PLATFORM_ROOT="${H}/platform"
+    local own="${H}/platform/agents/${SENTINEL}/notes" repo="${H}/repos/tool"
+    mkdir -p "${own}" "${repo}/${SENTINEL}" "${repo}/plain"
+    printf 'signed %s\n' "${SENTINEL}" > "${repo}/plain/signed.md"
+    printf 'a note of its own\n' > "${repo}/plain/note.md"
+    older
+    ln -s "${repo}/${SENTINEL}" "${H}/out/folder"
+    ln -s "${repo}/${SENTINEL}/gone.md" "${H}/out/gone.md"
+    ln -s "${repo}/plain/signed.md" "${H}/out/signed.md"
+    ln -s "${repo}/plain/note.md" "${H}/out/note.md"
+    ln -s "${repo}/plain" "${H}/out/plain"
+    ln -s "${own}" "${H}/out/mine"
+    later
+    reported
+    local name
+    for name in folder gone.md signed.md; do
+        [[ "${output}" == *"out/${name} (in company)"* ]] || { echo "not told: ${name}: ${output}"; false; }
+    done
+    [[ "${output}" != *"out/note.md"* && "${output}" != *"out/plain ("* && "${output}" != *"out/mine"* ]]
+    after
+    passed
+}

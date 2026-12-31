@@ -60,6 +60,7 @@ class Placed(NamedTuple):
     source: Path
     landing: Path
     walked: Path | None     # the folder being copied that it was met in; None: the line names it itself
+    root: Path | None       # where that folder's files land
     as_link: bool           # a link that lands as a link, not as what it leads to
 
 
@@ -79,18 +80,21 @@ def refusal(command: str, cwd: str | CommandFolder, judged: ModuleType, split_op
     with tempfile.TemporaryDirectory(dir=os.environ.get("TMPDIR") or None) as scratch, \
             handed_gate.HandedGate(judged, READERS) as gate:
         files, sources, parts = [], {}, []
-        for program, source, landing, walked, as_link in placed_files(
+        for program, source, landing, walked, root, as_link in placed_files(
                 command, cwd, split_options, lambda folder: judged.may_hold_files(resolved(folder), patterns)):
             # a link copied as what it leads to has that file's kind and content, not its own
             read_from = resolved(source) if source.is_symlink() and not as_link else source
             landing = resolved(landing)
             name = judged.file_name(landing)
-            if not (judged.file_matches(name, patterns) and judged.compares_copies(name)):
+            if not _held(judged, name, patterns):
                 continue
             alone = walked is None
             if handed_contents.takes(read_from, alone=alone):
                 told = resolved(source) if program in NAMES_SOURCE else None
-                text, unread = None, gate.add(name, read_from, source=told, alone=alone, beside=walked)
+                # the file a link leads to in the folder copied is judged as itself, where a line holds it
+                within = handed_contents.leads_within(read_from, walked) if walked is not None and as_link else None
+                follow = within is None or not _held(judged, judged.file_name(resolved(root) / within), patterns)
+                text, unread = None, gate.add(name, read_from, source=told, alone=alone, follow=follow)
             else:
                 text, unread = text_of(read_from)
             if why := held_unread(judged, name, read_from, landing, unread):
@@ -109,6 +113,11 @@ def refusal(command: str, cwd: str | CommandFolder, judged: ModuleType, split_op
         status, why = judged.judge_copies(files, sources)
         found = [why] if status else gate.judge()
     return f"outgoing: {'; '.join(found)}" if found else None
+
+
+def _held(judged: ModuleType, name: str, patterns: list[str]) -> bool:
+    """Whether a `copies` line holds the destination `name`."""
+    return judged.file_matches(name, patterns) and judged.compares_copies(name)
 
 
 def placed_files(command: str, cwd: str | CommandFolder, split_options: SplitOptions,
@@ -163,9 +172,9 @@ def _placed_by(program: str, args: list[str], folder: CommandFolder, split_optio
                 as_link = keeps_named and source.is_symlink() \
                     and (program == "mv" or not word.endswith(("/", "/.")))
                 if as_link:
-                    found.append(Placed(program, source, landing, None, True))
+                    found.append(Placed(program, source, landing, None, None, True))
                 elif source.is_file():
-                    found.append(Placed(program, source, landing, None, False))
+                    found.append(Placed(program, source, landing, None, None, False))
                 if source.is_dir():     # also a link to a folder: what it holds is judged as before
                     found += _inside(program, word, source, destination, is_wanted, keeps_met)
     return found
@@ -242,4 +251,4 @@ def _inside(program: str, word: str, source: Path, destination: Path, is_wanted:
             file = Path(where) / name
             as_link = keeps_links and file.is_symlink()
             if name != FOLDER_LITTER and (as_link or (name in names and file.is_file())):
-                yield Placed(program, file, root / file.relative_to(source), source, as_link)
+                yield Placed(program, file, root / file.relative_to(source), source, root, as_link)
