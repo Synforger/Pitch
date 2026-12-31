@@ -3390,7 +3390,13 @@ the files stay where they are.
 Where it looks: the places the entry guard let the call write (`hand_after.expect`), the repository the
 command stands in and one it `cd`s to or names with `git -C`, and the session's work folder. In a
 repository that is what git does not hold as it is: changed, new, or committed during the window and at no
-remote. So the look does not rest on the guard having read the command right. A folder that is no repository is
+remote. So the look does not rest on the guard having read the command right. The one exception is a command each part
+of which is on the short list of what only reads (`read_only.py`: `ls`, `cat`, `grep`, `git status` and the like, with
+no substitution and no redirection but to `/dev/null`): like a `Read`, it is given no look, and what a command left
+running wrote meanwhile is seen by the next call that may write. So is what a program wrote that git ran for such a
+command (`core.fsmonitor`, a hook, `diff.external`, a `textconv` or a filter): the call that set it up may write and has
+its look. A change of the guard's settings is told after such a command too, and the folders of files left for the
+operator are walked after it as after any call. A folder that is no repository is
 read with all below it, but for home, what is above it, the root of the platform and the folders right below that
 root: everyone writes below those, so only the files right in them are read, besides the places the guard named.
 
@@ -3478,9 +3484,10 @@ time left; one not finished then is told once as too large, and is looked at aga
 The top folders of the machine (`/Library`, `/usr`), where a call names several at once, as a `/*` in the text of the
 code it runs does, are looked at last, for the time of the broad folders (`GUARD_HAND_BROAD_LIMIT_S`), and told as one.
 A folder too large to be walked in the time (2 s for the places the guard named, 1 s for the broad ones) is walked from
-where a file of the call most likely lies: first the folders below it that the command names by their whole path, then
-at each level the folder something was put in or taken from last. Where the walk was cut off, a file rewritten in place
-deep in a folder nothing was added to for long is what it most likely missed.
+where a file of the call most likely lies: first the folders below it that the command names by their whole path, then,
+of all the folders still to be read, the one something was put in or taken from last. Where the walk was cut off, it
+missed what lies in the folders that changed longest ago: a file rewritten in place there, or one below a folder
+nothing was put in or taken from for long.
 
 **Looked at once.** Every session working in a repository looks at the same changed files, and one run of the key scan
 or of the word scan takes about a second. What a run found in a file is therefore kept for all of them

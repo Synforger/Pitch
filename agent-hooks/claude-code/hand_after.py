@@ -47,6 +47,7 @@ from __future__ import annotations
 import contextlib
 import fnmatch
 import functools
+import heapq
 import importlib.util
 import json
 import math
@@ -109,9 +110,6 @@ KEPT_HEAD = ("hand-after: files changed during this call that may not stay as th
 LISTED_FOOT = ("\nA file told as `[place]` is listed as left outside: it is not committed, handed on or read by "
                "another session until it is removed or moved, or is back to what git holds; where none of these "
                "fits, the guard's own tab takes it off the list (`left_outside.py --clear <path>`).")
-# Tools that write no file: nothing is looked at for them unless the guard named a place. What a command
-# left running wrote is seen by the next call that is looked at.
-NO_WRITE_TOOLS = frozenset({"Read", "Grep", "Glob", "AskUserQuestion", "TodoWrite", "ToolSearch", "Skill"})
 SKIPPED_FOLDERS = frozenset({".git", "__pycache__"})
 # A command that leaves something running after it returns: a `&` that is no part of `&&` or of a redirection,
 # `nohup`, `setsid`. A `&` in a quoted word may match, which only adds places to read.
@@ -119,6 +117,8 @@ LEFT_RUNNING = re.compile(r"""(?<![&>|<\\])&(?=\s|$|[;)}"'])|(?:^|[;&|\n(])\s*(?
 # A path a command writes from the root, and how many of a command are looked at.
 WHOLE_PATH = re.compile(r"""(?<![\w.~/}*-])/[^\s'"`$;|&<>(){}*?\\]+""")
 NAMED_KEPT = 64
+# Which folders a walk reads first: those the command names, then the others.
+NAMED, OTHERS = 0, 1
 # How many places of such calls a session keeps, the newest.
 RUNNING_ON_KEPT = 64
 CHANGE_OF_FOLDER = re.compile(r"""(?:(?:^|[;&|\n(])\s*(?:cd|pushd)|\bgit\s+-C)\s+("[^"]*"|'[^']*'|[^\s;&|)<>]+)""")
@@ -267,23 +267,23 @@ def _files_below(folder: Path, *, deep: bool, deadline: float,
                  moved: Callable[[os.stat_result], float | None] = lambda stat: None,
                  first: Sequence[Path] = ()) -> Iterator[tuple[Path, float | None]]:
     """The files in `folder`, and below it with `deep`, each with what `moved` says of the folder it came in. A walk
-    of a large folder is cut off, so what a call most likely wrote comes first: the folders below it named in `first`,
-    then at each level the folder something was put in or taken from last."""
+    of a large folder is cut off, so what a call most likely wrote comes first: the folders below it named in `first`
+    with all below them, then of all the folders still to be read the one something was put in or taken from last."""
+    # (NAMED or not, the time it changed, turned round, its path, what `moved` says): the least is read next
     try:
-        waiting = [(str(folder), moved(folder.stat()))]
+        waiting = [(OTHERS, -math.inf, str(folder), moved(folder.stat()))]
     except OSError:
         return
-    ahead = set()
+    ahead, root_moved = set(), waiting[0][3]
     for path in first if deep else ():
         with contextlib.suppress(OSError, ValueError):
             between = [path, *path.parents][:len(path.relative_to(folder).parts)]
             if between:
                 came = next(filter(None, (moved(at.stat()) for at in between)), None)
-                waiting.append((str(path), came or waiting[0][1]))
                 ahead.add(str(path))
+                heapq.heappush(waiting, (NAMED, -math.inf, str(path), came or root_moved))
     while waiting:
-        where, moved_at = waiting.pop()
-        below = []
+        rank, _, where, moved_at = heapq.heappop(waiting)
         try:
             with os.scandir(where) as entries:
                 for entry in entries:
@@ -292,12 +292,11 @@ def _files_below(folder: Path, *, deep: bool, deadline: float,
                     if entry.is_dir(follow_symlinks=False):
                         if deep and entry.name not in SKIPPED_FOLDERS and entry.path not in ahead:
                             stat = entry.stat(follow_symlinks=False)
-                            below.append((stat.st_mtime, entry.path, moved_at or moved(stat)))
+                            heapq.heappush(waiting, (rank, -stat.st_mtime, entry.path, moved_at or moved(stat)))
                     elif entry.is_file():
                         yield Path(entry.path), moved_at
         except OSError:
-            pass
-        waiting += [(path, came) for _, path, came in sorted(below, key=lambda one: one[0])]
+            continue
 
 
 def _status(top: Path, within: Path) -> list[tuple[str, str]] | None:
@@ -406,7 +405,8 @@ class _Look:
         """What `look` takes of this call (see `note`)."""
         places, marks = self._taken()
         call_records.record(self.event, self.session, marked=True)
-        if self.event.get("tool_name") in NO_WRITE_TOOLS and not places:
+        # nothing is looked at for a call that writes nothing, unless the guard named a place
+        if not places and call_changes.writes_nothing(self.event):
             return None
         since = call_changes.call_began(self.event, self.session, check=LOOK)
         self._keep_seen([place for place, _, handed in places if handed], ended)
