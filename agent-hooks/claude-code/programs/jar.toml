@@ -1,0 +1,10 @@
+# jar: modes and `-f` as tar's; it opens an archive into the folder it stands in, or into `-C` / `--dir` (JDK 25)
+names = ["jar"]
+
+[[archive]]
+write_modes = ["c", "u", "--create", "--update"]
+unpack_modes = ["x", "--extract"]
+read_modes = ["t", "d", "--list", "--describe-module"]
+file_options = ["-f", "--file"]
+folder_options = ["-C", "--dir"]
+valued_options = ["-e", "-m", "-n", "--main-class", "--manifest", "--module-path", "--module-version", "--release"]

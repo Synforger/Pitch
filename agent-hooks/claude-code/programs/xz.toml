@@ -1,0 +1,7 @@
+# xz and the names it goes by: it writes the file beside the one it is handed
+names = ["xz", "unxz", "lzma", "unlzma"]
+
+[[writes]]
+beside_input = true
+not_with = ["c", "l", "t", "--list", "--stdout", "--test", "--to-stdout"]
+options_with_value = ["-C", "-F", "-M", "-S", "-T", "--check", "--format", "--memlimit", "--suffix", "--threads"]

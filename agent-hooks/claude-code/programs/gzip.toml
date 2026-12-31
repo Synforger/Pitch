@@ -1,0 +1,7 @@
+# gzip and bzip2: each writes the file beside the one it is handed, but to the standard output or when it only reads
+names = ["gzip", "gunzip", "bzip2", "bunzip2", "uncompress"]
+
+[[writes]]
+beside_input = true
+not_with = ["c", "l", "t", "--list", "--stdout", "--test", "--to-stdout"]
+options_with_value = ["-S", "--suffix"]

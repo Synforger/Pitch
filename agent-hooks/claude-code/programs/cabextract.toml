@@ -1,0 +1,9 @@
+# cabextract: opens a cabinet into the folder it stands in, or into the one `-d` names
+names = ["cabextract"]
+
+[[archive]]
+default_mode = "unpack"
+read_options = ["-l", "--list", "-t", "--test", "-p", "--pipe", "-v", "--version", "-h", "--help"]
+folder_options = ["-d", "--directory"]
+attached_value_options = ["-d", "-e", "-F"]
+options_with_value = ["-d", "-e", "-F", "--directory", "--encoding", "--filter"]

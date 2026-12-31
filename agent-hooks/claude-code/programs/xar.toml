@@ -1,0 +1,11 @@
+# xar: `-c` makes the archive `-f` names, `-x` opens one into the folder it stands in or into `-C`, `-t` lists
+names = ["xar"]
+
+[[archive]]
+write_modes = ["c"]
+unpack_modes = ["x"]
+read_modes = ["t"]
+file_options = ["-f"]
+folder_options = ["-C"]
+valued_options = ["-n", "-s"]
+dashed_modes = true

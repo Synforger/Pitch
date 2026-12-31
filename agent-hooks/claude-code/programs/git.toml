@@ -27,6 +27,10 @@ options_with_value = [
 ]
 
 [[writes]]
+subcommand = "archive"
+output_options = ["-o"]
+
+[[writes]]
 subcommand = "config"
 read_words = [
   "--get", "--get-all", "--get-color", "--get-colorbool", "--get-regexp", "--get-urlmatch",

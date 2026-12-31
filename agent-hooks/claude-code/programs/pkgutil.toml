@@ -1,0 +1,9 @@
+# pkgutil: `--expand` opens a package into the folder its last operand names, `--flatten` makes one there
+names = ["pkgutil"]
+
+[[archive]]
+whole_words = true
+copy_modes = ["--expand", "--expand-full"]
+copy_destination = "last"
+write_modes = ["--flatten"]
+archive_operand = "last"

@@ -1,0 +1,11 @@
+# ar: the first word is the operation and its modifiers, with a dash or without; the archive is the first operand
+names = ["ar", "gar", "llvm-ar"]
+
+# `x` takes the members out into the folder it stands in (GNU: into `--output`); `t` and `p` only read; the others
+# change the archive.
+[[archive]]
+write_modes = ["d", "m", "q", "r", "s"]
+unpack_modes = ["x"]
+read_modes = ["p", "t"]
+archive_operand = "first"
+folder_options = ["--output"]

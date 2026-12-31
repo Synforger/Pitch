@@ -1,0 +1,8 @@
+# zstd: it writes the file beside the one it is handed, or what `-o` / `--output-dir-*` name
+names = ["zstd", "unzstd", "zstdmt"]
+
+[[writes]]
+beside_input = true
+not_with = ["c", "l", "o", "t", "--list", "--output-dir-flat", "--output-dir-mirror", "--stdout", "--test"]
+output_options = ["-o", "--output-dir-flat", "--output-dir-mirror"]
+options_with_value = ["-D", "-M", "-o", "--output-dir-flat", "--output-dir-mirror"]

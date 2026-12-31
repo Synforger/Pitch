@@ -1,0 +1,14 @@
+# aa (Apple Archive): the first operand is the command; `-d` is the folder, `-o` the output
+names = ["aa", "yaa"]
+
+# `extract` opens an archive into `-d` (the folder it stands in without); `archive`, `append` and `convert` write
+# `-o` (the standard output without).
+[[archive]]
+whole_words = true
+mode_words = true
+unpack_modes = ["extract"]
+write_modes = ["append", "archive", "convert", "manifest"]
+read_modes = ["list", "verify"]
+file_options = ["-o"]
+folder_options = ["-d"]
+options_with_value = ["-a", "-b", "-d", "-i", "-o", "-subdir", "-t", "-wt"]

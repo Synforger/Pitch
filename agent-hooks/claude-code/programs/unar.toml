@@ -1,0 +1,7 @@
+# unar (The Unarchiver): opens an archive into the folder it stands in, or into the one `-o` names
+names = ["unar"]
+
+[[archive]]
+default_mode = "unpack"
+folder_options = ["-o", "-output-directory"]
+options_with_value = ["-e", "-encoding", "-o", "-output-directory", "-p", "-password"]

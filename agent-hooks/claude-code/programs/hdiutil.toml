@@ -1,0 +1,18 @@
+# hdiutil: the first operand is the verb; `create` writes its last operand, `convert` and `makehybrid` what `-o`
+# names, and `attach` mounts under /Volumes unless an option names a folder
+names = ["hdiutil"]
+
+[[archive]]
+whole_words = true
+mode_words = true
+write_modes = ["convert", "create", "makehybrid"]
+unpack_modes = ["attach", "mount"]
+read_modes = ["imageinfo", "info", "verify"]
+unpacks_only_into_folder = true
+file_options = ["-o"]
+folder_options = ["-mountpoint", "-mountrandom", "-mountroot"]
+archive_operand = "last"
+options_with_value = [
+  "-align", "-format", "-fs", "-imagekey", "-layout", "-mountpoint", "-mountrandom", "-mountroot", "-o", "-size",
+  "-srcdevice", "-srcfolder", "-type", "-volname",
+]

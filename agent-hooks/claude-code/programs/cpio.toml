@@ -5,3 +5,16 @@ names = ["cpio", "bsdcpio", "gcpio"]
 reads_piped_names = true     # `find dir | cpio -o`
 follow_options = ["L", "--dereference"]
 keeps_links = true
+
+# `-p` copies the files whose names are piped to it into its operand; `-i` opens an archive into the folder it stands
+# in, or into the one GNU's `-D` names (`-t` lists it); `-o` makes one, written where `-O` / `-F` name it.
+[[archive]]
+write_modes = ["o", "--create"]
+unpack_modes = ["i", "--extract"]
+listing_modes = ["t", "--list"]
+copy_modes = ["p", "--pass-through"]
+copy_destination = "first"
+dashed_modes = true
+file_options = ["-O", "-F", "--file"]
+folder_options = ["-D", "--directory"]
+valued_options = ["-C", "-E", "-H", "-I", "-M", "-R", "--block-size", "--format", "--io-size", "--message", "--owner", "--pattern-file"]

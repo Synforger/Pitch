@@ -1376,7 +1376,14 @@ step earlier, before each tool call, from the same `areas.txt`:
   `--delete`, with or without a dash: `cf`, `czf`; its `-f` / `--file`) and the one `zip` names first (every call of
   it but `-T` and `-sf`), the folder `tar -x` and `unzip` open an archive into (`tar -t` reads, and so does `unzip`
   with an option that only lists, tests or prints: `-l`, `-v`, `-t`, `-p`, `-c`, `-z`, `-Z` with its `-Z1` and `-Z2`;
-  a letter in the value of `-d` or `-P` written in the same word is no such option), the file an option names as output: `--output`,
+  a letter in the value of `-d` or `-P` written in the same word is no such option), and the same of the other
+  programs that open, copy or write beside: where `cpio -p` and `pax -rw` copy to; the folder `cpio -i`, `pax -r`,
+  `jar -x`, `xar -x`, `ar x`, `aa extract`, `7z x`, `unrar x`, `unar`, `cabextract`, `pkgutil --expand` and
+  `hdiutil attach -mountpoint` open into (the folder the command stands in where none is named; `hdiutil attach`
+  with none writes in no folder of the line); the archive or image `cpio -O` / `-F`, `jar`, `xar`, `ar`, `aa`,
+  `7z`, `pkgutil --flatten`, `hdiutil create` / `convert` / `makehybrid` and `git archive -o` make; and the files
+  `gzip`, `bzip2`, `xz` and `zstd` are handed, which they write beside (not where an option has them only read or
+  write elsewhere) -- the program table names what each option does (`programs/*.toml`), the file an option names as output: `--output`,
   `--output-file`, `--log-file` and the like for any program, and the short ones of a
   program that means so, `curl -o`, `wget -O`, `sort -o`, a compiler's `-o`; the file a
   download is named after its URL in, the folder the command stands in or `--output-dir` /

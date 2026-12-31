@@ -1,0 +1,14 @@
+# 7-Zip: the first operand is the command; its switches are whole words with their values glued (`-odir`)
+names = ["7z", "7za", "7zz", "7zr"]
+
+# `x` / `e` open an archive into the folder it stands in, or into the one `-o` names; `a`, `u`, `d` and `rn` write
+# the archive; the rest only read it.
+[[archive]]
+whole_words = true
+mode_words = true
+unpack_modes = ["e", "x"]
+write_modes = ["a", "d", "rn", "u"]
+read_modes = ["b", "h", "i", "l", "t", "-so"]      # `-so` writes to the standard output
+archive_operand = "first"
+folder_options = ["-o"]
+attached_value_options = ["-o"]

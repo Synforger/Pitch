@@ -2616,7 +2616,11 @@ def output_options(tool: str, args: list[str]) -> list[str]:
     """The files the options of a command name as where it writes (OUTPUT_OPTIONS): the next word (after
     short flags run together too: `-sSo file`), the value after `=` of a long one, or what is glued to a
     short one (`-ofile`)."""
-    options = OUTPUT_OPTIONS | registry.words_of(tool, "writes", "output_options")
+    options = set(OUTPUT_OPTIONS)
+    for entry in registry.entries(tool, "writes"):
+        # an entry of a subcommand (`git archive -o`) counts for the calls of that subcommand alone
+        if "subcommand" not in entry or entry["subcommand"] == git_subcommand([tool, *args]):
+            options.update(entry.get("output_options", ()))
     found: list[str] = []
     for at, word in enumerate(args):
         flag, eq, value = word.partition("=")
@@ -2686,6 +2690,7 @@ class ArchiveUse(NamedTuple):
     mode: str | None            # "write" (makes, adds to or changes an archive), "unpack", "read" (lists, tests), or None
     archive: str | None         # the archive a "write" names, None when it goes to the standard output
     folder: str | None          # the folder an "unpack" puts the files in, None for the one the command stands in
+    into: str | None = None     # the operand a copy of a tree puts it in (`pax -rw`, `cpio -p`)
 
 
 def archive_words(args: list[str], valued: frozenset[str]) -> list[tuple[str | None, str | None, int]]:
@@ -2733,6 +2738,8 @@ def archive_use(tool: str, args: list[str]) -> ArchiveUse:
     def listed(key: str) -> frozenset[str]:
         return registry.words_of(tool, "archive", key)
 
+    if tool in registry.names_with("archive", whole_words=True):
+        return _whole_word_use(tool, args)
     folder_options, default = listed("folder_options"), next(iter(listed("default_mode")), None)
     if default is not None:
         reads, attached = listed("read_options"), listed("attached_value_options")
@@ -2753,19 +2760,93 @@ def archive_use(tool: str, args: list[str]) -> ArchiveUse:
         archive = operands[0] if mode == "write" and listed("archive_operand") and operands and not named else None
         folder = next((args[at + 1] for at, word in enumerate(args[:-1]) if word in folder_options), None)
         folder = folder or next((word[2:] for word in args if re.fullmatch(r"-[A-Za-z].+", word) and word[:2] in folder_options), None)
+        folder = folder or next((value for option, equals, value in (word.partition("=") for word in args)
+                                 if equals and option in folder_options), None)
         return ArchiveUse(mode, archive, folder if mode == "unpack" else None)
     file_options = listed("file_options")
     mode = archive = folder = None
+    if tool in registry.names_with("archive", dashed_modes=True):
+        args = ["", *args]      # an empty first word, so that what stands first is no bundle of mode letters
     words = archive_words(args, file_options | folder_options | listed("valued_options"))
+    given: set[str] = set()
     for key, value, _ in itertools.takewhile(lambda each: each[0] != "--", words):
         if key is None:
             continue
         name = key if key.startswith("--") else key[1:]
+        given.add(name)
         mode = mode or next((kind for kind in ("write", "unpack", "read") if name in listed(f"{kind}_modes")), None)
         if key in file_options:
             archive = value
         elif key in folder_options:
             folder = value
+    operands = [value for key, value, _ in words if key is None]
+    if given & listed("listing_modes"):
+        mode = "read"
+    elif into := _copied_into(tool, given, operands):
+        return ArchiveUse("write", None, None, into)
+    if mode == "write" and archive is None:
+        archive = _archive_operand(tool, operands)
+    return ArchiveUse(mode, archive if mode == "write" and archive != "-" else None, folder if mode == "unpack" else None)
+
+
+def _copied_into(tool: str, given: set[str], operands: list[str]) -> str | None:
+    """The operand a call copies a tree into (`copy_modes`: a long option, or letters all of which are given; the
+    operand `copy_destination` names), or None for a call that copies none."""
+    copies = any(mode in given if mode.startswith("-") else set(mode) <= given
+                 for mode in registry.words_of(tool, "archive", "copy_modes"))
+    if not copies or not operands:
+        return None
+    return operands[0] if tool in registry.names_with("archive", copy_destination="first") else operands[-1]
+
+
+def _archive_operand(tool: str, operands: list[str]) -> str | None:
+    """The operand that names the archive of a call that writes one (`archive_operand`), or None."""
+    if operands and tool in registry.names_with("archive", archive_operand="first"):
+        return operands[0]
+    if operands and tool in registry.names_with("archive", archive_operand="last"):
+        return operands[-1]
+    return None
+
+
+def _whole_word_use(tool: str, args: list[str]) -> ArchiveUse:
+    """archive_use of a program whose options are whole words, none run together (`7z x a.7z -odir`,
+    `pkgutil --expand a.pkg dir`): a value is the next word, what follows a `=`, or what is glued to the option
+    (`attached_value_options`). With `mode_words` the first operand is the command that names the mode."""
+    def listed(key: str) -> frozenset[str]:
+        return registry.words_of(tool, "archive", key)
+
+    valued, attached = listed("options_with_value"), listed("attached_value_options")
+    given: dict[str, str | None] = {}
+    operands: list[str] = []
+    rest = iter(args)
+    for word in rest:
+        name, equals, value = word.partition("=")
+        if not word.startswith("-") or word == "-":
+            operands.append(word)
+        elif word in valued:
+            given[word] = next(rest, None)
+        elif equals and name in valued:
+            given[name] = value
+        elif glued := next((option for option in attached if word.startswith(option) and word != option), None):
+            given[glued] = word[len(glued):]
+        else:
+            given[word] = None
+    if operands and tool in registry.names_with("archive", mode_words=True):
+        given[operands.pop(0)] = None
+
+    def value_of(key: str) -> str | None:
+        return next((given[option] for option in listed(key) if given.get(option)), None)
+
+    if into := _copied_into(tool, set(given), operands):
+        return ArchiveUse("write", None, None, into)
+    mode = next((kind for kind in ("read", "unpack", "write") if given.keys() & listed(f"{kind}_modes")), None)
+    folder = value_of("folder_options")
+    ends = tuple(listed("folder_operand_ends"))
+    if folder is None and len(operands) > 1 and operands[-1].endswith(ends) and ends:
+        folder = operands[-1]
+    if mode == "unpack" and folder is None and tool in registry.names_with("archive", unpacks_only_into_folder=True):
+        mode = "read"       # what it opens goes to a place of its own (`hdiutil attach` mounts under /Volumes)
+    archive = value_of("file_options") or _archive_operand(tool, operands)
     return ArchiveUse(mode, archive if mode == "write" and archive != "-" else None, folder if mode == "unpack" else None)
 
 
@@ -2776,7 +2857,8 @@ def _packing_words(tool: str, args: list[str], here: str, line: str) -> Iterator
     def listed(key: str) -> frozenset[str]:
         return registry.words_of(tool, "archive", key)
 
-    if not listed("write_modes") or archive_use(tool, args).mode != "write":
+    if not listed("write_modes") or tool in registry.names_with("archive", whole_words=True) \
+            or archive_use(tool, args).mode != "write":
         return
     folder_options = listed("folder_options")
     folder = here
@@ -2872,8 +2954,10 @@ def unread_removal_lists(command: str, cwd: str, depth: int = 0) -> str | None:
 
 def unpacks_into(tool: str, args: list[str]) -> str | None:
     """The folder an archive program opens an archive into (`tar -C`, `unzip -d`; the folder the command stands
-    in without), or None when the command does not unpack."""
+    in without) or copies a tree into (`pax -rw`, `cpio -p`), or None when the command does neither."""
     use = archive_use(tool, args)
+    if use.into is not None:
+        return use.into
     return None if use.mode != "unpack" else use.folder or "."
 
 
@@ -2991,6 +3075,15 @@ def named_with_links(command: str, cwd: str, depth: int = 0, *, deployed_code: b
     names = _names_read(command, cwd, depth, deployed_code=deployed_code, distribution_code=distribution_code,
                         fresh_temporary=fresh_temporary, printed_paths=printed_paths, reached=reached)
     return names, distinct(reached.links), distinct(reached.unplaced)
+
+
+def written_beside(tool: str, args: list[str]) -> list[str]:
+    """The files a program that writes beside each file it is handed is given (`gzip f` writes `f.gz`): none where
+    an option has it write elsewhere or only read (`not_with`)."""
+    if _has_option(args, registry.words_of(tool, "writes", "not_with")):
+        return []
+    return [word for word in _operands(args, set(registry.words_of(tool, "writes", "options_with_value")))
+            if word != "-"]
 
 
 def removals_unread(program: str, code: str) -> bool:
@@ -3247,6 +3340,8 @@ def _names_read(command: str, cwd: str, depth: int, *, deployed_code: bool, dist
                 written.extend((p, here) for p in paths if path_checks.is_file(Path(real(p, here)), untold=True))
             elif tool == "dd":
                 written.extend((a[3:], here) for a in args if a.startswith("of="))
+            elif tool in registry.names_with("writes", beside_input=True):
+                written.extend((name, here) for name in written_beside(tool, args))
             written.extend((value, here) for value in [*output_options(tool, args), *downloaded(tool, args)])
             for handed_text in code_options.code_words(tool, args):
                 run(tool, handed_text.text, here)

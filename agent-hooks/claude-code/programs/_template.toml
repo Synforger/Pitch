@@ -130,6 +130,8 @@ makes_links = true                # it makes links whatever its options (`ln`)
 link_letters = "ls"               # short option letters with which it makes links instead of copies (`cp -s`, `cp -l`)
 link_long = ["--link"]            # the long options of that kind
 output_options = ["-o"]           # options that name a file it writes its output to
+beside_input = true               # it writes beside each file it is handed (`gzip f` writes `f.gz`),
+not_with = ["c", "--stdout"]      # but when given one of these (a letter, alone or in a bundle, or a long option)
 fetch = true                      # it writes a file whose text the command line does not hold
 fetch_options = ["-o"]            # the options of that kind that name where it goes
 changes_mode = true               # it changes the mode or owner of the files it is handed
@@ -182,6 +184,14 @@ read_options = ["-T"]                                   # options of such a prog
 test_options = ["-T"]                                   # options that test the archive: a read only where no file is named beside it (`zip -T`)
 attached_value_options = ["-d"]                         # such a program's options whose value may follow in the same word (`unzip -dout`)
 options_with_value = ["-b"]                             # such a program's options that take the next word
+listing_modes = ["t", "--list"]                         # a mode that makes the call a read whatever other mode it has (`cpio -it`)
+copy_modes = ["rw", "--pass-through"]                   # modes that copy a tree into an operand: a long option, or letters all given (`pax -rw`)
+copy_destination = "last"                               # which operand that is: "last" (`pax -rw f dir`) or "first" (`cpio -p dir`)
+dashed_modes = true                                     # a first word without a dash is no bundle of mode letters (`cpio`, `pax`)
+whole_words = true                                      # its options are whole words, none run together (`7z`, `hdiutil`)
+mode_words = true                                       # (`whole_words`) the first operand is the command that names the mode (`7z x`)
+folder_operand_ends = "/"                               # (`whole_words`) a last operand that ends so is the folder opened into (`unrar`)
+unpacks_only_into_folder = true                         # (`whole_words`) with no folder named it writes in no folder of the line
 
 # --- Reading and walking ----------------------------------------------------------------------------
 

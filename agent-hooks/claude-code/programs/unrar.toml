@@ -1,0 +1,11 @@
+# unrar (RARLAB): the first operand is the command; a last operand that ends with `/`, or `-op`, names where it goes
+names = ["unrar"]
+
+[[archive]]
+whole_words = true
+mode_words = true
+unpack_modes = ["e", "x"]
+read_modes = ["l", "lb", "lt", "p", "t", "v", "vb", "vt"]
+folder_options = ["-op"]
+attached_value_options = ["-op"]
+folder_operand_ends = "/"
