@@ -100,7 +100,7 @@ def adds_a_key() -> bool:
     sys.stdout.flush()
     with redirect_stdout(sys.stderr):
         ended = run_script(GUARD / "scanners/secrets/secret-scan.py", ["--staged", "--fingerprints"])
-    return ended == 1
+    return ended not in (0, None, 2)        # an end in words counts as one that found something
 
 
 def carries_documents() -> bool:
