@@ -110,6 +110,7 @@ class _Alone:
     def __init__(self, reading: Any, sources: tuple) -> None:
         self._reading = reading
         self.sources = sources
+        self.every_form = sources
         self.imported = ()
         self.startup = ()
 
@@ -225,7 +226,7 @@ class _Search:
             if only is None:
                 return _Alone(reading, ())
             if only.file is None:
-                sources = tuple(dataclasses.replace(each, text=text) for each in reading.sources
+                sources = tuple(dataclasses.replace(each, text=text) for each in reading.every_form
                                 if each.text == only.text)
             else:
                 sources = (dataclasses.replace(only, text=text),) if reading.file == only.file else ()

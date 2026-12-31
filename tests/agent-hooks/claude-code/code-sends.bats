@@ -273,3 +273,11 @@ script() {
     each denied "cannot write" \
         "$(py "import subprocess; subprocess.run(['git', '-C', '${PUBLIC}', 'push'])")"
 }
+
+@test "code-sends: a push of a script is read with the script as it stands too: a sourced file sets the folder again" {
+    printf 'H=%s\n' "${PUBLIC}" > "${OWN}/set.sh"
+    printf 'H="$(dirname "$0")"\n. %s/set.sh\ngit -C "$H" push\n' "${OWN}" > "${OWN}/src.sh"
+    printf 'git -C %s push\n' "${OWN}" > "${OWN}/written.sh"
+    each denied "a folder only known as it runs" "bash ${OWN}/src.sh"
+    each passed "" "bash ${OWN}/written.sh"
+}

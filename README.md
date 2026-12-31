@@ -1836,16 +1836,27 @@ step earlier, before each tool call, from the same `areas.txt`:
   `{ }` function hold for what follows the call, as in the shell; those of a `( )` function and of a body that
   declares variables of its own (`local`) do not. A program held in a variable the line set to an interpreter or a
   shell (`PY=python3; $PY x.py`, `PY=$(which python3)`) is read as that program. A shell script run from a file is
-  read once more with its own path (`$0`, `${BASH_SOURCE[0]}`, `$(dirname ...)`) and the words it was handed
+  read with its own path (`$0`, `${BASH_SOURCE[0]}`, `$(dirname ...)`) and the words it was handed
   (`$1`) written out, so what it runs by them is read as the same call typed; a parameter no word was handed
-  stays as written, and so do all of them in a script that shifts its words or defines functions. Not filled: a function a script
-  file or a sourced file defines, and the calls past the 200th body of one command. What the operator types is not
-  judged: the hook sees an agent's calls only.
+  stays as written, and so do all of them in a script that shifts its words or defines functions. What judges what
+  is sent reads the script as it stands as well, always. For writes, reads and the rest, the written-out reading is
+  the only one where it is sure to say all the script does: each place it writes its own path stands at its top level,
+  not beside `||`, `&&`, `|` or `&` and not redirected, and is either the folder kept as `$(cd <folder> && pwd)` gives
+  it ahead of the first move (`cd`, `pushd`, `popd`, `source`, `eval`), or the folder or a file that the first move
+  takes (`cd "$(dirname "$0")"`, `. "$(dirname "$0")/lib.sh"`). With its own path anywhere else (in a substitution, a
+  heredoc's body, a trap, an argument of another command) it is read as it stands as well, since a relative `$0` read
+  from another folder names another file. So it is where a parameter it names was handed words, and where it is sourced
+  or fed on standard input and names its own path.
+  Not filled: a function a script file or a sourced file defines, and the calls past the 200th body of one
+  command. What the operator types is not judged: the hook sees an agent's calls only.
 - An unquoted `$( … )`, backtick or process substitution stands among its command's words: what
   follows its `)` belongs to the same call (`git -C $(pwd) push`, `X=$(pwd)/x git push`). A line
   where a command goes on past one is read a second time with the substitution kept in its word
   (`substitution_words.py`), beside the reading that cuts at its brackets, so that either one may
-  refuse it.
+  refuse it. A `"` inside the substitution of a quoted string (`git commit -m "$(echo "a; b")" -n`)
+  opens a string of its own: such a line is read once more with the outer string kept one word. The
+  reading that cuts at that `"` stays, so `F="$(grep -lE "a|b" *.py)"; python3 r.py $F` may be refused
+  for its `|`; the pattern in `'…'` passes.
 - A word the shell may fill with nothing in front of a `git` leaves `git` the command: a variable
   that neither the line nor the environment sets, one set empty, or a substitution in backticks
   (``` `true` git commit --no-verify ```, `$EMPTY git push`). In front of any other command such a word
@@ -3528,7 +3539,8 @@ the file. The one exception is a path the guard named itself where no file was: 
 
 A call that may go on after it returns (a command the tool runs in the background or that holds `&`, `nohup` or
 `setsid`, a Monitor watch) leaves those places with its session, the newest 64, and every later look reads them
-too, so that what is written after the call ended is told.
+too, so that what is written after the call ended is told. Of those places, the top folders of the machine that came
+several at once (below) are not kept: every later look would read through each of them.
 
 **Made apart from the call.** The call does not wait for this look, nor for the look at the files left for the
 operator. As it returns, what cannot be told later is kept on a sheet (the places, the folders its command
@@ -3601,6 +3613,9 @@ back and a pile is worked off over the next calls. A file larger than that is be
 time left; one not finished then is told once as too large, and is looked at again only once it changes.
 The top folders of the machine (`/Library`, `/usr`), where a call names several at once, as a `/*` in the text of the
 code it runs does, are looked at last, for the time of the broad folders (`GUARD_HAND_BROAD_LIMIT_S`), and told as one.
+A file of another user that this user may not write, in a folder it may not write either (a log of the system), is
+not looked at: no call of the session, which has no `sudo`, put it there. In a folder this user may write, such a file
+is looked at as any other, since a call can have put it there (a container through a mount, a `mv`).
 A folder too large to be walked in the time (2 s for the places the guard named, 1 s for the broad ones) is walked from
 where a file of the call most likely lies: first the folders below it that the command names by their whole path, then,
 of all the folders still to be read, the one something was put in or taken from last. Where the walk was cut off, it
