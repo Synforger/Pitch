@@ -978,11 +978,18 @@ BUILT_NAME = later_pattern(
     r"(?:export|declare|typeset|readonly|local|read|printf\s+-v|mapfile|readarray|unset)\b[^;&|\n]*?\s[\"']?[$`]", re.M)
 
 
+#: Blank lines after a line that does not go on with `\`: they end nothing the line break before them had not.
+#: Gone once the bodies are out, a text whose comment lines were left empty and one whose were dropped are one
+#: line to split, and are split once (line_tokens).
+BLANK_LINES = re.compile(r"(?<!\\)\n(?:[ \t]*\n)+")
+
+
 #: Words that open what the count of _standing_names cannot close (a coproc and its loop, zsh's
 #: `repeat` and `foreach ... end`): nothing from there on is counted.
 UNCOUNTED_OPENERS = frozenset({"coproc", "repeat", "foreach"})
 
 
+@functools.lru_cache(maxsize=None)
 def spell_home(command: str) -> str:
     """The command with ~/, $HOME and ${HOME} written out as the home folder. Where the command sets
     HOME to a folder `mktemp -d` makes (a test's throwaway home), `$HOME` after each such setting is
@@ -1100,7 +1107,8 @@ def _standing_names(code: str) -> collections.Counter:
         statements.append(code[at:line_end + 1])
         at = body_end
     try:
-        steps = list(stepped_commands(MKTEMP_CALL.sub("made", "".join([*statements, code[at:]]))))
+        line = MKTEMP_CALL.sub("made", "".join([*statements, code[at:]]))
+        steps = list(stepped_commands(BLANK_LINES.sub("\n", line).strip("\n")))
     except ValueError:
         return found
     depth, before = 0, ""
