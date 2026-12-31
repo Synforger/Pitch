@@ -290,6 +290,7 @@ push_cut() {
 
 @test "dest-known: a whole file the cut made new refuses the push, at a path the original has too" {
     kin_remote acme/lib $'repo:acme/* client'
+    printf 'same-files stop\n' > "${GUARD_CONFIG_DIR}/trials.txt"
     # too short to be compared as text: only the comparison of whole files tells it
     printf 'a,b\n1,2\n' > "${WORK}/meetings/table.csv"
     cut="$(cut_commit "$(tree_of shared.txt 'a,b' '1,2')" "${seed}")"
