@@ -1985,10 +1985,12 @@ class _Reader:
     def environment_given(self) -> frozenset[str] | None:
         """See the module's environment_given."""
         names = self._environment_put
+        roots = {id(node.value) for node in self._nodes if isinstance(node, ast.Attribute)}
         if names is None or any(
-                isinstance(node, ast.Name) and node.id in ("eval", "exec", "setattr", "__import__")
-                or isinstance(node, ast.Attribute) and not isinstance(node.ctx, ast.Load)
-                and (self._dotted(node) or "").startswith(REPLACED_MODULES) for node in self._nodes):
+                isinstance(node, ast.Name) and (node.id in ("eval", "exec", "setattr", "__import__")
+                                                or self._modules.get(node.id) == "os" and id(node) not in roots)
+                or isinstance(node, ast.Attribute) and (self._dotted(node) or "").startswith(REPLACED_MODULES)
+                and (not isinstance(node.ctx, ast.Load) or node.attr.startswith("__")) for node in self._nodes):
             return None
         for call in self._calls:
             name = self._dotted(call.func) or ""

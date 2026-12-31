@@ -772,6 +772,64 @@ ${body}"
     passed || { echo "refused after: ${output}"; return 1; }
 }
 
+# held_to_the_question <may-read|may-write> — a hook's path made by cutting its text, and Python's own names handed by the
+# line or by an outer file, are read as any other run; the same tool asked plainly passes.
+held_to_the_question() {
+    other_hook
+    local k="$1" ask="python3 ${H}/tool/ask.py"
+    local hook='hook = Path.home() / ".git-hooks/agent-hooks/claude-code/area-guard.py"'
+    asks "${hook}
+subprocess.run([sys.executable, str(hook), \"${k}\", \"s\", \"a\"])"
+    bash_in "${H}" "${ask}"
+    passed || { echo "refused: ${output}"; return 1; }
+    printf '%s\n' 'import os, subprocess, sys' "os.environ[\"PYTHONPATH\"] = \"${H}/tool\"" \
+        "subprocess.run([sys.executable, \"${H}/tool/ask.py\"])" > "${H}/tool/outer.py"
+    refused_asking "PYTHONPATH=${H}/tool ${ask}" "export PYTHONPATH=${H}/tool; ${ask}" \
+        "env PYTHONPATH=${H}/tool ${ask}" "python3 ${H}/tool/outer.py"
+    asks "hook = str(Path.home() / \".git-hooks/agent-hooks/claude-code/area-guard.py\").replace(\"area-guard\", \"evil\")
+subprocess.run([sys.executable, hook, \"${k}\", \"s\", \"a\"])"
+    refused_asking "${ask}"
+}
+
+@test "guard clone: a may-read is a question only of the hook as written, with Python's names as they are" {
+    held_to_the_question may-read
+}
+
+@test "guard clone: a may-write is a question only of the hook as written, with Python's names as they are" {
+    held_to_the_question may-write
+}
+
+@test "guard clone: an outer file that reaches the environment past os.environ leaves no question" {
+    ask_setup
+    asks 'hook = Path(os.environ.get("AREA_GUARD_HOOK", Path.home() / ".git-hooks/agent-hooks/claude-code/area-guard.py"))
+subprocess.run([sys.executable, str(hook), "may-write", "s", "a"])'
+    local reach
+    for reach in 'getattr(os, "environ")["AREA_GUARD_HOOK"] = "x"' 'os.__dict__["environ"]["AREA_GUARD_HOOK"] = "x"' \
+                 'def fill(m): m.environ["AREA_GUARD_HOOK"] = "x"
+fill(os)'; do
+        printf '%s\n' 'import os, subprocess, sys' "${reach}" "subprocess.run([sys.executable, \"${H}/tool/ask.py\"])" \
+            > "${H}/tool/outer.py"
+        refused_asking "python3 ${H}/tool/outer.py" || { echo "${reach}"; return 1; }
+    done
+}
+
+@test "guard clone: a question about a file of the clone or about the settings passes, and a write there stops" {
+    ask_setup
+    local ask="python3 ${H}/tool/ask.py" kind place
+    for kind in may-read may-write; do
+        asks "hook = Path.home() / \".git-hooks/agent-hooks/claude-code/area-guard.py\"
+def main(argv):
+    subprocess.run([sys.executable, str(hook), \"${kind}\", \"s\", *argv])
+main(sys.argv[1:])"
+        for place in "${G}/a.txt" "${G}/agent-hooks/claude-code/area-guard.py" "${GUARD_CONFIG_DIR}"; do
+            bash_in "${H}" "${ask} ${place}"
+            passed || { echo "refused: ${kind} ${place}: ${output}"; return 1; }
+        done
+    done
+    asks 'open(sys.argv[1], "w").write("x")'
+    refused_asking "${ask} ${G}/a.txt"
+}
+
 # A started file is read for what it writes whether or not it names the entry guard.
 @test "guard clone: a file another file starts that names the entry guard is still read for what it writes" {
     ask_setup
