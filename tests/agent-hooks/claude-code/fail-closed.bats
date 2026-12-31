@@ -143,6 +143,27 @@ for asked in (None, "5", "100000", "-1", "x"):
     reads_file; passed
 }
 
+@test "fail-closed: a part loaded at its first use that is half written refuses a call that needs it" {
+    printf 'def half(\n' >> "${CLONE}/agent-hooks/claude-code/commit_options.py"
+    call Bash command "git commit -m x"; refused_for "PartNotLoaded"
+    refused_for "SyntaxError loading commit_options"
+    writes_file; passed     # judged whole: nothing of the part is asked
+    reads_file; passed
+    # a check that goes on past a failure does not go on past a part that cannot be loaded
+    run python3 -B -c '
+import sys
+sys.path.insert(0, sys.argv[1])
+from later import later_part
+try:
+    later_part("no_such_part").anything
+except Exception:
+    print("passed over")
+except BaseException as error:
+    print(type(error).__name__)
+' "${CLONE}/_common"
+    [ "${output}" = "PartNotLoaded" ]
+}
+
 @test "fail-closed: a settings entry that names the hook itself refuses on a failure too" {
     raising agent-hooks/claude-code/order.py
     run hook_entry "${HOOK}" <<< "$(event Write file_path "\"${REPO}/a.txt\"")"

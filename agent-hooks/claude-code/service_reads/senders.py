@@ -20,9 +20,11 @@ import re
 from pathlib import Path
 
 import guard_places
+from later import later_part
 from path_forms import holds_as_written, resolved
 from service_reads import readers
-from service_reads.drive_lists import DriveLists
+
+drive_lists = later_part("service_reads.drive_lists")     # only a line that names a list asks for it
 
 REPO = "repo:"
 FILE = "file:"
@@ -80,7 +82,7 @@ def files(written: list[Path], removed: list[Path]) -> readers.Calls:
     return out
 
 
-def met(lines: list[readers.HandedLine], destination: str, arguments: dict, lists: DriveLists) -> set[int]:
+def met(lines: list[readers.HandedLine], destination: str, arguments: dict, lists: drive_lists.DriveLists) -> set[int]:
     """readers.lines_met, and for a folder that is taken away every line whose path lies below it."""
     found = readers.lines_met(lines, destination, arguments, lists)
     if arguments.get(TAKES_FOLDER):

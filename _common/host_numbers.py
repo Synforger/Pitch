@@ -7,7 +7,6 @@ from __future__ import annotations
 import fnmatch
 import ipaddress
 import re
-import socket
 import unicodedata
 from urllib.parse import unquote
 
@@ -38,6 +37,7 @@ def address(host: str) -> ipaddress.IPv4Address | ipaddress.IPv6Address | None:
         if ":" in host:
             return ipaddress.IPv6Address(host.split("%", 1)[0])
         if NUMERIC.fullmatch(host):
+            import socket   # loaded where it is used: a file every call reads loads this one
             return ipaddress.IPv4Address(socket.inet_aton(host))
     except (OSError, ValueError):
         pass

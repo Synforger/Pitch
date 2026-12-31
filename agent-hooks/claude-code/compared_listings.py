@@ -15,12 +15,13 @@ from collections.abc import Callable, Iterator
 
 from shell_commands import ASSIGNMENT, _backticks, _closing, _double
 from shell_lines import with_line_breaks
+from later import later_pattern
 
 #: The programs that only compare what two listings write out.
 COMPARING = frozenset({"cmp", "comm", "diff"})
 #: `cd <folder> && find ...`, the one shape of a substitution that is followed: the folder is spelled
 #: (no substitution, no pattern, no option of `cd`), and `find` runs only where the `cd` succeeded.
-AFTER_CD = re.compile(r"""\s*cd[ \t]+(?P<folder>"[^"`\\(]*"|'[^']*'|[^-\s;&|()<>`'"\\*?\[{}][^\s;&|()<>`'"\\*?\[{}]*)"""
+AFTER_CD = later_pattern(r"""\s*cd[ \t]+(?P<folder>"[^"`\\(]*"|'[^']*'|[^-\s;&|()<>`'"\\*?\[{}][^\s;&|()<>`'"\\*?\[{}]*)"""
                       r"""[ \t]*&&[ \t]*(?P<listing>find(?:\s.*)?)""", re.DOTALL)
 #: An escaped character, a quoted string that holds nothing the shell fills in: no operator in them.
 QUOTED = re.compile(r"""\\.|'[^']*'|"[^"\\$`]*\"""", re.DOTALL)

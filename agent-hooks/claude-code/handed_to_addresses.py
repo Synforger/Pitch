@@ -16,16 +16,20 @@ from __future__ import annotations
 import ast
 import functools
 import re
+import sys
+from pathlib import Path
 from typing import NamedTuple
 
-import code_opens
-from syntax_trees import parsed, walked_of
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "_common"))
+import code_opens  # noqa: E402
+from syntax_trees import parsed, walked_of  # noqa: E402
+from later import later_pattern  # noqa: E402
 
 #: Code that holds none of these calls out by no way known here.
-PYTHON_CALLS_OUT = re.compile(r"\b(?:urllib\w*|urlopen|requests|httpx|aiohttp|http\.client|HTTPS?Connection|httplib2?|"
+PYTHON_CALLS_OUT = later_pattern(r"\b(?:urllib\w*|urlopen|requests|httpx|aiohttp|http\.client|HTTPS?Connection|httplib2?|"
                               r"websockets?|socket|playwright|selenium|boto3|slack_sdk|googleapiclient|"
                               r"huggingface_hub|curl|wget)\b")
-OTHER_CALLS_OUT = re.compile(r"\bfetch\s*\(|\baxios\b|\bXMLHttpRequest\b|\bWebSocket\b|\bhttps?\.(?:request|get)\b|"
+OTHER_CALLS_OUT = later_pattern(r"\bfetch\s*\(|\baxios\b|\bXMLHttpRequest\b|\bWebSocket\b|\bhttps?\.(?:request|get)\b|"
                              r"Net::HTTP|open-uri|\bLWP\b|file_get_contents|\bcurl(?:_\w+)?\b|\bwget\b")
 #: A string that is an address, or a command line that is handed one.
 ADDRESS = re.compile(r"\s*(?:(?:https?|wss?)://|(?:curl|wget)\s.*https?://)", re.IGNORECASE | re.DOTALL)

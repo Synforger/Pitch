@@ -2083,7 +2083,9 @@ step earlier, before each tool call, from the same `areas.txt`:
   way, takes longer than 540 s (Claude Code gives a hook 600 s), cannot be
   loaded (a file half written), or its file is gone (waited for 2 s, as a
   clone being updated takes a file away for a moment), the call passes only if
-  it only reads: a `Read`, `Glob`, `Grep`, `LS` or `NotebookRead`, or a
+  it only reads (a part the guard loads at its first use, `_common/later.py`,
+  stops the calls that ask something of it; a call that asks nothing of it is
+  judged as usual): a `Read`, `Glob`, `Grep`, `LS` or `NotebookRead`, or a
   `Bash` line whose every simple command is `cat`, `cd`, `date`, `echo`,
   `grep`, `head`, `ls`, `pwd`, `rg`, `tail`, `wc`, or `git` with `status`,
   `log`, `diff`, `show`, `rev-parse` or `branch --show-current`
