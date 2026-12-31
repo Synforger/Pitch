@@ -1,7 +1,8 @@
 """Whether a function of a local module only reads, told from the module's text. read_only_imports asks.
 
 A module is found where exactly one file stands for its name in every folder the call looks in. It is taken only
-when importing it only reads, and it cannot change what a name or an import stands for (import_folders). A function
+when importing it only reads, it cannot change what a name or an import stands for (import_folders), and no class
+of it may run something unseen (class_hands). A function
 of it only reads when everything it runs does: every call is one the reader knows as reading, or one of a function
 of such a module, followed the same way, it hands nothing on that writes, and it puts nothing into a value its
 caller or its module holds (a path put into a list could be written from there, where no call of the code shows
@@ -12,6 +13,7 @@ from __future__ import annotations
 
 import ast
 import functools
+import importlib
 import importlib.machinery
 import sys
 from collections.abc import Iterable, Iterator
@@ -19,7 +21,7 @@ from pathlib import Path
 from typing import NamedTuple
 
 from calls import texts
-from code_writes import import_folders, python
+from code_writes import class_hands, import_folders, python
 from syntax_trees import parsed, walked_of
 
 #: How many local modules one call's imports are followed through, and how many characters of them are read.
@@ -110,7 +112,23 @@ class ModuleProof:
         # also what a function imports as it runs: a call of the code may bring it in before the one asked about
         anywhere = local_imports(walked_of(tree, ast.Import, ast.ImportFrom))
         imported = [*anywhere[0].values(), *(source for source, _ in anywhere[1].values())]
-        return all(map(self.load, imported)) and self._runs_reading(module, top, _bound(top))
+        return all(map(self.load, imported)) and not self.may_run_unseen(reader, *anywhere) \
+            and not _holds_a_writer(reader) and self._runs_reading(module, top, _bound(top))
+
+    def may_run_unseen(self, reader: python._Reader, modules: dict[str, str],
+                       symbols: dict[str, tuple[str, str]]) -> bool:
+        """Whether a class of a code that takes `modules` and `symbols` from loaded modules may run something a
+        reading does not see (class_hands)."""
+        def is_loaded_class(base: ast.expr) -> bool:
+            if isinstance(base, ast.Name) and base.id in symbols:
+                source, name = symbols[base.id]
+            elif isinstance(base, ast.Attribute) and isinstance(base.value, ast.Name) and base.value.id in modules:
+                source, name = modules[base.value.id], base.attr
+            else:
+                return False
+            return source in self._modules and name in self._modules[source].classes
+
+        return class_hands.may_run_unseen(reader, is_loaded_class)
 
     def only_reads(self, name: str, function: str) -> bool:
         """Whether calling `function` of the loaded module `name` only reads."""
@@ -254,6 +272,36 @@ class ModuleProof:
             return attribute in python.PURE_METHODS or attribute in python.GROWS \
                 or python._data_attribute(attribute) or reader._used_up(part)
         return _is_reading_name(name)
+
+
+def _holds_a_writer(reader: python._Reader) -> bool:
+    """Whether anywhere in a module's code something of the standard library that may write is named other than to
+    call it: a function nothing asks about could hand it back, to be called by a name the asked function reads."""
+    called = {id(call.func) for call in walked_of(reader._tree, ast.Call)}
+    inner = {id(part.value) for part in walked_of(reader._tree, ast.Attribute)}
+    skipped = called | inner | reader._never_handed()
+    for part in walked_of(reader._tree, ast.Name, ast.Attribute):
+        if id(part) in skipped or not isinstance(part.ctx, ast.Load):
+            continue
+        root = part
+        while isinstance(root, ast.Attribute):
+            root = root.value
+        if not isinstance(root, ast.Name):
+            continue
+        if root.id in reader._modules and not python._outside_standard_library(reader._modules[root.id]):
+            name = reader._dotted(part)
+            if name is None or not (_is_reading_name(name) or _is_standard_data(name)):
+                return True
+        elif part is root and root.id in python._opens() and root.id not in reader._counts:
+            return True
+    return False
+
+
+def _is_standard_data(name: str) -> bool:
+    """Whether a standard module holds a string or a number under the dotted name (`os.devnull`): nothing to call."""
+    module, _, attribute = name.rpartition(".")
+    return module in python.LOCAL_MODULES \
+        and isinstance(getattr(importlib.import_module(module), attribute, None), (str, bytes, int, float))
 
 
 def _is_reading_name(name: str) -> bool:

@@ -4,7 +4,8 @@ code_writes.python asks: what such a call is handed is not written.
 It answers with none unless the whole case is plain: the code is the one Python call of a line that can put no
 file in place (line_call), the code itself makes no call known to write, hands nothing on that it does not know,
 cannot change what a name or an import stands for (import_folders), takes every local module before it does
-anything but read, and every local module it takes can be read (module_proof).
+anything but read, every local module it takes can be read (module_proof), and no class of the code may run
+something unseen (class_hands).
 """
 
 from __future__ import annotations
@@ -34,7 +35,8 @@ def of(reader: python._Reader) -> frozenset[str]:
         return frozenset()
     proof = module_proof.ModuleProof([*call.folders, *added], call.here)
     modules, symbols = module_proof.local_imports(walked_of(reader._tree, ast.Import, ast.ImportFrom))
-    if not all(map(proof.load, [*modules.values(), *(source for source, _ in symbols.values())])):
+    if not all(map(proof.load, [*modules.values(), *(source for source, _ in symbols.values())])) \
+            or proof.may_run_unseen(reader, modules, symbols):
         return frozenset()
     names = {reader._dotted(node.func) for node in reader._calls}
     taken = {*modules.values(), *(source for source, _ in symbols.values())}

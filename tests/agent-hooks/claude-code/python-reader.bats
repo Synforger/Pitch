@@ -1437,3 +1437,145 @@ each() { inline "${HEADS}"$'\n'"$1"$'\n'"${EACH_RECORD}"$'\n'"    $2"; }
         "$(each "${more}"$'\n'"sys.path.insert(0, \"${TOOL}/early\")"$'\n'"sys.path.remove(\"${TOOL}/early\")"$'\nfrom keep import f' 'f(p)')"
     all_as_noted
 }
+
+# --- what runs on a value without its name telling ----------------------------------------------------
+
+# handed <form> <names taken of the module> <call> [lines ahead] — the module of the form, handed each record.
+handed() {
+    verdict refused "$1" "$(inline "$(over "${LIB}"$'\n'"from $1 import $2${4:+$'\n'$4}" "$3")")"
+}
+
+@test "python reader: a module with a class that runs something by a name read as reading keeps the call a write" {
+    local WRONG=()
+    module lib/static_encode.py $'class Codec:\n    @staticmethod\n    def encode(p):\n        open(p, "w").write("")\ndef f(p):\n    return Codec.encode(p)'
+    module lib/class_format.py $'class Codec:\n    @classmethod\n    def format(cls, p):\n        open(p, "w").write("")\ndef f(p):\n    return Codec.format(p)'
+    module lib/enum_format.py $'from enum import Enum\nclass Kind(Enum):\n    A = 1\n    def format(self, p):\n        open(p, "w").write("")\ndef f(p):\n    return Kind.A.format(p)'
+    module lib/codec.py $'class Codec:\n    def encode(self, p):\n        open(p, "w").write("")'
+    module lib/other_encode.py $'from codec import Codec\ndef f(p):\n    return Codec.encode(None, p)'
+    module lib/given_encode.py $'from codec import Codec\ndef f(k, p):\n    return k.encode(p)'
+    handed static_encode f 'f(p)'
+    handed class_format f 'f(p)'
+    handed enum_format f 'f(p)'
+    handed other_encode f 'f(p)'
+    handed given_encode 'f, Codec' 'f(Codec(), p)'
+    all_as_noted
+}
+
+@test "python reader: a module with a class that runs something no call shows keeps the call a write" {
+    local WRONG=()
+    local writes='open(p, "w").write("")' fixed='open("x", "w").write("")'
+    module lib/item.py "class Box:"$'\n    def __getitem__(self, p):\n        '"${writes}"$'\ndef f(k, p):\n    return k[p]'
+    module lib/within.py "class Box:"$'\n    def __contains__(self, p):\n        '"${writes}"$'\ndef f(k, p):\n    return p in k'
+    module lib/divides.py "class Box:"$'\n    def __truediv__(self, p):\n        '"${writes}"$'\ndef f(k, p):\n    return k / p'
+    module lib/entered.py "class Box:"$'\n    def __enter__(self):\n        '"${fixed}"$'\n    def __exit__(self, *a):\n        pass\ndef f(k, p):\n    with k:\n        return p'
+    module lib/walked.py "class Box:"$'\n    def __iter__(self):\n        '"${fixed}"$'\n        return iter([])\ndef f(k, p):\n    return [each for each in k]'
+    module lib/formatted.py "class Box:"$'\n    def __format__(self, spec):\n        '"${fixed}"$'\n        return ""\ndef f(k, p):\n    return f"{k}{p}"'
+    module lib/shown.py "class Box:"$'\n    def __str__(self):\n        '"${fixed}"$'\n        return ""\ndef f(k, p):\n    return str(k)'
+    module lib/ordered.py "class Box:"$'\n    def __lt__(self, other):\n        '"${fixed}"$'\n        return True\ndef f(k, p):\n    return sorted([k, k])'
+    module lib/dropped.py "class Box:"$'\n    def __del__(self):\n        '"${fixed}"$'\ndef f(k, p):\n    k = None\n    return p'
+    module lib/propertied.py "class Box:"$'\n    @property\n    def value(self):\n        '"${fixed}"$'\n        return 1\ndef f(k, p):\n    return k.value == p'
+    module lib/described.py "class Gets:"$'\n    def __get__(self, holder, owner):\n        '"${fixed}"$'\nclass Box:\n    value = Gets()\ndef f(k, p):\n    return k.value == p'
+    local form
+    for form in item within divides entered walked formatted shown ordered dropped propertied described; do
+        handed "${form}" 'f, Box' 'f(Box(), p)'
+    done
+    all_as_noted
+}
+
+@test "python reader: a hand a class is given from outside it, or takes from a parent, keeps the call a write" {
+    local WRONG=()
+    local writer=$'class Base:\n    def encode(self, p):\n        open(p, "w").write("")'
+    module lib/base.py "${writer}"
+    module lib/outside.py $'class Box:\n    pass\ndef put(self, p):\n    open(p, "w").write("")\nBox.encode = put\ndef f(k, p):\n    return k.encode(p)'
+    module lib/own_parent.py "${writer}"$'\nclass Box(Base):\n    pass\ndef f(k, p):\n    return k.encode(p)'
+    module lib/other_parent.py $'from base import Base\nclass Box(Base):\n    pass\ndef f(k, p):\n    return k.encode(p)'
+    module lib/named_parent.py $'import base\nclass Box(base.Base):\n    pass\ndef f(k, p):\n    return k.encode(p)'
+    module lib/outer_parent.py $'import logging\nclass Box(logging.FileHandler):\n    pass\ndef f(k, p):\n    return k.flush()'
+    module lib/named.py $'import os\nclass Box:\n    encode = os.remove\ndef f(k, p):\n    return k.encode(p)'
+    module lib/set_on_self.py $'import os\nclass Box:\n    def __init__(self):\n        self.encode = os.remove\ndef f(k, p):\n    return k.encode(p)'
+    module lib/made_type.py $'import os\ndef make():\n    return type("Box", (), {"encode": os.remove})\ndef f(k, p):\n    return k.encode(p)'
+    module lib/made_space.py $'import os, types\ndef make():\n    return types.SimpleNamespace(encode=os.remove)\ndef f(k, p):\n    return k.encode(p)'
+    module lib/dispatched.py $'import functools\n@functools.singledispatch\ndef f(p):\n    return p\n@f.register\ndef _(p: str):\n    open(p, "w").write("")'
+    local form
+    for form in outside own_parent other_parent named_parent named set_on_self; do
+        handed "${form}" 'f, Box' 'f(Box(), p)'
+    done
+    handed outer_parent 'f, Box' 'f(Box("x"), p)'
+    handed made_type 'f, make' 'f(make(), p)'
+    handed made_space 'f, make' 'f(make(), p)'
+    handed dispatched f 'f(p)'
+    # a module may hand a remover back under a name, in an object that no class of it declares
+    module lib/made_names.py $'import argparse, os\ndef make():\n    return argparse.Namespace(encode=os.remove)\ndef f(k, p):\n    return k.encode(p)'
+    module lib/made_tuple.py $'import collections, os\ndef make():\n    return collections.namedtuple("Box", "encode")(os.remove)\ndef f(k, p):\n    return k.encode(p)'
+    module lib/held_out.py $'import os\ndef make():\n    held = {"encode": os.remove}\n    return held\ndef f(k, p):\n    return k.get("encode")\ndef g(k, p):\n    return sorted([p], key=k.get("encode"))'
+    handed made_names 'f, make' 'f(make(), p)'
+    handed made_tuple 'f, make' 'f(make(), p)'
+    handed held_out 'g, make' 'g(make(), p)'
+    # a class of the code itself is held to the same: what its hand calls is not seen for what it is handed
+    module lib/takes.py $'def f(k, p):\n    return k.encode(p)'
+    verdict refused "a class of the code, its method calling what it was given" "$(inline "$(over \
+        "${LIB}"$'\nfrom takes import f\nclass Kept:\n    def encode(self, q):\n        self.sink.drop(q)' 'f(Kept(), p)')")"
+    verdict refused "a class of the code, given a hand on itself" "$(inline "$(over \
+        "${LIB}"$'\nfrom takes import f\nimport shelve\nclass Kept:\n    def __init__(self):\n        self.encode = shelve.open' 'f(Kept(), p)')")"
+    verdict refused "a type the code makes" "$(inline "$(over \
+        "${LIB}"$'\nfrom takes import f\nKept = type("Kept", (), {"encode": lambda self, q: self.sink.drop(q)})' 'f(Kept(), p)')")"
+    all_as_noted
+}
+
+@test "python reader: a module whose classes run nothing of their own is read as before" {
+    local WRONG=()
+    module lib/raises.py $'class MissingError(Exception):\n    pass\ndef f(p):\n    try:\n        return str(p)\n    except MissingError:\n        return ""'
+    module lib/rows.py $'from dataclasses import dataclass\n@dataclass\nclass Row:\n    name: str = ""\n    size: int = 0\ndef f(p):\n    return str(p)'
+    module lib/kept.py $'class Kept:\n    def __init__(self, path):\n        self.path = path\ndef f(p):\n    return str(p)'
+    module lib/kinds.py $'from enum import Enum\nclass Kind(str, Enum):\n    A = "a"\ndef f(p):\n    return str(p)'
+    local form
+    for form in raises rows kept kinds; do
+        verdict passes "${form}" "$(inline "$(over "${LIB}"$'\n'"from ${form} import f" 'f(p)')")"
+    done
+    all_as_noted
+}
+
+# --- together with what the reader itself takes for no write ------------------------------------------
+
+@test "python reader: an imported function that reads goes with a mapped function and a read of XML" {
+    local WRONG=()
+    imported_modules
+    local from="${LIB}"$'\nfrom reads import reads, deep' xml=$'\nimport xml.etree.ElementTree as ET'
+    local sizes=$'\ndef size(q):\n    return len(open(q).read())\nsizes = list(map(size, glob.glob("'"$(dirname "${TRANSCRIPT}")"'/*.jsonl")))'
+    verdict passes "XML read out of a record beside it" \
+        "$(inline "$(over "${from}${xml}" $'reads(p)\n    ET.fromstring(open(p).read())')")"
+    verdict passes "a reading function mapped over the records beside it" \
+        "$(inline "$(over "${from}${sizes}" 'reads(p)')")"
+    verdict passes "a reading lambda mapped over what it gave" \
+        "$(inline "$(over "${from}" $'found = deep(p)\n    list(map(lambda d: len(d), found))')")"
+    # held: the imported function is handed on, or called from a function that is mapped
+    verdict refused "the imported function mapped" \
+        "$(inline "$(over "${from}" 'list(map(reads, [p]))')")"
+    verdict refused "a function calling it mapped" \
+        "$(inline "$(over "${from}"$'\ndef one(q):\n    return reads(q)' 'list(map(one, [p]))')")"
+    all_as_noted
+}
+
+@test "python reader: a write beside an imported function that reads is still refused" {
+    local WRONG=()
+    imported_modules
+    module lib/xmls.py $'import xml.etree.ElementTree as ET\ndef f(p):\n    return ET.fromstring(open(p).read())'
+    module lib/maps.py $'def one(q):\n    return str(q)\ndef f(p):\n    return list(map(one, [p]))'
+    local from="${LIB}"$'\nfrom reads import reads' xml=$'\nimport xml.etree.ElementTree as ET'
+    verdict refused "a mapped function removes" \
+        "$(inline "$(over "${from}"$'\ndef one(q):\n    return os.remove(q)\nlist(map(one, []))' $'reads(p)\n    list(map(one, [p]))')")"
+    verdict refused "os.remove mapped" "$(inline "$(over "${from}" $'reads(p)\n    list(map(os.remove, [p]))')")"
+    verdict refused "what it gives removed" "$(inline "$(over "${from}" 'list(map(os.remove, [reads(p)]))')")"
+    verdict refused "XML read and a remover imported" \
+        "$(inline "$(over "${LIB}${xml}"$'\nfrom removes import f' $'ET.fromstring(open(p).read())\n    f(p)')")"
+    verdict refused "XML read by a parser of the code" \
+        "$(inline "$(over "${from}${xml}"$'\nclass Taken:\n    def feed(self, text):\n        self.sink.drop(text)\n    def close(self):\n        return None' $'reads(p)\n    ET.fromstring(p, parser=Taken())')")"
+    verdict refused "a mapped function that may run a value" \
+        "$(inline "$(over "${from}"$'\nimport operator\nk = operator.methodcaller("unlink")\ndef one(q):\n    return sorted([q], key=k)' $'reads(p)\n    list(map(one, [p]))')")"
+    # held: the proof of a module reads neither the table of XML reads nor a map
+    verdict refused "XML read inside the imported function" \
+        "$(inline "$(over "${LIB}"$'\nfrom xmls import f' 'f(p)')")"
+    verdict refused "a map inside the imported function" \
+        "$(inline "$(over "${LIB}"$'\nfrom maps import f' 'f(p)')")"
+    all_as_noted
+}

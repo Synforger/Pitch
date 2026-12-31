@@ -21,7 +21,7 @@ from syntax_trees import walked_of
 
 #: Modules through which a code can reach another module's names or how they are found.
 TAMPERING_MODULES = frozenset({"importlib", "builtins", "gc", "ctypes", "inspect", "runpy", "pkgutil", "unittest",
-                               "mock"})
+                               "mock", "types"})
 #: The parts of `sys` that decide what an import gives.
 IMPORT_MACHINERY = frozenset({"path", "modules", "meta_path", "path_hooks", "path_importer_cache"})
 #: Calls that hand back the path they are given, as a string or as a path.
