@@ -113,6 +113,49 @@ repo, title, body, who = '${PUBLIC}', 'a', 'b', 'c'
 os.system('git -C ' + repo + ' commit' + ' -m ' + '\"' + title + ': ' + body + ' (' + who + ')' + '\"' + ' --no-edit' + ' -q')")"
 }
 
+# looped <count> <segments> <last> — Python that pushes in <count> folders of the session's own and then in <last>,
+# each folder spelled with <segments> `/ '.'` behind it.
+looped() { py "from pathlib import Path; import subprocess
+for name in [$(printf "'d%s', " $(seq 1 "$1"))'$3']:
+    subprocess.run(['git', 'push'], cwd=Path('${OWN}') / name$(printf " / '.'%.0s" $(seq 1 "$2")))"; }
+
+@test "code-sends: a push from more folders than are read is refused, the public repository the last" {
+    each denied "" "$(looped 24 1 "${PUBLIC}")"
+}
+
+@test "code-sends: a push from more folders than are read, each spelled deep, is still refused" {
+    each denied "" "$(looped 24 14 "${PUBLIC}")"
+}
+
+@test "code-sends: a push from a folder a replacement makes, spelled deep, is still refused" {
+    each denied "" "$(py "from pathlib import Path; import subprocess
+for name in ['${OWN}', '${PUBLIC}']:
+    subprocess.run(['git', 'push'], cwd=Path('Q'.replace('Q', name))$(printf " / '.'%.0s" $(seq 1 14)))")"
+}
+
+@test "code-sends: a push from folders of its own, fewer than are read, goes on" {
+    each passed "" "$(looped 5 1 "${OWN}")"
+}
+
+@test "code-sends: a push by a function called more times than are read is refused, the public repository the last" {
+    each denied "" "$(py "import subprocess
+def go(where):
+    subprocess.run(['git', 'push'], cwd=where)
+$(for _ in $(seq 1 24); do echo "go('${OWN}')"; done)
+go('${PUBLIC}')")"
+}
+
+@test "code-sends: a push by a function whose callers are called more times than are read is refused" {
+    each denied "" "$(py "from pathlib import Path; import subprocess
+def run(where, name):
+    subprocess.run(['git', 'push'], cwd=Path(where) / name)
+def go(where):
+    run('${OWN}', 'z')
+    run(where, '.')
+$(for _ in $(seq 1 12); do echo "go('${OWN}')"; done)
+go('${PUBLIC}')")"
+}
+
 @test "code-sends: a file of code, the code it starts and another interpreter's code are read the same way" {
     printf 'import subprocess, sys\nsubprocess.run(["git", "-C", sys.argv[1], "push"])\n' > "${OUT}/send.py"
     each denied "cannot send to" \
