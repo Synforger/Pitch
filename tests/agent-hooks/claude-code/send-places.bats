@@ -275,3 +275,38 @@ pick_script() {
     done
 }
 
+@test "send places: a shell started by the line does not read the line's own variables in single quotes" {
+    local c
+    for c in "W=\$(mktemp -d); bash -c 'git -C \"\${W}\" push origin HEAD'" \
+             "W=${TOOL}; bash -c 'git -C \"\${W}\" push origin HEAD'" \
+             "W=${TOOL}; sh -c 'git -C \"\$W\" commit -m x'" \
+             "W=${TOOL}; bash -c \"git -C \\\$W commit -m x\"" \
+             "W=${TOOL}"$'\n'"bash <<'SH'"$'\n'"git -C \"\$W\" commit -m x"$'\n'"SH" \
+             "W=${TOOL}; bash -c 'bash -c \"git -C \\\$W commit -m x\"'" \
+             "W=${TOOL}; sudo bash -c 'git -C \"\$W\" commit -m x'" \
+             "W=${TOOL}; find . -maxdepth 0 -exec bash -c 'git -C \"\$W\" commit -m x' \\;" \
+             "W=${TOOL}; bash <<<'git -C \"\$W\" commit -m x'" \
+             "export W=${TOOL}; env -i bash -c 'git -C \"\$W\" commit -m x'" \
+             "export W=${TOOL}; export -n W; bash -c 'git -C \"\$W\" commit -m x'"; do
+        bash_in "${TOOL}" "${c}"
+        unread || { echo "judged by a value the child does not have: ${c}: ${output}"; return 1; }
+    done
+}
+
+@test "send places: a value handed on to a shell, or written into its code, is where the send runs" {
+    local c
+    for c in "export W=${TOOL}; bash -c 'git -C \"\$W\" commit -m x'" \
+             "W=${TOOL}; export W; bash -c 'git -C \"\$W\" commit -m x'" \
+             "W=${TOOL}; declare -x W; sh -c 'git -C \"\$W\" commit -m x'" \
+             "set -a; W=${TOOL}; bash -c 'git -C \"\$W\" commit -m x'" \
+             "W=${TOOL} bash -c 'git -C \"\$W\" commit -m x'" \
+             "W=${TOOL}; bash -c \"git -C \$W commit -m x\"" \
+             "W=${TOOL}; bash -c \"git -C \\\"\$W\\\" commit -m x\"" \
+             "W=${TOOL}; eval 'git -C \"\$W\" commit -m x'" \
+             "W=${TOOL}"$'\n'"bash <<SH"$'\n'"git -C \"\$W\" commit -m x"$'\n'"SH" \
+             "bash -c 'W=${TOOL}; git -C \"\$W\" commit -m x'" \
+             "export W=${TOOL}; bash -c 'bash -c \"git -C \\\$W commit -m x\"'"; do
+        bash_in "${AGENT}" "${c}"
+        passed || { echo "not judged where the value points: ${c}: ${output}"; return 1; }
+    done
+}
