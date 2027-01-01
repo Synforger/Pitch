@@ -381,10 +381,11 @@ _command_lines: contextvars.ContextVar[tuple[str, ...]] = contextvars.ContextVar
 
 
 def machines_on_the_way(tool: str, words: list[str], command: str, send_scan: Path,
-                        settings: list[str] | None = None) -> list[str]:
+                        settings: list[str] | None = None, folder: CommandFolder | None = None) -> list[str]:
     """The names of the other machines a call is told to go through or to connect to (connected.machines): each
-    takes what is sent as the machine the URL names does."""
-    addresses, names = connected.machines(tool, words, (*_command_lines.get(), command), settings)
+    takes what is sent as the machine the URL names does. A file that names one is read from `folder`."""
+    read = functools.partial(client_text, folder=folder, stdin=None) if folder is not None else None
+    addresses, names = connected.machines(tool, words, (*_command_lines.get(), command), settings, read)
     found = [name for address in addresses for name in places_of(address, send_scan) if name.startswith("host:")]
     judged = destinations_read_once(send_scan)
     try:
@@ -1704,7 +1705,8 @@ def transfer_sends(tool: str, words: list[str], unknown: str | None, stdin, pipe
     places += [name for name in [*connections_here(tool, words, command, expanded, send_scan),
                                  *filled_in_here(urls, command, send_scan)] if name not in places]
     # Beside `places`, not in them: a machine on the way does not tell where the call sends.
-    onward = [name for name in machines_on_the_way(tool, words, command, send_scan) if name not in places]
+    onward = [name for name in machines_on_the_way(tool, words, command, send_scan, folder=folder)
+              if name not in places]
     # A POST whose path reads (a search, a query) to a service out of this machine: its body
     # and its URL still reach the service and are scanned, but it changes nothing there. An
     # endpoint of this machine is an action here whatever its path says.
@@ -2291,7 +2293,8 @@ def http_sends(words: list[str], stdin, folder: CommandFolder, send_scan: Path, 
             texts.append(item)
     text, files, unknown = stdin_payload(stdin, folder, send_scan)
     unknown = unknown or unknown_file
-    places += [name for name in machines_on_the_way("http", words, command, send_scan) if name not in places]
+    places += [name for name in machines_on_the_way("http", words, command, send_scan, folder=folder)
+               if name not in places]
     unknown = unknown or ("a substitution or a variable" if any(expands(i) for i in items) else None)
     unknown = unknown or (EXPANDED_NAME if any(globs(i) and "@" in i for i in items) else None)
     if not (items or stdin or method in SENDING_METHODS):

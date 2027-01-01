@@ -4372,6 +4372,13 @@ A blocked `local:` name holds for the endpoint, however its address is
 written: the host and the path are both read as what they reach, with no
 lookup on the network. An address no line blocks is judged as it is written.
 
+A machine a `curl`, `wget` or HTTPie is told to go through or to connect to (a
+proxy option or variable, `--connect-to`, `--resolve`, `--doh-url`, a line of a
+`--alt-svc` file) is a destination of what is sent, as the machine its URL names
+is. A value read from a file (`$(cat file)`, `$(< file)`) is read from it where
+the line names the file and leaves it as it is; where it cannot be told, the
+machines written in the line count.
+
 A blocked `local:` name is closed to reads as well as sends: a fetch with no
 body, a WebSocket client that only listens, a WebFetch of the address. A
 blocked service out of this machine still takes reads.
