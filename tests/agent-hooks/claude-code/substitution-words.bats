@@ -74,6 +74,18 @@ unheld() { bash_in "${PERSONAL}" "$1" "${2:-s1}"; passed || { echo "refused: $1:
     held 'X="$(echo "a; b")" git push --no-verify'
 }
 
+@test "substitution: a | of a quoted expression inside a quoted substitution is no pipe, a pipe there is one" {
+    record_of s2 client
+    local call
+    for call in 'F="$(grep -lE "a|unzip b" x)"; python3 r.py' 'F="$(grep -E "a|tee y" x)"; echo done' \
+        'F="$(grep -E "a|rm -f y" x)"'; do
+        unheld "${call}" s2
+    done
+    for call in 'F="$(cat x | tee y)"' 'F="$(grep -E "a|b" x | tee y)"' 'F="$(echo "$(cat x | tee y)")"'; do
+        held "${call}" s2
+    done
+}
+
 @test "substitution: what runs inside a quoted substitution is still seen past quotes inside it" {
     held 'echo "$(echo "a; b"; git push --no-verify)"'
     held 'echo "$(echo "$(echo "a|b"; git commit -n -m x)")"'

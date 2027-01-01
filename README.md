@@ -1296,7 +1296,9 @@ step earlier, before each tool call, from the same `areas.txt`:
   interpreter (`bash -c`, `eval`, a heredoc) is read with those values written out too, and Python that composes a
   path from `os.environ` or `os.getenv` with them. A value the line does not spell (`$(…)`, an argument) fills
   nothing. A value set ahead of `.`, `source` or `eval` is still that value after it: what they set is not read. A
-  path that Python code composes (`Path(d) / ".."`) is read only where the code walks it. A folder that
+  path that Python code composes from what it holds (`Path(d) / ".."`, `os.path.join`, an f-string, `__file__`) is
+  read where a call that reads a file is handed it or the code walks it; one only the run tells is not. Not read as a
+  write, before the call or after it: a composed path handed to a call not known to write it. A folder that
   `grep --exclude-dir` keeps out of the walk is not read, and the word `--exclude-dir`,
   `--exclude` or `--include` takes is no folder or pattern of the call, in a word of its own
   as after `=`.
@@ -1911,9 +1913,9 @@ step earlier, before each tool call, from the same `areas.txt`:
   where a command goes on past one is read a second time with the substitution kept in its word
   (`substitution_words.py`), beside the reading that cuts at its brackets, so that either one may
   refuse it. A `"` inside the substitution of a quoted string (`git commit -m "$(echo "a; b")" -n`)
-  opens a string of its own: such a line is read once more with the outer string kept one word. The
-  reading that cuts at that `"` stays, so `F="$(grep -lE "a|b" *.py)"; python3 r.py $F` may be refused
-  for its `|`; the pattern in `'…'` passes.
+  opens a string of its own: the guard reads the commands of such a line as the shell does (what a substitution
+  runs first, each string one word), so the `|` of `F="$(grep -lE "a|b" *.py)"` is no pipe. The readers of what
+  a line sends read it once more with the outer string kept one word, beside the reading that cuts at that `"`.
 - A word the shell may fill with nothing in front of a `git` leaves `git` the command: a variable
   that neither the line nor the environment sets, one set empty, or a substitution in backticks
   (``` `true` git commit --no-verify ```, `$EMPTY git push`). In front of any other command such a word
@@ -2136,12 +2138,12 @@ step earlier, before each tool call, from the same `areas.txt`:
   guard at work: what its code writes as it runs is not counted, as long as the file holds what the clone's
   `origin/develop` holds at the same path (git hashes the file and reads the blob), or what the clone's HEAD holds
   while HEAD is in the history of `origin/develop`: a merge the startup check has fetched and `guard-update.sh` has
-  not yet deployed leaves the clone behind, and the tools that run the hook (`may-read`) must go on meanwhile. A file
+  not yet deployed leaves the clone behind, and the tools that run the hook (`may-read`, `reach`) must go on meanwhile. A file
   changed by hand there, or committed in the clone beyond `origin/develop`, is read as any other code). What the
   command line itself writes into the clone, a redirection of that
   program's output included, is still refused. The file a list in Python code starts Python on
   (`subprocess.run([sys.executable, script, …])`, the program an interpreter the `may-read` form takes) is read by
-  that Python and is not counted as written, unless it is the entry guard, whose lists are held to `may-read`; the
+  that Python and is not counted as written, unless it is the entry guard, whose lists are held to `may-read` and `reach`; the
   words after it are counted. A name holding a variable set to `$(mktemp …)` is a new
   temporary file or folder, not a file of the clone (`2> "$tmp"` after `tmp=$(mktemp)`), and so is a name
   made under such a folder that does not leave it by `..`, unless the command names `TMPDIR` (one that
@@ -2517,7 +2519,9 @@ step earlier, before each tool call, from the same `areas.txt`:
   a conversation record holds. It only answers: it adds no mark and changes
   nothing, so a tool that runs it, as a shell command or as a list in Python
   (`subprocess.run([sys.executable, hook, "may-read", *folders])`), does not
-  write the hook or the folders it asks about; any other command of the hook
+  write the hook or the folders it asks about. `reach` (the areas a session of
+  `GUARD_WORK_FOLDER` may read inside) only answers too, and passes the same
+  way; any other command of the hook
   (`child add`) and a hook changed by hand still count as writing the clone. The
   program of such a list is the interpreter in use (`sys.executable`), a name with no
   `/` that the PATH finds (`python3`), a system interpreter by its whole path
