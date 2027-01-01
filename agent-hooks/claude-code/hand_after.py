@@ -21,7 +21,8 @@ Each changed file is held to four things:
 - copies: text of the documents of other areas (send-scan.py `judge_handed`), where the session has
   read something that comparison would count.
 - secret: key values (scanners/secrets/secret-scan.py), but not where keys are kept by rule, nor in a browser's
-  own profile (browser_profiles.py).
+  own profile (browser_profiles.py), nor in a file of node_modules that the call changed without naming a place
+  there (installed_files.py).
 
 A folder the command line spells a path of (or the folder of a file it spells), where it is another boundary's, is
 looked at too, wherever the word stands: as a script's argument, in the list of a loop, inside a string. A file
@@ -86,6 +87,7 @@ import call_changes  # noqa: E402
 import call_records  # noqa: E402
 import guard_places  # noqa: E402
 import hand_writes  # noqa: E402
+import installed_files  # noqa: E402
 import left_outside  # noqa: E402
 import monitor_calls  # noqa: E402
 import records as conversation_records  # noqa: E402
@@ -744,6 +746,8 @@ class _Look:
         self.running_on: list[tuple[Path, bool]] = []
         # the folders the command names, kept by `note`: the command itself is not there when the look is made
         self.named: list[Path] = []
+        # whether the call writes at a destination the guard could not read
+        self.unread_destination = False
 
     def note(self, ended: float) -> dict | None:
         """What `look` takes of this call (see `note`)."""
@@ -754,7 +758,11 @@ class _Look:
             return self._note_of_the_left(marks, ended)
         since = call_changes.call_began(self.event, self.session, check=LOOK)
         self._keep_seen([place for place, _, handed in places if handed], ended)
-        running_on = _running_on(self.session, self._goes_on(places))
+        goes_on = self._goes_on(places)
+        running_on = _running_on(self.session, goes_on)
+        # a call that goes on writes after it returned, so no end is kept for it
+        installed_files.keep_named(self.session, [place for place, _, handed in places if handed], since,
+                                   math.inf if goes_on else ended, unread=self.unread_destination)
         return {"places": [[str(place), deep, handed] for place, deep, handed in places], "marks": sorted(marks),
                 "there": sorted(self.was_there), "unlisted": [str(path) for path in self.unlisted],
                 "absent": sorted(self.absent), "since": since, "until": ended,
@@ -892,7 +900,10 @@ class _Look:
         self.temporary = guard.temporary_roots()
         led = {place for place, *_ in [*places, *self.broad, *self.spelled, *self.running_on]} | set(self.named)
         self.narrower = [place for place in led if not any(holds(place, root) for root in self.temporary)]
-        return judge, self._kept(judge), removed
+        kept = self._kept(judge)
+        judge.no_key_sought = installed_files.passed_over(self.session,
+                                                          {path: self.found[path].moment for path in kept})
+        return judge, kept, removed
 
     def _keep_rests(self) -> None:
         """Keep what the walks of this look left, once what it found is kept: a look ended half way walks it again."""
@@ -975,6 +986,7 @@ class _Look:
                 kept.update(json.loads(line))
             record.unlink(missing_ok=True)
             places = [(resolved(path), deep, True) for path, deep in kept["places"] if path]
+            self.unread_destination = any(path is None for path, _ in kept["places"])
             marks = set(kept["marks"])
             self.expected_at = began
             # spelled as the look spells them already, and too many to resolve one by one
@@ -1581,6 +1593,8 @@ class _Judge:
         self.too_large: set[Path] = set()
         # files a check did not go through: none counts as judged
         self.unfinished: set[Path] = set()
+        # files the key scan is not run over: a look after a call says which, every other asker has none
+        self.no_key_sought: set[Path] = set()
         # for the looks after this one (`keep_clean`): when the checks of a file began, its stamps and what every check
         # goes by (`_goes_by`) then, how old the held answers they took were, the word lists it was held to, and the
         # version of each list asked
@@ -1753,7 +1767,10 @@ class _Judge:
             parts = path.parts[:-1]
             if not (path in self._ignored or "secrets" in parts or path.name == ".env"
                     or path.name.startswith(".env.") or browser_profiles.in_profile(path, top)):
-                secrets.append(path)
+                if path in self.no_key_sought:
+                    self.unfinished.add(path)      # no key was looked for: not a file found clean
+                else:
+                    secrets.append(path)
             if own_folder or exempt or area_after.is_worktree_pointer(path):
                 continue
             listed = False
