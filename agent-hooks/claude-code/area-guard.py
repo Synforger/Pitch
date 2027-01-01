@@ -7849,9 +7849,16 @@ def repository_at(git_dir: Path) -> Path:
     return git_dir.parent if git_dir.name == ".git" else git_dir
 
 
-#: What may set a variable anew, or not run what sets it: a value the line gave before it is in doubt behind it.
-MAY_SET_ANEW = re.compile(r"(?:^|[;&|\n({]|\b(?:then|do|else)\b)\s*"
-                          r"(?:\.|source|eval|read|mapfile|readarray|if|for|while|until|case|printf\s+-v)\s")
+#: Where a command may start.
+STARTS = r"(?:^|[;&|\n({!]|\b(?:then|do|else|time)\b)\s*"
+#: What may set any variable anew.
+SETS_ANEW = re.compile(STARTS + r"(?:\.|source|eval|read|mapfile|readarray|printf\s+-v)\s")
+#: Where a block that may not run, or runs more than once, opens and closes. A closing word counts only where a
+#: command starts, outside quotes and comments, so a doubt is read as a block still open.
+OPENS_BLOCK = re.compile(STARTS + r"(?:if|for|while|until|case)\s")
+CLOSES_BLOCK = re.compile(r"(?:^|[;&\n)}])\s*(?:fi|done|esac)(?=\s*(?:$|[;&|\n)<>]))")
+#: An escaped letter or a quoted string.
+SPELLED_APART = re.compile(r"""\\.|'[^']*'|"(?:\\.|[^"\\])*\"""", re.S)
 #: `set -e`: a command that fails ends the shell, a `cd` among them.
 ERREXIT = re.compile(r"(?:^|[;&\n])\s*set\s+(?:-[A-Za-z]*e[A-Za-z]*|-o\s+errexit)\b")
 #: A `cd` with a pipe on either side of it runs in a shell of its own, and moves no other.
@@ -7860,13 +7867,42 @@ PIPED_CD = re.compile(r"\bcd\b[^;&\n|]*\|(?!\|)|(?<!\|)\|&?[ \t]*cd\b")
 MAKES_A_FOLDER = r"\b(?:mkdir|clone|init|worktree\s+add)\b[^;\n]*"
 
 
+#: A substitution that gives a folder which is there as the command runs: one it has just made, the script's own,
+#: or one a `cd` of its own has reached. Nothing may stand behind it in the same word.
+SURE_FOLDER = re.compile(
+    r"""["']?(?:\$\(|`)\s*(?:mktemp\b[^()`\n]*\s-[A-Za-z]*d\b[^()`\n]*"""
+    r"""|dirname\s+(?:--\s+)?["']?\$\{?(?:0\b|BASH_SOURCE)[^()`\n]*"""
+    r"""|cd\s[^\n;]*?&&\s*pwd(?:\s+-[LP])?\s*)(?:\)|`)["']?(?=[\s;&|)]|$)""")
+
+
+def holds_a_sure_folder(written: str, command: str) -> bool:
+    """Whether `written` is a variable, or folders above it, and every value `command` gives it is a SURE_FOLDER."""
+    word = re.fullmatch(r"""["']?\$\{?([A-Za-z_]\w*)\}?["']?(?:/\.\.)*""", written)
+    if not word:
+        return False
+    given = [found.end() for found in re.finditer(rf"(?<![\w$]){word[1]}=", command)]
+    return bool(given) and all(SURE_FOLDER.match(command, at) for at in given)
+
+
+def may_be_set_anew(name: str, command: str) -> bool:
+    """Whether the value `command` gives `name` may not be the one it holds later: something behind the first may
+    set it anew, or one of them stands in a block."""
+    given = [found.start() for found in re.finditer(rf"(?<![\w$]){name}=", command)]
+    return bool(given) and (bool(SETS_ANEW.search(command, given[0])) or any(
+        len(OPENS_BLOCK.findall(command[:at]))
+        > len(CLOSES_BLOCK.findall(SPELLED_APART.sub("_", _without_comments(command[:at])))) for at in given))
+
+
 def cd_may_stay(written: str, target: str, here: str, command: str) -> bool:
     """Whether the shell may still stand where it stood behind `cd written`, which reads as `target` from `here`:
     the folder is not there and the line makes none of that name, or it is spelled from a variable the line sets
-    where something may set it anew or not at all. A line that ends where the `cd` fails (`set -e`, `|| exit`) is not
-    in doubt for the first."""
+    which may be set anew (may_be_set_anew). A line that ends where the `cd` fails (`set -e`, `|| exit`) is not
+    in doubt for the first. A variable that holds nothing but folders that are there (holds_a_sure_folder) is in
+    none."""
+    if holds_a_sure_folder(written, command):
+        return False
     names = [found[0] or found[1] for found in VARIABLE.findall(written)]
-    if any(re.search(rf"(?<![\w$]){name}=", command) for name in names) and MAY_SET_ANEW.search(command):
+    if any(may_be_set_anew(name, command) for name in names):
         return True
     return cd_finds_no_folder(written, target, here, command)
 
@@ -7874,7 +7910,10 @@ def cd_may_stay(written: str, target: str, here: str, command: str) -> bool:
 def cd_finds_no_folder(written: str, target: str, here: str, command: str) -> bool:
     """Whether `cd written` may fail and the line go on: the folder is not there, the line makes none of that name,
     and it does not end where the `cd` fails (`set -e`, `|| exit`). `written` may be the word as typed or with its
-    variables written out, so the line is searched both ways."""
+    variables written out, so the line is searched both ways. A word the line does not tell is not said to name
+    nothing (the readers take a place not told on their own), and a folder `mktemp -d` makes is there."""
+    if UNKNOWN.search(target) or os.path.basename(target.rstrip("/")) == FRESH_FOLDER_NAME:
+        return False
     word = re.escape(written)
     spelled = (command, with_values_held(command, command))
     # `cd dir && …` to the end of the line: nothing runs where the `cd` fails.
