@@ -37,6 +37,8 @@ from pathlib import Path
 ROOT_VARIABLE = "AGENT_PLATFORM_ROOT"
 #: Where the client keeps the table `tab_bindings` names, under the platform root.
 TAB_BINDINGS = "state/claude-pwa-client/data/jsonl_bindings.json"
+#: Where the corpus scan keeps its tables under the platform root, unless a variable names another place.
+CORPUS = "cache/guard/corpus"
 #: The folder of the word tables, beside the folder of the marks.
 WORD_TABLES = "word-tables"
 #: The folder of the records of the checks on trial, beside the folder of the marks.
@@ -197,7 +199,7 @@ def corpus_folder() -> Path:
     root = platform_root()
     if named or root is None:
         return Path(named or Path.home() / ".cache/guard-corpus")
-    return root / "cache/guard/corpus"
+    return root / CORPUS
 
 
 def agents_folder() -> Path | None:

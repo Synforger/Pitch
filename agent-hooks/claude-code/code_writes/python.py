@@ -52,6 +52,7 @@ import ast
 import copy
 import functools
 import importlib
+import os
 import posixpath
 import re
 import shlex
@@ -61,6 +62,7 @@ import typing
 import warnings
 from collections.abc import Callable, Iterator
 
+import path_values
 import text_reads
 from calls import run_values
 from code_writes import handed_values, table_calls
@@ -247,6 +249,11 @@ _NAME_REACHERS = frozenset({"locals", "globals", "vars", "eval", "exec"})
 #: The calls that give the path they are handed, spelled another way, and the methods of a path that give it.
 _SPELLING_CALLS = frozenset({"str", "os.fspath", "posixpath.expanduser"})
 _SAME_PATH = frozenset({"expanduser", "resolve", "absolute", "as_posix"})
+#: The methods of a path that list what is in its folder, and those that name a path beside it.
+_LISTING_METHODS = frozenset({"glob", "rglob", "iterdir"})
+_SIBLING_METHODS = frozenset({"with_name", "with_suffix", "with_stem"})
+#: The calls that make a new file or folder and take the folder to make it in as `dir`.
+_TEMPORARY_MAKERS = frozenset({"tempfile.mkstemp", "tempfile.mkdtemp"})
 #: The calls that make a path of the one string they are given (`Path("out.json")`).
 PATH_MAKERS = frozenset({"pathlib.Path", "pathlib.PurePath", "pathlib.PosixPath", "pathlib.PurePosixPath",
                          "Path", "PurePath", "PosixPath", "PurePosixPath"})
@@ -456,6 +463,9 @@ def _may_stand_in() -> bool:
 #: Whether every standard module a Python call of the line imports is the standard one, no file of the folders it
 #: looks in standing under its name. area-guard.py sets it once, as it is loaded.
 standard_imports_hold = _may_stand_in
+#: Whether a removal read at one folder may lose a place the guard keeps. area-guard.py sets it once, as it is loaded;
+#: until then every folder may, and a removal is read with all its names.
+folder_holds_kept_place: Callable[[str], bool] = lambda folder: True
 #: Decorators that hand a function on to be called as it is, and write nothing of their own.
 WRAPPING_DECORATORS = frozenset({"functools.cache", "functools.lru_cache", "functools.cached_property"})
 #: Attributes of the values known calls give (a path, a match, a date, a stat, an open file, a number,
@@ -566,12 +576,32 @@ def written_code(code: str, *, known_writes_only: bool = False, operands: bool =
     return _ForThisCall(parts) if _reader(code).asked_the_call else parts
 
 
-@functools.lru_cache(maxsize=None)
-@text_reads.kept("taken_away_code")
 def taken_away_code(code: str) -> str:
     """The source of every part of `code` that names a path a call moves away or removes (`os.rename(src, dst)`:
-    `src`; `shutil.rmtree(folder)`: `folder`; `Path(p).rename(dst)`: `Path(p)`), one part a line, with the strings
-    its names were given (as `written_code` gives them). Nothing for code that does not parse: it runs nothing."""
+    `src`; `shutil.rmtree(folder)`: `folder`; `Path(p).rename(dst)`: `Path(p)`), one part a line. Where what is removed
+    stays in folders the code holds, those folders are given and not the names on the way to them; where one of them
+    holds a place the guard keeps (folder_holds_kept_place), every name on the way is given instead, with the strings
+    it was given (as `written_code` gives them). Nothing for code that does not parse: it runs nothing."""
+    narrowed, folders = _taken_away_in_folders(code)
+    return _taken_away_by_names(code) if any(map(folder_holds_kept_place, folders)) else narrowed
+
+
+@functools.lru_cache(maxsize=None)
+@text_reads.kept("taken_away_in_folders", decode=lambda kept: (kept[0], tuple(kept[1])))
+def _taken_away_in_folders(code: str) -> tuple[str, tuple[str, ...]]:
+    """taken_away_code read in the folders what is removed stays in, and those folders."""
+    try:
+        reader = _writes_reader(code)
+    except (SyntaxError, ValueError, RecursionError):
+        return "", ()
+    folders: set[str] = set()
+    return reader.taken_away_targets(folders), tuple(sorted(folders))
+
+
+@functools.lru_cache(maxsize=None)
+@text_reads.kept("taken_away_by_names")
+def _taken_away_by_names(code: str) -> str:
+    """taken_away_code read with every name on the way."""
     try:
         reader = _writes_reader(code)
     except (SyntaxError, ValueError, RecursionError):
@@ -745,6 +775,7 @@ class _Reader:
         self._counts: dict[str, int] = {}        # name -> how many bindings it has (_binding_counts)
         self._splatted = False                   # some call is handed `*arguments` or `**options`
         self._bound = False                      # the parameters were bound to the arguments of the calls
+        self._held_in: path_values.PathFolders | None = None                 # _folders
         self.asked_the_call = False              # a question in it was judged by the call (question_stands)
         self.asking_calls: list[ast.Call] = []   # the calls that run a list of question_lists
         # whether a put-together value is one the code holds (_is_held), by node and by shape: asked only once the
@@ -786,12 +817,13 @@ class _Reader:
             self._sources(target, seen, parts, joined=True)
         return "\n".join(parts)
 
-    def taken_away_targets(self) -> str:
-        """The source of what the calls move away or remove, and of the values their names were given."""
+    def taken_away_targets(self, folders: set[str] | None = None) -> str:
+        """The source of what the calls move away or remove, and of the values their names were given. With `folders`,
+        what stays in folders the code holds is given as those folders, which are put into `folders` too."""
         seen: set[int] = set()
         parts: list[str] = []
         for target in (t for node in self._calls for t in self._taken_away(node)):
-            self._sources(target, seen, parts, joined=True)
+            self._sources(target, seen, parts, joined=True, folders=folders)
         return "\n".join(parts)
 
     def linked_targets(self) -> str:
@@ -2733,22 +2765,116 @@ class _Reader:
         path = text(node)
         return path if named or whole else None
 
+    def _folders(self) -> path_values.PathFolders:
+        if self._held_in is None:
+            self._held_in = path_values.PathFolders(self._tree, self._modules, self._values_in_sight)
+        return self._held_in
+
+    @functools.cached_property
+    def _handed_on_names(self) -> set[str]:
+        """The names of functions and methods the code names other than to call them (`map(wipe, places)`)."""
+        return {node.id if isinstance(node, ast.Name) else node.attr
+                for node in walked_of(self._tree, ast.Name, ast.Attribute)
+                if isinstance(node.ctx, ast.Load) and id(node) not in self._called}
+
+    def _values_in_sight(self, node: ast.expr) -> list[ast.AST] | None:
+        """The values of the name or attribute `node` where the code shows them all: none for a parameter of a
+        function the code also hands on, which whoever takes it may call with anything."""
+        if (key := self._key(node)) is None:
+            return None
+        function = self._function_at(node)
+        if function is not None and function.name in self._handed_on_names \
+                and any(isinstance(each, ast.arg) and each.arg == key for each in ast.walk(function.args)):
+            return None
+        return self._values_at(node, key)
+
+    def _is_listing(self, node: ast.AST, met: frozenset[int] = frozenset()) -> bool:
+        """Whether `node` is a list of what is in a folder (`d.glob(p)`, sorted or sliced), so a part of it is still
+        paths in the folder, where a part of a path's own text may be a folder above it."""
+        if isinstance(node, (ast.Name, ast.Attribute)):
+            values = (key := self._key(node)) and self._values_at(node, key)
+            return bool(values) and id(values) not in met \
+                and all(self._is_listing(value, met | {id(values)}) for value in values)
+        if isinstance(node, ast.Subscript):
+            return isinstance(node.slice, ast.Slice) and self._is_listing(node.value, met)
+        if not isinstance(node, ast.Call):
+            return False
+        if isinstance(node.func, ast.Attribute) and node.func.attr in _LISTING_METHODS:
+            return True
+        return self._dotted(node.func) in path_values.SAME_ELEMENTS and bool(node.args) \
+            and self._is_listing(node.args[0], met)
+
+    def _stays_in(self, part: ast.AST, beside: bool) -> list[tuple[ast.AST, str | None, bool | None]] | None:
+        """What to read for the folder of a target `part` that does not compose whole: the values of a name, each side
+        of a choice, what a function of the code returns, or what `part` only goes down from (the left of a `/`, a
+        listing of a folder, the same path spelled another way). Each comes with whether the folder holding it is what
+        is taken (`p.parent`, `p.with_suffix(s)`), or None for a part put under a folder, which is read as written.
+        None for anything else, which may go further up (`p.parent.parent`) and is read as written, with all it names."""
+        if isinstance(part, (ast.Name, ast.Attribute)):
+            if values := self._values_in_sight(part):
+                return [(value, self._key(part), beside) for value in values]
+            one_up = isinstance(part, ast.Attribute) and part.attr == "parent"
+            return [(part.value, None, True)] if one_up and not beside else None
+        if isinstance(part, ast.IfExp):
+            # what the condition names is read as written: a string it holds to the value may be the one taken
+            return [(part.test, None, None), (part.body, None, beside), (part.orelse, None, beside)]
+        if isinstance(part, ast.Subscript):
+            return [(part.value, None, beside)] if self._is_listing(part) else None
+        if isinstance(part, ast.BinOp):
+            # what is put under a folder, and the folder holding that, are both in the folder
+            return [(part.left, None, False), (part.right, None, None)] if isinstance(part.op, ast.Div) else None
+        if not isinstance(part, ast.Call):
+            return None
+        name = self._dotted(part.func)
+        if name is None and isinstance(part.func, ast.Attribute):
+            method, receiver = part.func.attr, part.func.value
+            if method == "joinpath":
+                return [(receiver, None, False), *((arg, None, None) for arg in part.args)]
+            if method in _LISTING_METHODS:
+                # A pattern that climbs has a `..` in the code, where no target is read this way at all.
+                patterns = [*part.args, *(k.value for k in part.keywords if k.arg == "pattern")]
+                if not all(isinstance(each, ast.Constant) and isinstance(each.value, str) for each in patterns):
+                    return None
+                if beside and method != "iterdir" and any(_may_give_itself(each.value) for each in patterns):
+                    return None     # the folder holding what is the folder itself stands above it
+                return [(receiver, None, False)]
+            if method in _SIBLING_METHODS:
+                return None if beside else [(receiver, None, True)]
+            return [(receiver, None, beside)] if method in _SAME_PATH and not part.args else None
+        if (function := self._function(part.func)) is not None:
+            returned = [each.value for each in ast.walk(function) if isinstance(each, ast.Return) and each.value]
+            return None if function.decorator_list or not returned else [(each, None, beside) for each in returned]
+        if name in _TEMPORARY_MAKERS and (folder := next((k.value for k in part.keywords if k.arg == "dir"), None)):
+            # what it makes is in `dir`
+            return [(folder, None, False), *((k.value, None, None) for k in part.keywords if k.arg != "dir")]
+        if part.args and (name == "posixpath.join" or name in PATH_MAKERS and len(part.args) > 1):
+            return [(part.args[0], None, False), *((arg, None, None) for arg in part.args[1:])]
+        if len(part.args) == 1 and (name in _SPELLING_CALLS | PATH_MAKERS
+                                    or name in path_values.SAME_ELEMENTS and self._is_listing(part.args[0])):
+            return [(part.args[0], None, beside)]
+        return None
+
     def _sources(self, node: ast.AST, seen: set[int], parts: list[str], name: str | None = None, *,
-                 joined: bool = False) -> None:
+                 joined: bool = False, folders: set[str] | None = None) -> None:
         """Add the source of `node`, and of every value its names were given, to `parts`. A value is
         given as `name = value`, so a reader of the parts still sees which name stands for it (`h =
         Path.home()` and `h / "a"`). A function the code defines, handed on without being called, adds
         its whole definition: what it is handed to may read its annotations and defaults or run its body
         (`typing.get_type_hints(f)`). With `joined`, for the targets of calls, a path put together that the code settles
         (_joined) is given as that one path, and what it was put together from is not followed; and a string that is
-        only tested for (_tested_for) is left out of the source.
+        only tested for (_tested_for) is left out of the source. With `folders`, `node` is itself what is removed or
+        moved away: where it stays in folders the code holds, those folders are given and the names on the way are not,
+        so removing what is under `root / "state" / "x"` is not removing `root`, and `folders` gets them.
 
         The parts are read with a stack of its own, so that how long a chain of names runs does not
         reach the depth of the program's; each node, each value of a name (however often the name is
         written) and each returned value of a function is read once. `seen` holds the nodes read, the
         lists of values read whole, the arguments of a function whose annotations were added and the
         body of one whose returned values were read."""
-        stack: list[Iterator[tuple[ast.AST, str | None]]] = []
+        # each entry is a node, the name it was given to, and for a target whether the folder holding it is taken
+        # (None: the node is read as written)
+        stack: list[Iterator[tuple[ast.AST, str | None, bool | None]]] = []
+        read_as_target: set[tuple[int, bool]] = set()
         unread: dict[int, Iterator[tuple[ast.AST, str | None]]] = {}   # values not yet read, shared by the places
         lines: list[str] = []                                          # the code's lines, split on the first use
 
@@ -2766,15 +2892,36 @@ class _Reader:
             return (lines[first].encode()[part.col_offset:].decode() + "".join(lines[first + 1:last])
                     + lines[last].encode()[:end_column].decode())
 
-        def enter(part: ast.AST, label: str | None) -> Iterator[tuple[ast.AST, str | None]] | None:
-            """The parts that follow `part`, or None when `part` was read or is a path the code settles."""
-            if id(part) in seen:
-                return None
-            seen.add(id(part))
-            path = self._joined(part) if joined else None
-            if source := source_of(part) if path is None else _path_source(path):
+        def add(source: str | None, label: str | None) -> None:
+            if source:
                 parts.append(f"{label} = {source}" if label else source)
-            return follow(part) if path is None else None
+
+        def enter(part: ast.AST, label: str | None, beside: bool | None,
+                  ) -> Iterator[tuple[ast.AST, str | None, bool | None]] | None:
+            """The parts that follow `part`, or None when `part` was read or is a path the code settles."""
+            if id(part) in seen or (id(part), beside) in read_as_target:
+                return None
+            path = self._joined(part) if joined else None
+            if beside is not None and not isinstance(part, ast.Constant):
+                read_as_target.add((id(part), beside))
+                if path is not None:
+                    found = frozenset({path})
+                elif (composed := self._folders()).goes_up:
+                    return enter(part, label, None)
+                else:
+                    found = composed.of(part)
+                if found is not None:
+                    stays = sorted({posixpath.dirname(folder) or folder if beside else folder for folder in found})
+                    folders.update(stays)
+                    for folder in stays:
+                        add(_path_source(folder), label)
+                    return iter(())
+                if (onward := self._stays_in(part, beside)) is not None:
+                    add(source_of(part), label)
+                    return iter(onward)
+            seen.add(id(part))
+            add(source_of(part) if path is None else _path_source(path), label)
+            return ((inner, key, None) for inner, key in follow(part)) if path is None else None
 
         def follow(part: ast.AST) -> Iterator[tuple[ast.AST, str | None]]:
             for inner in ast.walk(part):
@@ -2797,11 +2944,11 @@ class _Reader:
                     yield from unread[id(function.body)]
                     seen.add(id(function.body))
 
-        if (follows := enter(node, name)) is not None:
+        if (follows := enter(node, name, None if folders is None else False)) is not None:
             stack.append(follows)
         while stack:
-            for part, label in stack[-1]:
-                if (follows := enter(part, label)) is not None:
+            for part, label, beside in stack[-1]:
+                if (follows := enter(part, label, beside)) is not None:
                     stack.append(follows)
                     break
             else:
@@ -3561,6 +3708,12 @@ def _path_source(path: str) -> str:
     if path == "~":
         return "Path.home()"
     return f"Path.home() / {path[2:]!r}" if path.startswith("~/") else repr(path)
+
+
+def _may_give_itself(pattern: str) -> bool:
+    """Whether a pattern of `glob` or `rglob` may give the folder it is asked of (`**`, `**/`, an empty one)."""
+    parts = [part for part in pattern.split("/") if part not in ("", ".")]
+    return not parts or parts[-1] == "**"
 
 
 def _lines_of(code: str) -> list[str]:
