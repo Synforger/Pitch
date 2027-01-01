@@ -1075,6 +1075,14 @@ def program_of(words: list[Word]) -> tuple[list[Word], list[str], list[list[Word
                         at += 1
                     if flag in handing and value is not None:
                         lines.append(value)
+                        # env hands the words after its string to what the string starts: `env -S bash -c 'x'`
+                        if name == "env" and flag in env_split() and at < len(words):
+                            import shlex   # loaded where it is used: most calls split no such string
+                            try:
+                                split = shlex.split(value)
+                            except ValueError:
+                                split = value.split()
+                            tests.append([Word("env"), *map(Word, split), *words[at:]])
                     if name == "xargs":
                         replace = value if flag in xargs_replace() else "{}" if flag == "-i" else replace
                 if name == "env" and at < len(words) and words[at] == "-":

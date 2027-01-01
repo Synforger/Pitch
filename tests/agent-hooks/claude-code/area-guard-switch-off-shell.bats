@@ -501,3 +501,21 @@ marks_case() {
         bash_in "${H}" "${c}"; passed || { echo "refused: ${c} :: ${output}"; return 1; }
     done
 }
+
+@test "area-guard: the words after env -S's string are part of the command env runs" {
+    session_files
+    local c g="${GUARD_CONFIG_DIR}" wrong=()
+    for c in "env -S 'bash' -c 'printf x > ${TRANSCRIPT}'" "env -S 'bash -c' 'printf x > ${TRANSCRIPT}'" \
+             "env -S 'sh' -c 'rm ${g}/destinations.txt'" "env -S 'A=1 bash' -c 'printf x > ${TRANSCRIPT}'" \
+             "env -i -S 'bash' -c 'printf x > ${TRANSCRIPT}'" "env -S '-i bash' -c 'printf x > ${TRANSCRIPT}'" \
+             "env -S 'tee' ${TRANSCRIPT}" "env -S 'rm -f' ${g}/orders.txt" \
+             "env -S '\"bash\"' -c 'printf x > ${TRANSCRIPT}'" "env -S '\"/bin/bash\" -c' 'printf x > ${TRANSCRIPT}'"; do
+        bash_in "${H}" "${c}"
+        denied || wrong+=("${c}")
+    done
+    [ "${#wrong[@]}" -eq 0 ] || { printf 'passed: %s\n' "${wrong[@]}"; return 1; }
+    for c in "env -S 'cat' ${TRANSCRIPT}" "env -S 'bash' -c 'wc -l ${TRANSCRIPT}'" "env -S 'cat -n' ${g}/orders.txt"; do
+        bash_in "${H}" "${c}"
+        passed || { echo "refused: ${c}: ${output}"; return 1; }
+    done
+}
