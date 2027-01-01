@@ -382,7 +382,8 @@ A path that names an existing place inside the areas the destination lies in is 
 send there as well: a client's repository may link to the client's own files, even when
 the company's notes name the same path. A relative path is read from the folder of the
 file it is written in, and from your home folder. A path naming a place outside those
-areas, or one that does not exist, is compared as any other text.
+areas, or one that does not exist, is compared as any other text. So is what follows a `#`
+or a `?` behind a path: only the path itself names the place.
 
 A path that names an existing place that no area holds, in an `_exempt` folder or in a clone
 whose files make up the public text (a folder listed in `background.txt`, or a repository under a
