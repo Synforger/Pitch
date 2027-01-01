@@ -12,6 +12,7 @@ A body runs where
 
 from __future__ import annotations
 
+import functools
 import json
 import os
 import re
@@ -170,13 +171,14 @@ def runs_handed(node: line_shape.Node, word: str) -> bool:
     return name in shells() and ("-c" in program or word.startswith("<("))
 
 
-def files_run(node: line_shape.Node, stdin_runner: Runner) -> list[tuple[str, str]]:
+@functools.lru_cache(maxsize=None)
+def files_run(node: line_shape.Node, stdin_runner: Runner) -> tuple[tuple[str, str], ...]:
     """(the file, how its text is read) for each file a command runs without the line naming it as a script:
     what its row of the program table names, and what is redirected or `cat` into a command that runs its input."""
     found: list[tuple[str, str]] = []
     program = node.program
     if not program:
-        return found
+        return ()
     name, args = node.name, program[1:]
     if how := input_runner(node.words, stdin_runner):
         found += [(target, how) for operator, target in node.redirects if operator == "<"]
@@ -186,7 +188,7 @@ def files_run(node: line_shape.Node, stdin_runner: Runner) -> list[tuple[str, st
     for row in registry.entries(name, "code_file"):
         if row.get("runs_written"):
             found += [(file, row.get("read_as_text", "flow")) for file in _row_files(row, args)]
-    return found
+    return tuple(found)
 
 
 def _row_files(row: dict, args: list[str]) -> list[str]:
@@ -242,7 +244,7 @@ def _written_and_run(flow: line_flow.Flow, start: line_shape.Node, nodes: Sequen
     for node in nodes:
         if isinstance(node, line_shape.Group) or (node.order <= start.order and not _in_function(node)):
             continue
-        run = files_run(node, stdin_runner)
+        run = list(files_run(node, stdin_runner))
         program = node.program
         if filtered and program and (node.name in (*shells(), "source", ".") or "/" in program[0]):
             script = program_runs.run_of(list(program), "", None) if node.name in shells() else None

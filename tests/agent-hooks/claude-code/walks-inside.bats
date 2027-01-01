@@ -260,3 +260,15 @@ marks_after() {
         "D=${data}; git commit -m 'read \$D/${tail} later'" \
         "export D=${data}/plain; python3 -c \"import os; print(os.environ['D'] + '/x')\""
 }
+
+@test "walks inside: a read whose folder a variable of the line holds marks it as the path written out does" {
+    beside_an_area
+    unset GUARD_WORK_FOLDER      # a session with no folder of its own reads the area, and is marked with it
+    local data="${H}/data" tail="held/memo.md"
+    marks_after marked "cat ${data}/${tail}" "D=${data}; cat \$D/${tail}" "D=${data}; cat \"\${D}/${tail}\"" \
+        "export D=${data}; head -1 \$D/${tail}" "D=\$HOME/data; wc -l < \$D/${tail}" "D=~/data; grep -r x \"\$D/held\"" \
+        "D=${data}; cd \$D/held && cat memo.md" "D=${data}/held; cat \"\$D/memo.md\"" \
+        "$(printf 'D=%s\ncat "$D/%s"' "${data}" "${tail}")"
+    marks_after unmarked "D=${data}/plain; cat \$D/note.md" \
+        "D=${data}; D=${H}/out; cat \$D/${tail}"
+}
