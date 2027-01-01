@@ -970,6 +970,13 @@ def _case_step(line: str, opened: int, at: int, cases: list[str]) -> int | None:
     return found.end()
 
 
+@functools.lru_cache(maxsize=None)
+def _meaning(opening: str, closing: str) -> re.Pattern:
+    """The characters _closing does something at while no `case` is open: a quote, an escape, a comment, arithmetic, a
+    heredoc and its bodies, the bracket, and the `c` a `case` begins with. It passes any other one by."""
+    return re.compile("[" + re.escape("\\$'\"`#(<\nc" + opening + closing) + "]")
+
+
 def _closing(line: str, at: int, opening: str = "(", closing: str = ")", *, code: bool | None = None,
              quotes: bool = True, words: bool = False) -> int:
     """Where the bracket opened just before `at` closes, past the quotes and brackets inside. In a `(` with command
@@ -980,7 +987,12 @@ def _closing(line: str, at: int, opening: str = "(", closing: str = ")", *, code
     depth, size = 1, len(line)
     pending: list[tuple[bool, str, bool, list]] = []
     opened, cases = at, []
+    meaning = _meaning(opening, closing).search
     while at < size:
+        if not cases:
+            if not (found := meaning(line, at)):
+                break
+            at = found.start()
         char = line[at]
         if char == "\\":
             at += 2
