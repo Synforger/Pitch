@@ -118,6 +118,7 @@ import code_writes  # noqa: E402
 import destination_words  # noqa: E402
 import gated_words  # noqa: E402
 import handed_to_addresses  # noqa: E402
+import makefile_recipes  # noqa: E402
 import path_checks  # noqa: E402
 import placed_copies  # noqa: E402
 import replaced_files  # noqa: E402
@@ -2314,9 +2315,19 @@ def code_sends(command: str, cwd: str | CommandFolder, send_scan: Path, depth: i
                 heard += [send for send in _code_form_sends(words, stdin, script, bodies, read_in, send_scan, depth,
                                                             command, source, from_code, handed)
                           if send not in heard]
+        if os.path.basename(words[0]) in makefile_recipes.programs() and depth < NESTED:
+            for here in folder.paths:
+                for _, recipe in makefile_recipes.recipes_of(list(words), here, command):
+                    if COPIES.search(recipe):
+                        heard += [send for send in sends("Bash", {"command": recipe}, read_in, send_scan,
+                                                         depth=depth + 1, from_code=from_code) if send not in heard]
         out += as_it_runs(commands[index], heard, run_files, fed_by_line=fed_by_line,
                           typed=depth == 0 and not from_code, behind=behind)
     return out
+
+
+#: A line that copies files to another host: what code or a recipe runs is read as typed where it holds one.
+COPIES = re.compile(r"(?<![\w-])(?:scp|sftp|rsync)(?![\w-])")
 
 
 def behind_the_gate(words: list[str]) -> list[str]:
@@ -2486,6 +2497,14 @@ def _code_form_sends(words: list[str], stdin, script: tuple[str, str] | None, bo
     elif stdin and stdin[1] == "a heredoc":
         codes += bodies
     for code in codes:
+        if tool.startswith("python") and depth < NESTED:
+            # a copy the code starts names its files on the line it runs, whatever address the code holds
+            # what follows the script's name: the words `sys.argv[1:]` holds
+            given = list(itertools.dropwhile(lambda word: word.startswith("-"), words[1:]))[1:]
+            filled = code_writes.python.with_arguments(code, given) if script is not None else code
+            for line in code_writes.python.commands_run(filled):
+                if COPIES.search(line):
+                    out += sends("Bash", {"command": line}, folder, send_scan, depth=depth + 1, from_code=from_code)
         if from_code and not (tool.startswith("python") and handed_to_addresses.sends_a_body(code)):
             continue
         if tool.startswith("python"):
