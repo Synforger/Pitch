@@ -344,6 +344,22 @@ TICKET_REASON='a ticket is written with `tabs ticket`'
         'cd sub && PWD=/nowhere && python3 "$PWD/src.py"' 'python3 "$PWD/src.py"'
 }
 
+@test "written files: what a script writes by the words it is handed, a loop's values or its own folder is read as it runs" {
+    script src.py "${TICKET_CODE}"
+    script harmless.py "${HARMLESS_CODE}"
+    script arg.sh 'cp "$1" fix.py'"${NL}"'python3 fix.py'
+    # the `()` of the body is code of another language, and no function of the shell
+    script wr.sh "cat > \"\$1\" <<'CODE_END'${NL}print()${NL}${TICKET_CODE}${NL}CODE_END${NL}python3 \"\$1\""
+    script here.sh 'here="$(cd "$(dirname "$0")" && pwd)"'"${NL}"'cp src.py "$here/fix.py"'"${NL}"'python3 fix.py'
+    judged denied \
+        "bash -c 'cp \"\$1\" fix.py; python3 fix.py' _ src.py" "bash wr.sh fix.py" \
+        'for f in "src.py"; do bash arg.sh "$f"; done' 'for f in harmless.py src.py; do bash arg.sh "$f"; done' \
+        "bash here.sh"
+    judged passed \
+        "bash -c 'cp \"\$1\" fix.py; python3 fix.py' _ harmless.py" 'for f in "harmless.py"; do bash arg.sh "$f"; done' \
+        "bash arg.sh harmless.py"
+}
+
 # --- code a shell is fed on standard input ---------------------------------------------------------
 
 @test "written files: a heredoc, a here-string or a text piped into a shell is read as the shell's code" {
