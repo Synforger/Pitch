@@ -853,6 +853,7 @@ class _Look:
         findings, left = judge.findings(files, min(self.deadline, time.monotonic() + area_after.CHECK_LIMIT_S),
                                         self._enough(bool(noted.get("goes_on"))))
         judge.keep_clean(files, findings, left)
+        findings = self._without_others_runs(findings)
         told = self._told(judge, findings, left)
         if judge.moved_away:
             told.append(_paragraph(MOVED_HEAD, sorted(map(str, judge.moved_away))))
@@ -1366,6 +1367,19 @@ class _Look:
         if writer is None or writer == self.session or (born := left_outside.born(path)) is None:
             return False
         return calls_of(writer)(born) and not (self.calls.ran(born) or calls_of(self.session)(born))
+
+    def _without_others_runs(self, findings: dict[Path, dict[str, list[int]]]) -> dict[Path, dict[str, list[int]]]:
+        """`findings` but for the files in the folder of another conversation's bats run that only a temporary folder
+        led to and the guard did not hand over. The processes are asked only where there is such a finding."""
+        asked = [path for path in findings
+                 if not self.found[path].handed and self._only_in_temporary(path, self.found[path].rest)]
+        if not asked:
+            return findings
+        import bats_runs   # loaded where it is used: most calls find nothing
+        runs = [run for run in bats_runs.of_others(self.session)
+                if not any(holds(run, root) for root in self.temporary)]
+        theirs = {path for path in asked if any(holds(run, path) for run in runs)}
+        return {path: kinds for path, kinds in findings.items() if path not in theirs}
 
     def _of_the_cut_calls(self, path: Path, found: _Found) -> bool:
         """Whether a file a walk went on to changed, or was made, during a call whose walk was cut off. What changed

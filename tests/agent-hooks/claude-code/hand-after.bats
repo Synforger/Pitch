@@ -621,6 +621,65 @@ another() {
     done
 }
 
+# of_run <conversation> <run folder> — a process of that conversation that is part of that bats run, as long as the
+# test needs it (python: macOS shows no environment of the programs of the system); its pid is added to `running`.
+of_run() {
+    env -u PWA_SID CLAUDE_CODE_SESSION_ID="$1" BATS_RUN_TMPDIR="$2" \
+        python3 -c 'import time; time.sleep(60)' > /dev/null 2>&1 3>&- &
+    running+=("$!")
+}
+
+@test "hand-after: a key in the run folder of another conversation's bats is not told; one in any other still is" {
+    key_scan_stand_in
+    export TMPDIR="${H}/tmp"
+    local value name running=()
+    value="FAKE""KEY-$(date +%s)"
+    local theirs="${H}/tmp/bats-run-theirs/test/1/body.txt" own="${H}/tmp/bats-run-own/test/1/body.txt" \
+        both="${H}/tmp/bats-run-both/test/1/body.txt" nobodys="${H}/tmp/bats-run-nobody/test/1/body.txt" \
+        named="${H}/tmp/bats-run-theirs/test/1/named.txt"
+    for name in "${theirs}" "${own}" "${both}" "${nobodys}"; do mkdir -p "$(dirname "${name}")"; done
+    of_run s2 "${H}/tmp/bats-run-theirs"
+    of_run s1 "${H}/tmp/bats-run-own"
+    of_run s1 "${H}/tmp/bats-run-both"
+    of_run s2 "${H}/tmp/bats-run-both"
+    read_in "${ACME}/received/notes.md"
+    began
+    for name in "${theirs}" "${own}" "${both}" "${nobodys}" "${named}"; do printf 'key=%s\n' "${value}" > "${name}"; done
+    expects toolu_1 "[[\"${H}/tmp\", true], [\"${named}\", false]]"
+    after toolu_1 Bash "${OUT}"
+    kill "${running[@]}"
+    reported
+    [[ "${output}" != *"${theirs}"* ]] || { echo "told: ${output}"; return 1; }
+    for name in "${own}" "${both}" "${nobodys}" "${named}"; do
+        [[ "${output}" == *"${name}"* ]] || { echo "not told: ${name}: ${output}"; return 1; }
+    done
+}
+
+@test "hand-after: a bats run is another conversation's only where no process of this one or its tab names it" {
+    run python3 - "${BATS_TEST_DIRNAME}/../../../agent-hooks/claude-code" <<'PY'
+import sys
+from pathlib import Path
+
+sys.path.insert(0, sys.argv[1])
+import bats_runs
+
+
+def of(folder, conversation=None, tab=None):
+    given = {"BATS_RUN_TMPDIR": folder, "CLAUDE_CODE_SESSION_ID": conversation, "PWA_SID": tab}
+    return {name: value for name, value in given.items() if value}
+
+
+processes = [of("/r/theirs", "s2", "t2"), of("/r/theirs"), of("/r/tab", "s2", "t1"), of("/r/unknown"),
+             of("/r/asking", "s2"), of("/r/own", "s1"), of("/r/own/inner", "s2"), of("/r/asking/inner", "s2")]
+found = bats_runs.sorted_out(processes, "s1", "t1", "/r/asking")
+wanted = {Path("/r/theirs").resolve(), Path("/r/asking/inner").resolve()}
+assert found == wanted, found
+line = "bats BATS_RUN_TMPDIR=/r/word -- BATS_RUN_TMPDIR=/r/held CLAUDE_CODE_SESSION_ID=s2"
+assert dict(bats_runs.IN_A_LINE.findall(line)) == {"BATS_RUN_TMPDIR": "/r/held", "CLAUDE_CODE_SESSION_ID": "s2"}
+PY
+    [ "${status}" -eq 0 ] || { echo "${output}"; return 1; }
+}
+
 @test "hand-after: the same while the other session's call has not ended, known by where its last call stood" {
     read_in "${ACME}/received/notes.md"
     began
