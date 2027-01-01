@@ -9,9 +9,8 @@ hold ((echo a) && env bash <<E\ngh auth login\nE\n)
 hold ((echo a) && cat <<E\nbody\nE\n)\ngh auth login
 hold ((echo a) && cat <<E\nbody\nE\n); gh auth login
 hold echo $((echo a) | cat <<E\nbody\nE\n)\ngh auth login
-# Passes, though a shell runs the body: a heredoc fed to a shell after a $(( that opens a subshell, inside
-# double quotes. An older gap.
-pass echo "$((echo a) | bash <<E\ngh auth login\nE\n)"
+# a heredoc fed to a shell after a $(( that opens a subshell, inside double quotes: the shell runs the body
+hold echo "$((echo a) | bash <<E\ngh auth login\nE\n)"
 # nested parentheses inside arithmetic, and what follows
 hold echo $(( (1)<<n ))\ngh auth login
 hold echo $(( ((1))<<n ))\ngh auth login
