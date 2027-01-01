@@ -1,0 +1,6 @@
+# xz and lzma: write beside each file handed over, as gzip does
+names = ["xz", "unxz", "lzma", "unlzma"]
+
+[[writes]]
+operand = "all"
+unless_options = ["c", "l", "t", "--stdout", "--to-stdout", "--list", "--test"]

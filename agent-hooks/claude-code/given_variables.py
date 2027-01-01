@@ -11,7 +11,7 @@ from __future__ import annotations
 import functools
 import re
 import sys
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "_common"))
@@ -25,6 +25,10 @@ from later import later_pattern  # noqa: E402
 #: PYTHONHOME, NODE_OPTIONS).
 GIVEN_VARIABLE = later_pattern(r"(?:BASH_ENV|ENV|PATH|SHELLOPTS|BASHOPTS|PS4|PROMPT_COMMAND|LD_\w*|DYLD_\w*"
                             r"|PYTHONPATH|PYTHONSTARTUP|PYTHONHOME|NODE_OPTIONS|BASH_FUNC_.*)\+?")
+#: Beside GIVEN_VARIABLE, what changes which code a run of the guard's hook reads, or where it keeps what it reads:
+#: Python's own variables, the home folder, and the variables the guard and the git it asks read.
+HOOK_VARIABLE = later_pattern(r"PYTHON\w*|__PYVENV_LAUNCHER__|HOME|XDG_CONFIG_HOME|AGENT_PLATFORM_ROOT"
+                              r"|(?:AREA_)?GUARD_\w*|GIT_\w*")
 #: The variables whose value is a file of code a shell runs as it starts: Bash reads BASH_ENV when it is not
 #: interactive, and a POSIX shell reads ENV when it is. Both count wherever a shell starts: which one a shell reads
 #: depends on how it is called (`bash`, `sh`, `--posix`, `-i`), and the line does not tell.
@@ -58,8 +62,19 @@ def sets_any(command: str, names: frozenset[str]) -> bool:
     """Whether a command line sets, anywhere `gives_variables` looks, one of `names` (an assignment, `export`,
     `env`, in an earlier command of the line or one it hands on), or runs what the reading of assignments cannot
     follow (`eval`, `source`, HIDDEN_ASSIGNMENT): then what the line does not say may be what the names change."""
-    return any(step.kind == "opaque" or (step.kind == "set" and step.word.partition("=")[0].rstrip("+") in names)
+    return sets_where(command, names.__contains__)
+
+
+def sets_where(command: str, is_named: Callable[[str], bool]) -> bool:
+    """`sets_any` for the names `is_named` picks."""
+    return any(step.kind == "opaque" or (step.kind == "set" and is_named(step.word.partition("=")[0].rstrip("+")))
                for step in steps(command)) or HIDDEN_ASSIGNMENT.search(command) is not None
+
+
+def changes_the_hook(name: str, reads: frozenset[str]) -> bool:
+    """Whether the variable `name` changes what a run of the guard's hook does: one of GIVEN_VARIABLE or
+    HOOK_VARIABLE, or one of `reads`, which the hook's own word is read from."""
+    return name in reads or bool(GIVEN_VARIABLE.fullmatch(name) or HOOK_VARIABLE.fullmatch(name))
 
 
 @functools.lru_cache(maxsize=None)
