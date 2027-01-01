@@ -260,3 +260,21 @@ handed_kept() {
         "${call}" "${call}" "${call}"
     refused_all "bash looped.sh"
 }
+
+# answer <command> — "deny" or "pass", as the hook answers it.
+answer() { bash_call "$1"; if [[ "${output}" == *'"deny"'* ]]; then echo deny; else echo pass; fi; }
+
+@test "script functions: a call repeated in a row whose output is taken answers as one call does" {
+    local say='say() { echo "$1"; }' call="say ${KEPT}" sink='while read -r f; do cp x.txt "$f"; done'
+    local form number=0 one three differs=""
+    local forms=("@ | ${sink}" "@ |& ${sink}" "@ | xargs -I{} cp x.txt {}" 'y=$(@); cp x.txt "$y"' "{ @; } | ${sink}")
+    for form in "${forms[@]}"; do
+        number=$((number + 1))
+        script "one${number}.sh" "${say}" "${form/@/${call}}"
+        script "three${number}.sh" "${say}" "${form/@/${call}; ${call}; ${call}}"
+        one="$(answer "bash one${number}.sh") $(answer "${say}; ${form/@/${call}}")"
+        three="$(answer "bash three${number}.sh") $(answer "${say}; ${form/@/${call}; ${call}; ${call}}")"
+        [ "${one}" = "${three}" ] || differs+="${form}: one call ${one}, three ${three}"$'\n'
+    done
+    [ -z "${differs}" ] || { printf '%s' "${differs}"; return 1; }
+}

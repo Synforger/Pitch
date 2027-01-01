@@ -1992,8 +1992,8 @@ step earlier, before each tool call, from the same `areas.txt`:
   runs (`$(…)`, what `find` pipes on) is not filled.
   Not filled: a function of a file sourced by a name written with a variable, or from another folder than the
   one the command stands in, and the calls past the 200th body of one command. A script's function that takes no
-  word is read where it is called only when that is its one call. The same call repeated with nothing between is
-  read twice and no more, unless a run of its body may leave something else than the run before. What a script's or a sourced file's
+  word is read where it is called only when that is its one call. The same call repeated with only `;` and line breaks around it
+  is read twice and no more, unless a run of its body may leave something else than the run before. What a script's or a sourced file's
   function sets is read as set behind `&&`, with the old value too. Where a script changes folder past its first
   function, it is read as it stands as well, so a `cd` a function is handed adds a folder and takes none away; the
   folder a sourced file's function moves to is not followed. What the operator types is not judged: the hook sees an agent's calls only.

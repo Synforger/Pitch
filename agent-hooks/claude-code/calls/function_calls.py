@@ -9,7 +9,7 @@ as they do in the shell; of a `( )` function, and of a body that declares variab
 parentheses, which give back the folder and the variables. A line is filled with the functions it defines itself, a
 script file with its own. The code of `bash -c` is a body of the same kind, the words after its `$0` those of the
 call.
-The same call repeated with nothing between is written out twice and no more, where each run of its body leaves what
+The same call repeated with only `;` and line breaks around it is written out twice and no more, where each run of its body leaves what
 the one before left (_runs_alike).
 
 A program held in a variable is a call of a name the line gives too (`PY=python3; $PY x.py`): behind it the call is
@@ -54,11 +54,13 @@ HELD = re.compile(r"\$(?:(\w+)|\{(\w+)\})")
 HOLDS = re.compile(r"\b\w+=[\s\S]*\$\{?[A-Za-z_]")
 #: `PY=$(which python3)`, `PY="$(command -v python3)"`: the program asked for by its name.
 FOUND_BY_NAME = re.compile(r'''\w+="?\$\(\s*(?:which|command\s+-v)\s+([\w.-]+)\s*\)"?''')
-#: The same call written again and again with nothing else between: past the second, a body behind it reads as the
+#: The same call written again and again with only `;` and line breaks around it: past the second, a body behind it reads as the
 #: one behind the second does. The second is written for what the first one left on disk (a link it made).
 MAX_ALIKE = 2
 #: What stands between two calls with nothing else between them.
 ONLY_ENDS = re.compile(r"[\s;]*")
+#: What must follow such a call: anything else may take what it printed (a pipe), and then its body is read there.
+ENDS_HERE = re.compile(r"[ \t]*(?:[;\n]|\Z)")
 #: A variable given a value, and one read. A body that reads what it sets may leave another value with each run.
 SETS_NAME = re.compile(r"(?<![\w$])([A-Za-z_]\w*)(?:\[[^\]]*\])?=")
 READS_NAME = re.compile(r"\$\{?#?(\w+)")
@@ -214,7 +216,8 @@ class _Filling:
             words = _command_words(command)
             spelled = line[command[0].start:command[-1].end]
             again = spelled == before and words[:1] == command[:1] and all(token.kind == "word" for token in command) \
-                and ONLY_ENDS.fullmatch(line, ended, command[0].start) is not None
+                and ONLY_ENDS.fullmatch(line, ended, command[0].start) is not None \
+                and ENDS_HERE.match(line, command[-1].end) is not None
             before, ended, alike = spelled, command[-1].end, alike + 1 if again else 1
             zero, once = None, False
             if words and str(words[0].value) in functions:
