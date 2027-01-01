@@ -24,6 +24,8 @@ What it all stands on -- the folder the code runs in, the home, the folder of te
 environment -- is read as the code finds it. Code that rewrites one of them (`os.chdir`, `tempfile.tempdir =`,
 `os.environ[...] =`, a function put in the place of `Path.home`) stands on another: a composition that uses
 it composes to nothing, wherever in the code the rewrite is, since the order is not followed.
+
+The reader of code_writes/python.py asks PathFolders where what a call writes or removes stays.
 """
 
 from __future__ import annotations
@@ -521,3 +523,28 @@ class _Rewrites:
                     self._variables.add(EVERY_VARIABLE)
                 else:
                     self._bases.add(base)
+
+
+class PathFolders(PathValues):
+    """The paths a target of a write or a removal stands for, for the reader of code_writes/python.py: composed widely,
+    a name or an attribute being every value that reader gives it where it stands (`values_at`), so a function's own
+    name is its own. A code that spells a `..` composes nothing here: what it puts under a folder may climb out."""
+
+    def __init__(self, tree: ast.Module, imported: dict[str, str],
+                 values_at: Callable[[ast.expr], list[ast.AST] | None]) -> None:
+        super().__init__(tree, imported, widely=True)
+        self._values_at = values_at
+        self.goes_up = any(isinstance(node.value, str) and os.pardir in node.value.split("/")
+                           for node in walked_of(tree, ast.Constant)) \
+            or any(node.attr == "pardir" for node in walked_of(tree, ast.Attribute))
+
+    def _of(self, node: ast.expr, following: frozenset[int]) -> Paths:
+        if not isinstance(node, (ast.Name, ast.Attribute)) or not (values := self._values_at(node)):
+            return super()._of(node, following)
+        if id(values) in following:
+            return None
+        found = [self._of(value, following | {id(values)}) for value in values]
+        if any(paths is None for paths in found):
+            return None
+        either = frozenset().union(*found)
+        return either if len(either) <= MAX_PATHS else None
