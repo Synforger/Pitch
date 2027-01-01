@@ -158,8 +158,9 @@ class CommandFolder(NamedTuple):
             written = HERE_KEPT.sub(lambda _: here, line)
             if HERE_KEPT.search(target):        # the folder it stands in: any one of these
                 spelled = [HERE_KEPT.sub(lambda _: base, target) for base in self.paths]
-                if found := [str(resolved(each)) for each in spelled if os.path.isdir(each)]:
-                    return self._with_paths(found)
+                if all(map(os.path.isdir, spelled)):
+                    return self._with_paths([str(resolved(each)) for each in spelled])
+                return self._with_unknown()     # one not there yet may be the one the line makes
         if line and expands(target) and not expands(spelled := values_held(target, written)) and not globs(spelled):
             return self._moved_to(spelled)._with_unknown()
         if target == PREVIOUS or expands(target) or globs(target) or (program == "pushd" and target[:1] in ("+", "-")):
