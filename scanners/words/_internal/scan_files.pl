@@ -8,8 +8,8 @@
 # `--report-fd <n>`, ahead of `--stdin0`, adds an answer a program reads, written to the descriptor <n> once every
 # file has been read. Standard input then holds `<number> NUL <path> NUL` for each file, an empty path for one
 # the caller left out by its name, and the answer is a line a file, `<number> <flags> <lines>`, then `end`:
-# `h` words were found, `u` the file could not be read, `m` either was said of a member of an archive, `-` none
-# of these; the lines are the numbers of the hits in order, 0 for a hit with no line, `-` for no hit. What is
+# `h` words were found, `u` the file could not be read, `m` words were found in a member of an archive, `x` a
+# member could not be read, `-` none of these; the lines are the numbers of the hits in order, 0 for a hit with no line, `-` for no hit. What is
 # printed and the exit status are the same with it as without.
 #
 # `--pass-words <file>`, ahead of those, names words (one a line, a line starting with `#` a
@@ -97,8 +97,8 @@ binmode STDOUT, ":encoding(UTF-8)";
 binmode STDERR, ":encoding(UTF-8)";
 my $found = 0;
 # Of the file being read, for --report-fd: its label, the lines of its hits, whether it could not be read, and
-# whether anything was said of a member of it.
-my ($current, @hit_lines, $unread, $member) = ("");
+# whether a word was found in a member of it or a member could not be read.
+my ($current, @hit_lines, $unread, $member_hit, $member_unread) = ("");
 
 sub report {
     my ($label, $where, $text) = @_;
@@ -108,7 +108,7 @@ sub report {
     if ($label eq $current) {
         push @hit_lines, $where =~ /\A[0-9]+\z/ ? $where : 0;
     } else {
-        $member = 1;
+        $member_hit = 1;
     }
 }
 
@@ -119,7 +119,7 @@ sub unreadable {
     if ($label eq $current) {
         $unread = 1;
     } else {
-        $member = 1;
+        $member_unread = 1;
     }
 }
 
@@ -424,9 +424,10 @@ if (!$answers) {
     while (@given >= 2) {
         my ($number, $path) = splice(@given, 0, 2);
         (@hit_lines) = ();
-        ($unread, $member) = (0, 0);
+        ($unread, $member_hit, $member_unread) = (0, 0, 0);
         read_file($path) if length $path;
-        my $flags = (@hit_lines ? "h" : "") . ($unread ? "u" : "") . ($member ? "m" : "");
+        my $flags = (@hit_lines ? "h" : "") . ($unread ? "u" : "") . ($member_hit ? "m" : "")
+            . ($member_unread ? "x" : "");
         push @said, join(" ", $number, $flags || "-", @hit_lines ? join(",", @hit_lines) : "-") . "\n";
     }
     print {$answers} @said, "end\n";
