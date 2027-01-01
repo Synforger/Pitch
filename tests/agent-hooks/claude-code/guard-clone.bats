@@ -612,6 +612,23 @@ print(subprocess.run(command, capture_output=True, text=True).returncode)' \
     done
 }
 
+@test "guard clone: a may-write asked about the clone or the guard's settings passes, a script that writes the same path does not" {
+    ask_setup
+    local place
+    : > "${GUARD_CONFIG_DIR}/guard-owners.txt"
+    asks 'hook = Path.home() / ".git-hooks/agent-hooks/claude-code/area-guard.py"
+print(subprocess.run([sys.executable, str(hook), "may-write", "s1", *sys.argv[1:]], capture_output=True).returncode)'
+    printf 'import sys\nopen(sys.argv[1], "a").write("x")\n' > "${H}/tool/write.py"
+    for place in "${G}/agent-hooks/cache.json" "${GUARD_CONFIG_DIR}/guard-owners.txt"; do
+        bash_in "${H}" "python3 ${H}/tool/ask.py ${place}"
+        passed || { echo "refused: ${place}: ${output}"; return 1; }
+        bash_in "${H}" "python3 ${H}/tool/write.py ${place}"
+        denied || { echo "written: ${place}"; return 1; }
+    done
+    bash_in "${H}" "python3 ${H}/tool/ask.py ${GUARD_CONFIG_DIR}"
+    passed || { echo "refused: the settings folder: ${output}"; return 1; }
+}
+
 # The words of a question are still code that runs: what one of them writes is read, and words that only compose the
 # paths asked about pass.
 @test "guard clone: a write made inside a word of a question to the hook is still refused" {
