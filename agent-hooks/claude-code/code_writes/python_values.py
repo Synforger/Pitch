@@ -11,7 +11,7 @@ import shlex
 from calls import run_values
 from code_writes.file_text import READ_IN_METHODS
 from collections.abc import Callable, Iterator
-from syntax_trees import shape_number, walked_of
+from syntax_trees import shape_number, walked, walked_of
 from code_writes.python_tables import (
     GROWS, JOINED_PIECES, PATH_MAKERS, PURE_FUNCTIONS, PURE_METHODS, READ_IN_CALLS, READ_IN_VALUES, SHOWN_SOURCE_LENGTH,
     _LISTING_METHODS, _SAME_PATH, _SPELLING_CALLS, _TESTS)
@@ -28,11 +28,11 @@ class _Values:
         its default where a call leaves it out or none is seen (`def drop(p=root / "state")` called as `drop()`), and
         what the calls of a lambda held by a name hand it (`drop = lambda p: shutil.rmtree(p)`). `call` is the
         removal, which tells the functions it stands in."""
-        names = {inner.id for inner in ast.walk(target) if isinstance(inner, ast.Name)}
+        names = {inner.id for inner in walked(target) if isinstance(inner, ast.Name)}
         for function in walked_of(self._tree, ast.FunctionDef, ast.AsyncFunctionDef, ast.Lambda):
             positional = [*function.args.posonlyargs, *function.args.args]
             if names.isdisjoint(each.arg for each in [*positional, *function.args.kwonlyargs]) \
-                    or not any(inner is call for inner in ast.walk(function)):
+                    or not any(inner is call for inner in walked(function)):
                 continue
             if isinstance(function, ast.Lambda):
                 held = {each.id for node in walked_of(self._tree, ast.Assign) if node.value is function
@@ -70,7 +70,7 @@ class _Values:
             if id(root) in read:
                 continue
             read.add(id(root))
-            for part in ast.walk(root):
+            for part in walked(root):
                 if isinstance(part, ast.Name):
                     if part.id == "input":
                         return True
@@ -184,7 +184,7 @@ class _Values:
                 # `case str() as path`, `[*rest]`, `{**rest}` bind a part of what is matched: the whole of it is
                 # read as their value, as a loop's target is read as what it walks
                 for case in node.cases:
-                    for pattern in ast.walk(case.pattern):
+                    for pattern in walked(case.pattern):
                         name = pattern.name if isinstance(pattern, (ast.MatchAs, ast.MatchStar)) \
                             else pattern.rest if isinstance(pattern, ast.MatchMapping) else None
                         if name:
@@ -277,9 +277,9 @@ class _Values:
         `name` is no parameter of it, a lambda in it takes the same name, or a call of it may be out of sight (a
         default, or code that may reach the function other than by its name: _shows_every_call)."""
         if (own := self._own_values.get((id(function), name))) is None:
-            takers = [function, *(each for each in ast.walk(function) if isinstance(each, ast.Lambda))]
+            takers = [function, *(each for each in walked(function) if isinstance(each, ast.Lambda))]
             taking = [each for each in takers if any(isinstance(arg, ast.arg) and arg.arg == name
-                                                     for arg in ast.walk(each.args))]
+                                                     for arg in walked(each.args))]
             handed = None
             if taking == [function] and self._shows_every_call:
                 handed = self._handed_values.handed_to(function, name)
@@ -410,7 +410,7 @@ class _Values:
         for value in reversed(before):
             given.append(value)
             if id(value) not in added \
-                    and not any(isinstance(part, ast.Name) and part.id == name.id for part in ast.walk(value)):
+                    and not any(isinstance(part, ast.Name) and part.id == name.id for part in walked(value)):
                 break
         return given
 
@@ -631,7 +631,7 @@ class _Values:
             return None
         function = self._function_at(node)
         if function is not None and function.name in self._handed_on_names \
-                and any(isinstance(each, ast.arg) and each.arg == key for each in ast.walk(function.args)):
+                and any(isinstance(each, ast.arg) and each.arg == key for each in walked(function.args)):
             return None
         return self._values_at(node, key)
 
@@ -721,7 +721,7 @@ class _Values:
             return ((inner, key, None) for inner, key in follow(part)) if path is None else None
 
         def follow(part: ast.AST) -> Iterator[tuple[ast.AST, str | None]]:
-            for inner in ast.walk(part):
+            for inner in walked(part):
                 key = self._key(inner) if isinstance(inner, (ast.Name, ast.Attribute)) else None
                 if key and (values := self._values_at(inner, key)) and id(values) not in seen:
                     if id(values) not in unread:
@@ -736,7 +736,7 @@ class _Values:
                 if (isinstance(inner, ast.Call) and (function := self._function(inner.func)) is not None
                         and id(function.body) not in seen):
                     if id(function.body) not in unread:
-                        unread[id(function.body)] = iter([(sub.value, None) for sub in ast.walk(function)
+                        unread[id(function.body)] = iter([(sub.value, None) for sub in walked(function)
                                                           if isinstance(sub, ast.Return) and sub.value is not None])
                     yield from unread[id(function.body)]
                     seen.add(id(function.body))

@@ -476,3 +476,73 @@ script() {
     each denied "a folder only known as it runs" "bash ${OWN}/src.sh"
     each passed "" "bash ${OWN}/written.sh"
 }
+
+# from_public <line> — the line run from the public repository, where a push is refused; land.sh pushes.
+from_public() {
+    printf 'git push\n' > "${OUT}/land.sh"
+    printf 'W=%s\n' "${PUBLIC}" > "${OUT}/set.sh"
+    printf 'cd %s\n%s' "${PUBLIC}" "$1"
+}
+
+@test "code-sends: a push behind a \`cd\` to a folder that is not there is judged where the shell stays too" {
+    local land="bash ${OUT}/land.sh" none="${OWN}/nowhere"
+    each denied "cannot send to" \
+        "$(from_public "cd ${none}; ${land}")" \
+        "$(from_public "cd ${none}; git push")" \
+        "$(from_public "cd ${none} && true; ${land}")"
+}
+
+@test "code-sends: ... also one that a word behind it, or another folder the line makes, leaves standing" {
+    local land="bash ${OUT}/land.sh" none="${OWN}/nowhere"
+    each denied "cannot send to" \
+        "$(from_public "cd ${none} || true; ${land}")" \
+        "$(from_public "mkdir -p ~${OWN#"${H}"}/made; cd ~${OWN#"${H}"}/nowhere; ${land}")" \
+        "$(from_public "mkdir -p ${OWN}/made && cd ${none}; ${land}")"
+}
+
+@test "code-sends: a push behind a \`cd\` to a variable the line may set anew is judged where the shell stays too" {
+    local land="bash ${OUT}/land.sh"
+    each denied "cannot send to" \
+        "$(from_public "W=${OWN}; . ${OUT}/set.sh; cd \$W; ${land}")" \
+        "$(from_public $'if false\nthen\nW='"${OWN}"$'\nfi\ncd $W; '"${land}")" \
+        "$(from_public "echo done; if false; then W=${OWN}; fi; cd \$W; ${land}")" \
+        "$(from_public "if false; then echo fi; W=${OWN}; fi; cd \$W; ${land}")"
+}
+
+@test "code-sends: a \`cd\` to a variable is doubted where the line may set that variable, not where it sets another" {
+    local land="bash ${OUT}/land.sh"
+    each denied "cannot send to" \
+        "$(from_public "W=${OWN}; read -r W <<< ${PUBLIC}; cd \$W; ${land}")" \
+        "$(from_public "W=${OWN}; eval 'W=${PUBLIC}'; cd \$W; ${land}")" \
+        "$(from_public "W=${OWN}; n=W; read -r \"\$n\" <<< ${PUBLIC}; cd \$W; ${land}")"
+    each passed "" \
+        "$(from_public "W=${OWN}; read -r line <<< x; cd \$W; ${land}")" \
+        "$(from_public "W=${OWN}; printf -v out %s x; eval 'echo ok'; cd \$W; ${land}")"
+}
+
+@test "code-sends: a push behind a \`cd\` that surely moves, or that ends the line where it fails, goes on" {
+    local land="bash ${OUT}/land.sh" none="${OWN}/nowhere"
+    each passed "" \
+        "$(from_public "cd ${OWN}; ${land}")" \
+        "$(from_public "W=${OWN}; cd \$W; ${land}")" \
+        "$(from_public "cd ${none} && ${land}")" \
+        "$(from_public "cd ${none} || exit 1; ${land}")" \
+        "$(from_public "set -e; cd ${none}; ${land}")"
+}
+
+@test "code-sends: ... and so does one behind a \`cd\` to a folder the line makes, however it is spelled" {
+    local land="bash ${OUT}/land.sh" own="~${OWN#"${H}"}"
+    each passed "" \
+        "$(from_public "mkdir -p ${OWN}/made; cd ${OWN}/made; ${land}")" \
+        "$(from_public "mkdir -p ${own}/made; cd ${own}/made; ${land}")" \
+        "$(from_public "W=${own}/made; git init -q \"\$W\"; cd \"\$W\"; ${land}")"
+}
+
+@test "code-sends: a \`cd\` to a folder that is there whatever runs before it moves the shell" {
+    local commit='git commit -q --allow-empty -m a'
+    printf 'H=%s\nif true; then :; fi\ncd "$H"\n%s\n' "${OWN}" "${commit}" > "${OWN}/own.sh"
+    each passed "" \
+        "$(from_public "bash ${OWN}/own.sh")" \
+        "$(from_public "D=\$(mktemp -d); if true; then :; fi; cd \"\$D\"; git init -q; ${commit}")" \
+        "$(from_public "D=${OWN}; for n in a; do :; done; cd \"\$D\"; ${commit}")"
+}

@@ -1228,3 +1228,17 @@ sorted(['../../.claude/projects/-w/abc.jsonl'], key=lambda p: os.remove(p))"
         $'pass\nclass A:\n    def get(self, p): return len(p)\nprint(A().get("M/s1.json"))' \
         $'d = {}\nprint(d.get("M/s1.json"))'
 }
+
+# An index runs `__getitem__`, and a tree may come from a function or from the list a `for` takes from.
+@test "python reader: what a writing __getitem__ is handed, and where a tree from further off is written, are targets" {
+    each_call denied \
+        $'import os\nclass A:\n    def __getitem__(self, p): os.remove(p)\nA()["M/s1.json"]' \
+        $'import os\nclass A:\n    def __getitem__(self, p): os.remove(p)\na = A()\na["M/s1.json"]' \
+        $'import xml.etree.ElementTree as ET\ndef load(n): return ET.parse(n)\nload("a.xml").write("M/s2.json")' \
+        $'import xml.etree.ElementTree as ET\nfor t in [ET.parse("a.xml")]: t.write("M/s2.json")'
+    each_call passed \
+        $'pass\nclass A:\n    def __getitem__(self, p): return Path(p).read_text()\nprint(A()["M/s1.json"])' \
+        $'d = {"M/s1.json": 1}\nprint(d["M/s1.json"])' \
+        $'import xml.etree.ElementTree as ET\ndef load(n): return ET.parse(n)\nprint(load("M/s1.json").getroot().tag)' \
+        $'import xml.etree.ElementTree as ET\nfor t in [ET.parse("M/s1.json")]: print(t.getroot().tag)'
+}
