@@ -1,0 +1,5 @@
+# ex: edits the files it is handed, by the commands of -c and +
+names = ["ex"]
+
+[[writes]]
+operand = "all"

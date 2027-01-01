@@ -4,3 +4,4 @@ names = ["gsed"]
 [[writes]]
 operand = "all"
 when_option_prefix = ["-i", "--in-place"]
+joined_letters = "nErszu"      # the switches -i may stand after in one word
