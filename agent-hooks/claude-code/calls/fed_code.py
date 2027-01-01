@@ -25,8 +25,10 @@ SHELL = re.compile(SHELLS)
 #: Programs that write their words to their standard output.
 ECHOES = frozenset({"echo", "printf"})
 
-#: A substitution that is the whole of a code word and writes what files hold: `$(cat f)`, `$(< f)`, `` `cat f` ``.
-FILES_AS_CODE = re.compile(r"\s*(?:\$\(\s*(?:(?:\S*/)?cat\s|<)|`\s*(?:\S*/)?cat\s)([^()`;&|<>$\n]+)[)`]\s*")
+#: A substitution that is the whole of a code word and writes what files hold: `$(cat f)`, `$(< f)`, `` `cat f` ``,
+#: `$(cat < f)`, `$(head -20 f)`.
+FILES_AS_CODE = re.compile(r"\s*(?:\$\(\s*(?:(?:\S*/)?(?:cat|head|tail)\s(?:\s*<)?|<)|`\s*(?:\S*/)?(?:cat|head|tail)\s(?:\s*<)?)"
+                           r"([^()`;&|<>$\n]+)[)`]\s*")
 
 #: One that writes words the line holds: `$(echo '…')`, `$(printf '%s' '…')`.
 PRINTED_AS_CODE = re.compile(r"\s*\$\(\s*((?:echo|printf)\s[^`]*)\)\s*")

@@ -361,6 +361,11 @@ def _parent(path, times: int = 1):
     return path
 
 
+#: The tables _Python._read_bindings fills.
+_BOUND_TABLES = ("_modules", "_given", "_functions", "_inside", "_sites", "_methods", "_method_sites", "_attributes",
+                 "_named_elsewhere")
+
+
 class _Python:
     """One reading of a tree. A value is a string or, for a list of words, a tuple of strings. With `every`, a name
     grown by more than one value takes each of them, as an edit does with its words, and a function first met deep
@@ -388,6 +393,16 @@ class _Python:
         self._bind()
 
     def _bind(self) -> None:
+        """Take the tables of what the tree binds, read off it once however many readings it has: they follow from
+        the tree alone, and no reading changes them."""
+        tables = getattr(self._tree, "_bound", None)
+        if tables is None:
+            self._read_bindings()
+            self._tree._bound = {name: getattr(self, name) for name in _BOUND_TABLES}  # type: ignore[attr-defined]
+        else:
+            self.__dict__.update(tables)
+
+    def _read_bindings(self) -> None:
         for node in self._nodes:
             if isinstance(node, ast.Import):
                 for alias in node.names:
