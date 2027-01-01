@@ -895,3 +895,28 @@ PY
         grep -qx "  /org/d${at}" <<< "${output}" || { echo "not named: ${at}: ${output}"; false; }
     done
 }
+
+@test "after-call: a zip with a word in a file of it, or a file that cannot be read, is told beside the other files" {
+    local at="${H}/org/team/packed"
+    mkdir -p "${at}"
+    python3 - "${TOOL}" "${SENTINEL}" <<'PY'
+import sys
+import zipfile
+from pathlib import Path
+
+tool, word = Path(sys.argv[1]), sys.argv[2]
+for name, member, data in (("word.zip", "a.txt", f"signed {word}\n"), ("shut.zip", "in.zip", b"PK\x03\x04broken"),
+                           ("bare.zip", "a.txt", "nothing here\n")):
+    with zipfile.ZipFile(tool / name, "w") as made:
+        made.writestr(member, data)
+PY
+    command="cp word.zip shut.zip bare.zip notes-dirty.txt ${at}/"
+    before "${command}"
+    ran "${command}"
+    after
+    reported
+    [[ "${output}" == *"${at}/word.zip: 1 place hold a word"* ]]
+    [[ "${output}" == *"${at}/shut.zip: could not be read"* ]]
+    [[ "${output}" == *"${at}/notes-dirty.txt: 1 place hold a word"* ]]
+    [[ "${output}" != *"bare.zip"* && "${output}" != *"${SENTINEL}"* ]]
+}
