@@ -1735,7 +1735,12 @@ step earlier, before each tool call, from the same `areas.txt`:
   (`mktemp -d`):
   - each call runs in a repository the command made there with `git init`, `git clone` or
     `git worktree add` (a new folder it makes none in is not enough: git goes up from it), and so
-    do `-C`, `--git-dir`, `--work-tree`, `GIT_DIR` and `GIT_WORK_TREE`;
+    do `-C`, `--git-dir`, `--work-tree`, `GIT_DIR` and `GIT_WORK_TREE`. In a shell script the command
+    runs after it made one, a subcommand that sends nothing and works in its own repository (`tag`,
+    `cat-file`, `log`, …) also counts as staying when it runs at the top of that repository; a folder
+    inside it may by then be a link or a repository that leads out. What such a script, or one it runs
+    in turn, brings from a file into that repository's config or into the config of the command's own
+    is read as below;
   - every address (what a clone is taken from, where a push, fetch, pull or `ls-remote` goes, the
     URL given to `git remote add` / `set-url`) is a path in a new folder, and a remote called by
     its name is one the command set;
@@ -1897,7 +1902,15 @@ step earlier, before each tool call, from the same `areas.txt`:
   read with its own path (`$0`, `${BASH_SOURCE[0]}`, `$(dirname ...)`) and the words it was handed
   (`$1`) written out, so what it runs by them is read as the same call typed; a parameter no word was handed
   stays as written, and so do all of them in a script that shifts its words or defines functions. What judges what
-  is sent reads the script as it stands as well, always. For writes, reads and the rest, the written-out reading is
+  is sent reads the script as it stands as well, always. Where its `git` and `gh` sends run from, that reading has
+  the folder the script takes from its own path written out where it is one value: the word of a `cd` or `pushd` that
+  surely runs, the word right after `git -C`, and what a variable keeps that is set once and read by this shell alone.
+  This holds where `bash` or `sh` runs the file by its name (`${BASH_SOURCE[0]}` under `bash` only) and the folder is
+  there; for a file called by a relative name, up to its first move. A sourced or fed file, another shell, a script
+  that defines `cd`, `dirname`, `git`, `pushd` or `pwd` anew, makes an alias, sets `BASH_ARGV0`, exports a function
+  or moves in a trap, and a variable set again or read in single quotes, after a `\` or in a heredoc keep the word as
+  written, so that send is refused as one from a folder only known as it runs. For writes, reads and the rest, the
+  written-out reading is
   the only one where it is sure to say all the script does: each place it writes its own path stands at its top level,
   not beside `||`, `&&`, `|` or `&` and not redirected, and is either the folder kept as `$(cd <folder> && pwd)` gives
   it ahead of the first move (`cd`, `pushd`, `popd`, `source`, `eval`), or the folder or a file that the first move
