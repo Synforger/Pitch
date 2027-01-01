@@ -107,3 +107,29 @@ has_not() { ! grep -qxF "$1" <<< "${output}" || { echo "a place: $1 in: ${output
     has /said/by/the/call || return 1
     has_not /after/the/host
 }
+
+@test "imported places: what the call writes by its own code, on the line or from a file of the guard, is a place" {
+    local writes tree name
+    tree="${H}/tools/guard-work"
+    mkdir -p "${tree}/mods"
+    writes="import shutil
+open(\"${WRITTEN}/opened\", \"w\").write(\"x\")
+shutil.copy(\"in\", \"${WRITTEN}/copied\")
+def save(path):
+    open(path, \"w\").write(\"x\")
+save(\"${WRITTEN}/handed\")"
+    places "${tree}/mods" "${writes}" || return 1
+    for name in opened copied handed; do
+        has "${WRITTEN}/${name}" || return 1
+    done
+    printf '%s\n' "${writes}" > "${tree}/mods/run.py"
+    rm -rf "${AREA_GUARD_STATE}/area-writes/expected"
+    run hook_entry "${HOOK}" <<< "$(jq -n --arg x "cd ${tree}/mods && python3 run.py" --arg c "${OUT}" \
+        '{session_id: "s1", tool_name: "Bash", tool_input: {command: $x}, cwd: $c, tool_use_id: "toolu_1",
+          hook_event_name: "PreToolUse"}')"
+    passed || return 1
+    output="$(jq -r 'select(.places) | .places[][0] // empty' "${AREA_GUARD_STATE}"/area-writes/expected/*)"
+    for name in opened copied handed; do
+        has "${WRITTEN}/${name}" || return 1
+    done
+}
