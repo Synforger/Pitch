@@ -66,6 +66,7 @@ import path_values
 import text_reads
 from calls import run_values
 from code_writes import handed_values, table_calls
+from code_writes.file_text import READ_IN_METHODS, FileText
 from programs import registry
 from syntax_trees import own_tree, parsed, shape_number, walked, walked_of
 
@@ -166,7 +167,6 @@ MODULE_VALUES = frozenset({
 #: and (by method name) what a file or a stream holds.
 READ_IN_VALUES = frozenset({"os.environ", "sys.stdin", "sys.argv"})
 READ_IN_CALLS = frozenset({"os.getenv", "input"})
-READ_IN_METHODS = frozenset({"read", "read_text", "read_bytes", "readline", "readlines", "get_text"})
 #: Calls that write through a file descriptor, where no file is named at the write, and calls that
 #: bring in or run code by a name the code builds: what they do is not in the code that was read.
 BEYOND_THE_CODE_CALLS = frozenset({"os.open", "os.write", "__import__", "importlib.import_module",
@@ -232,6 +232,8 @@ _PATH_PARTS = ("parent", "parents")
 _KEEPS_PATHS = frozenset({"sorted", "list", "tuple", "set", "reversed", "iter", "next", "min", "max"})
 #: Methods that take their arguments into the receiver: the receiver holds what they name.
 GROWS = frozenset({"append", "extend", "add", "insert", "update", "setdefault", "appendleft"})
+#: Methods that take an item out of a set or a list, which a path's and a connection's use to remove a file.
+TAKES_OUT = frozenset({"remove", "discard"})
 #: The decorators of a method that change only how it is called.
 _PLAIN_METHOD_DECORATORS = frozenset({"property", "staticmethod", "classmethod"})
 #: The methods that ask a string how it begins or ends.
@@ -1751,6 +1753,8 @@ class _Reader:
             # A logger writes where its handlers were set up to, not where it is handed a word.
             if isinstance(receiver, ast.Name) and receiver.id in self._loggers and method in _LOGGER_METHODS:
                 return []
+            if method in TAKES_OUT and self._is_own_container(receiver):
+                return []
             # A string's replace takes the old and the new text, a date's the parts of the date; a path's takes
             # where it goes.
             if method in _receiver_writes() and not (method == "replace"
@@ -1766,7 +1770,7 @@ class _Reader:
             if method in PURE_METHODS or method in GROWS or method.startswith("is_") or known_writes_only \
                     or table_calls.only_reads(f".{method}", call):
                 return []
-            return [*args, *table_calls.unpacked_into(f".{method}", call, self._spelled_folder)]
+            return [*self._but_file_text(call, args), *table_calls.unpacked_into(f".{method}", call, self._spelled_folder)]
         if self._defined_call(call) or self._runs_reading_lambda(call) or self._runs_reading_function(call):
             return []
         if name in _opens():
@@ -1787,12 +1791,51 @@ class _Reader:
             return [*words, *call.args[1:], *(k.value for k in call.keywords if k.arg != "env")]
         # `Path.copy(source, target)`, called off the class, writes as the path's own method does
         owner, _, method = (name or "").rpartition(".")
-        if known_writes_only and name not in _local_writes() | FOLDER_MOVES \
-                and not (owner in PATH_CLASSES and method in PATH_TRANSFERS):
+        writes = name in _local_writes() | FOLDER_MOVES or (owner in PATH_CLASSES and method in PATH_TRANSFERS)
+        if known_writes_only and not writes:
             return []
         if known_writes_only or name is None:
             return args
+        if not writes:
+            args = self._but_file_text(call, args)
         return [*args, *table_calls.unpacked_into(name, call, self._spelled_folder)]
+
+    def _is_own_container(self, node: ast.expr) -> bool:
+        """Whether `node` is a name the code gives only sets and lists it makes (`set(…)`, `{…}`, `[…]`, `list(…)`), so
+        that what is taken out of it is an item and no file."""
+        if not isinstance(node, ast.Name) or self._reaches_names or self._takes_all_names \
+                or "builtins" in self._modules.values() or "__builtins__" in self._reads:
+            return False
+        made = 0
+        for target, value in self._assigned.get(node.id, ()):
+            above = self._parents[id(target)]
+            if isinstance(above, ast.AugAssign) and above.target is target:
+                made += 1       # `-=`, `|=`: the same container
+            elif isinstance(above, (ast.Assign, ast.AnnAssign)):
+                if not self._makes_a_container(value):
+                    return False
+                made += 1
+        return made > 0 and made == self._counts.get(node.id)
+
+    def _makes_a_container(self, node: ast.AST) -> bool:
+        if isinstance(node, (ast.Set, ast.List, ast.SetComp, ast.ListComp)):
+            return True
+        return isinstance(node, ast.Call) and isinstance(node.func, ast.Name) and node.func.id in ("set", "list") \
+            and node.func.id not in self._counts
+
+    def _but_file_text(self, call: ast.Call, args: list[ast.expr]) -> list[ast.expr]:
+        """`args` of `call`, one this module does not know, without those that are what a file holds (FileText): such a
+        call is handed no path by them, so the file they were read from is not one it writes. All of them where the call
+        runs what it is handed."""
+        if self._file_text.runs_text(call):
+            return args
+        return [arg for arg in args if not self._file_text.holds(arg)]
+
+    @functools.cached_property
+    def _file_text(self) -> FileText:
+        return FileText(nodes=self._nodes, parents=self._parents, reads=self._reads, values=self._values,
+                        assigned=self._assigned, counts=self._counts, functions=self._functions, classes=self._classes,
+                        modules=self._modules, dotted=self._dotted, makes_a_value=self._makes_a_value)
 
     def _handed_lists(self, run: ast.Call) -> list[ast.expr] | None:
         """The lists a function of the code is handed, where `run` is all that it does with them: `run` runs the one
