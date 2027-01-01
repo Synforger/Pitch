@@ -72,8 +72,8 @@ from area_marks import (AreaMark, UNNAMED_CALL, cut_off_told, judged_before, kee
 from path_forms import holds, holds_below, resolved  # noqa: E402
 
 ANON_SCAN = Path(__file__).resolve().parents[2] / "scanners/words/anon-scan.sh"
-# The names of the files one scan is given ride in an environment variable, which the system holds to
-# about a megabyte together with the rest of the environment.
+# The names of the files a key scan is given ride on its command line, which the system holds to about a
+# megabyte together with the environment.
 SCAN_BATCH_CHARS = 100_000
 # What the scan prints on stderr, with exit code 2, when it was given paths and none of them was a file.
 NOTHING_SCANNED = "anon-scan: nothing scanned"
@@ -347,9 +347,13 @@ def _cut_off_notice(mark: AreaMark, name: str, *, walked: bool, seen_count: int,
     # a place inside a folder the session may not read is not named
     places = [] if walked else [folder for folder, _ in mark.walks
                                 if not any(holds(skipped, folder) for skipped in mark.skips)]
-    unlooked = list(dict.fromkeys(map(str, [*places, *sorted(path.parent for path in left)])))
-    shown = unlooked[:SHOWN_FILES] + ([f"... and {len(unlooked) - SHOWN_FILES} more"]
-                                      if len(unlooked) > SHOWN_FILES else [])
+    # every folder a walk did not finish is named: that it was cut off is told once, and one left to a count would
+    # never be. The folders of the files left are looked at again, so those may be counted.
+    places = list(dict.fromkeys(map(str, places)))
+    parents = [folder for folder in dict.fromkeys(map(str, sorted(path.parent for path in left)))
+               if folder not in places]
+    shown = places + parents[:SHOWN_FILES] + ([f"... and {len(parents) - SHOWN_FILES} more"]
+                                              if len(parents) > SHOWN_FILES else [])
     return (f"area-guard: this call may have changed files in {mark.folder}, in {mark.area}, but {slow} took "
             f"longer than {limit_s:g}s and was cut off. Files looked at: {seen_count}; of the {found_count} files "
             f"that changed there {found_count - len(left)} were held to {name}, the rest were not looked at{more}. "
@@ -373,19 +377,19 @@ def _scan(mark: AreaMark, files: list[Path], deadline: float, heavy: set[Path]) 
     for at, batch in enumerate(groups):
         scanned = _scan_batch(mark, batch, deadline - time.monotonic())
         if scanned is None:
-            return hits, _present(unread), {path for rest in groups[at:] for path in rest}
+            return hits, present(unread), {path for rest in groups[at:] for path in rest}
         found, missed = scanned
         hits.update(found)
         unread |= missed
-    return hits, _present(unread), set()
+    return hits, present(unread), set()
 
 
-def _present(unread: set[Path]) -> set[Path]:
-    """The files of `unread` that are there now. One that is gone (nor the folder it was in) has nothing left to
-    read: it was taken away while the scan was at work, which is not a failure to read it. One that cannot
-    be read for another reason (no right to read it) is there."""
+def present(files: set[Path]) -> set[Path]:
+    """The files of `files` that are there now. One that is gone (nor the folder it was in) has nothing left to
+    read: taken away while a check was at work, it is not one the check failed to read. One that cannot
+    be looked at for another reason (no right to) is there."""
     kept = set()
-    for path in unread:
+    for path in files:
         try:
             path.stat()
         except FileNotFoundError:
@@ -397,7 +401,7 @@ def _present(unread: set[Path]) -> set[Path]:
 
 
 def batches(files: list[Path], heavy: set[Path]) -> list[list[Path]]:
-    """The files in groups of SCAN_BATCH_FILES at most, whose names fit one scan's environment variable;
+    """The files in groups of SCAN_BATCH_FILES at most, whose names fit one command line;
     each file of `heavy` alone in one, since a scan that runs out of time loses all it holds, and the
     files that come before it must not be lost with it."""
     batches: list[list[Path]] = [[]]
@@ -414,11 +418,11 @@ def batches(files: list[Path], heavy: set[Path]) -> list[list[Path]]:
 
 def _scan_batch(mark: AreaMark, files: list[Path], timeout_s: float) -> tuple[dict[Path, int], set[Path]] | None:
     """(how many places of each file hold a word, the files that could not be read), or None when the
-    scan did not finish within `timeout_s`."""
+    scan did not finish within `timeout_s`. An archive with a word in a file of it counts as one place."""
     if timeout_s <= 0:
         return None
     try:
-        r = run_scan(mark.words, files, timeout_s)
+        r, said = run_scan(mark.words, files, timeout_s)
     except subprocess.TimeoutExpired:
         return None
     except OSError:
@@ -426,41 +430,54 @@ def _scan_batch(mark: AreaMark, files: list[Path], timeout_s: float) -> tuple[di
     if r.returncode == 0:
         return {}, set()
     # exit 2 and "nothing scanned": every file of the batch was gone (or no file) when the scan came to
-    # it; a file taken away before it was read has nothing left to tell, as `_present` holds below
+    # it; a file taken away before it was read has nothing left to tell, as `present` holds below
     if r.returncode == 2 and NOTHING_SCANNED in r.stderr:
         return {}, set()
-    named = {str(path): path for path in files}
-    hits = _counted(r.stdout, named)
-    unread = {path for line in r.stderr.splitlines() if "NOT scanned" in line
-              and (path := named_by(line, named)) is not None}
+    hits = {path: len(at) or 1 for path, (flags, at) in said.items() if "h" in flags or "m" in flags}
+    unread = {path for path, (flags, _) in said.items() if "u" in flags or "x" in flags}
     # a scan that failed and says no file: it judged none of them
     return hits, unread or (set() if hits else set(files))
 
 
 def run_scan(words: str | None, files: list[Path], timeout_s: float,
-             cwd: Path | None = None) -> subprocess.CompletedProcess:
+             cwd: Path | None = None) -> tuple[subprocess.CompletedProcess, dict[Path, tuple[str, list[int]]]]:
     """One run of the word scan over `files`, with the list `words`; with none, the list the scan picks
-    for the folder `cwd` (the one the repository there is committed with)."""
-    env = {**os.environ, "ANON_SHOW_MATCH": "1", "ANON_SCAN_PATHS": "\n".join(map(str, files))}
+    for the folder `cwd` (the one the repository there is committed with). The run, and its report
+    (read_report)."""
+    env = {**os.environ, "ANON_SHOW_MATCH": "1"}
     env.pop("ANON_WORDS_FILE", None)
     if words is not None:
         env["ANON_WORDS_FILE"] = words
-    return subprocess.run(["bash", str(ANON_SCAN)], capture_output=True, text=True, timeout=timeout_s,
-                          env=env, cwd=cwd)
+    return run_reporting(["bash", str(ANON_SCAN)], files, timeout_s, on_input=True, env=env, cwd=cwd)
 
 
-def named_by(line: str, named: dict[str, Path]) -> Path | None:
-    """The file a scan's line starts with (`<file>:<place>:<text>`; a file's name may hold a colon)."""
-    for at, character in enumerate(line):
-        if character == ":" and line[:at] in named:
-            return named[line[:at]]
-    return None
+def run_reporting(command: list[str], files: list[Path], timeout_s: float, *, on_input: bool = False,
+                  env: dict[str, str] | None = None,
+                  cwd: Path | None = None) -> tuple[subprocess.CompletedProcess, dict[Path, tuple[str, list[int]]]]:
+    """Run a scan of `files` that writes what it says of each to a descriptor (`--report-fd`), the files named
+    after the command, or NUL-separated on its standard input where `on_input`. The run, and the report read."""
+    import tempfile   # loaded where it is used: most calls scan nothing
+    names = [str(path) for path in files]
+    with tempfile.TemporaryFile() as report:
+        run = subprocess.run([*command, "--report-fd", str(report.fileno()), *([] if on_input else names)],
+                             input="".join(f"{name}\0" for name in names) if on_input else None,
+                             capture_output=True, text=True, errors="surrogateescape", timeout=timeout_s, env=env,
+                             cwd=cwd, pass_fds=(report.fileno(),))
+        report.seek(0)
+        return run, read_report(report.read().decode("ascii", "replace"), files)
 
 
-def _counted(output: str, named: dict[str, Path]) -> dict[Path, int]:
-    """How many lines of the scan's output start with each file."""
-    counts: dict[Path, int] = {}
-    for line in output.splitlines():
-        if (path := named_by(line, named)) is not None:
-            counts[path] = counts.get(path, 0) + 1
-    return counts
+def read_report(report: str, files: list[Path]) -> dict[Path, tuple[str, list[int]]]:
+    """What a scan says of the files it was given, from its report: `<number of the file, from 0> <flags> <lines>`
+    a line, then `end` (scanners/words/_internal/scan_files.pl, scanners/secrets/secret-scan.py). By file, the
+    flags (`h` places were named, `u` it could not be read, `m` places were named in a member of an archive, `x` a
+    member could not be read) and the numbers of the lines, 0 for a place that is no line. Empty where the report
+    is not whole: it answers for no file."""
+    if not report.endswith("\nend\n"):
+        return {}
+    answers = {}
+    for line in report.split("\n")[:-2]:
+        number, flags, at = line.split(" ")
+        answers[files[int(number)]] = ("" if flags == "-" else flags,
+                                       [] if at == "-" else [int(one) for one in at.split(",")])
+    return answers

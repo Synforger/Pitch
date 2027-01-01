@@ -2,22 +2,27 @@
 
 hand_after.py puts a file here when a session that read inside a boundary wrote it outside that
 boundary: into another boundary, or into a repository that publishes outside every boundary. What is
-listed is not committed (git-hooks, `--before-commit`), not handed on (handed.py) and not read by another
-session that names it (area-guard.py). A file is the own of the tab that left it, which may then remove and
-read it, only where one of that tab's calls made it: a file that was there before is to be put back as it
-was, not removed.
+listed is not committed (git-hooks, `--before-commit`), not pushed (git-hooks, `--check-sent`), not handed on
+(handed.py) and not read by another session that names it (area-guard.py). A file is the own of the tab that
+left it, which may then remove and read it, only where one of that tab's calls made it: a file that was there
+before is to be put back as it was, not removed.
 
     python3 left_outside.py --check <path>...   exit 1 when any of them is listed, else 0
     python3 left_outside.py --before-commit <path>...
                                                 the same for the files of a commit, run where the repository stands:
                                                 the looks that may yet list one are waited for (after_settle.py)
+    python3 left_outside.py --check-sent <rev>...
+                                                the same for the commits `git rev-list <rev>...` names: exit 1 too
+                                                when they hold a content that was listed in this repository, and
+                                                where git cannot say
     python3 left_outside.py --clear <path>      take a wrong entry off; the guard's own tab only
 
 A record goes when its file is gone, or when the file is back to what git holds: tracked, neither
 the work tree nor the index differs from HEAD, and its content is not the content that was listed (a
-listed file that was committed stays listed). The records sit under the marks folder, which no
-session writes. Imported by the entry guard on every call, so what only a listed file asks for (hashlib, subprocess) is
-imported where it is used.
+listed file that was committed stays listed). The id git stores a listed content under is kept apart and
+stays when the record goes, as removing a file or putting it back takes it out of no commit; `--clear` takes
+both off. Both sit under the marks folder, which no session writes. Imported by the entry guard on every call,
+so what only a listed file asks for (hashlib, subprocess) is imported where it is used.
 """
 
 from __future__ import annotations
@@ -34,9 +39,19 @@ import guard_places  # noqa: E402
 from path_forms import resolved  # noqa: E402
 
 LEDGER = guard_places.marks_folder() / "left-outside"
+# The ids git stores listed contents under, a file `<id>-<name of the record>` each, which holds the path of the file
+# and the git folder all work trees of its repository share.
+CONTENTS = LEDGER.with_name("left-outside-content")
+# The blob of no bytes, by sha1 and by sha256: any empty file is that blob, so it stands for no content.
+EMPTY_BLOBS = frozenset({"e69de29bb2d1d6434b8b29ae775ad8c2e48c5391",
+                         "473a0f4c3be8a93681a267e3b1e9a7dcda1185436fe141f7749120a303721813"})
+GIT_LIMIT_S = 10
+# How many files one `git hash-object` is handed: far below what a command line holds.
+HASHED_AT_ONCE = 500
 # The tab a conversation runs in, where a client says it.
 TAB = "PWA_SID"
-USAGE = "usage: left_outside.py --check <path>... | --before-commit <path>... | --clear <path>"
+USAGE = ("usage: left_outside.py --check <path>... | --before-commit <path>... | --check-sent <rev>... | "
+         "--clear <path>")
 # statx(2): "relative to the current folder", the mask bit of the creation time, the size of its answer and where
 # the creation time lies in it.
 AT_FDCWD = -100
@@ -46,13 +61,13 @@ STATX_BTIME_AT = 80
 
 
 def note(path: str | os.PathLike, session: str, marks: Iterable[str], *, born_here: bool, was_there: bool,
-         untold: bool) -> bool:
+         untold: bool, held: list[Path] | None = None) -> bool:
     """List the file as left outside by `session`, which had read inside `marks`. `born_here`: the file was
     created during a call of the session; `was_there`: the path held a file before this call; `untold`: the
     change lies in no call of the session, so who made it cannot be told. Listed already by another tab, it
     holds both and is nobody's own from here on. A file in an agent's own folder or in the guard's and the
     platform's settings is never listed, nor is what is no file. Returns whether the record keeps the file as
-    one the writer made."""
+    one the writer made. With `held`, the file is added to it for one `keep_contents` over all of them."""
     real = resolved(path)
     digest = _digest(real)
     if digest is None or guard_places.in_own_folder(real) or _in_settings(real):
@@ -67,9 +82,13 @@ def note(path: str | os.PathLike, session: str, marks: Iterable[str], *, born_he
         # the same file or another call of the writer makes it anew (an edit that renames over it)
         made = bool(before.get("made")) and not mixed and not untold \
             and (born_here or created == before.get("born"))
-    _save(real, {"path": str(real), "session": session, "tab": os.environ.get(TAB),
-                 "marks": sorted(set(marks) | set(before["marks"] if mixed else ())), "digest": digest,
-                 "mixed": mixed, "made": made, "born": created, "at": time.time()})
+    _save(_record(real), {"path": str(real), "session": session, "tab": os.environ.get(TAB),
+                          "marks": sorted(set(marks) | set(before["marks"] if mixed else ())), "digest": digest,
+                          "mixed": mixed, "made": made, "born": created, "at": time.time()})
+    if held is None:
+        keep_contents([real])
+    else:
+        held.append(real)
     return made
 
 
@@ -79,7 +98,7 @@ def changed_by(path: str | os.PathLike, session: str) -> None:
     found = _read(_record(real))
     if found is not None and not found.get("mixed") and not _same_writer(found, session) \
             and _digest(real) != found.get("digest"):
-        _save(real, {**found, "mixed": True})
+        _save(_record(real), {**found, "mixed": True})
 
 
 def born(path: Path) -> float | None:
@@ -163,8 +182,7 @@ def _statx_born(path: Path) -> float | None:
     return seconds + nanoseconds / 1e9
 
 
-def _save(real: Path, found: dict) -> None:
-    record = _record(real)
+def _save(record: Path, found: dict) -> None:
     record.parent.mkdir(parents=True, exist_ok=True)
     scratch = record.with_name(f"{record.name}.{os.getpid()}")
     scratch.write_text(json.dumps(found))
@@ -191,16 +209,85 @@ def _in_settings(real: Path) -> bool:
     return folder == real or folder in real.parents
 
 
+def _git(*words: str, folder: Path | None = None, limit_s: float | None = GIT_LIMIT_S) -> str | None:
+    """What git prints, run in `folder` or where this process stands, or None where it cannot say."""
+    import subprocess   # loaded where it is used: most reads meet no record
+    env = None
+    if folder is not None:
+        # git sets these for a hook, and with them `-C <folder>` takes the folder for the top of the work tree
+        env = {name: value for name, value in os.environ.items() if name not in ("GIT_DIR", "GIT_WORK_TREE")}
+        words = ("-C", str(folder), *words)
+    try:
+        ran = subprocess.run(["git", "--no-optional-locks", "-c", "core.fsmonitor=false", *words], env=env,
+                             capture_output=True, encoding="utf-8", errors="surrogateescape", timeout=limit_s)
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+    return ran.stdout if ran.returncode == 0 else None
+
+
+def _common_folder(folder: Path | None = None) -> str | None:
+    """The git folder all work trees of a repository share, or None where git names none."""
+    out = _git("rev-parse", "--path-format=absolute", "--git-common-dir", folder=folder)
+    return None if out is None else str(resolved(out.rstrip("\n")))
+
+
+def keep_contents(files: list[Path]) -> None:
+    """Keep the ids git would store the contents of listed files under, for `--check-sent`. git is asked once a
+    repository, not once a file: a look may list hundreds."""
+    repositories: dict[Path, list[Path]] = {}
+    for real in files:
+        if top := next((folder for folder in real.parents if (folder / ".git").exists()), None):
+            repositories.setdefault(top, []).append(real)
+    for top, held in repositories.items():
+        if (common := _common_folder(top)) is None:
+            continue
+        for start in range(0, len(held), HASHED_AT_ONCE):
+            batch = held[start:start + HASHED_AT_ONCE]
+            names = [str(real.relative_to(top)) for real in batch]
+            out = _git("hash-object", "--", *names, folder=top)
+            # one that went away fails the whole call: then each is asked alone
+            blobs = out.split() if out is not None else [_git("hash-object", "--", name, folder=top) for name in names]
+            for real, blob in zip(batch, blobs):
+                if blob and blob.strip() not in EMPTY_BLOBS:
+                    _save(CONTENTS / f"{blob.strip()}-{_record(real).stem}", {"common": common, "path": str(real)})
+
+
 def _back_in_git(real: Path, listed: str | None) -> bool:
     """Whether the file is tracked, clean in the work tree and the index, and not the listed content."""
-    import subprocess   # loaded where it is used: most reads meet no record
-    try:
-        status = subprocess.run(["git", "--no-optional-locks", "-C", str(real.parent), "-c", "core.fsmonitor=false",
-                                 "status", "--porcelain", "--ignored", "--untracked-files=all", "--", real.name],
-                                capture_output=True, text=True, timeout=10)
-    except (OSError, subprocess.TimeoutExpired):
-        return False
-    return status.returncode == 0 and not status.stdout and _digest(real) != listed
+    status = _git("status", "--porcelain", "--ignored", "--untracked-files=all", "--", real.name, folder=real.parent)
+    return status == "" and _digest(real) != listed
+
+
+def _check_sent(revs: list[str]) -> int:
+    """Exit status of `--check-sent`."""
+    import after_queue
+    if empty() and next(CONTENTS.glob("*"), None) is None and not after_queue.any_waiting():
+        return 0
+    common, objects = _common_folder(), _git("rev-list", "--objects", *revs, "--", limit_s=None)
+    if common is None or objects is None:
+        print("left_outside: git could not say what the commits to be sent hold, so nothing says none of it was "
+              "left outside", file=sys.stderr)
+        return 1
+    # the id of each object that goes out, and a path it goes out as
+    sent = dict(line.partition(" ")[::2] for line in objects.split("\n") if line)
+    top = _git("rev-parse", "--show-toplevel")      # a bare repository has no file to ask about
+    files = [path for name in sent.values()
+             if top and name and not os.path.isdir(path := os.path.join(top.rstrip("\n"), name))]
+    if _unfinished(files):
+        print("left_outside: what an earlier call left in this repository is still being looked at, so this push "
+              "is not made yet. Run it again in a little while.", file=sys.stderr)
+        return 1
+    held = {path for path in files if entry(path) is not None}
+    for kept in CONTENTS.glob("*"):
+        if kept.name.partition("-")[0] in sent and (found := _read(kept)) and found["common"] == common:
+            held.add(found["path"])
+    if not held:
+        return 0
+    print("left_outside: the commits to be sent hold what was left outside the folder it belongs to. Take it out of "
+          "what is sent; where it is not committed yet, putting the file back as git holds it is enough (the guard's "
+          "tab takes a wrong entry off: `left_outside.py --clear <path>`):", *sorted(held), sep="\n  ",
+          file=sys.stderr)
+    return 1
 
 
 def _clear(path: str) -> int:
@@ -212,10 +299,12 @@ def _clear(path: str) -> int:
         print(f"left_outside: only the guard's own tab takes an entry off: {why}", file=sys.stderr)
         return 1
     record = _record(resolved(path))
-    if not record.exists():
+    taken = [each for each in (record, *CONTENTS.glob(f"*-{record.stem}")) if each.exists()]
+    if not taken:
         print(f"left_outside: {path} is not listed", file=sys.stderr)
         return 1
-    record.unlink()
+    for each in taken:
+        each.unlink()
     return 0
 
 
@@ -238,6 +327,8 @@ def main(argv: list[str]) -> int:
             print(f"left_outside: {path} was left outside the folder it belongs to: {remedy(found)}",
                   file=sys.stderr)
         return 1 if listed else 0
+    if len(argv) >= 2 and argv[0] == "--check-sent":
+        return _check_sent(argv[1:])
     if len(argv) == 2 and argv[0] == "--clear":
         return _clear(argv[1])
     print(USAGE, file=sys.stderr)

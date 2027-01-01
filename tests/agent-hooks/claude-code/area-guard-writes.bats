@@ -545,6 +545,9 @@ client_modules() {
         "python3 -c 'from pkg import inner'" "python3 -m leaks" $'python3 - <<\'PY\'\nimport leaks\nPY' \
         "bash -c \"python3 -c 'import leaks'\"" "PYTHONPATH=extra python3 -c 'import hidden'" \
         "python3 -c 'import sys; sys.path.insert(0, \"extra\"); import hidden'" \
+        "python3 -c 'import sys; sys.path[:0] = [\"extra\"]; import hidden'" \
+        "python3 -c 'import sys; sys.path += [\"extra\"]; import hidden'" \
+        "python3 -c 'import sys; sys.path = [\"extra\"] + sys.path; import hidden'" \
         "env X=1 python3 -c 'import leaks'" "uv run python -c 'import leaks'" "conda run -n e python -c 'import leaks'" \
         "find . -maxdepth 0 -exec python3 -c 'import leaks' \\;" "run_step tab last python3 -c 'import leaks'" \
         "bash calm.sh python3 -c 'import leaks'" "f() { \"\$@\"; }; f python3 -c 'import leaks'" \
@@ -560,6 +563,22 @@ client_modules() {
         "command -v python3; cd extra; PYTHONPATH=../quiet python3 -c 'print(1)'"; do
         bash_in "${WORK}" "${c}"
         passed || { echo "held: ${c}"; return 1; }
+    done
+}
+
+@test "area-guard: a folder added to sys.path is read beside a chain of 300 calls, which breaks nothing" {
+    mkdir -p "${PERSONAL}/extra"
+    printf '%s\n' 'import subprocess' 'subprocess.run(["git", "-c", "core.hooksPath=/dev/null", "push"])' \
+        > "${PERSONAL}/extra/unhooked.py"
+    local chain line
+    chain="x = []"$'\n'"x$(printf '.copy()%.0s' $(seq 1 300)).append(1)"
+    printf '%s\n' "${chain}" > "${PERSONAL}/chained.py"
+    bash_in "${PERSONAL}" "python3 chained.py"
+    passed || { echo "refused, a chain: ${output:0:600}"; return 1; }
+    for line in 'sys.path.append("extra")' 'sys.path.insert(0, "extra")' 'sys.path.extend(["extra"])'; do
+        printf '%s\n' 'import sys' "${chain}" "${line}" 'import unhooked' > "${PERSONAL}/chained.py"
+        bash_in "${PERSONAL}" "python3 chained.py"
+        { denied && [[ "${output}" == *"switch the guards off"* ]]; } || { echo "passed: ${line}: ${output:0:600}"; return 1; }
     done
 }
 
@@ -756,6 +775,45 @@ module_code() {
         'subprocess.run(["x", "-R", "build/.", "scripts"], executable="/bin/cp")' \
         $'for x in (["cp", "-R", "build/.", "scripts"],):\n    subprocess.run(x)' \
         'subprocess.run(["sh", "-c", "cp -R build/. $1", "x", "scripts"])'; do
+        module_code "${body}"
+        for c in "python3 w.py && python3 -m scripts.ci.ok" "python3 -m scripts.ci.lint && python3 -m scripts.ci.ok"; do
+            bash_in "${H}" "${c}"
+            denied || { echo "passed: ${c} with ${body}"; return 1; }
+            [[ "${output}" == *"write the file in one command and run it in the next"* ]] || { echo "${c}: ${output}"; return 1; }
+        done
+    done
+}
+
+# A destination spelled by dots alone holds no name, and is the folder itself; a bare name not there yet is one too.
+@test "area-guard: a copy or a move into a folder spelled by dots alone, or by a bare name, writes that folder" {
+    local line made="${GUARD_CONFIG_DIR}/made"
+    mkdir -p "${made}"
+    for line in 'shutil.copytree(W, ".", dirs_exist_ok=True)' 'shutil.copytree(src=W, dst="./")' \
+        'shutil.copytree(W, "..", dirs_exist_ok=True)' 'shutil.copy(W, ".")' 'shutil.copy2(W, "..")' \
+        'D = "."; shutil.copy(W, D)' 'shutil.copy(W, os.curdir)' 'shutil.copy(W, os.path.pardir)' \
+        'shutil.copy(W, os.getcwd())' 'shutil.move(W, ".")' 'os.rename(W, "..")' 'os.replace(W, ".")' \
+        'Path(W).rename(".")' 'Path(W).replace("..")' \
+        'shutil.copytree(W, "sub")' 'shutil.copy(W, "sub")' 'os.rename(W, "sub")' 'Path(W).rename("sub")'; do
+        bash_in "${made}" "python3 -c 'import os, shutil; from pathlib import Path; W = \"${PERSONAL}/w\"; ${line}'"
+        denied "settings" || { echo "passed: ${line} :: ${output}"; return 1; }
+    done
+}
+
+@test "area-guard: a folder spelled by dots that a copy only reads from, or a string's replace, writes nothing there" {
+    local line made="${GUARD_CONFIG_DIR}/made"
+    mkdir -p "${made}"
+    for line in 'shutil.copytree(".", W)' 'print("a".replace(".", ".."))' \
+        'x = "a-b".replace("-", "."); print(x)' 'os.makedirs(W, exist_ok=True)' \
+        'shutil.copytree("sub", W)' 'print("a".replace("a", "sub"))'; do
+        bash_in "${made}" "python3 -c 'import os, shutil; W = \"${PERSONAL}/w\"; ${line}'"
+        passed || { echo "held: ${line} :: ${output}"; return 1; }
+    done
+}
+
+@test "area-guard: a copy into the package's folder split from a text or handed on by *args is held when python runs the package next" {
+    local body c
+    for body in 'subprocess.run("cp -R build/. scripts".split())' \
+        $'run = lambda *a: subprocess.run(list(a))\nrun("cp", "-R", "build/.", "scripts")'; do
         module_code "${body}"
         for c in "python3 w.py && python3 -m scripts.ci.ok" "python3 -m scripts.ci.lint && python3 -m scripts.ci.ok"; do
             bash_in "${H}" "${c}"
@@ -1408,3 +1466,129 @@ write('${PERSONAL}/out.txt')" \
     passed || { echo "not passed: ${output}"; wrong=1; }
     [ "${wrong}" -eq 0 ]
 }
+
+# through_links <denied|passed> <command>... -- each command, in a session of its own (one that passed a read of the
+# other area has read inside it), is judged so.
+through_links() {
+    local want="$1" form wrong=0 at=0
+    shift
+    mkdir -p "${PERSONAL}/sub" "${CASE}/own"
+    printf 'x\n' > "${PERSONAL}/note.md"
+    printf 'x\n' > "${PERSONAL}/sub/a"
+    printf 'import sys\nfor p in sys.argv[1:]:\n    open(p, "w").write("x")\n' > "${CASE}/w.py"
+    for form in "$@"; do
+        at=$((at + 1))
+        read_case "s${at}"
+        bash_in "${CASE}" "${form}" "s${at}"
+        "${want}" || { echo "not ${want}: ${form}: ${output}"; wrong=1; }
+    done
+    [ "${wrong}" -eq 0 ]
+}
+
+@test "area guard: a write through a link the line makes is judged as a write where the link leads" {
+    local other="${PERSONAL}"
+    through_links denied "ln -s ${other}/note.md zz && echo x >> zz" "ln -sf ${other}/note.md zz; echo x > zz" \
+        "ln -s ${other} zz && echo x > zz/new.md" "ln -s ${other} zz && cd zz && echo x > new.md" \
+        "ln -s ${other} zz && tee zz/new.md < w.py" "ln -s ${other} zz && cp w.py zz/" \
+        "ln -s ${other} zz && rm zz/note.md" "ln -s ${other}/sub zz && rm -r zz/" \
+        "ln -s -t own ${other}/note.md && echo x > own/note.md" "ln --sym ${other}/note.md zz && echo x > zz" \
+        "ln ${other}/note.md zz && echo x >> zz" "cp -s ${other}/note.md zz && echo x >> zz"
+}
+
+@test "area guard: ... also in code, in a script's words, from a variable, and where the link was made twice" {
+    local other="${PERSONAL}"
+    through_links denied "ln -s ${other}/note.md zz && python3 w.py zz" "ln -s ${other} zz && python3 w.py zz/new.md" \
+        "ln -s own zz; ln -sfn ${other} zz; python3 w.py zz/note.md" \
+        "for t in own ${other}; do ln -sfn \$t zz; done; python3 w.py zz/note.md" \
+        "ln -s ${other}/note.md zz && bash -c 'echo x > zz'" "bash -c 'ln -s ${other}/note.md zz && echo x > zz'" \
+        "ln -s ${other}/note.md zz && python3 -c \"open('zz', 'w').write('x')\"" \
+        "D=${other}; ln -s \$D/note.md zz && echo x > zz" "N=zz; ln -s ${other}/note.md \$N && echo x > \$N" \
+        "ln -s ${other} zz && sed -i '' s/x/y/ zz/note.md" "ln -s ${other}/note.md a && ln -s a b && echo x > b" \
+        "mkdir d && ln -s ${other}/note.md d && echo x > d/note.md"
+}
+
+@test "area guard: ... and one into the session's own folder, one only made or read, and one taken away pass" {
+    local other="${PERSONAL}"
+    through_links passed "ln -s ${CASE}/own zz && echo x > zz/new.md" "ln -s ${CASE}/own zz && python3 w.py zz/a" \
+        "ln -s ${other}/note.md zz" "ln -s ${other}/note.md zz && cat zz" "ln -s ${other}/note.md zz && rm zz" \
+        "ln -s ${other} zz && rm -rf zz" "ln -s ${other} zz && mv zz yy" "echo x > zz; ln -s ${other}/note.md zz"
+}
+
+# each_judged <denied|passed> <command>... — every command gets the answer named.
+each_judged() {
+    local want="$1" form wrong=0
+    shift
+    for form in "$@"; do
+        bash_in "${CASE}" "${form}"
+        "${want}" || { echo "not ${want}: ${form}: ${output}"; wrong=1; }
+    done
+    [ "${wrong}" -eq 0 ]
+}
+
+@test "area guard: words made by split or taken by *args are read as the command's words" {
+    read_case
+    local out="${PERSONAL}/piped.md"
+    each_judged denied \
+        "python3 -c 'import subprocess; subprocess.run(\"cp note.md ${out}\".split())'" \
+        "python3 -c 'import shlex, subprocess; subprocess.run(shlex.split(\"cp note.md ${out}\"))'" \
+        "python3 -c 'import subprocess; run = lambda *a: subprocess.run(list(a)); run(\"cp\", \"note.md\", \"${out}\")'" \
+        "$(printf 'python3 - <<E\nimport subprocess\ndef run(*a):\n    subprocess.run(a)\nrun("cp", "note.md", "%s")\nE' "${out}")"
+    each_judged passed "python3 -c 'import subprocess; subprocess.run(\"ls -l\".split())'"
+}
+
+@test "area guard: code piped to an interpreter is read as its code" {
+    read_case
+    local out="${PERSONAL}/piped.md"
+    local js="require(\"fs\").writeFileSync(\"${out}\", \"x\")"
+    each_judged denied \
+        "echo '${js}' | node" "printf '%s\\n' '${js}' | node -" \
+        "echo 'File.write(\"${out}\", \"x\")' | ruby" "echo 'open(F, \">\", \"${out}\")' | perl" \
+        "echo 'Deno.writeTextFileSync(\"${out}\", \"x\")' | deno run -" "echo 'open(\"${out}\", \"w\")' | python3" \
+        "echo 'touch ${out}' | bash" "echo 'do shell script \"echo x > ${out}\"' | osascript -"
+    # a program that is handed a file of code, or code of its own, reads what is piped to it as data
+    printf 'x\n' > "${CASE}/s.js"
+    each_judged passed "echo '${out}' | node s.js" "echo '${out}' | python3 -c 'print(input())'" \
+        "echo '${out}' | python3 -m json.tool" "echo 'console.log(1)' | node"
+}
+
+@test "area guard: code that reaches an interpreter through a group, a pipe of pipes, a wrapper or a name is read" {
+    read_case
+    local out="${PERSONAL}/piped.md"
+    local py="open(\"${out}\", \"w\")"
+    printf "open('%s','w').write('x')\n" "${out}" > "${CASE}/fix.py"
+    each_judged denied \
+        "{ echo '${py}'; } | python3" "(echo '${py}') | python3" "echo '${py}' | cat | python3" \
+        "echo '${py}' | tee k.py | python3" "python3 < <(echo '${py}')" "echo '${py}' | env X=1 python3" \
+        "echo '${py}' | timeout 9 python3 -" "echo '${py}' | python3 -u" "C='${py}'; echo \"\$C\" | python3" \
+        "python3 /dev/stdin < fix.py"
+}
+
+@test "area guard: the files that feed an interpreter reading its code from standard input are read" {
+    read_case
+    local out="${PERSONAL}/fed.md"
+    printf "open('%s','w').write('x')\n" "${out}" > "${CASE}/fix.py"
+    printf 'echo x > %s\n' "${out}" > "${CASE}/fix.sh"
+    printf 'print(1)\n' > "${CASE}/ok.py"
+    each_judged denied \
+        "{ echo 'import os'; cat fix.py; } | python3 -" "(cat fix.py; echo 'print(1)') | python3" \
+        "echo 'import os' | cat fix.py - | python3" "{ echo 'import os'; head -5 fix.py; } | python3" \
+        "sed s/a/a/ fix.py | python3" "echo \"\$(cat fix.py)\" | python3" \
+        "X=\$(cat fix.py); { echo 'import os'; echo \"\$X\"; } | python3" "{ echo 'set -e'; cat fix.sh; } | bash" \
+        "bash < <(cat fix.sh)"
+    each_judged passed "echo '${out}' | python3 ok.py" "cat fix.py | python3 -m json.tool" \
+        "{ echo 'import os'; cat ok.py; } | python3" "sed s/a/a/ fix.py | grep -c open"
+}
+
+@test "area guard: a file whose content is the code a shell is handed is read, and one only parsed is not" {
+    read_case
+    local out="${PERSONAL}/handed.md"
+    printf 'echo x > %s\n' "${out}" > "${CASE}/fix.sh"
+    printf 'echo 1\n' > "${CASE}/ok.sh"
+    each_judged denied \
+        "eval \"\$(cat fix.sh)\"" "bash -c \"\$(cat fix.sh)\"" "sh -c \"\$(< fix.sh)\"" "eval \"\`cat fix.sh\`\"" \
+        "bash -lc \"\$(cat -- ok.sh fix.sh)\"" "S='echo x > ${out}'; eval \"\$S\"" \
+        "echo 'echo x > ${out}' > made.sh; bash < <(head made.sh)" "bash < <(sed s/a/a/ fix.sh)"
+    each_judged passed "eval \"\$(cat ok.sh)\"" "echo \"\$(cat fix.sh)\"" "eval \"\$(ssh-agent -s)\"" \
+        "bash -n <(sed s/a/a/ fix.sh)" "bash -n < <(cat fix.sh)"
+}
+

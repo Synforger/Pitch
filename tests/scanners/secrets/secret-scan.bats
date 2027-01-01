@@ -309,6 +309,59 @@ feature_names() {
     for n in 1 2 3 4 5 6 7; do [[ "${output}" == *"${n}.json:1:"* ]] || { echo "not told: ${n}"; return 1; }; done
 }
 
+# stored <field> <value> — one field of a JSON object. The hash is put in as the test runs: written out, these lines are
+# what gitleaks takes for keys.
+stored() { printf '{"%s": "%s", "met": true}\n' "$1" "$2"; }
+
+@test "secret-scan: a stored file named by a short hash under key is no key" {
+    local hash=774f6a1b3add
+    stored key "scene/${hash}" > 1.json
+    stored background_key "rooms/scene/${hash}.webp" > 2.json
+    printf '{"places":[{"key":"scene/%s","name":"a"},{"key":"scene/%s"}]}\n' "${hash}" "${hash}0f1e" > 3.json
+    run python3 "${SCAN}" 1.json 2.json 3.json
+    [ "$status" -eq 0 ] || { echo "told: ${output}"; return 1; }
+    [ -z "${output}" ]
+}
+
+@test "secret-scan: a key under, behind or beside the name of a stored file is told" {
+    local plain n hash=774f6a1b3add
+    plain="$(python3 -c 'import random, string; print("".join(random.Random(4).sample(string.ascii_letters + string.digits, 40)))')"
+    stored key "${plain}" > 1.json
+    stored key "scene/${plain}" > 2.json
+    stored key "scene/${hash}${hash}${hash}" > 3.json      # longer than 64 bits
+    stored api_key "scene/${hash}" > 4.json
+    stored key "scene/${hash}" | sed "s|true|\"token\": \"${plain}\"|" > 5.json
+    printf '{"key": "scene/%s", "token": "%s"}\n' "${hash}" "${FAKE_KEY}" > 6.json
+    printf 'key = "scene/%s"\n' "${hash}" > 7.json       # no field of JSON
+    run python3 "${SCAN}" 1.json 2.json 3.json 4.json 5.json 6.json 7.json
+    [ "$status" -eq 1 ]
+    for n in 1 2 3 4 5 6 7; do [[ "${output}" == *"${n}.json:1:"* ]] || { echo "not told: ${n}: ${output}"; return 1; }; done
+}
+
+@test "secret-scan: a record kept under its own id names no key" {
+    local id=3f9c1b7e5a2d48069be1c4f7d0a86352
+    stored key "${id}" > "${id}.json"
+    stored image_key "${id:0:12}" > "${id:0:12}.json"
+    run python3 "${SCAN}" "${id}.json" "${id:0:12}.json"
+    [ "$status" -eq 0 ] || { echo "told: ${output}"; return 1; }
+    [ -z "${output}" ]
+}
+
+@test "secret-scan: a value that is not the name of its file, or a key beside one that is, is told" {
+    local n id=3f9c1b7e5a2d48069be1c4f7d0a86352 other=b81d5e0f9c3a47268fd2a6e1c7043b95
+    stored key "${other}" > "${id}.json"
+    stored key "${id}" > 2.json
+    mkdir a b c
+    stored api_key "${id}" > "a/${id}.json"
+    stored key "${id}${other:0:8}" > "b/${id}.json"
+    printf '{"key": "%s", "token": "%s"}\n' "${id}" "${FAKE_KEY}" > "c/${id}.json"
+    run python3 "${SCAN}" "${id}.json" 2.json "a/${id}.json" "b/${id}.json" "c/${id}.json"
+    [ "$status" -eq 1 ]
+    for n in "${id}" 2 "a/${id}" "b/${id}" "c/${id}"; do
+        grep -q "^[^ ]*${n}.json:1:" <<< "${output}" || { echo "not told: ${n}: ${output}"; return 1; }
+    done
+}
+
 @test "secret-scan: a long chain of members that ends in no emptying is read once, however it is spaced" {
     # read again from each member, 200 KB would take over a minute
     run timeout 10 python3 - "${GUARD_ROOT}/scanners/secrets/_internal" <<'PY'
@@ -516,6 +569,32 @@ eight_files() {
     done
 }
 
+# The look after a call reads a binary by its runs, which leaves mostly empty lines: they are no work for gitleaks,
+# and every gitleaks started costs the look its time.
+@test "secret-scan: a binary read by its runs is not shared out for its empty lines, and many lines of text still are" {
+    local n four
+    four="$(python3 -c 'import os; print(min(4, os.cpu_count()))')"
+    for n in 1 2 3 4 5 6 7 8; do
+        { printf '\0'; printf '\n%.0s' $(seq 1 1000); printf 'token = "%s"\n' "${FAKE_KEY}"; } > "b${n}.bin"
+        { seq 1 1000 | sed 's/^/line /'; printf 'token = "%s"\n' "${FAKE_KEY}"; } > "t${n}.txt"
+    done
+    counted_gitleaks
+    run python3 "${SCAN}" --binaries-as-runs b?.bin
+    [ "$status" -eq 1 ]
+    [ "${#lines[@]}" -eq 8 ] || { echo "${output}"; false; }
+    [[ "${output}" == *"b8.bin:1001:"* ]]
+    [ "$(wc -l < "${STARTS}")" -eq 1 ] || { echo "starts: $(wc -l < "${STARTS}")"; false; }
+    # the same files read whole, as a way out reads them: shared out by all their lines, as before
+    : > "${STARTS}"
+    run python3 "${SCAN}" b?.bin
+    [ "${#lines[@]}" -eq 8 ]
+    [ "$(wc -l < "${STARTS}")" -eq "${four}" ]
+    : > "${STARTS}"
+    run python3 "${SCAN}" --binaries-as-runs t?.txt
+    [ "${#lines[@]}" -eq 8 ]
+    [ "$(wc -l < "${STARTS}")" -eq "${four}" ]
+}
+
 # split_key_commit — a commit that adds to one file the two halves of a made-up private key, a line it does not
 # add between them (two blocks of the same file, next to each other), and adds three files before and after it.
 split_key_commit() {
@@ -550,4 +629,91 @@ PY
     [ "$status" -eq 1 ]
     [ "${output}" = "${alone}" ] || { printf '%s\n--\n%s\n' "${alone}" "${output}"; return 1; }
     [ "$(wc -l < "${STARTS}")" -gt 1 ]
+}
+
+# mk_places <folder> — three made-up keys, each put at six places of a file: <key>-<place>
+mk_places() {
+    python3 - "$1" <<'PY'
+import io
+import random
+import sys
+import zipfile
+from pathlib import Path
+
+folder = Path(sys.argv[1])
+folder.mkdir()
+noise = random.Random(7).randbytes
+text = "".join(f'{{"type": "click", "id": {at}}}\n' for at in range(400)).encode()
+# the third name stands apart from its value: written on one line, it is what gitleaks takes for a key
+name = b"api_" + b"key"
+keys = {"aws": b'{"aws_access_key_id": "AKIA' + b'Q7RT2LMNAVXZ4PWK"}',
+        "github": b'token = "ghp_' + b'R4nd0mQx7Lm2Vb9Tz5Kp8Wd3Hs6Fj1Yc0Ae4"',
+        "api": b'"' + name + b'": "x9Kq2mVb7LpT' + b'4sWz8HnD3fGj"'}
+
+
+def zipped(data: bytes, how: int) -> bytes:
+    out = io.BytesIO()
+    with zipfile.ZipFile(out, "w", how) as made:
+        made.writestr("0-trace.trace", data)
+    return out.getvalue()
+
+
+for name, line in keys.items():
+    picture = b"\x89PNG\r\n\x1a\n\0\0\0" + noise(60_000)
+    places = {"json": text + line + b"\n", "stored": zipped(line + b"\n", zipfile.ZIP_STORED),
+              "packed": zipped(text + line + b"\n" + text, zipfile.ZIP_DEFLATED),
+              "picture": picture + b"\n" + line + b"\n", "picture-end": picture + line,
+              "video": b"\x1a\x45\xdf\xa3\0\0" + noise(60_000) + b"\n" + line + b"\n"}
+    for place, data in places.items():
+        (folder / f"{name}-{place}").write_bytes(data)
+PY
+}
+# files_told — the files the scan named, each once
+files_told() { cut -d: -f1 <<< "${output}" | sort -u | tr '\n' ' '; }
+
+@test "secret-scan: a binary read by its printable runs gives up every key the whole read does" {
+    mk_places places
+    cd places || return 1
+    run python3 "${SCAN}" *
+    [ "$status" -eq 1 ]
+    local whole key place expected=""
+    whole="$(files_told)"
+    run python3 "${SCAN}" --binaries-as-runs *
+    [ "$status" -eq 1 ]
+    [ "$(files_told)" = "${whole}" ] || { echo "whole: ${whole}"; echo "runs: $(files_told)"; false; }
+    # a key packed inside a zip is found by neither: the packed bytes are what is read
+    for key in api aws github; do
+        for place in json picture picture-end stored video; do expected+="${key}-${place} "; done
+    done
+    [ "${whole}" = "${expected}" ] || { echo "found: ${whole}"; false; }
+}
+
+@test "secret-scan: a binary is read whole unless its runs alone are asked for, which the look after a call alone does" {
+    run python3 - "${GUARD_ROOT}/scanners/secrets" <<'PY'
+import sys
+
+sys.path[:0] = [sys.argv[1], sys.argv[1] + "/_internal"]
+import gitleaks_run
+import printable_runs
+import secret_check
+
+seen = []
+gitleaks_run.hits = lambda blocks, files, **_: seen.extend(blocks) or []
+data = b"\0" * 40 + bytes([1, 2, 3, 4, 5, 6]) * 500 + "the pässword of it\n".encode() + b"\x01\x02\n"
+secret_check.findings([secret_check.Part("a", data)])
+secret_check.why("a", data)
+secret_check.findings([secret_check.Part("a", data)], binaries_as_runs=True)
+print(seen[0] == data, seen[1] == data, len(seen[2]) < 60, "the pässword of it".encode() in seen[2],
+      seen[2].count(b"\n") == data.count(b"\n"))
+# text, and a block that holds a word a rule needs outside what it finds, are shown whole
+print(all(printable_runs.shown(whole) == whole for whole in
+          (b"plain text\x01\n", data + b"AirTable", data + b"-----BEGIN RSA PRIVATE KEY-----")))
+PY
+    [ "$status" -eq 0 ] || { echo "${output}"; false; }
+    [ "${lines[0]}" = "True True True True True" ] || { echo "${output}"; false; }
+    [ "${lines[1]}" = "True" ]
+    run bash -c 'cd "$1" && grep -rlE "binaries.as.runs" --include="*.py" --include="*.sh" --include="pre-*" \
+        agent-hooks git-hooks scanners scripts _common | sort | tr "\n" " "' _ "${GUARD_ROOT}"
+    [ "${output}" = "agent-hooks/claude-code/hand_after.py scanners/secrets/secret-scan.py scanners/secrets/secret_check.py " ] \
+        || { echo "${output}"; false; }
 }

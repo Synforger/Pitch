@@ -33,7 +33,7 @@ from typing import NamedTuple
 
 import code_options
 import opened_loops
-from calls.languages import SHELL
+from calls.languages import SHELL, language_of
 from shell_commands import ASSIGNMENT, HEADERS, LEADS, NESTED, RUNTIME, WRITES, Word, _tokens, program_of
 from later import later_pattern
 
@@ -491,6 +491,8 @@ class HeldValues:
         self.values: dict[str, str] = {}
         self.also: dict[str, tuple[str, ...]] = {}
         self.arrays: dict[str, list[str]] = {}
+        # a loop's variable: (what it held, what `$name` runs where it stands for the program), see runs_of
+        self._runs: dict[str, tuple[tuple[str | None, ...], list[list[str]]]] = {}
         self._frames: list[_Frame] = []
         self._functions: dict[str, tuple[dict[str, str], dict[str, tuple[str, ...]], set[str]]] = {}
         self._opens: dict[int, list[tuple[str, int]]] = {}   # where a frame opens: (function's name or "", its end)
@@ -629,6 +631,7 @@ class HeldValues:
         else:
             self.also.pop(name, None)
         self.arrays.pop(name, None)
+        self._runs.pop(name, None)     # the lines a loop gave it, whatever it is given now
 
     def hold(self, at: int, name: str, given: Sequence[str], *, own: bool = False, maybe: bool = True) -> None:
         """The command `at` gives `name` one of the values of `given`; with none, one the line does not spell."""
@@ -729,6 +732,19 @@ class HeldValues:
             out.append(filled)
         return out
 
+    def runs_of(self, word: str) -> list[list[str]]:
+        """The calls `word` makes where it stands for the program, when it is the variable of a loop whose words
+        spell a file of code with what runs it (`for c in "$PY x.py"; do $c`) and still holds what the loop gave
+        it: each such line whole, as the shell splits it. Held apart they would run `x.py` as a program of its own,
+        read as a shell script. Empty for any other word."""
+        found = HELD_USE.fullmatch(word)
+        name = found and (found[1] or found[3])
+        held, runs = self._runs.get(name, ((), []))
+        return runs if held == self._holding(name) else []
+
+    def _holding(self, name: str) -> tuple[str | None, ...]:
+        return self.values.get(name), *self.also.get(name, ())
+
     def _used(self, found: re.Match, written: dict[str, str]) -> str:
         name, place = found[1] or found[3], found[2]
         if name in self.arrays:
@@ -748,8 +764,8 @@ class HeldValues:
     def _printed(self, at: int) -> list[str]:
         """The lines the command `at` writes out, when it is an `echo` or a `printf`."""
         bare = _bare(self.commands[at][0])
-        if bare[:1] == ["done"]:
-            bare = bare[1:]             # `done < <(echo …)`: the words of the substitution stand on the `done`
+        if ("<", "<(") in self.commands[at][1]:     # the words of a `<( … )` stand on the command it feeds
+            bare = list(itertools.dropwhile(lambda word: os.path.basename(word) not in ("echo", "printf"), bare))
         return [line for each in self.variants(bare) for line in printed_lines(each)]
 
     def input_of(self, at: int) -> list[str]:
@@ -765,7 +781,7 @@ class HeldValues:
                     holders.setdefault(start, [start]).append(end)
         for start in sorted(holders, reverse=True):      # the innermost first
             if start > 0 and self.commands[start - 1][3] in PIPED_AFTER:
-                return self._printed(start - 1)
+                return self._piped(start - 1)
             for each in dict.fromkeys(holders[start]):
                 _, redirects, here, _ = self.commands[each]
                 lines = [line for body in self._heredocs.get(each, []) for line in body.splitlines()]
@@ -774,6 +790,30 @@ class HeldValues:
                 if lines:
                     return [filled for line in lines for filled in self.written_out(line)]
         return []
+
+    def _piped(self, at: int) -> list[str]:
+        """The lines that reach a pipe from the command `at`: what it prints; what comes to it, where it passes its
+        input on (`tee`, a `cat` of no file); or what every command of a `( )` or `{ }` group ending there prints."""
+        bare = _bare(self.commands[at][0])
+        if bare and at and self.commands[at - 1][3] in PIPED_AFTER:
+            name = os.path.basename(bare[0])
+            if name == "tee" or name == "cat" and all(word.startswith("-") for word in bare[1:]):
+                return self._piped(at - 1)
+        return [line for each in range(self.group_start(at), at + 1) for line in self._printed(each)]
+
+    def group_start(self, at: int) -> int:
+        """Where the group that closes at the command `at` opens, else `at`."""
+        words = self.commands[at][0]
+        if words[:1] == ["}"]:
+            return next((start for start, frames in self._opens.items()
+                         if any(not function and end == at for function, end in frames)), at)
+        if not words and at and self.commands[at - 1][3] == ")":
+            depth = 0
+            for start in range(at - 1, -1, -1):
+                depth += (self.commands[start][3] == ")") - (self.commands[start][3] == "(")
+                if not depth:
+                    return start
+        return at
 
     def xargs_calls(self, at: int, before: Sequence[str], call: Sequence[str]) -> list[list[str]]:
         """The calls `xargs` (among `before`, the words ahead of the program) makes of `call` with the words it
@@ -817,14 +857,26 @@ class HeldValues:
                 self.arrays[name] = [filled for word in listed.pop(0) for filled in self.written_out(word)]
         elif head in LOOPS and len(bare) > 2 and bare[2] == "in":
             items: list[str] = []
+            runs: list[list[str]] = []
             for word in bare[3:]:
                 if "$" not in word:
                     items.append(word)
+                    runs.append([word])
                     continue
+                quoted = len(word.split()) > 1     # a word with blanks of its own stood in quotes: one line
                 for each in self.variants([word]):
                     # what a variable holds is cut at its blanks, as an unquoted use of it is
-                    items += [part for filled in each if not NOT_SPELLED.search(filled) for part in filled.split()]
+                    for filled in each:
+                        if NOT_SPELLED.search(filled):
+                            continue
+                        parts = filled.split()
+                        items += parts
+                        # a shell's file is read the same either way; another language's is not
+                        whole = quoted and len(parts) > 1 and language_of(parts[0]) not in (None, "shell")
+                        runs += [parts] if whole else [[part] for part in parts]
             self.hold(at, bare[1], items, maybe=False)
+            if len(runs) < len(items):
+                self._runs[bare[1]] = self._holding(bare[1]), runs[:opened_loops.MOST_WORDS]
         elif head == "read":
             self._read_builtin(at, bare[1:])
         elif head in ("unset", "printf", "mapfile", "readarray", "getopts", "let"):
