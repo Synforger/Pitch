@@ -1090,7 +1090,7 @@ found, 2 something could not be looked through and no key was found in the rest.
 |---|---|
 | `git commit` | the lines the staged changes add, in every repository, `exempt` and `corpus` too; in a merge, the lines neither side had |
 | `git push` | the lines the outgoing commits add, in every repository (the range is the one `dest-known.py` decides) |
-| a tool or network send | the body and the files, to a destination `destinations.txt` does not name too; of a curl config file (`-K`, `--config`, `-K -`), what it puts in the body, a form or a header that does not sign in |
+| a tool or network send | the body and the files, to a destination `destinations.txt` does not name too; of a `curl`, the value of a header that does not sign in, on a fetch too, and what an `echo`, a `printf` or a plain `cat` pipes into it; of a curl config file (`-K`, `--config`, `-K -`, and the `.curlrc` curl reads by itself), what it puts in the body, a form or such a header |
 | a file left for the operator | its text, after the call that wrote it, and before a copy puts it under a `copies` line |
 | a message to another session, a ticket | its text |
 | `gh`, `scripts/pr-create.sh` | the arguments, the bodies and the files sent (`gh secret set` is left out: a secret store is where a key belongs) |
@@ -1147,13 +1147,14 @@ Not looked through, or not found:
 - In a command of several lines: the `-u` or `-H` of a `curl` more than 5 lines below the `curl` (the rules of
   gitleaks reach no further), and a key put into a `curl` that already holds another in the file (one is told
   per `curl`, and it may be the one that was there).
-- Headers, the user and cookies of a `curl` (`-H`, `--proxy-header`, `-u`, `-b`), in the command or in a file of credential
-  headers: they sign the sender in. A key put in a header of another name, or in a cookie, goes out
-  unseen. The file `-b` or `-H @file` names is left unlooked only where that option reads it: the same
+- The user and cookies of a `curl` (`-u`, `-b`) and the headers that sign in (`Authorization`, `Proxy-Authorization`,
+  `Cookie`, `X-Api-Key` and the others of `CREDENTIAL` in `scanners/secrets/curl_parts.py`), in the command or in a file:
+  they sign the sender in. A key in a cookie, in the user agent (`-A`) or in the referer (`-e`) goes out
+  unseen, and so does one in a header `wget` sends. The file `-b` or `-H @file` names is left unlooked only where that option reads it: the same
   file sent as a body (`-b f -d @f`), by that call or another one of the command, is looked through.
 - The files that code which sends opens (`open('token.txt')` in `python -c` or a script): the same line reads
   the key it signs in with, so a key that code takes out of a file and sends as its body goes out unseen.
-- A body known only when the command runs (a variable, a pipe) to an undeclared destination, and a file
+- A body known only when the command runs (a variable, a pipe from any program but those) to an undeclared destination, and a file
   whose text cannot be taken out (a compressed or binary file, such as a `.p12` keystore, or UTF-16 text with no byte order mark).
 - Commit messages, tag texts and branch names: only the lines a commit adds are read by the key rules.
 - A key of no known shape, such as a short password, and one encoded or split up on purpose.
