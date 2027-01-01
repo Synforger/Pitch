@@ -1716,7 +1716,11 @@ step earlier, before each tool call, from the same `areas.txt`:
   without the line or its scripts naming the file. A push after the same line changed where it goes (`git remote add`
   or `set-url`, `git config remote.*.url`, `pushurl`, `pushDefault`, `branch.*.remote`) is judged there as well as
   where it went before (`rewritten_remotes.py`); an address the line does not spell is refused as one only known as it
-  runs, and taking an address away (`--unset`, `set-url --delete`, `remote remove`) is not followed. Not read: a variable's name the command does not
+  runs, and taking an address away (`--unset`, `set-url --delete`, `remote remove`) is not followed. A commit, push or
+  `gh` call given a git dir (`GIT_DIR`, `--git-dir`, `GIT_COMMON_DIR`), as its own word, set earlier on the line,
+  exported, or handed to a `-c` string or a script, is judged in that repository as well as in the folder the words
+  lead to; one told a work tree alone is judged in the repository found from where it runs as well. An exported one
+  whose value the line does not show leaves the send unread. Not read: a variable's name the command does not
   spell (`eval`, `export "$n"=…`), code of a language other than Python, a shell and `make` that is given a swapping variable
   from outside, and the files `Include` brings into ssh's config; a variable set inside a subshell counts for the push after it, setting `core.hooksPath` / `guard.scope` /
   `guard.exemptPrefix`, widening the trust in a repository's own hooks
