@@ -86,7 +86,7 @@ def unpacked_into(name: str, call: ast.Call, spelled: Callable[[ast.expr], str |
     for entry in registry.entries(name, "unpacks_into", language=PYTHON):
         if through in entry.get("not_through", ()):
             continue
-        given = _argument(call, entry["argument"], entry["keyword"])
+        given = argument(call, entry["argument"], entry["keyword"])
         empty = given is None or isinstance(given, ast.Constant) and not given.value
         folder = None if empty else spelled(given)
         if folder is not None and folder.startswith(("/", "~")):
@@ -105,7 +105,7 @@ def _spread(call: ast.Call) -> bool:
     return any(isinstance(arg, ast.Starred) for arg in call.args) or any(k.arg is None for k in call.keywords)
 
 
-def _argument(call: ast.Call, position: int, keyword: str) -> ast.expr | None:
+def argument(call: ast.Call, position: int, keyword: str) -> ast.expr | None:
     """The argument of a call at `position` or by `keyword`, or None when the code does not show it there."""
     for given in call.keywords:
         if given.arg == keyword:
