@@ -160,6 +160,13 @@ def load(session: str, *, since: float) -> CallTests:
     return CallTests(_within([call for call in calls if not call[2]]), during_other_in)
 
 
+def calls_of(session: str) -> call_changes.Within:
+    """The test of whether a time falls in a call the records hold of the session, or in the SLACK_S before one: a
+    hook slow to start takes the call to have ended, and so to have begun, later than it did."""
+    return _within([(started - call_changes.SLACK_S, ended, marked)
+                    for started, ended, marked in _read(_file(session))])
+
+
 def _others(session: str, since: float) -> list[tuple[Path, call_changes.Within]]:
     """(the work folder, the test of whether a time falls in a call) of each other session that has a work
     folder and recorded a call since `since`."""

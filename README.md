@@ -3975,8 +3975,11 @@ The top folders of the machine (`/Library`, `/usr`), where a call names several 
 code it runs does, are looked at last, for the time of the broad folders (`GUARD_HAND_BROAD_LIMIT_S`), and told as one.
 So is `/` itself, named with them or alone, as a `/` in that text does: what is looked at below it in that time starts
 with the folders the command names.
-`/proc` and `/sys` of Linux are neither walked nor looked at: what the kernel shows there is no file a call wrote, and some of
-it has no end to read to.
+`/proc` and `/sys` of Linux, and `/dev/fd`, are neither walked nor looked at: what the kernel shows there is no file a call
+left, some of it has no end to read to, and under `/dev/fd` a look would read what it holds open itself.
+The output Claude Code keeps of another conversation's background command
+(`<temporary root>/claude-<user id>/<project>/<conversation>/tasks/<name>.output`) is not told, where the file was made
+during a call of that conversation and no call of this one, and the guard did not hand it over as a destination.
 A file of another user that this user may not write, in a folder it may not write either (a log of the system), is
 not looked at: no call of the session, which has no `sudo`, put it there. In a folder this user may write, such a file
 is looked at as any other, since a call can have put it there (a container through a mount, a `mv`).
@@ -3987,6 +3990,9 @@ reasons. So is the key Claude Code keeps for each session that runs (`~/.claude*
 Claude Code makes one as any session starts, and the session it is of needs it. Nor is the signature it keeps of the
 limits it was handed (`~/.claude*/policy-limits.json.signature.json`), which it writes anew on its own, as long as the
 file holds a signature (a JWS) and its time alone: a file of that name that says anything else is looked at.
+Nor is anything in the folder the guard keeps its marks in, where that folder is now (`AREA_GUARD_STATE` of the guard's
+own process moves it; one a command line sets does not): the entry guard lets no session write there, and it holds tens
+of thousands of files that grow with every call. What lies beside it and above it is looked at.
 A folder too large to be walked in the time (2 s for the places the guard named, 1 s for the broad ones) is walked from
 where a file of the call most likely lies: first the folders below it that the command names by their whole path, then,
 of all the folders still to be read, the one something was put in or taken from last. What a walk cut off has not

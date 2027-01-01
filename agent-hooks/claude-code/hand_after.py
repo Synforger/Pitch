@@ -154,9 +154,10 @@ UNCHECKED_HEAD = ("could not be checked, so these are not known to be clean, and
 UNCHECKED_AGAIN_HEAD = ("could not be checked again, so these are not known to be clean, and are not looked at again "
                         "until they change:")
 SKIPPED_FOLDERS = frozenset({".git", "__pycache__"})
-#: Where Linux shows what the kernel holds as if it were files. No call writes a file there, the times of many are always
-#: new, and some have no end to read to (the `pagemap` of a process).
-KERNEL_VIEWS = ("/proc", "/sys")
+#: Where the system shows what the kernel holds as if it were files: `/proc` and `/sys` of Linux, and `/dev/fd`, where a
+#: process sees the files it holds open itself. No call leaves a file there, the times of many are always new, some have
+#: no end to read to (the `pagemap` of a process), and what a look would read under `/dev/fd` is its own.
+KERNEL_VIEWS = ("/proc", "/sys", "/dev/fd")
 #: Set by a worker while it takes the sheets of one session one after another: the folders its looks listed, the
 #: states they asked git for and what their checks found in files (shared_checks.py), which the looks after them
 #: take. A look takes what was listed, asked or checked after its own call ended. None: every look does its own.
@@ -428,6 +429,17 @@ def _no_call_wrote(path: Path, stat: os.stat_result) -> bool:
     return stat.st_uid != os.geteuid() and not os.access(path, os.W_OK) and not os.access(path.parent, os.W_OK)
 
 
+def _task_writer(path: Path, temporary: set[Path]) -> str | None:
+    """The conversation whose background command Claude Code writes into the file, as its path says
+    (`<temporary root>/claude-<user id>/<project>/<conversation>/tasks/<name>.output`); None for any other file."""
+    if path.suffix != ".output" or len(path.parents) < 5:
+        return None
+    tasks, conversation, _, made_for_user, root = path.parents[:5]
+    if tasks.name != "tasks" or made_for_user.name != f"claude-{os.geteuid()}" or root not in temporary:
+        return None
+    return conversation.name
+
+
 def _git(folder: Path, *words: str, fed: str | None = None, limit_s: float = GIT_LIMIT_S) -> str | None:
     """What git prints in `folder`, or None when it cannot say. check-ignore's "none of them" is an answer."""
     import subprocess   # loaded where it is used: most calls find no changed file
@@ -452,6 +464,17 @@ class _CutOff(Exception):
         self.left = left
 
 
+def _marks_place() -> tuple[Path, tuple[int, int] | None]:
+    """The folder the guard keeps its marks in now, and which one it is on the disk (None when it is not there). No
+    session writes in it, and it holds tens of thousands of files that grow with every call, so no walk goes into it."""
+    kept = guard_places.marks_on_disk()
+    try:
+        stat = os.stat(kept)
+    except OSError:
+        return kept, None
+    return kept, (stat.st_dev, stat.st_ino)
+
+
 def _files_below(folder: Path, *, deep: bool, deadline: float,
                  moved: Callable[[os.stat_result], float | None] = lambda stat: None,
                  first: Sequence[Path] = (), after: float | None = None, since: float = -math.inf,
@@ -462,9 +485,13 @@ def _files_below(folder: Path, *, deep: bool, deadline: float,
     with all below them, then of all the folders still to be read the one something was put in or taken from last.
     With `after`, what was listed after that moment serves (`reused`), and of the files listed with their times only
     those that changed since `since` or came in with a folder are given. With `resumed`, the walk goes on with
-    those folders (`_CutOff.left`) in place of `folder`. The time is asked once `at_least` entries have been read."""
+    those folders (`_CutOff.left`) in place of `folder`. The time is asked once `at_least` entries have been read.
+    Nothing in the guard's marks folder is given or left for later (`_marks_place`)."""
+    kept, own = _marks_place()
     # (NAMED or not, the time it changed, turned round, its path, what `moved` says): the least is read next
     if resumed is None:
+        if holds(kept, folder):
+            return
         try:
             waiting = [(OTHERS, -math.inf, str(folder), moved(folder.stat()))]
         except OSError:
@@ -472,15 +499,18 @@ def _files_below(folder: Path, *, deep: bool, deadline: float,
     else:
         waiting = []
         for path, came in resumed:
+            if Path(path).is_relative_to(kept):   # left by a walk made before this one was kept out
+                continue
             with contextlib.suppress(OSError):
                 stat = os.stat(path, follow_symlinks=False)
                 heapq.heappush(waiting, (OTHERS, -stat.st_mtime, path, came or moved(stat)))
-    ahead, root_moved = set(), waiting[0][3] if resumed is None else None
+    # the folders already waiting or never to: none of them is queued again, nor left for later
+    ahead, root_moved = {str(kept)}, waiting[0][3] if resumed is None else None
     read = 0
     for path in first if deep else ():
         with contextlib.suppress(OSError, ValueError):
             between = [path, *path.parents][:len(path.relative_to(folder).parts)]
-            if between:
+            if between and not holds(kept, path):
                 came = next(filter(None, (moved(at.stat()) for at in between)), None)
                 ahead.add(str(path))
                 heapq.heappush(waiting, (NAMED, -math.inf, str(path), came or root_moved))
@@ -499,7 +529,8 @@ def _files_below(folder: Path, *, deep: bool, deadline: float,
                 if is_dir:
                     if deep and name not in SKIPPED_FOLDERS and path not in ahead:
                         stat = os.stat(path, follow_symlinks=False)
-                        heapq.heappush(waiting, (rank, -stat.st_mtime, path, moved_at or moved(stat)))
+                        if (stat.st_dev, stat.st_ino) != own:
+                            heapq.heappush(waiting, (rank, -stat.st_mtime, path, moved_at or moved(stat)))
                 elif changed_ns is None or moved_at is not None or changed_ns / 1e9 >= since:
                     yield Path(path), moved_at
         except OSError:
@@ -758,6 +789,8 @@ class _Look:
         self.unlisted: list[Path] = []
         # the places the guard named by their own path where no file was
         self.absent: set[str] = set()
+        # no file of the guard's marks is looked at, however it is named (`_marks_place`)
+        self.marks_place = guard_places.marks_on_disk()
         # for what is told as removed: the files listed before the call as spelled, those git named deleted then,
         # the folders whose removals are told, and what git names as deleted now
         self.stood: list[str] = []
@@ -1170,6 +1203,8 @@ class _Look:
              handed: bool = False, of_git: bool = False, rest: walk_rests.Rest | None = None) -> None:
         """Take the file into `found` where it changed since this call began, or with `rest` since the earliest of
         the calls whose walks left it."""
+        if path.is_relative_to(self.marks_place):
+            return
         try:
             stat = path.stat()
         except OSError:
@@ -1272,13 +1307,16 @@ class _Look:
         self.calls = _Calls(self.session, min((held.moment for held in self.found.values()), default=self.since),
                             self.began, self.event.get("transcript_path"))
         # what the guard itself keeps is no session's writing
-        kept_by_guard = [resolved(guard_places.marks_folder()), resolved(guard_places.word_tables_folder())]
+        kept_by_guard = [guard_places.marks_on_disk(), resolved(guard_places.word_tables_folder())]
+        calls_of = functools.cache(call_records.calls_of)
         for path, found in self.found.items():
             if path in clean:
                 continue
             own, ran = self.calls.in_own(found.moment), self.calls.ran(found.moment)
             # asked before a file is put off: a file kept from an earlier look has passed these, by that look
             if not (own or ran or found.carried) and self._only_in_temporary(path, found.rest):
+                continue
+            if not found.handed and self._of_another_conversation(path, calls_of):
                 continue
             if found.rest is not None and not own and not self._of_the_cut_calls(path, found):
                 continue
@@ -1319,6 +1357,15 @@ class _Look:
             places = [*places, Path(rest.folder)]
         return any(holds(root, path) for root in self.temporary) \
             and not any(holds(place, path) for place in places)
+
+    def _of_another_conversation(self, path: Path, calls_of: Callable[[str], call_changes.Within]) -> bool:
+        """Whether the file is the output of another conversation's background command: it lies in that one's folder
+        for them, and was made during one of its calls and no call of this session. Where either cannot be told, it
+        is not."""
+        writer = _task_writer(path, self.temporary)
+        if writer is None or writer == self.session or (born := left_outside.born(path)) is None:
+            return False
+        return calls_of(writer)(born) and not (self.calls.ran(born) or calls_of(self.session)(born))
 
     def _of_the_cut_calls(self, path: Path, found: _Found) -> bool:
         """Whether a file a walk went on to changed, or was made, during a call whose walk was cut off. What changed

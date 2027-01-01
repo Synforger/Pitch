@@ -13,7 +13,8 @@ does not know what it changes, and so is any but a reading one given a setting f
 variable of git's settings the line sets).
 
 The same forms keep the refs the table of public text is read at, in the repositories it is read from:
-`public_ref_change` names a git that writes `refs/remotes/origin/*` by hand there.
+`public_ref_change` names a git that writes `refs/remotes/origin/*` by hand there, or that changes where a later
+fetch fills it from.
 """
 
 from __future__ import annotations
@@ -395,13 +396,69 @@ def of_this_machine(address: str) -> bool:
     return address.startswith(("file://", ".", "/", "~", "$", "`")) or ":" not in address
 
 
-def public_ref_change(sub: str, rest: tuple[str, ...], *, origin: str = "", settings: tuple[str, ...] = (),
+#: Settings of a repository that move where its remotes are fetched from, or bring such settings in.
+REROUTING_KEY = re.compile(r"url\..+\.insteadof|include\.path|includeif\..+\.path", re.I)
+#: The refspec setting of one remote, its name as the group.
+FETCH_KEY = re.compile(r"remote\.(.+)\.fetch", re.I)
+
+
+def elsewhere(address: str, origin: str | None, ssh_hostname: Callable[[str], str]) -> bool:
+    """Whether fetching origin from `address` may bring what no repository on origin's host holds: a folder of this
+    machine, or another host than that of `origin`, its address now. With None for `origin` (not read yet), whether
+    that may turn out so."""
+    if of_this_machine(address) or origin is None:
+        return True
+    kept = hosted_repository(origin)
+    if kept is None or address == origin:
+        return False
+    named = hosted_repository(address)
+    if named is None:
+        return True
+    if named[0].lower() == kept[0].lower():
+        return False
+    first, second = ((ssh_hostname(host) if over_ssh else host).lower() for host, _, over_ssh in (named, kept))
+    return first != second
+
+
+def rerouting_setting(key: str, value: str) -> str | None:
+    """What of a fetch a setting of the repository moves, besides the address of origin, or None."""
+    if REROUTING_KEY.fullmatch(key):
+        return f"where its remotes are fetched from, with {key}"
+    found = FETCH_KEY.fullmatch(key)
+    destination = value.removeprefix("+").partition(":")[2]
+    if found and found[1] != "origin" and destination and any(
+            deployed_ref(ref, PUBLIC_REFS) for ref in (destination, f"refs/{destination}")):
+        return f"the refs of origin, fetched from the remote {found[1]}"
+    return None
+
+
+def written_rerouting(rest: tuple[str, ...]) -> str | None:
+    """rerouting_setting of what a `git config` of these words writes; a read or a removal writes none."""
+    words = set(rest)
+    if words & CONFIG_READS or rest[:1] and rest[0] in CONFIG_READ_VERBS:
+        return None
+    operands = [word for word in rest if not word.startswith("-")]
+    if "--rename-section" in words or rest[:1] == ("rename-section",):
+        # a section renamed into one of these is written as one set there would be
+        section = operands[-1].lower() if operands else ""
+        moved = section == "remote.origin" or section.partition(".")[0] in ("url", "include", "includeif")
+        return f"its settings, renaming a section to {operands[-1]}" if moved else None
+    if words & rewritten_remotes.TAKES_AWAY:
+        return None
+    if any("$" in word or "`" in word for word in operands[:-1]):
+        return "what a key the line does not spell sets"
+    return next((what for at, key in enumerate(rest[:-1]) if (what := rerouting_setting(key, rest[at + 1]))), None)
+
+
+def public_ref_change(sub: str, rest: tuple[str, ...], *, origin: str | None = None, settings: tuple[str, ...] = (),
                       ssh_hostname: Callable[[str], str] = str) -> str | None:
     """What of PUBLIC_REFS a `git <sub> <rest>` writes by hand, or None, run in a repository the table of public
     text is read from: the table counts what such a ref holds as published, so a commit never pushed is not to
     reach it. An `update-ref` or `symbolic-ref` that writes one; a fetch, or the fetch of a pull, from anywhere
     but `origin` (a path, `.`, a `file://` URL, another remote) whose refspec writes one; and a fetch that sends
     refs where its words do not say (`--refmap`) or runs a program of its own to serve them (`--upload-pack`).
+    So does a setting that sends a later fetch elsewhere (rerouting_setting), a mirror added as a remote, and
+    origin pointed at another host (elsewhere).
     A fetch of origin, which brings what the remote holds, passes. So does a fetch of a URL that names the same
     repository on a host as `origin`, the repository's `remote.origin.url` (same_repository, `ssh_hostname`), with
     no setting for the call (`settings`) but NO_CREDENTIAL_HELPER: a clone fetched without signing in."""
@@ -410,20 +467,28 @@ def public_ref_change(sub: str, rest: tuple[str, ...], *, origin: str = "", sett
     if sub in ("remote", "config"):
         if sub == "remote" and rest[:1] == ("rename",) and rest[-1:] == ("origin",):
             return "which remote is origin"
+        if sub == "remote" and "add" in rest and any(word in ("--mirror", "--mirror=fetch") for word in rest):
+            return "the refs of origin, which a mirror writes"
+        if sub == "config" and (what := written_rerouting(rest)):
+            return what
         address = next((value for key, value in rewritten_remotes.written(sub, list(rest))
                         if key.lower() == "remote.origin.url"), None)
-        return None if address is None or not of_this_machine(address) else f"where origin is fetched from, to {address}"
+        return None if address is None or not elsewhere(address, origin, ssh_hostname) \
+            else f"where origin is fetched from, to {address}"
     if sub not in ("fetch", "pull"):
         return None
-    moved = next((value for key, _, value in (setting.partition("=") for setting in settings)
-                  if key.lower() == "remote.origin.url" and of_this_machine(value)), None)
+    given = [(key, value) for key, _, value in (setting.partition("=") for setting in settings)]
+    if what := next((what for key, value in given if (what := rerouting_setting(key, value))), None):
+        return what
+    moved = next((value for key, value in given
+                  if key.lower() == "remote.origin.url" and elsewhere(value, origin, ssh_hostname)), None)
     if moved is not None and git_words(rest, FETCH_VALUED)[1][:1] in ([], ["origin"]):
         return f"the refs of origin, fetched from {moved}"
     valued = PULL_VALUED if sub == "pull" else FETCH_VALUED
     options, words = git_words(rest, valued)
     of_origin = words[:1] == ["origin"] or (bool(words) and all(each.lower() == NO_CREDENTIAL_HELPER
                                                                 for each in settings)
-                                            and same_repository(words[0], origin, ssh_hostname))
+                                            and same_repository(words[0], origin or "", ssh_hostname))
     if of_origin and "--upload-pack" not in options:
         return None
     return fetch_change(rest, PUBLIC_REFS, valued, PUBLIC_FETCH_REFUSED)
