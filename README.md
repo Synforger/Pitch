@@ -1147,14 +1147,14 @@ Not looked through, or not found:
 - In a command of several lines: the `-u` or `-H` of a `curl` more than 5 lines below the `curl` (the rules of
   gitleaks reach no further), and a key put into a `curl` that already holds another in the file (one is told
   per `curl`, and it may be the one that was there).
-- Headers, the user and cookies of a `curl` (`-H`, `-u`, `-b`), in the command or in a file of credential
+- Headers, the user and cookies of a `curl` (`-H`, `--proxy-header`, `-u`, `-b`), in the command or in a file of credential
   headers: they sign the sender in. A key put in a header of another name, or in a cookie, goes out
   unseen. The file `-b` or `-H @file` names is left unlooked only where that option reads it: the same
   file sent as a body (`-b f -d @f`), by that call or another one of the command, is looked through.
 - The files that code which sends opens (`open('token.txt')` in `python -c` or a script): the same line reads
   the key it signs in with, so a key that code takes out of a file and sends as its body goes out unseen.
 - A body known only when the command runs (a variable, a pipe) to an undeclared destination, and a file
-  whose text cannot be taken out (a compressed or binary file, such as a `.p12` keystore).
+  whose text cannot be taken out (a compressed or binary file, such as a `.p12` keystore, or UTF-16 text with no byte order mark).
 - Commit messages, tag texts and branch names: only the lines a commit adds are read by the key rules.
 - A key of no known shape, such as a short password, and one encoded or split up on purpose.
 - A number that code assigns or lists: `0x`, 16 hexadecimal digits at the most (what 64 bits hold) and
@@ -3308,7 +3308,7 @@ session read (`scanners/destinations/send-scan.py`, which any other entry point 
   - a python's `subprocess`, or any other program that starts `ssh` with no bash between
   - a bash function of the line's own named `ssh`, `scp`, `sftp` or `rsync`, and a `BASH_ENV` the line sets
   - the input of `ssh`, such as a text one `echo` pipes into another, at a machine no line names (a secret key
-    written there is still looked for, as the line is judged)
+    written there, or handed there in a variable, is still looked for, as the line is judged)
 - **What a shell fills into code another shell runs** is a value there, never the name the line writes
   (`T=$(cat k); bash -c "ssh h 'echo $T'"`). The code a line hands on (the words of an `eval` or of a shell, what
   `echo` and `printf` print into a pipe or a file) is read once more with an unknown word in each such place
@@ -3320,7 +3320,11 @@ session read (`scanners/destinations/send-scan.py`, which any other entry point 
   listed there.
   A key written as who signs in at a machine (`-l`, `user@`, `-o User=`, a jump's), in the path a `scp` or `rsync`
   lands at or in the destination of an `sftp` is looked for too, and only a key: neither is held to a word list. So is
-  a key in what a single `echo` or `printf` writes into the pipe of an `ssh` or `nc`, as the line is judged. Not read:
+  a key among the words an `echo` or a `printf` pipes into an `ssh` or `nc`, as the line is judged; and where the line
+  starts another shell or hands it code (`bash -c`, `sh -c`, `eval`), the values it hands there (set ahead of a
+  program, exported, or set inside that code) are written in and what an `ssh` or `nc` then sends is looked at for a
+  key. Not read there: a value that holds a quote, `$`, `;` or another sign of the shell, one a command or a file
+  gives, and the contents of a script file. Not read:
   the login and path of a copy taken from another machine (`scp <user>@h:<path> .`).
 - **Where a file is looked for**: a relative file name, in `curl` and in every command below, is looked for in
   every folder the command may stand in: the folder the line starts in, and the folder of each `cd` and
@@ -3387,7 +3391,7 @@ session read (`scanners/destinations/send-scan.py`, which any other entry point 
   input) and what `ssh` carries beside them; where the line does not tell them, the send gate judges them. A host that
   is blocked for sending takes neither, nor does anything go by way of one: a blocked jump host (`-J`,
   `-o ProxyJump`) of `sftp`, `scp` or an `rsync` over `ssh` stops the send. A machine written as an address
-  (`sftp://`, `ssh://`) is judged by its host. A `!` line of the commands, where the line tells them, and the command
+  (`sftp://`, `ssh://`) is judged by its host, and a dot at the end of a host (`blocked.`) is not part of its name. A `!` line of the commands, where the line tells them, and the command
   of `-D` run on this machine and are read as command lines of their own (`-D` with no shell between, as `sftp`
   starts it). Not read: the files the commands upload (`put`), the program `-S` names (`sftp` runs the whole value
   as one program's name, so nothing written in it is sent; what that program does is not read), a `-b` file that is
@@ -4846,7 +4850,11 @@ contract:
 - **Nothing the `gh` CLI sends leaves unscanned** while the PATH shim is
   installed: the argument vector, any file passed as a body, notes,
   template or request payload, the assets of `gh release create|upload`
-  and a payload piped in on stdin are all scanned first. An asset is read
+  and a payload piped in on stdin are all scanned first. A body, notes or
+  template file is read however its option is written (`-F f`, `-Ff`,
+  `-F=f`, `-dF f`, `-T f`, and `-F -` for stdin). Not read: a field of `api`
+  or `workflow run` joined to its option (`-Fkey=@f`, `-fkey=value`), and the words of a
+  body, notes or template file in UTF-16. An asset is read
   by its name and by its text: a text file whole, an Office document, a
   PDF and a zip as a file `curl` uploads is read, the files a pattern finds
   where `gh` expands the pattern itself, and the file before a

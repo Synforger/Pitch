@@ -67,8 +67,8 @@ body_options = [
   "--form-string", "--json", "--upload-file", "--url-query", "-F", "-T", "-d",
 ]
 sent_options = [
-  "--cookie", "--header", "--referer", "--url", "--user", "--user-agent", "-A", "-H", "-b", "-e",
-  "-u",
+  "--cookie", "--header", "--proxy-header", "--referer", "--url", "--user", "--user-agent", "-A", "-H",
+  "-b", "-e", "-u",
 ]
 credential_options = ["--user", "-u"]
 config_options = ["--config", "-K"]
