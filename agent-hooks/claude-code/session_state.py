@@ -23,6 +23,18 @@ LOCK_FILE = ".lock"
 NARROWED_KEPT = 100
 
 
+def areas_now(folder: Path, session: str) -> list[str] | None:
+    """The areas the session has read inside by now; none where it has no record, and None where it has one that
+    cannot be read, which `load` takes for one with no marks."""
+    try:
+        data = json.loads(_file(folder, session).read_text())
+        return sorted(data if isinstance(data, list) else data.get("areas") or [])
+    except FileNotFoundError:
+        return []
+    except (OSError, ValueError, AttributeError, TypeError):
+        return None
+
+
 def load(folder: Path, session: str) -> dict:
     """What the session's file holds; no marks when there is none. A bare list is the older file
     (marks only)."""

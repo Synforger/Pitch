@@ -16,6 +16,7 @@ import time
 from collections.abc import Callable, Iterator
 
 import after_queue
+import private_files
 
 #: A finding nobody was told of for this long goes to another conversation of the same work folder.
 HANDOVER_S = float(os.environ.get("GUARD_LOOK_HANDOVER_S", "3600"))
@@ -52,7 +53,7 @@ def keep(session: str, refused: list[str], notes: list[str], variables: dict[str
         return
     record = {"session": session, "tab": variables.get(TAB), "work": variables.get(WORK_FOLDER),
               "refused": refused, "notes": notes, "at": time.time()}
-    after_queue.write_private(after_queue.FOUND / f"{time.time_ns():020d}-{os.getpid()}", json.dumps(record))
+    private_files.write(after_queue.FOUND / f"{time.time_ns():020d}-{os.getpid()}", json.dumps(record))
 
 
 def any_for(session: str) -> bool:
