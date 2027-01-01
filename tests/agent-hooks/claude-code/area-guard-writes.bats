@@ -1629,6 +1629,46 @@ each_judged() {
 }
 
 
+@test "area guard: a script handed to a shell by a substitution or a variable is judged as the script run" {
+    read_case
+    local out="${PERSONAL}/handed.md"
+    mkdir -p "${CASE}/sub"
+    printf 'echo x > %s\n' "${out}" > "${CASE}/fix.sh"
+    printf 'echo x > %s\n' "${out}" > "${CASE}/sub/deep.sh"
+    printf 'echo 1\n' > "${CASE}/ok.sh"
+    each_judged denied "bash fix.sh" \
+        "S='echo x > ${out}'; bash -c \"\$S\"" "f=fix.sh; eval \"\$(cat \$f)\"" "f=fix.sh; bash -c \"\$(cat \"\$f\")\"" \
+        "bash <(cat < fix.sh)" "bash < <(cat < fix.sh)" "eval \"\$(cat < fix.sh)\"" "eval \"\$(head -20 fix.sh)\"" \
+        "bash -c \"\$(tail -20 fix.sh)\"" "bash <<< \"\$(cat fix.sh)\"" "bash <(cat fix.sh); echo done" \
+        "bash <(cat fix.sh) && echo done" "(cat <(echo a)); cd sub && bash deep.sh" \
+        "cd ${PERSONAL} && (cat <(echo a)) && echo x > here.md"
+    each_judged passed "eval \"\$(cat < ok.sh)\"" "f=ok.sh; bash -c \"\$(cat \"\$f\")\"" "bash <<< \"\$(cat ok.sh)\"" \
+        "(cd ${PERSONAL}; cat <(echo a)); echo x > here.md"
+}
+
+@test "area guard: a program in code a shell is handed reads the shell's input, as one run directly does" {
+    read_case
+    mkdir -p "${H}/.claude/projects/-work"
+    local wipe="import shutil; shutil.rmtree('${H}/.claude/projects')" head
+    local reads="print(open('/etc/hosts').read())"
+    printf '%s\n' "${wipe}" > "${CASE}/wipe.py"
+    printf 'print(1)\n' > "${CASE}/ok.py"
+    printf 'python3 -\n' > "${CASE}/py.sh"
+    local forms=("bash -c 'python3 -' <<< \"${wipe}\"" "bash -c 'python3 -' < wipe.py" \
+        "cat wipe.py | bash -c 'python3 -'" "echo \"${wipe}\" | bash -c 'python3 -'")
+    for head in "python3 -" "bash -c 'python3 -'" "sh -c \"python3 -\"" "bash -c 'python3'" "zsh -c 'python3 -'" \
+        "bash -lc 'cd /tmp && python3 -'" "env X=1 timeout 5 bash -c 'true; python3 -'" \
+        "bash -c \"bash -c 'python3 -'\"" "bash py.sh" "eval 'python3 -'"; do
+        forms+=("${head} <<'E'"$'\n'"${wipe}"$'\n'"E")
+    done
+    each_judged denied "${forms[@]}"
+    # two shells of one code, each with its own input: the second is read with the second's
+    each_judged denied "bash -c 'python3 -' <<'A'"$'\n'"${reads}"$'\n'"A"$'\n'"bash -c 'python3 -' <<'B'"$'\n'"${wipe}"$'\n'"B"
+    each_judged passed "bash -c 'python3 -' <<'E'"$'\n'"${reads}"$'\n'"E" "bash -c 'python3 -' < ok.py" \
+        "bash -c 'cat' <<'E'"$'\n'"${wipe}"$'\n'"E" "bash -c 'python3 ok.py' <<'E'"$'\n'"${wipe}"$'\n'"E" \
+        "bash -c 'python3 - < ok.py' <<'E'"$'\n'"${wipe}"$'\n'"E"
+}
+
 # script_run <name> <line>... — a shell script of those lines beside the client's modules, judged as `bash` runs it.
 script_run() {
     local name="$1"

@@ -2128,6 +2128,8 @@ def shell_heredocs_as_code(command: str) -> str:
 # backticks. What is inside is a command line of its own.
 SUBSTITUTION = re.compile(r"\$\(((?:[^()]|\([^()]*\))*)\)|`([^`]*)`")
 NESTED = 4      # how deep a command line inside a command line is followed
+#: What a command has on its standard input, where the line tells: (the texts, the files).
+Input = tuple[tuple[str, ...], tuple[str, ...]]
 
 
 def substitutions(word: str) -> list[str]:
@@ -3676,6 +3678,7 @@ def named_with_folders(command: str, cwd: str, depth: int = 0, *, deployed_code:
                        distribution_code: bool = True, fresh_temporary: bool = False, printed_paths: bool = True,
                        outer: tuple[str, ...] = (), operands: bool = True, put: bool = False,
                        certain: bool = False, led_by: tuple[tuple[str, str], ...] = (), of_file: bool = False,
+                       inherited: Input = ((), ()),
                        ) -> tuple[tuple[Path, ...], tuple[Path, ...], tuple[FolderOrder, ...]]:
     """(paths a Bash command names as a place it writes, paths it names as removed, the orders that
     replace, empty or fill a folder: see FolderOrder).
@@ -3722,10 +3725,13 @@ def named_with_folders(command: str, cwd: str, depth: int = 0, *, deployed_code:
     A name that goes through a link the line made before it (`ln -s <target> zz && echo x >> zz`, links_of) is
     also named where the link leads (line_links); `led_by` are the links of the lines this one is read from.
 
+    `inherited` is what the shell running this line has on its standard input (Input): a command of the line that
+    takes its code from there and is given no input of its own reads it (`bash -c 'python3 -' <<E`).
+
     A call of the hook reads each command line from each folder once, and names each path once."""
     return _names_read(command, cwd, depth, deployed_code=deployed_code, distribution_code=distribution_code,
                        fresh_temporary=fresh_temporary, printed_paths=printed_paths, reached=None, outer=outer,
-                       operands=operands, put=put, certain=certain, led_by=led_by, of_file=of_file)
+                       operands=operands, put=put, certain=certain, led_by=led_by, of_file=of_file, inherited=inherited)
 
 
 @functools.lru_cache(maxsize=None)
@@ -3890,6 +3896,7 @@ def _names_read(command: str, cwd: str, depth: int, *, deployed_code: bool, dist
                 fresh_temporary: bool, printed_paths: bool, reached: Reached | None,
                 outer: tuple[str, ...] = (), operands: bool = True, put: bool = False,
                 certain: bool = False, led_by: tuple[tuple[str, str], ...] = (), of_file: bool = False,
+                inherited: Input = ((), ()),
                 ) -> tuple[tuple[Path, ...], tuple[Path, ...], tuple[FolderOrder, ...]]:
     """What named_with_folders gives, and with `reached` also what the command reaches that those paths do not say,
     put into it (named_with_links). Not cached: the two callers are."""
@@ -3923,7 +3930,8 @@ def _names_read(command: str, cwd: str, depth: int, *, deployed_code: bool, dist
     kept_places: list[list[Path]] = []  # kept_roots, read once and only when a value has a literal head
     weigh = functools.cache(lambda value: held_weight(value, kept_places))
     held.weigh = weigh
-    handed: set[tuple[str, str, str, bool]] = set()
+    handed: set[tuple] = set()
+    given_input = inherited     # what the command being read has on its standard input, for the code it hands on
 
     reads_tmpdir = only_reads_tmpdir(command)
     environment_reads: dict[str, bool] = {}     # a variable name: whether the command and what it is read from only read it
@@ -3963,24 +3971,25 @@ def _names_read(command: str, cwd: str, depth: int, *, deployed_code: bool, dist
             return word
         return TMPDIR_READ.sub(lambda m: os.environ.get("TMPDIR") or m.group(1) or m.group(0), word)
 
-    lines_read: set[tuple[str, str, bool]] = set()
+    lines_read: set[tuple[str, str, bool, Input]] = set()
 
     def inner_names(code: str, base: str, from_file: bool = False) -> tuple:
         """The names of a command line the code hands to a shell, one level down. Each line is read once from
         each folder: its names are in `found` and `reached` from then on."""
         in_file = of_file or from_file
-        if (code, base, in_file) in lines_read:
+        if (code, base, in_file, given_input) in lines_read:
             return (), (), ()
-        lines_read.add((code, base, in_file))
+        lines_read.add((code, base, in_file, given_input))
         if reached is None:
             return named_with_folders(code, base, depth + 1, deployed_code=deployed_code,
                                       distribution_code=distribution_code, fresh_temporary=fresh_temporary,
                                       printed_paths=printed_paths, outer=(*outer, command), operands=operands,
-                                      put=put, certain=certain, led_by=links.made(), of_file=in_file)
+                                      put=put, certain=certain, led_by=links.made(), of_file=in_file,
+                                      inherited=given_input)
         return _names_read(code, base, depth + 1, deployed_code=deployed_code, distribution_code=distribution_code,
                            fresh_temporary=fresh_temporary, printed_paths=printed_paths, reached=reached,
                            outer=(*outer, command), operands=operands, put=put, certain=certain, led_by=links.made(),
-                           of_file=in_file)
+                           of_file=in_file, inherited=given_input)
 
     def run(tool: str, code: str, base: str, *, from_file: bool = False, look_in: str | None = None,
             file: str | None = None, on_disk: bool = False) -> None:
@@ -3990,9 +3999,10 @@ def _names_read(command: str, cwd: str, depth: int, *, deployed_code: bool, dist
         guard does not know, that call places it (`setting("areas.txt")`). Its absolute and home
         paths count as in code written into the command. Each is read once, however often the line
         hands it on."""
-        if (tool, code, base, from_file, file) in handed or certain and (from_file or not SHELL_CODE.fullmatch(tool)):
+        key = (tool, code, base, from_file, file, given_input)
+        if key in handed or certain and (from_file or not SHELL_CODE.fullmatch(tool)):
             return
-        handed.add((tool, code, base, from_file, file))
+        handed.add(key)
         if SHELL_CODE.fullmatch(tool):
             if depth >= NESTED:
                 return
@@ -4271,6 +4281,10 @@ def _names_read(command: str, cwd: str, depth: int, *, deployed_code: bool, dist
                     handed_code(tool, handed_text.text, here)
             for command_line in commands_run:
                 handed_code("sh", command_line, here)
+            # a code word, or a here-string, that writes files out (`bash -c "$(cat "$f")"`, `bash <<< "$(cat f)"`)
+            for command_line in [*fed_code.files_handed([tool, *args], []),
+                                 *(fed_code.files_handed([tool, "-c", stdin], []) if stdin else [])]:
+                handed_code("bash", command_line, here)
             if stdin is not None:
                 for text in in_environment(tool, for_shell(tool, stdin), ahead):
                     handed_code(tool, text, here)
@@ -4310,9 +4324,21 @@ def _names_read(command: str, cwd: str, depth: int, *, deployed_code: bool, dist
             written.extend((name, standing.here)
                            for name in filtered_names(piped_into(commands, index), standing.here))
         own = False         # an assignment or a move, which `one` has taken in itself
+        # Its standard input: its own (`<<<`, a heredoc, `<`, a pipe), else the one of the shell that runs the line.
+        bodies = [body for _, body in waiting[:sum(operator in ("<<", "<<-") for operator, _ in redirects)]]
+        files = fed_files(commands, index, standing.here)
+        piped_in = index and commands[index - 1][3] in ("|", "|&")
+        texts_in = [stdin] if stdin is not None else bodies or (
+            ["\n".join(shell_assignments.printed_lines(commands[index - 1][0]))] if piped_in else [])
+        if texts_in or files or piped_in:
+            given_input = (tuple(texts_in), tuple(os.path.join(standing.here, name) for name in files))
+        else:
+            given_input = inherited
+            if fed_code.takes_code_from_input(words, False) and not fed_code.parses_only(words):
+                stdin, files = "\n".join(inherited[0]) or None, list(inherited[1])
         for _ in held.each_value(texts):    # once, and again for each other value a name it uses may hold
             written.extend((filled(target), standing.here) for operator, target in redirects if ">" in operator)
-            if one(words, stdin, fed_files(commands, index, standing.here),
+            if one(words, stdin, files,
                    echoed(commands[index - 1]) if index else [], index):
                 own = True
                 break
