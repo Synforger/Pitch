@@ -3172,17 +3172,29 @@ def archive_words(args: list[str], valued: frozenset[str]) -> list[tuple[str | N
     return found
 
 
-def _run_together(args: list[str], valued: frozenset[str],
-                  paired: frozenset[str]) -> tuple[list[tuple[str, str | None]], list[str]]:
+def _run_together(args: list[str], valued: frozenset[str], paired: frozenset[str],
+                  closed: frozenset[str] = frozenset()) -> tuple[list[tuple[str, str | None]], list[str]]:
     """(the options with their values, the operands) of a call whose short options may be run together
     (`zip -rP word a.zip dir`): a word is read letter by letter, two at once where they spell one option (`paired`),
     up to an option that takes a value, which is the rest of the word (behind a `=`, if it opens with one: `-O=out.zip`)
-    or else the next one. `--` ends the options."""
+    or else the next one. The values of an option in `closed` go on to a word `@`, where the call has one after
+    them. `--` ends the options."""
     options: list[tuple[str, str | None]] = []
     operands, waiting, ended = [], None, False
-    for word in args:
+    listing = None      # the option of `closed` whose list of values is open
+    for at_word, word in enumerate(args):
+        if listing is not None:
+            if word == "@":
+                listing = None
+                continue
+            if not word.startswith("-"):
+                options.append((listing, word))
+                continue
+            listing = None
         if waiting is not None:
             options.append((waiting, word))
+            if waiting in closed and "@" in args[at_word + 1:]:
+                listing = waiting
             waiting = None
         elif ended or not word.startswith("-") or word == "-":
             operands.append(word)
@@ -3247,10 +3259,13 @@ def archive_use(tool: str, args: list[str]) -> ArchiveUse:
         def given(options: frozenset[str]) -> bool:
             return any(a in options or any(option in options for option in options_in(a)) for a in args)
 
-        options, operands = _run_together(args, listed("options_with_value"), listed("two_letter_options"))
+        options, operands = _run_together(args, listed("options_with_value"), listed("two_letter_options"),
+                                          listed("closed_list_options"))
         harmless = listed("test_options") | listed("test_companions")
         tests = len(operands) <= 1 and given(listed("test_options")) and all(name in harmless for name, _ in options)
-        mode = "read" if given(reads) or tests else default
+        # where the values are told apart, a value spelled as an option is none (`-P -sf` is a password)
+        shows = any(name in reads for name, _ in options) if listed("options_with_value") else given(reads)
+        mode = "read" if shows or tests else default
         # one an option names (`zip -O out.zip in.zip`, `-qOout.zip`) is written, and the first operand is then read
         redirects = registry.words_of(tool, "writes", "output_options")
         named = [value for name, value in options if name in redirects and value]
