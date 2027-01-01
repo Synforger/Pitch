@@ -215,8 +215,10 @@ Path('${TOOL}/note.md').write_text('see https://chat.example.com/archives/C000/p
     bash_call "cat post.sh | bash"; denied
     script land.sh "git commit --no-verify -m x"
     bash_call "bash < land.sh"; denied
-    # a pipe from something other than a plain cat is only known as it runs
-    bash_call "grep -v '^#' w.sh | bash"; passed
+    # a file another command passes on is read as the code it feeds, too
+    bash_call "grep -v '^#' w.sh | bash"; denied
+    script plain.sh "echo x"
+    bash_call "grep -v '^#' plain.sh | bash"; passed
 }
 
 @test "script files: an option's value is not taken for the file, nor a #! line's env option for the program" {

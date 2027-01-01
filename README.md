@@ -1296,7 +1296,14 @@ step earlier, before each tool call, from the same `areas.txt`:
   interpreter (`bash -c`, `eval`, a heredoc) is read with those values written out too, and Python that composes a
   path from `os.environ` or `os.getenv` with them. A value the line does not spell (`$(…)`, an argument) fills
   nothing. A value set ahead of `.`, `source` or `eval` is still that value after it: what they set is not read. A
-  path that Python code composes (`Path(d) / ".."`) is read only where the code walks it. A folder that
+  path that Python code composes from what it holds (`Path(d) / ".."`, `os.path.join`, an f-string, `__file__`) is
+  read where a call that reads a file is handed it or the code walks it; one only the run tells is not. Not read as a
+  write, before the call or after it: a composed path handed to a call not known to write it. What Python removes or
+  moves away under a folder it composes (`for old in (root / "state" / name).glob("*.log")`, a name put under it that
+  only the run tells) is judged in that folder, not at `root`, which its names only go through; code that may climb out
+  of the folder (`..` anywhere in it, `.parent.parent`, `os.path.dirname`) and a folder that holds a place the guard
+  keeps (its clone, settings, marks, tables and logs, the tabs' table, a boundary) are read as written, with all they
+  name. A folder that
   `grep --exclude-dir` keeps out of the walk is not read, and the word `--exclude-dir`,
   `--exclude` or `--include` takes is no folder or pattern of the call, in a word of its own
   as after `=`.
@@ -1368,7 +1375,9 @@ step earlier, before each tool call, from the same `areas.txt`:
   command names is. The folder the code runs in, walked by itself (`.`,
   `Path.cwd()`), counts as any other, but for a script of an agent's own tools:
   a file under `<platform>/agents/<agent>/.tooling/` whose code is what the
-  agent's repository holds for it at `HEAD`. Such a script looks over where it
+  agent's repository holds for it at `HEAD`, or one under `<template>/src/.tooling/`, the
+  template those tools come from (its clone at `<platform>/tools/agent-template`, no
+  worktree of it), as its `HEAD` holds it. Such a script looks over where it
   is run: the walk its Python code makes of that folder is not counted, nor are
   the relative names its shell code writes (an absolute or home path it names
   counts). A script changed since, one the repository does not hold, one the
@@ -1698,7 +1707,9 @@ step earlier, before each tool call, from the same `areas.txt`:
   written by `Write`, `Edit`, a redirect or a file put there: only the keys the guard does not read back when it judges
   the send, `core.gitProxy` and `http.*proxy*`; a remote's address, `url.*.insteadOf` and `core.sshCommand` are read back
   from the repository, and pass) (any other key, a read and taking a key away pass), a file put in the place of one of them
-  by `cp`, `mv`, `ln`, `install`, `rsync`, `ditto`, `dd of=` or `tee`, whatever it holds (a copy taken from one passes), and
+  by `cp`, `mv`, `ln`, `install`, `rsync`, `ditto`, `dd of=` or `tee`, whatever it holds (a copy taken from one passes),
+  and so is one a redirect carries there from anywhere but the words and heredocs of the command (`cat file >`, a pipe
+  into `cat`, `sed … >`), and
   any write of ssh's own config file in the operator's `.ssh` folder. Not read: a variable's name the command does not
   spell (`eval`, `export "$n"=…`), code of a language other than Python, a shell and `make` that is given a swapping variable
   from outside, and the files `Include` brings into ssh's config; a variable set inside a subshell counts for the push after it, setting `core.hooksPath` / `guard.scope` /
@@ -1726,6 +1737,10 @@ step earlier, before each tool call, from the same `areas.txt`:
     (`git config`, `git -c`) any key but those of `user`, `commit`, `tag`, `advice`, `gc` and
     `protocol` and `init.defaultBranch` (not `init.templateDir`, which brings in hooks) nor writes `insteadOf`, `pushurl` or a `[url]`, `[include]` or `[remote]`
     section;
+  - where the command pushes, what it brings from a file into that config, or into the config of a repository it
+    makes, with `cp`, `mv`, `ln`, `install`, `rsync` or `cat >` (in a `bash -c` or a script it hands on too), is read
+    as the hook judges and holds none of those words; a file that is not there to read, and another program that
+    names the config or writes into it, count as going outside (`brought_settings.py`), and the refusal says which;
   - it sends nothing through `gh`, and nothing sets a name that holds a new folder or one of git's
     variables of places: no loop or builtin (`for`, `read`, `printf -v`), no arithmetic (`(( T = … ))`,
     `$(( T += … ))`, `let T=…`), no reference to it (`declare -n r=T`, `typeset -n`, `local -n`; one to a
@@ -1741,7 +1756,7 @@ step earlier, before each tool call, from the same `areas.txt`:
   A subcommand or an option the guard does not know for this (`git submodule`, `--receive-pack`,
   `"$@"` in a function that wraps git) counts as going outside. The refusal names the first thing
   that did (`new_repositories.py`). Not seen: the git that a program other than a shell runs, or a
-  script the guard cannot read, what `cp` or another program puts into a new folder, and what a
+  script the guard cannot read, what a program puts into a new folder without the command naming the config, and what a
   config file the command writes itself runs (`core.fsmonitor`, `filter.*`, `diff.external`): its
   text is read for the words above alone.
   Clearing the marks, creating the off switch and removing the hooks are read one command at a
@@ -1776,8 +1791,12 @@ step earlier, before each tool call, from the same `areas.txt`:
   name, word, …]`, each word spelled there) is read with the words in place of `$1` and `$@`.
   So is a call that runs a command (or one made by name: `exec`,
   `getattr`, `__import__`) whose arguments hold git and a skip however the code builds them (`" ".join`,
-  `+`, an f-string, a name given such strings), and git run while the code sets a skip variable for
-  the whole program (`os.environ[…]`, `os.putenv`). Another language's code is not read for the
+  `+`, an f-string, a `*name` in a list, a name given such strings), every command the reading of sends finds
+  (a helper called twice among them), and git run while the code sets a skip variable for
+  the whole program (`os.environ[…]`, `os.putenv`). A command run through a value is one too, for both
+  readings (`agent-hooks/claude-code/calls/run_values.py`): a runner handed to a call (`map`, `submit`, a thread, a helper),
+  built into a `partial`, kept in a dict, a name or an attribute, or got by `getattr`; the words a method
+  is handed or keeps in `self` are read with it. Words the code does not write out refuse nothing there. Another language's code is not read for the
   commands it runs: code that names git together with `--no-verify`, `core.hooksPath`, `GIT_CONFIG_…`
   or `HUSKY` is held as it stands.
   Writing `guard.scope corpus` into the own config of a repository inside an agent's own folder
@@ -1890,9 +1909,9 @@ step earlier, before each tool call, from the same `areas.txt`:
   where a command goes on past one is read a second time with the substitution kept in its word
   (`substitution_words.py`), beside the reading that cuts at its brackets, so that either one may
   refuse it. A `"` inside the substitution of a quoted string (`git commit -m "$(echo "a; b")" -n`)
-  opens a string of its own: such a line is read once more with the outer string kept one word. The
-  reading that cuts at that `"` stays, so `F="$(grep -lE "a|b" *.py)"; python3 r.py $F` may be refused
-  for its `|`; the pattern in `'…'` passes.
+  opens a string of its own: the guard reads the commands of such a line as the shell does (what a substitution
+  runs first, each string one word), so the `|` of `F="$(grep -lE "a|b" *.py)"` is no pipe. The readers of what
+  a line sends read it once more with the outer string kept one word, beside the reading that cuts at that `"`.
 - A word the shell may fill with nothing in front of a `git` leaves `git` the command: a variable
   that neither the line nor the environment sets, one set empty, or a substitution in backticks
   (``` `true` git commit --no-verify ```, `$EMPTY git push`). In front of any other command such a word
@@ -2115,13 +2134,13 @@ step earlier, before each tool call, from the same `areas.txt`:
   guard at work: what its code writes as it runs is not counted, as long as the file holds what the clone's
   `origin/develop` holds at the same path (git hashes the file and reads the blob), or what the clone's HEAD holds
   while HEAD is in the history of `origin/develop`: a merge the startup check has fetched and `guard-update.sh` has
-  not yet deployed leaves the clone behind, and the tools that run the hook (`may-read`) must go on meanwhile. A file
+  not yet deployed leaves the clone behind, and the tools that run the hook (`may-read`, `reach`) must go on meanwhile. A file
   changed by hand there, or committed in the clone beyond `origin/develop`, is read as any other code). What the
   command line itself writes into the clone, a redirection of that
   program's output included, is still refused. The file a list in Python code starts Python on
   (`subprocess.run([sys.executable, script, …])`, the program an interpreter the `may-read` form takes) is read by
-  that Python and is not counted as written, unless it is the entry guard, whose lists are held to `may-read`; the
-  words after it are counted. A name holding a variable set to `$(mktemp …)` is a new
+  that Python and is not counted as written, unless it is the entry guard, whose lists are held to `may-read`,
+  `may-write` and `reach`; the words after it are counted. A name holding a variable set to `$(mktemp …)` is a new
   temporary file or folder, not a file of the clone (`2> "$tmp"` after `tmp=$(mktemp)`), and so is a name
   made under such a folder that does not leave it by `..`, unless the command names `TMPDIR` (one that
   `mktemp` makes where the command stands, from a template with no `/`, is a file of that folder); any other
@@ -2496,8 +2515,19 @@ step earlier, before each tool call, from the same `areas.txt`:
   a conversation record holds. It only answers: it adds no mark and changes
   nothing, so a tool that runs it, as a shell command or as a list in Python
   (`subprocess.run([sys.executable, hook, "may-read", *folders])`), does not
-  write the hook or the folders it asks about; any other command of the hook
-  (`child add`) and a hook changed by hand still count as writing the clone. The
+  write the hook or the folders it asks about. `reach` (the areas a session of
+  `GUARD_WORK_FOLDER` may read inside) and `may-write` only answer too, and pass
+  the same way; any other command of the hook
+  (`child add`) and a hook changed by hand still count as writing the clone. A
+  list is read as a question only where it is written to run that hook: its path
+  written whole or put together under the home folder (or the default of a
+  variable that holds no other file), a plain run, and code that puts no other
+  run in its place. `may-write` also asks that no variable set by the line, a
+  file it runs or `env=` changes what the hook does (`PYTHON*`, `PATH`, `HOME`,
+  the guard's own). `may-read` and `reach` do not: the checks that ask `may-read`
+  as a session starts and closes run on lines that cannot be followed to the end,
+  and the tools that ask `reach` hand it a copy of their environment with the
+  folder they ask for. Otherwise the words count as written. The
   program of such a list is the interpreter in use (`sys.executable`), a name with no
   `/` that the PATH finds (`python3`), a system interpreter by its whole path
   (`/usr/bin/python3`, `/opt/homebrew/bin/python3.12`) or one of the platform's
@@ -2655,7 +2685,9 @@ with or without areas, no session does either of two things (`agent-hooks/claude
   holds any more (`scripts/_internal/trusted_scripts_check.py`), without failing: the script is read
   until the line is renewed. The same two conditions of HEAD and of no variable given also decide the
   reads of a script of an agent's tools that walks the folder it is run in or names files by a relative
-  name (above), which need no line.
+  name (above), which need no line. The template's copy of a script counts as the agent's does, a line for its
+  text included, but for the two scripts that write Claude Code's settings and for a module a script imports: those
+  pass from an agent's tools alone.
 
 - **The file a shell runs as it starts is read as a script the shell is handed.** `BASH_ENV` and `ENV` name a
   file of code a shell reads before the script it runs, so a line that starts a shell (`bash`, `sh`, a script
