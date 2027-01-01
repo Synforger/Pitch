@@ -636,11 +636,12 @@ class DocumentScan:
     at once. `answer()` waits for it, up to DOCUMENT_SCAN_SECONDS from its start."""
 
     def __init__(self, dest_area: str, payload: Path, env: dict, taken: tuple[str, ...] = (),
-                 apart: Path | None = None) -> None:
+                 apart: Path | None = None, into: Path | None = None) -> None:
         import subprocess
         import time
         takes = ["--takes", ",".join(taken)] if taken else []
         takes += ["--apart", str(apart)] if apart else []
+        takes += ["--into", str(into)] if into else []
         self.ends = time.monotonic() + DOCUMENT_SCAN_SECONDS
         self.error: OSError | None = None
         try:
@@ -676,16 +677,17 @@ class DocumentScan:
 
 def documents(name: str, place: str, dest_area: str, payload: Path, env: dict, remedy: str,
               taken: tuple[str, ...] = (), hits: list[str] | None = None,
-              apart: Path | None = None, scan: DocumentScan | None = None) -> tuple[int, str]:
+              apart: Path | None = None, scan: DocumentScan | None = None,
+              into: Path | None = None) -> tuple[int, str]:
     """The private-document scan of a payload bound for a place in `dest_area` (corpus-scan's
     `--dest-area`: an area, several joined by commas, or OUTSIDE), which takes the text of the
     areas `taken` too (`--takes`). `apart` lists the files of the payload that go into an intake box
-    (corpus-scan's `--apart`). With a list in `hits`, the lines the scan found go there and
+    (corpus-scan's `--apart`), `into` the folders its lines are written into (`--into`). With a list in `hits`, the lines the scan found go there and
     nothing it says is shown: they name the words and the areas. `scan` is the scan of this payload
     where it was started already."""
     import subprocess
     try:
-        status, printed = (scan or DocumentScan(dest_area, payload, env, taken, apart)).answer()
+        status, printed = (scan or DocumentScan(dest_area, payload, env, taken, apart, into)).answer()
     except subprocess.TimeoutExpired:
         return 2, (f"not sent to {name}: the private-document scan did not finish within {DOCUMENT_SCAN_SECONDS}s -- "
                    f"refused because it could not be judged in time (often many documents "
@@ -799,6 +801,13 @@ def wrong_place_hint() -> str:
     return ""
 
 
+def folder_written(name: str) -> str:
+    """The folder the file of a destination name is written into, which its relative paths are read from; ""
+    for a name that is no file of this machine."""
+    written = os.path.expanduser(name[len(FILE):]) if name.lower().startswith(FILE) else ""
+    return os.path.dirname(written) if os.path.isabs(written) else ""
+
+
 def judge_copies(files: list[tuple[str, Path]], sources: dict[Path, Path] | None = None) -> tuple[int, str]:
     """(exit status, the line why) for files a `copies` line holds, each as (destination name, a file
     holding its text). `sources` names, by that text file, the file a `cp`, `mv`, `ditto` or `install`
@@ -813,6 +822,7 @@ def judge_texts(texts: list[tuple[str, str, str, Path | None]], *, every_name: b
     costs one scan. Every file refused is named, whichever area it is handed to; with `every_name`, each
     one that could not be judged too."""
     groups: dict[tuple, list[tuple[str, list[str], Path | None]]] = {}
+    folders: dict[tuple, list[str]] = {}
     # hand-over gives thousands of files of one destination: its lines are read once
     places: dict[str, tuple] = {}
     status, said = 0, []
@@ -827,10 +837,13 @@ def judge_texts(texts: list[tuple[str, str, str, Path | None]], *, every_name: b
             said.append(f"not sent to {shown}: {why}" if every_name else why)
             continue
         lines = text.splitlines()
-        groups.setdefault((target, taken, box_globs(name, target)), []).append((shown, lines, source))
+        key = (target, taken, box_globs(name, target))
+        groups.setdefault(key, []).append((shown, lines, source))
+        folders.setdefault(key, []).append(folder_written(name))
     hint = ""
     for (target, taken, not_own), members in groups.items():
-        found, why = judge_handed(target, taken, members, not_own, every_name=every_name)
+        found, why = judge_handed(target, taken, members, not_own, folders[target, taken, not_own],
+                                  every_name=every_name)
         if found:
             status = max(status, found)
             # where the files belong is said once, after all of them
@@ -841,16 +854,18 @@ def judge_texts(texts: list[tuple[str, str, str, Path | None]], *, every_name: b
 
 
 def judge_handed(target: str, taken: tuple[str, ...], members: list[tuple[str, list[str], Path | None]],
-                 not_own: tuple[str, ...] | None, *, every_name: bool = False) -> tuple[int, str]:
+                 not_own: tuple[str, ...] | None, folders: list[str] | None = None, *,
+                 every_name: bool = False) -> tuple[int, str]:
     """judge_copies for the files handed to the area `target`: its word list, then the documents and
     shapes of every area but it, those around it and those its line takes (`taken`). A file that goes
     into an intake box (`not_own` is then the globs of box_globs) is not compared with itself where it
-    already lies (corpus-scan's `--apart`).
+    already lies (corpus-scan's `--apart`). `folders` is where each file is written (folder_written), in the
+    order of `members`.
 
     Each file is named for what the first scan that hits it says, as it would be judged alone. Status 2
     where a scan could not judge: the line why holds the hits before it all the same, and says why it could
     not, with `every_name` once for each file it left."""
-    found = handed_findings(target, taken, members, not_own)
+    found = handed_findings(target, taken, members, not_own, folders)
     told: dict[tuple[str, str], list[int]] = {}
     for at, (name, _, _) in enumerate(members):
         if at in found.hits:
@@ -881,14 +896,14 @@ class Findings(NamedTuple):
 
 
 def handed_findings(target: str, taken: tuple[str, ...], members: list[tuple[str, list[str], Path | None]],
-                    not_own: tuple[str, ...] | None) -> Findings:
+                    not_own: tuple[str, ...] | None, folders: list[str] | None = None) -> Findings:
     """One scan after another of the files (handed_scans), each on those no scan before it has hit."""
     starts = joined_payload([(name, lines) for name, lines, _ in members])[1]
     done: set[int] = set()
     hits: dict[int, tuple[list[int], str]] = {}
     unread: set[int] = set()
     hint = ""
-    for scanned in handed_scans(target, taken, members, not_own, done):
+    for scanned in handed_scans(target, taken, members, not_own, done, folders):
         if scanned.status == 2:
             left = [at for at in range(len(members)) if at not in done]
             return Findings(hits, unread, left, scanned.why, hint)
@@ -973,7 +988,8 @@ def payload_label(names: list[str]) -> str:
 
 
 def handed_scans(target: str, taken: tuple[str, ...], members: list[tuple[str, list[str], Path | None]],
-                 not_own: tuple[str, ...] | None, done: set[int]) -> Iterator[Scanned]:
+                 not_own: tuple[str, ...] | None, done: set[int],
+                 folders: list[str] | None = None) -> Iterator[Scanned]:
     """One scan after another of the files handed to the area `target`, joined in one payload
     (joined_payload): the word list, the names of other boundaries, the documents. The places in `done`,
     which the caller adds to between two scans, are left blank in the scans after, so that the lines keep
@@ -1019,8 +1035,12 @@ def handed_scans(target: str, taken: tuple[str, ...], members: list[tuple[str, l
         if not_own is not None:
             apart = Path(scratch) / "apart.json"
             apart.write_text(json.dumps({"parts": parts, "not_own": not_own}), encoding="utf-8")
+        into = None
+        if rows := [[first, last, folder] for (first, last, _), folder in zip(parts, folders or []) if folder]:
+            into = Path(scratch) / "into.json"
+            into.write_text(json.dumps(rows), encoding="utf-8")
         hits: list[str] = []
-        status, why = documents(label, f"in {target}", target, payload, env, "", (*taken, *around), hits, apart)
+        status, why = documents(label, f"in {target}", target, payload, env, "", (*taken, *around), hits, apart, into=into)
         if status == 1:
             yield Scanned(status, lines=[line.strip().removeprefix(f"{payload.name}:") for line in hits],
                           what=DOCUMENT_HIT, hint=wrong_place_hint())
@@ -1061,7 +1081,8 @@ def judge_each(files: list[tuple[str, str]]) -> tuple[dict[int, str], set[int]]:
 def _each_copy(target: str, taken: tuple[str, ...], not_own: tuple[str, ...] | None,
                members: list[tuple[int, str, list[str]]], refused: dict[int, str], unjudged: set[int]) -> None:
     """judge_each for the files handed to one area."""
-    found = handed_findings(target, taken, [(name, lines, None) for _, name, lines in members], not_own)
+    found = handed_findings(target, taken, [(name, lines, None) for _, name, lines in members], not_own,
+                            [folder_written(name) for _, name, _ in members])
     for member, (at, name, _) in enumerate(members):
         if member in found.unread or (member in found.unjudged):
             unjudged.add(at)

@@ -384,6 +384,11 @@ the company's notes name the same path. A relative path is read from the folder 
 file it is written in, and from your home folder. A path naming a place outside those
 areas, or one that does not exist, is compared as any other text.
 
+The same holds for a text that is written into a file, whatever folder the call is made in:
+one about to be written, and one a call has left. There the place must lie most closely in an
+area the text goes into (a client's folder under the company's is not the company's), and what
+follows a `#` or a `?` behind the path is compared as text.
+
 A path that names an existing place that no area holds, in an `_exempt` folder or in a clone
 whose files make up the public text (a folder listed in `background.txt`, or a repository under a
 `published` one), is fine to send anywhere, whatever the destination: the notes of an area that

@@ -5246,7 +5246,7 @@ def boundary_text_refusal(file: Path, tool: str, args: dict, areas) -> str | Non
         return f"a line of it would not be read: {unread[0].removeprefix(f'{file}: ')}"
     if not area_roles.innermost(file.parent, areas):
         return "its tier lies in no area, so the text cannot be scanned for copies of private documents"
-    return handoff_refusal(file.parent, after, areas)
+    return handoff_refusal(file.parent, [(file.parent, after)], areas)
 
 
 def changed_boundaries(command: str, cwd: str, boundaries: list[Path]) -> set[Path]:
@@ -8604,10 +8604,18 @@ def handoff_of(target: Path) -> Path | None:
     return next((f for f in handoff_folders() if target == f or f in target.parents), None)
 
 
-def handoff_refusal(folder: Path, text: str, areas) -> str | None:
-    """Why this text may not go into the handoff folder (a copy of a private document of an area the
-    folder is outside of), or None. Judged as a send into the folder's innermost areas."""
+def handoff_refusal(folder: Path, parts: list[tuple[Path, str]], areas) -> str | None:
+    """Why these texts may not go into the handoff folder (a copy of a private document of an area the
+    folder is outside of), or None. Judged as a send into the folder's innermost areas. Each of `parts` is
+    the folder of a file and the text that goes into it: a relative path of the text is read from there."""
     own = sorted(area_roles.innermost(folder, areas))
+    lines: list[str] = []
+    into = []
+    for written_at, part in parts:
+        found = part.splitlines()
+        into.append([len(lines) + 1, len(lines) + len(found), str(written_at)])
+        lines += found
+    text = "\n".join(lines)
     if not own or not text.strip():
         return None
     import subprocess
@@ -8615,14 +8623,17 @@ def handoff_refusal(folder: Path, text: str, areas) -> str | None:
     with tempfile.NamedTemporaryFile("w", suffix=".txt", delete=False, encoding="utf-8",
                                      dir=os.environ.get("TMPDIR") or None) as fh:
         fh.write(text)
+    folders = Path(f"{fh.name}.into")
     try:
+        folders.write_text(json.dumps(into), encoding="utf-8")
         r = subprocess.run(["python3", str(CORPUS), "--dest-area", ",".join(own), "--text", fh.name,
-                            "--budget", str(HANDOFF_SCAN_SECONDS)],
+                            "--into", str(folders), "--budget", str(HANDOFF_SCAN_SECONDS)],
                            capture_output=True, text=True, timeout=HANDOFF_SCAN_SECONDS)
     except (subprocess.TimeoutExpired, OSError):
         return "the private-document scan could not run, so what it holds could not be judged"
     finally:
         os.unlink(fh.name)
+        folders.unlink(missing_ok=True)
     if r.returncode == 0:
         return None
     lines = r.stderr.strip().splitlines() or r.stdout.strip().splitlines() or ["the private-document scan refused it"]
@@ -9260,6 +9271,23 @@ def commit_takes(top: Path, here: Path, scope: commit_scope.CommitScope | None) 
     return list(dict.fromkeys(found + [p for part in parts for p in part]))
 
 
+def added_by_folder(diff: str, top: Path, unnamed: Path) -> list[tuple[Path, str]]:
+    """(the folder of a file, a line `diff` adds to it) for every added line of a `git diff` of the repository
+    at `top`; `unnamed` stands for the folder of a file whose name git writes in quotes."""
+    added: list[tuple[Path, str]] = []
+    folder, header = unnamed, True
+    for line in diff.split("\n"):
+        if line.startswith("diff --git "):
+            folder, header = unnamed, True
+        elif line.startswith("@@"):
+            header = False
+        elif header and line.startswith("+++ b/"):
+            folder = (top / line[6:].rstrip("\t")).parent
+        elif not header and line.startswith("+"):
+            added.append((folder, line[1:]))
+    return added
+
+
 def handoff_commit_refusal(repo: Path, areas, scope: commit_scope.CommitScope | None = None) -> str | None:
     """Why a commit in this repository is not a handoff (a change it takes outside every handoff
     folder, or a changed text the scan refuses), or None. The changes it takes come from `scope`
@@ -9278,18 +9306,19 @@ def handoff_commit_refusal(repo: Path, areas, scope: commit_scope.CommitScope | 
             return f"{path} is outside every handoff folder"
         folders.setdefault(folder, []).append(path)
     for folder, changed in folders.items():
-        diff = subprocess.run(["git", "-C", str(top), "diff", "HEAD", "--", *map(str, changed)],
+        diff = subprocess.run(["git", "-C", str(top), "-c", "core.quotepath=false", "diff", "--no-color",
+                               "--src-prefix=a/", "--dst-prefix=b/", "HEAD", "--", *map(str, changed)],
                               capture_output=True, text=True).stdout if has_head(top) else ""
-        text = "\n".join(line[1:] for line in diff.splitlines() if line.startswith("+") and not line.startswith("+++"))
+        parts = added_by_folder(diff, top, folder)
         for path in changed:
             tracked = subprocess.run(["git", "-C", str(top), "ls-files", "--error-unmatch", str(path)],
                                      capture_output=True).returncode == 0
             try:
                 if path_checks.kind(path) == path_checks.FILE and not tracked:
-                    text += "\n" + path.read_text(encoding="utf-8", errors="replace")
+                    parts.append((real(path).parent, path.read_text(encoding="utf-8", errors="replace")))
             except (path_checks.Unjudged, OSError, ValueError):
                 return f"{path} cannot be read, so what it holds cannot be scanned"
-        if why := handoff_refusal(folder, text, areas):
+        if why := handoff_refusal(folder, parts, areas):
             return why
     return None
 
@@ -12436,7 +12465,7 @@ def main() -> int:
     elif tool in WRITES:
         target = real(args.get("file_path") or args.get("notebook_path") or "", cwd)
         if marks and not may_write(target, marks, areas) and (folder := handoff_of(target)):
-            if why := handoff_refusal(folder, written_text(tool, args), areas):
+            if why := handoff_refusal(folder, [(target.parent, written_text(tool, args))], areas):
                 deny(f"area-guard: {target} is in a handoff folder, but what is written there may not hold "
                      f"a copy of another area's private documents: {why}")
             else:
