@@ -1,8 +1,8 @@
 """The scheme, user, host, owner and repository a git remote address names.
 
 Read by the trust of a repository's own hooks (git-hooks/_internal/hook_trust.py), by the deep audit's
-GitHub sources (scanners/words/_internal/audit_repository.py) and by the private-document scan
-(scanners/corpus/corpus-scan.py). Which hosts count, and which names, is not said here: this file takes
+GitHub sources (scanners/words/_internal/audit_repository.py), by the private-document scan
+(scanners/corpus/corpus-scan.py) and by pre-push (git-hooks/_internal/pr_host.py). Which hosts count, and which names, is not said here: this file takes
 an address apart, and holds the host names its readers share.
 
 An address is a URL (`scheme://[user@]host[:port]/owner/repository`) or `[user@]host:owner/repository`.
@@ -24,6 +24,12 @@ _UNREADABLE_CHARACTERS = re.compile(r"[\s\\\x00-\x1f\x7f]")
 # scheme: the lower-cased scheme of a URL, or "scp" for `host:path`. host: as written, without the user and
 # the port. user: as written, without a password, "" where the address names none. A named tuple of `collections`, not of `typing`: every hook call loads this file.
 RemoteAddress = namedtuple("RemoteAddress", "scheme host owner repository user")
+
+
+def is_folder_here(url: str) -> bool:
+    """Whether git reads `url` as a folder of this machine: a `file:` URL, or a path (no `://`, and no colon before
+    the first slash)."""
+    return url.startswith("file:") or "://" not in url and ":" not in url.split("/", 1)[0]
 
 
 def split(url: str) -> tuple[str, str, str, str] | None:

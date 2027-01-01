@@ -548,3 +548,92 @@ inline_makefiles() {
     bash_in "${PERSONAL}" "make -f ssh.mk push"
     denied "GIT_SSH_COMMAND" || { echo "not refused: ssh.mk"; return 1; }
 }
+
+@test "make: \$(MAKE), what define holds and a program a value only looks up are read" {
+    mkdir -p "${PERSONAL}/sub"
+    printf 'push:\n\tgit push origin main\n' > "${PERSONAL}/sub/Makefile"
+    printf 'go:\n\t$(MAKE) -C sub push\n' > "${PERSONAL}/builtin.mk"
+    printf 'define SEND\ngit push origin main\nendef\ngo:\n\t$(SEND)\n' > "${PERSONAL}/held.mk"
+    printf 'GIT := $(shell command -v git)\ngo:\n\t$(GIT) push origin main\n' > "${PERSONAL}/looked.mk"
+    local file
+    for file in builtin.mk held.mk looked.mk; do
+        bash_in "${PERSONAL}" "GUARD_X=1 make -f ${file} go"
+        denied "sends with" || { echo "not refused: ${file}"; return 1; }
+    done
+}
+
+@test "compose: the file COMPOSE_FILE names, a build of a service and a variable of its environment are read" {
+    mkdir -p "${PERSONAL}/held" "${PERSONAL}/listed" "${PERSONAL}/built" "${PERSONAL}/clean"
+    printf 'services:\n  a:\n    image: x\n    command: git push origin main\n' > "${PERSONAL}/other.yaml"
+    printf 'services:\n  a:\n    image: x\n    environment:\n      CMD: git push\n    command: sh -c "$$CMD"\n' \
+        > "${PERSONAL}/held/compose.yaml"
+    printf 'services:\n  a:\n    image: x\n    env_file: [env.list]\n    command: sh -c "$$CMD"\n' \
+        > "${PERSONAL}/listed/compose.yaml"
+    printf 'CMD=git push\n' > "${PERSONAL}/listed/env.list"
+    printf 'services:\n  a:\n    build: .\n' > "${PERSONAL}/built/compose.yaml"
+    cp "${PERSONAL}/built/compose.yaml" "${PERSONAL}/clean/compose.yaml"
+    printf 'FROM x\nRUN git push\n' > "${PERSONAL}/built/Dockerfile"
+    printf 'FROM x\nRUN echo hi\n' > "${PERSONAL}/clean/Dockerfile"
+    bash_in "${PERSONAL}" "COMPOSE_FILE=other.yaml docker compose up"
+    denied "git hooks do not reach" || { echo "not refused: COMPOSE_FILE"; return 1; }
+    local folder
+    for folder in held listed built; do
+        bash_in "${PERSONAL}/${folder}" "docker compose up"
+        denied "git hooks do not reach" || { echo "not refused: ${folder}"; return 1; }
+    done
+    bash_in "${PERSONAL}/built" "docker compose build"
+    denied "git hooks do not reach" || { echo "not refused: compose build"; return 1; }
+    bash_in "${PERSONAL}/clean" "docker compose build"
+    passed || { echo "refused: ${output}"; return 1; }
+}
+
+@test "build: what a pipe, or a heredoc, feeds a build of - is read" {
+    printf 'FROM x\nRUN git push\n' > "${PERSONAL}/d.txt"
+    printf 'FROM x\nRUN echo hi\n' > "${PERSONAL}/clean.txt"
+    local command
+    for command in "cat d.txt | docker build -" "printf 'FROM x\\nRUN git push\\n' | docker build -t x -" \
+                   $'docker build - <<EOF\nFROM x\nRUN git push\nEOF' $'docker build -t x - <<\'EOF\'\nFROM x\nRUN git push\nEOF'; do
+        bash_in "${PERSONAL}" "${command}"
+        denied "git hooks do not reach" || { echo "not refused: ${command}"; return 1; }
+    done
+    bash_in "${PERSONAL}" "cat clean.txt | docker build -"
+    passed || { echo "refused: ${output}"; return 1; }
+}
+
+# readings <makefile> — how many recipes are read, as lines of their own, while the guard judges `make -f <makefile>`.
+readings() {
+    python3 - "${GUARD_ROOT}/agent-hooks/claude-code" "${PERSONAL}" "$1" <<'PY'
+import importlib.util, sys
+
+hooks, folder, makefile = sys.argv[1:]
+sys.path.insert(0, hooks)
+spec = importlib.util.spec_from_file_location("area_guard", hooks + "/area-guard.py")
+guard = importlib.util.module_from_spec(spec)
+sys.modules["area_guard"] = guard
+spec.loader.exec_module(guard)
+read, bypass = [], guard.bypass
+
+
+def counted(*words, **more):
+    read.append(1)
+    return bypass(*words, **more)
+
+
+guard.bypass = counted
+line = f"make -f {makefile} t1"
+refused = guard.made_or_contained_send(line, folder, [], 0, (line, folder), ())
+print(len(read), "refused" if refused else "passed")
+PY
+}
+
+@test "make: a recipe that calls its own makefile many times over is read once, and a send in it still stops" {
+    local at
+    for at in $(seq 1 16); do printf 't%s:\n\t$(MAKE) t%s\n' "${at}" "$((at % 16 + 1))"; done > "${PERSONAL}/self.mk"
+    run readings self.mk
+    [ "${status}" -eq 0 ] && [[ "${output}" =~ ^[1-4]\ passed$ ]] || { echo "read: ${output}"; return 1; }
+    mkdir -p "${PERSONAL}/sub"
+    printf 'push:\n\tgit push origin main\n' > "${PERSONAL}/sub/Makefile"
+    printf 'go:\n\t$(MAKE) -C sub push\n' >> "${PERSONAL}/self.mk"
+    bash_in "${PERSONAL}" "GUARD_X=1 make -f self.mk go"
+    denied "sends with" || { echo "not refused: ${output}"; return 1; }
+}

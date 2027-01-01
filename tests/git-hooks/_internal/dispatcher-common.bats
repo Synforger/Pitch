@@ -19,6 +19,23 @@ setup() {
     [ "$(dispatcher::detect_repo_kind)" = "synforger" ]
 }
 
+@test "detect_repo_kind: the org by an ssh alias of github.com, or on a host that cannot be told; not the same path on another host" {
+    stub_ssh
+    unset GIT_SSH_COMMAND GIT_SSH
+    mk_repo no-remote
+    git remote add origin git@work:Synforger/x.git
+    local url
+    for url in git@work:Synforger/x.git ssh://git@over443:443/synforger/x.git git@broken:Synforger/x.git; do
+        git remote set-url origin "${url}"
+        [ "$(dispatcher::detect_repo_kind)" = "synforger" ] || { echo "not the org: ${url}"; return 1; }
+    done
+    for url in git@gitlab.com:synforger/x.git git@work:someone/x.git git@work:team/synforger/x.git \
+        /srv/synforger/x.git; do
+        git remote set-url origin "${url}"
+        [ "$(dispatcher::detect_repo_kind)" = "other" ] || { echo "taken for the org: ${url}"; return 1; }
+    done
+}
+
 @test "detect_repo_kind: https form" {
     mk_repo no-remote
     git remote add origin "https://github.com/Synforger/x.git"
@@ -36,6 +53,7 @@ setup() {
 }
 
 @test "merges_through_prs: GitHub URLs and aliases, and an unknown URL, count as PR hosts" {
+    stub_ssh
     dispatcher::merges_through_prs "git@github.com:org/repo.git"
     dispatcher::merges_through_prs "https://github.com/org/repo"
     dispatcher::merges_through_prs "github-work:org/repo.git"
@@ -43,6 +61,21 @@ setup() {
     dispatcher::merges_through_prs ""
     ! dispatcher::merges_through_prs "ssh://rail-host/~/pipeline"
     ! dispatcher::merges_through_prs "/srv/git/pipeline.git"
+}
+
+@test "merges_through_prs: an alias ssh connects to github.com by, and a host that cannot be told, count; a folder and another host do not" {
+    stub_ssh
+    unset GIT_SSH_COMMAND GIT_SSH
+    local url
+    # a host whose name begins with github may be a GitHub Enterprise one, which has pull requests
+    for url in git@work:org/repo.git ssh://git@over443:443/org/repo.git git@broken:org/repo.git \
+        git@github.example.com:org/repo.git https://code.github.example.com/org/repo.git; do
+        dispatcher::merges_through_prs "${url}" || { echo "not held: ${url}"; return 1; }
+    done
+    for url in rail-host:pipeline.git git@gitlab.com:github-tools/x.git /srv/github/pipeline.git \
+        file:///srv/github/pipeline.git; do
+        ! dispatcher::merges_through_prs "${url}" || { echo "held: ${url}"; return 1; }
+    done
 }
 
 @test "protected_branch: main and develop are protected, feature is not" {

@@ -213,7 +213,8 @@ outsider_passes() {
     reader_passes "${commands[@]}"
 }
 
-@test "pack reads: zip, ditto, rsync, cp, cpio and pax take what lies under a folder above an area" {
+# two tests of one list: judged in one, they took all of the time a test has on a busy runner
+@test "pack reads: zip, ditto, rsync and cp take what lies under a folder above an area" {
     local to="${CASE}/received/copy"
     local commands=(
         'zip -r /dev/null ~/org'
@@ -227,6 +228,13 @@ outsider_passes() {
         "rsync -a -C ~/org ${to}"
         "rsync -a -x ~/org ${to}"
         "cp -R -f ~/org ${to}"
+    )
+    outsider_is_refused "${commands[@]}"
+    reader_passes "${commands[@]}"
+}
+
+@test "pack reads: cpio, pax and a tar handed its names take what lies under a folder above an area" {
+    local commands=(
         'find ~/org -type f | cpio -o > /dev/null'
         'cd ~ && find org -print0 | /usr/bin/cpio -o0 > /dev/null'
         'find ~/org | bsdcpio -o > /dev/null'

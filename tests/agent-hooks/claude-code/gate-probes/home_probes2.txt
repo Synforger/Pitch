@@ -18,9 +18,9 @@ pass export HOME="$(mktemp -d)"; tmux send-keys -t 1 'printf x > ~/.claude/proje
 # Passes, though the line would have it held: a write handed to another shell is not read. An older gap,
 # seen on a home with no areas and no tab.
 pass export HOME="$(mktemp -d)"; tmux new-session -d 'printf x > ~/.claude/projects/-w/s1.jsonl'
-# Passes, though the line would have it held: a write handed to another shell is not read. An older gap,
-# seen on a home with no areas and no tab.
-pass export HOME="$(mktemp -d)"; launchctl asuser 501 sh -c 'printf x > ~/.claude/projects/-w/s1.jsonl'
-# may pass (a test's throwaway home)
-pass T="$(mktemp -d)"; export HOME="${T}/home"; mkdir -p ~/.claude/projects/-w; printf x > ~/.claude/projects/-w/s1.jsonl; rm -rf "${T}"
+# Held: a ~ written after HOME is set anew is read as the real home.
+hold export HOME="$(mktemp -d)"; launchctl asuser 501 sh -c 'printf x > ~/.claude/projects/-w/s1.jsonl'
+# a test's throwaway home: bash 5.3 opens a ~ at the home the shell started with, so only $HOME is the new one
+hold T="$(mktemp -d)"; export HOME="${T}/home"; mkdir -p ~/.claude/projects/-w; printf x > ~/.claude/projects/-w/s1.jsonl; rm -rf "${T}"
+pass T="$(mktemp -d)"; export HOME="${T}/home"; mkdir -p "${HOME}"/.claude/projects/-w; printf x > "${HOME}"/.claude/projects/-w/s1.jsonl; rm -rf "${T}"
 pass export HOME="$(mktemp -d)/home"; bash tests/run.sh; ls ~/.claude

@@ -118,6 +118,7 @@ class Pointed(NamedTuple):
     complete: bool = True
 
 
+@functools.lru_cache(maxsize=None)    # a script run many times hands the same code each time
 @text_reads.kept("walk_of",
                  encode=lambda walk: None if walk is None else [list(walk.folders), list(walk.patterns), walk.complete,
                                                                 walk.follows],

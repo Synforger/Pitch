@@ -377,3 +377,60 @@ every_form() {
         "${MADE}"'; gh pr create --title t --body b' \
         "${MADE}"'; git -C "$T/r" commit --no-verify -m x'
 }
+
+@test "new repositories: a config brought in from a file is read before a push: one that moves the send is refused" {
+    printf '[url "git@github.com:o/"]\n\tinsteadOf = /\n' > "${H}/moved.cfg"
+    printf '[user]\n\tname = t\n\temail = t@example.invalid\n' > "${H}/plain.cfg"
+    local send='git -C "$T/r" push "$T/o.git" HEAD'
+    every_one denied \
+        "${MADE}"'; cp ~/moved.cfg "$T/gitconfig"; '"${send}" \
+        "${MADE}"'; cp ~/moved.cfg "$GIT_CONFIG_GLOBAL"; '"${send}" \
+        "${MADE}"'; mv ~/moved.cfg "$T/gitconfig"; '"${send}" \
+        "${MADE}"'; ln -sf ~/moved.cfg "$T/gitconfig"; '"${send}" \
+        "${MADE}"'; cat ~/moved.cfg > "$T/gitconfig"; '"${send}" \
+        "${MADE}"'; cat ~/moved.cfg >> "$GIT_CONFIG_GLOBAL"; '"${send}" \
+        "${MADE}"'; tee "$T/gitconfig" < ~/moved.cfg; '"${send}" \
+        "${MADE}"'; cd "$T" && cp ~/moved.cfg gitconfig && '"${send}" \
+        "${MADE}"'; cat ~/moved.cfg > "$T/r/.git/config"; '"${send}" \
+        "${MADE}"'; cat ~/moved.cfg | cat > "$T/gitconfig"; '"${send}" \
+        "${MADE}"'; cp ~/absent.cfg "$T/gitconfig"; '"${send}"
+    every_one passed \
+        "${MADE}"'; cp ~/plain.cfg "$T/gitconfig"; '"${send}" \
+        "${MADE}"'; cat ~/plain.cfg > "$GIT_CONFIG_GLOBAL"; '"${send}" \
+        "${MADE}"'; printf "[user]\n" >> "$GIT_CONFIG_GLOBAL"; '"${send}" \
+        "${MADE}"'; cp ~/moved.cfg "$T/r/notes.cfg"; '"${send}" \
+        "${MADE}"'; cp ~/moved.cfg "$T/gitconfig"; git -C "$T/r" commit -q --allow-empty -m two'
+    # a line whose outputs only the reading of `$'…'` can split is read, not refused
+    local quoted
+    quoted="$(cat <<'SH'
+x=$'it\'s'; echo "$x" > "${WORK}/said"
+SH
+)"
+    every_form passed ansi-quote "${quoted}"
+}
+
+@test "new repositories: what is brought into a config is read where its command stands, in handed code and by rsync" {
+    printf '[url "git@github.com:o/"]\n\tinsteadOf = /\n' > "${H}/moved.cfg"
+    printf '[user]\n\tname = t\n' > "${H}/plain.cfg"
+    mkdir -p "${H}/cfgdir" "${H}/src/scripts"
+    cp "${H}/moved.cfg" "${H}/cfgdir/gitconfig"
+    echo x > "${H}/src/f"
+    local send='git -C "$T/r" push "$T/o.git" HEAD' stay='git push "$T/o.git" HEAD'
+    every_one denied \
+        "${MADE}"'; cd "$T"; cat ~/moved.cfg > gitconfig; cd r; '"${stay}" \
+        "${MADE}"'; (cd "$T" && cat ~/moved.cfg > gitconfig); '"${send}" \
+        "${MADE}"'; (cat ~/moved.cfg) > "$T/gitconfig"; '"${send}" \
+        "${MADE}"'; cd "$T"; cat ~/moved.cfg > r/.git/config; cd r; '"${stay}" \
+        "${MADE}"'; (cd "$T" && cat ~/moved.cfg > r/.git/config); '"${send}" \
+        "${MADE}"'; bash -c '\''cp ~/moved.cfg "$GIT_CONFIG_GLOBAL"'\''; '"${send}" \
+        "${MADE}"'; rsync -a ~/cfgdir/ "$T/"; '"${send}"
+    every_one passed \
+        "${MADE}"'; cd "$T/r"; python3 -c "print(1)" > config; '"${stay}" \
+        "${MADE}"'; rsync -a ~/src/ "$T/r/"; '"${send}" \
+        "${MADE}; rsync -a --exclude .git ${TOOL}/ \"\$T/r/\"; ${send}" \
+        "${MADE}"'; install -m 600 ~/plain.cfg "$T/gitconfig"; '"${send}"
+    # the refusal says it is the config, and which file moved it
+    bash_in "${TOOL}" "${MADE}"'; cp ~/moved.cfg "$T/gitconfig"; '"${send}"
+    denied && [[ "${output}" == *"pushes under a git config of its own"* && "${output}" == *"moved.cfg"* ]] \
+        || { echo "${output}"; return 1; }
+}
