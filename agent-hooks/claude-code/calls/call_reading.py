@@ -87,10 +87,11 @@ class CallReading:
     @functools.cached_property
     def imported(self) -> tuple[Source, ...]:
         """The files of `imports`, as code the call runs. A module an agent keeps among its tools, as that agent
-        committed it, is left out: it holds the paths of the guard's own programs it calls."""
+        committed it, is left out: it holds the paths of the guard's own programs it calls. One of the template's
+        tools is read."""
         return tuple(Source("python3", code, (), path, False, self._call.environment)
                      for path, code in self.imports.files
-                     if not agent_tooling.is_committed_script(path, code, guard_places.agents_folder()))
+                     if not agent_tooling.is_committed_by_agent(path, code, guard_places.agents_folder()))
 
     @functools.cached_property
     def startup(self) -> tuple[Source, ...]:
@@ -135,7 +136,7 @@ class CallReading:
 def _placed(source: Source, *, named: bool) -> tuple[Source, bool] | None:
     """(a shell script with its own place and words written out, whether that reading says all the script as it
     stands does: arguments.with_own_place), where it reads otherwise; None where it does not. A script of an agent's
-    tools as that agent committed it, and one of the guard's own as its deployment placed it (is_deployed), are read
+    tools, or of the template's, as its repository committed it, and one of the guard's own as its deployment placed it (is_deployed), are read
     as they are alone."""
     if language_of(source.program) != "shell" or source.file is None:
         return None
