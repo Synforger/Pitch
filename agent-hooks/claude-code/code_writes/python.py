@@ -2009,9 +2009,9 @@ class _Reader:
         return None
 
     def _all_strings(self, node: ast.AST, seen: set[int], strings: list[str]) -> None:
-        """Every string constant `node` holds, and those of the values its names were given where a
-        value is written out of strings (BUILT_OF): a name given a call, a name or anything else is not
-        followed, so a large module's other constants under the same name stay out."""
+        """Every string constant `node` holds, and those written out in the values its names were given
+        (_written_out): a name given a call or a name is not followed, so a large module's other constants
+        under the same name stay out."""
         if id(node) in seen:
             return
         seen.add(id(node))
@@ -2020,8 +2020,8 @@ class _Reader:
                 strings.append(inner.value)
             elif isinstance(inner, ast.Name):
                 for value in self._values.get(inner.id, []):
-                    if all(isinstance(part, BUILT_OF) for part in ast.walk(value)):
-                        self._all_strings(value, seen, strings)
+                    for part in _written_out(value):
+                        self._all_strings(part, seen, strings)
 
     def commands_run(self) -> list[str]:
         lines: list[str] = []
@@ -2873,6 +2873,21 @@ def _reaches_in(name: str) -> bool:
 def _spelled_list(node: ast.AST | None) -> bool:
     """Whether `node` is a list or tuple written out, with no `*` in it."""
     return isinstance(node, (ast.List, ast.Tuple)) and not any(isinstance(each, ast.Starred) for each in node.elts)
+
+
+def _written_out(value: ast.AST) -> Iterator[ast.AST]:
+    """What of a value is written out: all of one made of BUILT_OF; of a list, a tuple, a sum or an f-string that
+    holds more than that, each part that is, with what a `*` spreads or a sum adds by name."""
+    if all(isinstance(part, BUILT_OF) for part in ast.walk(value)):
+        yield value
+    elif isinstance(value, ast.Starred):
+        yield value.value
+    elif isinstance(value, (ast.List, ast.Tuple, ast.JoinedStr)):
+        for part in value.values if isinstance(value, ast.JoinedStr) else value.elts:
+            yield from _written_out(part)
+    elif isinstance(value, ast.BinOp) and isinstance(value.op, ast.Add):
+        for side in (value.left, value.right):
+            yield from [side] if isinstance(side, ast.Name) else _written_out(side)
 
 
 def _part_of_module_value(name: str) -> bool:

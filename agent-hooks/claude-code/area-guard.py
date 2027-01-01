@@ -9312,7 +9312,12 @@ def bypass(command: str, cwd: str, areas, depth: int = 0,
             return reason
     for program, code, here in handed_code(command, cwd) if depth < NESTED else []:
         if calls.language_of(program) == "python":
-            for line in code_writes.python.commands_run(code):
+            import code_git   # only a command that hands Python its code
+            # both readings: commands_run gives up on a `*name` and on a name given more than once (a helper
+            # called twice), which the reading of what code sends follows
+            ran = [*code_writes.python.commands_run(code),
+                   *(code_git.command_line(run, here) for run in code_git.python_runs(code, None))]
+            for line in dict.fromkeys(ran):
                 if reason := bypass(line, here, areas, depth + 1, outermost, given, swapped):
                     return reason._replace(reason=f"{reason.reason}, in a command the Python code runs")
             if found := code_writes.python.git_skip(code):
