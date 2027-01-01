@@ -6962,25 +6962,79 @@ def unread_python_refusal(command: str, cwd: str) -> str | None:
 
 
 def public_ref_refusal(command: str, cwd: str) -> str | None:
-    """Why a command's git moves by hand a ref the table of public text is read at, or None: a git that writes
-    `refs/remotes/origin/*` (clone_git.public_ref_change) in a folder the table is read from (background.txt,
-    corpus-scan.py public_roots) or in a worktree of a repository there. A fetch of the URL the repository
-    there has for origin is a fetch of origin. The folders are read only for such a git."""
-    roots: tuple[Path, ...] | None = None
+    """Why a command moves by hand what the table of public text is read at, or None: in a folder the table is read
+    from (background.txt, corpus-scan.py public_roots) or a worktree of a repository there, a git that writes
+    `refs/remotes/origin/*` or points origin at a folder of this machine (clone_git.public_ref_change), a push into
+    its remote-tracking refs, and a write to a file that holds refs. A fetch of the URL the repository there has for
+    origin is a fetch of origin. The folders are read only for such a command."""
+    roots = functools.cache(lambda: tuple(map(real, corpus_module().public_roots(guard_places.setting("background.txt")))))
+
+    def read_from(folder: Path) -> bool:
+        return any(root == folder or root in folder.parents for root in roots()) \
+            or bool(clone_of_worktree(folder, roots()))
+
     for places, sub, rest, settings in send_places(command, cwd)[4]:
-        if not clone_git.public_ref_change(sub, rest):
+        if sub == "push" and any(map(read_from, pushed_into_tracking(places, rest))):
+            return "git push into the remote-tracking refs of a repository the table of public text is read from"
+        if not clone_git.public_ref_change(sub, rest, settings=settings):
             continue
-        if roots is None:
-            roots = tuple(map(real, corpus_module().public_roots(guard_places.setting("background.txt"))))
         for folder in map(real, places):
-            if not (any(root == folder or root in folder.parents for root in roots)
-                    or clone_of_worktree(folder, roots)):
+            if not read_from(folder):
                 continue
             origin = git_config(folder, "--get", "remote.origin.url")
             if what := clone_git.public_ref_change(sub, rest, origin=origin, settings=settings,
                                                    ssh_hostname=ssh_hostname):
                 return f"git {sub} in a repository the table of public text is read from (it changes {what})"
+    if ".git" in command:
+        for target in write_targets(command, cwd):
+            if (repo := holder_of_refs(target)) is not None and read_from(repo):
+                return f"a write to {target.name} in a repository the table of public text is read from"
     return None
+
+
+def public_ref_file_refusal(args: dict, cwd: str) -> str | None:
+    """Why an Edit or a Write of a file that holds refs may not go there, or None (public_ref_refusal)."""
+    target = real(args.get("file_path") or args.get("notebook_path") or "", cwd)
+    if (repo := holder_of_refs(target)) is None:
+        return None
+    roots = map(real, corpus_module().public_roots(guard_places.setting("background.txt")))
+    if not any(root == repo or root in repo.parents for root in roots):
+        return None
+    return f"{target.name} in a repository the table of public text is read from"
+
+
+def holder_of_refs(target: Path) -> Path | None:
+    """The repository whose `.git/packed-refs` or `.git/refs/remotes/...` the path is, or None."""
+    for folder in target.parents:
+        if folder.name.casefold() == ".git":
+            below = [part.casefold() for part in target.relative_to(folder).parts]
+            return folder.parent if below == ["packed-refs"] or below[:2] == ["refs", "remotes"] else None
+    return None
+
+
+def pushed_into_tracking(places: Sequence, rest: Sequence[str]) -> list[Path]:
+    """The folders of this machine whose remote-tracking refs a `git push` of these words may write: it mirrors, or a
+    refspec's destination (its own name where no `:` gives one) is or may match `refs/remotes/...`, and the repository
+    it names, read as git reads the words and the remotes, is a folder."""
+    words = [str(word) for word in rest]
+    kinds = list(push_options.words_of(words))
+    written = [spec.removeprefix("+").partition(":") for kind, spec in kinds if kind == "refspec"]
+    if ("option", "--mirror") not in kinds and not any(into_tracking(right if colon else left)
+                                                       for left, colon, right in written):
+        return []
+    here = real(places[0])
+    folders = []
+    for url in push_urls(here, push_options.remote(words)):
+        address = url.removeprefix("file://")
+        if address and "://" not in address and not re.match(r"^(?:[\w.-]+@)?[\w.-]{2,}:", address):
+            folders.append(real(address, str(here)))
+    return folders
+
+
+def into_tracking(name: str) -> bool:
+    """Whether the destination of a refspec is a remote-tracking ref, or a pattern that may match one."""
+    head, star, _ = name.partition("*")
+    return name.startswith(("refs/remotes/", "remotes/")) or bool(star) and "refs/remotes/".startswith(head)
 
 
 def clone_push_destination(target: Path, arguments: list[str]) -> Path | None:
@@ -7896,14 +7950,24 @@ def rewritten_pushes(command: str, git_calls: list) -> tuple[list, list, list]:
             continue
         moving = [word for setting in settings if PUSH_MOVING_KEYS.fullmatch(setting.partition("=")[0])
                   for word in ("-c", setting)]
-        written = [word for key, value in mine for word in ("-c", f"{key}={value}")]
-        for url in push_urls(repo, named, [*moving, *written]):
+        written = [word for key, value in mine if (key, value) != rewritten_remotes.TAKEN
+                   for word in ("-c", f"{key}={value}")]
+        urls = push_urls(repo, named, [*moving, *written])
+        if rewritten_remotes.TAKEN in mine:
+            urls = list(dict.fromkeys([*urls, *remote_addresses(repo)]))
+        for url in urls:
             sends.append((repo, ["--dest", url]))
             if form := push_options.forces(words):
                 forced.append((repo, url, form, push_options.forced_branches(words)))
             if deleted := push_options.deletes(words):
                 forced.append((repo, url, *deleted))
     return sends, untold, forced
+
+
+def remote_addresses(repo: Path) -> list[str]:
+    """Every address a remote of the repository holds, for a fetch or for a push."""
+    held = git_config(repo, "--get-regexp", r"^remote\..*url$") or ""
+    return [address for _, _, address in (line.partition(" ") for line in held.splitlines()) if address]
 
 
 def same_repository(one: Path, other: Path) -> bool:
@@ -11501,6 +11565,9 @@ def main() -> int:
         return 0
     if tool == "Bash" and (why := unread_python_refusal(args.get("command", ""), cwd)):
         deny(f"area-guard: {why}")
+        return 0
+    if tool in WRITES and (why := public_ref_file_refusal(args, cwd)):
+        deny(f"area-guard: an agent does not write {why}: what a ref holds counts as public text")
         return 0
     if tool == "Bash" and (why := public_ref_refusal(args.get("command", ""), cwd)):
         deny(f"area-guard: an agent does not run {why}: what that ref holds counts as public text, so it is "

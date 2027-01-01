@@ -1278,6 +1278,68 @@ published() {
     done
 }
 
+@test "guard clone: origin of a repository the table is read from is not pointed at a folder of this machine" {
+    published
+    git -C "${SRC}" remote add origin git@github.com:me/tool.git
+    local c
+    for c in "git -C ${SRC} remote set-url origin ./x" "git -C ${SRC} config remote.origin.url /tmp/x" \
+             "git -C ${SRC} -c remote.origin.url=../x fetch origin" "git -C ${SRC} remote rename other origin"; do
+        bash_in "${H}" "${c}"
+        { denied && [[ "${output}" == *"table of public text is read from"* ]]; } \
+            || { echo "not refused: ${c}: ${output}"; return 1; }
+    done
+    for c in "git -C ${SRC} remote set-url origin git@github.com:me/new.git" "git -C ${SRC} remote add near ../x" \
+             "git -C ${SRC} config --get remote.origin.url" "git -C ${SRC} remote rename origin old" \
+             "git -C ${OTHER} remote set-url origin ./x"; do
+        bash_in "${H}" "${c}"
+        passed || { echo "refused: ${c}: ${output}"; return 1; }
+    done
+}
+
+@test "guard clone: a ref of a repository the table is read from is not pushed into or written as a file" {
+    published
+    local c g="${SRC}/.git"
+    git init -q "${H}/near"
+    for c in "git -C ${H}/near push ${SRC} HEAD:refs/remotes/origin/main" \
+             "cd ${SRC} && git push . HEAD:remotes/origin/main" \
+             "echo 0000 > ${g}/refs/remotes/origin/main" \
+             "echo x >> ${g}/packed-refs" \
+             "cd ${SRC} && cp a.txt .git/refs/remotes/origin/main"; do
+        bash_in "${H}" "${c}"
+        { denied && [[ "${output}" == *"table of public text is read from"* ]]; } \
+            || { echo "not refused: ${c}: ${output}"; return 1; }
+    done
+    agent Write file_path "${g}/packed-refs"
+    denied || { echo "not refused: Write packed-refs: ${output}"; return 1; }
+    for c in "git -C ${H}/near push ${SRC} HEAD:refs/heads/topic" "cat ${g}/packed-refs" \
+             "echo x > ${SRC}/notes.txt" "git -C ${SRC} push . HEAD:refs/heads/copy"; do
+        bash_in "${H}" "${c}"
+        passed || { echo "refused: ${c}: ${output}"; return 1; }
+    done
+}
+
+@test "guard clone: a push that reaches a remote-tracking ref of the table by a name, a mirror or a pattern is refused" {
+    published
+    git init -q "${H}/near"
+    local c
+    for c in "git -C ${H}/near push ${SRC} refs/remotes/origin/main" \
+             "git -C ${H}/near push --mirror ${SRC}" \
+             "git -C ${H}/near push ${SRC} 'refs/*:refs/*'" \
+             "git -C ${H}/near push ${SRC} 'refs/*'" \
+             "git -C ${H}/near push -o x ${SRC} HEAD:refs/remotes/origin/main" \
+             "git -C ${H}/near push --receive-pack x ${SRC} HEAD:refs/remotes/origin/main" \
+             "git -C ${H}/near push --repo=${SRC} --mirror"; do
+        bash_in "${H}" "${c}"
+        { denied && [[ "${output}" == *"table of public text is read from"* ]]; } \
+            || { echo "not refused: ${c}: ${output}"; return 1; }
+    done
+    for c in "git -C ${H}/near push ${SRC} HEAD:refs/heads/topic" "git -C ${H}/near push ${SRC} 'refs/heads/*'" \
+             "git -C ${H}/near push ${OTHER} HEAD:refs/remotes/origin/main" "git -C ${H}/near push --mirror ${OTHER}"; do
+        bash_in "${H}" "${c}"
+        passed || [[ "${output}" != *"table of public text is read from"* ]] || { echo "refused: ${c}: ${output}"; return 1; }
+    done
+}
+
 @test "guard clone: a fetch of origin, a branch of one's own, and a repository the table is not read from pass" {
     published
     local c

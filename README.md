@@ -1746,7 +1746,8 @@ step earlier, before each tool call, from the same `areas.txt`:
   without the line or its scripts naming the file. A push after the same line changed where it goes (`git remote add`
   or `set-url`, `git config remote.*.url`, `pushurl`, `pushDefault`, `branch.*.remote`) is judged there as well as
   where it went before (`rewritten_remotes.py`); an address the line does not spell is refused as one only known as it
-  runs, and taking an address away (`--unset`, `set-url --delete`, `remote remove`) is not followed. A commit, push or
+  runs. After the line takes an address away or renames a remote (`--unset`, `set-url --delete`, `remote remove`,
+  `remote rename`), a later push is judged at every address the repository held. A commit, push or
   `gh` call given a git dir (`GIT_DIR`, `--git-dir`, `GIT_COMMON_DIR`), as its own word, set earlier on the line,
   exported, or handed to a `-c` string or a script, is judged in that repository as well as in the folder the words
   lead to; one told a work tree alone is judged in the repository found from where it runs as well. An exported one
@@ -2245,8 +2246,11 @@ step earlier, before each tool call, from the same `areas.txt`:
   table is read from (`background.txt`: under a `published` folder or inside a listed one, or a worktree of
   one), a git that writes `refs/remotes/origin/*` by hand is refused: `update-ref`, a `symbolic-ref` that
   writes, a fetch or pull from anywhere but `origin` whose refspec writes one (a path, `.`, a `file://` URL,
-  another remote), and a fetch with `--refmap` or `--upload-pack`. A commit never pushed would otherwise count
-  as published, and the words of an area in it would be cleared. A fetch or pull of origin, and every other
+  another remote), a fetch with `--refmap` or `--upload-pack`, pointing origin at a folder of this machine
+  (`remote set-url`, `remote.origin.url`, `-c`), renaming another remote to `origin`, a push into the
+  repository's remote-tracking refs, and a write to the git folder's packed or remote-tracking ref files. A commit never
+  pushed would otherwise count as published, and the words of an area in it would be cleared. `git replace` needs
+  no stop: the table reads objects as they are. A fetch or pull of origin, and every other
   ref, pass. So does one of the URL the repository has for origin, however it is spelled (`https://`, `ssh://`,
   `git@host:`, a host name of ssh's settings, read with `ssh -G`), with no `-c` but an empty `credential.helper`.
 - **A transcript holds what its session read.** Every session's transcript sits under the
