@@ -115,11 +115,18 @@ def invocation(words: Sequence[str]) -> Invocation | None:
 def startup_variables(command: str) -> dict[str, list[str]]:
     """The values the command line sets each variable of Python's startup to, in any of its commands
     (shell_assignments: a word the shell takes as an assignment, and no other)."""
+    return {name: list(values) for name, values in _startup_variables(command)}
+
+
+@functools.lru_cache(maxsize=None)
+def _startup_variables(command: str) -> tuple[tuple[str, tuple[str, ...]], ...]:
+    """startup_variables, worked out once a call of the hook for each line: it is asked for every code read that
+    imports, and the line is cut into its commands each time."""
     given: dict[str, list[str]] = {}
     for step in steps(command):
         if step.kind == "set" and (found := STARTUP_ASSIGNMENT.fullmatch(step.word)):
             given.setdefault(found[1], []).append(found[2])
-    return given
+    return tuple((name, tuple(values)) for name, values in given.items())
 
 
 def filled_where_called(word: str, command: str) -> bool:
