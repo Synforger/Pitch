@@ -519,3 +519,14 @@ marks_case() {
         passed || { echo "refused: ${c}: ${output}"; return 1; }
     done
 }
+
+@test "area-guard: a program that puts HOME back is seen behind an assignment and builtin or command" {
+    local h='export HOME="$(mktemp -d)"; ' w='printf x > "$HOME/.claude/projects/-w/s1.jsonl"' c wrong=()
+    for c in "${h}A=1 builtin source ./r.sh; ${w}" "${h}A=1 command eval \"\$r\"; ${w}" \
+             "${h}A=1 B=2 builtin . ./r.sh; ${w}" "${h}command A=1 builtin source ./r.sh; ${w}" \
+             "${h}A=1 builtin source ./r.sh; printf x > ~/.claude/projects/-w/s1.jsonl"; do
+        bash_in "${H}" "${c}"
+        denied || wrong+=("${c}")
+    done
+    [ "${#wrong[@]}" -eq 0 ] || { printf 'passed: %s\n' "${wrong[@]}"; return 1; }
+}
