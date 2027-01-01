@@ -490,7 +490,9 @@ from_public() {
         "$(from_public "cd ${none}; ${land}")" \
         "$(from_public "cd ${none}; git push")" \
         "$(from_public "cd ${none} && true; ${land}")" \
-        "$(from_public "cd ${none} || true; ${land}")"
+        "$(from_public "cd ${none} || true; ${land}")" \
+        "$(from_public "mkdir -p ~${OWN#"${H}"}/made; cd ~${OWN#"${H}"}/nowhere; ${land}")" \
+        "$(from_public "mkdir -p ${OWN}/made && cd ${none}; ${land}")"
 }
 
 @test "code-sends: a push behind a \`cd\` to a variable the line may set anew is judged where the shell stays too" {
@@ -503,14 +505,16 @@ from_public() {
 }
 
 @test "code-sends: a push behind a \`cd\` that surely moves, or that ends the line where it fails, goes on" {
-    local land="bash ${OUT}/land.sh" none="${OWN}/nowhere"
+    local land="bash ${OUT}/land.sh" none="${OWN}/nowhere" own="~${OWN#"${H}"}"
     each passed "" \
         "$(from_public "cd ${OWN}; ${land}")" \
         "$(from_public "W=${OWN}; cd \$W; ${land}")" \
         "$(from_public "cd ${none} && ${land}")" \
         "$(from_public "cd ${none} || exit 1; ${land}")" \
         "$(from_public "set -e; cd ${none}; ${land}")" \
-        "$(from_public "mkdir -p ${OWN}/made; cd ${OWN}/made; ${land}")"
+        "$(from_public "mkdir -p ${OWN}/made; cd ${OWN}/made; ${land}")" \
+        "$(from_public "mkdir -p ${own}/made; cd ${own}/made; ${land}")" \
+        "$(from_public "W=${own}/made; git init -q \"\$W\"; cd \"\$W\"; ${land}")"
 }
 
 @test "code-sends: a \`cd\` to a folder that is there whatever runs before it moves the shell" {
