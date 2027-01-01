@@ -442,6 +442,17 @@ class _CutOff(Exception):
         self.left = left
 
 
+def _marks_place() -> tuple[Path, tuple[int, int] | None]:
+    """The folder the guard keeps its marks in now, and which one it is on the disk (None when it is not there). No
+    session writes in it, and it holds tens of thousands of files that grow with every call, so no walk goes into it."""
+    kept = resolved(guard_places.marks_folder())
+    try:
+        stat = os.stat(kept)
+    except OSError:
+        return kept, None
+    return kept, (stat.st_dev, stat.st_ino)
+
+
 def _files_below(folder: Path, *, deep: bool, deadline: float,
                  moved: Callable[[os.stat_result], float | None] = lambda stat: None,
                  first: Sequence[Path] = (), after: float | None = None, since: float = -math.inf,
@@ -452,9 +463,13 @@ def _files_below(folder: Path, *, deep: bool, deadline: float,
     with all below them, then of all the folders still to be read the one something was put in or taken from last.
     With `after`, what was listed after that moment serves (`reused`), and of the files listed with their times only
     those that changed since `since` or came in with a folder are given. With `resumed`, the walk goes on with
-    those folders (`_CutOff.left`) in place of `folder`. The time is asked once `at_least` entries have been read."""
+    those folders (`_CutOff.left`) in place of `folder`. The time is asked once `at_least` entries have been read.
+    Nothing in the guard's marks folder is given or left for later (`_marks_place`)."""
+    kept, own = _marks_place()
     # (NAMED or not, the time it changed, turned round, its path, what `moved` says): the least is read next
     if resumed is None:
+        if holds(kept, folder):
+            return
         try:
             waiting = [(OTHERS, -math.inf, str(folder), moved(folder.stat()))]
         except OSError:
@@ -462,15 +477,18 @@ def _files_below(folder: Path, *, deep: bool, deadline: float,
     else:
         waiting = []
         for path, came in resumed:
+            if Path(path).is_relative_to(kept):   # left by a walk made before this one was kept out
+                continue
             with contextlib.suppress(OSError):
                 stat = os.stat(path, follow_symlinks=False)
                 heapq.heappush(waiting, (OTHERS, -stat.st_mtime, path, came or moved(stat)))
-    ahead, root_moved = set(), waiting[0][3] if resumed is None else None
+    # the folders already waiting or never to: none of them is queued again, nor left for later
+    ahead, root_moved = {str(kept)}, waiting[0][3] if resumed is None else None
     read = 0
     for path in first if deep else ():
         with contextlib.suppress(OSError, ValueError):
             between = [path, *path.parents][:len(path.relative_to(folder).parts)]
-            if between:
+            if between and not holds(kept, path):
                 came = next(filter(None, (moved(at.stat()) for at in between)), None)
                 ahead.add(str(path))
                 heapq.heappush(waiting, (NAMED, -math.inf, str(path), came or root_moved))
@@ -487,7 +505,8 @@ def _files_below(folder: Path, *, deep: bool, deadline: float,
                 if is_dir:
                     if deep and name not in SKIPPED_FOLDERS and path not in ahead:
                         stat = os.stat(path, follow_symlinks=False)
-                        heapq.heappush(waiting, (rank, -stat.st_mtime, path, moved_at or moved(stat)))
+                        if (stat.st_dev, stat.st_ino) != own:
+                            heapq.heappush(waiting, (rank, -stat.st_mtime, path, moved_at or moved(stat)))
                 elif changed_ns is None or moved_at is not None or changed_ns / 1e9 >= since:
                     yield Path(path), moved_at
         except OSError:
@@ -746,6 +765,8 @@ class _Look:
         self.unlisted: list[Path] = []
         # the places the guard named by their own path where no file was
         self.absent: set[str] = set()
+        # no file of the guard's marks is looked at, however it is named (`_marks_place`)
+        self.marks_place = resolved(guard_places.marks_folder())
         # for what is told as removed: the files listed before the call as spelled, those git named deleted then,
         # the folders whose removals are told, and what git names as deleted now
         self.stood: list[str] = []
@@ -1158,6 +1179,8 @@ class _Look:
              handed: bool = False, of_git: bool = False, rest: walk_rests.Rest | None = None) -> None:
         """Take the file into `found` where it changed since this call began, or with `rest` since the earliest of
         the calls whose walks left it."""
+        if path.is_relative_to(self.marks_place):
+            return
         try:
             stat = path.stat()
         except OSError:
