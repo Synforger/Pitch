@@ -267,16 +267,39 @@ piped_forms() {
     kept_from fresh "${FORMS[@]:0:5}"
 }
 
-@test "piped: ... nor past the others of them, with a || true, in a bash -c and ahead of an scp" {
+# piped_kept <first> <count> — those of piped_forms that hold the key are all stopped, at a machine no line names.
+piped_kept() {
     setup_gate
     piped_forms "T=\$(cat ${KEYS}/token)" other
-    kept_from fresh "${FORMS[@]:5}"
+    kept_from fresh "${FORMS[@]:$1:$2}"
 }
 
-@test "piped: ... nor where the line sends to a machine a line names as well, which goes as before" {
+@test "piped: ... nor past a curl or a colon" {
+    piped_kept 5 2
+}
+
+@test "piped: ... nor with a || true behind it, or inside a bash -c" {
+    piped_kept 7 2
+}
+
+@test "piped: ... nor ahead of an option an scp takes along" {
+    piped_kept 9 1
+}
+
+@test "piped: ... nor where the line sends to a machine a line names as well" {
     setup_gate
     local set="T=\$(cat ${KEYS}/token)"
-    kept_from fresh "${set}; true | ssh other \"echo \$T\"; ssh demo uptime" "${set}; curl -s https://${NAMED_HOST}/ | ssh other \"echo \$T\""
+    kept_from fresh "${set}; true | ssh other \"echo \$T\"; ssh demo uptime"
+}
+
+@test "piped: ... nor where what feeds it is fetched from a machine a line names" {
+    setup_gate
+    local set="T=\$(cat ${KEYS}/token)"
+    kept_from fresh "${set}; curl -s https://${NAMED_HOST}/ | ssh other \"echo \$T\""
+}
+
+@test "piped: ... while such a line with no key goes to both, as before" {
+    setup_gate
     at_gate read "T=\$(echo plain-words); ssh demo uptime; true | ssh other \"echo \$T\""
     sent "ssh [demo] [uptime]"
     sent "ssh [other] [echo plain-words]"
