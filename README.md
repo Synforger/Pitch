@@ -1482,7 +1482,12 @@ step earlier, before each tool call, from the same `areas.txt`:
   letter, so that the value in `zip -rP word a.zip` is no archive; the log `-lf` names and the folder `-b` builds
   the archive in are written too, and the command of `-TT` is read as one), the folder `tar -x` and `unzip` open an archive into (`tar -t` reads, and so does `unzip`
   with an option that only lists, tests or prints: `-l`, `-v`, `-t`, `-p`, `-c`, `-z`, `-Z` with its `-Z1` and `-Z2`;
-  a letter in the value of `-d` or `-P` written in the same word is no such option), the file an option names as output: `--output`,
+  a letter in the value of `-d` or `-P` written in the same word is no such option), and so for the other programs the
+  program table gives an `archive` row (`cpio -i`, `-o` and `-p`, `pax -r`, `-w` and `-rw`, `7z`, `unrar`, `unar`, `jar`,
+  `xar`, `aa`, `ar`, `cabextract`, `pkgutil`, `hdiutil`) and each file `gzip`, `xz`, `zstd` and their kin write beside;
+  an archive opened to the names its members hold (`7z -spf`, `tar -P`, `cpio --insecure`) is refused to a session that
+  has read inside an area. Not read: a program the table does not know passes before the run as before, and a
+  destination the line does not spell (`"$(cat dest)"`) is not found by the look after the call either), the file an option names as output: `--output`,
   `--output-file`, `--log-file` and the like for any program, and the short ones of a
   program that means so, `curl -o`, `wget -O`, `sort -o`, a compiler's `-o`; the file a
   download is named after its URL in, the folder the command stands in or `--output-dir` /

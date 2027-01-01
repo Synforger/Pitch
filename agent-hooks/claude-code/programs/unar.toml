@@ -1,0 +1,9 @@
+# unar: opens whatever archive it is handed, into the folder it stands in or the one `-o` names
+names = ["unar"]
+
+[[archive]]
+puts_read_names = true
+default_mode = "unpack"
+whole_words = true
+folder_options = ["-o", "-output-directory"]
+options_with_value = ["-o", "-output-directory", "-e", "-encoding", "-p", "-password"]

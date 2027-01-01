@@ -1,0 +1,11 @@
+# xar: packs and opens xar archives
+names = ["xar"]
+
+[[archive]]
+puts_read_names = true
+write_modes = ["c", "--create"]
+unpack_modes = ["x", "--extract"]
+read_modes = ["t", "--list"]
+file_options = ["-f", "--file"]
+folder_options = ["-C", "--directory"]
+valued_options = ["-s", "-n"]

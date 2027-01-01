@@ -3016,7 +3016,11 @@ def output_options(tool: str, args: list[str]) -> list[str]:
     """The files the options of a command name as where it writes (OUTPUT_OPTIONS): the next word (after
     short flags run together too: `-sSo file`), the value after `=` of a long one, or what is glued to a
     short one (`-ofile`)."""
-    options = OUTPUT_OPTIONS | registry.words_of(tool, "writes", "output_options")
+    options = set(OUTPUT_OPTIONS)
+    for entry in registry.entries(tool, "writes"):
+        # a row of a subcommand (`git archive -o`) counts for the calls of that subcommand alone
+        if "subcommand" not in entry or entry["subcommand"] == git_subcommand([tool, *args]):
+            options.update(entry.get("output_options", ()))
     found: list[str] = []
     for at, word in enumerate(args):
         flag, eq, value = word.partition("=")
@@ -3085,7 +3089,8 @@ class ArchiveUse(NamedTuple):
 
     mode: str | None            # "write" (makes, adds to or changes an archive), "unpack", "read" (lists, tests), or None
     archive: str | None         # the archive a "write" names, None when it goes to the standard output
-    folder: str | None          # the folder an "unpack" puts the files in, None for the one the command stands in
+    folder: str | None          # where an "unpack" or a copy of a tree puts the files, None for where the command stands
+    read: tuple[str, ...] = ()  # the words that name the archive an "unpack" opens, or what a copy takes
 
 
 def archive_words(args: list[str], valued: frozenset[str]) -> list[tuple[str | None, str | None, int]]:
@@ -3178,12 +3183,13 @@ def archive_beside(tool: str, args: list[str]) -> tuple[list[str], list[str]]:
 
 
 def archive_use(tool: str, args: list[str]) -> ArchiveUse:
-    """What a call of an archive program (the table's `archive` rows: tar, zip, unzip) does, told in this one place.
-    tar's mode is a letter or a long option (`write_modes`: `-c`, `-r`, `-u`, `--create`, ...; `unpack_modes`:
-    `-x`; `read_modes`: `-t`), and its archive and folder follow `-f` / `--file` and `-C` / `--directory`. zip has
-    no mode: it writes the archive it names first, but where it only shows its files, or tests an archive it names
-    alone with no option that writes it. unzip opens one into `-d`'s folder unless an option only lists or tests
-    it."""
+    """What a call of a program with an `archive` row does, told in this one place; the row holds every name and
+    form. A row with a `default_mode` is read by its words: a `read_options` one reads, else the option, or with
+    `mode_words` the first operand, that stands in `unpack_modes` or `write_modes`, else the default. The archive a
+    write names is its first or last operand (`archive_operand`), the folder of an unpack follows `folder_options`
+    or is the last operand (`folder_operand_ends`). A row without reads tar's mode letters and long options, and its
+    archive and folder follow `file_options` and `folder_options`; with `copy_modes` it copies a tree into its last
+    operand, still a "write" since what is copied is read, and with `listing_modes` it only lists."""
     def listed(key: str) -> frozenset[str]:
         return registry.words_of(tool, "archive", key)
 
@@ -3199,30 +3205,68 @@ def archive_use(tool: str, args: list[str]) -> ArchiveUse:
         def given(options: frozenset[str]) -> bool:
             return any(a in options or any(option in options for option in options_in(a)) for a in args)
 
-        options, operands = _run_together(args, listed("options_with_value"), listed("two_letter_options"))
+        whole = tool in registry.names_with("archive", whole_words=True)      # no short options run together
+        options, operands = _run_together(args, listed("options_with_value"),
+                                          frozenset(args) if whole else listed("two_letter_options"))
+        words = {name for name, _ in options}
+        if tool in registry.names_with("archive", mode_words=True) and operands:
+            words.add(operands.pop(0))
         harmless = listed("test_options") | listed("test_companions")
         tests = len(operands) <= 1 and given(listed("test_options")) and all(name in harmless for name, _ in options)
-        mode = "read" if given(reads) or tests else default
+        mode = "read" if given(reads) or tests else next(
+            (kind for kind in ("unpack", "write") if words & listed(f"{kind}_modes")), default)
         # one an option names (`zip -O out.zip in.zip`, `-qOout.zip`) is written, and the first operand is then read
         redirects = registry.words_of(tool, "writes", "output_options")
         named = [value for name, value in options if name in redirects and value]
-        archive = next(iter(named[-1:] or operands), None) if mode == "write" and listed("archive_operand") else None
+        picked = slice(-1, None) if "last" in listed("archive_operand") else slice(1)
+        archive = next(iter(named[-1:] or operands[picked]), None) if mode == "write" and listed("archive_operand") else None
         folder = next((args[at + 1] for at, word in enumerate(args[:-1]) if word in folder_options), None)
-        folder = folder or next((word[2:] for word in args if re.fullmatch(r"-[A-Za-z].+", word) and word[:2] in folder_options), None)
-        return ArchiveUse(mode, archive, folder if mode == "unpack" else None)
+        folder = folder or next((word[len(option):].removeprefix("=") for word in args
+                                 for option in folder_options & attached if word.startswith(option) and word != option), None)
+        ends = tuple(listed("folder_operand_ends"))
+        if folder is None and ends and len(operands) > 1 and operands[-1].endswith(ends):
+            folder = operands[-1]
+        opened = tuple(value for name, value in options if name in listed("file_options") and value) or tuple(operands[:1])
+        return ArchiveUse(mode, archive, _opened_into(tool, mode, words, folder), opened if mode == "unpack" else ())
     file_options = listed("file_options")
     mode = archive = folder = None
     words = archive_words(args, file_options | folder_options | listed("valued_options"))
+    given: set[str] = set()
+    operands: list[str] = []
     for key, value, _ in itertools.takewhile(lambda each: each[0] != "--", words):
         if key is None:
+            operands.append(value)
             continue
+        given.add(key)
         name = key if key.startswith("--") else key[1:]
         mode = mode or next((kind for kind in ("write", "unpack", "read") if name in listed(f"{kind}_modes")), None)
         if key in file_options:
             archive = value
         elif key in folder_options:
             folder = value
-    return ArchiveUse(mode, archive if mode == "write" and archive != "-" else None, folder if mode == "unpack" else None)
+
+    def has(form: str) -> bool:      # a long option, or letters that are all given
+        return form in given if form.startswith("--") else all(f"-{letter}" in given for letter in form)
+
+    if any(map(has, listed("listing_modes"))):
+        mode = "read"
+    elif operands and any(map(has, listed("copy_modes"))):
+        return ArchiveUse("write", None, operands[-1], tuple(operands[:-1]))
+    if mode == "write" and archive is None and listed("archive_operand"):
+        archive = next(iter(operands), None)
+    opened = ((archive,) if archive else tuple(operands[:1])) if mode == "unpack" else ()
+    return ArchiveUse(mode, archive if mode == "write" and archive != "-" else None,
+                      _opened_into(tool, mode, given, folder), opened)
+
+
+def _opened_into(tool: str, mode: str | None, given: set[str], folder: str | None) -> str | None:
+    """The `folder` of archive_use for a call that copies no tree: where an unpack puts the files, UNTOLD_FOLDER where
+    its members name their own places (`absolute_options`, `absolute_names`), None for any other mode."""
+    if mode != "unpack":
+        return None
+    untold = given & registry.words_of(tool, "archive", "absolute_options") \
+        or tool in registry.words_of(tool, "archive", "absolute_names")
+    return UNTOLD_FOLDER if untold else folder
 
 
 def _packing_words(tool: str, args: list[str], here: str, line: str) -> Iterator[tuple[str | None, str | None, int, str]]:
@@ -3297,9 +3341,10 @@ def packed_removed(tool: str, args: list[str], here: str, line: str) -> list[tup
 def unread_removal_lists(command: str, cwd: str, depth: int = 0) -> str | None:
     """The first list file (`-T`, `--files-from`) a call of the command line that takes away what it packs names and
     the guard cannot read (removal_lists), as written, or None. The call may take away any file, so it is held. A
-    line that holds no name of a program with an `archive` row, quotes and backslashes taken out (`ta''r`), is not read."""
+    line that holds no name of a program with such a `removes` row, quotes and backslashes taken out (`ta''r`), is
+    not read."""
     spelled = re.sub(r"""[\\'"]""", "", command)
-    if not any(name in spelled for name in registry.names_with("archive")):
+    if not any(name in spelled for name in registry.names_with("removes", operand="packed")):
         return None
     written = spell_home(in_run_order(command))
     line, _ = split_heredocs(written)
@@ -3328,9 +3373,9 @@ def unread_removal_lists(command: str, cwd: str, depth: int = 0) -> str | None:
 
 def unpacks_into(tool: str, args: list[str]) -> str | None:
     """The folder an archive program opens an archive into (`tar -C`, `unzip -d`; the folder the command stands
-    in without), or None when the command does not unpack."""
+    in without) or copies a tree into (`pax -rw`, `cpio -p`), or None when the command does neither."""
     use = archive_use(tool, args)
-    return None if use.mode != "unpack" else use.folder or "."
+    return use.folder or ("." if use.mode == "unpack" else None)
 
 
 def archive_written(tool: str, args: list[str]) -> str | None:
@@ -3830,7 +3875,9 @@ def _names_read(command: str, cwd: str, depth: int, *, deployed_code: bool, dist
                 written.extend((name, here) for name in no_put.made(tool, args, _operands, git_valued()))
             paths = [a for a in args if not a.startswith("-")]
             operands = _operands(args, set())       # what follows `--` is a name too, `-home-tool` included
-            if tool in registry.names_with("writes", operand="all", when_option_prefix=None, when_option_letters=None):
+            if tool in registry.names_with("writes", operand="all", when_option_prefix=None, when_option_letters=None) \
+                    and not _has_option([re.sub(r"\d", "", a) for a in args if a.startswith("-")],
+                                        registry.words_of(tool, "writes", "unless_options")):
                 written.extend((p, here) for p in paths)
             elif tool in registry.names_with("writes", operand="last", remote=None) \
                     and (target_directory(args) is not None or len(paths) >= 2):
@@ -7670,12 +7717,17 @@ NAMES_FILES = re.compile(r"--verbose|-[A-Za-z0-9]*v[A-Za-z0-9]*")
 # A redirection of the standard error (`2>`, `2>&1`, `&>`, `|&`): a program's error names the file it
 # could not read, so the files it is handed may then be written as names.
 ERRORS_REDIRECTED = re.compile(r"(?<![\w$])2>|&>|>&|\|&")
+# What takes up what a command prints (a redirection, a pipe, a substitution, `script`) or the words of the one
+# before (`$_`): a path a program prints or is handed may then be written.
+OUTPUT_TAKEN = re.compile(r">|`|(?<!\|)\|(?!\|)|\$\(|\$\{?_\b|(?<![\w.-])script\s")
 
 
-def put_words(words: list[str], head: list[str], here: str, *, errors_redirected: bool = False) -> list[str]:
+def put_words(words: list[str], head: list[str], here: str, *, errors_redirected: bool = False,
+              output_taken: bool = False) -> list[str]:
     """The words of a command that can be put where it writes. A copy (cp, mv, install, ln) puts the
     last name of each path it is handed, not the folders above it, except the paths a symbolic link is made
-    to (it holds them as typed). A program that writes what a file
+    to (it holds them as typed). A call that opens an archive or copies a tree (`puts_read_names`) puts the last
+    name alone of what it reads, unless the line takes up what it prints (`output_taken`). A program that writes what a file
     holds (`prints` all of a file) puts none of the files it is handed that are there now: what it writes of
     them is not seen, as what any program reads is not -- unless the line redirects the standard error
     (`errors_redirected`), where an error names the file, or a sed script holds an `F` (GNU sed writes
@@ -7688,6 +7740,11 @@ def put_words(words: list[str], head: list[str], here: str, *, errors_redirected
             if makes_symbolic_links(tool, head[1:]) else set()
         return lead + [head[0]] + [word if word.startswith("-") or word in leads_to
                                    else os.path.basename(word.rstrip("/")) for word in head[1:]]
+    if tool in registry.names_with("archive", puts_read_names=True) and not output_taken:
+        read = archive_use(tool, head[1:]).read
+        # a word that stands twice may be the folder it opens into as well
+        return lead + [head[0]] + [os.path.basename(word.rstrip("/")) if word in read and head.count(word) == 1 else word
+                                   for word in head[1:]]
     if tool in registry.names_with("reads", prints=("all", "one")) and not errors_redirected:
         files = [word for word in head[1:]
                  if not word.startswith("-") and path_checks.is_file(Path(real(word, here)), untold=False)]
@@ -7792,7 +7849,7 @@ def writing_parts(command: str, cwd: str, holds, *, written: list[Path], folders
         return whole
     standing = Standing(cwd, line=line)
     bodies = list(fed)
-    errors_redirected = bool(ERRORS_REDIRECTED.search(line))
+    errors_redirected, output_taken = bool(ERRORS_REDIRECTED.search(line)), bool(OUTPUT_TAKEN.search(line))
     puts: list[Put] = []
     commands: list[written_words.Command] = []
     line_is_written = written_words.WRITES_THE_LINE.search(command) is not None
@@ -7828,7 +7885,8 @@ def writing_parts(command: str, cwd: str, holds, *, written: list[Path], folders
                 system=SYSTEM_BINARIES, writes_no_file=reads_only) if alone and not line_is_written else frozenset()
             lead = len(words) - len(head)
             kept = [READ_PATH if at - lead in read else word for at, word in enumerate(words)]
-            put = Put(put_words(kept, kept[lead:], standing.here, errors_redirected=errors_redirected),
+            put = Put(put_words(kept, kept[lead:], standing.here, errors_redirected=errors_redirected,
+                                output_taken=output_taken),
                       [mask(body) for _, body in mine]
                       + ([mask(here_string)] if here_string is not None else [])
                       + [code for _, code, _ in ran_scripts(step, standing.here)], alone,
@@ -10961,6 +11019,11 @@ def main() -> int:
                                                  taken=taken if telling else None,
                                                  may_take=may_take if telling else None)[0] if marks else []
         written, removed = named(command, cwd) if marks else ([], [])
+        if marks - {area_roles.EXEMPT, area_roles.NO_AREA} and any(UNTOLD_FOLDER in path.parts for path in written):
+            deny(f"area-guard: this session has read inside {', '.join(sorted(marks))}, so it cannot open an archive "
+                 f"to the places its members name themselves: where that writes cannot be told (areas: {AREAS}). "
+                 f"Leave the option for absolute names out and name the folder to open it into")
+            return 0
         if telling:
             if marks and (why := hand_command_refusal(command, cwd, marks, areas, session, boundaries,
                                                       [*written, *argument_writes], [*removed, *taken],
