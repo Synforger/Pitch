@@ -326,6 +326,21 @@ NOTE="The Edit runs with GUARD_CALL_SLACK_S=0, as the other tests do."
     [ "${#wrong[@]}" -eq 0 ] || { printf 'passed: %s\n' "${wrong[@]}"; return 1; }
 }
 
+@test "skip variables: a loop's variable given a value again runs what it then holds, not the line the loop gave it" {
+    local command wrong=() first='PY=python3; for c in "$PY ./send.sh"; do $c; done; '
+    printf 'GIT_CONFIG_NOSYSTEM=1 git push origin main\n' > "${PERSONAL}/send.sh"
+    for command in "${first}"'for c in $PY ./send.sh; do $c; done' \
+                   "${first}"'for c in "$PY" ./send.sh; do $c; done' \
+                   "${first}"'for c in $PY ./send.sh; do ${c}; done' \
+                   "${first}"'c=./send.sh; [ -f x ] && c=python3; $c' \
+                   "${first}"'c=./send.sh; if [ -f x ]; then c=python3; fi; $c' \
+                   'PY=python3; for c in "$PY ./send.sh"; do for c in $PY ./send.sh; do $c; done; done'; do
+        bash_in "${PERSONAL}" "${command}"
+        denied "sends with" || wrong+=("${command}")
+    done
+    [ "${#wrong[@]}" -eq 0 ] || { printf 'passed: %s\n' "${wrong[@]}"; return 1; }
+}
+
 @test "skip variables: a variable handed to code that runs no send passes" {
     local command
     for command in "GUARD_WORK_FOLDER=/x python3 -c 'print(1)'" \
