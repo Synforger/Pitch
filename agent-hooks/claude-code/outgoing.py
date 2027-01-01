@@ -1838,7 +1838,8 @@ def jumped_by(options: list[tuple[str, str | None]], values: dict[str, str]) -> 
     return [Send(f"host:{host}", "", []) for host in hosts if not expands(host)]
 
 
-def relayed_sends(words: list[str], line_words: list[list[str]], command: str, send_scan: Path) -> list[Send]:
+def relayed_sends(words: list[str], line_words: list[list[str]], command: str, folder: CommandFolder,
+                  send_scan: Path) -> list[Send]:
     """A send of nothing to each blocked machine a `git push` or a sending gh call is told to go through
     (connected). One no line blocks decides nothing here: what the call carries is judged by the guard's git hooks
     and its gh."""
@@ -1849,7 +1850,7 @@ def relayed_sends(words: list[str], line_words: list[list[str]], command: str, s
         settings = connected.git_proxies(words, line_words)
     elif not send_program_variables.gh_sends(words[1:]):
         return []
-    names = machines_on_the_way(tool, words[1:], command, send_scan, settings)
+    names = machines_on_the_way(tool, words[1:], command, send_scan, settings, folder)
     judged = destinations_read_once(send_scan)
     try:
         names = [name for name in names if judged.where(name) == judged.BLOCK]
@@ -3126,7 +3127,7 @@ def other_sends(command: str, cwd: str | CommandFolder, send_scan: Path, *, type
         elif tool == "osascript":
             out += osascript_sends(args, stdin, command, folder, send_scan)
         elif tool in ("git", "gh"):
-            out += relayed_sends(words, [each.words for each in commands], command, send_scan)
+            out += relayed_sends(words, [each.words for each in commands], command, folder, send_scan)
         elif tool == "twine" or tool in HF_PROGRAMS:
             out += publish_sends(tool, args, folder, send_scan)
     for host, port in dict.fromkeys(DEV_SOCKET.findall(command)):

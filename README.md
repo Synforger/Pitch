@@ -4372,12 +4372,18 @@ A blocked `local:` name holds for the endpoint, however its address is
 written: the host and the path are both read as what they reach, with no
 lookup on the network. An address no line blocks is judged as it is written.
 
-A machine a `curl`, `wget` or HTTPie is told to go through or to connect to (a
-proxy option or variable, `--connect-to`, `--resolve`, `--doh-url`, a line of a
-`--alt-svc` file) is a destination of what is sent, as the machine its URL names
-is. A value read from a file (`$(cat file)`, `$(< file)`) is read from it where
-the line names the file and leaves it as it is; where it cannot be told, the
-machines written in the line count.
+A machine a `curl`, `wget` or HTTPie, a `git push` or a sending `gh` is told to
+go through or to connect to (a proxy option, variable or setting, and of the
+first three `--connect-to`, `--resolve`, `--doh-url` and a line of a `--alt-svc`
+file) is a destination of what is sent, as the machine its URL names is. A value
+a program that prints files takes from them (`$(cat a b)`, `$(< file)`,
+`$(head -1 file)`, `$(sed -n 1p file)`) is read from them where the line names
+them and leaves them as they are; where it cannot be told, the machines written
+in the statements of the line that name the file count.
+
+Not read: a relay another command makes (a pipe inside `$( )`, `grep`, `awk`,
+code), and one in a file the line makes from text it does not spell (a copy, a
+download, what a program prints into it).
 
 A blocked `local:` name is closed to reads as well as sends: a fetch with no
 body, a WebSocket client that only listens, a WebFetch of the address. A
