@@ -755,7 +755,7 @@ class _Reader(_Values, _ReadCalls, _Targets, _Commands):
                 lines += self._lines_run(name, call)
             elif name in _RUNS_A_FILE:
                 lines += self._lines_of_a_file(name, call)
-        return lines + self._hook_runs()
+        return [" ".join([*self._given_pythonpath, line]) for line in (*lines, *self._hook_runs())]
 
     def _hook_runs(self) -> list[str]:
         """The command line that starts the hook for each question put to it. A question writes no file it names, but
