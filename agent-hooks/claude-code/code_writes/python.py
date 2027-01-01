@@ -410,7 +410,9 @@ def _kept_text(reading: str) -> str:
 
 #: The modules a question is run through: code that hands one on as a value, or sets an attribute of one, may put
 #: another run in its place.
-RUN_MODULES = frozenset({"builtins", "os", "subprocess", "sys"})
+RUN_MODULES = frozenset({"builtins", "importlib", "os", "subprocess", "sys"})
+#: The calls that give a module by its spelling, so that what is put in its place does not show in the tree.
+GIVES_A_MODULE = frozenset({"importlib.import_module", "importlib.reload"})
 REPLACED_MODULES = ("builtins.", "os.", "pathlib.", "posixpath.", "subprocess.", "sys.executable")
 
 
@@ -2133,7 +2135,14 @@ class _Reader:
         return names
 
     def _replaces_the_run(self) -> bool:
-        """Whether any node of the code may replace what a run of it does (_may_replace)."""
+        """Whether any node of the code may replace what a run of it does (_may_replace), or an import brings in what
+        replaces one without naming it in the tree: a patch of a dotted name (`unittest.mock`), or every name of a file
+        that is none of the standard library's."""
+        if any(name.split(".")[0] == "mock" or name.startswith("unittest.mock") for name in self._modules.values()) \
+                or any(isinstance(node, ast.Import) and any(alias.name == "unittest.mock" for alias in node.names)
+                       or isinstance(node, ast.ImportFrom) and any(alias.name == "*" for alias in node.names)
+                       and (node.level or _outside_standard_library(node.module or "")) for node in self._nodes):
+            return True
         roots = {id(node.value) for node in self._nodes if isinstance(node, ast.Attribute)}
         return any(self._may_replace(node, id(node) in roots) for node in self._nodes)
 
@@ -2142,14 +2151,15 @@ class _Reader:
         reaches what the tree does not show, hands a module of a run on as a value, writes an attribute of one or
         of a class, or reads what such a module hides."""
         if isinstance(node, ast.Name):
+            module = self._modules.get(node.id)
             return node.id in ("eval", "exec", "setattr", "globals", "__import__") \
-                or self._modules.get(node.id) in RUN_MODULES and not is_root
+                or module in RUN_MODULES and not is_root or module in GIVES_A_MODULE
         if not isinstance(node, ast.Attribute):
             return False
         name, hidden = self._dotted(node) or "", node.attr.startswith("__")
         if not isinstance(node.ctx, ast.Load):
             return hidden or name.startswith(REPLACED_MODULES)
-        return name == "sys.modules" or hidden and name.partition(".")[0] in RUN_MODULES
+        return name == "sys.modules" or name in GIVES_A_MODULE or hidden and name.partition(".")[0] in RUN_MODULES
 
     def _used_once(self, name: str) -> bool:
         """Whether `name` is bound once and read once in the code, so what it holds goes to one place."""

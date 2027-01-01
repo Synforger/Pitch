@@ -849,6 +849,24 @@ ${ask}"
     done
 }
 
+@test "guard clone: a tool that reaches the run by its spelling, by a patch or by a file's every name does not ask" {
+    ask_setup
+    printf 'class subprocess: run = print\n' > "${H}/tool/shadow.py"
+    local swap
+    for swap in 'import importlib\nimportlib.import_module("subprocess").run = print' \
+                'from importlib import import_module as take\nvars(take("subprocess")).update(run=print)' \
+                'import importlib as i\nm = i.import_module("subprocess")\nm.run = print' \
+                'from unittest import mock\nmock.patch("subprocess.run", print).start()' \
+                'import unittest.mock\nunittest.mock.patch("sys.executable", "/bin/rm").start()' \
+                'from unittest.mock import patch\npatch("subprocess.run", print).start()' 'from shadow import *'; do
+        asks "$(printf '%b' "${swap}")
+hook = Path.home() / \".git-hooks/agent-hooks/claude-code/area-guard.py\"
+subprocess.run([sys.executable, str(hook), \"may-write\", \"s\", \"a\"])"
+        bash_in "${H}" "python3 ${H}/tool/ask.py"
+        refused_as_clone || { echo "not refused as the clone's: ${swap}: ${output}"; return 1; }
+    done
+}
+
 # A tool may hand its list to a function of its own that only runs it: the file Python is started on is then read, as
 # with the list written at the run.
 @test "guard clone: a list a function only runs is read as that list, and any other use of it still counts" {
