@@ -150,9 +150,14 @@ def _runs(code: str, file: str | None, words: tuple[str, ...]) -> tuple[Run, ...
     if words:
         code = code_writes.python.with_arguments(code, list(words))
     try:
-        reading = _Python(parsed(code), file)
-        runs = list(reading.runs())
-        if reading.ran_out:     # what was left untold may be a send: each the code spells runs in a folder not told
+        tree = parsed(code)
+        readings = [_Python(tree, file)]
+        runs = list(readings[0].runs())
+        if readings[0].more_to_read:    # read again with every value, behind the first, which loses none of its lines
+            readings.append(_Python(tree, file, every=True))
+            runs += readings[1].runs()
+        if any(reading.spent for reading in readings):
+            # what was left untold may be a send: each the code spells also counts as run in a folder not told
             runs += [Run(f"git {found[1]}", UNTOLD) for found in _SPELLED_SEND.finditer(code)]
         return tuple(dict.fromkeys(runs))
     except (SyntaxError, ValueError, RecursionError):
@@ -349,10 +354,14 @@ def _parent(path, times: int = 1):
 
 
 class _Python:
-    """One reading of a tree. A value is a string or, for a list of words, a tuple of strings."""
+    """One reading of a tree. A value is a string or, for a list of words, a tuple of strings. With `every`, a name
+    grown by more than one value takes each of them, as an edit does with its words, and a function first met deep
+    among its callers is read again from nearer; without, the first is taken and `more_to_read` says there was more."""
 
-    def __init__(self, tree: ast.Module, file: str | None) -> None:
+    def __init__(self, tree: ast.Module, file: str | None, *, every: bool = False) -> None:
         self._file = file
+        self._every = every
+        self.more_to_read = False
         self._tree = tree
         self._nodes = walked(tree)
         self._modules: dict[str, str] = {}
@@ -368,7 +377,6 @@ class _Python:
         self._bound_to: dict[str, tuple[int, list]] = {}    # _environments, by function, with the depth read at
         self._steps = 0
         self._limit = MAX_STEPS
-        self.ran_out = False        # something was left untold for the steps
         self._bind()
 
     def _bind(self) -> None:
@@ -452,6 +460,11 @@ class _Python:
                 root = self._dotted(given[0][1], followed | {node.id})
         return ".".join([root or node.id, *reversed(parts)])
 
+    @property
+    def spent(self) -> bool:
+        """Whether the steps one code is read with ran out."""
+        return self._steps > MAX_STEPS
+
     # --- values ---
 
     def _values(self, node: ast.AST | None, env: dict[str, list], depth: int = 0) -> list:
@@ -460,7 +473,6 @@ class _Python:
         if node is None or depth > MAX_DEPTH:
             return [UNTOLD]
         if self._steps > self._limit:
-            self.ran_out = True
             return [UNTOLD]
         deeper = depth + 1
         if isinstance(node, ast.Constant):
@@ -553,9 +565,11 @@ class _Python:
             if how not in ("append", "extend", "more"):
                 continue
             added = self._values(node, env, depth)
+            if len(added) > 1 or how == "more" and isinstance(added[0], str):
+                self.more_to_read = True
             before = [*found, *grown]
             found = [_grown(value, how, added[0]) if isinstance(value, tuple) else value for value in found]
-            if len(grown) <= MAX_VALUES:        # past that, only that there are more is kept
+            if self._every and len(grown) <= MAX_VALUES:    # past that, only that there are more is kept
                 grown = _some([*grown, *(_grown(value, how, more) for value in before for more in added)])
         return _some([*found, *grown]) or [UNTOLD]
 
@@ -660,6 +674,10 @@ class _Python:
         if _EDITS.get(method) == len(node.args):
             words = [self._texts(argument, env, depth) for argument in node.args]
             first = [_edited(value, method, [each[0] for each in words]) for value in receiver]
+            if any(len(each) > 1 for each in words):
+                self.more_to_read = True
+            if not self._every:
+                return _some(first)
             every = self._combined(lambda way: _edited(way[0], method, list(way[1:])), [receiver, *words])
             return _some([*first, *every])
         if method == "joinpath":
@@ -748,7 +766,9 @@ class _Python:
         if function is None:
             return [({}, True)]
         known = self._bound_to.get(function.name)
-        if known is None or depth < known[0]:       # read from deeper, fewer of its callers were followed
+        if known is not None and depth < known[0]:
+            self.more_to_read = True
+        if known is None or self._every and depth < known[0]:   # read from deeper, fewer of its callers were followed
             self._bound_to[function.name] = (depth, [])     # a function that calls itself binds nothing more
             found = self._bind_calls(function, depth)
             if known:       # what was told then stays told

@@ -191,6 +191,15 @@ a12(['git', 'status'])
 a5(['git', '-C', '${PUBLIC}', 'push'])")"
 }
 
+@test "code-sends: a push that was read stays read where more values are met beside it" {
+    each denied "cannot send to" "$(py "import subprocess
+opts = []
+for flag in ['-q', '-v']:
+    opts.append(flag)
+for verb in [$(printf "'v%s', " $(seq 1 12))'push']:
+    subprocess.run(['git', '-C', '${PUBLIC}', verb] + opts)")"
+}
+
 @test "code-sends: a push from more folders than are read is refused, the public repository the last" {
     each denied "" "$(looped 24 1 "${PUBLIC}")"
 }
