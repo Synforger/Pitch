@@ -11871,7 +11871,7 @@ def put_behind_gate(arguments: dict, session: str, call: str | None, *, scripts:
     else:
         line = gated_words.placed(arguments["command"], ahead, scripts=scripts, unread=unread)
     if line is None and caught:
-        deny(f"outgoing: not run: this line names ssh, scp or rsync and hands code on to another shell, so the functions "
+        deny(f"outgoing: not run: this line names ssh, scp, sftp or rsync and hands code on to another shell, so the functions "
              f"of the send gate go at its head, and the guard could not put them there{why}. Nothing of the line ran. "
              f"Tell the guard's tab with the command")
         return
