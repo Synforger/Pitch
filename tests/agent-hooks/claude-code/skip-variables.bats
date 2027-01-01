@@ -364,6 +364,22 @@ NOTE="The Edit runs with GUARD_CALL_SLACK_S=0, as the other tests do."
     done
 }
 
+@test "skip variables: a fed line with a part the line does not spell is still read for what it spells" {
+    local command wrong=() skip='git commit --no-verify -m x'
+    printf 'x\n' > "${PERSONAL}/plain.txt"
+    for command in "echo \"${skip} # \$T\" | bash" "T=\$(date); echo \"${skip} # \$T\" | bash" \
+                   "T=\$(cat plain.txt); echo \"${skip} # \$T\" | bash" "printf '%s\\n' \"${skip} # \$T\" | sh" \
+                   "bash <<< \"${skip} # \$T\""; do
+        bash_in "${PERSONAL}" "${command}"
+        denied || wrong+=("${command}")
+    done
+    [ "${#wrong[@]}" -eq 0 ] || { printf 'passed: %s\n' "${wrong[@]}"; return 1; }
+    for command in 'T=$(cat plain.txt); echo "echo $T" | bash' 'echo "ls $DIR" | sh' 'echo "$CMD" | bash'; do
+        bash_in "${PERSONAL}" "${command}"
+        passed || { echo "refused: ${command}: ${output}"; return 1; }
+    done
+}
+
 @test "skip variables: a variable handed to code that runs no send passes" {
     local command
     for command in "GUARD_WORK_FOLDER=/x python3 -c 'print(1)'" \

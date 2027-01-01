@@ -47,6 +47,7 @@ from typing import NamedTuple
 
 import cdpath
 import code_options
+from calls.languages import SHELL
 import relative_links
 from calls.languages import language_of
 from calls.source import Source
@@ -135,6 +136,7 @@ def _read(command: str, cwd: str, home: str | None, shells: int, *_told: object)
     values = {"HOME": home or str(Path.home())}
     saved: list[dict[str, str]] = []
     piped: list[str] | None = None          # what the command before a pipe prints
+    rough: list[str] = []                   # the same as written, where a part of it is not told
     groups: list[list[str]] = []            # what each open `( )` or `{ }` prints
     closed: list[str] | None = None         # what the group that has just closed prints
     escaped = frozenset(ESCAPED_NAMES.findall(command))
@@ -155,6 +157,9 @@ def _read(command: str, cwd: str, home: str | None, shells: int, *_told: object)
         printed = None
         if words:
             if not place.move(os.path.basename(words[0]), words[1:]):
+                # a shell fed a line with a part not told still runs what the line spells of it
+                if SHELL.fullmatch(os.path.basename(words[0])) and _fed(step.stdin, piped) is None:
+                    out.fed.extend((os.path.basename(words[0]), Untold(text)) for text in rough)
                 printed = _written_by(words, step, piped, place, values, out)
                 for code in _shell_code(words, _fed(step.stdin, piped), place, values, out) if shells else ():
                     inner = _read(code, place.here, home, shells - 1, *_told)
@@ -171,6 +176,7 @@ def _read(command: str, cwd: str, home: str | None, shells: int, *_told: object)
                 if (path := _real(target, place.here, values)) is not None:
                     out.texts.setdefault(path, []).extend(closed)
         closed = None
+        rough = _as_written(words, values) if ended_by in PIPES and printed is None and not step.redirects else []
         if ended_by in PIPES:
             piped = printed
         else:
@@ -329,6 +335,14 @@ def _written_out(text: str, values: dict[str, str]) -> str:
     left = FILLED_IN.sub(lambda m: m[0] if m[1] or m[2] else "", text)
     out = FILLED_IN.sub(lambda m: values.get(m[1] or m[2], m[0]) if m[1] or m[2] else m[0], text)
     return Untold(out) if FILLS.search(left) else out
+
+
+def _as_written(words: list[Word], values: dict[str, str]) -> list[str]:
+    """What an `echo` or a `printf` prints with each part the line does not tell left as it is written."""
+    program = os.path.basename(words[0]) if words else ""
+    if program not in ("echo", "printf"):
+        return []
+    return printed_by(program, [Word(_written_out(str(word), values)) for word in words[1:]], None, values) or []
 
 
 def _fed(stdin: str | None | bool, piped: list[str] | None) -> list[str] | None:
