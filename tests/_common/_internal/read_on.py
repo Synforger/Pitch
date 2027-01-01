@@ -12,6 +12,8 @@ PAIRS = [
     ("(( a\n# b ))\n", "(( a\n# d ))\n"),                            # a look ahead that found one
     ("cat <<EOF\none\n", "cat <<EOF\none\ntwo\nEOF\n"),            # a heredoc's body cut by the end of the text
     ("f() {\necho a\n", "f() {\necho a\necho b}\n"),                # the `{` open at the place gone on from
+    # a look ahead made inside a part of the text (a heredoc's body) keeps what the one around it has read
+    ("((cat <<A\n$(( # it's\n) )\nA\necho a\n", "((cat <<A\n$(( # it's\n) )\nA\necho a\n' ))))\necho z\n"),
 ]
 FRAGMENTS = [
     "a=1", "echo hi", "ls -l | grep x &&", "true ;", "{", "}", "{ x", "y; }", "f() {", "(", ")", "((", "))",

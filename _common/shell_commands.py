@@ -824,7 +824,7 @@ def arithmetic_end(line: str, at: int) -> int | None:
         try:
             end = _closing(line, start, code=False)
         except ValueError:
-            _looked[0] = len(line) + 1
+            _looked[0] = max(_looked[0], len(line) + 1)     # `line` may be a part of the text being split
             return None
         _looked[0] = max(_looked[0], end + 2)
         return end + 2 if line[end + 1:end + 2] == ")" else None
