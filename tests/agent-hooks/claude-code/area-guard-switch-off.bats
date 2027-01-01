@@ -95,6 +95,42 @@ pty.spawn(["git", "push", "--no-verify"])'; do
     done
 }
 
+# through_helper <line of Python>... — built.py: a helper that runs the list it is handed, then these lines.
+through_helper() {
+    printf '%s\n' 'import subprocess' 'def run(argv):' '    subprocess.run(argv)' "$@" > "${PERSONAL}/built.py"
+    bash_in "${PERSONAL}" "python3 built.py"
+}
+
+@test "area-guard: a skip flag in a list that holds a *name is read through a helper" {
+    local setting='"-c", "core.hooksPath=/dev/null"'
+    through_helper 'def git(*argv):' "    run([\"git\", ${setting}, *argv])" 'git("commit")'
+    denied || { echo "not refused, a *name: ${output}"; return 1; }
+    through_helper 'def git(*rest):' "    run([\"git\", ${setting}] + list(rest))" 'git("commit")'
+    denied || { echo "not refused, a sum: ${output}"; return 1; }
+    through_helper "cfg = [${setting}]" 'run(["git", *cfg, "commit"])'
+    denied || { echo "not refused, the *name holds it: ${output}"; return 1; }
+    through_helper 'def git(*argv):' '    run(["git", "push", "--no-verify", *argv])' 'git("origin")'
+    denied || { echo "not refused, a push: ${output}"; return 1; }
+}
+
+@test "area-guard: what a helper called twice runs is judged as the same line typed" {
+    through_helper 'run(["git", "config", "core.hooksPath", "/dev/null"])' 'run(["ls"])'
+    denied || { echo "not refused, a setting: ${output}"; return 1; }
+    through_helper "run([\"rm\", \"-f\", \"${AREA_GUARD_STATE}/s1.json\"])" 'run(["ls"])'
+    denied || { echo "not refused, a mark removed: ${output}"; return 1; }
+}
+
+@test "area-guard: a list with a *name and no setting of the guards passes through a helper" {
+    through_helper 'def git(*argv):' '    run(["git", "status", *argv])' 'git("-s")'
+    passed || { echo "refused, status: ${output}"; return 1; }
+    through_helper 'def git(*argv):' '    run(["git", "config", "--get", *argv])' 'git("core.hooksPath")'
+    passed || { echo "refused, a read of the setting: ${output}"; return 1; }
+    through_helper 'def git(*argv):' '    run(["git", "-c", "user.name=t", *argv])' 'git("log")' 'run(["ls"])'
+    passed || { echo "refused, another setting: ${output}"; return 1; }
+    through_helper 'def rm(*names):' '    run(["rm", "-f", *names])' "rm(\"${PERSONAL}/built.tmp\")"
+    passed || { echo "refused, a file of its own: ${output}"; return 1; }
+}
+
 @test "area-guard: -n is read as git reads the options of a commit, wherever the commit stands" {
     for command in "git commit -qn -m x" "git commit -am x -n" "git -c user.name=x commit -n -m x" \
                    "git commit --no-verif -m x" "bash -c 'git commit -n -m x'" \

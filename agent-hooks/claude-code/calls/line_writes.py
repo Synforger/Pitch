@@ -58,9 +58,8 @@ from programs import registry
 from shell_commands import ASSIGNMENT, PIPES, RUNTIME, VARIABLE, WRITES, Word, _tokens, program_of
 from shell_lines import HEREDOC
 
-#: How many shells deep the code a line starts is read for what it writes, and the largest script read for it.
+#: How many shells deep the code a line starts is read for what it writes.
 SHELL_DEPTH = 3
-SCRIPT_BYTES = 512 * 1024
 #: The most sets of words a script is read with, for the values the loops of a line hand it.
 LOOP_READINGS = 16
 #: The operators that write a command's standard output into a file.
@@ -213,7 +212,7 @@ def _written_by(words: list[Word], step: _Step, piped: list[str] | None, piped_f
     `2>log` leaves standard output where it was)."""
     program, args = os.path.basename(words[0]), words[1:]
     fed = _fed(step.stdin, piped)
-    printed = _printed(program, args, fed, values)
+    printed = printed_by(program, args, fed, values)
     catted = _catted(program, args, place, values)
     # a `<` takes the place of what is piped in, so a text the pipe holds is then not what is printed
     taken = [] if printed is not None and step.infile is None \
@@ -289,6 +288,7 @@ def _shell_code(words: list[Word], fed: list[str] | None, place: _Place, values:
     written it."""
     # here, not above: these ask calls.line, which asks this module
     from calls import arguments, program_runs
+    from calls.texts import script_text
     program, lines, nested = program_of(list(words))
     codes = list(lines)
     for command in ([program] if program else []) + nested:
@@ -309,11 +309,8 @@ def _shell_code(words: list[Word], fed: list[str] | None, place: _Place, values:
         if (path := _real(script, place.here, values)) is None:
             continue
         texts = list(out.texts.get(path, []))
-        try:
-            if os.path.getsize(path) <= SCRIPT_BYTES:
-                texts.insert(0, Path(path).read_text(errors="replace"))
-        except OSError:
-            pass
+        if (held := script_text(Path(path))) is not None:
+            texts.insert(0, held)
         for each in texts:
             codes += _with_words(each, Path(path), handed, place, values, loops)
     return codes
@@ -430,7 +427,7 @@ def _fed(stdin: str | None | bool, piped: list[str] | None) -> list[str] | None:
     return piped if stdin is False and piped is not None else None
 
 
-def _printed(program: str, args: list[Word], fed: list[str] | None, values: dict[str, str]) -> list[str] | None:
+def printed_by(program: str, args: list[Word], fed: list[str] | None, values: dict[str, str]) -> list[str] | None:
     """The texts a command prints on its standard output when the line holds them, else None."""
     words = [_filled(word, values) for word in args]
     if program == "echo":
@@ -639,9 +636,10 @@ def _note_unplaced(names: list[Word], place: _Place, values: dict[str, str], out
 
 
 def _real(name: str, here: str, values: dict[str, str]) -> str | None:
-    """The real path a file name written in the command names from `here`, or None when it is only known as the command runs."""
+    """The real path a file name written in the command names from `here`, or None when it is only known as the command
+    runs, or names no file (it holds a NUL)."""
     filled = _filled(name, values)
-    if filled is None or (isinstance(name, Word) and name.globs):
+    if filled is None or "\0" in filled or (isinstance(name, Word) and name.globs):
         return None
     filled = os.path.expanduser(filled)
     return os.path.realpath(filled if os.path.isabs(filled) else os.path.join(here, filled))
