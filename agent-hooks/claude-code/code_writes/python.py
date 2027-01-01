@@ -2876,18 +2876,22 @@ def _spelled_list(node: ast.AST | None) -> bool:
 
 
 def _written_out(value: ast.AST) -> Iterator[ast.AST]:
-    """What of a value is written out: all of one made of BUILT_OF; of a list, a tuple, a sum or an f-string that
-    holds more than that, each part that is, with what a `*` spreads or a sum adds by name."""
-    if all(isinstance(part, BUILT_OF) for part in ast.walk(value)):
-        yield value
-    elif isinstance(value, ast.Starred):
-        yield value.value
-    elif isinstance(value, (ast.List, ast.Tuple, ast.JoinedStr)):
-        for part in value.values if isinstance(value, ast.JoinedStr) else value.elts:
-            yield from _written_out(part)
-    elif isinstance(value, ast.BinOp) and isinstance(value.op, ast.Add):
-        for side in (value.left, value.right):
-            yield from [side] if isinstance(side, ast.Name) else _written_out(side)
+    """What of a value is written out: the parts made of BUILT_OF, reached through lists, tuples, sums and
+    f-strings, with what a `*` spreads or a sum adds by name. Each node is looked at once, without recursion, so a
+    sum of thousands of terms neither takes long nor breaks."""
+    waiting = [(value, False)]      # (a node, whether a sum adds it)
+    while waiting:
+        node, added = waiting.pop()
+        if isinstance(node, ast.Starred):
+            yield node.value
+        elif isinstance(node, (ast.List, ast.Tuple)):
+            waiting.extend((each, False) for each in reversed(node.elts))
+        elif isinstance(node, ast.JoinedStr):
+            waiting.extend((each, False) for each in reversed(node.values))
+        elif isinstance(node, ast.BinOp) and isinstance(node.op, ast.Add):
+            waiting.extend([(node.right, True), (node.left, True)])
+        elif added and isinstance(node, ast.Name) or all(isinstance(part, BUILT_OF) for part in ast.walk(node)):
+            yield node
 
 
 def _part_of_module_value(name: str) -> bool:
