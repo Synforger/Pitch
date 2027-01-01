@@ -596,8 +596,9 @@ class Send(NamedTuple):
     closed: str = ""                     # why no place a line names takes it, whatever it holds
     # Why what goes may not be what was read. It is scanned as it was read, and where that would let it go, it is not told.
     doubt: str = ""
-    # What names who signs in at a machine and where a copy lands there, and what an `echo` writes into the pipe of an
-    # `ssh`: it reaches the machine and is looked at for a key only, held to no word list here.
+    # What names who signs in at a machine and where a copy lands there, what an `echo` writes into the pipe of an
+    # `ssh`, and a header of a curl that does not sign in: it reaches the machine and is looked at for a key only,
+    # held to no word list here (a curl's headers are held to those as `heads`).
     addressed: str = ""
     keys_only: bool = False              # nothing else goes: a bare login
     of_shell: bool = False               # an ssh or an nc sends it
@@ -1519,23 +1520,26 @@ def curl_sends(command: str, cwd: str | CommandFolder, send_scan: Path, fed: Inp
     except ValueError:
         return []
     out = []
-    for (words, stdin), folder in zip(commands, CommandFolder.along(commands, cwd, command)):
+    for index, ((words, stdin), folder) in enumerate(zip(commands, CommandFolder.along(commands, cwd, command))):
         tool = os.path.basename(words[0])
         if tool not in ("curl", "wget"):
             continue
         typed, unknown = words, None
+        piped = piped_text(stdin, commands[index - 1] if index else None, folder, send_scan)
         if tool == "curl":
             config = curl_options.default_config(words)
             typed, unknown = curl_options.curl_words(words)
             if config is not None:
                 unknown = f"options curl reads from {config}"
-        sends = transfer_sends(tool, typed, unknown, stdin, folder, command, send_scan)
-        told = stdin_payload(stdin, folder, send_scan)[0] if tool == "curl" else None
+        sends = transfer_sends(tool, typed, unknown, stdin, piped, folder, command, send_scan)
+        # a config a pipe feeds is read as far as the line tells it too
+        told = "\n".join(filter(None, (stdin_payload(stdin, folder, send_scan)[0], piped))) \
+            if tool == "curl" else None
         written, why = client_files.as_read(tool, words, command,
                                             functools.partial(client_text, folder=folder, stdin=stdin, told=told),
                                             functools.partial(client_file_there, folder=folder))
         if (written, why) != (typed, unknown):
-            sends += [send for send in transfer_sends(tool, written, why, stdin, folder, command, send_scan)
+            sends += [send for send in transfer_sends(tool, written, why, stdin, piped, folder, command, send_scan)
                       if send not in sends]
         out += sends
     return out
@@ -1549,10 +1553,10 @@ def signed_apart(carried: list[str], signing_at: set[int]) -> tuple[str, str] | 
             "\n".join(carried[at] for at in sorted(signing_at)))
 
 
-def transfer_sends(tool: str, words: list[str], unknown: str | None, stdin, folder: CommandFolder, command: str,
-                   send_scan: Path) -> list[Send]:
+def transfer_sends(tool: str, words: list[str], unknown: str | None, stdin, piped: str, folder: CommandFolder,
+                   command: str, send_scan: Path) -> list[Send]:
     """The sends of one curl or wget read as `words`; `unknown` is why those do not say all that goes, if they
-    do not.
+    do not, and `piped` what a pipe feeds it as far as the line tells it (piped_text).
 
     A body known only when the command runs (a substitution or a variable, or standard input
     from a pipe or a heredoc) cannot be scanned; its send carries `unknown`, and when the shell
@@ -1563,6 +1567,7 @@ def transfer_sends(tool: str, words: list[str], unknown: str | None, stdin, fold
     j, body, unreadable, urls, method = 1, [], [], [], None
     heads: list[str] = []
     out: list[Send] = []
+    keyed: list[str] = []            # what goes beside the body and is looked at for a key only (Send.addressed)
     signing_at: set[int] = set()     # where in `body` the text of a file read to sign in stands
     # A proxy header goes beside the request: it makes no send of a fetch, whose address is still looked through.
     proxy_at: set[int] = set()       # where in `body` the text of a proxy header's file stands
@@ -1593,6 +1598,7 @@ def transfer_sends(tool: str, words: list[str], unknown: str | None, stdin, fold
                 for kind, source in (stdin or ("text", ""), *getattr(stdin, "also", ())):
                     if kind == "unknown":
                         unknown = source
+                        keyed.append(piped)
                     elif kind == "text":
                         body.append(source)
                     elif kind == "told":
@@ -1622,12 +1628,16 @@ def transfer_sends(tool: str, words: list[str], unknown: str | None, stdin, fold
             before = unknown
             from_file = (flag in HEADER_OPTIONS and value.startswith("@")) or \
                 (flag in ("-b", "--cookie") and "=" not in value)
+            import curl_parts   # which headers sign in
+            if flag in HEADER_OPTIONS and not from_file:
+                # A header that signs in is how the sender is known there; any other reaches the destination
+                # with whatever it holds, written on the line or in a config.
+                keyed += [line for line in value.split("\n") if not curl_parts.CREDENTIAL.match(line)]
             if literal and (from_file or flag in HEADER_OPTIONS):
-                # A header or a cookie of a config: how the sender signs in is not what is sent, and any other
-                # header is looked through as the body is.
-                if flag in HEADER_OPTIONS:
-                    import curl_parts   # which headers sign in
-                    said = body_text(tool, "-T", value[1:], folder, send_scan)[0] if from_file else value
+                # A header or a cookie of a config is taken as written. The lines of a file it reads a header
+                # from are looked through as the body is, but those that sign in.
+                if from_file and flag in HEADER_OPTIONS:
+                    said = body_text(tool, "-T", value[1:], folder, send_scan)[0]
                     body += [line for line in said.split("\n") if not curl_parts.CREDENTIAL.match(line)]
             elif from_file and globs(value):
                 unknown = EXPANDED_NAME
@@ -1679,18 +1689,19 @@ def transfer_sends(tool: str, words: list[str], unknown: str | None, stdin, fold
         signed = (text, "\n".join(body)) if body else None
         text = "\n".join([text, *body])
         out += [Send(p, text, [], UNREAD_WHY if p == UNREAD else proxy_unknown, reading=True,
-                     heads="\n".join(heads), signed=signed) for p in places]
+                     heads="\n".join(heads), signed=signed, addressed="\n".join(keyed)) for p in places]
         return out
     unknown = unknown or proxy_unknown
     if unknown and not places:
         # what it does carry is judged, as for a send to an address the shell fills in
         out.append(Send("host:?", "\n".join(body), unreadable, unknown, heads="\n".join(heads),
-                        signed=signed_apart(body, signing_at)))
+                        signed=signed_apart(body, signing_at), addressed="\n".join(keyed)))
     for place in places:
         carried = body + (urls + [unquote_plus(u) for u in urls] if reads else [])
         out.append(Send(place, "\n".join(carried), unreadable,
                         UNREAD_WHY if place == UNREAD and not unknown else unknown, reading=reads,
-                        heads="\n".join(heads), signed=signed_apart(carried, signing_at)))
+                        heads="\n".join(heads), signed=signed_apart(carried, signing_at),
+                        addressed="\n".join(keyed)))
     return out
 
 
@@ -2560,6 +2571,17 @@ def sftp_local_commands(args: list[str], stdin: Input | None, folder: CommandFol
     else:
         text, _, unknown = local_payload(batch, folder, send_scan)
     return [] if unknown else [found.group(1) for line in text.split("\n") if (found := SFTP_LOCAL.match(line))]
+
+
+def piped_text(stdin, previous, folder: CommandFolder, send_scan: Path) -> str:
+    """What a pipe feeds a command, as far as the line tells it: the words of an `echo` or a `printf` (words_fed),
+    or the files of a plain `cat` (fed_code.fed_files); "" for any other input."""
+    if stdin != ("unknown", "a pipe"):
+        return ""
+    if written := words_fed(stdin):
+        return written.replace("\\n", "\n")    # an `echo` or a `printf` wrote it: its `\n` ends a line
+    files = fed_code.fed_files(input_files(stdin), previous[0] if previous else None, None, (), "")
+    return "\n".join(stdin_payload(("file", name), folder, send_scan)[0] for name in files)
 
 
 def fed_files(commands: list[Command], at: int, here: str) -> tuple[list[str], list[str]]:
