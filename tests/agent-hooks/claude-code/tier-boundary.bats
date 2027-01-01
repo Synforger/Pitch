@@ -887,7 +887,9 @@ at_agent() {
     local code n=0
     for code in "shutil.rmtree('.')" "shutil.rmtree('./')" "os.rmdir(os.getcwd())" "shutil.rmtree(os.getcwd())" \
                 "Path('').rmdir()" "Path().rmdir()" "shutil.rmtree('..')" "shutil.rmtree(os.curdir)" \
-                "shutil.move('.', '${H}/away')" "os.rename('.', '${H}/away')" "from shutil import rmtree as r; r('.')"; do
+                "shutil.move('.', '${H}/away')" "os.rename('.', '${H}/away')" "from shutil import rmtree as r; r('.')" \
+                "shutil.rmtree(Path())" "shutil.rmtree(Path('x').relative_to('x'))" \
+                "import pathlib; shutil.rmtree(pathlib.PosixPath(''))" "from pathlib import PosixPath; PosixPath().rmdir()"; do
         at_agent "s$((n += 1))" "python3 -c \"import os, shutil; from pathlib import Path; ${code}\""
         denied "boundary of a tier" || { echo "passed: ${code}: ${output}"; false; }
     done
@@ -899,7 +901,8 @@ at_agent() {
     mkdir -p "${AGENT}/build"
     local code n=0
     for code in "shutil.rmtree('./build')" "shutil.rmtree(Path() / 'build')" "os.remove('build/a.tmp')" \
-                "os.remove('')" "shutil.rmtree('')" "x = ['.']; x.remove('.')" "print(os.getcwd(), Path(), os.curdir)"; do
+                "os.remove('')" "shutil.rmtree('')" "x = ['.']; x.remove('.')" "print(os.getcwd(), Path(), os.curdir)" \
+                "shutil.rmtree(Path('build/x').relative_to('.'))" "from pathlib import PosixPath; PosixPath('build/a.tmp').unlink()"; do
         at_agent "s$((n += 1))" "python3 -c \"import os, shutil; from pathlib import Path; ${code}\""
         passed || { echo "refused: ${code}: ${output}"; false; }
     done

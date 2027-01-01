@@ -48,12 +48,13 @@ MAX_STEPS = 20000
 #: What each command is still read with once those are spent, so that a short one is read as written.
 STEPS_EACH = 200
 
+#: The classes of a path as code names them; one made of nothing is the current folder.
+_PATH_CLASSES = frozenset({"pathlib.Path", "pathlib.PurePath", "pathlib.PosixPath", "pathlib.PurePosixPath"})
 #: Calls that give back the path or the string they are handed.
-_SAME_VALUE = frozenset({"str", "os.fspath", "pathlib.Path", "pathlib.PurePath", "os.path.expanduser",
-                         "os.path.expandvars", "os.path.abspath", "os.path.realpath", "os.path.normpath",
-                         "os.path.join", "posixpath.join"})
+_SAME_VALUE = _PATH_CLASSES | {"str", "os.fspath", "os.path.expanduser", "os.path.expandvars", "os.path.abspath",
+                               "os.path.realpath", "os.path.normpath", "os.path.join", "posixpath.join"}
 #: Those of them that name the current folder when they are handed an empty string.
-_EMPTY_IS_HERE = frozenset({"pathlib.Path", "pathlib.PurePath", "os.path.abspath", "os.path.realpath", "os.path.normpath"})
+_EMPTY_IS_HERE = _PATH_CLASSES | {"os.path.abspath", "os.path.realpath", "os.path.normpath"}
 _SAME_METHOD = frozenset({"expanduser", "resolve", "absolute", "as_posix", "strip", "rstrip", "decode", "copy"})
 _FRESH_FOLDER = frozenset({"tempfile.mkdtemp", "tempfile.TemporaryDirectory"})
 _FOLDER_MOVES = frozenset({"os.chdir", "contextlib.chdir"})
@@ -673,7 +674,7 @@ class _Python:
 
     def _call(self, node: ast.Call, env: dict[str, list], depth: int) -> list:
         name = self._dotted(node.func)
-        if name in ("pathlib.Path", "pathlib.PurePath") and not node.args:
+        if name in _PATH_CLASSES and not node.args:
             return ["."]
         if name in _SAME_VALUE and node.args:
             found = self._combined(_joined, [self._values(argument, env, depth) for argument in node.args])
@@ -711,6 +712,9 @@ class _Python:
                 return _some(first)
             every = self._combined(lambda way: _edited(way[0], method, list(way[1:])), [receiver, *words])
             return _some([*first, *every])
+        if method == "relative_to" and len(node.args) == 1:    # only the folder itself is told, not what lies below it
+            bases = self._values(node.args[0], env, depth)
+            return self._combined(lambda way: "." if _same_path(*way) else UNTOLD, [receiver, bases])
         if method == "joinpath":
             choices = [receiver, *(self._values(argument, env, depth) for argument in node.args)]
             return self._combined(_joined, choices)
@@ -872,6 +876,12 @@ class _Python:
                 (keyword.value for keyword in call.keywords if keyword.arg in ("args", "cmd")), None)
             values = [] if node is None else self._values(node, env)
         return values
+
+
+def _same_path(one, other) -> bool:
+    """Whether the code says both values and they name one path."""
+    return all(isinstance(value, str) and not _VARIABLE.search(value) for value in (one, other)) \
+        and posixpath.normpath(one) == posixpath.normpath(other)
 
 
 def _split(value) -> tuple | str:

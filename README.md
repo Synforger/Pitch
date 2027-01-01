@@ -1318,9 +1318,9 @@ step earlier, before each tool call, from the same `areas.txt`:
   of the folder (`..` anywhere in it, `.parent.parent`, `os.path.dirname`) and a folder that holds a place the guard
   keeps (its clone, settings, marks, tables and logs, the tabs' table, a boundary) are read as written, with all they
   name. A function that takes a path away (`os.remove`, `shutil.rmtree`) raises on an empty string, so one handed to it
-  is no removal; `Path("")` and its methods, and `os.path.abspath("")`, are the folder the command stands in. So are `"."`, `os.curdir`, `os.getcwd()` and `Path()`:
-  code that names what takes a path away is read for them, so removing or moving that folder, or one above it, is judged
-  as such. A folder that
+  is no removal; `Path("")` and its methods, and `os.path.abspath("")`, are the folder the command stands in. So are
+  `"."`, `os.curdir`, `os.getcwd()`, `Path()` (`PosixPath` too) and a path made relative to itself: code that names what
+  takes a path away is read for them, so removing or moving that folder, or one above it, is judged as such. A folder that
   `grep --exclude-dir` keeps out of the walk is not read, and the word `--exclude-dir`,
   `--exclude` or `--include` takes is no folder or pattern of the call, in a word of its own
   as after `=`.
