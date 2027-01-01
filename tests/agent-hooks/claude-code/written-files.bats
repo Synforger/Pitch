@@ -314,16 +314,30 @@ TICKET_REASON='the client alone writes a ticket'
         "head src.py > /dev/null && python3 harmless.py" "wc -l src.py > fix.py && python3 harmless.py"
 }
 
-@test "written files: a file that gets more than its named sources hold is not told by them, so a send of it keeps the gate" {
+# sends_keep_the_gate <writer>... — none.txt is written by it, and the send of the line keeps the gate.
+sends_keep_the_gate() {
     script ok.py "${HARMLESS_CODE}"
     script clean.txt "plain words"
     local send="cp none.txt clean.txt && ssh build.example.com 'cat > x' < clean.txt" writer
-    for writer in 'curl -s https://example.com/a | sort -o none.txt - ok.py' 'sort -o none.txt ok.py' \
-            'dd if=ok.py of=none.txt' 'curl -s https://example.com/a | cat - ok.py > none.txt' \
-            'curl -s https://example.com/a | cat /dev/stdin > none.txt' \
-            'curl -s https://example.com/a | cp /dev/stdin none.txt' 'cp /dev/stdin none.txt < ok.py'; do
+    for writer in "$@"; do
         says "$(reason_of "${writer}; ${send}")" send_gate.py || { echo "${writer}"; return 1; }
     done
+}
+
+@test "written files: a file that gets more than its named sources hold is not told by them, so a send of it keeps the gate" {
+    sends_keep_the_gate 'curl -s https://example.com/a | sort -o none.txt - ok.py' \
+        'sort -o none.txt ok.py'
+}
+
+@test "written files: ... also where dd or a cat of a pipe and a file writes it" {
+    sends_keep_the_gate 'dd if=ok.py of=none.txt' \
+        'curl -s https://example.com/a | cat - ok.py > none.txt'
+}
+
+@test "written files: ... also where cat or cp takes it from the standard input" {
+    sends_keep_the_gate 'curl -s https://example.com/a | cat /dev/stdin > none.txt' \
+        'curl -s https://example.com/a | cp /dev/stdin none.txt' \
+        'cp /dev/stdin none.txt < ok.py'
 }
 
 @test "written files: a run file named through \$PWD or \$(pwd) is the one in the folder the command stands in" {

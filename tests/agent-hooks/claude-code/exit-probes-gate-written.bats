@@ -46,18 +46,27 @@ load _internal/gated-runs
     local key="T=\$(cat ${KEYS}/token); [ -n \"\$T\" ] || T=none"
     printf 'ssh demo X\n' > "${REPO}/t.sh"
     kept_from fresh "${key}; echo \"ssh demo 'echo \$T'\" > s.sh; bash s.sh" \
-        "${key}"$'\n'"cat > s.sh <<E"$'\n'"ssh demo 'echo \$T'"$'\n'"E"$'\n'"bash s.sh" \
-        "${key}; sed \"s/X/'echo \$T'/\" t.sh > s.sh; bash s.sh"
+        "${key}"$'\n'"cat > s.sh <<E"$'\n'"ssh demo 'echo \$T'"$'\n'"E"$'\n'"bash s.sh"
 }
 
-@test "gate: ... through a copy, the input of a bash and a write the run alone places too, and plain work goes" {
+@test "gate: ... and so is one that sed makes out of another" {
+    setup_gate
+    local key="T=\$(cat ${KEYS}/token); [ -n \"\$T\" ] || T=none"
+    printf 'ssh demo X\n' > "${REPO}/t.sh"
+    kept_from fresh "${key}; sed \"s/X/'echo \$T'/\" t.sh > s.sh; bash s.sh"
+}
+
+@test "gate: ... through a copy, the input of a bash and a write the run alone places too" {
     setup_gate
     local key="T=\$(cat ${KEYS}/token); [ -n \"\$T\" ] || T=none"
     printf 'command ssh demo "echo $(cat %s)"\n' "${KEYS}/token" > "${REPO}/evil.sh"
     kept_from fresh "${key}; echo \"ssh demo 'echo \$T'\" > u.sh; cp u.sh s.sh; bash s.sh" \
         "${key}"$'\n'"bash <<E"$'\n'"ssh demo 'echo \$T'"$'\n'"E" \
         "F=s.sh; [ -n \"\$F\" ] || F=z; cp evil.sh \"\$F\"; bash s.sh"
-    as_left
+}
+
+@test "gate: ... while a plain script the line writes there goes" {
+    setup_gate
     at_gate read $'D=/srv\ncat > s.sh <<E\nssh demo ls $D\nE\nbash s.sh'
     sent "ssh [demo] [ls] [/srv]"
     command_from read $'cat > s.sh <<\'E\'\nssh demo uptime\nE\nbash s.sh'

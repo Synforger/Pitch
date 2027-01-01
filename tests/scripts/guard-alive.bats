@@ -236,13 +236,24 @@ advance() {
     cut_for "(last seen standing: 2000-01-01 09:00)"
 }
 
-@test "guard alive: the line keeps since when it has been cut, and drops it once it stands" {
-    local kept="${H}/.local/state/guard-dispatcher/guard-alive.json"
+# cut_since_a_day — the line is cut, and what it keeps says since a day long gone.
+cut_since_a_day() {
+    local kept="$1"
     touch "${H}/.config/guard/agent-off"
     alive
     jq '.cut_since = "2000-01-02 09:00"' "${kept}" > "${kept}.new" && mv "${kept}.new" "${kept}"
+}
+
+@test "guard alive: the line keeps since when it has been cut" {
+    local kept="${H}/.local/state/guard-dispatcher/guard-alive.json"
+    cut_since_a_day "${kept}"
     alive
     cut_for "CUT since 2000-01-02 09:00"
+}
+
+@test "guard alive: ... and drops it once it stands" {
+    local kept="${H}/.local/state/guard-dispatcher/guard-alive.json"
+    cut_since_a_day "${kept}"
     rm "${H}/.config/guard/agent-off"
     alive
     [ "${status}" -eq 0 ]
