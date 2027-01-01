@@ -312,6 +312,18 @@ def _added(left, right):
     return left + right
 
 
+def _summed(values: list):
+    """`values` added one after the other as _added adds two: strings to a string, and from the first list on to a
+    list of words, each string there (and all those ahead of it) one word not told."""
+    first = next((at for at, value in enumerate(values) if isinstance(value, tuple)), None)
+    if first is None:
+        return "".join(values)
+    words = [UNTOLD] if first else []
+    for value in values[first:]:
+        words += value if isinstance(value, tuple) else (UNTOLD,)
+    return tuple(words)
+
+
 def _parent(path, times: int = 1):
     if not isinstance(path, str) or path == UNTOLD:
         return UNTOLD
@@ -540,12 +552,27 @@ class _Python:
         return _some(found)
 
     def _operation(self, node: ast.BinOp, env: dict[str, list], depth: int) -> list:
-        left, right = self._values(node.left, env, depth), self._values(node.right, env, depth)
-        if isinstance(node.op, ast.Add):
+        """What the operators down the left of `node` make, as one level: a sum nests to the left, one node a term,
+        so a level a term would leave untold the first words of a command put together by more terms than MAX_DEPTH."""
+        spine = [node]
+        while isinstance(spine[-1].left, ast.BinOp):
+            spine.append(spine[-1].left)
+        found = self._values(spine[-1].left, env, depth)
+        rights = [self._values(each.right, env, depth) for each in reversed(spine)]
+        # a sum of one value a term is added up in one pass: two at a time builds the words anew at every term
+        if all(isinstance(each.op, ast.Add) for each in spine) and all(len(term) == 1 for term in (found, *rights)):
+            return [_summed([term[0] for term in (found, *rights)])]
+        for each, right in zip(reversed(spine), rights):
+            found = self._applied(each.op, found, right)
+        return found
+
+    def _applied(self, operator: ast.operator, left: list, right: list) -> list:
+        """What `operator` makes of each choice of the values on its two sides."""
+        if isinstance(operator, ast.Add):
             return _some(_added(a, b) for a, b in self._product([left, right]))
-        if isinstance(node.op, ast.Div):
+        if isinstance(operator, ast.Div):
             return _some(_joined([a, b]) for a, b in self._product([left, right]))
-        if isinstance(node.op, ast.Mod):
+        if isinstance(operator, ast.Mod):
             return _some(_filled(a, b, r"%[sdr]") for a, b in self._product([left, right]))
         return [UNTOLD]
 
