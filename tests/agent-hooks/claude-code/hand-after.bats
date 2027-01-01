@@ -1154,6 +1154,25 @@ PY
     [[ "${output}" == *"changed under / was cut off"* ]]
 }
 
+@test "hand-after: the root itself, named as one place, is looked at briefly and not gone on with" {
+    began
+    printf 'signed %s\n' "${SENTINEL}" > "${ORG}/team/a.txt"
+    printf 'signed %s\n' "${SENTINEL}" > "${ORG}/team/b.txt"
+    # as the guard hands over a `/` it read in the code a call runs, beside a place that is no top folder
+    expects toolu_1 "[[\"/\", true], [\"${ORG}/team/a.txt\", false]]" "company"
+    GUARD_AREA_WALK_LIMIT_S=0.3 GUARD_HAND_BROAD_LIMIT_S=0.3 BACKGROUND=1 after toolu_1 Bash "${ORG}/team"
+    reported
+    told_of "${ORG}/team/a.txt" names:1
+    told_of "${ORG}/team/b.txt" names:1
+    run jq -r '.[][0]' "${AREA_GUARD_STATE}/area-writes/running-on/s1"
+    ! grep -qx / <<< "${output}" || { echo "kept running: ${output}"; return 1; }
+    run python3 -c 'import sys
+sys.path.insert(0, sys.argv[1])
+import walk_rests
+print("\n".join(rest.folder for rest in walk_rests.load("s1")))' "${GUARD_ROOT}/agent-hooks/claude-code"
+    ! grep -qx / <<< "${output}" || { echo "to be gone on with: ${output}"; return 1; }
+}
+
 @test "hand-after: names: every file told is named, however many" {
     began
     local i
