@@ -195,6 +195,30 @@ NO_VERIFY='["git", "push", "--no-verify"]'
     run_by_value "${HOOKS_OFF}" 'do = lambda runner: runner(WORDS)' 'do(subprocess.run)'
 }
 
+@test "area-guard: a def handed on as a value is judged as the same line typed" {
+    run_by_value "${HOOKS_OFF}" 'def go(w):' '    subprocess.run(w)' 'list(map(go, [WORDS]))'
+    run_by_value "${HOOKS_OFF}" 'def go(w):' '    words = [*w]' '    subprocess.run(words)' \
+        'threading.Thread(target=go, args=(WORDS,)).start()'
+    run_by_value "${HOOKS_OFF}" 'def do(runner):' '    runner(WORDS)' 'def go(w):' '    subprocess.run(w)' 'do(go)'
+}
+
+@test "area-guard: a lambda a function gives back or takes as a default is judged as the same line typed" {
+    run_by_value "${HOOKS_OFF}" 'def mk():' '    return lambda w: subprocess.run(w)' 'mk()(WORDS)'
+    run_by_value "${HOOKS_OFF}" 'def f(run=lambda w: subprocess.run(w)):' '    run(WORDS)' 'f()'
+}
+
+@test "area-guard: a lambda that spreads what it is handed is judged as the same line typed" {
+    run_by_value "${HOOKS_OFF}" 'go = lambda **k: subprocess.run(**k)' 'go(args=WORDS)'
+    run_by_value "${HOOKS_OFF}" 'go = lambda *a: subprocess.run(*a)' 'go(WORDS)'
+}
+
+@test "area-guard: a def handed on that puts none of what it is handed into its command passes" {
+    printf 'import subprocess\ndef go(note):\n    subprocess.run(["git", "status"])\nlist(map(go, ["git push --no-verify"]))\n' \
+        > "${PERSONAL}/built.py"
+    bash_in "${PERSONAL}" "python3 built.py"
+    passed || { echo "refused: ${output}"; return 1; }
+}
+
 @test "area-guard: the words a class keeps are judged as the same line typed, read off its name" {
     run_by_value "${NO_VERIFY}" 'class R:' '    run = subprocess.run' '    words = WORDS' 'R.run(R.words)'
     run_by_value "${HOOKS_OFF}" 'class R:' '    words = WORDS' 'subprocess.run(R.words)'
