@@ -131,6 +131,49 @@ python3 .tooling/x.py"; refused
     bash_in "python3 ${clone}/src/.tooling/x.py"; refused
 }
 
+# template_at <folder name> — a clone of the template under that name in the platform's tools, with one committed script.
+template_at() {
+    local at="${PLATFORM}/tools/$1"
+    mkdir -p "${at}/src/.tooling"
+    printf '%s\n' "${WALK}" > "${at}/src/.tooling/x.py"
+    git init -q "${at}"
+    (cd "${at}" && git -c core.hooksPath=/dev/null add . && git -c core.hooksPath=/dev/null \
+        -c user.email="${ALLOWED_EMAIL}" -c user.name=Fixture -c commit.gpgsign=false commit -qm tools)
+}
+
+# by_either_name <name>... — the committed script of the template passes, run by the path of each name.
+by_either_name() {
+    local name
+    for name in "$@"; do
+        bash_in "python3 ${PLATFORM}/tools/${name}/src/.tooling/x.py"; passed || { echo "by ${name}"; return 1; }
+    done
+}
+
+@test "agent tooling: the template's clone is known as Keel, with its old name a link to it or not there" {
+    template_at Keel
+    by_either_name Keel
+    ln -s Keel "${PLATFORM}/tools/agent-template"
+    by_either_name Keel agent-template
+    template_at Keel.worktrees/fix
+    bash_in "python3 ${PLATFORM}/tools/Keel.worktrees/fix/src/.tooling/x.py"; refused
+}
+
+@test "agent tooling: the template's clone is known under its old name, with Keel a link to it" {
+    template_at agent-template
+    ln -s agent-template "${PLATFORM}/tools/Keel"
+    by_either_name agent-template Keel
+}
+
+@test "agent tooling: a second clone or a link that leads elsewhere is no template" {
+    template_at elsewhere
+    ln -s elsewhere "${PLATFORM}/tools/Keel"
+    bash_in "python3 ${PLATFORM}/tools/Keel/src/.tooling/x.py"; refused
+    rm "${PLATFORM}/tools/Keel"
+    template_at agent-template
+    template_at Keel
+    bash_in "python3 ${PLATFORM}/tools/Keel/src/.tooling/x.py"; refused
+}
+
 @test "agent tooling: what a module of the template's tools writes or sends is read, where a script of them imports it" {
     local tools="${PLATFORM}/tools/agent-template/src/.tooling" name
     mkdir -p "${tools}" "${H}/.claude"
