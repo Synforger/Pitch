@@ -982,8 +982,8 @@ MKTEMP_CALL = later_pattern(r"""\$\(\s*mktemp\b[^()`$"';&|]*\)""")
 #: An `env` and the words handed to it, up to what ends the command.
 ENV_CALL = later_pattern(r"(?<![\w.$-])env(?![\w.-])([^;&|\n()`]*)")
 #: What may stand between where a command starts and its program: `builtin`, `command` and `time` with
-#: their options, then `NAME=value` words.
-BEFORE_PROGRAM = r"(?:(?:builtin|command|time)\s+(?:-\S*\s+)*)*(?:[A-Za-z_]\w*=\S*\s+)*"
+#: their options, and `NAME=value` words, in any order.
+BEFORE_PROGRAM = r"(?:(?:builtin|command|time)\s+(?:-\S*\s+)*|[A-Za-z_]\w*=\S*\s+)*"
 #: A command that runs what it reads, or starts a program with a home of its own choosing: after one
 #: of these anywhere in the command, HOME may be back on the real home without the word HOME written.
 HOME_RESETS = later_pattern(
@@ -2010,6 +2010,18 @@ SUBSTITUTION = re.compile(r"\$\(((?:[^()]|\([^()]*\))*)\)|`([^`]*)`")
 NESTED = 4      # how deep a command line inside a command line is followed
 
 
+def substitutions(word: str) -> list[str]:
+    """The command lines the substitutions of a word run: what SUBSTITUTION cuts, which follows one bracket inside,
+    and what each closing bracket cuts however deep they stand; where the end of one cannot be told (the `)` of a
+    `case` pattern), all that follows the first opening."""
+    found = [m.group(1) or m.group(2) or "" for m in SUBSTITUTION.finditer(word)]
+    try:
+        found += substituted_commands(word)
+    except ValueError:
+        found.append(word.partition("$(")[2])
+    return [line for line in dict.fromkeys(found) if line]
+
+
 #: How a stretch of a command may name a file by a relative name (relative_standing): a word of the
 #: command line, a whole string of code written into it, a line of text a program is fed.
 WORD, STRING_OF_CODE, FED_LINE = "word", "string", "line"
@@ -2160,8 +2172,8 @@ def said(command: str, cwd: str, depth: int = 0) -> Iterator[Said]:
                 kind = None if pattern or at >= labels or (tiers and at >= first) else WORD
                 for stood in [moved[at]] if at in moved else stands:
                     yield from (Said(each, stood, kind) for each in with_braces(word))
-                for m in SUBSTITUTION.finditer(word) if depth < NESTED else []:
-                    yield from said(m.group(1) or m.group(2) or "", here, depth + 1)
+                for inner in substitutions(word) if depth < NESTED else []:
+                    yield from said(inner, here, depth + 1)
                 if at in handed_at:             # code joined to its option (`-c'print(1)'`) is read as the word too
                     for stood in stands:
                         yield from given(tool, handed_at[at].text, stood, environment)
@@ -3693,6 +3705,7 @@ def _names_read(command: str, cwd: str, depth: int, *, deployed_code: bool, dist
     link_names: list[tuple[str, str]] = []     # (the name as written, the folder it is read from) of what a link leads to
     unread_names: list[tuple[str, str]] = []   # (the name as written, the folder it is read from) of Reached.may_take
     kept_places: list[list[Path]] = []  # kept_roots, read once and only when a value has a literal head
+    weigh = functools.cache(lambda value: held_weight(value, kept_places))
     handed: set[tuple[str, str, str, bool]] = set()
 
     reads_tmpdir = only_reads_tmpdir(command)
@@ -3850,8 +3863,9 @@ def _names_read(command: str, cwd: str, depth: int, *, deployed_code: bool, dist
                         held.settle(name)
                     continue
                 others = held.other_fillings(value, filled)
-                held.writing(at, name, own=own)
+                held.writing(at, name, own=own, maybe=True, weigh=weigh)     # one that may not run leaves the rest
                 value = filled(value)
+                untold = False
                 if fresh_temporary and (fresh := fresh_folder(value, files_too=True)) is not None:
                     values[name] = fresh        # `T=$(mktemp)`: a new file or folder where mktemp makes it
                     fresh_places.add(fresh)
@@ -3866,9 +3880,10 @@ def _names_read(command: str, cwd: str, depth: int, *, deployed_code: bool, dist
                     values[name] = head if head.endswith(f"/{FRESH_FOLDER_NAME}") else f"{head}/{FRESH_FOLDER_NAME}"
                 elif UNKNOWN.search(value):
                     values.pop(name, None)
+                    untold = True
                 else:
                     values[name] = value
-                held.settle(name, [other for other in others if not UNKNOWN.search(other)])
+                held.settle(name, [other for other in others if not UNKNOWN.search(other)], untold=untold)
             return True
         leading = words
         words, lines, nested = program_words(words)
@@ -6801,6 +6816,26 @@ def holds_kept_place(folder: str, cache: list[list[Path]]) -> bool:
     roots = cache[0]
     return any(lies_below(place, roots) for place in (where, *linked_from(where))) \
         or any(lies_in(place, roots) for place in linked_from(where))
+
+
+def held_weight(value: str, cache: list[list[Path]]) -> tuple[tuple[str, str | None], bool]:
+    """What HeldValues.writing weighs a value a name held by (calls.shell_assignments.Weigh). Paths written in full
+    that go the same way as far as anything is there stand for one another: a write below either meets the same
+    boundary and repository. One in or over a boundary or a place the guard keeps (kept_roots, kept) is never let
+    go. A word that is no such path (an option, a relative name, words) stands for itself. A broken areas.txt holds
+    every path. `cache` holds kept_roots once read."""
+    if not value.startswith("/") or re.search(r"[\s$`]", value):
+        return (value, None), False
+    path = real(value)
+    there = next((str(each) for each in (path, *path.parents) if os.path.lexists(each)), os.sep)
+    try:
+        if not cache:
+            cache.append(kept_roots())
+    except AreasBroken:
+        return (value, None), True
+    held = kept(path, None)
+    what = held[0] if held else None
+    return (there, what), held is not None or lies_in(path, cache[0]) or lies_below(path, cache[0])
 
 
 def linked_from(folder: Path) -> list[Path]:
