@@ -38,6 +38,63 @@ remote_roots() {
     passed
 }
 
+@test "outgoing remote: a folder's name in an argument, after an ls, in a comment or in the input is no send into it" {
+    remote_roots
+    local command
+    for command in "ssh build1 echo /srv/work/acme '${CLIENT_TEXT}'" \
+        "ssh build1 'ls /srv/work/acme; echo ${CLIENT_TEXT}'" \
+        "ssh build1 'ls /srv/work/acme # ${CLIENT_TEXT}'" \
+        "ssh build1 cat <<< '/srv/work/acme ${CLIENT_TEXT}'" \
+        "ssh build1 'cat > /tmp/note; ls /srv/work/acme' < body.txt" \
+        "ssh build1 'cat > \"\$OUT\"; ls /srv/work/acme' < body.txt" \
+        "ssh build1 'cat > /srv/work/acme/\$NAME' < body.txt" \
+        "ssh build1 'cat > /srv/work/acme/../other/body.txt' < body.txt"; do
+        bash_call "${command}"
+        denied && [[ "${output}" == *"host:build1"* ]] || { echo "not refused: ${command}: ${output}"; return 1; }
+    done
+}
+
+@test "outgoing remote: a command that writes only into the folder, or only reads it, is sent into it" {
+    remote_roots
+    local command
+    for command in "ssh build1 'cat >> /srv/work/acme/in/body.txt' < body.txt" \
+        "ssh build1 'mkdir -p /srv/work/acme/new && cat > /srv/work/acme/new/body.txt' < body.txt" \
+        "ssh build1 'cd /srv/work/acme && cat > in/body.txt' < body.txt" \
+        "ssh build1 'tee /srv/work/acme/in/body.txt > /dev/null' < body.txt" \
+        "ssh build1 'cat >> /srv/work/acme/log.txt' <<< '${CLIENT_TEXT}'" \
+        "ssh build1 'echo \"${CLIENT_TEXT}\" > /srv/work/acme/log.txt'" \
+        $'ssh build1 \'cat > /srv/work/acme/in/note.txt\' <<\'E\'\n'"${CLIENT_TEXT}"$'\nE' \
+        $'ssh build1 <<\'E\'\ncd /srv/work/acme\necho \''"${CLIENT_TEXT}"$'\' >> log.txt\nE' \
+        "ssh build1 'cat /srv/work/acme/notes.md | grep -e calibration'" \
+        "ssh build1 'ls -la /srv/work/acme && head -n 5 /srv/work/acme/notes.md'" \
+        "ssh build1 'git -C /srv/work/acme log --oneline -5'"; do
+        bash_call "${command}"
+        passed || { echo "refused: ${command}: ${output}"; return 1; }
+    done
+}
+
+@test "outgoing remote: what a pipe feeds ssh is judged the same way as the line runs" {
+    remote_roots
+    mkdir -p "${H}/bin"
+    printf '#!/bin/sh\ncat >> "%s"\n' "${H}/ssh-saw" > "${H}/bin/ssh"
+    chmod +x "${H}/bin/ssh"
+    export PATH="${H}/bin:${PATH}"         # the gate becomes the ssh the hook found as it judged
+    # run_as_rewritten <command> — what the guard hands back for the call, run with an ssh that only keeps its input.
+    run_as_rewritten() {
+        : > "${H}/ssh-saw"
+        bash_call "$1"
+        local line
+        line="$(jq -r '.hookSpecificOutput.updatedInput.command // empty' <<< "${output}")"
+        [ -n "${line}" ] || { echo "not rewritten: ${output}"; return 1; }
+        run bash -c "${line}"
+    }
+    run_as_rewritten "echo '/srv/work/acme ${CLIENT_TEXT}' | ssh build1 cat"
+    [ "${status}" -ne 0 ] && [[ "${output}" == *"send-gate: not sent"*"host:build1"* ]] && [ ! -s "${H}/ssh-saw" ] \
+        || { echo "sent: ${status} ${output}"; return 1; }
+    run_as_rewritten "echo '${CLIENT_TEXT}' | ssh build1 'cat >> /srv/work/acme/log.txt'"
+    [ "${status}" -eq 0 ] && grep -q calibration "${H}/ssh-saw" || { echo "not sent: ${status} ${output}"; return 1; }
+}
+
 @test "outgoing remote: a root on another machine for an area with no folder here stops every send" {
     printf 'nowhere host:build1:/srv/nowhere\n' >> "${GUARD_CONFIG_DIR}/areas.txt"
     destinations 'host:build1 company'

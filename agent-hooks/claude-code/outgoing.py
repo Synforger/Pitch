@@ -120,6 +120,7 @@ import gated_words  # noqa: E402
 import handed_to_addresses  # noqa: E402
 import path_checks  # noqa: E402
 import placed_copies  # noqa: E402
+import remote_writes  # noqa: E402
 import replaced_files  # noqa: E402
 import rsync_excluded  # noqa: E402
 import sent_programs  # noqa: E402
@@ -1873,11 +1874,15 @@ def shell_sends(tool: str, words: list[str], stdin, folder: CommandFolder, send_
     if expands(host):
         return [Send(UNREAD, payload, unreadable, unknown or MACHINE_UNKNOWN, remedy=remedy, spoken=spoken, doubt=doubt)]
     # A command that names folders of areas on that machine is judged as sent into them; one that
-    # names none, by the machine's own line.
+    # names none, by the machine's own line. One that does not keep to those folders (remote_writes), and what
+    # ssh takes there beside the command, are judged by the machine's line as well.
     roots = remote_roots(send_scan) if tool == "ssh" else []
     corpus = corpus_module(send_scan) if roots else None
     places = sorted({f"host:{host}:{p}" for p in ABS_PATH.findall("\n".join([*line, text]))
-                     if corpus and corpus.remote_area(host, p, roots)}) or [f"host:{host}"]
+                     if corpus and corpus.remote_area(host, p, roots)})
+    if not places or beside or not remote_writes.keeps_inside(
+            " ".join(carried), text, lambda path: corpus.remote_area(host, path, roots) is not None):
+        places.append(f"host:{host}")
     sends = [Send(place, payload, unreadable, unknown, remedy=remedy, spoken=spoken) for place in places]
     for jump in jump_hosts.of(options) if tool == "ssh" else []:       # the connection is made to each jump host too
         jump = destination_words.filled(jump, values)
