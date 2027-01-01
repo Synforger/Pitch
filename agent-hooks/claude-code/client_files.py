@@ -11,8 +11,10 @@ from __future__ import annotations
 import os
 from collections.abc import Callable
 
+import connected
 import curl_options
 import given_variables
+import read_only
 
 #: The text of a file a command reads (`-` for its standard input), None where it cannot be told.
 Read = Callable[[str], str | None]
@@ -34,6 +36,17 @@ WGETRC_PROXIES = frozenset({"httpproxy", "httpsproxy", "ftpproxy"})
 #: The short options of wget that take a value: the rest of the word, or the next one.
 WGET_VALUED = frozenset("aoitOTwQPlARDIXUeB")
 QUOTED_ESCAPES = {"t": "\t", "n": "\n", "r": "\r", "v": "\v"}
+#: The options of curl that send a request somewhere its addresses do not name.
+ELSEWHERE = connected.PROXY_OPTIONS | {"--connect-to", "--resolve", "--doh-url", "--dns-servers", "--alt-svc",
+                                       "--unix-socket", "--abstract-unix-socket"}
+#: The wgetrc commands that send nothing and name no place.
+WGETRC_PLAIN = frozenset({"robots", "timeout", "tries", "wait", "quiet", "verbose"})
+#: The options of wget that change neither where it sends nor what, or are read here: the short ones by letter,
+#: those of them that take a value apart, and the long ones by their whole names.
+WGET_PLAIN_FLAGS = frozenset("qvncSN")
+WGET_PLAIN_VALUED = frozenset("eiOTtPU")
+WGET_PLAIN_LONG = frozenset({"--execute", "--input-file", "--config", "--quiet", "--method", "--header",
+                             "--post-data", "--post-file", "--body-data", "--body-file", "--timeout", "--tries"})
 
 
 def config_words(text: str) -> list[str]:
@@ -110,23 +123,28 @@ def names_an_address(words: list[str]) -> bool:
 
 
 def as_read(tool: str, words: list[str], command: str, read: Read,
-            there: Callable[[str], bool]) -> tuple[list[str], str | None]:
+            there: Callable[[str], bool]) -> tuple[list[str], str | None, bool]:
     """The words of a curl or wget with what its configs, wgetrc commands, lists of addresses and the files it
-    reads by itself say written out, and why that cannot all be told. `there` says whether a file it reads by
-    itself may be there as it runs."""
+    reads by itself say written out, why that cannot all be told, and whether they may be judged in place of the
+    command's own: the command names the file, and it says nothing this does not carry over. `there` says
+    whether a file it reads by itself may be there as it runs."""
     if tool == "wget":
-        unknown = None
+        unknown, typed, own_files = None, words, False
+        passed_over: list[str] = []
         for file in wgetrc(words, command):
             if not there(file):
                 continue
+            own_files = True
             if (text := read(file)) is None:
                 unknown = unknown or "options read from a config file"
                 continue
-            told, why = wgetrc_words(text.split("\n"), read)
+            told, why = wgetrc_words(text.split("\n"), read, passed_over)
             words = [words[0], *told, *words[1:]]
             unknown = unknown or why
-        words, why = wget_files(words, read)
-        return words, unknown or why
+        words, why = wget_files(words, read, passed_over)
+        stands = (not own_files and words != typed and set(passed_over) <= WGETRC_PLAIN
+                  and all(_plain_wget_word(word) for word in typed[1:]))
+        return words, unknown or why, stands
     config = curl_options.default_config(words, everywhere=True)
     moved, unspelled = curl_own_files(words, command)
     words, unknown = curl_options.curl_words(words)
@@ -138,13 +156,39 @@ def as_read(tool: str, words: list[str], command: str, read: Read,
         unknown = unknown or "options read from a config file"
     own: list[str] = []
     defaults = [str(config)] if config is not None else []
-    for file in dict.fromkeys(defaults + [name for name in moved if there(name)]):
+    moved = [name for name in moved if there(name)]
+    stands = (written_out != words and not addressed and not defaults and not moved and not unspelled
+              and not any(word.partition("=")[0] in ELSEWHERE for word in written_out))
+    for file in dict.fromkeys(defaults + moved):
         if (text := read(file)) is not None:
             own += curl_config(text, read, odd)
         unknown = f"options curl reads from {file}"
     if unspelled:
         unknown = "options curl reads from a folder the command sets"
-    return [written_out[0], *own, *written_out[1:]], unknown or next(iter(odd), None)
+    return [written_out[0], *own, *written_out[1:]], unknown or next(iter(odd), None), stands
+
+
+def alone(line: str) -> bool:
+    """Whether a typed line runs one curl or wget and beside it only commands that change nothing
+    (read_only.py): what a file holds as the hook reads it is then what the program finds in it."""
+    if (found := read_only.simple_commands(line)) is None:
+        return False
+    others = [words for words in found if not read_only.command_reads(words)]
+    return len(others) == 1 and not others[0][0].open and others[0][0].text in ("curl", "wget")
+
+
+def _plain_wget_word(word: str) -> bool:
+    """Whether a word of a wget command is no option, or one of those named plain."""
+    if word.startswith("--"):
+        return word.partition("=")[0] in WGET_PLAIN_LONG
+    if not word.startswith("-"):
+        return True
+    for letter in word[1:]:
+        if letter in WGET_VALUED:
+            return letter in WGET_PLAIN_VALUED      # the rest of the word is its value
+        if letter not in WGET_PLAIN_FLAGS and letter != "-":
+            return False
+    return True
 
 
 def curl_own_files(words: list[str], command: str) -> tuple[list[str], bool]:
@@ -170,8 +214,9 @@ def wgetrc(words: list[str], command: str) -> list[str]:
     return [name for name in dict.fromkeys(named) if name]
 
 
-def wgetrc_words(commands: list[str], read: Read, depth: int = 0) -> tuple[list[str], str | None]:
-    """The words that wgetrc commands (`post_file = body.txt`) stand for, and why they cannot all be told."""
+def wgetrc_words(commands: list[str], read: Read, passed_over: list[str]) -> tuple[list[str], str | None]:
+    """The words that wgetrc commands (`post_file = body.txt`) stand for, and why they cannot all be told. To
+    `passed_over` are added the names of the commands whose words do not say all they do."""
     words: list[str] = []
     unknown = None
     for command in commands:
@@ -183,23 +228,29 @@ def wgetrc_words(commands: list[str], read: Read, depth: int = 0) -> tuple[list[
             words.append(f"{option}={value}")
         elif name in WGETRC_PROXIES and value:
             words.append(value)         # what is sent reaches this host too
+            passed_over.append(name)
         elif name == "input":
-            listed, why = _listed(value, read)
+            listed, why = _listed(value, read, passed_over)
             words += listed
             unknown = unknown or why
+        else:
+            passed_over.append(name)
     return words, unknown
 
 
-def _listed(name: str, read: Read) -> tuple[list[str], str | None]:
-    """The addresses a list names (`wget -i`), and why they cannot be told."""
+def _listed(name: str, read: Read, passed_over: list[str]) -> tuple[list[str], str | None]:
+    """The addresses a list names (`wget -i`), and why they cannot be told. A line that reads as an option is
+    noted in `passed_over`."""
     if (text := read(name)) is None:
         return [], "addresses read from a file"
-    return [line.strip() for line in text.split("\n") if line.strip() and not line.strip().startswith("#")], None
+    listed = [line.strip() for line in text.split("\n") if line.strip() and not line.strip().startswith("#")]
+    passed_over += [line for line in listed if line.startswith("-")]
+    return listed, None
 
 
-def wget_files(words: list[str], read: Read) -> tuple[list[str], str | None]:
+def wget_files(words: list[str], read: Read, passed_over: list[str]) -> tuple[list[str], str | None]:
     """`words` of a wget command with what its config, its wgetrc commands and its lists of addresses say written
-    out in their places, and why that cannot all be told."""
+    out in their places, and why that cannot all be told. `passed_over` is as for wgetrc_words."""
     out, unknown, at = words[:1], None, 1
     html = "--force-html" in words or "-F" in words
     while at < len(words):
@@ -226,13 +277,13 @@ def wget_files(words: list[str], read: Read) -> tuple[list[str], str | None]:
             value = words[at]
             at += 1
         if kind == "--input-file":
-            listed, why = ([], "addresses read from a file") if html else _listed(value, read)
+            listed, why = ([], "addresses read from a file") if html else _listed(value, read, passed_over)
         elif kind == "--execute":
-            listed, why = wgetrc_words([value], read)
+            listed, why = wgetrc_words([value], read, passed_over)
         elif (text := read(value)) is None:
             listed, why = [], "options read from a config file"
         else:
-            listed, why = wgetrc_words(text.split("\n"), read)
+            listed, why = wgetrc_words(text.split("\n"), read, passed_over)
         out += listed
         unknown = unknown or why
     return out, unknown

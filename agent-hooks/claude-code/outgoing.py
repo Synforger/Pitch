@@ -1509,12 +1509,15 @@ SCRIPT_SUFFIXES = frozenset({".sh", ".bash", ".zsh", ".command", ".py", ".rb", "
 DEV_SOCKET = re.compile(r"""[<>]&?\s*["']?/dev/(?:tcp|udp)/([^/\s"']+)/(\d+)""")
 
 
-def curl_sends(command: str, cwd: str | CommandFolder, send_scan: Path, fed: Input | None = None) -> list[Send]:
+def curl_sends(command: str, cwd: str | CommandFolder, send_scan: Path, fed: Input | None = None, *,
+               typed_line: str | None = None) -> list[Send]:
     """The send of each curl / wget in the command that sends a body or a file.
 
     Each is judged as its words say it, and once more with what its own files say written out in their places
-    (client_files) where that differs. The second reading only adds: no file takes back a refusal of the words.
-    `fed` is what the command that holds the line reads (simple_commands)."""
+    (client_files) where that differs. The second reading only adds, so that no file takes back a refusal of
+    the words, but for a file the command names on a line that surely leaves it as it is (client_files.alone):
+    there the second reading stands in place of the first. `typed_line` is the line as the agent typed it, None
+    for a line inside another. `fed` is what the command that holds the line reads (simple_commands)."""
     try:
         commands = sent_programs.commands_of(command, str(cwd), fed)
     except ValueError:
@@ -1532,15 +1535,18 @@ def curl_sends(command: str, cwd: str | CommandFolder, send_scan: Path, fed: Inp
             if config is not None:
                 unknown = f"options curl reads from {config}"
         sends = transfer_sends(tool, typed, unknown, stdin, piped, folder, command, send_scan)
-        # a config a pipe feeds is read as far as the line tells it too
+        # a config a pipe feeds is read as far as the line tells it too: what may be told in part only adds
         told = "\n".join(filter(None, (stdin_payload(stdin, folder, send_scan)[0], piped))) \
             if tool == "curl" else None
-        written, why = client_files.as_read(tool, words, command,
-                                            functools.partial(client_text, folder=folder, stdin=stdin, told=told),
-                                            functools.partial(client_file_there, folder=folder))
+        written, why, stands = client_files.as_read(tool, words, command,
+                                                    functools.partial(client_text, folder=folder, stdin=stdin, told=told),
+                                                    functools.partial(client_file_there, folder=folder))
         if (written, why) != (typed, unknown):
-            sends += [send for send in transfer_sends(tool, written, why, stdin, piped, folder, command, send_scan)
-                      if send not in sends]
+            read_out = transfer_sends(tool, written, why, stdin, piped, folder, command, send_scan)
+            if stands and not told and read_out and typed_line is not None and client_files.alone(typed_line):
+                sends = read_out
+            else:
+                sends += [send for send in read_out if send not in sends]
         out += sends
     return out
 
@@ -3185,7 +3191,7 @@ def _line_sends(command: str, cwd: str | CommandFolder, send_scan: Path, depth: 
     start = cwd if isinstance(cwd, CommandFolder) else CommandFolder((cwd,))
     with gated_words.noting() as wanted:
         with replaced_files.reading(rounds, start.paths):
-            found = (curl_sends(rounds, cwd, send_scan, fed)
+            found = (curl_sends(rounds, cwd, send_scan, fed, typed_line=command if typed else None)
                      + other_sends(rounds, cwd, send_scan, typed=typed, fed=fed)
                      + code_sends(command, cwd, send_scan, depth, from_code, fed, behind=behind))
         if typed:
