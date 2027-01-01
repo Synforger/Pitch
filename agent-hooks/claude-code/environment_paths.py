@@ -1,0 +1,62 @@
+"""The paths Python code composes from a value of the environment that the command line holds
+(`export D=<folder>; python3 -c 'open(os.environ["D"] + "/x")'`): the code alone spells no such path.
+area-guard.py (said) names them as it names a path the command spells. path_values composes."""
+
+from __future__ import annotations
+
+import ast
+from collections.abc import Mapping, Sequence
+
+import code_walks
+import path_values
+
+#: Calls that read one value of the environment, the name their first argument.
+READS = frozenset({"os.environ.get", "os.getenv"})
+
+
+class _Written(ast.NodeTransformer):
+    """The reads of the environment of one tree, each name of `environment` written as its value."""
+
+    def __init__(self, values: path_values.PathValues, environment: Mapping[str, str]) -> None:
+        self._values = values
+        self._environment = environment
+        self.written: set[str] = set()
+
+    def _value(self, name: ast.expr, read: ast.expr) -> ast.expr:
+        given = self._environment.get(name.value) if isinstance(name, ast.Constant) else None
+        if given is None:
+            return read
+        self.written.add(given)
+        return ast.copy_location(ast.Constant(given), read)
+
+    def visit_Subscript(self, node: ast.Subscript) -> ast.expr:
+        self.generic_visit(node)
+        return self._value(node.slice, node) if self._values.dotted(node.value) == "os.environ" else node
+
+    def visit_Call(self, node: ast.Call) -> ast.expr:
+        self.generic_visit(node)
+        return self._value(node.args[0], node) if node.args and self._values.dotted(node.func) in READS else node
+
+
+def composed(code: str, environment: Mapping[str, Sequence[str]]) -> list[str]:
+    """The paths `code` composes with a value of `environment` (each name and what it may hold); none where it
+    reads none of those names, or does not parse."""
+    if "environ" not in code and "getenv" not in code:
+        return []
+    found: list[str] = []
+    for at in range(max(map(len, environment.values()), default=0)):
+        held = {name: values[min(at, len(values) - 1)] for name, values in environment.items() if values}
+        try:
+            tree = ast.parse(code)
+            reads = _Written(path_values.PathValues(tree, code_walks._imports(tree)), held)
+            tree = ast.fix_missing_locations(reads.visit(tree))
+            if not reads.written:
+                continue
+            values = path_values.PathValues(tree, code_walks._imports(tree), widely=True)
+            for node in ast.walk(tree):
+                if isinstance(node, (ast.BinOp, ast.JoinedStr, ast.Call)):
+                    found += [path for path in values.of(node) or ()
+                              if any(value in path for value in reads.written)]
+        except (SyntaxError, ValueError, RecursionError):
+            return []
+    return list(dict.fromkeys(found))

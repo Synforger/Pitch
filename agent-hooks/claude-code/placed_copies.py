@@ -12,7 +12,8 @@ A file that is no single document (a program, a zip or another packed file, the 
 app bundle) is read and judged by handed_gate.py, with the readers outgoing.py hands over as READERS.
 A link that is copied as what it leads to is judged as that file, and one that lands as a link (`mv`,
 `cp -R`, `rsync -a`) by the path written in it and by the file it leads to. A file named by itself is judged as
-that file anywhere else: the app bundle it lies in does not go with it."""
+that file anywhere else: the app bundle it lies in does not go with it. A file of a folder being copied lies in an
+app where it does once it has landed, as the check after the call finds it."""
 
 from __future__ import annotations
 
@@ -60,6 +61,7 @@ class Placed(NamedTuple):
     source: Path
     landing: Path
     walked: Path | None     # the folder being copied that it was met in; None: the line names it itself
+    root: Path | None       # where that folder's files land
     as_link: bool           # a link that lands as a link, not as what it leads to
 
 
@@ -79,7 +81,7 @@ def refusal(command: str, cwd: str | CommandFolder, judged: ModuleType, split_op
     with tempfile.TemporaryDirectory(dir=os.environ.get("TMPDIR") or None) as scratch, \
             handed_gate.HandedGate(judged, READERS) as gate:
         files, sources, parts = [], {}, []
-        for program, source, landing, walked, as_link in placed_files(
+        for program, source, landing, walked, root, as_link in placed_files(
                 command, cwd, split_options, lambda folder: judged.may_hold_files(resolved(folder), patterns)):
             # a link copied as what it leads to has that file's kind and content, not its own
             read_from = resolved(source) if source.is_symlink() and not as_link else source
@@ -87,10 +89,11 @@ def refusal(command: str, cwd: str | CommandFolder, judged: ModuleType, split_op
             name = judged.file_name(landing)
             if not (judged.file_matches(name, patterns) and judged.compares_copies(name)):
                 continue
-            alone = walked is None
-            if handed_contents.takes(read_from, alone=alone):
+            # a file named by itself goes without the app it lies in; one of a folder is in an app where it lands in one
+            in_app = walked is not None and handed_contents.lands_in_bundle(source, walked, resolved(root))
+            if handed_contents.takes(read_from, in_app=in_app):
                 told = resolved(source) if program in NAMES_SOURCE else None
-                text, unread = None, gate.add(name, read_from, source=told, alone=alone)
+                text, unread = None, gate.add(name, read_from, source=told, in_app=in_app)
             else:
                 text, unread = text_of(read_from)
             if why := held_unread(judged, name, read_from, landing, unread):
@@ -121,7 +124,7 @@ def placed_files(command: str, cwd: str | CommandFolder, split_options: SplitOpt
         return []
     values = destination_words.known_values(command)
     found = []
-    for (words, _), folder in zip(commands, CommandFolder.along(commands, cwd)):
+    for (words, _), folder in zip(commands, CommandFolder.along(commands, cwd, command)):
         if program := PLACERS.get(os.path.basename(words[0])):
             args = [destination_words.filled(word, values) for word in words[1:]]
             found += _placed_by(program, args, folder, split_options, is_wanted)
@@ -163,9 +166,9 @@ def _placed_by(program: str, args: list[str], folder: CommandFolder, split_optio
                 as_link = keeps_named and source.is_symlink() \
                     and (program == "mv" or not word.endswith(("/", "/.")))
                 if as_link:
-                    found.append(Placed(program, source, landing, None, True))
+                    found.append(Placed(program, source, landing, None, None, True))
                 elif source.is_file():
-                    found.append(Placed(program, source, landing, None, False))
+                    found.append(Placed(program, source, landing, None, None, False))
                 if source.is_dir():     # also a link to a folder: what it holds is judged as before
                     found += _inside(program, word, source, destination, is_wanted, keeps_met)
     return found
@@ -242,4 +245,4 @@ def _inside(program: str, word: str, source: Path, destination: Path, is_wanted:
             file = Path(where) / name
             as_link = keeps_links and file.is_symlink()
             if name != FOLDER_LITTER and (as_link or (name in names and file.is_file())):
-                yield Placed(program, file, root / file.relative_to(source), source, as_link)
+                yield Placed(program, file, root / file.relative_to(source), source, root, as_link)

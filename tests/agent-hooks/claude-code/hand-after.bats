@@ -5,6 +5,7 @@
 load ../../_internal/helpers
 load _internal/verdicts
 load _internal/hand-after
+load ../../_internal/secret-keys
 
 setup() { hand_setup; }
 
@@ -225,14 +226,22 @@ key_scan_stand_in() {
     cp -R "${GUARD_ROOT}/agent-hooks" "${GUARD_ROOT}/git-hooks" "${GUARD_ROOT}/_common" "${GUARD_ROOT}/scanners" \
         "${BATS_TEST_TMPDIR}/guard/"
     mkdir -p "${BATS_TEST_TMPDIR}/guard/scanners/secrets"
-    # a stand-in for the key scan: its contract is `<file>:<line>: <kind>`, exit 1 on a hit
+    # a stand-in for the key scan: its contract is `<file>:<line>: <kind>`, exit 1 on a hit, and for `--report-fd`
+    # `<number of the file> h|- <lines>|-` a line, then `end`
     cat > "${BATS_TEST_TMPDIR}/guard/scanners/secrets/secret-scan.py" <<'PY'
+import os
 import sys
 
-hits = [f"{name}:{number}: api key" for name in sys.argv[1:]
-        for number, line in enumerate(open(name, errors="replace"), 1) if "FAKE" + "KEY" in line]
-print("\n".join(hits))
-sys.exit(1 if hits else 0)
+files, report = sys.argv[1:], None
+if files[:1] == ["--report-fd"]:
+    report, files = int(files[1]), files[2:]
+at = [[number for number, line in enumerate(open(name, errors="replace"), 1) if "FAKE" + "KEY" in line]
+      for name in files]
+print("\n".join(f"{name}:{number}: api key" for name, numbers in zip(files, at) for number in numbers))
+if report is not None:
+    answers = [f"{n} {'h' if numbers else '-'} {','.join(map(str, numbers)) or '-'}\n" for n, numbers in enumerate(at)]
+    os.write(report, "".join([*answers, "end\n"]).encode())
+sys.exit(1 if any(at) else 0)
 PY
     AFTER="${BATS_TEST_TMPDIR}/guard/agent-hooks/claude-code/handed.py"
 }
@@ -717,6 +726,56 @@ PY
     [[ "${output}" != *"theirs.txt"* ]]
 }
 
+@test "hand-after: a file a check could not look through is named, and looked at once more after the next call" {
+    mk_key
+    bare="$(without_gitleaks)"
+    began
+    printf 'k = "%s"\n' "${FAKE_KEY}" > "${OUT}/a.txt"
+    PATH="${bare}" after toolu_1
+    [[ "${output}" == *"key values in files changed here could not be checked"*"${OUT}/a.txt"* ]] \
+        || { echo "${output}"; return 1; }
+    began
+    after toolu_2
+    reported
+    told_of "${OUT}/a.txt" secret:1
+    began
+    after toolu_3
+    passed
+}
+
+@test "hand-after: a file no check could look through twice is told again by name, then no more, and what was found once is not told again" {
+    bare="$(without_gitleaks)"
+    began
+    printf '%s\n' "${SENTINEL}" > "${PUBLIC}/b.txt"
+    PATH="${bare}" after toolu_1 Bash "${PUBLIC}"
+    [[ "${output}" == *"[names] ${PUBLIC}/b.txt"*"could not be checked"*"${PUBLIC}/b.txt"* ]] \
+        || { echo "${output}"; return 1; }
+    began
+    PATH="${bare}" after toolu_2
+    [[ "${output}" == *"could not be checked again"*"${PUBLIC}/b.txt"* && "${output}" != *"[names]"* ]] \
+        || { echo "${output}"; return 1; }
+    began
+    PATH="${bare}" after toolu_3
+    passed
+    began
+    after toolu_4
+    passed
+    # another file is told of as the first was: a check that failed before silences nothing
+    began
+    printf 'y\n' > "${OUT}/c.txt"
+    PATH="${bare}" after toolu_5
+    [[ "${output}" == *"could not be checked"*"${OUT}/c.txt"* && "${output}" != *"b.txt"* ]] \
+        || { echo "${output}"; return 1; }
+}
+
+@test "hand-after: of many files a check could not look through, every one is named" {
+    bare="$(without_gitleaks)"
+    began
+    for number in 0 1 2 3 4 5 6 7 8 9; do printf 'x\n' > "${OUT}/f${number}.txt"; done
+    PATH="${bare}" after toolu_1
+    [ "$(grep -o "${OUT}/f[0-9].txt" <<< "${output}" | wc -l | tr -d ' ')" -eq 10 ] || { echo "${output}"; return 1; }
+}
+
 @test "hand-after: a listed file is not handed on, whatever it holds" {
     mkdir -p "${H}/handout"
     printf '%s\n' 'file:~/handout/* company' '* outside' > "${GUARD_CONFIG_DIR}/destinations.txt"
@@ -892,6 +951,22 @@ PY
     told_of "${PUBLIC}/${id}.jsonl" secret:1
 }
 
+@test "hand-after: the history Claude Code keeps of what was typed is not looked at, and what lies beside it or is only named so is" {
+    key_scan_stand_in
+    local value="FAKE""KEY-4" config="${H}/.claude-work"
+    mkdir -p "${config}/skills"
+    began
+    printf 'key=%s\n' "${value}" | tee "${config}/history.jsonl" "${config}/notes.jsonl" "${config}/skills/history.jsonl" \
+        "${PUBLIC}/history.jsonl" > /dev/null
+    expects toolu_1 "[[\"${config}\", true]]"
+    after toolu_1 Bash "${PUBLIC}"
+    reported
+    [[ "${output}" != *".claude-work/history.jsonl"* ]] || { echo "${output}"; return 1; }
+    told_of "${config}/notes.jsonl" secret:1
+    told_of "${config}/skills/history.jsonl" secret:1
+    told_of "${PUBLIC}/history.jsonl" secret:1
+}
+
 @test "hand-after: a key file this session made and closed to writing is told, in a closed folder too" {
     key_scan_stand_in
     local shut="${PUBLIC}/shut"
@@ -930,6 +1005,41 @@ PY
     told_of "${ORG}/team/a.txt" names:1
     [ "$(grep -o 'was cut off' <<< "${output}" | wc -l)" -eq 1 ]
     [[ "${output}" == *"changed under / was cut off"* ]]
+}
+
+@test "hand-after: names: every file told is named, however many" {
+    began
+    local i
+    for i in 1 2 3 4 5 6 7 8 9 10 11; do printf 'signed %s\n' "${SENTINEL}" > "${ORG}/team/f${i}.md"; done
+    expects toolu_1 "[[\"${ORG}/team\", true]]" "company"
+    after
+    reported
+    for i in 1 2 3 4 5 6 7 8 9 10 11; do told_of "${ORG}/team/f${i}.md" names:1; done
+}
+
+@test "hand-after: copies: a file with another client's name hides nothing another file carries from a document" {
+    read_in "${ACME}/received/notes.md"
+    began
+    printf 'order for acme\n' > "${BOLT}/named.md"
+    printf 'heading\n%s\n' "${CLIENT_TEXT}" > "${BOLT}/copied.md"
+    expects toolu_1 "[[\"${BOLT}\", true]]" "acme company"
+    after
+    reported
+    told_of "${BOLT}/named.md" copies:1
+    told_of "${BOLT}/copied.md" copies:2
+}
+
+@test "hand-after: copies: a document scan that fails after a name was found keeps the name, and says the rest is unchecked" {
+    read_in "${ACME}/received/notes.md"
+    began
+    printf 'order for acme\n' > "${BOLT}/named.md"
+    printf 'words of my own\n' > "${BOLT}/own.md"
+    expects toolu_1 "[[\"${BOLT}\", true]]" "acme company"
+    unjudging
+    after
+    reported
+    told_of "${BOLT}/named.md" copies:1
+    [[ "${output}" == *"copies of documents in files changed here"* ]]
 }
 
 # spelled_call <cwd> <command> — a session ($SESSION) that read in bolt alone makes the call as it goes: the check
@@ -981,4 +1091,62 @@ spelled_call() {
     rm "${ACME}/g.txt"
     SESSION=s9 after toolu_1 Bash "${OUT}"
     passed
+}
+
+@test "hand-after: every file too large for a look is named, however many" {
+    run python3 - "${GUARD_ROOT}/agent-hooks/claude-code" "${BATS_TEST_TMPDIR}" <<'PY'
+import sys
+from pathlib import Path
+
+sys.path.insert(0, sys.argv[1])
+import after_found
+import hand_after
+
+judge = type("Judge", (), {})()
+judge.too_large, judge.unchecked = set(), {}
+for at in range(11):
+    path = Path(sys.argv[2]) / f"large-{at}"
+    path.write_text(f"{at}")
+    judge.too_large.add(path)
+look = object.__new__(hand_after._Look)
+look.session, look.cut_folders, look.all_over = "s1", [], set()
+print("\n".join(look._notes(judge)))
+after_found.commit()
+print("again", look._notes(judge))
+PY
+    [ "${status}" -eq 0 ] || { echo "${output}"; false; }
+    local at
+    for at in 0 1 2 3 4 5 6 7 8 9 10; do
+        grep -qx "  .*/large-${at}" <<< "${output}" || { echo "not named: ${at}: ${output}"; false; }
+    done
+    [[ "${output}" == *"again []"* ]]
+}
+
+@test "hand-after: what was found is told though the look at the files left for the operator is killed at every try" {
+    printf '%s\n' 'file:~/out/* company' '* outside' > "${GUARD_CONFIG_DIR}/destinations.txt"
+    began
+    printf 'signed %s\n' "${SENTINEL}" > "${ORG}/team/found.md"
+    printf 'own words\n' > "${OUT}/handed.md"
+    expects toolu_1 "[[\"${ORG}/team\", true]]" "company"
+    local event check
+    for check in hand handed; do printf '%s\n' "${CALL_STARTED}" > "${AREA_GUARD_STATE}/s1.${check}"; done
+    event="$(jq -n --arg c "${OUT}" '{session_id: "s1", tool_name: "Bash", tool_input: {command: "make"},
+        tool_response: {}, tool_use_id: "toolu_1", cwd: $c, hook_event_name: "PostToolUse", duration_ms: 60000}')"
+    keep_start s1 toolu_1 "${CALL_STARTED}"
+    run python3 -c 'import json, os, signal, sys
+sys.path.insert(0, sys.argv[1])
+import after_found, after_queue, after_worker, handed
+sheet = handed.noted_sheet(json.load(sys.stdin), "s1")[0]
+name = after_queue.put(sheet)
+def killed(*given):
+    os.kill(os.getpid(), signal.SIGKILL)
+handed.read_to_judge = killed
+while (held := after_queue.claim(name)) is not None:
+    after_worker.finish(name, after_queue.read(after_queue.TAKEN / name), wide=False)
+    os.close(held)
+with after_found.telling("s1") as (refused, notes):
+    print(json.dumps({"reason": "\n\n".join(refused + notes)}))' "${GUARD_ROOT}/agent-hooks/claude-code" <<< "${event}"
+    [ "${status}" -eq 0 ] || { echo "${output}"; false; }
+    [[ "${output}" == *"could not be looked at: the look ended half way 2 times"* ]] || { echo "${output}"; false; }
+    told_of "${ORG}/team/found.md" names:1
 }

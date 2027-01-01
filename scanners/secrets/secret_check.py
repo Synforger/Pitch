@@ -19,6 +19,7 @@ import empty_assignments  # noqa: E402
 import gitleaks_run  # noqa: E402
 import integer_constants  # noqa: E402
 import secret_allow  # noqa: E402
+import stored_names  # noqa: E402
 
 CannotScan = gitleaks_run.CannotScan
 SHOWN = 5                      # findings a refusal names; it counts the rest
@@ -50,7 +51,7 @@ def findings(parts: list[Part]) -> list[Finding]:
     # Parts that hold lines beside the new ones are read after all the others: what the others are read as is then
     # the same with them as without.
     parts = sorted((part for part in parts if part.data.strip()), key=lambda part: part.new_lines is not None)
-    shown, files = [_shown(part.data) for part in parts], [part.name for part in parts]
+    shown, files = [_shown(part) for part in parts], [part.name for part in parts]
     if not parts or not (hits := gitleaks_run.hits(shown, files)):
         return []
     allowed = secret_allow.load()
@@ -69,9 +70,12 @@ def findings(parts: list[Part]) -> list[Finding]:
     return list(found.values())
 
 
-def _shown(data: bytes) -> bytes:
-    """What of the data the scanner is shown: what only reads as a key is blanked, byte for byte."""
-    return integer_constants.blanked(dated_names.blanked(empty_assignments.blanked(emptied_members.blanked(data))))
+def _shown(part: Part) -> bytes:
+    """What of the part the scanner is shown: what only reads as a key is blanked, byte for byte."""
+    data = part.data
+    for reads_as_no_key in (emptied_members, empty_assignments, dated_names, integer_constants):
+        data = reads_as_no_key.blanked(data)
+    return stored_names.blanked(data, part.path)
 
 
 def why_parts(parts: list[Part]) -> tuple[int, str]:

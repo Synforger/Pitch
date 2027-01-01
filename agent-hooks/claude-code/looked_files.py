@@ -37,6 +37,7 @@ from pathlib import Path
 from typing import BinaryIO
 
 import guard_places
+from shared_checks import SharedChecks
 
 HERE = Path(__file__).resolve().parent
 SCANNERS = HERE.parents[1] / "scanners"
@@ -88,6 +89,7 @@ class LookedFiles:
         self._lines: dict[bytes, bytes] | None = None
         # what each file asked for held, and its stamps, as they were before the check read it
         self._asked: dict[Path, tuple] = {}
+        self._shared: SharedChecks | None = None
 
     @classmethod
     def of_key_values(cls) -> LookedFiles:
@@ -112,6 +114,12 @@ class LookedFiles:
         inputs = [words / "anon-scan.sh", words / "anon-pattern.sh", words / "_internal/scan_files.pl",
                   *([listed] if listed is not None else []), *READERS]
         return cls("names", inputs, also, folder, told=listed is not None)   # None: which list is not known
+
+    def share(self, shared: SharedChecks) -> None:
+        """Also take and give the answers a worker holds for the sheets of one session (shared_checks.py). Not where
+        what the check goes by is not all known: its version does not tell one such check from another."""
+        if self.told:
+            self._shared = shared
 
     def key(self, name: str, content: str) -> str:
         """The key of a content (its id or hash) under `name`, the part of its name the check goes by."""
@@ -161,17 +169,27 @@ class LookedFiles:
     def load(self, path: Path) -> Kept | None:
         """What is kept of what the file holds now, or None. Ask before the check reads the file: only a file
         asked for here can be saved."""
+        if self._shared is not None:
+            served, lines = self._shared.take((self.kind, self.version), path)
+            if served:
+                return Kept(lines)
         if (read := self._read(path)) is None:
             return None
         key, stamps = read
         changed_ns = stamps[-2]
         if time.time() - changed_ns / 1e9 >= (COARSE_SETTLED_S if changed_ns % 1_000_000_000 == 0 else SETTLED_S):
             self._asked[path] = read
-        return self.kept(key)
+        kept = self.kept(key)
+        if kept is not None and self._shared is not None:
+            self._shared.give((self.kind, self.version), path, kept.lines)
+        return kept
 
     def save(self, results: dict[Path, list[int] | None]) -> None:
         """Keep what the check found in each file it read to its end. A file that changed since it was asked for
         is not kept."""
+        if self._shared is not None and results and self._version() == self.version:
+            for path, lines in results.items():
+                self._shared.give((self.kind, self.version), path, lines)
         self.keep({read[0]: lines for path, lines in results.items()
                    if (read := self._read(path)) is not None and self._asked.get(path) == read})
 

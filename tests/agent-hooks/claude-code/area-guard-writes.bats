@@ -1408,3 +1408,99 @@ write('${PERSONAL}/out.txt')" \
     passed || { echo "not passed: ${output}"; wrong=1; }
     [ "${wrong}" -eq 0 ]
 }
+
+# through_links <denied|passed> <command>... -- each command, in a session of its own (one that passed a read of the
+# other area has read inside it), is judged so.
+through_links() {
+    local want="$1" form wrong=0 at=0
+    shift
+    mkdir -p "${PERSONAL}/sub" "${CASE}/own"
+    printf 'x\n' > "${PERSONAL}/note.md"
+    printf 'x\n' > "${PERSONAL}/sub/a"
+    printf 'import sys\nfor p in sys.argv[1:]:\n    open(p, "w").write("x")\n' > "${CASE}/w.py"
+    for form in "$@"; do
+        at=$((at + 1))
+        read_case "s${at}"
+        bash_in "${CASE}" "${form}" "s${at}"
+        "${want}" || { echo "not ${want}: ${form}: ${output}"; wrong=1; }
+    done
+    [ "${wrong}" -eq 0 ]
+}
+
+@test "area guard: a write through a link the line makes is judged as a write where the link leads" {
+    local other="${PERSONAL}"
+    through_links denied "ln -s ${other}/note.md zz && echo x >> zz" "ln -sf ${other}/note.md zz; echo x > zz" \
+        "ln -s ${other} zz && echo x > zz/new.md" "ln -s ${other} zz && cd zz && echo x > new.md" \
+        "ln -s ${other} zz && tee zz/new.md < w.py" "ln -s ${other} zz && cp w.py zz/" \
+        "ln -s ${other} zz && rm zz/note.md" "ln -s ${other}/sub zz && rm -r zz/" \
+        "ln -s -t own ${other}/note.md && echo x > own/note.md" "ln --sym ${other}/note.md zz && echo x > zz" \
+        "ln ${other}/note.md zz && echo x >> zz" "cp -s ${other}/note.md zz && echo x >> zz"
+}
+
+@test "area guard: ... also in code, in a script's words, from a variable, and where the link was made twice" {
+    local other="${PERSONAL}"
+    through_links denied "ln -s ${other}/note.md zz && python3 w.py zz" "ln -s ${other} zz && python3 w.py zz/new.md" \
+        "ln -s own zz; ln -sfn ${other} zz; python3 w.py zz/note.md" \
+        "for t in own ${other}; do ln -sfn \$t zz; done; python3 w.py zz/note.md" \
+        "ln -s ${other}/note.md zz && bash -c 'echo x > zz'" "bash -c 'ln -s ${other}/note.md zz && echo x > zz'" \
+        "ln -s ${other}/note.md zz && python3 -c \"open('zz', 'w').write('x')\"" \
+        "D=${other}; ln -s \$D/note.md zz && echo x > zz" "N=zz; ln -s ${other}/note.md \$N && echo x > \$N" \
+        "ln -s ${other} zz && sed -i '' s/x/y/ zz/note.md" "ln -s ${other}/note.md a && ln -s a b && echo x > b" \
+        "mkdir d && ln -s ${other}/note.md d && echo x > d/note.md"
+}
+
+@test "area guard: ... and one into the session's own folder, one only made or read, and one taken away pass" {
+    local other="${PERSONAL}"
+    through_links passed "ln -s ${CASE}/own zz && echo x > zz/new.md" "ln -s ${CASE}/own zz && python3 w.py zz/a" \
+        "ln -s ${other}/note.md zz" "ln -s ${other}/note.md zz && cat zz" "ln -s ${other}/note.md zz && rm zz" \
+        "ln -s ${other} zz && rm -rf zz" "ln -s ${other} zz && mv zz yy" "echo x > zz; ln -s ${other}/note.md zz"
+}
+
+# each_judged <denied|passed> <command>... — every command gets the answer named.
+each_judged() {
+    local want="$1" form wrong=0
+    shift
+    for form in "$@"; do
+        bash_in "${CASE}" "${form}"
+        "${want}" || { echo "not ${want}: ${form}: ${output}"; wrong=1; }
+    done
+    [ "${wrong}" -eq 0 ]
+}
+
+@test "area guard: words made by split or taken by *args are read as the command's words" {
+    read_case
+    local out="${PERSONAL}/piped.md"
+    each_judged denied \
+        "python3 -c 'import subprocess; subprocess.run(\"cp note.md ${out}\".split())'" \
+        "python3 -c 'import shlex, subprocess; subprocess.run(shlex.split(\"cp note.md ${out}\"))'" \
+        "python3 -c 'import subprocess; run = lambda *a: subprocess.run(list(a)); run(\"cp\", \"note.md\", \"${out}\")'" \
+        "$(printf 'python3 - <<E\nimport subprocess\ndef run(*a):\n    subprocess.run(a)\nrun("cp", "note.md", "%s")\nE' "${out}")"
+    each_judged passed "python3 -c 'import subprocess; subprocess.run(\"ls -l\".split())'"
+}
+
+@test "area guard: code piped to an interpreter is read as its code" {
+    read_case
+    local out="${PERSONAL}/piped.md"
+    local js="require(\"fs\").writeFileSync(\"${out}\", \"x\")"
+    each_judged denied \
+        "echo '${js}' | node" "printf '%s\\n' '${js}' | node -" \
+        "echo 'File.write(\"${out}\", \"x\")' | ruby" "echo 'open(F, \">\", \"${out}\")' | perl" \
+        "echo 'Deno.writeTextFileSync(\"${out}\", \"x\")' | deno run -" "echo 'open(\"${out}\", \"w\")' | python3" \
+        "echo 'touch ${out}' | bash" "echo 'do shell script \"echo x > ${out}\"' | osascript -"
+    # a program that is handed a file of code, or code of its own, reads what is piped to it as data
+    printf 'x\n' > "${CASE}/s.js"
+    each_judged passed "echo '${out}' | node s.js" "echo '${out}' | python3 -c 'print(input())'" \
+        "echo '${out}' | python3 -m json.tool" "echo 'console.log(1)' | node"
+}
+
+@test "area guard: code that reaches an interpreter through a group, a pipe of pipes, a wrapper or a name is read" {
+    read_case
+    local out="${PERSONAL}/piped.md"
+    local py="open(\"${out}\", \"w\")"
+    printf "open('%s','w').write('x')\n" "${out}" > "${CASE}/fix.py"
+    each_judged denied \
+        "{ echo '${py}'; } | python3" "(echo '${py}') | python3" "echo '${py}' | cat | python3" \
+        "echo '${py}' | tee k.py | python3" "python3 < <(echo '${py}')" "echo '${py}' | env X=1 python3" \
+        "echo '${py}' | timeout 9 python3 -" "echo '${py}' | python3 -u" "C='${py}'; echo \"\$C\" | python3" \
+        "python3 /dev/stdin < fix.py"
+}

@@ -123,6 +123,29 @@ mark() {
         || { echo "asked: $(sort "${H}/git-calls" | uniq -c | sort -rn | head -5)"; return 1; }
 }
 
+@test "path-checks: one call asks whether a repository publishes once, and judges its words as before" {
+    mark
+    local private="${H}/repos/private-tool" r words
+    git init -q "${private}"
+    git -C "${private}" remote add origin git@github.com:me/private-tool.git
+    seed_visibility me/private-tool private
+    for r in "${private}" "${PUBLIC}"; do
+        printf 'import sys\nfor p in sys.argv[1:]:\n    open(p, "w").write("x")\n' > "${r}/w.py"
+    done
+    mkdir -p "${H}/shim"
+    printf '#!/bin/sh\necho "$*" >> "%s"\nexec "%s" "$@"\n' "${H}/git-calls" "$(command -v git)" > "${H}/shim/git"
+    chmod +x "${H}/shim/git"
+    export PATH="${H}/shim:${PATH}"
+    words="$(printf 'w%s.txt ' {1..40})"
+    bash_call "python3 w.py ${words}" s1 "${private}"; passed
+    # the remotes of the repository were listed for one asking
+    [ "$(grep -c -- "-C ${private} remote\$" "${H}/git-calls")" -eq 1 ] \
+        || { echo "asked: $(sort "${H}/git-calls" | uniq -c | sort -rn | head -5)"; return 1; }
+    # a repository that publishes is refused the same words
+    bash_call "python3 w.py ${words}" s1 "${PUBLIC}"
+    [[ "${output}" == *'"permissionDecision": "deny"'* ]] || { echo "not refused: ${output}"; return 1; }
+}
+
 # --- what a command names as written ------------------------------------------------
 
 @test "path-checks: an in-place edit whose words cannot be answered for counts them as written" {
