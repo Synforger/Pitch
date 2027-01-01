@@ -263,8 +263,8 @@ class _Values:
             if isinstance(call.func, (ast.Name, ast.Attribute)):
                 name = call.func.id if isinstance(call.func, ast.Name) else call.func.attr
                 self._sites.setdefault(name, []).append(call)
-        self._found: dict[ast.AST, list[Held]] = {}
-        self._elements: dict[ast.AST, list[ast.expr]] = {}
+        self._found: dict[ast.AST, tuple[int, list[Held]]] = {}          # with the depth each was read at
+        self._elements: dict[ast.AST, tuple[int, list[ast.expr]]] = {}
 
     def _bind(self, node: ast.AST, methods: set[int]) -> None:
         if isinstance(node, Function):
@@ -337,10 +337,11 @@ class _Values:
         """The runners `node` may be."""
         if depth > MAX_DEPTH:
             return []
-        if (found := self._found.get(node)) is None:
-            self._found[node] = []      # a value that is made of itself adds nothing
-            found = self._found[node] = list(dict.fromkeys(self._held(node, depth + 1)))
-        return found
+        known = self._found.get(node)
+        if known is None or depth < known[0]:       # read from deeper, less of it was followed
+            self._found[node] = (depth, [])     # a value that is made of itself adds nothing
+            known = self._found[node] = (depth, list(dict.fromkeys(self._held(node, depth + 1))))
+        return known[1]
 
     def _held(self, node: ast.AST, depth: int) -> Iterator[Held]:
         if isinstance(node, (ast.Name, ast.Attribute)):
@@ -397,10 +398,11 @@ class _Values:
         """What a container `node` is written to hold."""
         if depth > MAX_DEPTH:
             return []
-        if (found := self._elements.get(node)) is None:
-            self._elements[node] = []       # a container that is taken from itself adds nothing
-            found = self._elements[node] = list(dict.fromkeys(self._written_in(node, depth + 1)))
-        return found
+        known = self._elements.get(node)
+        if known is None or depth < known[0]:
+            self._elements[node] = (depth, [])      # a container that is taken from itself adds nothing
+            known = self._elements[node] = (depth, list(dict.fromkeys(self._written_in(node, depth + 1))))
+        return known[1]
 
     def _written_in(self, node: ast.AST, depth: int) -> Iterator[ast.expr]:
         if isinstance(node, (ast.List, ast.Tuple, ast.Set)):

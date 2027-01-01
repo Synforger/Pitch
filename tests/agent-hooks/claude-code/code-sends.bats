@@ -119,6 +119,87 @@ looped() { py "from pathlib import Path; import subprocess
 for name in [$(printf "'d%s', " $(seq 1 "$1"))'$3']:
     subprocess.run(['git', 'push'], cwd=Path('${OWN}') / name$(printf " / '.'%.0s" $(seq 1 "$2")))"; }
 
+@test "code-sends: a push from a folder \`+=\` puts together is refused" {
+    each denied "" "$(py "import subprocess
+d = '${PUBLIC%/*}'
+d += '/${PUBLIC##*/}'
+subprocess.run(['git', 'push'], cwd=d)")" \
+        "$(py "import subprocess
+d = '${PUBLIC%/*}/'
+for name in ['none', '${PUBLIC##*/}']:
+    d += name
+    subprocess.run(['git', 'push'], cwd=d)")"
+}
+
+@test "code-sends: a push from a folder an edit makes with the second of its words is refused" {
+    each denied "" "$(py "import subprocess
+for name in ['${OWN}', '${PUBLIC}']:
+    subprocess.run(['git', 'push'], cwd='Q'.replace('Q', name))")" \
+        "$(py "from pathlib import Path; import subprocess
+for name in ['none', '${PUBLIC##*/}']:
+    subprocess.run(['git', 'push'], cwd=Path('${PUBLIC%/*}/x').with_name(name))")"
+}
+
+@test "code-sends: a push a list grows into with the second of its words is refused" {
+    local grow
+    for grow in 'words.append(verb)' 'words.extend([verb])' 'words += [verb]'; do
+        each denied "cannot send to" "$(py "import subprocess
+for verb in ['status', 'push']:
+    words = ['git', '-C', '${PUBLIC}']
+    ${grow}
+    subprocess.run(words)")"
+    done
+}
+
+# summed_then <sums> <line> — sum.py: that many commands of 3,000 sums each, which spend what the code is read with,
+# and then <line>.
+summed_then() {
+    python3 -c 'import sys
+open(sys.argv[3], "w").write("import subprocess\n"
+    + ("subprocess.run([\"echo\"]" + " + [\"a\"]" * 3000 + ")\n") * int(sys.argv[1]) + sys.argv[2] + "\n")' \
+        "$1" "$2" "${OUT}/sum.py"
+    printf 'python3 sum.py'
+}
+
+@test "code-sends: a push behind more than a code is read with is still refused" {
+    each denied "" "$(summed_then 7 "subprocess.run(['git', 'push'], cwd='${PUBLIC}')")"
+}
+
+@test "code-sends: a push of its own behind fewer than a code is read with goes on" {
+    each passed "" "$(summed_then 3 "subprocess.run(['git', 'push'], cwd='${OWN}')")"
+}
+
+@test "code-sends: a push by a function first met deep in its callers is still refused" {
+    each denied "" "$(py "import subprocess
+def run(c):
+    subprocess.run(c, cwd='${PUBLIC}')
+def a(c):
+    run(c)
+def b(c):
+    a(c)
+def top(c):
+    b(c)
+    subprocess.run(c, cwd='${PUBLIC}')
+top(['git', 'push'])")"
+}
+
+@test "code-sends: a runner first met at the end of a long chain of names is still followed" {
+    each denied "cannot send to" "$(py "import subprocess
+a0 = subprocess.run
+$(for n in $(seq 1 12); do echo "a$n = a$((n - 1))"; done)
+a12(['git', 'status'])
+a5(['git', '-C', '${PUBLIC}', 'push'])")"
+}
+
+@test "code-sends: a push that was read stays read where more values are met beside it" {
+    each denied "cannot send to" "$(py "import subprocess
+opts = []
+for flag in ['-q', '-v']:
+    opts.append(flag)
+for verb in [$(printf "'v%s', " $(seq 1 12))'push']:
+    subprocess.run(['git', '-C', '${PUBLIC}', verb] + opts)")"
+}
+
 @test "code-sends: a push from more folders than are read is refused, the public repository the last" {
     each denied "" "$(looped 24 1 "${PUBLIC}")"
 }

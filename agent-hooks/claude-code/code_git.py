@@ -38,11 +38,15 @@ _VARIABLE = re.compile("\x00(\\w+)\x00")
 #: A part of a command or a folder the code does not hold.
 _UNTOLD_NAME = "UNTOLD_IN_CODE"
 UNTOLD = f"\x00{_UNTOLD_NAME}\x00"
+#: How a line starts whose program is not told (_word).
+_UNTOLD_PROGRAM = f'"${{{_UNTOLD_NAME}}}"'
 #: How many values one expression is read as, and how many names and calls are followed to reach one.
 MAX_VALUES = 24
 MAX_DEPTH = 12
 #: How many expressions one code is evaluated for before what is left counts as untold.
 MAX_STEPS = 20000
+#: What each command is still read with once those are spent, so that a short one is read as written.
+STEPS_EACH = 200
 
 #: Calls that give back the path or the string they are handed.
 _SAME_VALUE = frozenset({"str", "os.fspath", "pathlib.Path", "pathlib.PurePath", "os.path.expanduser",
@@ -145,11 +149,25 @@ def _runs_alone(code: str) -> tuple[Run, ...]:
 def _runs(code: str, file: str | None, words: tuple[str, ...]) -> tuple[Run, ...]:
     if not _RUNNERS.search(code):
         return ()
+    # as its writer wrote it: written out anew, the lines of a text stand on one and words far apart read as a send
+    spelled = "\n".join((code, " ".join(words)))
     if words:
         code = code_writes.python.with_arguments(code, list(words))
     try:
-        reading = _Python(parsed(code), file)
-        return tuple(dict.fromkeys(reading.runs()))
+        tree = parsed(code)
+        readings = [_Python(tree, file)]
+        runs = list(readings[0].runs())
+        if readings[0].more_to_read:    # read again with every value, behind the first, which loses none of its lines
+            readings.append(_Python(tree, file, every=True))
+            more = list(readings[1].runs())
+            if readings[1].spent and not readings[0].spent:
+                # a program left untold by the steps alone is one the first reading told
+                more = [run for run in more if not run.line.startswith(_UNTOLD_PROGRAM)]
+            runs += more
+        if any(reading.spent for reading in readings):
+            # what was left untold may be a send: each the code spells also counts as run in a folder not told
+            runs += [Run(f"git {found[1]}", UNTOLD) for found in _SPELLED_SEND.finditer(spelled)]
+        return tuple(dict.fromkeys(runs))
     except (SyntaxError, ValueError, RecursionError):
         return ()
 
@@ -324,6 +342,17 @@ def _summed(values: list):
     return tuple(words)
 
 
+def _grown(value, how: str, more):
+    """`value` after `append`, `extend` or `+=` is handed `more`: a list takes a word or words, a text only `+=` of
+    a text."""
+    if how == "append":
+        return (*value, more if isinstance(more, str) else UNTOLD) if isinstance(value, tuple) else value
+    if isinstance(value, tuple) and isinstance(more, tuple) \
+            or how == "more" and isinstance(value, str) and isinstance(more, str):
+        return value + more
+    return value
+
+
 def _parent(path, times: int = 1):
     if not isinstance(path, str) or path == UNTOLD:
         return UNTOLD
@@ -333,10 +362,14 @@ def _parent(path, times: int = 1):
 
 
 class _Python:
-    """One reading of a tree. A value is a string or, for a list of words, a tuple of strings."""
+    """One reading of a tree. A value is a string or, for a list of words, a tuple of strings. With `every`, a name
+    grown by more than one value takes each of them, as an edit does with its words, and a function first met deep
+    among its callers is read again from nearer; without, the first is taken and `more_to_read` says there was more."""
 
-    def __init__(self, tree: ast.Module, file: str | None) -> None:
+    def __init__(self, tree: ast.Module, file: str | None, *, every: bool = False) -> None:
         self._file = file
+        self._every = every
+        self.more_to_read = False
         self._tree = tree
         self._nodes = walked(tree)
         self._modules: dict[str, str] = {}
@@ -349,8 +382,9 @@ class _Python:
         self._attributes: dict[str, list[ast.AST]] = {}     # what `self.<name>` is given, in a method or a class body
         self._named_elsewhere: set[str] = set()     # names the code reads, as a name or as an attribute
         self._resolving: dict[str, list] = {}       # a name being followed -> its values so far (`x = x + more`)
-        self._bound_to: dict[str, list] = {}        # _environments, by function
+        self._bound_to: dict[str, tuple[int, list]] = {}    # _environments, by function, with the depth read at
         self._steps = 0
+        self._limit = MAX_STEPS
         self._bind()
 
     def _bind(self) -> None:
@@ -434,12 +468,19 @@ class _Python:
                 root = self._dotted(given[0][1], followed | {node.id})
         return ".".join([root or node.id, *reversed(parts)])
 
+    @property
+    def spent(self) -> bool:
+        """Whether the steps one code is read with ran out."""
+        return self._steps > MAX_STEPS
+
     # --- values ---
 
     def _values(self, node: ast.AST | None, env: dict[str, list], depth: int = 0) -> list:
         """What `node` may be, as the code says it."""
         self._steps += 1
-        if node is None or depth > MAX_DEPTH or self._steps > MAX_STEPS:
+        if node is None or depth > MAX_DEPTH:
+            return [UNTOLD]
+        if self._steps > self._limit:
             return [UNTOLD]
         deeper = depth + 1
         if isinstance(node, ast.Constant):
@@ -527,16 +568,18 @@ class _Python:
                 elif how == "each":
                     found += self._each(node, place, env, depth)
             del self._resolving[name]
+        grown: list = []    # what any of the values added makes, a text added to among them
         for how, node, _ in self._given.get(name, []):
             if how not in ("append", "extend", "more"):
                 continue
-            more = self._values(node, env, depth)[0]
-            if how != "append" and isinstance(more, tuple):
-                found = [value + more if isinstance(value, tuple) else value for value in found]
-            elif how == "append":
-                word = more if isinstance(more, str) else UNTOLD
-                found = [(*value, word) if isinstance(value, tuple) else value for value in found]
-        return _some(found) or [UNTOLD]
+            added = self._values(node, env, depth)
+            if len(added) > 1 or how == "more" and isinstance(added[0], str):
+                self.more_to_read = True
+            before = [*found, *grown]
+            found = [_grown(value, how, added[0]) if isinstance(value, tuple) else value for value in found]
+            if self._every and len(grown) <= MAX_VALUES:    # past that, only that there are more is kept
+                grown = _some([*grown, *(_grown(value, how, more) for value in before for more in added)])
+        return _some([*found, *grown]) or [UNTOLD]
 
     def _each(self, iterable: ast.AST, place: int | None, env: dict[str, list], depth: int) -> list:
         """What a loop's name takes from a list the code writes out."""
@@ -637,8 +680,14 @@ class _Python:
         if method in _SAME_METHOD:
             return receiver
         if _EDITS.get(method) == len(node.args):
-            words = [self._texts(argument, env, depth)[0] for argument in node.args]
-            return _some(_edited(value, method, words) for value in receiver)
+            words = [self._texts(argument, env, depth) for argument in node.args]
+            first = [_edited(value, method, [each[0] for each in words]) for value in receiver]
+            if any(len(each) > 1 for each in words):
+                self.more_to_read = True
+            if not self._every:
+                return _some(first)
+            every = self._combined(lambda way: _edited(way[0], method, list(way[1:])), [receiver, *words])
+            return _some([*first, *every])
         if method == "joinpath":
             choices = [receiver, *(self._values(argument, env, depth) for argument in node.args)]
             return self._combined(_joined, choices)
@@ -707,6 +756,7 @@ class _Python:
         function = self._inside.get(id(at))
         before = [move for place, move in moves if place < (at.lineno, at.col_offset)]
         cwd = next((keyword.value for keyword in call.keywords if keyword.arg == "cwd"), None)
+        self._limit = max(MAX_STEPS, self._steps + STEPS_EACH)
         for env, called in self._environments(function, 0):
             for group in bound:
                 env = {**env, **{parameter: self._values(value, env) for parameter, value in group}}
@@ -723,10 +773,16 @@ class _Python:
         of it is read (a method, a callback), once with every parameter untold."""
         if function is None:
             return [({}, True)]
-        if (known := self._bound_to.get(function.name)) is None:
-            self._bound_to[function.name] = []      # a function that calls itself binds nothing more
-            known = self._bound_to[function.name] = self._bind_calls(function, depth)
-        return known
+        known = self._bound_to.get(function.name)
+        if known is not None and depth < known[0]:
+            self.more_to_read = True
+        if known is None or self._every and depth < known[0]:   # read from deeper, fewer of its callers were followed
+            self._bound_to[function.name] = (depth, [])     # a function that calls itself binds nothing more
+            found = self._bind_calls(function, depth)
+            if known:       # what was told then stays told
+                found += [each for each in known[1] if each not in found]
+            known = self._bound_to[function.name] = (depth, found)
+        return known[1]
 
     def _bind_calls(self, function, depth: int) -> list[tuple[dict[str, list], bool]]:
         arguments = function.args
