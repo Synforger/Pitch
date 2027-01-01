@@ -2428,7 +2428,10 @@ step earlier, before each tool call, from the same `areas.txt`:
   set, or on a line that sets `PATH` or `NODE_OPTIONS`, it is read as a run.
   Not read: a
   program found on PATH by its bare name, what the code starts in turn, an
-  installed package, a file over 512 KiB and one that is not text. What a Python
+  installed package, a file over 512 KiB and one that is not text. A script a
+  shell runs is read without its NULs, which the shell drops, so a NUL in it
+  leaves it text; a program the system loads itself (ELF, Mach-O) is not read as
+  a script. What a Python
   call runs beside its own code is read as its file is: the modules it imports,
   or is told to run with `-m`, from the folder of its script (the folder it
   stands in, for code on the command line), from the folders of `PYTHONPATH` and
