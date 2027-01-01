@@ -75,6 +75,7 @@ def before(session: str, *, reading: bool, takes_out: Callable[[], bool], places
     waited = False
     if not reading and (front := _in_front(session)):
         waited = True
+        _take_up_lost(session)
         if wait(front, end):
             return UNFINISHED, waited
     sheets = after_queue.waiting_sheets()
@@ -219,6 +220,18 @@ def _in_front(session: str) -> list[str]:
     """The checks in front of earlier calls of the session that are still under way."""
     return [name for name, sheet in after_queue.waiting_sheets()
             if sheet.get("front") and sheet.get("session") == session]
+
+
+def _take_up_lost(session: str) -> None:
+    """Give back the sheets whose looker died, and see that a worker runs for the checks in front that wait once more.
+    A call refused for such a check runs no check after it, so nothing else may come to take the check up."""
+    if lost := after_queue.abandoned():
+        import after_worker   # loaded where it is used: a looker dies seldom
+        for sheet in lost:
+            after_worker.not_looked_at(sheet)
+    for name, sheet in after_queue.waiting_sheets():
+        if sheet.get("front") and sheet.get("session") == session and (after_queue.JOBS / name).exists():
+            after_queue.ensure_worker(sheet["env"])
 
 
 def _matter(sheets: list[tuple[str, dict]], session: str, places: list[Path], *, sends: bool,

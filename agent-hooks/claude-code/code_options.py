@@ -28,6 +28,7 @@ from collections.abc import Sequence
 from typing import NamedTuple
 
 from programs import registry
+from shell_commands import for_shell
 
 
 class HandedCode(NamedTuple):
@@ -81,7 +82,7 @@ def code_words(tool: str, args: Sequence[str]) -> list[HandedCode]:
     if options is None:
         return []
     if options.shell:
-        return _shell_words(args, options)
+        return [handed._replace(text=for_shell(tool, handed.text)) for handed in _shell_words(args, options)]
     found = _interpreter_words(args, options)
     return sorted([*found, *_subcommand_words(args, options)]) if options.subcommands else found
 

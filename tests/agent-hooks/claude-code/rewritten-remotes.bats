@@ -84,3 +84,21 @@ passes() { [ "${status}" -eq 0 ] && [ -z "${output}" ]; }
         "git -C ${ACME}/other remote add origin ${OPEN} && git push" \
         'git remote set-url origin "$URL"; git status'
 }
+
+@test "rewritten remotes: a push after the same line takes an address away or renames a remote is judged at every address" {
+    # the push goes to the private pushurl until it is taken away; then to the url, which is public
+    git -C "${OWN}" remote set-url origin "${OPEN}"
+    git -C "${OWN}" config remote.origin.pushurl git@github.com:o/kept.git
+    each denied "cannot send to" \
+        "git config --unset remote.origin.pushurl && git push" \
+        "git remote set-url --delete --push origin kept && git push"
+    git -C "${OWN}" config --unset remote.origin.pushurl
+    git -C "${OWN}" remote set-url origin git@github.com:o/kept.git
+    git -C "${OWN}" remote add open "${OPEN}"
+    each denied "cannot send to" \
+        "git remote remove origin && git remote rename open origin && git push" \
+        "git remote rename origin old && git remote rename open origin && git push"
+    each passes "" "git remote remove open && git log -1" "git push && git remote remove open" \
+        "git config --unset user.name; git push"
+}
+

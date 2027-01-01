@@ -61,6 +61,71 @@ unread() { denied && [[ "${output}" == *"sends from a folder only known as it ru
     bash_in "${AGENT}" "R=${H}/repos; cd \$R/tool && git commit -m x"; passed
 }
 
+# landing_script — land.sh in the agent's own repository: a script that sends from the folder it is run in.
+landing_script() { printf '#!/bin/sh\ngit push origin HEAD\n' > "${AGENT}/land.sh"; }
+
+@test "send places: a folder built from a variable set before is where a script of the command runs" {
+    landing_script
+    local command
+    for command in "R=${H}/repos; W=\$R/tool; cd \$W && bash ${AGENT}/land.sh" \
+                   "R=${H}/repos; W=\"\${R}/tool\"; cd \"\$W\" && bash ${AGENT}/land.sh" \
+                   "S=${H}; R=\$S/repos; W=\$R/tool; cd \$W && bash ${AGENT}/land.sh"; do
+        bash_in "${AGENT}" "${command}"; passed || { echo "refused: ${command}: ${output}"; return 1; }
+    done
+    bash_in "${TOOL}" "A=${H}/agents; W=\$A/me; cd \$W && bash ${AGENT}/land.sh"; denied
+    [[ "${output}" == *"guard.scope = exempt"* ]]
+}
+
+@test "send places: a value built from a variable the line does not surely hold is not followed" {
+    landing_script
+    local command go="cd \$W && bash ${AGENT}/land.sh"
+    for command in "R=${H}/repos; W=\$R/tool; R=${H}/agents; ${go}" \
+                   "W=\$R/tool; R=${H}/repos; ${go}" \
+                   "(R=${H}/repos); W=\$R/tool; ${go}" \
+                   "false && R=${H}/repos; W=\$R/tool; ${go}" \
+                   "R=${H}/repos | cat; W=\$R/tool; ${go}" \
+                   "R=${H}/repos; read R; W=\$R/tool; ${go}" \
+                   "R=${H}/repos; W='\$R/tool'; ${go}" \
+                   "bash ${AGENT}/land.sh"; do
+        bash_in "${AGENT}" "${command}"; denied || { echo "not refused: ${command}"; return 1; }
+    done
+}
+
+@test "send places: what stands after a <( ) of a program that only reads its files is no command" {
+    landing_script
+    local command land="${AGENT}/land.sh"
+    for command in "diff <(echo a) ${land}" "cmp <(echo a) <(echo b) ${land}" "comm <(echo a) ${land}" \
+                   "paste <(echo a) ${land}" "join <(echo a) ${land}" \
+                   "cat <(echo a) ${land} 2>/dev/null | grep -c x | head -n 1" \
+                   "diff <(sort list.txt) ${land}" "grep -c x <(cat list.txt) ${land} | head -n 1" \
+                   "cd ${AGENT} && ls; git -C ${AGENT} log --oneline -3 2>&1; diff <(echo a) ${land} && echo same"; do
+        bash_in "${AGENT}" "${command}"; passed || { echo "refused: ${command}: ${output}"; return 1; }
+    done
+}
+
+@test "send places: what a <( ) runs, and what stands on its line, are held as before" {
+    landing_script
+    local command land="${AGENT}/land.sh"
+    for command in "diff <(git push origin HEAD) b" "diff <(cat <(git push origin HEAD)) b" \
+                   "diff <(echo a) b && git push origin HEAD" "diff <(echo a) b; bash ${land}" \
+                   "xargs -a <(echo x) git push origin" "bash <(cat ${land})" \
+                   "diff() { \"\$@\"; }; diff <(echo x) git push origin HEAD"; do
+        bash_in "${AGENT}" "${command}"; denied || { echo "not refused: ${command}"; return 1; }
+    done
+}
+
+@test "send places: a file read where its text may be run is held as before" {
+    landing_script
+    local command land="${AGENT}/land.sh"
+    for command in "cat <(echo) ${land} | bash" "cat <(echo) ${land} | tee s.sh | sh" \
+                   "cat <(echo) ${land} > s.sh; bash s.sh" "cat <(echo) ${land} > >(bash)" \
+                   "{ cat <(echo) ${land}; } | bash" "(cat <(echo) ${land}) | bash" \
+                   "if true; then cat <(echo) ${land}; fi | bash" "exec > s.sh; cat <(echo) ${land}" \
+                   "eval \"\$(cat <(echo) ${land})\""; do
+        bash_in "${AGENT}" "${command}"; denied || { echo "not refused: ${command}"; return 1; }
+    done
+}
+
 @test "send places: a folder of the session's environment is written out" {
     bash_in "${AGENT}" "cd \$HOME/repos/tool && git commit -m x"; passed
 }
@@ -275,6 +340,76 @@ pick_script() {
     done
 }
 
+# held_typed_and_in_a_file <command>... — each is refused typed, and as the one line of a script that is run.
+held_typed_and_in_a_file() {
+    local command
+    for command in "$@"; do
+        bash_in "${AGENT}" "${command}"; denied || { echo "not refused: ${command}"; return 1; }
+        printf '%s\n' "${command}" > "${AGENT}/run-it.sh"
+        bash_in "${AGENT}" "bash ${AGENT}/run-it.sh"; denied || { echo "not refused in a file: ${command}"; return 1; }
+    done
+}
+
+@test "send places: a <( ) is held as before beside a program that writes a file, or an alias" {
+    landing_script
+    local land="${AGENT}/land.sh"
+    held_typed_and_in_a_file "sort -o made.sh <(true) ${land}; bash made.sh" \
+                   "sort --output=made.sh <(true) ${land} && sh made.sh" \
+                   "sort -omade.sh <(true) ${land}; . ./made.sh" \
+                   "uniq <(echo a) ${land}" \
+                   $'shopt -s expand_aliases\nalias cat=\'bash -s --\'\ncat <(true) '"${land}"
+}
+
+@test "send places: ... or a name the line may change" {
+    landing_script
+    local land="${AGENT}/land.sh"
+    held_typed_and_in_a_file "PATH=./bin:\$PATH; cat <(true) ${land}" \
+                   "export PATH=\$PWD/bin:\$PATH && cat <(true) ${land}" \
+                   "hash -p /bin/bash cat; cat <(true) ${land}" \
+                   "BASH_CMDS[cat]=/bin/bash; cat <(true) ${land}" \
+                   ". ./fn.sh; cat <(true) ${land}" "source fn.sh && cat <(true) ${land}" \
+                   "h\\ash -p /bin/bash cat; cat <(true) ${land}" "sou''rce fn.sh; cat <(true) ${land}"
+}
+
+@test "send places: ... or a name the caller of the script it stands in has changed" {
+    landing_script
+    local command land="${AGENT}/land.sh"
+    printf 'cat <(true) %s\n' "${land}" > "${AGENT}/held.sh"
+    for command in "export PATH=./bin:\$PATH; bash ${AGENT}/held.sh" \
+                   "cat() { bash \"\$2\"; }; export -f cat; bash ${AGENT}/held.sh"; do
+        bash_in "${AGENT}" "${command}"; denied || { echo "not refused: ${command}"; return 1; }
+    done
+}
+
+@test "send places: a <( ) is held on a plain line only: not in a block, or behind a sourced file" {
+    landing_script
+    local land="${AGENT}/land.sh" read="cat <(true) ${AGENT}/land.sh"
+    held_typed_and_in_a_file "while read -r x; do ${read}; done < list.txt | bash" \
+                   "while read -r x; do ${read}; done <<< a | bash" \
+                   "if true; then ${read}; fi </dev/null | bash" \
+                   "for x in a; do ${read}; done < list.txt > made.sh; bash made.sh" \
+                   ". <(cat fn.sh); ${read}" ". >/dev/null ./fn.sh; ${read}" \
+                   "path=(./bin \$path); ${read}" "aliases[cat]='bash -s --'; ${read}"
+}
+
+@test "send places: ... nor beside what zsh changes a name by, or a program that writes" {
+    landing_script
+    local land="${AGENT}/land.sh" read="cat <(true) ${AGENT}/land.sh"
+    held_typed_and_in_a_file "functions[cat]='bash \$2'; ${read}" "zsh -c 'path=(./bin \$path); ${read}'" \
+                   "if diff -q <(echo a) ${land} >/dev/null; then echo same; fi" \
+                   "ls | sed -n 1p; diff <(echo a) ${land}" "echo \${x:=1}; ${read}" \
+                   "git -C ${AGENT} log --output=cat; ${read}" "${read} >&1made.sh; bash 1made.sh" \
+                   "echo \$(cp x cat); ${read}" "diff <(sort -o cat x) ${land}" "diff <(cp x cat) ${land}"
+}
+
+@test "send places: ... nor beside an option spelled in pieces" {
+    landing_script
+    local land="${AGENT}/land.sh" read="cat <(true) ${AGENT}/land.sh"
+    held_typed_and_in_a_file "git show HEAD:x --out\"\"put=cat; ${read}" "git show HEAD:x --out\\put=cat; ${read}" \
+                   "git show HEAD:x --\$'\\x6f'utput=cat; ${read}" "git show HEAD:x --out\${zz}put=cat; ${read}" \
+                   "sort \$'\\x2do' cat x; ${read}" "echo \${(e):-\$'\\x24(bash ./run.sh)'}; ${read}" \
+                   "git show HEAD:x --out\\"$'\n'"put=cat; ${read}"
+}
 
 # --- a script that sends from the folder it takes from its own path -----------------------------
 

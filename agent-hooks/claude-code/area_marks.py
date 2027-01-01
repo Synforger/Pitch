@@ -21,6 +21,7 @@ Both hooks start a process for every tool call, so this file imports little: no 
 
 from __future__ import annotations
 
+import contextlib
 import json
 import os
 import re
@@ -31,6 +32,7 @@ from collections import namedtuple
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "_common"))
+import escaped_dollars  # noqa: E402
 import guard_places  # noqa: E402
 import private_files  # noqa: E402
 
@@ -61,7 +63,7 @@ AreaMark = namedtuple("AreaMark", ["area", "folder", "words", "walks", "skips", 
 
 def leave(session: str, call: str | None, marks: list[AreaMark]) -> None:
     """Keep that this call may have written into these areas' folders. Nothing is left for no marks."""
-    if not marks:
+    if not marks or os.environ.get(escaped_dollars.AGAIN):       # the first judgement's record stands
         return
     record = _mark_file(session, call)
     try:
@@ -76,10 +78,21 @@ def leave(session: str, call: str | None, marks: list[AreaMark]) -> None:
 
 def take(session: str, call: str | None) -> list[AreaMark]:
     """The marks this call left, removed; an empty list when it left none."""
-    record = _mark_file(session, call)
+    marks = left(session, call)
+    forget(session, call)
+    return marks
+
+
+def forget(session: str, call: str | None) -> None:
+    """Remove the marks this call left."""
+    with contextlib.suppress(OSError):
+        _mark_file(session, call).unlink(missing_ok=True)
+
+
+def left(session: str, call: str | None) -> list[AreaMark]:
+    """The marks this call left, which stay; an empty list when it left none."""
     try:
-        found = json.loads(record.read_text())
-        record.unlink(missing_ok=True)
+        found = json.loads(_mark_file(session, call).read_text())
         return [AreaMark(item["area"], item["folder"], item["words"], [(Path(p), bool(deep)) for p, deep in item["walks"]],
                          tuple(Path(p) for p in item["skips"]), tuple(Path(p) for p in item.get("named", [])))
                 for item in found]

@@ -547,6 +547,77 @@ first_write() { printf "printf 'clean\\\\n' > %s/a.toml; " "${COMPANY_REPO}"; }
     done
 }
 
+@test "area-guard: a word a loop alone writes into the area, or the last word of the command before, is refused" {
+    area_words
+    mkdir -p "${H}/tmp/handlename-dir"
+    local command
+    for command in "for f in ${COMPANY_REPO}/b.toml; do printf 'handlename' > \"\$f\"; done" \
+                   "for d in ${COMPANY_REPO}; do printf 'handlename' > \$d/b.toml; done" \
+                   "ls ${H}/tmp/handlename-dir; echo \$_ > ${COMPANY_REPO}/b.toml" \
+                   "ls ${H}/tmp/handlename-dir && echo \"\${_}\" >> ${COMPANY_REPO}/b.toml"; do
+        bash_in "${H}" "${command}"
+        denied || { echo "not refused: ${command}"; return 1; }
+    done
+}
+
+@test "area-guard: the name of an agent's folder a command only reads is held when the last word is written again" {
+    area_words
+    export AGENT_PLATFORM_ROOT="${H}/platform"
+    local a="${H}/platform/agents/handlename" command
+    mkdir -p "${a}"
+    printf 'clean\n' > "${a}/x.md"
+    for command in "ls ${a}/x.md; echo \$_ > ${COMPANY_REPO}/b.toml" \
+                   "cat ${a}/x.md && echo \"\${_}\" >> ${COMPANY_REPO}/b.toml" \
+                   "ls ${a}/x.md; printf '%s' \"\$_\" | tee ${COMPANY_REPO}/b.toml" \
+                   "cp ${a}/x.md ${a}/y.md; echo \$_ > ${COMPANY_REPO}/b.toml"; do
+        bash_in "${H}" "${command}"
+        denied || { echo "not refused: ${command}"; return 1; }
+    done
+    bash_in "${H}" "ls ${a}/x.md; printf 'clean\n' > ${COMPANY_REPO}/b.toml"
+    passed
+    # `cd $_` only moves there; what then tells the folder writes it
+    bash_in "${COMPANY_REPO}" "mkdir -p ${a}/s && cd \$_ && echo clean > ${COMPANY_REPO}/b.toml"
+    passed || { echo "refused: ${output}"; return 1; }
+    bash_in "${H}" "mkdir -p ${a}/s && cd \$_ && pwd > ${COMPANY_REPO}/b.toml"
+    denied
+}
+
+@test "area-guard: the name of a file or folder a call makes in the area is held to the area's word list" {
+    area_words
+    local command
+    for command in "printf 'clean\n' > ${COMPANY_REPO}/handlename.md" \
+                   "cd ${COMPANY_REPO} && echo clean > handlename.md" \
+                   "true > ${COMPANY_REPO}/handlename.md" \
+                   "echo clean > ${COMPANY_REPO}/m.md 2> ${COMPANY_REPO}/handlename.log"; do
+        bash_in "${H}" "${command}"
+        denied || { echo "not refused: ${command}"; return 1; }
+    done
+    for command in "${COMPANY_REPO}/handlename.md" "${COMPANY_REPO}/handlename-new/x.md"; do
+        write_to "${command}"
+        denied || { echo "not refused: Write ${command}"; return 1; }
+    done
+}
+
+@test "area-guard: a name that is there already, or made outside every area, is not held to the word list" {
+    area_words
+    mkdir -p "${COMPANY_REPO}/handlename-kept" "${H}/tmp"
+    printf 'clean\n' > "${COMPANY_REPO}/handlename.md"
+    local command
+    for command in "echo clean >> ${COMPANY_REPO}/handlename.md" \
+                   "echo clean > ${COMPANY_REPO}/handlename-kept/x.md" \
+                   "echo clean > ${H}/tmp/handlename.md" \
+                   "echo clean > ${COMPANY_REPO}/m.md"; do
+        bash_in "${H}" "${command}"
+        passed || { echo "refused: ${command}: ${output}"; return 1; }
+    done
+    write_to "${COMPANY_REPO}/handlename.md"
+    passed
+    # a path the environment spells: the folders in it are no names the call makes
+    export NOTE="${H}/tmp/handlename-notes/memo.md"
+    bash_in "${COMPANY_REPO}" 'echo clean >> "$NOTE"'
+    passed
+}
+
 @test "area-guard: a line whose writes are all seen or placed outside the area is read to its last write" {
     area_words
     mkdir -p "${H}/tmp"

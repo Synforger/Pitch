@@ -68,7 +68,8 @@ def has_own_ssh_command(folder: str | None) -> bool:
     import subprocess
     asked = subprocess.run(["git", "config", "--get", "core.sshCommand"], cwd=folder, stdin=subprocess.DEVNULL,
                            capture_output=True, text=True, errors="replace")
-    return bool(asked.stdout.strip())
+    # ends 1 for a setting nobody made: a git that failed has not said there is none
+    return asked.returncode not in (0, 1) or bool(asked.stdout.strip())
 
 
 def on_github(scheme: str, host: str, folder: str | None = None, *, user: str = "") -> bool | None:

@@ -4,6 +4,7 @@
 
 load ../../_internal/helpers
 load ../../_internal/secret-keys
+load ../../_internal/zips
 
 SCAN="${GUARD_ROOT}/scanners/secrets/secret-scan.py"
 
@@ -709,9 +710,11 @@ files_told() { cut -d: -f1 <<< "${output}" | sort -u | tr '\n' ' '; }
     run python3 "${SCAN}" --binaries-as-runs *
     [ "$status" -eq 1 ]
     [ "$(files_told)" = "${whole}" ] || { echo "whole: ${whole}"; echo "runs: $(files_told)"; false; }
-    # a key packed inside a zip is found by neither: the packed bytes are what is read
+    # a zip is read file by file, packed or stored, and its key told under the zip and the file
     for key in api aws github; do
-        for place in json picture picture-end stored video; do expected+="${key}-${place} "; done
+        for place in json "packed!0-trace.trace" picture picture-end "stored!0-trace.trace" video; do
+            expected+="${key}-${place} "
+        done
     done
     [ "${whole}" = "${expected}" ] || { echo "found: ${whole}"; false; }
 }
@@ -744,4 +747,36 @@ PY
         agent-hooks git-hooks scanners scripts _common | sort | tr "\n" " "' _ "${GUARD_ROOT}"
     [ "${output}" = "agent-hooks/claude-code/hand_after.py scanners/secrets/secret-scan.py scanners/secrets/secret_check.py " ] \
         || { echo "${output}"; false; }
+}
+
+@test "secret-scan: a key in a file of a compressed zip is told under the zip and the file" {
+    mk_zips "${FAKE_KEY}"
+    run python3 "${SCAN}" held.zip outer.jar
+    [ "$status" -eq 1 ] || { echo "${output}"; return 1; }
+    [[ "${output}" == *"held.zip!conf/.env.sample:41: "* ]] || { echo "${output}"; return 1; }
+    [[ "${output}" == *"outer.jar!lib/inner.zip/deep.txt:41: "* ]] || { echo "${output}"; return 1; }
+    [[ "${output}" != *"${FAKE_KEY:4}"* ]]
+    # a program reads which files hold one
+    python3 "${SCAN}" --report-fd 3 held.zip clean.whl 3> report > /dev/null || true
+    [ "$(cat report)" = "$(printf '0 h -\n1 - -\nend')" ] || { cat report; return 1; }
+}
+
+@test "secret-scan: compressed zips that hold no key are silent" {
+    mk_zips "${FAKE_KEY}"
+    run python3 "${SCAN}" clean.docx clean.xlsx clean.whl
+    [ "$status" -eq 0 ] && [ -z "${output}" ] || { echo "${status} ${output}"; return 1; }
+}
+
+@test "secret-scan: a zip that cannot be read is not told as holding no key, unless secret-allow.txt names it" {
+    mk_unread_zips
+    for zip in locked.zip broken.zip many.zip; do
+        run python3 "${SCAN}" "${zip}"
+        [ "$status" -eq 2 ] && [[ "${output}" == *"${zip}"*"could not be read"*"not known to hold no key"* ]] \
+            || { echo "${zip} ${status} ${output}"; return 1; }
+    done
+    python3 "${SCAN}" --report-fd 3 locked.zip many.zip 3> report 2> /dev/null || true
+    [ "$(cat report)" = "$(printf '0 x -\n1 u -\nend')" ] || { cat report; return 1; }
+    allow '*.zip  # the zips of this test'
+    run python3 "${SCAN}" locked.zip broken.zip many.zip
+    [ "$status" -eq 0 ] && [ -z "${output}" ] || { echo "${status} ${output}"; return 1; }
 }

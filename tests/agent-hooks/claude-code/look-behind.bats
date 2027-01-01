@@ -1214,3 +1214,77 @@ assert answers == [None, None] and not held, (answers, held)' "${GUARD_ROOT}/age
     [[ "${output}" == *"could not be checked"*"${folder}/closed/b.md"*"${folder}/locked.md"* \
         && "${output}" != *"tree/a.md"* ]] || { echo "${output}"; return 1; }
 }
+
+# tree_scanned <command> — a work tree holds a file with a key, the command runs as the word scan of its look is about
+# to start, and then a send is asked about.
+tree_scanned() {
+    mk_key
+    export GUARD_CALL_SLACK_S=60
+    git init -q "${H}/repos/wt"
+    mkdir -p "${H}/elsewhere"
+    waits s1 "${H}/repos/wt" 1
+    AT_WORD_SCAN="$1" scanning_worker "${BATS_TEST_TMPDIR}/log"
+    grep -q '^scan anon' "${BATS_TEST_TMPDIR}/log"
+    about_to "tabs send AP 'hello'"
+}
+
+# The word scan of a repository starts in its folder: a work tree gone since its files were listed has nothing left.
+@test "look-behind: a work tree removed before its word scan started is not told of, and a send goes" {
+    [ -d /.vol ] || skip "a file is asked for by its numbers on macOS alone"
+    tree_scanned "rm -rf $(printf %q "${H}/repos/wt")"
+    passed
+    next_call toolu_2
+    passed
+}
+
+# moved_tree_told <where> — the work tree is moved there as its word scan is about to start.
+moved_tree_told() {
+    tree_scanned "mv $(printf '%q %q' "${H}/repos/wt" "${H}/$1")"
+    denied "their folder went while this look was made"
+    [[ "${output}" == *"${H}/repos/wt/s1-00.md"* ]]
+}
+
+@test "look-behind: a work tree renamed before its word scan started is told as not looked at" {
+    moved_tree_told repos/wt-renamed
+}
+
+@test "look-behind: a work tree moved away before its word scan started is told as not looked at" {
+    moved_tree_told elsewhere/wt
+}
+
+# Stands for a file system that answers for no number: there a file removed cannot be told from one moved away.
+@test "look-behind: where no file is found by its numbers, a work tree removed is told as not looked at" {
+    mkdir -p "${BATS_TEST_TMPDIR}/no-numbers"
+    printf '%s\n' 'import os' \
+        'plain = os.stat' \
+        'def stat(path, *rest, **more):' \
+        '    if str(path).startswith("/.vol/"):' \
+        '        raise FileNotFoundError(path)' \
+        '    return plain(path, *rest, **more)' \
+        'os.stat = stat' > "${BATS_TEST_TMPDIR}/no-numbers/sitecustomize.py"
+    export PYTHONPATH="${BATS_TEST_TMPDIR}/no-numbers"
+    tree_scanned "rm -rf $(printf %q "${H}/repos/wt")"
+    denied "their folder went while this look was made"
+}
+
+@test "look-behind: a work tree removed before its word scan started leaves the other folders looked through" {
+    mk_key
+    export GUARD_CALL_SLACK_S=60
+    local log="${BATS_TEST_TMPDIR}/log" meanwhile
+    git init -q "${H}/repos/wt"
+    git init -q "${H}/repos/other"
+    printf 'token = "%s"\n' "${FAKE_KEY}" > "${H}/repos/wt/a.md"
+    printf 'token = "%s"\n' "${FAKE_KEY}" > "${H}/repos/other/b.md"
+    WRITES=0 waits s1 "${H}/repos" 1
+    printf -v meanwhile 'rm -rf %q' "${H}/repos/wt"
+    AT_WORD_SCAN="${meanwhile}" scanning_worker "${log}"
+    next_call toolu_2
+    reported
+    [[ "${output}" == *"[secret] ${H}/repos/other/b.md"* ]] || { echo "${output}"; return 1; }
+    # a file is asked for by its numbers on macOS alone: elsewhere the tree is not known to be removed
+    if [ -d /.vol ]; then
+        [[ "${output}" != *"could not be looked at"* ]] || { echo "${output}"; return 1; }
+    else
+        [[ "${output}" == *"could not be looked at"*"${H}/repos/wt/a.md"* ]] || { echo "${output}"; return 1; }
+    fi
+}

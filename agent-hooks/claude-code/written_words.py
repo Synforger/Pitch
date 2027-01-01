@@ -37,6 +37,8 @@ DOT_PATTERN = re.compile(r"(?:^|/)\.[*?\[]")
 #: What writes words of other commands of the line wherever it stands: `$_` the last word of the one before,
 #: `$BASH_EXECUTION_STRING` the whole line.
 WRITES_THE_LINE = re.compile(r"\$\{?_(?![A-Za-z0-9_])|BASH_EXECUTION_STRING")
+#: `cd $_`, which only moves to that word (`mkdir -p x && cd $_`): it writes it nowhere.
+MOVES_TO_LAST_WORD = re.compile(r"""(?<![\w.-])(?:cd|pushd)\s+("?)\$(?:_|\{_\})\1(?=\s*(?:[;&|\n)]|$))""")
 _ADDRESS = r"(?:\d+|\$|/(?:\\.|[^/\\\n])*/I?)"
 #: One command of a `sed` script that writes nothing but lines: print, delete, quit, the line number, or
 #: a substitution with no `e` or `w` flag. GNU sed's `e` runs a command and its `F` writes a file name.
@@ -134,6 +136,13 @@ def _cannot_write_its_folder(command: Command, system: frozenset[str]) -> bool:
     if tool not in CANNOT_TELL_FOLDER:
         return False
     return tool in TAKE_PATTERNS or not any(DOT_PATTERN.search(word) for word in args)
+
+
+def writes_the_line(command: str) -> bool:
+    """Whether a command line writes words of its own again (WRITES_THE_LINE). A `cd $_` does not, unless what else
+    the line holds can tell the folder it stands in."""
+    rest = MOVES_TO_LAST_WORD.sub("cd .", command)
+    return bool(WRITES_THE_LINE.search(rest)) or rest != command and bool(TELLS_FOLDER.search(rest))
 
 
 def prints_no_folder(text: str, commands: Iterable[Command], *, system: frozenset[str]) -> bool:

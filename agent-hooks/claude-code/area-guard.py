@@ -148,6 +148,7 @@ import calls  # noqa: E402
 import cdpath  # noqa: E402
 import children  # noqa: E402
 import closed_files  # noqa: E402
+import escaped_dollars  # noqa: E402
 import command_folder  # noqa: E402
 import no_put  # noqa: E402
 import opened_loops  # noqa: E402
@@ -165,6 +166,7 @@ import force_push  # noqa: E402
 import given_variables  # noqa: E402
 import glob_starts  # noqa: E402
 import guard_places  # noqa: E402
+import kept_names  # noqa: E402
 import hand_writes  # noqa: E402
 import ide_attachments  # noqa: E402
 import listed_names  # noqa: E402
@@ -173,6 +175,7 @@ import monitor_calls  # noqa: E402
 import nested_claude  # noqa: E402
 import brought_settings  # noqa: E402
 import new_repositories  # noqa: E402
+import held_environment  # noqa: E402
 import rewritten_remotes  # noqa: E402
 import settings_then_send  # noqa: E402
 import path_checks  # noqa: E402
@@ -203,10 +206,10 @@ import syntax_checks  # noqa: E402
 import text_reads  # noqa: E402
 import ticket_places  # noqa: E402
 import work_reads  # noqa: E402
-from shell_commands import _tokens as shell_tokens, begins_word, env_split, find_runs, option_runs, program_of, runner_option, with_inner_first, xargs_replace, WRITES as SHELL_WRITES  # noqa: E402
+from shell_commands import _tokens as shell_tokens, begins_word, env_split, find_runs, for_shell, option_runs, program_of, runner_option, with_inner_first, xargs_replace, WRITES as SHELL_WRITES  # noqa: E402
 import shell_lines  # noqa: E402
 from shell_lines import CONTINUES, with_line_breaks  # noqa: E402
-from substitution_words import cuts_a_string, substituted_commands, with_substitutions_held  # noqa: E402
+from substitution_words import cuts_a_string, substituted_commands, with_read_files_held, with_substitutions_held  # noqa: E402
 from calls import fed_code  # noqa: E402
 from calls.fed_code import ECHOES, SHELLS  # noqa: E402
 from later import later_part, later_pattern  # noqa: E402
@@ -530,9 +533,21 @@ def handed_on(name: str, line: str) -> bool:
         rf"|(?<![\w.-])(?:export|(?:declare|typeset)[ \t]+-[A-Za-z]*x[A-Za-z]*)(?![\w-]){named}", line))
 
 
-def for_a_shell(word: str, line: str) -> str:
-    """`word` (as letters_marked leaves it) as a shell the line starts reads it: a `$` kept as a letter stays one,
-    unless the line hands its name on (handed_on)."""
+# A word that starts a zsh of its own, which reads what stands in the word.
+NAMES_ZSH = re.compile(r"(?<![\w.-])zsh(?![\w.-])")
+
+
+def for_zsh_within(word: str, shell: str = "") -> str:
+    """`word` with the spellings of zsh's own written `$T` (shell_commands.for_shell), where `shell`, which is handed
+    the word, is a zsh, or the word itself starts one."""
+    reader = "zsh" if NAMES_ZSH.search(word) else shell
+    return for_shell(reader, for_shell(reader, word), LETTER_DOLLAR)
+
+
+def for_a_shell(word: str, line: str, shell: str) -> str:
+    """`word` (as letters_marked leaves it) as `shell`, which the line starts, reads it: a `$` kept as a letter stays
+    one, unless the line hands its name on (handed_on)."""
+    word = for_zsh_within(word, shell)
     return LETTER_NAME.sub(lambda m: "$" if handed_on(m.group(1), line) else m.group(0), word)
 
 
@@ -1084,7 +1099,10 @@ def spell_home(command: str) -> str:
     HOME to a folder `mktemp -d` makes (a test's throwaway home), `$HOME` after each such setting is
     spelled with that folder instead, but only where every setting of HOME reads so (_fresh_homes):
     otherwise the real home is read throughout. `~` is the real home wherever it stands: bash 5.3
-    opens it at the home the shell started with, also after HOME is set anew."""
+    opens it at the home the shell started with, also after HOME is set anew. A `$HOME` that a shell the line
+    starts is to read (`\\$HOME` in double quotes) is written out with its backslash still ahead of it, so the
+    second judgement takes the backslash out first (escaped_dollars.as_split)."""
+    command = escaped_dollars.as_split(command)
     home = str(Path.home())
 
     def spelled(text: str, folder: str) -> str:
@@ -1700,7 +1718,10 @@ Step = tuple[list[str], list[tuple[str, str]], str | None, str]
 def line_tokens(line: str) -> tuple[str, ...]:
     """The tokens of a command line, split once a call of the hook however many judgements read it.
     Raises ValueError on an unclosed quote."""
-    lexer = shlex.shlex(with_substitutions_held(with_line_breaks(line)), posix=True, punctuation_chars=True)
+    judged = calls.line.current()
+    read = with_substitutions_held(with_read_files_held(with_line_breaks(escaped_dollars.as_split(line)),
+                                                        None if judged is None else judged.command))
+    lexer = shlex.shlex(read, posix=True, punctuation_chars=True)
     lexer.whitespace_split = True
     lexer.commenters = ""      # with_line_breaks left the comments out: a `#` inside a word (`$#`) is no comment
     return tuple(lexer)
@@ -1917,7 +1938,7 @@ def split_heredocs(text: str) -> tuple[str, list[tuple[str, str]]]:
     line, fed, run, pos = [], [], [], 0
     for found in read_heredocs(text):
         line.append(text[pos:found.line_end + 1])
-        fed.append((os.path.basename(found.program), body_of(text, found)))
+        fed.append((os.path.basename(found.program), for_shell(found.program, body_of(text, found))))
         if found.runs_as:
             run.append(("sh", run_code(text, found)))
         pos = found.body_end
@@ -2753,6 +2774,8 @@ class Branches:
         return words
 VARIABLE = re.compile(r"\$\{([A-Za-z_][A-Za-z0-9_]*)\}|\$([A-Za-z_][A-Za-z0-9_]*)")
 UNKNOWN = re.compile(r"[$`]")
+#: The names code may read of the environment: each string it spells that can name a variable.
+CODE_NAMES = re.compile(r"[\"']([A-Za-z_]\w*)[\"']")
 #: Stands for the folder a `cd` to a value the line does not show goes to, where only certain names are read.
 UNTOLD_FOLDER = "$UNTOLD"
 #: A read of a variable in a value (group 1: its name).
@@ -2789,7 +2812,7 @@ def with_values_held(text: str, line: str, chained: bool = False) -> str:
         name = m.group(1) or m.group(2)
         return values[name] if name in values and destination_words.set_before_use(name, line, chained) else m.group(0)
 
-    return VARIABLE.sub(written_out, text)
+    return held_environment.written_out(VARIABLE.sub(written_out, text), (line, cdpath.judged_line()))
 
 
 def startup_value_held(value: str, command: str) -> str:
@@ -2799,6 +2822,37 @@ def startup_value_held(value: str, command: str) -> str:
 
 
 calls.python_imports.with_values_held = startup_value_held
+
+
+def kept_from_unread(path: Path, text: str) -> str | None:
+    """`kept_from_unread` of python_imports: a file inside a boundary, one kept from every tab, and one that spells
+    what the guard keeps (its clone and settings, a boundary's folder, a closed file, the records, a switch of a
+    check) is read or refused. The refusal reaches a session that may not know a boundary, so a boundary's name and
+    folder are told by their kind and the line alone."""
+    areas = load_areas()
+    if area_of(path, areas) not in (None, EXEMPT):
+        return "it lies inside a boundary"
+    if kept(path, None) is not None:
+        return "it is kept from every tab"
+    try:
+        closed = closed_files.ClosedFiles.load(CLOSED)
+    except closed_files.ClosedFilesBroken:
+        return "the table of closed files cannot be read"
+    home = Path.home()
+    roots = [root for name, root in areas if name not in (NO_AREA, EXEMPT)]
+    # the boundaries first: a place told below may lie inside one, and would name it
+    if of_boundary := kept_names.spelled(text, roots, [root.name for root in roots], home):
+        return f"it spells the name or folder of a boundary (line {of_boundary[1]}), which the guard keeps"
+    clones = deployed_clones(str(home))
+    places = [*clones, CONFIG, real(CONFIG), *(closed.listed() if closed else ())]
+    names = [*(clone.name for clone in clones), Path(records.COPIES_UNDER_ROOT).name,
+             Path(guard_places.TAB_BINDINGS).stem]
+    found = kept_names.spelled(text, places, names, home)
+    what = found[0] if found else kept_names.switched(text)
+    return None if what is None else f"it spells {what}, which the guard keeps"
+
+
+calls.python_imports.kept_from_unread = kept_from_unread
 
 
 def folder_value_held(folder: str, line: str) -> str:
@@ -2816,16 +2870,10 @@ command_folder.values_held = folder_value_held
 
 #: A read of TMPDIR: `$TMPDIR`, `${TMPDIR}`, `${TMPDIR:-<default>}` (group 1: the default).
 TMPDIR_READ = re.compile(r"\$\{TMPDIR(?::-([^}$`]*))?\}|\$TMPDIR\b")
-# A variable read as the environment holds it: `${NAME:-x}`, `${NAME-x}`, `${NAME}`, `$NAME`. A default may hold no
-# `$`, so a nested one (`${A:-${B:-x}}`) is read from the inside out. Not `${NAME:+x}`, `${NAME#x}` and the like.
-ENVIRONMENT_READ = re.compile(r"\$\{([A-Za-z_]\w*)(?:(:?-)([^}$`]*))?\}|\$([A-Za-z_]\w*)")
-NESTED_DEFAULTS = 3
 # The only variables read from the hook's environment: the platform's root, which the platform's own scripts build
 # the paths they write from. Any other name a file or a string may set without spelling it (`export $(cat f)`,
 # `BASH_ENV=f`), so it stays unknown.
 ENVIRONMENT_NAMES = frozenset({"AGENT_PLATFORM_ROOT"})
-# `env -i` and `env -` run what follows with no environment at all.
-ENVIRONMENT_CLEARED = re.compile(r"\benv\b[^;|&\n]*\s(?:-i|--ignore-environment|-)(?=\s)")
 # `source f`, `. f` and `eval s` run text the command line does not spell: it may set any variable.
 SETS_UNSEEN = re.compile(r"(?<![\w.-])(?:source|eval)(?![\w-])|(?:^|[;&|({\n!]|\b(?:then|do|else|elif|if|while|until)\b)\s*\.\s")
 # A string of inline code that may be a relative path: one word, with no quote inside.
@@ -3230,6 +3278,7 @@ class ArchiveUse(NamedTuple):
     archive: str | None         # the archive a "write" names, None when it goes to the standard output
     folder: str | None          # where an "unpack" or a copy of a tree puts the files, None for where the command stands
     read: tuple[str, ...] = ()  # the words that name the archive an "unpack" opens, or what a copy takes
+    members: tuple[str, ...] = ()       # the files an "unpack" names to be taken out, each under its folder
 
 
 def archive_words(args: list[str], valued: frozenset[str]) -> list[tuple[str | None, str | None, int]]:
@@ -3380,8 +3429,10 @@ def archive_use(tool: str, args: list[str]) -> ArchiveUse:
         ends = tuple(listed("folder_operand_ends"))
         if folder is None and ends and len(operands) > 1 and operands[-1].endswith(ends):
             folder = operands[-1]
-        opened = tuple(value for name, value in options if name in listed("file_options") and value) or tuple(operands[:1])
-        return ArchiveUse(mode, archive, _opened_into(tool, mode, words, folder), opened if mode == "unpack" else ())
+        by_option = tuple(value for name, value in options if name in listed("file_options") and value)
+        members = tuple(each for each in operands[0 if by_option else 1:] if each != folder)
+        return ArchiveUse(mode, archive, _opened_into(tool, mode, words, folder),
+                          *((by_option or tuple(operands[:1]), members) if mode == "unpack" else ()))
     file_options = listed("file_options")
     mode = archive = folder = None
     if tool in registry.names_with("archive", dashed_modes=True):
@@ -3411,8 +3462,9 @@ def archive_use(tool: str, args: list[str]) -> ArchiveUse:
     if mode == "write" and archive is None and listed("archive_operand"):
         archive = next(iter(operands), None)
     opened = ((archive,) if archive else tuple(operands[:1])) if mode == "unpack" else ()
+    taken_out = mode == "unpack" and not given & listed("stdout_options")
     return ArchiveUse(mode, archive if mode == "write" and archive != "-" else None,
-                      _opened_into(tool, mode, given, folder), opened)
+                      _opened_into(tool, mode, given, folder), opened, tuple(operands) if taken_out else ())
 
 
 def _opened_into(tool: str, mode: str | None, given: set[str], folder: str | None) -> str | None:
@@ -3559,7 +3611,7 @@ def only_reads_variable(name: str, text: str) -> bool:
     `unset NAME`), `${NAME:=x}`, an `env -i` that clears the environment, or a `source`, `.` or `eval` that runs text
     the command does not spell, may move it, and a line of comment is no command."""
     code = "\n".join(line for line in text.splitlines() if not line.lstrip().startswith("#"))
-    return not ENVIRONMENT_CLEARED.search(code) and not SETS_UNSEEN.search(code) \
+    return not held_environment.cleared(code) and not SETS_UNSEEN.search(code) \
         and not re.search(rf"\$\{{{name}:?=", code) \
         and all(code[m.start() - 1:m.start()] in ("$", "{") for m in re.finditer(rf"\b{name}\b", code))
 
@@ -3589,7 +3641,7 @@ def below_unspelled(name: str) -> bool:
 def named_with_folders(command: str, cwd: str, depth: int = 0, *, deployed_code: bool = True,
                        distribution_code: bool = True, fresh_temporary: bool = False, printed_paths: bool = True,
                        outer: tuple[str, ...] = (), operands: bool = True, put: bool = False,
-                       certain: bool = False, led_by: tuple[tuple[str, str], ...] = (),
+                       certain: bool = False, led_by: tuple[tuple[str, str], ...] = (), of_file: bool = False,
                        ) -> tuple[tuple[Path, ...], tuple[Path, ...], tuple[FolderOrder, ...]]:
     """(paths a Bash command names as a place it writes, paths it names as removed, the orders that
     replace, empty or fill a folder: see FolderOrder).
@@ -3639,7 +3691,7 @@ def named_with_folders(command: str, cwd: str, depth: int = 0, *, deployed_code:
     A call of the hook reads each command line from each folder once, and names each path once."""
     return _names_read(command, cwd, depth, deployed_code=deployed_code, distribution_code=distribution_code,
                        fresh_temporary=fresh_temporary, printed_paths=printed_paths, reached=None, outer=outer,
-                       operands=operands, put=put, certain=certain, led_by=led_by)
+                       operands=operands, put=put, certain=certain, led_by=led_by, of_file=of_file)
 
 
 @functools.lru_cache(maxsize=None)
@@ -3803,7 +3855,7 @@ def may_take_away(command: str, cwd: str) -> list[Path]:
 def _names_read(command: str, cwd: str, depth: int, *, deployed_code: bool, distribution_code: bool,
                 fresh_temporary: bool, printed_paths: bool, reached: Reached | None,
                 outer: tuple[str, ...] = (), operands: bool = True, put: bool = False,
-                certain: bool = False, led_by: tuple[tuple[str, str], ...] = (),
+                certain: bool = False, led_by: tuple[tuple[str, str], ...] = (), of_file: bool = False,
                 ) -> tuple[tuple[Path, ...], tuple[Path, ...], tuple[FolderOrder, ...]]:
     """What named_with_folders gives, and with `reached` also what the command reaches that those paths do not say,
     put into it (named_with_links). Not cached: the two callers are."""
@@ -3861,33 +3913,39 @@ def _names_read(command: str, cwd: str, depth: int, *, deployed_code: bool, dist
         command only reads it (only_reads_tmpdir), as the environment holds it (as fresh_folder reads it)."""
         word = VARIABLE.sub(lambda m: values.get(m.group(1) or m.group(2), m.group(0)), word)
         if follow:      # a default of a name the line holds is that value
-            word = ENVIRONMENT_READ.sub(lambda m: values.get(m.group(1), m.group(0)) if m.group(1) else m.group(0), word)
-        for _ in range(NESTED_DEFAULTS):
-            if (read := ENVIRONMENT_READ.sub(environment_read, word)) == word:
+            word = held_environment.READ.sub(lambda m: values.get(m.group(1), m.group(0)) if m.group(1) else m.group(0), word)
+        for _ in range(held_environment.NESTED_DEFAULTS):
+            if (read := held_environment.READ.sub(environment_read, word)) == word:
                 break
             word = read
+        # Before the word is joined to the folder the command stands in. A file of code keeps its words: the paths
+        # the environment gives its names are added beside them at the end.
+        if not of_file:
+            word = held_environment.written_out(word, (command, *outer))
         if follow:      # what the environment of the call holds, as the shell writes it out
             word = os.path.expandvars(word)
         if not reads_tmpdir:
             return word
         return TMPDIR_READ.sub(lambda m: os.environ.get("TMPDIR") or m.group(1) or m.group(0), word)
 
-    lines_read: set[tuple[str, str]] = set()
+    lines_read: set[tuple[str, str, bool]] = set()
 
-    def inner_names(code: str, base: str) -> tuple:
+    def inner_names(code: str, base: str, from_file: bool = False) -> tuple:
         """The names of a command line the code hands to a shell, one level down. Each line is read once from
         each folder: its names are in `found` and `reached` from then on."""
-        if (code, base) in lines_read:
+        in_file = of_file or from_file
+        if (code, base, in_file) in lines_read:
             return (), (), ()
-        lines_read.add((code, base))
+        lines_read.add((code, base, in_file))
         if reached is None:
             return named_with_folders(code, base, depth + 1, deployed_code=deployed_code,
                                       distribution_code=distribution_code, fresh_temporary=fresh_temporary,
                                       printed_paths=printed_paths, outer=(*outer, command), operands=operands,
-                                      put=put, certain=certain, led_by=links.made())
+                                      put=put, certain=certain, led_by=links.made(), of_file=in_file)
         return _names_read(code, base, depth + 1, deployed_code=deployed_code, distribution_code=distribution_code,
                            fresh_temporary=fresh_temporary, printed_paths=printed_paths, reached=reached,
-                           outer=(*outer, command), operands=operands, put=put, certain=certain, led_by=links.made())
+                           outer=(*outer, command), operands=operands, put=put, certain=certain, led_by=links.made(),
+                           of_file=in_file)
 
     def run(tool: str, code: str, base: str, *, from_file: bool = False, look_in: str | None = None,
             file: str | None = None, on_disk: bool = False) -> None:
@@ -3903,7 +3961,7 @@ def _names_read(command: str, cwd: str, depth: int, *, deployed_code: bool, dist
         if SHELL_CODE.fullmatch(tool):
             if depth >= NESTED:
                 return
-            inner = inner_names(code, base)
+            inner = inner_names(code, base, from_file)
             found[0].extend(inner[0])
             found[1].extend(inner[1])
             found[2].extend(inner[2])
@@ -3943,6 +4001,12 @@ def _names_read(command: str, cwd: str, depth: int, *, deployed_code: bool, dist
                 made_paths = [os.path.expanduser(path) for path in code_git.python_taken(code)]
                 removed.extend((path, base) for path in made_paths)
                 folder_orders.extend((path, base, RECORDS) for path in made_paths)
+                # The home folder, or a config folder, may be named by no string (`rmtree(Path.home())`). It goes
+                # with the transcripts and the settings in it, as `rm -rf ~` does.
+                for path in code_writes.python.taken_away_paths(code):
+                    if holds_transcripts(real(from_folder(path, base)), ABOVE_HOME):
+                        removed.append((path, base))
+                        folder_orders.append((path, base, ABOVE_HOME))
             if reached is not None and is_python and (made := code_writes.python.linked_code(code)):
                 link_names.extend((path, base) for path in code_paths(
                     made, base, relative=not from_file, known_writes=made if from_file else "", printed_paths=printed_paths))
@@ -3952,6 +4016,20 @@ def _names_read(command: str, cwd: str, depth: int, *, deployed_code: bool, dist
                 filled_in = imported_constants.written_in(code, look_in or base, command)
                 if filled_in != code:       # read after the code as it is, never in its place
                     run(tool, filled_in, base, from_file=from_file, look_in=look_in, file=file, on_disk=on_disk)
+
+    def run_given(given: dict[str, str], tool: str, code: str, base: str, **how) -> None:
+        """`run` for code a call hands on with the variables `given` set in front of it; Python code written into the
+        command also with the environment's paths written where it reads them."""
+        if tool.startswith("python") and not how.get("from_file"):
+            read = {name: value for name in CODE_NAMES.findall(code)
+                    if (value := held_environment.path_value(name, "", "/", (command, *outer))) is not None}
+            read.update((name, value) for name, value in {**values, **given}.items() if not UNKNOWN.search(value))
+            asked = code_writes.python.hook_names_asked(code)
+            code = environment_paths.with_values(code, {name: value for name, value in read.items() if name not in asked})
+        elif tool in SHELLS:
+            code = "".join(f"{name}={shlex.quote(value) if not UNKNOWN.search(value) else '$(:)'}\n"
+                           for name, value in given.items() if re.search(rf"\$\{{?{name}\b", code)) + code
+        run(tool, code, base, **how)
 
     def lines_run(tool: str, code: str, base: str, file: str | None) -> None:
         """The command lines code runs, read as lines of their own, and the files Python starts with a Python
@@ -4027,12 +4105,16 @@ def _names_read(command: str, cwd: str, depth: int, *, deployed_code: bool, dist
         leading = words
         words, lines, nested = program_words(words)
         ahead = leading[:len(leading) - len(words)]     # what stands before the program: `D=/a python3 x.py`
+        # `X=/a bash -c '...'`: the code reads X as set here, whatever the environment held
+        given = {name: filled(value) for name, equals, value in
+                 (word.partition("=") for word in ahead if ASSIGNMENT.match(word))}
+        handed_code = functools.partial(run_given, given)
         if piped and any(os.path.basename(word) == "xargs" for word in ahead):
             words = [*words, *piped]        # xargs adds the words it reads to the command
         if words[:1] == ["eval"]:       # `eval "$S"` runs what the line set S to
-            lines = list(dict.fromkeys([*lines, " ".join(map(filled, words[1:]))]))
+            lines = list(dict.fromkeys([*lines, " ".join(filled(for_zsh_within(word)) for word in words[1:])]))
         for code in lines:
-            run("bash", code, standing.here)
+            handed_code("bash", code, standing.here)
         for inner in nested:
             one(inner, None, [], at=at)
         if not words:
@@ -4094,6 +4176,7 @@ def _names_read(command: str, cwd: str, depth: int, *, deployed_code: bool, dist
                 folder_orders.extend((root, here, ABOVE_HOME) for root in roots)
             elif tool in registry.names_with("archive") and (unpacked := unpacks_into(tool, args)) is not None:
                 written.append((unpacked, here))
+                written.extend((os.path.join(unpacked, each), here) for each in archive_use(tool, args).members)
                 order = (unpacked, here, CONFIG_HOMES)
                 folder_orders.append(order)
                 arriving.setdefault(order, []).append(Arrival(real(from_folder(unpacked, here)), True))
@@ -4131,32 +4214,37 @@ def _names_read(command: str, cwd: str, depth: int, *, deployed_code: bool, dist
                            listed_names.awk_written(args) if tool in listed_names.AWKS else []))
             for handed_text in code_options.code_words(tool, args):
                 for text in in_environment(tool, handed_text.text, ahead):
-                    run(tool, text, here)
+                    handed_code(tool, text, here)
             # A shell reads what stands in single quotes with its own variables: its code is read so as well.
-            if SHELL_CODE.fullmatch(tool) and any(word in with_letters for word in words[1:]):
+            # So is the code of a zsh that holds a spelling of its own, which the values are to fill as `$T`.
+            if SHELL_CODE.fullmatch(tool) and any(word in with_letters or for_zsh_within(word, tool) != word
+                                                  for word in words[1:]):
                 kept = registry.long_forms(tool, "writes", [
-                    unmarked(filled(for_a_shell(with_letters.get(word, word), written_line))) for word in words[1:]])
+                    unmarked(filled(for_a_shell(with_letters.get(word, word), written_line, tool))) for word in words[1:]])
                 for handed_text in code_options.code_words(tool, kept):
-                    run(tool, handed_text.text, here)
+                    handed_code(tool, handed_text.text, here)
             for command_line in commands_run:
-                run("sh", command_line, here)
+                handed_code("sh", command_line, here)
             if stdin is not None:
-                for text in in_environment(tool, stdin, ahead):
-                    run(tool, text, here)
+                for text in in_environment(tool, for_shell(tool, stdin), ahead):
+                    handed_code(tool, text, here)
             if depth < NESTED:
                 made = matched_calls([filled(words[0]), *args], words, [here])
                 for call in (each for one_made in made for each in links.calls(tuple(one_made), here)):
                     reading = calls.read(Call(tuple(call), here, tuple(filled(f) for f in fed)))
                     for source in (*reading.sources, *reading.imported, *reading.startup):
+                        if source.written_by_command and source.file:
+                            written.extend((name, here) for name in filtered_names(
+                                writers_of(commands, real(source.file), here), here))
                         if (deployed_code or not deployed_program(source)) \
                                 and (distribution_code or not committed_settings_script(source)):
                             # a module the call imports ("") is read as it stands
                             look_in = "" if source in reading.imported \
                                 else str(source.file.parent) if source.file else None
                             for text in in_environment(source.program, source.text, ahead):
-                                run(source.program, text, here, from_file=True, look_in=look_in,
-                                    file=str(source.file) if source.file else None,
-                                    on_disk=not source.written_by_command)
+                                handed_code(source.program, text, here, from_file=True, look_in=look_in,
+                                            file=str(source.file) if source.file else None,
+                                            on_disk=not source.written_by_command)
         return False
 
     # The command line is read in order, following where it stands, as sends_of does for a send:
@@ -4171,6 +4259,10 @@ def _names_read(command: str, cwd: str, depth: int, *, deployed_code: bool, dist
         rest = program_words(words)[0]
         texts = [*words, *(target for _, target in redirects)]
         since = len(written), len(removed), len(unread_names), len(folder_orders)
+        if index and commands[index - 1][3] in ("|", "|&") \
+                and fed_code.takes_code_from_input(words, False) and not fed_code.parses_only(words):
+            written.extend((name, standing.here)
+                           for name in filtered_names(piped_into(commands, index), standing.here))
         own = False         # an assignment or a move, which `one` has taken in itself
         for _ in held.each_value(texts):    # once, and again for each other value a name it uses may hold
             written.extend((filled(target), standing.here) for operator, target in redirects if ">" in operator)
@@ -4202,6 +4294,11 @@ def _names_read(command: str, cwd: str, depth: int, *, deployed_code: bool, dist
     for program, body in waiting:
         run(program, body, str(real(cwd)))
     add_led_names(links, since, written, removed, unread_names, folder_orders, arriving)
+    written.extend((value, str(real(cwd))) for value in given_variables.values_set(command, OUTPUT_FILE_VARIABLES))
+    if of_file:     # a file of code or its caller may set a name unseen, so its word stays and the path stands beside it
+        for names in (written, removed):
+            names += [(path, stood) for name, stood in names
+                      if (path := held_environment.written_out(name, (command, *outer))) != name]
 
     def matched(name: str, stood: str) -> list[str]:
         """The names a word stands for, written out from the folder the command stood in (a glob: its matches)."""
@@ -4264,15 +4361,56 @@ def fed_files(steps: list[Step], at: int, here: str) -> list[str]:
     substituted = ("<", "<(") in redirects
     feeding = line_words = None
     if fed_code.takes_code_from_input(words, substituted) and not fed_code.parses_only(words):
-        groups = HeldValues(steps)
-        start = at
-        while start and steps[start - 1][3] in ("|", "|&"):
-            start = groups.group_start(start - 1)
-        feeding = words_of([*steps[start:at], *([steps[at]] if substituted else [])])
+        feeding = words_of([*piped_into(steps, at), *([steps[at]] if substituted else [])])
         line_words = words_of(steps)
     return fed_code.fed_files([target for operator, target in redirects if operator in ("<", "<>") and target != "<("],
                               steps[at - 1][0] if at and steps[at - 1][3] in ("|", "|&") else None,
                               feeding, line_words or (), here)
+
+
+def piped_into(steps: list[Step], at: int) -> list[Step]:
+    """The commands piped into the command `at`, a whole group before a pipe."""
+    groups = HeldValues(steps)
+    start = at
+    while start and steps[start - 1][3] in ("|", "|&"):
+        start = groups.group_start(start - 1)
+    return steps[start:at]
+
+
+#: The programs that hand on the text they are given as it is: what the others are told may end up in it.
+HANDS_ON_AS_IS = ECHOES | {"cat", "tee"}
+#: What stands between the names in the script of a filter: quotes, brackets, operators and the marks `s///` may
+#: divide by.
+BETWEEN_NAMES = re.compile(r"""[\s"'`(){}\[\];<>|&=,#@:]+""")
+
+
+def filtered_names(steps: list[Step], here: str) -> Iterator[str]:
+    """The names of files the words of the filters among `steps` hold (`sed 's/x/boundary.txt/'`): code that comes
+    through one may name them though no file it came from does. A word that names a file there is what the filter
+    reads, and holds none."""
+    for words, *_ in steps:
+        rest = program_words(words)[0]
+        if not rest or os.path.basename(rest[0]) in HANDS_ON_AS_IS:
+            continue
+        for word in rest[1:]:
+            if os.path.isfile(os.path.join(here, word)):
+                continue
+            for piece in BETWEEN_NAMES.split(word.replace("\\/", "\0").replace("\\", "")):
+                whole = [piece] if piece.startswith(("/", "~")) else []
+                for name in [*whole, *(part for part in piece.split("/") if "." in part.strip(".") or "\0" in part)]:
+                    yield name.replace("\0", "/")
+
+
+def writers_of(steps: list[Step], file: Path, here: str) -> list[Step]:
+    """The commands of a line that write `file` by a redirection or `tee`, each with what is piped into it."""
+    found: list[Step] = []
+    for at, (words, redirects, _, _) in enumerate(steps):
+        rest = program_words(words)[0]
+        targets = [target for operator, target in redirects if ">" in operator]
+        targets += rest[1:] if rest and os.path.basename(rest[0]) == "tee" else []
+        if any(real(os.path.join(here, target)) == file for target in targets):
+            found += [*piped_into(steps, at), steps[at]]
+    return found
 
 
 def words_of(steps: list[Step]) -> list[str]:
@@ -4625,8 +4763,14 @@ def clone_git_says(clone: Path, *words: str, stdin: str | None = None) -> str | 
 def deployed_program(source: calls.Source) -> bool:
     """Whether a file of code a command runs is one of the guard's own programs as the deployment placed it
     (deployed_file): what it writes as it runs is the guard's code at work, not the agent's writing. Code the
-    command line writes into that file first is not."""
-    return source.file is not None and not source.written_by_command and deployed_file(source.file)
+    command line writes into that file first is not, nor what is fed to a program on its standard input: a filter
+    on the line may have changed it (`sed … | python3`)."""
+    return source.file is not None and not source.written_by_command and not source.fed and deployed_file(source.file)
+
+
+#: The variables that name a file a program appends its answer to (those of an Actions step, which
+#: `.tooling/runners/same_tree.py` of the guard writes): a line that sets one writes that file.
+OUTPUT_FILE_VARIABLES = frozenset({"GITHUB_OUTPUT", "GITHUB_STEP_SUMMARY"})
 
 
 #: The guard's own programs that only read the places their arguments name, by their path in the clone.
@@ -4700,8 +4844,9 @@ def hook_asked_as_it_is(command: str, cwd: str, reads: frozenset[str], depth: in
     """Whether what a command line runs asks the hook with nothing on the way that changes what a run of the hook does:
     None where nothing read of it asks. On the way are the line, each file that starts what asks, and each file of code
     the line runs beside it (an import runs in the same process): none sets a variable of
-    given_variables.changes_the_hook, no folder a Python file of them is run from holds a file under the name of a
-    standard module, and none is of a language other than the shell and Python. Read no deeper than NESTED."""
+    given_variables.changes_the_hook (an `env=` counts only in what asks or starts what asks), no folder a Python file
+    of them is run from holds a file under the name of a standard module, and none is of a language other than the
+    shell and Python. Read no deeper than NESTED."""
     if depth > NESTED:
         return None
     changes = functools.partial(given_variables.changes_the_hook, reads=reads)
@@ -4719,19 +4864,24 @@ def hook_asked_as_it_is(command: str, cwd: str, reads: frozenset[str], depth: in
         else:
             other = True
     pythons = {key: file for key, file in pythons.items() if file is None or not is_deployed_hook(str(file))}
+    asking = set()   # the Python that asks, or starts what asks
     for (code, here), file in pythons.items():
         import code_git   # only a call that runs Python
-        asks = asks or code_writes.python.asks_the_hook(code)
+        own = code_writes.python.asks_the_hook(code)
         with code_git.starts_read(code, str(file) if file else None, here) as starts:
             inner = [*((line, here) for line in code_writes.python.commands_run(code)), *starts]
-            below += [hook_asked_as_it_is(line, folder, reads, depth + 1) for line, folder in inner]
+            started = [hook_asked_as_it_is(line, folder, reads, depth + 1) for line, folder in inner]
+        asks = asks or own
+        below += started
+        if own or any(found is not None for found in started):
+            asking.add((code, here))
     for found in below:
         if found is not None:
             asks, clean = True, clean and found
     if not asks:
         return None
     for (code, here), file in pythons.items():
-        given = code_writes.python.environment_given(code)
+        given = code_writes.python.environment_given(code, by_its_runs=(code, here) in asking)
         if given is None or any(map(changes, given)) \
                 or holds_standard_name(real(file).parent if file else Path(here)):
             return False
@@ -4805,7 +4955,9 @@ def boundaries_touched(tool: str, args: dict, cwd: str, written: str, transcript
     if tool != "Bash":
         return []
     command = args.get("command", "")
-    wrote, removed, _ = named_with_folders(command, cwd)
+    # what one of the guard's own programs writes as it runs is the guard at work; the files its words name are
+    # judged below
+    wrote, removed, _ = named_with_folders(command, cwd, deployed_code=False)
     by_argument, _ = script_argument_orders(command, cwd, transcript,
                                             refuses=lambda path: bool(boundary_keys.touched([path], [path])))
     wrote, removed = [*wrote, *by_argument], list(removed)
@@ -5027,9 +5179,16 @@ def script_argument_orders(command: str, cwd: str, transcript: str | None, marks
             paths.append(resolved)
             orders.append(FolderOrder(resolved, written, RECORDS))
 
+    def filled_in(word: str, here: str) -> list[str]:
+        """What the shell hands a program for an argument word: `$PWD` written out, a glob as the files it matches."""
+        word = line_links.PWD.sub(lambda _: here, word)
+        return first_matches(os.path.join(here, word), GLOB_MATCHES) or [word]
+
     for source, here in ran_scripts_with_arguments(command, cwd):
         if words_of:
             source = dataclasses.replace(source, arguments=tuple(map(words_of, source.arguments)))
+        source = dataclasses.replace(source, arguments=tuple(
+            each for word in source.arguments for each in filled_in(word, here)))
         words = source.arguments
         # What one of the guard's own programs writes in its clone is the guard at work (clone_writes_by_line):
         # a word naming the clone does not have such a program read again with its words.
@@ -5165,6 +5324,11 @@ def kept_by(command: str, cwd: str, transcript: str | None,
                     continue
                 # the path as counted: a name the line does not tell (`$MASTER`) shows standing in the clone
                 return f"{what[0]} ({path})", what[1]
+            # a tier's boundary.txt that only the code of one of the guard's own programs names is the guard at
+            # work, as in boundaries_touched: it counts where the line or the words of a program name it
+            if boundary_keys.boundary_file(path) is not None and path not in script_paths \
+                    and not any(path in named for named in named_with_folders(command, cwd, deployed_code=False)[:2]):
+                continue
             return what
     # A folder written as itself takes a file under a name the command does not say (`curl -OJ`), so
     # the folder of a setting only the operator writes is that setting's to keep.
@@ -6779,6 +6943,24 @@ def python_imports_of(command: str, cwd: str, depth: int = 0) -> tuple[calls.pyt
     """What each Python call a command makes runs beside its own code, following where the command stands, a shell's
     `-c` string and a shell script it runs included (as ran_scripts_with_arguments walks them)."""
     found: list[calls.python_imports.Imported] = []
+    for handed, words, leading, places, fed in calls_of_line(command, cwd):
+        for code in handed if depth < NESTED else []:
+            for here in places:
+                found += python_imports_of(code, here, depth + 1)
+        looked_up = only_looked_up(leading)
+        for here in places if words else ():
+            reading = calls.read(Call(tuple(words), here, fed))
+            if reading.imports != calls.python_imports.NOTHING and not looked_up:
+                found.append(reading.imports)
+            for code in shells_of(reading, words, (*reading.sources, *reading.startup)) if depth < NESTED else []:
+                found += python_imports_of(code, here, depth + 1)
+    return distinct(found)
+
+
+def calls_of_line(command: str, cwd: str) -> Iterator[tuple[list[str], list[str], list[str], tuple[str, ...],
+                                                            tuple[str, ...]]]:
+    """For each command of a line, following where the line stands: the command lines it hands on, its program and
+    words (none where it only moves), the words before the program, the folders it stands in and what files feed it."""
     written = spell_home(in_run_order(command))
     line, _ = split_heredocs(written)
     steps = read_steps(line, written=written)
@@ -6786,27 +6968,42 @@ def python_imports_of(command: str, cwd: str, depth: int = 0) -> tuple[calls.pyt
     for index, (words, redirects, _, ended_by) in enumerate(steps):
         rest, lines, nested = program_words(words)
         places = standing.of_call(words)
-        for code in [*lines, *map(shlex.join, nested)] if depth < NESTED else []:
-            for here in places:
-                found += python_imports_of(code, here, depth + 1)
-        if rest and not standing.move(os.path.basename(rest[0]), rest[1:]):
-            fed = tuple(fed_files(steps, index, standing.here))
-            looked_up = only_looked_up(words[:len(words) - len(rest)])
-            for here in places:
-                reading = calls.read(Call(tuple(rest), here, fed))
-                if reading.imports != calls.python_imports.NOTHING and not looked_up:
-                    found.append(reading.imports)
-                shells = [source.text for source in (*reading.sources, *reading.startup)
-                          if SHELL_CODE.fullmatch(source.program)]
-                if reading.on_disk is None and SHELL_CODE.fullmatch(os.path.basename(rest[0])):
-                    shells += code_options.first_code(os.path.basename(rest[0]), rest[1:])
-                for code in shells if depth < NESTED else []:
-                    found += python_imports_of(code, here, depth + 1)
+        leading = words[:len(words) - len(rest)]
+        if rest and standing.move(os.path.basename(rest[0]), rest[1:]):
+            rest = []
+        fed = tuple(fed_files(steps, index, standing.here)) if rest else ()
+        yield [*lines, *map(shlex.join, nested)], rest, leading, places, fed
         if ended_by == "(":
             standing.open()
         elif ended_by == ")":
             standing.close()
-    return distinct(found)
+
+
+def shells_of(reading: calls.CallReading, words: list[str], sources: tuple[calls.Source, ...]) -> list[str]:
+    """The text of each shell script among `sources`, and the string a shell is handed as its code."""
+    shells = [source.text for source in sources if SHELL_CODE.fullmatch(source.program)]
+    if reading.on_disk is None and SHELL_CODE.fullmatch(os.path.basename(words[0])):
+        shells += code_options.first_code(os.path.basename(words[0]), words[1:])
+    return shells
+
+
+@functools.lru_cache(maxsize=None)
+def scripts_run(command: str, cwd: str, depth: int = 0) -> tuple[str, ...]:
+    """The text of each shell script and `-c` string a command runs, and of what those run in turn. A variable one of
+    them sets reaches the calls it makes, as one set on the line does. It asks for no imports: they ask for this."""
+    found: list[str] = []
+    for handed, words, _, places, fed in calls_of_line(command, cwd) if depth < NESTED else ():
+        for code in handed:
+            for here in places:
+                found += [code, *scripts_run(code, here, depth + 1)]
+        for here in places if words else ():
+            reading = calls.read(Call(tuple(words), here, fed))
+            for code in shells_of(reading, words, reading.sources):
+                found += [code, *scripts_run(code, here, depth + 1)]
+    return tuple(dict.fromkeys(found))
+
+
+calls.line.scripts_run = scripts_run
 
 
 def standard_imports_hold() -> bool:
@@ -6882,15 +7079,23 @@ def arrives_on(candidate: Path, arrival: Arrival) -> bool:
     return any(spot == arrival.place or spot.match(str(arrival.place)) for spot in spots)
 
 
+def unread_and_written(place: object) -> str:
+    """The refusal of a command that writes where a file it runs unread was compared with what was installed."""
+    return (f"python would run a large installed file unread, and the same command writes under its site-packages "
+            f"({place}): write there in one command and run Python in the next, so the file is compared as it runs")
+
+
 def unread_python_refusal(command: str, cwd: str) -> str | None:
     """Why Python code a command runs would run what the guard has not read, or None: a file it imports, or its startup
     reads, is one the command writes itself, or one that cannot be read."""
     candidates: set[Path] = set()
+    sealed: set[Path] = set()
     for found in python_imports_of(command, cwd):
         if found.unreadable:
             why, _, remedy = found.unreadable[0].partition(": ")
             return f"python would run what cannot be read ({why})" + (f": {remedy}" if remedy else "")
         candidates.update(map(real, found.candidates))
+        sealed.update(map(real, found.sealed))
     # what Python code runs (`subprocess.run(["python3", "-m", "x"])`) looks for its files where a typed line does.
     # A word the code does not hold reads as `_` (commands_run), and names no file: two of them are not one file.
     for program, code, here in handed_code(command, cwd):
@@ -6899,11 +7104,14 @@ def unread_python_refusal(command: str, cwd: str) -> str | None:
                 for found in python_imports_of(line, here):
                     candidates.update(real(each) for each in found.candidates
                                       if all(part.partition(".")[0] != "_" for part in Path(each).parts))
-    if not candidates:
+                    sealed.update(map(real, found.sealed))
+    if not candidates and not sealed:
         return None
     written, _, orders = named_with_folders(command, cwd)
     certain: set[Path] | None = None
     for path in map(real, written):
+        if any(path == folder or folder in path.parents for folder in sealed):
+            return unread_and_written(path)
         if path in candidates:
             return (f"python would run a file the same command writes ({path}): write the file in one command "
                     f"and run it in the next, so what runs can be read")
@@ -6917,6 +7125,8 @@ def unread_python_refusal(command: str, cwd: str) -> str | None:
                 return (f"python would run a file the same command writes ({path}): write the file in one command "
                         f"and run it in the next, so what runs can be read")
     for arrival in (each for order in orders for each in order.arrivals):
+        if any(folder in Path(arrival.place).parents or arrives_on(folder, arrival) for folder in sealed):
+            return unread_and_written(arrival.place)
         if any(arrives_on(candidate, arrival) for candidate in candidates):
             return (f"python would run a file the same command may put in place ({arrival.place}): put the files in "
                     f"place in one command and run Python in the next, so what runs can be read")
@@ -6924,25 +7134,79 @@ def unread_python_refusal(command: str, cwd: str) -> str | None:
 
 
 def public_ref_refusal(command: str, cwd: str) -> str | None:
-    """Why a command's git moves by hand a ref the table of public text is read at, or None: a git that writes
-    `refs/remotes/origin/*` (clone_git.public_ref_change) in a folder the table is read from (background.txt,
-    corpus-scan.py public_roots) or in a worktree of a repository there. A fetch of the URL the repository
-    there has for origin is a fetch of origin. The folders are read only for such a git."""
-    roots: tuple[Path, ...] | None = None
+    """Why a command moves by hand what the table of public text is read at, or None: in a folder the table is read
+    from (background.txt, corpus-scan.py public_roots) or a worktree of a repository there, a git that writes
+    `refs/remotes/origin/*` or points origin at a folder of this machine (clone_git.public_ref_change), a push into
+    its remote-tracking refs, and a write to a file that holds refs. A fetch of the URL the repository there has for
+    origin is a fetch of origin. The folders are read only for such a command."""
+    roots = functools.cache(lambda: tuple(map(real, corpus_module().public_roots(guard_places.setting("background.txt")))))
+
+    def read_from(folder: Path) -> bool:
+        return any(root == folder or root in folder.parents for root in roots()) \
+            or bool(clone_of_worktree(folder, roots()))
+
     for places, sub, rest, settings in send_places(command, cwd)[4]:
-        if not clone_git.public_ref_change(sub, rest):
+        if sub == "push" and any(map(read_from, pushed_into_tracking(places, rest))):
+            return "git push into the remote-tracking refs of a repository the table of public text is read from"
+        if not clone_git.public_ref_change(sub, rest, settings=settings):
             continue
-        if roots is None:
-            roots = tuple(map(real, corpus_module().public_roots(guard_places.setting("background.txt"))))
         for folder in map(real, places):
-            if not (any(root == folder or root in folder.parents for root in roots)
-                    or clone_of_worktree(folder, roots)):
+            if not read_from(folder):
                 continue
             origin = git_config(folder, "--get", "remote.origin.url")
             if what := clone_git.public_ref_change(sub, rest, origin=origin, settings=settings,
                                                    ssh_hostname=ssh_hostname):
                 return f"git {sub} in a repository the table of public text is read from (it changes {what})"
+    if ".git" in command:
+        for target in write_targets(command, cwd):
+            if (repo := holder_of_refs(target)) is not None and read_from(repo):
+                return f"a write to {target.name} in a repository the table of public text is read from"
     return None
+
+
+def public_ref_file_refusal(args: dict, cwd: str) -> str | None:
+    """Why an Edit or a Write of a file that holds refs may not go there, or None (public_ref_refusal)."""
+    target = real(args.get("file_path") or args.get("notebook_path") or "", cwd)
+    if (repo := holder_of_refs(target)) is None:
+        return None
+    roots = map(real, corpus_module().public_roots(guard_places.setting("background.txt")))
+    if not any(root == repo or root in repo.parents for root in roots):
+        return None
+    return f"{target.name} in a repository the table of public text is read from"
+
+
+def holder_of_refs(target: Path) -> Path | None:
+    """The repository whose `.git/packed-refs` or `.git/refs/remotes/...` the path is, or None."""
+    for folder in target.parents:
+        if folder.name.casefold() == ".git":
+            below = [part.casefold() for part in target.relative_to(folder).parts]
+            return folder.parent if below == ["packed-refs"] or below[:2] == ["refs", "remotes"] else None
+    return None
+
+
+def pushed_into_tracking(places: Sequence, rest: Sequence[str]) -> list[Path]:
+    """The folders of this machine whose remote-tracking refs a `git push` of these words may write: it mirrors, or a
+    refspec's destination (its own name where no `:` gives one) is or may match `refs/remotes/...`, and the repository
+    it names, read as git reads the words and the remotes, is a folder."""
+    words = [str(word) for word in rest]
+    kinds = list(push_options.words_of(words))
+    written = [spec.removeprefix("+").partition(":") for kind, spec in kinds if kind == "refspec"]
+    if ("option", "--mirror") not in kinds and not any(into_tracking(right if colon else left)
+                                                       for left, colon, right in written):
+        return []
+    here = real(places[0])
+    folders = []
+    for url in push_urls(here, push_options.remote(words)):
+        address = url.removeprefix("file://")
+        if address and "://" not in address and not re.match(r"^(?:[\w.-]+@)?[\w.-]{2,}:", address):
+            folders.append(real(address, str(here)))
+    return folders
+
+
+def into_tracking(name: str) -> bool:
+    """Whether the destination of a refspec is a remote-tracking ref, or a pattern that may match one."""
+    head, star, _ = name.partition("*")
+    return name.startswith(("refs/remotes/", "remotes/")) or bool(star) and "refs/remotes/".startswith(head)
 
 
 def clone_push_destination(target: Path, arguments: list[str]) -> Path | None:
@@ -7422,7 +7686,8 @@ def send_places(command: str, cwd: str, depth: int = 0, given: tuple[tuple[str, 
             return
         if not letters_kept and starts_shell_with_letters(argv):
             run(argv, letters_kept=True)
-        argv = [unmarked(filled(for_a_shell(w, command))) if letters_kept else filled(unmarked(w)) for w in argv]
+        shell = os.path.basename(unmarked(argv[0])) if argv else ""
+        argv = [unmarked(filled(for_a_shell(w, command, shell))) if letters_kept else filled(unmarked(w)) for w in argv]
         whole = argv
         if argv and (argv[0] in DECLARES or all(ASSIGNMENT.fullmatch(w) for w in argv)):
             exports = argv[0] == "export" or argv[0] in DECLARES \
@@ -7800,11 +8065,17 @@ def push_urls(repo: Path, named: str | None, settings: Sequence[str] = ()) -> li
     pushRemote, remote.pushDefault, the branch's remote, the only remote, then origin. A remote gives each of its push
     URLs; any other word is a URL or a path, rewritten as `url.*.insteadOf` and `pushInsteadOf` say. `settings` are the
     call's own `-c` words that move a push (PUSH_MOVING_KEYS), as git takes them. [""] for a word that is no remote, no
-    URL and no folder, and that nothing rewrites."""
+    URL and no folder, and that nothing rewrites. Raises RuntimeError, which refuses the call, where a git in a
+    repository fails: the answer it did not give reads as a push to nowhere."""
     import subprocess
 
     def git(*args: str) -> str:
-        return subprocess.run(["git", "-C", str(repo), *settings, *args], capture_output=True, text=True).stdout.strip()
+        done = subprocess.run(["git", "-C", str(repo), *settings, *args], capture_output=True, text=True)
+        # `config --get` ends 1 for a key that is not set; a folder in no repository has no push to place
+        if done.returncode not in ((0, 1) if args[0] == "config" else (0,)) and repo.is_dir() and any(
+                os.path.lexists(folder / ".git") for folder in (repo, *repo.parents)):
+            raise RuntimeError(f"git did not say where a push from {repo} goes")
+        return done.stdout.strip()
 
     def pushed_to(remote: str, *more: str) -> list[str]:
         """The push URLs `remote -v` shows for a remote: every one git sends to."""
@@ -7852,14 +8123,24 @@ def rewritten_pushes(command: str, git_calls: list) -> tuple[list, list, list]:
             continue
         moving = [word for setting in settings if PUSH_MOVING_KEYS.fullmatch(setting.partition("=")[0])
                   for word in ("-c", setting)]
-        written = [word for key, value in mine for word in ("-c", f"{key}={value}")]
-        for url in push_urls(repo, named, [*moving, *written]):
+        written = [word for key, value in mine if (key, value) != rewritten_remotes.TAKEN
+                   for word in ("-c", f"{key}={value}")]
+        urls = push_urls(repo, named, [*moving, *written])
+        if rewritten_remotes.TAKEN in mine:
+            urls = list(dict.fromkeys([*urls, *remote_addresses(repo)]))
+        for url in urls:
             sends.append((repo, ["--dest", url]))
             if form := push_options.forces(words):
                 forced.append((repo, url, form, push_options.forced_branches(words)))
             if deleted := push_options.deletes(words):
                 forced.append((repo, url, *deleted))
     return sends, untold, forced
+
+
+def remote_addresses(repo: Path) -> list[str]:
+    """Every address a remote of the repository holds, for a fetch or for a push."""
+    held = git_config(repo, "--get-regexp", r"^remote\..*url$") or ""
+    return [address for _, _, address in (line.partition(" ") for line in held.splitlines()) if address]
 
 
 def same_repository(one: Path, other: Path) -> bool:
@@ -8326,7 +8607,8 @@ def writing_parts(command: str, cwd: str, holds, *, written: list[Path], folders
     Two kinds of path are left out, as no command puts them into what is written. The folder a `cd`
     goes to, when no command read can write where it stands (written_words.prints_no_folder: `pwd`
     can). And, of a command that reaches no area, the paths it only reads or runs
-    (written_words.read_paths), unless the line holds `$_` or `$BASH_EXECUTION_STRING`.
+    (written_words.read_paths). A line that holds `$_` or `$BASH_EXECUTION_STRING` writes its own words again: none
+    is left out of it, and each command's words are put whole.
 
     The commands after the last write are not what is written, unless one of them may write there
     unseen (untold_writes.py: `written`, what reading the whole line sees it write, `folders`, the
@@ -8355,7 +8637,7 @@ def writing_parts(command: str, cwd: str, holds, *, written: list[Path], folders
     errors_redirected, output_taken = bool(ERRORS_REDIRECTED.search(line)), bool(OUTPUT_TAKEN.search(line))
     puts: list[Put] = []
     commands: list[written_words.Command] = []
-    line_is_written = written_words.WRITES_THE_LINE.search(command) is not None
+    line_is_written = written_words.writes_the_line(command)
     writes: list[bool] = []
     acts_later_at: list[bool] = []
     depths: list[int] = []
@@ -8388,8 +8670,9 @@ def writing_parts(command: str, cwd: str, holds, *, written: list[Path], folders
                 system=SYSTEM_BINARIES, writes_no_file=reads_only) if alone and not line_is_written else frozenset()
             lead = len(words) - len(head)
             kept = [READ_PATH if at - lead in read else word for at, word in enumerate(words)]
-            put = Put(put_words(kept, kept[lead:], standing.here, errors_redirected=errors_redirected,
-                                output_taken=output_taken),
+            put = Put(list(kept) if line_is_written
+                      else put_words(kept, kept[lead:], standing.here, errors_redirected=errors_redirected,
+                                     output_taken=output_taken),
                       [mask(body) for _, body in mine]
                       + ([mask(here_string)] if here_string is not None else [])
                       + [code for _, code, _ in ran_scripts(step, standing.here)], alone,
@@ -8445,7 +8728,8 @@ def area_words_refusal(tool: str, args: dict, cwd: str, areas) -> str | None:
     that area's own list (area_word_lists), as a send to that area would. What is read is what the
     call puts there: the text an Edit or a Write writes, and for a command its line up to the last
     command that writes there (writing_parts: their words, what is fed to them, the code of the
-    scripts they run). What a program reads from elsewhere and writes is not seen."""
+    scripts they run), and the names of the files and folders it makes there. What a program reads
+    from elsewhere and writes is not seen."""
     if tool in WRITES:
         targets = [real(args.get("file_path") or args.get("notebook_path") or "", cwd)]
         text = written_text(tool, args)
@@ -8458,7 +8742,11 @@ def area_words_refusal(tool: str, args: dict, cwd: str, areas) -> str | None:
         # A path into an agent's folder that the command only reads or runs, or that a command reaching no area
         # is handed, names the folder, not what is written: the folder's name is left out of the line there
         # (agent_roots), all of them when each stands where a path is read or run, else one command's words by one.
-        spellings = agent_roots.pattern(guard_places.agents_folder())
+        # None of them is left out of a line that writes its own words again (`$_`). Most lines hold no such mark, and
+        # the part that reads one is loaded only for those that do.
+        spellings = None if any(mark in command for mark in ("$_", "${_", "BASH_EXECUTION_STRING")) \
+            and written_words.writes_the_line(command) \
+            else agent_roots.pattern(guard_places.agents_folder())
         read_or_run = agent_roots.inside(spellings, read_or_run_paths(command, cwd))
         masks = agent_roots.masked(command, spellings, read_or_run) != command
         text = "\n".join(writing_parts(
@@ -8470,6 +8758,12 @@ def area_words_refusal(tool: str, args: dict, cwd: str, areas) -> str | None:
             if held_targets else ""
     else:
         return None
+    # A name that is not there yet is written by the call, whatever feeds the file (`> <word>.md`). The folders a
+    # command makes stand in its words (`mkdir`), and a path the environment spells (`> "$PWA_NOTE"`) may be read
+    # here below the folder the command stands in, so of a command only the file's own name is taken.
+    made = [path.name for target in targets if area_word_lists([target], areas)
+            for path in (target, *(target.parents if tool in WRITES else ())) if not os.path.lexists(path)]
+    text = "\n".join(filter(None, (text, *dict.fromkeys(made))))
     lists = area_word_lists(targets, areas) if text.strip() else {}
     if not lists or not ANON_SCAN.is_file():
         return None
@@ -9033,6 +9327,15 @@ def lines_handed_to_shells(command: str, stands_here: bool = True, depth: int = 
             yield from lines_handed_to_shells(each, stands_here and plain, depth + 1)
 
 
+def calls_handed(command: str) -> Iterator[list[str]]:
+    """The words of each call from its program on: in a command line and in each line it hands to a shell
+    (lines_handed_to_shells). The body of a heredoc that is fed to no shell is text and holds none."""
+    for line, _ in lines_handed_to_shells(command):
+        for words, _, _, _ in read_steps(split_heredocs(line)[0], written=line):
+            if rest := program_words(words)[0]:
+                yield rest
+
+
 def guard_key_change(command: str, cwd: str) -> Refused | None:
     """Why the guard keys the command writes are refused, or None: in the line itself and in each line it
     hands to a shell. `guard.scope corpus` passes where the repository written is the one judged
@@ -9265,9 +9568,9 @@ def unanswered_programs(command: str, cwd: str, depth: int = 0) -> tuple[str, ..
             language = calls.language_of(os.path.basename(name))
             sources = calls.read(Call(tuple(rest), here)).sources
             if language == "shell" and "-c" in rest[1:-1]:
-                lines.append((rest[rest.index("-c") + 1], here))
+                lines.append((for_shell(name, rest[rest.index("-c") + 1]), here))
             elif language == "shell" and here_string is not None:
-                lines.append((here_string, here))
+                lines.append((for_shell(name, here_string), here))
             elif not (name == "git" or name in HARMLESS_PROGRAMS
                       or sources and all(calls.language_of(each.program) in ("shell", "python") for each in sources)
                       or language == "python" and ("-c" in rest[1:] or python_fed or here_string is not None)
@@ -9875,16 +10178,17 @@ CONTAINER_SEND = "a git commit, a git push or a gh call run in a container, in a
 
 
 @functools.lru_cache(maxsize=None)
-def calls_of_runners(command: str, cwd: str, depth: int = 0) -> tuple[tuple[tuple[str, ...], str], ...]:
-    """(the words of the call, the folder it runs in) for each call of `make` and of a program that runs a command in a
-    container (container_commands.programs), in order, following where the command stands (Standing) and the command
-    lines it hands on (a shell's `-c` string, `eval`). A call that `-C` moves stands in the folder it moves to."""
+def calls_of_runners(command: str, cwd: str, depth: int = 0) -> tuple[tuple[tuple[str, ...], str, str], ...]:
+    """(the words of the call, the folder it runs in, the folder it is made from) for each call of `make` and of a
+    program that runs a command in a container (container_commands.programs), in order, following where the command
+    stands (Standing) and the command lines it hands on (a shell's `-c` string, `eval`). A call that `-C` moves runs in
+    the folder it moves to."""
     wanted = makefile_recipes.programs() | container_commands.programs()
     if not any(name in command for name in wanted):
         return ()
     written = spell_home(in_run_order(command))
     line, _ = split_heredocs(written)
-    found: list[tuple[tuple[str, ...], str]] = []
+    found: list[tuple[tuple[str, ...], str, str]] = []
     standing = Standing(cwd, line=line)
     for words, _, _, ended_by in read_steps(line, written=written):
         rest, lines, nested = program_words(words)
@@ -9893,7 +10197,7 @@ def calls_of_runners(command: str, cwd: str, depth: int = 0) -> tuple[tuple[tupl
         if rest and not standing.move(os.path.basename(rest[0]), rest[1:]):
             tool = os.path.basename(rest[0])
             if tool in wanted:
-                found.append((tuple(rest), places[-1]))
+                found.append((tuple(rest), places[-1], places[0]))
             elif SHELL_CODE.fullmatch(tool):
                 codes += code_options.first_code(os.path.basename(rest[0]), rest[1:])
         for code in codes if depth < NESTED else []:
@@ -10036,13 +10340,21 @@ def made_or_contained_send(command: str, cwd: str, areas, depth: int, outermost:
     container's git does not run them."""
     if depth >= NESTED:
         return None
-    for words, here in calls_of_runners(command, cwd):
+    for words, here, made_from in calls_of_runners(command, cwd):
         if os.path.basename(words[0]) in makefile_recipes.programs():
             made = tuple(word.partition("=")[0] for word in words[1:]
                          if ASSIGNMENT.fullmatch(word) and send_program_variables.swaps(word.partition("=")[0]))
-            for name, script in makefile_recipes.recipes_of(words, here, command):
-                if reason := recipe_refusal(script, here, areas, depth + 1, outermost, given, (*swapped, *made)):
-                    return reason._replace(reason=f"{reason.reason}, in a recipe of {name}")
+            # as the sends are read (outgoing.py): the makefile of the folder the call is made from too, since what
+            # stands in the one `-C` leads to as the call is judged may not be what stands there as it runs. There,
+            # only what the target reaches; in the folder the call runs in, every recipe.
+            reached_only = {here: False}
+            for folder in makefile_recipes.folders_of(words, made_from):
+                reached_only.setdefault(folder, folder == made_from)
+            for folder, reached in reached_only.items():
+                for name, script in makefile_recipes.recipes_of(words, folder, command, reached_only=reached):
+                    if reason := recipe_refusal(script, folder, areas, depth + 1, outermost, given,
+                                                (*swapped, *made)):
+                        return reason._replace(reason=f"{reason.reason}, in a recipe of {name}")
         elif container_send(words, here, spell_home(in_run_order(command))):
             return Refused(CONTAINER_SEND, operators=True)
     return None
@@ -10776,7 +11088,7 @@ def child_refusal(child: dict, tool: str, args: dict, cwd: str, written: str, tr
     peers = outgoing_module().peers_module()
     parent_session = children.registry.session_of(child["parent"])
     return children.rules.contact_refusal(
-        child, tool, args, command,
+        child, tool, args, calls_handed(command),
         is_parent=lambda to: parent_session is not None and parent_session in peers.receivers(to),
         is_own=lambda to: peers.subagent(to, transcript))
 
@@ -11262,32 +11574,35 @@ def noting_start(judge: Callable[[], int]) -> Callable[[], int]:
     return noting
 
 
-def judged_without_cdpath_too(judge: Callable[[], int]) -> Callable[[], int]:
-    """`judge`, with a call it let pass after reading a `cd` to where CDPATH takes it judged once more as
-    without CDPATH, in a process of its own: what that judgement refuses is refused."""
-    @functools.wraps(judge)
-    def both() -> int:
-        if len(sys.argv) > 1 or os.environ.get(cdpath.OFF):
-            return judge()
-        call = sys.stdin.read()
-        sys.stdin = io.StringIO(call)
-        printed = io.StringIO()
-        try:
-            with contextlib.redirect_stdout(printed):
-                status = judge()
-        except BaseException:
-            sys.stdout.write(printed.getvalue())    # what was already refused stands
-            raise
-        answer = printed.getvalue()
-        if status == 0 and cdpath.took() and '"deny"' not in answer:
-            import subprocess   # only a call that went where CDPATH took it is judged again
-            plain = subprocess.run([sys.executable, str(Path(__file__).resolve())], input=call, text=True,
-                                   capture_output=True, env={**os.environ, cdpath.OFF: "1"}, check=True)
-            if '"deny"' in plain.stdout:
-                answer = plain.stdout
-        sys.stdout.write(answer)
-        return status
-    return both
+def judged_again_too(variable: str, asks: Callable[[], bool]) -> Callable[[Callable[[], int]], Callable[[], int]]:
+    """A `judge` with a call it let pass, and for which `asks` says so, judged once more in a process of its own with
+    `variable` set, which reads it the other way: what that judgement refuses is refused. Read so for CDPATH
+    (cdpath.OFF: as without it) and for the words a shell hands another (escaped_dollars.AGAIN)."""
+    def wrapped(judge: Callable[[], int]) -> Callable[[], int]:
+        @functools.wraps(judge)
+        def both() -> int:
+            if len(sys.argv) > 1 or os.environ.get(variable):
+                return judge()
+            call = sys.stdin.read()
+            sys.stdin = io.StringIO(call)
+            printed = io.StringIO()
+            try:
+                with contextlib.redirect_stdout(printed):
+                    status = judge()
+            except BaseException:
+                sys.stdout.write(printed.getvalue())    # what was already refused stands
+                raise
+            answer = printed.getvalue()
+            if status == 0 and asks() and '"deny"' not in answer:
+                import subprocess   # only a call that asks for it is judged again
+                other = subprocess.run([sys.executable, str(Path(__file__).resolve())], input=call, text=True,
+                                       capture_output=True, env={**os.environ, variable: "1"}, check=True)
+                if '"deny"' in other.stdout:
+                    answer = other.stdout
+            sys.stdout.write(answer)
+            return status
+        return both
+    return wrapped
 
 
 def forgetting_answers(judge: Callable[[], int]) -> Callable[[], int]:
@@ -11315,7 +11630,8 @@ def refusing_unjudged(judge: Callable[[], int]) -> Callable[[], int]:
 
 
 @noting_start
-@judged_without_cdpath_too
+@judged_again_too(cdpath.OFF, cdpath.took)
+@judged_again_too(escaped_dollars.AGAIN, escaped_dollars.found)
 @refusing_unjudged
 @forgetting_answers
 def main() -> int:
@@ -11353,6 +11669,7 @@ def main() -> int:
         args = {**args, "command": syntax_checks.as_reads(args["command"])}
         HINTS.extend(refusal_hints.for_syntax_check(split_heredocs(args["command"])[0]))
         HINTS.extend(refusal_hints.for_carried_find(args["command"]))
+    escaped_dollars.judging()
     cdpath.judging(split_heredocs(monitor_calls.as_shell(tool, args)[1].get("command", ""))[0])
     # A closed file stays closed whatever the session read, and on a machine with no areas.
     if why := closed_refusal(*monitor_calls.as_shell(tool, args), cwd):
@@ -11436,6 +11753,9 @@ def main() -> int:
     if tool == "Bash" and (why := unread_python_refusal(args.get("command", ""), cwd)):
         deny(f"area-guard: {why}")
         return 0
+    if tool in WRITES and (why := public_ref_file_refusal(args, cwd)):
+        deny(f"area-guard: an agent does not write {why}: what a ref holds counts as public text")
+        return 0
     if tool == "Bash" and (why := public_ref_refusal(args.get("command", ""), cwd)):
         deny(f"area-guard: an agent does not run {why}: what that ref holds counts as public text, so it is "
              f"moved by a fetch of origin alone")
@@ -11486,7 +11806,8 @@ def main() -> int:
         deny(why)
         return 0
 
-    if tool == "Bash" and children.rules.runs_registration(in_run_order(args.get("command", ""))):
+    if tool == "Bash" and children.rules.runs_registration(in_run_order(args.get("command", "")),
+                                                           calls_handed(args.get("command", ""))):
         deny("area-guard: an agent does not register a child: the client does, once it has opened the child's tab")
         return 0
     written = str(real(args.get("file_path") or args.get("notebook_path") or "", cwd)) if tool in WRITES else ""

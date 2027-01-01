@@ -77,6 +77,14 @@ def changes_the_hook(name: str, reads: frozenset[str]) -> bool:
     return name in reads or bool(GIVEN_VARIABLE.fullmatch(name) or HOOK_VARIABLE.fullmatch(name))
 
 
+def values_set(command: str, names: frozenset[str]) -> Iterator[str]:
+    """The value each assignment of one of `names` on a command line gives, anywhere `gives_variables` looks."""
+    for step in steps(command):
+        name, _, value = step.word.partition("=")
+        if step.kind == "set" and name in names and value:
+            yield value
+
+
 @functools.lru_cache(maxsize=None)
 def sets_one(command: str) -> bool:
     """Whether a command line sets a variable of any name, anywhere `gives_variables` looks, or runs what the

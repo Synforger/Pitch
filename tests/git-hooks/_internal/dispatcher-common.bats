@@ -78,6 +78,15 @@ setup() {
     done
 }
 
+@test "merges_through_prs: an alias counts where git fails to say whether an ssh command is set" {
+    stub_ssh
+    unset GIT_SSH_COMMAND GIT_SSH
+    printf '[broken\n' > "${BATS_TEST_TMPDIR}/broken.gitconfig"
+    ! dispatcher::merges_through_prs "rail-host:pipeline.git"
+    export GIT_CONFIG_GLOBAL="${BATS_TEST_TMPDIR}/broken.gitconfig"
+    dispatcher::merges_through_prs "rail-host:pipeline.git"
+}
+
 @test "protected_branch: main and develop are protected, feature is not" {
     dispatcher::protected_branch "refs/heads/main"
     dispatcher::protected_branch "refs/heads/develop"

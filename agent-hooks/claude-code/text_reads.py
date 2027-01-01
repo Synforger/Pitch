@@ -123,6 +123,11 @@ def _load_late_readers() -> None:
 def remember(text: str) -> bool:
     """Take `text` as one a call imports, so that its kept readings are used from now on. Whether they are all kept
     already (what `fill` makes), that is whether the text costs no more than reading them back."""
+    import apart_addresses   # as guard_places (_root): a reader that only imports this needs no shared folder
+    import escaped_dollars
+
+    # a kept reading splits no line, so the text is looked at here
+    escaped_dollars.imported(text, lambda: apart_addresses.python_literals(text)[0])
     _load_late_readers()
     if text not in _digests:
         import hashlib
@@ -219,12 +224,16 @@ def _prune() -> None:
 @functools.cache
 def version() -> str:
     """The hash of what the kept readings were made on: the files of the guard they run on, the Python, the home and
-    the folder of temporary files."""
+    the folder of temporary files, and whether this is the second judgement of a call (escaped_dollars.AGAIN), which
+    reads lines otherwise: its readings are kept apart, so the first judgement meets none of them."""
     import hashlib
+
+    import escaped_dollars
 
     digest = hashlib.sha256()
     temporary = "\0".join(os.environ.get(name, "") for name in TEMPORARY_VARIABLES)
-    digest.update(f"{sys.version}\0{Path.home()}\0{temporary}\0".encode())
+    again = os.environ.get(escaped_dollars.AGAIN, "")
+    digest.update(f"{sys.version}\0{Path.home()}\0{temporary}\0{again}\0".encode())
     for folder in _guard_folders():
         for path in _versioned_files(folder):
             digest.update(str(path.relative_to(folder)).encode() + b"\0")

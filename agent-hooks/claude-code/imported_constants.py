@@ -19,29 +19,46 @@ import code_walks
 import path_values
 import text_reads
 from calls import python_imports, texts
+from calls.line import current as judged_line
 from syntax_trees import own_tree, parsed, walked_of
 
 #: How many modules one constant is followed through (`m` takes it from `n`).
 DEPTH = 4
 #: The name the filled code calls pathlib by.
 PATHLIB = "_guard_pathlib"
+#: The condition the filled code chooses by among what more than one module of a name gives: one nothing tells.
+EITHER = "_guard_either"
+#: The name that stands in such a choice for what is not told: nothing defines it.
+UNTOLD = "_guard_untold"
 
 
 class Constant(NamedTuple):
-    """What a module gives a name."""
+    """What a module gives a name, or the modules found by its name where there is more than one."""
 
     text: str
     is_string: bool     # whether the module gives a string as it is; else the text is a path's
+    others: tuple[tuple[str, bool], ...] = ()    # (text, is_string) of what the other modules give
+    may_be_else: bool = False    # whether one of them gives the name nothing that is told
 
     def expression(self) -> ast.expr:
-        """The expression to write in place of the name."""
-        text = ast.Constant(value=self.text)
-        return text if self.is_string else \
-            ast.Call(func=ast.Attribute(value=ast.Name(id=PATHLIB, ctx=ast.Load()), attr="Path", ctx=ast.Load()),
-                     args=[text], keywords=[])
+        """The expression to write in place of the name. Where it may be one of several, it is written as a choice
+        among them, so that each is judged."""
+        told = [_written(*each) for each in ((self.text, self.is_string), *self.others)]
+        told += [ast.Name(id=UNTOLD, ctx=ast.Load())] if self.may_be_else else []
+        expression = told.pop()
+        while told:
+            expression = ast.IfExp(test=ast.Name(id=EITHER, ctx=ast.Load()), body=told.pop(), orelse=expression)
+        return expression
 
 
 Constants = dict[str, Constant]
+
+
+def _written(text: str, is_string: bool) -> ast.expr:
+    value = ast.Constant(value=text)
+    return value if is_string else \
+        ast.Call(func=ast.Attribute(value=ast.Name(id=PATHLIB, ctx=ast.Load()), attr="Path", ctx=ast.Load()),
+                 args=[value], keywords=[])
 
 
 class Import(NamedTuple):
@@ -58,8 +75,10 @@ def written_in(code: str, folder: str, command: str) -> str:
     command line, for its `PYTHONPATH`."""
     if not _imports(code):
         return code
-    given = python_imports.startup_variables(command).get("PYTHONPATH", [])
-    named = [*(each for value in given for each in value.split(":") if each), *python_imports.imported_names(code)[1]]
+    judged = judged_line()
+    given = python_imports.startup_given(command, () if judged is None else judged.scripts).get("PYTHONPATH", [])
+    named = [*(each for value, *_ in given for each in value.split(":") if each),
+             *python_imports.imported_names(code)[1]]
     search = [Path(folder), *(texts.resolved(each, folder) for each in named)]
     try:
         filled = _filling(tuple(search)).filled(code, Path(folder), 0)
@@ -74,7 +93,7 @@ class _Filling:
 
     def __init__(self, search: tuple[Path, ...]) -> None:
         self._search = search
-        self._places: dict[tuple[str, int, Path], Path | None] = {}
+        self._places: dict[tuple[str, int, Path], tuple[Path, ...]] = {}
         self._read: dict[tuple[Path, int], Constants] = {}
 
     def filled(self, code: str, folder: Path, depth: int) -> ast.Module | None:
@@ -105,21 +124,22 @@ class _Filling:
         asked = (name, level, folder if level else self._search[0])
         if asked not in self._places:
             self._places[asked] = self._place(name, level, folder)
-        path = self._places[asked]
-        return {} if path is None else self._module(path, depth)
+        return _either([self._module(path, depth) for path in self._places[asked]])
 
-    def _place(self, name: str, level: int, folder: Path) -> Path | None:
-        """The file of the module `name`, or None when it is no local one."""
+    def _place(self, name: str, level: int, folder: Path) -> tuple[Path, ...]:
+        """The files the module `name` may be, none when it is no local one. Which of the folders Python takes it from
+        is not told: the order of the folders read here is not Python's, and a variable that names one may be set for
+        another call."""
         parts = name.split(".") if name else []
         if not all(part.isidentifier() for part in parts):
-            return None
+            return ()
+        found: list[Path] = []
         roots = [folder, *folder.parents][level - 1:level] if level else self._search
         for root in roots:
             stem = root.joinpath(*parts)
-            for path in ([stem.parent / f"{stem.name}.py"] if parts else []) + [stem / "__init__.py"]:
-                if path.is_file():
-                    return path
-        return None
+            found += [path for path in ([stem.parent / f"{stem.name}.py"] if parts else []) + [stem / "__init__.py"]
+                      if path.is_file()]
+        return tuple(dict.fromkeys(found))
 
     def _module(self, path: Path, depth: int) -> Constants:
         asked = (path, depth)
@@ -132,6 +152,19 @@ class _Filling:
                 except (SyntaxError, ValueError, RecursionError):
                     pass
         return self._read[asked]
+
+
+def _either(given: list[Constants]) -> Constants:
+    """What the modules of one name give between them: each value any of them gives a name."""
+    if len(given) <= 1:
+        return given[0] if given else {}
+    found: Constants = {}
+    for name in dict.fromkeys(name for each in given for name in each):
+        told = [each[name] for each in given if name in each]
+        values = list(dict.fromkeys(value for each in told for value in ((each.text, each.is_string), *each.others)))
+        may_be_else = len(told) < len(given) or any(each.may_be_else for each in told)
+        found[name] = Constant(*values[0], tuple(values[1:]), may_be_else)
+    return found
 
 
 #: One reading of the modules for each list of folders they are looked for in.
@@ -157,7 +190,8 @@ def _imports(code: str) -> tuple[Import, ...]:
 
 
 @functools.lru_cache(maxsize=None)
-@text_reads.kept("module_constants", encode=lambda given: {name: list(each) for name, each in given.items()},
+@text_reads.kept("module_constants",
+                 encode=lambda given: {name: [each.text, each.is_string] for name, each in given.items()},
                  decode=lambda kept: {name: Constant(text, is_string) for name, (text, is_string) in kept.items()})
 def _own_constants(code: str) -> Constants:
     """What the top of a module gives where nothing is written into it; nothing for one that does not parse."""
@@ -168,21 +202,52 @@ def _own_constants(code: str) -> Constants:
 
 
 def _top_constants(tree: ast.Module) -> Constants:
-    """Each name the top of a module gives one composed value."""
+    """Each name the top of a module gives one composed value, and each it may give any of several because it takes
+    what more than one module of a name gives: those go on to the code that takes it."""
     given = [each for each in tree.body if isinstance(each, (ast.Assign, ast.AnnAssign)) and _may_be_a_path(each.value)]
     if not given:
         return {}
     values = path_values.PathValues(tree, code_walks._imports(tree))
+    chosen = any(isinstance(each, ast.Name) and each.id == EITHER for each in ast.walk(tree))
     found: Constants = {}
     for statement in given:
         for target in statement.targets if isinstance(statement, ast.Assign) else [statement.target]:
             if not isinstance(target, ast.Name):
                 continue
-            composed = values.of(ast.Name(id=target.id, ctx=ast.Load()))
-            if composed is None or len(composed) != 1:
+            if _is_choice(statement.value):
+                if told := _chosen(statement.value):
+                    found[target.id] = told
                 continue
-            found[target.id] = Constant(next(iter(composed)), isinstance(statement.value, ast.Constant))
+            composed = values.of(ast.Name(id=target.id, ctx=ast.Load()))
+            if composed is None or not composed or (len(composed) != 1 and not chosen):
+                continue
+            first, *others = sorted(composed)
+            is_string = isinstance(statement.value, ast.Constant)
+            found[target.id] = Constant(first, is_string, tuple((each, is_string) for each in others))
     return found
+
+
+def _is_choice(value: ast.expr | None) -> bool:
+    """Whether an expression is a choice Constant.expression wrote."""
+    return isinstance(value, ast.IfExp) and isinstance(value.test, ast.Name) and value.test.id == EITHER
+
+
+def _chosen(value: ast.expr) -> Constant | None:
+    """The constant a written choice holds, read back from it; None where none of it is told."""
+    told, may_be_else = [], False
+    while _is_choice(value):
+        told.append(value.body)
+        value = value.orelse
+    read = []
+    for each in (*told, value):
+        if isinstance(each, ast.Constant) and isinstance(each.value, str):
+            read.append((each.value, True))
+        elif isinstance(each, ast.Call) and isinstance(each.func, ast.Attribute) and \
+                isinstance(each.func.value, ast.Name) and each.func.value.id == PATHLIB:
+            read.append((each.args[0].value, False))
+        else:
+            may_be_else = True
+    return Constant(*read[0], tuple(read[1:]), may_be_else) if read else None
 
 
 def _may_be_a_path(value: ast.expr | None) -> bool:

@@ -87,7 +87,8 @@ def _since_ns(event: dict) -> int:
     import hand_after   # its lead: a hook after a call starts a little late
     duration = event.get("duration_ms")
     ran_s = duration / 1000 if isinstance(duration, (int, float)) else call_changes.UNTIMED_CALL_S
-    return int((time.time() - ran_s - hand_after.LEAD_S) * 1e9)
+    ended = event.get("ended_at") or time.time()   # a check made again says when the call returned
+    return int((ended - ran_s - hand_after.LEAD_S) * 1e9)
 
 
 def reasons(event: dict, session: str) -> list[str]:

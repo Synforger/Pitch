@@ -205,7 +205,8 @@ assert reads is True
 assert "/a/b" in taken and any(path.startswith(os.environ["TMPDIR"]) for path in taken), taken
 assert runs == (code_git.Run("git push", "/a"),), runs
 assert imports[1] == (None, 0, (("a.b", "c"),)) and imports[-1] == ("", 1, (("near", "near"),)), imports
-assert given == {"NAME": ("x.txt", True), "PLACE": ("/a/b/c.txt", False)}, given
+constant = imported_constants.Constant
+assert given == {"NAME": constant("x.txt", True), "PLACE": constant("/a/b/c.txt", False)}, given
 assert fresh[1] == [(), (), (), {}, False], fresh[1]
 
 for code in (sample, broken):

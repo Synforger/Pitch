@@ -115,7 +115,8 @@ def put(sheet: dict) -> str:
 
 def front_mark(session: str, event: dict, variables: dict[str, str]) -> tuple[str, int]:
     """Say that the check in front of a call is under way, as a taken sheet with nothing to look at, so that a later
-    call waits for it: (its name, its lock, which the process that does the check holds). Raises OSError."""
+    call waits for it: (its name, its lock, which the process that does the check holds). `event` is the call, from
+    which the check is made again where that process dies. Raises OSError."""
     name = f"{time.time_ns():020d}-{os.getpid()}"
     scratch = TAKEN / f".{name}"
     private_files.write(scratch, json.dumps({"front": True, "session": session, "event": event, "env": variables,
@@ -262,8 +263,8 @@ def give_back(name: str) -> dict | None:
         (TAKEN / name).unlink(missing_ok=True)
         return None
     sheet["tries"] = sheet.get("tries", 0) + 1
-    # the check in front of a call holds nothing to be made again
-    if sheet.get("front") or sheet["tries"] >= TRIES:
+    # the check in front of a call is made again from the call its mark keeps
+    if sheet["tries"] >= TRIES or sheet.get("front") and "ended_at" not in sheet.get("event", {}):
         (TAKEN / name).unlink(missing_ok=True)
         return sheet
     try:

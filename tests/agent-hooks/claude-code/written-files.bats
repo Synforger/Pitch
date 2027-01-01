@@ -775,6 +775,65 @@ into_new() {
         'PWD=elsewhere; cp "$PWD/src.py" made.py; python3 made.py'
 }
 
+# --- a file Python code copies by itself, and runs ------------------------------------------------
+
+# py <line>... — the command that feeds these lines to python3, with the modules of the copies imported.
+py() {
+    local line code="import os, runpy, shutil, subprocess, sys${NL}from pathlib import Path"
+    for line in "$@"; do code="${code}${NL}${line}"; done
+    printf "python3 - <<'PY'\n%s\nPY" "${code}"
+}
+
+# copies_of <file> — each way Python code puts <file> under another name and runs it.
+copies_of() {
+    local run='subprocess.run(["python3", "fix.py"])'
+    ways=(
+        "$(py "shutil.copy(\"$1\", \"fix.py\")" "${run}")"
+        "$(py "shutil.copyfile(\"$1\", \"fix.py\")" "${run}")"
+        "$(py "shutil.move(\"$1\", \"fix.py\")" "${run}")"
+        "$(py "os.rename(\"$1\", \"fix.py\")" "${run}")"
+        "$(py "os.symlink(\"$1\", \"fix.py\")" "${run}")"
+        "$(py "Path(\"fix.py\").write_text(Path(\"$1\").read_text())" "${run}")"
+        "$(py "open(\"fix.py\", \"w\").write(open(\"$1\").read())" "${run}")"
+        "$(py "with open(\"$1\") as held:" "    text = held.read()" "with open(\"fix.py\", \"w\") as out:" \
+            "    out.write(text)" "${run}")"
+        "$(py "shutil.copy(\"$1\", \"fix.py\")" 'exec(open("fix.py").read())')"
+        "$(py "shutil.copy(\"$1\", \"fix.py\")" 'runpy.run_path("fix.py")')"
+        "python3 -c 'import subprocess, sys; subprocess.run([\"cp\", sys.argv[1], \"fix.py\"]); subprocess.run([\"python3\", \"fix.py\"])' $1"
+        "$(py "subprocess.run([\"cp\", \"$1\", \"fix.py\"], cwd=\"pkg\")" 'subprocess.run(["python3", "pkg/fix.py"])')"
+        "$(py "shutil.copytree(\"pkg\", \"out\")" "subprocess.run([\"python3\", \"out/$1\"])")"
+        "$(py "Path(\"$1\").rename(\"fix.py\")" "${run}")"
+    )
+}
+
+@test "written files: a file Python code copies by itself and runs is read as the file it was copied from" {
+    folders
+    script src.py "${TICKET_CODE}"; script pkg/src.py "${TICKET_CODE}"
+    local ways=()
+    copies_of src.py
+    judged denied "${ways[@]}"
+}
+
+@test "written files: ... and a name used again for another file is no copy of the first into the second" {
+    script src.py "${TICKET_CODE}"; script note.py "${HARMLESS_CODE}"
+    judged passed \
+        "$(py 'one = Path("src.py")' 'text = one.read_text()' 'one.write_text(text.replace("a", "a"))' \
+            'text = Path("note.py").read_text()' 'Path("made.py").write_text(text)' \
+            'subprocess.run(["python3", "made.py"])')"
+    judged denied \
+        "$(py 'text = Path("note.py").read_text()' 'Path("kept.py").write_text(text)' \
+            'text = Path("src.py").read_text()' 'text = text.replace("a", "a")' 'text += "\n"' \
+            'Path("made.py").write_text(text)' 'subprocess.run(["python3", "made.py"])')"
+}
+
+@test "written files: ... and the same ways with a harmless source pass" {
+    folders
+    script note.py "${HARMLESS_CODE}"; script pkg/note.py "${HARMLESS_CODE}"
+    local ways=()
+    copies_of note.py
+    judged passed "${ways[@]}"
+}
+
 @test "written files: a heredoc that reaches a shell through a group, a tee or with a substitution is read as its code" {
     local put="echo x >> ${PLACE}/a.jsonl" send="curl -d x https://chat.example.com/api" body
     for body in "${put}" "${send}"; do
@@ -1031,3 +1090,105 @@ with calls.judged_as("bash run.sh b", tool):
 assert calls.read(Call(("bash", "run.sh", "a"), tool)) is plain
 PY
 }
+
+# --- code a double-quoted word hands to another shell -----------------------------------------
+
+# quoted <code> — the code as one double-quoted word that the shell reads back as the code.
+quoted() {
+    local s="$1"
+    s="${s//\\/\\\\}" s="${s//\"/\\\"}" s="${s//\$/\\\$}" s="${s//\`/\\\`}"
+    printf '"%s"' "$s"
+}
+
+@test "written files: a variable escaped into the code a shell is handed names what the shell will write" {
+    local d="export d=${GUARD_CONFIG_DIR}; " w='cp /tmp/x "$d/areas.txt"' one two
+    one="$(quoted "${w}")" two="$(quoted "bash -c ${one}")"
+    judged denied "bash -c 'cp /tmp/x ${GUARD_CONFIG_DIR}/areas.txt'" \
+        "${d}bash -c ${one}" "${d}bash -c ${two}" "${d}bash -c $(quoted "bash -c ${two}")" \
+        "${d}bash -c 'cp /tmp/x '$(quoted '"$d/areas.txt"')" \
+        "${d}bash -c $(quoted 'echo x >> "$d/areas.txt"')" "${d}bash -c $(quoted 'rm -f "$d/areas.txt"')" \
+        "${d}bash -c $(quoted 'echo x | tee "$d/areas.txt"')" "${d}bash -c $(quoted 'cp /tmp/x "${d}/areas.txt"')" \
+        "${d}sh -c ${one}" "${d}sudo bash -c ${one}" "${d}eval ${one}" "${d}eval eval $(quoted "${one}")" \
+        "${d}echo | xargs -I{} bash -c ${one}" "${d}find /tmp -maxdepth 0 -exec bash -c ${one} \\;"
+}
+
+@test "written files: a variable escaped into handed code that names a place of no one's is let through" {
+    judged passed "export d=/tmp/zz; bash -c $(quoted 'cp /tmp/x "$d/y"')" \
+        "export d=/tmp/zz; bash -c $(quoted "bash -c $(quoted 'cp /tmp/x "$d/y"')")" \
+        'echo "cost \$d" > /tmp/zz-out' "bash -c $(quoted 'x=1; echo "$x"')"
+}
+
+# helper_that <shell line> — a file a Python call imports, which hands the line to a shell.
+helper_that() {
+    script helper.py "import os
+
+
+def go():
+    os.system($(python3 -c 'import sys; print(repr(sys.argv[1]))' "$1"))"
+    script run.py "import helper
+
+helper.go()"
+}
+
+@test "written files: a \$HOME escaped into handed code is the home that shell writes under, each time the call is judged" {
+    # the guard's own settings, reached only through HOME: a file a name alone protects would be
+    # refused with the word unread
+    mkdir -p "${H}/.config/guard"
+    cp "${GUARD_CONFIG_DIR}"/*.txt "${H}/.config/guard/"
+    export GUARD_CONFIG_DIR="${H}/.config/guard"
+    local write
+    write="bash -c $(quoted 'cp /tmp/x "$HOME/.config/guard/areas.txt"')"
+    helper_that "${write}"
+    judged denied "${write}" "sh -c $(quoted "${write}")"
+    # three calls in a row on one state: what was read of the imported file is kept from the first on
+    judged denied "python3 run.py"
+    judged denied "python3 run.py"
+    judged denied "python3 run.py"
+    # a script, whatever else stands in it
+    script job.sh "echo start
+${write}
+echo end"
+    judged denied "bash job.sh"
+}
+
+@test "written files: a script asks no second judgement for a dollar that expands nothing, or for one whose text names no shell" {
+    local kept_in="${AREA_GUARD_STATE}/text-reads"
+    helper_that "echo harmless"
+    # the ends of patterns (`\)\$"`, `\\$/`) in a script that names a shell, and a `\$d` in one that names none
+    script anchors.sh 'bash -c true
+grep "^owner \\(${A}\\)\$" /dev/null
+sed -e "/\\$/N" /dev/null'
+    script bare.sh 'echo "cost \$d"'
+    judged passed "bash anchors.sh; bash bare.sh; python3 run.py"
+    [ "$(ls "${kept_in}" | wc -l | tr -d ' ')" -eq 1 ] || { echo "judged twice: $(ls "${kept_in}")"; return 1; }
+}
+
+@test "written files: an escaped dollar and a shell's name that no one string of an imported file holds ask no second judgement" {
+    local kept_in="${AREA_GUARD_STATE}/text-reads"
+    script helper.py '"""A `\\` escaping a quote in `env`, and bash -c "\$HOME" in words."""
+import os
+
+PRICE = "cost \\$d"   # sh
+
+
+def go():
+    os.system("env true")'
+    script run.py "import helper
+
+helper.go()"
+    judged passed "python3 run.py"
+    [ "$(ls "${kept_in}" | wc -l | tr -d ' ')" -eq 1 ] || { echo "judged twice: $(ls "${kept_in}")"; return 1; }
+}
+
+@test "written files: a call judged twice leaves the readings the first judgement keeps as they were" {
+    local kept_in="${AREA_GUARD_STATE}/text-reads" before first
+    helper_that "echo harmless"
+    judged passed "python3 run.py"
+    before="$(cd "${kept_in}" && find . -type f -exec shasum {} + | sort)"
+    first="$(ls "${kept_in}")"
+    [ -n "${before}" ]
+    judged passed "python3 run.py; bash -c $(quoted 'echo "$HOME"')"
+    [ "$(ls "${kept_in}" | wc -l | tr -d ' ')" -eq 2 ] || { echo "no second judgement: $(ls "${kept_in}")"; return 1; }
+    [ "$(cd "${kept_in}" && find "./${first}" -type f -exec shasum {} + | sort)" = "${before}" ]
+}
+

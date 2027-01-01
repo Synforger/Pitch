@@ -60,13 +60,14 @@ import sys
 import types
 import typing
 import warnings
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Iterable, Iterator
 
 import path_values
 import text_reads
 from calls import run_values
 from code_writes import handed_values, table_calls
 from code_writes.file_text import READ_IN_METHODS, FileText
+from escaped_dollars import as_split
 from programs import registry
 from syntax_trees import own_tree, parsed, shape_number, walked, walked_of
 
@@ -251,6 +252,20 @@ _NAME_REACHERS = frozenset({"locals", "globals", "vars", "eval", "exec"})
 #: The calls that give the path they are handed, spelled another way, and the methods of a path that give it.
 _SPELLING_CALLS = frozenset({"str", "os.fspath", "posixpath.expanduser"})
 _SAME_PATH = frozenset({"expanduser", "resolve", "absolute", "as_posix"})
+#: The calls that put a file or folder under another name, source first, and the command that does the same.
+_COPYING_CALLS = {"shutil.copy": ("cp",), "shutil.copy2": ("cp",), "shutil.copyfile": ("cp",),
+                  "shutil.copytree": ("cp", "-R"), "shutil.move": ("mv",), "os.rename": ("mv",),
+                  "os.renames": ("mv",), "os.replace": ("mv",), "os.symlink": ("ln", "-s"), "os.link": ("ln",)}
+#: The calls that run a file by its path (`runpy.run_path`), or a text that may be read from one.
+_RUNS_A_FILE = frozenset({"exec", "eval", "runpy.run_path"})
+#: The calls that open a file by the path they are handed first.
+_OPENERS = frozenset({"open", "io.open", "codecs.open"})
+#: The methods of an open file that give what it holds, and that put what they are handed into it.
+_FILE_READS = frozenset({"read", "readline", "readlines"})
+_FILE_WRITES = frozenset({"write", "writelines"})
+#: The methods of a path that give what its file holds, and that put what they are handed into it.
+_PATH_READS = frozenset({"read_text", "read_bytes"})
+_PATH_WRITES = frozenset({"write_text", "write_bytes"})
 #: The methods of a path that list what is in its folder, and those that name a path beside it.
 _LISTING_METHODS = frozenset({"glob", "rglob", "iterdir"})
 _SIBLING_METHODS = frozenset({"with_name", "with_suffix", "with_stem"})
@@ -555,11 +570,12 @@ def hook_names_asked(code: str) -> frozenset[str]:
         return frozenset()
 
 
-def environment_given(code: str) -> frozenset[str] | None:
-    """The names of the environment `code` sets for what it runs, in its own (`os.environ[…] = …`) and by an `env=`;
-    None where that cannot be told, as for code that does not parse."""
+def environment_given(code: str, *, by_its_runs: bool = True) -> frozenset[str] | None:
+    """The names of the environment `code` sets for what it runs, in its own (`os.environ[…] = …`) and, with
+    `by_its_runs`, by an `env=`, which reaches that child alone; None where that cannot be told, as for code that does
+    not parse."""
     try:
-        return _reader(code).environment_given()
+        return _reader(code).environment_given(by_its_runs=by_its_runs)
     except (SyntaxError, ValueError, RecursionError):
         return None
 
@@ -599,6 +615,19 @@ def taken_away_code(code: str) -> str:
     it was given (as `written_code` gives them). Nothing for code that does not parse: it runs nothing."""
     narrowed, folders = _taken_away_in_folders(code)
     return _taken_away_by_names(code) if any(map(folder_holds_kept_place, folders)) else narrowed
+
+
+@functools.lru_cache(maxsize=None)
+@text_reads.kept("taken_away_paths", encode=list, decode=tuple)
+def taken_away_paths(code: str) -> tuple[str, ...]:
+    """The paths `code` moves away or removes that it composes whole, no string of it naming them (`Path.home()`,
+    `os.environ["HOME"]`, the words of a listed `rm` or `mv`), and the folders what is removed stays in (a caller that
+    asks about a folder above another takes those too). Nothing for code that does not parse."""
+    try:
+        reader = _writes_reader(code)
+        return tuple(dict.fromkeys(reader.taken_away_paths()))
+    except (SyntaxError, ValueError, RecursionError):
+        return ()
 
 
 @functools.lru_cache(maxsize=None)
@@ -704,6 +733,16 @@ def _commands_run(code: str) -> tuple[str, ...]:
         return tuple(_reader(code).commands_run())
     except (SyntaxError, ValueError):
         return ()
+
+
+def put_lines(code: str, words: list[str] | None = None) -> list[str]:
+    """The command lines that put files where `code` puts them, with `sys.argv[n]` written out as the word of `words`
+    it stands for: what it runs (commands_run), from the folder `cwd=` names, and a `cp`, `mv` or `ln` for what it
+    copies, moves, links or writes from a file itself. For the reader of what a line writes (calls.line_writes)."""
+    try:
+        return _reader(with_arguments(code, words) if words else code).put_lines()
+    except (SyntaxError, ValueError, RecursionError):
+        return []
 
 
 def read_nodes(code: str) -> list[tuple[ast.Call, ast.expr]]:
@@ -843,6 +882,36 @@ class _Reader:
                 for value, name in self._given_to_parameters(call, target):
                     self._sources(value, seen, parts, name, joined=True, folders=folders)
         return "\n".join(parts)
+
+    def taken_away_paths(self) -> Iterator[str]:
+        """Each path what a call moves away or removes stands for, where all of it composes."""
+        for call in self._calls:
+            targets = [*self._listed_removal(call)]
+            for target in self._taken_away(call):
+                targets += [target, *(value for value, _ in self._given_to_parameters(call, target))]
+            for target in targets:
+                yield from self._whole_paths(target)
+
+    def _whole_paths(self, node: ast.expr) -> Iterable[str]:
+        """The paths `node` stands for, the folder above one included (`Path.home().parent`, `os.path.dirname(x)`);
+        none where they cannot all be composed."""
+        if isinstance(node, ast.Attribute) and node.attr == "parent":
+            return [posixpath.dirname(path) for path in self._whole_paths(node.value)]
+        if isinstance(node, ast.Call) and node.args and self._dotted(node.func) == "os.path.dirname":
+            return [posixpath.dirname(path) for path in self._whole_paths(node.args[0])]
+        return self._folders().of(node) or ()
+
+    def _listed_removal(self, call: ast.Call) -> list[ast.expr]:
+        """What a command `call` runs as a list takes away (`["rm", "-rf", folder]`; `["mv", source, dest]`)."""
+        name = self._dotted(call.func)
+        if not (name and RUNS_COMMAND.fullmatch(name) and call.args and isinstance(call.args[0], (ast.List, ast.Tuple))):
+            return []
+        words = call.args[0].elts
+        if not (words and isinstance(words[0], ast.Constant) and words[0].value in ("rm", "mv")):
+            return []
+        operands = [word for word in words[1:]
+                    if not (isinstance(word, ast.Constant) and str(word.value).startswith("-"))]
+        return operands if words[0].value == "rm" else operands[:-1]
 
     def _given_to_parameters(self, call: ast.Call, target: ast.AST) -> Iterator[tuple[ast.expr, str]]:
         """(a value, the parameter's name) for each parameter `target` names that gets a value no call is bound to:
@@ -2303,11 +2372,13 @@ class _Reader:
         names = frozenset(self._held_word(key) for key in env.keys if key is not None)
         return None if "_" in names else names
 
-    def environment_given(self) -> frozenset[str] | None:
+    def environment_given(self, *, by_its_runs: bool = True) -> frozenset[str] | None:
         """See the module's environment_given."""
         names = self._environment_put
         if names is None or self._replaces_the_run():
             return None
+        if not by_its_runs:
+            return names
         unheld = [call for call, line in self.question_lists()[0] if self._asks_anywhere(line)]
         for call in self._calls:
             name = self._dotted(call.func) or ""
@@ -2533,14 +2604,130 @@ class _Reader:
         lines: list[str] = []
         for call in self._calls:
             name = self._dotted(call.func)
-            if not name or not RUNS_COMMAND.fullmatch(name):
-                continue
-            env = next((k.value for k in call.keywords if k.arg == "env"), None)
-            settings = [f"{self._word(key)}={self._word(value)}" for key, value in
-                        zip(env.keys, env.values) if key is not None] if isinstance(env, ast.Dict) else []
-            lines += [" ".join([*map(shlex.quote, settings), words]) for each in self._taken_whole(call)
-                      if (words := self._command_words(name, each)) is not None]
+            if name and RUNS_COMMAND.fullmatch(name):
+                lines += self._lines_run(name, call)
+            elif name in _RUNS_A_FILE:
+                lines += self._lines_of_a_file(name, call)
         return lines
+
+    def _lines_of_a_file(self, name: str, call: ast.Call) -> list[str]:
+        """The command lines of a call that runs a file by its path, or the text it read from one: Python runs it."""
+        if not call.args:
+            return []
+        files = [self._path(call.args[0])] if name == "runpy.run_path" else self._files_read_into(call.args[0])
+        return [shlex.join(["python3", file]) for file in files if file]
+
+    def _lines_run(self, name: str, call: ast.Call) -> list[str]:
+        """The command lines a call that runs a command (RUNS_COMMAND) runs."""
+        env = next((k.value for k in call.keywords if k.arg == "env"), None)
+        settings = [f"{self._word(key)}={self._word(value)}" for key, value in
+                    zip(env.keys, env.values) if key is not None] if isinstance(env, ast.Dict) else []
+        return [" ".join([*map(shlex.quote, settings), words]) for each in self._taken_whole(call)
+                if (words := self._command_words(name, each)) is not None]
+
+    def put_lines(self) -> list[str]:
+        """See put_lines of the module."""
+        lines: list[str] = []
+        for call in self._calls:
+            name = self._dotted(call.func)
+            if name and RUNS_COMMAND.fullmatch(name):
+                cwd = next((k.value for k in call.keywords if k.arg == "cwd"), None)
+                folder = None if cwd is None else self._path(cwd)
+                before = f"cd {shlex.quote(folder)} && " if folder else ""
+                lines += [before + line for line in self._lines_run(name, call)]
+            elif name in _RUNS_A_FILE:
+                lines += self._lines_of_a_file(name, call)
+            else:       # a file read and written back is no file put under another name
+                lines += [shlex.join([*program, source, target])
+                          for program, source, target in self._puts(name, call)
+                          if source and target and source != target]
+        return lines
+
+    def _puts(self, name: str | None, call: ast.Call) -> list[tuple[tuple[str, ...], str | None, str | None]]:
+        """(the command that does the same, the source, the destination) for what `call` puts under another name."""
+        given = {keyword.arg: keyword.value for keyword in call.keywords}
+        if name in _COPYING_CALLS:
+            ends = [*call.args[:2], *(given[key] for key in ("src", "dst") if key in given)]
+            if len(ends) < 2:
+                return []
+            source, target = self._path(ends[0]), self._path(ends[1])
+            if name == "shutil.copytree" and source:
+                source = posixpath.join(source, ".")        # what is in the folder, not the folder
+            return [(_COPYING_CALLS[name], source, target)]
+        if name == "shutil.copyfileobj" and len(call.args) >= 2:
+            return [(("cp",), self._opened(call.args[0]), self._opened(call.args[1]))]
+        if name is not None or not isinstance(call.func, ast.Attribute):
+            return []
+        method, receiver = call.func.attr, call.func.value
+        if method in _PATH_WRITES and call.args:
+            return [(("cp",), source, self._path(receiver)) for source in self._files_read_into(call.args[0])]
+        if len(call.args) != 1:     # `text.replace(old, new)` takes two; a path's methods here take one
+            return []
+        other = call.args[0]
+        if method in _FILE_WRITES:
+            return [(("cp",), source, self._opened(receiver)) for source in self._files_read_into(other)]
+        if method in ("rename", "replace"):
+            return [(("mv",), self._path(receiver), self._path(other))]
+        if method in ("symlink_to", "hardlink_to"):
+            return [(("ln", "-s") if method == "symlink_to" else ("ln",), self._path(other), self._path(receiver))]
+        return []
+
+    def _path(self, node: ast.expr) -> str | None:
+        """The path `node` stands for, where the code spells it."""
+        return self._spelled_folder(node)
+
+    def _opened(self, node: ast.expr) -> str | None:
+        """The path of the file `node` is open on: an `open` call or a path's `.open()`, or a name given one."""
+        node = self._value(node)
+        if not isinstance(node, ast.Call):
+            return None
+        name = self._dotted(node.func)
+        if name in _OPENERS and node.args:
+            return self._path(node.args[0])
+        if name is None and isinstance(node.func, ast.Attribute) and node.func.attr == "open":
+            return self._path(node.func.value)
+        return None
+
+    def _given_last(self, name: ast.Name) -> list[ast.AST]:
+        """The values `name` may hold where it stands, as far as the order of the text tells: the last one given
+        before it, and those before that while each only adds to what was there (`s = s.replace(a, b)`, `s += t`).
+        A name used again for another file holds the other file from there on. All its values where none is given
+        before it."""
+        values = ((key := self._key(name)) and self._values_at(name, key)) or []
+
+        def place(node: ast.AST) -> tuple[int, int]:
+            return getattr(node, "lineno", 0), getattr(node, "col_offset", 0)
+
+        before = sorted((value for value in values if place(value) < place(name)), key=place)
+        if not before:
+            return values
+        added = {id(node.value) for node in walked_of(self._tree, ast.AugAssign)}
+        given: list[ast.AST] = []
+        for value in reversed(before):
+            given.append(value)
+            if id(value) not in added \
+                    and not any(isinstance(part, ast.Name) and part.id == name.id for part in ast.walk(value)):
+                break
+        return given
+
+    def _files_read_into(self, node: ast.expr) -> list[str]:
+        """The files whose content `node` may hold, through the values its names were given (_given_last)."""
+        found: list[str | None] = []
+        pending, seen = [node], set()
+        while pending:
+            for part in ast.walk(pending.pop()):
+                if isinstance(part, ast.Name) and id(part) not in seen:
+                    seen.add(id(part))
+                    for value in self._given_last(part):
+                        if id(value) not in seen:
+                            seen.add(id(value))
+                            pending.append(value)
+                elif isinstance(part, ast.Call) and isinstance(part.func, ast.Attribute):
+                    if part.func.attr in _PATH_READS:
+                        found.append(self._path(part.func.value))
+                    elif part.func.attr in _FILE_READS:
+                        found.append(self._opened(part.func.value))
+        return [path for path in dict.fromkeys(found) if path]
 
     def _taken_whole(self, call: ast.Call) -> list[ast.Call]:
         """`call`, or, where what it runs is all a `*name` takes (`lambda *a: run(list(a))`), such a call for each
@@ -3580,7 +3767,7 @@ def _plain_commands(code: str) -> list[list[str]]:
         return []
     commands: list[list[str]] = [[]]
     for line in code.split("\n"):
-        lexer = shlex.shlex(line, posix=True, punctuation_chars=True)
+        lexer = shlex.shlex(as_split(line), posix=True, punctuation_chars=True)
         lexer.whitespace_split = True
         try:
             for token in lexer:

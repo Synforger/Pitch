@@ -85,6 +85,7 @@ import area_marks  # noqa: E402
 import browser_profiles  # noqa: E402
 import call_changes  # noqa: E402
 import call_records  # noqa: E402
+import escaped_dollars  # noqa: E402
 import guard_places  # noqa: E402
 import hand_writes  # noqa: E402
 import installed_files  # noqa: E402
@@ -144,6 +145,8 @@ LISTED_FOOT = ("\nA file told as `[place]` is listed as left outside: it is not 
 REMOVED_HEAD = ("hand-after: files that stood before this call are gone, from where this session may not remove "
                 "them. Bring each back (from git, a copy or the trash), or tell the tab of its folder:")
 # What follows the name of a check that could not run, for its first and its second time on a file's content.
+MOVED_HEAD = ("hand-after: these files changed here could not be looked at: their folder went while this look was made, "
+              "and they are not known to be removed, so they are not known to be clean. Tell the guard's tab:")
 UNCHECKED_HEAD = ("could not be checked, so these are not known to be clean, and are looked at once more after the "
                   "next call:")
 UNCHECKED_AGAIN_HEAD = ("could not be checked again, so these are not known to be clean, and are not looked at again "
@@ -207,7 +210,7 @@ def expect(session: str, tool_use_id: str | None, places: Iterable[tuple[str | o
     is another boundary's to such a session (area-guard's told_outside): the folders `command` spells a path of
     that are, are looked at, and what is gone from them or from `cwd` afterwards is told. What the call itself
     names does not open its removal: that is judged by `before`, as the check before the call judges it."""
-    if not active():
+    if not active() or os.environ.get(escaped_dollars.AGAIN):    # the first judgement's record stands
         return
     record = _expected_file(session, tool_use_id)
     record.parent.mkdir(parents=True, exist_ok=True)
@@ -232,6 +235,13 @@ def expect(session: str, tool_use_id: str | None, places: Iterable[tuple[str | o
                                            "spelled": [(str(folder), deep) for folder, deep in spelled]}))
 
 
+def forget(event: dict, session: str) -> None:
+    """Remove what `expect` and area-guard kept of the call, once what `note` took of it is where it is not lost."""
+    with contextlib.suppress(OSError):
+        _expected_file(session, event.get("tool_use_id")).unlink(missing_ok=True)
+    area_marks.forget(session, event.get("tool_use_id") or area_marks.UNNAMED_CALL)
+
+
 def note(event: dict, session: str, *, ended: float | None = None) -> dict | None:
     """What a look at this call needs that is only there as it returns, kept as words and numbers: the places,
     what stood there before, when the call ran (it had ended by `ended`, now when None). None where no look is
@@ -251,7 +261,7 @@ def finds_nothing(files: list[Path], session: str, marks: set[str], deadline: fl
         return False
     judge.read_git(files)
     found, left = judge.findings(files, deadline)
-    return not (found or left or judge.unchecked or judge.too_large)
+    return not (found or left or judge.unchecked or judge.too_large or judge.unfinished)
 
 
 def look(noted: dict, event: dict, session: str, marks: Iterable[str],
@@ -687,6 +697,7 @@ class _Found:
                  handed: bool = False, of_git: bool = False, carried: bool = False,
                  rest: walk_rests.Rest | None = None) -> None:
         self.changed_ns = call_changes.change_ns(stat)
+        self.numbers = (stat.st_dev, stat.st_ino)
         self.moved = moved_at is not None
         self.moment = stat.st_ctime if moved_at is None else moved_at
         self.named, self.handed, self.of_git, self.carried = named, handed, of_git, carried
@@ -794,6 +805,8 @@ class _Look:
                                         self._enough(bool(noted.get("goes_on"))))
         judge.keep_clean(files, findings, left)
         told = self._told(judge, findings, left)
+        if judge.moved_away:
+            told.append(_paragraph(MOVED_HEAD, sorted(map(str, judge.moved_away))))
         if lines := [line for path, moment in removed if (line := self._removed_line(judge, path, moment))]:
             told.append(_paragraph(REMOVED_HEAD, lines))
         self._keep_rests()
@@ -903,6 +916,7 @@ class _Look:
         led = {place for place, *_ in [*places, *self.broad, *self.spelled, *self.running_on]} | set(self.named)
         self.narrower = [place for place in led if not any(holds(place, root) for root in self.temporary)]
         kept = self._kept(judge)
+        judge.numbers = {path: self.found[path].numbers for path in kept}
         judge.no_key_sought = installed_files.passed_over(self.session,
                                                           {path: self.found[path].moment for path in kept})
         return judge, kept, removed
@@ -986,7 +1000,6 @@ class _Look:
             kept = {}
             for line in filter(None, record.read_text().split("\n")):
                 kept.update(json.loads(line))
-            record.unlink(missing_ok=True)
             places = [(resolved(path), deep, True) for path, deep in kept["places"] if path]
             self.unread_destination = any(path is None for path, _ in kept["places"])
             marks = set(kept["marks"])
@@ -1002,7 +1015,7 @@ class _Look:
             self.absent = {str(path).casefold() for path, _, _ in places} - self.was_there
         except (OSError, ValueError, KeyError, TypeError):
             pass
-        for mark in area_marks.take(self.session, self.event.get("tool_use_id") or area_marks.UNNAMED_CALL):
+        for mark in area_marks.left(self.session, self.event.get("tool_use_id") or area_marks.UNNAMED_CALL):
             places += [*((path, deep, False) for path, deep in mark.walks),
                        *((path, False, True) for path in mark.named)]
         return places, marks
@@ -1329,6 +1342,9 @@ class _Look:
                 if numbers := sorted(set(kinds[kind])):
                     more = f" and {len(numbers) - SHOWN_LINES} more" if len(numbers) > SHOWN_LINES else ""
                     where.append(f"{kind} line {', '.join(map(str, numbers[:SHOWN_LINES]))}{more}")
+            if holders := judge.holders.get(path):
+                more = f" and {len(holders) - SHOWN_LINES} more" if len(holders) > SHOWN_LINES else ""
+                where.append(f"a key in {', '.join(holders[:SHOWN_LINES])}{more}")
             if path in judge.unread:
                 where.append("could not be read, so it is not known to be clean")
             if path in judge.ambiguous:
@@ -1379,14 +1395,23 @@ class _Look:
 
     def _unchecked_notes(self, judge: _Judge) -> list[str]:
         """What a check could not run over, with the files by name, told the first and the second time of a
-        content; those of the first time are put in `once_more`. One gone since its check is not told."""
-        failed = area_after.present(set().union(*judge.unchecked.values()))
+        content; those of the first time are put in `once_more`. One gone since its check is not told, nor one
+        moved where no file is asked for by its numbers (any system but macOS)."""
+        numbers = judge.numbers if Path(area_after.BY_NUMBER).is_dir() else {}
+        failed = area_after.present(set().union(*judge.unchecked.values()), numbers)
         self.once_more = {path for path in failed if _new_to_tell(self.session, path, {"unchecked"}, keep=True)}
         again = {path for path in failed - self.once_more
                  if _new_to_tell(self.session, path, {"unchecked again"}, keep=True)}
         return [_paragraph(f"{what} {head}", sorted(map(str, paths & told)))
                 for what, paths in sorted(judge.unchecked.items())
                 for told, head in ((self.once_more, UNCHECKED_HEAD), (again, UNCHECKED_AGAIN_HEAD)) if paths & told]
+
+
+def _members_told(said: str, path: Path) -> list[str]:
+    """The files in the zip at `path` that the lines the key scan printed name (`<zip>!<file>:<line>: <kind>`)."""
+    below = f"{path}!"
+    return list(dict.fromkeys(line[len(below):].rsplit(":", 2)[0] for line in said.splitlines()
+                              if line.startswith(below)))
 
 
 def _paragraph(head: str, lines: list[str]) -> str:
@@ -1585,6 +1610,8 @@ class _Judge:
         # a check that could not run -> the files it was given then
         self.unchecked: dict[str, set[Path]] = {}
         self.unread: set[Path] = set()
+        # by zip, the files in it a key was found in, which its line names
+        self.holders: dict[Path, list[str]] = {}
         # archives the word scan answered for by what lies inside them, which the copy check still reads
         self.inside: set[Path] = set()
         # files another session's call may have written as well as one of this session's
@@ -1595,6 +1622,10 @@ class _Judge:
         self.too_large: set[Path] = set()
         # files a check did not go through: none counts as judged
         self.unfinished: set[Path] = set()
+        # the (device, inode) of each file as it was listed, where a listing gave them (area_after.present)
+        self.numbers: dict[Path, tuple[int, int]] = {}
+        # files moved from their paths before the scan that was to read them could start
+        self.moved_away: set[Path] = set()
         # files the key scan is not run over: a look after a call says which, every other asker has none
         self.no_key_sought: set[Path] = set()
         # for the looks after this one (`keep_clean`): when the checks of a file began, its stamps and what every check
@@ -1845,6 +1876,13 @@ class _Judge:
                 except subprocess.TimeoutExpired:
                     left |= set(batch)
                     continue
+                except FileNotFoundError:
+                    # the folder the scan was to start in went after its files were listed
+                    if folder is None or folder.is_dir():
+                        raise
+                    self.unfinished.update(batch)
+                    self.moved_away |= area_after.present(set(batch), self.numbers)
+                    continue
                 for path, (flags, at) in said.items():
                     # `m` and `x` are of a file inside an archive, which is told by the archive's name, with no line
                     if "h" in flags or "m" in flags:
@@ -1896,7 +1934,7 @@ class _Judge:
                     raise subprocess.TimeoutExpired("secret-scan", 0)
                 # the look has its time alone: of a binary its printable runs; every way out reads it whole
                 command = [sys.executable, str(SECRET_SCAN), "--binaries-as-runs"]
-                _, said = area_after.run_reporting(command, batch, remaining)
+                ran, said = area_after.run_reporting(command, batch, remaining)
             except subprocess.TimeoutExpired:
                 left |= set(batch)
                 continue
@@ -1906,11 +1944,18 @@ class _Judge:
             for path, (flags, at) in said.items():
                 if flags:
                     found.setdefault(path, {}).setdefault("secret", []).extend(at)
+                # a zip, or a file in it, that could not be opened is not known to hold no key
+                if "u" in flags or "x" in flags:
+                    self.unread.add(path)
+                if "h" in flags and (holders := _members_told(ran.stdout, path)):
+                    self.holders[path] = holders
             # a run with a key in it keeps no file of it as clean
             clean = not any(flags for flags, _ in said.values())
             self.unfinished.update(path for path in batch if not clean or path not in said)
+            # nor is what a zip holds or hides kept: a kept result would not name the files in it
             looked.save({path: at if flags else None for path, (flags, at) in said.items()
-                         if path not in opening and (flags or clean)})
+                         if path not in opening and (flags or clean) and flags in ("", "h")
+                         and path not in self.holders})
         return left
 
     @staticmethod

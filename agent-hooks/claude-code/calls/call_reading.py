@@ -97,7 +97,8 @@ class CallReading:
         if judged is not None and found is not None and found[1] == program_runs.STDIN:
             codes += [fed for program, fed in judged.writes.fed if language_of(program) == "python"]
         return python_imports.of(self._call.words, self._call.cwd, script, tuple(codes),
-                                 "" if judged is None else judged.command, self._call.environment)
+                                 "" if judged is None else judged.command, self._call.environment,
+                                 () if judged is None else judged.scripts)
 
     @functools.cached_property
     def imported(self) -> tuple[Source, ...]:
@@ -174,8 +175,9 @@ class CallReading:
         if reading is None:
             return None
         program, text, arguments = reading
+        found = program_runs.run_of(list(self._call.words), self._call.cwd, line.current())
         return Source(program, text, arguments, self.file, written and self.file is not None,
-                      self._call.environment)
+                      self._call.environment, found is not None and found[1] == program_runs.STDIN)
 
 
 def _stands(folder: str) -> bool:

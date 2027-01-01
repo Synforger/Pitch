@@ -34,7 +34,7 @@ from typing import NamedTuple
 import code_options
 import opened_loops
 from calls.languages import SHELL, language_of
-from shell_commands import ASSIGNMENT, HEADERS, LEADS, NESTED, RUNTIME, WRITES, Word, _tokens, program_of
+from shell_commands import ASSIGNMENT, HEADERS, LEADS, NESTED, RUNTIME, WRITES, Word, _tokens, for_shell, program_of
 from later import later_pattern
 
 #: The builtins whose operands are assignments.
@@ -776,16 +776,19 @@ class HeldValues:
 
     # --- what a command reads that the line spells ----------------------------------------------------------------
 
-    def _printed(self, at: int) -> list[str]:
-        """The lines the command `at` writes out, when it is an `echo` or a `printf`."""
+    def _printed(self, at: int, program: str) -> list[str]:
+        """The lines the command `at` writes out, when it is an `echo` or a `printf`, as `program`, which is to read
+        them, takes them (shell_commands.for_shell)."""
         bare = _bare(self.commands[at][0])
         if ("<", "<(") in self.commands[at][1]:     # the words of a `<( … )` stand on the command it feeds
             bare = list(itertools.dropwhile(lambda word: os.path.basename(word) not in ("echo", "printf"), bare))
-        return [line for each in self.variants(bare) for line in printed_lines(each)]
+        return [line for each in self.variants([for_shell(program, word) for word in bare])
+                for line in printed_lines(each)]
 
     def input_of(self, at: int) -> list[str]:
         """The lines the command `at` reads on its standard input, where the line spells them: from a here-string,
         a heredoc, an `echo` or a `printf` piped or substituted into it, or into a loop or a group that holds it."""
+        program = next(iter(_bare(self.commands[at][0])), "")       # which runs what it reads, where it is a shell
         holders = {at: [at]}
         for start, end in self._loops.items():
             if start <= at <= end:
@@ -796,25 +799,25 @@ class HeldValues:
                     holders.setdefault(start, [start]).append(end)
         for start in sorted(holders, reverse=True):      # the innermost first
             if start > 0 and self.commands[start - 1][3] in PIPED_AFTER:
-                return self._piped(start - 1)
+                return self._piped(start - 1, program)
             for each in dict.fromkeys(holders[start]):
                 _, redirects, here, _ = self.commands[each]
                 lines = [line for body in self._heredocs.get(each, []) for line in body.splitlines()]
                 lines += here.splitlines() if here is not None else []
-                lines += self._printed(each) if ("<", "<(") in redirects else []
+                lines += self._printed(each, program) if ("<", "<(") in redirects else []
                 if lines:
-                    return [filled for line in lines for filled in self.written_out(line)]
+                    return [filled for line in lines for filled in self.written_out(for_shell(program, line))]
         return []
 
-    def _piped(self, at: int) -> list[str]:
+    def _piped(self, at: int, program: str) -> list[str]:
         """The lines that reach a pipe from the command `at`: what it prints; what comes to it, where it passes its
         input on (`tee`, a `cat` of no file); or what every command of a `( )` or `{ }` group ending there prints."""
         bare = _bare(self.commands[at][0])
         if bare and at and self.commands[at - 1][3] in PIPED_AFTER:
             name = os.path.basename(bare[0])
             if name == "tee" or name == "cat" and all(word.startswith("-") for word in bare[1:]):
-                return self._piped(at - 1)
-        return [line for each in range(self.group_start(at), at + 1) for line in self._printed(each)]
+                return self._piped(at - 1, program)
+        return [line for each in range(self.group_start(at), at + 1) for line in self._printed(each, program)]
 
     def group_start(self, at: int) -> int:
         """Where the group that closes at the command `at` opens, else `at`."""

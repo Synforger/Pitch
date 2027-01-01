@@ -227,6 +227,53 @@ replaced_folders_case() {
     done
 }
 
+@test "area-guard: python does not take away the home folder or one above it, which hold the transcripts" {
+    replaced_folders_case
+    local c head="import os, shutil, subprocess
+from pathlib import Path"
+    for c in "shutil.rmtree(Path.home())" "shutil.rmtree(os.path.expanduser('~'))" "shutil.rmtree(os.environ['HOME'])" \
+             "shutil.rmtree(Path.home().parent)" "os.rename(Path.home(), '/tmp/aside')" \
+             "subprocess.run(['rm', '-rf', str(Path.home())])" "subprocess.run(['mv', str(Path.home()), '/tmp/aside'])" \
+             "def drop(p=Path.home()):
+    shutil.rmtree(p)
+drop()"; do
+        bash_in "${H}" "python3 - <<'PY'
+${head}
+${c}
+PY"
+        { denied && [[ "${output}" == *"an order for a send is judged from it"* ]]; } || { echo "passed: ${c}: ${output}"; return 1; }
+    done
+    printf 'import shutil\nfrom pathlib import Path\nshutil.rmtree(Path.home())\n' > "${H}/takes.py"
+    bash_in "${H}" "python3 takes.py"
+    { denied && [[ "${output}" == *"an order for a send is judged from it"* ]]; } || { echo "passed: takes.py: ${output}"; return 1; }
+    for c in "shutil.rmtree(Path.home() / 'scratch')" "os.remove(Path.home() / 'note.bak')" "print(os.listdir(Path.home()))" \
+             "for p in Path.home().glob('*.bak'):
+    p.unlink()" "subprocess.run(['rm', '-rf', str(Path.home() / 'scratch')])" "shutil.rmtree((Path.home() / 'a' / 'b').parent)"; do
+        bash_in "${H}" "python3 - <<'PY'
+${head}
+${c}
+PY"
+        passed || { echo "refused: ${c}: ${output}"; return 1; }
+    done
+}
+
+@test "area-guard: nor the folder of transcripts, composed through a function of a file it runs" {
+    replaced_folders_case
+    local at spelled up name
+    up="$(dirname "${H}")"
+    name="$(basename "${H}")"
+    for spelled in 'ROOT + "/NAME/AT"' 'f"{ROOT}/NAME/AT"' 'Path(ROOT) / "NAME" / "AT"'; do
+        for at in ".claude" "scratch"; do
+            printf 'import os\nimport shutil\nfrom pathlib import Path\nROOT = "%s"\ndef drop(root):\n    shutil.rmtree(os.path.join(root, "projects"))\ndrop(%s)\n' \
+                "${up}" "$(sed -e "s|NAME|${name}|" -e "s|AT|${at}|" <<< "${spelled}")" > "${H}/drop-${at#.}.py"
+        done
+        bash_in "${H}" "python3 drop-claude.py"
+        { denied && [[ "${output}" == *"an order for a send is judged from it"* ]]; } || { echo "passed: ${spelled}: ${output}"; return 1; }
+        bash_in "${H}" "python3 drop-scratch.py"
+        passed || { echo "refused: ${spelled}: ${output}"; return 1; }
+    done
+}
+
 @test "area-guard: the agent does not replace the folder of transcripts either, whole or in part: part 1" {
     replaced_folders_case
     local c

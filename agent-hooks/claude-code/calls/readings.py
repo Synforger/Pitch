@@ -11,12 +11,14 @@ one that is not text (a compiled AppleScript), and what the code imports or star
 from __future__ import annotations
 
 import functools
+import os
 from pathlib import Path
 
 from calls import program_runs, texts
 from calls.call import Call
 from calls.languages import kind_row
 from calls.line import Line, current
+from shell_commands import for_shell
 
 Reading = tuple[str, str, tuple[str, ...]]
 
@@ -57,7 +59,20 @@ def _reading(words: tuple[str, ...], cwd: str, fed: tuple[str, ...], _filled: tu
         text = None if not fed or None in fed else "\n".join(fed)
     else:
         text = texts.text(name, call.cwd, line, kind == "shell")
-    return None if text is None else (kind_row(kind)["read_as"], text, len(arguments))
+    if text is None:
+        return None
+    if kind == "shell":
+        text = for_shell(_shell_of(call.words[0], name, text), text)
+    return (kind_row(kind)["read_as"], text, len(arguments))
+
+
+def _shell_of(program: str, name: str, text: str) -> str:
+    """The shell that runs `text`: `program`, which the call starts, or zsh where that is the file itself, run by its
+    name, and its first line asks for it."""
+    first = text.partition("\n")[0]
+    if program == name and first.startswith("#!") and any(os.path.basename(word) == "zsh" for word in first[2:].split()):
+        return "zsh"
+    return program
 
 
 def file_named(call: Call, line: Line | None) -> Path | None:
