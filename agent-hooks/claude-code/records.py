@@ -36,7 +36,7 @@ SESSION_KEY = re.compile(r"\.claude[^/]*/sessions/[0-9]+\.[0-9a-f]{64}\.key", re
 #: shows who signed and opens nothing.
 LIMITS_SIGNATURE = re.compile(r"\.claude[^/]*/policy-limits\.json\.signature\.json", re.IGNORECASE)
 JWS = re.compile(r"eyJ[\w-]+\.[\w-]+\.[\w-]+", re.ASCII)
-LIMITS_SIGNATURE_BYTES = 64 * 1024
+LIMITS_SIGNATURE_CHARACTERS = 64 * 1024
 #: The records of one config folder. Named step by step, so a `projects` that is a link is followed:
 #: several config folders may share one, and `rglob` steps into no link below the folder it starts at.
 OF_ONE = "projects/*/*.jsonl*"
@@ -155,11 +155,16 @@ def is_limits_signature(path: Path, homes: Iterable[Path]) -> bool:
     import json     # loaded where it is used: most calls find no such file
     try:
         with open(path, encoding="utf-8") as file:
-            held = json.loads(file.read(LIMITS_SIGNATURE_BYTES))
+            text = file.read(LIMITS_SIGNATURE_CHARACTERS + 1)
+        # the fields of an object as they stand: a dict keeps the last alone of two of one name
+        fields = json.loads(text, object_pairs_hook=tuple)
     except (OSError, ValueError, RecursionError):
         return False
-    return isinstance(held, dict) and set(held) == {"jws", "receivedAt"} and type(held["receivedAt"]) is int \
-        and isinstance(held["jws"], str) and JWS.fullmatch(held["jws"]) is not None
+    if len(text) > LIMITS_SIGNATURE_CHARACTERS or not isinstance(fields, tuple) \
+            or sorted(name for name, _ in fields) != ["jws", "receivedAt"]:
+        return False
+    held = dict(fields)
+    return type(held["receivedAt"]) is int and isinstance(held["jws"], str) and JWS.fullmatch(held["jws"]) is not None
 
 
 def may_be_input_history(place: Path, homes: Iterable[Path]) -> bool:
