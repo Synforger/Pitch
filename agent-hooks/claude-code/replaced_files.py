@@ -9,6 +9,7 @@ is judged, and `with_sources` adds to the files a send reads those the line puts
 
 from __future__ import annotations
 
+import ast
 import contextlib
 import contextvars
 import functools
@@ -27,6 +28,8 @@ from shell_commands import _tokens
 
 #: Why what a send reads is not known.
 REPLACED = "a file the command line replaces with one that cannot be read"
+#: Among the files code writes: it writes where it does not say, which may be any file.
+ANY_FILE = "/$any"
 #: Words of a line that may run a command again, so that what is written after it comes before it too.
 REPEATS = frozenset({"for", "while", "until", "select"})
 #: Whether the line that is read is one of a script that lay on the disk before the call.
@@ -64,6 +67,7 @@ class _Said(NamedTuple):
     texts: tuple[tuple[str, bool], ...]              # (real path text is written to, part of it is filled in)
     unread: tuple[tuple[str, str], ...]              # (how it is written, real path)
     fed_filled: tuple[str, ...]                      # the programs fed a text part of which is filled in
+    coded: tuple[line_writes.Code, ...]              # the Python code it starts (with `shells`)
 
 
 def judged() -> tuple[tuple[object, ...], str | None, bool]:
@@ -78,32 +82,34 @@ def judged() -> tuple[tuple[object, ...], str | None, bool]:
     return said, lines[-1][1] if lines else None, _stored.get()
 
 
-def _said() -> tuple[_Said, ...]:
+def _said(shells: int = 0) -> tuple[_Said, ...]:
     """What the judged lines say, each thing said once, in the order it is first said."""
-    return tuple(dict.fromkeys(_each_said()))
+    return tuple(dict.fromkeys(_each_said(shells)))
 
 
-def _each_said() -> Iterator[_Said]:
-    """What each judged line says, a line read as it is reached."""
+def _each_said(shells: int = 0) -> Iterator[_Said]:
+    """What each judged line says, a line read as it is reached. With `shells`, what the shell and Python code it
+    starts write is read too, that many starts deep: asked only of a file that is sent, since it reads that code."""
     told = cdpath.judged_line(), os.environ.get(cdpath.OFF)
     for command, here in _lines.get():
-        yield from _said_by(command, here, *told)
+        yield from _said_by(command, here, shells, *told)
 
 
 @functools.lru_cache(maxsize=None)
-def _said_by(command: str, here: str, *_told: object) -> tuple[_Said, ...]:
+def _said_by(command: str, here: str, shells: int, *_told: object) -> tuple[_Said, ...]:
     """What the line and each line inside it say, standing in `here`. `_told` is what line_writes.of reads beside
     them: what CDPATH is told."""
     out = []
     for line in lines_of(command):
-        writes = line_writes.of(line, here)
+        writes = line_writes.of(line, here, shells=shells)
         out.append(_Said(
             any(not gated_words.told(name, command) for name in writes.unplaced),
             tuple((made, tuple(sources)) for made, sources in writes.copies.items()),
             tuple((made, any(isinstance(text, line_writes.Untold) for text in texts))
                   for made, texts in writes.texts.items()),
             tuple(writes.unread),
-            tuple(program for program, text in writes.fed if isinstance(text, line_writes.Untold))))
+            tuple(program for program, text in writes.fed if isinstance(text, line_writes.Untold)),
+            tuple(writes.codes)))
     return tuple(out)
 
 
@@ -135,7 +141,10 @@ def with_sources(paths: list[Path]) -> tuple[list[Path], str | None]:
     cannot be told, where one of those files cannot be read."""
     out, unknown = list(paths), None
     waiting = [Path(os.path.realpath(path)) for path in paths if path_checks.exists(path, untold=True)]
-    put, written = _put_there() if waiting else ({}, set())
+    put, written = _put_there(line_writes.SHELL_DEPTH) if waiting else ({}, set())
+    coded = _coded() if waiting else set()
+    if ANY_FILE in coded or any(same_file(made, path) for made in coded - set(put) for path in waiting):
+        unknown = REPLACED
     if not put:
         return out, unknown
     seen: set[str] = set()
@@ -160,6 +169,51 @@ def written_by_line(paths: Iterable[Path]) -> bool:
     """Whether a judged line writes one of `paths` itself: what it holds by then is not what the disk holds now."""
     _, written = _put_there()
     return any(same_file(made, Path(os.path.realpath(path))) for path in paths for made in written)
+
+
+def changed_by_line(paths: Iterable[Path], *, read: bool = True) -> bool:
+    """Whether what one of `paths` holds may not, by the time a program reads it, be what the disk holds now: a
+    judged line writes it or puts another file in its place or in that of a folder that holds it. With `read`, for
+    a file whose text is taken, the code those lines start is read as well, and code that writes where it does not
+    say counts."""
+    shells = line_writes.SHELL_DEPTH if read else 0
+    put, written = _put_there(shells)
+    coded = _coded() if read else set()
+    if ANY_FILE in coded:
+        return True
+    made = [*written, *coded, *(target for target, sources in put.items() if sources != {target})]
+    reals = [Path(os.path.realpath(path)) for path in paths]
+    return any(same_file(target, here) for real in reals for here in (real, *real.parents) for target in made)
+
+
+def _coded() -> set[str]:
+    """The files the Python code the judged lines start writes itself. Worked out only where a file that is sent
+    asks: finding where code writes reads the scripts a line runs, which reads what the line writes."""
+    return {made for said in _said(line_writes.SHELL_DEPTH) for code in said.coded for made in _written_by(code)}
+
+
+@functools.lru_cache(maxsize=None)
+def _written_by(code: line_writes.Code) -> tuple[str, ...]:
+    """The real paths `code` writes (what the commands it runs write is read off their lines), with ANY_FILE for
+    code the line holds that writes somewhere it does not spell, and for code too deep to follow."""
+    import code_writes   # loaded only for a send of a file on a line that starts Python
+    try:
+        filled = code_writes.python.with_arguments(code.text, list(code.words)) if code.words else code.text
+        names = [_spelled_target(node) for _, node in code_writes.python.written_nodes(filled)]
+        unsettled = code.of_the_line and (None in names or code_writes.python.writes_where_unknown(filled))
+    except RecursionError:
+        return (ANY_FILE,)
+    made = tuple(os.path.realpath(os.path.join(code.here, name)) for name in names if name is not None)
+    return (*made, ANY_FILE) if unsettled else made
+
+
+def _spelled_target(node: ast.AST) -> str | None:
+    """The name a write goes to where the code spells it (`"a.txt"`, `Path("a.txt")`), None where it is a
+    variable or put together."""
+    if isinstance(node, ast.Call) and len(node.args) == 1 and not node.keywords \
+            and getattr(node.func, "attr", getattr(node.func, "id", "")) in ("Path", "PurePath"):
+        node = node.args[0]
+    return node.value if isinstance(node, ast.Constant) and isinstance(node.value, str) else None
 
 
 @functools.lru_cache(maxsize=64)
@@ -222,12 +276,12 @@ def fed_unknown(programs: Iterable[str]) -> bool:
     return any(os.path.basename(program) in programs for said in _each_said() for program in said.fed_filled)
 
 
-def _put_there() -> tuple[dict[str, set[str | None]], set[str]]:
+def _put_there(shells: int = 0) -> tuple[dict[str, set[str | None]], set[str]]:
     """(real path -> what the judged lines put there: the files whose content it gets, None for one not named; the
     real paths they write text or a command's output into)."""
     put: dict[str, set[str | None]] = {}
     written: set[str] = set()
-    for said in _said():
+    for said in _said(shells):
         for made, sources in said.copies:
             put.setdefault(made, set()).update(sources)
         for how, made in said.unread:

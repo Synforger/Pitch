@@ -96,6 +96,7 @@ where that session has read, not by a line of destinations.txt (`peers.py`, next
 from __future__ import annotations
 
 import contextlib
+import contextvars
 import dataclasses
 import functools
 import importlib.util
@@ -104,7 +105,7 @@ import os
 import re
 import shlex
 import sys
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Iterator, Sequence
 from pathlib import Path
 from types import SimpleNamespace
 from typing import NamedTuple
@@ -268,6 +269,9 @@ LOOPBACK = {"localhost", "127.0.0.1", "::1", "0.0.0.0"}
 # the command runs, except in a credential (`-u`, an `Authorization:` header), which the service
 # takes and keeps nowhere.
 CREDENTIAL_HEADER = "authorization:"
+# The options that give a header, each with the headers a value the shell fills in may stand in: the sender's sign-in.
+HEADER_OPTIONS = {"-H": (CREDENTIAL_HEADER,), "--header": (CREDENTIAL_HEADER,),
+                  "--proxy-header": (CREDENTIAL_HEADER, "proxy-authorization:")}
 # curl options that read more options (a body, headers, the URL) from a file.
 SENDING_METHODS = {"POST", "PUT", "PATCH", "DELETE"}
 # Words of a shell command that end one command and start the next.
@@ -369,6 +373,23 @@ def connections_here(tool: str, words: list[str], command: str, urls: list[str],
     """The names a line decides, of where a call is told to connect other than its addresses (connected)."""
     return list(dict.fromkeys(name for address in connected.addresses(tool, words, command, urls)
                               for name in lines_here(address, send_scan)))
+
+
+#: The command lines being read, outermost first: what one sets holds in the lines it hands on.
+_command_lines: contextvars.ContextVar[tuple[str, ...]] = contextvars.ContextVar("outgoing_lines", default=())
+
+
+def machines_on_the_way(tool: str, words: list[str], command: str, send_scan: Path) -> list[str]:
+    """The names of the other machines a call is told to go through or to connect to (connected.machines): each
+    takes what is sent as the machine the URL names does."""
+    addresses, names = connected.machines(tool, words, (*_command_lines.get(), command))
+    found = [name for address in addresses for name in places_of(address, send_scan) if name.startswith("host:")]
+    judged = destinations_read_once(send_scan)
+    try:
+        found += [f"host:{name}" for name in names if judged.host_named(f"host:{name}")]
+    except judged.Broken:
+        found += [f"host:{name}" for name in names]     # the check then refuses for the file that cannot be read
+    return list(dict.fromkeys(found))
 
 
 def filled_in_here(urls: list[str], command: str, send_scan: Path) -> list[str]:
@@ -519,6 +540,33 @@ def local_files(args: dict, cwd: str) -> list[Path]:
     return found
 
 
+def sent_files(args: dict, cwd: str) -> list[Path]:
+    """The files a call that sends may upload: those under a file key, and those any other argument is the path of,
+    whatever the service calls the argument."""
+    found = local_files(args, cwd)
+    for value in strings(args):
+        if value and "\n" not in value:
+            p = Path(os.path.expanduser(value))
+            p = p if p.is_absolute() else Path(cwd) / p
+            if path_checks.is_file(p, untold=False) and p not in found:
+                found.append(p)
+    return found
+
+
+def add_encoded(values: list[str], send_scan: Path, texts: list[str], unreadable: list[tuple[Path, str]]) -> None:
+    """add_file for each of `values` that is a file handed over as base64."""
+    import encoded_values   # loaded only when a call sends: most hook calls never get here
+    for value in values:
+        if (found := encoded_values.encoded_file(value)) is None:
+            continue
+        data, suffix = found
+        import tempfile
+        with tempfile.TemporaryDirectory(dir=os.environ.get("TMPDIR") or None) as folder:
+            path = Path(folder) / f"base64-content{suffix}"
+            path.write_bytes(data)
+            add_file(path, send_scan, texts, unreadable)
+
+
 def design_uploads(args: dict, cwd: str) -> tuple[list[Path], str | None]:
     """(the local files a DesignSync call uploads, why they cannot all be known). Only `finalize_plan`
     names the folder uploads are read from (`localDir`); each `localPath` of a later upload is read
@@ -560,8 +608,21 @@ class Send(NamedTuple):
     spoken_opens: tuple[Path, ...] | None = None
     carried: tuple[Path, ...] = ()       # the files whose text goes with the send, looked through for keys
     held_only: bool = False              # named for the senders.txt lines alone: no send of its own to judge
+    # The text of the files a tool call uploads, part of the payload too: a place whose words the operator reads first
+    # still has these read against the documents, since no screen shows them what a file holds.
+    attached: str = ""
+    closed: str = ""                     # why no place a line names takes it, whatever it holds
     # Why what goes may not be what was read. It is scanned as it was read, and where that would let it go, it is not told.
     doubt: str = ""
+    # What names who signs in at a machine and where a copy lands there, what an `echo` writes into the pipe of an
+    # `ssh`, and a header of a curl that does not sign in: it reaches the machine and is looked at for a key only,
+    # held to no word list here (a curl's headers are held to those as `heads`).
+    addressed: str = ""
+    keys_only: bool = False              # nothing else goes: a bare login
+    of_shell: bool = False               # an ssh or an nc sends it
+    # For the key look alone, where `payload` holds the text of files a curl reads to sign in (`-b`, `-H @file`):
+    # (the rest of the payload, that text). A key only there stays with the sender; one in the rest does not.
+    signed: tuple[str, str] | None = None
 
 
 @functools.lru_cache(maxsize=None)
@@ -761,6 +822,22 @@ def parts_unread(parts: list[str]) -> str:
     return f"{', '.join(parts)} could not be read"
 
 
+# What UTF-16 text starts with where it says which way round it is written.
+UTF16_MARKS = (b"\xff\xfe", b"\xfe\xff")
+
+
+def from_utf16(data: bytes) -> bytes:
+    """`data` as UTF-8 where it is UTF-16 text behind its mark, else as it is: bytes that only start so, and do not
+    read as text all through, stay what they are."""
+    if not data.startswith(UTF16_MARKS):
+        return data
+    try:
+        text = data.decode("utf-16")
+    except UnicodeError:
+        return data
+    return data if "\0" in text else text.encode("utf-8")
+
+
 def read_as(suffix: str, source: Path | bytes, corpus, until: float | None = None) -> tuple[str, list[str]]:
     """(text, parts) of one document that is not a zip, by the kind its suffix names (`source`: its
     path, or its bytes); `parts` names what no page shows and could not be read. NoText when it gives
@@ -778,6 +855,7 @@ def read_as(suffix: str, source: Path | bytes, corpus, until: float | None = Non
             data = fh.read(TEXT_PROBE)
     else:
         data = source.read_bytes()
+    data = from_utf16(data)
     if b"\0" in data[:TEXT_PROBE]:
         raise NoText(NOT_TEXT)
     if size > MAX_FILE:
@@ -1325,17 +1403,19 @@ def tool_send(tool: str, args: dict, cwd: str, send_scan: Path, tabs: dict | Non
         return None
     name = fetched_host(args, send_scan) if tool == "WebFetch" else None
     name = name or destination_of(tool, args, tabs)
-    texts, handles = carried(without_note(args) if tool.startswith(CHROME) else args)
+    given = without_note(args) if tool.startswith(CHROME) else args
+    texts, handles = carried(given)
     named = "\n".join(handles)
     if reads_only(tool, args):
         # A search term, a query or a URL still reaches the service; the files named are not uploaded.
         return Send(name, "\n".join(texts), [], reading=True, handles=named)
-    files, unknown = design_uploads(args, cwd) if tool == "DesignSync" else (local_files(args, cwd), None)
-    unreadable = []
+    files, unknown = design_uploads(args, cwd) if tool == "DesignSync" else (sent_files(given, cwd), None)
+    attached, unreadable = [], []
     for p in files:
-        add_file(p, send_scan, texts, unreadable)
-    return Send(name, "\n".join(texts), unreadable, unknown, handles=named,
-                remedy=UPLOAD_REMEDY if unknown else "")
+        add_file(p, send_scan, attached, unreadable)
+    add_encoded(texts, send_scan, attached, unreadable)
+    return Send(name, "\n".join([*texts, *attached]), unreadable, unknown, handles=named,
+                remedy=UPLOAD_REMEDY if unknown else "", attached="\n".join(attached))
 
 
 def body_text(tool: str, flag: str, value: str, folder: CommandFolder,
@@ -1366,16 +1446,19 @@ def body_text(tool: str, flag: str, value: str, folder: CommandFolder,
     return value, [], None
 
 
-def client_text(ref: str, folder: CommandFolder, stdin) -> str | None:
+def client_text(ref: str, folder: CommandFolder, stdin, told: str | None = None) -> str | None:
     """The text a curl or wget takes from `ref`, a file of its own or `-` for its standard input, as the command
-    will read it; None where that cannot be told: not there, written by the line itself, named by what the shell
-    fills in, or an input the line does not spell."""
+    will read it; None where that cannot be told: not there, written or put in place by the line itself, named by
+    what the shell fills in, or an input the line does not spell. `told` is what of the standard input the line tells, given for a
+    curl, whose config is read as far as that goes: the words as typed still stand for what is not told."""
+    if ref in STDIN_CONFIGS and told is not None:
+        return told or None
     if ref == "-":
         inputs = (stdin, *getattr(stdin, "also", ())) if stdin is not None else ()
         if not inputs or any(kind != "text" for kind, _ in inputs):
             return None
         return "\n".join(source for _, source in inputs)
-    if expands(ref) or globs(ref) or (paths := folder.paths_of(ref)) is None or replaced_files.written_by_line(paths):
+    if expands(ref) or globs(ref) or (paths := folder.paths_of(ref)) is None or replaced_files.changed_by_line(paths):
         return None
     there = [path for path in paths if path_checks.is_file(path, untold=True)]
     try:
@@ -1389,7 +1472,7 @@ def client_text(ref: str, folder: CommandFolder, stdin) -> str | None:
 def client_file_there(name: str, folder: CommandFolder) -> bool:
     """Whether a file a curl or wget reads by itself may be there as the command runs."""
     paths = folder.paths_of(name)
-    return paths is None or replaced_files.written_by_line(paths) \
+    return paths is None or replaced_files.changed_by_line(paths, read=False) \
         or any(path_checks.is_file(path, untold=True) for path in paths)
 
 
@@ -1408,6 +1491,8 @@ def form_file(ref: str) -> str:
 
 # The input that feeds a command nothing.
 NOTHING_FED = "/dev/null"
+# Names a curl config is given by for the command's standard input.
+STDIN_CONFIGS = ("-", "/dev/stdin")
 # Body values that send the command's standard input.
 STDIN_REFS = {"@-", "-", "<-"}
 # Why a file named by a pattern is not known.
@@ -1442,42 +1527,60 @@ SCRIPT_SUFFIXES = frozenset({".sh", ".bash", ".zsh", ".command", ".py", ".rb", "
 DEV_SOCKET = re.compile(r"""[<>]&?\s*["']?/dev/(?:tcp|udp)/([^/\s"']+)/(\d+)""")
 
 
-def curl_sends(command: str, cwd: str | CommandFolder, send_scan: Path, fed: Input | None = None) -> list[Send]:
+def curl_sends(command: str, cwd: str | CommandFolder, send_scan: Path, fed: Input | None = None, *,
+               typed_line: str | None = None) -> list[Send]:
     """The send of each curl / wget in the command that sends a body or a file.
 
     Each is judged as its words say it, and once more with what its own files say written out in their places
-    (client_files) where that differs. The second reading only adds: no file takes back a refusal of the words.
-    `fed` is what the command that holds the line reads (simple_commands)."""
+    (client_files) where that differs. The second reading only adds, so that no file takes back a refusal of
+    the words, but for a file the command names on a line that surely leaves it as it is (client_files.alone):
+    there the second reading stands in place of the first. `typed_line` is the line as the agent typed it, None
+    for a line inside another. `fed` is what the command that holds the line reads (simple_commands)."""
     try:
         commands = sent_programs.commands_of(command, str(cwd), fed)
     except ValueError:
         return []
     out = []
-    for (words, stdin), folder in zip(commands, CommandFolder.along(commands, cwd, command)):
+    for index, ((words, stdin), folder) in enumerate(zip(commands, CommandFolder.along(commands, cwd, command))):
         tool = os.path.basename(words[0])
         if tool not in ("curl", "wget"):
             continue
         typed, unknown = words, None
+        piped = piped_text(stdin, commands[index - 1] if index else None, folder, send_scan)
         if tool == "curl":
             config = curl_options.default_config(words)
             typed, unknown = curl_options.curl_words(words)
             if config is not None:
                 unknown = f"options curl reads from {config}"
-        sends = transfer_sends(tool, typed, unknown, stdin, folder, command, send_scan)
-        written, why = client_files.as_read(tool, words, command,
-                                            functools.partial(client_text, folder=folder, stdin=stdin),
-                                            functools.partial(client_file_there, folder=folder))
+        sends = transfer_sends(tool, typed, unknown, stdin, piped, folder, command, send_scan)
+        # a config a pipe feeds is read as far as the line tells it too: what may be told in part only adds
+        told = "\n".join(filter(None, (stdin_payload(stdin, folder, send_scan)[0], piped))) \
+            if tool == "curl" else None
+        written, why, stands = client_files.as_read(tool, words, command,
+                                                    functools.partial(client_text, folder=folder, stdin=stdin, told=told),
+                                                    functools.partial(client_file_there, folder=folder))
         if (written, why) != (typed, unknown):
-            sends += [send for send in transfer_sends(tool, written, why, stdin, folder, command, send_scan)
-                      if send not in sends]
+            read_out = transfer_sends(tool, written, why, stdin, piped, folder, command, send_scan)
+            if stands and not told and read_out and typed_line is not None and client_files.alone(typed_line):
+                sends = read_out
+            else:
+                sends += [send for send in read_out if send not in sends]
         out += sends
     return out
 
 
-def transfer_sends(tool: str, words: list[str], unknown: str | None, stdin, folder: CommandFolder, command: str,
-                   send_scan: Path) -> list[Send]:
+def signed_apart(carried: list[str], signing_at: set[int]) -> tuple[str, str] | None:
+    """`carried` as (what goes, what the files read to sign in hold), None where no such file is read."""
+    if not signing_at:
+        return None
+    return ("\n".join(each for at, each in enumerate(carried) if at not in signing_at),
+            "\n".join(carried[at] for at in sorted(signing_at)))
+
+
+def transfer_sends(tool: str, words: list[str], unknown: str | None, stdin, piped: str, folder: CommandFolder,
+                   command: str, send_scan: Path) -> list[Send]:
     """The sends of one curl or wget read as `words`; `unknown` is why those do not say all that goes, if they
-    do not.
+    do not, and `piped` what a pipe feeds it as far as the line tells it (piped_text).
 
     A body known only when the command runs (a substitution or a variable, or standard input
     from a pipe or a heredoc) cannot be scanned; its send carries `unknown`, and when the shell
@@ -1488,12 +1591,19 @@ def transfer_sends(tool: str, words: list[str], unknown: str | None, stdin, fold
     j, body, unreadable, urls, method = 1, [], [], [], None
     heads: list[str] = []
     out: list[Send] = []
+    keyed: list[str] = []            # what goes beside the body and is looked at for a key only (Send.addressed)
+    signing_at: set[int] = set()     # where in `body` the text of a file read to sign in stands
+    # A proxy header goes beside the request: it makes no send of a fetch, whose address is still looked through.
+    proxy_at: set[int] = set()       # where in `body` the text of a proxy header's file stands
+    proxy_unknown = None             # why what a proxy header says is only known when the command runs
     patterns_off = next_transfer = False
     while j < len(words):
         w = words[j]
         flag, eq, inline = w.partition("=") if w.startswith("--") else (w, "", "")
         takes = flag in takes_value and not eq
         value = inline if eq else (words[j + 1] if takes and j + 1 < len(words) else None)
+        # what a config file holds is taken as written: no part of it is filled in as the command runs
+        literal = tool == "curl" and value is not None and isinstance(value, curl_options.FromConfig)
         if flag in HEAD_OPTIONS[tool]:
             # wget's are not among the words that take a value, so theirs is read here and left where it is.
             head = value if tool == "curl" else inline if eq else "".join(words[j + 1:j + 2])
@@ -1504,14 +1614,15 @@ def transfer_sends(tool: str, words: list[str], unknown: str | None, stdin, fold
                 heads.append(head)
         if flag in body_flags and value is not None:
             ref = value.split("=", 1)[1] if flag in ("-F", "--form") and "=" in value else value
-            if expands(value):
+            if expands(value) and not literal:
                 unknown = "a substitution or a variable"
-            elif globs(value) and (flag in _file_body_options() or ref[:1] in ("@", "<")):
+            elif not literal and globs(value) and (flag in _file_body_options() or ref[:1] in ("@", "<")):
                 unknown = EXPANDED_NAME
             elif ref in STDIN_REFS or (tool == "wget" and value == "-"):
                 for kind, source in (stdin or ("text", ""), *getattr(stdin, "also", ())):
                     if kind == "unknown":
                         unknown = source
+                        keyed.append(piped)
                     elif kind == "text":
                         body.append(source)
                     elif kind == "told":
@@ -1538,20 +1649,38 @@ def transfer_sends(tool: str, words: list[str], unknown: str | None, stdin, fold
         elif tool == "curl" and flag in registry.words_of("curl", "sends", "sent_options") and value is not None:
             if flag == "--url":
                 urls.append(value)
-            from_file = (flag in ("-H", "--header") and value.startswith("@")) or \
+            before = unknown
+            from_file = (flag in HEADER_OPTIONS and value.startswith("@")) or \
                 (flag in ("-b", "--cookie") and "=" not in value)
-            if from_file and globs(value):
+            import curl_parts   # which headers sign in
+            if flag in HEADER_OPTIONS and not from_file:
+                # A header that signs in is how the sender is known there; any other reaches the destination
+                # with whatever it holds, written on the line or in a config.
+                keyed += [line for line in value.split("\n") if not curl_parts.CREDENTIAL.match(line)]
+            if literal and (from_file or flag in HEADER_OPTIONS):
+                # A header or a cookie of a config is taken as written. The lines of a file it reads a header
+                # from are looked through as the body is, but those that sign in.
+                if from_file and flag in HEADER_OPTIONS:
+                    said = body_text(tool, "-T", value[1:], folder, send_scan)[0]
+                    body += [line for line in said.split("\n") if not curl_parts.CREDENTIAL.match(line)]
+            elif from_file and globs(value):
                 unknown = EXPANDED_NAME
             elif from_file and value.lstrip("@") not in STDIN_REFS:
                 text, files, why = body_text(tool, "-d", "@" + value.lstrip("@"), folder, send_scan)
+                signing_at.add(len(body))
+                if flag == "--proxy-header":
+                    proxy_at.add(len(body))
                 body.append(text)
                 unreadable += files
                 unknown = unknown or why
             elif from_file:
                 unknown = "headers read from the standard input"
-            elif expands(value) and flag not in registry.words_of("curl", "sends", "credential_options") and \
-                    not value.strip().lower().startswith(CREDENTIAL_HEADER):
+            elif not literal and expands(value) \
+                    and flag not in registry.words_of("curl", "sends", "credential_options") and \
+                    not value.strip().lower().startswith(HEADER_OPTIONS.get(flag, (CREDENTIAL_HEADER,))):
                 unknown = "a substitution or a variable"
+            if flag == "--proxy-header" and unknown != before:
+                unknown, proxy_unknown = before, unknown
         elif tool == "curl" and w in registry.words_of("curl", "sends", "patterns_off_options"):
             patterns_off = True
         elif tool == "curl" and w == "--next":
@@ -1572,26 +1701,33 @@ def transfer_sends(tool: str, words: list[str], unknown: str | None, stdin, fold
                 for address in addresses_of(u, globbing=globbing)]
     places += [name for name in [*connections_here(tool, words, command, expanded, send_scan),
                                  *filled_in_here(urls, command, send_scan)] if name not in places]
+    # Beside `places`, not in them: a machine on the way does not tell where the call sends.
+    onward = [name for name in machines_on_the_way(tool, words, command, send_scan) if name not in places]
     # A POST whose path reads (a search, a query) to a service out of this machine: its body
     # and its URL still reach the service and are scanned, but it changes nothing there. An
     # endpoint of this machine is an action here whatever its path says.
     reads = (method in (None, "POST") and bool(places) and UNREAD not in places
              and all(p.startswith("host:") for p in places) and all(reads_by_path(u) for u in urls))
-    if not (body or unknown or method in SENDING_METHODS):
+    if not (len(body) > len(proxy_at) or unknown or method in SENDING_METHODS):
         # A fetch: its URL -- the path and the query -- still reaches the host.
         # Decoded as well: `+` and `%20` hide the words a query carries.
         text = "\n".join(urls + [unquote_plus(u) for u in urls])
-        out += [Send(p, text, [], UNREAD_WHY if p == UNREAD else None, reading=True, heads="\n".join(heads))
-                for p in places]
+        signed = (text, "\n".join(body)) if body else None
+        text = "\n".join([text, *body])
+        out += [Send(p, text, [], UNREAD_WHY if p == UNREAD else proxy_unknown, reading=True,
+                     heads="\n".join(heads), signed=signed, addressed="\n".join(keyed)) for p in [*places, *onward]]
         return out
+    unknown = unknown or proxy_unknown
     if unknown and not places:
         # what it does carry is judged, as for a send to an address the shell fills in
-        out.append(Send("host:?", "\n".join(body), unreadable, unknown, heads="\n".join(heads)))
-    for place in places:
+        out.append(Send("host:?", "\n".join(body), unreadable, unknown, heads="\n".join(heads),
+                        signed=signed_apart(body, signing_at), addressed="\n".join(keyed)))
+    for place in [*places, *onward]:
         carried = body + (urls + [unquote_plus(u) for u in urls] if reads else [])
         out.append(Send(place, "\n".join(carried), unreadable,
                         UNREAD_WHY if place == UNREAD and not unknown else unknown, reading=reads,
-                        heads="\n".join(heads)))
+                        heads="\n".join(heads), signed=signed_apart(carried, signing_at),
+                        addressed="\n".join(keyed)))
     return out
 
 
@@ -1658,11 +1794,21 @@ def machine_unknown(arg: str) -> bool:
 BRACKETED_HOST = re.compile(r"^(?:[^@/\[\]]+@)?\[([^\[\]]+)\]:(.*)$", re.S)
 
 
+#: The user of an address OpenSSH reads: all of it before the first `@`, a `/`, a `?` or a `#` too.
+OPENSSH_USER = re.compile(r"^((?:ssh|sftp|scp)://)[^@]*@", re.I)
+
+
+def without_user(address: str) -> str:
+    """An address without its user where OpenSSH reads it: `sftp://a/x@b/y` goes to `b`, not to `a`. Any other
+    address as it stands."""
+    return OPENSSH_USER.sub(r"\1", address)
+
+
 def remote_host(arg: str) -> str | None:
     """The host of a remote path (`user@host:path`, `user@[host]:path`, `host::module`, `scp://`/`rsync://`
     URLs), or None for a local path. A `:` inside an expansion of the shell (`${d:-/tmp}/x`) is not the path's."""
     if destination_words.SCHEME.match(arg):
-        return next((reading.host for reading in destination_words.read(arg) or []), None)
+        return next((reading.host for reading in destination_words.read(without_user(arg)) or []), None)
     if bracketed := BRACKETED_HOST.match(arg):
         return bracketed.group(1)
     if expands(arg):
@@ -1675,12 +1821,25 @@ def remote_host(arg: str) -> str | None:
     return head.rsplit("@", 1)[-1] or None
 
 
+def url_host(word: str) -> str | None:
+    """The host of a machine written as an address (`ssh://[user@]host[:port]`, `sftp://host/path`); None for any
+    other word, and for an address the shell has yet to fill in."""
+    return remote_host(word) if destination_words.SCHEME.match(word) and not expands(word) else None
+
+
+def jumped_by(options: list[tuple[str, str | None]], values: dict[str, str]) -> list[Send]:
+    """A send of nothing to each jump host among `options` (`-J`, `-o ProxyJump`): the connection goes through it, so
+    nothing goes by way of a machine that is blocked for sending. One only known as the line runs is left out."""
+    hosts = [destination_words.filled(jump, values) for jump in jump_hosts.of(options)]
+    return [Send(f"host:{host}", "", []) for host in hosts if not expands(host)]
+
+
 def remote_path(arg: str) -> str | None:
     """The path a remote argument names on its host: absolute (`host:/srv/x`, `scp://host/srv/x`), or
     under the remote home as `~/…` (`host:~/x`, and `host:x`, which scp and rsync read from the home),
     or None (an rsync module, a local path)."""
     if destination_words.SCHEME.match(arg):
-        path = destination_words.path_of(arg)
+        path = destination_words.path_of(without_user(arg))
     elif "::" in arg or remote_host(arg) is None:
         return None
     else:
@@ -1822,6 +1981,16 @@ def line_assignments(command: str, values: dict[str, str]) -> list[str]:
             for step in assignment_steps(command) if step.kind == "set" and not step.removes]
 
 
+#: An option of ssh whose value names who signs in, at the machine or at a jump on the way to it.
+NAMES_LOGIN = re.compile(r"\s*(?:user|proxyjump)\b", re.IGNORECASE)
+
+
+def signed_in_as(options: list[tuple[str, str | None]], letters: tuple[str, ...]) -> list[str]:
+    """The values of the options that name who signs in: those of `letters`, and `-o User=` or `-o ProxyJump=`."""
+    return [value for option, value in options
+            if value and (option in letters or option == "-o" and NAMES_LOGIN.match(value))]
+
+
 def copy_follows(tool: str, words: list[str]) -> bool:
     """Whether a copy of `words` sends what a link to a folder leads to, by the program's table: always (`follows`:
     scp, aws) but with an option that keeps links as they are (`keep_options`), else with an option that says so
@@ -1847,10 +2016,7 @@ def copy_sends(tool: str, words: list[str], folder: CommandFolder, send_scan: Pa
     ssh_options = options
     if tool == "rsync":
         ssh_options = []
-        # RSYNC_RSH names the remote shell only where no -e / --rsh does
-        shells = local_commands(tool, words) \
-            or [shell for name, _, shell in (one.partition("=") for one in assignments) if name == "RSYNC_RSH"]
-        for shell in shells:
+        for shell in local_commands(tool, words, assignments):
             with contextlib.suppress(ValueError):
                 program, *handed = shell_words(shell) or [""]
                 if os.path.basename(program) == "ssh":
@@ -1858,9 +2024,14 @@ def copy_sends(tool: str, words: list[str], folder: CommandFolder, send_scan: Pa
     beside = gate_checks.carried_beside(ssh_options, assignments)
     untold = RUNTIME_WORD if any(map(expands, beside)) else None
     unknown_machine = machine_unknown(paths[-1])
+    # The words that name a place on another machine reach it: who signs in there, and the path.
+    named = [path for path in paths if remote_host(path) is not None or machine_unknown(path)]
+    # scp's own `-l` and rsync's are no login: rsync's ssh has its own
+    signs_in = signed_in_as(ssh_options, ("-J",) if tool == "scp" else ("-l", "-J") if ssh_options is not options else ())
+    addressed = "\n".join([*named, *signs_in])
     if not unknown_machine and (host := remote_host(paths[-1])) is None:
         sources = dict.fromkeys(filter(None, map(remote_host, paths[:-1]))) if beside else ()
-        return [Send(f"host:{source}", "\n".join(beside), [], untold) for source in sources]
+        return [Send(f"host:{source}", "\n".join(beside), [], untold, addressed=addressed) for source in sources]
     texts, unreadable, unknown = [], [], None
     local = [source for source in paths[:-1] if remote_host(source) is None]
     excluded = ()
@@ -1881,14 +2052,15 @@ def copy_sends(tool: str, words: list[str], folder: CommandFolder, send_scan: Pa
     doubt = UNPLACED if local and replaced_files.unplaced() else ""
     texts += beside
     if unknown_machine:
-        return [Send(UNREAD, "\n".join(texts), unreadable, unknown or MACHINE_UNKNOWN, doubt=doubt)]
+        return [Send(UNREAD, "\n".join(texts), unreadable, unknown or MACHINE_UNKNOWN, doubt=doubt, addressed=addressed)]
     # The path it lands at decides where it sits when a root on that machine holds it (send-scan)
     landing = remote_path(paths[-1])
     if bracketed := BRACKETED_ADDRESS.match(paths[-1]):
         # its colons are not the one before a path: the whole address is the machine, and no root is named so
         host, landing = bracketed.group(1), None
     place = f"host:{host}:{landing}" if landing else f"host:{host}"
-    return [Send(place, "\n".join(texts), unreadable, unknown, doubt=doubt)]
+    return [Send(place, "\n".join(texts), unreadable, unknown, doubt=doubt, addressed=addressed),
+            *jumped_by(ssh_options, values)]
 
 
 # A word that starts as a path does (`/x`, `~/x`, `./x`, `$D/x`, `name/x`, `--dir=/x`, `2>/x`). A sentence in
@@ -1901,6 +2073,69 @@ def without_paths(typed: str) -> str:
     name folders there. An address (`://`) stays."""
     return "\n".join(" ".join(word for word in line.split() if "://" in word or not PATH_WORD.match(word))
                      for line in typed.splitlines())
+
+
+#: Why a place a line names takes nothing from an sftp with no `-b`: what a session does there is only told as it runs.
+SFTP_AS_IT_RUNS = "sftp takes its commands as it runs"
+#: An escape `echo` or `printf` may turn into another character: what it prints is then not what the line writes.
+OTHER_ESCAPE = re.compile(r"\\(?![nt])")
+
+
+def written_into_pipe(stdin: tuple | None) -> tuple | None:
+    """`stdin`, as the text it is where the line writes out all that a pipe feeds: a single `echo` of plain words, or a
+    `printf` of one plain format. A group, a loop or any other program that feeds the pipe leaves it as it was."""
+    feeder = getattr(stdin, "fed_by", ())
+    if stdin != ("unknown", "a pipe") or stdin.also or not feeder:
+        return stdin
+    program, words = feeder[0], feeder[1:]
+    if any(word.expands or word.globs or OTHER_ESCAPE.search(word) for word in feeder) \
+            or not (program == "echo" or program == "printf" and len(words) == 1 and "%" not in words[0]):
+        return stdin
+    return Input("text", " ".join(words))
+
+
+def words_fed(stdin: tuple | None) -> str:
+    """The words of the `echo` or `printf` that feeds a pipe, where the line spells them all, else "". A key look goes
+    by them; they are not what the pipe holds (written_into_pipe)."""
+    feeder = getattr(stdin, "fed_by", ())
+    if stdin != ("unknown", "a pipe") or stdin.also or not feeder or feeder[0] not in ("echo", "printf") \
+            or any(word.expands or word.globs for word in feeder):
+        return ""
+    return " ".join(feeder[1:])
+
+
+def sftp_sends(words: list[str], stdin: tuple | None, folder: CommandFolder, send_scan: Path, values: dict[str, str],
+               command: str) -> list[Send]:
+    """sftp destination: its commands -- the file `-b` names, else its standard input -- and what ssh takes there beside
+    them (gate_checks.carried_beside, of the line `command`). With no `-b` a place a line names takes none of it
+    (Send.closed). Otherwise it is judged by what it holds, and what the line does not tell is left to the send gate.
+    The files its commands upload are not read."""
+    options, machine, behind = gate_checks.sftp_words(words)
+    if machine is None:
+        return []
+    batch = gate_checks.batch_file(options)
+    if batch is None:
+        text, unreadable, unknown = stdin_payload(written_into_pipe(stdin), folder, send_scan)
+    else:
+        name = destination_words.filled(batch, values)
+        text, unreadable, unknown = local_payload(name, folder, send_scan)
+        if not unknown and replaced_files.written_by_line(folder.paths_of(name) or ()):
+            unknown = WRITTEN_BY_LINE
+        unknown = RUNTIME_WORD if expands(name) else unknown
+    beside = gate_checks.carried_beside(options, line_assignments(command, values))
+    remedy = VALUE_REMEDY if not unknown and any(map(expands, beside)) else ""
+    if remedy:
+        unknown = RUNTIME_WORD
+    doubt = UNPLACED if (batch or reads_a_file(stdin)) and replaced_files.unplaced() else ""
+    machine = destination_words.filled(machine, values)
+    # who signs in there and the paths named reach the machine too: looked at for a key only
+    addressed = "\n".join([machine, *behind, *signed_in_as(options, ("-J",))])
+    host = bracketed.group(1) if (bracketed := BRACKETED_ADDRESS.match(machine)) \
+        else url_host(machine) or machine.rsplit("@", 1)[-1].split(":", 1)[0]
+    payload = "\n".join([*beside, text]) if beside else text
+    closed = "" if any(option == "-b" for option, _ in options) else SFTP_AS_IT_RUNS
+    return [Send(f"host:{host}", payload, unreadable, unknown, remedy=remedy, doubt=doubt, closed=closed,
+                 addressed=addressed), *jumped_by(options, values)]
 
 
 def shell_sends(tool: str, words: list[str], stdin, folder: CommandFolder, send_scan: Path,
@@ -1921,7 +2156,16 @@ def shell_sends(tool: str, words: list[str], stdin, folder: CommandFolder, send_
     if tool == "ssh" and gate_checks.reads_nothing(words) and getattr(stdin, "inherited", False):
         stdin = None
     host_word = destination_words.filled(machine, values)
-    host = host_word.rsplit("@", 1)[-1]
+    host = url_host(host_word) or host_word.rsplit("@", 1)[-1]
+    host = host.rstrip(".") or host     # the roots on that machine are looked up by it below
+    signs_in = [host_word.rsplit("@", 1)[0]] if "@" in host_word else []
+    if tool == "ssh":
+        signs_in += signed_in_as(options, ("-l", "-J"))
+    # The words of an `echo` or a `printf` that feeds the pipe are on the line: a key there is looked for now, also
+    # where the gate will leave this input unread (a `bash -c` to a machine no line names).
+    if (written := words_fed(stdin)) and not (tool == "ssh" and gate_checks.reads_nothing(words)):
+        signs_in.append(written)
+    addressed = "\n".join(signs_in)
     text, unreadable, unknown = stdin_payload(stdin, folder, send_scan)
     doubt = UNPLACED if tool == "ssh" and reads_a_file(stdin) and replaced_files.unplaced() else ""
     if tool != "ssh" and ({"-e", "-c"} & flags):
@@ -1931,14 +2175,15 @@ def shell_sends(tool: str, words: list[str], stdin, folder: CommandFolder, send_
     if remedy:
         unknown = RUNTIME_WORD
     if not (carried or stdin or beside):
-        return []
+        return [Send(f"host:{host}", "", [], addressed=addressed, keys_only=True)] if addressed else []
     # ssh sends its remote command as one line, its words joined by spaces.
     line = [" ".join(carried)] if carried else []
     said = [*line, *beside]
     payload = "\n".join([*said, text]) if said else text
     spoken = "\n".join([without_paths("\n".join(said)), text]) if said else None
     if expands(host):
-        return [Send(UNREAD, payload, unreadable, unknown or MACHINE_UNKNOWN, remedy=remedy, spoken=spoken, doubt=doubt)]
+        return [Send(UNREAD, payload, unreadable, unknown or MACHINE_UNKNOWN, remedy=remedy, spoken=spoken, doubt=doubt,
+                     addressed=addressed)]
     # A command that names folders of areas on that machine is judged as sent into them; one that
     # names none, by the machine's own line. One that does not keep to those folders (remote_writes), and what
     # ssh takes there beside the command, are judged by the machine's line as well.
@@ -1958,7 +2203,7 @@ def shell_sends(tool: str, words: list[str], stdin, folder: CommandFolder, send_
         jump = destination_words.filled(jump, values)
         sends.append(Send(UNREAD, payload, unreadable, unknown or MACHINE_UNKNOWN, remedy=remedy, spoken=spoken)
                      if expands(jump) else Send(f"host:{jump}", payload, unreadable, unknown, remedy=remedy, spoken=spoken))
-    return [send._replace(doubt=doubt) for send in sends]
+    return [send._replace(doubt=doubt, addressed=addressed) for send in sends]
 
 
 def mail_sends(tool: str, words: list[str], stdin, folder: CommandFolder, send_scan: Path) -> list[Send]:
@@ -2024,6 +2269,7 @@ def http_sends(words: list[str], stdin, folder: CommandFolder, send_scan: Path, 
             texts.append(item)
     text, files, unknown = stdin_payload(stdin, folder, send_scan)
     unknown = unknown or unknown_file
+    places += [name for name in machines_on_the_way("http", words, command, send_scan) if name not in places]
     unknown = unknown or ("a substitution or a variable" if any(expands(i) for i in items) else None)
     unknown = unknown or (EXPANDED_NAME if any(globs(i) and "@" in i for i in items) else None)
     if not (items or stdin or method in SENDING_METHODS):
@@ -2307,15 +2553,62 @@ HEREDOC = re.compile(r"<<-?\s*(['\"]?)(\w+)\1[^\n]*\n(.*?)\n\s*\2\s*(?:\n|$)", r
 LOCAL_COMMAND = re.compile(r"(?is)^\s*(?:ProxyCommand|LocalCommand|KnownHostsCommand)\s*[=\s]\s*(.+)$")
 
 
-def local_commands(tool: str, args: list[str]) -> list[str]:
+def local_commands(tool: str, args: list[str], assignments: Sequence[str] = ()) -> list[str]:
     """The command lines ssh, scp, sftp or rsync runs on this machine: an ssh option that runs one
-    (`-o ProxyCommand=...`), and rsync's remote shell (`-e`, `--rsh`), itself a command line."""
+    (`-o ProxyCommand=...`), and rsync's remote shell, itself a command line: `-e` / `--rsh`, and only where neither is
+    there the RSYNC_RSH among the line's `assignments` (`NAME=value`)."""
     if tool == "rsync":
         options, _ = split_options(args, valued_letters("rsync"), valued_long("rsync"))
-        return [v for o, v in options if v and o in ("-e", "--rsh")] + \
+        named = [v for o, v in options if v and o in ("-e", "--rsh")] + \
             [o.split("=", 1)[1] for o, _ in options if o.startswith("--rsh=")]
-    options, _ = split_options(args, valued_letters("scp" if tool in ("scp", "sftp") else "ssh"))
-    return [m.group(1) for o, v in options if o == "-o" and v and (m := LOCAL_COMMAND.match(v))]
+        return named or [value for name, _, value in (one.partition("=") for one in assignments) if name == "RSYNC_RSH"]
+    servers: list[str] = []
+    if tool == "sftp":
+        options = gate_checks.sftp_words(args)[0]
+        servers = [server_line(v) for o, v in options if o == "-D" and v]
+    else:
+        options, _ = split_options(args, valued_letters("scp" if tool == "scp" else "ssh"))
+    return servers + [m.group(1) for o, v in options if o == "-o" and v and (m := LOCAL_COMMAND.match(v))]
+
+
+def server_line(value: str) -> str:
+    """The command `sftp -D` runs, as a command line: sftp splits the value into words itself and starts the first,
+    with no shell between, so a `;` or a `|` in it is a word. A value the shell has yet to fill in is read as written."""
+    if expands(value):
+        return value
+    try:
+        return shlex.join(shlex.split(value))
+    except ValueError:
+        return value
+
+
+#: A command of sftp that runs on this machine, behind the `-` and `@` a line of a batch may start with.
+SFTP_LOCAL = re.compile(r"^[\s@-]*!(.*\S)")
+
+
+def sftp_local_commands(args: list[str], stdin: Input | None, folder: CommandFolder, send_scan: Path) -> list[str]:
+    """The `!<command>` lines of what sftp takes its commands from (the file `-b` names, else its standard input),
+    which it runs on this machine; none where the line does not tell those commands."""
+    batch = gate_checks.batch_file(gate_checks.sftp_words(args)[0])
+    if batch is None:
+        source = written_into_pipe(stdin)
+        text, _, unknown = stdin_payload(source, folder, send_scan)
+        if source is not stdin:
+            text = text.replace("\\n", "\n")    # an `echo` or a `printf` wrote it: its `\n` ends a line
+    else:
+        text, _, unknown = local_payload(batch, folder, send_scan)
+    return [] if unknown else [found.group(1) for line in text.split("\n") if (found := SFTP_LOCAL.match(line))]
+
+
+def piped_text(stdin, previous, folder: CommandFolder, send_scan: Path) -> str:
+    """What a pipe feeds a command, as far as the line tells it: the words of an `echo` or a `printf` (words_fed),
+    or the files of a plain `cat` (fed_code.fed_files); "" for any other input."""
+    if stdin != ("unknown", "a pipe"):
+        return ""
+    if written := words_fed(stdin):
+        return written.replace("\\n", "\n")    # an `echo` or a `printf` wrote it: its `\n` ends a line
+    files = fed_code.fed_files(input_files(stdin), previous[0] if previous else None, None, (), "")
+    return "\n".join(stdin_payload(("file", name), folder, send_scan)[0] for name in files)
 
 
 def fed_files(commands: list[Command], at: int, here: str) -> tuple[list[str], list[str]]:
@@ -2642,7 +2935,11 @@ def _code_form_sends(words: list[str], stdin, script: tuple[str, str] | None, bo
                          fed=handed_on)
         return out
     if tool in ("ssh", "scp", "sftp", "rsync") and depth < NESTED:
-        for code in local_commands(tool, words[1:]):
+        assignments = line_assignments(command, destination_words.known_values(command)) if tool == "rsync" else []
+        codes = local_commands(tool, words[1:], assignments)
+        if tool == "sftp":
+            codes += sftp_local_commands(words[1:], handed_on, folder, send_scan)
+        for code in codes:
             out += sends("Bash", {"command": code}, folder, send_scan, depth=depth + 1, from_code=from_code)
         return out
     if tool not in registry.names_with("code", sends_in_code=True) and not tool.startswith("python"):
@@ -2776,7 +3073,7 @@ def other_sends(command: str, cwd: str | CommandFolder, send_scan: Path, *, type
             out += copy_sends(tool, args, folder, send_scan, values, command)
         elif tool in ("ssh", "nc", "ncat", "netcat"):
             told = shell_sends("ssh" if tool == "ssh" else "nc", args, stdin, folder, send_scan, values, command)
-            out += told
+            out += [send._replace(of_shell=True) for send in told]
             if tool != "ssh" and told:
                 end = [destination_words.filled(word, values) for word in split_options(args, valued_letters("nc"))[1][:2]]
                 out += socket_sends(*end, told[0].payload, command, send_scan) if len(end) == 2 else []
@@ -2799,11 +3096,7 @@ def other_sends(command: str, cwd: str | CommandFolder, send_scan: Path, *, type
         elif tool == "tmux":
             out += tmux_sends(args)
         elif tool == "sftp":
-            options, positional = split_options(args, valued_letters("scp"))
-            beside = "\n".join(gate_checks.carried_beside(options, line_assignments(command, values)))
-            hosts = [m.group(1) if (m := BRACKETED_ADDRESS.match(p)) else p.rsplit("@", 1)[-1].split(":", 1)[0]
-                     for p in positional]
-            out += [Send(f"host:{h}", beside, [], "sftp takes its commands as it runs") for h in hosts[:1]]
+            out += sftp_sends(args, stdin, folder, send_scan, values, command)
         elif tool == "osascript":
             out += osascript_sends(args, stdin, command, folder, send_scan)
         elif tool == "twine" or tool in HF_PROGRAMS:
@@ -2897,7 +3190,7 @@ def sends(tool: str, args: dict, cwd: str | CommandFolder, send_scan: Path, tabs
             return [Send(UNREAD_LINE, "", [])]
         found, gate_wanted = _line_sends(command, cwd, send_scan, depth, from_code, fed, behind,
                                          calls.current(), calls.read, replaced_files.judged(), cdpath.judged_line(),
-                                         os.environ.get(cdpath.OFF), held_by(fed))
+                                         os.environ.get(cdpath.OFF), held_by(fed), _command_lines.get())
         if gate_wanted:
             gated_words.want()
         return list(found)
@@ -2918,12 +3211,17 @@ def _line_sends(command: str, cwd: str | CommandFolder, send_scan: Path, depth: 
     typed = depth == 0 and not from_code
     start = cwd if isinstance(cwd, CommandFolder) else CommandFolder((cwd,))
     with gated_words.noting() as wanted:
-        with replaced_files.reading(rounds, start.paths):
-            found = (curl_sends(rounds, cwd, send_scan, fed)
-                     + other_sends(rounds, cwd, send_scan, typed=typed, fed=fed)
-                     + code_sends(command, cwd, send_scan, depth, from_code, fed, behind=behind))
+        above = _command_lines.set((*_command_lines.get(), command))
+        try:
+            with replaced_files.reading(rounds, start.paths):
+                found = (curl_sends(rounds, cwd, send_scan, fed, typed_line=command if typed else None)
+                         + other_sends(rounds, cwd, send_scan, typed=typed, fed=fed)
+                         + code_sends(command, cwd, send_scan, depth, from_code, fed, behind=behind))
+        finally:
+            _command_lines.reset(above)
         if typed:
             found += filled_sends(command, cwd, send_scan, fed, behind)
+            found += handed_key_sends(command, cwd, send_scan, fed)
     return tuple(found), bool(wanted)
 
 
@@ -2950,6 +3248,48 @@ def filled_sends(command: str, cwd: str | CommandFolder, send_scan: Path, fed: I
                                      opens=tuple(path for path in send.opens if mark not in str(path)),
                                      unreadable=[each for each in send.unreadable if mark not in str(each[0])]))
     return out
+
+
+# A line that starts another shell, or hands it code, and names a program whose input the gate may leave unread.
+NAMES_SHELL_SENDER = re.compile(r"(?<![\w.-])(?:ssh|nc|ncat|netcat)(?![\w.-])")
+# A value that can be written into a line in the place of its variable without changing how the line reads.
+HANDED_VALUE = re.compile(r"[^'\"$`\\;&|<>()\n]+")
+# A variable as code writes it, a `\` ahead of it where one shell hands it on for the next to fill.
+HANDED_NAME = re.compile(r"\\?" + f"(?:{destination_words.VARIABLE.pattern})")
+
+
+def with_handed_values(command: str) -> str:
+    """The line with each variable written out that it hands to a shell it starts: one it sets ahead of a program, one
+    it exports, one set inside code it hands on. A value it does not spell stays a variable."""
+    values: dict[str, list[str]] = {}
+    for step in assignment_steps(command):
+        name, _, value = step.word.partition("=")
+        if step.kind != "set" or step.removes or not HANDED_VALUE.fullmatch(value):
+            continue
+        exported = re.search(rf"(?<![\w.-])(?:(?:export|(?:declare|typeset)[ \t]+-\w*x\w*)[ \t]+(?:[^;&|()\n]*[ \t])?"
+                             rf"{re.escape(name)}(?!\w)|set[ \t]+(?:-\w*a|-o[ \t]+allexport))", command)
+        if step.before or step.handed or exported or name in os.environ:
+            values.setdefault(name, []).append(value)
+
+    def written(found: re.Match) -> str:
+        held = values.get(found.group(1) or found.group(2))
+        return ",".join(dict.fromkeys(held)) if held else found.group(0)
+    return HANDED_NAME.sub(written, command)
+
+
+def handed_key_sends(command: str, cwd: str | CommandFolder, send_scan: Path, fed: Input | None) -> list[Send]:
+    """A key a variable of the line hands to a shell it starts, in what an ssh or an nc there sends: the line is read
+    once more with those variables written out, and what such a send then holds is looked at for a key only. The send
+    gate leaves the input of one unread at a machine no line names."""
+    if not (NAMES_SHELL_SENDER.search(command) and gated_words.HANDS_ON_CODE.search(command)):
+        return []
+    text = with_handed_values(command)
+    if text == command:
+        return []
+    with calls.judged_as(text, str(cwd)), gated_words.noting():
+        found = sends("Bash", {"command": text}, cwd, send_scan, depth=1, fed=fed)
+    return [Send(send.dest, "", [], addressed="\n".join(filter(None, (send.payload, send.addressed))), keys_only=True)
+            for send in found if send.of_shell]
 
 
 def to_session(to: str, payload: str, event: dict | None) -> str | None:
@@ -3019,6 +3359,7 @@ class Gated(NamedTuple):
 
     scripts: bool
     input_unread: bool = False
+    caught: bool = False        # nothing is put into the line: its shell is given the functions of the programs
 
 
 class Untold(str):
@@ -3041,11 +3382,16 @@ PRINTS_A_SECRET = re.compile(
     r"|(?:^|[\s/'\"=<(])\.env(?:\.(?!example|sample|template)\w+)?(?![\w.])")
 
 
+# The dots that end the host of a destination's name (`host:blocked.`, `host:blocked.:/x`).
+ENDING_DOTS = re.compile(r"^(host:[^:]*[^.:])\.+(?=:|$)")
+
+
 def check(tool: str, args: dict, cwd: str, send_scan: Path,
           marks: frozenset[str] = frozenset(), area_of=lambda path: None, tabs: dict | None = None,
           event: dict | None = None, state: Path | None = None, *, shown: dict | None = None,
           call_reads=frozenset, run_by_code: tuple[tuple[str, str], ...] = (),
-          gated: list[Gated] | None = None, behind: bool = False) -> str | None:
+          gated: list[Gated] | None = None, behind: bool = False,
+          split: Callable[[str], tuple[str, list[tuple[str, str]]]] | None = None) -> str | None:
     """The one-line refusal for this call, or None when every send in it passes.
 
     A file whose text cannot be taken out (too large, or not text) cannot be scanned. It is
@@ -3076,19 +3422,19 @@ def check(tool: str, args: dict, cwd: str, send_scan: Path,
     # What the session has read, counting this call: worked out only for a call that sends.
     read_inside = functools.cache(lambda: frozenset(marks) | frozenset(call_reads()))
 
-    def scanned(name: str, text: str, *flags: str, handles: str = "") -> str | None:
+    def scanned(name: str, text: str, *flags: str, handles: str = "", attached: str = "") -> str | None:
         """send-scan's answer on a text bound for `name`: the refusal, or None."""
         import subprocess
         import tempfile   # loaded only when a call sends: most hook calls never get here
-        written = []
-        for one in (text, handles) if handles else (text,):
+        written, extra = [], [option for option, one in (("--handles", handles), ("--attached", attached)) if one]
+        for one in (text, *filter(None, (handles, attached))):
             with tempfile.NamedTemporaryFile("w", suffix=".txt", delete=False, encoding="utf-8",
                                              dir=os.environ.get("TMPDIR") or None) as fh:
                 fh.write(one)
                 written.append(fh.name)
         try:
             r = subprocess.run(["python3", str(send_scan), "--dest", name, "--text", written[0],
-                                *(["--handles", written[1]] if handles else []), *flags,
+                                *(word for pair in zip(extra, written[1:]) for word in pair), *flags,
                                 *(["--web-lookup"] if tool in WEB_LOOKUPS else [])],
                                capture_output=True, text=True, timeout=180)
         except subprocess.TimeoutExpired:
@@ -3158,14 +3504,17 @@ def check(tool: str, args: dict, cwd: str, send_scan: Path,
         for path in () if name.startswith(secret_check.STAYS_HERE) else send.carried:
             if path_checks.is_file(path, untold=True):
                 add_file(path, send_scan, carried, [])
-        keys = beside.Beside(lambda: secret_check.send_why(name, "\n".join(filter(None, (payload, handles, *carried))),
-                                                    args.get("command") if tool == "Bash" else None, cwd))
+        sent, signing = send.signed or (payload, "")
+        keys = beside.Beside(lambda: secret_check.send_why(name, "\n".join(filter(None, (sent, handles, send.addressed, *carried))),
+                                                    signing, args.get("command") if tool == "Bash" else None, cwd))
 
         def key_found() -> str | None:
             status, why = keys.answer()
             # A reading call is no send: it is stopped for a key that is found, not when nothing could look.
             return f"outgoing: not sent to {name}: {why}" if status == 1 or (status and not reading) else None
 
+        if send.keys_only:
+            return key_found()
         why = refused_there(send, key_found)
         return key_found() or why
 
@@ -3195,6 +3544,10 @@ def check(tool: str, args: dict, cwd: str, send_scan: Path,
             why, ordered = order_module().ordered(tool, typed, event)
             if why:
                 return f"outgoing: not sent to {name}: {why}"
+        if send.closed:
+            # Not Untold: the gate could tell no more of it than the line does.
+            return (f"outgoing: not sent to {name}: its body is only known when the command runs ({send.closed}), "
+                    f"so it cannot be scanned. Write the body to a file and send that file instead")
         if unknown:
             instead = send.remedy or (
                 "Write the body in the command (`-d '...'`), where the shown call holds it" if ordered
@@ -3218,7 +3571,8 @@ def check(tool: str, args: dict, cwd: str, send_scan: Path,
                 return f"outgoing: not sent to {name}: {path} cannot be scanned ({why}), and {because}"
         beside = [decoded_addresses(payload), send.heads, unquote(send.heads), *opened]
         text = "\n".join([payload, *filter(None, beside)])
-        if why := scanned(name, text, *(["--reading"] if reading else []), handles=handles):
+        if why := scanned(name, text, *(["--reading"] if reading else []), handles=handles,
+                          attached=send.attached if needs_order else ""):
             return why
         if send.doubt and not key_found():
             why = (f"outgoing: not sent to {name}: what goes is only known when the command runs ({send.doubt}), so it "
@@ -3242,9 +3596,12 @@ def check(tool: str, args: dict, cwd: str, send_scan: Path,
 
     def every_send(typed_in: dict, behind: str) -> list[Send]:
         found = [*sends(tool, typed_in, cwd, send_scan, tabs, behind=behind), *made]
-        return [send for send in found if not send.held_only]
+        # A host is named once here for every reader: with a dot at its end it is the same machine.
+        return [send._replace(dest=ENDING_DOTS.sub(r"\1", send.dest)) for send in found if not send.held_only]
 
     def ordered_there(send: Send) -> bool:
+        if send.keys_only:
+            return False
         try:
             return bool(judged.find(send.dest)[1])
         except judged.Broken:
@@ -3265,12 +3622,24 @@ def check(tool: str, args: dict, cwd: str, send_scan: Path,
                 untold = untold or said
     if tool != "Bash" or gated is None:
         return None
+    def catch() -> None:
+        """Give a line that passes with no gate in it the functions, where it may send from code it hands on."""
+        line = args.get("command", "")
+        import send_tickets   # loaded only for a line that may be given the functions
+        inherited = os.environ.get("BASH_ENV")
+        if gated_words.catchable(line, split and split(line)) \
+                and not (inherited and not send_tickets.own_functions(inherited)) \
+                and not any(map(ordered_there, going)) \
+                and not (PRINTS_A_SECRET.search(line) or gated_words.hides_text(line)):
+            gated.append(Gated(False, caught=True))
+
     if not (untold or unread):
         # Judged by what the line reads as. A copy on this machine is no send, and an order is spent by now: the gate
         # would ask for another.
         if any(map(ordered_there, going)) \
-                or not (wanted or going and gated_words.filled_in(args.get("command", ""))):
-            return None
+                or not (wanted or any(not send.keys_only for send in going)
+                        and gated_words.filled_in(args.get("command", ""))):
+            return catch()
 
     def stopped(send: Send) -> bool:
         why = refusal(send)
@@ -3280,7 +3649,7 @@ def check(tool: str, args: dict, cwd: str, send_scan: Path,
     command = args.get("command", "")
 
     def kept_back() -> str | None:
-        """Why what `ssh`, `scp` or `rsync` hands to a machine no line names does not go, in a line the gate is not put
+        """Why what `ssh`, `scp`, `sftp` or `rsync` hands to a machine no line names does not go, in a line the gate is not put
         into. A call of a service in the same line (`curl` with a token of its own) goes on as it did."""
         words = gated_words.handed(command)
         why = next((said for dest, said in unread.items() if any(dest.partition(":")[2] in word for word in words)), None)
@@ -3305,7 +3674,7 @@ def check(tool: str, args: dict, cwd: str, send_scan: Path,
         if not any(stopped(send) for send in every_send({**args, "command": left}, "placed" if scripts else "")):
             gated.append(Gated(scripts, bool(leaving)))
             return None
-    return untold
+    return untold or catch()
 
 
 # What handed_gate.HandedGate reads a file with, handed to placed_copies.py, which this file calls and

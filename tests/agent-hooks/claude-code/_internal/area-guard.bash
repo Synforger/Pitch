@@ -11,6 +11,7 @@
 load _internal/verdicts
 
 HOOK="${GUARD_ROOT}/agent-hooks/claude-code/area-guard.py"
+LEFT_AS_TYPED="${GUARD_ROOT}/tests/agent-hooks/claude-code/_internal/left_as_typed.py"
 
 setup() {
     H="$(cd -P "${BATS_TEST_TMPDIR}" && pwd)/home"
@@ -58,12 +59,13 @@ agent() {
         --arg transcript "${TRANSCRIPT:-}" \
         '{session_id: $session, tool_name: $tool, tool_input: {($key): $value}, cwd: $cwd,
           hook_event_name: "PreToolUse", transcript_path: (if $transcript == "" then null else $transcript end)}')"
+    EVENT="${event}"
     run hook_entry "${HOOK}" <<< "${event}"
 }
 
 bash_in() { agent Bash command "$2" "$1" "${3:-s1}"; }
 write_to() { agent Write file_path "$1" "${H}" "${2:-s1}"; }
-passed() { [ "${status}" -eq 0 ] && [ -z "${output}" ]; }
+passed() { [ "${status}" -eq 0 ] && python3 "${LEFT_AS_TYPED}" "${EVENT-}" <<< "${output}"; }
 
 read_case() {
     agent Read file_path "${CASE}/received/memo.md" "${H}" "${1:-s1}"
@@ -80,6 +82,7 @@ call() {
     local event
     event="$(jq -n --arg tool "$1" --argjson input "$2" --arg cwd "${3:-${H}}" \
         '{session_id: "s1", tool_name: $tool, tool_input: $input, cwd: $cwd, hook_event_name: "PreToolUse"}')"
+    EVENT="${event}"
     run hook_entry "${HOOK}" <<< "${event}"
 }
 
@@ -99,6 +102,7 @@ write_text() {
     event="$(jq -n --arg p "$1" --arg c "$2" --arg cwd "${H}" \
         '{session_id: "s1", tool_name: "Write", tool_input: {file_path: $p, content: $c}, cwd: $cwd,
           hook_event_name: "PreToolUse"}')"
+    EVENT="${event}"
     run hook_entry "${HOOK}" <<< "${event}"
 }
 

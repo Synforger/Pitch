@@ -15,8 +15,9 @@
 # GitHub" is a single choke point.
 #
 # Scanned: the whole argument vector, the contents of any file passed as a
-# body / notes / template / request payload or as a gist, and stdin when the
-# command asks to read the payload from it.
+# body / notes / template / request payload, as a gist or as a release asset
+# (one that holds no text goes by its name alone), and stdin when the command
+# asks to read the payload from it.
 #
 # Passed straight through: read-only subcommands. `gh repo view <owner>/<repo>`
 # legitimately names accounts, and blocking it would make the guard something
@@ -149,10 +150,35 @@ for arg in "$@"; do
     prev="${arg}"
 done
 
+# A file named by `-F` (a body, a release's notes) or `-T` (a template), however the option is written: joined to its
+# value (`-Fnotes.md`, `-F=notes.md`) or last behind other letters (`-dF notes.md`). For `api`, whose `-F` is a field,
+# nothing is read here.
+named=()
+named_stdin=0
+if [ "${cmd}" != "api" ]; then
+    prev=""
+    for arg in "$@"; do
+        value=""
+        if [[ "${prev}" =~ ^-[A-EG-SU-Za-z]*([FT])$ ]]; then
+            letter="${BASH_REMATCH[1]}"
+            value="${arg}"
+        elif [[ "${arg}" =~ ^-[A-EG-SU-Za-z]*([FT])=?(.+)$ ]]; then
+            letter="${BASH_REMATCH[1]}"
+            value="${BASH_REMATCH[2]}"
+        fi
+        if [ "${value}" = "-" ]; then
+            [ "${letter}" = "F" ] && named_stdin=1
+        elif [ -n "${value}" ] && [ "${prev}" != "-F" ]; then     # `-F <file>` is read with the long options below
+            named+=("${value}")
+        fi
+        prev="${arg}"
+    done
+fi
+
 # A payload read from stdin has to be captured to be scanned, then replayed to
 # the real CLI. Only drain stdin when an argument actually asks for it —
 # draining unconditionally would hang every ordinary call.
-wants_stdin=0
+wants_stdin="${named_stdin}"
 prev=""
 for arg in "$@"; do
     case "${prev}" in
@@ -168,15 +194,21 @@ for arg in "$@"; do
     prev="${arg}"
 done
 
+# A file or an input taken into the payload, its NULs as line breaks: one NUL near the head has the word scan take
+# all that is sent for a binary file and look at its long runs of print alone, so a short word in a title would pass.
+take() {
+    LC_ALL=C tr '\0' '\n' < "${1}" >> "${payload}"
+}
+
 if [ "${wants_stdin}" -eq 1 ]; then
     stdin_file="$(mktemp)"
     cat > "${stdin_file}"
-    cat "${stdin_file}" >> "${payload}"
+    take "${stdin_file}"
 fi
 
 # File-backed bodies, notes, templates and API fields.
 add_file() {
-    [ -n "${1}" ] && [ -f "${1}" ] && cat "${1}" >> "${payload}"
+    [ -n "${1}" ] && [ -f "${1}" ] && take "${1}"
 }
 prev=""
 for arg in "$@"; do
@@ -205,6 +237,20 @@ for arg in "$@"; do
     fi
     prev="${arg}"
 done
+for value in ${named[@]+"${named[@]}"}; do
+    add_file "${value}"
+done
+
+# A release's assets (`gh release create|upload <tag> <file>...`): their names and the text they hold are
+# scanned with the rest. Its input is closed to it, so that `/dev/stdin` stays gh's to read.
+case " $* " in
+    *" release "*)
+        if ! python3 "${GUARD_ROOT}/gh-shim/_internal/release_assets.py" "$@" < /dev/null >> "${payload}"; then
+            printf '\n[gh-guard] refusing to send: the files of this release could not be looked through (above).\n' >&2
+            exit 1
+        fi
+        ;;
+esac
 
 # The call's arguments, NUL-separated: where it sends is read from them by the word list's
 # choice below and by the corpus scan.

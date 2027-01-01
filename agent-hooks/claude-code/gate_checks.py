@@ -1,8 +1,9 @@
-"""What the send gate asks of a send by itself, beside what the guard asks of the call it makes, and what ssh carries
-beside a command.
+"""What the send gate asks of a send by itself, beside what the guard asks of the call it makes, what ssh carries
+beside a command, and how the words of ssh and sftp are told apart.
 
 The checks are called by send_gate.py with the words the shell has filled in, the input and the environment; each
-answers with why the send does not go, or None. carried_beside is asked by outgoing.py of a send as the line writes it.
+answers with why the send does not go, or None. carried_beside, ssh_words, sftp_words and batch_file are asked by
+outgoing.py of a send as the line writes it.
 Nothing is read or run here.
 """
 
@@ -29,6 +30,10 @@ _LANGUAGE = r"(?:C|POSIX|UTF-8|[a-z]{2,3}(?:_[A-Z]{2})?)(?:\.[A-Za-z0-9-]{1,12})
 LOCALE = re.compile(rf"(?:{_LANGUAGE}(?::{_LANGUAGE})*)?")
 #: The options of ssh by which a value of the line's own travels to the other machine beside the command.
 HANDS_ON = re.compile(r"\s*(?:setenv|sendenv)\b", re.IGNORECASE)
+#: The options of sftp that take a value (`man sftp`): its letters are neither scp's nor ssh's.
+SFTP_VALUED = frozenset("BDFJPRSXbcilos")
+#: The names by which sftp's `-b` takes the standard input for its file.
+STANDARD_INPUT = frozenset({"-", "/dev/stdin", "/dev/fd/0"})
 
 
 def secret_carried(words: list[str], fed: bytes, environment: Mapping[str, str]) -> str | None:
@@ -82,7 +87,24 @@ def ssh_words(words: list[str]) -> tuple[list[tuple[str, str | None]], str | Non
     tells them, and each letter of a bundle an option of its own. ssh takes options behind the machine's name too; the
     command starts at the next word that is no option, or behind a `--`, and every word of it is the command's. Behind a
     `--` that stands before the name, no word is an option."""
-    valued = registry.letters_of("ssh", "sends", "short_options_with_value")
+    return _around_machine(words, registry.letters_of("ssh", "sends", "short_options_with_value"))
+
+
+def sftp_words(words: list[str]) -> tuple[list[tuple[str, str | None]], str | None, list[str]]:
+    """(options, destination, the words behind it) of the words handed to sftp, told apart as ssh_words does."""
+    return _around_machine(words, SFTP_VALUED)
+
+
+def batch_file(options: list[tuple[str, str | None]]) -> str | None:
+    """The file sftp, with these options, takes its commands from in place of its standard input (`-b`); None where
+    it takes them from the input. sftp refuses a second `-b`, so the first is the one."""
+    named = next((value for option, value in options if option == "-b" and value), None)
+    return None if named in STANDARD_INPUT else named
+
+
+def _around_machine(words: list[str],
+                    valued: frozenset[str]) -> tuple[list[tuple[str, str | None]], str | None, list[str]]:
+    """ssh_words for a program whose letters that take a value are `valued`."""
     options: list[tuple[str, str | None]] = []
     machine, at = None, 0
     while at < len(words):

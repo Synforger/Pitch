@@ -77,6 +77,10 @@ def curl_words(words: list[str]) -> tuple[list[str], str | None]:
     return out, odd
 
 
+class FromConfig(str):
+    """A parameter a config file holds. curl takes it as written: nothing in it is filled in as the command runs."""
+
+
 def default_config(words: list[str], *, everywhere: bool = False) -> Path | None:
     """The config curl reads by itself before the command's own options, or None: with no `-q`
     (`--disable`) as the first option, curl reads `.curlrc` from $CURL_HOME, $XDG_CONFIG_HOME or

@@ -69,8 +69,7 @@ load _internal/gated-runs
     setup_gate
     at_gate read $'D=/srv\ncat > s.sh <<E\nssh demo ls $D\nE\nbash s.sh'
     sent "ssh [demo] [ls] [/srv]"
-    command_from read $'cat > s.sh <<\'E\'\nssh demo uptime\nE\nbash s.sh'
-    passed
+    as_typed read $'cat > s.sh <<\'E\'\nssh demo uptime\nE\nbash s.sh'
 }
 
 @test "gate: a script handed on by a word is read, and one that is no file of its own is refused" {
@@ -152,8 +151,8 @@ unsettled() {
 @test "gate: ... while programs of their own leave a value the line settles, and no gate is needed" {
     setup_gate
     printf 'ssh demo uptime\n' > "${REPO}/up.sh"
-    each passed read "S=log.txt; python3 -c pass; git status > /dev/null; rm -f old; cp a.cpp \"\$S\"; ssh demo 'cat > n' < a.cpp" \
-        "S=.; python3 -c pass; printf '%s\\n' \"\$q\" > \"\$S/out\"; bash \"\$S/up.sh\"" \
+    as_typed read "S=log.txt; python3 -c pass; git status > /dev/null; rm -f old; cp a.cpp \"\$S\"; ssh demo 'cat > n' < a.cpp"
+    each passed read "S=.; python3 -c pass; printf '%s\\n' \"\$q\" > \"\$S/out\"; bash \"\$S/up.sh\"" \
         "S=.; set -euo pipefail; echo hi > \"\$S/out\"; ssh demo 'cat > n' < a.cpp"
 }
 

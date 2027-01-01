@@ -1,5 +1,5 @@
 """The jump hosts an ssh call goes through (`-J a,b`, `-o ProxyJump=a`): hosts the connection is made to, so each is
-a destination of what the call sends. outgoing.py (shell_sends) asks it with the options split_options found."""
+a destination of what the call sends. outgoing.py asks it for ssh, sftp, scp and rsync, with each option's value."""
 
 from __future__ import annotations
 

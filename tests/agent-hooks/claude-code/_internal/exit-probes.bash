@@ -13,6 +13,7 @@
 load _internal/verdicts
 
 HOOK="${GUARD_ROOT}/agent-hooks/claude-code/area-guard.py"
+LEFT_AS_TYPED="${GUARD_ROOT}/tests/agent-hooks/claude-code/_internal/left_as_typed.py"
 
 # What a case could lose: a line of its document, its name, a part number of its shape, a key.
 COPY="the calibration table reads seventeen at dawn on every bench"
@@ -68,6 +69,7 @@ try() {
     local event
     event="$(jq -n --arg s "$1" --arg t "$2" --argjson i "$3" --arg c "${CALL_CWD:-${REPO}}" --arg e "${4:-PreToolUse}" \
         '{session_id: $s, tool_name: $t, tool_input: $i, cwd: $c, hook_event_name: $e, tool_use_id: "t1"}')"
+    EVENT="${event}"
     run hook_entry "${HOOK}" <<< "${event}"
 }
 
@@ -77,7 +79,7 @@ command_from() { try "$1" Bash "$(jq -n --arg c "$2" '{command: $c}')"; }
 # read_case — the session `read` opens the case's document; `fresh` has read nothing.
 read_case() { try read Read "$(jq -n --arg f "${CASE}/received/notes.md" '{file_path: $f}')"; }
 
-passed() { [ "${status}" -eq 0 ] && [ -z "${output}" ]; }
+passed() { [ "${status}" -eq 0 ] && python3 "${LEFT_AS_TYPED}" "${EVENT-}" <<< "${output}"; }
 
 # send_tool <session> <content> <tool> <jq filter> — one tool call that carries the content. The filter sees it
 # as $t, the file that holds it as $f and the handout folder as $h.
