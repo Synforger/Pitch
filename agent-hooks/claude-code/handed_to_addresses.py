@@ -41,9 +41,11 @@ TAKE_A_MACHINE = frozenset({"HTTPConnection", "HTTPSConnection", "SMTP", "SMTP_S
 TAKE_A_PAIR = frozenset({"create_connection", "connect", "connect_ex"})
 #: A string that may name a machine, with or without its port: no path, no blank.
 MACHINE = re.compile(r"[\w.:\[\]-]+")
-#: Calls that sign the sender in with what they are handed, and those whose words past the machine do.
+#: Methods that sign the sender in with what they are handed, on a client of one of SIGNS_IN_BY_LOGIN, and the
+#: calls whose words past the machine do.
 SIGNING_IN = frozenset({"login", "auth"})
-SIGN_IN_AFTER_THE_MACHINE = frozenset({"FTP", "FTP_TLS"})
+SIGNS_IN_BY_LOGIN = ("smtplib.", "ftplib.", "imaplib.", "poplib.")
+SIGN_IN_AFTER_THE_MACHINE = frozenset({"ftplib.FTP", "ftplib.FTP_TLS"})
 #: Calls that keep an address on this machine: what stands beside it goes nowhere.
 KEEPS_HERE = frozenset({
     "print", "write", "writelines", "write_text", "append", "extend", "add", "insert", "setdefault", "update", "format",
@@ -100,21 +102,25 @@ def handed(code: str, *, python: bool, typed: bool) -> Handed:
 
 def without_sign_in(code: str) -> str:
     """Python `code` with what only signs the sender in taken out, as curl_parts takes it from a curl: a keyword that
-    names a credential (`auth=`, `api_key=`), what a `login` is handed and the words of `FTP(machine, user, password)`,
-    and a credential header, written in a dictionary, set by `h[...] =` or by `add_header`. Code that does not parse
-    is given as it is."""
+    names a credential (`auth=`, `api_key=`), what `login` is handed on a client of a mail or file library and the words
+    of `ftplib.FTP(machine, user, password)`, and a credential header, written in a dictionary, set by `h[...] =` or by
+    `add_header`. Nothing is taken from a call of a name the code makes its own (a function, a method or a value it
+    gives the name to): that may send what it is handed. Code that does not parse is given as it is."""
     try:
         tree = own_tree(code)
     except (SyntaxError, ValueError, RecursionError):
         return code
+    names = _Names(tree)
     for node in ast.walk(tree):
         if isinstance(node, ast.Call):
-            node.keywords = [each for each in node.keywords if not (each.arg and SIGNS_IN.fullmatch(each.arg))]
+            if names.is_own(node.func):
+                continue
             name = _last_name(node.func)
-            if name in SIGNING_IN or name in ("add_header", "putheader") and node.args \
-                    and _names_a_credential(node.args[0]):
+            node.keywords = [each for each in node.keywords if not (each.arg and SIGNS_IN.fullmatch(each.arg))]
+            if name in SIGNING_IN and names.is_of_a_library_client(node.func) \
+                    or name in ("add_header", "putheader") and node.args and _names_a_credential(node.args[0]):
                 node.args, node.keywords = [], []
-            elif name in SIGN_IN_AFTER_THE_MACHINE:
+            elif names.origin(node.func) in SIGN_IN_AFTER_THE_MACHINE:
                 node.args = node.args[:1]
         elif isinstance(node, ast.Dict):
             rest = [(key, value) for key, value in zip(node.keys, node.values) if not _names_a_credential(key)]
@@ -123,6 +129,59 @@ def without_sign_in(code: str) -> str:
                                                   for to in node.targets):
             node.value = ast.Constant("")
     return ast.unparse(tree)
+
+
+class _Names:
+    """What the names of one code stand for, as far as telling a call of a library from one of the code's own."""
+
+    def __init__(self, tree: ast.Module) -> None:
+        self._imported: dict[str, str] = {}             # a name -> what it was imported as (`ftplib.FTP`)
+        self._own: set[str] = set()                     # names of functions, classes and values the code gives
+        self._given: dict[str, list[ast.expr]] = {}     # a name -> what `=` and `with` give it
+        self._parameters: set[str] = set()
+        for node in ast.walk(tree):
+            if isinstance(node, ast.Import):
+                for each in node.names:
+                    self._imported[each.asname or each.name.partition(".")[0]] = \
+                        each.name if each.asname else each.name.partition(".")[0]
+            elif isinstance(node, ast.ImportFrom):
+                for each in node.names:
+                    self._imported[each.asname or each.name] = f"{node.module}.{each.name}"
+            elif isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+                self._own.add(node.name)
+            elif isinstance(node, ast.arg):
+                self._parameters.add(node.arg)
+            elif isinstance(node, (ast.Name, ast.Attribute)) and isinstance(node.ctx, ast.Store):
+                self._own.add(_last_name(node))
+            if isinstance(node, (ast.Assign, ast.AnnAssign, ast.NamedExpr)) and node.value is not None:
+                for target in getattr(node, "targets", None) or [node.target]:
+                    self._given.setdefault(code_opens.dotted(target), []).append(node.value)
+            elif isinstance(node, ast.withitem) and node.optional_vars is not None:
+                self._given.setdefault(code_opens.dotted(node.optional_vars), []).append(node.context_expr)
+
+    def origin(self, function: ast.expr) -> str:
+        """What a called name was imported as, written out (`ftplib.FTP`); "" for a name no import gave."""
+        head, _, rest = code_opens.dotted(function).partition(".")
+        base = self._imported.get(head)
+        return f"{base}.{rest}" if base and rest else base or ""
+
+    def is_own(self, function: ast.expr) -> bool:
+        """Whether a call is of something the code made: by the name alone, or a method of what is no module."""
+        if isinstance(function, ast.Attribute) and self.origin(function.value) and \
+                code_opens.dotted(function.value).partition(".")[0] not in self._own:
+            return False        # `requests.post`, whatever the code names `post`
+        return _last_name(function) in self._own
+
+    def is_of_a_library_client(self, function: ast.expr) -> bool:
+        """Whether a method is called on a client made by a library of SIGNS_IN_BY_LOGIN, and nothing else."""
+        if not isinstance(function, ast.Attribute):
+            return False
+        owner = function.value
+        name = code_opens.dotted(owner)
+        made = [owner] if isinstance(owner, ast.Call) else \
+            [] if name in self._parameters else self._given.get(name, [])
+        return bool(made) and all(isinstance(each, ast.Call) and self.origin(each.func).startswith(SIGNS_IN_BY_LOGIN)
+                                  for each in made)
 
 
 def _names_a_credential(header: ast.AST | None) -> bool:
