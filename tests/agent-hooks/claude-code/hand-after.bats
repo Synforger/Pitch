@@ -1103,7 +1103,7 @@ import after_found
 import hand_after
 
 judge = type("Judge", (), {})()
-judge.too_large, judge.unchecked = set(), set()
+judge.too_large, judge.unchecked = set(), {}
 for at in range(11):
     path = Path(sys.argv[2]) / f"large-{at}"
     path.write_text(f"{at}")
