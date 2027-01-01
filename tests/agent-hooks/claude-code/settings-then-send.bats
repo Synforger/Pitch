@@ -109,3 +109,20 @@ every_one() {
         'T="$(mktemp -d)"; cd "$T"; git init -q; echo x >> .git/config; git commit -q --allow-empty -m a' \
         "${own}"'; git init -q "$T/r"; echo x >> "$T/r/.git/config"; git -C "$T/r" push "$T/o.git" HEAD'
 }
+
+@test "settings then send: an include that a call only writes passes, and the push of the next call is held by what it brings in" {
+    printf '[core]\n\thooksPath = /tmp/none\n' > "${H}/off.cfg"
+    local write
+    for write in 'git config include.path ~/off.cfg' "printf '[include]\\n\\tpath = ${H}/off.cfg\\n' >> .git/config"; do
+        cp "${TOOL}/.git/config" "${H}/before.cfg"
+        bash_in "${TOOL}" 'git push'
+        passed || { echo "a push ahead of the write is refused: ${output}"; return 1; }
+        bash_in "${TOOL}" "${write}"
+        passed || { echo "not passed: ${write}: ${output}"; return 1; }
+        (cd "${TOOL}" && bash -c "${write}")         # the call runs: the settings hold the include from here on
+        bash_in "${TOOL}" 'git push'
+        denied && [[ "${output}" == *"core.hooksPath is set again past the global config"* ]] \
+            || { echo "the push after '${write}' is not held: ${output}"; return 1; }
+        cp "${H}/before.cfg" "${TOOL}/.git/config"
+    done
+}
