@@ -797,7 +797,7 @@ class _Look:
         areas = guard.load_areas()
         judge = _Judge(guard, areas, self._marks(guard, areas, set(noted["marks"]) | session_marks), self.session)
         judge.ended = self.until
-        self.temporary = {resolved(root) for root in (*guard.TEMPORARY_ROOTS, os.environ.get("TMPDIR") or "/tmp")}
+        self.temporary = guard.temporary_roots()
         led = {place for place, *_ in [*places, *self.broad, *self.spelled, *self.running_on]} | set(self.named)
         self.narrower = [place for place in led if not any(holds(place, root) for root in self.temporary)]
         return judge, self._kept(judge), removed
