@@ -3,6 +3,5 @@
 
 hold echo $((1<<n))\necho a\ngh auth login\nn
 hold for ((i=1<<n; i<4; i++)); do :; done\ngh auth login
-# Passes, though a shell runs the second line: after a << in quotes nested in $( ) in quotes.
-# An older gap.
-pass echo "$(echo "see <<X")"\ngh auth login
+# A << in quotes nested in $( ) in quotes: a shell runs the second line.
+hold echo "$(echo "see <<X")"\ngh auth login
