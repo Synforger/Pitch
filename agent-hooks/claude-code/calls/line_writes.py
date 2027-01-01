@@ -57,8 +57,6 @@ from shell_lines import HEREDOC
 #: How many shells deep the code a line starts is read for what it writes, and the largest script read for it.
 SHELL_DEPTH = 3
 SCRIPT_BYTES = 512 * 1024
-#: A shell's option that hands it its code, alone or in a bundle (`-lc`).
-CODE_OPTION = re.compile(r"-[A-Za-z]*c")
 #: The operators that write a command's standard output into a file.
 STDOUT_FILES = WRITES - {"<>"}
 #: What `printf` is read to print: its conversions of a word (`%s`, `%b`, `%d`, `%i`) and `%%`.
