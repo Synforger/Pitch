@@ -17,6 +17,7 @@ import functools
 import glob
 import os
 import re
+import sys
 from collections.abc import Iterator, Sequence
 from pathlib import Path
 from typing import NamedTuple
@@ -223,6 +224,15 @@ def candidates_of(name: str, folder: Path) -> Iterator[Path]:
         yield stem / "__init__.py"
 
 
+def _standard_names(folder: Path) -> Iterator[str]:
+    """The names of the standard library's modules that `folder` holds a file or a folder under."""
+    if not folder.is_dir():
+        return
+    for entry in os.listdir(folder):
+        if (name := entry.partition(".")[0]) in sys.stdlib_module_names:
+            yield name
+
+
 def startup_given(command: str, scripts: tuple[str, ...]) -> dict[str, list[tuple[str, str, bool]]]:
     """(the value, the text it is set in, whether that is the command line) for each variable of Python's startup
     that the command line or a script it runs (`scripts`) sets."""
@@ -263,7 +273,11 @@ def of(words: tuple[str, ...], here: str, script: Path | None, codes: tuple[str,
             category = spelled.split(":")[2] if spelled.count(":") >= 2 else ""
             roots += [(0, category.rpartition(".")[0])] if "." in category else []
     roots += [(0, value.rpartition(".")[0]) for value, *_ in given.get("PYTHONBREAKPOINT", []) if "." in value]
-    for name in STARTUP_MODULES:
+    # A script whose text is not read (a guard's own program, larger than a source the guard reads) names none of its
+    # imports, so what a folder put in front of them holds under a standard module's name is followed by that name.
+    unread = script is not None and not codes
+    shadows = [name for folder in startup.searched if unread for name in _standard_names(folder)]
+    for name in (*STARTUP_MODULES, *shadows):
         reading.follow(name, startup.searched)
     for code in startup.codes:
         reading.queue.append((code, None))
