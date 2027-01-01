@@ -11,10 +11,10 @@ from pathlib import Path
 
 import agent_tooling
 import guard_places
-from calls import arguments, line, program_runs, python_imports, readings, startup_files, texts
+from calls import arguments, line, program_runs, python_imports, readings, spelled_files, startup_files, texts
 from calls.call import Call
 from calls.function_calls import defined_names
-from calls.languages import language_of
+from calls.languages import kind_row, language_of
 from calls.source import Source
 from shell_commands import Word
 
@@ -77,6 +77,7 @@ class CallReading:
         written = readings.reading_of(self._call, line.current())
         reading = written if written != self._on_disk_reading else None
         found = [source for source in (self.on_disk, self._source(reading, written=True)) if source is not None]
+        found += self._spelled_sources()
         if not found:
             return ()
         named = self._runs_by_name()
@@ -135,6 +136,20 @@ class CallReading:
     @functools.cached_property
     def _on_disk_reading(self) -> readings.Reading | None:
         return readings.reading_of(self._call, None)
+
+    def _spelled_sources(self) -> list[Source]:
+        """The code of each file the run file's name may stand for, where the line does not settle it
+        (calls.spelled_files)."""
+        judged = line.current()
+        run = program_runs.run_of(list(self._call.words), self._call.cwd, judged)
+        if run is None:
+            return []
+        kind, name, words = run
+        if texts.line_holds(name, self._call.cwd, judged):     # what the line puts under that spelling is what runs
+            return []
+        return [Source(kind_row(kind)["read_as"], text, tuple(words), Path(path), False, self._call.environment)
+                for path in spelled_files.fitting(name, kind, self._call.cwd)
+                if (text := texts.text(path, self._call.cwd, judged)) is not None]
 
     def _runs_by_name(self) -> bool:
         """Whether the call runs its file by the file's name, so that the script's `$0` is that file: not by
