@@ -279,6 +279,29 @@ def _opens() -> frozenset[str]:
     return registry.calls_with(["writes"], language="python", opens=True)
 
 
+def _reading_calls() -> frozenset[str]:
+    return registry.calls_with(["reads"], language="python", reads_file=True, prefix=None)
+
+
+def _reading_prefixes() -> tuple[str, ...]:
+    return tuple(registry.calls_with(["reads"], language="python", reads_file=True, prefix=True))
+
+
+def _reading_methods() -> frozenset[str]:
+    return registry.methods_with(["reads"], language="python", reads_file=True)
+
+
+def _only_writes(call: ast.Call, position: int) -> bool:
+    """Whether the mode of an open (at `position`, or `mode=`) reads nothing of what is there: `w` or `x`, or `a` with
+    no `+`."""
+    mode = next((k.value for k in call.keywords if k.arg == "mode"),
+                call.args[position] if len(call.args) > position else None)
+    if not (isinstance(mode, ast.Constant) and isinstance(mode.value, str)):
+        return False
+    opened = mode.value.partition(":")[0]       # tarfile's `r:xz` reads
+    return "w" in opened or "x" in opened or "a" in opened and "+" not in opened
+
+
 def _local_writes() -> frozenset[str]:
     return registry.calls_with(["writes", "removes", "moves"], language="python", local=True)
 
@@ -304,6 +327,8 @@ def _local_links() -> frozenset[str]:
     return registry.calls_with(["links"], language="python", local=True)
 
 
+#: The keywords by which a function that reads a file is handed its path.
+_READ_PATH_KEYWORDS = ("file", "path", "filename", "filepath_or_buffer", "path_or_buf", "io", "database", "src")
 #: The keywords of the calls that move or remove a path that name the path they take away.
 _SOURCE_KEYWORDS = ("src", "path", "old")
 #: The keywords of the calls that make a link that name what the link leads to.
@@ -563,6 +588,22 @@ def _commands_run(code: str) -> tuple[str, ...]:
         return ()
 
 
+def read_nodes(code: str) -> list[tuple[ast.Call, ast.expr]]:
+    """(the call, what names the file) for each call of `code` that reads one, as nodes of syntax_trees.parsed(code)."""
+    try:
+        return _reader(code).read_nodes()
+    except (SyntaxError, ValueError, RecursionError):
+        return []
+
+
+def written_nodes(code: str) -> list[tuple[ast.Call, ast.AST]]:
+    """(the call, what it writes) for each call of `code` known to write, as nodes of syntax_trees.parsed(code)."""
+    try:
+        return _reader(code).written_nodes()
+    except (SyntaxError, ValueError, RecursionError):
+        return []
+
+
 def without_printed_text(code: str) -> str:
     """`code` with every string it only prints written as an empty one: what `print` (to a standard
     stream), a write to one or `sys.exit` is handed as a plain string or an f-string that calls
@@ -682,6 +723,34 @@ class _Reader:
         for target in (t for node in self._calls for t in self._linked(node)):
             self._sources(target, seen, parts, joined=True)
         return "\n".join(parts)
+
+    def read_nodes(self) -> list[tuple[ast.Call, ast.expr]]:
+        return [(call, path) for call in self._calls for path in self._read_from(call)]
+
+    def written_nodes(self) -> list[tuple[ast.Call, ast.AST]]:
+        return [(call, target) for call in self._calls if not self._runs_command(call)
+                for target in self._targets(call, known_writes_only=True)]
+
+    def _read_from(self, call: ast.Call) -> list[ast.expr]:
+        """What names the file `call` reads: what a function that opens, or one the program table says reads a file
+        (`reads_file`), is handed first or by a keyword that names a file; what such a method is called on. Nothing for
+        an open that only writes, nor for a call that runs a command (read as the line it runs)."""
+        if self._defined_call(call):
+            return []
+        name = self._dotted(call.func)
+        if name is None:
+            if not isinstance(call.func, ast.Attribute) or call.func.attr not in _reading_methods():
+                return []
+            if call.func.attr == "open" and _only_writes(call, self._member_mode_place(call.func.value)):
+                return []
+            return [call.func.value]
+        if name in self._functions or RUNS_COMMAND.fullmatch(name) or RUNS_COMMAND_TOO.fullmatch(name):
+            return []
+        opens = name in _opens()
+        if not (opens or name in _reading_calls() or name.startswith(_reading_prefixes())) \
+                or opens and _only_writes(call, 1):
+            return []
+        return [k.value for k in call.keywords if k.arg in _READ_PATH_KEYWORDS][:1] or call.args[:1]
 
     def _linked(self, call: ast.Call) -> list[ast.AST]:
         """What `call` makes a link to: the first argument of a function of the program table that links local files
