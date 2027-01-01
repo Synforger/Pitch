@@ -1363,6 +1363,21 @@ table_free() {
         "echo x >> ${OTHER}/.git/config"
 }
 
+@test "guard clone: nor do settings a variable gives, a section renamed or a key the line does not spell" {
+    published
+    git -C "${SRC}" remote add origin git@github.com:me/tool.git
+    local url=git@github.com:me/tool.git
+    table_kept "GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=url./tmp/x.insteadOf GIT_CONFIG_VALUE_0=${url} git -C ${SRC} fetch origin" \
+        "GIT_CONFIG_GLOBAL=/tmp/x.conf git -C ${SRC} fetch origin" \
+        "export GIT_CONFIG_GLOBAL=/tmp/x.conf; git -C ${SRC_WT} pull" \
+        "git -C ${SRC} config --rename-section remote.near remote.origin" \
+        "git -C ${SRC} config rename-section mine url./tmp/x" \
+        "for k in url./tmp/x.insteadOf; do git -C ${SRC} config \$k ${url}; done"
+    table_free "GIT_CONFIG_NOSYSTEM=1 git -C ${SRC} fetch origin" "GIT_CONFIG_GLOBAL=/tmp/x.conf git -C ${OTHER} fetch" \
+        "git -C ${SRC} config --rename-section remote.near remote.far" "git -C ${SRC} config \"\$k\"" \
+        "git -C ${SRC} config --get \"\$k\"" "git -C ${SRC} config user.name \"\$NAME\""
+}
+
 @test "guard clone: origin of a repository the table is read from is not moved to another host" {
     published
     git -C "${SRC}" remote add origin git@github.com:me/tool.git

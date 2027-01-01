@@ -435,8 +435,18 @@ def rerouting_setting(key: str, value: str) -> str | None:
 def written_rerouting(rest: tuple[str, ...]) -> str | None:
     """rerouting_setting of what a `git config` of these words writes; a read or a removal writes none."""
     words = set(rest)
-    if words & (CONFIG_READS | rewritten_remotes.TAKES_AWAY) or rest[:1] and rest[0] in CONFIG_READ_VERBS:
+    if words & CONFIG_READS or rest[:1] and rest[0] in CONFIG_READ_VERBS:
         return None
+    operands = [word for word in rest if not word.startswith("-")]
+    if "--rename-section" in words or rest[:1] == ("rename-section",):
+        # a section renamed into one of these is written as one set there would be
+        section = operands[-1].lower() if operands else ""
+        moved = section == "remote.origin" or section.partition(".")[0] in ("url", "include", "includeif")
+        return f"its settings, renaming a section to {operands[-1]}" if moved else None
+    if words & rewritten_remotes.TAKES_AWAY:
+        return None
+    if any("$" in word or "`" in word for word in operands[:-1]):
+        return "what a key the line does not spell sets"
     return next((what for at, key in enumerate(rest[:-1]) if (what := rerouting_setting(key, rest[at + 1]))), None)
 
 

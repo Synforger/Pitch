@@ -7079,8 +7079,8 @@ def clone_git_refusal(command: str, cwd: str) -> str | None:
     clones = deployed_clones(str(Path.home()))
     if not clones:
         return None
-    # A setting a variable of the line gives (GIT_CONFIG_*) may name a program as `-c` may; NOSYSTEM gives none.
-    injected = any(name.startswith("GIT_CONFIG_") and name != "GIT_CONFIG_NOSYSTEM" for name in variables_set(command))
+    # A setting a variable of the line gives may name a program as `-c` may.
+    injected = gives_git_config(command)
     for places, sub, rest, settings in send_places(command, cwd)[4]:
         folders = [real(place) for place in places]
         if any(in_guard_clone(folder) for folder in folders):
@@ -7329,6 +7329,11 @@ def unread_python_refusal(command: str, cwd: str) -> str | None:
     return None
 
 
+def gives_git_config(command: str) -> bool:
+    """Whether a variable the line sets gives git settings (GIT_CONFIG_*; NOSYSTEM gives none)."""
+    return any(name.startswith("GIT_CONFIG_") and name != "GIT_CONFIG_NOSYSTEM" for name in variables_set(command))
+
+
 def public_ref_refusal(command: str, cwd: str) -> str | None:
     """Why a command moves by hand what the table of public text is read at, or None: in a folder the table is read
     from (background.txt, corpus-scan.py public_roots) or a worktree of a repository there, a git that writes
@@ -7349,7 +7354,12 @@ def public_ref_refusal(command: str, cwd: str) -> str | None:
             return f"git {sub} in a repository the table of public text is read from (it changes {what})"
         return None
 
+    injected = gives_git_config(command)
     for places, sub, rest, settings in send_places(command, cwd)[4]:
+        # settings a variable gives may send a fetch anywhere, and the words do not show where
+        if injected and sub in ("fetch", "pull") and any(map(read_from, map(real, places))):
+            return (f"git {sub} in a repository the table of public text is read from, under settings a variable of "
+                    "the line gives (GIT_CONFIG_*)")
         if sub == "push" and any(map(read_from, pushed_into_tracking(places, rest))):
             return "git push into the remote-tracking refs of a repository the table of public text is read from"
         if sub == "config" and (named := config_file_named(rest)):
