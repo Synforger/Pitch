@@ -286,6 +286,17 @@ def letters_of(name: str, kind: str, key: str, /, *, language: str = "", **keys:
     return frozenset("".join(words_of(name, kind, key, language=language, **keys)))
 
 
+def edits_in_place(name: str, args: Iterable[str]) -> bool:
+    """Whether a call is handed an option with which it writes (`when_option_prefix` of its `writes` row), at the
+    head of a word or after the switches of `joined_letters` (`-pi`, `-Ei`)."""
+    prefixes = tuple(words_of(name, "writes", "when_option_prefix"))
+    if not prefixes:
+        return False
+    letters = "".join(sorted(letters_of(name, "writes", "joined_letters")))
+    joined = re.compile(f"-[{letters}]+i.*") if letters and "-i" in prefixes else None
+    return any(word.startswith(prefixes) or joined is not None and joined.fullmatch(word) is not None for word in args)
+
+
 def value_arguments(name: str, *, language: str = "") -> frozenset[str]:
     """The arguments of a program that are read as values, not as paths (`values` of its file)."""
     found = row(name, language=language)

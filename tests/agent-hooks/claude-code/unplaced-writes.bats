@@ -233,3 +233,43 @@ passed() { [ "${status}" -eq 0 ] && [ -z "${output}" ]; }
         "f=\$(mktemp ${OTHER}/x.XXXX)" \
         "d=\$(TMPDIR=${OTHER} mktemp -d)"
 }
+
+# A change of mode, owner or flags, and an editor that keeps what it rewrites, are writes of the file.
+@test "unplaced writes: a change of mode or a rewrite in place is refused where a write of that file is" {
+    printf 'a\n' > "${OTHER}/f"
+    refused_each \
+        "chmod 644 ${OTHER}/f" \
+        "chown me ${OTHER}/f" \
+        "chgrp g ${OTHER}/f" \
+        "chflags hidden ${OTHER}/f" \
+        "chmod -R 700 ${OTHER}" \
+        'chmod 644 "$X/f"' \
+        "ruby -i -pe 1 ${OTHER}/f" \
+        'ruby -i -pe 1 "$X/f"' \
+        "ruby -pi.bak -e 1 ${OTHER}/f" \
+        "perl -pi -e 1 ${OTHER}/f" \
+        'perl -0pi -e 1 "$X/f"' \
+        "sed -Ei '' s/a/b/ ${OTHER}/f" \
+        "sed -ni p ${OTHER}/f" \
+        "ex -sc wq ${OTHER}/f" \
+        'ex -sc wq "$X/f"'
+}
+
+@test "unplaced writes: a change of mode of the session's own files, and an editor that only reads, pass" {
+    printf 'a\n' > "${OTHER}/f"
+    pass_each \
+        'chmod 644 memo.md' \
+        'chmod -R 700 sub' \
+        'chmod +x w.py && ./w.py sub/f' \
+        'd=$(mktemp -d); chmod 700 "$d"' \
+        'chmod 644 /tmp/f' \
+        "ex -sc '/^a/d' -c x memo.md"
+    # what only reads another area's file leaves its mark on the session, so these come after the writes
+    pass_each \
+        "ruby -ne 'puts \$_' ${OTHER}/f" \
+        "ruby -rdigest -e 1 ${OTHER}/f" \
+        "perl -MList::Util -e 1 ${OTHER}/f" \
+        "sed -nE s/a/b/p ${OTHER}/f" \
+        "ex -sc '%p|q!' ${OTHER}/f" \
+        "ex -s +%p +q ${OTHER}/f"
+}
