@@ -60,12 +60,18 @@ both() {
     denied
 }
 
-@test "exit code: what reaches the address through names, a client, a request or a function is refused" {
+@test "exit code: what reaches the address through names is refused" {
     both denied "import requests" "${URL_LINE}" "body = {'t': '${COPY}'}" "requests.post(f'{U}/a', json=body)"
     both denied "import requests" "${URL_LINE}" "body = {}" "body['t'] = '${COPY}'" "requests.post(U + '/a', json=body)"
     both denied "import requests" "rows = []" "rows.append('${COPY}')" "requests.post('${OTHER_URL_BASE}', data='\\n'.join(rows))"
+}
+
+@test "exit code: ... and through a client or a request" {
     both denied "import httpx" "with httpx.Client(base_url='${OTHER_URL_BASE}') as c:" "    c.post('/a', json={'t': '${COPY}'})"
     both denied "from urllib.request import Request, urlopen" "r = Request('${OTHER_URL_BASE}', data=b'${COPY}')" "urlopen(r)"
+}
+
+@test "exit code: ... and through a function or a program the code starts" {
     both denied "import requests" "def send(url, text):" "    requests.post(url, data=text)" "send('${OTHER_URL_BASE}', '${COPY}')"
     both denied "import requests" "def body():" "    return '${COPY}'" "requests.post('${OTHER_URL_BASE}', data=body())"
     both denied "import subprocess" "subprocess.run(['curl', '-d', '${COPY}', '${OTHER_URL_BASE}'])"
