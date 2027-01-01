@@ -221,6 +221,8 @@ _PATH_PARTS = ("parent", "parents")
 _KEEPS_PATHS = frozenset({"sorted", "list", "tuple", "set", "reversed", "iter", "next", "min", "max"})
 #: Methods that take their arguments into the receiver: the receiver holds what they name.
 GROWS = frozenset({"append", "extend", "add", "insert", "update", "setdefault", "appendleft"})
+#: Methods that take an item out of a set or a list, which a path's and a connection's use to remove a file.
+TAKES_OUT = frozenset({"remove", "discard"})
 #: The decorators of a method that change only how it is called.
 _PLAIN_METHOD_DECORATORS = frozenset({"property", "staticmethod", "classmethod"})
 #: The methods that ask a string how it begins or ends.
@@ -1655,6 +1657,8 @@ class _Reader:
             # A logger writes where its handlers were set up to, not where it is handed a word.
             if isinstance(receiver, ast.Name) and receiver.id in self._loggers and method in _LOGGER_METHODS:
                 return []
+            if method in TAKES_OUT and self._is_own_container(receiver):
+                return []
             # A string's replace takes the old and the new text, a date's the parts of the date; a path's takes
             # where it goes.
             if method in _receiver_writes() and not (method == "replace"
@@ -1697,6 +1701,29 @@ class _Reader:
         if not writes:
             args = self._but_file_text(call, args)
         return [*args, *table_calls.unpacked_into(name, call, self._spelled_folder)]
+
+    def _is_own_container(self, node: ast.expr) -> bool:
+        """Whether `node` is a name the code gives only sets and lists it makes (`set(…)`, `{…}`, `[…]`, `list(…)`), so
+        that what is taken out of it is an item and no file."""
+        if not isinstance(node, ast.Name) or self._reaches_names or self._takes_all_names \
+                or "builtins" in self._modules.values() or "__builtins__" in self._reads:
+            return False
+        made = 0
+        for target, value in self._assigned.get(node.id, ()):
+            above = self._parents[id(target)]
+            if isinstance(above, ast.AugAssign) and above.target is target:
+                made += 1       # `-=`, `|=`: the same container
+            elif isinstance(above, (ast.Assign, ast.AnnAssign)):
+                if not self._makes_a_container(value):
+                    return False
+                made += 1
+        return made > 0 and made == self._counts.get(node.id)
+
+    def _makes_a_container(self, node: ast.AST) -> bool:
+        if isinstance(node, (ast.Set, ast.List, ast.SetComp, ast.ListComp)):
+            return True
+        return isinstance(node, ast.Call) and isinstance(node.func, ast.Name) and node.func.id in ("set", "list") \
+            and node.func.id not in self._counts
 
     def _but_file_text(self, call: ast.Call, args: list[ast.expr]) -> list[ast.expr]:
         """`args` of `call`, one this module does not know, without those that are what a file holds (FileText): such a

@@ -796,6 +796,36 @@ EOF"
     done
 }
 
+@test "script files: an item taken out of a set or a list the code made is no file removed" {
+    local body made part='part = json.loads(path.read_text())'
+    for made in 'want = set(sys.argv[1:])' "want = {'a'}" "want = ['a']" 'want = list(sys.argv[1:])' \
+                'want = {a for a in sys.argv}'; do
+        for body in "want.discard(part['id'])" "want.remove(part['id'])" "want -= {part['id']}"; do
+            in_a_record_folder "${made}
+for path in Path('.').glob('*.jsonl'):
+    ${part}
+    ${body}"
+            passed || { echo "refused: ${made}; ${body}: ${output}"; return 1; }
+        done
+    done
+    for body in 'path.unlink()' "path.write_text('')" 'take.fs.remove(path)' 'want.add(path); take(want)' \
+                'want = take.fs; want.remove(path)' 'take.fs.discard(path)'; do
+        in_a_record_folder "want = set(sys.argv[1:])
+for path in Path('.').glob('*.jsonl'):
+    ${body}"
+        denied || { echo "not refused: ${body}"; return 1; }
+    done
+    for body in $'def drop(want):\n    want.remove(path)\ndrop(take.fs)' $'for want in [take.fs]:\n    want.remove(path)' \
+                "globals()['want'] = take.fs; want.remove(path)" 'set = take.Fs; want = set(); want.remove(path)' \
+                'import builtins; builtins.set = take.Fs; want = set(); want.remove(path)'; do
+        in_a_record_folder "want = []
+for path in Path('.').glob('*.jsonl'):
+    pass
+${body}"
+        denied || { echo "not refused: ${body}"; return 1; }
+    done
+}
+
 @test "script files: a folder of transcripts handed to a script that takes it away or fills it is refused" {
     keep_files
     local records="${H}/.claude/projects"
