@@ -13,7 +13,8 @@ from code_writes.python_tables import (
     WRAPPING_DECORATORS, _NAME_REACHERS, _PLAIN_METHOD_DECORATORS, _VALUE_BUILTINS, _local_writes, _opens,
     _receiver_writes)
 from code_writes.python_tree import (
-    _data_attribute, _given_in, _is_new, _part_of_module_value, _plain_targets, _pure, _self_name)
+    _data_attribute, _given_in, _is_new, _joins_text, _member_names, _part_of_module_value, _plain_targets, _pure,
+    _self_name)
 
 
 class _ReadCalls:
@@ -24,8 +25,7 @@ class _ReadCalls:
         name = self._dotted(call.func)
         if name is None and isinstance(call.func, ast.Attribute):
             method = call.func.attr
-            return (method in _receiver_writes() or method == "open" or method in PURE_METHODS
-                    or method in GROWS or method.startswith("is_"))
+            return method in _receiver_writes() or method == "open" or self._pure_method(method)
         return self._defined_call(call) or (name is not None and (
             name in _opens() or name in _local_writes() or name in self._functions or _pure(name)))
 
@@ -59,8 +59,7 @@ class _ReadCalls:
                 name = self._dotted(node)
                 if name is None:
                     if node.attr in _receiver_writes() or node.attr == "open" or self._transfers_path(node) or not (
-                            node.attr in PURE_METHODS or node.attr in GROWS or node.attr.startswith("is_")
-                            or node.attr in data or _data_attribute(node.attr) or self._is_entry_field(node)
+                            self._pure_method(node.attr) or node.attr in data or _data_attribute(node.attr) or self._is_entry_field(node)
                             or self._used_up(node)):
                         return node
                     continue
@@ -104,7 +103,8 @@ class _ReadCalls:
 
     def _used_up(self, node: ast.AST) -> bool:
         """Whether the value of `node` goes no further than where it stands: it is compared, written into an f-string,
-        used as a subscript or handed by position to a builtin that only makes text or a number of it. What is taken out
+        used as a subscript or handed by position to a builtin that only makes text or a number of it, or joined into a
+        text written out (`", ".join(…)`), alone or as the element of a comprehension. What is taken out
         of it (by a subscript, a loop's name, an attribute or a method call on it) is followed to where that goes, and
         has to end the same way: handed to a call, given a name, returned or put into a list, it may be a method that is
         called later. The loop names a value of the answer yes was followed through are kept (_used_up_names), as
@@ -117,9 +117,12 @@ class _ReadCalls:
                 above = self._parents[id(part)]
                 if isinstance(above, (ast.Compare, ast.FormattedValue, ast.Expr)) \
                         or isinstance(above, ast.Subscript) and part is above.slice \
-                        or isinstance(above, ast.Call) and part in above.args and self._makes_a_value(above.func):
+                        or isinstance(above, ast.Call) and part in above.args \
+                        and (self._makes_a_value(above.func) or _joins_text(above.func)):
                     break
-                if isinstance(above, ast.Subscript):
+                if isinstance(above, ast.Subscript) \
+                        or isinstance(above, (ast.GeneratorExp, ast.ListComp)) and part is above.elt \
+                        and isinstance(joined := self._parents[id(above)], ast.Call) and _joins_text(joined.func):
                     part = above
                 elif isinstance(above, ast.Attribute):
                     call = self._parents[id(above)]
@@ -205,7 +208,29 @@ class _ReadCalls:
         """The classes the code defines, once and with no parent, whose making and methods write nothing: every call in
         a method is one that only reads, a method keeps what it is handed nowhere but in its own value
         (_keeps_to_itself), the body holds nothing but methods and written-out values, and no function or lambda of
-        the code that writes is handed on, which a method could be given to call."""
+        the code that writes is handed on, which a method could be given to call. A method may call one of the same
+        name as another class's, so they are judged again until no name of a class that does more is added."""
+        self._judging_classes = True
+        while True:
+            reading = self._classes_that_read()
+            writing = frozenset(name for cls in walked_of(self._tree, ast.ClassDef) if cls.name not in reading
+                                for name in _member_names(cls))
+            if writing <= self._writing_members:
+                self._judging_classes = False
+                return reading
+            self._writing_members |= writing
+
+    def _pure_method(self, method: str) -> bool:
+        """Whether a method writes no file by its name: one of PURE_METHODS or GROWS, or `is_…`, unless a class of the
+        code that does more than read gives a member that name, and then the name says nothing of what runs."""
+        if not (method in PURE_METHODS or method in GROWS or method.startswith("is_")):
+            return False
+        if self._classes and not self._judging_classes:
+            self._reading_classes   # noqa: B018 -- settles _writing_members
+        return method not in self._writing_members
+
+    def _classes_that_read(self) -> frozenset[str]:
+        """_reading_classes, by what _writing_members holds so far."""
         if not self._classes or self._hands_on_a_writer():
             return frozenset()
         return frozenset(name for name, cls in self._classes.items()
@@ -303,9 +328,10 @@ class _ReadCalls:
 
     def _runs_reading_function(self, call: ast.Call) -> bool:
         """Whether `call` is APPLIERS handed a function of the code and data to run it on (_is_data), where the
-        function, the only one of its name, is one `return` of calls that only read, keep nothing and are handed no
-        function. What it is run on is only read, and what is made of the result is traced to it as before. Run on
-        anything but what an archive lists, its body also names nothing of the code that it could call
+        function, the only one of its name, is a `return`, after assignments to names of its own at the most, of calls
+        that only read, keep nothing and are handed no function. A name it gives goes no further than where it is read
+        (_goes_no_further). What it is run on is only read, and what is made of the result is traced to it as before. Run
+        on anything but what an archive lists, its body also names nothing of the code that it could call
         (_names_what_it_could_call)."""
         if self._dotted(call.func) not in APPLIERS or len(call.args) != 2 or call.keywords:
             return False
@@ -320,11 +346,33 @@ class _ReadCalls:
         body = function.body
         if ast.get_docstring(function) is not None:
             body = body[1:]
-        return len(body) == 1 and isinstance(body[0], ast.Return) and not any(
+        if not body or not isinstance(body[-1], ast.Return) or not all(
+                isinstance(line, ast.Assign) and all(isinstance(to, ast.Name) for to in line.targets)
+                for line in body[:-1]):
+            return False
+        nodes = [node for line in body for node in ast.walk(line)]
+        own = {to.id for line in body[:-1] for to in line.targets}
+        return not any(
             isinstance(node, (ast.NamedExpr, ast.Lambda)) or self._function(node) is not None
             or isinstance(node, ast.Call) and (
                 not self._only_reads(node) or isinstance(node.func, ast.Attribute) and node.func.attr in GROWS)
-            for node in ast.walk(body[0]))
+            or isinstance(node, ast.Name) and isinstance(node.ctx, ast.Load) and node.id in own
+            and not self._goes_no_further(node)
+            for node in nodes)
+
+    def _goes_no_further(self, read: ast.Name) -> bool:
+        """Whether what `read` names is used where it stands: a method is called on it, a builtin makes a text or a
+        number of it, it is returned, compared, cut by a subscript or written into an f-string. Handed to anything else,
+        it may be a method that is called later."""
+        above = self._parents[id(read)]
+        if isinstance(above, ast.Attribute):
+            call = self._parents[id(above)]
+            return isinstance(call, ast.Call) and call.func is above
+        if isinstance(above, ast.Call):
+            return read in above.args and self._makes_a_value(above.func)
+        if isinstance(above, ast.Subscript):
+            return above.value is read
+        return isinstance(above, (ast.Return, ast.Compare, ast.FormattedValue))
 
     def _names_what_it_could_call(self, function: ast.FunctionDef | ast.AsyncFunctionDef) -> bool:
         """Whether `function` may hand a call a value made elsewhere that the call runs (`sorted(paths, key=k)`, where
@@ -351,8 +399,9 @@ class _ReadCalls:
         if isinstance(node, (ast.List, ast.Tuple, ast.Set)):
             return all(self._is_data(each, met) for each in node.elts)
         if isinstance(node, ast.Name):
-            return node.id in self._given_once and node.id not in met and self._used_once(node.id) \
+            return node.id in self._given_once and node.id not in met \
                 and not self._reaches_names and not self._takes_all_names \
+                and (self._used_once(node.id) or self._only_grown_with_data(node, met | {node.id})) \
                 and self._is_data(self._given_once[node.id], met | {node.id})
         if not isinstance(node, ast.Call):
             return False
@@ -370,6 +419,22 @@ class _ReadCalls:
         return not self._classes and (name in DATA_LISTING_CALLS
                                       or isinstance(node.func, ast.Attribute) and name is None
                                       and node.func.attr in DATA_LISTING_METHODS)
+
+    def _only_grown_with_data(self, handed: ast.Name, met: frozenset[str]) -> bool:
+        """Whether the list or set the name `handed` is given is otherwise only read to have data put into it
+        (`found.append(path)`, a statement of its own), so it holds nothing that may be called where it is handed."""
+        if not isinstance(self._given_once[handed.id], (ast.List, ast.Set)):
+            return False
+        for read in self._reads.get(handed.id, ()):
+            if read is handed:
+                continue
+            method = self._parents[id(read)]
+            call = self._parents[id(method)] if isinstance(method, ast.Attribute) else None
+            if not (isinstance(call, ast.Call) and call.func is method and method.attr in ("append", "add", "extend")
+                    and isinstance(self._parents[id(call)], ast.Expr) and not call.keywords
+                    and all(self._is_data(each, met) for each in call.args)):
+                return False
+        return True
 
     def _lambda(self, node: ast.AST) -> ast.Lambda | None:
         """The lambda `node` is, or the one a name stands for that is bound once and given only that."""
@@ -394,7 +459,7 @@ class _ReadCalls:
                 return False
             if (call.args or call.keywords) and self._transfers_path(call.func):
                 return False
-            return method in PURE_METHODS or method in GROWS or method.startswith("is_")
+            return self._pure_method(method)
         if name in _opens():
             return not table_calls.opens_to_write(name, call)
         return name not in self._functions and _pure(name)

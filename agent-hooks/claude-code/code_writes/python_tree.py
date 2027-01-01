@@ -14,6 +14,7 @@ import types
 import typing
 import warnings
 
+from calls import run_values
 from collections.abc import Iterator
 from escaped_dollars import as_split
 from code_writes.python_tables import (
@@ -68,6 +69,12 @@ def _outside_standard_library(module: str) -> bool:
     """Whether a module's name is none of the standard library's: a file beside the code or a package."""
     return module.split(".")[0] not in sys.stdlib_module_names
 
+def _joins_text(function: ast.expr) -> bool:
+    """Whether `function` is the `join` of a text written out, which makes a text of what it is handed and calls none
+    of it."""
+    return (isinstance(function, ast.Attribute) and function.attr == "join"
+            and isinstance(function.value, ast.Constant) and isinstance(function.value.value, str))
+
 @functools.lru_cache(maxsize=None)
 def _canonical(name: str) -> str:
     """The dotted name as the modules it passes through name themselves: each step that lands on a
@@ -114,6 +121,11 @@ def _plain_text(node: ast.AST) -> bool:
         return isinstance(node.value, str)
     return isinstance(node, ast.JoinedStr) \
         and not any(isinstance(inner, (ast.Call, ast.NamedExpr)) for inner in ast.walk(node))
+
+def _member_names(cls: ast.ClassDef) -> Iterator[str]:
+    """The names `cls` gives a method, or a value in its body."""
+    yield from (node.name for node in ast.walk(cls) if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)))
+    yield from (name for name, _ in run_values.class_gives(cls))
 
 def _pure(name: str) -> bool:
     """Whether the dotted name is a function or a method of a known value that writes no file."""

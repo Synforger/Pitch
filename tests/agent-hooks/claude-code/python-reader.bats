@@ -1170,3 +1170,61 @@ sorted(['../../.claude/projects/-w/abc.jsonl'], key=lambda p: os.remove(p))"
     bash_call "python3 put.py"
     denied; says "${TRANSCRIPT_REASON}"
 }
+
+# A method named to operator.methodcaller writes what it is run on, also where the name it was given is handed on.
+@test "python reader: a methodcaller of a writing method handed to a call that runs it writes what the call is handed" {
+    each_call denied \
+        $'import operator\nk = operator.methodcaller("touch")\ndef run(p): sorted([p], key=k)\nrun(Path("M/s1.json"))' \
+        $'import operator\ndef run(p): list(map(operator.methodcaller("unlink"), [p]))\nrun(Path("M/s1.json"))' \
+        $'from operator import methodcaller\nk = methodcaller("write_text", "x")\ndef run(p): max([p], key=k)\nrun(Path("M/s1.json"))' \
+        $'import operator\nk = operator.methodcaller("open", "w")\ndef run(p): sorted([p], key=k)\nrun(Path("M/s1.json"))' \
+        $'import operator\nk = operator.methodcaller("open", mode="w")\ndef run(p): sorted([p], key=k)\nrun(Path("M/s1.json"))' \
+        $'import operator\ndef run(p, how): sorted([p], key=operator.methodcaller("open", **how))\nrun(Path("M/s1.json"), {"mode": "w"})'
+    each_call passed \
+        $'import operator\nk = operator.methodcaller("open", mode="r", encoding="utf-8")\ndef run(p): sorted([p], key=k)\nrun(Path("M/s1.json"))' \
+        $'import operator\nk = operator.methodcaller("stat")\ndef run(p): sorted([p], key=k)\nrun(Path("M/s1.json"))' \
+        $'import operator\nk = operator.methodcaller("replace", "a", "b")\nsorted(["M/s1.json"], key=k)' \
+        $'import operator\nk = operator.methodcaller("open", "r")\ndef run(p): sorted([p], key=k)\nrun(Path("M/s1.json"))'
+}
+
+@test "python reader: XML read from a file, and a function of several lines that only reads, mapped over paths, write nothing" {
+    each_call passed \
+        'import xml.etree.ElementTree as ET; print(ET.parse("M/s1.json").getroot().tag)' \
+        $'import xml.etree.ElementTree as ET\nW = "{w}"\nroot = ET.parse("M/s1.json").getroot()\nprint("".join(t.text for t in root.iter(W + "t")))' \
+        $'import zipfile, xml.etree.ElementTree as ET\nz = zipfile.ZipFile("M/s1.json")\nfor n in z.namelist():\n    print(ET.parse(z.open(n)).getroot().tag)' \
+        $'pass\ndef size(p):\n    text = p.read_text()\n    return len(text)\nprint(list(map(size, [Path("M/s1.json")])))' \
+        $'pass\ndef size(p):\n    words = p.read_text().split()\n    first = words[0]\n    return len(words), first.upper()\nprint(list(map(size, [Path("M/s1.json")])))' \
+        $'pass\ndef size(p):\n    text = p.read_text()\n    return len(text)\nfound = []\nfound.append(Path("M/s1.json"))\nprint(list(map(size, found)))'
+}
+
+@test "python reader: a function of several lines that may write, or a list that may hold what is called, is still read" {
+    each_call denied \
+        'import xml.etree.ElementTree as ET; ET.parse("M/s1.json", parser=object())' \
+        $'import xml.etree.ElementTree as ET\nheld = list(t.unlink for t in [Path("M/s1.json")])\nheld[0]()' \
+        $'import xml.etree.ElementTree as ET\ngo = [t.unlink for t in [Path("M/s1.json")]]\ngo[0]()' \
+        $'pass\ndef drop(p):\n    text = p.read_text()\n    p.unlink()\n    return text\nprint(list(map(drop, [Path("M/s1.json")])))' \
+        $'pass\ndef drop(p):\n    gone = p.unlink\n    return gone()\nprint(list(map(drop, [Path("M/s1.json")])))' \
+        $'pass\ndef drop(p):\n    gone = p.unlink\n    return sorted([1], key=gone)\nprint(list(map(drop, [Path("M/s1.json")])))' \
+        $'import operator\ndef drop(p):\n    gone = operator.methodcaller("unlink")\n    return sorted([p], key=gone)\nprint(list(map(drop, [Path("M/s1.json")])))' \
+        $'pass\ndef drop(p):\n    held = p\n    held.unlink()\n    return 1\nprint(list(map(drop, [Path("M/s1.json")])))' \
+        $'import os\ndef size(p):\n    text = p.read_text()\n    return len(text)\nfound = []\nfound.append(Path("M/s1.json"))\nfound.append(os.remove)\nprint(list(map(size, found)))' \
+        $'pass\ndef size(p):\n    text = p.read_text()\n    return len(text)\nfound = []\nfound.append(Path("M/s1.json"))\nfound[0] = print\nprint(list(map(size, found)))' \
+        $'pass\ndef size(p):\n    text = p.read_text()\n    return len(text)\nfound = []\nother = found\nfound.append(Path("M/s1.json"))\nprint(list(map(size, found)))'
+}
+
+# A method's name says nothing of a method a class of the code defines under it: its body may do anything.
+@test "python reader: a method a class of the code defines by a reading name is judged by its body, not by the name" {
+    local name
+    for name in get find read stat findtext iterfind; do
+        each_call denied \
+            "import os"$'\n'"class A:"$'\n'"    def ${name}(self, p): os.remove(p)"$'\n'"A().${name}(\"M/s1.json\")"
+    done
+    each_call denied \
+        $'import os\nclass A:\n    def get(self, p): os.remove(p)\nlist(map(A().get, ["M/s1.json"]))' \
+        $'import os\nclass A:\n    get = staticmethod(os.remove)\nA.get("M/s1.json")' \
+        $'import os\nclass A:\n    def get(self, p): os.remove(p)\nclass B:\n    def read(self, p): return A().get(p)\nB().read("M/s1.json")'
+    each_call passed \
+        $'pass\nclass A:\n    def __init__(self): self.rows = {}\n    def get(self, k): return self.rows.get(k)\nd = {}\nprint(d.get("M/s1.json"))' \
+        $'pass\nclass A:\n    def get(self, p): return len(p)\nprint(A().get("M/s1.json"))' \
+        $'d = {}\nprint(d.get("M/s1.json"))'
+}

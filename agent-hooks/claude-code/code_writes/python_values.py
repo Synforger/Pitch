@@ -477,7 +477,8 @@ class _Values:
                 return given(part)
             if isinstance(part, ast.Call):
                 name = self._dotted(part.func)
-                if name is None and isinstance(part.func, ast.Attribute) and part.func.attr in PURE_METHODS:
+                if name is None and isinstance(part.func, ast.Attribute) and part.func.attr in PURE_METHODS \
+                        and self._pure_method(part.func.attr):
                     if part.args and part.args[0] in self._tested_for:
                         return iter([part.func.value])
                     # what `with_suffix` is handed is the end of a name, never a file of its own
