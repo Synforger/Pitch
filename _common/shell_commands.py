@@ -205,6 +205,9 @@ WRITES = frozenset({">", ">>", ">|", "&>", "&>>", "<>"})
 # Characters that end a word outside quotes.
 WORD_END = frozenset(" \t\n;&|()<>")
 SPECIAL_PARAMETER = frozenset("@*#?$!-0123456789")
+# Runs of characters a word outside quotes, and a double-quoted string, take as they are: each is taken at once.
+PLAIN_IN_WORD = re.compile(r"""[^ \t\n;&|()<>\['"\\$`]+""")
+PLAIN_IN_DOUBLE = re.compile(r"""[^"\\$`]+""")
 # What opens a command line inside a word.
 INNER_OPENS = re.compile(r"\$\(|`|[<>]\(")
 # How deep a command line inside a command line is followed.
@@ -454,18 +457,57 @@ def _tokens(line: str, held: list[tuple[int, str]] | None = None,
     return list(tokens)
 
 
+#: From this length on a split keeps where it can be gone on from, and the last of those splits are looked at.
+RESUMABLE = 2000
+EARLIER_SPLITS = 8
+#: (line, where it can be gone on from, tokens, held, places) of the last long lines split. A place to go on from is
+#: (the position, how many tokens, held and places stood there, the `{` open there).
+_earlier: list[tuple[str, list[tuple[int, int, int, int, int]], list, list, list]] = []
+#: How far into the text of the split under way the looking for the closing of an arithmetic has read, one past its
+#: end where none was found. A line start before there is no place to go on from: what another text holds behind it
+#: may make another thing of what was opened.
+_looked = [0]
+
+
+def _read_before(line: str) -> tuple[list, list, list, list, int, int]:
+    """What an earlier split read of the longest head this line shares with it: (the places to go on from, tokens,
+    held, places, the position to go on from, the `{` open there). A head ends where a line does, past all that was read
+    ahead of it, so what was read of it does not hang on what follows."""
+    best = None
+    for before, resumable, tokens, held, places in _earlier:
+        low, high = 0, len(resumable)
+        while low < high:     # a head that is shared has every shorter one shared too
+            middle = (low + high) // 2
+            end = resumable[middle][0]
+            if line[:end] == before[:end]:
+                low = middle + 1
+            else:
+                high = middle
+        if low and (best is None or resumable[low - 1][0] > best[0][-1][0]):
+            best = resumable[:low], tokens, held, places
+    if best is None:
+        return [], [], [], [], 0, 0
+    resumable, tokens, held, places = best
+    at, read, inside, stood, braces = resumable[-1]
+    return resumable, tokens[:read], held[:inside], places[:stood], at, braces
+
+
 @functools.lru_cache(maxsize=None)
 def _split(line: str) -> tuple[tuple[tuple, ...], tuple[tuple[int, str], ...], tuple[tuple[int, int], ...]]:
     """What _tokens gives of a line: its tokens, the command lines inside and where each token stands. A line is
-    split once, however many readers ask: none of them changes a token."""
-    tokens: list[tuple] = []
-    held: list[tuple[int, str]] = []
-    places: list[tuple[int, int]] = []
+    split once, however many readers ask: none of them changes a token. A long line that begins as one split before
+    is read on from the last line start they share (_read_before): the readers ask for the same script again with
+    one command of it changed."""
+    size = len(line)
+    resumable, tokens, held, places, at, braces = _read_before(line) if size >= RESUMABLE else ([], [], [], [], 0, 0)
+    if size >= RESUMABLE:
+        _earlier.insert(0, (line, resumable, tokens, held, places))     # kept also where the rest cannot be read
+        del _earlier[EARLIER_SPLITS:]
+    _looked[0] = 0
     inner: list[str] = []
     pending: list[tuple[bool, str, bool, list]] = []   # (tabs stripped, delimiter, quoted, body)
-    at, size = 0, len(line)
     word_end = -1
-    head, target, braces = True, False, 0   # a command begins here; a redirection's word comes; the `{` open
+    head, target = True, False   # a command begins here; a redirection's word comes
     reckoned = 0      # where the arithmetic being read ends: a `<<` in it is a shift, a `#` no comment
     opened: int | None = None     # where the simple command being read starts
     fed: int | None = None        # where the command starts that opened the first heredoc still waiting for its body
@@ -508,7 +550,7 @@ def _split(line: str) -> tuple[tuple[tuple, ...], tuple[tuple[int, str], ...], t
             at = end + 1
             head = head and target          # a redirection's word leaves the head where it was
             target = False
-        elif (op := next((r for r in REDIRECTS if line.startswith(r, at)), None)) and \
+        elif char in "<>&" and (op := next((r for r in REDIRECTS if line.startswith(r, at)), None)) and \
                 (char != "&" or op.startswith("&>")):
             if tokens and tokens[-1][0] == "word" and word_end == at and tokens[-1][1].isdigit():
                 tokens.pop()   # the fd of `2>`
@@ -526,7 +568,7 @@ def _split(line: str) -> tuple[tuple[tuple, ...], tuple[tuple[int, str], ...], t
             else:
                 tokens.append(("redirect", op))
                 target = True
-        elif op := next((c for c in CONTROLS if line.startswith(c, at)), None):
+        elif char in ";&|()" and (op := next((c for c in CONTROLS if line.startswith(c, at)), None)):
             if op == "(" and at >= reckoned:
                 reckoned = arithmetic_end(line, at) or reckoned
             tokens.append(("control", op))
@@ -559,6 +601,10 @@ def _split(line: str) -> tuple[tuple[tuple, ...], tuple[tuple[int, str], ...], t
             inner.clear()
             word_end = at
         places += [(begun, at)] * (len(tokens) - len(places))
+        # a line start all of whose head is read: past every look ahead, and short of the end of the text, where a
+        # heredoc's body that is not closed ends
+        if char == "\n" and _looked[0] <= at < size:
+            resumable.append((at, len(tokens), len(held), len(places), braces))
     return tuple(tokens), tuple(sorted(held, key=lambda each: each[0])), tuple(places)
 
 
@@ -634,7 +680,12 @@ def _word(line: str, at: int, inner: list[str], spots: list[tuple[int, int]] | N
             runtime = True
             if spots is not None:
                 spots.append((start, at))
-        else:
+        elif run := PLAIN_IN_WORD.match(line, at):
+            text.append(part := run.group())
+            bare.append(part)
+            at = run.end()
+            continue
+        else:       # a `[` that opens no arithmetic
             text.append(char)
             bare.append(char)
             at += 1
@@ -678,8 +729,9 @@ def _double(line: str, at: int, inner: list[str], spots: list[tuple[int, int]] |
             if spots is not None:
                 spots.append((start, at))
         else:
-            text.append(char)
-            at += 1
+            run = PLAIN_IN_DOUBLE.match(line, at)
+            text.append(run.group())
+            at = run.end()
     raise ValueError("No closing quotation")
 
 
@@ -772,7 +824,9 @@ def arithmetic_end(line: str, at: int) -> int | None:
         try:
             end = _closing(line, start, code=False)
         except ValueError:
+            _looked[0] = max(_looked[0], len(line) + 1)     # `line` may be a part of the text being split
             return None
+        _looked[0] = max(_looked[0], end + 2)
         return end + 2 if line[end + 1:end + 2] == ")" else None
     if line.startswith("$[", at):
         return _closing(line, at + 2, opening="[", closing="]") + 1
