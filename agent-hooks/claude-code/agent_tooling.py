@@ -4,10 +4,12 @@ walk its Python code makes of that folder (left_out) nor the relative names its 
 (named_stretches) are counted as reads.
 
 Such a script is a file under `<agents folder>/<agent>/.tooling/`, in the agent's own git
-repository, and the code is what the repository's HEAD holds for it. A file changed since, one the
-repository does not hold, code that is more than the file (a command that writes to it before running
-it) and a run that gives the script a variable that changes what it does (`BASH_ENV=… bash test.sh`, given_variables)
-are none.
+repository, or under `src/.tooling/` of the template those tools are handed out from
+(the clone at `tools/agent-template` beside the agents' folder), and the code is what the
+repository's HEAD holds for it. A file changed since, one the repository does not hold, code that is
+more than the file (a command that writes to it before running it) and a run that gives the script a
+variable that changes what it does (`BASH_ENV=… bash test.sh`, given_variables) are none. Nor is one in
+a worktree of the template: what the clone's HEAD holds was reviewed, a commit there was not.
 """
 
 from __future__ import annotations
@@ -20,6 +22,9 @@ import given_variables
 
 #: The folder of an agent's own tools, under the agent's folder.
 TOOLS = ".tooling"
+#: The repository of the agents' template, beside the agents' folder, and where the tools it hands them lie in it.
+TEMPLATE = "agent-template"
+TEMPLATE_TOOLS = ("src", TOOLS)
 #: How long git is waited for: reading one blob of a local repository.
 GIT_SECONDS = 5
 
@@ -39,11 +44,28 @@ def repository_of(file: Path, agents: Path | None) -> Path | None:
     return held / parts[0]
 
 
+def template_of(file: Path, agents: Path | None) -> Path | None:
+    """The template's clone, where a file is one of the tools it hands the agents, or None for any other file."""
+    if agents is None:
+        return None
+    clone = agents.resolve().parent / "tools" / TEMPLATE
+    try:
+        inside = file.resolve().is_relative_to(clone.joinpath(*TEMPLATE_TOOLS))
+    except OSError:
+        return None
+    return clone if inside and (clone / ".git").exists() else None
+
+
 def is_committed_script(file: Path, code: str, agents: Path | None) -> bool:
-    """Whether `code`, read from `file`, is a script of an agent's tools as its HEAD holds it (see the module's
-    docstring), run by the command line being judged with no variable given to it. `agents` is the folder of the
-    agents' folders, None when there is none. What cannot be told is none."""
-    return _held_at_head(file, code, agents) and runs_plainly()
+    """Whether `code`, read from `file`, is a script of an agent's tools, or of the template's, as the HEAD of its
+    repository holds it (see the module's docstring), run by the command line being judged with no variable given to
+    it. `agents` is the folder of the agents' folders, None when there is none. What cannot be told is none."""
+    return _held_at_head(file, code, repository_of(file, agents) or template_of(file, agents)) and runs_plainly()
+
+
+def is_committed_by_agent(file: Path, code: str, agents: Path | None) -> bool:
+    """is_committed_script for a script of an agent's own tools alone: what only the agent's own copy may do."""
+    return _held_at_head(file, code, repository_of(file, agents)) and runs_plainly()
 
 
 def runs_plainly() -> bool:
@@ -55,9 +77,8 @@ def runs_plainly() -> bool:
 
 
 @functools.lru_cache(maxsize=None)
-def _held_at_head(file: Path, code: str, agents: Path | None) -> bool:
-    """Whether `code`, read from `file`, is what the HEAD of the agent's repository holds for it."""
-    repository = repository_of(file, agents)
+def _held_at_head(file: Path, code: str, repository: Path | None) -> bool:
+    """Whether `code`, read from `file`, is what the HEAD of `repository` holds for it."""
     if repository is None:
         return False
     import subprocess   # loaded where it is used: most calls ask git nothing

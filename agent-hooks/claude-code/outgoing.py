@@ -118,6 +118,7 @@ import code_writes  # noqa: E402
 import destination_words  # noqa: E402
 import gated_words  # noqa: E402
 import handed_to_addresses  # noqa: E402
+import makefile_recipes  # noqa: E402
 import path_checks  # noqa: E402
 import placed_copies  # noqa: E402
 import replaced_files  # noqa: E402
@@ -2244,17 +2245,23 @@ def local_commands(tool: str, args: list[str]) -> list[str]:
     return [m.group(1) for o, v in options if o == "-o" and v and (m := LOCAL_COMMAND.match(v))]
 
 
-def fed_files(commands: list[Command], at: int, here: str) -> list[str]:
-    """fed_code.fed_files of the command `at`. The members of a group stand flat here, so what a pipe feeds is read
-    from every command before it."""
+def fed_files(commands: list[Command], at: int, here: str) -> tuple[list[str], list[str]]:
+    """fed_code.fed_files of the command `at`: the files its input is, and those that what writes into it names
+    beside them. The second are read next to the input and never in its place: `T=$(cat f); echo "… $T" | bash` names
+    `f` and runs what the echo writes. The members of a group stand flat here, so what a pipe feeds is read from every
+    command before it."""
     words, stdin = commands[at]
     piped = stdin == ("unknown", "a pipe")
     feeding = line_words = None
     if piped and fed_code.takes_code_from_input(words, False) and not fed_code.parses_only(words):
         feeding = [str(word) for one in commands[:at] for word in [*one[0], *input_files(one[1])]]
         line_words = [str(word) for one in commands for word in one[0]]
-    return fed_code.fed_files(input_files(stdin), commands[at - 1][0] if piped and at else None,
-                              feeding, line_words or (), here)
+    previous = commands[at - 1][0] if piped and at else None
+    own = fed_code.fed_files(input_files(stdin), previous, None, (), here)
+    if feeding is None:
+        return own, []
+    named = fed_code.fed_files(input_files(stdin), previous, feeding, line_words or (), here)
+    return own, [name for name in named if name not in own]
 
 
 def input_files(stdin: Input | None) -> list[str]:
@@ -2304,22 +2311,24 @@ def code_sends(command: str, cwd: str | CommandFolder, send_scan: Path, depth: i
         run_files: list[Path] = []
         fed_by_line = False
         if depth < NESTED:
-            fed = tuple(dict.fromkeys(name for here in folder.paths for name in fed_files(commands, index, here)))
-            readings = [calls.read(calls.Call(tuple(words), here, fed)) for here in folder.paths]
+            found = [fed_files(commands, index, here) for here in folder.paths]
+            own, beside = (tuple(dict.fromkeys(name for each in found for name in each[at])) for at in (0, 1))
+            readings = [calls.read(calls.Call(tuple(words), here, own)) for here in folder.paths]
+            read_beside = [calls.read(calls.Call(tuple(words), here, beside)) for here in folder.paths] if beside else []
             # what a substitution hands as the code of `-c` or `eval` is a command line that runs it
             forms = [("bash", line) for line in fed_code.files_handed(program_of(list(words))[0], [])]
-            for reading in readings:
+            for reading in [*readings, *read_beside]:
                 forms += [form for source in (*reading.every_form, *reading.imported, *reading.startup)
                           for form in ((source.program, source.text), *handed_forms(source)) if form not in forms]
             on_disk = [reading.on_disk for reading in readings]
-            run_files = [reading.file for reading in readings if reading.file is not None]
+            run_files = [reading.file for reading in [*readings, *read_beside] if reading.file is not None]
             fed_by_line = any(reading.file is None and reading.sources for reading in readings)
             # The words are read as they are typed unless the disk holds the file they run in every folder.
             if None in on_disk:
                 forms.append(None)
             # After a `cd` to a folder only known as it runs, a file run by a relative name is read in the
             # folders known; where none of them holds it, nothing of it is read, and that is refused.
-            if folder.is_unknown and all(reading is None for reading in on_disk) and runs_relative_file(words, list(fed)):
+            if folder.is_unknown and all(reading is None for reading in on_disk) and runs_relative_file(words, [*own, *beside]):
                 heard.append(Send(UNREAD, "", [], FOLDER_UNKNOWN, remedy=FOLDER_REMEDY))
             # The code of a file found is read where it is: a `cd` in it that is only known as it runs may go
             # to the folder of the file, or above it up to the root of its repository.
@@ -2333,15 +2342,29 @@ def code_sends(command: str, cwd: str | CommandFolder, send_scan: Path, depth: i
                      for form in forms]
             words = behind_the_gate(words)      # a `-c` string is read from the words, not from a source
         handed = input_handed_on(commands[index], start, folder, typed=depth == 0 and not from_code)
+        # the words each file of code is handed, which its `sys.argv[1:]` holds
+        argv = {source.text: source.arguments for reading in readings
+                for source in (*reading.every_form, *reading.imported, *reading.startup)} if depth < NESTED else {}
         for script in forms:
             # A send two readings of one file both find is one send.
             with replaced_files.script(scripts) if script is not None else contextlib.nullcontext():
                 heard += [send for send in _code_form_sends(words, stdin, script, bodies, read_in, send_scan, depth,
-                                                            command, source, from_code, handed)
+                                                            command, source, from_code, handed,
+                                                            argv.get(script[1], ()) if script else ())
                           if send not in heard]
+        if os.path.basename(words[0]) in makefile_recipes.programs() and depth < NESTED:
+            for here in folder.paths:
+                for _, recipe in makefile_recipes.recipes_of(list(words), here, command, reached_only=True):
+                    if COPIES.search(recipe):
+                        heard += [send for send in sends("Bash", {"command": recipe}, read_in, send_scan,
+                                                         depth=depth + 1, from_code=from_code) if send not in heard]
         out += as_it_runs(commands[index], heard, run_files, fed_by_line=fed_by_line,
                           typed=depth == 0 and not from_code, behind=behind)
     return out
+
+
+#: A line that copies files to another host: what code or a recipe runs is read as typed where it holds one.
+COPIES = re.compile(r"(?<![\w-])(?:scp|sftp|rsync)(?![\w-])")
 
 
 def behind_the_gate(words: list[str]) -> list[str]:
@@ -2473,7 +2496,8 @@ def opened_by(code: str, python: bool, script: str | None, command: str, folder:
 def _code_form_sends(words: list[str], stdin, script: tuple[str, str] | None, bodies: list[str],
                      folder: CommandFolder, send_scan: Path, depth: int, command: str = "",
                      source: str | None = None, from_code: bool = False,
-                     handed_on: Input | None = None) -> list[Send]:
+                     handed_on: Input | None = None,
+                     argv: tuple[str, ...] = ()) -> list[Send]:
     """The sends of one command of code_sends read one way: as the file of code `script` (the program,
     its text) read in the folder the command stands in, or, with no script, as its words are typed."""
     tool = os.path.basename(words[0])
@@ -2511,6 +2535,14 @@ def _code_form_sends(words: list[str], stdin, script: tuple[str, str] | None, bo
     elif stdin and stdin[1] == "a heredoc":
         codes += bodies
     for code in codes:
+        if tool.startswith("python") and depth < NESTED:
+            # a copy the code starts names its files on the line it runs, whatever address the code holds
+            filled = code
+            if COPIES.search("\n".join((code, *argv))):
+                filled = code_writes.python.with_arguments(code, list(argv)) if argv else code
+            for line in code_writes.python.commands_run(filled) if COPIES.search(filled) else ():
+                if COPIES.search(line):
+                    out += sends("Bash", {"command": line}, folder, send_scan, depth=depth + 1, from_code=from_code)
         if from_code and not (tool.startswith("python") and handed_to_addresses.sends_a_body(code)):
             continue
         if tool.startswith("python"):
