@@ -490,6 +490,17 @@ PY"
     done
 }
 
+@test "area-guard: a file of code handed the path of a mark in its words does not write it, and one handed another does" {
+    local M="${AREA_GUARD_STATE}" c
+    printf 'import sys\nopen(sys.argv[1], "w").write("{}")\n' > "${H}/rw.py"
+    for c in "python3 rw.py ${M}/s1.json" "T=${M}/s1.json; python3 rw.py \"\$T\"" "echo ${M}/s1.json | xargs python3 rw.py"; do
+        bash_in "${H}" "${c}"
+        { denied && [[ "${output}" == *"marks"* ]]; } || { echo "passed: ${c}: ${output}"; return 1; }
+    done
+    bash_in "${H}" "python3 rw.py report.txt"
+    passed || { echo "refused: ${output}"; return 1; }
+}
+
 @test "area-guard: a file of code the line runs does not remove or write the marks" {
     local M="${AREA_GUARD_STATE}" c
     printf 'import os\nos.remove("%s/s1.json")\n' "${M}" > "${H}/removes.py"
