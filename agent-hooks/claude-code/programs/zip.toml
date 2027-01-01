@@ -14,6 +14,8 @@ options_with_value = [
 # `-O` / `--output-file` (`--out`) names the archive it writes, and the first operand is then the one it reads.
 [[writes]]
 output_options = ["-O", "--out", "--output-file"]
+# The long options that name something written or run: one given as the start of one of these is written out in full.
+long_options = ["--logfile-path", "--output-file", "--temp-path", "--unzip-command"]
 
 # The first operand is the archive, and every call writes it (adding, `-d` deleting, `-u` updating, `-g` growing,
 # `-m` moving files in, `-f` freshening), but those that only test or list it.
@@ -35,6 +37,8 @@ also_written = ["-b", "--logfile-path", "--temp-path", "-lf"]
 command_options = ["-TT", "--unzip-command"]
 # Options run together are read letter by letter, up to one that takes a value (`-rP word a.zip`): these are the
 # ones spelled with two characters, so that `-db` is not read as `-d` and `-b`.
+# The options whose values go on until a word `@` (`zip -x "*.o" "*.c" @ out.zip f`).
+closed_list_options = ["--exclude", "--include", "-i", "-x"]
 two_letter_options = [
   "-DF", "-FF", "-FI", "-FS", "-MM", "-RE", "-TT", "-UN", "-db", "-dc", "-dd", "-dg", "-ds", "-du", "-dv", "-fd",
   "-fz", "-h2", "-la", "-lf", "-li", "-ll", "-mm", "-nw", "-sU", "-sb", "-sc", "-sd", "-sf", "-so", "-sp", "-su",

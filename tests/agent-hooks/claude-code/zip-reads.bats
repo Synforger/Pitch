@@ -171,6 +171,14 @@ each_code() {
         "cd ${CASE} && zip -qO new.zip ${TOOL}/here.zip" "cd ${CASE} && zip ${TOOL}/here.zip -Onew.zip"
 }
 
+@test "zip reads: the archive zip writes is found past a shortened option, a list closed with @ and a value spelled as an option" {
+    each_command denied \
+        "cd ${CASE} && zip in.zip --outp ${TOOL}/new.zip" "cd ${CASE} && zip in.zip --ou=${TOOL}/new.zip" \
+        "cd ${CASE} && zip -r -x a b @ ${TOOL}/new.zip ." "cd ${CASE} && zip -P -sf ${TOOL}/new.zip memo.md"
+    each_command passed "cd ${CASE} && zip -r -x a b @ new.zip ." "cd ${CASE} && zip -P -sf new.zip memo.md" \
+        "cd ${CASE} && zip ${TOOL}/here.zip --outp new.zip" "zip -sf here.zip" "cd ${CASE} && zip -r new.zip . -x a b"
+}
+
 @test "zip reads: the log zip writes, the folder it builds in and the command it tests with are judged too" {
     each_command denied \
         "cd ${CASE} && zip -lf ${TOOL}/log.txt x.zip memo.md" "cd ${CASE} && zip -qlf ${TOOL}/log.txt x.zip memo.md" \
