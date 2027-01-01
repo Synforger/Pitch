@@ -171,6 +171,28 @@ each_code() {
         "cd ${CASE} && zip -qO new.zip ${TOOL}/here.zip" "cd ${CASE} && zip ${TOOL}/here.zip -Onew.zip"
 }
 
+@test "zip reads: the archive zip writes is found past a shortened option, a list closed with @ and a value spelled as an option" {
+    each_command denied \
+        "cd ${CASE} && zip in.zip --outp ${TOOL}/new.zip" "cd ${CASE} && zip in.zip --ou=${TOOL}/new.zip" \
+        "cd ${CASE} && zip -r -x a b @ ${TOOL}/new.zip ." "cd ${CASE} && zip -P -sf ${TOOL}/new.zip memo.md"
+    each_command passed "cd ${CASE} && zip -r -x a b @ new.zip ." "cd ${CASE} && zip -P -sf new.zip memo.md" \
+        "cd ${CASE} && zip ${TOOL}/here.zip --outp new.zip" "zip -sf here.zip" "cd ${CASE} && zip -r new.zip . -x a b"
+}
+
+# zip's manual on -sf: it shows the files and exits, and "if the option is negated, -sf-, output only to an open log
+# file". The log is judged by the option that names it.
+@test "zip reads: showing the files with the screen turned off writes no archive either, only the log it names" {
+    each_command passed "cd ${CASE} && zip -sf- ${TOOL}/here.zip memo.md" "cd ${CASE} && zip -rsf- ${TOOL}/here.zip ." \
+        "cd ${CASE} && zip ${TOOL}/here.zip memo.md -sf-" "cd ${CASE} && zip -rsf ${TOOL}/here.zip ."
+    each_command denied "cd ${CASE} && zip -sf- -lf ${TOOL}/log.txt x.zip memo.md"
+}
+
+@test "zip reads: the value of a shortened option is not read as the archive, whatever it is spelled as" {
+    each_command denied "cd ${CASE} && zip --pass word ${TOOL}/new.zip memo.md" \
+        "cd ${CASE} && zip --pass -rsf ${TOOL}/new.zip memo.md" "cd ${CASE} && zip --suff .gz ${TOOL}/new.zip memo.md"
+    each_command passed "cd ${CASE} && zip --pass word new.zip memo.md" "cd ${CASE} && zip -r new.zip . --excl a"
+}
+
 @test "zip reads: the log zip writes, the folder it builds in and the command it tests with are judged too" {
     each_command denied \
         "cd ${CASE} && zip -lf ${TOOL}/log.txt x.zip memo.md" "cd ${CASE} && zip -qlf ${TOOL}/log.txt x.zip memo.md" \
@@ -196,6 +218,17 @@ each_code() {
         $'import xml.etree.ElementTree as ET\nclass P:\n    def feed(self, d):\n        open(d, "w")\n    def close(self):\n        return 1\nf = ET.fromstring\nf("out.txt", parser=P())' \
         $'import xml.etree.ElementTree as ET\nclass P:\n    def feed(self, d):\n        open(d, "w")\n    def close(self):\n        return 1\nET.fromstring(*["out.txt", P()])' \
         $'import xml.etree.ElementTree as ET\nclass T:\n    def start(self, tag, a):\n        open(tag, "w")\n    def close(self):\n        return 1\nET.fromstring("<o/>", parser=ET.XMLParser(target=T()))'
+}
+
+@test "zip reads: an XML tree writes the file its write is handed" {
+    local tree='import xml.etree.ElementTree as ET'
+    each_code denied \
+        "${tree}"$'\nET.ElementTree(ET.Element("a")).write("out.xml")' \
+        "${tree}"$'\nt = ET.parse("here.zip")\nt.write("out.xml")' \
+        $'from xml.etree import ElementTree\nElementTree.parse("a").write(file_or_filename="out.xml")'
+    each_code passed \
+        "${tree}"$'\nprint(ET.fromstring("<a/>").tag)' \
+        "${tree}"$'\nET.ElementTree(ET.Element("a")).write("'"${CASE}"$'/out.xml")'
 }
 
 @test "zip reads: a function of the code that only reads, mapped over values shown to be data, is no write" {

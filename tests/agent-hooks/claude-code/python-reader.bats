@@ -281,6 +281,22 @@ long_path() {
     bash_call "python3 path.py"; denied; says "${TRANSCRIPT_REASON}"
 }
 
+# thousands_summed <git words> — a file of code whose sum of 3,000 strings is written through, and added to the
+# words of a git call. A sum nests to the left, one level a piece: deeper than a walk by recursion goes.
+thousands_summed() {
+    python3 -c 'import sys
+total = " + \"a\"" * 3000
+print(f"import subprocess\npath = \"out\"{total}\nopen(path, \"w\").write(\"x\")\n"
+      f"argv = [\"status\"]{total}\nsubprocess.run([\"git\"{sys.argv[1]}] + argv)")' "$1" > "${TOOL}/thousands.py"
+}
+
+@test "python reader: code with a sum of 3,000 terms is read: harmless it passes, with a skip it is stopped" {
+    thousands_summed ''
+    bash_call "python3 thousands.py"; passed || { echo "${output:0:900}"; false; }
+    thousands_summed ', "-c", "core.hooksPath=/x"'
+    bash_call "python3 thousands.py"; denied "core.hooksPath" || { echo "${output:0:900}"; false; }
+}
+
 # --- the words a file is handed: what is written is the word the code writes through ---------------
 
 # A script that reads the record of a conversation it is handed and writes another word it is handed:

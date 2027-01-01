@@ -12,10 +12,13 @@ as written and once with those values. Where a branch (`ifdef`) sets a variable 
 of its values is read; with `make -e` a value of the line stands over the makefile's. A variable the makefile exports is
 read once more as `export`ed ahead of the recipes.
 
-Not read: a variable whose value `$(shell ...)`, `!=` or another function makes, a substitution (`$(X:.c=.o)`), a name
-made of another variable (`$($(X))`), `define`, a variable of one target, one the environment held before the line, the
-folders of `-I` and MAKEFILES, an exported PATH, `e` in MAKEFLAGS, a pattern with a folder of its own (`mk/*.mk`), and
-pattern rules.
+`$(MAKE)` is `make`, what `define` holds is put where a recipe names it, and a value that only looks a program up
+(`$(shell command -v git)`) is that program.
+
+Not read: a variable whose value `$(shell ...)`, `!=` or another function otherwise makes, a substitution
+(`$(X:.c=.o)`), a name made of another variable (`$($(X))`), a variable of one target, one the environment held before
+the line, the folders of `-I` and MAKEFILES, an exported PATH, `e` in MAKEFLAGS, a pattern with a folder of its own
+(`mk/*.mk`), and pattern rules.
 """
 
 from __future__ import annotations
@@ -60,6 +63,8 @@ SPAN = re.compile(r"\$\([^()]*\)|\$\{[^{}]*\}")
 #: A rule up to the `;` its recipe follows on the same line; `push: X = a;b` sets a variable of one target and is none.
 INLINE_RECIPE = re.compile(r"(?![\t#])[^:#;=]+::?(?!=)[^;#=]*;")
 DEFINES = re.compile(r"^[ \t]*(?:(?:export|override)[ \t]+)*define[ \t]+([\w.-]+)")
+#: A value that only looks a program up: `$(shell command -v git)`, `$(shell which git)`. Group 1: the program.
+LOOKED_UP = re.compile(r"\$\(shell[ \t]+(?:command[ \t]+-v|which)[ \t]+([\w./-]+)(?:[ \t]+2>[ \t]*/dev/null)?[ \t]*\)")
 ENDS_DEFINE = re.compile(r"^[ \t]*endef\b")
 COMMENT = re.compile(r"(?<!\\)#.*$")
 
@@ -197,7 +202,7 @@ def _assign(line: str, variables: Variables, given: frozenset[str], in_branch: b
     if not found:
         return
     name, operator, value = found.groups()
-    value = COMMENT.sub("", value).rstrip()
+    value = LOOKED_UP.sub(r"\1", COMMENT.sub("", value).rstrip())
     if name in given or (operator == "?=" and name in variables):
         return
     if operator == "!=" or "$" in REFERENCE.sub("", value):
@@ -239,13 +244,18 @@ def _load(path: Path, here: str, variables: Variables, given: frozenset[str], te
         return
     seen.add(path)
     texts.append((path.name, text))
-    depth, defining = 0, False
+    depth, defining, body = 0, "", []
     for line in _rule_lines(text):
         if defining:
-            defining = not ENDS_DEFINE.match(line)
+            if not ENDS_DEFINE.match(line):
+                body.append(line)
+                continue
+            if defining not in given:       # what `define` holds, put where a recipe names it
+                variables[defining] = ("\n".join(body),)
+            defining = ""
         elif found := DEFINES.match(line):
-            defining = True
-            variables.pop(found.group(1), None)
+            defining, body = found.group(1), []
+            variables.pop(defining, None)
         elif OPENS_BRANCH.match(line):
             depth += 1
         elif CLOSES_BRANCH.match(line):
@@ -334,7 +344,7 @@ def recipes_of(words: Sequence[str], here: str, line: str) -> list[tuple[str, st
     around = _set_around(line)
     if _environment_wins(words):
         given = {**around, **given}
-    variables = {**around, **given}
+    variables = {"MAKE": ("make",), **around, **given}     # make gives `$(MAKE)` itself
     exported: set[str] = set()
     assigned: set[str] = set()
     texts: list[tuple[str, str]] = []
