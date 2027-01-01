@@ -62,6 +62,17 @@ PREVIOUS = "-"
 # The root of the repository the command stands in, as a `cd` is given it.
 TOPLEVEL = re.compile(r"\$\(\s*git\s+rev-parse\s+--show-toplevel\s*\)|`\s*git\s+rev-parse\s+--show-toplevel\s*`")
 
+# The folder a shell stands in (`$PWD`, `$(pwd)`) and the one it left (`$OLDPWD`), as it keeps them for itself,
+# behind the backslashes of the shells ahead that are to leave them to the one that reads them.
+HERE_KEPT = re.compile(r"\\*(?:\$\{PWD\}|\$PWD\b|\$\(\s*pwd(?:\s+-P)?\s*\)|`\s*pwd(?:\s+-P)?\s*`)")
+LEFT_KEPT = re.compile(r"\\*\$(?:\{OLDPWD\}|OLDPWD\b)")
+
+
+def sets_own(name: str, line: str) -> bool:
+    """Whether the line gives `name` (`PWD`, `OLDPWD`) a value itself, which then is not the shell's."""
+    return re.search(rf"(?<![\w$]){name}=", line) is not None
+
+
 #: (a `cd`'s folder, the line it stands in) -> the folder with each variable written out whose value the line sets.
 #: The entry guard hands in its own reading of them (area-guard.py); without one a variable stays.
 values_held = lambda target, line: target
@@ -139,7 +150,17 @@ class CommandFolder(NamedTuple):
         target = operands[0]
         if TOPLEVEL.fullmatch(target):
             return self._moved_to_root()
-        if line and expands(target) and not expands(spelled := values_held(target, line)) and not globs(spelled):
+        if expands(target) and LEFT_KEPT.fullmatch(target) and len(self.paths) > 1 and not sets_own("OLDPWD", line):
+            return self          # a folder left is one of these already
+        written = line
+        if not sets_own("PWD", line):
+            here = self.paths[-1]
+            written = HERE_KEPT.sub(lambda _: here, line)
+            if HERE_KEPT.search(target):        # the folder it stands in: any one of these
+                spelled = [HERE_KEPT.sub(lambda _: base, target) for base in self.paths]
+                if found := [str(resolved(each)) for each in spelled if os.path.isdir(each)]:
+                    return self._with_paths(found)
+        if line and expands(target) and not expands(spelled := values_held(target, written)) and not globs(spelled):
             return self._moved_to(spelled)._with_unknown()
         if target == PREVIOUS or expands(target) or globs(target) or (program == "pushd" and target[:1] in ("+", "-")):
             return self._with_unknown()

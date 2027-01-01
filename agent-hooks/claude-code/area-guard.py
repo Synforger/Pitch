@@ -3127,7 +3127,9 @@ class Standing:
         if tool in ("cd", "pushd"):
             target = next((a for a in args if not a.startswith("-") or a == "-"), None)
             if self._line and target is not None and UNKNOWN.search(target):
-                target = with_values_held(target, self._line)
+                target = with_values_held(target, self._own_folders(self._line))
+            if target is not None and UNKNOWN.search(target):
+                target = self._own_folders(target)
             if self._unknown_stays and target is not None and UNKNOWN.search(target):
                 return True
             if tool == "pushd":
@@ -3150,6 +3152,23 @@ class Standing:
                 self.unread_name = self._unread_dirs.pop()
             return True
         return False
+
+    def _own_folders(self, word: str) -> str:
+        """`word` with the folders the shell keeps written out, a `\\` ahead of one that a shell the line starts is
+        to read taken with it: where it stands (`$PWD`, `$(pwd)`), and where it stood (`$OLDPWD`) once it has moved.
+        A line that sets the name keeps it as written."""
+        if not command_folder.sets_own("PWD", self._line):
+            word = command_folder.HERE_KEPT.sub(lambda _: self.here, word)
+        if self.previous != self.here and not command_folder.sets_own("OLDPWD", self._line):
+            word = command_folder.LEFT_KEPT.sub(lambda _: self.previous, word)
+        return word
+
+    def handing(self, code: str) -> str:
+        """`code`, handed to a shell started where this one stands, with the folder it left (`$OLDPWD`, which that
+        shell inherits) set ahead of it."""
+        if "OLDPWD" not in code or self.previous == self.here:
+            return code
+        return f"OLDPWD={shlex.quote(self.previous)}\n{code}"
 
     def of_call(self, words: list[str], line: str | None = None) -> list[str]:
         """The folders one call of the command line stands in, the one the line stands in first: the folders its
@@ -4210,7 +4229,7 @@ def _names_read(command: str, cwd: str, depth: int, *, deployed_code: bool, dist
                 return "".join(f"{name}={shlex.quote(value) if not UNKNOWN.search(value) else '$(:)'}\n"
                                for name, value in names.items() if re.search(rf"\$\{{?{name}\b", code)) + code
             run(tool, behind(given), base, **how)       # what it was refused for stays refused
-            code = behind({**values, **given})
+            code = standing.handing(behind({**values, **given}))
         run(tool, code, base, **how)
 
     def lines_run(tool: str, code: str, base: str, file: str | None) -> None:
@@ -4263,7 +4282,7 @@ def _names_read(command: str, cwd: str, depth: int, *, deployed_code: bool, dist
                     continue
                 others = held.other_fillings(value, filled)
                 held.writing(at, name, own=own, maybe=True, weigh=weigh)     # one that may not run leaves the rest
-                value = filled(value)
+                value = standing._own_folders(filled(value))        # `D=$PWD/d`: the folder it stands in as it is set
                 untold = False
                 if fresh_temporary and (fresh := fresh_folder(value, files_too=True)) is not None:
                     values[name] = fresh        # `T=$(mktemp)`: a new file or folder where mktemp makes it
@@ -4720,7 +4739,7 @@ def _ran_scripts(command: str, cwd: str, depth: int, fed_only: bool, every_form:
                         found += [(source, here) for source in (*reading.imported, *reading.startup)]
                     if reading.on_disk is None and depth < NESTED and SHELL_CODE.fullmatch(tool):
                         codes = code_options.first_code(tool, call[1:])
-                        for code in codes:
+                        for code in map(standing.handing, codes):
                             found += ran_scripts_with_arguments(code, here, depth + 1, fed_only=fed_only,
                                                                 every_form=every_form, led_by=links.made())
             for place, target in made:

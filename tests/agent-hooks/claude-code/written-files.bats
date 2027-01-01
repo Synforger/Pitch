@@ -1325,3 +1325,31 @@ copies_case() {
         "mkdir o3 && ln -s ../pkg/note.py o3/x.py && python3 o3/x.py" \
         "mkdir -p o4 && ln -s ../pkg o4 && python3 o4/pkg/note.py"
 }
+
+# folder_said <script> — the ways a shell's code says the folder the script lies in by what the shell keeps itself.
+folder_said() {
+    local s="$1"
+    forms=("bash -c \"cd \\\$PWD/lab && bash $s\"" "bash -c \"cd \\\$(pwd)/lab && bash $s\"" \
+        "bash -c \"cd \\\$(pwd -P)/lab && bash $s\"" "bash -c \"cd \\\${PWD}/lab; bash $s\"" \
+        "cd lab; cd ..; bash -c \"cd \\\$OLDPWD && bash $s\"" "sh -c \"cd \\\$PWD/lab && sh $s\"" \
+        "env bash -c \"cd \\\$PWD/lab && bash $s\"" "bash -c \"bash -c \\\"cd \\\\\\\$PWD/lab && bash $s\\\"\"" \
+        "bash -c 'cd \$PWD/lab && bash $s'" "bash -c \"cd \\\"\\\$PWD/lab\\\" && bash $s\"" \
+        "bash -c \"D=\\\$PWD/lab; cd \\\$D && bash $s\"" "eval \"cd \\\$PWD/lab && bash $s\"" \
+        "bash <<E${NL}cd \\\$PWD/lab && bash $s${NL}E" "bash <<< \"cd \\\$PWD/lab && bash $s\"")
+}
+
+@test "written files: a folder a shell's code says by \$PWD, \$(pwd) or \$OLDPWD is where its script is read" {
+    local forms
+    script lab/src.py "${TICKET_CODE}"; script lab/src.sh 'python3 src.py'
+    folder_said src.sh
+    judged denied "${forms[@]}"
+    script lab/src.py "${SEND_CODE}"
+    judged denied "${forms[@]}"
+}
+
+@test "written files: ... and the same folders of a harmless script pass" {
+    local forms
+    script lab/ok.py "${HARMLESS_CODE}"; script lab/ok.sh 'python3 ok.py'
+    folder_said ok.sh
+    judged passed "${forms[@]}"
+}
