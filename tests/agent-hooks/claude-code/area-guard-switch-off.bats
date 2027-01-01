@@ -757,7 +757,9 @@ SCRIPT
     local g="${GUARD_CONFIG_DIR}" line
     for line in "cd ${H}/none; echo x > notes.txt" "cd ${H}/none || true; echo x > notes.txt" \
         "cd ${H} | true; echo x > notes.txt" "Q=${H}; cd \"\$Q/none\"; echo x > notes.txt" \
-        "Q=${H}; cd \"\$Q\" | true; echo x > notes.txt"; do
+        "Q=${H}; cd \"\$Q\" | true; echo x > notes.txt" \
+        "D=\$(mktemp -d); D=${H}/none; cd \"\$D\"; echo x > notes.txt" \
+        "D=\$(mktemp -d); cd \"\$D/none\"; echo x > notes.txt"; do
         bash_in "${g}" "${line}"
         denied || { echo "passed: ${line}"; return 1; }
     done
