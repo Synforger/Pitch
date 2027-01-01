@@ -25,6 +25,7 @@ from calls import texts
 from calls.languages import language_of
 from calls.reading_budget import MAX_KEPT_FILES, ReadingBudget, Verdict
 from calls.shell_assignments import steps
+from destination_words import HERE_SPELLED
 from shell_commands import program_of
 from syntax_trees import parsed, walked_of
 from later import later_pattern
@@ -42,8 +43,6 @@ VALUED_OPTION = re.compile(r"-([bBdEhiIOPqRsStuvVx]*)([cmWX])(.*)", re.S)
 #: An import as a line of code spells it, for code this Python cannot parse.
 IMPORT_LINE = later_pattern(r"(?:^|;)[ \t]*(?:from[ \t]+(\.*[\w.]*)[ \t]+import\b|import[ \t]+([\w.]+(?:[ \t]*,[ \t]*[\w.]+)*))",
                          re.M)
-#: The folder a call stands in as the shell spells it; with `-P` (the group), as it is with its links followed.
-HERE_SPELLED = re.compile(r"\$\{PWD\}|\$PWD\b|\$\(\s*pwd(\s+-P)?\s*\)|`\s*pwd(\s+-P)?\s*`")
 #: A folder a `cd` names that the line's text does not tell: an expansion or a pattern stands in it.
 UNTOLD_FOLDER = re.compile(r"[$`*?\[]")
 #: The calls that import the module a literal names.

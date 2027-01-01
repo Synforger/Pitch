@@ -41,9 +41,9 @@ STDIN = "-"
 
 def settled(word: str) -> str:
     """The name of a file a command runs, with the variables the command line being judged settles written out
-    (destination_words.with_line_values): `D=t; python3 "$D/x.py"` runs `t/x.py`."""
+    (destination_words.with_here): `D=t; python3 "$D/x.py"` runs `t/x.py`, `python3 "$PWD/x.py"` the `x.py` there."""
     judged = current()
-    return word if judged is None else destination_words.with_line_values(word, judged.command)
+    return word if judged is None else destination_words.with_here(word, judged.command)
 
 
 def run_of(words: list[str], here: str, line: Line | None) -> tuple[str, str, list[str]] | None:

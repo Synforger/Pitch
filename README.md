@@ -2355,9 +2355,10 @@ step earlier, before each tool call, from the same `areas.txt`:
   earlier in the same `&&` chain, outside every condition and loop. The value is
   a literal, one from the home folder (`D=~/t`; a quoted `~` stays a `~`), or
   one built from variables set that way before it (`A=t; B=$A/x`, `$HOME`,
-  `$PWD`). A value from a substitution, a name set twice to two values, a prefix
-  (`D=t python3 …`), a word in single quotes and a variable the line does not set
-  leave the name as written. Not read either: a variable set in an `&&` chain and
+  `$PWD`). `$PWD` and `$(pwd)` in the name are the folder the command stands in, after any `cd`, and so is a
+  name set to one of them with no `cd` after it (`here="$(pwd)"; python3 "$here/fix.py"`). A value from another
+  substitution, a name set twice to two values, a prefix (`D=t python3 …`), a word in single quotes and a variable
+  the line does not set leave the name as written. Not read either: a variable set in an `&&` chain and
   used after `;` (`cd x && D=t; …`), one set and used inside `bash -c '…'`, and a
   name built by a substitution (`$(dirname …)`). A Python file differs in
   one thing: the program only starts there, so a relative name in it is a file

@@ -326,6 +326,24 @@ TICKET_REASON='a ticket is written with `tabs ticket`'
     done
 }
 
+@test "written files: a run file named through \$PWD or \$(pwd) is the one in the folder the command stands in" {
+    script sub/src.py "${TICKET_CODE}"
+    script sub/ok.py "${HARMLESS_CODE}"
+    local form forms=()
+    for form in 'python3 "$PWD/src.py"' 'python3 "${PWD}/src.py"' 'python3 "$(pwd)/src.py"' \
+            'python3 "$(pwd -P)/src.py"' 'python3 "`pwd`/src.py"'; do
+        forms+=("cd sub && ${form}")
+    done
+    for form in 'here="$(pwd)"; python3 "$here/src.py"' 'here=$(pwd -P); python3 "$here/src.py"' \
+            'here="$PWD"; python3 "$here/src.py"'; do
+        forms+=("cd sub; ${form}")
+    done
+    script typed.sh 'cd sub && python3 "$PWD/src.py"'
+    judged denied "${forms[@]}" "bash typed.sh"
+    judged passed 'cd sub && python3 "$PWD/ok.py"' \
+        'cd sub && PWD=/nowhere && python3 "$PWD/src.py"' 'python3 "$PWD/src.py"'
+}
+
 # --- code a shell is fed on standard input ---------------------------------------------------------
 
 @test "written files: a heredoc, a here-string or a text piped into a shell is read as the shell's code" {
