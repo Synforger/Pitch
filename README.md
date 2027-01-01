@@ -2427,6 +2427,12 @@ step earlier, before each tool call, from the same `areas.txt`:
   no file the guard has read before it runs, so a file only the operator writes
   handed to it is refused as before. A shell given its code on standard input (a heredoc, a
   here-string, or a pipe from `cat`, `echo` or `printf`) is read as that code.
+  Where what feeds an interpreter its code names files on the disk (a pipe from any program, a group before a
+  pipe, a `<( )`), each of them is read as that code too, for what it writes and for what it sends. So is a file
+  whose content is the whole of the code a shell or an interpreter is handed (`eval "$(cat f)"`, `bash -c "$(< f)"`,
+  `python3 -c "$(cat f)"`), and what an `echo` or a `printf` of written-out words prints as a shell's code
+  (`bash -c "$(echo ...)"`). A pipe inside a substitution feeds as one outside it does. A shell told to parse only
+  (`-n`) is fed no file this way.
   A file written another way (a download, `sed -i`, a copy from a source the
   line cannot name) is read as the disk holds it.
 - **A script asks before it writes where its arguments say.** The guard reads
