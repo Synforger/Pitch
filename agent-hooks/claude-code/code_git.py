@@ -29,6 +29,7 @@ from typing import NamedTuple
 
 import code_writes
 import text_reads
+from calls import run_values
 from code_writes.python import RUNS_COMMAND, RUNS_COMMAND_TOO
 from syntax_trees import parsed, walked
 
@@ -324,12 +325,16 @@ class _Python:
 
     def __init__(self, tree: ast.Module, file: str | None) -> None:
         self._file = file
+        self._tree = tree
         self._nodes = walked(tree)
         self._modules: dict[str, str] = {}
         self._given: dict[str, list[tuple[str, ast.AST, int | None]]] = {}    # name -> (how, node, place in a tuple)
         self._functions: dict[str, ast.FunctionDef | ast.AsyncFunctionDef] = {}
         self._inside: dict[int, ast.FunctionDef | ast.AsyncFunctionDef] = {}
         self._sites: dict[str, list[ast.Call]] = {}
+        self._methods: dict[str, ast.FunctionDef | ast.AsyncFunctionDef] = {}
+        self._method_sites: dict[str, list[ast.Call]] = {}
+        self._attributes: dict[str, list[ast.AST]] = {}     # what `self.<name>` is given, in a method or a class body
         self._named_elsewhere: set[str] = set()     # names the code reads, as a name or as an attribute
         self._resolving: dict[str, list] = {}       # a name being followed -> its values so far (`x = x + more`)
         self._bound_to: dict[str, list] = {}        # _environments, by function
@@ -350,9 +355,20 @@ class _Python:
                 for inner in ast.walk(node):        # an inner function comes later in the walk and wins
                     if inner is not node:
                         self._inside[id(inner)] = node
+            elif isinstance(node, ast.ClassDef):
+                for item in node.body:
+                    if isinstance(item, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                        self._methods[item.name] = item
+                    elif isinstance(item, ast.Assign):
+                        for target in item.targets:
+                            if isinstance(target, ast.Name):
+                                self._attributes.setdefault(target.id, []).append(item.value)
             elif isinstance(node, ast.Assign):
                 for target in node.targets:
                     self._give(target, "is", node.value)
+                    if isinstance(target, ast.Attribute) and isinstance(target.value, ast.Name) \
+                            and target.value.id == "self":
+                        self._attributes.setdefault(target.attr, []).append(node.value)
             elif isinstance(node, (ast.AnnAssign, ast.NamedExpr)) and node.value is not None:
                 self._give(node.target, "is", node.value)
             elif isinstance(node, ast.AugAssign):
@@ -368,12 +384,22 @@ class _Python:
                 self._named_elsewhere.add(node.attr)
             if not isinstance(node, ast.Call):
                 continue
+            if isinstance(node.func, ast.Attribute) and node.func.attr in self._methods \
+                    and not self._of_a_module(node.func):
+                self._method_sites.setdefault(node.func.attr, []).append(node)
             if isinstance(node.func, ast.Name) and node.func.id in self._functions:
                 self._sites.setdefault(node.func.id, []).append(node)
             elif isinstance(node.func, ast.Attribute) and isinstance(node.func.value, ast.Name) \
                     and node.func.attr in ("append", "extend", "insert") and node.args:
                 how = "extend" if node.func.attr == "extend" else "append"
                 self._give(node.func.value, how, node.args[-1])
+
+    def _of_a_module(self, called: ast.Attribute) -> bool:
+        """Whether `called` is read off an imported module (`subprocess.run`), so it is no method of the code."""
+        node = called.value
+        while isinstance(node, ast.Attribute):
+            node = node.value
+        return isinstance(node, ast.Name) and node.id in self._modules
 
     def _give(self, target: ast.AST, how: str, value: ast.AST, place: int | None = None) -> None:
         if isinstance(target, ast.Name):
@@ -393,7 +419,8 @@ class _Python:
         if root is None:
             given = self._given.get(node.id, [])
             if node.id not in followed and len(given) == 1 and given[0][0] == "is" \
-                    and isinstance(given[0][1], ast.Attribute):
+                    and (isinstance(given[0][1], ast.Attribute)
+                         or isinstance(given[0][1], ast.Name) and given[0][1].id in self._modules):
                 root = self._dotted(given[0][1], followed | {node.id})
         return ".".join([root or node.id, *reversed(parts)])
 
@@ -428,11 +455,25 @@ class _Python:
             return [word]
         if isinstance(node, ast.Attribute) and node.attr == "parent":
             return _some(_parent(value) for value in self._values(node.value, env, deeper))
+        if isinstance(node, ast.Attribute) and isinstance(node.value, ast.Name) and node.value.id == "self" \
+                and node.attr in self._attributes:
+            return self._held_by_self(node.attr, env, deeper)
         if isinstance(node, ast.Subscript):
             return self._subscript(node, env, deeper)
         if isinstance(node, ast.Call):
             return self._call(node, env, deeper)
         return [UNTOLD]
+
+    def _held_by_self(self, attribute: str, env: dict[str, list], depth: int) -> list:
+        """What `self.<attribute>` may be: one value not told, since an object may be given more than its own class
+        writes, and each value the code puts there. The one not told is first: a reader of one value takes it."""
+        name = f"self.{attribute}"
+        if name in self._resolving:
+            return [UNTOLD]
+        self._resolving[name] = []
+        found = [value for node in self._attributes[attribute] for value in self._values(node, env, depth)]
+        del self._resolving[name]
+        return _some([UNTOLD, *found])
 
     def _texts(self, node: ast.AST, env: dict[str, list], depth: int) -> list[str]:
         return [value if isinstance(value, str) else UNTOLD for value in self._values(node, env, depth)]
@@ -606,21 +647,33 @@ class _Python:
         moves = sorted(((node.lineno, node.col_offset), node) for node in self._nodes
                        if isinstance(node, ast.Call) and node.args and self._dotted(node.func) in _FOLDER_MOVES)
         for call in self._nodes:
-            if not isinstance(call, ast.Call) or not (name := self._dotted(call.func)):
-                continue
-            if not (RUNS_COMMAND.fullmatch(name) or RUNS_COMMAND_TOO.fullmatch(name)):
-                continue
-            function = self._inside.get(id(call))
-            before = [move for at, move in moves if at < (call.lineno, call.col_offset)]
-            cwd = next((keyword.value for keyword in call.keywords if keyword.arg == "cwd"), None)
-            for env, called in self._environments(function, 0):
-                folders = self._folders(before[-1] if before else None, cwd, env)
-                for value in self._values_run(name, call, env):
-                    words = " ".join(value) if isinstance(value, tuple) else value
-                    for folder in folders:
-                        # A function the code never names may never run: what only its caller would say is not judged.
-                        if called or UNTOLD not in f"{words} {folder}":
-                            yield Run(_spelled(value), folder)
+            if isinstance(call, ast.Call) and self._runs_by_name(call):
+                yield from self._runs_of(call, self._dotted(call.func), call, moves)
+        # after the calls that name a runner, so that reading these takes none of the steps those have
+        for found in run_values.runs_by_value(self._tree, self._runs_by_name):
+            handed = ast.Call(ast.Name(found.name, ast.Load()), found.args, found.keywords)
+            # a value not told is not taken for a command: only what the code writes is judged
+            yield from (run for run in self._runs_of(found.call, found.name, handed, moves)
+                        if not run.line.startswith('"${' + _UNTOLD_NAME))
+
+    def _runs_by_name(self, call: ast.Call) -> bool:
+        """Whether `call` names the runner it calls."""
+        name = self._dotted(call.func)
+        return bool(name and (RUNS_COMMAND.fullmatch(name) or RUNS_COMMAND_TOO.fullmatch(name)))
+
+    def _runs_of(self, at: ast.Call, name: str, call: ast.Call, moves: list) -> Iterator[Run]:
+        """The commands `name` runs with the words of `call`, where the code stands at the call `at`."""
+        function = self._inside.get(id(at))
+        before = [move for place, move in moves if place < (at.lineno, at.col_offset)]
+        cwd = next((keyword.value for keyword in call.keywords if keyword.arg == "cwd"), None)
+        for env, called in self._environments(function, 0):
+            folders = self._folders(before[-1] if before else None, cwd, env)
+            for value in self._values_run(name, call, env):
+                words = " ".join(value) if isinstance(value, tuple) else value
+                for folder in folders:
+                    # A function the code never names may never run: what only its caller would say is not judged.
+                    if called or UNTOLD not in f"{words} {folder}":
+                        yield Run(_spelled(value), folder)
 
     def _environments(self, function, depth: int) -> list[tuple[dict[str, list], bool]]:
         """(what the parameters of `function` are, whether the code may run it) for each of its calls; where no call
@@ -641,24 +694,32 @@ class _Python:
         defaults.update({argument.arg: value for argument, value in
                          zip(arguments.kwonlyargs, arguments.kw_defaults) if value is not None})
         sites = self._sites.get(function.name, []) if depth < 3 else []
+        method = self._methods.get(function.name) is function
+        if method and depth < 3:
+            sites = [*sites, *self._method_sites.get(function.name, [])]
         found = []
         for site in sites[:MAX_VALUES]:
+            # a call on a value (`R().go(words)`) hands the parameters behind the one the value itself takes
+            given = positional[1:] if method and isinstance(site.func, ast.Attribute) and positional \
+                and positional[0] in ("self", "cls") else positional
             outer = self._inside.get(id(site))
             for around, runs in self._environments(outer, depth + 1)[:MAX_VALUES]:
                 env = {name: [UNTOLD] for name in unbound}
                 env.update({name: self._values(value, around) for name, value in defaults.items()})
-                for name, value in zip(positional, site.args):
+                for name, value in zip(given, site.args):
                     env[name] = self._values(value, around)
                 if arguments.vararg:
-                    env[arguments.vararg.arg] = self._words(site.args[len(positional):], around, 0)
+                    env[arguments.vararg.arg] = self._words(site.args[len(given):], around, 0)
                 env.update({keyword.arg: self._values(keyword.value, around)
                             for keyword in site.keywords if keyword.arg in unbound})
                 found.append((env, runs))    # a call inside a function nothing names runs no more than it
-        if found:
+        if found and not method:
             return found
         env = {name: [UNTOLD] for name in unbound}
         env.update({name: self._values(value, {}) for name, value in defaults.items()})
-        return [(env, function.name in self._named_elsewhere)]
+        # a method is read with nothing told too, ahead of its calls, so that no cut of the list drops that reading:
+        # it may be called where no call of it is seen
+        return [(env, function.name in self._named_elsewhere), *found]
 
     def _folders(self, move: ast.Call | None, cwd: ast.expr | None, env: dict[str, list]) -> list[str | None]:
         moved = [None] if move is None else self._texts(move.args[0], env, 0)
