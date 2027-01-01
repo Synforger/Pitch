@@ -30,6 +30,61 @@ load _internal/outgoing
     passed
 }
 
+# A makefile in a session that has read inside the client. What a recipe copies to another host counts only when
+# the call runs it: its target, or what that target needs.
+deploy_makefile() {
+    cd "${H}/repos/tool"; read_client
+    mkdir -p site && echo hello > site/index.html
+    printf '%s\n' "$@" > Makefile
+}
+
+RSYNC=$'\trsync -a site/ files.example.com:/srv/site/'
+
+@test "outgoing: a copy in a recipe the call does not run is no send, and one it runs or needs is" {
+    deploy_makefile 'test:' $'\techo ok' 'deploy:' "${RSYNC}" 'release: build deploy' 'build:' $'\techo b' \
+        'nightly:' $'\t$(MAKE) deploy' 'check: test' '.PHONY: test deploy' 'help:' $'\t@echo "make deploy sends the site"'
+    local c
+    for c in "make test" "make check" "make build" "make help" "make" "make -j 4 test" "make test V=1" \
+             "make test > out.log 2>&1" "make test 2>&1 | tail -5" "cd . && timeout 60 make test" "env make -s test"; do
+        bash_call "${c}"
+        passed || { echo "refused: ${c}: ${output}"; return 1; }
+    done
+    for c in "make deploy" "make release" "make nightly" "make test deploy" "echo deploy | xargs make" "make -C . test" \
+             "make dep*" 'T=deploy; make $T' "make --dir=. test" "make --fil=Makefile test"; do
+        bash_call "${c}"
+        denied || { echo "passed: ${c}: ${output}"; return 1; }
+    done
+}
+
+@test "outgoing: a rule in a branch, a special target and a dot file's own rule leave make test no send" {
+    deploy_makefile '.PRECIOUS: %.o' '.PHONY: $(UNSET)' 'test:' $'\techo ok 2>&1' 'ifdef SEND' 'deploy:' "${RSYNC}" \
+        'else' 'deploy:' $'\techo no' 'endif' '.env:' $'\tcp .env.example .env' 'again:' $'\t$(MAKE) test 2>&1'
+    local c
+    for c in "make test" "make again"; do
+        bash_call "${c}"
+        passed || { echo "refused: ${c}: ${output}"; return 1; }
+    done
+    bash_call "make deploy"
+    denied || { echo "passed: make deploy: ${output}"; return 1; }
+}
+
+@test "outgoing: where the recipes a make runs cannot be told, every recipe of the makefile is read" {
+    local shape
+    for shape in \
+        $'D := $(shell echo deploy)\ntest: $(D)\ndeploy:\n'"${RSYNC}" \
+        $'$(shell echo test):\n\techo ok\ndeploy:\n'"${RSYNC}" \
+        $'test: site.out\n%.out:\n'"${RSYNC}" \
+        $'test: site.out\nsite.out:\n%.out:\n'"${RSYNC}" \
+        $'.DEFAULT:\n'"${RSYNC}" \
+        $'test:\n\t$(MAKE) $(NEXT)\ndeploy:\n'"${RSYNC}" \
+        $'test:\n\tsh -c "make deploy"\ndeploy:\n'"${RSYNC}" \
+        $'test:\n\techo ok\n$(eval $(call rules))\ndeploy:\n'"${RSYNC}"; do
+        deploy_makefile "${shape}"
+        bash_call "make test"
+        denied || { echo "passed: ${shape}: ${output}"; return 1; }
+    done
+}
+
 @test "outgoing: the file a curl or wget sends is scanned" {
     printf '%s\n' "${CLIENT_TEXT}" > "${H}/repos/tool/body.txt"
     bash_call "curl -F 'doc=@body.txt' https://up.example.com/"

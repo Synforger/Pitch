@@ -2309,15 +2309,19 @@ def code_sends(command: str, cwd: str | CommandFolder, send_scan: Path, depth: i
                      for form in forms]
             words = behind_the_gate(words)      # a `-c` string is read from the words, not from a source
         handed = input_handed_on(commands[index], start, folder, typed=depth == 0 and not from_code)
+        # the words each file of code is handed, which its `sys.argv[1:]` holds
+        argv = {source.text: source.arguments for reading in readings
+                for source in (*reading.every_form, *reading.imported, *reading.startup)} if depth < NESTED else {}
         for script in forms:
             # A send two readings of one file both find is one send.
             with replaced_files.script(scripts) if script is not None else contextlib.nullcontext():
                 heard += [send for send in _code_form_sends(words, stdin, script, bodies, read_in, send_scan, depth,
-                                                            command, source, from_code, handed)
+                                                            command, source, from_code, handed,
+                                                            argv.get(script[1], ()) if script else ())
                           if send not in heard]
         if os.path.basename(words[0]) in makefile_recipes.programs() and depth < NESTED:
             for here in folder.paths:
-                for _, recipe in makefile_recipes.recipes_of(list(words), here, command):
+                for _, recipe in makefile_recipes.recipes_of(list(words), here, command, reached_only=True):
                     if COPIES.search(recipe):
                         heard += [send for send in sends("Bash", {"command": recipe}, read_in, send_scan,
                                                          depth=depth + 1, from_code=from_code) if send not in heard]
@@ -2459,7 +2463,8 @@ def opened_by(code: str, python: bool, script: str | None, command: str, folder:
 def _code_form_sends(words: list[str], stdin, script: tuple[str, str] | None, bodies: list[str],
                      folder: CommandFolder, send_scan: Path, depth: int, command: str = "",
                      source: str | None = None, from_code: bool = False,
-                     handed_on: Input | None = None) -> list[Send]:
+                     handed_on: Input | None = None,
+                     argv: tuple[str, ...] = ()) -> list[Send]:
     """The sends of one command of code_sends read one way: as the file of code `script` (the program,
     its text) read in the folder the command stands in, or, with no script, as its words are typed."""
     tool = os.path.basename(words[0])
@@ -2499,10 +2504,10 @@ def _code_form_sends(words: list[str], stdin, script: tuple[str, str] | None, bo
     for code in codes:
         if tool.startswith("python") and depth < NESTED:
             # a copy the code starts names its files on the line it runs, whatever address the code holds
-            # what follows the script's name: the words `sys.argv[1:]` holds
-            given = list(itertools.dropwhile(lambda word: word.startswith("-"), words[1:]))[1:]
-            filled = code_writes.python.with_arguments(code, given) if script is not None else code
-            for line in code_writes.python.commands_run(filled):
+            filled = code
+            if COPIES.search("\n".join((code, *argv))):
+                filled = code_writes.python.with_arguments(code, list(argv)) if argv else code
+            for line in code_writes.python.commands_run(filled) if COPIES.search(filled) else ():
                 if COPIES.search(line):
                     out += sends("Bash", {"command": line}, folder, send_scan, depth=depth + 1, from_code=from_code)
         if from_code and not (tool.startswith("python") and handed_to_addresses.sends_a_body(code)):

@@ -55,7 +55,8 @@ refused() { denied && stopped_for_key; }
     printf 'by:\n\t@scp $(F) files.example.com:in/\n' > by.mk
     printf 'clean:\n\tscp clean.txt files.example.com:in/\n' > clean.mk
     local c run="import subprocess; subprocess.run(['scp', 'body.txt', 'files.example.com:in/'])"
-    for c in "python3 by_argument.py body.txt" "python3 -c \"${run}\"" "make -f send.mk send" "make -f by.mk by F=body.txt"; do
+    for c in "python3 by_argument.py body.txt" "python3 -c \"${run}\"" "make -f send.mk send" "make -f by.mk by F=body.txt" \
+             "python3 -W ignore by_argument.py body.txt" "python3 -X utf8 by_argument.py body.txt"; do
         bash_call "${c}"
         refused || { echo "passed: ${c}: ${output}"; return 1; }
     done
