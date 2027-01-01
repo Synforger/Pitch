@@ -7284,6 +7284,22 @@ def git_past_nothing(words: list[str]) -> list[str] | None:
     return words[at:] if at and at < len(words) and os.path.basename(words[at]) == "git" else None
 
 
+#: The variables that tell git which repository and work tree it uses, whatever folder it stands in.
+GIT_PLACES = ("GIT_DIR", "GIT_WORK_TREE", "GIT_COMMON_DIR")
+
+
+def repository_at(git_dir: Path) -> Path:
+    """The folder a send from `git_dir`'s repository is judged in: the work tree a `.git` lies in, that of the
+    main work tree for the git dir of a linked one, else the git dir itself (a bare repository)."""
+    linked = git_dir / "commondir"
+    if path_checks.kind(linked) is not None:
+        try:
+            git_dir = real(linked.read_text().strip(), str(git_dir))
+        except OSError:
+            pass
+    return git_dir.parent if git_dir.name == ".git" else git_dir
+
+
 @functools.lru_cache(maxsize=None)
 def send_places(command: str, cwd: str, depth: int = 0, given: tuple[tuple[str, str], ...] = (),
                 found_in: str | None = None,
@@ -7341,7 +7357,10 @@ def send_places(command: str, cwd: str, depth: int = 0, given: tuple[tuple[str, 
     # A shell script read from standard input (`bash < run.sh`): the words below drop redirections.
     for program, code, here in ran_scripts(command, cwd, fed_only=True, every_form=True) if depth < NESTED else []:
         if SHELL_CODE.fullmatch(program):
-            sends, unreadable, skips, forces, calls_of_git, reaching = send_places(code, here, depth + 1, found_in=found_in)
+            sends, unreadable, skips, forces, calls_of_git, reaching = send_places(
+                code, here, depth + 1,
+                tuple((name, value) for name, _, value in (word.partition("=") for word in words)
+                      if name in GIT_PLACES), found_in)
             for reason in reaching:
                 new.add_outside(reason)
             found += sends
@@ -7355,6 +7374,9 @@ def send_places(command: str, cwd: str, depth: int = 0, given: tuple[tuple[str, 
     starts_elsewhere = any(name in STARTUP_FILES for name, _ in given) or any(os.environ.get(n) for n in STARTUP_FILES)
     head = {} if starts_elsewhere else {name: value for name, value in given if not rebinds(command, name)}
     redefined = bool(REDEFINES_TEST.search(command))
+    # GIT_PLACES as the line has set them, and those of them git gets: exported here, or handed to this code.
+    places_set: dict[str, str] = {name: value for name, value in given if name in GIT_PLACES}
+    exported: set[str] = set(places_set)
     # A line that names BASH_ENV or ENV anywhere (`export BASH_ENV=…; X=… bash s.sh`) may have the
     # shell read a file of code first: the script is then not all it runs, and gets no value.
     startup_named = bool(STARTUP_NAMED.search(command))
@@ -7402,6 +7424,16 @@ def send_places(command: str, cwd: str, depth: int = 0, given: tuple[tuple[str, 
             run(argv, letters_kept=True)
         argv = [unmarked(filled(for_a_shell(w, command))) if letters_kept else filled(unmarked(w)) for w in argv]
         whole = argv
+        if argv and (argv[0] in DECLARES or all(ASSIGNMENT.fullmatch(w) for w in argv)):
+            exports = argv[0] == "export" or argv[0] in DECLARES \
+                and any(w.startswith("-") and "x" in w for w in argv[1:])
+            for word in argv:
+                name, is_assignment, value = word.partition("=")
+                if name in GIT_PLACES:
+                    if is_assignment:
+                        places_set[name] = fresh_folder(value) or value
+                    if exports:
+                        exported.add(name)
         assigned = argv[argv[0] in DECLARES:] if argv else []
         if assigned and all(ASSIGNMENT.fullmatch(w) for w in assigned):
             # `W=/a/b` alone on its command (or after export / local): later words may spell it $W.
@@ -7427,6 +7459,7 @@ def send_places(command: str, cwd: str, depth: int = 0, given: tuple[tuple[str, 
         # (`FOO=1 git ...`) and commands that run the next one (`sudo`, `env`, `nohup`, ...).
         chdir = None
         gives: dict[str, str] = {}
+        prefixed: dict[str, str] = {}   # GIT_PLACES set for this command alone
         under = moved                   # what this command's git runs under
         appends = False                 # `xargs` adds what it reads after the words
         while argv:
@@ -7435,6 +7468,8 @@ def send_places(command: str, cwd: str, depth: int = 0, given: tuple[tuple[str, 
                 if is_assignment and argv[0] not in KEYWORDS:
                     new.add_variable(name, value, standing.here)
                     under = config_home.after_setting(under, name, value)
+                    if name in GIT_PLACES:
+                        prefixed[name] = value
                     if not UNKNOWN.search(value):
                         gives[name] = value
                 argv = argv[1:]
@@ -7525,11 +7560,18 @@ def send_places(command: str, cwd: str, depth: int = 0, given: tuple[tuple[str, 
             new.add_command(name, args, standing.here)
 
         handed = () if startup_named else tuple(sorted(gives.items()))
+        aimed = {**places_set, **prefixed}      # GIT_PLACES as this command's git may get them
+        # those git surely gets and no text tells: where it sends from is not told
+        unaimed = next((value for name, value in aimed.items()
+                        if UNKNOWN.search(value) and (name in prefixed or name in exported)), None)
 
         def inner(code: str, environment: tuple[tuple[str, str], ...] = handed,
                   starts_in: str | None = in_found) -> None:
             if depth >= NESTED:
                 return
+            # what the code is handed of GIT_PLACES: the exported ones, then the command's own
+            passed = {name: value for name, value in places_set.items() if name in exported}
+            environment = tuple(sorted({**passed, **dict(environment), **prefixed}.items()))
             if new.watches_config:      # what the code brings into a config, its words read with the line's values
                 commands, outputs = brought_steps(in_run_order(code), str(here), filled)
                 for program, words, stood in commands:
@@ -7577,6 +7619,8 @@ def send_places(command: str, cwd: str, depth: int = 0, given: tuple[tuple[str, 
         elif name == "git":
             repo, i, place = here, 0, lost
             unread_at = standing.unread_name        # as `place`, for the sends alone
+            ran_in, work_tree = here, False         # where git finds its repository; whether told another work tree
+            common_dirs: list[Path] = []
             hooks_off = None
             git_dirs: list[Path] = []
             settings: list[str] = []
@@ -7603,7 +7647,9 @@ def send_places(command: str, cwd: str, depth: int = 0, given: tuple[tuple[str, 
                     unread_at = unknown(value, unread_at)
                 if flag == "-C" and value:
                     repo, place = real(value, str(repo)), unknown(value, place)
+                    ran_in = real(value, str(ran_in))
                 elif flag == "--work-tree" and value:
+                    work_tree = True
                     repo, place = real(value, str(here)), unknown(value, lost)
                 elif flag == "--git-dir" and value:
                     git_dirs.append(real(value, str(repo)))
@@ -7618,12 +7664,15 @@ def send_places(command: str, cwd: str, depth: int = 0, given: tuple[tuple[str, 
             appends = appends or ADDED_WORD in rest
             rest = [word for word in rest if word != ADDED_WORD]
             # `GIT_DIR=… git …` and `export GIT_WORK_TREE=…` move git as its options do.
-            for name in ("GIT_DIR", "GIT_WORK_TREE"):
-                if name in gives or name in values:
-                    given_to = gives.get(name) or values[name]
+            for name in GIT_PLACES:
+                given_to = aimed.get(name)
+                if given_to and not UNKNOWN.search(given_to):
                     if FOUND_PATH in given_to:
                         found_folder = given_to
-                    if name == "GIT_WORK_TREE":
+                    if name == "GIT_COMMON_DIR":
+                        common_dirs.append(real(given_to, str(ran_in)))
+                    elif name == "GIT_WORK_TREE":
+                        work_tree = True
                         repo, place = real(given_to, str(here)), unknown(given_to, place)
                     else:
                         stood_in = found_after(given_to, stood_in)
@@ -7644,32 +7693,41 @@ def send_places(command: str, cwd: str, depth: int = 0, given: tuple[tuple[str, 
                 skipping.append("git push --no-verify")
             if sub in ("commit", "push"):
                 held_as_moved(under, (repo,))
-            in_fresh = any(str(repo) == f or str(repo).startswith(f + "/") for f in fresh)
-            if sub in ("commit", "push") and (place or unread_at or found_folder or stood_in):
-                unread.append(place or unread_at or found_folder or stood_in)
-            elif sub == "push" and in_fresh:
-                fresh_pushes.append(repo)
-            elif sub == "commit":
-                found.append((repo, []))
-            elif sub == "push" and (UNKNOWN.search(address := push_options.remote(
-                    [*rest, FOUND_PATH] if appends else rest) or "") or FOUND_PATH in address):
-                unread.append(UnreadAddress(address))
-            elif sub == "push":
-                for url in push_urls(repo, push_options.remote(rest), moving):
-                    found.append((repo, ["--dest", url]))
-                    if form := push_options.forces(rest):
-                        forcing.append((repo, url, form, push_options.forced_branches(rest)))
-                    if deleted := push_options.deletes(rest):
-                        forcing.append((repo, url, *deleted))
+            if sub in ("commit", "push") and (place or unread_at or found_folder or stood_in or unaimed):
+                unread.append(place or unread_at or found_folder or stood_in or unaimed)
+            elif sub in ("commit", "push"):
+                # the folder the words lead to, and beside it the repository git is told to use, or finds from
+                # where it runs when it is told a work tree alone
+                aside = [repository_at(folder) for folder in (*git_dirs, *common_dirs)]
+                if work_tree and not git_dirs:
+                    aside.append(ran_in)
+                for target in dict.fromkeys([repo, *aside]):
+                    if sub == "commit":
+                        found.append((target, []))
+                    elif any(str(target) == f or str(target).startswith(f + "/") for f in fresh):
+                        fresh_pushes.append(target)
+                    elif UNKNOWN.search(address := push_options.remote(
+                            [*rest, FOUND_PATH] if appends else rest) or "") or FOUND_PATH in address:
+                        unread.append(UnreadAddress(address))
+                    else:
+                        for url in push_urls(target, push_options.remote(rest), moving):
+                            found.append((target, ["--dest", url]))
+                            if form := push_options.forces(rest):
+                                forcing.append((target, url, form, push_options.forced_branches(rest)))
+                            if deleted := push_options.deletes(rest):
+                                forcing.append((target, url, *deleted))
         elif name == "gh":
             args = [a for a in args if a != ADDED_WORD]
             sends = gh_sends(args)
             if sends:
                 new.add_outside("a gh call that sends")
-            if sends and (lost or standing.unread_name or in_found):
-                unread.append(lost or standing.unread_name or in_found)
+            if sends and (lost or standing.unread_name or in_found or unaimed):
+                unread.append(lost or standing.unread_name or in_found or unaimed)
             elif sends:
-                found.append((here, ["--gh-argv-inline", *args]))
+                # gh asks git for the repository, so a git dir moves it too
+                aside = [repository_at(real(value, str(here))) for name, value in aimed.items()
+                         if name != "GIT_WORK_TREE" and value and not UNKNOWN.search(value)]
+                found.extend((target, ["--gh-argv-inline", *args]) for target in dict.fromkeys([here, *aside]))
 
     def pieces(word: str) -> list[str]:
         """Control operators glued together by the lexer (`);` `)&&`) as separate words."""
