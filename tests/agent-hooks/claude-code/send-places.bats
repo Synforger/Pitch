@@ -867,6 +867,21 @@ linked_into() {
     [ "${#wrong[@]}" -eq 0 ] || { printf 'passed: %s\n' "${wrong[@]}"; return 1; }
 }
 
+@test "own folder: ... nor behind a trap that runs text of elsewhere, while one that only cleans up leaves it told" {
+    local direct='git -C "$(dirname "$0")" push' name wrong=()
+    printf 'dirname() { echo %s; }\n' "${AGENT}" > "${TOOL}/lib.sh"
+    own_script "${TOOL}" trapped.sh "trap 'source ${TOOL}/lib.sh' DEBUG" "${direct}"
+    own_script "${TOOL}" signalled.sh "trap '. ${TOOL}/lib.sh' USR1" 'kill -USR1 $$' "${direct}"
+    own_script "${TOOL}" trap-evaled.sh "trap 'eval \"\$(cat ${TOOL}/lib.sh)\"' DEBUG" "${direct}"
+    for name in trapped signalled trap-evaled; do
+        from_agent "bash ${TOOL}/${name}.sh"
+        denied || wrong+=("${name} -> ${output}")
+    done
+    [ "${#wrong[@]}" -eq 0 ] || { printf 'passed: %s\n' "${wrong[@]}"; return 1; }
+    own_script "${TOOL}" cleaned.sh "trap 'rm -f /tmp/x' EXIT" "${direct}"
+    own_passes "bash ${TOOL}/cleaned.sh"
+}
+
 @test "own folder: ... while a file sourced by a written path that sets none of it leaves the folder told" {
     printf 'say() { echo "$1"; }\n' > "${TOOL}/plain-lib.sh"
     own_script "${TOOL}" own.sh ". \"${OWN}/plain-lib.sh\"" 'git -C "$(dirname "$0")" push'

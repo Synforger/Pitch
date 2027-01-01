@@ -736,3 +736,29 @@ all_refused() {
         "bash ${TOOL}/hashed.sh" "bash ${TOOL}/evaled.sh" "bash ${TOOL}/named.sh" "bash ${TOOL}/table.sh" \
         "bash ${TOOL}/optioned.sh" "bash ${TOOL}/redirected.sh"
 }
+
+@test "outgoing own folder: ... nor where such a builtin is named in a trap, behind an option or for later" {
+    own_folder
+    local send="curl -s -d @\"${OWN}/notes.md\" ${URL}" name calls=()
+    printf 'dirname() { echo %s; }\n' "${CLIENT}" > "${TOOL}/lib.sh"
+    curl_script "${TOOL}" trapped.sh "trap 'source ${TOOL}/lib.sh' DEBUG" "${send}"
+    curl_script "${TOOL}" signalled.sh "trap '. ${TOOL}/lib.sh' USR1" 'kill -USR1 $$' "${send}"
+    curl_script "${TOOL}" trap-evaled.sh "trap 'eval \"\$(cat ${TOOL}/lib.sh)\"' DEBUG" "${send}"
+    curl_script "${TOOL}" dashed.sh "S=source" "command -- \$S ${TOOL}/lib.sh" "${send}"
+    curl_script "${TOOL}" path-found.sh "S=source" "command -p \$S ${TOOL}/lib.sh" "${send}"
+    curl_script "${TOOL}" in-function.sh "S=source" "function f { \$S ${TOOL}/lib.sh; }" "f" "${send}"
+    curl_script "${TOOL}" mapped.sh "mapfile -t -c 1 -C 'source ${TOOL}/lib.sh' X < ${TOOL}/note.md" "${send}"
+    for name in trapped signalled trap-evaled dashed path-found in-function mapped; do
+        calls+=("bash ${TOOL}/${name}.sh")
+    done
+    all_refused "${calls[@]}"
+}
+
+@test "outgoing own folder: ... nor where the line hands the script a function; a trap that only cleans up leaves it" {
+    own_folder
+    local send="curl -s -d @\"${OWN}/notes.md\" ${URL}"
+    curl_script "${TOOL}" plain.sh "${send}"
+    curl_script "${TOOL}" cleaned.sh "trap 'rm -f /tmp/x' EXIT" "${send}"
+    all_refused "env 'BASH_FUNC_dirname%%=() { echo ${CLIENT}; }' bash ${TOOL}/plain.sh"
+    all_pass "bash ${TOOL}/cleaned.sh"
+}

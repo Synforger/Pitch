@@ -102,8 +102,9 @@ AWK = re.compile(r"\bawk\b")
 DEFINES_FUNCTION = re.compile(r"\(\s*\)\s*[{(]|\bfunction\s+\w")
 #: The names whose own definition would make git run elsewhere than the folder taken from the script's path.
 TAKES_FOLDER = frozenset({"cd", "dirname", "git", "pushd", "pwd"})
-#: What else may: a new `$0`, an alias, a move a trap makes, a function handed to another shell.
-TAKES_OVER = re.compile(r"BASH_ARGV0|\balias\s+(?:-\S+\s+)*[^\s=;&|]+=|\btrap\b[^\n]*\b(?:cd|pushd|popd)\b"
+#: What else may: a new `$0`, an alias, a move a trap makes or what it runs of elsewhere, a function handed to another
+#: shell, by the builtin or as the variable that carries it.
+TAKES_OVER = re.compile(r"BASH_ARGV0|BASH_FUNC_|\balias\s+(?:-\S+\s+)*[^\s=;&|]+=|\btrap\b[^\n]*(?:\b(?:cd|pushd|popd|source|eval)\b|[\s;&|('\"]\.[ \t])"
                         r"|\bexport\s+-\w*f|\b(?:declare|typeset)\s+-\w*(?:fx|xf)")
 #: The builtins that declare: a name an expansion spells for one of them may be any variable's.
 DECLARING = frozenset({"declare", "export", "local", "readonly", "typeset"})
@@ -124,6 +125,9 @@ _AT_COMMAND = (r"(?:^|[;&|({)!`]|(?<![\w-])(?:then|do|else|elif|if|while|until|b
 #: A builtin that runs text of elsewhere in this shell, or names another program for a word: after it `dirname`,
 #: `cd` or the script's own path may be something else. BASH_CMDS and BASH_ALIASES name a program as `hash` does.
 REMAPS = re.compile(_AT_COMMAND + r"(?:eval|hash|enable)(?=[ \t]|$)|BASH_(?:CMDS|ALIASES)", re.MULTILINE)
+#: Those builtins, and the ones that read a file, as a word of any place: a trap, `mapfile -C` and a name kept for later
+#: run one that stands where no command begins.
+ANYWHERE = re.compile(r"(?<![\w./-])(?:source|eval|hash|enable)(?![\w./-])|(?:^|[\s;&|({'\"])\.[ \t]", re.MULTILINE)
 SOURCES = re.compile(_AT_COMMAND + r"(?:source|\.)(?=[ \t])", re.MULTILINE)
 #: What in a sourced file may change where the script that sources it pushes from.
 MOVES_SENDER = re.compile(r"(?<![\w-])(?:cd|pushd|popd|git)(?![\w-])|GIT_\w*=")
@@ -308,12 +312,14 @@ def with_own_folder_told(code: str, file: Path, *, absolute: bool, bash: bool,
 
 def remaps(code: str, file: Path, *, sends: bool, sourced: Callable[[Path], str | None]) -> bool:
     """Whether the script may change what `dirname`, `cd` or its own path means. With `sends`, by any builtin that
-    may (REMAPS, SOURCES, or a command only named as it runs). A push is let by a file sourced by a path written out,
-    the script's own folder too, that `sourced` reads, that sets nothing of that and that the script spells nowhere
-    else."""
+    may (REMAPS, SOURCES, one of them in any other place, or a command only named as it runs). A push is let by a
+    file sourced by a path written out, the script's own folder too, that `sourced` reads, that sets nothing of that
+    and that the script spells nowhere else."""
     plain = _spelled_plain(code)
     count = len(SOURCES.findall(plain))
     if REMAPS.search(plain) or count and sends:
+        return True
+    if sends and (ANYWHERE.search(COMMENT_LINE.sub("", code)) or ANYWHERE.search(plain)):
         return True
     if not count and not sends:
         return False
