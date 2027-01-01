@@ -498,7 +498,7 @@ os.kill(os.getpid(), signal.SIGKILL)' "${GUARD_ROOT}/agent-hooks/claude-code" ||
 }
 
 @test "look-behind: a sheet whose looker was killed is looked at again after the next call" {
-    hold s1
+    no_worker
     worded toolu_1
     die_looking
     [ -n "$(find "${AREA_GUARD_STATE}/behind/taken" -type f)" ]

@@ -1,0 +1,12 @@
+# pkgutil: opens a package into a new folder, or packs a folder into one; its other words ask about receipts
+names = ["pkgutil"]
+
+[[archive]]
+puts_read_names = true
+default_mode = "read"
+whole_words = true
+unpack_modes = ["--expand", "--expand-full"]
+write_modes = ["--flatten"]
+archive_operand = "last"
+folder_operand_ends = [""]             # the last operand, whatever it ends in
+options_with_value = ["--volume"]

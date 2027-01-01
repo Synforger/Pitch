@@ -1,7 +1,20 @@
-# cpio: packs the files whose names are piped to it
+# cpio: packs the files whose names are piped to it, opens an archive (`-i`) and copies them into a folder (`-p`)
 names = ["cpio", "bsdcpio", "gcpio"]
 
 [[walks]]
 reads_piped_names = true     # `find dir | cpio -o`
 follow_options = ["L", "--dereference"]
 keeps_links = true
+
+[[archive]]
+dashed_modes = true                        # its mode letters always follow a dash
+puts_read_names = true
+write_modes = ["o", "--create"]
+unpack_modes = ["i", "--extract"]
+listing_modes = ["t", "--list"]            # with `-i`, it lists and writes nothing
+copy_modes = ["p", "--pass-through"]       # the last operand is where it copies to
+file_options = ["-O", "-F", "--file"]
+folder_options = ["-D", "--directory"]
+valued_options = ["-C", "-E", "-H", "-I", "-R", "-W", "-b"]
+absolute_options = ["--insecure"]
+absolute_names = ["gcpio"]                 # GNU cpio writes members where they name themselves unless told not to
