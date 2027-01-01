@@ -298,11 +298,16 @@ PY
     stage a.txt "nothing here"
     passes
     read_times 1 1
+    # the message is read as the commit is made, and not again by the push either
+    printf 'add\n' > "${BATS_TEST_TMPDIR}/message"
+    run bash "${GUARD}/git-hooks/commit-msg" "${BATS_TEST_TMPDIR}/message"
+    [ "${status}" -eq 0 ] || { echo "${output}"; return 1; }
+    [ "$(runs secret)" -eq 2 ] || { echo "secret ran $(runs secret)"; return 1; }
     commit_bypassing_hooks "add"
     run bash -c "printf 'refs/heads/topic %s refs/heads/topic %s\n' \"$(git rev-parse HEAD)\" \"$(git rev-parse HEAD~1)\" \
         | bash '${GUARD}/git-hooks/pre-push' origin '${SYNFORGER_URL}'"
     [ "${status}" -eq 0 ] || { echo "${output}"; return 1; }
-    [ "$(runs secret)" -eq 1 ] || { echo "secret ran $(runs secret)"; return 1; }
+    [ "$(runs secret)" -eq 2 ] || { echo "secret ran $(runs secret)"; return 1; }
 }
 
 @test "commit-checks: two commits of one content at once both pass and leave whole entries" {
