@@ -674,6 +674,7 @@ in_code() {
     judged denied "bash copy.sh; python3 live.py" "bash dressed.sh; python3 live.py"
     printf '#!/bin/sh\n# \000\necho ok\n' > "${TOOL}/quiet.sh"
     judged passed "bash quiet.sh"
+}
 
 # --- a folder put under another name, and a file of it run --------------------------------------
 
