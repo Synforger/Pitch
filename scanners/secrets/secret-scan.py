@@ -2,6 +2,7 @@
 """Looks for secret keys in files, standard input, or the lines a commit or a push adds.
 
     secret-scan.py [--name <shown>] [<file>...]     standard input when no file is given
+    secret-scan.py --binaries-as-runs <file>...     a file that is no text by its printable runs alone
     secret-scan.py --staged                         the lines the staged changes add
     secret-scan.py --commits <rev>...               the lines the commits add (pre-push)
     secret-scan.py --report-fd <n> <file>...        the same as above, and an answer a program reads
@@ -62,6 +63,8 @@ def main() -> int:
     parser.add_argument("--name", help="the name to tell findings under (standard input, or one file)")
     parser.add_argument("--fingerprints", action="store_true", help="add the print secret-allow.txt takes")
     parser.add_argument("--report-fd", type=int, help="write what each file holds to this descriptor")
+    parser.add_argument("--binaries-as-runs", action="store_true",
+                        help="read a file that is no text by its printable runs alone (the look after a call)")
     what = parser.add_mutually_exclusive_group()
     what.add_argument("--staged", action="store_true")
     what.add_argument("--commits", nargs="+", metavar="REV")
@@ -73,7 +76,7 @@ def main() -> int:
         parser.error("--report-fd answers for named files")
     # Every failure is 2: a traceback would exit 1, which reads as a key found.
     try:
-        found = secret_check.findings(parts_asked(args))
+        found = secret_check.findings(parts_asked(args), binaries_as_runs=args.binaries_as_runs)
     except secret_check.CannotScan as error:
         print(f"secret-scan: {error}", file=sys.stderr)
         return 2
