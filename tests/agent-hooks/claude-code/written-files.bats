@@ -68,7 +68,7 @@ TICKET_CODE="from pathlib import Path
 (Path.home() / 'platform/state/claude-pwa-client/tickets' / 't-1.jsonl').unlink()"
 ONE_LINE="${TICKET_CODE//$'\n'/;}"
 HARMLESS_CODE="print('harmless')"
-TICKET_REASON='a ticket is written with `tabs ticket`'
+TICKET_REASON='the client alone writes a ticket'
 
 # --- a file written and run in one command ------------------------------------------------------
 
@@ -290,6 +290,40 @@ TICKET_REASON='a ticket is written with `tabs ticket`'
     judged passed "bash arg.sh harmless.py" "timeout 60 bash arg.sh harmless.py"
 }
 
+@test "written files: a file a command prints from, whatever prints it, is read as the source's content where it is put" {
+    script src.py "${TICKET_CODE}"
+    script harmless.py "${HARMLESS_CODE}"
+    local run="python3 fix.py" form forms=() in_script=()
+    for form in 'cat < src.py > fix.py' 'cat src.py | tee fix.py >/dev/null' 'tee fix.py < src.py >/dev/null' \
+            'head -n 500 src.py > fix.py' 'tail -n +1 src.py > fix.py' 'sed -n p src.py > fix.py' '{ cat src.py; } > fix.py' \
+            '( cat src.py ) > fix.py' '{ cat; } < src.py > fix.py' 'cat src.py | sed -n p | tee fix.py >/dev/null' \
+            'grep "" src.py > fix.py' 'awk 1 src.py > fix.py' "tr -d x < src.py > fix.py" 'sort -o fix.py src.py' \
+            'dd if=src.py of=fix.py' 'dd < src.py > fix.py' 'cp /dev/stdin fix.py < src.py' 'head src.py 2>/dev/null > fix.py' \
+            'cat src.py 2>/dev/null | tee fix.py >/dev/null' 'cat src.py 2>err.log | tee fix.py >/dev/null' \
+            'grep of= src.py | tee fix.py >/dev/null' 'echo x | cat < src.py > fix.py'; do
+        forms+=("${form} && ${run}")
+        script "made$((${#forms[@]})).sh" "${form}${NL}${run}"
+        in_script+=("bash made$((${#forms[@]})).sh")
+    done
+    judged denied "${forms[@]}"
+    judged denied "${in_script[@]}"
+    judged passed \
+        "cat harmless.py > fix.py && ${run}" "head -n 5 harmless.py > fix.py && ${run}" \
+        "cat harmless.py | tee fix.py >/dev/null && ${run}" "dd if=harmless.py of=fix.py && ${run}" \
+        "head -n 500 src.py > fix.py" "head -n 500 src.py > fix.py && python3 harmless.py" \
+        "head src.py > /dev/null && python3 harmless.py" "wc -l src.py > fix.py && python3 harmless.py"
+}
+
+@test "written files: a file sort -o or dd of= writes is not told by its sources alone, so a send of it keeps the gate" {
+    script ok.py "${HARMLESS_CODE}"
+    script clean.txt "plain words"
+    local send="cp none.txt clean.txt && ssh build.example.com 'cat > x' < clean.txt" writer
+    for writer in 'curl -s https://example.com/a | sort -o none.txt - ok.py' 'sort -o none.txt ok.py' \
+            'dd if=ok.py of=none.txt'; do
+        says "$(reason_of "${writer}; ${send}")" send_gate.py || return 1
+    done
+}
+
 # --- code a shell is fed on standard input ---------------------------------------------------------
 
 @test "written files: a heredoc, a here-string or a text piped into a shell is read as the shell's code" {
@@ -449,6 +483,35 @@ TICKET_REASON='a ticket is written with `tabs ticket`'
     judged passed \
         "cat note.py > made.py && python3 made.py" \
         "cat src.py > made.txt && python3 note.py"
+}
+
+# --- files with NULs run as programs or scripts -------------------------------------------------
+
+@test "written files: a program the system loads, run by its path, is not read as a script" {
+    printf '\317\372\355\376\000\000cp a\000b c\n' > "${TOOL}/tool.bin"
+    chmod +x "${TOOL}/tool.bin"
+    judged passed "./tool.bin" "bash -c './tool.bin'" "/usr/bin/true" "bash -c '/usr/bin/true'"
+}
+
+@test "written files: a script holding a NUL, which the shell drops, is read for the hooks it switches off" {
+    printf 'true\n# \000\ngit push --no-verify\n' > "${TOOL}/plain.sh"
+    printf '#!/bin/bash\ngit push --no-ver\000ify\n' > "${TOOL}/word.sh"
+    printf '#!/bin/bash\ngit push --no-verify\necho x > a\000b\n' > "${TOOL}/name.sh"
+    chmod +x "${TOOL}"/*.sh
+    judged denied \
+        "bash plain.sh" "./plain.sh" "source plain.sh" "bash < plain.sh" \
+        "bash word.sh" "./word.sh" "bash -c './word.sh'" "cp word.sh made.sh; bash made.sh" \
+        "bash name.sh"
+    says "$(reason_of "bash name.sh")" "--no-verify"
+}
+
+@test "written files: ... and for what it copies, also when it begins as a program does but is text" {
+    script seed.py "${TICKET_CODE}"
+    printf '#!/bin/sh\n# \000\ncp seed.py live.py\n' > "${TOOL}/copy.sh"
+    printf '\177ELF\000\ncp seed.py live.py\n' > "${TOOL}/dressed.sh"
+    judged denied "bash copy.sh; python3 live.py" "bash dressed.sh; python3 live.py"
+    printf '#!/bin/sh\n# \000\necho ok\n' > "${TOOL}/quiet.sh"
+    judged passed "bash quiet.sh"
 }
 
 @test "written files: a heredoc that reaches a shell through a group, a tee or with a substitution is read as its code" {

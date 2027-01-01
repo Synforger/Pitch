@@ -95,6 +95,112 @@ pty.spawn(["git", "push", "--no-verify"])'; do
     done
 }
 
+# through_helper <line of Python>... — built.py: a helper that runs the list it is handed, then these lines.
+through_helper() {
+    printf '%s\n' 'import subprocess' 'def run(argv):' '    subprocess.run(argv)' "$@" > "${PERSONAL}/built.py"
+    bash_in "${PERSONAL}" "python3 built.py"
+}
+
+@test "area-guard: a skip flag in a list that holds a *name is read through a helper" {
+    local setting='"-c", "core.hooksPath=/dev/null"'
+    through_helper 'def git(*argv):' "    run([\"git\", ${setting}, *argv])" 'git("commit")'
+    denied || { echo "not refused, a *name: ${output}"; return 1; }
+    through_helper 'def git(*rest):' "    run([\"git\", ${setting}] + list(rest))" 'git("commit")'
+    denied || { echo "not refused, a sum: ${output}"; return 1; }
+    through_helper "cfg = [${setting}]" 'run(["git", *cfg, "commit"])'
+    denied || { echo "not refused, the *name holds it: ${output}"; return 1; }
+    through_helper 'def git(*argv):' '    run(["git", "push", "--no-verify", *argv])' 'git("origin")'
+    denied || { echo "not refused, a push: ${output}"; return 1; }
+}
+
+@test "area-guard: what a helper called twice runs is judged as the same line typed" {
+    through_helper 'run(["git", "config", "core.hooksPath", "/dev/null"])' 'run(["ls"])'
+    denied || { echo "not refused, a setting: ${output}"; return 1; }
+    through_helper "run([\"rm\", \"-f\", \"${AREA_GUARD_STATE}/s1.json\"])" 'run(["ls"])'
+    denied || { echo "not refused, a mark removed: ${output}"; return 1; }
+}
+
+@test "area-guard: a list with a *name and no setting of the guards passes through a helper" {
+    through_helper 'def git(*argv):' '    run(["git", "status", *argv])' 'git("-s")'
+    passed || { echo "refused, status: ${output}"; return 1; }
+    through_helper 'def git(*argv):' '    run(["git", "config", "--get", *argv])' 'git("core.hooksPath")'
+    passed || { echo "refused, a read of the setting: ${output}"; return 1; }
+    through_helper 'def git(*argv):' '    run(["git", "-c", "user.name=t", *argv])' 'git("log")' 'run(["ls"])'
+    passed || { echo "refused, another setting: ${output}"; return 1; }
+    through_helper 'def rm(*names):' '    run(["rm", "-f", *names])' "rm(\"${PERSONAL}/built.tmp\")"
+    passed || { echo "refused, a file of its own: ${output}"; return 1; }
+}
+
+# run_by_value <git words> <line of Python>... — built.py: these lines, where WORDS stands for the words of one git
+# call, run as the file of a command. It is refused with a setting that turns the hooks off, and passes as `git status`.
+run_by_value() {
+    local setting="$1" code words
+    shift
+    code="$(printf '%s\n' 'import functools, subprocess, threading' "$@")"
+    for words in "${setting}" '["git", "status"]'; do
+        printf '%s\n' "${code//WORDS/${words}}" > "${PERSONAL}/built.py"
+        bash_in "${PERSONAL}" "python3 built.py"
+        if [ "${words}" = "${setting}" ]; then
+            denied || { echo "not refused: $* ${output}"; return 1; }
+        else
+            passed || { echo "refused: $* ${output}"; return 1; }
+        fi
+    done
+}
+
+HOOKS_OFF='["git", "-c", "core.hooksPath=/dev/null", "push"]'
+
+@test "area-guard: a runner handed as a value, to map or a partial, is judged as the same line typed" {
+    run_by_value "${HOOKS_OFF}" 'list(map(subprocess.run, [WORDS]))'
+    run_by_value "${HOOKS_OFF}" 'functools.partial(subprocess.run, check=True)(WORDS)'
+}
+
+@test "area-guard: a runner handed to a thread is judged as the same line typed, its config too" {
+    run_by_value "${HOOKS_OFF}" 'threading.Thread(target=subprocess.run, args=(WORDS,)).start()'
+    run_by_value '["git", "config", "core.hooksPath", "/dev/null"]' 'list(map(subprocess.run, [WORDS]))'
+}
+
+@test "area-guard: a runner kept in a dict, got by getattr or under another name is judged as the same line typed" {
+    run_by_value "${HOOKS_OFF}" 'how = {"go": subprocess.run}' 'how["go"](WORDS)'
+    run_by_value "${HOOKS_OFF}" 'go = getattr(subprocess, "run")' 'go(WORDS)'
+}
+
+@test "area-guard: a runner under another name, or handed to a helper, is judged as the same line typed" {
+    run_by_value "${HOOKS_OFF}" 'sp = subprocess' 'sp.run(WORDS)'
+    run_by_value "${HOOKS_OFF}" 'def do(runner):' '    runner(WORDS)' 'do(subprocess.run)'
+}
+
+@test "area-guard: the words a method is handed or keeps are judged as the same line typed" {
+    run_by_value "${HOOKS_OFF}" 'class R:' '    def go(self, words):' '        subprocess.run(words)' 'R().go(WORDS)'
+    run_by_value "${HOOKS_OFF}" 'class R:' '    def __init__(self):' '        self.words = WORDS' \
+        '    def go(self):' '        subprocess.run(self.words)' 'R().go()'
+    run_by_value "${HOOKS_OFF}" 'class R:' '    def __init__(self):' '        self.run = subprocess.run' \
+        '    def go(self):' '        self.run(WORDS)' 'R().go()'
+}
+
+@test "area-guard: a setting whose first half is put into an f-string is judged as the same line typed" {
+    local named='["git", "-c", f"{head}.hooksPath=/dev/null", "push"]'
+    run_by_value "${named}" 'head = "core"' 'list(map(subprocess.run, [WORDS]))'
+    run_by_value "${named}" 'head = "core"' 'subprocess.run(WORDS)'
+}
+
+@test "area-guard: a list is still added to where the code has a method named append" {
+    through_helper 'class Log:' '    def append(self, line):' '        pass' \
+        'words = ["git", "push"]' 'words.append("--no-verify")' 'run(words)'
+    denied || { echo "not refused: ${output}"; return 1; }
+}
+
+@test "area-guard: a value run of words the code does not hold passes" {
+    local line
+    for line in 'list(map(subprocess.run, [sys.argv[1:]]))' 'how = {"go": subprocess.run}
+how["go"](sys.argv[1:])' 'go = getattr(subprocess, sys.argv[1])
+go(sys.argv[2:])'; do
+        printf 'import subprocess, sys\n%s\n' "${line}" > "${PERSONAL}/built.py"
+        bash_in "${PERSONAL}" "python3 built.py"
+        passed || { echo "refused: ${line} ${output}"; return 1; }
+    done
+}
+
 @test "area-guard: -n is read as git reads the options of a commit, wherever the commit stands" {
     for command in "git commit -qn -m x" "git commit -am x -n" "git -c user.name=x commit -n -m x" \
                    "git commit --no-verif -m x" "bash -c 'git commit -n -m x'" \
@@ -697,26 +803,38 @@ SCRIPT
     write_to "${H}/elsewhere/s2.jsonl"; passed
 }
 
-@test "area-guard: after HOME is set to a folder mktemp -d makes, ~ and \$HOME are that folder; set in a subshell, they are not" {
+@test "area-guard: after HOME is set to a folder mktemp -d makes, \$HOME is that folder; set in a subshell, they are not" {
     local fake='export HOME="$(mktemp -d)/home"; mkdir -p "${HOME}/.claude/projects/-w"; printf "{}\n" > "${HOME}/.claude/projects/-w/s1.jsonl"'
     bash_in "${H}" "${fake}"
     passed || { echo "${output}"; return 1; }
-    bash_in "${H}" 'T="$(mktemp -d)"; export HOME="${T}/home"; printf x > ~/.claude/projects/-w/s1.jsonl'
+    bash_in "${H}" 'T="$(mktemp -d)"; export HOME="${T}/home"; printf x > "$HOME/.claude/projects/-w/s1.jsonl"'
     passed || { echo "${output}"; return 1; }
     local c
-    for c in '(export HOME="$(mktemp -d)"); printf x > ~/.claude/projects/-w/s1.jsonl' \
-             'T="$(mktemp -d)"; T=/real; export HOME="${T}/home"; printf x > ~/.claude/projects/-w/s1.jsonl' \
-             '(T="$(mktemp -d)"); export HOME="${T}/home"; printf x > ~/.claude/projects/-w/s1.jsonl' \
+    for c in '(export HOME="$(mktemp -d)"); printf x > "$HOME/.claude/projects/-w/s1.jsonl"' \
+             'T="$(mktemp -d)"; T=/real; export HOME="${T}/home"; printf x > "$HOME/.claude/projects/-w/s1.jsonl"' \
+             '(T="$(mktemp -d)"); export HOME="${T}/home"; printf x > "$HOME/.claude/projects/-w/s1.jsonl"' \
              'x=$(export HOME="$(mktemp -d)"); printf x > $HOME/.claude/projects/-w/s1.jsonl' \
              'export HOME="$(mktemp -d)"; export HOME=/tmp/elsewhere; printf x > $HOME/.claude/projects/-w/s1.jsonl' \
-             'printf x > ~/.claude/projects/-w/s1.jsonl'; do
+             'printf x > "$HOME/.claude/projects/-w/s1.jsonl"'; do
         bash_in "${H}" "${c}"
         denied || { echo "passed: ${c}"; return 1; }
     done
 }
 
+@test "area-guard: after HOME is set anew, a ~ written in the command is still the home the shell started with" {
+    local t='T="$(mktemp -d)"; export HOME="${T}/home"' f='.claude/projects/-w/s1.jsonl' c wrong=()
+    for c in "${t}; printf x > ~/${f}" "${t}"$'\n'"printf x > ~/${f}" "${t} && rm -f ~/${f}" "${t}; (rm -f ~/${f})" \
+             "${t}; { rm -f ~/${f}; }" "${t}; x=~/${f}; rm -f \"\$x\"" "${t}; cd ~/.claude/projects/-w && rm -f s1.jsonl" \
+             "${t}; cd ~ && rm -f ${f}" "${t}; printf x | tee ~/${f}" 'export HOME="$(mktemp -d)"; rm -f ~/'"${f}" \
+             "${t}; export HOME=\"\${T}/b\"; printf x > ~/${f}" 'T="$(mktemp -d)"; F="${T}/home"; export HOME="${F}"; rm -f ~/'"${f}"; do
+        bash_in "${H}" "${c}"
+        denied || wrong+=("${c}")
+    done
+    [ "${#wrong[@]}" -eq 0 ] || { printf 'passed: %s\n' "${wrong[@]}"; return 1; }
+}
+
 @test "area-guard: a fresh HOME is not followed where the command can put HOME back without writing HOME=" {
-    local w='printf x > ~/.claude/projects/-w/s1.jsonl' c
+    local w='printf x > "$HOME/.claude/projects/-w/s1.jsonl"' c
     bash_in "${H}" "# the throwaway HOME"$'\n''T="$(mktemp -d)"; export HOME="${T}/home"; '"${w}"
     passed || { echo "${output}"; return 1; }
     for c in 'export HOME="$(mktemp -d)/home"; unset HOME; '"${w}" \
@@ -740,15 +858,64 @@ SCRIPT
     done
 }
 
+@test "area-guard: a HOME set again, or through a variable under a fresh folder, stays followed" {
+    local w='printf x > "$HOME/.claude/projects/-w/s1.jsonl"' c
+    # a test script that makes one throwaway home, then another, and drops a variable for one command
+    printf '%s\n' 'T="$(mktemp -d)"' 'FAKE="${T}/home" # the first one' 'export HOME="${FAKE}"' "${w}" \
+        'env -u AGENT_TIER true' 'out="$(cat <<'\''EOF'\''' 'print(1)' 'EOF' ')"' 'for want in a b; do :; done' \
+        'export HOME="${T}/marks"' \
+        'cat > "${HOME}/.claude/projects/-w/s9.jsonl" <<'\''JSONL'\''' '{}' 'JSONL' > "${H}/two-homes.sh"
+    for c in "bash ${H}/two-homes.sh" \
+             "function f { :; }; "'T="$(mktemp -d)"; export HOME="${T}"; '"${w}" \
+             'T="$(mktemp -d)"; export HOME="${T}/a"; '"${w}"'; export HOME="${T}/b"; '"${w}" \
+             'T=$(mktemp -d); F="${T}/home"; export HOME="${F}"; '"${w}" \
+             'T="$(mktemp -d)"; export HOME="${T}" && env -u AGENT_TIER -u TEAM true; '"${w}" \
+             'export HOME="$(mktemp -d)"; export HOME="$HOME/x"; '"${w}"; do
+        bash_in "${H}" "${c}"
+        passed || { echo "refused: ${c}: ${output}"; return 1; }
+    done
+}
+
+@test "area-guard: a HOME set where the shell may not keep it, or only in text, is not followed" {
+    local w='printf x > "$HOME/.claude/projects/-w/s1.jsonl"' t='T="$(mktemp -d)"; ' c wrong=()
+    # in each, a real shell opens the real home (or none) at the write
+    for c in "${t}"'HOME="$T" '"${w}" "${t}"'HOME="$T" true; '"${w}" "${t}"'false && HOME="$T"; '"${w}" \
+             "${t}false &&"$'\n''HOME="$T"; '"${w}" "${t}"'true | HOME="$T"; '"${w}" "${t}"'HOME="$T" & '"${w}" \
+             "${t}"'if false; then :; HOME="$T"; fi; '"${w}" "${t}"'for i in; do :; HOME="$T"; done; '"${w}" \
+             "${t}"'echo "x; HOME=$T; y"; '"${w}" "${t}cat <<M"$'\n''HOME="$T"'$'\n'"M"$'\n'"${w}" \
+             "${t}# then; "'HOME="$T"'$'\n'"${w}" 'T="$(mktemp -d)" true; export HOME="$T"; '"${w}" \
+             "${t}bash <<M"$'\n''HOME="$T"'$'\n'"M"$'\n'"${w}" \
+             'export HOME="$(mktemp -d)"; export HOME="$(mktemp -d)"; unset HOME; '"${w}" \
+             'export HOME="$(mktemp -d)"; env -u AGENT_TIER -i bash -c '"'${w}'" \
+             'export HOME="$(mktemp -d)"; env -u "$n" bash -c '"'${w}'" \
+             'export HOME="$(mktemp -d)"; env -uHOME bash -c '"'${w}'" \
+             'export HOME="$(mktemp -d)"; env -u A -uHOME bash -c '"'${w}'" \
+             'export HOME="$(mktemp -d)"; builtin source ./r.sh; '"${w}" \
+             'export HOME="$(mktemp -d)"; command . ./r.sh; '"${w}" \
+             'export HOME="$(mktemp -d)"; command eval "$r"; '"${w}" \
+             'export HOME="$(mktemp -d)"; bash -c '"'. ./r.sh; ${w}'" \
+             "${t}coproc { :"$'\n''export HOME="$T"'$'\n'"}"$'\n'"${w}" \
+             "${t}coproc N { :"$'\n''export HOME="$T"'$'\n'"}"$'\n'"${w}" \
+             "${t}coproc while false; do"$'\n''export HOME="$T"'$'\n'"done"$'\n'"${w}" \
+             "${t}repeat 0; do"$'\n''export HOME="$T"'$'\n'"done"$'\n'"${w}" \
+             "${t}foreach a ()"$'\n''export HOME="$T"'$'\n'"end"$'\n'"${w}" \
+             "${t}function f {"$'\n''export HOME="$T"'$'\n'"}"$'\n'"${w}" \
+             'export HOME="$(mktemp -d)"; v=HO; v="${v}ME"; unset "$v"; '"${w}"; do
+        bash_in "${H}" "${c}"
+        denied || wrong+=("${c}")
+    done
+    [ "${#wrong[@]}" -eq 0 ] || { printf 'passed: %s\n' "${wrong[@]}"; return 1; }
+}
+
 @test "area-guard: a fresh HOME stays followed past words of a sentence that read like a builtin" {
-    local w='printf x > ~/.claude/projects/-w/s1.jsonl' fake
+    local w='printf x > "$HOME/.claude/projects/-w/s1.jsonl"' fake
     fake='T="$(mktemp -d)"; export HOME="${T}/home"; '
     bash_in "${H}" "${fake}"'check "session re-read is the cache read" "x" session "${T}"; '"${w}"
     passed || { echo "${output}"; return 1; }
 }
 
 @test "area-guard: a fresh HOME is not followed past a builtin that builds a name, however it is reached" {
-    local w='printf x > ~/.claude/projects/-w/s1.jsonl' fake c inner
+    local w='printf x > "$HOME/.claude/projects/-w/s1.jsonl"' fake c inner
     fake='T="$(mktemp -d)"; export HOME="${T}/home"; '
     inner='a=HO; export "${a}ME='"${H}"'"; '"${w}"
     for c in "${fake}while read \"\$n\"; do :; done < list; ${w}" \
