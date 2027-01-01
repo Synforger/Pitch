@@ -326,6 +326,44 @@ NOTE="The Edit runs with GUARD_CALL_SLACK_S=0, as the other tests do."
     [ "${#wrong[@]}" -eq 0 ] || { printf 'passed: %s\n' "${wrong[@]}"; return 1; }
 }
 
+@test "skip variables: a command line held in a variable or a loop's word is read as the shell runs it" {
+    local command wrong=() skip='git commit --no-verify -m x'
+    printf '%s\n' "${skip}" > "${PERSONAL}/skip.sh"
+    printf 'git push origin main\n' > "${PERSONAL}/push.sh"
+    printf 'print("ok")\n' > "${PERSONAL}/x.py"
+    for command in "c=\"${skip}\"; \$c" "for c in \"${skip}\"; do \$c; done" \
+                   "B=bash; for c in \"${skip}\"; do \$B -c \"\$c\"; done" \
+                   "PY=python3; for c in \"\$PY -c\"; do \$c \"import subprocess; subprocess.run(['git','commit','--no-verify','-m','x'])\"; done" \
+                   "E=env; for c in \"\$E bash\"; do \$c -c \"${skip}\"; done" \
+                   'G=git; for c in "$G commit"; do $c --no-verify -m x; done' \
+                   'PY=python3; G=git; for c in "$PY x.py" "$G commit"; do $c --no-verify -m x; done' \
+                   'PY=python3; for c in "$PY x.py"; do c=git; $c commit --no-verify -m x; done' \
+                   'c="bash skip.sh"; $c' 'B="bash skip.sh"; $B' 'B=bash; for c in "$B skip.sh"; do $c; done' \
+                   'for c in "git push origin main"; do GIT_CONFIG_NOSYSTEM=1 $c; done' \
+                   'export GIT_CONFIG_NOSYSTEM=1; c="git push origin main"; $c' \
+                   'for c in "bash push.sh"; do GIT_CONFIG_NOSYSTEM=1 $c; done'; do
+        bash_in "${PERSONAL}" "${command}"
+        denied || wrong+=("${command}")
+    done
+    [ "${#wrong[@]}" -eq 0 ] || { printf 'passed: %s\n' "${wrong[@]}"; return 1; }
+}
+
+@test "skip variables: the same spellings that run a check or only read pass" {
+    local command
+    printf 'print("ok")\n' > "${PERSONAL}/x.py"
+    printf 'git status --short\n' > "${PERSONAL}/check.sh"
+    for command in 'c="git status --short"; $c' 'c="git commit -m x"; $c' 'c="bash check.sh"; $c' \
+                   'for c in "git log -1 --oneline" "ls -la"; do $c; done' \
+                   'B=bash; for c in "git status"; do $B -c "$c"; done' \
+                   'G=git; for c in "$G status" "$G log -1"; do $c; done' \
+                   'PY=python3; for c in "$PY x.py" "bash check.sh"; do $c >check.log 2>&1; echo "$c rc=$?"; done' \
+                   'export GIT_CONFIG_NOSYSTEM=1; c="ls -la"; $c' \
+                   'f="a b.txt"; cat "$f"'; do
+        bash_in "${PERSONAL}" "${command}"
+        passed || { echo "refused: ${command}: ${output}"; return 1; }
+    done
+}
+
 @test "skip variables: a variable handed to code that runs no send passes" {
     local command
     for command in "GUARD_WORK_FOLDER=/x python3 -c 'print(1)'" \
