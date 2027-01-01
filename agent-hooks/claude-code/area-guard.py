@@ -3190,7 +3190,11 @@ ABOVE_HOME = "above home"
 # so only the guard's own places are held against it (mode_change_refusal): that one alone, or all that lies in it.
 MODE_ALONE = "mode"
 MODE_BELOW = "mode below"
-MODE_REACHES = frozenset({MODE_ALONE, MODE_BELOW})
+#: A change of mode a search runs on what it finds (`find <root> -exec chmod`): the root is no file it names.
+MODE_FOUND = "mode found"
+#: The orders of a change of mode on the files the command names itself.
+MODE_NAMED = frozenset({MODE_ALONE, MODE_BELOW})
+MODE_REACHES = MODE_NAMED | {MODE_FOUND}
 REMOTE = re.compile(r"[^/]*:")
 
 
@@ -4372,9 +4376,7 @@ def _names_read(command: str, cwd: str, depth: int, *, deployed_code: bool, dist
                 folder_orders.extend((p, here, ABOVE_HOME) for p in operands)
             elif tool in registry.names_with("writes", changes_mode=True):
                 reach = MODE_BELOW if credentials.changes_modes_below(args) else MODE_ALONE
-                targets = credentials.mode_targets([tool, *args])
-                written.extend((p, here) for p in targets)      # refused wherever a write there is
-                folder_orders.extend((p, here, reach) for p in targets)
+                folder_orders.extend((p, here, reach) for p in credentials.mode_targets([tool, *args]))
             elif registry.edits_in_place(tool, args) or option_letters_write(tool, args):
                 # Only a file that is there is rewritten. A name whose head is not told cannot be looked for, so it
                 # stays for unplaced_write to judge; a word that is the program's code is no name.
@@ -4387,9 +4389,9 @@ def _names_read(command: str, cwd: str, depth: int, *, deployed_code: bool, dist
             modes = registry.names_with("writes", changes_mode=True)
             if tool in FIND_NAMES:
                 if find_executes(args, modes):
-                    folder_orders.extend((root, here, MODE_BELOW) for root in find_roots(args))
+                    folder_orders.extend((root, here, MODE_FOUND) for root in find_roots(args))
             elif tool in registry.names_with("walks", recursive_when="search"):
-                folder_orders.extend((root, here, MODE_BELOW) for root in search_runs_on(tool, args, modes))
+                folder_orders.extend((root, here, MODE_FOUND) for root in search_runs_on(tool, args, modes))
             beside, commands_run = archive_beside(tool, args)
             written.extend((value, here) for value in [*output_options(tool, args), *downloaded(tool, args), *beside])
             if tool == "mktemp" and not {"-u", "--dry-run"} & set(args):     # it makes a file or a folder where it says
@@ -4527,7 +4529,9 @@ def _names_read(command: str, cwd: str, depth: int, *, deployed_code: bool, dist
         reached.may_take.extend(spelled(unread_names))
         reached.unplaced.extend(name for name, _ in distinct([*written, *removed]) if below_unspelled(name))
     if follow:
-        for name, _ in distinct([*written, *removed]):
+        # a file whose mode changes is no written content, but its folder must be told all the same
+        changed = [(name, stood) for name, stood, reach in folder_orders if reach in MODE_NAMED]
+        for name, _ in distinct([*written, *removed, *changed]):
             left = os.path.expandvars(os.path.expanduser(name))
             if UNREAD_HEAD.match(left):
                 reached.unread.append((left, False))
@@ -5478,7 +5482,7 @@ def mode_change_refusal(order: FolderOrder, transcript: str | None,
             return what
         if any(holds(place, path) for place in places):
             return "a place the guard runs from", OPENED_WHY
-        if order.reach == MODE_BELOW and any(
+        if order.reach in (MODE_BELOW, MODE_FOUND) and any(
                 holds(path, place) for place in [*places, *deployed_clones(str(Path.home())), real(CONFIG)]):
             return "a folder holding a place the guard runs from", OPENED_WHY
     return None
@@ -12281,10 +12285,20 @@ def main() -> int:
 
         taken: list[Path] = []
         may_take: list[Path] = []
-        argument_writes = script_argument_orders(command, cwd, None, marks, refuses=refuses,
-                                                 taken=taken if telling else None,
-                                                 may_take=may_take if telling else None)[0] if marks else []
+        argument_writes, argument_orders = script_argument_orders(
+            command, cwd, None, marks, refuses=refuses, taken=taken if telling else None,
+            may_take=may_take if telling else None) if marks else ([], [])
         written, removed = named(command, cwd) if marks else ([], [])
+        # A change of mode, flags or owner is held to the boundaries as a write is. It changes no content, so no
+        # judgement of what is written (a credential's file, where git or ssh connects) is made of it.
+        orders = [*named_with_folders(command, cwd, 0, certain=False)[2], *argument_orders] if marks else []
+        for target in distinct(order.resolved for order in orders if order.reach in MODE_NAMED):
+            if target not in boundaries and not may_write(target, marks, areas):
+                deny(f"area-guard: this session has read inside {', '.join(sorted(marks))}, so it cannot "
+                     f"write {target} (areas: {AREAS}). Do it in another session{handoff_unset_note()}"
+                     + openings_note(target, marks, areas)
+                     + placed(session, "writes", command, cwd, target, marks))
+                return 0
         if marks - {area_roles.EXEMPT, area_roles.NO_AREA} and any(UNTOLD_FOLDER in path.parts for path in written):
             deny(f"area-guard: this session has read inside {', '.join(sorted(marks))}, so it cannot open an archive "
                  f"to the places its members name themselves: where that writes cannot be told (areas: {AREAS}). "

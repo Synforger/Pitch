@@ -243,6 +243,7 @@ passed() { [ "${status}" -eq 0 ] && [ -z "${output}" ]; }
         "chgrp g ${OTHER}/f" \
         "chflags hidden ${OTHER}/f" \
         "chmod -R 700 ${OTHER}" \
+        "bash -c 'chmod 644 ${OTHER}/f'" \
         'chmod 644 "$X/f"' \
         "ruby -i -pe 1 ${OTHER}/f" \
         'ruby -i -pe 1 "$X/f"' \
