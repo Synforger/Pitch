@@ -497,7 +497,9 @@ from_public() {
     local land="bash ${OUT}/land.sh"
     each denied "cannot send to" \
         "$(from_public "W=${OWN}; . ${OUT}/set.sh; cd \$W; ${land}")" \
-        "$(from_public $'if false\nthen\nW='"${OWN}"$'\nfi\ncd $W; '"${land}")"
+        "$(from_public $'if false\nthen\nW='"${OWN}"$'\nfi\ncd $W; '"${land}")" \
+        "$(from_public "echo done; if false; then W=${OWN}; fi; cd \$W; ${land}")" \
+        "$(from_public "if false; then echo fi; W=${OWN}; fi; cd \$W; ${land}")"
 }
 
 @test "code-sends: a push behind a \`cd\` that surely moves, or that ends the line where it fails, goes on" {
@@ -509,4 +511,13 @@ from_public() {
         "$(from_public "cd ${none} || exit 1; ${land}")" \
         "$(from_public "set -e; cd ${none}; ${land}")" \
         "$(from_public "mkdir -p ${OWN}/made; cd ${OWN}/made; ${land}")"
+}
+
+@test "code-sends: a \`cd\` to a folder that is there whatever runs before it moves the shell" {
+    local commit='git commit -q --allow-empty -m a'
+    printf 'H=%s\nif true; then :; fi\ncd "$H"\n%s\n' "${OWN}" "${commit}" > "${OWN}/own.sh"
+    each passed "" \
+        "$(from_public "bash ${OWN}/own.sh")" \
+        "$(from_public "D=\$(mktemp -d); if true; then :; fi; cd \"\$D\"; git init -q; ${commit}")" \
+        "$(from_public "D=${OWN}; for n in a; do :; done; cd \"\$D\"; ${commit}")"
 }
