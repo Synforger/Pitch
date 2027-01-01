@@ -28,7 +28,9 @@ judgement in `scanners/destinations/send-scan.py`, which decides as for a push (
   or `-X POST|PUT|PATCH`) is named `host:<host>`; its payload is the body and the files it sends.
   One without a body is a reading call whose payload is its URLs (a query string reaches the host).
 - Code written into the command (`python -c`, `node -e`, a heredoc fed to an interpreter) is named
-  `host:<host>` for each URL it names, and its payload is the code. Python code that can only
+  `host:<host>` for each URL it names and, in Python, for each machine a call is handed by name
+  alone (`HTTPSConnection(host)`, `create_connection((host, port))`; handed_to_addresses.machines),
+  and its payload is the code. Python code that can only
   compute and read or write this machine's files (code_writes.python.stays_here: every call one the
   reader knows) sends nothing, and a URL in it is text. A shell's `-c` string is read as a command
   line of its own. A file of code the command hands to a program (`python3 fix.py`, `bash run.sh`,
@@ -2670,6 +2672,8 @@ def _code_form_sends(words: list[str], stdin, script: tuple[str, str] | None, bo
         else:
             because = f"{tool}'s code counts as sending to each URL it names: only Python is read"
         found = [place_of(u, send_scan) for u in URL.findall(code)]
+        if tool.startswith("python"):        # a machine named alone is where it sends, as an address is
+            found += [place_of(f"https://{name}", send_scan) for name in handed_to_addresses.machines(code)]
         # An address URL cuts short or does not match counts only where a line decides what it reaches.
         found += [name for u in local_names.in_code(code) for name in lines_here(u, send_scan)]
         found += [name for u in apart_addresses.in_code(code, python=tool.startswith("python"),
