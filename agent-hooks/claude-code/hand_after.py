@@ -769,7 +769,7 @@ class _Look:
         if (collected := self._collect(noted, session_marks)) is None:
             self._keep_rests()
             self._keep_later(set())
-            return [], ["hand-after: " + "\n".join(lines)] if (lines := self._let_go_lines()) else [], 0
+            return self._dropped_told(), ["hand-after: " + "\n".join(lines)] if (lines := self._let_go_lines()) else [], 0
         judge, files, removed = collected
         listed = not left_outside.empty()
         for path in files:
@@ -786,6 +786,7 @@ class _Look:
         later = left | self.put_off
         notes = self._notes(judge)     # first: it says which files a check did not run over (`once_more`)
         self._keep_later(later | self.once_more)
+        told += self._dropped_told()
         cut = self.yielded or time.monotonic() >= self.deadline
         self.stalled = cut and all(path in later for path in files)
         return told, notes, len(later) if cut else 0
@@ -795,7 +796,19 @@ class _Look:
         kept = {path: ns or 0 for path, ns in area_marks.unlooked(self.session, CARRIED).items()
                 if path not in self.considered}
         kept.update((path, held.changed_ns) for path, held in self.found.items() if path in later)
+        # kept before the list is cut short: a look ended in between would else lose that it was
+        if (over := len(kept) - area_marks.UNLOOKED_KEPT) > 0:
+            area_marks.note_dropped(self.session, CARRIED, over)
         area_marks.keep_unlooked(self.session, CARRIED, list(kept.items()))
+
+    def _dropped_told(self) -> list[str]:
+        """The paragraph for the files put off that were one too many to keep, said once."""
+        if not (count := area_marks.dropped(self.session, CARRIED)):
+            return []
+        after_found.once_kept(functools.partial(area_marks.forget_dropped, self.session, CARRIED))
+        return [f"hand-after: the files changed during earlier calls were not all looked at: more files were put off "
+                f"than the {area_marks.UNLOOKED_KEPT:,} kept for a later look, and {count:,} of them are not looked "
+                f"at until they change, so they are not known to be clean. Tell the guard's tab"]
 
     def _enough(self, goes_on: bool) -> Callable[[int], bool]:
         """What says, given how many groups of checks were begun, that no other is to be: with `goes_on`, once the

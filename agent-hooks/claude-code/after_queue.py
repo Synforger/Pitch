@@ -18,6 +18,7 @@ A sheet is removed once it is looked at. The entry guard imports this file on ev
 
 from __future__ import annotations
 
+import contextlib
 import fcntl
 import json
 import os
@@ -25,6 +26,7 @@ import re
 import sys
 import time
 import zlib
+from collections.abc import Iterator
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "_common"))
@@ -172,6 +174,35 @@ def goes_on(session: str, *, but: str | None = None) -> bool:
                for name, sheet in waiting_sheets())
 
 
+@contextlib.contextmanager
+def deciding(session: str) -> Iterator[None]:
+    """Held while it is decided which sheet goes on with what the session's looks put off: a cut sheet that leaves
+    it to another says so (`leave_more`), and that one asks (`take_more`) before it is removed. Raises OSError."""
+    LOCKS.mkdir(mode=0o700, parents=True, exist_ok=True)
+    with (LOCKS / f"{_named(session)}.deciding").open("w") as held:
+        fcntl.flock(held, fcntl.LOCK_EX)
+        yield
+
+
+def leave_more(session: str) -> None:
+    """Say that the sheet of the session that goes on was left more. The caller is `deciding`. Raises OSError."""
+    (LOCKS / f"{_named(session)}.more").touch()
+
+
+def take_more(session: str) -> bool:
+    """Whether `leave_more` was said since this was last asked. The caller is `deciding`."""
+    try:
+        (LOCKS / f"{_named(session)}.more").unlink()
+    except OSError:
+        return False
+    return True
+
+
+def _named(session: str) -> str:
+    """The session as a file name."""
+    return re.sub(r"[^\w-]", "_", session)
+
+
 def others_wait(session: str) -> bool:
     """Whether a sheet of another session waits for a worker."""
     return any((sheet := read_head(JOBS / name)) is not None and sheet.get("session") != session
@@ -201,7 +232,7 @@ def session_lock(session: str) -> int | None:
         LOCKS.mkdir(mode=0o700, parents=True, exist_ok=True)
     except OSError:
         return None
-    return lock(LOCKS / re.sub(r"[^\w-]", "_", session), create=True)
+    return lock(LOCKS / _named(session), create=True)
 
 
 def claim(name: str) -> int | None:

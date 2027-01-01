@@ -3727,7 +3727,10 @@ not one more, and the files stay carried for a later call. While it waits, no ot
 files, a commit or a `tabs` command waits for it where it carries one of them, or a changed file below a folder a walk
 of the session left, and, while such a walk is left, one below the places the sheet stands at too. The sheet also looks
 at what later calls left, so it is judged, and waited for, with the areas the session has read by then; with every area
-where that cannot be read. Once it has run 5 s
+where that cannot be read. A commit or a send also waits for it
+while the record of what it goes on with is there and does not read. A sheet cut meanwhile leaves its own files to
+it, and it then looks once more before it goes. At most 20,000 files are carried: how many were over that is told,
+once, and they are not looked at until they change. Once it has run 5 s
 (`GUARD_LOOK_RUN_S`) with a sheet of another session waiting, it begins no other group of checks. With nothing carried,
 a sheet cut off twice is told to its session.
 

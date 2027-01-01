@@ -198,13 +198,28 @@ def finish(name: str, sheet: dict, *, wide: bool) -> str:
     told. The caller holds its lock."""
     ended = look_apart(sheet, wide=wide)
     if ended == DONE:
-        after_queue.done(name)
+        take_down(name, sheet)
     elif ended == BROKE:
         if (lost := after_queue.give_back(name)) is not None:
             not_looked_at(lost)
     else:
         put_back(name, sheet, ended)
     return ended
+
+
+def take_down(name: str, sheet: dict) -> bool:
+    """Remove a taken sheet whose look got through all it took. One that goes on, and was left more by another sheet
+    while it was looked at, waits once more instead: True. The caller holds its lock. Raises OSError."""
+    if not (sheet.get("hand") or {}).get("goes_on"):
+        after_queue.done(name)
+        return False
+    with after_queue.deciding(sheet["session"]):
+        if not after_queue.take_more(sheet["session"]):
+            after_queue.done(name)
+            return False
+        sheet["stalls"], sheet["again"] = 0, time.time_ns()
+        after_queue.put_again(name, sheet)
+        return True
 
 
 def put_back(name: str, sheet: dict, ended: str) -> None:
@@ -221,15 +236,17 @@ def put_back(name: str, sheet: dict, ended: str) -> None:
             after_queue.put_again(name, sheet)
             return
         why = f"the look was cut off after {LOOK_LIMIT_S:g} s {after_queue.TRIES} times"
-    elif after_queue.goes_on(sheet["session"], but=name):
-        after_queue.done(name)
-        return
     else:
-        sheet["stalls"] = sheet.get("stalls", 0) + 1 if ended == STALLED else 0
-        if sheet["stalls"] < after_queue.TRIES:
-            hand["goes_on"], sheet["again"] = True, time.time_ns()
-            after_queue.put_again(name, sheet)
-            return
+        with after_queue.deciding(sheet["session"]):
+            if after_queue.goes_on(sheet["session"], but=name):
+                after_queue.leave_more(sheet["session"])
+                after_queue.done(name)
+                return
+            sheet["stalls"] = sheet.get("stalls", 0) + 1 if ended == STALLED else 0
+            if sheet["stalls"] < after_queue.TRIES:
+                hand["goes_on"], sheet["again"] = True, time.time_ns()
+                after_queue.put_again(name, sheet)
+                return
         why = f"{after_queue.TRIES} looks in a row, of {LOOK_LIMIT_S:g} s each, finished not one more of them"
     after_queue.done(name)
     tell(sheet, f"were not all looked at: {why}. The files left are looked at after a later call")

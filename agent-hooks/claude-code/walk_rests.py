@@ -14,6 +14,7 @@ from pathlib import Path
 from typing import NamedTuple
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "_common"))
+import after_queue  # noqa: E402
 import area_marks  # noqa: E402
 import guard_places  # noqa: E402
 
@@ -48,6 +49,11 @@ class Rest(NamedTuple):
 
 def load(session: str) -> list[Rest]:
     """What the session's earlier walks left; empty where there is nothing."""
+    return load_known(session) or []
+
+
+def load_known(session: str) -> list[Rest] | None:
+    """`load`, or None where a record is there and does not read: what was left is then not known."""
     try:
         kept_session, rests = json.loads(_record(session).read_text(encoding="utf-8"))
         if kept_session != session:
@@ -55,8 +61,10 @@ def load(session: str) -> list[Rest]:
         return [Rest(folder, deep, named, [(float(since), float(until)) for since, until in spans],
                      [(path, moved) for path, moved in files], [(path, moved) for path, moved in folders])
                 for folder, deep, named, spans, files, folders in rests]
-    except (OSError, ValueError, TypeError):
+    except FileNotFoundError:
         return []
+    except (OSError, ValueError, TypeError):
+        return None
 
 
 def kept(session: str) -> bool:
@@ -97,7 +105,7 @@ def save(session: str, rests: list[Rest]) -> None:
             return
         record.parent.mkdir(parents=True, exist_ok=True)
         area_marks.remove_stale(record.parent)
-        record.write_text(json.dumps([session, rests]), encoding="utf-8")
+        after_queue.write_private(record, json.dumps([session, rests]))
     except OSError:
         pass
 

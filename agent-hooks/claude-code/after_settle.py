@@ -176,13 +176,17 @@ def _lists(sheet: dict, paths: list[Path], root: Path | None) -> bool:
     hand = sheet["hand"]
     if hand.get("goes_on"):
         import walk_rests   # loaded where it is used: only a sheet that goes on asks
-        carried = {str(path).casefold() for path in _put_off(sheet["session"])}
+        put_off, rests = _put_off(sheet["session"]), walk_rests.load_known(sheet["session"])
+        # what a record that does not read holds is not known: it is waited for
+        if put_off is None or rests is None:
+            return True
+        carried = {str(path).casefold() for path in put_off}
         if any(str(path).casefold() in carried for path in paths):
             return True
         if not walk_rests.kept(sheet["session"]):
             return False
         # what a walk did not reach is not told by name: the folders it left, from when their calls began
-        for rest in walk_rests.load(sheet["session"]):
+        for rest in rests:
             folder = Path(rest.folder)
             if any((_holds(folder, path) if rest.deep else _same(folder, path.parent))
                    and _changed_in(path, root or _root(path, folder), rest.since) for path in paths):
@@ -191,11 +195,12 @@ def _lists(sheet: dict, paths: list[Path], root: Path | None) -> bool:
                for path in paths for at in _stands(hand))
 
 
-def _put_off(session: str) -> list[Path]:
-    """The files earlier looks of the session put off."""
+def _put_off(session: str) -> list[Path] | None:
+    """The files earlier looks of the session put off; None where the record of them does not read."""
     import area_marks
     import hand_after   # loaded where they are used: only a sheet that goes on asks
-    return list(area_marks.unlooked(session, hand_after.CARRIED))
+    found = area_marks.unlooked_known(session, hand_after.CARRIED)
+    return None if found is None else list(found)
 
 
 def _root(path: Path, at: Path) -> Path:
@@ -228,7 +233,10 @@ def _matter(sheets: list[tuple[str, dict]], session: str, places: list[Path], *,
         hand = sheet.get("hand")
         if not hand or ((held := _marks_of(sheet)) is not None and held <= marks):
             continue
-        stands, since = _reaches(sheet)
+        if (reaches := _reaches(sheet)) is None:    # a record of what it goes on with does not read
+            wanted[name] = sheet
+            continue
+        stands, since = reaches
         met = [place for place in places if any(_meet(at, place) for at in stands)]
         if sends:
             if met:
@@ -240,15 +248,18 @@ def _matter(sheets: list[tuple[str, dict]], session: str, places: list[Path], *,
     return wanted, brief
 
 
-def _reaches(sheet: dict) -> tuple[list[Path], float]:
+def _reaches(sheet: dict) -> tuple[list[Path], float] | None:
     """(the places a look of the sheet may look at, from when a change there is its): those it stands at and, for a
-    sheet that goes on, the files put off and the folders the walks of its session left."""
+    sheet that goes on, the files put off and the folders the walks of its session left. None where a record of
+    those does not read."""
     hand = sheet["hand"]
     stands, since = _stands(hand), hand["since"]
     if hand.get("goes_on"):
         import walk_rests   # loaded where it is used: only a sheet that goes on asks
-        rests = walk_rests.load(sheet["session"])
-        stands += [*_put_off(sheet["session"]), *(Path(rest.folder) for rest in rests)]
+        put_off, rests = _put_off(sheet["session"]), walk_rests.load_known(sheet["session"])
+        if put_off is None or rests is None:
+            return None
+        stands += [*put_off, *(Path(rest.folder) for rest in rests)]
         since = min([since, *(rest.since for rest in rests)])
     return stands, since
 
@@ -342,7 +353,8 @@ def _finish(wanted: dict[str, dict], first: float, end: float) -> bool:
             done = ended == after_worker.DONE
             if opened is not None:
                 if done:
-                    after_queue.done(name)
+                    if after_worker.take_down(name, sheet):
+                        after_queue.ensure_worker(wanted[name]["env"])
                 elif ended == after_worker.BROKE:     # that it broke here says nothing against it
                     after_queue.put_again(name, sheet)
                     after_queue.ensure_worker(wanted[name]["env"])

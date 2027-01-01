@@ -262,3 +262,132 @@ print("held")
 PY
     [ "${status}" -eq 0 ] && [ "${output}" = held ] || { echo "${output}"; false; }
 }
+
+@test "cut-looks: a commit and a send wait while a record of what a sheet goes on with does not read, and one written over is put in place whole" {
+    printf 'note\n' > "${OUT}/left.txt"
+    printf 'note\n' > "${OUT}/other.txt"
+    read_in "${ACME}/received/notes.md"
+    hold s1
+    carried "${OUT}/left.txt"
+    run python3 - "${GUARD_ROOT}/agent-hooks/claude-code" "${OUT}" <<'PY'
+import sys
+from pathlib import Path
+
+sys.path.insert(0, sys.argv[1])
+import after_queue
+import after_settle
+import area_marks
+import hand_after
+import walk_rests
+
+left, other = (Path(sys.argv[2]).resolve() / name for name in ("left.txt", "other.txt"))
+
+
+def waits() -> tuple[bool, bool]:
+    sheets = after_queue.waiting_sheets()
+    return (bool(after_settle._may_list(sheets, [other], session="s1")),
+            # the send of another conversation: one of the sheet's own waits for all its sheets
+            bool(after_settle._matter(sheets, "s2", [other], sends=True, marks=set())[0]))
+
+
+assert waits() == (False, False), ("whole", waits())
+record = area_marks._unlooked_file("s1", hand_after.CARRIED)
+whole = record.read_text()
+for name, text in (("half written", whole[:len(whole) // 2]), ("emptied", "")):
+    record.write_text(text)
+    assert waits() == (True, True), (name, waits())
+record.write_text(whole)
+walks = walk_rests._record("s1")
+walks.parent.mkdir(parents=True, exist_ok=True)
+walks.write_text("[")
+assert waits() == (True, True), ("walks cut short", waits())
+walks.unlink()
+
+# what was opened before a record is written over still reads whole: the new one is put in its place
+with record.open() as before:
+    area_marks.keep_unlooked("s1", hand_after.CARRIED, [(other, 1)])
+    assert before.read() == whole
+rest = walk_rests.Rest("/one", True, False, [(0.0, 1.0)], [], [])
+walk_rests.save("s1", [rest])
+with walks.open() as before:
+    first = before.read()
+    before.seek(0)
+    walk_rests.save("s1", [rest._replace(folder="/another")])
+    assert before.read() == first
+print("held")
+PY
+    [ "${status}" -eq 0 ] && [ "${output}" = held ] || { echo "${output}"; false; }
+}
+
+@test "cut-looks: what another sheet puts off while the one that goes on is looked at is still looked at" {
+    printf 'note\n' > "${OUT}/first.txt"
+    printf 'note\n' > "${OUT}/late.txt"
+    hold s1
+    carried "${OUT}/first.txt"
+    run python3 - "${GUARD_ROOT}/agent-hooks/claude-code" "${OUT}/late.txt" <<'PY'
+import os
+import sys
+from pathlib import Path
+
+sys.path.insert(0, sys.argv[1])
+import after_queue
+import after_settle
+import after_worker
+import area_marks
+import hand_after
+
+late = Path(sys.argv[2]).resolve()
+(name, _), = after_queue.waiting_sheets()
+held = after_queue.claim(name)
+sheet = after_queue.read(after_queue.TAKEN / name)
+plain = hand_after._Judge.findings
+
+
+def findings(judge, files, *rest, **more):   # a second sheet of the session is cut as this one is looked at
+    hand_after._Judge.findings = plain
+    kept = area_marks.unlooked("s1", hand_after.CARRIED)
+    area_marks.keep_unlooked("s1", hand_after.CARRIED,
+                             [*((path, ns or 0) for path, ns in kept.items()), (late, late.stat().st_ctime_ns)])
+    other = dict(sheet, hand=dict(sheet["hand"], goes_on=False))
+    second = after_queue.put(other)
+    taken = after_queue.claim(second)
+    after_worker.put_back(second, other, after_worker.CUT)
+    os.close(taken)
+    assert not after_queue.is_waiting(second)   # it left what it put off to the one that goes on
+    return plain(judge, files, *rest, **more)
+
+
+def no_child():
+    raise OSError("the look is made here, where findings is the one above")
+
+
+hand_after._Judge.findings, os.fork = findings, no_child
+assert after_worker.finish(name, sheet, wide=False) == after_worker.DONE
+os.close(held)
+assert late in area_marks.unlooked("s1", hand_after.CARRIED)
+sheets = after_queue.waiting_sheets()
+assert [one for one, _ in sheets] == [name], sheets
+assert after_settle._may_list(sheets, [late], session="s1")
+
+# looked at once more, it has all there was and is removed
+held = after_queue.claim(name)
+assert after_worker.finish(name, after_queue.read(after_queue.TAKEN / name), wide=False) == after_worker.DONE
+assert late not in area_marks.unlooked("s1", hand_after.CARRIED)
+assert not after_queue.waiting_sheets()
+print("held")
+PY
+    [ "${status}" -eq 0 ] && [ "${output}" = held ] || { echo "${output}"; false; }
+}
+
+@test "cut-looks: files put off past what is kept are told as not all looked at, once" {
+    export GUARD_UNLOOKED_KEPT=1 GUARD_TEST_LOOK_GROUPS=1
+    three_groups
+    passed
+    looked
+    next_call toolu_next
+    reported
+    [[ "${output}" == *"were not all looked at"*"more files were put off than the 1 kept"* ]] \
+        || { echo "${output}"; false; }
+    next_call toolu_last
+    [[ "${output}" != *"more files were put off"* ]] || { echo "${output}"; false; }
+}
