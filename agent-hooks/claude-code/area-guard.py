@@ -71,7 +71,7 @@ variable, `--no-verify`, a git skip in code, a commit or push from a repository 
 reach, the machine's and the operator's own sign-in, a forced push to a default branch of a repository
 whose `repo:` line ends with `order`, and the marks. The rest (the guard's settings and lines, the
 switch, the installed hooks, the trust in a repository's own hooks, a service's sign-in) is the guard's
-tab's to change, and a session asks that tab by a ticket (`owner_refusal`).
+tab's to change, and a session asks that tab by a task in Deck (`owner_refusal`).
 
 A message relayed from a session on another machine holds the session it came into, on every
 machine (`order.py`, the `>>` lines of `orders.txt`): until the operator types a message of their
@@ -192,7 +192,8 @@ import makefile_recipes  # noqa: E402
 import send_program_variables  # noqa: E402
 import settings_watch  # noqa: E402
 import skip_variables  # noqa: E402
-import tier_lines  # noqa: E402  (found where boundary_keys put it on the path)
+import tier_files  # noqa: E402  (found where boundary_keys put it on the path, as the next one)
+import tier_lines  # noqa: E402
 import service_reads  # noqa: E402
 from service_reads import readers  # noqa: E402
 import session_state  # noqa: E402
@@ -8901,9 +8902,11 @@ class Refused(NamedTuple):
 #: What a refusal tells an agent whose call only the operator's own hand makes.
 OPERATORS_OWN = ("this is the operator's own to do by hand: no tab does it, the guard's tab included. "
                  "Tell the operator what it is for")
-#: What a refusal tells an agent whose call the guard's tab makes.
-ASK_GUARD_TAB = ("ask the guard's tab: open a ticket with `tabs ticket new`, then hand it over with "
-                 "`tabs ticket pass <id> 番人`. That tab writes the guard's settings and lines as their owner")
+#: What a refusal tells an agent whose call the guard's tab makes; `{tier}` is that tab's tier as Deck takes it.
+ASK_GUARD_TAB = ("ask the guard's tab: give it a task in Deck with `tabs deck add task \"<title>\" --assignee {tier} "
+                 "--needed-by <your task> --done-condition \"<what is done>\" --no-depends --estimate-head-pct <%> "
+                 "--estimate-children-pct <%> --estimate-hours <hours>` (with no task of your own, `--parent <row> "
+                 "--due <day>` in place of --needed-by). That tab writes the guard's settings and lines as their owner")
 
 
 def owner_folders() -> set[Path]:
@@ -8915,14 +8918,24 @@ def owner_folders() -> set[Path]:
     return {real(os.path.expanduser(line)) for line in (text.split("#", 1)[0].strip() for text in lines) if line}
 
 
+def guard_tier() -> str:
+    """The guard's tier as Deck takes an assignee (`<agent>:tiers/...`), of the first folder of `guard-owners.txt`
+    that is a tier of an agent; a placeholder where none is."""
+    for folder in sorted(owner_folders()):
+        if tier_files.tier_of(folder / tier_files.NAME) is not None:
+            agent, *tier = folder.relative_to(resolved(guard_places.agents_folder())).parts
+            return shlex.quote(f"{agent}:{'/'.join(tier)}")
+    return "<the guard's tier>"
+
+
 def owner_refusal() -> str | None:
     """None when the session is the guard's own tab: its work folder (GUARD_WORK_FOLDER) is a line of
     `guard-owners.txt` and it is no child tab (AGENT_CHILD=1); else why a change that is the guard's tab's
-    to make does not pass: ask that tab by a ticket (ASK_GUARD_TAB). The one place that says who owns."""
+    to make does not pass: ask that tab by a task in Deck (ASK_GUARD_TAB). The one place that says who owns."""
     folder = work_folder()
     if folder is not None and os.environ.get("AGENT_CHILD") != "1" and folder in owner_folders():
         return None
-    return ASK_GUARD_TAB
+    return ASK_GUARD_TAB.format(tier=guard_tier())
 
 
 def handed_code(command: str, cwd: str) -> list[tuple[str, str, str]]:
@@ -10297,8 +10310,8 @@ def ask_whom(wanted: set[str], areas, marks: set[str], at: set[Path] | None = No
 
 def written_ticket_place(tool: str, args: dict, cwd: str, written: str, areas) -> Path | None:
     """The folder of tickets this call writes into or removes from, or None. Only the client's backend
-    writes a ticket (`tabs ticket`): a file an agent could write there could carry the operator's
-    answer, which only the client may put in."""
+    writes a ticket: a file an agent could write there could carry the operator's answer, which only
+    the client may put in."""
     if tool in WRITES:
         targets = [Path(written)] if written else []
     elif tool == "Bash":
@@ -11043,7 +11056,7 @@ def main() -> int:
         return 0
     if ticket_place := written_ticket_place(tool, args, cwd, written, areas):
         deny(f"area-guard: an agent does not write into the tickets folder {ticket_place}: "
-             f"a ticket is written with `tabs ticket`")
+             f"the client alone writes a ticket (`tabs ticket show` reads one)")
         return 0
 
     if child is not None and (why := child_refusal(child, tool, args, cwd, written, transcript)):
