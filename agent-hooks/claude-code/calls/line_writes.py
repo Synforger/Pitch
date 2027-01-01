@@ -76,6 +76,8 @@ ESCAPED_NAMES = re.compile(r"\\\$\{?([A-Za-z_]\w*)")
 DECLARES = frozenset({"declare", "export", "readonly", "typeset"})
 #: The programs that read a `host:` ahead of a path as the machine it is on.
 REMOTE_COPIES = frozenset({"rsync", "scp"})
+#: The names of standard input as a file: what comes by them is not in the line.
+STDIN_NAMES = frozenset({"-", "/dev/stdin", "/dev/fd/0"})
 #: The options of `echo` that change what it prints.
 ECHO_OPTIONS = re.compile(r"-[neE]+")
 
@@ -403,8 +405,10 @@ def _marked(printed: list[str] | None, args: list[Word]) -> list[str] | None:
 
 def _catted(program: str, args: list[Word], place: _Place, values: dict[str, str]) -> list[str]:
     """The real paths of the files a `cat` prints, when the line names every one of them: its output written to a
-    file puts their content there, as a copy does. None of them for any other command."""
-    names = [a for a in args if not a.startswith("-")] if program == "cat" else []
+    file puts their content there, as a copy does. None of them for any other command, nor where it prints its
+    standard input beside them."""
+    whole = program == "cat" and not STDIN_NAMES.intersection(args)
+    names = [a for a in args if not a.startswith("-")] if whole else []
     paths = [_real(name, place.here, values) for name in names]
     return [] if None in paths else [path for path in paths if path is not None]
 
@@ -530,8 +534,9 @@ def _copied(program: str, args: list[Word], operands: list[Word], taken: list[st
                 break
             target = os.path.join(destination, os.path.basename(source)) if folder else destination
             out.copies.setdefault(target, []).append(source)
-            if name.startswith("/dev/"):
-                _carry(out, target, taken)      # `cp /dev/stdin made.py < file`
+            if name in STDIN_NAMES:             # `cp /dev/stdin made.py < file`
+                out.unread.append((program, target))
+                _carry(out, target, taken)
 
 
 def _is_symbolic(program: str, args: list[Word]) -> bool:
