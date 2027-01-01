@@ -9,8 +9,8 @@ as they do in the shell; of a `( )` function, and of a body that declares variab
 parentheses, which give back the folder and the variables. A line is filled with the functions it defines itself, a
 script file with its own. The code of `bash -c` is a body of the same kind, the words after its `$0` those of the
 call.
-The same call repeated with only `;` and line breaks around it is written out twice and no more, where each run of its body leaves what
-the one before left (_runs_alike).
+The same call repeated with only `;` and line breaks around it is written out twice and no more, once where its body
+only prints and sets, where each run of its body leaves what the one before left (_runs_alike).
 
 A program held in a variable is a call of a name the line gives too (`PY=python3; $PY x.py`): behind it the call is
 written once more with the program's name in place, where the variable holds an interpreter or a shell.
@@ -54,9 +54,14 @@ HELD = re.compile(r"\$(?:(\w+)|\{(\w+)\})")
 HOLDS = re.compile(r"\b\w+=[\s\S]*\$\{?[A-Za-z_]")
 #: `PY=$(which python3)`, `PY="$(command -v python3)"`: the program asked for by its name.
 FOUND_BY_NAME = re.compile(r'''\w+="?\$\(\s*(?:which|command\s+-v)\s+([\w.-]+)\s*\)"?''')
-#: The same call written again and again with only `;` and line breaks around it: past the second, a body behind it reads as the
-#: one behind the second does. The second is written for what the first one left on disk (a link it made).
+#: The same call written again and again with only `;` and line breaks around it: past the second, a body behind it
+#: reads as the one behind the second does. The second is written for what the first one left on disk (a link it made),
+#: so a body that can leave nothing there is written for the first alone.
 MAX_ALIKE = 2
+#: The commands that change nothing on disk where nothing is redirected and nothing is run inside them.
+ONLY_PRINTS = frozenset({":", "[", "[[", "echo", "printf", "return", "test"})
+#: A command run inside a word: `$( )` (not `$(( ))`), backticks, `<( )`.
+RUNS_INSIDE = re.compile(r"\$\((?!\()|`|[<>]\(")
 #: What stands between two calls with nothing else between them.
 ONLY_ENDS = re.compile(r"[\s;]*")
 #: What must follow such a call: anything else may take what it printed (a pipe), and then its body is read there.
@@ -227,7 +232,8 @@ class _Filling:
                 function, given, zero = handed
             else:
                 continue
-            if alike > MAX_ALIKE and _runs_alike(function.body, spelled, functions):
+            if alike > 1 and (alike > MAX_ALIKE or _only_prints(function.body)) \
+                    and _runs_alike(function.body, spelled, functions):
                 continue
             bodies = self._bodies(line, given, function, functions, depth, zero=zero, once=once)
             if not bodies:
@@ -303,6 +309,14 @@ def _runs_alike(body: str, call: str, functions: dict[str, _Function]) -> bool:
     if set(SETS_NAME.findall(body)) & set(READS_NAME.findall(f"{body} {call}")):
         return False
     return not any(token.kind == "word" and str(token.value) in functions for token in _read(body))
+
+
+def _only_prints(body: str) -> bool:
+    """Whether the body holds assignments and commands that print or test alone, nothing redirected or run inside."""
+    tokens = _read(body)
+    if not tokens or RUNS_INSIDE.search(body) or any(token.kind in ("redirect", "heredoc") for token in tokens):
+        return False
+    return all(words[0].value in ONLY_PRINTS for words in map(_command_words, _commands(tokens)) if words)
 
 
 def _own_line(line: str, place: int, ends: bool) -> str:

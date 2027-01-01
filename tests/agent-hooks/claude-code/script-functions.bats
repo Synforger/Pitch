@@ -278,3 +278,9 @@ answer() { bash_call "$1"; if [[ "${output}" == *'"deny"'* ]]; then echo deny; e
     done
     [ -z "${differs}" ] || { printf '%s' "${differs}"; return 1; }
 }
+
+@test "script functions: a link one call leaves is written through by the next" {
+    local call="f d"
+    script linked.sh "f() { cp x.txt \"\$1/areas.txt\"; ln -sfn ${GUARD_CONFIG_DIR} \"\$1\"; }" "${call}" "${call}"
+    refused_all "bash linked.sh"
+}
