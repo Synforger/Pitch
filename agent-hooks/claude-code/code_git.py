@@ -38,6 +38,8 @@ _VARIABLE = re.compile("\x00(\\w+)\x00")
 #: A part of a command or a folder the code does not hold.
 _UNTOLD_NAME = "UNTOLD_IN_CODE"
 UNTOLD = f"\x00{_UNTOLD_NAME}\x00"
+#: How a line starts whose program is not told (_word).
+_UNTOLD_PROGRAM = f'"${{{_UNTOLD_NAME}}}"'
 #: How many values one expression is read as, and how many names and calls are followed to reach one.
 MAX_VALUES = 24
 MAX_DEPTH = 12
@@ -147,6 +149,8 @@ def _runs_alone(code: str) -> tuple[Run, ...]:
 def _runs(code: str, file: str | None, words: tuple[str, ...]) -> tuple[Run, ...]:
     if not _RUNNERS.search(code):
         return ()
+    # as its writer wrote it: written out anew, the lines of a text stand on one and words far apart read as a send
+    spelled = "\n".join((code, " ".join(words)))
     if words:
         code = code_writes.python.with_arguments(code, list(words))
     try:
@@ -155,10 +159,14 @@ def _runs(code: str, file: str | None, words: tuple[str, ...]) -> tuple[Run, ...
         runs = list(readings[0].runs())
         if readings[0].more_to_read:    # read again with every value, behind the first, which loses none of its lines
             readings.append(_Python(tree, file, every=True))
-            runs += readings[1].runs()
+            more = list(readings[1].runs())
+            if readings[1].spent and not readings[0].spent:
+                # a program left untold by the steps alone is one the first reading told
+                more = [run for run in more if not run.line.startswith(_UNTOLD_PROGRAM)]
+            runs += more
         if any(reading.spent for reading in readings):
             # what was left untold may be a send: each the code spells also counts as run in a folder not told
-            runs += [Run(f"git {found[1]}", UNTOLD) for found in _SPELLED_SEND.finditer(code)]
+            runs += [Run(f"git {found[1]}", UNTOLD) for found in _SPELLED_SEND.finditer(spelled)]
         return tuple(dict.fromkeys(runs))
     except (SyntaxError, ValueError, RecursionError):
         return ()
