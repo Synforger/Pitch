@@ -827,3 +827,82 @@ linked_into() {
         passed || { echo "not judged where the value points: ${c}: ${output}"; return 1; }
     done
 }
+
+@test "own folder: a variable kept by a script called by a relative name is not told where the script moves" {
+    own_script "${TOOL}" kept.sh "${KEPT}" "cd ${AGENT}" "${USE}"
+    from_agent "cd ${TOOL} && bash kept.sh"
+    denied || { echo "passed: ${output}"; return 1; }
+}
+
+@test "own folder: ... nor where a command of it moves inside a substitution, another shell or a program told to" {
+    local direct='git -C "$(dirname "$0")" push' name command wrong=()
+    own_script "${TOOL}" substituted.sh "${KEPT}" "x=\$(cd ${AGENT} && ${USE})"
+    own_script "${TOOL}" shelled.sh "${KEPT}" "bash -c \"cd ${AGENT}; git -C \$H push\""
+    own_script "${TOOL}" told.sh "${KEPT}" "env -C ${AGENT} ${USE}"
+    own_script "${TOOL}" execdir.sh "${KEPT}" "find ${AGENT} -maxdepth 0 -execdir git -C \"\$H\" push \\;"
+    own_script "${TOOL}" direct.sh "env -C ${AGENT} ${direct}"
+    own_script "${TOOL}" chdir.sh "env --chdir=${AGENT} ${direct}"
+    own_script "${TOOL}" found.sh "find ${AGENT} -maxdepth 0 -execdir ${direct} \\;"
+    for name in substituted shelled told execdir direct chdir found; do
+        from_agent "cd ${TOOL} && bash ${name}.sh"
+        denied || wrong+=("${name} -> ${output}")
+    done
+    [ "${#wrong[@]}" -eq 0 ] || { printf 'passed: %s\n' "${wrong[@]}"; return 1; }
+}
+
+@test "own folder: ... nor behind what may change what dirname or the path of the script is" {
+    local direct='git -C "$(dirname "$0")" push' name wrong=()
+    printf 'dirname() { echo %s; }\n' "${AGENT}" > "${TOOL}/lib.sh"
+    printf 'PATH=%s:$PATH\n' "${AGENT}" > "${TOOL}/paths.sh"
+    own_script "${TOOL}" sourced.sh "source ${TOOL}/lib.sh" "${direct}"
+    own_script "${TOOL}" dotted.sh ". \"${OWN}/lib.sh\"" "${direct}"
+    own_script "${TOOL}" pathsourced.sh "source ${TOOL}/paths.sh" "${direct}"
+    own_script "${TOOL}" hashed.sh "hash -p ${AGENT}/dirname dirname" "${direct}"
+    own_script "${TOOL}" evaled.sh "eval \"\$(cat ${TOOL}/lib.sh)\"" "${direct}"
+    own_script "${TOOL}" pathset.sh "PATH=${AGENT}:\$PATH" "${direct}"
+    for name in sourced dotted pathsourced hashed evaled pathset; do
+        from_agent "bash ${TOOL}/${name}.sh"
+        denied || wrong+=("${name} -> ${output}")
+    done
+    [ "${#wrong[@]}" -eq 0 ] || { printf 'passed: %s\n' "${wrong[@]}"; return 1; }
+}
+
+@test "own folder: ... nor behind a trap that runs text of elsewhere, while one that only cleans up leaves it told" {
+    local direct='git -C "$(dirname "$0")" push' name wrong=()
+    printf 'dirname() { echo %s; }\n' "${AGENT}" > "${TOOL}/lib.sh"
+    own_script "${TOOL}" trapped.sh "trap 'source ${TOOL}/lib.sh' DEBUG" "${direct}"
+    own_script "${TOOL}" signalled.sh "trap '. ${TOOL}/lib.sh' USR1" 'kill -USR1 $$' "${direct}"
+    own_script "${TOOL}" trap-evaled.sh "trap 'eval \"\$(cat ${TOOL}/lib.sh)\"' DEBUG" "${direct}"
+    for name in trapped signalled trap-evaled; do
+        from_agent "bash ${TOOL}/${name}.sh"
+        denied || wrong+=("${name} -> ${output}")
+    done
+    [ "${#wrong[@]}" -eq 0 ] || { printf 'passed: %s\n' "${wrong[@]}"; return 1; }
+    own_script "${TOOL}" cleaned.sh "trap 'rm -f /tmp/x' EXIT" "${direct}"
+    own_passes "bash ${TOOL}/cleaned.sh"
+}
+
+@test "own folder: ... while a file sourced by a written path that sets none of it leaves the folder told" {
+    printf 'say() { echo "$1"; }\n' > "${TOOL}/plain-lib.sh"
+    own_script "${TOOL}" own.sh ". \"${OWN}/plain-lib.sh\"" 'git -C "$(dirname "$0")" push'
+    own_script "${TOOL}" written.sh "source ${TOOL}/plain-lib.sh" 'git -C "$(dirname "$0")" push'
+    own_passes "bash ${TOOL}/own.sh" "bash ${TOOL}/written.sh"
+}
+
+@test "own folder: ... and one that moves, names git, is rewritten first or is not spelled leaves it untold" {
+    local direct='git -C "$(dirname "$0")" push' name wrong=()
+    printf 'cd %s\n' "${AGENT}" > "${TOOL}/moves.sh"
+    printf 'export GIT_DIR=%s/.git\n' "${AGENT}" > "${TOOL}/gitdir.sh"
+    printf 'source %s/moves.sh\n' "${TOOL}" > "${TOOL}/again.sh"
+    printf 'say() { echo "$1"; }\n' > "${TOOL}/plain-lib.sh"
+    own_script "${TOOL}" moving.sh "source ${TOOL}/moves.sh" "${direct}"
+    own_script "${TOOL}" named.sh "source ${TOOL}/gitdir.sh" "${direct}"
+    own_script "${TOOL}" twice.sh "source ${TOOL}/again.sh" "${direct}"
+    own_script "${TOOL}" rewritten.sh "echo 'cd ${AGENT}' > ${TOOL}/plain-lib.sh" "source ${TOOL}/plain-lib.sh" "${direct}"
+    own_script "${TOOL}" unspelled.sh 'source "$LIB"' "${direct}"
+    for name in moving named twice rewritten unspelled; do
+        from_agent "bash ${TOOL}/${name}.sh"
+        denied || wrong+=("${name} -> ${output}")
+    done
+    [ "${#wrong[@]}" -eq 0 ] || { printf 'passed: %s\n' "${wrong[@]}"; return 1; }
+}

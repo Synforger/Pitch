@@ -22,7 +22,7 @@ from typing import NamedTuple
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "_common"))
 import code_opens  # noqa: E402
-from syntax_trees import parsed, walked_of  # noqa: E402
+from syntax_trees import own_tree, parsed, walked_of  # noqa: E402
 from later import later_pattern  # noqa: E402
 
 #: Code that holds none of these calls out by no way known here.
@@ -61,6 +61,10 @@ BODY_SECOND = frozenset({"urlopen", "Request", "post", "put", "patch"})
 BODY_FIRST = frozenset({"send", "sendall", "send_json", "send_str", "send_text", "send_bytes"})
 
 
+#: A keyword that hands a call what signs the sender in, not what is sent.
+SIGNS_IN = re.compile(r"(?i)auth|cookies|credentials|(?:\w+_)?(?:password|api_?key|token|secret|access_key|private_key)")
+
+
 class Handed(NamedTuple):
     text: str       # the strings that reach a call handed an address, one a line
     code: str       # the expressions that do, as code: what they open is what goes
@@ -80,6 +84,35 @@ def handed(code: str, *, python: bool, typed: bool) -> Handed:
         except (SyntaxError, ValueError, RecursionError):
             return Handed(code, code) if typed else NOTHING
     return Handed(code, code) if typed and OTHER_CALLS_OUT.search(code) else NOTHING
+
+
+def without_sign_in(code: str) -> str:
+    """Python `code` with what only signs the sender in taken out, as curl_parts takes it from a curl: a keyword that
+    names a credential (`auth=`, `api_key=`) and a credential header, written in a dictionary, set by `h[...] =` or
+    by `add_header`. Code that does not parse is given as it is."""
+    try:
+        tree = own_tree(code)
+    except (SyntaxError, ValueError, RecursionError):
+        return code
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Call):
+            node.keywords = [each for each in node.keywords if not (each.arg and SIGNS_IN.fullmatch(each.arg))]
+            if _last_name(node.func) in ("add_header", "putheader") and node.args and _names_a_credential(node.args[0]):
+                node.args = []
+        elif isinstance(node, ast.Dict):
+            rest = [(key, value) for key, value in zip(node.keys, node.values) if not _names_a_credential(key)]
+            node.keys, node.values = [key for key, _ in rest], [value for _, value in rest]
+        elif isinstance(node, ast.Assign) and any(isinstance(to, ast.Subscript) and _names_a_credential(to.slice)
+                                                  for to in node.targets):
+            node.value = ast.Constant("")
+    return ast.unparse(tree)
+
+
+def _names_a_credential(header: ast.AST | None) -> bool:
+    import curl_parts   # of scanners/secrets, on the path of the send judgement that asks this
+
+    return isinstance(header, ast.Constant) and isinstance(header.value, str) \
+        and curl_parts.CREDENTIAL.match(f"{header.value}:") is not None
 
 
 @functools.lru_cache(maxsize=None)
