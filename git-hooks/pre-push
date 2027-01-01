@@ -47,6 +47,9 @@ else
     dispatcher::run_local_hook "pre-push" "$@" </dev/null || local_status=$?
 fi
 
+# The checks in Python are run through _common/run_compiled.py, which compiles each of them once.
+compiled="$(dispatcher::guard_root)/_common/run_compiled.py"
+
 # A push sends the objects as they are, so every check below reads them as they are: `git replace` only
 # changes what git shows.
 export GIT_NO_REPLACE_OBJECTS=1
@@ -61,7 +64,7 @@ export GUARD_PUSH_ID="$$.${RANDOM}.${RANDOM}"
 # agent's push from a person's. A person who means the rewrite or the deletion pushes with --no-verify.
 if [ -n "${ref_lines}" ]; then
     force_scan="$(dispatcher::locate_scanner "corpus-scan.py" || true)"
-    if [ -z "${force_scan}" ] || ! force_order="$(python3 "${force_scan}" --force-order --dest "${2:-}")"; then
+    if [ -z "${force_scan}" ] || ! force_order="$(python3 "${compiled}" "${force_scan}" --force-order --dest "${2:-}")"; then
         printf '[pre-push] corpus-scan.py could not say whether this push may rewrite history — refusing the push\n' >&2
         exit 1
     fi
@@ -87,8 +90,8 @@ secret_scan() {
     local sent status=0 left
     read -ra sent <<< "$1"
     left="$(dispatcher::guard_root)/agent-hooks/claude-code/left_outside.py"
-    [ ! -f "${left}" ] || python3 "${left}" --check-sent "${sent[@]}" >&2 || return 1
-    GUARD_DEST_KNOWN="$2" GUARD_DEST_KIN="$3" python3 "${secret_tool}" --fingerprints --commits "${sent[@]}" >&2 || status=$?
+    [ ! -f "${left}" ] || python3 "${compiled}" "${left}" --check-sent "${sent[@]}" >&2 || return 1
+    GUARD_DEST_KNOWN="$2" GUARD_DEST_KIN="$3" python3 "${compiled}" "${secret_tool}" --fingerprints --commits "${sent[@]}" >&2 || status=$?
     [ "${status}" -eq 0 ] && return 0
     printf '[pre-push] refused for secret keys in %s: what looks like one is listed above (the value is not shown), or it could not be looked through\n' "$1" >&2
     return 1
@@ -97,7 +100,7 @@ secret_scan() {
 kind="$(dispatcher::detect_repo_kind)"
 if [ "${kind}" = "exempt" ]; then
     if [ -n "${ref_lines}" ]; then
-        plan="$(printf '%s\n' "${ref_lines}" | python3 "${dest_tool}" ranges "${1:-origin}")" || {
+        plan="$(printf '%s\n' "${ref_lines}" | python3 "${compiled}" "${dest_tool}" ranges "${1:-origin}")" || {
             printf '[pre-push] dest-known.py could not decide what this push sends — refusing the push\n' >&2
             exit 1
         }
@@ -166,7 +169,7 @@ load_dest() {
         if [ -n "${refs}" ]; then
             dest_known="$(mktemp -d)"
             # shellcheck disable=SC2086 — one ref per word
-            if ! python3 "${dest_tool}" build "${dest_known}" ${refs}; then
+            if ! python3 "${compiled}" "${dest_tool}" build "${dest_known}" ${refs}; then
                 rm -rf "${dest_known}"
                 dest_known=""
             fi
@@ -184,7 +187,7 @@ load_kin() {
     [ -z "${kin_file}" ] || rm -f "${kin_file}"
     kin_file=""
     read -ra revs_of_range <<< "$1"
-    kin_file="$(python3 "${dest_tool}" kin "${push_url:-${remote_name}}" "${revs_of_range[@]}")" || { kin_file=""; return 1; }
+    kin_file="$(python3 "${compiled}" "${dest_tool}" kin "${push_url:-${remote_name}}" "${revs_of_range[@]}")" || { kin_file=""; return 1; }
 }
 # refused_protected <remote ref> <remote sha> — whether the push-flow rule refuses this ref: PR
 # merges happen server-side, so a direct local push to main/develop is a process violation. The
@@ -205,7 +208,7 @@ refused_protected() {
 # the allowed identities and GitHub's bot accounts.
 outgoing_ids() {
     local ids
-    ids="$(GUARD_DEST_KIN="${kin_env}" python3 "${dest_tool}" addresses "${dest_known}" "${push_url:-${remote_name}}" "${revs[@]}")" || return 1
+    ids="$(GUARD_DEST_KIN="${kin_env}" python3 "${compiled}" "${dest_tool}" addresses "${dest_known}" "${push_url:-${remote_name}}" "${revs[@]}")" || return 1
     printf '%s\n' "${ids}" | grep -v '^$' \
         | grep -Fxvf <(printf '%s\n' "${allowed_emails}") \
         | grep -Ev "$(dispatcher::history_identity_exempt_re)" || true
@@ -221,8 +224,8 @@ document_scans() {
         printf '[pre-push] corpus-scan.py or same_files.py could not be resolved — re-run install.sh from a healthy checkout\n' >&2
         return 1
     fi
-    GUARD_DEST_KNOWN="${dest_env}" GUARD_DEST_KIN="${kin_env}" python3 "${corpus}" --range "${revspec}" --dest "${push_url}" || return 1
-    GUARD_DEST_KNOWN="${dest_env}" GUARD_DEST_KIN="${kin_env}" python3 "${same}" --range "${revspec}" --dest "${push_url}" || return 1
+    GUARD_DEST_KNOWN="${dest_env}" GUARD_DEST_KIN="${kin_env}" python3 "${compiled}" "${corpus}" --range "${revspec}" --dest "${push_url}" || return 1
+    GUARD_DEST_KNOWN="${dest_env}" GUARD_DEST_KIN="${kin_env}" python3 "${compiled}" "${same}" --range "${revspec}" --dest "${push_url}" || return 1
 }
 
 # heard <lane> — print what the check of a lane said. Fails where that cannot be read: a check nobody heard
@@ -344,7 +347,7 @@ at_once() {
     fi
     rm -f "${names}"
 
-    plan="$(printf '%s\n' "${ref_lines}" | python3 "${dest_tool}" ranges "${remote_name}")" || return 1
+    plan="$(printf '%s\n' "${ref_lines}" | python3 "${compiled}" "${dest_tool}" ranges "${remote_name}")" || return 1
     [ -z "${plan}" ] && return 0
     { read -r change; read -r revspec; read -r beside || true; } <<< "${plan}"
     dest_env=""
@@ -414,7 +417,7 @@ while read -r local_ref local_sha remote_ref remote_sha; do
     # it does not descend from): what the destination already holds is then left out of every
     # check (= GUARD_DEST_KNOWN). Commits an earlier ref of this push already scanned count as
     # published.
-    if ! plan="$(python3 "${dest_tool}" range "${remote_name}" "${local_sha}" "${remote_sha}" ${scanned[@]+"${scanned[@]}"})"; then
+    if ! plan="$(python3 "${compiled}" "${dest_tool}" range "${remote_name}" "${local_sha}" "${remote_sha}" ${scanned[@]+"${scanned[@]}"})"; then
         printf '[pre-push] dest-known.py could not decide what %s sends — refusing the push\n' "${local_ref}" >&2
         exit 1
     fi
@@ -444,7 +447,7 @@ while read -r local_ref local_sha remote_ref remote_sha; do
     # under another hash, the ref is judged once more without what they add.
     if [ "${status}" -ne 0 ] && [ "${change}" = follows ] && [ -z "${kin_env}" ] && load_kin "${revspec}"; then
         read -ra sent <<< "${revspec}"
-        if ! left="$(GUARD_DEST_KIN="${kin_file}" python3 "${dest_tool}" left "" "${sent[@]}")"; then
+        if ! left="$(GUARD_DEST_KIN="${kin_file}" python3 "${compiled}" "${dest_tool}" left "" "${sent[@]}")"; then
             left="0 0 0"
         fi
         read -r left_commits left_lines left_paths <<< "${left}"

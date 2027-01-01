@@ -211,7 +211,7 @@ if [ -n "${RANGE}" ]; then
     n_commits="$(git rev-list --count "${RANGE_REVS[@]}" 2>/dev/null || echo 0)"
     if [ "${n_commits}" -eq 0 ]; then
         # an annotated tag sends its own text, with no commit beside it too
-        if ! tags="$(python3 "${SCRIPT_DIR}/../destinations/dest-known.py" tags "${RANGE_REVS[@]}")"; then
+        if ! tags="$(python3 "${SCRIPT_DIR}/../../_common/run_compiled.py" "${SCRIPT_DIR}/../destinations/dest-known.py" tags "${RANGE_REVS[@]}")"; then
             echo "error: dest-known.py could not tell the tags of ${RANGE}" >&2
             exit 2
         fi
@@ -227,7 +227,7 @@ fi
 # git log を読まない)。 書き換えた履歴の push では、 pre-push が送り先の中身を書いた folder を
 # GUARD_DEST_KNOWN で渡し、 送り先が既に持つ物 (= blob・commit の文・作者の名前とアドレス) が外れる。
 # 書き換えで新しくできた物は今どおり検査する
-DEST_KNOWN=(python3 "${SCRIPT_DIR}/../destinations/dest-known.py")
+DEST_KNOWN=(python3 "${SCRIPT_DIR}/../../_common/run_compiled.py" "${SCRIPT_DIR}/../destinations/dest-known.py")
 if [ -n "${RANGE}" ] && [ ! -f "${SCRIPT_DIR}/../destinations/dest-known.py" ]; then
     log_fail "dest-known.py is missing beside this scanner: what the push sends cannot be decided"
     exit 2
