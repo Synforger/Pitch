@@ -929,7 +929,9 @@ plain_run = subprocess.run
 def run(args, *rest, **more):
     for word in map(str, args[:2]):
         if word.endswith(("secret-scan.py", "anon-scan.sh")):
-            names = more["input"].split("\0")[:-1] if more.get("input") else list(map(str, args[4:]))
+            words = list(map(str, args))
+            files = words[words.index("--report-fd") + 2:] if "--report-fd" in words else words[4:]
+            names = more["input"].split("\0")[:-1] if more.get("input") else files
             note("scan " + os.path.basename(word))
             note("looked " + os.path.basename(word) + " " + " ".join(map(os.path.basename, names)))
         # stands for a check whose answer goes by a variable of the call: it hits where the variable is set
