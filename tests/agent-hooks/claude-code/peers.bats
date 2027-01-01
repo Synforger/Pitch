@@ -449,6 +449,10 @@ bare_goes() {
         bare "${word}" "${ID_BOTH}" "${ID_CLIENT}"
         [ "${status}" -eq 0 ]
     done
+}
+
+@test "peers.py: ... and with no orders.txt the words are judged the same way" {
+    printf '%s\n' 'はい' > "${GUARD_CONFIG_DIR}/orders.txt"
     # with no orders.txt the words are judged the same way
     rm "${GUARD_CONFIG_DIR}/orders.txt"
     bare "はい" "${ID_BOTH}" "${ID_CLIENT}"
