@@ -5,7 +5,8 @@ walk its Python code makes of that folder (left_out) nor the relative names its 
 
 Such a script is a file under `<agents folder>/<agent>/.tooling/`, in the agent's own git
 repository, or under `src/.tooling/` of the template those tools are handed out from
-(the clone at `tools/agent-template` beside the agents' folder), and the code is what the
+(the clone at `tools/Keel`, or under its old name `tools/agent-template`, beside
+the agents' folder), and the code is what the
 repository's HEAD holds for it. A file changed since, one the repository does not hold, code that is
 more than the file (a command that writes to it before running it) and a run that gives the script a
 variable that changes what it does (`BASH_ENV=… bash test.sh`, given_variables) are none. Nor is one in
@@ -23,7 +24,8 @@ import given_variables
 #: The folder of an agent's own tools, under the agent's folder.
 TOOLS = ".tooling"
 #: The repository of the agents' template, beside the agents' folder, and where the tools it hands them lie in it.
-TEMPLATE = "agent-template"
+#: The names the clone goes by: one is the folder, and the other a link to it or not there.
+TEMPLATE_NAMES = ("Keel", "agent-template")
 TEMPLATE_TOOLS = ("src", TOOLS)
 #: How long git is waited for: listing the tools of a local repository.
 GIT_SECONDS = 5
@@ -48,8 +50,13 @@ def template_of(file: Path, agents: Path | None) -> Path | None:
     """The template's clone, where a file is one of the tools it hands the agents, or None for any other file."""
     if agents is None:
         return None
-    clone = agents.resolve().parent / "tools" / TEMPLATE
     try:
+        tools = agents.resolve().parent / "tools"
+        named = [tools / name for name in TEMPLATE_NAMES]
+        # Two folders, one under each name, or a link that leads to neither name, leave which is the template untold.
+        folders = {path.resolve() for path in named if path.exists()}
+        if len(folders) != 1 or (clone := folders.pop()) not in named:
+            return None
         inside = file.resolve().is_relative_to(clone.joinpath(*TEMPLATE_TOOLS))
     except OSError:
         return None
