@@ -232,6 +232,23 @@ PY
     [ "${status}" -eq 0 ] || { echo "${output}"; false; }
 }
 
+@test "after walk: what a look holds open itself, under /dev/fd, is neither walked nor taken for a file a call wrote" {
+    run python3 - "${HOOKS}" "${TREE}" <<'PY'
+import math
+import sys
+from pathlib import Path
+
+sys.path.insert(0, sys.argv[1])
+import hand_after
+
+held = open(Path(sys.argv[2]) / "top.txt")
+named = Path(f"/dev/fd/{held.fileno()}")
+assert hand_after._no_call_wrote(named, named.stat())
+assert not list(hand_after._files_below(Path("/dev/fd"), deep=True, deadline=math.inf))
+PY
+    [ "${status}" -eq 0 ] || { echo "${output}"; false; }
+}
+
 @test "after walk: a walk of the whole machine gives nothing of /proc, whose folders changed last" {
     [ -d /proc/self ] || skip "no /proc on this machine"
     run python3 - "${HOOKS}" <<'PY'

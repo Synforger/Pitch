@@ -154,9 +154,10 @@ UNCHECKED_HEAD = ("could not be checked, so these are not known to be clean, and
 UNCHECKED_AGAIN_HEAD = ("could not be checked again, so these are not known to be clean, and are not looked at again "
                         "until they change:")
 SKIPPED_FOLDERS = frozenset({".git", "__pycache__"})
-#: Where Linux shows what the kernel holds as if it were files. No call writes a file there, the times of many are always
-#: new, and some have no end to read to (the `pagemap` of a process).
-KERNEL_VIEWS = ("/proc", "/sys")
+#: Where the system shows what the kernel holds as if it were files: `/proc` and `/sys` of Linux, and `/dev/fd`, where a
+#: process sees the files it holds open itself. No call leaves a file there, the times of many are always new, some have
+#: no end to read to (the `pagemap` of a process), and what a look would read under `/dev/fd` is its own.
+KERNEL_VIEWS = ("/proc", "/sys", "/dev/fd")
 #: Set by a worker while it takes the sheets of one session one after another: the folders its looks listed, the
 #: states they asked git for and what their checks found in files (shared_checks.py), which the looks after them
 #: take. A look takes what was listed, asked or checked after its own call ended. None: every look does its own.
