@@ -845,3 +845,38 @@ refused_in_tier() {
         "grep boundary.txt notes.md | sort" "sed -n '/boundary.txt/p' note.py | head" \
         "sed s/boundary.txt/x/ note.py > w.txt; cat w.txt"
 }
+
+# --- the current folder, and a path that is empty ------------------------------
+
+# at_agent <session> <command> — the command run from the agent's own folder, above every tier, by a session that has
+# read inside the company's boundary and so has none of the keys of the boundaries.
+at_agent() {
+    reads "$1" "${CO}/notes.md"
+    run hook_entry "${HOOK}" <<< "$(jq -n --arg session "$1" --arg c "$2" --arg cwd "${AGENT}" \
+        '{session_id: $session, tool_name: "Bash", tool_input: {command: $c}, cwd: $cwd, hook_event_name: "PreToolUse"}')"
+}
+
+@test "tier-boundary: a function handed an empty path removes nothing, so an import that holds one is run" {
+    tiers_alone
+    grants '*'
+    mkdir -p "${H}/lib/pictures"
+    printf '%s\n' 'import os' 'from pathlib import Path' 'HERE = Path(__file__).parent' '' '' 'def save(target):' \
+        '    filename = ""' '    if isinstance(target, str):' '        filename = os.fspath(target)' \
+        '    os.remove(filename)' > "${H}/lib/pictures/__init__.py"
+    at_agent s1 "PYTHONPATH=${H}/lib python3 -c 'import pictures'"
+    passed || { echo "refused: ${output}"; false; }
+    at_agent s2 "python3 -c \"import shutil; from pathlib import Path; shutil.rmtree(''); Path('a').parent\""
+    passed || { echo "refused: ${output}"; false; }
+}
+
+@test "tier-boundary: Python that removes the folder it stands in is still refused" {
+    tiers_alone
+    grants '*'
+    local code n=0
+    for code in "shutil.rmtree('.')" "os.rmdir(os.getcwd())" "shutil.rmtree(Path(''))" "Path('').rmdir()" \
+                "shutil.rmtree(os.path.abspath(''))" "shutil.rmtree(os.path.normpath(''))" \
+                "shutil.rmtree(os.path.realpath(''))"; do
+        at_agent "s$((n += 1))" "python3 -c \"import os, shutil; from pathlib import Path; ${code}; Path('a').parent\""
+        denied "boundary of a tier" || { echo "passed: ${code}: ${output}"; false; }
+    done
+}

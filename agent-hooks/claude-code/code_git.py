@@ -52,6 +52,8 @@ STEPS_EACH = 200
 _SAME_VALUE = frozenset({"str", "os.fspath", "pathlib.Path", "pathlib.PurePath", "os.path.expanduser",
                          "os.path.expandvars", "os.path.abspath", "os.path.realpath", "os.path.normpath",
                          "os.path.join", "posixpath.join"})
+#: Those of them that name the current folder when they are handed an empty string.
+_EMPTY_IS_HERE = frozenset({"pathlib.Path", "pathlib.PurePath", "os.path.abspath", "os.path.realpath", "os.path.normpath"})
 _SAME_METHOD = frozenset({"expanduser", "resolve", "absolute", "as_posix", "strip", "rstrip", "decode", "copy"})
 _FRESH_FOLDER = frozenset({"tempfile.mkdtemp", "tempfile.TemporaryDirectory"})
 _FOLDER_MOVES = frozenset({"os.chdir", "contextlib.chdir"})
@@ -669,7 +671,8 @@ class _Python:
     def _call(self, node: ast.Call, env: dict[str, list], depth: int) -> list:
         name = self._dotted(node.func)
         if name in _SAME_VALUE and node.args:
-            return self._combined(_joined, [self._values(argument, env, depth) for argument in node.args])
+            found = self._combined(_joined, [self._values(argument, env, depth) for argument in node.args])
+            return [value or "." for value in found] if name in _EMPTY_IS_HERE else found
         if name == "shutil.which" and node.args:
             return self._values(node.args[0], env, depth)
         if name == "os.path.dirname" and node.args:
@@ -718,18 +721,20 @@ class _Python:
         return [UNTOLD]
 
     def taken(self):
+        """Each path a call of the code takes away. A function handed an empty string raises and takes nothing, so that
+        value is left out; a path object is never empty (`Path("")` is the current folder)."""
         for call in self._nodes:
             if not isinstance(call, ast.Call):
                 continue
             method = call.func.attr if isinstance(call.func, ast.Attribute) else None
             if self._dotted(call.func) in _TAKES_FIRST and call.args:
-                target = call.args[0]
+                target, of_a_path = call.args[0], False
             elif _TAKES_ITSELF.get(method or "") == len(call.args):
-                target = call.func.value
+                target, of_a_path = call.func.value, True
             else:
                 continue
             yield from (value for value in self.values_at(call, target)
-                        if isinstance(value, str) and not _VARIABLE.search(value))
+                        if isinstance(value, str) and (value or of_a_path) and not _VARIABLE.search(value))
 
     def values_at(self, call: ast.Call, node: ast.AST) -> Iterator:
         """What `node`, handed to `call`, may be, for each way the function around the call is called."""

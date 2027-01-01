@@ -1317,7 +1317,8 @@ step earlier, before each tool call, from the same `areas.txt`:
   only the run tells) is judged in that folder, not at `root`, which its names only go through; code that may climb out
   of the folder (`..` anywhere in it, `.parent.parent`, `os.path.dirname`) and a folder that holds a place the guard
   keeps (its clone, settings, marks, tables and logs, the tabs' table, a boundary) are read as written, with all they
-  name. A folder that
+  name. A function that takes a path away (`os.remove`, `shutil.rmtree`) raises on an empty string, so one handed to it
+  is no removal; `Path("")` and its methods, and `os.path.abspath("")`, are the folder the command stands in. A folder that
   `grep --exclude-dir` keeps out of the walk is not read, and the word `--exclude-dir`,
   `--exclude` or `--include` takes is no folder or pattern of the call, in a word of its own
   as after `=`.
