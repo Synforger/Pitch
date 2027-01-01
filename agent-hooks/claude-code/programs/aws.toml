@@ -5,6 +5,19 @@ names = ["aws"]
 service = true
 global_options_with_value = ["--profile", "--region"]
 
+# The options of `s3 cp`, `mv` and `sync` whose next word is surely their value (AWS CLI reference; those whose value
+# may be left out, a key file or another address to send to are not here). outgoing.py bucket_sends reads them.
+[[sends]]
+copies = true
+options_with_value = [
+  "--acl", "--ca-bundle", "--cache-control", "--case-conflict", "--checksum-algorithm", "--checksum-mode",
+  "--cli-binary-format", "--cli-connect-timeout", "--cli-error-format", "--cli-read-timeout", "--color",
+  "--content-disposition", "--content-encoding", "--content-language", "--content-type", "--copy-props",
+  "--exclude", "--expected-size", "--expires", "--grants", "--include", "--metadata", "--metadata-directive",
+  "--output", "--page-size", "--profile", "--progress-frequency", "--query", "--region", "--source-region",
+  "--sse-kms-key-id", "--storage-class", "--tags", "--website-redirect",
+]
+
 # The `s3api` commands that upload a file, by the option that names it: a streaming blob of the AWS CLI reference is
 # the path of a file (outgoing.py object_sends). `copies`: the row reads a copy to a bucket, and does not put the
 # program among those a line that cannot be split is refused for.
