@@ -7896,7 +7896,7 @@ def line_makes(written: str, command: str) -> bool:
     whole = HOME_TILDE.sub(lambda _: home, command)
     words = {written, HOME_TILDE.sub(lambda _: home, written)}
     spelled = (command, whole, with_values_held(command, command), with_values_held(whole, whole))
-    return any(re.search(MAKES_A_FOLDER + re.escape(word), line) for word in words for line in spelled)
+    return any(re.search(rf"{MAKES_A_FOLDER}{re.escape(word)}(?![\w.-])", line) for word in words for line in spelled)
 
 
 def cd_finds_no_folder(written: str, target: str, here: str, command: str) -> bool:
