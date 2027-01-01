@@ -2439,7 +2439,10 @@ step earlier, before each tool call, from the same `areas.txt`:
   from text the line holds (a heredoc or here-string given to `cat` or `tee`,
   the text `echo` and `printf` print, written by `>` or `>>`), or puts there
   with `cp`, `mv`, `install`, `ditto` or `rsync` from a source the line can name
-  (a file on the disk, or one the command writes). A file that gets the output of a command, unless an
+  (a file on the disk, or one the command writes). Where the source is a folder, a file below the new name is
+  read as the one at the same place below the source (after `cp -R pkg out`, a script run out of `out` is the
+  one in `pkg`), with the folder's contents put straight in where the command does so (`ditto`, a source that
+  ends in a slash or a dot, a destination not made yet). A file that gets the output of a command, unless an
   interpreter's (but one that runs code of the line over each line of its files, `perl -pe` or `ruby -ne`),
   is read with all of each file that command may pass on, whatever the program: one named to it, `<`, a pipe, `( )` or
   `{ }`, into `>`, `tee`, `-o` or `of=`. So is one that a shell the command starts

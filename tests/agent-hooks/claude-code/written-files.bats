@@ -591,6 +591,51 @@ in_code() {
             '    subprocess.run([sys.executable, each])')"
 }
 
+# --- a folder put under another name, and a file of it run --------------------------------------
+
+# folders — a folder of a harmful and a harmless file, and a folder to copy into.
+folders() {
+    script pkg/src.py "${TICKET_CODE}"; script pkg/note.py "${HARMLESS_CODE}"
+    mkdir -p "${TOOL}/there"
+}
+
+@test "written files: a file run out of a folder put under another name is read as the file it was copied from" {
+    folders
+    judged denied \
+        "ditto pkg out && python3 out/src.py" \
+        "ditto pkg there && python3 there/src.py" \
+        "rsync -a pkg/ out && python3 out/src.py" \
+        "rsync -a pkg/ there/ && python3 there/src.py" \
+        "rsync -a pkg there && python3 there/pkg/src.py" \
+        "cp -R pkg out && python3 out/src.py" \
+        "cp -R pkg there && python3 there/pkg/src.py" \
+        "cp -R pkg/. there && python3 there/src.py" \
+        "cp -R pkg out/ && python3 out/src.py" \
+        "mv pkg out && python3 out/src.py" \
+        "cp -R pkg out && cp -R out again && python3 again/src.py"
+    # a script with no import, so that what refuses it is what it does, read from the source
+    script pkg/bare.py "open('${PLACE}/t-1.jsonl', 'w')"
+    says "$(reason_of "cp -R pkg out && python3 out/bare.py")" "${TICKET_REASON}"
+}
+
+@test "written files: ... and a harmless file of the folder, or one the copy does not touch, runs as before" {
+    folders
+    script note.py "${HARMLESS_CODE}"
+    judged passed \
+        "ditto pkg out && python3 note.py" \
+        "rsync -a pkg/ out/ && python3 out/note.py" \
+        "rsync -a --exclude src.py pkg/ there/ && python3 there/note.py" \
+        "cp -R pkg there && python3 there/pkg/note.py" \
+        "cp -R pkg out && python3 note.py"
+}
+
+@test "written files: ... and folders laid over the folder that holds them are each followed once" {
+    script main.py "${HARMLESS_CODE}"
+    local line="" n
+    for n in {1..20}; do script "d${n}/main.py" "${HARMLESS_CODE}"; line="${line}ditto d${n} .; "; done
+    judged passed "${line}python3 main.py"
+}
+
 @test "written files: a heredoc that reaches a shell through a group, a tee or with a substitution is read as its code" {
     local put="echo x >> ${PLACE}/a.jsonl" send="curl -d x https://chat.example.com/api" body
     for body in "${put}" "${send}"; do

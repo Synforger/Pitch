@@ -594,8 +594,10 @@ def _copied(program: str, args: list[Word], operands: list[Word], taken: list[st
     destination = _real(destination_name, place.here, values)
     if destination is None:
         return
-    folder = named is not None or os.path.isdir(destination) or destination_name.endswith("/")
+    there = os.path.isdir(destination)
+    folder = named is not None or there or destination_name.endswith("/")
     link_folder = destination if folder else os.path.dirname(destination)
+    contents = program in registry.names_with("writes", copies_folder_contents=True)
     relative = symbolic and relative_links.is_relative(program, args)
     for name in sources:
         if program in REMOTE_COPIES and _on_another_machine(name):
@@ -607,6 +609,10 @@ def _copied(program: str, args: list[Word], operands: list[Word], taken: list[st
                 break
             target = os.path.join(destination, os.path.basename(source)) if folder else destination
             out.copies.setdefault(target, []).append(source)
+            # what is in a folder, not the folder, is put there: `pkg/`, `pkg/.`, a destination not made yet
+            if folder and (contents or os.path.basename(name) in ("", ".") or not there) \
+                    and not os.path.isfile(source):
+                out.copies.setdefault(destination, []).append(source)
             if name in STDIN_NAMES:             # `cp /dev/stdin made.py < file`
                 out.unread.append((program, target))
                 _carry(out, target, taken)
