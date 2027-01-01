@@ -299,43 +299,6 @@ def _shell_code(words: list[Word], fed: list[str] | None, place: _Place, values:
     return codes
 
 
-def _shell_code(words: list[Word], fed: list[str] | None, place: _Place, values: dict[str, str],
-                out: Writes) -> list[str]:
-    """The shell code one command starts, past what stands before its program (`timeout`, `env`, `nice`): the command
-    line `eval` and its like hand on, what a shell is handed with `-c` or fed, and the script a shell, `source` or its
-    own path runs, with the words it is handed written out, as the disk holds it and as the line has written it."""
-    # here, not above: these ask calls.line, which asks this module
-    from calls import arguments, program_runs
-    program, lines, nested = program_of(list(words))
-    codes = list(lines)
-    for command in ([program] if program else []) + nested:
-        name = os.path.basename(command[0])
-        if language_of(name) == "shell" and (handed := code_options.first_code(name, command[1:])):
-            codes += handed
-            continue
-        found = program_runs.run_of(list(command), place.here, None)
-        if found is None and "/" in command[0] and command[0].endswith(".sh"):
-            found = ("shell", command[0], command[1:])
-        if found is None or found[0] != "shell":
-            continue
-        _, script, handed = found
-        if script == program_runs.STDIN:
-            codes += fed or []
-            continue
-        if (path := _real(script, place.here, values)) is None:
-            continue
-        texts = list(out.texts.get(path, []))
-        try:
-            if os.path.getsize(path) <= SCRIPT_BYTES:
-                texts.insert(0, Path(path).read_text(errors="replace"))
-        except OSError:
-            pass
-        words_handed = tuple(str(word) if (filled := _filled(word, values)) is None else filled for word in handed)
-        for each in texts:
-            codes += arguments.shell_variants(Source("bash", each, words_handed, Path(path), False))[0]
-    return codes
-
-
 def _steps(tokens: list[tuple]):
     """(the simple command, the operator that ends it) for each simple command of the tokens, in
     order. `(` and `)` end a command too, so the reader can open and close its subshell."""
