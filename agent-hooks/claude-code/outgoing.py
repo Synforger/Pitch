@@ -2354,10 +2354,13 @@ def code_sends(command: str, cwd: str | CommandFolder, send_scan: Path, depth: i
                           if send not in heard]
         if os.path.basename(words[0]) in makefile_recipes.programs() and depth < NESTED:
             for here in folder.paths:
-                for _, recipe in makefile_recipes.recipes_of(list(words), here, command, reached_only=True):
-                    if COPIES.search(recipe):
-                        heard += [send for send in sends("Bash", {"command": recipe}, read_in, send_scan,
-                                                         depth=depth + 1, from_code=from_code) if send not in heard]
+                for made_in in makefile_recipes.folders_of(words, here):
+                    for _, recipe in makefile_recipes.recipes_of(list(words), made_in, command, reached_only=True):
+                        if runs_a_copy(recipe, made_in, depth + 1):
+                            stands = read_in if made_in == here else made_in
+                            heard += [send for send in sends("Bash", {"command": recipe}, stands, send_scan,
+                                                             depth=depth + 1, from_code=from_code)
+                                      if send not in heard]
         out += as_it_runs(commands[index], heard, run_files, fed_by_line=fed_by_line,
                           typed=depth == 0 and not from_code, behind=behind)
     return out
@@ -2365,6 +2368,40 @@ def code_sends(command: str, cwd: str | CommandFolder, send_scan: Path, depth: i
 
 #: A line that copies files to another host: what code or a recipe runs is read as typed where it holds one.
 COPIES = re.compile(r"(?<![\w-])(?:scp|sftp|rsync)(?![\w-])")
+
+
+def runs_a_copy(script: str, here: str, depth: int) -> bool:
+    """Whether a shell script run in `here`, the code of a file it runs, or a recipe it has `make` run spells a copy to
+    another host: what decides that a recipe is read as a typed line is (sends). The files are found and read as
+    code_sends does."""
+    if COPIES.search(script):
+        return True
+    if depth >= NESTED:
+        return False
+    try:
+        commands = sent_programs.files_of(script, here)
+    except ValueError:
+        return False
+    # the commands that may run a file: an interpreter, a file named by its path, `source`, `uv run`, `make`
+    runs = {at for at, (words, _) in enumerate(commands) if os.sep in words[0] or calls.language_of(words[0]) is not None
+            or words[0] in ("source", ".", "uv") or words[0] in makefile_recipes.programs()}
+    if not runs:
+        return False
+    for at, ((words, _), folder) in enumerate(zip(commands, CommandFolder.along(commands, here, script))):
+        for path in folder.paths if at in runs else ():
+            reading = calls.read(calls.Call(tuple(words), path))
+            for source in (*reading.every_form, *reading.imported, *reading.startup):
+                if calls.language_of(source.program) == "shell":
+                    if runs_a_copy(source.text, path, depth + 1):
+                        return True
+                elif COPIES.search(source.text):
+                    return True
+            if os.path.basename(words[0]) in makefile_recipes.programs():
+                for made_in in makefile_recipes.folders_of(words, path):
+                    recipes = makefile_recipes.recipes_of(list(words), made_in, script, reached_only=True)
+                    if any(runs_a_copy(recipe, made_in, depth + 1) for _, recipe in recipes):
+                        return True
+    return False
 
 
 def behind_the_gate(words: list[str]) -> list[str]:

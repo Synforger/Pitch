@@ -3283,6 +3283,15 @@ session read (`scanners/destinations/send-scan.py`, which any other entry point 
   (`"$DEST"`), what can be read is judged as sent to `s3:?`, `gs:?` or `rclone:?`.
   `socat` and `sftp` to
   another host are refused, since what they send is only known as they run.
+  A recipe that `make` runs is read as a typed line where it, a file it runs, or a
+  recipe it has `make` run spells `scp`, `sftp` or `rsync`: the recipes of the
+  targets the call names and of what they need. Under `-C` two makefiles are read,
+  that of the folder `-C` leads to and that of the folder the call is made from, each
+  with its paths taken from its own folder: the line may put the former there before
+  `make` runs. Every recipe of a makefile is read where which ones run cannot be
+  told: under `-C`, and where a recipe calls `make` by a variable whose value is not read (`M := $(shell echo
+  make)`). Not read: a copy that a script of another language starts through a
+  further script.
   A folder on another machine joins an area with a `host:<host>:<path>` root
   on the area's line in `areas.txt` (`client host:build1:/srv/work/acme`; the
   area needs a folder on this machine too, which holds the text scanned). A
