@@ -4,6 +4,7 @@ names = ["sed"]
 [[writes]]
 operand = "all"
 when_option_prefix = ["-i", "--in-place"]
+joined_letters = "nErszual"      # the switches -i may stand after in one word
 
 [[reads]]
 prints = "all"

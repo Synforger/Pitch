@@ -65,8 +65,7 @@ def _edits_in_place_unread(program: Sequence[str], filled: Callable[[str], str])
     if not program:
         return False
     tool, args = os.path.basename(program[0]), list(program[1:])
-    options = registry.words_of(tool, "writes", "when_option_prefix")
-    if not options or not any(word.startswith(tuple(options)) for word in args):
+    if not registry.edits_in_place(tool, args):
         return False
     operands = [word for word in args if word and not word.startswith("-")]
     if not any(SCRIPT_OPTION.fullmatch(word) for word in args):
