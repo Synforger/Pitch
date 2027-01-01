@@ -14,8 +14,12 @@ options_with_value = [
 # `-O` / `--output-file` (`--out`) names the archive it writes, and the first operand is then the one it reads.
 [[writes]]
 output_options = ["-O", "--out", "--output-file"]
-# The long options that name something written or run: one given as the start of one of these is written out in full.
-long_options = ["--logfile-path", "--output-file", "--temp-path", "--unzip-command"]
+# The long options that name something written or run, and those whose value would else be read as the archive
+# (`--pass word a.zip f`): one given as the start of one of these is written out in full.
+long_options = [
+  "--exclude", "--include", "--logfile-path", "--output-file", "--password", "--suffixes", "--temp-path",
+  "--unzip-command",
+]
 
 # The first operand is the archive, and every call writes it (adding, `-d` deleting, `-u` updating, `-g` growing,
 # `-m` moving files in, `-f` freshening), but those that only test or list it.

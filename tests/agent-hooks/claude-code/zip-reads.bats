@@ -187,6 +187,12 @@ each_code() {
     each_command denied "cd ${CASE} && zip -sf- -lf ${TOOL}/log.txt x.zip memo.md"
 }
 
+@test "zip reads: the value of a shortened option is not read as the archive, whatever it is spelled as" {
+    each_command denied "cd ${CASE} && zip --pass word ${TOOL}/new.zip memo.md" \
+        "cd ${CASE} && zip --pass -rsf ${TOOL}/new.zip memo.md" "cd ${CASE} && zip --suff .gz ${TOOL}/new.zip memo.md"
+    each_command passed "cd ${CASE} && zip --pass word new.zip memo.md" "cd ${CASE} && zip -r new.zip . --excl a"
+}
+
 @test "zip reads: the log zip writes, the folder it builds in and the command it tests with are judged too" {
     each_command denied \
         "cd ${CASE} && zip -lf ${TOOL}/log.txt x.zip memo.md" "cd ${CASE} && zip -qlf ${TOOL}/log.txt x.zip memo.md" \
