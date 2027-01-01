@@ -226,7 +226,7 @@ advance() {
     cut_for "doctor: global core.hooksPath = <unset>"
 }
 
-@test "guard alive: the line keeps since when it has been cut, and says when it last stood" {
+@test "guard alive: a cut line says when it last stood" {
     alive
     [ "${status}" -eq 0 ]
     local kept="${H}/.local/state/guard-dispatcher/guard-alive.json"
@@ -234,6 +234,12 @@ advance() {
     touch "${H}/.config/guard/agent-off"
     alive
     cut_for "(last seen standing: 2000-01-01 09:00)"
+}
+
+@test "guard alive: the line keeps since when it has been cut, and drops it once it stands" {
+    local kept="${H}/.local/state/guard-dispatcher/guard-alive.json"
+    touch "${H}/.config/guard/agent-off"
+    alive
     jq '.cut_since = "2000-01-02 09:00"' "${kept}" > "${kept}.new" && mv "${kept}.new" "${kept}"
     alive
     cut_for "CUT since 2000-01-02 09:00"
