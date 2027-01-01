@@ -5,6 +5,7 @@ area-guard.py (said) names them as it names a path the command spells. path_valu
 from __future__ import annotations
 
 import ast
+import functools
 from collections.abc import Iterator, Mapping, Sequence
 
 import code_walks
@@ -48,11 +49,11 @@ def _filled(code: str, environment: Mapping[str, Sequence[str]]) -> Iterator[tup
         try:
             tree = ast.parse(code)
             reads = _Written(path_values.PathValues(tree, code_walks._imports(tree)), held)
-            tree = ast.fix_missing_locations(reads.visit(tree))
+            tree = reads.visit(tree)
         except (SyntaxError, ValueError, RecursionError):
             return
-        if reads.written:
-            yield tree, reads.written
+        if reads.written:       # the places of the new nodes are filled in only where the tree is used
+            yield ast.fix_missing_locations(tree), reads.written
 
 
 def composed(code: str, environment: Mapping[str, Sequence[str]]) -> list[str]:
@@ -73,7 +74,16 @@ def composed(code: str, environment: Mapping[str, Sequence[str]]) -> list[str]:
 def written_out(code: str, environment: Mapping[str, Sequence[str]]) -> list[str]:
     """`code` with the values of `environment` written where it reads them, for the readers of what code writes;
     none where it reads none of those names."""
-    try:
-        return list(dict.fromkeys(ast.unparse(tree) for tree, _ in _filled(code, environment)))
-    except (ValueError, RecursionError):
+    if "environ" not in code and "getenv" not in code:
         return []
+    return list(_written_out(code, tuple(sorted((name, tuple(values)) for name, values in environment.items()))))
+
+
+@functools.lru_cache(maxsize=None)
+def _written_out(code: str, held: tuple[tuple[str, tuple[str, ...]], ...]) -> tuple[str, ...]:
+    """written_out, worked out once a call of the hook for each code and what it may read: a line that hands the same
+    code on is read many times over, and each time would parse and write it out again."""
+    try:
+        return tuple(dict.fromkeys(ast.unparse(tree) for tree, _ in _filled(code, dict(held))))
+    except (ValueError, RecursionError):
+        return ()
