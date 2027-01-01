@@ -1,0 +1,14 @@
+# hdiutil: makes and mounts disk images; the first word names what it does
+names = ["hdiutil"]
+
+[[archive]]
+default_mode = "read"
+mode_words = true
+whole_words = true
+write_modes = ["create", "resize", "compact"]
+archive_operand = "last"
+options_with_value = ["-srcfolder", "-srcdevice", "-size", "-sectors", "-megabytes", "-fs", "-volname", "-format", "-type", "-layout", "-encryption", "-imagekey", "-o", "-mountpoint", "-mountroot", "-shadow", "-limits"]
+
+# Where `convert` and `makehybrid` put what they make, and where `attach` mounts an image (without one, under /Volumes).
+[[writes]]
+output_options = ["-o", "-mountpoint", "-mountroot", "-shadow"]

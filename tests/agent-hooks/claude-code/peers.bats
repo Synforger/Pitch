@@ -365,15 +365,34 @@ hub_fixture() {
     [ "${status}" -eq 0 ]
 }
 
-@test "peers.py: what the operator typed is judged by what it says, not by what the session it was typed in has read" {
+# typed_and_said — words the operator typed about no boundary's matter; `said <from> <to>` hands them on.
+typed_and_said() {
     printf '%s\n' "fix the wrapped title, the client is waiting" > "${H}/said.txt"
     said() { run python3 "${PEERS}" --to "$2" --text "${H}/said.txt" --typed-in "$1"; }
-    for from in "${ID_PLAIN}" "${ID_CLIENT}" "${ID_BOTH}"; do
-        for to in "${ID_PLAIN}" "${ID_COMPANY}" "${ID_CLIENT}" "${ID_BOTH}"; do
-            said "${from}" "${to}"
-            [ "${status}" -eq 0 ]
-        done
+}
+
+# said_to_all <from> — from that session the words go to every session.
+said_to_all() {
+    local to
+    for to in "${ID_PLAIN}" "${ID_COMPANY}" "${ID_CLIENT}" "${ID_BOTH}"; do
+        said "$1" "${to}"
+        [ "${status}" -eq 0 ]
     done
+}
+
+@test "peers.py: what the operator typed is judged by what it says, not by what the session it was typed in has read" {
+    typed_and_said
+    said_to_all "${ID_PLAIN}"
+}
+
+@test "peers.py: ... nor by a client's documents that session has read" {
+    typed_and_said
+    said_to_all "${ID_CLIENT}"
+}
+
+@test "peers.py: ... nor by two boundaries it has read, and the words are scanned like any message" {
+    typed_and_said
+    said_to_all "${ID_BOTH}"
     # sessions may be named, and the words are still scanned like any message
     said both plain
     [ "${status}" -eq 0 ]
@@ -389,16 +408,37 @@ bare() {
     run python3 "${PEERS}" --to "$3" --text "${H}/said.txt" --typed-in "$2"
 }
 
-@test "peers.py: a bare yes typed in a session that has read two boundaries goes to one that has read one" {
+# yes_words — the bare words of a yes, as the machine's orders.txt lists them.
+yes_words() {
     printf '%s\n' 'はい' '+お願い' '送信して' > "${GUARD_CONFIG_DIR}/orders.txt"
-    # the same words with something after them name no boundary either, so they go too
-    bare "はい、ついでに直して" "${ID_BOTH}" "${ID_CLIENT}"
-    [ "${status}" -eq 0 ]
-    for word in "はい" "お願い" "送信して" "  はい  " "はい。" "はい、" "はい!" "はい！" "はい。。"; do
+}
+
+# bare_goes <word>... — each goes from the session of two boundaries to one of one, with nothing said.
+bare_goes() {
+    local word
+    for word in "$@"; do
         bare "${word}" "${ID_BOTH}" "${ID_CLIENT}"
         [ "${status}" -eq 0 ]
         [ -z "${output}" ]
     done
+}
+
+@test "peers.py: a bare yes typed in a session that has read two boundaries goes to one that has read one" {
+    yes_words
+    # the same words with something after them name no boundary either, so they go too
+    bare "はい、ついでに直して" "${ID_BOTH}" "${ID_CLIENT}"
+    [ "${status}" -eq 0 ]
+    bare_goes "はい" "お願い" "送信して"
+}
+
+@test "peers.py: ... and so does one with space or a mark around it" {
+    yes_words
+    bare_goes "  はい  " "はい。" "はい、"
+}
+
+@test "peers.py: ... and one that ends in an exclamation or two marks, or goes to a session that has read none" {
+    yes_words
+    bare_goes "はい!" "はい！" "はい。。"
     bare "はい" "${ID_BOTH}" "${ID_PLAIN}"
     [ "${status}" -eq 0 ]
 }
@@ -409,6 +449,10 @@ bare() {
         bare "${word}" "${ID_BOTH}" "${ID_CLIENT}"
         [ "${status}" -eq 0 ]
     done
+}
+
+@test "peers.py: ... and with no orders.txt the words are judged the same way" {
+    printf '%s\n' 'はい' > "${GUARD_CONFIG_DIR}/orders.txt"
     # with no orders.txt the words are judged the same way
     rm "${GUARD_CONFIG_DIR}/orders.txt"
     bare "はい" "${ID_BOTH}" "${ID_CLIENT}"

@@ -56,11 +56,31 @@ def _filled(code: str, environment: Mapping[str, Sequence[str]]) -> Iterator[tup
             yield ast.fix_missing_locations(tree), reads.written
 
 
+@functools.lru_cache(maxsize=None)
+def _strings(code: str) -> frozenset[str]:
+    """The strings `code` writes out, none where it does not parse."""
+    try:
+        return frozenset(node.value for node in ast.walk(ast.parse(code))
+                         if isinstance(node, ast.Constant) and isinstance(node.value, str))
+    except (SyntaxError, ValueError, RecursionError):
+        return frozenset()
+
+
+def _named(code: str, environment: Mapping[str, Sequence[str]]) -> dict[str, Sequence[str]]:
+    """What of `environment` can change the reading of `code`: the names it may read of the environment and writes as
+    strings (`_Written` fills no other). A line holds many names its code never asks for; with them each code would
+    be parsed and written out again for every value they take."""
+    if "environ" not in code and "getenv" not in code:
+        return {}
+    strings = _strings(code)
+    return {name: values for name, values in environment.items() if name in strings}
+
+
 def composed(code: str, environment: Mapping[str, Sequence[str]]) -> list[str]:
     """The paths `code` composes with a value of `environment` (each name and what it may hold); none where it
     reads none of those names, or does not parse."""
     found: list[str] = []
-    for tree, written in _filled(code, environment):
+    for tree, written in _filled(code, _named(code, environment)):
         try:
             values = path_values.PathValues(tree, code_walks._imports(tree), widely=True)
             for node in ast.walk(tree):
@@ -74,9 +94,9 @@ def composed(code: str, environment: Mapping[str, Sequence[str]]) -> list[str]:
 def written_out(code: str, environment: Mapping[str, Sequence[str]]) -> list[str]:
     """`code` with the values of `environment` written where it reads them, for the readers of what code writes;
     none where it reads none of those names."""
-    if "environ" not in code and "getenv" not in code:
+    if not (named := _named(code, environment)):
         return []
-    return list(_written_out(code, tuple(sorted((name, tuple(values)) for name, values in environment.items()))))
+    return list(_written_out(code, tuple(sorted((name, tuple(values)) for name, values in named.items()))))
 
 
 @functools.lru_cache(maxsize=None)

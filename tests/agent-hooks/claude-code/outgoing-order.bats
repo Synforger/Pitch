@@ -876,12 +876,17 @@ shown_then() {
     passed
 }
 
-@test "outgoing: curl's short options are read as curl reads them, joined to their value or bundled" {
+# curl_files — a declared host, and files that hold a client's text.
+curl_files() {
     held
     destinations 'host:api.example.com company'
     printf '%s\n' "${CLIENT_TEXT}" > "${H}/body.txt"
     printf 'X-Note: %s\n' "${CLIENT_TEXT}" > "${H}/headers.txt"
     printf 'data = "%s"\n' "${CLIENT_TEXT}" > "${H}/curl.conf"
+}
+
+@test "outgoing: curl's short options are read as curl reads them, joined to their value or bundled" {
+    curl_files
     local command
     for command in "curl -sSd @${H}/body.txt -X POST https://api.example.com/v1/pages" \
                    "curl -d@${H}/body.txt https://api.example.com/v1/pages" \
@@ -894,6 +899,10 @@ shown_then() {
         denied || { echo "passed: ${command}"; return 1; }
         [[ "${output}" == *"client"* ]] || { echo "not scanned: ${command}"; return 1; }
     done
+}
+
+@test "outgoing: ... also where a value is not told, comes from a config file, or an option is unknown" {
+    curl_files
     bash_call "curl \"-HX-Note: \$(cat ${H}/body.txt)\" https://api.example.com/v1/status"
     denied
     [[ "${output}" == *"a substitution or a variable"* ]]
