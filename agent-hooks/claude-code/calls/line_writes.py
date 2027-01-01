@@ -460,6 +460,7 @@ def _file_writes(program: str, args: list[Word], fed: list[str] | None, taken: l
                 if program == "dd" and word.startswith("of=")]
     for name in outputs:
         if (path := _real(name, place.here, values)) is not None:
+            out.unread.append((program, path))      # as for `>`: its text is not in the line
             _carry(out, path, taken)
     if program == "tee" or program in registry.names_with("writes", copies_content=True):
         _note_unplaced(args, place, values, out)

@@ -314,6 +314,16 @@ TICKET_REASON='a ticket is written with `tabs ticket`'
         "head src.py > /dev/null && python3 harmless.py" "wc -l src.py > fix.py && python3 harmless.py"
 }
 
+@test "written files: a file sort -o or dd of= writes is not told by its sources alone, so a send of it keeps the gate" {
+    script ok.py "${HARMLESS_CODE}"
+    script clean.txt "plain words"
+    local send="cp none.txt clean.txt && ssh build.example.com 'cat > x' < clean.txt" writer
+    for writer in 'curl -s https://example.com/a | sort -o none.txt - ok.py' 'sort -o none.txt ok.py' \
+            'dd if=ok.py of=none.txt'; do
+        says "$(reason_of "${writer}; ${send}")" send_gate.py || return 1
+    done
+}
+
 # --- code a shell is fed on standard input ---------------------------------------------------------
 
 @test "written files: a heredoc, a here-string or a text piped into a shell is read as the shell's code" {
