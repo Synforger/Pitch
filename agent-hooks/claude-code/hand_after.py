@@ -2096,7 +2096,7 @@ class _Judge:
                 left |= set(held)
                 continue
             send.DOCUMENT_SCAN_SECONDS = max(1, round(remaining))
-            status, why = send.judge_handed(target, taken, members, not_own)
+            status, why = send.judge_handed(target, taken, members, not_own, [str(path.parent) for path in held])
             if status:
                 self.unfinished.update(held)
             # a run that hits says nothing of the files beside the hit ones, so only a clean one is held
