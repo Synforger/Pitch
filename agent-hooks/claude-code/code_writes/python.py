@@ -540,6 +540,19 @@ def asks_the_hook(code: str) -> bool:
         return False
 
 
+def hook_names_asked(code: str) -> frozenset[str]:
+    """The variables `code` reads the guard's hook from, for a question whose words are not held to what the call sets
+    (ASKS_OF_ANY_ENVIRONMENT): what the line puts there does not decide whether it is a question."""
+    if not any(word in code for word in ASKS_OF_ANY_ENVIRONMENT):
+        return frozenset()
+    try:
+        reader = _reader(code)
+        return frozenset().union(*(reader._asks_the_hook(line) or () for _, line in reader.question_lists()[0]
+                                   if reader._asks_anywhere(line)))
+    except (SyntaxError, ValueError, RecursionError):
+        return frozenset()
+
+
 def environment_given(code: str) -> frozenset[str] | None:
     """The names of the environment `code` sets for what it runs, in its own (`os.environ[…] = …`) and by an `env=`;
     None where that cannot be told, as for code that does not parse."""
@@ -822,9 +835,44 @@ class _Reader:
         what stays in folders the code holds is given as those folders, which are put into `folders` too."""
         seen: set[int] = set()
         parts: list[str] = []
-        for target in (t for node in self._calls for t in self._taken_away(node)):
-            self._sources(target, seen, parts, joined=True, folders=folders)
+        for call in self._calls:
+            for target in self._taken_away(call):
+                self._sources(target, seen, parts, joined=True, folders=folders)
+                for value, name in self._given_to_parameters(call, target):
+                    self._sources(value, seen, parts, name, joined=True, folders=folders)
         return "\n".join(parts)
+
+    def _given_to_parameters(self, call: ast.Call, target: ast.AST) -> Iterator[tuple[ast.expr, str]]:
+        """(a value, the parameter's name) for each parameter `target` names that gets a value no call is bound to:
+        its default where a call leaves it out or none is seen (`def drop(p=root / "state")` called as `drop()`), and
+        what the calls of a lambda held by a name hand it (`drop = lambda p: shutil.rmtree(p)`). `call` is the
+        removal, which tells the functions it stands in."""
+        names = {inner.id for inner in ast.walk(target) if isinstance(inner, ast.Name)}
+        for function in walked_of(self._tree, ast.FunctionDef, ast.AsyncFunctionDef, ast.Lambda):
+            positional = [*function.args.posonlyargs, *function.args.args]
+            if names.isdisjoint(each.arg for each in [*positional, *function.args.kwonlyargs]) \
+                    or not any(inner is call for inner in ast.walk(function)):
+                continue
+            if isinstance(function, ast.Lambda):
+                held = {each.id for node in walked_of(self._tree, ast.Assign) if node.value is function
+                        for each in node.targets if isinstance(each, ast.Name)}
+            else:
+                held = {function.name}
+            made = [each for each in self._calls if isinstance(each.func, ast.Name) and each.func.id in held]
+            defaulted = [*zip(reversed(positional), reversed(function.args.defaults)),
+                         *zip(function.args.kwonlyargs, function.args.kw_defaults)]
+            for parameter, value in defaulted:
+                at = positional.index(parameter) if parameter in positional else None
+                bound = made and all(any(k.arg == parameter.arg for k in each.keywords)
+                                     or at is not None and len(each.args) > at for each in made)
+                if value is not None and parameter.arg in names and not bound:
+                    yield value, parameter.arg
+            if not isinstance(function, ast.Lambda):
+                continue
+            for each in made:
+                yield from ((value, parameter.arg) for parameter, value in zip(positional, each.args)
+                            if parameter.arg in names)
+                yield from ((keyword.value, keyword.arg) for keyword in each.keywords if keyword.arg in names)
 
     def linked_targets(self) -> str:
         """The source of what the calls make a link to, and of the values their names were given."""
@@ -888,6 +936,10 @@ class _Reader:
         if self._defined_call(call):
             return []
         name = self._dotted(call.func)
+        # `map(shutil.rmtree, folders)` removes what the list holds: the function is handed on, not called. A list
+        # whose elements the code does not show is left unread, so its names on the way are not read as removed
+        if name == "map" and len(call.args) == 2 and self._dotted(call.args[0]) in _local_takes_away():
+            return self._folders().elements(call.args[1])
         if name is None and isinstance(call.func, ast.Attribute):
             method, receiver = call.func.attr, call.func.value
             replaces_text = method == "replace" and self._replaces_text_or_date(call, receiver)

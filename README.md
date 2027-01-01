@@ -1294,7 +1294,9 @@ step earlier, before each tool call, from the same `areas.txt`:
   it walks, is judged with the values the line holds written out too (`d=a; cat "$d/../x"`, the name `read` takes
   from an `echo`, an element of an array, what `xargs` takes from an `echo`). Code handed to a shell or an
   interpreter (`bash -c`, `eval`, a heredoc) is read with those values written out too, and Python that composes a
-  path from `os.environ` or `os.getenv` with them. A value the line does not spell (`$(…)`, an argument) fills
+  path from `os.environ` or `os.getenv` with them, a file of code the line runs included. A value that is a
+  pattern (`for s in ./*.py; do python3 "$s"`) runs each file it matches, 16 at most, and each of them is read.
+  A value the line does not spell (`$(…)`, an argument) fills
   nothing. A value set ahead of `.`, `source` or `eval` is still that value after it: what they set is not read. A
   path that Python code composes from what it holds (`Path(d) / ".."`, `os.path.join`, an f-string, `__file__`) is
   read where a call that reads a file is handed it or the code walks it; one only the run tells is not. Not read as a
@@ -2426,7 +2428,9 @@ step earlier, before each tool call, from the same `areas.txt`:
   used after `;` (`cd x && D=t; …`), one set and used inside `bash -c '…'`, and a
   name built by a substitution (`$(dirname …)`). In a script file a run name is
   settled by what the script itself sets, the same way, and the script is read
-  with it written out beside how it stands. A Python file differs in
+  with it written out beside how it stands. A file written
+  under a name whose last part the line does not set (`F=$(date +%s).py; cat > "$F" …`) is read where the line runs that same
+  spelling (`python3 "$F"`). A Python file differs in
   one thing: the program only starts there, so a relative name in it is a file
   of the command's folder only where it reaches a call known to write it (an
   `open` in a writing mode, a path's method that writes, `os` and `shutil`
