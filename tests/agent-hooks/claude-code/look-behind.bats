@@ -954,9 +954,9 @@ after_worker._preload()
 import after_found, hand_after
 plain_keep, plain_finish = after_found.keep, after_worker.finish
 plain_findings = hand_after._Judge.findings
-def findings(judge, files, deadline):
+def findings(judge, files, *rest):
     note("judged " + " ".join(sorted(path.name for path in files)))
-    return plain_findings(judge, files, deadline)
+    return plain_findings(judge, files, *rest)
 hand_after._Judge.findings = findings
 def keep(session, refused, notes, env):
     for line in "\n".join(refused).splitlines():
