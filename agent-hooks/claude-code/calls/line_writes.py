@@ -46,11 +46,17 @@ from pathlib import Path
 from typing import NamedTuple
 
 import cdpath
+import code_options
 import relative_links
+from calls.languages import language_of
+from calls.source import Source
 from programs import registry
-from shell_commands import ASSIGNMENT, PIPES, RUNTIME, VARIABLE, WRITES, Word, _tokens
+from shell_commands import ASSIGNMENT, PIPES, RUNTIME, VARIABLE, WRITES, Word, _tokens, program_of
 from shell_lines import HEREDOC
 
+#: How many shells deep the code a line starts is read for what it writes, and the largest script read for it.
+SHELL_DEPTH = 3
+SCRIPT_BYTES = 512 * 1024
 #: The operators that write a command's standard output into a file.
 STDOUT_FILES = WRITES - {"<>"}
 #: What `printf` is read to print: its conversions of a word (`%s`, `%b`, `%d`, `%i`) and `%%`.
@@ -102,17 +108,20 @@ class _HereString(str):
     """A here-string the shell fills in. Its word no longer shows which `$` of it was escaped."""
 
 
-def of(command: str, cwd: str, home: str | None = None) -> Writes:
+def of(command: str, cwd: str, home: str | None = None, shells: int = 0) -> Writes:
     """The writes of a command line, standing in `cwd` (see the module's docstring). An unclosed
     quote leaves nothing read: the shell refuses to run such a line.
 
+    With `shells`, the texts and copies the shell code the line starts writes are given too, that many
+    shells deep (_shell_code): a script that copies a file and runs the copy reads it as the line does.
+
     Read once a call of the hook for each line and folder: every command that is fed, and every file
     the line runs, asks again. The readers share the answer and change nothing of it."""
-    return _read(command, cwd, home, cdpath.judged_line(), os.environ.get(cdpath.OFF))
+    return _read(command, cwd, home, shells, cdpath.judged_line(), os.environ.get(cdpath.OFF))
 
 
 @functools.lru_cache(maxsize=None)
-def _read(command: str, cwd: str, home: str | None, *_told: object) -> Writes:
+def _read(command: str, cwd: str, home: str | None, shells: int, *_told: object) -> Writes:
     """`of`. `_told` is what the answer reads beside its own arguments: what CDPATH is told."""
     out = Writes({}, {}, [], frozenset(m.group(3) for m in HEREDOC.finditer(command)), [], [])
     try:
@@ -147,6 +156,14 @@ def _read(command: str, cwd: str, home: str | None, *_told: object) -> Writes:
         if words:
             if not place.move(os.path.basename(words[0]), words[1:]):
                 printed = _written_by(words, step, piped, place, values, out)
+                for code in _shell_code(words, _fed(step.stdin, piped), place, values, out) if shells else ():
+                    inner = _read(code, place.here, home, shells - 1, *_told)
+                    # each text and source once: a script started many times writes the same each time, and
+                    # every later reader reads each one it is given
+                    for held, more in ((out.texts, inner.texts), (out.copies, inner.copies)):
+                        for path, each in more.items():
+                            there = held.setdefault(path, [])
+                            there.extend(dict.fromkeys(one for one in each if one not in there))
         elif closed is not None:            # `( … ) > file`, `{ …; } | sh`: the group's output goes on as one
             printed = None if step.redirects else closed
             _note_unplaced([target for _, target in step.redirects], place, values, out)
@@ -178,7 +195,7 @@ def _written_by(words: list[Word], step: _Step, piped: list[str] | None, place: 
     holds it and no redirection takes it away."""
     program, args = os.path.basename(words[0]), words[1:]
     fed = _fed(step.stdin, piped)
-    printed = _printed(program, args, fed, values)
+    printed = printed_by(program, args, fed, values)
     catted = _catted(program, args, place, values)
     if fed is not None:
         out.fed.extend((program, text) for text in fed)
@@ -196,6 +213,43 @@ def _written_by(words: list[Word], step: _Step, piped: list[str] | None, place: 
             out.texts.setdefault(path, []).extend(printed)
     _file_writes(program, args, fed, place, values, out)
     return None if step.redirects else printed
+
+
+def _shell_code(words: list[Word], fed: list[str] | None, place: _Place, values: dict[str, str],
+                out: Writes) -> list[str]:
+    """The shell code one command starts, past what stands before its program (`timeout`, `env`, `nice`): the command
+    line `eval` and its like hand on, what a shell is handed with `-c` or fed, and the script a shell, `source` or its
+    own path runs, with the words it is handed written out, as the disk holds it and as the line has written it."""
+    # here, not above: these ask calls.line, which asks this module
+    from calls import arguments, program_runs
+    program, lines, nested = program_of(list(words))
+    codes = list(lines)
+    for command in ([program] if program else []) + nested:
+        name = os.path.basename(command[0])
+        if language_of(name) == "shell" and (handed := code_options.first_code(name, command[1:])):
+            codes += handed
+            continue
+        found = program_runs.run_of(list(command), place.here, None)
+        if found is None and "/" in command[0] and command[0].endswith(".sh"):
+            found = ("shell", command[0], command[1:])
+        if found is None or found[0] != "shell":
+            continue
+        _, script, handed = found
+        if script == program_runs.STDIN:
+            codes += fed or []
+            continue
+        if (path := _real(script, place.here, values)) is None:
+            continue
+        texts = list(out.texts.get(path, []))
+        try:
+            if os.path.getsize(path) <= SCRIPT_BYTES:
+                texts.insert(0, Path(path).read_text(errors="replace"))
+        except OSError:
+            pass
+        words_handed = tuple(str(word) if (filled := _filled(word, values)) is None else filled for word in handed)
+        for each in texts:
+            codes += arguments.shell_variants(Source("bash", each, words_handed, Path(path), False))[0]
+    return codes
 
 
 def _steps(tokens: list[tuple]):
@@ -284,7 +338,7 @@ def _fed(stdin: str | None | bool, piped: list[str] | None) -> list[str] | None:
     return piped if stdin is False and piped is not None else None
 
 
-def _printed(program: str, args: list[Word], fed: list[str] | None, values: dict[str, str]) -> list[str] | None:
+def printed_by(program: str, args: list[Word], fed: list[str] | None, values: dict[str, str]) -> list[str] | None:
     """The texts a command prints on its standard output when the line holds them, else None."""
     words = [_filled(word, values) for word in args]
     if program == "echo":

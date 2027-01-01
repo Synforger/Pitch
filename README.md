@@ -1679,7 +1679,9 @@ step earlier, before each tool call, from the same `areas.txt`:
   it to the recipes of the makefile `make` reads, which are read the same way, with those of the files it `include`s,
   and once more with each variable given a literal value there, by the call or in front of it (`GIT = git`, `make
   GIT=git`, `GIT=git make`; with `make -e` that one stands over the makefile's) put in, and with the variables the
-  makefile `export`s (`PATH` aside) set ahead of them; a value `$(shell …)` or a function makes is not read); not
+  makefile `export`s (`PATH` aside) set ahead of them; `$(MAKE)` is `make`, what `define` holds is put where a recipe
+  names it, and a value `$(shell …)` or a function makes is not read, but for one that only looks a program up,
+  `$(shell command -v git)`); not
   spelled in a sentence a command only carries: a commit message, a pull request's text, an `echo`),
   `git -c core.hooksPath=…`, a variable that swaps the git or the program it connects with
   (`PATH`, `GIT_SSH_COMMAND`, `GIT_SSH`, `GIT_SSH_VARIANT`, `GIT_EXEC_PATH`, `GIT_PROXY_COMMAND`, `GIT_SSL_NO_VERIFY`,
@@ -1771,7 +1773,9 @@ step earlier, before each tool call, from the same `areas.txt`:
   guard's own deployment makes.
   A command line that Python code runs (code written into the command or handed to it in a
   file: `subprocess`, `os.system`, `os.exec*`, `os.spawn*`, with the variables an `env=` mapping
-  sets) is held to the same. There the interpreter the code runs under (`sys.executable`,
+  sets) is held to the same. A copy or a move into a folder spelled by dots alone
+  (`shutil.copytree("lib", ".")`, `Path(a).rename("..")`), or by a bare name that is not there yet (`"sub"`), writes
+  that folder. There the interpreter the code runs under (`sys.executable`,
   `shutil.which("python3")`) at the head of a command is `python3`, so the file it starts is read
   and what that file writes is judged. A file started with a Python is also read where the code
   spells its path from what it holds (`str(P)`, `P / "x.py"`, `os.path.join`, `__file__`, an
@@ -1820,18 +1824,20 @@ step earlier, before each tool call, from the same `areas.txt`:
   refused at all: it puts the repository back under the machine's hooks. The same unset in the
   global or system config, or in a file named with `--file`, is refused like any other change.
 - What the files of a container call run is held like the words of the call. A `docker compose up`, `run`, `create` or
-  `start` (and `docker-compose`) is read from the project's files (`-f`, else `compose.yaml`, `compose.yml`,
-  `docker-compose.yml` or `docker-compose.yaml` in the folder or above it, with the override file beside it): the
-  `entrypoint` and `command` of each service it starts, those it depends on too, with `extends` and `include` one file
-  deep, and `${X}` filled from what the line, `.env` or `--env-file` writes out, else from the default. `environment`
-  and `env_file` are not read, as no value that `docker run -e` or `--env-file` gives a container is. A file that is
-  missing, larger than 256 KiB or written in a form the reader does not know (a tag such as `!reset`, an alias of an
-  alias, a `\u` escape) passes as before. Not read: `COMPOSE_FILE`, and what `build`, `healthcheck` and `post_start` of
-  a service run. A `docker build` (buildx's and podman's too) is read from its Dockerfile (`-f`, else `Dockerfile` or
-  `Containerfile` of the context), or from what the line feeds it on standard input (a heredoc, a here-string, `<`): the
-  `RUN` lines of the stages it builds. A `RUN` line is refused for what leaves the image, a `git push` or a `gh` call
-  that sends; its `git commit` and a `gh` call that only reads pass. Not read: a context that is an address, a
-  Dockerfile with an `escape` directive, the values of `ENV` and `ARG`, what a pipe feeds, and `docker compose build`.
+  `start` (and `docker-compose`) is read from the project's files (`-f`, else what `COMPOSE_FILE` names on the line or
+  in `.env`, else `compose.yaml`, `compose.yml`, `docker-compose.yml` or `docker-compose.yaml` in the folder or above it,
+  with the override file beside it): the `entrypoint` and `command` of each service it starts, those it depends on too,
+  with `extends` and `include` one file deep, `${X}` filled from what the line, `.env` or `--env-file` writes out, else
+  from the default, and a variable of the service's `environment` or `env_file` that the command names filled with its
+  value. A file that is missing, larger than 256 KiB or written in a form the reader does not know (a tag such as
+  `!reset`, an alias of an alias, a `\u` escape) passes as before. Not read: what `healthcheck` and `post_start` of a
+  service run, and the values `docker run -e` or `--env-file` gives a container. A `docker build` (buildx's and podman's
+  too) is read from its Dockerfile (`-f`, else `Dockerfile` or `Containerfile` of the context), or from what the line
+  feeds it on standard input (a heredoc, a here-string, `<`, a `cat`, `echo` or `printf` piped into it): the `RUN`
+  lines of the stages it builds, and so is the Dockerfile a service's `build` names where `docker compose build`, `up`,
+  `run` or `create` builds it. A `RUN` line is refused for what leaves the image, a `git push` or a `gh` call that
+  sends; its `git commit` and a `gh` call that only reads pass. Not read: a context that is an address, a Dockerfile
+  with an `escape` directive, the values of `ENV` and `ARG`, and what any other program piped into the build writes.
 - On every machine, an agent's call that changes how the operator signs in is refused, and no yes of
   the operator's opens it (*A change an agent does not make*), as with switching the guards: a
   password, a PIN, a key, a token or a login (`credentials.py`). That is the machine's
@@ -1895,9 +1901,9 @@ step earlier, before each tool call, from the same `areas.txt`:
   where a command goes on past one is read a second time with the substitution kept in its word
   (`substitution_words.py`), beside the reading that cuts at its brackets, so that either one may
   refuse it. A `"` inside the substitution of a quoted string (`git commit -m "$(echo "a; b")" -n`)
-  opens a string of its own: such a line is read once more with the outer string kept one word. The
-  reading that cuts at that `"` stays, so `F="$(grep -lE "a|b" *.py)"; python3 r.py $F` may be refused
-  for its `|`; the pattern in `'…'` passes.
+  opens a string of its own: the guard reads the commands of such a line as the shell does (what a substitution
+  runs first, each string one word), so the `|` of `F="$(grep -lE "a|b" *.py)"` is no pipe. The readers of what
+  a line sends read it once more with the outer string kept one word, beside the reading that cuts at that `"`.
 - A word the shell may fill with nothing in front of a `git` leaves `git` the command: a variable
   that neither the line nor the environment sets, one set empty, or a substitution in backticks
   (``` `true` git commit --no-verify ```, `$EMPTY git push`). In front of any other command such a word
@@ -2427,7 +2433,10 @@ step earlier, before each tool call, from the same `areas.txt`:
   from text the line holds (a heredoc or here-string given to `cat` or `tee`,
   the text `echo` and `printf` print, written by `>` or `>>`), or puts there
   with `cp`, `mv` or `install` from a source the line can name (a file on the
-  disk, or one the command writes). A file written under one spelling is the file
+  disk, or one the command writes). So is one that a shell the command starts
+  writes or puts there: a script it runs or sources, `bash -c`, a here-document
+  fed to a shell, three shells deep, past what stands before it (`timeout`, `env`, `nice`), in what `eval`
+  hands on, and with the words it hands a script written out. A file written under one spelling is the file
   run under another, in whatever case or Unicode form (`Fix.py` and `fix.py`). The file is read as the disk holds it and,
   as a second reading, with what the command writes there added, since a write
   may fail and the old file then runs; nothing a command adds takes away what
@@ -2435,6 +2444,12 @@ step earlier, before each tool call, from the same `areas.txt`:
   no file the guard has read before it runs, so a file only the operator writes
   handed to it is refused as before. A shell given its code on standard input (a heredoc, a
   here-string, or a pipe from `cat`, `echo` or `printf`) is read as that code.
+  Where what feeds an interpreter its code names files on the disk (a pipe from any program, a group before a
+  pipe, a `<( )`), each of them is read as that code too, for what it writes and for what it sends. So is a file
+  whose content is the whole of the code a shell or an interpreter is handed (`eval "$(cat f)"`, `bash -c "$(< f)"`,
+  `python3 -c "$(cat f)"`), and what an `echo` or a `printf` of written-out words prints as a shell's code
+  (`bash -c "$(echo ...)"`). A pipe inside a substitution feeds as one outside it does. A shell told to parse only
+  (`-n`) is fed no file this way.
   A file written another way (a download, `sed -i`, a copy from a source the
   line cannot name) is read as the disk holds it.
 - **A script asks before it writes where its arguments say.** The guard reads
