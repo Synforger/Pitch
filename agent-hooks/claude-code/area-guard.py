@@ -7279,7 +7279,7 @@ def send_places(command: str, cwd: str, depth: int = 0, given: tuple[tuple[str, 
         if not argv:
             return
         reading = calls.read(Call(tuple(argv), str(here), environment=handed))
-        for source in (*reading.every_form, *reading.startup):
+        for source in (*reading.sent_forms, *reading.startup):
             if SHELL_CODE.fullmatch(source.program):
                 for text in handed_texts(source):
                     inner(text, source.environment)

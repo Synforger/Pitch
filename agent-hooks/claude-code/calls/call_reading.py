@@ -6,15 +6,21 @@ from __future__ import annotations
 import dataclasses
 import functools
 import os
+import re
 from pathlib import Path
 
 import agent_tooling
 import guard_places
 from calls import arguments, line, program_runs, python_imports, readings, startup_files, texts
 from calls.call import Call
+from calls.function_calls import defined_names
 from calls.languages import language_of
 from calls.source import Source
 from shell_commands import Word
+
+
+#: The first line of a script that bash or a plain shell runs.
+SHELL_LINE = re.compile(r"#!\s*(?:\S*/env\s+(?:-S\s+)?)?(?:\S*/)?(bash|sh|dash)(?:\s|$)")
 
 
 def is_deployed(path: Path) -> bool:
@@ -53,8 +59,17 @@ class CallReading:
     @functools.cached_property
     def every_form(self) -> tuple[Source, ...]:
         """`sources` with every script as it stands as well, sure or not: what a judgement of what is sent reads, so
-        that nothing written out of its own place can let a send by."""
+        that nothing written out of its own place can let a send by. Where a send runs from is read in
+        `sent_forms`."""
         return (*(source for source, _ in self._forms), *(own[0] for _, own in self._forms if own is not None))
+
+    @functools.cached_property
+    def sent_forms(self) -> tuple[Source, ...]:
+        """`every_form`, with the script as it stands read with the folder it takes from its own path written out
+        where that is one value (arguments.with_own_folder_told): what send_places reads, so that a script sending
+        from its own folder is judged there."""
+        return (*(self._own_folder_told(source) for source, _ in self._forms),
+                *(own[0] for _, own in self._forms if own is not None))
 
     @functools.cached_property
     def _forms(self) -> tuple[tuple[Source, tuple[Source, bool] | None], ...]:
@@ -125,12 +140,46 @@ class CallReading:
         return found is not None and found[1] != program_runs.STDIN \
             and os.path.basename(self._call.words[0]) not in ("source", ".")
 
+    def _own_folder_told(self, source: Source) -> Source:
+        """The script with its own folder told, where `bash` or `sh` runs it by the file's name and reads no other
+        file ahead of it; as it is otherwise. Their `$0` is the file all through the script, which another shell's
+        need not be (zsh names a function there)."""
+        if language_of(source.program) != "shell" or source.file is None or not self._runs_by_name() \
+                or self.startup or self.startup_unread:
+            return source
+        judged = line.current()
+        _, name, _ = program_runs.run_of(list(self._call.words), self._call.cwd, judged)
+        runner = os.path.basename(self._call.words[0])
+        if runner not in ("bash", "sh", "dash"):
+            found = SHELL_LINE.match(source.text) if "/" in self._call.words[0] else None
+            if found is None:
+                return source
+            runner = found[1]
+        command = "" if judged is None else judged.command
+        if any(arguments.TAKES_OVER.search(text) or defined_names(text) & arguments.TAKES_FOLDER
+               for text in (source.text, command)):
+            return source
+        absolute = os.path.isabs(os.path.expanduser(name))
+        # a relative folder is looked for along CDPATH first, wherever that is set
+        spoken = (source.text, command, *(given for given, _ in self._call.environment))
+        if not absolute and ("CDPATH" in os.environ or any("CDPATH" in text for text in spoken)):
+            return source
+        text = arguments.with_own_folder_told(source.text, source.file, absolute=absolute, bash=runner == "bash",
+                                              stands=_stands)
+        return source if text == source.text else dataclasses.replace(source, text=text)
+
     def _source(self, reading: readings.Reading | None, *, written: bool) -> Source | None:
         if reading is None:
             return None
         program, text, arguments = reading
         return Source(program, text, arguments, self.file, written and self.file is not None,
                       self._call.environment)
+
+
+def _stands(folder: str) -> bool:
+    """Whether the folder is there to be gone to, and a `..` after a link leads nowhere else than the text says:
+    `cd` takes the text, git the disk."""
+    return os.path.isdir(folder) and os.path.realpath(os.path.normpath(folder)) == os.path.realpath(folder)
 
 
 def _placed(source: Source, *, named: bool) -> tuple[Source, bool] | None:

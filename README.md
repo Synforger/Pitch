@@ -1887,7 +1887,15 @@ step earlier, before each tool call, from the same `areas.txt`:
   read with its own path (`$0`, `${BASH_SOURCE[0]}`, `$(dirname ...)`) and the words it was handed
   (`$1`) written out, so what it runs by them is read as the same call typed; a parameter no word was handed
   stays as written, and so do all of them in a script that shifts its words or defines functions. What judges what
-  is sent reads the script as it stands as well, always. For writes, reads and the rest, the written-out reading is
+  is sent reads the script as it stands as well, always. Where its `git` and `gh` sends run from, that reading has
+  the folder the script takes from its own path written out where it is one value: the word of a `cd` or `pushd` that
+  surely runs, the word right after `git -C`, and what a variable keeps that is set once and read by this shell alone.
+  This holds where `bash` or `sh` runs the file by its name (`${BASH_SOURCE[0]}` under `bash` only) and the folder is
+  there; for a file called by a relative name, up to its first move. A sourced or fed file, another shell, a script
+  that defines `cd`, `dirname`, `git`, `pushd` or `pwd` anew, makes an alias, sets `BASH_ARGV0`, exports a function
+  or moves in a trap, and a variable set again or read in single quotes, after a `\` or in a heredoc keep the word as
+  written, so that send is refused as one from a folder only known as it runs. For writes, reads and the rest, the
+  written-out reading is
   the only one where it is sure to say all the script does: each place it writes its own path stands at its top level,
   not beside `||`, `&&`, `|` or `&` and not redirected, and is either the folder kept as `$(cd <folder> && pwd)` gives
   it ahead of the first move (`cd`, `pushd`, `popd`, `source`, `eval`), or the folder or a file that the first move

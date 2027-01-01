@@ -275,3 +275,185 @@ pick_script() {
     done
 }
 
+
+# --- a script that sends from the folder it takes from its own path -----------------------------
+
+OWN='$(dirname "$0")'
+PUSH='git -C "$(dirname "$0")" push'
+KEPT='H="$(dirname "$0")"'
+USE='git -C "$H" push'
+
+# own_script <folder> <name> <line>... — a shell script of these lines in <folder>.
+own_script() {
+    local at="$1/$2"
+    shift 2
+    mkdir -p "$(dirname "${at}")"
+    printf '%s\n' "$@" > "${at}"
+    chmod +x "${at}"
+}
+
+# from_agent <command> — the call made from the agent's repository, where a push that falls back to the folder
+# the command stands in is refused: one that passes is judged in the script's folder.
+from_agent() { bash_in "${AGENT}" "$1"; }
+
+# own_passes <command>... — each passes, made from the agent's repository.
+own_passes() {
+    local command
+    for command in "$@"; do
+        from_agent "${command}"
+        passed || { echo "not passed: ${command} -> ${output}"; return 1; }
+    done
+}
+
+# own_refused <command>... — each is refused, made from the agent's repository.
+own_refused() {
+    local command
+    for command in "$@"; do
+        from_agent "${command}"
+        denied || { echo "not refused: ${command} -> ${output}"; return 1; }
+    done
+}
+
+# still_unread <name> <line>... — the script of these lines, run by its path from another repository, is refused
+# as a send from a folder only known as it runs.
+still_unread() {
+    local name="$1"
+    shift
+    own_script "${TOOL}" "${name}.sh" "$@"
+    from_agent "bash ${TOOL}/${name}.sh"
+    unread || { echo "not held: ${name} -> ${output}"; return 1; }
+}
+
+@test "own folder: a push by git -C or after a cd is judged in the script's folder" {
+    own_script "${TOOL}" push.sh '#!/bin/bash' "${PUSH}"
+    own_script "${TOOL}" cdpush.sh '#!/bin/bash' "cd \"${OWN}\" && git push"
+    own_passes "bash ${TOOL}/push.sh" "bash ${TOOL}/cdpush.sh" "sh ${TOOL}/push.sh" "${TOOL}/push.sh"
+}
+
+@test "own folder: BASH_SOURCE and the cut of \$0 are read the same" {
+    own_script "${TOOL}" source.sh 'cd "$(dirname "${BASH_SOURCE[0]}")" || exit 1' 'git push'
+    own_script "${TOOL}" cut.sh 'git -C "${0%/*}" push'
+    own_passes "bash ${TOOL}/source.sh" "bash ${TOOL}/cut.sh"
+}
+
+@test "own folder: ... and so are a folder above it and a push in a block" {
+    own_script "${TOOL}" scripts/up.sh '#!/usr/bin/env bash' 'set -euo pipefail' "cd \"${OWN}/..\"" \
+        'git commit -am x' 'git push'
+    own_script "${TOOL}" block.sh 'if true; then' "  ${PUSH}" 'fi'
+    own_passes "bash ${TOOL}/scripts/up.sh" "bash ${TOOL}/block.sh"
+}
+
+@test "own folder: a variable that keeps it, used more than once, is read" {
+    own_script "${TOOL}" kept.sh "H=\"\$(cd \"${OWN}\" && pwd)\"" 'git -C "$H" commit -am x' 'git -C "${H}" push'
+    own_script "${TOOL}" plain.sh "readonly H=\"${OWN}\"" 'cd "$H"' 'git push origin "$1"'
+    own_passes "bash ${TOOL}/kept.sh" "bash ${TOOL}/plain.sh main" "cd ${H}/repos && bash tool/kept.sh"
+}
+
+@test "own folder: a script called by a relative name is judged in its folder" {
+    own_script "${TOOL}" push.sh "${PUSH}"
+    own_script "${TOOL}" cdpush.sh '#!/bin/bash' "cd \"${OWN}\" && git push"
+    own_passes "cd ${TOOL} && bash push.sh" "cd ${TOOL} && ./cdpush.sh" "cd ${H}/repos && bash tool/push.sh"
+}
+
+@test "own folder: the same push from a folder whose repository is exempt is refused as a typed one is" {
+    own_script "${AGENT}" push.sh "${PUSH}"
+    own_script "${AGENT}" cdpush.sh "cd \"${OWN}\" && git push"
+    own_script "${AGENT}" kept.sh "${KEPT}" "${USE}"
+    local name
+    for name in push cdpush kept; do
+        bash_in "${TOOL}" "bash ${AGENT}/${name}.sh"
+        denied && [[ "${output}" == *"guard.scope = exempt"* ]] || { echo "${name} -> ${output}"; return 1; }
+    done
+}
+
+@test "own folder: ... and so is one from a folder whose hooks are off" {
+    own_script "${HUSKY}" push.sh "${PUSH}"
+    own_script "${HUSKY}" cdpush.sh "cd \"${OWN}\" && git push"
+    own_script "${HUSKY}" kept.sh "${KEPT}" "${USE}"
+    local name
+    for name in push cdpush kept; do
+        bash_in "${TOOL}" "bash ${HUSKY}/${name}.sh"
+        denied && [[ "${output}" == *"overrides core.hooksPath"* ]] || { echo "${name} -> ${output}"; return 1; }
+    done
+}
+
+@test "own folder: a folder another shell takes from its own \$0 stays unread" {
+    still_unread quoted "bash -c '${PUSH}'"
+    still_unread heredoc "bash <<'END'" "${PUSH}" 'END'
+    still_unread exported-function "go() { ${PUSH}; }" 'export -f go' 'bash -c go'
+    still_unread argv0 "BASH_ARGV0=/elsewhere/x" "${PUSH}"
+    still_unread single "git -C '${OWN}' push"
+}
+
+@test "own folder: ... and so does a variable of it that another shell may read empty" {
+    still_unread unexported "${KEPT}" "bash -c '${USE}'"
+    still_unread escaped "${KEPT}" 'bash -c "git -C \"\$H\" push"'
+    still_unread fed "${KEPT}" "bash <<'END'" "${USE}" 'END'
+    still_unread moved-inside "${KEPT}" "bash -c 'cd \"\$H\" && git push'"
+}
+
+@test "own folder: a script that defines cd, dirname or git anew has no folder told" {
+    still_unread function "dirname() { echo /elsewhere; }" "${PUSH}"
+    still_unread git-function 'git() { command git -C /elsewhere "$@"; }' "cd \"${OWN}\"" 'git push'
+    still_unread alias 'shopt -s expand_aliases' "alias dirname='echo /elsewhere'" "${PUSH}"
+}
+
+@test "own folder: a cd that may not run, or not move, is no folder told" {
+    still_unread skipped "false && cd \"${OWN}\"" 'git push'
+    still_unread unreached 'if false; then' "  cd \"${OWN}\"" 'fi' 'git push'
+    still_unread piped "cd \"${OWN}\" | cat" 'git push'
+    still_unread stays "pushd -n \"${OWN}\"" 'git push'
+    still_unread extra "cd \"${OWN}\" other" 'git push'
+}
+
+@test "own folder: a folder that is not there, or that a link makes two of, is not told" {
+    still_unread absent "cd \"${OWN}/absent\"" 'git push'
+    ln -s "${TOOL}" "${H}/repos/husky/link"
+    still_unread linked "cd \"${OWN}/../husky/link/..\"" 'git push'
+}
+
+@test "own folder: a variable set again by an assignment, a loop or a reader is not told" {
+    still_unread again "${KEPT}" 'H=$(pwd)' "${USE}"
+    still_unread loop "${KEPT}" "for H in ${AGENT}; do :; done" "${USE}"
+    still_unread read "${KEPT}" "read H <<< ${AGENT}" "${USE}"
+    still_unread print "${KEPT}" "printf -v H %s ${AGENT}" "${USE}"
+    still_unread append "${KEPT}" 'H+=/sub' "${USE}"
+}
+
+@test "own folder: ... nor one a name not spelled may set" {
+    still_unread spelled-read "${KEPT}" 'read "$N"' "${USE}"
+    still_unread spelled-export "${KEPT}" 'export "$N=/elsewhere"' "${USE}"
+    still_unread reference "${KEPT}" "declare -n r=H; r=${AGENT}" "${USE}"
+    still_unread sourced "${KEPT}" '. ./set.sh' "${USE}"
+    still_unread evaluated "${KEPT}" 'eval "$N"' "${USE}"
+}
+
+@test "own folder: ... nor one set only sometimes, or read ahead of it" {
+    still_unread conditional '[ -n "$N" ] && '"${KEPT}" "${USE}"
+    still_unread inside 'if [ -n "$N" ]; then' "  ${KEPT}" 'fi' "${USE}"
+    still_unread ahead "${USE}" "${KEPT}"
+}
+
+@test "own folder: a sourced or fed script, and another shell's run of it, have no folder told" {
+    own_script "${TOOL}" push.sh "${PUSH}"
+    own_script "${TOOL}" source.sh 'git -C "$(dirname "${BASH_SOURCE[0]}")" push'
+    own_refused "source ${TOOL}/push.sh" "bash < ${TOOL}/push.sh" "cat ${TOOL}/push.sh | bash" \
+        "zsh ${TOOL}/push.sh" "sh ${TOOL}/source.sh"
+}
+
+@test "own folder: a relative script that moved before it reads its own path has no folder told" {
+    own_script "${TOOL}" moved.sh "cd ${AGENT}" "${PUSH}"
+    own_script "${TOOL}" twice.sh "for i in 1 2; do ${PUSH}; cd ${AGENT}; done"
+    own_script "${TOOL}" chain.sh "git -C ${AGENT} -C \"${OWN}\" push"
+    own_script "${TOOL}" cd.sh "cd \"${OWN}\" && git push"
+    own_refused "cd ${TOOL} && bash moved.sh" "cd ${TOOL} && bash twice.sh" "cd ${TOOL} && bash chain.sh" \
+        "cd ${H}/repos && CDPATH=${H} bash tool/cd.sh"
+}
+
+@test "own folder: the same words typed on the command line are as unread as they were" {
+    local c
+    for c in "${PUSH}" "cd \"${OWN}\" && git push" "${KEPT}; ${USE}" "bash -c '${PUSH}'"; do
+        bash_in "${TOOL}" "${c}"
+        unread || { echo "not refused as unknown: ${c}: ${output}"; return 1; }
+    done
+}
