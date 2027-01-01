@@ -7842,8 +7842,11 @@ SPELLED_APART = re.compile(r"""\\.|'[^']*'|"(?:\\.|[^"\\])*\"""", re.S)
 ERREXIT = re.compile(r"(?:^|[;&\n])\s*set\s+(?:-[A-Za-z]*e[A-Za-z]*|-o\s+errexit)\b")
 #: A `cd` with a pipe on either side of it runs in a shell of its own, and moves no other.
 PIPED_CD = re.compile(r"\bcd\b[^;&\n|]*\|(?!\|)|(?<!\|)\|&?[ \t]*cd\b")
-#: What makes a folder, so that a `cd` to one not there yet finds it.
-MAKES_A_FOLDER = r"\b(?:mkdir|clone|init|worktree\s+add)\b[^;\n]*"
+#: A command that makes a folder, so that a `cd` to one not there yet finds it, up to where the command ends:
+#: the `&` of a redirection (`2>&1`, `&>`) ends none.
+MAKES_A_FOLDER = r"\b(?:mkdir|clone|init|worktree\s+add)\b(?:[^;\n&|]|(?<=>)&|&(?=>))*"
+#: A `~` the shell writes out as the home folder: it starts a word or the value of a variable, outside quotes.
+HOME_TILDE = re.compile(r"(?<![^\s=;&|(<>])~(?=/|[\s;&|)<>]|$)")
 
 
 #: A substitution that gives a folder which is there as the command runs: one it has just made, the script's own,
@@ -7886,6 +7889,16 @@ def cd_may_stay(written: str, target: str, here: str, command: str) -> bool:
     return cd_finds_no_folder(written, target, here, command)
 
 
+def line_makes(written: str, command: str) -> bool:
+    """Whether `command` makes a folder of the name `written`. Each side is searched as typed and with its `~`
+    and variables written out, so one folder spelled two ways is one."""
+    home = str(Path.home())
+    whole = HOME_TILDE.sub(lambda _: home, command)
+    words = {written, HOME_TILDE.sub(lambda _: home, written)}
+    spelled = (command, whole, with_values_held(command, command), with_values_held(whole, whole))
+    return any(re.search(MAKES_A_FOLDER + re.escape(word), line) for word in words for line in spelled)
+
+
 def cd_finds_no_folder(written: str, target: str, here: str, command: str) -> bool:
     """Whether `cd written` may fail and the line go on: the folder is not there, the line makes none of that name,
     and it does not end where the `cd` fails (`set -e`, `|| exit`). `written` may be the word as typed or with its
@@ -7900,8 +7913,7 @@ def cd_finds_no_folder(written: str, target: str, here: str, command: str) -> bo
             rf"\bcd\s+[\"']?{word}[\"']?[^;\n&|]*\|\|\s*(?:exit|return|\{{[^}}]*\b(?:exit|return)\b)")
     if ERREXIT.search(command) or any(re.search(end, line) for end in ends for line in spelled):
         return False
-    return not os.path.isdir(real(os.path.expanduser(target), here)) \
-        and not any(re.search(MAKES_A_FOLDER + word, line) for line in spelled)
+    return not os.path.isdir(real(os.path.expanduser(target), here)) and not line_makes(written, command)
 
 
 @functools.lru_cache(maxsize=None)
