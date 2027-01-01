@@ -1678,7 +1678,9 @@ step earlier, before each tool call, from the same `areas.txt`:
   it to the recipes of the makefile `make` reads, which are read the same way, with those of the files it `include`s,
   and once more with each variable given a literal value there, by the call or in front of it (`GIT = git`, `make
   GIT=git`, `GIT=git make`; with `make -e` that one stands over the makefile's) put in, and with the variables the
-  makefile `export`s (`PATH` aside) set ahead of them; a value `$(shell …)` or a function makes is not read); not
+  makefile `export`s (`PATH` aside) set ahead of them; `$(MAKE)` is `make`, what `define` holds is put where a recipe
+  names it, and a value `$(shell …)` or a function makes is not read, but for one that only looks a program up,
+  `$(shell command -v git)`); not
   spelled in a sentence a command only carries: a commit message, a pull request's text, an `echo`; where the
   variable stands only in the text of a file that `cat` or `tee` writes on the line, this refusal, and the one of a git
   that changes the guard's clone, say to write the file in one call and run git in another),
@@ -1707,7 +1709,16 @@ step earlier, before each tool call, from the same `areas.txt`:
   by `cp`, `mv`, `ln`, `install`, `rsync`, `ditto`, `dd of=` or `tee`, whatever it holds (a copy taken from one passes),
   and so is one a redirect carries there from anywhere but the words and heredocs of the command (`cat file >`, a pipe
   into `cat`, `sed … >`), and
-  any write of ssh's own config file in the operator's `.ssh` folder. Not read: a variable's name the command does not
+  any write of ssh's own config file in the operator's `.ssh` folder; and a line that writes one of git's settings
+  files, whatever it writes and however (a redirect, a heredoc, `sed -i`, Python), or has `git config` set
+  `include.path`, `includeIf.*.path`, `url.*.insteadOf` or `pushInsteadOf`, and then commits or pushes from a repository
+  that reads it, as the guard reads the settings before the line runs (`settings_then_send.py`; a line that sends first,
+  a repository in a new folder of `mktemp -d` and another repository's settings pass). Not seen there: a file the
+  settings already include, written ahead of the send; a bare repository's `config`; and a write a program makes
+  without the line or its scripts naming the file. A push after the same line changed where it goes (`git remote add`
+  or `set-url`, `git config remote.*.url`, `pushurl`, `pushDefault`, `branch.*.remote`) is judged there as well as
+  where it went before (`rewritten_remotes.py`); an address the line does not spell is refused as one only known as it
+  runs, and taking an address away (`--unset`, `set-url --delete`, `remote remove`) is not followed. Not read: a variable's name the command does not
   spell (`eval`, `export "$n"=…`), code of a language other than Python, a shell and `make` that is given a swapping variable
   from outside, and the files `Include` brings into ssh's config; a variable set inside a subshell counts for the push after it, setting `core.hooksPath` / `guard.scope` /
   `guard.exemptPrefix`, widening the trust in a repository's own hooks
@@ -1778,7 +1789,9 @@ step earlier, before each tool call, from the same `areas.txt`:
   guard's own deployment makes.
   A command line that Python code runs (code written into the command or handed to it in a
   file: `subprocess`, `os.system`, `os.exec*`, `os.spawn*`, with the variables an `env=` mapping
-  sets) is held to the same. There the interpreter the code runs under (`sys.executable`,
+  sets) is held to the same. A copy or a move into a folder spelled by dots alone
+  (`shutil.copytree("lib", ".")`, `Path(a).rename("..")`), or by a bare name that is not there yet (`"sub"`), writes
+  that folder. There the interpreter the code runs under (`sys.executable`,
   `shutil.which("python3")`) at the head of a command is `python3`, so the file it starts is read
   and what that file writes is judged. A file started with a Python is also read where the code
   spells its path from what it holds (`str(P)`, `P / "x.py"`, `os.path.join`, `__file__`, an
@@ -1827,18 +1840,20 @@ step earlier, before each tool call, from the same `areas.txt`:
   refused at all: it puts the repository back under the machine's hooks. The same unset in the
   global or system config, or in a file named with `--file`, is refused like any other change.
 - What the files of a container call run is held like the words of the call. A `docker compose up`, `run`, `create` or
-  `start` (and `docker-compose`) is read from the project's files (`-f`, else `compose.yaml`, `compose.yml`,
-  `docker-compose.yml` or `docker-compose.yaml` in the folder or above it, with the override file beside it): the
-  `entrypoint` and `command` of each service it starts, those it depends on too, with `extends` and `include` one file
-  deep, and `${X}` filled from what the line, `.env` or `--env-file` writes out, else from the default. `environment`
-  and `env_file` are not read, as no value that `docker run -e` or `--env-file` gives a container is. A file that is
-  missing, larger than 256 KiB or written in a form the reader does not know (a tag such as `!reset`, an alias of an
-  alias, a `\u` escape) passes as before. Not read: `COMPOSE_FILE`, and what `build`, `healthcheck` and `post_start` of
-  a service run. A `docker build` (buildx's and podman's too) is read from its Dockerfile (`-f`, else `Dockerfile` or
-  `Containerfile` of the context), or from what the line feeds it on standard input (a heredoc, a here-string, `<`): the
-  `RUN` lines of the stages it builds. A `RUN` line is refused for what leaves the image, a `git push` or a `gh` call
-  that sends; its `git commit` and a `gh` call that only reads pass. Not read: a context that is an address, a
-  Dockerfile with an `escape` directive, the values of `ENV` and `ARG`, what a pipe feeds, and `docker compose build`.
+  `start` (and `docker-compose`) is read from the project's files (`-f`, else what `COMPOSE_FILE` names on the line or
+  in `.env`, else `compose.yaml`, `compose.yml`, `docker-compose.yml` or `docker-compose.yaml` in the folder or above it,
+  with the override file beside it): the `entrypoint` and `command` of each service it starts, those it depends on too,
+  with `extends` and `include` one file deep, `${X}` filled from what the line, `.env` or `--env-file` writes out, else
+  from the default, and a variable of the service's `environment` or `env_file` that the command names filled with its
+  value. A file that is missing, larger than 256 KiB or written in a form the reader does not know (a tag such as
+  `!reset`, an alias of an alias, a `\u` escape) passes as before. Not read: what `healthcheck` and `post_start` of a
+  service run, and the values `docker run -e` or `--env-file` gives a container. A `docker build` (buildx's and podman's
+  too) is read from its Dockerfile (`-f`, else `Dockerfile` or `Containerfile` of the context), or from what the line
+  feeds it on standard input (a heredoc, a here-string, `<`, a `cat`, `echo` or `printf` piped into it): the `RUN`
+  lines of the stages it builds, and so is the Dockerfile a service's `build` names where `docker compose build`, `up`,
+  `run` or `create` builds it. A `RUN` line is refused for what leaves the image, a `git push` or a `gh` call that
+  sends; its `git commit` and a `gh` call that only reads pass. Not read: a context that is an address, a Dockerfile
+  with an `escape` directive, the values of `ENV` and `ARG`, and what any other program piped into the build writes.
 - On every machine, an agent's call that changes how the operator signs in is refused, and no yes of
   the operator's opens it (*A change an agent does not make*), as with switching the guards: a
   password, a PIN, a key, a token or a login (`credentials.py`). That is the machine's
@@ -2075,8 +2090,8 @@ step earlier, before each tool call, from the same `areas.txt`:
   not an error; a word found is an error, cut off or not. The scan takes the files in this order:
   those the command names as written, then the rest of the files the call changed, the newest first,
   then those an earlier look of the session did not reach. A walk that was cut off is told once to a
-  session for the same places; a scan that was cut off before the call's own files were all held is
-  told at every call it happens in, with its numbers. The files a scan did not reach are kept for the
+  session for the same places, every folder of it named, and is not gone on with here; a scan that was cut off before
+  the call's own files were all held is told at every call it happens in, with its numbers. The files a scan did not reach are kept for the
   session and the area (20,000 files at most, the newest kept), and the session's next call that
   leaves a mark on that area holds them in the time its own files leave: a word found in one is told,
   and running out of time before them is not. A kept file that has changed since is held as that
@@ -2211,8 +2226,9 @@ step earlier, before each tool call, from the same `areas.txt`:
   - *The guard's tab's*: the guard's settings (the whole of `$GUARD_CONFIG_DIR`, the operator's own
     files `orders.txt`, `agent-writes.txt` and the off switch among them) and a `boundary.txt` outside
     the grant, the installed hooks, the trust in a repository's own hooks (`guard.localHooks`,
-    `guard.hookOwners`), and a service's sign-in. A refusal tells the session to ask that tab by a
-    ticket: open it with `tabs ticket new` and hand it over with `tabs ticket pass <id> 番人`.
+    `guard.hookOwners`), and a service's sign-in. A refusal tells the session to give that tab a task in
+    Deck (`tabs deck add task "<title>" --assignee <the guard's tier> --needed-by <its own task> …`); the
+    tier is read from `guard-owners.txt`.
   - *A tier set aside or closed* (`tier-archive.sh`, `tabs tier-close`, `tabs tier-reopen`) is no such
     change: a session runs it whether or not the operator has typed there, and it takes no grant for the
     tier's `boundary.txt` it moves. The guard still judges a move made by hand (`mv` of a tier) by the key of
@@ -2221,7 +2237,7 @@ step earlier, before each tool call, from the same `areas.txt`:
   **The guard's tab** is a session whose work folder (`GUARD_WORK_FOLDER`) is a line of
   `guard-owners.txt` (one folder per line, `~` and `#` comments allowed) and that is no child tab
   (`AGENT_CHILD=1`). Its calls of the second kind pass: it writes the guard's settings and lines as their
-  owner. A child of the guard's tab is no owner and asks its parent's tab by a ticket like any other
+  owner. A child of the guard's tab is no owner and asks its parent's tab like any other
   session. The one place that decides is `owner_refusal` in area-guard.py. The first kind is refused
   to an owner as to anyone. Only an owner writes `guard-owners.txt`: the operator writes the first line
   by hand, and `agent-writes.txt` never hands it over.
@@ -2434,7 +2450,12 @@ step earlier, before each tool call, from the same `areas.txt`:
   from text the line holds (a heredoc or here-string given to `cat` or `tee`,
   the text `echo` and `printf` print, written by `>` or `>>`), or puts there
   with `cp`, `mv` or `install` from a source the line can name (a file on the
-  disk, or one the command writes). A file written under one spelling is the file
+  disk, or one the command writes). A file that gets the output of a command, unless an interpreter's,
+  is read with all of each file that command may pass on, whatever the program: one named to it, `<`, a pipe, `( )` or
+  `{ }`, into `>`, `tee`, `-o` or `of=`. So is one that a shell the command starts
+  writes or puts there: a script it runs or sources, `bash -c`, a here-document
+  fed to a shell, three shells deep, past what stands before it (`timeout`, `env`, `nice`), in what `eval`
+  hands on, and with the words it hands a script written out. A file written under one spelling is the file
   run under another, in whatever case or Unicode form (`Fix.py` and `fix.py`). The file is read as the disk holds it and,
   as a second reading, with what the command writes there added, since a write
   may fail and the old file then runs; nothing a command adds takes away what
@@ -2442,6 +2463,12 @@ step earlier, before each tool call, from the same `areas.txt`:
   no file the guard has read before it runs, so a file only the operator writes
   handed to it is refused as before. A shell given its code on standard input (a heredoc, a
   here-string, or a pipe from `cat`, `echo` or `printf`) is read as that code.
+  Where what feeds an interpreter its code names files on the disk (a pipe from any program, a group before a
+  pipe, a `<( )`), each of them is read as that code too, for what it writes and for what it sends. So is a file
+  whose content is the whole of the code a shell or an interpreter is handed (`eval "$(cat f)"`, `bash -c "$(< f)"`,
+  `python3 -c "$(cat f)"`), and what an `echo` or a `printf` of written-out words prints as a shell's code
+  (`bash -c "$(echo ...)"`). A pipe inside a substitution feeds as one outside it does. A shell told to parse only
+  (`-n`) is fed no file this way.
   A file written another way (a download, `sed -i`, a copy from a source the
   line cannot name) is read as the disk holds it.
 - **A script asks before it writes where its arguments say.** The guard reads
@@ -3725,6 +3752,13 @@ or, where the later sheets go to places the first does not, one run of each chec
 (`GUARD_LOOK_AHEAD_S`, 5 s). A file written over or replaced since is checked again, as is one no run reached, and
 each sheet is told of its own files as it would be by itself.
 
+A file that one of those looks judged to its end with nothing found is not judged by the later ones while the file, and
+what its judgement went by, are as they were: the session, what it has read inside, the areas, the settings, the word
+lists, the key scan and the variables. This is kept in the process that looks, never on disk. Until the file itself
+changes, such a run does not see a repository that was made around the file or turned public since, a changed
+`.gitignore`, or a document the file is a copy of that was added or changed since. A commit, a push and a send look at
+the file as ever.
+
 **Bounded.** The hook after a call answers within about a second of its start, whatever stage it is at
 (`GUARD_FRONT_LIMIT_S`): it does its work in a process of its own, and what is not done by then goes on there, with a
 sheet that says so, which a later send waits for. That work is given up after 60 s and told. Where the marks cannot be
@@ -3776,9 +3810,26 @@ reasons. So is the key Claude Code keeps for each session that runs (`~/.claude*
 Claude Code makes one as any session starts, and the session it is of needs it.
 A folder too large to be walked in the time (2 s for the places the guard named, 1 s for the broad ones) is walked from
 where a file of the call most likely lies: first the folders below it that the command names by their whole path, then,
-of all the folders still to be read, the one something was put in or taken from last. Where the walk was cut off, it
-missed what lies in the folders that changed longest ago: a file rewritten in place there, or one below a folder
-nothing was put in or taken from for long.
+of all the folders still to be read, the one something was put in or taken from last. What a walk cut off has not
+reached is kept for the session (`walk_rests.py`), and its later looks go on from there, after any call, one that only
+reads too: each looks at 500 entries at the least before it asks the time, so the walk comes to an end however slow
+the machine is. What it goes on to is held to what the cut calls changed or made: what was changed later, in no call of
+this session, is not told, and in a temporary folder let write whole neither is what no call of this session wrote at
+all. Two walks are not gone on with and are named as cut off: the top folders of the machine a `/*` came to, and what would take the kept entries of a session
+past 50,000. A call of `git` that runs out of time is not asked again either.
+
+**What of a binary the look reads for keys.** A file of text is read whole. Of a binary one (a NUL in its first 8,000
+bytes) the look reads its runs of eight or more printable characters (ASCII, or UTF-8), each with the byte on either
+side, and its line ends (`scanners/secrets/_internal/printable_runs.py`): read whole, the pictures, videos and zips of
+one artifact of a test run took more than a look has. No rule finds a key in fewer characters. A binary that holds the
+header of a private key, or `airtable`, `facebook` or `sourcegraph` (words a rule needs that may stand outside what it
+finds), is read whole. Every way out (a commit, a push, a send, a file left for the operator) reads every byte. In a
+binary the look does not see a password whose characters past ASCII are written otherwise than in UTF-8, nor the
+credentials of a `curl` whose name is followed at once by a byte that is not printable UTF-8 (a character in
+Shift-JIS, say): that run is shorter than eight characters and is left out, and the rule needs it. A way out still
+reads both. A key written in UTF-16, or packed inside a zip, is seen neither by the look nor by a scan of the
+bytes. What the runs leave is mostly empty lines, so the look shares its input among several `gitleaks` by the lines
+that hold something; a way out shares by all its lines.
 
 **Looked at once.** The same content is checked again and again: by every session working in a repository after its
 calls, by its commit, by its push. What a check found is therefore kept for all of them (`looked_files.py`, under the

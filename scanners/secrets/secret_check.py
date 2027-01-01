@@ -18,6 +18,7 @@ import emptied_members  # noqa: E402
 import empty_assignments  # noqa: E402
 import gitleaks_run  # noqa: E402
 import integer_constants  # noqa: E402
+import printable_runs  # noqa: E402
 import secret_allow  # noqa: E402
 import stored_names  # noqa: E402
 
@@ -46,13 +47,15 @@ class Finding(NamedTuple):
         return f"{self.name}:{self.line}: {self.kind}"
 
 
-def findings(parts: list[Part]) -> list[Finding]:
-    """Every key in the parts that secret-allow.txt does not let through. Raises CannotScan."""
+def findings(parts: list[Part], *, binaries_as_runs: bool = False) -> list[Finding]:
+    """Every key in the parts that secret-allow.txt does not let through. Raises CannotScan. With `binaries_as_runs`
+    a part that is no text is read by its printable runs alone (printable_runs.py): for the look after a call, which
+    has only its time. Whatever leaves the machine is read whole."""
     # Parts that hold lines beside the new ones are read after all the others: what the others are read as is then
     # the same with them as without.
     parts = sorted((part for part in parts if part.data.strip()), key=lambda part: part.new_lines is not None)
-    shown, files = [_shown(part) for part in parts], [part.name for part in parts]
-    if not parts or not (hits := gitleaks_run.hits(shown, files)):
+    shown, files = [_shown(part, binaries_as_runs) for part in parts], [part.name for part in parts]
+    if not parts or not (hits := gitleaks_run.hits(shown, files, filled_lines=binaries_as_runs)):
         return []
     allowed = secret_allow.load()
     found: dict[tuple[str, int, str], Finding] = {}
@@ -70,9 +73,9 @@ def findings(parts: list[Part]) -> list[Finding]:
     return list(found.values())
 
 
-def _shown(part: Part) -> bytes:
+def _shown(part: Part, binaries_as_runs: bool) -> bytes:
     """What of the part the scanner is shown: what only reads as a key is blanked, byte for byte."""
-    data = part.data
+    data = printable_runs.shown(part.data) if binaries_as_runs else part.data
     for reads_as_no_key in (emptied_members, empty_assignments, dated_names, integer_constants):
         data = reads_as_no_key.blanked(data)
     return stored_names.blanked(data, part.path)
