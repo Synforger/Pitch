@@ -212,6 +212,12 @@ NO_VERIFY='["git", "push", "--no-verify"]'
     run_by_value "${HOOKS_OFF}" 'go = lambda *a: subprocess.run(*a)' 'go(WORDS)'
 }
 
+@test "area-guard: a method handed on as a value is judged as the same line typed" {
+    run_by_value "${HOOKS_OFF}" 'class R:' '    def go(self, w):' '        subprocess.run(w)' 'list(map(R().go, [WORDS]))'
+    run_by_value "${HOOKS_OFF}" 'class R:' '    def go(self, w):' '        subprocess.run(w)' \
+        '    def all(self):' '        threading.Thread(target=self.go, args=(WORDS,)).start()' 'R().all()'
+}
+
 @test "area-guard: a def handed on that puts none of what it is handed into its command passes" {
     printf 'import subprocess\ndef go(note):\n    subprocess.run(["git", "status"])\nlist(map(go, ["git push --no-verify"]))\n' \
         > "${PERSONAL}/built.py"

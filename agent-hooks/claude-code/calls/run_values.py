@@ -46,6 +46,7 @@ class Inside(NamedTuple):
     """The call of a function's body that hands a runner what the function is handed."""
 
     function: Function
+    parameters: ast.arguments       # those a value of the function is handed: a method's without its `self`
     call: ast.Call
     held: Held
 
@@ -94,9 +95,13 @@ def runs_by_value(tree: ast.Module, read: Callable[[ast.Call], bool]) -> Iterato
 
 
 def _called_by_its_name(call: ast.Call, held: Held) -> bool:
-    """Whether `call` is a def called by the name it was written with, which the reader of the calls binds itself."""
-    return held.inside is not None and not isinstance(held.inside.function, ast.Lambda) \
-        and isinstance(call.func, ast.Name) and call.func.id == held.inside.function.name
+    """Whether `call` is a def or a method called by the name it was written with, which the reader of the calls
+    binds itself."""
+    if held.inside is None or isinstance(held.inside.function, ast.Lambda):
+        return False
+    called = call.func.id if isinstance(call.func, ast.Name) \
+        else call.func.attr if isinstance(call.func, ast.Attribute) else None
+    return called == held.inside.function.name
 
 
 def _run_of(call: ast.Call, held: Held, args: list[ast.expr], keywords: list[ast.keyword]) -> ValueRun:
@@ -104,10 +109,10 @@ def _run_of(call: ast.Call, held: Held, args: list[ast.expr], keywords: list[ast
     args, keywords = [*held.args, *args], [*held.keywords, *keywords]
     bound, within = [], []
     while held.inside is not None:
-        function, inner, held = held.inside
-        bound.append(_bound_to(function.args, args, keywords))
+        _, parameters, inner, held = held.inside
+        bound.append(_bound_to(parameters, args, keywords))
         within.append(inner)
-        handed, named = _spread(inner, function.args, args, keywords)
+        handed, named = _spread(inner, parameters, args, keywords)
         args, keywords = [*held.args, *handed], [*held.keywords, *named]
     return ValueRun(call, held.name, args, keywords, tuple(bound), tuple(within))
 
@@ -167,6 +172,17 @@ def _takes(call: ast.Call, names: set[str]) -> bool:
                                for node in ast.walk(part))
 
 
+def _without_self(parameters: ast.arguments) -> ast.arguments:
+    """`parameters` as a method read off an object is handed them: without the `self` or `cls` ahead."""
+    for field in ("posonlyargs", "args"):
+        places = getattr(parameters, field)
+        if places:
+            if places[0].arg not in ("self", "cls"):
+                break
+            return ast.arguments(**{**dict(ast.iter_fields(parameters)), field: places[1:]})
+    return parameters
+
+
 def _returns(function: Function) -> list[ast.expr]:
     """What a call of `function` may give."""
     if isinstance(function, ast.Lambda):
@@ -200,7 +216,7 @@ def _imported(tree: ast.Module) -> dict[str, str]:
 def _lets_a_runner_go(tree: ast.Module, modules: dict[str, str]) -> bool:
     """Whether the code anywhere takes a runner for a value (`map(subprocess.run, ...)`), or a module that has one
     (`sp = subprocess`, `getattr(subprocess, name)`), or has a function that is a value and hands a runner what it is
-    handed: a lambda, or a def whose name is read other than to call it. Where it does none of these, no value can be
+    handed: a lambda, or a def or a method whose name is read other than to call it. Where it does none of these, no value can be
     a runner and nothing more is read. Asked of the imports and the names alone, before anything is bound: most code
     does none."""
     if not any(name.split(".")[0] in GOT_FROM for name in modules.values()):
@@ -216,6 +232,8 @@ def _lets_a_runner_go(tree: ast.Module, modules: dict[str, str]) -> bool:
         if id(node) not in called and RUNNER.fullmatch(name):
             return True
     read = {node.id for node in walked_of(tree, ast.Name) if isinstance(node.ctx, ast.Load) and id(node) not in called}
+    read |= {node.attr for node in walked_of(tree, ast.Attribute)
+             if isinstance(node.ctx, ast.Load) and id(node) not in called}
     handed_on = [*walked_of(tree, ast.Lambda),
                  *(node for node in walked_of(tree, ast.FunctionDef, ast.AsyncFunctionDef) if node.name in read)]
     return any(RUNNER.fullmatch(_imported_name(call.func, modules)) and _takes(call, _own_names(function))
@@ -235,8 +253,10 @@ class _Values:
         # apart from _given, which says by its count whether a name stands for one module alone
         self._defaults: dict[str, list[ast.expr]] = {}              # a parameter -> its defaults
         self._defs: dict[str, list[ast.FunctionDef | ast.AsyncFunctionDef]] = {}
+        self._methods: dict[str, list[ast.FunctionDef | ast.AsyncFunctionDef]] = {}
         self._sites: dict[str, list[ast.Call]] = {}                 # a function's or a method's name -> its calls
         methods = {id(item) for node in nodes if isinstance(node, ast.ClassDef) for item in node.body}
+        self._method_ids = methods
         for node in nodes:
             self._bind(node, methods)
         for call in self.calls:
@@ -268,7 +288,7 @@ class _Values:
             for name, value in class_gives(node):   # `run = subprocess.run` in the body is read as `self.run`
                 self._attributes.setdefault(name, []).append(value)
         elif isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
-            self._defs.setdefault(node.name, []).append(node)
+            (self._methods if id(node) in methods else self._defs).setdefault(node.name, []).append(node)
             places = [*node.args.posonlyargs, *node.args.args]
             if id(node) in methods and places and places[0].arg in ("self", "cls"):
                 places = places[1:]
@@ -345,11 +365,12 @@ class _Values:
     def _run_inside(self, function: Function, depth: int) -> Iterator[Held]:
         """The runners a function of the code is: those its body hands what it is handed. A call of the body handed
         none of that runs what is written there, which is read where it stands."""
+        parameters = _without_self(function.args) if id(function) in self._method_ids else function.args
         names = _own_names(function)
         for call in _calls_in(function):
             if _takes(call, names):
                 for held in self.held(call.func, depth):
-                    yield Held(held.name, inside=Inside(function, call, held))
+                    yield Held(held.name, inside=Inside(function, parameters, call, held))
 
     def _given_by(self, call: ast.Call, depth: int) -> Iterator[Held]:
         """The runners what `call` gives may be."""
@@ -398,6 +419,8 @@ class _Values:
         """What a name or an attribute is given: assigned, taken by a loop, or handed to a parameter of the name."""
         if isinstance(node, ast.Attribute):
             yield from self._attributes.get(node.attr, [])
+            if not (self.dotted(node) or "").startswith(tuple(f"{module}." for module in self._modules.values())):
+                yield from self._methods.get(node.attr, [])
             return
         for how, value in self._given.get(node.id, []):
             if how == "is":
