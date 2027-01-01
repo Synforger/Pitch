@@ -20,6 +20,7 @@ from typing import NamedTuple, TypeVar
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "_common"))
 from later import later_pattern  # noqa: E402
+from syntax_trees import parsed, walked  # noqa: E402
 
 #: The calls whose first argument names a file they open.
 OPENERS = frozenset({"open", "io.open", "codecs.open", "gzip.open", "bz2.open", "lzma.open", "tarfile.open",
@@ -47,7 +48,7 @@ def opened(code: str, *, python: bool, script: str | None = None) -> Opened:
     """What `code` opens to read. `script` is the file the code was read from, which `__file__` stands for."""
     if python:
         try:
-            tree = ast.parse(code)
+            tree = parsed(code)
         except (SyntaxError, ValueError):
             return Opened((), False)
         return _Python(tree, script).opened()
@@ -74,7 +75,7 @@ def _writes_only(mode: ast.AST | None) -> bool:
 
 class _Python:
     def __init__(self, tree: ast.Module, script: str | None) -> None:
-        self._nodes = list(ast.walk(tree))
+        self._nodes = walked(tree)
         self._script = script
         self._given: dict[str, list[ast.AST]] = {}
         for node in self._nodes:
