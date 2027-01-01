@@ -4323,7 +4323,7 @@ def _names_read(command: str, cwd: str, depth: int, *, deployed_code: bool, dist
             if tool in registry.names_with("writes", operand="all", when_option_prefix=None, when_option_letters=None) \
                     and not _has_option([re.sub(r"\d", "", a) for a in args if a.startswith("-")],
                                         registry.words_of(tool, "writes", "unless_options")):
-                written.extend((p, here) for p in paths)
+                written.extend((p, here) for p in (written_words.ex_written(args) if tool == "ex" else paths))
             elif tool in registry.names_with("writes", operand="last", remote=None) \
                     and (target_directory(args) is not None or len(paths) >= 2):
                 target = target_directory(args)
@@ -4372,9 +4372,10 @@ def _names_read(command: str, cwd: str, depth: int, *, deployed_code: bool, dist
                 folder_orders.extend((p, here, ABOVE_HOME) for p in operands)
             elif tool in registry.names_with("writes", changes_mode=True):
                 reach = MODE_BELOW if credentials.changes_modes_below(args) else MODE_ALONE
-                folder_orders.extend((p, here, reach) for p in credentials.mode_targets([tool, *args]))
-            elif ((in_place := registry.words_of(tool, "writes", "when_option_prefix"))
-                  and any(a.startswith(tuple(in_place)) for a in args)) or option_letters_write(tool, args):
+                targets = credentials.mode_targets([tool, *args])
+                written.extend((p, here) for p in targets)      # refused wherever a write there is
+                folder_orders.extend((p, here, reach) for p in targets)
+            elif registry.edits_in_place(tool, args) or option_letters_write(tool, args):
                 # Only a file that is there is rewritten. A name whose head is not told cannot be looked for, so it
                 # stays for unplaced_write to judge; a word that is the program's code is no name.
                 code = set(written_words.sed_scripts(args)[0]) if tool in ("sed", "gsed") \
