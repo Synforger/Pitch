@@ -50,6 +50,7 @@ from __future__ import annotations
 
 import ast
 import functools
+import os
 import path_values
 import posixpath
 import re
@@ -67,7 +68,8 @@ from code_writes.python_read_calls import _ReadCalls  # noqa: F401
 from code_writes.python_tables import (  # noqa: F401
     APPLIERS, ARGUMENT_ALONE, ARGUMENT_REFERENCE, ASKS_OF_ANY_ENVIRONMENT, ASKS_THE_HOOK, BASE_FOLDERS,
     BEYOND_THE_CODE_CALLS, BUILT_OF, DATA_DUNDERS, DATA_LISTING_CALLS, DATA_LISTING_METHODS, DATE_PARTS, DOT_NAMES,
-    DYNAMIC, ENTRY_FIELDS, ENTRY_GIVERS, ENTRY_HOOK, EXCEPTION_CLASS, FOLDER_CALLS, FOLDER_MOVES, GIT_SKIP, GIT_WORD,
+    DYNAMIC, ENTRY_FIELDS, ENTRY_GIVERS, ENTRY_HOOK, ENTRY_HOOK_LINK,
+    EXCEPTION_CLASS, FOLDER_CALLS, FOLDER_MOVES, GIT_SKIP, GIT_WORD,
     GIVES_A_MODULE, GROWS, JOINED_PIECES, LOCAL_MODULES, MEMBER_LISTINGS, MODULE_VALUES, NOT_PLAIN_SHELL, PATH_CLASSES,
     PATH_MAKERS, PATH_MOVES, PATH_TRANSFERS, PLAIN_BASES, PURE_FUNCTIONS, PURE_METHODS, PYTHON_PROGRAM, READ_IN_CALLS,
     READ_IN_VALUES, REPLACED_MODULES, RUNS_COMMAND, RUNS_COMMAND_TOO, RUNS_ON_MAKING, RUN_MODULES, SAME_ENTRIES,
@@ -753,7 +755,15 @@ class _Reader(_Values, _ReadCalls, _Targets, _Commands):
                 lines += self._lines_run(name, call)
             elif name in _RUNS_A_FILE:
                 lines += self._lines_of_a_file(name, call)
-        return lines
+        return lines + self._hook_runs()
+
+    def _hook_runs(self) -> list[str]:
+        """The command line that starts the hook for each question put to it. A question writes no file it names, but
+        what the line or its `env=` sets decides which files the imports of the hook run, so they are read as for any
+        run of Python."""
+        hook = shlex.quote(os.path.expanduser(ENTRY_HOOK_LINK))
+        return [" ".join([*self._settings(call), "python3", hook, shlex.quote(self._held_word(line.elts[2]))])
+                for call, line in self.question_lists()[0]]
 
     def put_lines(self) -> list[str]:
         """See put_lines of the module."""

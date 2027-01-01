@@ -591,6 +591,36 @@ another() {
     unlisted "${PUBLIC}/child.md"
 }
 
+@test "hand-after: the output of another conversation's background command is not told; other files there still are" {
+    key_scan_stand_in
+    export TMPDIR="${H}/tmp"
+    local made="${H}/tmp/claude-$(id -u)/project" name value
+    value="FAKE""KEY-$(date +%s)"
+    mkdir -p "${made}/s1/tasks" "${made}/s2/tasks" "${made}/s3/tasks"
+    local theirs="${made}/s2/tasks/theirs.output" named="${made}/s2/tasks/named.output" \
+        own="${made}/s1/tasks/own.output" unknown="${made}/s3/tasks/unknown.output" \
+        here="${made}/s2/tasks/here.output"
+    read_in "${ACME}/received/notes.md"
+    began
+    after toolu_1 Bash "${ORG}"
+    # made while a call of s2 ran and none of this session: s3 has no record of a call
+    began
+    for name in "${theirs}" "${named}" "${own}" "${unknown}"; do printf 'started\n' > "${name}"; done
+    another toolu_2 "${ORG}"
+    sleep 1
+    began
+    for name in "${theirs}" "${named}" "${own}" "${unknown}" "${here}"; do
+        printf 'key=%s\n' "${value}" >> "${name}"
+    done
+    expects toolu_3 "[[\"${H}/tmp\", true], [\"${named}\", false]]"
+    after toolu_3 Bash "${OUT}"
+    reported
+    [[ "${output}" != *"${theirs}"* ]] || { echo "told: ${output}"; return 1; }
+    for name in "${named}" "${own}" "${unknown}" "${here}"; do
+        [[ "${output}" == *"${name}"* ]] || { echo "not told: ${name}: ${output}"; return 1; }
+    done
+}
+
 @test "hand-after: the same while the other session's call has not ended, known by where its last call stood" {
     read_in "${ACME}/received/notes.md"
     began
@@ -1194,6 +1224,61 @@ sys.path.insert(0, sys.argv[1])
 import walk_rests
 print("\n".join(rest.folder for rest in walk_rests.load("s1")))' "${GUARD_ROOT}/agent-hooks/claude-code"
     ! grep -qx / <<< "${output}" || { echo "to be gone on with: ${output}"; return 1; }
+}
+
+# marks_apart — the guard keeps its marks in a folder with a folder beside it (in the company's
+# folder, whose word list holds what is written there), and holds files of its own there.
+marks_apart() {
+    export AREA_GUARD_STATE="${ORG}/keep/guard/marks"
+    mkdir -p "${AREA_GUARD_STATE}/filler" "${ORG}/keep/guard/beside"
+    local i
+    for i in $(seq 1 30); do : > "${AREA_GUARD_STATE}/filler/${i}"; done
+}
+# none_left_of_marks — nothing under the marks folder is kept for a later look of the session.
+none_left_of_marks() {
+    python3 -c 'import sys
+from pathlib import Path
+sys.path.insert(0, sys.argv[1])
+import area_marks, walk_rests
+marks = Path(sys.argv[2]).resolve()
+left = [str(path) for path in area_marks.unlooked("s1", "*hand")]
+for rest in walk_rests.load("s1"):
+    left += [rest.folder, *(path for path, _ in rest.files), *(path for path, _ in rest.folders)]
+kept = [path for path in left if Path(path).is_relative_to(marks)]
+sys.exit(f"{len(kept)} left under the marks folder, such as {kept[:3]}" if kept else 0)' \
+        "${GUARD_ROOT}/agent-hooks/claude-code" "${AREA_GUARD_STATE}"
+}
+# out_of_time <command...> — the look has no time for its walks, so what it would walk is kept for a later one.
+out_of_time() { GUARD_AREA_WALK_LIMIT_S=0 GUARD_HAND_BROAD_LIMIT_S=0 "$@"; }
+
+@test "hand-after: a cd into the guard's marks folder leaves none of it to be looked at" {
+    marks_apart
+    began
+    out_of_time after toolu_1 Bash "${AREA_GUARD_STATE}"
+    none_left_of_marks
+}
+
+@test "hand-after: ... nor does naming it, or a file of it, as a place" {
+    marks_apart
+    began
+    expects toolu_1 "[[\"${AREA_GUARD_STATE}\", true], [\"${AREA_GUARD_STATE}/filler/1\", false]]" ""
+    : > "${AREA_GUARD_STATE}/filler/1"
+    out_of_time after toolu_1
+    none_left_of_marks
+}
+
+@test "hand-after: ... nor naming a folder above it, while what is written beside it is still told" {
+    marks_apart
+    began
+    printf 'signed %s\n' "${SENTINEL}" > "${ORG}/keep/guard/beside/a.txt"
+    expects toolu_1 "[[\"${ORG}/keep/guard\", true]]" "company"
+    after toolu_1
+    reported
+    told_of "${ORG}/keep/guard/beside/a.txt" names:1
+    began
+    expects toolu_2 "[[\"${ORG}/keep/guard\", true]]" "company"
+    out_of_time after toolu_2
+    none_left_of_marks
 }
 
 @test "hand-after: names: every file told is named, however many" {
