@@ -655,6 +655,8 @@ linked_into() {
     linked_into "${HUSKY}"
     refused_as "${TOOL}" 'overrides core.hooksPath' "bash ${HUSKY}/lpush.sh" "bash ${HUSKY}/lcdpush.sh" \
         "bash ${HUSKY}/lkept.sh" "bash ${HUSKY}/lsrc.sh"
+}
+
 @test "send places: a shell started by the line does not read the line's own variables in single quotes" {
     local c
     for c in "W=\$(mktemp -d); bash -c 'git -C \"\${W}\" push origin HEAD'" \
