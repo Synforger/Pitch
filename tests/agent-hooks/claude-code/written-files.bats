@@ -750,8 +750,9 @@ readings_of_run() {
     # its own place kept by `cd` and `pwd` is sure: written out alone for writes, and as it stands too for sends
     placed="$(readings_of_run 'H="$(cd "$(dirname "$0")" && pwd)" && echo x')" || return 1
     read -r writes heredocs sends <<< "${plain}"
-    # one more text read for its sends, and the two heredoc readings that go with a text
-    [ "${placed}" = "${writes} $((heredocs + 2)) $((sends + 1))" ] \
+    # one more text read for its sends, and the one heredoc reading that goes with it: with its own folder written out
+    # (call_reading.sent_forms) the text holds no substitution to be read once more
+    [ "${placed}" = "${writes} $((heredocs + 1)) $((sends + 1))" ] \
         || { echo "writes, heredocs, sends: ${plain} with no place of its own, ${placed} with one"; return 1; }
 }
 

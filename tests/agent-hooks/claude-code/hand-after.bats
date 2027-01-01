@@ -1217,6 +1217,23 @@ spelled_call() {
     [[ "${output}" == *"[removed] ${ACME}/repo/kept.txt"* ]]
 }
 
+@test "hand-after: ... also where a short option is glued to its path, and a value that is no folder adds none" {
+    export GUARD_HAND_NAMED_LIMIT_S=10
+    printf 'b\n' > "${BOLT}/n.md"
+    printf 'import sys\nfor p in sys.argv[1:]:\n    open(p[2:], "w").write("changed\\n")\n' > "${OUT}/w.py"
+    printf 'keep\n' > "${ACME}/f.txt"
+    SESSION=s1 spelled_call "${OUT}" "P=\$(echo -o${ACME}/f.txt); python3 w.py \"\$P\""
+    reported
+    told_of "${ACME}/f.txt" place
+    read_in "${BOLT}/n.md" s2
+    began
+    run hook_entry "${HOOK}" <<< "$(jq -n --arg x "printf x -o json -ofile.txt -o/dev/null -op/nowhere/at/all > o.txt" --arg c "${OUT}" \
+        '{session_id: "s2", tool_name: "Bash", tool_use_id: "toolu_1", tool_input: {command: $x}, cwd: $c,
+          hook_event_name: "PreToolUse"}')"
+    [ -z "${output}" ] || { echo "refused: ${output}"; false; }
+    jq -e -s '.[1].spelled == []' "${AREA_GUARD_STATE}/area-writes/expected/s2_toolu_1"
+}
+
 @test "hand-after: ... and a removal where the session may remove, or by one that read nothing, says nothing" {
     printf 'b\n' > "${BOLT}/n.md"
     printf 'keep\n' > "${OUT}/g.txt"

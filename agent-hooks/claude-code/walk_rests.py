@@ -17,6 +17,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "_common"))
 import after_queue  # noqa: E402
 import area_marks  # noqa: E402
 import guard_places  # noqa: E402
+import private_files  # noqa: E402
 
 FOLDER = guard_places.marks_folder() / "walk-rests"
 #: The most files and folders kept for one session; a walk that would take it past this is named and let go.
@@ -110,7 +111,7 @@ def save(session: str, rests: list[Rest], received: list[Rest] | None = None) ->
                 return
             record.parent.mkdir(parents=True, exist_ok=True)
             area_marks.remove_stale(record.parent)
-            after_queue.write_private(record, json.dumps([session, rests]))
+            private_files.write(record, json.dumps([session, rests]))
         except OSError:
             pass
 

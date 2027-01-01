@@ -31,8 +31,8 @@ from collections import namedtuple
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "_common"))
-import after_queue  # noqa: E402
 import guard_places  # noqa: E402
+import private_files  # noqa: E402
 
 STATE = guard_places.marks_folder() / "area-writes"
 # A mark older than this belongs to a call that did not run.
@@ -135,8 +135,8 @@ def keep_unlooked(session: str, area: str, files: list[tuple[Path, int]]) -> Non
         record.parent.mkdir(parents=True, exist_ok=True)
         remove_stale(record.parent)
         # whole or not at all: a commit asks this record while a look writes it
-        after_queue.write_private(record, json.dumps([session, area, [[str(path), ns]
-                                                                      for path, ns in files[-UNLOOKED_KEPT:]]]))
+        private_files.write(record, json.dumps([session, area, [[str(path), ns]
+                                                                for path, ns in files[-UNLOOKED_KEPT:]]]))
     except OSError:
         pass
 
@@ -178,7 +178,7 @@ def note_dropped(session: str, area: str, count: int) -> None:
     try:
         record.parent.mkdir(parents=True, exist_ok=True)
         remove_stale(record.parent)
-        after_queue.write_private(record, str(dropped(session, area) + count))
+        private_files.write(record, str(dropped(session, area) + count))
     except OSError:
         pass
 

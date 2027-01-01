@@ -1298,7 +1298,12 @@ step earlier, before each tool call, from the same `areas.txt`:
   nothing. A value set ahead of `.`, `source` or `eval` is still that value after it: what they set is not read. A
   path that Python code composes from what it holds (`Path(d) / ".."`, `os.path.join`, an f-string, `__file__`) is
   read where a call that reads a file is handed it or the code walks it; one only the run tells is not. Not read as a
-  write, before the call or after it: a composed path handed to a call not known to write it. A folder that
+  write, before the call or after it: a composed path handed to a call not known to write it. What Python removes or
+  moves away under a folder it composes (`for old in (root / "state" / name).glob("*.log")`, a name put under it that
+  only the run tells) is judged in that folder, not at `root`, which its names only go through; code that may climb out
+  of the folder (`..` anywhere in it, `.parent.parent`, `os.path.dirname`) and a folder that holds a place the guard
+  keeps (its clone, settings, marks, tables and logs, the tabs' table, a boundary) are read as written, with all they
+  name. A folder that
   `grep --exclude-dir` keeps out of the walk is not read, and the word `--exclude-dir`,
   `--exclude` or `--include` takes is no folder or pattern of the call, in a word of its own
   as after `=`.
@@ -1486,7 +1491,12 @@ step earlier, before each tool call, from the same `areas.txt`:
   letter, so that the value in `zip -rP word a.zip` is no archive; the log `-lf` names and the folder `-b` builds
   the archive in are written too, and the command of `-TT` is read as one), the folder `tar -x` and `unzip` open an archive into (`tar -t` reads, and so does `unzip`
   with an option that only lists, tests or prints: `-l`, `-v`, `-t`, `-p`, `-c`, `-z`, `-Z` with its `-Z1` and `-Z2`;
-  a letter in the value of `-d` or `-P` written in the same word is no such option), the file an option names as output: `--output`,
+  a letter in the value of `-d` or `-P` written in the same word is no such option), and so for the other programs the
+  program table gives an `archive` row (`cpio -i`, `-o` and `-p`, `pax -r`, `-w` and `-rw`, `7z`, `unrar`, `unar`, `jar`,
+  `xar`, `aa`, `ar`, `cabextract`, `pkgutil`, `hdiutil`) and each file `gzip`, `xz`, `zstd` and their kin write beside;
+  an archive opened to the names its members hold (`7z -spf`, `tar -P`, `cpio --insecure`) is refused to a session that
+  has read inside an area. Not read: a program the table does not know passes before the run as before, and a
+  destination the line does not spell (`"$(cat dest)"`) is not found by the look after the call either), the file an option names as output: `--output`,
   `--output-file`, `--log-file` and the like for any program, and the short ones of a
   program that means so, `curl -o`, `wget -O`, `sort -o`, a compiler's `-o`; the file a
   download is named after its URL in, the folder the command stands in or `--output-dir` /
@@ -1498,6 +1508,10 @@ step earlier, before each tool call, from the same `areas.txt`:
   `heavy-run --label L --`, also as `python3 heavy_run.py`, `script <file>`, `xargs`, …). A command line handed on (`eval`, `trap`, `env -S`, `script -c`, `watch`, the
   command after `find -exec` or `fd -x`) is read as one standing alone, and the words an
   `echo` or a `printf` pipes into `xargs` are words of the command it runs.
+  So is a line git hands to a shell by words of its call, in the folder `-C` names: the one of `rebase -x`,
+  `difftool -x`, `filter-branch`'s filters, `bisect run`, `submodule foreach`, `--upload-pack`, `--receive-pack`,
+  `grep -O`, and of the settings and variables that name a program (`-c core.editor=…`, `-c alias.x=!…`,
+  `GIT_SEQUENCE_EDITOR=…`). A `-c` alias that names a subcommand is read as that subcommand.
   So is a command line code of another language hands to a shell: the ones
   Python's calls that run a command run (`os.system("…")`, `shell=True`,
   `["sh", "-c", "…"]`), and every whole string of Node, Ruby, Perl, PHP or
@@ -1681,7 +1695,9 @@ step earlier, before each tool call, from the same `areas.txt`:
   makefile `export`s (`PATH` aside) set ahead of them; `$(MAKE)` is `make`, what `define` holds is put where a recipe
   names it, and a value `$(shell …)` or a function makes is not read, but for one that only looks a program up,
   `$(shell command -v git)`); not
-  spelled in a sentence a command only carries: a commit message, a pull request's text, an `echo`),
+  spelled in a sentence a command only carries: a commit message, a pull request's text, an `echo`; where the
+  variable stands only in the text of a file that `cat` or `tee` writes on the line, this refusal, and the one of a git
+  that changes the guard's clone, say to write the file in one call and run git in another),
   `git -c core.hooksPath=…`, a variable that swaps the git or the program it connects with
   (`PATH`, `GIT_SSH_COMMAND`, `GIT_SSH`, `GIT_SSH_VARIANT`, `GIT_EXEC_PATH`, `GIT_PROXY_COMMAND`, `GIT_SSL_NO_VERIFY`,
   `GIT_SSL_CAINFO`, `GIT_SSL_CAPATH`, and every `*_PROXY` and `*_proxy`) given to a `git push`, `fetch`, `pull`, `ls-remote`,
@@ -1806,7 +1822,10 @@ step earlier, before each tool call, from the same `areas.txt`:
   `getattr`, `__import__`) whose arguments hold git and a skip however the code builds them (`" ".join`,
   `+`, an f-string, a `*name` in a list, a name given such strings), every command the reading of sends finds
   (a helper called twice among them), and git run while the code sets a skip variable for
-  the whole program (`os.environ[…]`, `os.putenv`). Another language's code is not read for the
+  the whole program (`os.environ[…]`, `os.putenv`). A command run through a value is one too, for both
+  readings (`agent-hooks/claude-code/calls/run_values.py`): a runner handed to a call (`map`, `submit`, a thread, a helper),
+  built into a `partial`, kept in a dict, a name or an attribute, or got by `getattr`; the words a method
+  is handed or keeps in `self` are read with it. Words the code does not write out refuse nothing there. Another language's code is not read for the
   commands it runs: code that names git together with `--no-verify`, `core.hooksPath`, `GIT_CONFIG_…`
   or `HUSKY` is held as it stands.
   Writing `guard.scope corpus` into the own config of a repository inside an agent's own folder
@@ -2159,8 +2178,8 @@ step earlier, before each tool call, from the same `areas.txt`:
   command line itself writes into the clone, a redirection of that
   program's output included, is still refused. The file a list in Python code starts Python on
   (`subprocess.run([sys.executable, script, …])`, the program an interpreter the `may-read` form takes) is read by
-  that Python and is not counted as written, unless it is the entry guard, whose lists are held to `may-read` and `reach`; the
-  words after it are counted. A name holding a variable set to `$(mktemp …)` is a new
+  that Python and is not counted as written, unless it is the entry guard, whose lists are held to `may-read`,
+  `may-write` and `reach`; the words after it are counted. A name holding a variable set to `$(mktemp …)` is a new
   temporary file or folder, not a file of the clone (`2> "$tmp"` after `tmp=$(mktemp)`), and so is a name
   made under such a folder that does not leave it by `..`, unless the command names `TMPDIR` (one that
   `mktemp` makes where the command stands, from a template with no `/`, is a file of that folder); any other
@@ -2560,9 +2579,18 @@ step earlier, before each tool call, from the same `areas.txt`:
   nothing, so a tool that runs it, as a shell command or as a list in Python
   (`subprocess.run([sys.executable, hook, "may-read", *folders])`), does not
   write the hook or the folders it asks about. `reach` (the areas a session of
-  `GUARD_WORK_FOLDER` may read inside) only answers too, and passes the same
-  way; any other command of the hook
-  (`child add`) and a hook changed by hand still count as writing the clone. The
+  `GUARD_WORK_FOLDER` may read inside) and `may-write` only answer too, and pass
+  the same way; any other command of the hook
+  (`child add`) and a hook changed by hand still count as writing the clone. A
+  list is read as a question only where it is written to run that hook: its path
+  written whole or put together under the home folder (or the default of a
+  variable that holds no other file), a plain run, and code that puts no other
+  run in its place. `may-write` also asks that no variable set by the line, a
+  file it runs or `env=` changes what the hook does (`PYTHON*`, `PATH`, `HOME`,
+  the guard's own). `may-read` and `reach` do not: the checks that ask `may-read`
+  as a session starts and closes run on lines that cannot be followed to the end,
+  and the tools that ask `reach` hand it a copy of their environment with the
+  folder they ask for. Otherwise the words count as written. The
   program of such a list is the interpreter in use (`sys.executable`), a name with no
   `/` that the PATH finds (`python3`), a system interpreter by its whole path
   (`/usr/bin/python3`, `/opt/homebrew/bin/python3.12`) or one of the platform's
@@ -3798,7 +3826,10 @@ where that cannot be read. A commit or a send also waits for it
 while the record of what it goes on with is there and does not read. A sheet cut meanwhile leaves its own files to
 it, and it then looks once more before it goes. At most 20,000 files are carried: how many were over that is told,
 once, and they are not looked at until they change. Two looks of one session may run at once (a commit or a send
-makes those it waits for itself): neither writes over what the other put off or left of a walk. Once it has run 5 s
+makes those it waits for itself): neither writes over what the other put off or left of a walk. A file leaves the
+list of those carried only once what was found in it is kept, so a send of it waits until then; a record of the
+list, or of what walks left, that is there and does not read is told as not all looked at before it is written
+over. Once it has run 5 s
 (`GUARD_LOOK_RUN_S`) with a sheet of another session waiting, it begins no other group of checks. With nothing carried,
 a sheet cut off twice is told to its session.
 

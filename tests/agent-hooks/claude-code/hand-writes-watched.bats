@@ -444,17 +444,37 @@ PY
     shell s2 "cat ${file}"; denied "put there by a tab that read another boundary"
 }
 
-@test "hand writes watched: what reads nothing of a listed file passes, as does its own session" {
-    local file="${PUBLIC}/a.md" command
+# listed_file — a file s1 left outside, on the list of a guard that stops.
+listed_file() {
     left_in "${file}"
     printf 'a\n' > "${PUBLIC}/other.md"
     printf 'stop\n' > "${GUARD_CONFIG_DIR}/hand-writes.txt"
-    shell s1 "cat ${file}"; passed
-    for command in "cat ${PUBLIC}/other.md" "test -f ${file}" "ls -l ${file}" "rm ${file}" \
-        "python3 ${LEFT} --clear ${file}" "python3 ${LEFT} --check ${file}"; do
+}
+
+# others_pass <command>... — another session runs each.
+others_pass() {
+    local command
+    for command in "$@"; do
         shell s2 "${command}"
         passed || { echo "refused: ${command}"; return 1; }
     done
+}
+
+@test "hand writes watched: what reads nothing of a listed file passes, as does its own session" {
+    local file="${PUBLIC}/a.md"
+    listed_file
+    shell s1 "cat ${file}"; passed
+    others_pass "cat ${PUBLIC}/other.md" \
+        "test -f ${file}" \
+        "ls -l ${file}"
+}
+
+@test "hand writes watched: ... as do its removal and the two askings, and its tab removes it once changed" {
+    local file="${PUBLIC}/a.md"
+    listed_file
+    others_pass "rm ${file}" \
+        "python3 ${LEFT} --clear ${file}" \
+        "python3 ${LEFT} --check ${file}"
     printf 'more\n' >> "${file}"    # changed since it was listed: its tab still removes it
     shell s1 "rm ${file}"; passed
 }

@@ -420,8 +420,8 @@ Path(marker).touch()
 if folder != "-":
     look.rests = [walk_rests.Rest(folder, True, False, [(0.0, 1.0)], [(folder + "/not-reached", None)], [])]
     look._keep_rests()
-    after_found.commit()
 look._keep_later(set(files))
+after_found.commit()
 PY
     run python3 - "${GUARD_ROOT}/agent-hooks/claude-code" "${BATS_TEST_TMPDIR}" "${OUT}/first.txt" "${OUT}/late.txt" \
         "${H}/walked" <<'PY'
@@ -489,4 +489,113 @@ assert not lost, (lost, walks, sorted(map(str, kept)))
 print("held")
 PY
     [ "${status}" -eq 0 ] && [ "${output}" = held ] || { echo "${output}"; false; }
+}
+
+# last_carried <whole|half> — a real call leaves three files, its looks are cut until the one with the word is the
+# last carried, and that last look is made here, with the list whole or cut in half. It prints whether a send of the
+# file waits as the finding is being kept.
+last_carried() {
+    export GUARD_TEST_LOOK_GROUPS=1
+    hold s1
+    three_groups
+    run python3 - "${GUARD_ROOT}/agent-hooks/claude-code" "${ORG}/team/long-0.txt" "$1" <<'PY'
+import os
+import sys
+from pathlib import Path
+
+sys.path.insert(0, sys.argv[1])
+import after_found
+import after_queue
+import after_settle
+import after_worker
+import area_marks
+import hand_after
+
+path, how = Path(sys.argv[2]).resolve(), sys.argv[3]
+
+
+def one() -> str:
+    (name, _), = after_queue.waiting_sheets()
+    held = after_queue.claim(name)
+    ended = after_worker.finish(name, after_queue.read(after_queue.TAKEN / name), wide=False)
+    os.close(held)
+    return ended
+
+
+def carried() -> list[str]:
+    return [each.name for each in area_marks.unlooked("s1", hand_after.CARRIED)]
+
+
+for _ in range(9):
+    one()
+    if carried() == [path.name]:
+        break
+assert carried() == [path.name], carried()
+if how == "half":
+    record = area_marks._unlooked_file("s1", hand_after.CARRIED)
+    record.write_text(record.read_text()[:20])
+kept = after_found.keep
+
+
+def keep(session, refused, notes, variables):
+    waits = bool(after_settle._may_list(after_queue.waiting_sheets(), [path], session="s1"))
+    print("waits" if waits else "does not wait")
+    kept(session, refused, notes, variables)
+
+
+def no_child():
+    raise OSError("the look is made here, where keep is the one above")
+
+
+after_found.keep, os.fork = keep, no_child
+assert one() == after_worker.DONE
+assert not after_queue.waiting_sheets()
+assert area_marks.unlooked_known("s1", hand_after.CARRIED) == {}
+PY
+    release
+}
+
+@test "cut-looks: a send of the last carried file waits until what was found in it is kept, and it is told once" {
+    last_carried whole
+    [ "${status}" -eq 0 ] && [ "${output}" = waits ] || { echo "${output}"; false; }
+    next_call toolu_next
+    reported
+    [ "$(grep -o "long-0.txt" <<< "${output}" | wc -l | tr -d ' ')" -eq 1 ] || { echo "${output}"; false; }
+    next_call toolu_last
+    [[ "${output}" != *"long-0.txt"* ]] || { echo "${output}"; false; }
+}
+
+@test "cut-looks: a list of put-off files that does not read is told as not all looked at before it goes, once" {
+    last_carried half
+    [ "${status}" -eq 0 ] && [ "${output}" = waits ] || { echo "${output}"; false; }
+    next_call toolu_next
+    reported
+    [[ "${output}" == *"were not all looked at"*"the list of the files they put off does not read"* ]] \
+        || { echo "${output}"; false; }
+    next_call toolu_last
+    [[ "${output}" != *"does not read"* ]] || { echo "${output}"; false; }
+}
+
+@test "cut-looks: a record of what walks left that does not read is told as not all looked at before it goes, once" {
+    python3 - "${GUARD_ROOT}/agent-hooks/claude-code" <<'PY'
+import sys
+
+sys.path.insert(0, sys.argv[1])
+import walk_rests
+
+record = walk_rests._record("s1")
+record.parent.mkdir(parents=True, exist_ok=True)
+record.write_text('["s1", [')
+PY
+    began
+    after toolu_one
+    passed
+    looked
+    next_call toolu_two
+    reported
+    [[ "${output}" == *"were not all looked at"*"what their walks had not reached does not read"* ]] \
+        || { echo "${output}"; false; }
+    looked
+    next_call toolu_three
+    [[ "${output}" != *"does not read"* ]] || { echo "${output}"; false; }
 }

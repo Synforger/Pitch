@@ -120,12 +120,14 @@ class CallReading:
     @functools.cached_property
     def startup_unread(self) -> bool:
         """Whether a shell the call starts may run code that is not read: a name for `BASH_ENV` or `ENV` that the
-        line does not spell out, or a file that is there and holds no text the guard reads (a binary, a file too large)."""
+        line does not spell out, or a file that is there and holds no text the guard reads (a binary, a file too large).
+        A script with a NUL is read for a shell that is handed it; one that runs unasked is not let by on that reading."""
         for name in startup_files.named_for(self._call):
             if name is None:
                 return True
             path = texts.resolved(name, self._call.cwd)
-            if path.is_file() and not read(Call(("source", name), self._call.cwd)).sources:
+            if path.is_file() and (texts.disk_text(path) is None
+                                   or not read(Call(("source", name), self._call.cwd)).sources):
                 return True
         return False
 
