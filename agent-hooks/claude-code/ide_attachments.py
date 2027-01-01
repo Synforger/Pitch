@@ -34,6 +34,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "_common"))
 import guard_places  # noqa: E402
 import path_checks  # noqa: E402
 import session_state  # noqa: E402
+from later import later_pattern  # noqa: E402
 
 STATE = guard_places.marks_folder()
 ATTACHMENTS = frozenset({"selected_lines_in_ide", "opened_file_in_ide"})
@@ -43,8 +44,8 @@ SELECTION_OPENING = "<ide_selection>"
 OPENED_OPENING = "<ide_opened_file>"
 #: The head of each of the chat panel's two blocks, with the file's absolute path. The wordings
 #: without the line numbers or the first "the" are ones the extension still reads back.
-SELECTION = re.compile(r"<ide_selection>The user selected (?:the lines \d+ to \d+ )?from (/[^\n]+):\n")
-OPENED = re.compile(r"<ide_opened_file>The user opened (?:the )?file (/[^\n]+) in (?:the )?(?:IDE|editor)\b"
+SELECTION = later_pattern(r"<ide_selection>The user selected (?:the lines \d+ to \d+ )?from (/[^\n]+):\n")
+OPENED = later_pattern(r"<ide_opened_file>The user opened (?:the )?file (/[^\n]+) in (?:the )?(?:IDE|editor)\b"
                     r"[^\n]*</ide_opened_file>")
 #: A line of the record with neither of these holds nothing to count, and is not parsed.
 LINE_HINTS = (b"_in_ide", b"<ide_", b'"type":"file"', b'"type":"directory"')

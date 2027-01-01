@@ -31,6 +31,7 @@ from command_folder import CommandFolder
 from path_forms import resolved
 from programs import registry
 from shell_commands import expands, globs, simple_commands
+from later import later_pattern
 
 # The names each program goes by here, and the name its options are looked up under.
 PLACERS = {"cp": "cp", "gcp": "cp", "mv": "mv", "gmv": "mv", "install": "install", "ditto": "ditto",
@@ -43,7 +44,7 @@ HAS_FOLDER_OPTION = frozenset({"cp", "mv", "install"})
 NO_COPY = {"rsync": ("n", {"--dry-run", "--list-only"}), "ditto": ("cx", set()),
            "install": ("d", {"--directory"})}
 # A path on another machine, as rsync reads one: a `:` before the first `/`.
-REMOTE = re.compile(r"^[^/]*:")
+REMOTE = later_pattern(r"^[^/]*:")
 # The programs whose source is told to the check as the file that is being put: an intake box does not
 # compare what goes in with it.
 NAMES_SOURCE = frozenset({"cp", "mv", "ditto", "install"})

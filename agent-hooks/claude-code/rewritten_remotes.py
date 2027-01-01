@@ -8,9 +8,10 @@ Judgement of the words of a git call: it reads no file and asks no one.
 from __future__ import annotations
 
 import re
+from later import later_pattern
 
 #: The keys `git config` writes that move where a push goes (`url.*.insteadOf` is held by settings_then_send.py).
-PUSH_KEY = re.compile(r"remote\.(?:.+\.(?:push)?url|pushdefault)|branch\..+\.(?:push)?remote", re.I)
+PUSH_KEY = later_pattern(r"remote\.(?:.+\.(?:push)?url|pushdefault)|branch\..+\.(?:push)?remote", re.I)
 #: The keys of one remote's addresses, its name as the group.
 ADDRESS_KEY = re.compile(r"remote\.(.+)\.(?:push)?url", re.I)
 #: The options of `git remote add` that take the next word as their value.

@@ -63,7 +63,7 @@ SENDING = re.compile(r"(?:(?<![\w./-])|(?<=\\[0nt]))git\b[^;&|\n]*?"
                      r"|(?<![\w./-])gh\s")
 
 #: A send as code spells it, its words apart (`["git", "push"]`, `system("git push")`).
-CODE_SEND = re.compile(r"(?<![\w./-])git\b[^\n]{0,60}?\b(?:push|commit)\b|(?<![\w./-])gh\s")
+CODE_SEND = later_pattern(r"(?<![\w./-])git\b[^\n]{0,60}?\b(?:push|commit)\b|(?<![\w./-])gh\s")
 
 #: A name written with a value, and a send after it in the same simple command with nothing but other
 #: assignments and `env`-like words between (`X=1 git push`, `X=1 env Y=2 git commit`).

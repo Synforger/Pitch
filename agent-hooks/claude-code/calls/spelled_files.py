@@ -26,11 +26,12 @@ import agent_tooling
 import cdpath
 import destination_words
 import guard_places
+from later import later_pattern
 
 #: A stretch of text that may spell a file or a folder, a pattern of them included.
 SPELLS = re.compile(r"[\w@%+,./~*?\[\]-]+")
 #: What the shell fills into a name: a substitution or a variable.
-FILLED = re.compile(r"\$\([^()]*\)|`[^`]*`|\$\{[^}]*\}|\$\w+|\$[@*#?$!-]")
+FILLED = later_pattern(r"\$\([^()]*\)|`[^`]*`|\$\{[^}]*\}|\$\w+|\$[@*#?$!-]")
 #: The endings of the files of code each kind of program runs; a kind not listed here runs any of them.
 ENDINGS = {"python": (".py",), "shell": (".sh", ".bash"), "node": (".js", ".mjs", ".cjs", ".ts")}
 CODE_ENDINGS = tuple(ending for endings in ENDINGS.values() for ending in endings)

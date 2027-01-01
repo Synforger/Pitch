@@ -5,13 +5,14 @@ the call may connect is paired with every path it asks for. Which URL an option 
 pair counts only where the operator closed that port and path.
 
 `machines` for the machines a curl, wget, HTTPie, `git push` or gh call is told to go through or to connect to,
-which take what it sends as the machine it names does.
+which take what it sends as the machine it names does. One a file holds (`-x "$(cat file)"`, `--alt-svc file`) is
+read with what the caller reads files by.
 """
 
 from __future__ import annotations
 
 import re
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from urllib.parse import urlsplit
 
 import destination_words
@@ -24,6 +25,10 @@ PROXY_OPTIONS = frozenset({"-x", "--proxy", "--proxy1.0", "--preproxy", "--socks
 PROXY_VARIABLE = re.compile(r"(?i)(?<!\w)(?:https?|all)_proxy\s*=\s*[\"']?([^\s\"';&|<>]+)")
 # The same variables by the names a line sets them, for the machines they name.
 PROXY_NAMES = frozenset(name for lower in ("http_proxy", "https_proxy", "all_proxy") for name in (lower, lower.upper()))
+# A substitution that stands for what a file holds: `$(cat file)` and `$(< file)`, or the same in backticks, with
+# the file's name written out.
+_READS_A_FILE = r"""(?:cat\s+(?:--\s+)?|<\s*)("[^"$`\\]+"|'[^']+'|[^\s"'`$()<>|;&*?\\]+)"""
+FILE_SUBSTITUTION = re.compile(rf"\$\(\s*{_READS_A_FILE}\s*\)|`\s*{_READS_A_FILE}\s*`")
 # What a text names a machine by: an address with a scheme or a name with a port, and a dotted name or a
 # number with neither.
 WRITTEN_ADDRESS = re.compile(r"(?i)\b[a-z][a-z0-9+.-]*://[^\s'\"`(){}<>|;&$]+"
@@ -78,21 +83,26 @@ def git_proxies(words: list[str], line_words: list[list[str]]) -> list[str]:
     return values
 
 
-def machines(tool: str, words: list[str], lines: tuple[str, ...],
-             settings: list[str] | None = None) -> tuple[list[str], list[str]]:
+def machines(tool: str, words: list[str], lines: tuple[str, ...], settings: list[str] | None = None,
+             read: Callable[[str], str | None] | None = None) -> tuple[list[str], list[str]]:
     """The machines a call is told to go through, to connect to in place of the one it names or to ask for that
     one's address: by the options of `words` and by the proxy variables that `lines` set, the command lines the
     call stands in, outermost first, and by the proxies its `settings` name (git_proxies). A variable the session
-    already has is none of theirs.
+    already has is none of theirs. `read` gives the text of a file as the command will read it, None where that
+    cannot be told; without it no file is read.
 
     Gives the addresses, as URLs, and the dotted names found only as text for a value no line spells out, which
     count where a destination line names them."""
     ends: list[tuple[str, str]] = []
     unspelled: list[str] = []
+    held: list[str] = []        # what a file of more than one word holds, looked through as text
     for flag, value in _options(words):
+        if tool == "curl" and flag == "--alt-svc" and read:
+            ends += _alternatives(read(_filled(destination_words.with_line_values(value, lines[-1]), read, held)))
+            continue
         if not _elsewhere(tool, flag):
             continue
-        value = destination_words.with_line_values(value, lines[-1])
+        value = _filled(destination_words.with_line_values(value, lines[-1]), read, held)
         if given_variables.UNSPELLED.search(value):
             unspelled.append(value)
             continue
@@ -102,16 +112,39 @@ def machines(tool: str, words: list[str], lines: tuple[str, ...],
     named = [(value, line) for line in lines for value in given_variables.values_set(line, PROXY_NAMES)]
     named += [(value, lines[-1]) for value in settings or []]
     for value, line in named:
-        value = destination_words.with_line_values(value, line)
+        value = _filled(destination_words.with_line_values(value, line), read, held)
         if given_variables.UNSPELLED.search(value):
             unspelled.append(value)
         else:
             ends.append(_end(value, PROXY_PORT))
-    texts = _put_into(unspelled, lines)
+    texts = [_filled(text, read, held) for text in _put_into(unspelled, lines)] + held
     addresses = [f"http://{_bracketed(host)}:{port}/" for host, port in ends if host and str(port).isdecimal()]
     addresses += [found for text in texts for found in WRITTEN_ADDRESS.findall(text)]
     names = [found.rstrip(".") for text in texts for found in WRITTEN_NAME.findall(text)]
     return list(dict.fromkeys(addresses)), list(dict.fromkeys(names))
+
+
+def _filled(value: str, read: Callable[[str], str | None] | None, held: list[str]) -> str:
+    """`value` with each substitution of a file (FILE_SUBSTITUTION) written as the word the file holds, where `read`
+    tells it. The substitution of a file of more or fewer words stays, and what the file holds is added to `held`."""
+    def written(match: re.Match[str]) -> str:
+        text = read((match[1] or match[2]).strip("\"'"))
+        if text is None:
+            return match[0]
+        found = text.split()
+        if len(found) != 1:
+            held.append(text)
+            return match[0]
+        return found[0]
+
+    return FILE_SUBSTITUTION.sub(written, value) if read else value
+
+
+def _alternatives(text: str | None) -> list[tuple[str, str]]:
+    """The hosts and ports a file of alternative services (`curl --alt-svc`) sends requests to: the fifth and sixth
+    word of each line that is no comment. None for a file that is not there or cannot be told."""
+    lines = [line.split() for line in (text or "").split("\n") if not line.lstrip().startswith("#")]
+    return [(fields[4].strip("[]"), fields[5]) for fields in lines if len(fields) > 5]
 
 
 def _elsewhere(tool: str, flag: str) -> bool:

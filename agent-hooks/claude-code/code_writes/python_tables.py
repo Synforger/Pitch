@@ -6,6 +6,7 @@ import ast
 import re
 
 from programs import registry
+from later import later_pattern
 
 #: Standard modules whose import runs nothing but the module itself. Importing one names no function as
 #: known: a module is not pure as a whole, since a function that runs a command
@@ -404,7 +405,7 @@ NOT_PLAIN_SHELL = re.compile(r"[<>(){}`\\$]|(?<!&)&(?!&)")
 ARGUMENT_ALONE = re.compile(r'(?<![^\s;|&()<>=])"\$(?:([1-9])|\{([1-9])\})"(?![^\s;|&()<>])')
 
 #: The interpreters of the machine, by their whole path: the system's and the package managers'.
-SYSTEM_PYTHON = re.compile(r"/(?:usr/bin|usr/local/bin|opt/homebrew/bin)/python(?:\d+(?:\.\d+)*)?"
+SYSTEM_PYTHON = later_pattern(r"/(?:usr/bin|usr/local/bin|opt/homebrew/bin)/python(?:\d+(?:\.\d+)*)?"
                            r"|/Library/Frameworks/Python\.framework/Versions/\d+(?:\.\d+)*/bin/python(?:\d+(?:\.\d+)*)?")
 
 #: The modules a question is run through: code that hands one on as a value, or sets an attribute of one, may put

@@ -20,13 +20,14 @@ from collections.abc import Callable, Iterator, Sequence
 from calls import python_imports
 from calls.languages import PYTHON
 from shell_commands import ASSIGNMENT, ENDS, HEADERS, LEADS, NESTED, Word, _commands, _tokens
+from later import later_pattern
 
 #: Programs that run nothing they are handed, whatever their words.
 RUNS_NOTHING = frozenset({"[", "cat", "cd", "echo", "false", "grep", "head", "ls", "printf", "pwd", "tail", "test",
                           "true", "wc"})
 #: A word that sets, or names to be set (`for PATH in`, `read PATH`, `printf -v PATH`), where the programs are
 #: looked up or what node loads first.
-SETS_LOOKUP = re.compile(r"(?:PATH|path|NODE_OPTIONS)(?:\+?=|\[|$)")
+SETS_LOOKUP = later_pattern(r"(?:PATH|path|NODE_OPTIONS)(?:\+?=|\[|$)")
 #: The options of Python that may stand before code it is handed: none of them brings in other code.
 PYTHON_FLAGS = frozenset({"-B", "-E", "-I", "-s", "-u"})
 

@@ -11,13 +11,14 @@ from __future__ import annotations
 import os
 import re
 from collections.abc import Callable, Iterable
+from later import later_pattern
 
 #: Set in the process of the second judgement.
 AGAIN = "AREA_GUARD_ESCAPED_OUT"
 #: The backslashes ahead of a `$` or a backtick, one for each shell the word is still to pass.
 ESCAPED = re.compile(r"\\+(?=[$`])")
 #: A word that names what takes a line of code.
-TAKES_CODE = re.compile(
+TAKES_CODE = later_pattern(
     r"(?<![\w.-])(?:bash|sh|zsh|dash|ksh|eval|source|trap|su|ssh|env|watch|script|parallel|xargs|tmux|screen)"
     r"(?![\w.-])|(?:^|[;&|({\n])[ \t]*\.[ \t]")
 #: One that a shell expands once the backslash is out: a backtick, or a `$` that something can follow. A `$` that

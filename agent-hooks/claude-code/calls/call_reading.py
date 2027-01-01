@@ -10,6 +10,7 @@ import re
 from pathlib import Path
 
 import agent_tooling
+import code_options
 import guard_places
 from calls import arguments, line, program_runs, python_imports, readings, spelled_files, startup_files, texts
 from calls.call import Call
@@ -17,10 +18,11 @@ from calls.function_calls import defined_names
 from calls.languages import kind_row, language_of
 from calls.source import Source
 from shell_commands import Word
+from later import later_pattern
 
 
 #: The first line of a script that bash or a plain shell runs.
-SHELL_LINE = re.compile(r"#!\s*(?:\S*/env\s+(?:-S\s+)?)?(?:\S*/)?(bash|sh|dash)(?:\s|$)")
+SHELL_LINE = later_pattern(r"#!\s*(?:\S*/env\s+(?:-S\s+)?)?(?:\S*/)?(bash|sh|dash)(?:\s|$)")
 
 
 def is_deployed(path: Path) -> bool:
@@ -89,6 +91,29 @@ class CallReading:
             return ()
         named = self._runs_by_name()
         return tuple((source, _placed(source, named=named)) for source in found)
+
+    @functools.cached_property
+    def handed_lines(self) -> tuple[str, ...]:
+        """The command lines that run a file the call's Python takes from the words it is handed
+        (code_writes.python.handed_runs), for a file of code, a `-c` string and what it is fed: each is read as a line
+        typed where the call stands. None of one of the guard's own programs, which run the guard's scripts alone."""
+        words = list(self._call.words)
+        handed = [(source.text, list(source.arguments)) for source in self.sources
+                  if language_of(source.program) == "python"
+                  and not (source.file is not None and not source.written_by_command and is_deployed(source.file))]
+        if words and not self.sources and language_of(os.path.basename(words[0])) == "python":
+            handed = [(each.text, words[each.at + 2:])
+                      for each in code_options.code_words(os.path.basename(words[0]), words[1:])[:1]]
+        judged = line.current()
+        run = program_runs.run_of(words, self._call.cwd, judged)
+        if judged is not None and run is not None and run[1] == program_runs.STDIN:
+            handed += [(text, list(run[2])) for program, text in judged.writes.fed if language_of(program) == "python"]
+        if not any(given for _, given in handed):
+            return ()
+        import code_writes.python   # only a call that hands Python words
+
+        return tuple(dict.fromkeys(found for code, given in handed
+                                   for found in code_writes.python.handed_runs(code, given)))
 
     @functools.cached_property
     def imports(self) -> python_imports.Imported:

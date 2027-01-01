@@ -19,6 +19,7 @@ from calls import Call
 from programs import registry
 from shell_commands import ASSIGNMENT, PIPES
 from untold_writes import UNREAD, writes_a_file
+from later import later_pattern
 
 #: The programs that cannot write the name of the folder they stand in: what they write is what their
 #: words, their input or the files they read hold. `cd` and `sed` have conditions of their own.
@@ -27,7 +28,7 @@ CANNOT_TELL_FOLDER = frozenset({"cat", "cp", "echo", "egrep", "fgrep", "grep", "
 #: Those of them whose words may be a pattern of their own (`.*`), which names no file.
 TAKE_PATTERNS = frozenset({"egrep", "fgrep", "grep"})
 #: What in a command line's text tells a folder it stands or stood in, or runs a command inside another.
-TELLS_FOLDER = re.compile(
+TELLS_FOLDER = later_pattern(
     r"PWD|DIRSTACK|CDPATH|BASH_EXECUTION_STRING|/proc/|`|\$\(|[<>]\(|\$\{!|\$\{?_(?![A-Za-z0-9_])|~[-+0-9]"
     r"|(?<![\w./-])(?:pwd|dirs)(?![\w./-])"
     r"|(?<![\w./-])cd\s+(?:-[LPe@]+\s+)*-(?![\w-])"
@@ -42,7 +43,7 @@ MOVES_TO_LAST_WORD = re.compile(r"""(?<![\w.-])(?:cd|pushd)\s+("?)\$(?:_|\{_\})\
 _ADDRESS = r"(?:\d+|\$|/(?:\\.|[^/\\\n])*/I?)"
 #: One command of a `sed` script that writes nothing but lines: print, delete, quit, the line number, or
 #: a substitution with no `e` or `w` flag. GNU sed's `e` runs a command and its `F` writes a file name.
-PLAIN_SED_COMMAND = re.compile(
+PLAIN_SED_COMMAND = later_pattern(
     rf"\s*(?:{_ADDRESS}(?:\s*,\s*\+?{_ADDRESS})?)?\s*!?\s*"
     r"(?:[pdq=]|s([^\\\n\w\s])(?:\\.|(?!\1)[^\\\n])*\1(?:\\.|(?!\1)[^\\\n])*\1[gpiIm0-9]*)")
 SED_SEPARATOR = re.compile(r"\s*(?:[;\n][\s;]*|$)")
@@ -81,7 +82,7 @@ def _plain_script(script: str) -> bool:
 
 
 #: A command of ex that only prints or leaves: nothing else of what it is handed is taken to keep a file.
-EX_READ_COMMAND = re.compile(r"\s*(?:[%$.,0-9]*(?:p|print|nu|number)?|qa?!?|quit!?)\s*")
+EX_READ_COMMAND = later_pattern(r"\s*(?:[%$.,0-9]*(?:p|print|nu|number)?|qa?!?|quit!?)\s*")
 #: The options of ex whose next word is their value.
 EX_VALUED = re.compile(r"-[A-Za-z]*[cSTtuw]|--cmd")
 

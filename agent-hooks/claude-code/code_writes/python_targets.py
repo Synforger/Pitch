@@ -97,8 +97,8 @@ class _Targets:
             name = node.func.id
         if name in path_values.SAME_ELEMENTS and len(node.args) == 1:
             return self._listed_entries(node.args[0], followed)
-        if name in ("os.listdir", "os.scandir") and node.args:
-            folders = set(self._whole_paths(node.args[0]))
+        if name in ("os.listdir", "os.scandir"):        # handed no folder, they list the current one
+            folders = set(self._whole_paths(node.args[0])) if node.args else {"."}
             # what `scandir` gives stands for the path of the file, as its `.path` does
             return (folders, name == "os.scandir") if folders else None
         if name in ("glob.glob", "glob.iglob") and node.args:
@@ -127,6 +127,8 @@ class _Targets:
         if whole and (_is_name(node, entry) or isinstance(node, ast.Attribute) and node.attr == "path"
                       and _is_name(node.value, entry)):
             return True
+        if not whole and _is_name(node, entry) and all(posixpath.normpath(each) == "." for each in folders):
+            return True         # in the current folder the name alone is the path
         head, last = self._split_last(node)
         if head is None:
             return False
@@ -165,13 +167,13 @@ class _Targets:
     def _whole_paths(self, node: ast.expr) -> Iterable[str]:
         """The paths `node` stands for, the folder above one included (`Path.home().parent`, `os.path.dirname(x)`);
         none where they cannot all be composed."""
-        if isinstance(node, ast.Attribute) and node.attr == "parent":
-            return [posixpath.dirname(path) for path in self._whole_paths(node.value)]
+        if isinstance(node, ast.Attribute) and node.attr == "parent":      # a path's: `Path("x").parent` is "."
+            return [posixpath.dirname(path) or "." for path in self._whole_paths(node.value)]
         if isinstance(node, ast.Subscript) and isinstance(node.value, ast.Attribute) and node.value.attr == "parents" \
                 and isinstance(node.slice, ast.Constant) and type(node.slice.value) is int and node.slice.value >= 0:
             paths = list(self._whole_paths(node.value.value))
             for _ in range(min(node.slice.value + 1, MOST_PARENTS)):
-                paths = [posixpath.dirname(path) for path in paths]
+                paths = [posixpath.dirname(path) or "." for path in paths]
             return paths
         if isinstance(node, ast.Call) and len(node.args) == 1 and not node.keywords and self._is_path_wrapper(node.func):
             return self._whole_paths(node.args[0])

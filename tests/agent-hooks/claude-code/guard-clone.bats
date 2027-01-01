@@ -823,6 +823,90 @@ shell_lines() {
     done
 }
 
+# Code that takes the file it runs from the words it is handed runs that file, however it loads it.
+handed_setup() {
+    mkdir -p "${H}/tool"
+    printf 'open("%s/a.txt", "w").write("x")\n' "${G}" > "${H}/tool/src.py"
+    printf 'x = 1\n' > "${H}/tool/note.py"
+    local name; for name in loader execer runpy1 sub argv0 spec copied moved cut; do : > "${H}/tool/${name}.py"; done
+    printf '%s\n' 'import sys' 'from importlib.machinery import SourceFileLoader' \
+        'exec(SourceFileLoader("__main__", sys.argv[1]).get_code("__main__"))' > "${H}/tool/loader.py"
+    printf '%s\n' 'import sys' 'exec(open(sys.argv[1]).read())' > "${H}/tool/execer.py"
+    printf '%s\n' 'import sys, runpy' 'runpy.run_path(sys.argv[1], run_name="__main__")' > "${H}/tool/runpy1.py"
+    printf '%s\n' 'import sys, subprocess' 'subprocess.run([sys.executable, sys.argv[1]])' > "${H}/tool/sub.py"
+    printf '%s\n' 'import sys' 'del sys.argv[0]' 'exec(compile(open(sys.argv[0]).read(), "x", "exec"))' \
+        > "${H}/tool/argv0.py"
+    printf '%s\n' 'import sys, importlib.util as u' 's = u.spec_from_file_location("m", sys.argv[1])' \
+        'm = u.module_from_spec(s); s.loader.exec_module(m)' > "${H}/tool/spec.py"
+    printf '%s\n' 'import sys, runpy' 'sys.argv = sys.argv[1:]' 'runpy.run_path(sys.argv[0], run_name="__main__")' \
+        > "${H}/tool/moved.py"
+    printf '%s\n' 'import sys, runpy' 'del sys.argv[:1]' 'runpy.run_path(sys.argv[0], run_name="__main__")' \
+        > "${H}/tool/cut.py"
+    # a starter that hands the file on through a function, as a guard's own starter does, put outside the guard
+    cat > "${H}/tool/copied.py" <<'PY'
+import os
+import sys
+from importlib.machinery import SourceFileLoader
+
+
+def run(script: str) -> None:
+    del sys.argv[0]
+    sys.path[0] = os.path.dirname(os.path.realpath(script))
+    loader = SourceFileLoader("__main__", os.path.abspath(script))
+    try:
+        code = loader.get_code("__main__")
+    except Exception:
+        code = loader.source_to_code(loader.get_data(loader.path), loader.path)
+    module = type(sys)("__main__")
+    sys.modules["__main__"] = module
+    exec(code, module.__dict__)
+
+
+if __name__ == "__main__":
+    run(sys.argv[1])
+PY
+}
+HANDED_CODE="'import sys; exec(open(sys.argv[1]).read())'"
+
+@test "guard clone: a word the run file only stands under, or stands beside, is not run" {
+    handed_setup
+    mkdir -p "${H}/tool/tree"
+    printf 'x = 1\n' > "${H}/tool/tree/mod.py"
+    printf '%s\n' 'import sys, importlib.util as u' 'from pathlib import Path' \
+        'tree, listed = Path(sys.argv[1]), Path(sys.argv[2])' 'folder = tree' \
+        's = u.spec_from_file_location("m", folder / "mod.py")' 'm = u.module_from_spec(s); s.loader.exec_module(m)' \
+        'exec(listed.name)' > "${H}/tool/under.py"
+    bash_in "${H}/tool" "python3 under.py tree src.py"
+    passed || { echo "refused: ${output}"; return 1; }
+}
+
+@test "guard clone: a file the code takes from its words and runs is read as the file it runs" {
+    handed_setup
+    local line
+    for line in "python3 src.py" "python3 loader.py src.py" "python3 execer.py src.py" "python3 runpy1.py src.py" \
+                "python3 sub.py src.py" "python3 argv0.py src.py" "python3 spec.py src.py" "python3 copied.py src.py" \
+                "python3 moved.py src.py" "python3 cut.py src.py" \
+                "python3 -c ${HANDED_CODE} src.py" "python3 - src.py <<'PY'
+import sys
+exec(open(sys.argv[1]).read())
+PY"; do
+        bash_in "${H}/tool" "${line}"
+        refused_as_clone || { echo "not refused as the clone's: ${line}: ${output}"; return 1; }
+    done
+}
+
+@test "guard clone: a harmless file handed to code that runs it passes" {
+    handed_setup
+    local line
+    for line in "python3 loader.py note.py" "python3 execer.py note.py" "python3 runpy1.py note.py" \
+                "python3 sub.py note.py" "python3 argv0.py note.py" "python3 copied.py note.py" \
+                "python3 moved.py note.py" "python3 cut.py note.py" \
+                "python3 -c ${HANDED_CODE} note.py" "python3 execer.py \"\$unset\""; do
+        bash_in "${H}/tool" "${line}"
+        passed || { echo "refused: ${line}: ${output}"; return 1; }
+    done
+}
+
 # A question runs the hook's Python, and the names the line sets decide which files its imports run.
 @test "guard clone: what a tool's question makes the hook's Python load is read as for any run" {
     ask_setup

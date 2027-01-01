@@ -284,3 +284,42 @@ answers() { bash_call "$1"; if denied; then echo denied; else echo passed; fi; }
     [ "$(answers "${there}git -c remote.origin.proxy=${relay} push origin main")" = passed ]
     [ "$(answers "${there}https_proxy=${relay} gh pr create -t a -b b")" = "$(answers "${there}gh pr create -t a -b b")" ]
 }
+
+# The forms a relay is read from a file in: relay.txt holds its address.
+FROM_FILE=('curl -sS -x "$(cat relay.txt)"' 'curl -sS --proxy "$(cat relay.txt)"' 'curl -sS --proxy="$(< relay.txt)"'
+    'curl -sS -x`cat relay.txt`' 'https_proxy=$(cat relay.txt) curl -sS' 'F=relay.txt; curl -sS -x "$(cat "$F")"'
+    'P=$(cat relay.txt); curl -sS -x "$P"')
+
+@test "relays: a blocked proxy read from a file is not gone through" {
+    relayed
+    printf 'http://door.example.com:80\n' > "${F}/relay.txt"
+    local form
+    for form in "${FROM_FILE[@]}"; do
+        stops "${form} ${SEND}"
+        [[ "${output}" == *"door.example.com"* ]] || { echo "refused for another reason: ${form}: ${output}"; return 1; }
+    done
+}
+
+@test "relays: a proxy nothing blocks, read from a file, is gone through as before" {
+    relayed
+    printf 'http://relay.example.net:8080\n' > "${F}/relay.txt"
+    local form
+    for form in "${FROM_FILE[@]}"; do
+        goes "${form} ${SEND}"
+    done
+}
+
+@test "relays: a blocked machine a file of alternative services names is not reached" {
+    relayed
+    printf '# a cache\nh2 api.example.com 443 h2 door.example.com 443 "20301231 00:00:00" 0 0\n' > "${F}/alt.txt"
+    stops "curl -sS --alt-svc alt.txt ${SEND}" "curl -sS --alt-svc=alt.txt ${SEND}"
+    [[ "${output}" == *"door.example.com"* ]]
+}
+
+@test "relays: a file of alternative services that is missing, empty or names no blocked machine changes nothing" {
+    relayed
+    : > "${F}/empty.txt"
+    printf 'h2 api.example.com 443 h2 relay.example.net 443 "20301231 00:00:00" 0 0\n' > "${F}/other.txt"
+    goes "curl -sS --alt-svc missing.txt ${SEND}" "curl -sS --alt-svc empty.txt ${SEND}" \
+        "curl -sS --alt-svc other.txt ${SEND}"
+}
