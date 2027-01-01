@@ -392,6 +392,44 @@ sends_keep_the_gate() {
     judged passed "bash good.sh"
 }
 
+# What code that sends to the declared company host does.
+SEND_CODE="import urllib.request
+urllib.request.urlopen('https://chat.example.com/api', data=b'x')"
+
+@test "written files: ... and the same for code that sends, which the write reading does not see" {
+    script lab/src.py "${SEND_CODE}"
+    script lab/ok.py "${HARMLESS_CODE}"
+    script lab/src.sh "python3 ${TOOL}/lab/src.py"
+    local set="F=${TOOL}/lab" body n=0 runs=()
+    for body in "${set}; python3 \"\$F/src.py\"" "export ${set}${NL}python3 \"\$F/src.py\"" "${set}; python3 \${F}/src.py" \
+            "F=${TOOL}/lab/src.py; python3 \"\$F\"" "A=${TOOL}/lab; B=\"\$A\"; python3 \"\$B/src.py\"" \
+            "cd lab; here=\"\$(pwd)\"; python3 \"\$here/src.py\"" "${set}; bash -e \"\$F/src.sh\"" \
+            "${set}; source \"\$F/src.sh\"" "${set}${NL}if true; then python3 \"\$F/src.py\"; fi" \
+            "${set}${NL}go() { python3 \"\$F/src.py\"; }${NL}go"; do
+        script "run$((n += 1)).sh" "${body}"
+        runs+=("bash run${n}.sh")
+    done
+    script good.sh "${set}; python3 \"\$F/ok.py\""
+    judged denied "${runs[@]}"
+    judged passed "bash good.sh"
+}
+
+@test "written files: a file whose name the line does not settle is read by its spelling where the line runs it" {
+    script src.py "${SEND_CODE}"
+    script harmless.py "${HARMLESS_CODE}"
+    local name='F=$(date +%s).py' heredoc="cat > \"\$F\" <<'EOF'${NL}${SEND_CODE}${NL}EOF" form forms=()
+    for form in "${name}; ${heredoc}${NL}python3 \"\$F\"" "${name}; cp src.py \"\$F\" && python3 \"\$F\"" \
+            "${name}; cat src.py | tee \"\$F\" >/dev/null; python3 \"\${F}\"" "${name}; { cat src.py; } > \"\$F\"; python3 \"\$F\"" \
+            'F=$(mktemp); cp src.py "$F"; cd scripts; python3 "$F"' "${name}; cp src.py \"\$F.py\" && python3 \"\$F.py\"" \
+            "${name}; ${heredoc}${NL}read F; python3 \"\$F\""; do
+        forms+=("${form}")
+    done
+    script typed.sh "${forms[0]}"
+    judged denied "${forms[@]}" "bash typed.sh"
+    judged passed "${name}; cp harmless.py \"\$F\" && python3 \"\$F\"" "${name}; ${heredoc}" "${name}; ${heredoc}${NL}python3 \"\$G\"" \
+        'D=$(mktemp -d); cp src.py "$D/run.py" && python3 "$D/run.py"'
+}
+
 # --- code a shell is fed on standard input ---------------------------------------------------------
 
 @test "written files: a heredoc, a here-string or a text piped into a shell is read as the shell's code" {
