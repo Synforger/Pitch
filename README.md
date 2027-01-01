@@ -1702,7 +1702,9 @@ step earlier, before each tool call, from the same `areas.txt`:
   written by `Write`, `Edit`, a redirect or a file put there: only the keys the guard does not read back when it judges
   the send, `core.gitProxy` and `http.*proxy*`; a remote's address, `url.*.insteadOf` and `core.sshCommand` are read back
   from the repository, and pass) (any other key, a read and taking a key away pass), a file put in the place of one of them
-  by `cp`, `mv`, `ln`, `install`, `rsync`, `ditto`, `dd of=` or `tee`, whatever it holds (a copy taken from one passes), and
+  by `cp`, `mv`, `ln`, `install`, `rsync`, `ditto`, `dd of=` or `tee`, whatever it holds (a copy taken from one passes),
+  and so is one a redirect carries there from anywhere but the words and heredocs of the command (`cat file >`, a pipe
+  into `cat`, `sed … >`), and
   any write of ssh's own config file in the operator's `.ssh` folder. Not read: a variable's name the command does not
   spell (`eval`, `export "$n"=…`), code of a language other than Python, a shell and `make` that is given a swapping variable
   from outside, and the files `Include` brings into ssh's config; a variable set inside a subshell counts for the push after it, setting `core.hooksPath` / `guard.scope` /
@@ -1730,6 +1732,10 @@ step earlier, before each tool call, from the same `areas.txt`:
     (`git config`, `git -c`) any key but those of `user`, `commit`, `tag`, `advice`, `gc` and
     `protocol` and `init.defaultBranch` (not `init.templateDir`, which brings in hooks) nor writes `insteadOf`, `pushurl` or a `[url]`, `[include]` or `[remote]`
     section;
+  - where the command pushes, what it brings from a file into that config, or into the config of a repository it
+    makes, with `cp`, `mv`, `ln`, `install`, `rsync` or `cat >` (in a `bash -c` or a script it hands on too), is read
+    as the hook judges and holds none of those words; a file that is not there to read, and another program that
+    names the config or writes into it, count as going outside (`brought_settings.py`), and the refusal says which;
   - it sends nothing through `gh`, and nothing sets a name that holds a new folder or one of git's
     variables of places: no loop or builtin (`for`, `read`, `printf -v`), no arithmetic (`(( T = … ))`,
     `$(( T += … ))`, `let T=…`), no reference to it (`declare -n r=T`, `typeset -n`, `local -n`; one to a
@@ -1745,7 +1751,7 @@ step earlier, before each tool call, from the same `areas.txt`:
   A subcommand or an option the guard does not know for this (`git submodule`, `--receive-pack`,
   `"$@"` in a function that wraps git) counts as going outside. The refusal names the first thing
   that did (`new_repositories.py`). Not seen: the git that a program other than a shell runs, or a
-  script the guard cannot read, what `cp` or another program puts into a new folder, and what a
+  script the guard cannot read, what a program puts into a new folder without the command naming the config, and what a
   config file the command writes itself runs (`core.fsmonitor`, `filter.*`, `diff.external`): its
   text is read for the words above alone.
   Clearing the marks, creating the off switch and removing the hooks are read one command at a
