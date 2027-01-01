@@ -347,9 +347,13 @@ def _cut_off_notice(mark: AreaMark, name: str, *, walked: bool, seen_count: int,
     # a place inside a folder the session may not read is not named
     places = [] if walked else [folder for folder, _ in mark.walks
                                 if not any(holds(skipped, folder) for skipped in mark.skips)]
-    unlooked = list(dict.fromkeys(map(str, [*places, *sorted(path.parent for path in left)])))
-    shown = unlooked[:SHOWN_FILES] + ([f"... and {len(unlooked) - SHOWN_FILES} more"]
-                                      if len(unlooked) > SHOWN_FILES else [])
+    # every folder a walk did not finish is named: that it was cut off is told once, and one left to a count would
+    # never be. The folders of the files left are looked at again, so those may be counted.
+    places = list(dict.fromkeys(map(str, places)))
+    parents = [folder for folder in dict.fromkeys(map(str, sorted(path.parent for path in left)))
+               if folder not in places]
+    shown = places + parents[:SHOWN_FILES] + ([f"... and {len(parents) - SHOWN_FILES} more"]
+                                              if len(parents) > SHOWN_FILES else [])
     return (f"area-guard: this call may have changed files in {mark.folder}, in {mark.area}, but {slow} took "
             f"longer than {limit_s:g}s and was cut off. Files looked at: {seen_count}; of the {found_count} files "
             f"that changed there {found_count - len(left)} were held to {name}, the rest were not looked at{more}. "
@@ -414,7 +418,7 @@ def batches(files: list[Path], heavy: set[Path]) -> list[list[Path]]:
 
 def _scan_batch(mark: AreaMark, files: list[Path], timeout_s: float) -> tuple[dict[Path, int], set[Path]] | None:
     """(how many places of each file hold a word, the files that could not be read), or None when the
-    scan did not finish within `timeout_s`."""
+    scan did not finish within `timeout_s`. An archive with a word in a file of it counts as one place."""
     if timeout_s <= 0:
         return None
     try:
@@ -429,8 +433,8 @@ def _scan_batch(mark: AreaMark, files: list[Path], timeout_s: float) -> tuple[di
     # it; a file taken away before it was read has nothing left to tell, as `_present` holds below
     if r.returncode == 2 and NOTHING_SCANNED in r.stderr:
         return {}, set()
-    hits = {path: len(at) for path, (flags, at) in said.items() if "h" in flags}
-    unread = {path for path, (flags, _) in said.items() if "u" in flags}
+    hits = {path: len(at) or 1 for path, (flags, at) in said.items() if "h" in flags or "m" in flags}
+    unread = {path for path, (flags, _) in said.items() if "u" in flags or "x" in flags}
     # a scan that failed and says no file: it judged none of them
     return hits, unread or (set() if hits else set(files))
 
@@ -466,9 +470,9 @@ def run_reporting(command: list[str], files: list[Path], timeout_s: float, *, on
 def read_report(report: str, files: list[Path]) -> dict[Path, tuple[str, list[int]]]:
     """What a scan says of the files it was given, from its report: `<number of the file, from 0> <flags> <lines>`
     a line, then `end` (scanners/words/_internal/scan_files.pl, scanners/secrets/secret-scan.py). By file, the
-    flags (`h` places were named, `u` it could not be read, `m` either was said of a member of an archive) and the
-    numbers of the lines, 0 for a place that is no line. Empty where the report is not whole: it answers for no
-    file."""
+    flags (`h` places were named, `u` it could not be read, `m` places were named in a member of an archive, `x` a
+    member could not be read) and the numbers of the lines, 0 for a place that is no line. Empty where the report
+    is not whole: it answers for no file."""
     if not report.endswith("\nend\n"):
         return {}
     answers = {}
