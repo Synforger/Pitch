@@ -1055,6 +1055,27 @@ in_temporary() {
     [ "$(wc -l < "${H}/asked")" -lt 10 ] || { echo "asked $(wc -l < "${H}/asked") times"; false; }
 }
 
+@test "hand-after: the home folder's links are followed once for all the files a walk meets, not once a file" {
+    mkdir -p "${OUT}/many"
+    (cd "${OUT}/many" && touch {1..200})
+    run python3 - "${GUARD_ROOT}/agent-hooks/claude-code" "${OUT}/many" <<'PY'
+import sys
+import time
+from pathlib import Path
+
+sys.path.insert(0, sys.argv[1])
+import hand_after
+
+followed, resolved = [], hand_after.resolved
+hand_after.resolved = lambda path: (followed.append(path), resolved(path))[1]
+look = hand_after._Look({}, "s1")
+look.since = 0.0
+look._walk(Path(sys.argv[2]), deep=True, deadline=time.monotonic() + 15, after=None)
+print(len(look.found), len(followed) <= 1)
+PY
+    [ "${output}" = "200 True" ] || { echo "${output}"; return 1; }
+}
+
 @test "hand-after: the top folders of the machine, named all at once, take no time from a place of the call and are told as one" {
     local tops
     tops="$(top_places)"
@@ -1101,6 +1122,66 @@ in_temporary() {
     reported
     told_of "${BOLT}/named.md" copies:1
     [[ "${output}" == *"copies of documents in files changed here"* ]]
+}
+
+# zipped <zip> <name> <text>... — a zip of those files. A text that starts with `zip:` is a zip of one file that holds
+# the rest of it; `torn` is what starts as a zip and is none.
+zipped() {
+    python3 - "$@" <<'PY'
+import io
+import sys
+import zipfile
+
+
+def data(text):
+    if text == "torn":
+        return b"PK\x03\x04broken"
+    if not text.startswith("zip:"):
+        return text.encode()
+    inner = io.BytesIO()
+    with zipfile.ZipFile(inner, "w") as made:
+        made.writestr("in.txt", text[4:])
+    return inner.getvalue()
+
+
+with zipfile.ZipFile(sys.argv[1], "w") as made:
+    for name, text in zip(sys.argv[2::2], sys.argv[3::2]):
+        made.writestr(name, data(text))
+PY
+}
+
+@test "hand-after: names: a zip with a word in a file of it, or a file that cannot be read, is told by its name" {
+    began
+    zipped "${PUBLIC}/word.zip" a.txt "signed ${SENTINEL}"
+    zipped "${PUBLIC}/shut.zip" in.zip torn
+    zipped "${PUBLIC}/nested.zip" in.zip "zip:signed ${SENTINEL}"
+    zipped "${PUBLIC}/bare.zip" a.txt "nothing here"
+    zipped "${PUBLIC}/o.docx" word/document.xml "<a>${SENTINEL}</a>"
+    after toolu_1 Bash "${PUBLIC}"
+    reported
+    told_of "${PUBLIC}/word.zip" names
+    told_of "${PUBLIC}/nested.zip" names
+    told_of "${PUBLIC}/shut.zip" names
+    [[ "${output}" == *"shut.zip (could not be read"* ]]
+    # an Office document is told by its own lines, as before
+    told_of "${PUBLIC}/o.docx" names:1
+    [[ "${output}" != *"bare.zip"* && "${output}" != *"${SENTINEL}"* ]]
+    # an archive is told with no line
+    ! jq -r .reason <<< "${output}" | grep -E '\] [^ ]*\.zip .*names line'
+}
+
+@test "hand-after: copies: a zip told for a word in it is still compared with other areas' documents" {
+    read_in "${ACME}/received/notes.md"
+    began
+    zipped "${PUBLIC}/both.zip" a.txt "${CLIENT_TEXT}" b.txt "signed ${SENTINEL}"
+    # in the company's own folder the copy check holds the text to the company's words too, and numbers its lines
+    zipped "${ORG}/team/held.zip" a.txt "${CLIENT_TEXT}" b.txt "signed ${SENTINEL}"
+    expects toolu_1 "[[\"${PUBLIC}/both.zip\", false], [\"${ORG}/team/held.zip\", false]]" "acme company"
+    after
+    reported
+    told_of "${PUBLIC}/both.zip" names copies
+    told_of "${ORG}/team/held.zip" names
+    ! jq -r .reason <<< "${output}" | grep -E '\.zip .*names line'
 }
 
 # spelled_call <cwd> <command> — a session ($SESSION) that read in bolt alone makes the call as it goes: the check
@@ -1258,20 +1339,21 @@ cut_off_then() {
     [ -z "$(find "${AREA_GUARD_STATE}" -path '*walk-rests/*')" ]
 }
 
-@test "hand-after: cut off: after 3,644 files at once, the word in the last file a walk reaches is told" {
+@test "hand-after: cut off: after many files at once, the word in the last file a walk reaches is told" {
     local call
     mkdir -p "${ORG}/team/gen/z"
     began
-    # the files of a folder are read before the folders below it, so the one below is reached last
-    python3 -c 'import sys; [open(f"{sys.argv[1]}/{at}.txt", "w").write(f"{at}\n") for at in range(3643)]' \
+    # four walks of a step each; the files of a folder are read before the folders below it, so the one below
+    # is reached last
+    python3 -c 'import sys; [open(f"{sys.argv[1]}/{at}.txt", "w").write(f"{at}\n") for at in range(911)]' \
         "${ORG}/team/gen"
     printf 'signed %s\n' "${SENTINEL}" > "${ORG}/team/gen/z/last.md"
     expects toolu_1 "[[\"${ORG}/team/gen\", true]]" "company"
-    GUARD_HAND_WALK_STEP=1000 GUARD_AREA_WALK_LIMIT_S=0 after
+    GUARD_HAND_WALK_STEP=250 GUARD_AREA_WALK_LIMIT_S=0 after
     [[ "${output}" != *"last.md"* ]] || { echo "${output}"; false; }
     for call in 2 3 4 5 6 7; do
         began
-        GUARD_HAND_WALK_STEP=1000 GUARD_AREA_WALK_LIMIT_S=0 after "toolu_${call}" Bash "${OUT}" true
+        GUARD_HAND_WALK_STEP=250 GUARD_AREA_WALK_LIMIT_S=0 after "toolu_${call}" Bash "${OUT}" true
         [[ "${output}" != *"last.md"* ]] || break
     done
     reported

@@ -60,6 +60,9 @@ _TAKES_ITSELF = {"rename": 1, "replace": 1, "rmdir": 0, "unlink": 0}
 _MAKES_A_PATH = re.compile(r"\b(?:parents?|dirname|pardir|normpath|with_name|removesuffix|replace|rsplit)\b|\[\s*-?\d*\s*:")
 #: The methods that make another path of a path or a string, with how many words each is handed.
 _EDITS = {"removesuffix": 1, "replace": 2, "with_name": 1}
+#: Values that name no file: nothing, a folder itself or its parent, a number, a constant's name, bytes as written,
+#: and what lies under a temporary folder the code makes, whose name only the run tells.
+_NO_PATH = re.compile(r"\.{0,2}|-?\d+(?:\.\d+)?|None|True|False|b['\"].*|.*/made-by-the-code(?:/.*)?", re.DOTALL)
 #: Names that stand for a word: this Python, the way up.
 _NAMED_WORDS = {"os.pardir": "..", "sys.executable": "python3"}
 
@@ -227,6 +230,25 @@ def python_taken(code: str) -> tuple[str, ...]:
         return tuple(dict.fromkeys(posixpath.normpath(path) for path in _Python(parsed(code), None).taken()))
     except (SyntaxError, ValueError, RecursionError):
         return ()
+
+
+def python_paths(code: str, file: str | None, picked: list[tuple[ast.Call, ast.expr]]) -> list[tuple[str, bool]]:
+    """(path, whether it is the one value the code gives its expression) for the paths the expressions of `picked` (a
+    call of `code`, and what it is handed) stand for, as the code composes them from what it holds (`..` between parts,
+    an f-string, `__file__`), `~` written out. One only the run tells is left out. `file` is the file the code was read
+    from (`__file__`), None for code written into a command."""
+    if not picked:
+        return []
+    found: list[tuple[str, bool]] = []
+    try:
+        reading = _Python(parsed(code), file)
+        for call, node in picked:
+            values = list(dict.fromkeys(reading.values_at(call, node)))
+            found += [(os.path.expanduser(value), len(values) == 1) for value in values
+                      if isinstance(value, str) and not _NO_PATH.fullmatch(value) and not _VARIABLE.search(value)]
+    except (SyntaxError, ValueError, RecursionError):
+        return []
+    return list(dict.fromkeys(found))
 
 
 def unparsed_runs(code: str, strings: list[str], *, python: bool = False) -> list[Run]:
@@ -572,9 +594,13 @@ class _Python:
                 target = call.func.value
             else:
                 continue
-            for env, _ in self._environments(self._inside.get(id(call)), 0):
-                yield from (value for value in self._values(target, env)
-                            if isinstance(value, str) and not _VARIABLE.search(value))
+            yield from (value for value in self.values_at(call, target)
+                        if isinstance(value, str) and not _VARIABLE.search(value))
+
+    def values_at(self, call: ast.Call, node: ast.AST) -> Iterator:
+        """What `node`, handed to `call`, may be, for each way the function around the call is called."""
+        for env, _ in self._environments(self._inside.get(id(call)), 0):
+            yield from self._values(node, env)
 
     def _dumped(self, node: ast.AST) -> str:
         """The JSON of a value the code writes out whole, directly or in a name given once."""

@@ -367,15 +367,23 @@ def _all_over(folders: set[Path]) -> set[Path]:
     return tops if len(tops) > 1 else set()
 
 
+@functools.cache
+def _homes(home: str) -> frozenset[Path]:
+    """The home folder as it is spelled and as its links lead."""
+    return frozenset({Path(home), resolved(home)})
+
+
 def _no_call_wrote(path: Path, stat: os.stat_result) -> bool:
     """Whether no call of the session can have put the file there: it is a record or the key Claude Code keeps of a
     session, or its history of what was typed, or it is another user's, and this one may write neither it nor the
     folder it is in. A call has no `sudo`; in a folder it may write, it can have put such a file all the same (one a
     container wrote through a mount, one moved there)."""
-    homes = {Path.home(), resolved(Path.home())}
-    if conversation_records.is_own_record(path, homes) or conversation_records.is_input_history(path, homes) \
-            or conversation_records.is_session_key(path, homes):
-        return True
+    # asked of every file a walk meets, and most lie in no config folder, where what Claude Code keeps is
+    if f"/{conversation_records.CONFIG_OPENING}" in str(path).lower():
+        homes = _homes(str(Path.home()))
+        if conversation_records.is_own_record(path, homes) or conversation_records.is_input_history(path, homes) \
+                or conversation_records.is_session_key(path, homes):
+            return True
     return stat.st_uid != os.geteuid() and not os.access(path, os.W_OK) and not os.access(path.parent, os.W_OK)
 
 
@@ -788,7 +796,7 @@ class _Look:
         areas = guard.load_areas()
         judge = _Judge(guard, areas, self._marks(guard, areas, set(noted["marks"]) | session_marks), self.session)
         judge.ended = self.until
-        self.temporary = {resolved(root) for root in (*guard.TEMPORARY_ROOTS, os.environ.get("TMPDIR") or "/tmp")}
+        self.temporary = guard.temporary_roots()
         led = {place for place, *_ in [*places, *self.broad, *self.spelled, *self.running_on]} | set(self.named)
         self.narrower = [place for place in led if not any(holds(place, root) for root in self.temporary)]
         return judge, self._kept(judge), removed
@@ -1454,6 +1462,8 @@ class _Judge:
         # a check that could not run -> the files it was given then
         self.unchecked: dict[str, set[Path]] = {}
         self.unread: set[Path] = set()
+        # archives the word scan answered for by what lies inside them, which the copy check still reads
+        self.inside: set[Path] = set()
         # files another session's call may have written as well as one of this session's
         self.ambiguous: set[Path] = set()
         # files changed outside every call of this session
@@ -1637,16 +1647,18 @@ class _Judge:
                     left |= set(batch)
                     continue
                 for path, (flags, at) in said.items():
-                    if "h" in flags:
+                    # `m` and `x` are of a file inside an archive, which is told by the archive's name, with no line
+                    if "h" in flags or "m" in flags:
                         found.setdefault(path, {}).setdefault("names", []).extend(filter(None, at))
-                    # a file the scan could not read is not known to be clean
-                    if "u" in flags and path.exists():
+                    # a file the scan could not read, or one inside it, is not known to be clean
+                    if ("u" in flags or "x" in flags) and path.exists():
                         self.unread.add(path)
                         found.setdefault(path, {}).setdefault("names", [])
-                # kept for each file the scan read to its end; nor for an archive it said something of a member of,
-                # which is not nothing found
+                    if ("m" in flags or "x" in flags) and "u" not in flags:
+                        self.inside.add(path)
+                # kept only where the answer is of the file's own lines: what was said of a file inside is not kept
                 looked.save({path: list(filter(None, at)) if flags else None for path, (flags, at) in said.items()
-                             if "u" not in flags and "m" not in flags})
+                             if flags in ("", "h")})
                 nothing = r.returncode == 2 and area_after.NOTHING_SCANNED in r.stderr
                 if not said and not nothing:
                     self.unchecked.setdefault("the words of files changed here", set()).update(batch)
@@ -1722,7 +1734,7 @@ class _Judge:
             members, held = [], []
             compared = ("copies", target, taken, not_own)
             for path in files:
-                if "names" in found.get(path, {}):
+                if "names" in found.get(path, {}) and path not in self.inside:
                     continue        # already to be rewritten; what it is then is compared then
                 if shared and shared.take(compared, path)[0]:
                     continue        # compared since this call ended, and nothing found
@@ -1750,7 +1762,9 @@ class _Judge:
             for part in why.split("; ") if status else []:
                 if m := HANDED_LINE.match(part):
                     kind = "names" if "(word list)" in m[2] else "copies"
-                    found.setdefault(held[int(m[1])], {})[kind] = [int(n) for n in m[3].split(",") if n.strip()]
+                    # setdefault: an archive already told by a file inside it stays with no line
+                    found.setdefault(held[int(m[1])], {}).setdefault(
+                        kind, [int(n) for n in m[3].split(",") if n.strip()])
                     hit.add(held[int(m[1])])
             if status == 2:
                 if time.monotonic() >= deadline:
