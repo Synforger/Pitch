@@ -33,7 +33,9 @@ tests/agent-hooks/claude-code/destination-reading.bats 54.8
 tests/agent-hooks/claude-code/edit-whole.bats 5.7
 tests/agent-hooks/claude-code/exit-probes-addresses.bats 32.7
 tests/agent-hooks/claude-code/exit-probes-code.bats 91.7
-tests/agent-hooks/claude-code/exit-probes-commands.bats 537.2
+tests/agent-hooks/claude-code/exit-probes-commands-copies.bats 212.9
+tests/agent-hooks/claude-code/exit-probes-commands-made.bats 148.9
+tests/agent-hooks/claude-code/exit-probes-commands.bats 175.4
 tests/agent-hooks/claude-code/exit-probes-fed-inputs.bats 176.0
 tests/agent-hooks/claude-code/exit-probes-forms.bats 47.4
 tests/agent-hooks/claude-code/exit-probes-gate-carried.bats 231.6
