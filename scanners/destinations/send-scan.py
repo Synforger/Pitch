@@ -125,6 +125,7 @@ import host_numbers  # noqa: E402
 import words_file  # noqa: E402
 sys.path.insert(0, str(HERE))
 from name_scan import NameScan  # noqa: E402
+from later import later_pattern  # noqa: E402
 
 DESTINATIONS = guard_places.setting("destinations.txt")
 # Names anyone may read, one a line: not counted by the word list in a web search or a fetch.
@@ -189,7 +190,7 @@ FILE = "file:"
 HOST = "host:"
 LOCAL = "local:"
 # The host of a `host:` or `browser:` name that ends in the dot of the DNS root.
-ROOT_DOT = re.compile(r"(?i)^((?:host|browser):(?:\[[^\]]*\]|[^:/]*?))\.+(?=$|[:/])")
+ROOT_DOT = later_pattern(r"(?i)^((?:host|browser):(?:\[[^\]]*\]|[^:/]*?))\.+(?=$|[:/])")
 ON_THIS_MACHINE = (LOCAL, "tmux:", FILE)
 
 

@@ -19,6 +19,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "_common"))
 import guard_places  # noqa: E402
+from later import later_pattern  # noqa: E402
 
 #: What follows a session's id in the name of its record: the record itself, and the two names Claude Code
 #: puts one aside under.
@@ -34,7 +35,7 @@ INPUT_HISTORY = re.compile(r"\.claude[^/]*/" + re.escape(INPUT_HISTORY_NAME), re
 SESSION_KEY = re.compile(r"\.claude[^/]*/sessions/[0-9]+\.[0-9a-f]{64}\.key", re.IGNORECASE)
 #: The signature Claude Code keeps beside the limits its service handed it, written anew as it asks again: a JWS, which
 #: shows who signed and opens nothing.
-LIMITS_SIGNATURE = re.compile(r"\.claude[^/]*/policy-limits\.json\.signature\.json", re.IGNORECASE)
+LIMITS_SIGNATURE = later_pattern(r"\.claude[^/]*/policy-limits\.json\.signature\.json", re.IGNORECASE)
 JWS = re.compile(r"eyJ[\w-]+\.[\w-]+\.[\w-]+", re.ASCII)
 LIMITS_SIGNATURE_CHARACTERS = 64 * 1024
 #: The records of one config folder. Named step by step, so a `projects` that is a link is followed:
@@ -50,7 +51,7 @@ PROJECT_OPENING = "-"
 COPIES_UNDER_ROOT = "state/guard/record-copies"
 COPIES_UNDER_HOME = ".local/state/guard-dispatcher/record-copies"
 #: A record, or what lies beside it, below the folder of the copies, at whatever depth its folder put it.
-COPIED_RECORD = re.compile(r"(?:.+/)?(?P<session>[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})"
+COPIED_RECORD = later_pattern(r"(?:.+/)?(?P<session>[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})"
                            + RECORD_NAMES, re.IGNORECASE)
 
 

@@ -8,20 +8,21 @@ from __future__ import annotations
 import posixpath
 import re
 from pathlib import Path
+from later import later_pattern
 
 #: The programs that run Node code.
 RUNNERS = frozenset({"node", "nodejs", "bun", "deno"})
 
-_CALL = re.compile(r"(?<![\w$])(?:rmSync|rm|rmdirSync|rmdir|renameSync|rename|rimrafSync|rimraf)\s*\(\s*")
+_CALL = later_pattern(r"(?<![\w$])(?:rmSync|rm|rmdirSync|rmdir|renameSync|rename|rimrafSync|rimraf)\s*\(\s*")
 #: The home folder as Node code says it, the module required in place included (`require('os').homedir()`).
-_HOME = re.compile(r"""(?:(?:\brequire\(\s*['"](?:node:)?os['"]\s*\)\.|\bos\.)?\bhomedir\(\s*\)"""
+_HOME = later_pattern(r"""(?:(?:\brequire\(\s*['"](?:node:)?os['"]\s*\)\.|\bos\.)?\bhomedir\(\s*\)"""
                    r"""|\bprocess\.env\.HOME\b|\bprocess\.env\[\s*['"]HOME['"]\s*\])""")
 _JOIN = re.compile(r"(?:\bpath\.(?:posix\.)?)?\b(?P<name>join|resolve)\(\s*")
 _DIRNAME = re.compile(r"(?:\bpath\.(?:posix\.)?)?\bdirname\(\s*")
 _LITERAL = r"""(?:'(?P<single>[^'\\]*)'|"(?P<double>[^"\\]*)"|`(?P<template>[^`\\$]*)`)"""
 _NEXT_PART = re.compile(r"\s*,\s*" + _LITERAL)
-_ADDED = re.compile(r"\s*\+\s*" + _LITERAL)
-_FILLED = re.compile(r"`\$\{\s*(?:" + _HOME.pattern + r")\s*\}(?P<rest>[^`\\$]*)`")
+_ADDED = later_pattern(r"\s*\+\s*" + _LITERAL)
+_FILLED = later_pattern(r"`\$\{\s*(?:" + _HOME.pattern + r")\s*\}(?P<rest>[^`\\$]*)`")
 _CLOSE = re.compile(r"\s*,?\s*\)")
 _ARGUMENT_END = re.compile(r"\s*[,)]")
 #: Code that moves its home (a test in a throwaway one) no longer says the real one by these names.

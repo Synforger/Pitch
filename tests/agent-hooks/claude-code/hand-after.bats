@@ -636,22 +636,41 @@ of_run() {
     value="FAKE""KEY-$(date +%s)"
     local theirs="${H}/tmp/bats-run-theirs/test/1/body.txt" own="${H}/tmp/bats-run-own/test/1/body.txt" \
         both="${H}/tmp/bats-run-both/test/1/body.txt" nobodys="${H}/tmp/bats-run-nobody/test/1/body.txt" \
-        named="${H}/tmp/bats-run-theirs/test/1/named.txt" plain="${H}/tmp/plain/test/1/body.txt"
-    for name in "${theirs}" "${own}" "${both}" "${nobodys}" "${plain}"; do mkdir -p "$(dirname "${name}")"; done
+        named="${H}/tmp/bats-run-theirs/test/1/named.txt" plain="${H}/tmp/plain/test/1/body.txt" \
+        led="${H}/tmp/bats-run-theirs/test/2/body.txt" inner="${H}/tmp/bats-run-theirs/bats-run-inner/body.txt" \
+        swapped="${H}/tmp/bats-run-swapped/body.txt"
+    for name in "${theirs}" "${own}" "${both}" "${nobodys}" "${plain}" "${led}" "${inner}" "${swapped}"; do
+        mkdir -p "$(dirname "${name}")"
+    done
     of_run s2 "${H}/tmp/bats-run-theirs"
     of_run s1 "${H}/tmp/bats-run-own"
     of_run s1 "${H}/tmp/bats-run-both"
     of_run s2 "${H}/tmp/bats-run-both"
     of_run s2 "${H}/tmp/plain"      # a folder bats did not name
+    of_run s1 "${H}/tmp/bats-run-theirs/bats-run-inner"
+    # a run of this conversation whose test names another one: this one is named by what started it, and the shell of
+    # macOS between shows nothing
+    env -u PWA_SID -u BATS_RUN_TMPDIR CLAUDE_CODE_SESSION_ID=s1 python3 - "${H}/tmp/bats-run-swapped" > /dev/null 2>&1 3>&- <<'PY' &
+import os
+import subprocess
+import sys
+
+named = {**os.environ, "CLAUDE_CODE_SESSION_ID": "s9", "BATS_RUN_TMPDIR": sys.argv[1]}
+subprocess.run(["/bin/bash", "-c", 'python3 -c "import time; time.sleep(60)"; :'], env=named)
+PY
+    running+=("$!")
     read_in "${ACME}/received/notes.md"
     began
-    for name in "${theirs}" "${own}" "${both}" "${nobodys}" "${named}" "${plain}"; do printf 'key=%s\n' "${value}" > "${name}"; done
-    expects toolu_1 "[[\"${H}/tmp\", true], [\"${named}\", false]]"
+    for name in "${theirs}" "${own}" "${both}" "${nobodys}" "${named}" "${plain}" "${led}" "${inner}" "${swapped}"; do
+        printf 'key=%s\n' "${value}" > "${name}"
+    done
+    # handed over: a file, and the folder of another
+    expects toolu_1 "[[\"${H}/tmp\", true], [\"${named}\", false], [\"$(dirname "${led}")\", true]]"
     after toolu_1 Bash "${OUT}"
     kill "${running[@]}"
     reported
     [[ "${output}" != *"${theirs}"* ]] || { echo "told: ${output}"; return 1; }
-    for name in "${own}" "${both}" "${nobodys}" "${named}" "${plain}"; do
+    for name in "${own}" "${both}" "${nobodys}" "${named}" "${plain}" "${led}" "${inner}" "${swapped}"; do
         [[ "${output}" == *"${name}"* ]] || { echo "not told: ${name}: ${output}"; return 1; }
     done
 }
@@ -671,12 +690,18 @@ def of(folder, conversation=None, tab=None):
 
 
 r = "/r/bats-run-"
-processes = [of(f"{r}theirs", "s2", "t2"), of(f"{r}theirs"), of(f"{r}tab", "s2", "t1"), of(f"{r}unknown"),
-             of(f"{r}asking", "s2"), of(f"{r}own", "s1"), of(f"{r}own/bats-run-in", "s2"),
-             of(f"{r}asking/bats-run-in", "s2"), of("/r/plain", "s2"), of("/r", "s2")]
-found = bats_runs.sorted_out(processes, "s1", "t1", f"{r}asking")
-wanted = {Path(f"{r}theirs").resolve(), Path(f"{r}asking/bats-run-in").resolve()}
-assert found == wanted, found
+alone = [of(f"{r}theirs", "s2", "t2"), of(f"{r}theirs"), of(f"{r}tab", "s2", "t1"), of(f"{r}unknown"),
+         of(f"{r}asking", "s2"), of(f"{r}own", "s1"), of(f"{r}asking/bats-run-in", "s2"), of("/r/plain", "s2"),
+         of("/r", "s2")]
+# (id, parent, values): 31 is started by 30, which shows nothing, by 20, a claude of the tab t1; 40 and 41 start each
+# other
+processes = [(100 + at, 1, named) for at, named in enumerate(alone)] + [
+    (20, 1, {"PWA_SID": "t1"}), (30, 20, {}), (31, 30, of(f"{r}swapped", "s9")),
+    (40, 41, of(f"{r}round", "s2")), (41, 40, {})]
+others, own = bats_runs.sorted_out(processes, "s1", "t1", f"{r}asking")
+wanted = {Path(f"{r}{name}").resolve() for name in ("theirs", "asking/bats-run-in", "round")}
+assert others == wanted, others
+assert own == {Path(f"{r}{name}").resolve() for name in ("tab", "own", "swapped")}, own
 line = "bats BATS_RUN_TMPDIR=/r/word -- BATS_RUN_TMPDIR=/r/held CLAUDE_CODE_SESSION_ID=s2"
 assert dict(bats_runs.IN_A_LINE.findall(line)) == {"BATS_RUN_TMPDIR": "/r/held", "CLAUDE_CODE_SESSION_ID": "s2"}
 PY

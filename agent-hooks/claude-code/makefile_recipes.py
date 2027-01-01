@@ -39,6 +39,7 @@ from typing import NamedTuple
 
 from destination_words import HERE_SPELLED
 from programs import registry
+from later import later_pattern
 
 #: The names make looks for, in order, when no makefile is named.
 DEFAULT_NAMES = ("GNUmakefile", "makefile", "Makefile")
@@ -58,7 +59,7 @@ ENVIRONMENT_WINS = "--environment-overrides"
 #: A backslash that continues a line in the next.
 CONTINUED = re.compile(r"(?<!\\)\\\n")
 INCLUDE = re.compile(r"^ *(?:-include|sinclude|include)[ \t]+(.*)$")
-ASSIGNMENT = re.compile(r"^[ \t]*(?:(?:export|override|private)[ \t]+)*([A-Za-z_][\w.-]*)[ \t]*"
+ASSIGNMENT = later_pattern(r"^[ \t]*(?:(?:export|override|private)[ \t]+)*([A-Za-z_][\w.-]*)[ \t]*"
                         r"(:::=|::=|:=|\+=|\?=|!=|=)[ \t]*(.*)$")
 #: `$$` (a dollar handed to the shell), then `$(NAME)`, `${NAME}` and `$N`.
 REFERENCE = re.compile(r"\$\$|\$\(([^\s$(){}:=#,]+)\)|\$\{([^\s$(){}:=#,]+)\}|\$([^\s$(){}])")
@@ -83,7 +84,7 @@ SUFFIX_RULE = re.compile(r"(\.[A-Za-z0-9]+)(\.[A-Za-z0-9]+)?")
 #: `make` standing as a word in a recipe line.
 MAKE_WORD = re.compile(r"(?<![\w.-])g?make(?![\w.-])")
 #: A value that only looks a program up: `$(shell command -v git)`, `$(shell which git)`. Group 1: the program.
-LOOKED_UP = re.compile(r"\$\(shell[ \t]+(?:command[ \t]+-v|which)[ \t]+([\w./-]+)(?:[ \t]+2>[ \t]*/dev/null)?[ \t]*\)")
+LOOKED_UP = later_pattern(r"\$\(shell[ \t]+(?:command[ \t]+-v|which)[ \t]+([\w./-]+)(?:[ \t]+2>[ \t]*/dev/null)?[ \t]*\)")
 #: `$(shell ... make ...)` written where a recipe runs it: a make whose targets are not read.
 SHELLED_MAKE = re.compile(r"\$[({]shell\b[^)}]*\bg?make\b")
 #: A value that names make: `make`, `gmake`, `$(MAKE)`.

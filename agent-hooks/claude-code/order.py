@@ -139,7 +139,7 @@ SHOW = "Show the call in a ```send block and wait for the operator's order"
 NOTES = {"Bash": frozenset({"description", "timeout", "run_in_background"})}
 # The head of a message a client relayed with the operator's words in the sender's tab: the client's
 # opening line, the envelope naming the sender's tab, and the operator's words as the first thing in it.
-ANSWERED_ELSEWHERE = re.compile(r"^[^\n]*\n<agent-message from=\"[^\n]*?\" session=\"([\w-]+)\">\n"
+ANSWERED_ELSEWHERE = later_pattern(r"^[^\n]*\n<agent-message from=\"[^\n]*?\" session=\"([\w-]+)\">\n"
                                 r"<operator-said>\n(.*?)\n</operator-said>\n", re.S)
 # How much of a transcript is read at a time when it is read from its end.
 TAIL_PIECE = 256 * 1024

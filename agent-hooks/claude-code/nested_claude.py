@@ -22,6 +22,7 @@ from pathlib import Path
 
 import guard_registration
 from calls import program_runs
+from later import later_pattern
 
 #: The first arguments of `claude` that start no session: they print, update or sign in and end (`setup-token` is
 #: the operator's sign-in, which the credential check judges). A variable set before the program does not change
@@ -50,7 +51,7 @@ TRUTH_FILES = ("templates/claude-settings.json", "templates/claude-settings.loca
 
 _NODE_RUNNERS = frozenset({"node", "bun", "deno"})
 _PYTHON = re.compile(r"python[\d.]*")
-_CLI_OF_PACKAGE = re.compile(r"claude-code/(?:cli|bin)|" + re.escape(PACKAGE))
+_CLI_OF_PACKAGE = later_pattern(r"claude-code/(?:cli|bin)|" + re.escape(PACKAGE))
 _ASSIGNMENT = re.compile(r"[A-Za-z_]\w*\+?=.*", re.S)
 _SETTINGS_NAME = re.compile(r"settings[^/]*\.json")
 #: The folder a project's or an account's Claude Code settings sit in: `.claude`, `.claude-work`, ...

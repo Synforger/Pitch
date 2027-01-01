@@ -64,7 +64,7 @@ CONFIG_READ_OPTIONS = {"--get", "--get-all", "--get-regexp", "--get-urlmatch", "
 URL_WITH_LOGIN = later_pattern(r"^[a-z][a-z0-9+.-]*://[^/@\s:]+:[^/@\s]+@", re.IGNORECASE)
 TAILSCALE_REAUTH = re.compile(r"^--(?:auth-?key|force-reauth)(?:=|$)")
 #: `gh api` endpoints of keys, tokens and secrets.
-GH_API_CREDENTIALS = re.compile(
+GH_API_CREDENTIALS = later_pattern(
     r"(?:^|/)(?:keys|gpg_keys|ssh_signing_keys|deploy_keys|authorizations|access_tokens|secrets"
     r"|tokens|personal-access-tokens)(?:/|$)")
 LOGIN_WINDOW = re.compile(r"loginwindow|askforpassword", re.IGNORECASE)
@@ -415,7 +415,7 @@ def _launchctl(args: list[str]) -> str | None:
 
 
 #: A variable's name that holds a secret.
-SECRET_NAME = re.compile(r"token|key|secret|passw|credential", re.IGNORECASE)
+SECRET_NAME = later_pattern(r"token|key|secret|passw|credential", re.IGNORECASE)
 
 
 #: The programs judged by their own reading of the arguments.

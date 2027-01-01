@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import re
 from pathlib import Path
+from later import later_pattern
 
 #: Git's system-wide files, where the machine keeps them: the system's, Homebrew's (both prefixes) and the command
 #: line tools'. `git config --system --list --show-origin` names the one a machine reads; the prefix of a Homebrew
@@ -31,7 +32,7 @@ MOVING_KEYS = {
 }
 #: A key that stands in a text with no section before it (the part of a file an `Edit` writes): the keys no other
 #: section has.
-LOOSE_KEY = re.compile(r"insteadof|pushinsteadof|url|pushurl|sshcommand|gitproxy|\w*proxy\w*|sslverify|sslcainfo"
+LOOSE_KEY = later_pattern(r"insteadof|pushinsteadof|url|pushurl|sshcommand|gitproxy|\w*proxy\w*|sslverify|sslcainfo"
                        r"|sslcapath|helper", re.I)
 
 #: A section header (`[url "x"]`, `[core]`) or a key with a value after it, in the order a text has them. `\t` and

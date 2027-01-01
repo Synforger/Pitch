@@ -58,6 +58,7 @@ import shlex
 import text_reads
 
 from calls import run_values
+from calls.languages import language_of
 from collections.abc import Callable, Iterator
 from syntax_trees import own_tree, parsed, walked, walked_of
 from code_writes.python_argv import (  # noqa: F401
@@ -92,6 +93,12 @@ from code_writes.python_tree import (  # noqa: F401
     _part_of_module_value, _path_source, _plain_commands, _plain_targets, _plain_text, _pure, _reaches_in,
     _rebound_names, _self_name, _slice_of, _spelled_list, _string_annotations, _tells_apart, _with_handed, _written_out)
 from code_writes.python_values import _Values  # noqa: F401
+
+#: The calls of BEYOND_THE_CODE_CALLS that write through a descriptor: they are handed the path they open themselves,
+#: so module_code counts them as the calls of a module from outside.
+_DESCRIPTOR_CALLS = frozenset({"os.open", "os.write"})
+#: The modules whose functions write files: one handed on by its name may be called where no call says so.
+_WRITING_MODULES = frozenset({"io", "os", "shutil"})
 
 
 def _not_the_guard_hook(path: str) -> bool:
@@ -238,6 +245,19 @@ def written_code(code: str, *, known_writes_only: bool = False, operands: bool =
     return reader.written(known_writes_only=known_writes_only, operands=operands)
 
 
+def module_code(code: str, read: frozenset[str]) -> str | None:
+    """The source of the parts of a module a call imports that can reach a file it writes: what a call known to write,
+    a call of a module that is none of `read` (the names of the files the call was read to import), or a method of what
+    such a call gave is handed, through the values its names were given and the arguments of the module's own functions.
+    A string the module only keeps, or hands among what is its own, is none. None where the whole module is to be read:
+    it does not parse, hands on something that writes other than by calling it, or runs code that is not in it."""
+    try:
+        reader = _writes_reader(code)
+    except (SyntaxError, ValueError, RecursionError):
+        return None
+    return reader.reaching_writes(read)
+
+
 def taken_away_code(code: str) -> str:
     """The source of every part of `code` that names a path a call moves away or removes (`os.rename(src, dst)`:
     `src`; `shutil.rmtree(folder)`: `folder`; `Path(p).rename(dst)`: `Path(p)`), one part a line. Where what is removed
@@ -315,6 +335,48 @@ def with_arguments(code: str, words: list[str]) -> str:
         return ast.unparse(_Arguments(words).visit(own_tree(code)))
     except (SyntaxError, ValueError, RecursionError):
         return code
+
+
+#: The calls that load the file at a path as a module, the path their second argument.
+_LOADERS = frozenset({"SourceFileLoader", "spec_from_file_location"})
+#: The calls that give the file they are handed, spelled another way.
+_SAME_FILE_CALLS = PATH_MAKERS | _SPELLING_CALLS | {"posixpath.abspath", "posixpath.realpath", "posixpath.normpath"}
+#: A word the shell fills in, which names no file as it stands.
+_FILLED_IN = re.compile(r"[$`*?\[]")
+#: Code that drops the script's own name from its words, so that each word moves one place down.
+_DROPS_A_WORD = re.compile(r"\bdel\s+(?:sys\.)?argv\[(?:0|:1)\]|\bargv\.pop\(0\)|\bargv(?:\[:\])?\s*=\s*(?:sys\.)?argv\[1:\]")
+
+
+def handed_runs(code: str, words: list[str]) -> list[str]:
+    """The command lines that run a file `code` takes from the `words` it is handed (`runpy.run_path(sys.argv[1])`,
+    `exec(open(sys.argv[1]).read())`), which it runs only with the words written out: each file named by a word as it
+    stands, with the words after it."""
+    named = {word for word in words if word and not _FILLED_IN.search(word)}
+    if not named or "argv" not in code and "argparse" not in code:
+        return []
+    lines: list[str] = []
+    before = set(commands_run(code))
+    for shifted in (False, True) if _DROPS_A_WORD.search(code) else (False,):
+        try:
+            filled = ast.unparse(_Arguments(words, running=True, shifted=shifted).visit(own_tree(code)))
+            files = _reader(filled).files_run_of(named)
+        except (SyntaxError, ValueError, RecursionError):
+            continue
+        lines += [shlex.join(["python3", file, *words[words.index(file) + 1:]]) for file in files]
+        lines += [line for line in commands_run(filled) if line not in before and _starts_one_of(line, named)]
+    return list(dict.fromkeys(lines))
+
+
+def _starts_one_of(line: str, named: set[str]) -> bool:
+    """Whether the program of `line`, or the file an interpreter there is handed first, is one of `named`."""
+    try:
+        parts = shlex.split(line)
+    except ValueError:
+        return False
+    while parts and "=" in parts[0]:
+        parts = parts[1:]
+    return bool(parts) and (parts[0] in named
+                            or len(parts) > 1 and parts[1] in named and language_of(parts[0]) in ("python", "shell"))
 
 
 def written_with_arguments(code: str, words: list[str]) -> str:
@@ -510,6 +572,62 @@ class _Reader(_Values, _ReadCalls, _Targets, _Commands):
         for target in targets:
             self._sources(target, seen, parts, joined=True)
         return "\n".join(parts)
+
+    def reaching_writes(self, read: frozenset[str]) -> str | None:
+        """What module_code gives for the code read."""
+        if self._may_write_unseen():
+            return None
+        outside = {module.partition(".")[0] for module in self._modules.values()} - read - {""}
+
+        def from_outside(node: ast.AST) -> bool:
+            return isinstance(node, ast.Call) and (self._dotted(node.func) or "").partition(".")[0] in outside
+
+        given = {name.id for node in self._nodes if isinstance(node, (ast.Assign, ast.AnnAssign, ast.withitem))
+                 and from_outside(getattr(node, "value", None) or getattr(node, "context_expr", None))
+                 for bound in getattr(node, "targets", None) or [getattr(node, "target", None),
+                                                                 getattr(node, "optional_vars", None)]
+                 if bound is not None for name in ast.walk(bound) if isinstance(name, ast.Name)}
+
+        def on_given(call: ast.Call) -> bool:
+            """Whether it is a method of what a call from outside gave: under a name, or called on at once."""
+            held: ast.AST = call.func
+            while isinstance(held, ast.Attribute):
+                held = held.value
+                if from_outside(held) or isinstance(held, ast.Name) and held.id in given:
+                    return True
+                held = held.func if isinstance(held, ast.Call) else held
+            return False
+
+        seen: set[int] = set()
+        parts: list[str] = []
+        for call in self._calls:
+            if not (on_given(call) or from_outside(call) or self._targets(call, known_writes_only=True)):
+                continue
+            for target in self._targets(call):
+                self._sources(target, seen, parts, joined=True)
+                for value, name in self._given_to_parameters(call, target):
+                    self._sources(value, seen, parts, name, joined=True)
+        return "\n".join(parts)
+
+    def _may_write_unseen(self) -> bool:
+        """Whether the code may write by what no call of it names: it hands on, other than by calling it, a function or
+        a method that writes, or a module that holds such, or it runs code it makes or finds."""
+        writers = _local_writes() | FOLDER_MOVES | {"open"}
+        for node in self._nodes:
+            if isinstance(node, ast.Call) and self._dotted(node.func) in BEYOND_THE_CODE_CALLS - _DESCRIPTOR_CALLS:
+                return True
+            if not isinstance(node, (ast.Name, ast.Attribute)) or not isinstance(node.ctx, ast.Load) \
+                    or id(node) in self._called:
+                continue
+            name = self._dotted(node)
+            if name in writers:
+                return True
+            if name is None and isinstance(node, ast.Attribute) and node.attr in _receiver_writes() - {"replace"}:
+                return True
+            if isinstance(node, ast.Name) and self._modules.get(node.id) in _WRITING_MODULES \
+                    and not isinstance(self._parents.get(id(node)), ast.Attribute):
+                return True
+        return False
 
     def taken_away_targets(self, folders: set[str] | None = None) -> str:
         """The source of what the calls move away or remove, and of the values their names were given. With `folders`,
@@ -753,6 +871,52 @@ class _Reader(_Values, _ReadCalls, _Targets, _Commands):
                 return found
             if program_wide:
                 return program_wide
+        return None
+
+    def files_run_of(self, named: set[str]) -> list[str]:
+        """Those of `named` that the code runs as a file: what `runpy.run_path` or a loader of a module is handed, and
+        what is read for `exec`, where the path is that word itself (_file_named)."""
+        found: list[str | None] = []
+        for call in self._calls:
+            name = self._dotted(call.func) or ""
+            if name == "runpy.run_path":
+                found += map(self._file_named, call.args[:1])
+            elif name in _RUNS_A_FILE:
+                found += map(self._file_named, self._paths_read_for(call.args[:1]))
+            elif name.rpartition(".")[2] in _LOADERS:
+                named_so = (each.value for each in call.keywords if each.arg in ("path", "location"))
+                found += map(self._file_named, [*call.args[1:2], *named_so])
+        return [file for file in dict.fromkeys(found) if file in named]
+
+    def _paths_read_for(self, nodes: list[ast.expr]) -> list[ast.expr]:
+        """The paths opened or read to make `nodes`, through the values their names were given."""
+        paths: list[ast.expr] = []
+        pending, seen = list(nodes), set()
+        while pending:
+            for part in ast.walk(pending.pop()):
+                if isinstance(part, ast.Name) and part.id not in seen:
+                    seen.add(part.id)
+                    pending += self._values.get(part.id, [])
+                elif isinstance(part, ast.Call):
+                    if self._dotted(part.func) in ("open", "io.open"):
+                        paths += part.args[:1]
+                    elif isinstance(part.func, ast.Attribute) and part.func.attr in (*_PATH_READS, "open"):
+                        paths.append(part.func.value)
+        return paths
+
+    def _file_named(self, node: ast.expr) -> str | None:
+        """The string `node` is, through the one value of a name and the calls that only spell the same file another way
+        (`Path(p)`, `os.path.abspath(p)`, `p.resolve()`); None for anything put together, a file under a folder too."""
+        for _ in range(JOINED_PIECES):
+            node = self._value(node)
+            if not isinstance(node, ast.Call):
+                return node.value if isinstance(node, ast.Constant) and isinstance(node.value, str) else None
+            if len(node.args) == 1 and not node.keywords and self._dotted(node.func) in _SAME_FILE_CALLS:
+                node = node.args[0]
+            elif not node.args and isinstance(node.func, ast.Attribute) and node.func.attr in _SAME_PATH:
+                node = node.func.value
+            else:
+                return None
         return None
 
     def commands_run(self) -> list[str]:

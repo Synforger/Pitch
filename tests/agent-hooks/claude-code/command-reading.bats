@@ -693,3 +693,31 @@ PY
     judged passed "tail -n \$(echo 1) ./log.md" "cat \$(true) ./log.md"
     judged denied "bash \$(true) ./log.md" "cat \$(true) ./log.md | sh"
 }
+
+@test "command reading: a reading kept for the next ask is not changed by a caller, and another line is read anew" {
+    cat > "${BATS_TEST_TMPDIR}/kept.py" <<'PY'
+import importlib.util
+import sys
+
+root = sys.argv[1]
+sys.path[:0] = [root + "/agent-hooks/claude-code", root + "/_common"]
+spec = importlib.util.spec_from_file_location("area_guard", root + "/agent-hooks/claude-code/area-guard.py")
+guard = importlib.util.module_from_spec(spec)
+sys.modules["area_guard"] = guard
+spec.loader.exec_module(guard)
+
+line = "echo a > one; echo b"
+first = guard.read_steps(line, written=line)
+first[0][0].append("changed")
+first[0][1].clear()
+first.pop()
+again = guard.read_steps(line, written=line)
+assert [words for words, _, _, _ in again] == [["echo", "a"], ["echo", "b"]], again
+assert again[0][1], "the redirection of the first command is gone"
+other = "echo c"
+assert [words for words, _, _, _ in guard.read_steps(other, written=other)] == [["echo", "c"]]
+print("ok")
+PY
+    run python3 -B "${BATS_TEST_TMPDIR}/kept.py" "${GUARD_ROOT}"
+    [ "${status}" -eq 0 ] || { echo "${output}"; return 1; }
+}

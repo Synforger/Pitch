@@ -161,6 +161,7 @@ def _matches(entry: Mapping[str, Any], keys: Mapping[str, Any]) -> bool:
     return True
 
 
+@functools.cache
 def names_with(kind: str, /, *, language: str = "", **keys: Any) -> frozenset[str]:
     """The names of the programs that have an entry of `kind` carrying `keys` (any entry when none)."""
     return _names_with_any((kind,), language, tuple(sorted(keys.items())))
@@ -229,6 +230,7 @@ def entries(name: str, kind: str, *, language: str = "") -> tuple[Mapping[str, A
     return found.entries.get(kind, ()) if found else ()
 
 
+@functools.cache
 def words_of(name: str, kind: str, key: str, /, *, language: str = "", **keys: Any) -> frozenset[str]:
     """Every word listed under `key` in the entries of `kind` (carrying `keys`) of a program."""
     return _words_of(name, kind, key, language, tuple(sorted(keys.items())))

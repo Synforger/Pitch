@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import re
 import shlex
+from later import later_pattern
 
 #: The subcommands that run the hooks a setting may take away.
 SENDS = frozenset({"commit", "push"})
@@ -19,7 +20,7 @@ MOVING_CONFIG_KEY = re.compile(r"include\.path|includeif\..+\.path|url\..+\.(?:p
 SEND_TEXT = re.compile(r"\bgit\b[^\n;&|()]*?\s(?:push|commit)(?![\w-])")
 #: What may run a command elsewhere than where its words stand: a function, a loop, a trap, and code handed to a
 #: shell or read in from a file.
-OUT_OF_ORDER = re.compile(r"\(\)\s*[{(]|\b(?:function|for|while|until|select|trap|eval|source|bash|sh|zsh|xargs)\b"
+OUT_OF_ORDER = later_pattern(r"\(\)\s*[{(]|\b(?:function|for|while|until|select|trap|eval|source|bash|sh|zsh|xargs)\b"
                           r"|(?:^|[;&|\n]\s*)\.\s")
 
 

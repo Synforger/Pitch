@@ -14,6 +14,7 @@ import posixpath
 import re
 import shlex
 from collections.abc import Callable
+from later import later_pattern
 
 #: Programs that change each path they name.
 CHANGERS = frozenset({"mkdir", "touch", "rm", "rmdir", "truncate"})
@@ -30,7 +31,7 @@ FIND_ACTS = frozenset({"-exec", "-execdir", "-ok", "-okdir", "-delete", "-fprint
 GIT_STAYING = frozenset({"status", "log", "diff", "show", "branch", "rev-parse", "ls-files", "add", "commit",
                          "checkout", "switch", "merge", "pull", "fetch", "init"})
 #: A shell that reads the commands it runs from its input.
-SHELL_OF_INPUT = re.compile(r"(?:bash|sh|zsh)(?:\s+-[eux]*s?[eux]*(?:\s+pipefail)?)*")
+SHELL_OF_INPUT = later_pattern(r"(?:bash|sh|zsh)(?:\s+-[eux]*s?[eux]*(?:\s+pipefail)?)*")
 ENDS = frozenset({";", "&&", "||", "|", "&", "|&", "(", ")", ";;"})
 HEREDOC = re.compile(r"(?<!<)<<-?\s*(\\?)(['\"]?)([A-Za-z_]\w*)\2")
 

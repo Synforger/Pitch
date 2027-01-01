@@ -13,6 +13,7 @@ that carries names, a program that passes on, counts or cuts the lines it is han
 from __future__ import annotations
 
 import re
+from later import later_pattern
 
 #: What ends a command and goes on to the next, or ends the line: no group, loop, background job or other pipe.
 GOES_ON = frozenset({"&&", "||", ";", ""})
@@ -33,10 +34,10 @@ SINKS: dict[str, tuple[frozenset[str], tuple[str, ...]]] = {
 AWKS = frozenset({"awk", "gawk", "mawk", "nawk"})
 AWK_VALUED = frozenset({"-F", "-v"})
 #: A string, a comment or a regular expression of an `awk` program: their marks are no statement's.
-AWK_LITERAL = re.compile(r'"(?P<string>(?:\\.|[^"\\\n])*)"|#[^\n]*|(?:(?<=[~(,{};!&|\n])|^)[ \t]*/(?:\\.|[^/\\\n])*/')
+AWK_LITERAL = later_pattern(r'"(?P<string>(?:\\.|[^"\\\n])*)"|#[^\n]*|(?:(?<=[~(,{};!&|\n])|^)[ \t]*/(?:\\.|[^/\\\n])*/')
 #: What an `awk` program holds to run a command, open a file or write to one (`ARGV` and `ARGC` set the files it
 #: reads: any word of them tips it over, even a read).
-AWK_REACHES_OUT = re.compile(r"system|getline|close\s*\(|ENVIRON|ARGV|ARGC|@(?:include|load)|[>|]")
+AWK_REACHES_OUT = later_pattern(r"system|getline|close\s*\(|ENVIRON|ARGV|ARGC|@(?:include|load)|[>|]")
 
 
 def only_lists_names(text: str, steps: list[tuple]) -> bool:
