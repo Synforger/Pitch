@@ -90,7 +90,7 @@ import monitor_calls  # noqa: E402
 import records as conversation_records  # noqa: E402
 import walk_rests  # noqa: E402
 from path_forms import compared_names, holds, holds_below, resolved  # noqa: E402
-from shared_checks import SharedChecks  # noqa: E402
+from shared_checks import SharedChecks, stamps_of  # noqa: E402
 
 HERE = Path(__file__).resolve().parent
 SEND_SCAN = HERE.parents[1] / "scanners/destinations/send-scan.py"
@@ -758,6 +758,7 @@ class _Look:
             if listed and path not in judge.ambiguous:
                 left_outside.changed_by(path, self.session)
         findings, left = judge.findings(files, min(self.deadline, time.monotonic() + area_after.CHECK_LIMIT_S))
+        judge.keep_clean(files, findings, left)
         told = self._told(judge, findings, left)
         if lines := [line for path, moment in removed if (line := self._removed_line(judge, path, moment))]:
             told.append(_paragraph(REMOVED_HEAD, lines))
@@ -1113,8 +1114,10 @@ class _Look:
         """The files to judge: those git does not already hold at a remote, that were not only another
         session's call's to write, and, inside a folder of an area the session may not read, only those under a place the
         guard named there. Named files first, the newest first."""
+        # what an earlier look of this run judged and found nothing in is not judged again
+        clean = judge.clean_before(self.found)
         # what git named is neither ignored nor held clean at a remote
-        judge.read_git([path for path, found in self.found.items() if not found.of_git])
+        judge.read_git([path for path, found in self.found.items() if not found.of_git and path not in clean])
         records = call_records.load(self.session, since=self.since)
         during_other = {}
         kept = []
@@ -1124,6 +1127,8 @@ class _Look:
         # what the guard itself keeps is no session's writing
         kept_by_guard = [resolved(guard_places.marks_folder()), resolved(guard_places.word_tables_folder())]
         for path, found in self.found.items():
+            if path in clean:
+                continue
             own, ran = self.calls.in_own(found.moment), self.calls.ran(found.moment)
             # asked before a file is put off: a file kept from an earlier look has passed these, by that look
             if not (own or ran or found.carried) and self._only_in_temporary(path, found.rest):
@@ -1470,6 +1475,15 @@ class _Judge:
         self.untold: set[Path] = set()
         # files a look with its time to itself did not finish
         self.too_large: set[Path] = set()
+        # files a check did not go through: none counts as judged
+        self.unfinished: set[Path] = set()
+        # for the looks after this one (`keep_clean`): when the checks of a file began, its stamps and what every check
+        # goes by (`_goes_by`) then, how old the held answers they took were, the word lists it was held to, and the
+        # version of each list asked
+        self._begun: dict[Path, tuple[float, tuple, tuple]] = {}
+        self._served: dict[Path, float] = {}
+        self._lists: dict[Path, list[tuple[str | None, Path | None, str | None]]] = {}
+        self._versions: dict[tuple[str | None, Path | None], str | None] = {}
         self._ignored: set[Path] = set()
         self._remote: set[Path] = set()
         self._boundaries: dict[Path, Path] = {}
@@ -1519,6 +1533,54 @@ class _Judge:
                     dirty = {top / field[3:] for field in status.split("\0") if field}
                     self._remote |= set(batch) - dirty - self._ignored
 
+    def clean_before(self, files: Iterable[Path]) -> set[Path]:
+        """Those of the files a look of this run judged and found nothing in, where the file and all that judgement
+        went by stand as they did. Not among those: a repository made around the file or turned public since, a changed
+        .gitignore, and a source document added or changed since."""
+        if (shared := self._shared()) is None:
+            return set()
+        clean = set()
+        for path in files:
+            if (stamps := stamps_of(path)) is None or (went_by := shared.take_clean(path, stamps)) is None:
+                continue
+            common, lists = went_by
+            if common == self._goes_by and all(version == self._version_of(table, folder)
+                                               for table, folder, version in lists):
+                clean.add(path)
+        return clean
+
+    def keep_clean(self, files: list[Path], found: dict, left: set[Path]) -> None:
+        """Keep, for the looks after this one, those of the judged files that every check went through and found
+        nothing in. None where a check could not run, and none whose writer cannot be told."""
+        if (shared := self._shared()) is None or self.unchecked:
+            return
+        for path in set(files) - found.keys() - left - self.unread - self.unfinished - self.too_large - self.ambiguous:
+            lists = self._lists.get(path, [])
+            if path in self._begun and all(version is not None for *_, version in lists):
+                begun, stamps, common = self._begun[path]
+                # as old as the oldest answer it rests on; 0, which keeps nothing, where one covers only its start
+                shared.give_clean(path, min(begun, self._served.get(path, begun)), stamps, (common, tuple(lists)))
+
+    @functools.cached_property
+    def _goes_by(self) -> tuple:
+        """What the checks of every file go by besides the file and its word lists: the session, what it read inside,
+        the areas, each setting of the guard and each word list as they stand (a list made since is in no file's
+        lists), and the version of the key scan."""
+        import looked_files   # loaded where it is used: most calls find no changed file
+        held = [guard_places.words_folder(), *map(guard_places.setting, guard_places.SETTINGS)]
+        settings = [(str(path), stamps_of(path)) for one in held
+                    for path in (one, *(sorted(one.rglob("*")) if one.is_dir() else ()))]
+        return (self.session, tuple(sorted(self.marks)), tuple((name, str(root)) for name, root in self.areas),
+                tuple(settings), looked_files.LookedFiles.of_key_values().version)
+
+    def _version_of(self, table: str | None, folder: Path | None) -> str | None:
+        """The version of the word scan with this list, or None where which list it takes is not known."""
+        if (table, folder) not in self._versions:
+            import looked_files   # loaded where it is used: most calls find no changed file
+            looked = looked_files.LookedFiles.of_words(table, folder)
+            self._versions[table, folder] = looked.version if looked.told else None
+        return self._versions[table, folder]
+
     def ignores(self, path: Path) -> bool:
         return path in self._ignored
 
@@ -1563,6 +1625,11 @@ class _Judge:
         secrets: list[Path] = []
         # files of a repository in no area, asked where it publishes only once a word is found in them
         unplaced: dict[Path, Path] = {}
+        if reused is not None:
+            # taken before the checks: what changes while they run is then not what is held
+            begun, common = time.time(), self._goes_by
+            self._begun.update((path, (begun, stamps, common)) for path in files
+                               if (stamps := stamps_of(path)) is not None)
         for path in files:
             top = _repository(path.parent)
             own_folder = guard_places.in_own_folder(path) or holds(self.settings, path)
@@ -1574,6 +1641,7 @@ class _Judge:
             if self.marks and (owners or outward) and not self._may_stay(path, top):
                 found.setdefault(path, {})["place"] = []
             if area_after.weight(path) == area_after.UNREADABLE:
+                self.unfinished.add(path)
                 continue
             parts = path.parts[:-1]
             if not (path in self._ignored or "secrets" in parts or path.name == ".env"
@@ -1623,12 +1691,17 @@ class _Judge:
         import subprocess
         left: set[Path] = set()
         if not area_after.ANON_SCAN.is_file():
+            self.unfinished.update(*groups.values())
             return left
         import looked_files   # loaded where it is used: most calls find no changed file
         for (table, folder), files in groups.items():
             looked = looked_files.LookedFiles.of_words(table, folder)
             if shared := self._shared():
                 looked.share(shared)
+                # the list these files are held to, for `keep_clean`
+                version = self._versions.setdefault((table, folder), looked.version if looked.told else None)
+                for path in files:
+                    self._lists.setdefault(path, []).append((table, folder, version))
             unknown = []
             for path in files:
                 if (kept := looked.load(path)) is None:
@@ -1659,6 +1732,7 @@ class _Judge:
                 # kept only where the answer is of the file's own lines: what was said of a file inside is not kept
                 looked.save({path: list(filter(None, at)) if flags else None for path, (flags, at) in said.items()
                              if flags in ("", "h")})
+                self.unfinished.update(path for path in batch if path not in said or said[path][0] not in ("", "h"))
                 nothing = r.returncode == 2 and area_after.NOTHING_SCANNED in r.stderr
                 if not said and not nothing:
                     self.unchecked.setdefault("the words of files changed here", set()).update(batch)
@@ -1668,6 +1742,7 @@ class _Judge:
         import subprocess
         left: set[Path] = set()
         if not files or not SECRET_SCAN.is_file():
+            self.unfinished.update(files)
             return left
         import looked_files   # loaded where it is used: most calls find no changed file
         looked = looked_files.LookedFiles.of_key_values()
@@ -1681,6 +1756,7 @@ class _Judge:
                 found.setdefault(path, {}).setdefault("secret", []).extend(kept.lines)
         # those go last in the run, so that no other file is read on from them, and what is found in them is not kept
         opening = {path for path in unknown if looked_files.opens_private_key(path)}
+        self.unfinished.update(opening)
         # no batch of no file: with no file named, the scan reads its standard input
         for batch in filter(None, area_after.batches(sorted(unknown, key=opening.__contains__), set())):
             remaining = deadline - time.monotonic()
@@ -1699,6 +1775,7 @@ class _Judge:
                     found.setdefault(path, {}).setdefault("secret", []).extend(at)
             # a run with a key in it keeps no file of it as clean
             clean = not any(flags for flags, _ in said.values())
+            self.unfinished.update(path for path in batch if not clean or path not in said)
             looked.save({path: at if flags else None for path, (flags, at) in said.items()
                          if path not in opening and (flags or clean)})
         return left
@@ -1719,7 +1796,7 @@ class _Judge:
 
     def _shared(self) -> SharedChecks | None:
         """The answers held for the sheets of one session, where this look is one of them."""
-        return None if reused is None else SharedChecks(reused, added, self.ended)
+        return None if reused is None else SharedChecks(reused, added, self.ended, self._served)
 
     def _copies(self, groups: dict, found: dict, deadline: float) -> set[Path]:
         left: set[Path] = set()
@@ -1739,7 +1816,9 @@ class _Judge:
                 if time.monotonic() >= deadline:
                     left.add(path)
                     continue
-                text, _ = outgoing.file_text(path, SEND_SCAN)
+                text, unread = outgoing.file_text(path, SEND_SCAN)
+                if unread:
+                    self.unfinished.add(path)
                 if text and text.strip():
                     members.append((f"#{len(held)}", text.splitlines(), None))
                     held.append(path)
@@ -1751,6 +1830,8 @@ class _Judge:
                 continue
             send.DOCUMENT_SCAN_SECONDS = max(1, round(remaining))
             status, why = send.judge_handed(target, taken, members, not_own)
+            if status:
+                self.unfinished.update(held)
             # a run that hits says nothing of the files beside the hit ones, so only a clean one is held
             if status == 0 and shared:
                 for path in held:
