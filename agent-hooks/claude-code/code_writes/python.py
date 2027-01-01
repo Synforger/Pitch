@@ -86,9 +86,9 @@ from code_writes.python_tree import (  # noqa: F401
     MOST_PARENTS, OTHER_MODULES, PLAIN_DUNDERS, PLAIN_IMPORTS, PLAIN_RUN_KEYWORDS, SIGHT_IMPORTS, SYS_DATA, UNFILED,
     _PathWord, _aliases, _binding_counts, _body_nodes, _canonical, _chooses, _constant_of, _data_attribute, _given_in,
     _given_once, _held_alone, _held_by_module, _import_names, _is_an_interpreter, _is_name, _is_new, _joins_text,
-    _lines_of, _local_module, _matched_all_of, _may_give_itself, _outside_standard_library, _part_of_module_value,
-    _path_source, _plain_commands, _plain_targets, _plain_text, _pure, _reaches_in, _rebound_names, _self_name,
-    _slice_of, _spelled_list, _string_annotations, _tells_apart, _with_handed, _written_out)
+    _lines_of, _local_module, _matched_all_of, _may_give_itself, _member_names, _outside_standard_library,
+    _part_of_module_value, _path_source, _plain_commands, _plain_targets, _plain_text, _pure, _reaches_in,
+    _rebound_names, _self_name, _slice_of, _spelled_list, _string_annotations, _tells_apart, _with_handed, _written_out)
 from code_writes.python_values import _Values  # noqa: F401
 
 
@@ -453,6 +453,8 @@ class _Reader(_Values, _ReadCalls, _Targets, _Commands):
         self._own_values: dict[tuple[int, str], list[ast.AST]] = {}          # (function, name) -> values given there
         self._functions: dict[str, ast.FunctionDef | ast.AsyncFunctionDef] = {}
         self._classes: dict[str, ast.ClassDef] = {}
+        self._writing_members: frozenset[str] = frozenset()     # settled by _reading_classes
+        self._judging_classes = False
         self._class_gives: dict[str, list[ast.AST]] | None = None      # _given_by_a_class, once asked
         self._used_up_names: set[str] = set()    # loop names every read of which goes no further (_used_up)
         self._counts: dict[str, int] = {}        # name -> how many bindings it has (_binding_counts)

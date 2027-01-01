@@ -1211,3 +1211,20 @@ sorted(['../../.claude/projects/-w/abc.jsonl'], key=lambda p: os.remove(p))"
         $'pass\ndef size(p):\n    text = p.read_text()\n    return len(text)\nfound = []\nfound.append(Path("M/s1.json"))\nfound[0] = print\nprint(list(map(size, found)))' \
         $'pass\ndef size(p):\n    text = p.read_text()\n    return len(text)\nfound = []\nother = found\nfound.append(Path("M/s1.json"))\nprint(list(map(size, found)))'
 }
+
+# A method's name says nothing of a method a class of the code defines under it: its body may do anything.
+@test "python reader: a method a class of the code defines by a reading name is judged by its body, not by the name" {
+    local name
+    for name in get find read stat findtext iterfind; do
+        each_call denied \
+            "import os"$'\n'"class A:"$'\n'"    def ${name}(self, p): os.remove(p)"$'\n'"A().${name}(\"M/s1.json\")"
+    done
+    each_call denied \
+        $'import os\nclass A:\n    def get(self, p): os.remove(p)\nlist(map(A().get, ["M/s1.json"]))' \
+        $'import os\nclass A:\n    get = staticmethod(os.remove)\nA.get("M/s1.json")' \
+        $'import os\nclass A:\n    def get(self, p): os.remove(p)\nclass B:\n    def read(self, p): return A().get(p)\nB().read("M/s1.json")'
+    each_call passed \
+        $'pass\nclass A:\n    def __init__(self): self.rows = {}\n    def get(self, k): return self.rows.get(k)\nd = {}\nprint(d.get("M/s1.json"))' \
+        $'pass\nclass A:\n    def get(self, p): return len(p)\nprint(A().get("M/s1.json"))' \
+        $'d = {}\nprint(d.get("M/s1.json"))'
+}

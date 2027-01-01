@@ -14,6 +14,7 @@ import types
 import typing
 import warnings
 
+from calls import run_values
 from collections.abc import Iterator
 from escaped_dollars import as_split
 from code_writes.python_tables import (
@@ -120,6 +121,11 @@ def _plain_text(node: ast.AST) -> bool:
         return isinstance(node.value, str)
     return isinstance(node, ast.JoinedStr) \
         and not any(isinstance(inner, (ast.Call, ast.NamedExpr)) for inner in ast.walk(node))
+
+def _member_names(cls: ast.ClassDef) -> Iterator[str]:
+    """The names `cls` gives a method, or a value in its body."""
+    yield from (node.name for node in ast.walk(cls) if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)))
+    yield from (name for name, _ in run_values.class_gives(cls))
 
 def _pure(name: str) -> bool:
     """Whether the dotted name is a function or a method of a known value that writes no file."""

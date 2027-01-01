@@ -13,7 +13,8 @@ from code_writes.python_tables import (
     WRAPPING_DECORATORS, _NAME_REACHERS, _PLAIN_METHOD_DECORATORS, _VALUE_BUILTINS, _local_writes, _opens,
     _receiver_writes)
 from code_writes.python_tree import (
-    _data_attribute, _given_in, _is_new, _joins_text, _part_of_module_value, _plain_targets, _pure, _self_name)
+    _data_attribute, _given_in, _is_new, _joins_text, _member_names, _part_of_module_value, _plain_targets, _pure,
+    _self_name)
 
 
 class _ReadCalls:
@@ -24,8 +25,7 @@ class _ReadCalls:
         name = self._dotted(call.func)
         if name is None and isinstance(call.func, ast.Attribute):
             method = call.func.attr
-            return (method in _receiver_writes() or method == "open" or method in PURE_METHODS
-                    or method in GROWS or method.startswith("is_"))
+            return method in _receiver_writes() or method == "open" or self._pure_method(method)
         return self._defined_call(call) or (name is not None and (
             name in _opens() or name in _local_writes() or name in self._functions or _pure(name)))
 
@@ -59,8 +59,7 @@ class _ReadCalls:
                 name = self._dotted(node)
                 if name is None:
                     if node.attr in _receiver_writes() or node.attr == "open" or self._transfers_path(node) or not (
-                            node.attr in PURE_METHODS or node.attr in GROWS or node.attr.startswith("is_")
-                            or node.attr in data or _data_attribute(node.attr) or self._is_entry_field(node)
+                            self._pure_method(node.attr) or node.attr in data or _data_attribute(node.attr) or self._is_entry_field(node)
                             or self._used_up(node)):
                         return node
                     continue
@@ -209,7 +208,29 @@ class _ReadCalls:
         """The classes the code defines, once and with no parent, whose making and methods write nothing: every call in
         a method is one that only reads, a method keeps what it is handed nowhere but in its own value
         (_keeps_to_itself), the body holds nothing but methods and written-out values, and no function or lambda of
-        the code that writes is handed on, which a method could be given to call."""
+        the code that writes is handed on, which a method could be given to call. A method may call one of the same
+        name as another class's, so they are judged again until no name of a class that does more is added."""
+        self._judging_classes = True
+        while True:
+            reading = self._classes_that_read()
+            writing = frozenset(name for cls in walked_of(self._tree, ast.ClassDef) if cls.name not in reading
+                                for name in _member_names(cls))
+            if writing <= self._writing_members:
+                self._judging_classes = False
+                return reading
+            self._writing_members |= writing
+
+    def _pure_method(self, method: str) -> bool:
+        """Whether a method writes no file by its name: one of PURE_METHODS or GROWS, or `is_…`, unless a class of the
+        code that does more than read gives a member that name, and then the name says nothing of what runs."""
+        if not (method in PURE_METHODS or method in GROWS or method.startswith("is_")):
+            return False
+        if self._classes and not self._judging_classes:
+            self._reading_classes   # noqa: B018 -- settles _writing_members
+        return method not in self._writing_members
+
+    def _classes_that_read(self) -> frozenset[str]:
+        """_reading_classes, by what _writing_members holds so far."""
         if not self._classes or self._hands_on_a_writer():
             return frozenset()
         return frozenset(name for name, cls in self._classes.items()
@@ -438,7 +459,7 @@ class _ReadCalls:
                 return False
             if (call.args or call.keywords) and self._transfers_path(call.func):
                 return False
-            return method in PURE_METHODS or method in GROWS or method.startswith("is_")
+            return self._pure_method(method)
         if name in _opens():
             return not table_calls.opens_to_write(name, call)
         return name not in self._functions and _pure(name)
