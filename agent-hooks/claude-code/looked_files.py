@@ -93,12 +93,12 @@ class LookedFiles:
         inputs = [SCANNERS / "secrets/secret-scan.py", *_secret_code(), guard_places.setting("secret-allow.txt"),
                   HERE / "outgoing.py", *READERS]
         # a pattern of secret-allow.txt may start at the home folder
-        return cls("secret", inputs, [_program("gitleaks"), os.path.expanduser("~")])
+        return cls("secret", inputs, [program_mark("gitleaks"), os.path.expanduser("~")])
 
     @classmethod
     def of_key_blocks(cls, program: str, folder: Path) -> LookedFiles:
         """Which blocks the gitleaks at `program` found nothing in, before `secret-allow.txt` is asked."""
-        return cls("secret-block", [*_secret_code(), HERE / "looked_files.py"], [_program(program)], folder)
+        return cls("secret-block", [*_secret_code(), HERE / "looked_files.py"], [program_mark(program)], folder)
 
     @classmethod
     def of_words(cls, table: str | None, directory: Path | None, folder: Path | None = None) -> LookedFiles:
@@ -106,7 +106,7 @@ class LookedFiles:
         list it picks in `directory`."""
         words = SCANNERS / "words"
         listed = Path(table) if table is not None else list_of(directory)
-        also = [_program("perl"), *(os.environ.get(name, "") for name in SCAN_VARIABLES)]
+        also = [program_mark("perl"), *(os.environ.get(name, "") for name in SCAN_VARIABLES)]
         inputs = [words / "anon-scan.sh", words / "anon-pattern.sh", words / "_internal/scan_files.pl",
                   *([listed] if listed is not None else []), *READERS]
         return cls("names", inputs, also, folder, told=listed is not None)   # None: which list is not known
@@ -325,7 +325,7 @@ def opens_private_key(path: Path) -> bool:
     return False
 
 
-def _program(name: str) -> str:
+def program_mark(name: str) -> str:
     """Which file a program's name runs now, as one line that changes when it is replaced."""
     import shutil
     if not (found := shutil.which(name)):
