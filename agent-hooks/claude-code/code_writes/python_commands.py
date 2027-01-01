@@ -4,14 +4,16 @@ from __future__ import annotations
 
 import ast
 import functools
+import os
 import posixpath
 import shlex
 
 from collections.abc import Iterator
 from syntax_trees import walked_of
 from code_writes.python_tables import (
-    ASKS_OF_ANY_ENVIRONMENT, ASKS_THE_HOOK, DYNAMIC, ENTRY_HOOK, GIT_SKIP, GIVES_A_MODULE, PATH_CLASSES, PATH_MAKERS,
-    PYTHON_PROGRAM, REPLACED_MODULES, RUNS_COMMAND, RUNS_COMMAND_TOO, RUN_MODULES, SHELL_CODE_OPTION, SHELL_PROGRAMS,
+    ASKS_OF_ANY_ENVIRONMENT, ASKS_THE_HOOK, DYNAMIC, ENTRY_HOOK, GIT_SKIP, GIVES_A_MODULE, JOINED_PIECES, PATH_CLASSES,
+    PATH_MAKERS, PYTHON_PROGRAM, REPLACED_MODULES, RUNS_COMMAND, RUNS_COMMAND_TOO, RUN_MODULES, SHELL_CODE_OPTION,
+    SHELL_PROGRAMS,
     _COPYING_CALLS, _FILE_READS, _FILE_WRITES, _OPENERS, _PATH_READS, _PATH_WRITES, _receiver_writes, _words_only)
 from code_writes.python_tree import (
     ENVIRONS, ENVIRON_READS, ENVIRON_SETTERS, LIST_RUNNERS, PLAIN_DUNDERS, PLAIN_RUN_KEYWORDS, SIGHT_IMPORTS, SYS_DATA,
@@ -383,6 +385,58 @@ class _Commands:
         env = next((k.value for k in call.keywords if k.arg == "env"), None)
         pairs = zip(env.keys, env.values) if isinstance(env, ast.Dict) else ()
         return [shlex.quote(f"{self._word(key)}={self._word(value)}") for key, value in pairs if key is not None]
+
+    @functools.cached_property
+    def _given_pythonpath(self) -> list[str]:
+        """`PYTHONPATH=…` for every value the code spells for it: under that key of a mapping, by a subscript or a
+        keyword of that name, or by `os.putenv` or `setdefault`, also what is added to it (`+=`). Which child is handed
+        which is not followed, so every line the code runs is read with all of them."""
+        values: list[ast.AST] = []
+        for node in self._nodes:
+            if isinstance(node, ast.Dict):
+                values += [value for key, value in zip(node.keys, node.values)
+                           if key is not None and self._word(key) == "PYTHONPATH"]
+            elif isinstance(node, (ast.Assign, ast.AugAssign)):
+                values += [node.value for target in getattr(node, "targets", None) or [node.target]
+                           if isinstance(target, ast.Subscript) and self._word(target.slice) == "PYTHONPATH"]
+            elif isinstance(node, ast.Call):
+                values += [keyword.value for keyword in node.keywords if keyword.arg == "PYTHONPATH"]
+                sets = self._dotted(node.func) == "os.putenv" \
+                    or isinstance(node.func, ast.Attribute) and node.func.attr == "setdefault"
+                if sets and len(node.args) == 2 and self._word(node.args[0]) == "PYTHONPATH":
+                    values.append(node.args[1])
+        words = dict.fromkeys(map(self._path_list, values))
+        return [shlex.quote(f"PYTHONPATH={word}") for word in words if word != "_"]
+
+    def _path_list(self, node: ast.AST) -> str:
+        """A list of folders as far as the code spells it: the parts that `+`, an f-string or `.join` of a written list
+        (also through `filter`) put together, each one the code does not spell as `_`, so that the folders beside it are
+        still read."""
+        parts, found = [node], []
+        while parts and len(parts) + len(found) <= JOINED_PIECES:
+            part = self._value(parts.pop())
+            if isinstance(part, ast.BinOp) and isinstance(part.op, ast.Add):
+                parts += [part.right, part.left]
+            elif isinstance(part, ast.JoinedStr):
+                parts += reversed(part.values)
+            elif isinstance(part, ast.FormattedValue):
+                parts.append(part.value)
+            elif (joined := self._joined_list(part)) is not None:
+                parts += [piece for each in reversed(joined[1]) for piece in (each, joined[0])][:-1]
+            else:
+                spelled = os.pathsep if self._dotted(part) == "os.pathsep" else self._spelled_folder(part, whole=True)
+                found.append("_" if spelled is None else spelled)
+        return "".join(found)
+
+    def _joined_list(self, node: ast.AST) -> tuple[ast.expr, list[ast.expr]] | None:
+        """The separator and the elements of `<separator>.join(<a list the code writes out>)`, else None."""
+        if not (isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute) and node.func.attr == "join"
+                and len(node.args) == 1):
+            return None
+        listed = self._value(node.args[0])
+        if isinstance(listed, ast.Call) and self._dotted(listed.func) == "filter" and len(listed.args) == 2:
+            listed = self._value(listed.args[1])
+        return (node.func.value, listed.elts) if isinstance(listed, (ast.List, ast.Tuple)) else None
 
     def _lines_run(self, name: str, call: ast.Call) -> list[str]:
         """The command lines a call that runs a command (RUNS_COMMAND) runs."""

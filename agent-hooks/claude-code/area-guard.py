@@ -4442,7 +4442,8 @@ def _names_read(command: str, cwd: str, depth: int, *, deployed_code: bool, dist
             if depth < NESTED:
                 made = matched_calls([filled(words[0]), *args], words, [here])
                 for call in (each for one_made in made for each in links.calls(tuple(one_made), here)):
-                    reading = calls.read(Call(tuple(call), here, tuple(filled(f) for f in fed)))
+                    reading = calls.read(Call(tuple(call), here, tuple(filled(f) for f in fed),
+                                              calls.python_imports.pythonpath_of(ahead, here)))
                     for source in (*reading.sources, *reading.imported, *reading.startup):
                         if source.written_by_command and source.file:
                             written.extend((name, here) for name in filtered_names(
@@ -7169,7 +7170,7 @@ def python_imports_of(command: str, cwd: str, depth: int = 0) -> tuple[calls.pyt
                 found += python_imports_of(code, here, depth + 1)
         looked_up = only_looked_up(leading)
         for here in places if words else ():
-            reading = calls.read(Call(tuple(words), here, fed))
+            reading = calls.read(Call(tuple(words), here, fed, calls.python_imports.pythonpath_of(leading, here)))
             if reading.imports != calls.python_imports.NOTHING and not looked_up:
                 found.append(reading.imports)
             for code in shells_of(reading, words, (*reading.sources, *reading.startup)) if depth < NESTED else []:
