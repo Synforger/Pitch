@@ -167,6 +167,8 @@ GIT_LIMIT_S = 2.0
 # A word of a command line or of the code in it, and a quoted path from the root or the home folder, spaces and all.
 SPELLED_WORD = re.compile(r"""[^\s'"`;|&()<>=,{}\[\]]+""")
 SPELLED_QUOTED = re.compile(r""""((?:~|\$HOME|\$\{HOME\})?/[^"\n]*)"|'(~?/[^'\n]*)'""")
+#: A short option a path is glued to (`-o/dir`, `-op/dir`, `-oout/dir`): the path is what follows it.
+GLUED_OPTION = re.compile(r"^-(?:[A-Za-z]{1,2}(?=[~/.])|[A-Za-z])")
 #: Where the part of a word that the line does not spell begins: a variable, a pattern.
 UNSPELLED_PART = re.compile(r"[$*?\[]")
 
@@ -494,7 +496,7 @@ def _spelled_folders(cwd: str | None, command: str) -> Iterator[tuple[Path, bool
     words = [found[1] or found[2] for found in SPELLED_QUOTED.finditer(command)]
     words += [word for word in SPELLED_WORD.findall(command) if "/" in word]
     for word in dict.fromkeys(words):
-        word = os.path.expanduser(word.replace("${HOME}", "~").replace("$HOME", "~"))
+        word = os.path.expanduser(GLUED_OPTION.sub("", word.replace("${HOME}", "~").replace("$HOME", "~")))
         if unspelled := UNSPELLED_PART.search(word):
             word = os.path.dirname(word[:unspelled.start()] + "_")      # the folder spelled ahead of it
         if not word or not (os.path.isabs(word) or cwd):
