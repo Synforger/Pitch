@@ -1,3 +1,4 @@
+tests/_common/defined-once.bats 6.0
 tests/_common/places.bats 6.7
 tests/_common/relayed-text.bats 0.7
 tests/_common/shell_commands.bats 10.3
