@@ -6,7 +6,8 @@ of `PYTHONPATH`, and those the code adds to `sys.path` as literals. A startup va
 makes it run files of the folder it names before any code. Each such file is code the call runs, as its own file is.
 
 `of` tells three things apart: the files to read, the paths whose writing by the same command would change what runs,
-and why something that runs cannot be read at all.
+and why something that runs cannot be read at all. One file that cannot be read runs all the same: a package's file
+too large to read, as its installer left it (installed.py); what the command may not write while it does is told too.
 """
 
 from __future__ import annotations
@@ -21,7 +22,7 @@ from pathlib import Path
 from typing import NamedTuple
 
 import text_reads
-from calls import texts
+from calls import installed, texts
 from calls.languages import language_of
 from calls.reading_budget import MAX_KEPT_FILES, ReadingBudget, Verdict
 from calls.shell_assignments import steps
@@ -55,6 +56,7 @@ class Imported(NamedTuple):
     files: tuple[tuple[Path, str], ...]     # (file, its code)
     candidates: tuple[Path, ...]            # what, written by the same command, would change what runs
     unreadable: tuple[str, ...]             # why something it runs cannot be read
+    sealed: tuple[Path, ...] = ()           # the `site-packages` folders a file runs unread from
 
 
 #: What a call that starts no Python runs beside its code.
@@ -68,6 +70,15 @@ def _as_spelled(text: str, line: str) -> str:
 #: A value with the variables written out whose value the command line leaves in no doubt, as
 #: (the value, the line). The guard hands in its own reading of them (area-guard.py, `with_values_held`).
 with_values_held = _as_spelled
+
+
+def _all_kept(path: Path, text: str) -> str | None:
+    return "nothing tells what is kept"
+
+
+#: Why a file as installed (installed.py), of this path and text, is still not run unread, or None. The guard hands
+#: in what it keeps (area-guard.py, `kept_from_unread`).
+kept_from_unread = _all_kept
 
 
 class Invocation(NamedTuple):
@@ -258,7 +269,8 @@ def of(words: tuple[str, ...], here: str, script: Path | None, codes: tuple[str,
             elif folder is not None and dots <= len(folder.parents):
                 reading.follow(name, [folder if dots == 1 else folder.parents[dots - 2]])
     reading.finish()
-    return Imported(tuple(reading.files.items()), tuple(reading.candidates), tuple(dict.fromkeys(reading.unreadable)))
+    return Imported(tuple(reading.files.items()), tuple(reading.candidates), tuple(dict.fromkeys(reading.unreadable)),
+                    tuple(reading.sealed))
 
 
 class _Startup(NamedTuple):
@@ -280,6 +292,8 @@ class _Reading:
         self.budget = ReadingBudget()
         self.left_unread: set[Path] = set()
         self.followed: set[tuple[str, Path]] = set()
+        self.passed: set[Path] = set()
+        self.sealed: dict[Path, None] = {}
 
     def follow(self, name: str, folders: Sequence[Path]) -> None:
         """Take the files importing `name` from any of `folders` runs."""
@@ -301,7 +315,7 @@ class _Reading:
         time, the file is left to the next call."""
         text = texts.disk_text(path)
         if text is None:
-            self.unreadable.append(f"{path} is not text of at most {texts.MAX_BYTES} bytes")
+            self._take_unread(path)
             return
         if path in self.left_unread:
             return
@@ -312,6 +326,23 @@ class _Reading:
         if not is_kept:
             text_reads.fill(text)
         self.files[path] = text
+        self.queue.append((text, path.parent))
+
+    def _take_unread(self, path: Path) -> None:
+        """A file the guard cannot read: a package's file too large to read, as its installer left it, runs unread, and
+        its imports are still followed; any other refuses the call."""
+        if path in self.passed:
+            return
+        real = Path(os.path.realpath(path))
+        found = installed.as_installed(real)
+        why = None if found is None else kept_from_unread(real, found[1])
+        if found is None or why is not None:
+            self.unreadable.append(f"{path} is not text of at most {texts.MAX_BYTES} bytes"
+                                   + (f", and {why}" if why else ""))
+            return
+        folder, text = found
+        self.passed.add(path)
+        self.sealed[folder] = None
         self.queue.append((text, path.parent))
 
     def finish(self) -> None:

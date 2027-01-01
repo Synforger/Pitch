@@ -166,6 +166,7 @@ import force_push  # noqa: E402
 import given_variables  # noqa: E402
 import glob_starts  # noqa: E402
 import guard_places  # noqa: E402
+import kept_names  # noqa: E402
 import hand_writes  # noqa: E402
 import ide_attachments  # noqa: E402
 import listed_names  # noqa: E402
@@ -2809,6 +2810,37 @@ def startup_value_held(value: str, command: str) -> str:
 
 
 calls.python_imports.with_values_held = startup_value_held
+
+
+def kept_from_unread(path: Path, text: str) -> str | None:
+    """`kept_from_unread` of python_imports: a file inside a boundary, one kept from every tab, and one that spells
+    what the guard keeps (its clone and settings, a boundary's folder, a closed file, the records, a switch of a
+    check) is read or refused. The refusal reaches a session that may not know a boundary, so a boundary's name and
+    folder are told by their kind and the line alone."""
+    areas = load_areas()
+    if area_of(path, areas) not in (None, EXEMPT):
+        return "it lies inside a boundary"
+    if kept(path, None) is not None:
+        return "it is kept from every tab"
+    try:
+        closed = closed_files.ClosedFiles.load(CLOSED)
+    except closed_files.ClosedFilesBroken:
+        return "the table of closed files cannot be read"
+    home = Path.home()
+    roots = [root for name, root in areas if name not in (NO_AREA, EXEMPT)]
+    # the boundaries first: a place told below may lie inside one, and would name it
+    if of_boundary := kept_names.spelled(text, roots, [root.name for root in roots], home):
+        return f"it spells the name or folder of a boundary (line {of_boundary[1]}), which the guard keeps"
+    clones = deployed_clones(str(home))
+    places = [*clones, CONFIG, real(CONFIG), *(closed.listed() if closed else ())]
+    names = [*(clone.name for clone in clones), Path(records.COPIES_UNDER_ROOT).name,
+             Path(guard_places.TAB_BINDINGS).stem]
+    found = kept_names.spelled(text, places, names, home)
+    what = found[0] if found else kept_names.switched(text)
+    return None if what is None else f"it spells {what}, which the guard keeps"
+
+
+calls.python_imports.kept_from_unread = kept_from_unread
 
 
 def folder_value_held(folder: str, line: str) -> str:
@@ -6927,15 +6959,23 @@ def arrives_on(candidate: Path, arrival: Arrival) -> bool:
     return any(spot == arrival.place or spot.match(str(arrival.place)) for spot in spots)
 
 
+def unread_and_written(place: object) -> str:
+    """The refusal of a command that writes where a file it runs unread was compared with what was installed."""
+    return (f"python would run a large installed file unread, and the same command writes under its site-packages "
+            f"({place}): write there in one command and run Python in the next, so the file is compared as it runs")
+
+
 def unread_python_refusal(command: str, cwd: str) -> str | None:
     """Why Python code a command runs would run what the guard has not read, or None: a file it imports, or its startup
     reads, is one the command writes itself, or one that cannot be read."""
     candidates: set[Path] = set()
+    sealed: set[Path] = set()
     for found in python_imports_of(command, cwd):
         if found.unreadable:
             why, _, remedy = found.unreadable[0].partition(": ")
             return f"python would run what cannot be read ({why})" + (f": {remedy}" if remedy else "")
         candidates.update(map(real, found.candidates))
+        sealed.update(map(real, found.sealed))
     # what Python code runs (`subprocess.run(["python3", "-m", "x"])`) looks for its files where a typed line does.
     # A word the code does not hold reads as `_` (commands_run), and names no file: two of them are not one file.
     for program, code, here in handed_code(command, cwd):
@@ -6944,11 +6984,14 @@ def unread_python_refusal(command: str, cwd: str) -> str | None:
                 for found in python_imports_of(line, here):
                     candidates.update(real(each) for each in found.candidates
                                       if all(part.partition(".")[0] != "_" for part in Path(each).parts))
-    if not candidates:
+                    sealed.update(map(real, found.sealed))
+    if not candidates and not sealed:
         return None
     written, _, orders = named_with_folders(command, cwd)
     certain: set[Path] | None = None
     for path in map(real, written):
+        if any(path == folder or folder in path.parents for folder in sealed):
+            return unread_and_written(path)
         if path in candidates:
             return (f"python would run a file the same command writes ({path}): write the file in one command "
                     f"and run it in the next, so what runs can be read")
@@ -6962,6 +7005,8 @@ def unread_python_refusal(command: str, cwd: str) -> str | None:
                 return (f"python would run a file the same command writes ({path}): write the file in one command "
                         f"and run it in the next, so what runs can be read")
     for arrival in (each for order in orders for each in order.arrivals):
+        if any(folder in Path(arrival.place).parents or arrives_on(folder, arrival) for folder in sealed):
+            return unread_and_written(arrival.place)
         if any(arrives_on(candidate, arrival) for candidate in candidates):
             return (f"python would run a file the same command may put in place ({arrival.place}): put the files in "
                     f"place in one command and run Python in the next, so what runs can be read")

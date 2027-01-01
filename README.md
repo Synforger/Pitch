@@ -2509,7 +2509,15 @@ step earlier, before each tool call, from the same `areas.txt`:
   where the same command writes such a file or puts files where one would be
   looked for (a recursive copy, a move, a glob, an unpacked archive), and where
   one cannot be read (a file that is not text, a file over 512 KiB, one that is compiled only, or more files
-  than any call can judge in time, about 1,370). A package too large to read in one call is read
+  than any call can judge in time, about 1,370). One file over 512 KiB runs unread: a text under a folder
+  named `site-packages` that a `*.dist-info/RECORD` there lists with the sha256 of what it holds now, outside
+  every area and not kept from every tab, and spelling none of what the guard keeps: its clone or settings, a
+  boundary's folder or its name (a name of English letters alone only as part of a path), a closed file, a
+  folder of Claude's records, `--no-verify`, `hooksPath`, `GIT_CONFIG_` or `SKIP=`. The refusal names which, and
+  for a boundary only its kind and the line. Its imports are followed as any file's, and the command is
+  refused where it writes under that folder. A RECORD is an ordinary file, which an install of one's own
+  package writes too, so such a package, or a file rewritten together with its row, passes, and what such a
+  file writes, sends or runs is not judged: a name it puts together as it runs is not found. A package too large to read in one call is read
   over a few: each call reads the files it can in its time and is refused until they are all read (it
   says how many of the files found so far were read, and to run the command again); what was read of
   a file's text is kept under the sha256 of the text, in a folder of the marks for each version of the
