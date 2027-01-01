@@ -222,16 +222,18 @@ def take_down(name: str, sheet: dict) -> bool:
         return True
 
 
-def put_back(name: str, sheet: dict, ended: str) -> None:
+def put_back(name: str, sheet: dict, ended: str, *, counts: bool = True) -> None:
     """A taken sheet whose look ran out of its time (CUT or STALLED). Where files it put off are carried for its
     session, it goes on with them, behind the sheets that wait, until TRIES looks in a row finish not one more; where
     another sheet of the session goes on already, that one has them and this one is done. With none carried it is
-    looked at TRIES times. The caller holds its lock. Raises OSError."""
+    looked at TRIES times. A look made in front of a call, which has a few seconds and not LOOK_LIMIT_S, does not
+    count (`counts` false): what it did not finish says nothing of the sheet. The caller holds its lock. Raises
+    OSError."""
     import area_marks
     import hand_after
     hand = sheet.get("hand")
     if hand is None or not area_marks.unlooked(sheet["session"], hand_after.CARRIED):
-        sheet["cuts"] = sheet.get("cuts", 0) + 1
+        sheet["cuts"] = sheet.get("cuts", 0) + counts
         if sheet["cuts"] < after_queue.TRIES:
             after_queue.put_again(name, sheet)
             return
@@ -242,8 +244,11 @@ def put_back(name: str, sheet: dict, ended: str) -> None:
                 after_queue.leave_more(sheet["session"])
                 after_queue.done(name)
                 return
-            sheet["stalls"] = sheet.get("stalls", 0) + 1 if ended == STALLED else 0
-            if sheet["stalls"] < after_queue.TRIES:
+            if ended != STALLED:
+                sheet["stalls"] = 0
+            elif counts:
+                sheet["stalls"] = sheet.get("stalls", 0) + 1
+            if sheet.get("stalls", 0) < after_queue.TRIES:
                 hand["goes_on"], sheet["again"] = True, time.time_ns()
                 after_queue.put_again(name, sheet)
                 return

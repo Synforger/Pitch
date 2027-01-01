@@ -372,7 +372,7 @@ def _finish(wanted: dict[str, dict], first: float, end: float) -> bool:
                     after_queue.put_again(name, sheet)
                     after_queue.ensure_worker(wanted[name]["env"])
                 else:
-                    after_worker.put_back(name, sheet, ended)
+                    after_worker.put_back(name, sheet, ended, counts=False)
                     after_queue.ensure_worker(wanted[name]["env"])
             made = done and made
         finally:

@@ -379,6 +379,44 @@ PY
     [ "${status}" -eq 0 ] && [ "${output}" = held ] || { echo "${output}"; false; }
 }
 
+# A look made in front of a call has a few seconds, not the time of a worker's: on a busy machine it may finish no file.
+@test "cut-looks: a look cut in front of a call does not count toward giving a sheet up, and a worker's does" {
+    printf 'note\n' > "${OUT}/first.txt"
+    hold s1
+    carried "${OUT}/first.txt"
+    run python3 - "${GUARD_ROOT}/agent-hooks/claude-code" <<'PY'
+import os
+import sys
+import time
+
+sys.path.insert(0, sys.argv[1])
+import after_queue
+import after_settle
+import after_worker
+
+after_queue.ensure_worker = lambda variables: None      # no worker takes the sheet meanwhile
+told = []
+after_worker.tell = lambda sheet, what: told.append(what)
+(name, _), = after_queue.waiting_sheets()
+for ended in (after_worker.STALLED, after_worker.CUT):
+    after_worker.look_apart = lambda sheet, ended=ended, **limits: ended
+    for _ in range(after_queue.TRIES + 1):
+        now = time.monotonic()
+        assert not after_settle._finish(dict(after_queue.waiting_sheets()), now, now + 5)
+        assert after_queue.is_waiting(name) and not told, (ended, told)
+
+after_worker.look_apart = lambda sheet, **limits: after_worker.STALLED
+for left in range(after_queue.TRIES, 0, -1):
+    assert after_queue.is_waiting(name) and not told, (left, told)
+    held = after_queue.claim(name)
+    after_worker.finish(name, after_queue.read(after_queue.TAKEN / name), wide=True)
+    os.close(held)
+assert not after_queue.is_waiting(name) and len(told) == 1, told
+print("held")
+PY
+    [ "${status}" -eq 0 ] && [ "${output}" = held ] || { echo "${output}"; false; }
+}
+
 @test "cut-looks: files put off past what is kept are told as not all looked at, once" {
     export GUARD_UNLOOKED_KEPT=1 GUARD_TEST_LOOK_GROUPS=1
     three_groups
