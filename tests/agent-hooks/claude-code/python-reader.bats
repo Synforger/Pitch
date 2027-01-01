@@ -1268,3 +1268,12 @@ sorted(['../../.claude/projects/-w/abc.jsonl'], key=lambda p: os.remove(p))"
         $'pass\nclass A:\n    def get(self, p): return len(p)\nclass B:\n    get = A().get\nprint(sorted(["M/s1.json"], key=lambda p: B().get(p)))' \
         $'pass\nclass A:\n    get = A0().size\n    size = A0().get\nprint(sorted(["M/s1.json"], key=lambda p: A().get(p)))'
 }
+
+# A name put together from what the code does not spell may hold nothing but its dots, which name no file.
+@test "python reader: an import of a name that holds only dots is answered, also from the root folder" {
+    local name
+    for name in '".".join(sys.argv[1:])' '"."' '".."'; do
+        bash_call "cd / && python3 -c 'import importlib, sys; importlib.import_module(${name})'"
+        passed || { echo "${name}: ${output}"; return 1; }
+    done
+}

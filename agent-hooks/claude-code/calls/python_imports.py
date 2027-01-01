@@ -341,8 +341,10 @@ class _Reading:
                 self.candidates[path] = None
                 if path not in self.files and path.is_file():
                     self.take(path)
-            compiled = folder.joinpath(*name.split(".")).with_suffix(".pyc") if name else folder
-            if compiled.suffix == ".pyc" and compiled.is_file() and not compiled.with_suffix(".py").is_file():
+            if not (parts := [part for part in name.split(".") if part]):
+                continue    # a name of dots alone, put together from what the code does not spell, names no file
+            compiled = folder.joinpath(*parts).with_suffix(".pyc")
+            if compiled.is_file() and not compiled.with_suffix(".py").is_file():
                 self.unreadable.append(f"{compiled} is compiled code with no source")
 
     def take(self, path: Path) -> None:
