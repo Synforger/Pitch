@@ -173,3 +173,7 @@ subcommands = [
 ]
 options_with_value = ["-C", "-c"]
 default_folders = [".git/hooks", ".githooks", ".husky"]
+
+[[writes]]
+subcommand = "archive"
+output_options = ["-o"]                    # `git archive -o FILE`
