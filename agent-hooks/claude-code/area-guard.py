@@ -3901,6 +3901,7 @@ def _names_read(command: str, cwd: str, depth: int, *, deployed_code: bool, dist
     unread_names: list[tuple[str, str]] = []   # (the name as written, the folder it is read from) of Reached.may_take
     kept_places: list[list[Path]] = []  # kept_roots, read once and only when a value has a literal head
     weigh = functools.cache(lambda value: held_weight(value, kept_places))
+    held.weigh = weigh
     handed: set[tuple[str, str, str, bool]] = set()
 
     reads_tmpdir = only_reads_tmpdir(command)

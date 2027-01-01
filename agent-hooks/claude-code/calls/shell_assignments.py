@@ -495,6 +495,8 @@ class HeldValues:
         self._runs: dict[str, tuple[tuple[str | None, ...], list[list[str]]]] = {}
         # a loop's variable: (what it held, each word of the loop as the one command line `$name` runs), see lines_of
         self._lines: dict[str, tuple[tuple[str | None, ...], list[list[str]]]] = {}
+        self.refs: dict[str, str] = {}      # a name reference (`declare -n R=D`) and the name it stands for
+        self.weigh: Weigh | None = None     # a reader that weighs values says how (_let_go)
         self._frames: list[_Frame] = []
         self._functions: dict[str, tuple[dict[str, str], dict[str, tuple[str, ...]], set[str]]] = {}
         self._opens: dict[int, list[tuple[str, int]]] = {}   # where a frame opens: (function's name or "", its end)
@@ -646,6 +648,57 @@ class HeldValues:
         self.values[name] = values[0]
         if values[1:]:
             self.also[name] = tuple(values[1:])
+        self._through_refs(name)
+
+    # --- written in a way the readers do not follow ---------------------------------------------------------------
+    # `printf -v`, `mapfile`, `read` of a file, `+=` and a name reference give a name a value the readers above do
+    # not hold it as. What they read it as stays as it is; what it held before, and what the line spells it is given,
+    # stand beside (`also`), so that a use of the name is read for each of them too. Nothing is read in place of
+    # anything: a line refused without this is refused with it.
+
+    def _held(self, name: str) -> list[str]:
+        """Every value `name` may hold."""
+        return [*([self.values[name]] if name in self.values else []), *self.also.get(name, ())]
+
+    def _beside(self, name: str, given: Sequence[str]) -> None:
+        """`given` as what `name` may hold besides, ahead of what stands there."""
+        values = tuple(dict.fromkeys(value for value in (*given, *self.also.get(name, ()))
+                                     if value != self.values.get(name)))
+        if values:
+            self.also[name] = _let_go(values, self.weigh) if self.weigh else values[:opened_loops.MOST_WORDS]
+
+    def _through_refs(self, name: str) -> None:
+        """What `name` holds, beside what the other end of a name reference holds."""
+        if name in self.refs:
+            self._beside(self.refs[name], [value for value in self._held(name) if value != self.refs[name]])
+        for ref, target in self.refs.items():
+            if target == name:
+                self._beside(ref, self._held(name))
+
+    def _rewritten(self, at: int, name: str, given: Sequence[str], *, own: bool = False, maybe: bool = False) -> None:
+        """The command `at` writes `name` as above, `given` being what the line spells it is given, none where it
+        does not."""
+        target = self.refs.get(name, name)
+        before = self._held(target)
+        self.hold(at, name, [], own=own, maybe=maybe)
+        self._beside(target, [*given, *before])
+        self._through_refs(target)
+
+    def _printed_into(self, arguments: list[str]) -> list[str]:
+        """What `printf -v` gives its variable, where the format is `%s` alone with one word."""
+        at = 0
+        while at < len(arguments) and arguments[at].startswith("-") and len(arguments[at]) > 1:
+            at += 2 if arguments[at] == "-v" else 1
+        rest = arguments[at:]
+        return self.written_out(rest[1]) if len(rest) == 2 and rest[0] == "%s" else []
+
+    def _mapped(self, at: int, arguments: list[str]) -> list[str]:
+        """The first element `mapfile` takes from its input, where the line spells the input and no option moves
+        where the elements go or which lines are taken."""
+        _, values, _ = _options([Word(word) for word in arguments], MAPFILE_VALUED)
+        if any(option in "Osn" for option, _ in values):
+            return []
+        return self.input_of(at)[:1]
 
     def settle(self, name: str, others: Sequence[str] = (), *, untold: bool = False) -> None:
         """After a reader wrote `name`: keep `others` as what it may hold besides, and where the reader spelled no
@@ -654,6 +707,7 @@ class HeldValues:
         if untold:
             if beside := tuple(dict.fromkeys((*self.also.get(name, ()), *others))):
                 self.also[name] = beside
+            self._through_refs(name)
             return
         for other in others:
             self._may_also(name, other)
@@ -662,6 +716,7 @@ class HeldValues:
             self.values[name] = first
             if rest:
                 self.also[name] = tuple(rest)
+        self._through_refs(name)
 
     def other_fillings(self, text: str, fill: Callable[[str], str]) -> list[str]:
         """`fill(text)` for each other value a name `text` uses may hold."""
@@ -903,8 +958,15 @@ class HeldValues:
             self._read_builtin(at, bare[1:])
         elif head in ("unset", "printf", "mapfile", "readarray", "getopts", "let"):
             for step in _builtin_steps(head, [Word(word) for word in bare[1:]], 0):
-                if step.kind == "set":
-                    self.hold(at, step.word.partition("=")[0], [], maybe=False)
+                if step.kind != "set":
+                    continue
+                name = step.word.partition("=")[0]
+                if head == "printf":
+                    self._rewritten(at, name, self._printed_into(bare[1:]))
+                elif head in ("mapfile", "readarray"):
+                    self._rewritten(at, name, self._mapped(at, bare[1:]))
+                else:
+                    self.hold(at, name, [], maybe=False)
         else:
             self._assigned(at, bare)
 
@@ -920,8 +982,19 @@ class HeldValues:
             name, equals, value = word.partition("=")
             added = name.endswith("+")
             name = name.rstrip("+").partition("[")[0]
-            if equals:
-                self.hold(at, name, [] if added else self.written_out(value), own=own)
+            if equals and added:
+                spelled = self.written_out(value)
+                given = [old + each for old in self._held(self.refs.get(name, name)) for each in spelled]
+                self._rewritten(at, name, given, own=own, maybe=True)
+            elif equals:
+                referring = declares and words[0] != "export" and NAME.fullmatch(value) is not None \
+                    and any(word.startswith("-") and "n" in word for word in words[1:])
+                if referring:
+                    self.refs.pop(name, None)       # what it stood for before is not written by this
+                self.hold(at, name, self.written_out(value), own=own)
+                if referring:
+                    self.refs[name] = value
+                    self._beside(name, self._held(value))
             elif own:
                 self.hold(at, name, [], own=True)
 
@@ -935,4 +1008,7 @@ class HeldValues:
             else:
                 parts = [line.split(None, len(names) - 1) for line in lines]
                 given = [each[place] for each in parts if place < len(each)]
-            self.hold(at, name, [each for each in given if each], maybe=False)
+            if lines:
+                self.hold(at, name, [each for each in given if each], maybe=False)
+            else:       # read from a file or from what the line does not spell
+                self._rewritten(at, name, [])
