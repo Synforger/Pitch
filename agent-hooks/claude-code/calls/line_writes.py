@@ -35,7 +35,8 @@ the line settles it all the same is for its reader to ask (gated_words.told).
 
 What is written without text in the line (`curl -o`, `wget -O`, `rsync`, `ditto`, `ln`, `sed -i`, a
 copy of something this cannot name, a redirection of any other command's output, `tee` of a pipe it
-cannot read) is listed as unread, with how it writes: those files run as the disk holds them.
+cannot read) is listed as unread, with how it writes: those files run as the disk holds them, and with the
+files _taken_from names beside it.
 """
 
 from __future__ import annotations
