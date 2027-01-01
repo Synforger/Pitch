@@ -2244,17 +2244,23 @@ def local_commands(tool: str, args: list[str]) -> list[str]:
     return [m.group(1) for o, v in options if o == "-o" and v and (m := LOCAL_COMMAND.match(v))]
 
 
-def fed_files(commands: list[Command], at: int, here: str) -> list[str]:
-    """fed_code.fed_files of the command `at`. The members of a group stand flat here, so what a pipe feeds is read
-    from every command before it."""
+def fed_files(commands: list[Command], at: int, here: str) -> tuple[list[str], list[str]]:
+    """fed_code.fed_files of the command `at`: the files its input is, and those that what writes into it names
+    beside them. The second are read next to the input and never in its place: `T=$(cat f); echo "… $T" | bash` names
+    `f` and runs what the echo writes. The members of a group stand flat here, so what a pipe feeds is read from every
+    command before it."""
     words, stdin = commands[at]
     piped = stdin == ("unknown", "a pipe")
     feeding = line_words = None
     if piped and fed_code.takes_code_from_input(words, False) and not fed_code.parses_only(words):
         feeding = [str(word) for one in commands[:at] for word in [*one[0], *input_files(one[1])]]
         line_words = [str(word) for one in commands for word in one[0]]
-    return fed_code.fed_files(input_files(stdin), commands[at - 1][0] if piped and at else None,
-                              feeding, line_words or (), here)
+    previous = commands[at - 1][0] if piped and at else None
+    own = fed_code.fed_files(input_files(stdin), previous, None, (), here)
+    if feeding is None:
+        return own, []
+    named = fed_code.fed_files(input_files(stdin), previous, feeding, line_words or (), here)
+    return own, [name for name in named if name not in own]
 
 
 def input_files(stdin: Input | None) -> list[str]:
@@ -2304,22 +2310,24 @@ def code_sends(command: str, cwd: str | CommandFolder, send_scan: Path, depth: i
         run_files: list[Path] = []
         fed_by_line = False
         if depth < NESTED:
-            fed = tuple(dict.fromkeys(name for here in folder.paths for name in fed_files(commands, index, here)))
-            readings = [calls.read(calls.Call(tuple(words), here, fed)) for here in folder.paths]
+            found = [fed_files(commands, index, here) for here in folder.paths]
+            own, beside = (tuple(dict.fromkeys(name for each in found for name in each[at])) for at in (0, 1))
+            readings = [calls.read(calls.Call(tuple(words), here, own)) for here in folder.paths]
+            read_beside = [calls.read(calls.Call(tuple(words), here, beside)) for here in folder.paths] if beside else []
             # what a substitution hands as the code of `-c` or `eval` is a command line that runs it
             forms = [("bash", line) for line in fed_code.files_handed(program_of(list(words))[0], [])]
-            for reading in readings:
+            for reading in [*readings, *read_beside]:
                 forms += [form for source in (*reading.every_form, *reading.imported, *reading.startup)
                           for form in ((source.program, source.text), *handed_forms(source)) if form not in forms]
             on_disk = [reading.on_disk for reading in readings]
-            run_files = [reading.file for reading in readings if reading.file is not None]
+            run_files = [reading.file for reading in [*readings, *read_beside] if reading.file is not None]
             fed_by_line = any(reading.file is None and reading.sources for reading in readings)
             # The words are read as they are typed unless the disk holds the file they run in every folder.
             if None in on_disk:
                 forms.append(None)
             # After a `cd` to a folder only known as it runs, a file run by a relative name is read in the
             # folders known; where none of them holds it, nothing of it is read, and that is refused.
-            if folder.is_unknown and all(reading is None for reading in on_disk) and runs_relative_file(words, list(fed)):
+            if folder.is_unknown and all(reading is None for reading in on_disk) and runs_relative_file(words, [*own, *beside]):
                 heard.append(Send(UNREAD, "", [], FOLDER_UNKNOWN, remedy=FOLDER_REMEDY))
             # The code of a file found is read where it is: a `cd` in it that is only known as it runs may go
             # to the folder of the file, or above it up to the root of its repository.
