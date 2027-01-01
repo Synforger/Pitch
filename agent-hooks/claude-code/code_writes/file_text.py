@@ -15,14 +15,26 @@ from collections.abc import Callable
 READ_IN_METHODS = frozenset({"read", "read_text", "read_bytes", "readline", "readlines", "get_text"})
 #: The methods that cut a text a file holds into pieces of it.
 TEXT_CUTS = frozenset({"split", "strip", "splitlines"})
-#: What runs the text or bytes it is handed, by the methods it is known by whatever it is called on, the builtins, the
-#: other dotted names, and the modules whose loading runs what the bytes say.
-_RUNNING_METHODS = frozenset({"eval", "exec", "runsource", "runcode", "push", "runstring", "runctx", "runeval",
-                              "run_code", "timeit", "repeat", "Timer", "execute", "executemany", "executescript"})
-_RUNNING_BUILTINS = frozenset({"eval", "exec", "compile"})
-_RUNNING_NAMES = frozenset({"cProfile.run", "profile.run", "pdb.run", "types.FunctionType", "code.interact"})
-_LOADING_MODULES = frozenset({"pickle", "_pickle", "marshal", "yaml", "dill", "cloudpickle", "joblib", "shelve",
-                              "jsonpickle"})
+#: What runs what it is handed as code: a text, bytes, a file or a module it names. By method name whatever it is
+#: called on (an interpreter, a profiler, a debugger, a tracer, a loader, a database, an event loop), the builtins,
+#: the standard modules every call of which counts, and the other dotted names. A shell command is not here: a call that
+#: runs one (RUNS_COMMAND) counts every word as it is.
+_RUNNING_METHODS = frozenset({
+    "eval", "exec", "execute", "executemany", "executescript", "runsource", "runcode", "push", "runstring", "run",
+    "runcall", "runctx", "runeval", "runfunc", "run_code", "timeit", "repeat", "Timer", "exec_module", "load_module",
+    "loadTestsFromName", "loadTestsFromNames", "discover", "load_extension", "subprocess_shell", "subprocess_exec",
+})
+_RUNNING_BUILTINS = frozenset({"eval", "exec", "compile", "__import__", "help"})
+_RUNNING_MODULES = frozenset({
+    # what is loaded from bytes or a text runs what they say
+    "pickle", "_pickle", "marshal", "yaml", "dill", "cloudpickle", "joblib", "shelve", "jsonpickle",
+    # a file, a folder or a module that is named is run or imported; a library loaded runs as it loads
+    "runpy", "importlib", "zipimport", "pkgutil", "pydoc", "site", "ctypes", "unittest",
+    # a text is compiled, run, timed, profiled, traced or debugged
+    "code", "codeop", "doctest", "timeit", "cProfile", "profile", "pdb", "bdb", "trace", "pty",
+})
+_RUNNING_NAMES = frozenset({"types.FunctionType", "types.CodeType", "logging.config.fileConfig",
+                            "logging.config.dictConfig", "logging.config.listen", "os.startfile"})
 #: The reads of a path, whose answer nothing can be put into (a text or bytes), and those of an open file.
 _PATH_READS = frozenset({"read_text", "read_bytes"})
 _HANDLE_READS = frozenset({"read", "readline"})
@@ -63,11 +75,12 @@ class FileText:
             for arg in [*call.args, *(k.value for k in call.keywords)] for part in ast.walk(arg))
 
     def _runs(self, function: ast.expr) -> bool:
-        name = self._dotted(function) or ""
+        # a name this Python does not have (`os.startfile` off Windows) is spelled with `?.` in front
+        name = (self._dotted(function) or "").removeprefix("?.")
         module, _, last = name.rpartition(".")
         if name in _RUNNING_BUILTINS | _RUNNING_NAMES or module == "builtins" and last in _RUNNING_BUILTINS:
             return True
-        if module.partition(".")[0] in _LOADING_MODULES:
+        if module.partition(".")[0] in _RUNNING_MODULES:
             return not last.startswith(("safe_", "dump"))
         return isinstance(function, ast.Attribute) and function.attr in _RUNNING_METHODS
 
@@ -147,6 +160,25 @@ class FileText:
         return frozenset(self._dotted(node.func) for node in self._nodes if isinstance(node, ast.Call))
 
     @functools.cached_property
+    def _class_bound(self) -> frozenset[str]:
+        """The names the body of a class gives: what they hold is reached as an attribute of the class, where no read
+        of the name shows it."""
+        found: set[str | None] = set()
+        pending: list[ast.AST] = [line for node in self._nodes if isinstance(node, ast.ClassDef) for line in node.body]
+        while pending:
+            node = pending.pop()
+            if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.Lambda)):
+                continue
+            if isinstance(node, ast.Name) and isinstance(node.ctx, ast.Store):
+                found.add(node.id)
+            elif isinstance(node, (ast.MatchAs, ast.MatchStar)):
+                found.add(node.name)
+            elif isinstance(node, ast.MatchMapping):
+                found.add(node.rest)
+            pending.extend(ast.iter_child_nodes(node))
+        return frozenset(filter(None, found))
+
+    @functools.cached_property
     def _reaches_by_spelling(self) -> bool:
         """Whether a call of the code may reach a value by the spelling of its name (_BY_SPELLING, `vars()`)."""
         return bool(self._called & _BY_SPELLING) or any(
@@ -208,7 +240,8 @@ class FileText:
                 continue
             met.add(name)
             values = self._bindings(name)
-            if values is None or not all(self._brings_no_path(value, pending) for value in values) \
+            if values is None or name in self._class_bound \
+                    or not all(self._brings_no_path(value, pending) for value in values) \
                     or not all(self._is_kept_clean(read, pending) for read in self._reads.get(name, ())):
                 return False
         return True

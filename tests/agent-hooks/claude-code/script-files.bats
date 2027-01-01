@@ -796,6 +796,63 @@ EOF"
     done
 }
 
+# What a class body names is reached as the class's own, where no read of the name shows it.
+@test "script files: what a record holds, given a name in the body of a class, is held no longer" {
+    local body wrong=0 rows='rows = json.loads(path.read_text())'
+    for body in $'class K:\n        held = rows\n    K.held.append(path)' \
+                $'class K:\n        for held in [rows]:\n            pass\n    K.held.append(path)' \
+                $'class K:\n        class L:\n            held = rows\n    K.L.held.append(path)' \
+                $'class K:\n        held, spare = rows, 1\n    K.held.append(path)' \
+                $'class K:\n        box = [rows]\n    K.box[0].append(path)' \
+                $'class K:\n        match rows:\n            case held:\n                pass\n    K.held.append(path)'; do
+        reading_records "${rows}"$'\n    '"${body}"$'\n    take(rows)'
+        denied || { echo "not refused: ${body//$'\n'/ / }"; wrong=1; }
+    done
+    return "${wrong}"
+}
+
+# Every opening of the standard library that runs what it is handed: code, a file, or a module it names.
+@test "script files: what a record holds, handed to any opening that runs it, is refused" {
+    local body wrong=0 text='path.read_text()'
+    for body in "import cProfile; cProfile.Profile().run(${text})" "import cProfile; cProfile.Profile().runctx(${text}, {}, {})" \
+                "import profile; profile.Profile().run(${text})" "import cProfile; cProfile.runctx(${text}, {}, {})" \
+                "import pdb; pdb.Pdb().run(${text})" "import pdb; pdb.Pdb().runeval(${text})" "import pdb; pdb.runcall(print, ${text})" \
+                "import bdb; bdb.Bdb().run(${text})" "import bdb; bdb.Bdb().runctx(${text}, {}, {})" \
+                "import trace; trace.Trace().run(${text})" "import trace; trace.Trace().runfunc(print, ${text})" \
+                "import runpy; runpy.run_path(${text})" "import runpy; runpy.run_module(${text})" \
+                "from runpy import run_path; run_path(${text})" "__import__(${text})" \
+                "import importlib; importlib.import_module(${text})" "import importlib; importlib.__import__(${text})" \
+                "import importlib.util; importlib.util.spec_from_file_location('m', ${text})" \
+                "from importlib.machinery import SourceFileLoader; SourceFileLoader('m', ${text}).load_module()" \
+                "import zipimport; zipimport.zipimporter(${text})" "import pkgutil; pkgutil.resolve_name(${text})" \
+                "import site; site.addsitedir(${text})" "import ctypes; ctypes.CDLL(${text})" \
+                "import unittest; unittest.defaultTestLoader.loadTestsFromName(${text})" \
+                "import unittest; unittest.TestLoader().discover(${text})" "import unittest; unittest.main(module=${text})" \
+                "import doctest; doctest.testfile(${text}, module_relative=False)" "import doctest; doctest.debug_src(${text})" \
+                "import codeop; codeop.compile_command(${text})" "import code; code.interact(local={'a': ${text}})" \
+                "import timeit; timeit.main([${text}])" "import types; types.FunctionType(${text}, {})" \
+                "import logging.config; logging.config.fileConfig(${text})" \
+                "import logging.config; logging.config.dictConfig(json.loads(${text}))" \
+                "import os; os.startfile(${text})" "import pty; pty.spawn(${text}.split())" \
+                "import asyncio; asyncio.new_event_loop().subprocess_shell(None, ${text})" \
+                "import multiprocessing; multiprocessing.Process(target=exec, args=(${text},)).start()" \
+                "help(${text})" "import pydoc; pydoc.importfile(${text})" "import pydoc; pydoc.locate(${text})" \
+                "import sqlite3; sqlite3.connect(':memory:').load_extension(${text})" \
+                "import importlib; importlib.reload(${text})" "import site; site.addpackage('.', ${text}, set())" \
+                "take.loader.exec_module(${text})" "take.loader.load_module(${text})" \
+                "import unittest; unittest.TestLoader().loadTestsFromNames(${text}.split())" \
+                "import asyncio; asyncio.new_event_loop().subprocess_exec(None, ${text})" \
+                "import shelve; shelve.open(${text})" "import jsonpickle; jsonpickle.decode(${text})" \
+                "import _pickle; _pickle.loads(path.read_bytes())" "import profile; profile.runctx(${text}, {}, {})" \
+                "import bdb; bdb.Bdb().runcall(print, ${text})" "import trace; trace.Trace().runctx(${text}, {}, {})" \
+                "import doctest; doctest.run_docstring_examples(${text}, {})" "import types; types.CodeType(${text})" \
+                "import logging.config; logging.config.listen(${text})"; do
+        reading_records "${body}"
+        denied || { echo "not refused: ${body}"; wrong=1; }
+    done
+    return "${wrong}"
+}
+
 # A read of something the code did not open may answer with anything, a list to put the path into among it.
 @test "script files: a read of something the code did not open is no text, so a path put into it counts" {
     local body rows='rows = path.source().read()'
