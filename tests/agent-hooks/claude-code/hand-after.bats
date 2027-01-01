@@ -1318,20 +1318,21 @@ cut_off_then() {
     [ -z "$(find "${AREA_GUARD_STATE}" -path '*walk-rests/*')" ]
 }
 
-@test "hand-after: cut off: after 3,644 files at once, the word in the last file a walk reaches is told" {
+@test "hand-after: cut off: after many files at once, the word in the last file a walk reaches is told" {
     local call
     mkdir -p "${ORG}/team/gen/z"
     began
-    # the files of a folder are read before the folders below it, so the one below is reached last
-    python3 -c 'import sys; [open(f"{sys.argv[1]}/{at}.txt", "w").write(f"{at}\n") for at in range(3643)]' \
+    # four walks of a step each; the files of a folder are read before the folders below it, so the one below
+    # is reached last
+    python3 -c 'import sys; [open(f"{sys.argv[1]}/{at}.txt", "w").write(f"{at}\n") for at in range(911)]' \
         "${ORG}/team/gen"
     printf 'signed %s\n' "${SENTINEL}" > "${ORG}/team/gen/z/last.md"
     expects toolu_1 "[[\"${ORG}/team/gen\", true]]" "company"
-    GUARD_HAND_WALK_STEP=1000 GUARD_AREA_WALK_LIMIT_S=0 after
+    GUARD_HAND_WALK_STEP=250 GUARD_AREA_WALK_LIMIT_S=0 after
     [[ "${output}" != *"last.md"* ]] || { echo "${output}"; false; }
     for call in 2 3 4 5 6 7; do
         began
-        GUARD_HAND_WALK_STEP=1000 GUARD_AREA_WALK_LIMIT_S=0 after "toolu_${call}" Bash "${OUT}" true
+        GUARD_HAND_WALK_STEP=250 GUARD_AREA_WALK_LIMIT_S=0 after "toolu_${call}" Bash "${OUT}" true
         [[ "${output}" != *"last.md"* ]] || break
     done
     reported
