@@ -487,6 +487,8 @@ def _made_by(script: str, words: Sequence[str], known: set[str]) -> list[str]:
     """The targets the `make` calls of a recipe script name in the same makefile ("" for the default one). A `make`
     that is not a call of its own, runs elsewhere or reads another file is not told."""
     found: list[str] = []
+    # `xargs make`, `parallel make`: the targets are what it is fed
+    handers = registry.names_with_any(("runs_rest", "code"), hands_input=True)
     for line in CONTINUED.sub("", script).split("\n"):
         if not MAKE_WORD.search(line):
             continue
@@ -503,7 +505,8 @@ def _made_by(script: str, words: Sequence[str], known: set[str]) -> list[str]:
             command = list(group)
             at = next((at for at, word in enumerate(command) if os.path.basename(word) in programs()), None)
             if at is not None:
-                if moved or named_files(command[at:]) != named_files(words):
+                fed = any(os.path.basename(word) in handers for word in command[:at])
+                if moved or fed or named_files(command[at:]) != named_files(words):
                     raise _Untold
                 found += _goals(command[at:], known) or [""]
             elif command[0] not in ("echo", "printf") and any(MAKE_WORD.search(word) for word in command):

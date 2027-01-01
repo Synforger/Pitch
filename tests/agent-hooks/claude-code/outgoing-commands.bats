@@ -78,6 +78,7 @@ RSYNC=$'\trsync -a site/ files.example.com:/srv/site/'
         $'.DEFAULT:\n'"${RSYNC}" \
         $'test:\n\t$(MAKE) $(NEXT)\ndeploy:\n'"${RSYNC}" \
         $'test:\n\tsh -c "make deploy"\ndeploy:\n'"${RSYNC}" \
+        $'test:\n\techo deploy | xargs -n1 $(MAKE) -s\ndeploy:\n'"${RSYNC}" \
         $'test:\n\techo ok\n$(eval $(call rules))\ndeploy:\n'"${RSYNC}"; do
         deploy_makefile "${shape}"
         bash_call "make test"
