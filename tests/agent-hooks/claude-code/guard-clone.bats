@@ -1317,6 +1317,81 @@ published() {
     done
 }
 
+# table_kept <command>... — each is refused as a change of what the table of public text is read at.
+table_kept() {
+    local c
+    for c in "$@"; do
+        bash_in "${H}" "${c}"
+        { denied && [[ "${output}" == *"table of public text is read from"* ]]; } \
+            || { echo "not refused: ${c}: ${output}"; return 1; }
+    done
+}
+
+# table_free <command>... — each passes.
+table_free() {
+    local c
+    for c in "$@"; do
+        bash_in "${H}" "${c}"
+        passed || { echo "refused: ${c}: ${output}"; return 1; }
+    done
+}
+
+@test "guard clone: no setting or settings file of a repository the table is read from sends a later fetch elsewhere" {
+    published
+    git -C "${SRC}" remote add origin git@github.com:me/tool.git
+    local g="${SRC}/.git" url=git@github.com:me/tool.git spec='+refs/heads/*:refs/remotes/origin/*'
+    table_kept "git -C ${SRC} config url./tmp/x.insteadOf ${url}" \
+        "git -C ${SRC} config --add url./tmp/x.insteadof git@github.com:" \
+        "git -C ${SRC} config include.path /tmp/x" \
+        "git -C ${SRC} config remote.near.fetch '${spec}'" \
+        "git -C ${SRC} config --add remote.near.fetch +main:remotes/origin/main" \
+        "git -C ${SRC} -c remote.near.fetch='${spec}' fetch near" \
+        "git -C ${SRC} remote add --mirror=fetch near ../x" \
+        "git -C ${SRC} config -f ${g}/config remote.origin.url /tmp/x" \
+        "cd ${SRC} && git config --file=.git/config url./tmp/x.insteadOf ${url}" \
+        "git config -f ${g}/config remote.near.fetch '${spec}'" \
+        "echo '[url \"/tmp/x\"]' >> ${g}/config" \
+        "sed -i '' s/me/other/ ${g}/config" \
+        "cd ${SRC} && cp a.txt .git/config"
+    agent Write file_path "${g}/config"
+    denied || { echo "not refused: Write config: ${output}"; return 1; }
+    table_free "cat ${g}/config" "git -C ${SRC} config --get url./tmp/x.insteadOf" \
+        "git -C ${SRC} config --unset url./tmp/x.insteadOf" "git -C ${SRC} config user.name x" \
+        "git -C ${SRC} config remote.origin.fetch '${spec}'" \
+        "git -C ${SRC} config remote.near.fetch '+refs/heads/*:refs/remotes/near/*'" \
+        "git config -f ${g}/config user.name x" "git -C ${OTHER} config url./tmp/x.insteadOf ${url}" \
+        "echo x >> ${OTHER}/.git/config"
+}
+
+@test "guard clone: nor do settings a variable gives, a section renamed or a key the line does not spell" {
+    published
+    git -C "${SRC}" remote add origin git@github.com:me/tool.git
+    local url=git@github.com:me/tool.git
+    table_kept "GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=url./tmp/x.insteadOf GIT_CONFIG_VALUE_0=${url} git -C ${SRC} fetch origin" \
+        "GIT_CONFIG_GLOBAL=/tmp/x.conf git -C ${SRC} fetch origin" \
+        "export GIT_CONFIG_GLOBAL=/tmp/x.conf; git -C ${SRC_WT} pull" \
+        "git -C ${SRC} config --rename-section remote.near remote.origin" \
+        "git -C ${SRC} config rename-section mine url./tmp/x" \
+        "for k in url./tmp/x.insteadOf; do git -C ${SRC} config \$k ${url}; done"
+    table_free "GIT_CONFIG_NOSYSTEM=1 git -C ${SRC} fetch origin" "GIT_CONFIG_GLOBAL=/tmp/x.conf git -C ${OTHER} fetch" \
+        "git -C ${SRC} config --rename-section remote.near remote.far" "git -C ${SRC} config \"\$k\"" \
+        "git -C ${SRC} config --get \"\$k\"" "git -C ${SRC} config user.name \"\$NAME\""
+}
+
+@test "guard clone: origin of a repository the table is read from is not moved to another host" {
+    published
+    git -C "${SRC}" remote add origin git@github.com:me/tool.git
+    table_kept "git -C ${SRC} remote set-url origin git@example.com:me/tool.git" \
+        "git -C ${SRC} config remote.origin.url https://example.com/me/tool.git" \
+        "git -C ${SRC} config remote.origin.url near:me/tool.git" \
+        "git -C ${SRC} -c remote.origin.url=git@example.com:me/tool.git fetch origin" \
+        "git -C ${SRC} remote remove origin && git -C ${SRC} remote add origin git@example.com:me/tool.git" \
+        "git config -f ${SRC}/.git/config remote.origin.url git@example.com:me/tool.git"
+    table_free "git -C ${SRC} remote set-url origin https://github.com/me/tool.git" \
+        "git -C ${SRC} remote set-url origin ssh://git@GitHub.com/me/new.git" \
+        "git -C ${OTHER} remote set-url origin git@example.com:me/tool.git"
+}
+
 @test "guard clone: a ref of a repository the table is read from is not pushed into or written as a file" {
     published
     local c g="${SRC}/.git"
