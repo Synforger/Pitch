@@ -417,11 +417,14 @@ class _Targets:
                 return [*([receiver] if method in PATH_MOVES and goes else []), *goes]
             if method == "open":
                 return [receiver] if table_calls.mode_writes(call, self._member_mode_place(receiver)) else []
-            if method == "write" and self._is_tree(receiver):
-                return [*call.args[:1], *(k.value for k in call.keywords if k.arg == "file_or_filename")]
+            goes = [*call.args[:1], *(k.value for k in call.keywords if k.arg == "file_or_filename")] \
+                if method == "write" and self._may_be_tree(receiver) else []
+            if goes and self._is_tree(receiver):
+                return goes
             if self._pure_method(method) or known_writes_only or table_calls.only_reads(f".{method}", call):
-                return []
-            return [*self._but_file_text(call, args), *table_calls.unpacked_into(f".{method}", call, self._spelled_folder)]
+                return goes
+            return [*goes, *self._but_file_text(call, args),
+                    *table_calls.unpacked_into(f".{method}", call, self._spelled_folder)]
         if self._defined_call(call) or self._runs_reading_lambda(call) or self._runs_reading_function(call):
             return []
         if name in _opens():
@@ -573,6 +576,48 @@ class _Targets:
         """Whether `node` is an XML tree (`ET.ElementTree(root)`, `ET.parse(path)`), or a name one of whose values is."""
         values = self._values.get(node.id, []) if isinstance(node, ast.Name) else [node]
         return any(isinstance(value, ast.Call) and self._dotted(value.func) in TREE_MAKERS for value in values)
+
+    def _may_be_tree(self, node: ast.AST) -> bool:
+        """Whether `node` may hold an XML tree further off than _is_tree looks: through the names it is given by (the
+        list a `for` takes from) and what a function of the code returns. The parts are read with a stack of this
+        function's own, and a name or a function met again adds none."""
+        pending = [node]
+        met: set[object] = set()
+        while pending:
+            part = pending.pop()
+            if isinstance(part, ast.Call):
+                if self._dotted(part.func) in TREE_MAKERS:
+                    return True
+                if (function := self._function(part.func)) is not None and function not in met:
+                    met.add(function)
+                    pending.extend(each.value for each in ast.walk(function)
+                                   if isinstance(each, ast.Return) and each.value is not None)
+            elif isinstance(part, ast.Name) and part.id not in met:
+                met.add(part.id)
+                pending.extend(self._values.get(part.id, ()))
+            elif isinstance(part, (ast.List, ast.Tuple, ast.Set)):
+                pending.extend(part.elts)
+            elif isinstance(part, ast.IfExp):
+                pending.extend((part.body, part.orelse))
+            elif isinstance(part, ast.BoolOp):
+                pending.extend(part.values)
+            elif isinstance(part, (ast.Subscript, ast.Starred, ast.NamedExpr, ast.Await)):
+                pending.append(part.value)
+        return False
+
+    @functools.cached_property
+    def _indexed(self) -> list[ast.AST]:
+        """The index of each subscript that runs a `__getitem__` of the code that does more than read (`A()["x"]`):
+        what that method is handed, as a call's argument would be."""
+        makers = {name for name, cls in self._classes.items()
+                  if any(isinstance(item, ast.FunctionDef) and item.name == "__getitem__"
+                         and not self._reads_only_member(item) for item in cls.body)}
+        if not makers:
+            return []
+        return [node.slice for node in walked_of(self._tree, ast.Subscript)
+                if any(isinstance(value, ast.Call) and isinstance(value.func, ast.Name) and value.func.id in makers
+                       for value in (self._values.get(node.value.id, []) if isinstance(node.value, ast.Name)
+                                     else [node.value]))]
 
     def _path(self, node: ast.expr) -> str | None:
         """The path `node` stands for, where the code spells it."""
