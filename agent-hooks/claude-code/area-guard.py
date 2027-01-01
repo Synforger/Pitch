@@ -389,7 +389,7 @@ def marked_command(line: str) -> list[str] | None:
     earlier heredoc bodies taken out). None when the mark is no word there: inside quotes or a
     comment, or in a line that cannot be split."""
     try:
-        for words, _, _, _ in split_steps(line):
+        for words, _, _, _ in _split_steps(line):     # only read: no copy of every command for each heredoc
             if OPENING_MARK in words:
                 return [word for word in words if word != OPENING_MARK]
     except ValueError:
@@ -1858,6 +1858,12 @@ def opens_outside_quotes(text: str, rest: str = "") -> bool:
     return open_context(text, rest) in ("", "(")
 
 
+# The next character that opens, closes or escapes something, by what is open (open_context): the others are
+# passed over at once.
+NEXT_IN_CONTEXT = {"": re.compile(r"""[\\$'"(\[)#]"""), "(": re.compile(r"""[\\$'"(\[)#]"""),
+                   "'": re.compile("'"), '"': re.compile(r"""[\\"$]"""), "$'": re.compile(r"""[\\']""")}
+
+
 def open_context(text: str, rest: str = "") -> str:
     """What is open where `text` (shell code, which goes on in `rest`) ends: `'`, `"`, `$'`, `(` (a substitution),
     `#` (a comment), `((` (arithmetic), or "" for code."""
@@ -1865,7 +1871,11 @@ def open_context(text: str, rest: str = "") -> str:
     stack: list[str] = []       # the open contexts: `'`, `"`, `$'`, `(` (a substitution); empty = code
     i = 0
     while i < len(text):
-        c, top = text[i], stack[-1] if stack else ""
+        top = stack[-1] if stack else ""
+        if (found := NEXT_IN_CONTEXT[top].search(text, i)) is None:
+            break
+        i = found.start()
+        c = text[i]
         if top == "'":
             if c == "'":
                 stack.pop()
