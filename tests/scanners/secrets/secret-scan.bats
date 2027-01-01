@@ -569,6 +569,32 @@ eight_files() {
     done
 }
 
+# The look after a call reads a binary by its runs, which leaves mostly empty lines: they are no work for gitleaks,
+# and every gitleaks started costs the look its time.
+@test "secret-scan: a binary read by its runs is not shared out for its empty lines, and many lines of text still are" {
+    local n four
+    four="$(python3 -c 'import os; print(min(4, os.cpu_count()))')"
+    for n in 1 2 3 4 5 6 7 8; do
+        { printf '\0'; printf '\n%.0s' $(seq 1 1000); printf 'token = "%s"\n' "${FAKE_KEY}"; } > "b${n}.bin"
+        { seq 1 1000 | sed 's/^/line /'; printf 'token = "%s"\n' "${FAKE_KEY}"; } > "t${n}.txt"
+    done
+    counted_gitleaks
+    run python3 "${SCAN}" --binaries-as-runs b?.bin
+    [ "$status" -eq 1 ]
+    [ "${#lines[@]}" -eq 8 ] || { echo "${output}"; false; }
+    [[ "${output}" == *"b8.bin:1001:"* ]]
+    [ "$(wc -l < "${STARTS}")" -eq 1 ] || { echo "starts: $(wc -l < "${STARTS}")"; false; }
+    # the same files read whole, as a way out reads them: shared out by all their lines, as before
+    : > "${STARTS}"
+    run python3 "${SCAN}" b?.bin
+    [ "${#lines[@]}" -eq 8 ]
+    [ "$(wc -l < "${STARTS}")" -eq "${four}" ]
+    : > "${STARTS}"
+    run python3 "${SCAN}" --binaries-as-runs t?.txt
+    [ "${#lines[@]}" -eq 8 ]
+    [ "$(wc -l < "${STARTS}")" -eq "${four}" ]
+}
+
 # split_key_commit — a commit that adds to one file the two halves of a made-up private key, a line it does not
 # add between them (two blocks of the same file, next to each other), and adds three files before and after it.
 split_key_commit() {
@@ -672,7 +698,7 @@ import printable_runs
 import secret_check
 
 seen = []
-gitleaks_run.hits = lambda blocks, files: seen.extend(blocks) or []
+gitleaks_run.hits = lambda blocks, files, **_: seen.extend(blocks) or []
 data = b"\0" * 40 + bytes([1, 2, 3, 4, 5, 6]) * 500 + "the pässword of it\n".encode() + b"\x01\x02\n"
 secret_check.findings([secret_check.Part("a", data)])
 secret_check.why("a", data)

@@ -3767,7 +3767,8 @@ header of a private key, or `airtable`, `facebook` or `sourcegraph` (words a rul
 finds), is read whole. Every way out (a commit, a push, a send, a file left for the operator) reads every byte. In a
 binary the look does not see a password whose characters past ASCII are written otherwise than in UTF-8; a way out
 still reads it. A key written in UTF-16, or packed inside a zip, is seen neither by the look nor by a scan of the
-bytes.
+bytes. What the runs leave is mostly empty lines, so the look shares its input among several `gitleaks` by the lines
+that hold something; a way out shares by all its lines.
 
 **Looked at once.** The same content is checked again and again: by every session working in a repository after its
 calls, by its commit, by its push. What a check found is therefore kept for all of them (`looked_files.py`, under the

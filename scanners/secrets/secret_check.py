@@ -55,7 +55,7 @@ def findings(parts: list[Part], *, binaries_as_runs: bool = False) -> list[Findi
     # the same with them as without.
     parts = sorted((part for part in parts if part.data.strip()), key=lambda part: part.new_lines is not None)
     shown, files = [_shown(part, binaries_as_runs) for part in parts], [part.name for part in parts]
-    if not parts or not (hits := gitleaks_run.hits(shown, files)):
+    if not parts or not (hits := gitleaks_run.hits(shown, files, filled_lines=binaries_as_runs)):
         return []
     allowed = secret_allow.load()
     found: dict[tuple[str, int, str], Finding] = {}
