@@ -357,6 +357,54 @@ store_state() {
     [ "$status" -eq 0 ]                                  # a folder of no area: where the client's repo lives
 }
 
+# send_client_line — a client repository whose newest commit holds a client line, beside a company that names a
+# folder on nas1 and a client that names one on build1; `${ref}` is the ref line that sends the commit.
+send_client_line() {
+    stub_ssh
+    printf 'company %s host:nas1:/mnt/company\nclient  %s host:build1:~/acme\n' "${WORK}" "${CLIENT}" \
+        > "${GUARD_CONFIG_DIR}/areas.txt"
+    mk_repo_at "${CLIENT}/repos/pipeline"
+    local base
+    base="$(git rev-parse HEAD)"
+    commit_line "${CLIENT_TEXT}"
+    ref="refs/heads/feature/x $(git rev-parse HEAD) refs/heads/feature/x ${base}"
+}
+
+@test "corpus: a push to a machine areas.txt names no folder of is checked against every area" {
+    send_client_line
+    run_pre_push_to nas9:/srv/x.git "${ref}"
+    [ "$status" -ne 0 ]
+    [[ "$output" == *"client text"* ]]
+    local url
+    for url in me@nas9:x.git ssh://nas9:2222/srv/x.git git+ssh://nas9/srv/x.git https://git.example.com/acme/x.git; do
+        run python3 "${GUARD_ROOT}/scanners/corpus/corpus-scan.py" --where --dest "${url}"
+        [ "${lines[${#lines[@]}-1]}" = OUTSIDE ] || { echo "${url}: ${output}"; return 1; }
+    done
+}
+
+@test "corpus: a push to a named machine or to a folder of this machine takes the sender's own text as before" {
+    send_client_line
+    local url
+    # a root of a named machine, a named machine outside its roots, a folder of this machine
+    for url in build1:acme/x.git nas1:/srv/other.git "file://${BATS_TEST_TMPDIR}/bare.git"; do
+        run_pre_push_to "${url}" "${ref}"
+        [ "$status" -eq 0 ] || { echo "${url}: ${status} ${output}"; return 1; }
+    done
+}
+
+@test "corpus: what a remote on a machine areas.txt names no folder of holds is not taken as sent" {
+    stub_ssh
+    seed_visibility acme/tool public
+    mk_repo_at "${CLIENT}/repos/pipeline"
+    commit_line "${CLIENT_TEXT}"
+    git remote add box nas9:/srv/x.git
+    git update-ref refs/remotes/box/develop HEAD
+    git remote add open git@github.com:acme/tool.git
+    push_new_to open
+    [ "$status" -ne 0 ]
+    [[ "$output" == *"client text"* ]]
+}
+
 # push_new_to <remote> — pre-push of the current branch as a new branch on a configured remote.
 push_new_to() {
     local url head

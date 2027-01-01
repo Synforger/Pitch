@@ -1,4 +1,4 @@
-"""A command line with something put ahead of each `ssh`, `scp` and `rsync` it runs, at the very place each is typed.
+"""A command line with something put ahead of each `ssh`, `scp`, `sftp` and `rsync` it runs, at the very place each is typed.
 
 What such a program is handed is often known only as the line runs (`ssh h "ls $T"`). The guard then puts its gate
 (send_gate.py) ahead of the program, so that the gate is handed the words as the shell has filled them in and judges
@@ -41,7 +41,7 @@ from shell_commands import (ASSIGNMENT, LEADS, NESTED, PIPES, RUNTIME, VARIABLE,
                             filled_parts, globs, program_of, simple_commands)
 from later import later_pattern
 
-GATED = frozenset({"ssh", "scp", "rsync"})
+GATED = frozenset({"ssh", "scp", "sftp", "rsync"})
 SCRIPT_SHELL = "bash"
 #: The options of a bash that runs a script which leave it reading the file the gate gives it (`--posix`, `-p` do not).
 #: With `n` it runs nothing of the script.
@@ -66,8 +66,9 @@ STARTS_HERE = frozenset({"caffeinate", "command", "env", "exec", "find", "gtimeo
 KEEPS_TEXT = frozenset({"awk", "cat", "column", "comm", "cut", "date", "diff", "echo", "find", "git", "grep", "head", "jq",
                         "join", "ls", "paste", "printf", "rg", "sed", "seq", "sort", "tail", "tr", "uniq", "wc"})
 #: Commands that set no variable of the shell that runs them, whatever words they are handed: programs of their own,
-#: and of the shell's only `cd` and `echo`. `printf -v` sets one.
-SETS_NOTHING = GATED | KEEPS_TEXT - {"printf"} | {"basename", "cd", "dirname", "mkdir", "sleep", "true"}
+#: and of the shell's only `cd` and `echo`. `printf -v` sets one. sftp is left out though it sets none: its commands
+#: come on its input, which the words of a loop's rounds do not tell, so a loop with one in it asks for the gate.
+SETS_NOTHING = GATED - {"sftp"} | KEEPS_TEXT - {"printf"} | {"basename", "cd", "dirname", "mkdir", "sleep", "true"}
 LOOP_NAME = re.compile(r"\bfor\s+(\S+)")
 #: A name the text of a line sets, wherever it does.
 SET_NAME = re.compile(r"(?<![\w$.-])([A-Za-z_]\w*)\+?=")
@@ -118,6 +119,50 @@ PLAIN_NAME = re.compile(r"[a-z][a-z0-9_]*")
 #: the gate. What the second set makes is read inside when it is sent as a file, so only its output is meant there.
 HIDES_TEXT = frozenset({"age", "base32", "base64", "basenc", "gpg", "hexdump", "od", "openssl", "rev", "uuencode", "xxd"})
 PACKS = frozenset({"bzip2", "compress", "cpio", "gzip", "iconv", "lz4", "pigz", "tar", "xz", "zip", "zstd"})
+
+
+#: The word that tells the gate it was reached through a function put at the head of a line (send_gate.py).
+CAUGHT = "--caught"
+NAMES_GATED = re.compile(rf"(?<![\w.-])(?:{_NAMES})(?![\w.-])")
+#: A sign that a shell runs text the line hands it: a shell named, or text read into the line's own.
+_RUNS_SHELL = (r"(?<![\w.-])(?:bash|zsh|sh|dash|ksh|eval|source|alias)(?![\w.-])"
+               r"|(?:^|[;&|(){}\n]|\b(?:then|do|else)\b)\s*\.\s")
+#: A sign that the line hands its environment on.
+_HANDS_ENVIRONMENT = (r"(?<![\w.-])export(?![\w.-])|(?<![\w.-])(?:declare|typeset)\s+-[A-Za-z]*x"
+                      r"|(?<![\w.-])set\s+(?:-[A-Za-z]*a|-o\s+allexport)\b")
+#: Code handed to another interpreter.
+_INTERPRETS = r"(?<![\w.-])(?:python[\d.]*|perl|ruby|node)\s+(?:-\S+\s+)*-[A-Za-z]*[ce](?![\w-])"
+#: A sign that a line hands code, or its environment, to another shell or program.
+HANDS_ON_CODE = re.compile("|".join((_RUNS_SHELL, _HANDS_ENVIRONMENT, _INTERPRETS)))
+RUNS_SHELL = re.compile(_RUNS_SHELL)
+HANDS_ENVIRONMENT = re.compile(_HANDS_ENVIRONMENT)
+INTERPRETS = re.compile(_INTERPRETS)
+#: A stretch between quotes: what stands there is a word handed on, no command of the line.
+QUOTED = re.compile(r"'[^']*'|\"(?:\\.|[^\"\\])*\"")
+#: A sign that something goes to another machine: `ssh` or `sftp`, or a word such as `host:path` of an `scp` or `rsync`.
+REACHES_MACHINE = re.compile(r"(?<![\w.-])(?:ssh|sftp)(?![\w.-])|(?<![\w.-])(?:scp|rsync)(?![\w.-])[^;&|\n]*?[\w}\]\"']:")
+
+
+def catchable(line: str, split: tuple[str, list[tuple[str, str]]] | None = None) -> bool:
+    """Whether a line the gate is not put into may still send from code it hands on: it names a program that sends,
+    and a shell may run what it hands on, or something goes to a machine and the line hands its environment on, or
+    hands code to another interpreter beside a sender typed in the line. Its shell, and every bash under it, then get
+    the programs as functions of the gate. Where no bash is started and nothing goes to a machine, the functions
+    would have nothing to see, and they reach no sender an interpreter starts by itself.
+
+    `split` is the line without the bodies of its heredocs and each body with the program it feeds (area-guard's
+    split_heredocs): the signs are then looked for where something may run them, not in a text only written down."""
+    if not NAMES_GATED.search(line):
+        return False
+    if split is not None:
+        shells = registry.names_with("code", shell_option="-c")
+        # a body a shell reads runs; one another program reads may hand a sender it names on to a shell
+        line = "\n".join([split[0], *(body for program, body in split[1] if program in shells
+                                      or program not in ("cat", "tee") and NAMES_GATED.search(body))])
+    if RUNS_SHELL.search(line):
+        return True
+    handed = HANDS_ENVIRONMENT.search(line) or INTERPRETS.search(line) and NAMES_GATED.search(QUOTED.sub("", line))
+    return bool(handed and REACHES_MACHINE.search(line))
 
 
 class _Unplaced(Exception):

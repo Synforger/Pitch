@@ -84,3 +84,24 @@ as_left() {
     find "${REPO}" -mindepth 1 -delete
     cp -R "${H}/as-left/." "${REPO}/"
 }
+
+# as_typed <session> <command line>... — each passes with the functions of the gate at its head and the typed line behind
+# them, its send reaches the program, and it prints, ends and sends as the typed line does by itself.
+as_typed() {
+    local session="$1" line hooked before
+    shift
+    for line in "$@"; do
+        command_from "${session}" "${line}"
+        hooked="$(jq -er '.hookSpecificOutput.updatedInput.command' <<< "${output}")" \
+            || { echo "no head: ${line} :: ${output}"; return 1; }
+        [[ "${hooked}" = ". /"*"; export BASH_ENV="*"; ${line}" ]] || { echo "rewritten: ${hooked}"; return 1; }
+        rm -f "${SENT}"
+        cd "${REPO}" && run bash -c "${line}" < /dev/null
+        before="${status} ${output} $(cat "${SENT}")"
+        rm -f "${SENT}"
+        run bash -c "${hooked}" < /dev/null
+        [ -s "${SENT}" ] || { echo "not sent: ${line} :: ${output}"; return 1; }
+        [ "${status} ${output} $(cat "${SENT}")" = "${before}" ] \
+            || { echo "differs: ${line} :: ${before} :: ${status} ${output} $(cat "${SENT}")"; return 1; }
+    done
+}

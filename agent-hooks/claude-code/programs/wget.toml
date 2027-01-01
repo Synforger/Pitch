@@ -11,6 +11,39 @@ fetch_options = ["-O", "--output-document"]
 [[sends]]
 body_options = ["--body-data", "--body-file", "--post-data", "--post-file"]
 file_body_options = ["--body-file", "--post-file"]
+# The long options of wget (cmdline_options of its src/main.c), so that one cut short is read as getopt_long
+# reads it. Those only a build with Metalink has are left out: `--input` is then the list of addresses.
+long_options = [
+    "--accept", "--accept-regex", "--adjust-extension", "--append-output", "--ask-password",
+    "--auth-no-challenge", "--background", "--backup-converted", "--backups", "--base", "--bind-address",
+    "--bind-dns-address", "--body-data", "--body-file", "--ca-certificate", "--ca-directory", "--cache",
+    "--certificate", "--certificate-type", "--check-certificate", "--clobber", "--compression", "--config",
+    "--connect-timeout", "--continue", "--convert-file-only", "--convert-links", "--content-disposition",
+    "--content-on-error", "--cookies", "--crl-file", "--cut-dirs", "--debug", "--default-page",
+    "--delete-after", "--directories", "--directory-prefix", "--dns-cache", "--dns-servers", "--dns-timeout",
+    "--domains", "--dont-remove-listing", "--dot-style", "--egd-file", "--exclude-directories",
+    "--exclude-domains", "--execute", "--follow-ftp", "--follow-tags", "--force-directories", "--force-html",
+    "--ftp-password", "--ftp-stmlf", "--ftp-user", "--ftps-clear-data-connection", "--ftps-fallback-to-ftp",
+    "--ftps-implicit", "--ftps-resume-ssl", "--glob", "--header", "--help", "--host-directories", "--hsts",
+    "--hsts-file", "--html-extension", "--htmlify", "--http-keep-alive", "--http-passwd", "--http-password",
+    "--http-user", "--https-only", "--ignore-case", "--ignore-length", "--ignore-tags",
+    "--include-directories", "--inet4-only", "--inet6-only", "--input-file", "--iri", "--keep-badhash",
+    "--keep-session-cookies", "--level", "--limit-rate", "--load-cookies", "--local-encoding",
+    "--rejected-log", "--max-redirect", "--method", "--mirror", "--netrc", "--no", "--no-clobber",
+    "--no-config", "--no-parent", "--output-document", "--output-file", "--page-requisites", "--parent",
+    "--passive-ftp", "--password", "--pinnedpubkey", "--post-data", "--post-file", "--prefer-family",
+    "--preserve-permissions", "--ciphers", "--private-key", "--private-key-type", "--progress",
+    "--show-progress", "--protocol-directories", "--proxy", "--proxy-passwd", "--proxy-password",
+    "--proxy-user", "--quiet", "--quota", "--random-file", "--random-wait", "--read-timeout", "--recursive",
+    "--referer", "--regex-type", "--reject", "--reject-regex", "--relative", "--remote-encoding",
+    "--remove-listing", "--report-speed", "--restrict-file-names", "--retr-symlinks", "--retry-connrefused",
+    "--retry-on-host-error", "--retry-on-http-error", "--save-cookies", "--save-headers", "--secure-protocol",
+    "--server-response", "--span-hosts", "--spider", "--start-pos", "--strict-comments", "--timeout",
+    "--timestamping", "--if-modified-since", "--tries", "--unlink", "--trust-server-names", "--use-askpass",
+    "--use-server-timestamps", "--user", "--user-agent", "--verbose", "--version", "--wait", "--waitretry",
+    "--warc-cdx", "--warc-compression", "--warc-dedup", "--warc-digests", "--warc-file", "--warc-header",
+    "--warc-keep-log", "--warc-max-size", "--warc-tempdir", "--wdebug", "--xattr",
+]
 
 [[sends]]
 downloads = true
