@@ -52,7 +52,13 @@ agent() {
 bash_in() { agent Bash command "$2" "$1"; }
 
 passed() { [ "${status}" -eq 0 ] && [ -z "${output}" ]; }
-refused_as_clone() { denied && [[ "${output}" == *"written only by the guard's own deployment"* ]]; }
+# what the hook said is shown where it is not the clone's refusal: a call let pass and one refused for another
+# reason look the same otherwise
+refused_as_clone() {
+    denied && [[ "${output}" == *"written only by the guard's own deployment"* ]] && return 0
+    echo "not refused as the clone's: status ${status}: ${output:-<passed>}"
+    return 1
+}
 
 @test "guard clone: a write, a removal or a move into the clone is refused, in any form that names it" {
     local c
@@ -424,6 +430,19 @@ SCRIPT
         bash_in "${H}" "${c}"
         passed || { echo "refused: ${c}: ${output}"; return 1; }
     done
+}
+
+@test "guard clone: a push into the clone is refused where git does not say where it goes" {
+    git -C "${OTHER}" remote add guard "${G}"
+    mkdir -p "${H}/bin"
+    printf '#!/bin/sh\ncase " $* " in *" remote "*) exit 128 ;; esac\nexec %s "$@"\n' "$(command -v git)" > "${H}/bin/git"
+    chmod +x "${H}/bin/git"
+    bash_in "${H}" "git -C ${OTHER} push guard HEAD:refs/heads/other"; refused_as_clone
+    export PATH="${H}/bin:${PATH}"
+    bash_in "${H}" "git -C ${OTHER} push guard HEAD:refs/heads/other"
+    denied || { echo "not refused: ${output}"; return 1; }
+    # a folder in no repository has no push to place
+    bash_in "${H}" "git -C ${H}/pub push guard HEAD:refs/heads/other"; passed
 }
 
 # deploy <path> <body> — place a file of code in the clone as the deployment would: committed and on origin/develop.

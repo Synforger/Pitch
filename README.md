@@ -2226,7 +2226,7 @@ step earlier, before each tool call, from the same `areas.txt`:
   `+src:dst`, `src:dst` or `tag <name>`, `worktree add -B develop`). A fetch with `-u`, `--upload-pack`,
   `--refmap` or `--set-upstream` is refused whatever it fetches. A push from anywhere whose destination is the
   clone or a worktree of it (a path, a `file://` URL, or a remote whose URL is one) is refused whatever ref it
-  writes. Every other ref is made and removed (`branch <name>`, `branch -D <merged branch>`,
+  writes, and so is a push from a repository where a git asked for that destination fails. Every other ref is made and removed (`branch <name>`, `branch -D <merged branch>`,
   `tag <name> <commit>`, `tag -d`, `update-ref` on another ref, `fetch origin pull/5/head:refs/remotes/pr/5`),
   and `push`, `worktree add -b` / `remove`, `gc`, `prune`, `repack`, `notes`, `reflog`, `maintenance run` and
   `merge-tree` (it adds at most objects; one given a strategy option, `-X`, which may run a filter of the
@@ -4809,8 +4809,8 @@ contract:
   GitHub**: over https, `github.com` or `www.github.com`; over ssh, `github.com`,
   a `github-<alias>`, or a host that `ssh -G <user>@<host>` resolves to `github.com` or
   `ssh.github.com` (a dot that closes the host's name is dropped; one ssh cannot be asked about counts as GitHub, and so does an
-  alias it does not know where `core.sshCommand` or `GIT_SSH_COMMAND` is set, if its name has no dot or is
-  `github.com-<name>`). An `origin`
+  alias it does not know where `core.sshCommand` or `GIT_SSH_COMMAND` is set, or git fails to say whether one is,
+  if its name has no dot or is `github.com-<name>`). An `origin`
   on any other host has none of them to read. This is wider than what lets a
   repository's own hooks run, which takes no other ssh name than
   `github-<alias>`.

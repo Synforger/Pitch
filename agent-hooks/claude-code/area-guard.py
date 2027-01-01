@@ -7838,11 +7838,17 @@ def push_urls(repo: Path, named: str | None, settings: Sequence[str] = ()) -> li
     pushRemote, remote.pushDefault, the branch's remote, the only remote, then origin. A remote gives each of its push
     URLs; any other word is a URL or a path, rewritten as `url.*.insteadOf` and `pushInsteadOf` say. `settings` are the
     call's own `-c` words that move a push (PUSH_MOVING_KEYS), as git takes them. [""] for a word that is no remote, no
-    URL and no folder, and that nothing rewrites."""
+    URL and no folder, and that nothing rewrites. Raises RuntimeError, which refuses the call, where a git in a
+    repository fails: the answer it did not give reads as a push to nowhere."""
     import subprocess
 
     def git(*args: str) -> str:
-        return subprocess.run(["git", "-C", str(repo), *settings, *args], capture_output=True, text=True).stdout.strip()
+        done = subprocess.run(["git", "-C", str(repo), *settings, *args], capture_output=True, text=True)
+        # `config --get` ends 1 for a key that is not set; a folder in no repository has no push to place
+        if done.returncode not in ((0, 1) if args[0] == "config" else (0,)) and repo.is_dir() and any(
+                os.path.lexists(folder / ".git") for folder in (repo, *repo.parents)):
+            raise RuntimeError(f"git did not say where a push from {repo} goes")
+        return done.stdout.strip()
 
     def pushed_to(remote: str, *more: str) -> list[str]:
         """The push URLs `remote -v` shows for a remote: every one git sends to."""
