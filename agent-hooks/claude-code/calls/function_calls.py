@@ -26,7 +26,7 @@ import re
 import shlex
 from typing import NamedTuple
 
-from calls.arguments import ANYWHERE, COMMENT_LINE, POSITIONAL, shell_variants
+from calls.arguments import ANYWHERE, COMMENT_LINE, POSITIONAL, SET_ANOTHER_WAY, shell_variants
 from calls.languages import language_of
 from calls.source import Source
 from code_options import code_words
@@ -62,8 +62,8 @@ ONLY_ENDS = re.compile(r"[\s;]*")
 #: A variable given a value, and one read. A body that reads what it sets may leave another value with each run.
 SETS_NAME = re.compile(r"(?<![\w$])([A-Za-z_]\w*)(?:\[[^\]]*\])?=")
 READS_NAME = re.compile(r"\$\{?#?(\w+)")
-#: What sets or reads a variable without naming it that way: `a+=`, `${!name}`.
-UNNAMED = re.compile(r"\w\+=|\]\+=|\$\{!")
+#: What sets or reads a variable some other way: `read`, `printf -v`, a loop over it, `a+=`, `${!name}`.
+ANOTHER_WAY = re.compile(SET_ANOTHER_WAY.format(name=r"\w+") + r"|\]\+=|\$\{!")
 #: The words that may stand before assignments that are the whole of a command.
 DECLARES = frozenset({"declare", "export", "local", "readonly", "typeset"})
 #: `for f; do`: a loop over the words of the call.
@@ -295,7 +295,7 @@ def _runs_alike(body: str, call: str, functions: dict[str, _Function]) -> bool:
     """Whether a run of `body` for the call spelled `call` leaves what the run before it left: it moves to no folder,
     neither it nor the call's words read a variable it sets, and it runs no text of elsewhere and no function, which
     might do either."""
-    if MOVES_FOLDER.search(body) or UNNAMED.search(body) or ANYWHERE.search(body):
+    if MOVES_FOLDER.search(body) or ANOTHER_WAY.search(body) or ANYWHERE.search(body):
         return False
     if set(SETS_NAME.findall(body)) & set(READS_NAME.findall(f"{body} {call}")):
         return False

@@ -253,3 +253,9 @@ handed_kept() {
     script rotate.sh 'f() { cp x.txt "$1"; a=$2; b=$3; }' "${call}" "${call}" "${call}"
     refused_all "bash rotate.sh"
 }
+
+@test "script functions: a value a body hands on by printf -v is followed to the last call" {
+    local call="f \"\$a\" \"\$b\" ${KEPT}"
+    script handed.sh 'f() { cp x.txt "$1"; printf -v a %s "$2"; printf -v b %s "$3"; }' "${call}" "${call}" "${call}"
+    refused_all "bash handed.sh"
+}
