@@ -3977,6 +3977,8 @@ The top folders of the machine (`/Library`, `/usr`), where a call names several 
 code it runs does, are looked at last, for the time of the broad folders (`GUARD_HAND_BROAD_LIMIT_S`), and told as one.
 So is `/` itself, named with them or alone, as a `/` in that text does: what is looked at below it in that time starts
 with the folders the command names.
+`/proc` and `/sys` of Linux are neither walked nor looked at: what the kernel shows there is no file a call wrote, and some of
+it has no end to read to.
 A file of another user that this user may not write, in a folder it may not write either (a log of the system), is
 not looked at: no call of the session, which has no `sudo`, put it there. In a folder this user may write, such a file
 is looked at as any other, since a call can have put it there (a container through a mount, a `mv`).

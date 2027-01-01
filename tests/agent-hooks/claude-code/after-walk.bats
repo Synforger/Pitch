@@ -203,3 +203,52 @@ assert moved[wide / "b/in/deep/named.md"] == 7.0 and moved[wide / "a/in/old.md"]
 PY
     [ "${status}" -eq 0 ] || { echo "${output}"; false; }
 }
+
+@test "after walk: what the kernel shows as files is neither walked nor taken for a file a call wrote" {
+    run python3 - "${HOOKS}" "${TREE}" <<'PY'
+import math
+import sys
+from pathlib import Path
+
+sys.path.insert(0, sys.argv[1])
+import hand_after
+
+tree = hand_after.resolved(sys.argv[2])
+def below(folder):
+    return {str(path.relative_to(tree)) for path, _ in hand_after._files_below(folder, deep=True, deadline=math.inf)}
+
+assert hand_after._no_call_wrote(Path("/proc/self/pagemap"), tree.stat())
+beside = tree / "ab"                # a name that only begins as the folder left out does
+beside.mkdir()
+(beside / "kept.txt").write_text("x\n")
+assert "a/one.txt" in below(tree)
+hand_after.KERNEL_VIEWS = (str(tree / "a"),)
+assert {"top.txt", "ab/kept.txt"} <= below(tree), below(tree)
+assert not any(name.startswith("a/") for name in below(tree)), below(tree)
+assert below(tree / "a") == below(tree / "a/b") == set()
+one, kept = tree / "a/one.txt", beside / "kept.txt"
+assert hand_after._no_call_wrote(one, one.stat()) and not hand_after._no_call_wrote(kept, kept.stat())
+PY
+    [ "${status}" -eq 0 ] || { echo "${output}"; false; }
+}
+
+@test "after walk: a walk of the whole machine gives nothing of /proc, whose folders changed last" {
+    [ -d /proc/self ] || skip "no /proc on this machine"
+    run python3 - "${HOOKS}" <<'PY'
+import sys
+import time
+from pathlib import Path
+
+sys.path.insert(0, sys.argv[1])
+import hand_after
+
+found = []
+try:
+    for path, _ in hand_after._files_below(Path("/"), deep=True, deadline=time.monotonic() + 1):
+        found.append(str(path))
+except hand_after._CutOff:
+    pass
+assert found and not [path for path in found if path.startswith(("/proc/", "/sys/"))], found[:5]
+PY
+    [ "${status}" -eq 0 ] || { echo "${output}"; false; }
+}
