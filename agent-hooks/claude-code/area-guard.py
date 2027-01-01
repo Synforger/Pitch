@@ -2953,12 +2953,14 @@ calls.python_imports.with_values_held = startup_value_held
 
 
 def kept_from_unread(path: Path, text: str) -> str | None:
-    """`kept_from_unread` of python_imports: a file inside a boundary, one kept from every tab, and one that spells
-    what the guard keeps (its clone and settings, a boundary's folder, a closed file, the records, a switch of a
-    check) is read or refused. The refusal reaches a session that may not know a boundary, so a boundary's name and
-    folder are told by their kind and the line alone."""
+    """`kept_from_unread` of python_imports: a file inside a boundary this session's work folder does not reach (any
+    boundary, where it names none), one kept from every tab, and one that spells what the guard keeps (its clone and
+    settings, a boundary's folder, a closed file, the records, a switch of a check) is read or refused. The refusal
+    reaches a session that may not know a boundary, so a boundary's name and folder are told by their kind and the
+    line alone."""
     areas = load_areas()
-    if area_of(path, areas) not in (None, EXEMPT):
+    area = area_of(path, areas)
+    if area not in (None, EXEMPT) and area not in (reach(areas) or ()):
         return "it lies inside a boundary"
     if kept(path, None) is not None:
         return "it is kept from every tab"
