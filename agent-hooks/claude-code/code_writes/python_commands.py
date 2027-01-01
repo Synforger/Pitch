@@ -10,6 +10,7 @@ import shlex
 
 from collections.abc import Iterator
 from syntax_trees import walked_of
+from calls import run_values
 from code_writes.python_tables import (
     ASKS_OF_ANY_ENVIRONMENT, ASKS_THE_HOOK, DYNAMIC, ENTRY_HOOK, GIT_SKIP, GIVES_A_MODULE, JOINED_PIECES, PATH_CLASSES,
     PATH_MAKERS, PYTHON_PROGRAM, REPLACED_MODULES, RUNS_COMMAND, RUNS_COMMAND_TOO, RUN_MODULES, SHELL_CODE_OPTION,
@@ -139,11 +140,12 @@ class _Commands:
 
     def _writes_when_run(self, node: ast.AST) -> bool:
         """Whether `node` is a lambda or a function of the code that writes when it is run: written where it is
-        handed, by a name, picked by a condition or wrapped by `functools.cmp_to_key`. It writes when its body
-        makes a call known to write (what `known_writes_only` counts, and a write method called off a path's
-        class), itself or in a function of the code it calls or hands on. A call this module does not know
-        makes it no writer: a key or a replacement function calls many that write nothing. The parts are read
-        with a stack of this function's own, each function once."""
+        handed, by a name, picked by a condition or wrapped by `functools.cmp_to_key` or `partial`, and a method of
+        a class of the code, handed or named to `operator.methodcaller`. It writes when its body makes a call known
+        to write (what `known_writes_only` counts, and a write method called off a path's class), itself or in a
+        function or a class's member of the code it calls or hands on; a member is found by its name alone. A call
+        this module does not know makes it no writer: a key or a replacement function calls many that write
+        nothing. The parts are read with a stack of this function's own, each function once."""
         pending = [node]
         met: set[int] = set()
         while pending:
@@ -152,11 +154,17 @@ class _Commands:
                 pending.extend((part.body, part.orelse))
             elif isinstance(part, ast.BoolOp):
                 pending.extend(part.values)
-            elif isinstance(part, ast.Call) and self._dotted(part.func) == "functools.cmp_to_key":
+            elif isinstance(part, ast.Call) and self._dotted(part.func) in ("functools.cmp_to_key", "functools.partial"):
                 pending.extend(part.args)
-            elif self._calls_a_writer(self._value(part)):
+            elif self._calls_a_writer(value := self._value(part)):
                 return True
-            elif (function := self._lambda(part) or self._function(part)) is not None and id(function) not in met:
+            elif isinstance(value, ast.Call) and value.args and self._dotted(value.func) == "operator.methodcaller":
+                pending.extend(self._members_named(
+                    self._joined(self._value(value.args[0]), whole=True) or self._word(value.args[0])))
+            elif isinstance(part, ast.Attribute) and self._dotted(part) is None:
+                pending.extend(self._members_named(part.attr))
+            elif (function := part if isinstance(part, (ast.FunctionDef, ast.AsyncFunctionDef))
+                    else self._lambda(part) or self._function(part)) is not None and id(function) not in met:
                 met.add(id(function))
                 for inner in ast.walk(function):
                     if not isinstance(inner, ast.Call):
@@ -166,7 +174,16 @@ class _Commands:
                             or owner in PATH_CLASSES and method in _receiver_writes()):
                         return True
                     pending.extend(each for each in (inner.func, *inner.args) if self._function(each) is not None)
+                    if isinstance(inner.func, ast.Attribute):
+                        pending.append(inner.func)
         return False
+
+    def _members_named(self, name: str) -> Iterator[ast.AST]:
+        """The methods, and the values of a class's body, that a class of the code gives `name`."""
+        for cls in walked_of(self._tree, ast.ClassDef):
+            yield from (node for node in cls.body
+                        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)) and node.name == name)
+            yield from (value for given, value in run_values.class_gives(cls) if given == name)
 
     def _calls_a_writer(self, node: ast.AST | None) -> bool:
         """Whether `node` is `operator.methodcaller` of a method that writes what it is called on: a write method of a

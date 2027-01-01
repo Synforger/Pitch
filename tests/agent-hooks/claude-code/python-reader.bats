@@ -1242,3 +1242,22 @@ sorted(['../../.claude/projects/-w/abc.jsonl'], key=lambda p: os.remove(p))"
         $'import xml.etree.ElementTree as ET\ndef load(n): return ET.parse(n)\nprint(load("M/s1.json").getroot().tag)' \
         $'import xml.etree.ElementTree as ET\nfor t in [ET.parse("M/s1.json")]: print(t.getroot().tag)'
 }
+
+# A function or a lambda handed to a call that runs it may write through a method a class of the code defines.
+@test "python reader: a method of the code's own class that writes, run by a handed lambda or function, writes what the call is handed" {
+    local wipe=$'import os\nclass A:\n    def get(self, p): os.remove(p)\n    def wipe(self, p): os.remove(p)\n'
+    each_call denied \
+        "${wipe}"'print(sorted(["M/s1.json"], key=lambda p: A().get(p)))' \
+        "${wipe}"'a = A()'$'\n''print(list(map(lambda p: a.get(p), ["M/s1.json"])))' \
+        "${wipe}"'print(min(["M/s1.json"], key=lambda p: A().wipe(p)))' \
+        "${wipe}"'print(list(filter(lambda p: A().wipe(p), ["M/s1.json"])))' \
+        "${wipe}"'k = lambda p: A().get(p)'$'\n''print(max(["M/s1.json"], key=k))' \
+        "${wipe}"'import functools'$'\n''print(sorted(["M/s1.json"], key=functools.partial(A().wipe)))' \
+        "${wipe}"'print(sorted(["M/s1.json"], key=A().wipe))' \
+        "${wipe}"'def k(p): return A().get(p)'$'\n''print(sorted(["M/s1.json"], key=k))' \
+        "${wipe}"'import operator'$'\n''print(sorted(["M/s1.json"], key=operator.methodcaller("wi" + "pe")))'
+    each_call passed \
+        $'pass\nclass A:\n    def get(self, p): return len(p)\nprint(sorted(["M/s1.json"], key=lambda p: A().get(p)))' \
+        $'pass\nclass A:\n    def get(self, p): return len(p)\na = A()\nprint(list(map(lambda p: a.get(p), ["M/s1.json"])))' \
+        "${wipe}"'print(sorted(["M/s1.json"], key=lambda p: len(p)))'
+}
