@@ -29,6 +29,7 @@ module() {
     cat > "$1/noisy.py" <<EOF
 import shutil
 import sqlite3
+import zipfile
 
 import holder
 
@@ -48,6 +49,7 @@ def go(source):
     shutil.copy(source, "${WRITTEN}/copied")
     save("${WRITTEN}/handed")
     sqlite3.connect("${WRITTEN}/library")
+    zipfile.ZipFile(source).extractall("${WRITTEN}/unpacked")
 EOF
 }
 
@@ -75,7 +77,7 @@ has_not() { ! grep -qxF "$1" <<< "${output}" || { echo "a place: $1 in: ${output
         places "${tree}/mods" 'import noisy' || return 1
         has_not /table/of/programs || return 1
         has_not /after/the/host || return 1
-        for name in opened copied handed library; do
+        for name in opened copied handed library unpacked; do
             has "${WRITTEN}/${name}" || return 1
         done
     done

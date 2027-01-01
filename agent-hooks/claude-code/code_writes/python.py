@@ -587,12 +587,21 @@ class _Reader(_Values, _ReadCalls, _Targets, _Commands):
                  for bound in getattr(node, "targets", None) or [getattr(node, "target", None),
                                                                  getattr(node, "optional_vars", None)]
                  if bound is not None for name in ast.walk(bound) if isinstance(name, ast.Name)}
+
+        def on_given(call: ast.Call) -> bool:
+            """Whether it is a method of what a call from outside gave: under a name, or called on at once."""
+            held: ast.AST = call.func
+            while isinstance(held, ast.Attribute):
+                held = held.value
+                if from_outside(held) or isinstance(held, ast.Name) and held.id in given:
+                    return True
+                held = held.func if isinstance(held, ast.Call) else held
+            return False
+
         seen: set[int] = set()
         parts: list[str] = []
         for call in self._calls:
-            on_given = isinstance(call.func, ast.Attribute) and isinstance(call.func.value, ast.Name) \
-                and call.func.value.id in given
-            if not (on_given or from_outside(call) or self._targets(call, known_writes_only=True)):
+            if not (on_given(call) or from_outside(call) or self._targets(call, known_writes_only=True)):
                 continue
             for target in self._targets(call):
                 self._sources(target, seen, parts, joined=True)
