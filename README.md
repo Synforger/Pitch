@@ -2132,12 +2132,12 @@ step earlier, before each tool call, from the same `areas.txt`:
   guard at work: what its code writes as it runs is not counted, as long as the file holds what the clone's
   `origin/develop` holds at the same path (git hashes the file and reads the blob), or what the clone's HEAD holds
   while HEAD is in the history of `origin/develop`: a merge the startup check has fetched and `guard-update.sh` has
-  not yet deployed leaves the clone behind, and the tools that run the hook (`may-read`) must go on meanwhile. A file
+  not yet deployed leaves the clone behind, and the tools that run the hook (`may-read`, `reach`) must go on meanwhile. A file
   changed by hand there, or committed in the clone beyond `origin/develop`, is read as any other code). What the
   command line itself writes into the clone, a redirection of that
   program's output included, is still refused. The file a list in Python code starts Python on
   (`subprocess.run([sys.executable, script, …])`, the program an interpreter the `may-read` form takes) is read by
-  that Python and is not counted as written, unless it is the entry guard, whose lists are held to `may-read`; the
+  that Python and is not counted as written, unless it is the entry guard, whose lists are held to `may-read` and `reach`; the
   words after it are counted. A name holding a variable set to `$(mktemp …)` is a new
   temporary file or folder, not a file of the clone (`2> "$tmp"` after `tmp=$(mktemp)`), and so is a name
   made under such a folder that does not leave it by `..`, unless the command names `TMPDIR` (one that
@@ -2513,7 +2513,9 @@ step earlier, before each tool call, from the same `areas.txt`:
   a conversation record holds. It only answers: it adds no mark and changes
   nothing, so a tool that runs it, as a shell command or as a list in Python
   (`subprocess.run([sys.executable, hook, "may-read", *folders])`), does not
-  write the hook or the folders it asks about; any other command of the hook
+  write the hook or the folders it asks about. `reach` (the areas a session of
+  `GUARD_WORK_FOLDER` may read inside) only answers too, and passes the same
+  way; any other command of the hook
   (`child add`) and a hook changed by hand still count as writing the clone. The
   program of such a list is the interpreter in use (`sys.executable`), a name with no
   `/` that the PATH finds (`python3`), a system interpreter by its whole path

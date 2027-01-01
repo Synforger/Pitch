@@ -518,7 +518,7 @@ SCRIPT
 
 # A tool that asks the guard before it walks where the guard cannot see (`area-guard.py may-read`, the README's
 # "A tool asks before it reads where the guard cannot see it walk") runs the hook as a file it reads. The hook is
-# the program the call runs and `may-read` the one command that only answers, so neither is a place the call writes.
+# the program the call runs and `may-read` and `reach` commands that only answer, so neither is a place the call writes.
 HOOK_LINK='.git-hooks/agent-hooks/claude-code/area-guard.py'
 
 ask_setup() {
@@ -532,7 +532,7 @@ asks() {
     printf 'from __future__ import annotations\nimport os\nimport subprocess\nimport sys\nfrom pathlib import Path\n%s\n' "$1" > "${H}/tool/ask.py"
 }
 
-@test "guard clone: a tool that runs the hook's may-read as a list in Python does not write the clone, as a file or as code" {
+@test "guard clone: a tool that runs the hook's may-read or reach as a list in Python does not write the clone, as a file or as code" {
     ask_setup
     local body c
     for body in \
@@ -548,6 +548,8 @@ ask(sys.argv[1:])' \
 'hook = str(Path.home() / ".git-hooks/agent-hooks/claude-code/area-guard.py")
 command = [sys.executable, hook, "may-read", *sys.argv[1:]]
 print(subprocess.run(command, capture_output=True, text=True).returncode)' \
+'HOOK = Path(os.environ.get("AREA_GUARD_HOOK", Path.home() / ".git-hooks/agent-hooks/claude-code/area-guard.py"))
+done = subprocess.run([sys.executable, str(HOOK), "reach"], capture_output=True, text=True, timeout=60, check=False, env=dict(os.environ))' \
 'subprocess.run([sys.executable, "'"${G}"'/agent-hooks/claude-code/area-guard.py", "may-read", "x"])'; do
         asks "${body}"
         for c in "python3 ${H}/tool/ask.py a b" "cd ${H}/tool && python3 ask.py ${HOOK_LINK}"; do
@@ -675,6 +677,10 @@ subprocess.run([${program}, str(hook), \"may-read\", \"a\"])"
 subprocess.run([sys.executable, str(hook), "child", "add", "x"])' \
 'hook = Path.home() / ".git-hooks/agent-hooks/claude-code/area-guard.py"
 subprocess.run([sys.executable, str(hook), "may-write", "s1", "a"])' \
+'hook = Path.home() / ".git-hooks/agent-hooks/claude-code/area-guard.py"
+subprocess.run([sys.executable, str(hook), "export-words"])' \
+'hook = Path.home() / ".git-hooks/agent-hooks/claude-code/area-guard.py"
+subprocess.run([sys.executable, str(hook), "reach"], stdout=open(hook, "w"))' \
 'hook = Path.home() / ".git-hooks/agent-hooks/claude-code/area-guard.py"
 subprocess.run([sys.executable, str(hook)])' \
 'hook = Path.home() / ".git-hooks/agent-hooks/claude-code/area-guard.py"
