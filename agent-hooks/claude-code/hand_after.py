@@ -389,9 +389,10 @@ def _tops() -> set[Path]:
 
 def _all_over(folders: set[Path]) -> set[Path]:
     """The top folders of the machine among `folders` where there is more than one: what a text `/*` in the code a
-    call runs comes to, and no one place of the call."""
+    call runs comes to, and no one place of the call. The root itself holds every one of them, so it is taken so
+    alone too: a text `/` in that code comes to it."""
     tops = folders & _tops() if len(folders) > 1 else set()
-    return tops if len(tops) > 1 else set()
+    return tops if len(tops) > 1 else folders & {Path("/")}
 
 
 @functools.cache
