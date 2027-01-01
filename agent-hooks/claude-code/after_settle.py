@@ -131,7 +131,14 @@ def before_commit(paths: list[Path], root: Path) -> str | None:
     told = {name: os.environ.pop(name) for name in list(os.environ) if name.startswith("GIT_")}
     try:
         now = time.monotonic()
-        made = _finish(wanted, min(now + WAIT_S, now + BEFORE_S), now + BEFORE_S)
+        made, end = False, now + BEFORE_S
+        # asked again once those are made: a sheet that was done for another to go on has left that one to wait for
+        for _ in range(ROUNDS):
+            if not _finish(wanted, min(now + WAIT_S, end), end):
+                break
+            if not (wanted := _may_list(after_queue.waiting_sheets(), paths, root=root)):
+                made = True
+                break
     finally:
         os.environ.update(told)
     return None if made else UNFINISHED_COMMIT
@@ -145,10 +152,55 @@ def _may_list(sheets: list[tuple[str, dict]], paths: list[Path], *, root: Path |
     `root`: the repository of the files, where the caller knows it."""
     paths = [path for path in paths if not guard_places.in_own_folder(path)] if sheets else []
     return {name: sheet for name, sheet in sheets
-            if (hand := sheet.get("hand"))
-            and (hand["marks"] or sheet["marks"] or (session is not None and sheet.get("session") == session))
-            and any(_meet(at, path) and _changed_in(path, root or _root(path, at), hand["since"])
-                    for path in paths for at in _stands(hand))}
+            if sheet.get("hand")
+            and (_marks_of(sheet) != set() or (session is not None and sheet.get("session") == session))
+            and _lists(sheet, paths, root)}
+
+
+def _marks_of(sheet: dict) -> set[str] | None:
+    """The areas a look of the sheet is made with: those of its call and, for a sheet that goes on, which looks at
+    what later calls left too, those its session has read by now. None where that cannot be read."""
+    marks = set(sheet["hand"]["marks"]) | set(sheet["marks"])
+    if sheet["hand"].get("goes_on"):
+        import session_state   # loaded where it is used: only a sheet that goes on asks
+        if (held := session_state.areas_now(guard_places.marks_folder(), sheet["session"])) is None:
+            return None
+        marks |= set(held)
+    return marks
+
+
+def _lists(sheet: dict, paths: list[Path], root: Path | None) -> bool:
+    """Whether the look of a sheet may list one of these files: one that stands where the file is, of a call since
+    whose start it changed. A sheet that goes on with what earlier looks left may list a file those put off, and one
+    below a folder a walk of the session left; while such a walk is left it is held to where it stands as well."""
+    hand = sheet["hand"]
+    if hand.get("goes_on"):
+        import walk_rests   # loaded where it is used: only a sheet that goes on asks
+        put_off, rests = _put_off(sheet["session"]), walk_rests.load_known(sheet["session"])
+        # what a record that does not read holds is not known: it is waited for
+        if put_off is None or rests is None:
+            return True
+        carried = {str(path).casefold() for path in put_off}
+        if any(str(path).casefold() in carried for path in paths):
+            return True
+        if not walk_rests.kept(sheet["session"]):
+            return False
+        # what a walk did not reach is not told by name: the folders it left, from when their calls began
+        for rest in rests:
+            folder = Path(rest.folder)
+            if any((_holds(folder, path) if rest.deep else _same(folder, path.parent))
+                   and _changed_in(path, root or _root(path, folder), rest.since) for path in paths):
+                return True
+    return any(_meet(at, path) and _changed_in(path, root or _root(path, at), hand["since"])
+               for path in paths for at in _stands(hand))
+
+
+def _put_off(session: str) -> list[Path] | None:
+    """The files earlier looks of the session put off; None where the record of them does not read."""
+    import area_marks
+    import hand_after   # loaded where they are used: only a sheet that goes on asks
+    found = area_marks.unlooked_known(session, hand_after.CARRIED)
+    return None if found is None else list(found)
 
 
 def _root(path: Path, at: Path) -> Path:
@@ -179,18 +231,37 @@ def _matter(sheets: list[tuple[str, dict]], session: str, places: list[Path], *,
                 wanted[name] = sheet
             continue
         hand = sheet.get("hand")
-        if not hand or set(hand["marks"]) | set(sheet["marks"]) <= marks:
+        if not hand or ((held := _marks_of(sheet)) is not None and held <= marks):
             continue
-        stands = _stands(hand)
+        if (reaches := _reaches(sheet)) is None:    # a record of what it goes on with does not read
+            wanted[name] = sheet
+            continue
+        stands, since = reaches
         met = [place for place in places if any(_meet(at, place) for at in stands)]
         if sends:
             if met:
                 wanted[name] = sheet
-        elif any(not place.is_dir() and _changed_since(place, hand["since"]) for place in met):
+        elif any(not place.is_dir() and _changed_since(place, since) for place in met):
             wanted[name] = sheet
         elif any(place.is_dir() for place in met):
             brief[name] = sheet
     return wanted, brief
+
+
+def _reaches(sheet: dict) -> tuple[list[Path], float] | None:
+    """(the places a look of the sheet may look at, from when a change there is its): those it stands at and, for a
+    sheet that goes on, the files put off and the folders the walks of its session left. None where a record of
+    those does not read."""
+    hand = sheet["hand"]
+    stands, since = _stands(hand), hand["since"]
+    if hand.get("goes_on"):
+        import walk_rests   # loaded where it is used: only a sheet that goes on asks
+        put_off, rests = _put_off(sheet["session"]), walk_rests.load_known(sheet["session"])
+        if put_off is None or rests is None:
+            return None
+        stands += [*put_off, *(Path(rest.folder) for rest in rests)]
+        since = min([since, *(rest.since for rest in rests)])
+    return stands, since
 
 
 def _stands(hand: dict) -> list[Path]:
@@ -278,12 +349,17 @@ def _finish(wanted: dict[str, dict], first: float, end: float) -> bool:
                 made = not after_queue.is_waiting(name) and made
                 continue
             # one a worker holds is looked at here as well: what was told once is not told again
-            done = after_worker.look_apart(sheet, wide=False, limit_s=room * 0.7, hard_s=room) == after_worker.DONE
+            ended = after_worker.look_apart(sheet, wide=False, limit_s=room * 0.7, hard_s=room)
+            done = ended == after_worker.DONE
             if opened is not None:
                 if done:
-                    after_queue.done(name)
-                else:
+                    if after_worker.take_down(name, sheet):
+                        after_queue.ensure_worker(wanted[name]["env"])
+                elif ended == after_worker.BROKE:     # that it broke here says nothing against it
                     after_queue.put_again(name, sheet)
+                    after_queue.ensure_worker(wanted[name]["env"])
+                else:
+                    after_worker.put_back(name, sheet, ended)
                     after_queue.ensure_worker(wanted[name]["env"])
             made = done and made
         finally:
