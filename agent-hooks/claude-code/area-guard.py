@@ -7201,7 +7201,8 @@ def git_past_nothing(words: list[str]) -> list[str] | None:
 
 @functools.lru_cache(maxsize=None)
 def send_places(command: str, cwd: str, depth: int = 0, given: tuple[tuple[str, str], ...] = (),
-                found_in: str | None = None) -> tuple[
+                found_in: str | None = None,
+                before: new_repositories.Handed = new_repositories.Handed()) -> tuple[
         tuple[tuple[Path, list[str]], ...], tuple[str, ...], tuple[str, ...], tuple[tuple[Path, str, str], ...],
         tuple[tuple[tuple[Path, ...], str, tuple[str, ...], tuple[str, ...]], ...], tuple[str, ...]]:
     """(every send in a command -- git commit / push, a sending gh call -- as (repository it runs
@@ -7249,7 +7250,7 @@ def send_places(command: str, cwd: str, depth: int = 0, given: tuple[tuple[str, 
     # Folders a variable was set to by `$(mktemp -d)`: a commit there is judged where the folder lies;
     # a push from one goes where only the commands before it say (new_repositories).
     fresh: set[str] = set()
-    new = new_repositories.NewRepositories(fresh, real)
+    new = new_repositories.NewRepositories(fresh, real, before)
     fresh_pushes: list[Path] = []
     handed_outputs: list = []      # what the code the line hands on sends to files (brought_steps)
     # A shell script read from standard input (`bash < run.sh`): the words below drop redirections.
@@ -7272,7 +7273,8 @@ def send_places(command: str, cwd: str, depth: int = 0, given: tuple[tuple[str, 
     # A line that names BASH_ENV or ENV anywhere (`export BASH_ENV=…; X=… bash s.sh`) may have the
     # shell read a file of code first: the script is then not all it runs, and gets no value.
     startup_named = bool(STARTUP_NAMED.search(command))
-    values: dict[str, str] = dict(head)
+    # the config variables of the line that runs this code are exported to it
+    values: dict[str, str] = {**dict(before.configs), **head}
     # Names once given a value not known: a branch read before may have left it there, so a fresh
     # folder given later does not stand for it. Nor does it for a name that holds a value already.
     once_unknown: set[str] = set()
@@ -7443,14 +7445,14 @@ def send_places(command: str, cwd: str, depth: int = 0, given: tuple[tuple[str, 
                   starts_in: str | None = in_found) -> None:
             if depth >= NESTED:
                 return
-            if new.has_own_config:      # what the code brings into a config, its words read with the line's values
+            if new.watches_config:      # what the code brings into a config, its words read with the line's values
                 commands, outputs = brought_steps(in_run_order(code), str(here), filled)
                 for program, words, stood in commands:
                     if program not in ("git", "gh"):
                         new.add_command(program, words, stood)
                 handed_outputs.extend(outputs)
-            sends, unreadable, skips, forces, calls_of_git, reaching = send_places(code, str(here), depth + 1,
-                                                                                    environment, starts_in)
+            sends, unreadable, skips, forces, calls_of_git, reaching = send_places(
+                code, str(here), depth + 1, environment, starts_in, new.handed)
             for reason in reaching:
                 new.add_outside(reason)
             if lost and (sends or calls_of_git):
@@ -7478,7 +7480,7 @@ def send_places(command: str, cwd: str, depth: int = 0, given: tuple[tuple[str, 
         if not argv:
             return
         reading = calls.read(Call(tuple(argv), str(here), environment=handed))
-        for source in (*reading.every_form, *reading.startup):
+        for source in (*reading.sent_forms, *reading.startup):
             if SHELL_CODE.fullmatch(source.program):
                 for text in handed_texts(source):
                     inner(text, source.environment)
@@ -7626,7 +7628,7 @@ def send_places(command: str, cwd: str, depth: int = 0, given: tuple[tuple[str, 
         new.add_outside(f"`{spelling}` sets a name only known as it runs")
     new.check_code(_without_comments(command), _without_comments(shell_text),
                    other_language_text(command) if takes_text_in else "")
-    brought = new.check_brought(brought_steps(command, cwd, filled)[1] + handed_outputs) if new.has_own_config else []
+    brought = new.check_brought(brought_steps(command, cwd, filled)[1] + handed_outputs) if new.watches_config else []
     if new.has_own_config and not new.outside:
         found.extend((repo, []) for repo in fresh_pushes)
     else:
