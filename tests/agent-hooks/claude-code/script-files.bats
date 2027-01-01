@@ -656,7 +656,10 @@ for path in (Path.home() / \".claude/projects\").glob(\"*/*.jsonl\"):
                 'take(take.join("/srv/kept", path.read_text()))' 'take(path.read_text().replace("a", str(path)))' \
                 $'def back(text):\n        return path\n    take(back(path.read_text()))' \
                 $'class Box:\n        def __init__(self, text):\n            self.kept = path\n    take(Box(path.read_text()))' \
-                'back = lambda text: path; take(back(path.read_text()))'; do
+                'back = lambda text: path; take(back(path.read_text()))' 'take(take.parser.read(path))' \
+                $'kept = take.compile(path.read_text())\n    take(kept.split(str(path)))' 'take(eval(path.read_text()))' \
+                'exec(path.read_text())' $'setattr(Path, "read_text", str)\n    take(path.read_text())' \
+                $'type(path).read_text = str\n    take(path.read_text())'; do
         reading_records "${body}"
         denied || { echo "not refused: ${body}"; return 1; }
         says "the folder holding a session's transcripts" || { echo "reason: ${body}"; return 1; }
