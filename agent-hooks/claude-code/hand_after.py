@@ -455,7 +455,7 @@ class _CutOff(Exception):
 def _marks_place() -> tuple[Path, tuple[int, int] | None]:
     """The folder the guard keeps its marks in now, and which one it is on the disk (None when it is not there). No
     session writes in it, and it holds tens of thousands of files that grow with every call, so no walk goes into it."""
-    kept = resolved(guard_places.marks_folder())
+    kept = guard_places.marks_on_disk()
     try:
         stat = os.stat(kept)
     except OSError:
@@ -778,7 +778,7 @@ class _Look:
         # the places the guard named by their own path where no file was
         self.absent: set[str] = set()
         # no file of the guard's marks is looked at, however it is named (`_marks_place`)
-        self.marks_place = resolved(guard_places.marks_folder())
+        self.marks_place = guard_places.marks_on_disk()
         # for what is told as removed: the files listed before the call as spelled, those git named deleted then,
         # the folders whose removals are told, and what git names as deleted now
         self.stood: list[str] = []
@@ -1295,7 +1295,7 @@ class _Look:
         self.calls = _Calls(self.session, min((held.moment for held in self.found.values()), default=self.since),
                             self.began, self.event.get("transcript_path"))
         # what the guard itself keeps is no session's writing
-        kept_by_guard = [resolved(guard_places.marks_folder()), resolved(guard_places.word_tables_folder())]
+        kept_by_guard = [guard_places.marks_on_disk(), resolved(guard_places.word_tables_folder())]
         for path, found in self.found.items():
             if path in clean:
                 continue
