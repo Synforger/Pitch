@@ -1365,21 +1365,38 @@ asked() {
     held "env GUARD_CORPUS_CACHE=${A} python3 ${G}/${SCAN} --where --repo ${A}"
 }
 
-@test "guard clone: ... and is held where the line moves its home, or writes there itself" {
+@test "guard clone: ... and is held where the line moves its home" {
     two_clients_and_the_scan
     held "export HOME=${A}; python3 ${G}/${SCAN} --where --repo ${A}"
+}
+
+@test "guard clone: ... and is held where the line writes there itself" {
+    two_clients_and_the_scan
     held "python3 ${G}/${SCAN} --where --repo ${A} > ${A}/out.txt"
 }
 
-@test "guard clone: ... and is held as other code: a copy of it, another program of the clone, a script that runs it" {
+# scan_and_other — the two clients and the scan, and a folder beside the clone for a file of one's own.
+scan_and_other() {
     two_clients_and_the_scan
     mkdir -p "${OTHER}/scanners/corpus"
+}
+
+@test "guard clone: ... and is held as other code: a copy of it" {
+    scan_and_other
     cp "${G}/${SCAN}" "${OTHER}/${SCAN}"
     bash_in "${H}" "python3 ${OTHER}/${SCAN} --where --repo ${A}"
     denied
+}
+
+@test "guard clone: ... and so is another program of the clone" {
+    scan_and_other
     deploy scanners/corpus/other.py 'import sys
 open(sys.argv[1], "w")'
     held "python3 ${G}/scanners/corpus/other.py ${A}/x"
+}
+
+@test "guard clone: ... and so is a script that runs it" {
+    scan_and_other
     printf 'export GUARD_CORPUS_CACHE="$1"\npython3 %s --where --repo "$1"\n' "${G}/${SCAN}" > "${OTHER}/run.sh"
     held "bash ${OTHER}/run.sh ${A}"
 }
