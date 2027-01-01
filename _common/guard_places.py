@@ -30,6 +30,7 @@ The few lines of command line at the bottom stay in this file: they only print w
 
 from __future__ import annotations
 
+import functools
 import os
 import sys
 from pathlib import Path
@@ -162,6 +163,17 @@ def marks_folder() -> Path:
     if named or root is None:
         return Path(named or Path.home() / ".cache/area-guard")
     return root / "state/guard/marks"
+
+
+def marks_on_disk() -> Path:
+    """marks_folder with the links of its path followed, once a process for each place it may be."""
+    return _followed(marks_folder())
+
+
+@functools.lru_cache(maxsize=None)
+def _followed(folder: Path) -> Path:
+    from path_forms import resolved     # only here: whoever asks for the name of a place needs none of it
+    return resolved(folder)
 
 
 def relayed_folder() -> Path:
