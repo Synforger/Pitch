@@ -19,6 +19,7 @@ Where its git runs, that reading has the folder the script takes from its own pa
 
 from __future__ import annotations
 
+import functools
 import os
 import re
 import shlex
@@ -28,12 +29,14 @@ from typing import NamedTuple
 
 import code_options
 import code_writes
+import destination_words
 import opened_loops
 from calls import shell_assignments
+from calls.languages import language_of
 from calls.shell_assignments import HeldValues
 from calls.source import Source
 from programs import registry
-from shell_commands import _tokens
+from shell_commands import Word, _tokens, program_of
 
 #: A positional parameter of a shell script: `$1` `${1}` `${1:-x}` `${1=x}` `$@` `${@}` `$*` `${@:2}`.
 POSITIONAL = re.compile(
@@ -133,6 +136,47 @@ def with_own_place(code: str, file: Path, words: Sequence[str], *, named: bool) 
         and (named or not OWN_PATH.search(code)) \
         and _stays_put(code)
     return written, sure
+
+
+@functools.lru_cache(maxsize=32)        # a script run by many commands is asked of each time
+def with_run_names(text: str, code: str) -> str:
+    """`text` (the script `code`, its own place written out) with the name of each file it runs written out where the
+    script settles the variables in it (`F=t; python3 "$F/x.py"`), as a typed line's are (destination_words.with_here).
+    A run file is the program where it is a path, else the first operand of a shell, an interpreter or `source`."""
+    if "$" not in text and "`" not in text:
+        return text
+    places: list[tuple[int, int]] = []
+    try:
+        tokens = _tokens(text, places=places)
+    except ValueError:
+        return text
+    written: list[tuple[int, int, str]] = []
+    values: dict[tuple[str, bool], str] = {}    # a name many commands run is settled once
+    words: list[Word] = []
+    spots: dict[int, tuple[int, int]] = {}      # id of a word -> where the text holds it
+    redirected = False
+    for token, spot in [*zip(tokens, places), (("break",), None)]:
+        if token[0] == "word" and not redirected:
+            words.append(token[1])
+            spots[id(token[1])] = spot
+        redirected = token[0] == "redirect"
+        if token[0] not in ("control", "break") or not words:
+            continue
+        program = program_of(words)[0]
+        if program:
+            name = os.path.basename(program[0])
+            runs = language_of(name) is not None or name in ("source", ".")
+            file = next((word for word in program[1:] if not word.startswith("-")), None) if runs else program[0]
+            if file is not None and id(file) in spots and ("$" in file or "`" in file):
+                if (key := (str(file), file.expands)) not in values:
+                    values[key] = destination_words.with_here(file, code)
+                value = values[key]
+                if value != file and "$" not in value and "`" not in value:
+                    written.append((*spots[id(file)], shlex.quote(value)))
+        words, spots = [], {}
+    for start, end, value in reversed(written):
+        text = text[:start] + value + text[end:]
+    return text
 
 
 def with_own_folder_told(code: str, file: Path, *, absolute: bool, bash: bool,

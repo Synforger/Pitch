@@ -360,6 +360,24 @@ TICKET_REASON='the client alone writes a ticket'
         "bash arg.sh harmless.py"
 }
 
+@test "written files: a run file a script names through its own variables is read as the one written out" {
+    script lab/src.py "${TICKET_CODE}"
+    script lab/ok.py "${HARMLESS_CODE}"
+    script lab/src.sh "python3 ${TOOL}/lab/src.py"
+    local set="F=${TOOL}/lab" body n=0 runs=()
+    for body in "${set}; python3 \"\$F/src.py\"" "export ${set}${NL}python3 \"\$F/src.py\"" "${set}; python3 \${F}/src.py" \
+            "F=${TOOL}/lab/src.py; python3 \"\$F\"" "A=${TOOL}/lab; B=\"\$A\"; python3 \"\$B/src.py\"" \
+            "cd lab; here=\"\$(pwd)\"; python3 \"\$here/src.py\"" "${set}; bash -e \"\$F/src.sh\"" \
+            "${set}; source \"\$F/src.sh\"" "${set}${NL}if true; then python3 \"\$F/src.py\"; fi" \
+            "${set}${NL}go() { python3 \"\$F/src.py\"; }${NL}go"; do
+        script "run$((n += 1)).sh" "${body}"
+        runs+=("bash run${n}.sh")
+    done
+    script good.sh "${set}; python3 \"\$F/ok.py\""
+    judged denied "${runs[@]}"
+    judged passed "bash good.sh"
+}
+
 # --- code a shell is fed on standard input ---------------------------------------------------------
 
 @test "written files: a heredoc, a here-string or a text piped into a shell is read as the shell's code" {

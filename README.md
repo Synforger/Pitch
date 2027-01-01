@@ -2417,7 +2417,9 @@ step earlier, before each tool call, from the same `areas.txt`:
   substitution, a name set twice to two values, a prefix (`D=t python3 …`), a word in single quotes and a variable
   the line does not set leave the name as written. Not read either: a variable set in an `&&` chain and
   used after `;` (`cd x && D=t; …`), one set and used inside `bash -c '…'`, and a
-  name built by a substitution (`$(dirname …)`). A Python file differs in
+  name built by a substitution (`$(dirname …)`). In a script file a run name is
+  settled by what the script itself sets, the same way, and the script is read
+  with it written out beside how it stands. A Python file differs in
   one thing: the program only starts there, so a relative name in it is a file
   of the command's folder only where it reaches a call known to write it (an
   `open` in a writing mode, a path's method that writes, `os` and `shutil`
