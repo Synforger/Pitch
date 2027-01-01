@@ -745,6 +745,15 @@ def put_lines(code: str, words: list[str] | None = None) -> list[str]:
         return []
 
 
+def holds_for_this_call(code: str) -> bool:
+    """Whether a reading made of `code` went by the call being judged, so that another call may read it otherwise."""
+    try:
+        reader = _reader(code)
+    except (SyntaxError, ValueError, RecursionError):
+        return False
+    return reader.asked_the_call or reader.asked_the_line
+
+
 def read_nodes(code: str) -> list[tuple[ast.Call, ast.expr]]:
     """(the call, what names the file) for each call of `code` that reads one, as nodes of syntax_trees.parsed(code)."""
     try:
@@ -831,6 +840,7 @@ class _Reader:
         self._bound = False                      # the parameters were bound to the arguments of the calls
         self._held_in: path_values.PathFolders | None = None                 # _folders
         self.asked_the_call = False              # a question in it was judged by the call (question_stands)
+        self.asked_the_line = False              # an answer went by the line judged (standard_imports_hold)
         self.asking_calls: list[ast.Call] = []   # the calls that run a list of question_lists
         # whether a put-together value is one the code holds (_is_held), by node and by shape: asked only once the
         # names have their values (_read_bindings, below), which no later question changes
@@ -2202,7 +2212,10 @@ class _Reader:
     def _runs_as_spelled(self) -> bool:
         """Whether a call of the code does what its words say: the code is plain (_plain) and what it imports of
         the standard library is what runs (standard_imports_hold, asked each time: it depends on the line)."""
-        return self._plain and standard_imports_hold()
+        if not self._plain:
+            return False
+        self.asked_the_line = True
+        return standard_imports_hold()
 
     def _given_alone(self, name: str) -> ast.expr | None:
         """What the one statement that gives `name` a value gives it, where that statement gives it to `name` alone

@@ -2402,29 +2402,29 @@ def named_stretches(command: str, cwd: str, depth: int = 0, relative: bool = Tru
     if not depth:       # composed_paths goes down the command's shell lines and code itself
         # A file as it stood before the call names none by a relative name, as for its strings.
         stretches += [Said(path, here, None if on_disk else STRING_OF_CODE)
-                      for path, here, on_disk, _ in composed_paths(command, cwd, code_writes.python.read_nodes)]
+                      for path, here, on_disk, _ in composed_paths(command, cwd, writes=False)]
     return tuple(dict.fromkeys(stretches))
 
 
-def composed_paths(command: str, cwd: str, picks: Callable[[str], list], *, launched: bool = False,
-                   handed: bool = False, depth: int = 0) -> Iterator[tuple[str, str, bool, bool]]:
+def composed_paths(command: str, cwd: str, *, writes: bool, launched: bool = False, handed: bool = False,
+                   depth: int = 0) -> Iterator[tuple[str, str, bool, bool]]:
     """(path, folder the code runs in, whether the code is a file as it stood before the call, whether the path is the
-    one value of its expression) for what `picks` takes of the Python a command runs, opened as the code composes it
-    (code_git.python_paths); with `launched`, of the files that Python starts with a Python too; with `handed`, with
-    `sys.argv[n]` written out as the word the call hands the code."""
+    one value of its expression) for what the Python a command runs writes (`writes`) or reads, opened as the code
+    composes it (code_git.python_paths); with `launched`, of the files that Python starts with a Python too; with
+    `handed`, with `sys.argv[n]` written out as the word the call hands the code."""
     written = {source.text for source, _ in ran_scripts_with_arguments(command, cwd) if source.written_by_command}
     for code, words, here, read_from in python_runs(command, cwd):
         import code_git   # only a call that runs Python
         own_file = read_from is not None and read_from[1] == code
         file = str(read_from[0]) if own_file else None
         opened, untold = with_handed_words(code, words, command) if handed and words else (code, ())
-        for path, sole in opened_paths(opened, file, picks(opened)):
+        for path, sole in opened_paths(composed_of(opened, file=file, writes=writes)):
             if not any(word in path for word in untold):
                 yield path, here, own_file and code not in written, sole
         if launched and depth < NESTED:
             with code_git.starts_read(code, file, here) as starts:
                 for line, folder in starts:
-                    yield from composed_paths(line, folder, picks, launched=True, handed=handed, depth=depth + 1)
+                    yield from composed_paths(line, folder, writes=writes, launched=True, handed=handed, depth=depth + 1)
 
 
 def with_handed_words(code: str, words: list[str], command: str) -> tuple[str, tuple[str, ...]]:
@@ -2449,15 +2449,35 @@ def with_handed_words(code: str, words: list[str], command: str) -> tuple[str, t
 def composed_text(code: str, file: str | None) -> str:
     """The paths `code` composes for what a call known to write writes, those that are the one value of their
     expression, as strings on lines of their own, to be read with the paths it spells (code_paths)."""
-    picked = code_writes.python.written_nodes(code)
-    return "".join(f"\n{path!r}" for path, sole in opened_paths(code, file, picked) if sole)
+    composed = composed_of(code, file=file, writes=True)
+    return "".join(f"\n{path!r}" for path, sole in opened_paths(composed) if sole)
 
 
-def opened_paths(code: str, file: str | None, picked: list) -> Iterator[tuple[str, bool]]:
-    """code_git.python_paths as the guard judges them: of a `file:` URI the path it holds, and no folder that holds the
-    home folder, which is no file the code means."""
+class _ForThisCall(list):
+    """Paths composed with an answer that goes by the call being judged: not kept for another one (text_reads)."""
+
+
+def _kept_paths(found: list) -> list:
+    if isinstance(found, _ForThisCall):
+        raise TypeError("read for one call")
+    return [list(each) for each in found]
+
+
+@text_reads.kept("composed_paths", variants=(), late=True, encode=_kept_paths,
+                 decode=lambda kept: [(path, sole) for path, sole in kept])
+def composed_of(code: str, *, file: str | None, writes: bool) -> list[tuple[str, bool]]:
+    """code_git.python_paths of what `code`, the text of `file`, writes (`writes`) or reads: the text and the file's
+    name alone tell them, so they are kept with a file a call imports."""
     import code_git   # only a call that runs Python
-    for path, sole in code_git.python_paths(code, file, picked):
+    picks = code_writes.python.written_nodes if writes else code_writes.python.read_nodes
+    found = code_git.python_paths(code, file, picks(code))
+    return _ForThisCall(found) if code_writes.python.holds_for_this_call(code) else found
+
+
+def opened_paths(composed: list[tuple[str, bool]]) -> Iterator[tuple[str, bool]]:
+    """The paths of composed_of as the guard judges them: of a `file:` URI the path it holds, and no folder that holds
+    the home folder, which is no file the code means. Asked of the disk at each call."""
+    for path, sole in composed:
         if found := FILE_URI.fullmatch(path):
             path = found[1]
         if not (os.path.isabs(path) and holds(real(path), Path.home())):
@@ -11644,7 +11664,7 @@ def written_places(tool: str, args: dict, cwd: str, argument_writes: list[Path])
         places.append((None, True))
     # What Python writes at a path it composes and `said` does not hold (a script on the disk, a path made more than one
     # way) is looked at after the call. All below a place is read where nothing stands there yet.
-    for path, here, _, _ in composed_paths(command, cwd, code_writes.python.written_nodes, launched=True, handed=True):
+    for path, here, _, _ in composed_paths(command, cwd, writes=True, launched=True, handed=True):
         target = real(path, here)
         if target not in said:
             places.append((target, not path_checks.exists(target, untold=False)))
