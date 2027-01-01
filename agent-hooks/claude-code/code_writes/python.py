@@ -64,7 +64,7 @@ from collections.abc import Callable, Iterator
 import text_reads
 from code_writes import handed_values, table_calls
 from programs import registry
-from syntax_trees import own_tree, parsed, walked, walked_of
+from syntax_trees import own_tree, parsed, shape_number, walked, walked_of
 
 #: Standard modules whose import runs nothing but the module itself. Importing one names no function as
 #: known: a module is not pure as a whole, since a function that runs a command
@@ -180,6 +180,10 @@ DATA_LISTING_CALLS = frozenset({"os.listdir", "glob.glob", "glob.iglob", "range"
 ENTRY_GIVERS = frozenset({"infolist", "getinfo"})
 SAME_ENTRIES = frozenset({"sorted", "list", "tuple", "reversed"})
 ENTRY_FIELDS = frozenset({"filename", "file_size", "compress_size", "date_time"})
+#: What makes an XML tree, whose `write` is handed the file it writes.
+TREE_MAKERS = frozenset(f"{module}.{name}" for module in ("xml.etree.ElementTree", "lxml.etree")
+                        for name in ("ElementTree", "parse"))
+
 #: Methods that write no file: a string's, a mapping's or a sequence's, a path's that read, a match's,
 #: an open file's (what it writes was opened for writing, which the `open` already gives).
 PURE_METHODS = frozenset({
@@ -206,6 +210,13 @@ PURE_METHODS = frozenset({
 PATH_MOVES = frozenset({"move", "move_into"})
 PATH_TRANSFERS = PATH_MOVES | {"copy", "copy_into"}
 _PATH_TARGET_KEYWORDS = ("target", "target_dir")
+#: A folder spelled by dots alone (`.`, `..`, `../..`) or by a bare name with no `/` and no extension (`sub`): a
+#: reader takes neither for a file while nothing of that name is there.
+UNTAKEN_FOLDER = re.compile(r"(?:\.{1,2}/)*\.{1,2}/?|[^/.]+")
+#: The names that stand for such a folder, and the calls that give the folder the code runs in.
+DOT_NAMES = {"os.curdir": ".", "os.path.curdir": ".", "posixpath.curdir": ".",
+             "os.pardir": "..", "os.path.pardir": "..", "posixpath.pardir": ".."}
+FOLDER_CALLS = frozenset({"os.getcwd", "pathlib.Path.cwd"})
 #: The classes of pathlib that have those methods (a pure path has none), and their methods that give one.
 PATH_CLASSES = frozenset({"pathlib.Path", "pathlib.PosixPath", "Path", "PosixPath"})
 _PATH_CLASS_MAKERS = frozenset({"home", "cwd", "from_uri"})
@@ -737,7 +748,9 @@ class _Reader:
         # whether a put-together value is one the code holds (_is_held), by node and by shape: asked only once the
         # names have their values (_read_bindings, below), which no later question changes
         self._held_nodes: dict[ast.AST, bool] = {}
-        self._held_shapes: dict[str, bool] = {}
+        self._held_shapes: dict[int, bool] = {}
+        self._shape_numbers: dict[ast.AST, int] = {}     # shape_number's, for the nodes of this tree
+        self._shapes: dict[tuple, int] = {}
         self._handed: dict[str, list[ast.FunctionDef | ast.AsyncFunctionDef]] = {}   # _handed_functions, once bound
         self._rebound: set[str] = set()          # names something other than one def or one import binds
         self._aliases: dict[str, ast.expr] = {}  # a name one plain assignment alone binds -> what it is given
@@ -750,7 +763,9 @@ class _Reader:
 
     def written(self, *, known_writes_only: bool = False, operands: bool = True) -> str:
         if not known_writes_only and self._hands_on_unknown() is not None:
-            return self._code
+            # a folder spelled by dots or a bare name is no name in the code itself: it is put beside it as one
+            return "\n".join([self._code, *(repr(folder.value) for call in self._calls
+                                            for folder in self._folder_destination(call))])
         if known_writes_only:
             names: list[str] = []
             for target in (t for node in self._calls
@@ -915,7 +930,10 @@ class _Reader:
         being read (one of `active`, or one met before) holds as it stands: what it is given is read
         once, where it is first met, so a name that is given itself, or a long chain of names, ends.
         The parts are read with a stack of this function's own, so that how long an expression or a
-        chain of names runs does not reach the depth of the program's; each node is read once."""
+        chain of names runs does not reach the depth of the program's; each node is read once. Where `node` is held,
+        so is every sum and call read on the way (what they are made of was read too), and _is_held is told, so that
+        a sum of thousands of terms asked level by level is not read as many times over."""
+        put_together: list[ast.AST] = []    # the sums and calls read
         pending: list[ast.AST] = [node]
         read: set[int] = set()              # the nodes read
         names_read = set(active)            # the names whose values were taken up
@@ -924,6 +942,8 @@ class _Reader:
             if id(part) in read:
                 continue
             read.add(id(part))
+            if isinstance(part, (ast.BinOp, ast.Call)):
+                put_together.append(part)
             if isinstance(part, ast.Constant):
                 continue
             if isinstance(part, ast.Name):
@@ -956,6 +976,8 @@ class _Reader:
                 pending.extend(child.value if isinstance(child, ast.keyword) else child
                                for child in ast.iter_child_nodes(part)
                                if isinstance(child, (ast.expr, ast.keyword, ast.comprehension)))
+        if not active:
+            self._held_nodes.update(dict.fromkeys(put_together, True))
         return True
 
     def reaches_out(self) -> str | None:
@@ -1601,7 +1623,33 @@ class _Reader:
     def _targets(self, call: ast.Call, *, known_writes_only: bool = False, operands: bool = True) -> list[ast.AST]:
         """What `call` writes (see the module's docstring): what it writes itself, and what a function handed
         to it may write when the call runs it."""
-        return [*self._own_targets(call, known_writes_only=known_writes_only, operands=operands), *self._run_on(call)]
+        return [*self._own_targets(call, known_writes_only=known_writes_only, operands=operands), *self._run_on(call),
+                *self._folder_destination(call)]
+
+    def _folder_destination(self, call: ast.Call) -> list[ast.AST]:
+        """Where a copy or a move puts into, spelled so that no reader takes it for a file (UNTAKEN_FOLDER:
+        `shutil.copytree("lib", ".")`, `Path(a).rename("..")`, `shutil.copytree("lib", "sub")`), written so that it
+        is read as the folder itself (table_calls.FOLDER_ITSELF)."""
+        name = self._dotted(call.func)
+        if name in _local_writes():         # a function is handed where it goes second
+            goes = table_calls.argument(call, 1, "dst")
+        elif isinstance(call.func, ast.Attribute) and (
+                name is None and call.func.attr in _receiver_moves() and len(call.args) == 1
+                or self._transfers_path(call.func)):
+            goes = next((k.value for k in call.keywords if k.arg in _PATH_TARGET_KEYWORDS),
+                        call.args[0] if call.args else None)
+        else:
+            return []
+        if goes is None:
+            return []
+        value = self._value(goes)
+        if isinstance(value, ast.Call) and self._dotted(value.func) in FOLDER_CALLS:
+            folder = "."
+        else:
+            folder = DOT_NAMES.get(self._dotted(value) or "") or self._spelled_folder(goes)
+        if folder is None or not UNTAKEN_FOLDER.fullmatch(folder):
+            return []
+        return [ast.Constant(value=table_calls.FOLDER_ITSELF.format(folder.rstrip("/")))]
 
     def _own_targets(self, call: ast.Call, *, known_writes_only: bool, operands: bool = True) -> list[ast.AST]:
         """What `call` writes itself; with `known_writes_only`, nothing for a call this module does not know
@@ -1623,6 +1671,8 @@ class _Reader:
                 return [*([receiver] if method in PATH_MOVES and goes else []), *goes]
             if method == "open":
                 return [receiver] if table_calls.mode_writes(call, self._member_mode_place(receiver)) else []
+            if method == "write" and self._is_tree(receiver):
+                return [*call.args[:1], *(k.value for k in call.keywords if k.arg == "file_or_filename")]
             if method in PURE_METHODS or method in GROWS or method.startswith("is_") or known_writes_only \
                     or table_calls.only_reads(f".{method}", call):
                 return []
@@ -2036,6 +2086,11 @@ class _Reader:
             node = given[0] if len(given) == 1 else node
         return node if isinstance(node, ast.Lambda) else None
 
+    def _is_tree(self, node: ast.AST) -> bool:
+        """Whether `node` is an XML tree (`ET.ElementTree(root)`, `ET.parse(path)`), or a name one of whose values is."""
+        values = self._values.get(node.id, []) if isinstance(node, ast.Name) else [node]
+        return any(isinstance(value, ast.Call) and self._dotted(value.func) in TREE_MAKERS for value in values)
+
     def _only_reads(self, call: ast.Call) -> bool:
         """Whether `call` is known to write no file and run nothing it is handed: a pure function, a pure
         method (`replace` only as a string's or a date's) or an `open` that reads."""
@@ -2047,6 +2102,8 @@ class _Reader:
             if method == "open":
                 return not table_calls.mode_writes(call, self._member_mode_place(call.func.value))
             if method == "replace" and not self._replaces_by_arguments(call):
+                return False
+            if method == "write" and self._is_tree(call.func.value):
                 return False
             if (call.args or call.keywords) and self._transfers_path(call.func):
                 return False
@@ -2303,9 +2360,9 @@ class _Reader:
         return None
 
     def _all_strings(self, node: ast.AST, seen: set[int], strings: list[str]) -> None:
-        """Every string constant `node` holds, and those of the values its names were given where a
-        value is written out of strings (BUILT_OF): a name given a call, a name or anything else is not
-        followed, so a large module's other constants under the same name stay out."""
+        """Every string constant `node` holds, and those written out in the values its names were given
+        (_written_out): a name given a call or a name is not followed, so a large module's other constants
+        under the same name stay out."""
         if id(node) in seen:
             return
         seen.add(id(node))
@@ -2314,8 +2371,8 @@ class _Reader:
                 strings.append(inner.value)
             elif isinstance(inner, ast.Name):
                 for value in self._values.get(inner.id, []):
-                    if all(isinstance(part, BUILT_OF) for part in ast.walk(value)):
-                        self._all_strings(value, seen, strings)
+                    for part in _written_out(value):
+                        self._all_strings(part, seen, strings)
 
     def commands_run(self) -> list[str]:
         lines: list[str] = []
@@ -2521,7 +2578,7 @@ class _Reader:
     def _is_held(self, node: ast.AST) -> bool:
         """_held, asked once for each node and each shape however many targets reach it."""
         if (answer := self._held_nodes.get(node)) is None:
-            shape = ast.dump(node)
+            shape = shape_number(node, self._shape_numbers, self._shapes)
             if (answer := self._held_shapes.get(shape)) is None:
                 answer = self._held_shapes[shape] = self._held(node, frozenset())
             self._held_nodes[node] = answer
@@ -3169,6 +3226,25 @@ def _reaches_in(name: str) -> bool:
 def _spelled_list(node: ast.AST | None) -> bool:
     """Whether `node` is a list or tuple written out, with no `*` in it."""
     return isinstance(node, (ast.List, ast.Tuple)) and not any(isinstance(each, ast.Starred) for each in node.elts)
+
+
+def _written_out(value: ast.AST) -> Iterator[ast.AST]:
+    """What of a value is written out: the parts made of BUILT_OF, reached through lists, tuples, sums and
+    f-strings, with what a `*` spreads or a sum adds by name. Each node is looked at once, without recursion, so a
+    sum of thousands of terms neither takes long nor breaks."""
+    waiting = [(value, False)]      # (a node, whether a sum adds it)
+    while waiting:
+        node, added = waiting.pop()
+        if isinstance(node, ast.Starred):
+            yield node.value
+        elif isinstance(node, (ast.List, ast.Tuple)):
+            waiting.extend((each, False) for each in reversed(node.elts))
+        elif isinstance(node, ast.JoinedStr):
+            waiting.extend((each, False) for each in reversed(node.values))
+        elif isinstance(node, ast.BinOp) and isinstance(node.op, ast.Add):
+            waiting.extend([(node.right, True), (node.left, True)])
+        elif added and isinstance(node, ast.Name) or all(isinstance(part, BUILT_OF) for part in ast.walk(node)):
+            yield node
 
 
 def _part_of_module_value(name: str) -> bool:

@@ -347,9 +347,13 @@ def _cut_off_notice(mark: AreaMark, name: str, *, walked: bool, seen_count: int,
     # a place inside a folder the session may not read is not named
     places = [] if walked else [folder for folder, _ in mark.walks
                                 if not any(holds(skipped, folder) for skipped in mark.skips)]
-    unlooked = list(dict.fromkeys(map(str, [*places, *sorted(path.parent for path in left)])))
-    shown = unlooked[:SHOWN_FILES] + ([f"... and {len(unlooked) - SHOWN_FILES} more"]
-                                      if len(unlooked) > SHOWN_FILES else [])
+    # every folder a walk did not finish is named: that it was cut off is told once, and one left to a count would
+    # never be. The folders of the files left are looked at again, so those may be counted.
+    places = list(dict.fromkeys(map(str, places)))
+    parents = [folder for folder in dict.fromkeys(map(str, sorted(path.parent for path in left)))
+               if folder not in places]
+    shown = places + parents[:SHOWN_FILES] + ([f"... and {len(parents) - SHOWN_FILES} more"]
+                                              if len(parents) > SHOWN_FILES else [])
     return (f"area-guard: this call may have changed files in {mark.folder}, in {mark.area}, but {slow} took "
             f"longer than {limit_s:g}s and was cut off. Files looked at: {seen_count}; of the {found_count} files "
             f"that changed there {found_count - len(left)} were held to {name}, the rest were not looked at{more}. "
@@ -373,19 +377,19 @@ def _scan(mark: AreaMark, files: list[Path], deadline: float, heavy: set[Path]) 
     for at, batch in enumerate(groups):
         scanned = _scan_batch(mark, batch, deadline - time.monotonic())
         if scanned is None:
-            return hits, _present(unread), {path for rest in groups[at:] for path in rest}
+            return hits, present(unread), {path for rest in groups[at:] for path in rest}
         found, missed = scanned
         hits.update(found)
         unread |= missed
-    return hits, _present(unread), set()
+    return hits, present(unread), set()
 
 
-def _present(unread: set[Path]) -> set[Path]:
-    """The files of `unread` that are there now. One that is gone (nor the folder it was in) has nothing left to
-    read: it was taken away while the scan was at work, which is not a failure to read it. One that cannot
-    be read for another reason (no right to read it) is there."""
+def present(files: set[Path]) -> set[Path]:
+    """The files of `files` that are there now. One that is gone (nor the folder it was in) has nothing left to
+    read: taken away while a check was at work, it is not one the check failed to read. One that cannot
+    be looked at for another reason (no right to) is there."""
     kept = set()
-    for path in unread:
+    for path in files:
         try:
             path.stat()
         except FileNotFoundError:
@@ -426,7 +430,7 @@ def _scan_batch(mark: AreaMark, files: list[Path], timeout_s: float) -> tuple[di
     if r.returncode == 0:
         return {}, set()
     # exit 2 and "nothing scanned": every file of the batch was gone (or no file) when the scan came to
-    # it; a file taken away before it was read has nothing left to tell, as `_present` holds below
+    # it; a file taken away before it was read has nothing left to tell, as `present` holds below
     if r.returncode == 2 and NOTHING_SCANNED in r.stderr:
         return {}, set()
     hits = {path: len(at) or 1 for path, (flags, at) in said.items() if "h" in flags or "m" in flags}
