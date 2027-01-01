@@ -296,6 +296,24 @@ refused_as_clone() { denied && [[ "${output}" == *"written only by the guard's o
     done
 }
 
+@test "guard clone: a setting only a file the line writes spells is said to pass in two calls" {
+    local c split="write the file in one call and run git in another"
+    local body=$'cat > x.sh <<\'E\'\nexport GIT_CONFIG_GLOBAL=/dev/null\nE\n'
+    for c in "${body}git -C ${WT} archive HEAD | tar -x -C ${H}/repos" "${body}git -C ${WT} commit -m m"; do
+        bash_in "${H}" "${c}"
+        denied "${split}" || { echo "not said: ${c}: ${output}"; return 1; }
+    done
+    for c in "export GIT_CONFIG_GLOBAL=/dev/null; git -C ${WT} archive HEAD" \
+             "${body}GIT_CONFIG_GLOBAL=/dev/null git -C ${WT} archive HEAD" \
+             "${body}git -C ${WT} -c a.b=c archive HEAD" \
+             "${body}git -C ${G} checkout HEAD -- a.txt" \
+             $'bash <<\'E\'\nexport GIT_CONFIG_GLOBAL=/dev/null\n'"git -C ${WT} archive HEAD"$'\nE'; do
+        bash_in "${H}" "${c}"
+        refused_as_clone || { echo "not refused as the clone's: ${c}: ${output}"; return 1; }
+        [[ "${output}" != *"${split}"* ]] || { echo "said: ${c}: ${output}"; return 1; }
+    done
+}
+
 @test "guard clone: a worktree's own tree, index and HEAD, another repository and a folder not told are not the clone's" {
     local c
     for c in "git -C ${WT} commit --allow-empty -m x" "git -C ${WT} checkout -b trial" "git -C ${OTHER} commit --allow-empty -m x" \
