@@ -2968,9 +2968,12 @@ def home_pieces(text: str) -> tuple[str, ...]:
     """The paths under the home folder that the runs of path pieces inside `text` may name: those
     whose folder is there. The text, the home folder and the folders on disk alone decide it, so a call of the hook
     asks each text once."""
-    return tuple(path for m in PATH_PIECES.finditer(text)
-                 if (path := os.path.join(str(Path.home()), m.group(1)))
-                 and path_checks.is_dir(Path(path).parent, untold=True))
+    return tuple(path for path in spelled_pieces(text) if path_checks.is_dir(Path(path).parent, untold=True))
+
+
+def spelled_pieces(text: str) -> tuple[str, ...]:
+    """The paths under the home folder the runs of path pieces inside `text` spell, their folders there or not."""
+    return tuple(os.path.join(str(Path.home()), m.group(1)) for m in PATH_PIECES.finditer(text))
 
 
 def printed_only_pieces(code: str) -> set[str]:
@@ -2978,6 +2981,35 @@ def printed_only_pieces(code: str) -> set[str]:
     def pieces(source: str) -> set[str]:
         return {path for text, _ in literals(source) for path in home_pieces(text)}
     return pieces(code) - pieces(code_writes.python.without_printed_text(code))
+
+
+#: What an entry of path_words is: a path that stands by itself, one under the home folder, which counts where its
+#: folder is there, or a whole string that may name a file of the command's folder (names_a_file).
+STANDING_PATH, HOME_PIECE, RELATIVE_WORD = range(3)
+
+
+@functools.lru_cache(maxsize=None)
+@text_reads.kept("path_words", variants=(), late=True, encode=lambda words: [list(each) for each in words],
+                 decode=lambda kept: tuple((kind, text) for kind, text in kept))
+def path_words(source: str) -> tuple[tuple[int, str], ...]:
+    """(what it is, the text) of each name the stretches of `source` (literals) may give, once each and in the order
+    found. The text and the home folder alone tell them; what the disk says of one is asked by code_paths."""
+    hinted = bool(HOME_HINT.search(source))
+    found: list[tuple[int, str]] = []
+    for text, whole in literals(source):
+        found += [(STANDING_PATH, path) for path in standing(text) if path.strip("/.")]
+        if hinted:
+            found += [(HOME_PIECE, path) for path in spelled_pieces(text)]
+        if whole and not text.startswith("/") and "://" not in text and text.strip("/.") and CODE_WORD.fullmatch(text):
+            found.append((RELATIVE_WORD, text))
+    return tuple(dict.fromkeys(found))
+
+
+def names_a_file(word: str, cwd: str) -> bool:
+    """Whether a whole string of code reads as a relative path from `cwd` (code_paths)."""
+    if MEDIA_TYPE.fullmatch(word) and not path_checks.is_dir(Path(cwd) / word.split("/")[0], untold=True):
+        return False
+    return "/" in word or bool(re.search(r"\.\w{1,8}$", word)) or path_checks.exists(Path(cwd) / word, untold=True)
 
 
 @functools.lru_cache(maxsize=None)
@@ -2999,19 +3031,14 @@ def code_paths(code: str, cwd: str, *, relative: bool = True, known_writes: str 
     reads each code from each folder once however many readers ask."""
     found = []
     for source, counts_relative in ((code, relative), (known_writes, True)):
-        hinted = bool(HOME_HINT.search(source))
-        printed = printed_only_pieces(source) if hinted and not printed_paths else set()
-        for text, whole in literals(source):
-            found += [path for path in standing(text) if path.strip("/.")]
-            if hinted:
-                found += [path for path in home_pieces(text) if path not in printed]
-            if not counts_relative or not whole or text.startswith("/") or "://" in text or not text.strip("/.") \
-                    or not CODE_WORD.fullmatch(text):
-                continue
-            if MEDIA_TYPE.fullmatch(text) \
-                    and not path_checks.is_dir(Path(cwd) / text.split("/")[0], untold=True):
-                continue
-            if "/" in text or re.search(r"\.\w{1,8}$", text) or path_checks.exists(Path(cwd) / text, untold=True):
+        printed = printed_only_pieces(source) if not printed_paths and HOME_HINT.search(source) else set()
+        for kind, text in path_words(source):
+            if kind == STANDING_PATH:
+                found.append(text)
+            elif kind == HOME_PIECE:
+                if text not in printed and path_checks.is_dir(Path(text).parent, untold=True):
+                    found.append(text)
+            elif counts_relative and names_a_file(text, cwd):
                 found.append(text)
     return tuple(dict.fromkeys(found))
 
@@ -4071,6 +4098,9 @@ def _names_read(command: str, cwd: str, depth: int, *, deployed_code: bool, dist
                 composed = composed_text(code, file)
                 parts += composed
                 known += composed if from_file else ""
+            if is_python:       # what is made of a file a call imports is kept as the file's readings are
+                text_reads.derived(parts, of=code)
+                text_reads.derived(known, of=code)
             unread = reached is not None and removals_unread(tool, code)
             for path in code_paths(parts, base, relative=not from_file, known_writes=known,
                                    printed_paths=printed_paths or not is_python):

@@ -13,8 +13,9 @@ tried), so a folder of another version is removed only once nothing has been wri
 reading that cannot be read back, or is not what its reader gives, is made again: keeping fails towards reading, never
 towards passing.
 
-Called by the readers that carry `kept` (python_imports, code_walks, code_writes.python, area-guard, and those of
-LATE_READERS) and by python_imports, which asks `remember` and `fill` for each file a call imports.
+Called by the readers that carry `kept` (python_imports, code_walks, code_writes.python, area-guard, outgoing,
+apart_addresses, and those of LATE_READERS) and by python_imports, which asks `remember` and `fill` for each file
+a call imports.
 """
 
 from __future__ import annotations
@@ -70,6 +71,9 @@ class _Entry:
 _readers: list[tuple[Callable[..., Any], _Reader]] = []
 #: The sha256 of each text a call imports, by the text.
 _digests: dict[str, str] = {}
+#: For each text put together from one a call imports (`derived`): the sha256 of that one, whose entry holds its
+#: readings, and what follows their keys there, the sha256 of the text itself.
+_parts_of: dict[str, tuple[str, str]] = {}
 #: The entries read or made in this process, by sha256.
 _entries: dict[str, _Entry] = {}
 #: The keys a late reading added to each entry, saved as the process ends.
@@ -94,11 +98,13 @@ def kept(name: str, *, variants: tuple[dict[str, Any], ...] = ({},), encode: Cal
     def decorate(function: Callable[..., Any]) -> Callable[..., Any]:
         @functools.wraps(function)
         def inner(code: str, **options: Any) -> Any:
-            digest = _digests.get(code)
+            digest, within = _digests.get(code), ""
             if digest is None:
-                return function(code, **options)
+                if code not in _parts_of:
+                    return function(code, **options)
+                digest, within = _parts_of[code]
             entry = _entry(digest)
-            key = key_of(name, options)
+            key = key_of(name, options) + within
             if key in entry.values:
                 try:
                     return decode(entry.values[key])
@@ -137,11 +143,22 @@ def remember(text: str) -> bool:
     escaped_dollars.imported(text, lambda: apart_addresses.python_literals(text)[0])
     _load_late_readers()
     if text not in _digests:
-        import hashlib
-
-        _digests[text] = hashlib.sha256(text.encode("utf-8", "replace")).hexdigest()
+        _digests[text] = _sha256(text)
     entry = _entry(_digests[text])
     return all(key in entry.values for _, reader in _readers for key in reader.keys())
+
+
+def derived(text: str, *, of: str) -> None:
+    """Where a call imports `of`, keep the late readings of `text`, which was put together from it, with what is kept
+    of `of`, under the sha256 of `text` itself: so what else went into it does not matter."""
+    if of in _digests:
+        _parts_of[text] = (_digests[of], "@" + _sha256(text))
+
+
+def _sha256(text: str) -> str:
+    import hashlib
+
+    return hashlib.sha256(text.encode("utf-8", "replace")).hexdigest()
 
 
 def fill(text: str) -> None:
