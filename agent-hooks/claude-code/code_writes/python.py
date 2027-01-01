@@ -206,6 +206,13 @@ PURE_METHODS = frozenset({
 PATH_MOVES = frozenset({"move", "move_into"})
 PATH_TRANSFERS = PATH_MOVES | {"copy", "copy_into"}
 _PATH_TARGET_KEYWORDS = ("target", "target_dir")
+#: A folder spelled by dots alone (`.`, `..`, `../..`) or by a bare name with no `/` and no extension (`sub`): a
+#: reader takes neither for a file while nothing of that name is there.
+UNTAKEN_FOLDER = re.compile(r"(?:\.{1,2}/)*\.{1,2}/?|[^/.]+")
+#: The names that stand for such a folder, and the calls that give the folder the code runs in.
+DOT_NAMES = {"os.curdir": ".", "os.path.curdir": ".", "posixpath.curdir": ".",
+             "os.pardir": "..", "os.path.pardir": "..", "posixpath.pardir": ".."}
+FOLDER_CALLS = frozenset({"os.getcwd", "pathlib.Path.cwd"})
 #: The classes of pathlib that have those methods (a pure path has none), and their methods that give one.
 PATH_CLASSES = frozenset({"pathlib.Path", "pathlib.PosixPath", "Path", "PosixPath"})
 _PATH_CLASS_MAKERS = frozenset({"home", "cwd", "from_uri"})
@@ -639,7 +646,9 @@ class _Reader:
 
     def written(self, *, known_writes_only: bool = False, operands: bool = True) -> str:
         if not known_writes_only and self._hands_on_unknown() is not None:
-            return self._code
+            # a folder spelled by dots or a bare name is no name in the code itself: it is put beside it as one
+            return "\n".join([self._code, *(repr(folder.value) for call in self._calls
+                                            for folder in self._folder_destination(call))])
         if known_writes_only:
             names: list[str] = []
             for target in (t for node in self._calls
@@ -1462,7 +1471,33 @@ class _Reader:
     def _targets(self, call: ast.Call, *, known_writes_only: bool = False, operands: bool = True) -> list[ast.AST]:
         """What `call` writes (see the module's docstring): what it writes itself, and what a function handed
         to it may write when the call runs it."""
-        return [*self._own_targets(call, known_writes_only=known_writes_only, operands=operands), *self._run_on(call)]
+        return [*self._own_targets(call, known_writes_only=known_writes_only, operands=operands), *self._run_on(call),
+                *self._folder_destination(call)]
+
+    def _folder_destination(self, call: ast.Call) -> list[ast.AST]:
+        """Where a copy or a move puts into, spelled so that no reader takes it for a file (UNTAKEN_FOLDER:
+        `shutil.copytree("lib", ".")`, `Path(a).rename("..")`, `shutil.copytree("lib", "sub")`), written so that it
+        is read as the folder itself (table_calls.FOLDER_ITSELF)."""
+        name = self._dotted(call.func)
+        if name in _local_writes():         # a function is handed where it goes second
+            goes = table_calls.argument(call, 1, "dst")
+        elif isinstance(call.func, ast.Attribute) and (
+                name is None and call.func.attr in _receiver_moves() and len(call.args) == 1
+                or self._transfers_path(call.func)):
+            goes = next((k.value for k in call.keywords if k.arg in _PATH_TARGET_KEYWORDS),
+                        call.args[0] if call.args else None)
+        else:
+            return []
+        if goes is None:
+            return []
+        value = self._value(goes)
+        if isinstance(value, ast.Call) and self._dotted(value.func) in FOLDER_CALLS:
+            folder = "."
+        else:
+            folder = DOT_NAMES.get(self._dotted(value) or "") or self._spelled_folder(goes)
+        if folder is None or not UNTAKEN_FOLDER.fullmatch(folder):
+            return []
+        return [ast.Constant(value=table_calls.FOLDER_ITSELF.format(folder.rstrip("/")))]
 
     def _own_targets(self, call: ast.Call, *, known_writes_only: bool, operands: bool = True) -> list[ast.AST]:
         """What `call` writes itself; with `known_writes_only`, nothing for a call this module does not know
@@ -2029,14 +2064,50 @@ class _Reader:
             name = self._dotted(call.func)
             if not name or not RUNS_COMMAND.fullmatch(name):
                 continue
-            words = self._command_words(name, call)
-            if words is None:
-                continue
             env = next((k.value for k in call.keywords if k.arg == "env"), None)
             settings = [f"{self._word(key)}={self._word(value)}" for key, value in
                         zip(env.keys, env.values) if key is not None] if isinstance(env, ast.Dict) else []
-            lines.append(" ".join([*map(shlex.quote, settings), words]))
+            lines += [" ".join([*map(shlex.quote, settings), words]) for each in self._taken_whole(call)
+                      if (words := self._command_words(name, each)) is not None]
         return lines
+
+    def _taken_whole(self, call: ast.Call) -> list[ast.Call]:
+        """`call`, or, where what it runs is all a `*name` takes (`lambda *a: run(list(a))`), such a call for each
+        call of that lambda or function, with that call's words."""
+        line = call.args[0] if call.args else None
+        if isinstance(line, ast.Call) and self._dotted(line.func) in ("list", "tuple") and len(line.args) == 1:
+            line = line.args[0]
+        if not isinstance(line, ast.Name):
+            return [call]
+        for node in self._nodes:
+            if not (isinstance(node, (ast.Lambda, ast.FunctionDef, ast.AsyncFunctionDef)) and node.args.vararg
+                    and node.args.vararg.arg == line.id and any(inner is call for inner in ast.walk(node))):
+                continue
+            names = {name for name, values in self._values.items() if values == [node]} \
+                if isinstance(node, ast.Lambda) else {node.name}
+            return [ast.Call(func=call.func, args=[ast.List(elts=each.args, ctx=ast.Load()), *call.args[1:]],
+                             keywords=call.keywords)
+                    for each in self._calls if isinstance(each.func, ast.Name) and each.func.id in names] or [call]
+        return [call]
+
+    def _split_string(self, node: ast.AST | None) -> ast.AST | None:
+        """The list `"a b".split()` or `shlex.split("a b")` makes of a string the program holds, else `node`."""
+        if not isinstance(node, ast.Call) or node.keywords:
+            return node
+        by_shell = self._dotted(node.func) == "shlex.split" and len(node.args) == 1
+        if by_shell:
+            text = self._value(node.args[0])
+        elif isinstance(node.func, ast.Attribute) and node.func.attr == "split" and not node.args:
+            text = self._value(node.func.value)
+        else:
+            return node
+        if not (isinstance(text, ast.Constant) and isinstance(text.value, str)):
+            return node
+        try:
+            words = shlex.split(text.value) if by_shell else text.value.split()
+        except ValueError:
+            return node
+        return ast.List(elts=[ast.Constant(word) for word in words], ctx=ast.Load())
 
     def _command_words(self, name: str, call: ast.Call) -> str | None:
         """The command line `call` runs, as a shell reads it, or None when it cannot be told."""
@@ -2053,7 +2124,7 @@ class _Reader:
                 line = ast.List(elts=args[skip:], ctx=ast.Load())
         else:
             line = args[0] if args else None
-        line = self._value(line)
+        line = self._split_string(self._value(line))
         if isinstance(line, (ast.List, ast.Tuple)):
             return " ".join(map(shlex.quote, self._list_words(line)))
         if isinstance(line, ast.Constant) and isinstance(line.value, str):

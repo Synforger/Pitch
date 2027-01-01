@@ -729,8 +729,8 @@ class HeldValues:
     def _printed(self, at: int) -> list[str]:
         """The lines the command `at` writes out, when it is an `echo` or a `printf`."""
         bare = _bare(self.commands[at][0])
-        if bare[:1] == ["done"]:
-            bare = bare[1:]             # `done < <(echo …)`: the words of the substitution stand on the `done`
+        if ("<", "<(") in self.commands[at][1]:     # the words of a `<( … )` stand on the command it feeds
+            bare = list(itertools.dropwhile(lambda word: os.path.basename(word) not in ("echo", "printf"), bare))
         return [line for each in self.variants(bare) for line in printed_lines(each)]
 
     def input_of(self, at: int) -> list[str]:
@@ -746,7 +746,7 @@ class HeldValues:
                     holders.setdefault(start, [start]).append(end)
         for start in sorted(holders, reverse=True):      # the innermost first
             if start > 0 and self.commands[start - 1][3] in PIPED_AFTER:
-                return self._printed(start - 1)
+                return self._piped(start - 1)
             for each in dict.fromkeys(holders[start]):
                 _, redirects, here, _ = self.commands[each]
                 lines = [line for body in self._heredocs.get(each, []) for line in body.splitlines()]
@@ -755,6 +755,30 @@ class HeldValues:
                 if lines:
                     return [filled for line in lines for filled in self.written_out(line)]
         return []
+
+    def _piped(self, at: int) -> list[str]:
+        """The lines that reach a pipe from the command `at`: what it prints; what comes to it, where it passes its
+        input on (`tee`, a `cat` of no file); or what every command of a `( )` or `{ }` group ending there prints."""
+        bare = _bare(self.commands[at][0])
+        if bare and at and self.commands[at - 1][3] in PIPED_AFTER:
+            name = os.path.basename(bare[0])
+            if name == "tee" or name == "cat" and all(word.startswith("-") for word in bare[1:]):
+                return self._piped(at - 1)
+        return [line for each in range(self.group_start(at), at + 1) for line in self._printed(each)]
+
+    def group_start(self, at: int) -> int:
+        """Where the group that closes at the command `at` opens, else `at`."""
+        words = self.commands[at][0]
+        if words[:1] == ["}"]:
+            return next((start for start, frames in self._opens.items()
+                         if any(not function and end == at for function, end in frames)), at)
+        if not words and at and self.commands[at - 1][3] == ")":
+            depth = 0
+            for start in range(at - 1, -1, -1):
+                depth += (self.commands[start][3] == ")") - (self.commands[start][3] == "(")
+                if not depth:
+                    return start
+        return at
 
     def xargs_calls(self, at: int, before: Sequence[str], call: Sequence[str]) -> list[list[str]]:
         """The calls `xargs` (among `before`, the words ahead of the program) makes of `call` with the words it

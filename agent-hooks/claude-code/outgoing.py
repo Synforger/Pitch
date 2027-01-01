@@ -121,16 +121,18 @@ import handed_to_addresses  # noqa: E402
 import path_checks  # noqa: E402
 import placed_copies  # noqa: E402
 import replaced_files  # noqa: E402
+import rsync_excluded  # noqa: E402
 import sent_programs  # noqa: E402
 import told_inputs  # noqa: E402
 import written_loops  # noqa: E402
 from calls.function_calls import DEFINES as DEFINES_FUNCTION  # noqa: E402
 from calls.shell_assignments import steps as assignment_steps  # noqa: E402
+from calls import fed_code  # noqa: E402
 from programs import registry  # noqa: E402
 from command_folder import CommandFolder  # noqa: E402
 from command_inputs import held_by  # noqa: E402
 from path_forms import resolved  # noqa: E402
-from shell_commands import NESTED, Command, Input, Word, expands, globs, simple_commands  # noqa: E402
+from shell_commands import NESTED, Command, Input, Word, expands, globs, program_of, simple_commands  # noqa: E402
 from shell_lines import with_line_breaks  # noqa: E402
 from substitution_words import with_substitutions_held  # noqa: E402
 from later import later_part  # noqa: E402
@@ -651,6 +653,53 @@ def add_file(path: Path, send_scan: Path, texts: list[str], unreadable: list[tup
         texts.append(text)
     if unread:
         unreadable.append((path, why_unread(path, unread)))
+
+
+def add_folder(folder: Path, send_scan: Path, texts: list[str],
+               left_out: rsync_excluded.LeftOut | None = None, *, follows: bool = False) -> None:
+    """Add to `texts` what can be read of the files under a folder that is sent, as far as the limits of one zip
+    reach (`bounded`): past one, what was read by then is still judged. A link to a folder inside is followed only
+    where the copy takes what it leads to (`follows`), and not into a folder that stands over itself, so a link back
+    up ends. A folder two links lead to is read under each, since what the copy leaves behind (`left_out`, not read)
+    goes by the name a file is taken under."""
+    import time
+    limits = bounded()
+    until = time.monotonic() + limits.seconds
+    members = opened = said_bytes = 0
+    if left_out and left_out(folder, (), True):
+        return
+    over: dict[str, frozenset[tuple[int, int]]] = {}     # a folder walked: it and those it stands under
+    for parent, folders, names in os.walk(folder, followlinks=follows):
+        if time.monotonic() > until:    # folders with no file in them take time too
+            return
+        if follows:
+            with contextlib.suppress(OSError):
+                stands = os.stat(parent)
+                above = over.get(os.path.dirname(parent), frozenset())
+                if (stands.st_dev, stands.st_ino) in above:
+                    folders[:] = []
+                    continue
+                over[parent] = above | {(stands.st_dev, stands.st_ino)}
+        if left_out:
+            at = Path(parent).relative_to(folder).parts
+            folders[:] = [name for name in folders if not left_out(folder, (*at, name), True)]
+            names = [name for name in names if not left_out(folder, (*at, name), False)]
+        folders.sort(key=lambda name: (name == ".git", name))   # the history of a repository is read last
+        for name in sorted(names):
+            path = Path(parent, name)
+            if not os.path.isfile(path):    # a pipe or a socket is never opened
+                continue
+            members += 1
+            with contextlib.suppress(OSError):
+                opened += size if (size := path.stat().st_size) <= MAX_FILE else 0    # a larger one is not read
+            if members > limits.members or opened > limits.bytes or time.monotonic() > until:
+                return
+            if (text := file_text(path, send_scan)[0]) is None:
+                continue
+            length = len(text.encode("utf-8", "replace"))
+            if said_bytes + length <= limits.text:     # one too long leaves room for those after it
+                said_bytes += length
+                texts.append(text)
 
 
 def why_unread(path: Path, unread: list[Unread]) -> str:
@@ -1360,7 +1409,7 @@ def curl_sends(command: str, cwd: str | CommandFolder, send_scan: Path, fed: Inp
     except ValueError:
         return []
     out = []
-    for (words, stdin), folder in zip(commands, CommandFolder.along(commands, cwd)):
+    for (words, stdin), folder in zip(commands, CommandFolder.along(commands, cwd, command)):
         tool = os.path.basename(words[0])
         if tool not in ("curl", "wget"):
             continue
@@ -1601,7 +1650,7 @@ def remote_paths(command: str, cwd: str, send_scan: Path) -> list[tuple[str, str
         return []
     found = []
     values = destination_words.known_values(command)
-    for (words, stdin), folder in zip(commands, CommandFolder.along(commands, cwd)):
+    for (words, stdin), folder in zip(commands, CommandFolder.along(commands, cwd, command)):
         tool, args = os.path.basename(words[0]), words[1:]
         if tool in ("scp", "rsync"):
             _, paths = split_options(args, valued_letters(tool), valued_long(tool) if tool == "rsync" else frozenset())
@@ -1617,8 +1666,9 @@ def remote_paths(command: str, cwd: str, send_scan: Path) -> list[tuple[str, str
     return found
 
 
-def local_payload(ref: str, folder: CommandFolder,
-                  send_scan: Path) -> tuple[str, list[tuple[Path, str]], str | None]:
+def local_payload(ref: str, folder: CommandFolder, send_scan: Path,
+                  left_out: rsync_excluded.LeftOut | None = None, *,
+                  follows: bool = False) -> tuple[str, list[tuple[Path, str]], str | None]:
     """(text, unreadable, unknown) of sending a local path, a relative one read from each folder the
     command may stand in: a file's text, or the path itself when it cannot be scanned (a folder, or a
     file whose text cannot be taken out). A path that is not there in any of them, or that folders not
@@ -1627,11 +1677,13 @@ def local_payload(ref: str, folder: CommandFolder,
     if (paths := folder.paths_of(ref)) is None:
         return "", [], FOLDER_UNKNOWN
     paths, replaced = replaced_files.with_sources(paths)
-    text, unreadable, unknown = paths_payload(paths, send_scan)
+    text, unreadable, unknown = paths_payload(paths, send_scan, left_out, follows=follows)
     return text, unreadable, replaced or unknown
 
 
-def paths_payload(paths: list[Path], send_scan: Path) -> tuple[str, list[tuple[Path, str]], str | None]:
+def paths_payload(paths: list[Path], send_scan: Path,
+                  left_out: rsync_excluded.LeftOut | None = None, *,
+                  follows: bool = False) -> tuple[str, list[tuple[Path, str]], str | None]:
     """(text, unreadable, unknown) of sending every one of `paths` that is there; FILE_ABSENT when none is."""
     texts: list[str] = []
     unreadable: list[tuple[Path, str]] = []
@@ -1642,7 +1694,10 @@ def paths_payload(paths: list[Path], send_scan: Path) -> tuple[str, list[tuple[P
             unreadable.append((path, "a path that cannot be read"))
             continue
         if found == path_checks.FOLDER:
+            # it stays unread, since what a copy takes of it is not told here; its files are read besides, so that
+            # what they hold is judged as when each is named
             unreadable.append((path, "a folder"))
+            add_folder(path, send_scan, texts, left_out, follows=follows)
         elif found == path_checks.FILE:
             add_file(path, send_scan, texts, unreadable)
     if not texts and not unreadable:
@@ -1701,6 +1756,17 @@ def line_assignments(command: str, values: dict[str, str]) -> list[str]:
             for step in assignment_steps(command) if step.kind == "set" and not step.removes]
 
 
+def copy_follows(tool: str, words: list[str]) -> bool:
+    """Whether a copy of `words` sends what a link to a folder leads to, by the program's table: always (`follows`:
+    scp, aws) but with an option that keeps links as they are (`keep_options`), else with an option that says so
+    (`follow_options`), alone or in a bundle of letters."""
+    always = tool in registry.names_with("walks", follows=True)
+    marks = registry.words_of(tool, "walks", "keep_options" if always else "follow_options")
+    said = any(word in marks or re.fullmatch(r"-[A-Za-z]+", word) is not None and not marks.isdisjoint(word[1:])
+               for word in words)
+    return always != said
+
+
 def copy_sends(tool: str, words: list[str], folder: CommandFolder, send_scan: Path, values: dict[str, str],
                command: str) -> list[Send]:
     """scp / rsync: local sources copied to a remote destination (the last path), and what ssh takes there beside them
@@ -1731,8 +1797,14 @@ def copy_sends(tool: str, words: list[str], folder: CommandFolder, send_scan: Pa
         return [Send(f"host:{source}", "\n".join(beside), [], untold) for source in sources]
     texts, unreadable, unknown = [], [], None
     local = [source for source in paths[:-1] if remote_host(source) is None]
+    excluded = ()
+    if tool == "rsync":
+        typed = split_options(words, valued_letters(tool), valued_long(tool))[1]     # as written, no value filled in
+        excluded = rsync_excluded.patterns(words, options, typed[:-1], folder)
+    follows = copy_follows(tool, words)
     for source in local:
-        text, files, why = local_payload(source, folder, send_scan)
+        text, files, why = local_payload(source, folder, send_scan, rsync_excluded.for_source(excluded, source),
+                                         follows=follows)
         if not why and replaced_files.written_by_line(folder.paths_of(source) or ()):
             why = WRITTEN_BY_LINE
         texts.append(text)
@@ -1989,7 +2061,7 @@ def bucket_sends(tool: str, words: list[str], stdin, folder: CommandFolder, send
             for source in local:
                 # `-` is the standard input: read where the place is untold, so that what it carries is looked at
                 t, files, why = (stdin_payload(stdin, folder, send_scan) if unnamed and source == "-"
-                                 else local_payload(source, folder, send_scan))
+                                 else local_payload(source, folder, send_scan, follows=copy_follows(tool, words)))
                 texts.append(t)
                 unreadable += files
                 unknown = unknown or why
@@ -2147,15 +2219,29 @@ def local_commands(tool: str, args: list[str]) -> list[str]:
     return [m.group(1) for o, v in options if o == "-o" and v and (m := LOCAL_COMMAND.match(v))]
 
 
-def fed_files(stdin, previous) -> list[str]:
-    """The files a command's standard input comes from, where the line names them: a `<` redirection,
-    or the files of a plain `cat` piped into it (`previous` is the command before, as simple_commands
-    gives it)."""
+def fed_files(commands: list[Command], at: int, here: str) -> tuple[list[str], list[str]]:
+    """fed_code.fed_files of the command `at`: the files its input is, and those that what writes into it names
+    beside them. The second are read next to the input and never in its place: `T=$(cat f); echo "… $T" | bash` names
+    `f` and runs what the echo writes. The members of a group stand flat here, so what a pipe feeds is read from every
+    command before it."""
+    words, stdin = commands[at]
+    piped = stdin == ("unknown", "a pipe")
+    feeding = line_words = None
+    if piped and fed_code.takes_code_from_input(words, False) and not fed_code.parses_only(words):
+        feeding = [str(word) for one in commands[:at] for word in [*one[0], *input_files(one[1])]]
+        line_words = [str(word) for one in commands for word in one[0]]
+    previous = commands[at - 1][0] if piped and at else None
+    own = fed_code.fed_files(input_files(stdin), previous, None, (), here)
+    if feeding is None:
+        return own, []
+    named = fed_code.fed_files(input_files(stdin), previous, feeding, line_words or (), here)
+    return own, [name for name in named if name not in own]
+
+
+def input_files(stdin: Input | None) -> list[str]:
+    """The files a command's standard input is redirected from."""
     if stdin and stdin[0] == "file":
         return [stdin[1], *(source for kind, source in getattr(stdin, "also", ()) if kind == "file")]
-    if stdin == ("unknown", "a pipe") and previous is not None and previous[0] \
-            and os.path.basename(str(previous[0][0])) == "cat":
-        return [str(word) for word in previous[0][1:] if not str(word).startswith("-")]
     return []
 
 
@@ -2191,7 +2277,7 @@ def code_sends(command: str, cwd: str | CommandFolder, send_scan: Path, depth: i
         return []
     bodies = [m.group(3) for m in HEREDOC.finditer(command)]
     out = []
-    for index, ((words, stdin), folder) in enumerate(zip(commands, CommandFolder.along(commands, cwd))):
+    for index, ((words, stdin), folder) in enumerate(zip(commands, CommandFolder.along(commands, cwd, command))):
         forms: list[tuple[str, str] | None] = [None]
         heard: list[Send] = []
         read_in = folder
@@ -2199,21 +2285,24 @@ def code_sends(command: str, cwd: str | CommandFolder, send_scan: Path, depth: i
         run_files: list[Path] = []
         fed_by_line = False
         if depth < NESTED:
-            fed = tuple(fed_files(stdin, commands[index - 1] if index else None))
-            readings = [calls.read(calls.Call(tuple(words), here, fed)) for here in folder.paths]
-            forms = []
-            for reading in readings:
+            found = [fed_files(commands, index, here) for here in folder.paths]
+            own, beside = (tuple(dict.fromkeys(name for each in found for name in each[at])) for at in (0, 1))
+            readings = [calls.read(calls.Call(tuple(words), here, own)) for here in folder.paths]
+            read_beside = [calls.read(calls.Call(tuple(words), here, beside)) for here in folder.paths] if beside else []
+            # what a substitution hands as the code of `-c` or `eval` is a command line that runs it
+            forms = [("bash", line) for line in fed_code.files_handed(program_of(list(words))[0], [])]
+            for reading in [*readings, *read_beside]:
                 forms += [form for source in (*reading.every_form, *reading.imported, *reading.startup)
                           for form in ((source.program, source.text), *handed_forms(source)) if form not in forms]
             on_disk = [reading.on_disk for reading in readings]
-            run_files = [reading.file for reading in readings if reading.file is not None]
+            run_files = [reading.file for reading in [*readings, *read_beside] if reading.file is not None]
             fed_by_line = any(reading.file is None and reading.sources for reading in readings)
             # The words are read as they are typed unless the disk holds the file they run in every folder.
             if None in on_disk:
                 forms.append(None)
             # After a `cd` to a folder only known as it runs, a file run by a relative name is read in the
             # folders known; where none of them holds it, nothing of it is read, and that is refused.
-            if folder.is_unknown and all(reading is None for reading in on_disk) and runs_relative_file(words, list(fed)):
+            if folder.is_unknown and all(reading is None for reading in on_disk) and runs_relative_file(words, [*own, *beside]):
                 heard.append(Send(UNREAD, "", [], FOLDER_UNKNOWN, remedy=FOLDER_REMEDY))
             # The code of a file found is read where it is: a `cd` in it that is only known as it runs may go
             # to the folder of the file, or above it up to the root of its repository.
@@ -2482,7 +2571,7 @@ def other_sends(command: str, cwd: str | CommandFolder, send_scan: Path, *, type
         return []
     out = []
     values = destination_words.known_values(command)
-    for one, folder in zip(commands, CommandFolder.along(commands, cwd)):
+    for one, folder in zip(commands, CommandFolder.along(commands, cwd, command)):
         words = one.words
         tool = os.path.basename(words[0])
         args = words[1:]
