@@ -2641,6 +2641,8 @@ step earlier, before each tool call, from the same `areas.txt`:
   - **Whom it talks to.** Only its parent: `tabs send` addressed to the parent's tab id (a
     name or another machine is refused), `tabs report`, `SendMessage` to the parent's running
     session or the child's own subagents. The client's message endpoint is not called by hand.
+    The send is read in the command line and in each line it hands to a shell (`bash -c`, `eval`, a
+    substitution, a heredoc fed to a shell); the words standing in any other text are no send.
   - **A child that mends a tool** has places that all publish outside every area (a public
     repository, or one `destinations.txt` declares outside). It is the one child that does not
     inherit what its parent read, since no session that read an area could write such a place;
@@ -2648,7 +2650,8 @@ step earlier, before each tool call, from the same `areas.txt`:
     `child add` print `area` or `tool`.
 
   `area-guard.py marks SESSION` prints the areas a session is held to. An agent does not run
-  `child add` itself, nor write the register under the guard's state folder.
+  `child add` itself, in the line or in one it hands to a shell, nor write the register under the
+  guard's state folder.
 
 - **A conversation written out under a new session id carries what it read.** A client that forks
   a conversation, or moves it to another account, writes its lines out under a new id, and the

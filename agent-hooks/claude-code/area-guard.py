@@ -9077,6 +9077,15 @@ def lines_handed_to_shells(command: str, stands_here: bool = True, depth: int = 
             yield from lines_handed_to_shells(each, stands_here and plain, depth + 1)
 
 
+def calls_handed(command: str) -> Iterator[list[str]]:
+    """The words of each call from its program on: in a command line and in each line it hands to a shell
+    (lines_handed_to_shells). The body of a heredoc that is fed to no shell is text and holds none."""
+    for line, _ in lines_handed_to_shells(command):
+        for words, _, _, _ in read_steps(split_heredocs(line)[0], written=line):
+            if rest := program_words(words)[0]:
+                yield rest
+
+
 def guard_key_change(command: str, cwd: str) -> Refused | None:
     """Why the guard keys the command writes are refused, or None: in the line itself and in each line it
     hands to a shell. `guard.scope corpus` passes where the repository written is the one judged
@@ -10820,7 +10829,7 @@ def child_refusal(child: dict, tool: str, args: dict, cwd: str, written: str, tr
     peers = outgoing_module().peers_module()
     parent_session = children.registry.session_of(child["parent"])
     return children.rules.contact_refusal(
-        child, tool, args, command,
+        child, tool, args, calls_handed(command),
         is_parent=lambda to: parent_session is not None and parent_session in peers.receivers(to),
         is_own=lambda to: peers.subagent(to, transcript))
 
@@ -11530,7 +11539,8 @@ def main() -> int:
         deny(why)
         return 0
 
-    if tool == "Bash" and children.rules.runs_registration(in_run_order(args.get("command", ""))):
+    if tool == "Bash" and children.rules.runs_registration(in_run_order(args.get("command", "")),
+                                                           calls_handed(args.get("command", ""))):
         deny("area-guard: an agent does not register a child: the client does, once it has opened the child's tab")
         return 0
     written = str(real(args.get("file_path") or args.get("notebook_path") or "", cwd)) if tool in WRITES else ""

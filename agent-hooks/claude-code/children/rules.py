@@ -13,12 +13,12 @@ A child is held to three things its parent decides at registration:
 
 from __future__ import annotations
 
+import itertools
 import shlex
 from pathlib import Path
 from typing import Callable, Iterable
 
 from programs import registry
-from shell_commands import runner_option, subcommand_words, verb_words
 from shell_lines import with_line_breaks
 from substitution_words import with_substitutions_held
 
@@ -47,49 +47,14 @@ def commands(command: str) -> list[list[str]]:
     return [words for words in found if words]
 
 
-def program_index(words: list[str]) -> int | None:
-    """The index of the word that names the program: past assignments, options and every program that runs
-    the words after it (registry.runners, or after a verb: `direnv exec`), with the words such a program
-    takes as its own: the value of an option of it (`sudo -u root`) and what stands before its command
-    (`timeout 10`)."""
-    runner, valued = "", frozenset()
-    own = 0
-    value_next = False
-    past = 0                # the words before this place are those of a runner's subcommand
-    for index, word in enumerate(words):
-        if index < past:
-            continue
-        is_assignment = "=" in word and not word.startswith("-") and "/" not in word.split("=", 1)[0]
-        if value_next:
-            value_next = False
-        elif is_assignment:
-            continue
-        elif word.startswith("-"):
-            if runner:
-                flag, value = runner_option(runner, word)
-                value_next = flag in valued and value is None
-        elif own:
-            own -= 1
-        elif Path(word).name in registry.runners():
-            runner = Path(word).name
-            valued, own = registry.runner_options_with_value(runner), registry.runner_words_before(runner)
-        elif before := verb_words(words[index:]):
-            runner, valued, own = "", frozenset(), before - 1
-        elif before := subcommand_words(words[index:])[0]:
-            runner, valued, past = "", frozenset(), index + before
-        else:
-            return index
-    return None
-
-
-def runs_registration(command: str) -> bool:
+def runs_registration(command: str, calls: Iterable[list[str]]) -> bool:
     """Whether a command line runs the guard's child registration (`area-guard.py child add`). The
-    client does that, never an agent: an agent that could would write its own declaration."""
-    for words in commands(command):
-        for index, word in enumerate(words):
-            if Path(word).name == GUARD_ENTRY and words[index + 1:index + 3] == ["child", "add"]:
-                return True
-    return False
+    client does that, never an agent: an agent that could would write its own declaration. Every word
+    of the line is looked at, not only a program and its arguments, so that a script the line writes
+    and then runs is caught; `calls` (the words of each call, those of the lines handed to shells
+    among them) adds what a quoted line holds."""
+    return any(Path(word).name == GUARD_ENTRY and words[index + 1:index + 3] == ["child", "add"]
+               for words in itertools.chain(commands(command), calls) for index, word in enumerate(words))
 
 
 def kind_of(places: list[Path], publishes: Callable[[Path], bool]) -> str:
@@ -144,7 +109,7 @@ def _send_target(words: list[str]) -> str | None:
     return next((word for word in words if not word.startswith("-")), None)
 
 
-def contact_refusal(given: dict, tool: str, args: dict, command: str,
+def contact_refusal(given: dict, tool: str, args: dict, calls: Iterable[list[str]],
                     is_parent: Callable[[str], bool], is_own: Callable[[str], bool]) -> str | None:
     """The one-line refusal for a call that reaches a tab or a session other than the parent, or None.
 
@@ -160,13 +125,10 @@ def contact_refusal(given: dict, tool: str, args: dict, command: str,
         return None
     if tool != "Bash":
         return None
-    for words in commands(command):
-        start = program_index(words)
-        if start is None:
-            continue
-        program = Path(words[start]).name
+    for words in calls:
+        program = Path(words[0]).name
         if program == "tabs":
-            subcommand, rest = _subcommand(words, start + 1)
+            subcommand, rest = _subcommand(words, 1)
             if subcommand == "send" and _send_target(rest) != parent:
                 return f"area-guard: {hint}"
         elif program in registry.names_with("sends", downloads=True) and any(MESSAGE_ENDPOINT in word for word in words):

@@ -106,6 +106,30 @@ unheld() { bash_in "${PERSONAL}" "$1" "${2:-s1}"; passed || { echo "refused: $1:
     done
 }
 
+@test "substitution: the ) that ends a pattern of case closes no substitution" {
+    local form wrong=()
+    for form in 'echo "$(case a in a) : ;; esac; SEND)"' 'X="$(case "$1" in x) y;; *) :;; esac; SEND)"' \
+        'X="$(case a in a) case b in b) :;; esac;; esac; SEND)"' 'echo "$(case a in (a) :;; esac; SEND)"' \
+        'echo "$(case a in a) : ;& b) : ;;& (c|d) :;; esac; SEND)"' 'echo "$(case a in a) SEND;; esac)"' \
+        'echo "`case a in a) : ;; esac; SEND`"' 'echo $(case a in a) : ;; esac; SEND)' \
+        $'echo "$(\ncase "$x" in\n  a*) : ;;\n  *) echo ")" ;;\nesac\nSEND\n)"' \
+        'echo "$(if true; then case a in a) :;; esac; fi; SEND)"' 'echo "$(case a in @(a|b)) :;; esac; SEND)"' \
+        'echo "$(echo case in; SEND)"' 'echo "$(grep -c case x; SEND)"'; do
+        bash_in "${PERSONAL}" "${form//SEND/git push --no-verify}"
+        denied || wrong+=("${form}")
+    done
+    [ "${#wrong[@]}" -eq 0 ] || { printf 'passed: %s\n' "${wrong[@]}"; return 1; }
+    for form in 'echo "$(case a in a) : ;; esac; git status)"' 'X="$(case "$1" in x) y;; *) :;; esac; git status)"' \
+        'echo "$(case a in (a) git status;; esac)"' 'echo "$(case a in a) :;; esac)" done' \
+        'X="$(grep -c case x)"; git status'; do
+        unheld "${form}"
+    done
+}
+
+@test "substitution: a switch of the hooks that python runs inside a quoted substitution is seen" {
+    held "X=\"\$(python3 -c \"import os; os.system('git push --no-verify')\")\""
+}
+
 @test "substitution: a read inside a quoted substitution marks the session, and a send after one is seen, past quotes inside it" {
     local form n=0
     for form in 'X="$(echo "a|b"; cat FILE)"; ls' 'X="$(cat FILE "q;r")"; ls' 'Y=$(echo "$(echo "a;b"; cat FILE)"); ls'; do
