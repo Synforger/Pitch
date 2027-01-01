@@ -3112,6 +3112,7 @@ class Standing:
                  whole: str = "") -> None:
         self.here = self.previous = str(real(cwd))
         self.stayed: tuple[str, ...] = ()       # where the shell may still stand, a `cd` not having moved it
+        self.stood = [self.here]                # every folder the line has stood in (files_under)
         self.dirs: list[str] = []
         self._subshells: list[tuple[str, str, list[str], list[str | None], str | None, tuple[str, ...], object]] = []
         self._line = line
@@ -3151,6 +3152,7 @@ class Standing:
                     and (PIPED_CD.search(self._whole) or cd_finds_no_folder(target, target, self.here, self._whole)):
                 self.stayed = tuple(dict.fromkeys((*self.stayed, self.here)))
             self.previous, self.here = self.here, new
+            self.stood.append(new)
             return True
         if tool == "popd":
             if self.dirs:
@@ -4448,7 +4450,7 @@ def _names_read(command: str, cwd: str, depth: int, *, deployed_code: bool, dist
                 for text in in_environment(tool, for_shell(tool, stdin), ahead):
                     handed_code(tool, text, here)
             if depth < NESTED:
-                made = matched_calls([filled(words[0]), *args], words, [here])
+                made = matched_calls([filled(words[0]), *args], words, [here], standing.stood)
                 for call in (each for one_made in made for each in links.calls(tuple(one_made), here)):
                     reading = calls.read(Call(tuple(call), here, tuple(filled(f) for f in fed),
                                               calls.python_imports.pythonpath_of(ahead, here)))
@@ -4668,17 +4670,39 @@ def ran_scripts(command: str, cwd: str, depth: int = 0, *, fed_only: bool = Fals
             in ran_scripts_with_arguments(command, cwd, depth, fed_only=fed_only, every_form=every_form)]
 
 
-def matched_calls(made: list[str], typed: Sequence[str], places: Sequence[str]) -> list[list[str]]:
+#: A file named under a head no reading settles: `$D/x.py`, `$OLDPWD/x.py`, `$(git rev-parse --show-toplevel)/x.py`.
+UNTOLD_HEAD = re.compile(r"(?:\$\{?\w+\}?|\$\([^()]*\)|`[^`]*`)/(?P<rest>[^$`*?\[\]]+)")
+
+
+def files_under(word: str, folders: Sequence[str]) -> list[str]:
+    """The files a word with such a head may name: the rest of it in each of `folders` and in the repository each
+    stands in."""
+    if not (found := UNTOLD_HEAD.fullmatch(word)):
+        return []
+    roots = [str(above) for folder in folders for above in (Path(folder), *Path(folder).parents)
+             if (above / ".git").exists()]
+    return [path for folder in dict.fromkeys([*folders, *roots])
+            if os.path.isfile(path := os.path.join(folder, found["rest"]))]
+
+
+def matched_calls(made: list[str], typed: Sequence[str], places: Sequence[str],
+                  stood: Sequence[str] | None = None) -> list[list[str]]:
     """`made`, the call `typed` as the line's values write it out. Where a value put in is a pattern (`for s in
     ./*.py; do python3 "$s"`), the call once for each file it matches from the folders the command stands in, the
-    first opened_loops.MOST_WORDS of each; else, or where it matches nothing, `made` alone."""
+    first opened_loops.MOST_WORDS of each; else, or where it matches nothing, `made`. With `stood`, the folders the
+    line has stood in, also the call with each file a word may name whose head is not told (files_under). Such a file
+    is a guess: a reading of what is written asks for it, and ran_scripts does not, since what a file that may not
+    run sends, or switches off, is no ground to refuse the line."""
     for at, word in enumerate(made):
         if word not in typed and GLOB.search(word):
             found = [match for here in places
                      for match in first_matches(from_folder(word, glob.escape(here)), opened_loops.MOST_WORDS)]
             if found:
                 return [[*made[:at], match, *made[at + 1:]] for match in sorted(set(found))]
-    return [made]
+    if stood is None:
+        return [made]
+    return [made, *([*made[:at], path, *made[at + 1:]] for at, word in enumerate(made)
+                    for path in files_under(word, [*places, *stood]))]
 
 
 def words_after_substitutions(steps: list[Step], line: str) -> frozenset[int]:
