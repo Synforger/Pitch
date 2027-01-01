@@ -509,6 +509,17 @@ from_public() {
         "$(from_public "if false; then echo fi; W=${OWN}; fi; cd \$W; ${land}")"
 }
 
+@test "code-sends: a \`cd\` to a variable is doubted where the line may set that variable, not where it sets another" {
+    local land="bash ${OUT}/land.sh"
+    each denied "cannot send to" \
+        "$(from_public "W=${OWN}; read -r W <<< ${PUBLIC}; cd \$W; ${land}")" \
+        "$(from_public "W=${OWN}; eval 'W=${PUBLIC}'; cd \$W; ${land}")" \
+        "$(from_public "W=${OWN}; n=W; read -r \"\$n\" <<< ${PUBLIC}; cd \$W; ${land}")"
+    each passed "" \
+        "$(from_public "W=${OWN}; read -r line <<< x; cd \$W; ${land}")" \
+        "$(from_public "W=${OWN}; printf -v out %s x; eval 'echo ok'; cd \$W; ${land}")"
+}
+
 @test "code-sends: a push behind a \`cd\` that surely moves, or that ends the line where it fails, goes on" {
     local land="bash ${OUT}/land.sh" none="${OWN}/nowhere"
     each passed "" \
