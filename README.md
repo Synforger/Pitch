@@ -2219,8 +2219,9 @@ step earlier, before each tool call, from the same `areas.txt`:
   - *The guard's tab's*: the guard's settings (the whole of `$GUARD_CONFIG_DIR`, the operator's own
     files `orders.txt`, `agent-writes.txt` and the off switch among them) and a `boundary.txt` outside
     the grant, the installed hooks, the trust in a repository's own hooks (`guard.localHooks`,
-    `guard.hookOwners`), and a service's sign-in. A refusal tells the session to ask that tab by a
-    ticket: open it with `tabs ticket new` and hand it over with `tabs ticket pass <id> 番人`.
+    `guard.hookOwners`), and a service's sign-in. A refusal tells the session to give that tab a task in
+    Deck (`tabs deck add task "<title>" --assignee <the guard's tier> --needed-by <its own task> …`); the
+    tier is read from `guard-owners.txt`.
   - *A tier set aside or closed* (`tier-archive.sh`, `tabs tier-close`, `tabs tier-reopen`) is no such
     change: a session runs it whether or not the operator has typed there, and it takes no grant for the
     tier's `boundary.txt` it moves. The guard still judges a move made by hand (`mv` of a tier) by the key of
@@ -2229,7 +2230,7 @@ step earlier, before each tool call, from the same `areas.txt`:
   **The guard's tab** is a session whose work folder (`GUARD_WORK_FOLDER`) is a line of
   `guard-owners.txt` (one folder per line, `~` and `#` comments allowed) and that is no child tab
   (`AGENT_CHILD=1`). Its calls of the second kind pass: it writes the guard's settings and lines as their
-  owner. A child of the guard's tab is no owner and asks its parent's tab by a ticket like any other
+  owner. A child of the guard's tab is no owner and asks its parent's tab like any other
   session. The one place that decides is `owner_refusal` in area-guard.py. The first kind is refused
   to an owner as to anyone. Only an owner writes `guard-owners.txt`: the operator writes the first line
   by hand, and `agent-writes.txt` never hands it over.
