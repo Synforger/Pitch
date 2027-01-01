@@ -10,10 +10,11 @@ line, in order, for:
 - the text `cat` (a heredoc or here-string given to it), `echo` and `printf` print, written to a file
   by `>` or `>>`, or through `tee`, which also passes it on (`printf` with `%s`, `%b`, `%d` and `%%`; any other
   conversion leaves the text unread), and what the commands of a `( )` or `{ }` print, as one;
-- a file `cp`, `mv` or `install` puts under another name, and the files `cat` prints into a file: the content is
-  the source's, read where calls.texts reads (the disk, and what this command writes first);
+- a file `cp`, `mv`, `install`, `ditto` or `rsync` puts under another name, and the files `cat` prints into a
+  file: the content is the source's, read where calls.texts reads (the disk, and what this command writes first);
 - the files any other command but an interpreter is handed, reads with `<` or gets through a pipe, `( )` or `{ }`,
-  into the file that gets its output: each is read there as all of it (_taken_from);
+  into the file that gets its output: each is read there as all of it (_taken_from). An interpreter that runs code
+  of the line over each line of its files (`perl -pe`, `ruby -ne`) counts among them;
 - the text a program is fed on standard input: a heredoc, a here-string, or what `cat`, `echo` or
   `printf` print into a pipe to it.
 
@@ -240,13 +241,28 @@ def _taken_from(program: str, args: list[Word], step: _Step, piped_from: list[st
                 values: dict[str, str], out: Writes) -> list[str]:
     """The files whose content the output of one command may be, in whole or in part: each it is handed or reads with
     `<` (`dd`: by `if=`), and what is piped into it. Which program passes on what is not asked, but of an interpreter,
-    which runs the file it is handed: none for one. Read as all of each file."""
-    if language_of(program) is not None:
+    which runs the file it is handed: none for one that does (_filters_lines). Read as all of each file."""
+    if language_of(program) is not None and not _filters_lines(program, args):
         return []
     names = [word for word in args if not word.startswith("-")]
     if program == "dd":
         names = [Word(word[3:], expands=word.expands, globs=word.globs) for word in args if word.startswith("if=")]
     return list(dict.fromkeys(_there([*names, step.infile], place, values, out) + piped_from))
+
+
+def _filters_lines(program: str, args: list[Word]) -> bool:
+    """Whether an interpreter is handed code of the line to run over each line of its input (`perl -pe`,
+    `ruby -n -e`): the files it is handed are then that input, not code it runs."""
+    switches = registry.words_of(program, "code", "line_options")
+    code = code_options.code_words(program, args) if switches else []
+    if not code:
+        return False
+    # past a letter that takes a value the rest of a bundle is that value (`-Mstrict`, `-i.bak`)
+    valued = registry.words_of(program, "code", "option") | {"-i"} \
+        | registry.words_of(program, "code_file", "options_with_value")
+    separate = {handed.at for handed in code if not handed.attached}
+    return any(code_options.bundle_holds(word, switches, valued)
+               for at, word in enumerate(args) if at not in separate)
 
 
 def _there(names: list[Word | None], place: _Place, values: dict[str, str], out: Writes) -> list[str]:
@@ -497,8 +513,14 @@ def _file_writes(program: str, args: list[Word], fed: list[str] | None, taken: l
         if (path := _real(name, place.here, values)) is not None:
             out.unread.append((program, path))      # as for `>`: its text is not in the line
             _carry(out, path, taken)
-    if program == "tee" or program in registry.names_with("writes", copies_content=True):
-        _note_unplaced(args, place, values, out)
+    # a program that reads `host:path` puts nothing here when its destination is another machine's
+    given = _operands(program, args)
+    copies = program in registry.names_with("writes", copies_content=True) \
+        and not (program in REMOTE_COPIES and given and _on_another_machine(given[-1]))
+    fetches = program in registry.names_with("writes", fetch=True)
+    if program == "tee" or copies:
+        _note_unplaced([a for a in args if not (program in REMOTE_COPIES and _on_another_machine(a))],
+                       place, values, out)
     if program == "tee":
         for name in operands:
             if (path := _real(name, place.here, values)) is not None:
@@ -507,16 +529,18 @@ def _file_writes(program: str, args: list[Word], fed: list[str] | None, taken: l
                 else:
                     out.texts.setdefault(path, []).extend(fed)
                 _carry(out, path, taken)
-    elif program in registry.names_with("writes", copies_content=True):      # put a file under another name, with the source's content
-        args = registry.long_forms(program, "writes", args)     # `ln --sy` is `ln --symbolic`
-        _copied(program, args, _operands(program, args), taken, place, values, out)
-    elif program in registry.names_with("writes", fetch=True):      # write a file whose text the line does not hold
-        options = registry.words_of(program, "writes", "fetch_options")
-        names = [args[at + 1] for at, word in enumerate(args[:-1]) if word in options] \
-            or ([] if options else operands[-1:])
-        _note_unplaced([name for name in names if not (program in REMOTE_COPIES and _on_another_machine(name))],
-                       place, values, out)
-        out.unread.extend((program, path) for name in names if (path := _real(name, place.here, values)))
+    elif copies or fetches:
+        # `rsync` and `ditto` are both: what they write may come from elsewhere, and may be a source named here
+        if copies and (not fetches or len(given) > 1):      # put a file under another name, with the source's content
+            args = registry.long_forms(program, "writes", args)     # `ln --sy` is `ln --symbolic`
+            _copied(program, args, _operands(program, args), taken, place, values, out)
+        if fetches:      # write a file whose text the line does not hold
+            options = registry.words_of(program, "writes", "fetch_options")
+            names = [args[at + 1] for at, word in enumerate(args[:-1]) if word in options] \
+                or ([] if options else operands[-1:])
+            _note_unplaced([name for name in names if not (program in REMOTE_COPIES and _on_another_machine(name))],
+                           place, values, out)
+            out.unread.extend((program, path) for name in names if (path := _real(name, place.here, values)))
     elif program == "sed" and any(a == "--in-place" or re.fullmatch(r"-[A-Za-z]*i.*", a) for a in args):
         _note_unplaced(operands[1:], place, values, out)
         out.unread.extend(("sed", path) for name in operands[1:] if (path := _real(name, place.here, values)))
@@ -524,7 +548,9 @@ def _file_writes(program: str, args: list[Word], fed: list[str] | None, taken: l
 
 def _operands(program: str, args: list[Word]) -> list[Word]:
     """The files a copy is given: its words that are no option and no option's value."""
-    valued = registry.words_of(program, "writes", "options_with_value")
+    valued = registry.words_of(program, "writes", "options_with_value") \
+        | registry.words_of(program, "walks", "options_with_value") \
+        | registry.words_of(program, "sends", "long_options_with_value")
     operands, skip = [], False
     for word in args:
         if skip:
@@ -558,6 +584,8 @@ def _copied(program: str, args: list[Word], operands: list[Word], taken: list[st
     link_folder = destination if folder else os.path.dirname(destination)
     relative = symbolic and relative_links.is_relative(program, args)
     for name in sources:
+        if program in REMOTE_COPIES and _on_another_machine(name):
+            continue        # another machine's file: what comes of it is not in the line
         for stood in ([link_folder, place.here] if relative else [link_folder if symbolic else place.here]):
             source = _real(name, stood, values)
             if source is None:
