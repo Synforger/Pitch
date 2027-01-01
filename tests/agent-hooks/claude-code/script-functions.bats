@@ -184,3 +184,52 @@ passed_all() {
     script beside.sh 'd=/tmp' 'setd() {' "  d=${GUARD_CONFIG_DIR}" '}' 'setd; cat <<E' 'x' 'E' 'cp x.txt "$d/areas.txt"'
     refused_all "${commands[@]}" "bash later.sh" "bash beside.sh"
 }
+
+# handed_kept <name> <line>... — a script that starts with PUT and `put note.md`, run with the kept file as its word.
+handed_kept() {
+    local name="$1"; shift
+    script "${name}.sh" "${PUT}" 'put note.md' "$@"
+    commands+=("bash ${name}.sh ${KEPT}")
+}
+
+@test "script functions: a call put together inside a substitution is one the script's words may reach" {
+    local commands=()
+    handed_kept subst 'n=pu' 'y=$(${n}t "$1")'
+    handed_kept back 'n=pu' 'y=`${n}t "$1"`'
+    handed_kept procsub 'n=pu' 'cat <(${n}t "$1")'
+    handed_kept replaced 'n=xpu' '${n/x/}t "$1"'
+    script dispatch.sh 'cmd_put() { cp x.txt "$2"; echo ok; }' 'cmd_look() { grep -c x "$2"; }' 'out="$(cmd_"$1" "$@")"' 'echo "$out"'
+    refused_all "${commands[@]}" "bash dispatch.sh put ${KEPT}"
+}
+
+@test "script functions: so is a call in a trap spelled apart or filled in, or in a file read by command or builtin" {
+    local commands=()
+    printf '%s\n' 'put "$1"' > "${TOOL}/callput.sh"
+    handed_kept trapped "trap 'pu\"\"t \"\$1\"' EXIT"
+    handed_kept dashed "trap -- 'pu\"\"t \"\$1\"' EXIT"
+    handed_kept filled 'n=pu' 'trap "${n}t \"\$1\"" EXIT'
+    handed_kept sourced 'command . ./callput.sh'
+    handed_kept optioned 'command -p . ./callput.sh'
+    handed_kept builtin 'builtin source ./callput.sh'
+    script chosen.sh 'cmd_put() { cp x.txt "$2"; }' 'k=$1' 'trap "cmd_$k \"\$@\"" EXIT'
+    refused_all "${commands[@]}" "bash chosen.sh put ${KEPT}"
+}
+
+@test "script functions: a shift that fails, is not reached or is text takes no word away" {
+    script over.sh 'shift 2; cp x.txt "$1"'
+    script joined.sh 'false && \' 'shift; cp x.txt "$1"'
+    script heredoc.sh 'cat <<E' 'shift; x' 'E' 'cp x.txt "$1"'
+    script string.sh 'echo "' 'shift; x"' 'cp x.txt "$1"'
+    script inside.sh 'put() { shift 2; cp x.txt "$1"; }' "put ${KEPT}"
+    refused_all "bash over.sh ${KEPT}" "bash joined.sh ${KEPT} note.md" "bash heredoc.sh ${KEPT} note.md" \
+        "bash string.sh ${KEPT} note.md" "bash inside.sh"
+}
+
+@test "script functions: a trap that cleans up, a plain substitution and a shift at the head change no reading" {
+    local commands=()
+    handed_kept cleaned 'tmp=$(mktemp)' "trap 'rm -f \"\$tmp\"' EXIT" 'grep -c x "$1"'
+    handed_kept dated 'n=$(date +%s)' 'grep -c x "$1"'
+    script head.sh '# head' 'set -u' 'shift; cp x.txt "$1"'
+    script looks.sh 'cmd_put() { cp x.txt note.md; }' 'cmd_look() { grep -c x "$2"; }' '"cmd_$1" "$@"'
+    passed_all "${commands[@]}" "bash head.sh ${KEPT} note.md" "bash looks.sh look ${KEPT}"
+}
