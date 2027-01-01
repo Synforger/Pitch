@@ -60,8 +60,9 @@ import stat
 import subprocess
 import sys
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from pathlib import Path
+from types import MappingProxyType
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "_common"))
 import call_changes  # noqa: E402
@@ -384,20 +385,54 @@ def _scan(mark: AreaMark, files: list[Path], deadline: float, heavy: set[Path]) 
     return hits, present(unread), set()
 
 
-def present(files: set[Path]) -> set[Path]:
+def present(files: set[Path], held: Mapping[Path, tuple[int, int]] = MappingProxyType({})) -> set[Path]:
     """The files of `files` that are there now. One that is gone (nor the folder it was in) has nothing left to
     read: taken away while a check was at work, it is not one the check failed to read. One that cannot
-    be looked at for another reason (no right to) is there."""
+    be looked at for another reason (no right to) is there. A file whose (device, inode) `held` gives, as it was
+    listed, is gone only where it is nowhere on its volume either: moved, it is there."""
     kept = set()
     for path in files:
         try:
             path.stat()
         except FileNotFoundError:
-            continue
+            if path not in held or _removed(path, *held[path]):
+                continue
         except OSError:
             pass
         kept.add(path)
     return kept
+
+
+#: Where a macOS volume answers for a file by its numbers: `<BY_NUMBER>/<device>/<inode>`.
+BY_NUMBER = "/.vol"
+
+
+def _removed(path: Path, device: int, inode: int) -> bool:
+    """Whether the file that was at `path` with these numbers is nowhere on its volume. Only a file system that finds
+    a folder still standing above `path`, on the same device, by its numbers is believed to find nothing: one that
+    answers for no number would say the same of a file moved away. False wherever that cannot be asked."""
+    for folder in path.parents:
+        try:
+            standing = folder.stat()
+            if standing.st_dev != device:
+                continue
+            if os.stat(f"{BY_NUMBER}/{device}/{standing.st_ino}").st_ino != standing.st_ino:
+                return False
+            break
+        except FileNotFoundError:
+            if os.path.lexists(folder):
+                return False     # the folder stands and is not found by its numbers
+        except OSError:
+            return False
+    else:
+        return False
+    try:
+        os.stat(f"{BY_NUMBER}/{device}/{inode}")
+    except FileNotFoundError:
+        return True
+    except OSError:
+        pass
+    return False
 
 
 def batches(files: list[Path], heavy: set[Path]) -> list[list[Path]]:

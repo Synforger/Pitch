@@ -145,6 +145,8 @@ LISTED_FOOT = ("\nA file told as `[place]` is listed as left outside: it is not 
 REMOVED_HEAD = ("hand-after: files that stood before this call are gone, from where this session may not remove "
                 "them. Bring each back (from git, a copy or the trash), or tell the tab of its folder:")
 # What follows the name of a check that could not run, for its first and its second time on a file's content.
+MOVED_HEAD = ("hand-after: these files changed here could not be looked at: their folder went while this look was made, "
+              "and they are not known to be removed, so they are not known to be clean. Tell the guard's tab:")
 UNCHECKED_HEAD = ("could not be checked, so these are not known to be clean, and are looked at once more after the "
                   "next call:")
 UNCHECKED_AGAIN_HEAD = ("could not be checked again, so these are not known to be clean, and are not looked at again "
@@ -259,7 +261,7 @@ def finds_nothing(files: list[Path], session: str, marks: set[str], deadline: fl
         return False
     judge.read_git(files)
     found, left = judge.findings(files, deadline)
-    return not (found or left or judge.unchecked or judge.too_large)
+    return not (found or left or judge.unchecked or judge.too_large or judge.unfinished)
 
 
 def look(noted: dict, event: dict, session: str, marks: Iterable[str],
@@ -695,6 +697,7 @@ class _Found:
                  handed: bool = False, of_git: bool = False, carried: bool = False,
                  rest: walk_rests.Rest | None = None) -> None:
         self.changed_ns = call_changes.change_ns(stat)
+        self.numbers = (stat.st_dev, stat.st_ino)
         self.moved = moved_at is not None
         self.moment = stat.st_ctime if moved_at is None else moved_at
         self.named, self.handed, self.of_git, self.carried = named, handed, of_git, carried
@@ -802,6 +805,8 @@ class _Look:
                                         self._enough(bool(noted.get("goes_on"))))
         judge.keep_clean(files, findings, left)
         told = self._told(judge, findings, left)
+        if judge.moved_away:
+            told.append(_paragraph(MOVED_HEAD, sorted(map(str, judge.moved_away))))
         if lines := [line for path, moment in removed if (line := self._removed_line(judge, path, moment))]:
             told.append(_paragraph(REMOVED_HEAD, lines))
         self._keep_rests()
@@ -911,6 +916,7 @@ class _Look:
         led = {place for place, *_ in [*places, *self.broad, *self.spelled, *self.running_on]} | set(self.named)
         self.narrower = [place for place in led if not any(holds(place, root) for root in self.temporary)]
         kept = self._kept(judge)
+        judge.numbers = {path: self.found[path].numbers for path in kept}
         judge.no_key_sought = installed_files.passed_over(self.session,
                                                           {path: self.found[path].moment for path in kept})
         return judge, kept, removed
@@ -1389,8 +1395,10 @@ class _Look:
 
     def _unchecked_notes(self, judge: _Judge) -> list[str]:
         """What a check could not run over, with the files by name, told the first and the second time of a
-        content; those of the first time are put in `once_more`. One gone since its check is not told."""
-        failed = area_after.present(set().union(*judge.unchecked.values()))
+        content; those of the first time are put in `once_more`. One gone since its check is not told, nor one
+        moved where no file is asked for by its numbers (any system but macOS)."""
+        numbers = judge.numbers if Path(area_after.BY_NUMBER).is_dir() else {}
+        failed = area_after.present(set().union(*judge.unchecked.values()), numbers)
         self.once_more = {path for path in failed if _new_to_tell(self.session, path, {"unchecked"}, keep=True)}
         again = {path for path in failed - self.once_more
                  if _new_to_tell(self.session, path, {"unchecked again"}, keep=True)}
@@ -1614,6 +1622,10 @@ class _Judge:
         self.too_large: set[Path] = set()
         # files a check did not go through: none counts as judged
         self.unfinished: set[Path] = set()
+        # the (device, inode) of each file as it was listed, where a listing gave them (area_after.present)
+        self.numbers: dict[Path, tuple[int, int]] = {}
+        # files moved from their paths before the scan that was to read them could start
+        self.moved_away: set[Path] = set()
         # files the key scan is not run over: a look after a call says which, every other asker has none
         self.no_key_sought: set[Path] = set()
         # for the looks after this one (`keep_clean`): when the checks of a file began, its stamps and what every check
@@ -1863,6 +1875,13 @@ class _Judge:
                     r, said = area_after.run_scan(table, batch, remaining, cwd=folder)
                 except subprocess.TimeoutExpired:
                     left |= set(batch)
+                    continue
+                except FileNotFoundError:
+                    # the folder the scan was to start in went after its files were listed
+                    if folder is None or folder.is_dir():
+                        raise
+                    self.unfinished.update(batch)
+                    self.moved_away |= area_after.present(set(batch), self.numbers)
                     continue
                 for path, (flags, at) in said.items():
                     # `m` and `x` are of a file inside an archive, which is told by the archive's name, with no line
