@@ -338,6 +338,36 @@ moved_files() {
     [[ "${output}" == *"host:build1"* ]]
 }
 
+# c.txt lies in sub alone and is clean: a line that is refused is refused because the folder is not told.
+@test "outgoing cd: a folder said by \$PWD or \$(pwd) is where a name is read, and not where the line may set them itself" {
+    kept_apart
+    local c
+    for c in 'cd $PWD/sub && scp c.txt build1:/d/' 'cd $(pwd)/sub && scp c.txt build1:/d/' \
+             "bash -c 'cd \$PWD/sub && scp c.txt build1:/d/'"; do
+        bash_call "${c}"
+        passed || { echo "denied: ${c}: ${output}"; return 1; }
+    done
+    not_told "only known when the command runs" 'read PWD <<< /srv; cd $PWD/sub && scp c.txt build1:/d/' \
+        'printf -v PWD %s /srv; cd $PWD/sub && scp c.txt build1:/d/' 'PWD+=/other; cd $PWD/sub && scp c.txt build1:/d/' \
+        'pwd() { echo /srv; }; cd $(pwd)/sub && scp c.txt build1:/d/' \
+        'function pwd { echo /srv; }; cd $(pwd)/sub && scp c.txt build1:/d/'
+    bash_call 'read PWD <<< /srv; eval "cd \$PWD/sub && scp c.txt build1:/d/"'
+    denied "only known when the command runs"
+}
+
+@test "outgoing cd: a folder said by \$OLDPWD is not told, since the shell may have been started with one" {
+    kept_apart
+    not_told "only known when the command runs" '(cd sub); cd $OLDPWD && scp c.txt build1:/d/' \
+        'false && cd sub; cd $OLDPWD && scp c.txt build1:/d/' \
+        'cd sub; cd ..; read OLDPWD <<< /srv; cd $OLDPWD && scp c.txt build1:/d/'
+    local c
+    for c in "cd sub; cd ..; OLDPWD=/srv bash -c 'cd \$OLDPWD && scp c.txt build1:/d/'" \
+             "cd sub; cd ..; env OLDPWD=/srv bash -c 'cd \$OLDPWD && scp c.txt build1:/d/'"; do
+        bash_call "${c}"
+        denied "only known when the command runs" || { echo "not refused: ${c}: ${output}"; return 1; }
+    done
+}
+
 # --- a file named when a cd may not have moved the folder it is read from ---------------------------
 
 # kept_apart — the cwd is repos/tool. Two folders hold a file of each name, one clean and one with the
