@@ -4,6 +4,7 @@
 
 load ../../_internal/helpers
 load ../../_internal/transcript
+load ../../_internal/secret-keys
 load _internal/outgoing
 
 # --- a network command ------------------------------------------------------------------
@@ -110,6 +111,101 @@ EOF"; do
     bash_call "rsync -av site/ files.example.com:/srv/site/"
     denied
     [[ "${output}" == *"(a folder)"* ]]
+}
+
+@test "outgoing: a key in a folder a copy takes is found by a session that read nothing; a folder with none goes" {
+    local c
+    mk_key
+    mkdir -p "${H}/repos/tool/out/sub" "${H}/repos/tool/site"
+    printf 'page\n' > "${H}/repos/tool/site/index.html"
+    printf 'bytes\0more\n' > "${H}/repos/tool/site/app.bin"
+    printf '%s\n' "${FAKE_KEY}" > "${H}/repos/tool/out/sub/token"
+    for c in "rsync -a out/ files.example.com:/srv/" "rsync -a out files.example.com:/srv/" \
+             "scp -r out files.example.com:in/" "scp -pr site out files.example.com:in/"; do
+        bash_call "${c}"
+        stopped_for_key || { echo "passed: ${c}: ${output}"; return 1; }
+    done
+    for c in "rsync -a site/ files.example.com:/srv/" "scp -r site files.example.com:in/"; do
+        bash_call "${c}"
+        passed || { echo "refused: ${c}: ${output}"; return 1; }
+    done
+}
+
+# env_folder — a folder a copy takes whose `.env` holds a made-up key.
+env_folder() {
+    mk_key
+    mkdir -p "${H}/repos/tool/app/conf"
+    printf 'page\n' > "${H}/repos/tool/app/index.html"
+    printf 'TOKEN=%s\n' "${FAKE_KEY}" > "${H}/repos/tool/app/.env"
+    printf '# not sent\n.env\n' > "${H}/repos/tool/skip.txt"
+}
+
+@test "outgoing: a file an rsync excludes by its name or a star is not read" {
+    local c
+    env_folder
+    for c in "rsync -a --exclude=.env app/" "rsync -a --exclude '*.env' app" "rsync -a --exclude-from=skip.txt app/" \
+             "rsync -a --exclude=/.env app/" "rsync -a --exclude=app/ app"; do
+        bash_call "${c} files.example.com:/srv/"
+        passed || { echo "refused: ${c}: ${output}"; return 1; }
+    done
+}
+
+@test "outgoing: ... and one it does not exclude, or takes back with --include, is read" {
+    local c
+    env_folder
+    for c in "rsync -a app/" "rsync -a --include=.env --exclude='.*' app/" "rsync -a --exclude=/.env app" \
+             "rsync -a --exclude=.env/ app/" "rsync -a --exclude=\"\$SKIP\" --exclude=.env app/"; do
+        bash_call "${c} files.example.com:/srv/"
+        stopped_for_key || { echo "passed: ${c}: ${output}"; return 1; }
+    done
+}
+
+@test "outgoing: a key behind a link to a folder is read where the copy takes what the link leads to" {
+    local c
+    mk_key
+    mkdir -p "${H}/repos/tool/linked" "${H}/repos/tool/keys"
+    printf 'page\n' > "${H}/repos/tool/linked/index.html"
+    printf '%s\n' "${FAKE_KEY}" > "${H}/repos/tool/keys/token"
+    ln -s ../keys "${H}/repos/tool/linked/more"
+    ln -s .. "${H}/repos/tool/linked/up"      # a link back up ends
+    for c in "scp -r linked" "rsync -aL linked/" "rsync -a --copy-dirlinks linked/"; do
+        bash_call "${c} files.example.com:/srv/"
+        stopped_for_key || { echo "passed: ${c}: ${output}"; return 1; }
+    done
+    bash_call "rsync -a linked/ files.example.com:/srv/"      # the link goes as a link
+    passed || { echo "refused: ${output}"; return 1; }
+}
+
+@test "outgoing: a folder two links lead to is read under each, so an exclude of one leaves the other read" {
+    mk_key
+    mkdir -p "${H}/repos/tool/linked" "${H}/repos/tool/keys"
+    printf '%s\n' "${FAKE_KEY}" > "${H}/repos/tool/keys/token"
+    ln -s ../keys "${H}/repos/tool/linked/a"
+    ln -s ../keys "${H}/repos/tool/linked/b"
+    bash_call "rsync -aL --exclude=/a/token linked/ files.example.com:/srv/"
+    stopped_for_key || { echo "passed: ${output}"; return 1; }
+    bash_call "rsync -aL --exclude=token linked/ files.example.com:/srv/"
+    passed || { echo "refused: ${output}"; return 1; }
+}
+
+@test "outgoing: a key behind a link to a folder is read where a copy to a bucket takes what the link leads to" {
+    local c
+    mk_key
+    mkdir -p "${H}/repos/tool/linked" "${H}/repos/tool/keys" "${H}/repos/tool/site"
+    printf 'page\n' > "${H}/repos/tool/linked/index.html"
+    printf 'page\n' > "${H}/repos/tool/site/index.html"
+    printf '%s\n' "${FAKE_KEY}" > "${H}/repos/tool/keys/token"
+    ln -s ../keys "${H}/repos/tool/linked/more"
+    for c in "aws s3 cp --recursive linked s3://files-bucket/in" "aws s3 sync linked s3://files-bucket/in" \
+             "rclone copy -L linked store:in" "rclone sync --copy-links linked store:in"; do
+        bash_call "${c}"
+        stopped_for_key || { echo "passed: ${c}: ${output}"; return 1; }
+    done
+    for c in "aws s3 sync --no-follow-symlinks linked s3://files-bucket/in" "rclone copy linked store:in" \
+             "aws s3 sync site s3://files-bucket/in"; do
+        bash_call "${c}"
+        passed || { echo "refused: ${c}: ${output}"; return 1; }
+    done
 }
 
 @test "outgoing: ssh and nc scan what they send on standard input and the remote command" {

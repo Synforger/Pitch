@@ -82,6 +82,7 @@ import left_outside  # noqa: E402
 import monitor_calls  # noqa: E402
 import records as conversation_records  # noqa: E402
 from path_forms import compared_names, holds, holds_below, resolved  # noqa: E402
+from shared_checks import SharedChecks  # noqa: E402
 
 HERE = Path(__file__).resolve().parent
 SEND_SCAN = HERE.parents[1] / "scanners/destinations/send-scan.py"
@@ -123,9 +124,9 @@ LISTED_FOOT = ("\nA file told as `[place]` is listed as left outside: it is not 
 REMOVED_HEAD = ("hand-after: files that stood before this call are gone, from where this session may not remove "
                 "them. Bring each back (from git, a copy or the trash), or tell the tab of its folder:")
 SKIPPED_FOLDERS = frozenset({".git", "__pycache__"})
-#: Set by a worker while it takes the sheets of one session one after another: the folders its looks listed and
-#: the states they asked git for, which the looks after them take. A look takes what was listed or asked after its
-#: own call ended. None: every look lists and asks for itself.
+#: Set by a worker while it takes the sheets of one session one after another: the folders its looks listed, the
+#: states they asked git for and what their checks found in files (shared_checks.py), which the looks after them
+#: take. A look takes what was listed, asked or checked after its own call ended. None: every look does its own.
 reused: dict[tuple, tuple] | None = None
 #: What of `reused` this process put there, for a worker to keep of the process that looked.
 added: dict[tuple, tuple] = {}
@@ -209,6 +210,21 @@ def note(event: dict, session: str, *, ended: float | None = None) -> dict | Non
     return _Look(event, session).note(time.time() if ended is None else ended)
 
 
+def finds_nothing(files: list[Path], session: str, marks: set[str], deadline: float) -> bool:
+    """Whether the checks of a look, made now for a session that has read `marks`, hold none of `files` for anything
+    and reach the end of each before `deadline`. A file the session may not read, and one in a folder of what is
+    handed to people, is never said to be clean here: a look asks more of those."""
+    guard = _guard()
+    areas = guard.load_areas()
+    judge = _Judge(guard, areas, _Look({}, session)._marks(guard, areas, marks), session)
+    if any(holds(root, path) for root in judge.unreadable for path in files) \
+            or any(guard.handoff_of(path) is not None for path in files):
+        return False
+    judge.read_git(files)
+    found, left = judge.findings(files, deadline)
+    return not (found or left or judge.unchecked or judge.too_large)
+
+
 def look(noted: dict, event: dict, session: str, marks: Iterable[str],
          *, deadline: float = math.inf) -> tuple[list[str], list[str], int]:
     """(what the agent has to act on, notes, how many files were put off) about what a call left on the machine: a
@@ -220,6 +236,39 @@ def look(noted: dict, event: dict, session: str, marks: Iterable[str],
     except Exception as error:  # noqa: BLE001 -- a look that fails says so and leaves the hook's other checks to run
         after_found.forget()
         return [failed(error)], [], 0
+
+
+def _places_of(hand: dict) -> set[str]:
+    """The paths a look at what `note` kept goes to."""
+    return {str(one[0]) for name in ("places", "broad", "running_on", "spelled") for one in hand.get(name, ())} \
+        | set(hand.get("named", ()))
+
+
+def comes_to_more(sheets: list[dict]) -> bool:
+    """Whether a look at a later sheet goes somewhere the look at the first, the oldest, does not. Where none does,
+    the first looks back the furthest at all their places, and what it checks serves the others."""
+    first = _places_of(sheets[0]["hand"])
+    return any(_places_of(sheet["hand"]) - first for sheet in sheets[1:])
+
+
+def check_ahead(sheets: list[dict], *, limit_s: float) -> None:
+    """Check in one run of each check the files the calls of these sheets of one session left between them, and keep
+    what is found (`reused`) for the looks at the sheets, which say what is said as they do without this. Nothing is
+    told, listed or put off here: a file the checks do not reach within `limit_s` of the files being gathered, or one
+    the merged places do not come to, is checked by the look at its sheet."""
+    hands = [sheet["hand"] for sheet in sheets]
+    together = dict(hands[0])
+    for name in ("places", "broad", "running_on", "spelled"):
+        together[name] = list(dict.fromkeys(tuple(one) for hand in hands for one in hand.get(name, ())))
+    # what was removed is told by each look for itself
+    together["watched"], together["gone"] = [], []
+    for name in ("there", "absent", "unlisted", "named", "marks"):
+        together[name] = list(dict.fromkeys(one for hand in hands for one in hand.get(name, ())))
+    together["since"] = min(hand["since"] for hand in hands)
+    together["began"] = min(hand["began"] for hand in hands)
+    together["until"] = max(hand["until"] for hand in hands)
+    marks = {mark for sheet in sheets for mark in sheet["marks"]}
+    _Look(sheets[0]["event"], sheets[0]["session"]).check(together, marks, limit_s=limit_s)
 
 
 def failed(error: Exception) -> str:
@@ -235,6 +284,10 @@ def preload() -> None:
     """Load what every look takes of area-guard.py, for the processes forked from this one."""
     global _loaded
     _loaded = _guard()
+    # reading the areas once brings in what the scan takes, which each child would else build anew; where the
+    # areas cannot be read, the look that needs them says so
+    with contextlib.suppress(Exception):
+        _loaded.load_areas()
 
 
 def _expected_file(session: str, call: str | None) -> Path:
@@ -620,6 +673,34 @@ class _Look:
 
     def look(self, noted: dict, session_marks: set[str]) -> tuple[list[str], list[str]]:
         """Gather the changed files, judge them, tell."""
+        if (collected := self._collect(noted, session_marks)) is None:
+            area_marks.keep_unlooked(self.session, CARRIED, [])
+            return [], [], 0
+        judge, files, removed = collected
+        listed = not left_outside.empty()
+        for path in files:
+            # where it cannot be told who changed it, its digest alone keeps it from being anyone's own
+            if listed and path not in judge.ambiguous:
+                left_outside.changed_by(path, self.session)
+        findings, left = judge.findings(files, min(self.deadline, time.monotonic() + area_after.CHECK_LIMIT_S))
+        told = self._told(judge, findings, left)
+        if lines := [line for path, moment in removed if (line := self._removed_line(judge, path, moment))]:
+            told.append(_paragraph(REMOVED_HEAD, lines))
+        later = left | self.put_off
+        area_marks.keep_unlooked(self.session, CARRIED, [(path, self.found[path].changed_ns) for path in self.found
+                                                         if path in later])
+        return told, self._notes(judge), len(later) if time.monotonic() >= self.deadline else 0
+
+    def check(self, noted: dict, session_marks: set[str], *, limit_s: float) -> None:
+        """Gather and judge as `look` does, for what the checks leave in `reused` alone; the checks have `limit_s`."""
+        if (collected := self._collect(noted, session_marks)) is not None:
+            judge, files, _ = collected
+            judge.findings(files, time.monotonic() + limit_s)
+
+    def _collect(self, noted: dict,
+                 session_marks: set[str]) -> tuple[_Judge, list[Path], list[tuple[Path, float]]] | None:
+        """(the judge, the files to judge, the files gone) of the call `noted` tells of, or None where nothing was
+        changed or removed."""
         places = [(Path(place), deep, handed) for place, deep, handed in noted["places"]]
         self.since, self.until, self.began = noted["since"], noted["until"], noted["began"]
         self.was_there, self.absent = set(noted["there"]), set(noted["absent"])
@@ -634,25 +715,12 @@ class _Look:
         self._gather(places)
         removed = self._removed(noted)
         if not self.found and not self.cut_folders and not removed:
-            area_marks.keep_unlooked(self.session, CARRIED, [])
-            return [], [], 0
+            return None
         guard = _guard()
         areas = guard.load_areas()
         judge = _Judge(guard, areas, self._marks(guard, areas, set(noted["marks"]) | session_marks), self.session)
-        files = self._kept(judge)
-        listed = not left_outside.empty()
-        for path in files:
-            # where it cannot be told who changed it, its digest alone keeps it from being anyone's own
-            if listed and path not in judge.ambiguous:
-                left_outside.changed_by(path, self.session)
-        findings, left = judge.findings(files, min(self.deadline, time.monotonic() + area_after.CHECK_LIMIT_S))
-        told = self._told(judge, findings, left)
-        if lines := [line for path, moment in removed if (line := self._removed_line(judge, path, moment))]:
-            told.append(_paragraph(REMOVED_HEAD, lines))
-        later = left | self.put_off
-        area_marks.keep_unlooked(self.session, CARRIED, [(path, self.found[path].changed_ns) for path in self.found
-                                                         if path in later])
-        return told, self._notes(judge), len(later) if time.monotonic() >= self.deadline else 0
+        judge.ended = self.until
+        return judge, self._kept(judge), removed
 
     def _gone_at_return(self, ended: float) -> list[tuple[str, float]]:
         """(file, when its folder last changed) for each file that stood before the call in a folder whose removals are
@@ -1017,8 +1085,8 @@ class _Look:
         parts = []
         if large := [path for path in sorted(judge.too_large)
                      if _new_to_tell(self.session, path, {"too-large"}, keep=True)]:
-            parts.append("too large to look at in the time of one look, so not known to be clean, and not looked at "
-                         "again until it changes:" + "".join(f"\n  {path}" for path in large[:area_after.SHOWN_FILES]))
+            parts.append(_paragraph("too large to look at in the time of one look, so not known to be clean, and "
+                                    "not looked at again until it changes:", [str(path) for path in large]))
         for folder in dict.fromkeys(Path("/") if folder in self.all_over else folder for folder in self.cut_folders):
             key = area_marks.AreaMark(CARRIED, str(folder), "", [(folder, True)], ())
             if not area_marks.cut_off_told(self.session, key):
@@ -1213,6 +1281,8 @@ class _Judge:
 
     def __init__(self, guard: ModuleType, areas: list, marks: set[str], session: str) -> None:
         self.guard, self.areas, self.marks, self.session = guard, areas, marks, session
+        # when the call judged had ended: a check another look made takes its place only where it began later
+        self.ended = math.inf
         reach = guard.reach(areas)
         self.unreadable = [] if reach is None else [
             root for name, root in areas if name not in reach and name not in (guard.EXEMPT, guard.NO_AREA)]
@@ -1383,6 +1453,8 @@ class _Judge:
         import looked_files   # loaded where it is used: most calls find no changed file
         for (table, folder), files in groups.items():
             looked = looked_files.LookedFiles.of_words(table, folder)
+            if shared := self._shared():
+                looked.share(shared)
             unknown = []
             for path in files:
                 if (kept := looked.load(path)) is None:
@@ -1423,6 +1495,8 @@ class _Judge:
             return left
         import looked_files   # loaded where it is used: most calls find no changed file
         looked = looked_files.LookedFiles.of_key_values()
+        if shared := self._shared():
+            looked.share(shared)
         unknown = []
         for path in files:
             if (kept := looked.load(path)) is None:
@@ -1467,17 +1541,25 @@ class _Judge:
                 apart.setdefault((target, taken, boxes[at]), []).append(path)
         return [(*key, files) for key, files in apart.items()]
 
+    def _shared(self) -> SharedChecks | None:
+        """The answers held for the sheets of one session, where this look is one of them."""
+        return None if reused is None else SharedChecks(reused, added, self.ended)
+
     def _copies(self, groups: dict, found: dict, deadline: float) -> set[Path]:
         left: set[Path] = set()
         if not groups:
             return left
         outgoing = self.guard.outgoing_module()
         send = outgoing.send_scan_module(SEND_SCAN)
+        shared = self._shared()
         for target, taken, not_own, files in self._by_box(send, groups):
             members, held = [], []
+            compared = ("copies", target, taken, not_own)
             for path in files:
                 if "names" in found.get(path, {}):
                     continue        # already to be rewritten; what it is then is compared then
+                if shared and shared.take(compared, path)[0]:
+                    continue        # compared since this call ended, and nothing found
                 if time.monotonic() >= deadline:
                     left.add(path)
                     continue
@@ -1493,6 +1575,10 @@ class _Judge:
                 continue
             send.DOCUMENT_SCAN_SECONDS = max(1, round(remaining))
             status, why = send.judge_handed(target, taken, members, not_own)
+            # a run that hits says nothing of the files beside the hit ones, so only a clean one is held
+            if status == 0 and shared:
+                for path in held:
+                    shared.give(compared, path, None)
             # what was hit is told also where a later scan could not judge the rest (status 2)
             hit: set[Path] = set()
             for part in why.split("; ") if status else []:

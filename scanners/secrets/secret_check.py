@@ -19,6 +19,7 @@ import empty_assignments  # noqa: E402
 import gitleaks_run  # noqa: E402
 import integer_constants  # noqa: E402
 import secret_allow  # noqa: E402
+import stored_names  # noqa: E402
 
 CannotScan = gitleaks_run.CannotScan
 SHOWN = 5                      # findings a refusal names; it counts the rest
@@ -71,7 +72,9 @@ def findings(parts: list[Part]) -> list[Finding]:
 
 def _shown(data: bytes) -> bytes:
     """What of the data the scanner is shown: what only reads as a key is blanked, byte for byte."""
-    return integer_constants.blanked(dated_names.blanked(empty_assignments.blanked(emptied_members.blanked(data))))
+    for reads_as_no_key in (emptied_members, empty_assignments, dated_names, integer_constants, stored_names):
+        data = reads_as_no_key.blanked(data)
+    return data
 
 
 def why_parts(parts: list[Part]) -> tuple[int, str]:
