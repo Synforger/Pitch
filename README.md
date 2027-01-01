@@ -1154,6 +1154,9 @@ Not looked through, or not found:
 - The name of a stored file in JSON, under `key` or a name that says so (`image_key`): folders of small letters, then 8
   to 16 small hexadecimal digits (what 64 bits hold) and an ending at the most (`"key": "scene/<hash>"`). A secret of
   this shape under such a name passes too; a longer one, one under `api_key` and one outside JSON are told.
+- The name of the file itself, under the same fields of its JSON (`<id>.json` that holds `"key": "<id>"`): 8 to 32 small
+  hexadecimal digits, the same as the file's name before its ending. Looked at only where the file's path is known, not
+  for a text handed on by itself; any other value under the field is told.
 
 A key written into code that a command runs, or into a URL it reads, is stopped like any other.
 
