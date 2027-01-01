@@ -88,12 +88,13 @@ def key_of(name: str, options: dict[str, Any]) -> str:
 
 
 def kept(name: str, *, variants: tuple[dict[str, Any], ...] = ({},), encode: Callable[[Any], Any] = _same,
-         decode: Callable[[Any], Any] = _same, late: bool = False) -> Callable[[Callable[..., Any]], Callable[..., Any]]:
+         decode: Callable[[Any], Any] = _same, late: bool = False,
+         unless: Callable[[str], bool] | None = None) -> Callable[[Callable[..., Any]], Callable[..., Any]]:
     """A decorator for a reading of a code's text alone: for a text a call imports, the reading is taken from what was
     kept, else made and kept. `encode` turns what the reading gives into JSON, `decode` turns it back; a value `encode`
     cannot turn into JSON is not kept (the reading is made each time). `variants` are the options `fill` asks it with;
     a `late` reading, whose options only its caller knows, is made where it is first asked and saved as the process
-    ends (its `variants` are empty)."""
+    ends (its `variants` are empty). A reading of a code `unless` says went by the call being judged is not kept."""
 
     def decorate(function: Callable[..., Any]) -> Callable[..., Any]:
         @functools.wraps(function)
@@ -111,6 +112,8 @@ def kept(name: str, *, variants: tuple[dict[str, Any], ...] = ({},), encode: Cal
                 except (TypeError, ValueError, KeyError, IndexError):
                     pass
             result = function(code, **options)
+            if unless is not None and unless(code):
+                return result
             try:
                 entry.values[key] = json.loads(json.dumps(encode(result)))
                 entry.changed = True

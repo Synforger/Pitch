@@ -433,17 +433,6 @@ def _may_be_swapped(reads: frozenset[str]) -> bool:
 question_stands = _may_be_swapped
 
 
-class _ForThisCall(str):
-    """A reading that holds for the call being judged alone (a question's depends on its line): it is not kept for
-    another one (text_reads)."""
-
-
-def _kept_text(reading: str) -> str:
-    if isinstance(reading, _ForThisCall):
-        raise TypeError("read for one call")
-    return reading
-
-
 #: The modules a question is run through: code that hands one on as a value, or sets an attribute of one, may put
 #: another run in its place.
 RUN_MODULES = frozenset({"builtins", "importlib", "os", "subprocess", "sys"})
@@ -547,6 +536,16 @@ def _writes_reader(code: str) -> _Reader:
     return _reader(ast.unparse(ast.fix_missing_locations(tree)))
 
 
+def holds_for_this_call(code: str) -> bool:
+    """Whether a reading made of `code` went by the call being judged (a question to the hook, whether the standard
+    modules are the standard ones), so that another call may read it otherwise: such a reading is not kept."""
+    try:
+        readers = (_reader(code), _writes_reader(code))
+    except (SyntaxError, ValueError, RecursionError):
+        return False
+    return any(reader.asked_the_call or reader.asked_the_line for reader in readers)
+
+
 def asks_the_hook(code: str) -> bool:
     """Whether `code` asks the guard's hook a question held to its call, as its lists are written
     (_Reader.question_lists)."""
@@ -581,7 +580,7 @@ def environment_given(code: str, *, by_its_runs: bool = True) -> frozenset[str] 
 
 
 @functools.lru_cache(maxsize=None)
-@text_reads.kept("written_code", variants=({}, {"known_writes_only": True}), encode=_kept_text)
+@text_reads.kept("written_code", variants=({}, {"known_writes_only": True}), unless=holds_for_this_call)
 def written_code(code: str, *, known_writes_only: bool = False, operands: bool = True) -> str:
     """The source of every part of `code` that can name a file it writes, one part a line, or the
     whole code when it does not parse. Without `operands`, the words a call that runs a command this module
@@ -603,8 +602,7 @@ def written_code(code: str, *, known_writes_only: bool = False, operands: bool =
         reader = _writes_reader(code)
     except (SyntaxError, ValueError):
         return code
-    parts = reader.written(known_writes_only=known_writes_only, operands=operands)
-    return _ForThisCall(parts) if _reader(code).asked_the_call else parts
+    return reader.written(known_writes_only=known_writes_only, operands=operands)
 
 
 def taken_away_code(code: str) -> str:
@@ -618,7 +616,7 @@ def taken_away_code(code: str) -> str:
 
 
 @functools.lru_cache(maxsize=None)
-@text_reads.kept("taken_away_paths", encode=list, decode=tuple)
+@text_reads.kept("taken_away_paths", encode=list, decode=tuple, unless=holds_for_this_call)
 def taken_away_paths(code: str) -> tuple[str, ...]:
     """The paths `code` moves away or removes that it composes whole, no string of it naming them (`Path.home()`,
     `os.environ["HOME"]`, the words of a listed `rm` or `mv`), and the folders what is removed stays in (a caller that
@@ -631,7 +629,7 @@ def taken_away_paths(code: str) -> tuple[str, ...]:
 
 
 @functools.lru_cache(maxsize=None)
-@text_reads.kept("taken_away_in_folders", decode=lambda kept: (kept[0], tuple(kept[1])))
+@text_reads.kept("taken_away_in_folders", decode=lambda kept: (kept[0], tuple(kept[1])), unless=holds_for_this_call)
 def _taken_away_in_folders(code: str) -> tuple[str, tuple[str, ...]]:
     """taken_away_code read in the folders what is removed stays in, and those folders."""
     try:
@@ -643,7 +641,7 @@ def _taken_away_in_folders(code: str) -> tuple[str, tuple[str, ...]]:
 
 
 @functools.lru_cache(maxsize=None)
-@text_reads.kept("taken_away_by_names")
+@text_reads.kept("taken_away_by_names", unless=holds_for_this_call)
 def _taken_away_by_names(code: str) -> str:
     """taken_away_code read with every name on the way."""
     try:
@@ -654,7 +652,7 @@ def _taken_away_by_names(code: str) -> str:
 
 
 @functools.lru_cache(maxsize=None)
-@text_reads.kept("linked_code")
+@text_reads.kept("linked_code", unless=holds_for_this_call)
 def linked_code(code: str) -> str:
     """The source of every part of `code` that names what a call makes a link to (`os.symlink(src, dst)` and
     `os.link(src, dst)`: `src`; `Path(dst).symlink_to(target)` and `hardlink_to(target)`: `target`), one part a line, with
@@ -743,15 +741,6 @@ def put_lines(code: str, words: list[str] | None = None) -> list[str]:
         return _reader(with_arguments(code, words) if words else code).put_lines()
     except (SyntaxError, ValueError, RecursionError):
         return []
-
-
-def holds_for_this_call(code: str) -> bool:
-    """Whether a reading made of `code` went by the call being judged, so that another call may read it otherwise."""
-    try:
-        reader = _reader(code)
-    except (SyntaxError, ValueError, RecursionError):
-        return False
-    return reader.asked_the_call or reader.asked_the_line
 
 
 def read_nodes(code: str) -> list[tuple[ast.Call, ast.expr]]:

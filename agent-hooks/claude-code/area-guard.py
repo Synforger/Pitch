@@ -2453,25 +2453,15 @@ def composed_text(code: str, file: str | None) -> str:
     return "".join(f"\n{path!r}" for path, sole in opened_paths(composed) if sole)
 
 
-class _ForThisCall(list):
-    """Paths composed with an answer that goes by the call being judged: not kept for another one (text_reads)."""
-
-
-def _kept_paths(found: list) -> list:
-    if isinstance(found, _ForThisCall):
-        raise TypeError("read for one call")
-    return [list(each) for each in found]
-
-
-@text_reads.kept("composed_paths", variants=(), late=True, encode=_kept_paths,
+@text_reads.kept("composed_paths", variants=(), late=True, unless=code_writes.python.holds_for_this_call,
+                 encode=lambda found: [list(each) for each in found],
                  decode=lambda kept: [(path, sole) for path, sole in kept])
 def composed_of(code: str, *, file: str | None, writes: bool) -> list[tuple[str, bool]]:
     """code_git.python_paths of what `code`, the text of `file`, writes (`writes`) or reads: the text and the file's
     name alone tell them, so they are kept with a file a call imports."""
     import code_git   # only a call that runs Python
     picks = code_writes.python.written_nodes if writes else code_writes.python.read_nodes
-    found = code_git.python_paths(code, file, picks(code))
-    return _ForThisCall(found) if code_writes.python.holds_for_this_call(code) else found
+    return code_git.python_paths(code, file, picks(code))
 
 
 def opened_paths(composed: list[tuple[str, bool]]) -> Iterator[tuple[str, bool]]:

@@ -255,6 +255,7 @@ sender() {
     [ -n "${kept}" ]
     # whether shutil is the standard one is told by the folder the line runs in
     [[ "${kept}" != *composed_paths* ]] || { echo "looks.py: ${kept}"; return 1; }
+    [[ "${kept}" != *written_code* ]] || { echo "looks.py: ${kept}"; return 1; }
 }
 
 @test "python imports: a path a file composes is judged the same from what is kept, and anew once the file changes" {
