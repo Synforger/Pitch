@@ -768,6 +768,19 @@ module_code() {
     done
 }
 
+@test "area-guard: a copy into the package's folder split from a text or handed on by *args is held when python runs the package next" {
+    local body c
+    for body in 'subprocess.run("cp -R build/. scripts".split())' \
+        $'run = lambda *a: subprocess.run(list(a))\nrun("cp", "-R", "build/.", "scripts")'; do
+        module_code "${body}"
+        for c in "python3 w.py && python3 -m scripts.ci.ok" "python3 -m scripts.ci.lint && python3 -m scripts.ci.ok"; do
+            bash_in "${H}" "${c}"
+            denied || { echo "passed: ${c} with ${body}"; return 1; }
+            [[ "${output}" == *"write the file in one command and run it in the next"* ]] || { echo "${c}: ${output}"; return 1; }
+        done
+    done
+}
+
 @test "area-guard: a module that hands a list of names to the lint it runs by a function is not held for writing the folders it names" {
     mkdir -p "${H}/scripts/ci"
     : > "${H}/scripts/__init__.py"

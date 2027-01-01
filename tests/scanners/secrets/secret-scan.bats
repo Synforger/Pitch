@@ -338,6 +338,30 @@ stored() { printf '{"%s": "%s", "met": true}\n' "$1" "$2"; }
     for n in 1 2 3 4 5 6 7; do [[ "${output}" == *"${n}.json:1:"* ]] || { echo "not told: ${n}: ${output}"; return 1; }; done
 }
 
+@test "secret-scan: a record kept under its own id names no key" {
+    local id=3f9c1b7e5a2d48069be1c4f7d0a86352
+    stored key "${id}" > "${id}.json"
+    stored image_key "${id:0:12}" > "${id:0:12}.json"
+    run python3 "${SCAN}" "${id}.json" "${id:0:12}.json"
+    [ "$status" -eq 0 ] || { echo "told: ${output}"; return 1; }
+    [ -z "${output}" ]
+}
+
+@test "secret-scan: a value that is not the name of its file, or a key beside one that is, is told" {
+    local n id=3f9c1b7e5a2d48069be1c4f7d0a86352 other=b81d5e0f9c3a47268fd2a6e1c7043b95
+    stored key "${other}" > "${id}.json"
+    stored key "${id}" > 2.json
+    mkdir a b c
+    stored api_key "${id}" > "a/${id}.json"
+    stored key "${id}${other:0:8}" > "b/${id}.json"
+    printf '{"key": "%s", "token": "%s"}\n' "${id}" "${FAKE_KEY}" > "c/${id}.json"
+    run python3 "${SCAN}" "${id}.json" 2.json "a/${id}.json" "b/${id}.json" "c/${id}.json"
+    [ "$status" -eq 1 ]
+    for n in "${id}" 2 "a/${id}" "b/${id}" "c/${id}"; do
+        grep -q "^[^ ]*${n}.json:1:" <<< "${output}" || { echo "not told: ${n}: ${output}"; return 1; }
+    done
+}
+
 @test "secret-scan: a long chain of members that ends in no emptying is read once, however it is spaced" {
     # read again from each member, 200 KB would take over a minute
     run timeout 10 python3 - "${GUARD_ROOT}/scanners/secrets/_internal" <<'PY'

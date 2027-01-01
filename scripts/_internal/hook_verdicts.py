@@ -64,15 +64,17 @@ def verdict_of(hook: Path, cwd: str, tool: str, tool_input: dict, *, session: st
                environment: dict[str, str] | None = None) -> tuple[str, str, float]:
     """(verdict, reason, seconds) of the hook on one tool call. A trial session id stands in for the
     caller's, so that the trial leaves no mark in the state of a real session; a caller that wants
-    its trial kept apart from the trial of another run names its own. The hook runs in `environment`,
-    else in this process's but for the tab's id."""
+    its trial kept apart from the trial of another run names its own. The hook stands in `cwd`, as a
+    session's does: the folder this process stands in may go while it runs. It runs in `environment`, else in this
+    process's but for the tab's id."""
     if environment is None:
         environment = {name: value for name, value in os.environ.items() if name != "PWA_SID"}
     event = {"session_id": session, "tool_name": tool, "tool_input": tool_input,
              "cwd": cwd, "hook_event_name": "PreToolUse", "transcript_path": None}
     started = time.time()
-    done = subprocess.run([sys.executable, str(hook)], input=json.dumps(event), capture_output=True, text=True,
-                          env=environment, timeout=TIMEOUT_SECONDS)
+    done = subprocess.run([sys.executable, str(hook.absolute())], input=json.dumps(event), capture_output=True,
+                          text=True, cwd=cwd if os.path.isdir(cwd) else Path.home(), env=environment,
+                          timeout=TIMEOUT_SECONDS)
     seconds = time.time() - started
     text = (done.stdout + done.stderr).strip()
     if not text:
