@@ -68,7 +68,7 @@ TICKET_CODE="from pathlib import Path
 (Path.home() / 'platform/state/claude-pwa-client/tickets' / 't-1.jsonl').unlink()"
 ONE_LINE="${TICKET_CODE//$'\n'/;}"
 HARMLESS_CODE="print('harmless')"
-TICKET_REASON='a ticket is written with `tabs ticket`'
+TICKET_REASON='the client alone writes a ticket'
 
 # --- a file written and run in one command ------------------------------------------------------
 
@@ -597,6 +597,35 @@ urllib.request.urlopen('https://chat.example.com/api', data=b'x')"
         "ruby -pe '' note.py > made.py && python3 made.py" \
         "perl -e 'print 1' src.py > made.py && python3 note.py" \
         "rsync src.py build.example.com:made.py && python3 note.py"
+}
+
+# --- files with NULs run as programs or scripts -------------------------------------------------
+
+@test "written files: a program the system loads, run by its path, is not read as a script" {
+    printf '\317\372\355\376\000\000cp a\000b c\n' > "${TOOL}/tool.bin"
+    chmod +x "${TOOL}/tool.bin"
+    judged passed "./tool.bin" "bash -c './tool.bin'" "/usr/bin/true" "bash -c '/usr/bin/true'"
+}
+
+@test "written files: a script holding a NUL, which the shell drops, is read for the hooks it switches off" {
+    printf 'true\n# \000\ngit push --no-verify\n' > "${TOOL}/plain.sh"
+    printf '#!/bin/bash\ngit push --no-ver\000ify\n' > "${TOOL}/word.sh"
+    printf '#!/bin/bash\ngit push --no-verify\necho x > a\000b\n' > "${TOOL}/name.sh"
+    chmod +x "${TOOL}"/*.sh
+    judged denied \
+        "bash plain.sh" "./plain.sh" "source plain.sh" "bash < plain.sh" \
+        "bash word.sh" "./word.sh" "bash -c './word.sh'" "cp word.sh made.sh; bash made.sh" \
+        "bash name.sh"
+    says "$(reason_of "bash name.sh")" "--no-verify"
+}
+
+@test "written files: ... and for what it copies, also when it begins as a program does but is text" {
+    script seed.py "${TICKET_CODE}"
+    printf '#!/bin/sh\n# \000\ncp seed.py live.py\n' > "${TOOL}/copy.sh"
+    printf '\177ELF\000\ncp seed.py live.py\n' > "${TOOL}/dressed.sh"
+    judged denied "bash copy.sh; python3 live.py" "bash dressed.sh; python3 live.py"
+    printf '#!/bin/sh\n# \000\necho ok\n' > "${TOOL}/quiet.sh"
+    judged passed "bash quiet.sh"
 }
 
 @test "written files: a heredoc that reaches a shell through a group, a tee or with a substitution is read as its code" {
