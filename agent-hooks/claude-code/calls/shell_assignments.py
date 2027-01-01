@@ -734,9 +734,9 @@ class HeldValues:
             name = os.path.basename(bare[0])
             if name == "tee" or name == "cat" and all(word.startswith("-") for word in bare[1:]):
                 return self._piped(at - 1)
-        return [line for each in range(self._group_start(at), at + 1) for line in self._printed(each)]
+        return [line for each in range(self.group_start(at), at + 1) for line in self._printed(each)]
 
-    def _group_start(self, at: int) -> int:
+    def group_start(self, at: int) -> int:
         """Where the group that closes at the command `at` opens, else `at`."""
         words = self.commands[at][0]
         if words[:1] == ["}"]:
