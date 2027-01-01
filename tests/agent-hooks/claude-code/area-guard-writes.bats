@@ -1531,7 +1531,8 @@ each_judged() {
     printf 'echo 1\n' > "${CASE}/ok.sh"
     each_judged denied \
         "eval \"\$(cat fix.sh)\"" "bash -c \"\$(cat fix.sh)\"" "sh -c \"\$(< fix.sh)\"" "eval \"\`cat fix.sh\`\"" \
-        "bash -lc \"\$(cat -- ok.sh fix.sh)\"" "S='echo x > ${out}'; eval \"\$S\""
+        "bash -lc \"\$(cat -- ok.sh fix.sh)\"" "S='echo x > ${out}'; eval \"\$S\"" \
+        "echo 'echo x > ${out}' > made.sh; bash < <(head made.sh)" "bash < <(sed s/a/a/ fix.sh)"
     each_judged passed "eval \"\$(cat ok.sh)\"" "echo \"\$(cat fix.sh)\"" "eval \"\$(ssh-agent -s)\"" \
         "bash -n <(sed s/a/a/ fix.sh)" "bash -n < <(cat fix.sh)"
 }

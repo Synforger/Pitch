@@ -1619,10 +1619,6 @@ def rough_commands(line: str) -> list[Step]:
 ANSI_C_OPENING = "$'"
 
 
-#: A redirection piped_code writes for a word of the program inside a `<( … )`, which may be a file or may be not.
-MADE_FROM = "<(word"
-
-
 def piped_code(steps: list[Step]) -> list[Step]:
     """The steps, where an interpreter takes its code from standard input and the line spells what reaches it
     there (HeldValues.input_of), with those lines as its here-string: they are its code."""
@@ -1635,10 +1631,7 @@ def piped_code(steps: list[Step]) -> list[Step]:
             elif ("<", "<(") in redirects and not fed_code.parses_only(words):   # `bash < <(cat x.sh)` reads x.sh
                 made = list(itertools.dropwhile(lambda word: word.startswith("-"), program_words(words)[0][1:]))
                 if made and os.path.basename(made[0]) not in ECHOES:
-                    # what `cat` is given is read whether or not it is there yet; of another program's words,
-                    # those that are files (MADE_FROM)
-                    operator = "<" if os.path.basename(made[0]) == "cat" else MADE_FROM
-                    given = [(operator, word) for word in made[1:] if not word.startswith("-")]
+                    given = [("<", word) for word in made[1:] if not word.startswith("-")]
                     steps[at] = (words[:len(words) - len(made)],
                                  [*(each for each in redirects if each != ("<", "<(")), *given], None, ended_by)
         held.read(at)
@@ -3890,10 +3883,7 @@ def fed_files(steps: list[Step], at: int, here: str) -> list[str]:
             start = groups.group_start(start - 1)
         feeding = words_of([*steps[start:at], *([steps[at]] if substituted else [])])
         line_words = words_of(steps)
-    redirected = [target for operator, target in redirects
-                  if operator in ("<", "<>") and target != "<("
-                  or operator == MADE_FROM and os.path.isfile(os.path.join(here, target))]
-    return fed_code.fed_files(redirected,
+    return fed_code.fed_files([target for operator, target in redirects if operator in ("<", "<>") and target != "<("],
                               steps[at - 1][0] if at and steps[at - 1][3] in ("|", "|&") else None,
                               feeding, line_words or (), here)
 
