@@ -15,6 +15,10 @@ The reading that cuts there stays before it: code a program is handed inside suc
 area-guard.py's steps of a line are read as the shell reads them where a string is cut so (cuts_a_string), since
 the cut reading makes a `|` of a quoted pattern a pipe.
 
+An input substitution in the words of a program that only reads its files (`diff <(…) file`) makes that reading wrong:
+the shell makes a file's name of it, so what stands after it is one more argument and no command. A reader that takes
+what stands there for one to run quotes such a substitution first (with_read_files_held), on a plain line only.
+
 A heredoc body bash expands is text but for the substitutions in it, which substituted_commands gives."""
 
 from __future__ import annotations
@@ -25,6 +29,7 @@ from collections.abc import Callable
 
 from shell_commands import _backticks, _closing, _double
 from later import later_pattern
+from shell_lines import with_line_breaks
 
 #: What ends a word, or a part of one, for shlex: a substitution holding none of these stays whole as it is.
 SPLITS = re.compile(r"[\s;&|()<>]")
@@ -40,6 +45,29 @@ MAY_END_EARLY = re.compile(r"\bcase\b|(?:^|[\s;&|(])#|\$'|<<")
 #: An assignment of what `mktemp` makes, as the copy spells its value.
 MADE = later_pattern(r"""(?<![\w$])[A-Za-z_]\w*=(?:"\$\(\s*mktemp\b[^"]*\)"|'(?:\$\(|`)\s*mktemp\b[^']*'"""
                   r"""|\$\(\s*mktemp\b[^()]*\)|`\s*mktemp\b[^`]*`)""")
+
+
+#: The programs that run none of their words and none of their input, whatever they read or print, and write no file
+#: they are named (`sort -o f`, `uniq in out` do).
+_READERS = r"(?:cat|cmp|comm|cut|diff|echo|grep|head|join|paste|tail|tr|wc)"
+#: The start of a simple command of one of them.
+READS_ITS_FILES = re.compile(rf"\s*{_READERS}(?=\s)")
+#: The start of a command that can neither change what a name stands for nor run what it is handed: a reader, `cd`,
+#: `ls`, `pwd`, `true`, `tabs`, `sort` on a line where it writes no file (SORT_WRITES), or a git that only reads.
+PLAIN_COMMAND = re.compile(rf"\s*(?:{_READERS}|cd|ls|pwd|true|tabs|sort|git(?:\s+-C\s+[^\s-]\S*)*"
+                           r"\s+(?:diff|log|rev-parse|show|status))(?!\S)")
+SORT = re.compile(r"(?<![\w./-])sort(?![\w./-])")
+SORT_WRITES = re.compile(r"(?:^|\s)-(?:[A-Za-z]*o|-(?:o|co))")
+QUOTING = re.compile(r"""['"\\]""")
+#: A redirection that keeps nothing: to /dev/null, or to another descriptor.
+KEEPS_NOTHING = re.compile(r"(?:\d*|&)>\s*/dev/null(?![^\s;&|])|\d*>&[\d-](?![^\s;&|])")
+#: What runs, writes or sets where no command of the line shows it: a substitution in backticks or `>( )`, and any
+#: `$`, which may run a command, assign, or spell an option (`--out${unset}put`, `$'\x2do'`).
+WRITES_OR_SETS = re.compile(r"[$`]|>\(")
+#: Where a pipeline ends.
+PIPELINE_END = re.compile(r";|&&|\|\||(?<![<>|])&(?![<>&\d])")
+#: A pipe into a program that is no reader.
+PRINTS_ON = re.compile(rf"(?<!\|)\|(?!\|)(?!\s*{_READERS}(?![\w./-]))")
 
 
 def _held_already(made: re.Match) -> str:
@@ -95,6 +123,93 @@ def with_substitutions_held(line: str) -> str:
     if escaped != read and _closes(line):
         copies.append(escaped)
     return "".join([line, *(f" ; ( {MADE.sub(_held_already, copy)} )" for copy in copies)])
+
+
+def with_read_files_held(line: str, judged: str | None) -> str:
+    """`line` with each `<( … )` in the words of a program of READS_ITS_FILES quoted into its word, and what it runs
+    after the line, in a subshell. Only where `line`, and the line being judged that runs it (`judged`, None where
+    none is), are plain (_plain) and no pipe takes what that program prints to another program than a reader
+    (PRINTS_ON); as it is otherwise, and where its quotes and brackets cannot be followed.
+
+    The caller hands `judged` in: an import of `calls` here would have the guard read every module of `calls` in a
+    program that imports this one."""
+    try:
+        held = _read_files_held(line)
+        if held == line or judged is None:
+            return held
+        return held if _plain(with_line_breaks(judged)) else line
+    except ValueError:
+        return line
+
+
+def _scanned(line: str) -> tuple[list[tuple[int, int, int]], str]:
+    """(each `<( … )` in the words of a reader as (where its command starts, where it starts and ends), `line` with
+    what is quoted, escaped or substituted left as `_`). Raises ValueError where the quotes and brackets of `line`
+    cannot be followed."""
+    found: list[tuple[int, int, int]] = []
+    bare = ["_"] * len(line)
+    at = start = 0                    # `start`: where the simple command being read begins
+    while at < len(line):
+        if line[at] == "\\":
+            at += 2
+        elif line[at] == '"':
+            at = _double(line, at + 1, [])[2]
+        elif line[at] == "'" or line.startswith("$'", at):
+            at = _single_quoted(line, at)
+        elif line.startswith(("$(", "<(", ">("), at):
+            end = _closing(line, at + 2) + 1
+            if line[at] == "<" and READS_ITS_FILES.match(line, start, at) \
+                    and not MAY_END_EARLY.search(line[at + 2:end - 1]):
+                found.append((start, at, end))
+            elif line[at] == "<":
+                bare[at] = "<"        # in the words of no reader: no plain line holds it
+            at = end
+        elif line.startswith("${", at):
+            at = _closing(line, at + 2, opening="{", closing="}") + 1
+        elif line[at] == "`":
+            at = _backticks(line, at, [])[1]
+        else:
+            bare[at] = line[at]
+            if line[at] in ";&|":
+                start = at + 1
+            at += 1
+    return found, "".join(bare)
+
+
+def _plain(line: str) -> bool:
+    """Whether `line` is simple commands joined by `;`, `&&`, `||`, `|`, `&`, line breaks or the brackets of a
+    subshell (the hook reads what a `<( )` runs in one, ahead of the line), each a PLAIN_COMMAND, with no redirection
+    that keeps anything, and what each of its `<( )` runs is so too. Raises ValueError where its quotes and brackets
+    cannot be followed."""
+    found, shape = _scanned(line)
+    rest = KEEPS_NOTHING.sub(" ", shape)
+    spelled = QUOTING.sub("", line)
+    if WRITES_OR_SETS.search(line) or re.search(r"[<>{}]", rest) or "--output" in spelled:
+        return False
+    if SORT.search(spelled) and SORT_WRITES.search(spelled):
+        return False
+    return all(PLAIN_COMMAND.match(part) for part in re.split(r"[;&|()\n]", rest) if part.strip()) \
+        and all(_plain(line[begin + 2:end - 1]) for _, begin, end in found)
+
+
+def _read_files_held(line: str) -> str:
+    """with_read_files_held for `line` alone, raising ValueError where its quotes and brackets cannot be followed."""
+    if "<(" not in line:
+        return line
+    found, shape = _scanned(line)
+    if not found or not _plain(line):
+        return line
+    read = []
+    for command_start, begin, end in found:
+        stop = PIPELINE_END.search(shape, end)
+        if not PRINTS_ON.search(shape, command_start, stop.start() if stop else len(shape)):
+            read.append((begin, end))
+    out, done = [], 0
+    for begin, end in read:
+        out += [line[done:begin], shlex.quote(line[begin:end])]
+        done = end
+    run = (f" ; ( {_read_files_held(line[begin + 2:end - 1])} )" for begin, end in read)
+    return "".join([*out, line[done:], *run])
 
 
 def with_substitutions_quoted(line: str) -> str:

@@ -1970,6 +1970,15 @@ step earlier, before each tool call, from the same `areas.txt`:
   opens a string of its own: the guard reads the commands of such a line as the shell does (what a substitution
   runs first, each string one word), so the `|` of `F="$(grep -lE "a|b" *.py)"` is no pipe. The readers of what
   a line sends read it once more with the outer string kept one word, beside the reading that cuts at that `"`.
+  One line has no cutting reading: a `<( )` in the words of a program that runs none of them and writes no file it is
+  named (`cat`, `cmp`, `comm`, `cut`, `diff`, `echo`, `grep`, `head`, `join`, `paste`, `tail`, `tr`, `wc`) is one word
+  from the start, so `diff <(…) run.sh` reads `run.sh` and does not run it. Only on a plain line: simple commands
+  joined by `;`, `&&`, `||`, `|`, `&`, line breaks or a subshell's brackets, each one of those programs, `cd`, `ls`,
+  `pwd`, `true`, `tabs`, `sort` without an output option or a git that only reads (`diff`, `log`, `rev-parse`,
+  `show`, `status`), with no redirection but to `/dev/null` or another descriptor, no `$` or backtick anywhere and no
+  `--output` however quoted, what each `<( )` runs being such a line too, and what the program prints piped to those
+  readers alone. Both the line that is read and the line being judged are held to this, so a script the line runs is
+  read as before.
 - A word the shell may fill with nothing in front of a `git` leaves `git` the command: a variable
   that neither the line nor the environment sets, one set empty, or a substitution in backticks
   (``` `true` git commit --no-verify ```, `$EMPTY git push`). In front of any other command such a word
@@ -1983,8 +1992,8 @@ step earlier, before each tool call, from the same `areas.txt`:
   (`HOME="$HOME"`) moves nothing.
 - On every machine, a `git` commit or push and a sending `gh` call are judged where they run:
   the command is followed through `cd`, `pushd` / `popd`, a subshell and `git -C`, with a
-  variable set to a literal earlier in the command (`W=/a/b; cd $W`) or in the session's
-  environment (`$HOME`) written out. A folder still only known as the command runs
+  variable set to a literal earlier in the command (`W=/a/b; cd $W`), to one built at its head
+  from such a variable (`R=/a; W=$R/b; cd $W`) or in the session's environment (`$HOME`) written out. A folder still only known as the command runs
   (`cd $W` with `W` set elsewhere, `git -C "$(…)"`) is refused, with the reason asking for the
   folder written out: the guard cannot tell which repository's hooks and areas the send meets.
   So is a push whose remote or URL is still a variable or a substitution at that point
@@ -5064,7 +5073,7 @@ A shell handed a process substitution as its script (`bash <(cat run.sh) a`, `sh
 judged as the pipe that runs the same code (`cat run.sh | bash -s -- a`;
 `agent-hooks/claude-code/calls/substituted_scripts.py`), so
 `<(curl …)` is judged as `curl … | bash` is. A `<( )` handed to a program that is no shell (`diff <(cat a) <(cat b)`)
-is read as before. What the pipe does not read stays unread this way too: the output of anything but a plain `cat`
+is not read as a script. What the pipe does not read stays unread this way too: the output of anything but a plain `cat`
 of named files or a text the line spells, and `bash < <(…)`.
 
 ### Reading a command line from its syntax tree (side by side)

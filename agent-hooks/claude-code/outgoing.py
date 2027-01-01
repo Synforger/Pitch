@@ -135,7 +135,7 @@ from command_inputs import held_by  # noqa: E402
 from path_forms import resolved  # noqa: E402
 from shell_commands import NESTED, Command, Input, Word, expands, globs, program_of, simple_commands  # noqa: E402
 from shell_lines import with_line_breaks  # noqa: E402
-from substitution_words import with_substitutions_held  # noqa: E402
+from substitution_words import with_read_files_held, with_substitutions_held  # noqa: E402
 from later import later_part  # noqa: E402
 
 # Parts the judging of most calls uses nothing of: each is loaded at its first use (_common/later.py).
@@ -414,7 +414,10 @@ def shell_words(command: str) -> list[str]:
     and each redirection (`> f`, `2>&1`, `< f`) left out. `shlex.split` keeps `a;` as one word, so
     a break glued to a word was read as an argument of the command before it. Raises ValueError
     on an unclosed quote, as `shlex.split` does. A line break that ends a command is a `;`."""
-    lexer = shlex.shlex(with_substitutions_held(with_line_breaks(command)), posix=True, punctuation_chars=True)
+    judged = calls.current()
+    read = with_substitutions_held(with_read_files_held(with_line_breaks(command),
+                                                        None if judged is None else judged.command))
+    lexer = shlex.shlex(read, posix=True, punctuation_chars=True)
     lexer.whitespace_split = True
     lexer.commenters = ""      # with_line_breaks left the comments out: a `#` inside a word (`$#`) is no comment
     words: list[str] = []

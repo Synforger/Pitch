@@ -232,9 +232,10 @@ PLAIN_VALUE = re.compile(r"[\w@%+=,./:-]+")
 CHANGES_FOLDER = re.compile(r"\b(?:cd|pushd|popd)\b")
 # What closes a shell expansion that opens `$` and this character.
 CLOSERS = {"{": "}", "(": ")"}
-# `$HOME` or `$PWD` at the head of a value: the one variable a value may be built from.
-GIVEN_HEAD = re.compile(r"^\$(?:(HOME|PWD)(?!\w)|\{(HOME|PWD)\})")
-_HEAD = r"(?:\$(?:HOME|PWD)(?!\w)|\$\{(?:HOME|PWD)\})?"
+# A variable at the head of a value, the one place a value may be built from another: `$HOME`, `$PWD`, or a name the
+# line set before.
+VALUE_HEAD = re.compile(r"^\$(?:([A-Za-z_]\w*)|\{([A-Za-z_]\w*)\})")
+_HEAD = r"(?:\$[A-Za-z_]\w*|\$\{[A-Za-z_]\w*\})?"
 LITERAL_ASSIGNMENT = re.compile(
     r"(?:^|(?<=[;&|(\n]))[ \t]*(?:(?:export|local|readonly)[ \t]+)?([A-Za-z_]\w*)="
     rf"('[^'\n]*'|\"{_HEAD}[^\"$`\\\n]*\"|{_HEAD}[^\s;&|<>()$`\"'\\]*)(?=[ \t]*(?:[;&|)\n]|$))")
@@ -244,7 +245,8 @@ def known_values(command: str) -> dict[str, str]:
     """The variables whose value a command line leaves in no doubt: those it sets to a literal and
     nowhere else (each written once as `NAME=value` on a command of its own, or twice with the same
     value), and, where it does not set them itself, HOME and PWD (`.`, unless the line changes
-    folder). A value may begin with either of those two (`D=$HOME/x`), outside single quotes. A name
+    folder). A value may begin with either of those two (`D=$HOME/x`), or with a name the line set that
+    way before it (`W=$R/x`), outside single quotes. A name
     that is set another way too (`NAME+=`, `read NAME`, a loop, a substitution, ahead of one command)
     is left out, as the value it has at a word cannot be told."""
     return dict(_known_values(command))
@@ -255,17 +257,24 @@ def _known_values(command: str) -> tuple[tuple[str, str], ...]:
     """known_values, found once a call of the hook for each line: every file a script runs by a name with a
     variable asks it of the whole line. It reads nothing but the line and HOME, which a call does not change."""
     given = _given(command)
+    assigned = LITERAL_ASSIGNMENT.findall(command)
+    texts: dict[str, list[str]] = {}
+    for name, written in assigned:
+        texts.setdefault(name, []).append(written)
+    once = {name for name, written in texts.items()
+            if _set_at(command, name) == len(written) and not _rebound(command, name)}
+    head = dict(given)          # what a value's head stands for, as far as the line has been read
     found: dict[str, list[str]] = {}
-    for name, written in LITERAL_ASSIGNMENT.findall(command):
+    for name, written in assigned:
         value = written[1:-1] if written[:1] in "'\"" else written
         if not written.startswith("'"):
-            value = GIVEN_HEAD.sub(lambda m: given.get(m.group(1) or m.group(2), m.group(0)), value)
+            value = VALUE_HEAD.sub(lambda m: head.get(m.group(1) or m.group(2), m.group(0)), value)
         found.setdefault(name, []).append(value)
-    values = {}
-    for name, written in found.items():
-        if _set_at(command, name) == len(written) and not _rebound(command, name) \
-                and len(set(written)) == 1 and PLAIN_VALUE.fullmatch(written[0]):
-            values[name] = written[0]
+        if name in once and len(set(texts[name])) == 1 and PLAIN_VALUE.fullmatch(value) \
+                and set_before_use(name, command) and not _set_in_a_block(name, command):
+            head[name] = value
+    values = {name: written[0] for name, written in found.items()
+              if name in once and len(set(written)) == 1 and PLAIN_VALUE.fullmatch(written[0])}
     return tuple({**given, **values}.items())
 
 
@@ -400,6 +409,15 @@ def _values_spelled_out(line: str) -> str:
     return spelled + line[done:]
 
 
+def _set_in_a_block(name: str, line: str) -> bool:
+    """Whether `line` first sets `name` inside an `if`, a `case` or a loop, whose commands may not run."""
+    made = next((each for each in TYPED_ASSIGNMENT.finditer(line) if each[1] == name), None)
+    if made is None:
+        return False
+    before = QUOTED_STRETCH.sub("", line[:made.start()])
+    return len(BLOCK_OPENS.findall(before)) > len(BLOCK_CLOSES.findall(before))
+
+
 def _surely_set(name: str, line: str, spelled: str) -> bool:
     """Whether `line` itself sets `name` before it uses it, where the value set surely holds at that use.
     `spelled` is the line with its built values written out (_values_spelled_out)."""
@@ -409,8 +427,7 @@ def _surely_set(name: str, line: str, spelled: str) -> bool:
     if made is None or used is None:
         return False
     first_use = re.search(rf"\$\{{?{name}(?!\w)", line)
-    before = QUOTED_STRETCH.sub("", line[:made.start()])
-    if len(BLOCK_OPENS.findall(before)) > len(BLOCK_CLOSES.findall(before)):
+    if _set_in_a_block(name, line):
         return False
     chain = not re.search(r"[;|\n]", line[made.end():first_use.start()])
     return set_before_use(name, spelled, chained=chain)

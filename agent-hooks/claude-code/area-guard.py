@@ -207,7 +207,7 @@ import work_reads  # noqa: E402
 from shell_commands import _tokens as shell_tokens, begins_word, env_split, find_runs, option_runs, program_of, runner_option, with_inner_first, xargs_replace, WRITES as SHELL_WRITES  # noqa: E402
 import shell_lines  # noqa: E402
 from shell_lines import CONTINUES, with_line_breaks  # noqa: E402
-from substitution_words import cuts_a_string, substituted_commands, with_substitutions_held  # noqa: E402
+from substitution_words import cuts_a_string, substituted_commands, with_read_files_held, with_substitutions_held  # noqa: E402
 from calls import fed_code  # noqa: E402
 from calls.fed_code import ECHOES, SHELLS  # noqa: E402
 from later import later_part, later_pattern  # noqa: E402
@@ -1701,7 +1701,10 @@ Step = tuple[list[str], list[tuple[str, str]], str | None, str]
 def line_tokens(line: str) -> tuple[str, ...]:
     """The tokens of a command line, split once a call of the hook however many judgements read it.
     Raises ValueError on an unclosed quote."""
-    lexer = shlex.shlex(with_substitutions_held(with_line_breaks(line)), posix=True, punctuation_chars=True)
+    judged = calls.line.current()
+    read = with_substitutions_held(with_read_files_held(with_line_breaks(line),
+                                                        None if judged is None else judged.command))
+    lexer = shlex.shlex(read, posix=True, punctuation_chars=True)
     lexer.whitespace_split = True
     lexer.commenters = ""      # with_line_breaks left the comments out: a `#` inside a word (`$#`) is no comment
     return tuple(lexer)
