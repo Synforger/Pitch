@@ -16,7 +16,9 @@ line, in order, for:
   into the file that gets its output: each is read there as all of it (_taken_from). An interpreter that runs code
   of the line over each line of its files (`perl -pe`, `ruby -ne`) counts among them;
 - the text a program is fed on standard input: a heredoc, a here-string, or what `cat`, `echo` or
-  `printf` print into a pipe to it.
+  `printf` print into a pipe to it;
+- when asked (`shells`), all of the above in the code the line starts: a shell's code, and the command
+  lines Python code runs (`subprocess.run(["cp", a, b])`).
 
 Where a file is, is where the command stands when it writes: `cd`, `pushd`, `popd` and a `( ... )`
 subshell move it as the other readers' Standing does (area-guard.py, which cannot be imported from
@@ -59,7 +61,7 @@ from programs import registry
 from shell_commands import ASSIGNMENT, PIPES, RUNTIME, VARIABLE, WRITES, Word, _tokens, program_of
 from shell_lines import HEREDOC
 
-#: How many shells deep the code a line starts is read for what it writes.
+#: How many starts deep (a shell, Python code) the code a line starts is read for what it writes.
 SHELL_DEPTH = 3
 #: The head of the keys that stand for a name the line does not settle (spelled).
 SPELLED = "/$spelled"
@@ -124,7 +126,8 @@ def of(command: str, cwd: str, home: str | None = None, shells: int = 0) -> Writ
     quote leaves nothing read: the shell refuses to run such a line.
 
     With `shells`, the texts and copies the shell code the line starts writes are given too, that many
-    shells deep (_shell_code): a script that copies a file and runs the copy reads it as the line does.
+    starts deep (_shell_code): a script, or Python code, that copies a file and runs the copy reads it as the
+    line does.
 
     Read once a call of the hook for each line and folder: every command that is fed, and every file
     the line runs, asks again. The readers share the answer and change nothing of it."""
@@ -288,34 +291,44 @@ def _shell_code(words: list[Word], fed: list[str] | None, place: _Place, values:
     """The shell code one command starts, past what stands before its program (`timeout`, `env`, `nice`): the command
     line `eval` and its like hand on, what a shell is handed with `-c` or fed, and the script a shell, `source` or its
     own path runs, with the words it is handed written out (_with_words), as the disk holds it and as the line has
-    written it."""
+    written it. Of Python code handed, fed or run the same ways, the command lines it runs."""
     # here, not above: these ask calls.line, which asks this module
+    import code_writes
     from calls import arguments, program_runs
-    from calls.texts import script_text
+    from calls.texts import disk_text, script_text
     program, lines, nested = program_of(list(words))
     codes = list(lines)
     for command in ([program] if program else []) + nested:
         name = os.path.basename(command[0])
-        if language_of(name) == "shell" and (handed := code_options.code_words(name, command[1:])[:1]):
+        language = language_of(name)
+        if language in ("shell", "python") and (handed := code_options.code_words(name, command[1:])[:1]):
+            if language == "python":
+                codes += code_writes.python.commands_run(handed[0].text)
+                continue
             after = command[handed[0].at + 2:]          # the word `$0` takes, then `$1` on
             codes += _with_words(handed[0].text, None, after[1:], place, values, loops) if after[1:] else [handed[0].text]
             continue
         found = program_runs.run_of(list(command), place.here, None)
         if found is None and "/" in command[0] and command[0].endswith(".sh"):
             found = ("shell", command[0], command[1:])
-        if found is None or found[0] != "shell":
+        if found is None or found[0] not in ("shell", "python"):
             continue
-        _, script, handed = found
+        kind, script, handed = found
         if script == program_runs.STDIN:
-            codes += fed or []
+            codes += (fed or []) if kind == "shell" \
+                else [line for code in fed or [] for line in code_writes.python.commands_run(code)]
             continue
         if (path := _real(script, place.here, values)) is None:
             continue
         texts = list(out.texts.get(path, []))
-        if (held := script_text(Path(path))) is not None:
+        if (held := (script_text if kind == "shell" else disk_text)(Path(path))) is not None:
             texts.insert(0, held)
         for each in texts:
-            codes += _with_words(each, Path(path), handed, place, values, loops)
+            if kind == "shell":
+                codes += _with_words(each, Path(path), handed, place, values, loops)
+                continue
+            words_handed = tuple(str(word) if (filled := _filled(word, values)) is None else filled for word in handed)
+            codes += arguments.python_runs(Source("python3", each, words_handed, Path(path), False))
     return codes
 
 

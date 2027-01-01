@@ -6888,6 +6888,14 @@ def unread_python_refusal(command: str, cwd: str) -> str | None:
             why, _, remedy = found.unreadable[0].partition(": ")
             return f"python would run what cannot be read ({why})" + (f": {remedy}" if remedy else "")
         candidates.update(map(real, found.candidates))
+    # what Python code runs (`subprocess.run(["python3", "-m", "x"])`) looks for its files where a typed line does.
+    # A word the code does not hold reads as `_` (commands_run), and names no file: two of them are not one file.
+    for program, code, here in handed_code(command, cwd):
+        if calls.language_of(program) == "python":
+            for line in code_writes.python.commands_run(code):
+                for found in python_imports_of(line, here):
+                    candidates.update(real(each) for each in found.candidates
+                                      if all(part.partition(".")[0] != "_" for part in Path(each).parts))
     if not candidates:
         return None
     written, _, orders = named_with_folders(command, cwd)

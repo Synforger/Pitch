@@ -2496,9 +2496,12 @@ step earlier, before each tool call, from the same `areas.txt`:
   is read with all of each file that command may pass on, whatever the program: one named to it, `<`, a pipe, `( )` or
   `{ }`, into `>`, `tee`, `-o` or `of=`. So is one that a shell the command starts
   writes or puts there: a script it runs or sources, `bash -c`, a here-document
-  fed to a shell, three shells deep, past what stands before it (`timeout`, `env`, `nice`), in what `eval`
+  fed to a shell, three starts deep, past what stands before it (`timeout`, `env`, `nice`), in what `eval`
   hands on, and with the words it hands a script or a `-c` string written out, each value a `for` of the line gives
-  one of them, and the folder a script takes from its own path. A file written under one spelling is the file
+  one of them, and the folder a script takes from its own path. So is one written or put there by a command
+  Python code runs (`subprocess.run(["cp", a, b])`, then the run of `b`), in code handed with `-c`, fed, or
+  in a script the command runs; such a run of a module (`python -m`) is held to what the command writes as a
+  typed one is. A file written under one spelling is the file
   run under another, in whatever case or Unicode form (`Fix.py` and `fix.py`). The file is read as the disk holds it and,
   as a second reading, with what the command writes there added, since a write
   may fail and the old file then runs; nothing a command adds takes away what
