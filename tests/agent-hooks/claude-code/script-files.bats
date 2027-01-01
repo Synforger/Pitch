@@ -796,6 +796,19 @@ EOF"
     done
 }
 
+# A read of something the code did not open may answer with anything, a list to put the path into among it.
+@test "script files: a read of something the code did not open is no text, so a path put into it counts" {
+    local body rows='rows = take.source.read()'
+    for body in "${rows}; rows.append(path); take(rows)" "${rows}; rows['where'] = path; take(rows)" \
+                "${rows}; setattr(rows, 'where', path); take(rows)" \
+                "rows = take.source.readline(); rows.append(path); take(rows)" \
+                "rows = take.source.get_text(); rows[0] = path; take(rows)" \
+                "rows = take.source.read().strip(); rows.append(path); take(rows)"; do
+        reading_records "${body}"
+        denied || { echo "not refused: ${body}"; return 1; }
+    done
+}
+
 @test "script files: an item taken out of a set or a list the code made is no file removed" {
     local body made part='part = json.loads(path.read_text())'
     for made in 'want = set(sys.argv[1:])' "want = {'a'}" "want = ['a']" 'want = list(sys.argv[1:])' \
