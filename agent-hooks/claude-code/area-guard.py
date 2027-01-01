@@ -6780,8 +6780,8 @@ def send_places(command: str, cwd: str, depth: int = 0, given: tuple[tuple[str, 
         """Read one command of the line. With `letters_kept`, the second reading of one that starts a shell
         (starts_shell_with_letters): what that shell takes as its own is not written out."""
         nonlocal lost, in_found, moved
-        if not letters_kept:
-            argv = branches.step(argv)
+        if not letters_kept:    # an `if` is told from the words as the shell has them: the marks stay behind them
+            argv = argv[len(argv) - len(branches.step([unmarked(w) for w in argv])):]
         if not branches.live():
             return
         if not letters_kept and starts_shell_with_letters(argv):
