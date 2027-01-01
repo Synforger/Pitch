@@ -127,6 +127,7 @@ import replaced_files  # noqa: E402
 import text_reads  # noqa: E402
 import rsync_excluded  # noqa: E402
 import sent_programs  # noqa: E402
+import tailscale_words  # noqa: E402
 import told_inputs  # noqa: E402
 import written_loops  # noqa: E402
 from calls.function_calls import DEFINES as DEFINES_FUNCTION  # noqa: E402
@@ -2666,6 +2667,23 @@ def publish_sends(tool: str, words: list[str], folder: CommandFolder, send_scan:
     return [Send(f"host:{host}", "\n".join(texts), unreadable, unknown)] if files else []
 
 
+def taildrop_sends(sent: tailscale_words.TailscaleSend, stdin, folder: CommandFolder, send_scan: Path,
+                   values: dict[str, str], command: str) -> list[Send]:
+    """`tailscale file cp <file>... <machine>:`, read as scp copying those files there; `-` is the standard input,
+    and the name given with --name goes along."""
+    *sources, target = sent.args
+    files = [source for source in sources if source != "-"]
+    out = copy_sends("scp", [*files, target], folder, send_scan, values, command) if files else []
+    if "-" in sources or sent.name:
+        machine = destination_words.filled(target, values)
+        host = remote_host(machine)
+        place = UNREAD if machine_unknown(machine) or host is None else f"host:{host}"
+        text, unreadable, unknown = stdin_payload(stdin if "-" in sources else None, folder, send_scan)
+        out.append(Send(place, "\n".join(filter(None, (sent.name, text))), unreadable,
+                        unknown or (MACHINE_UNKNOWN if place == UNREAD else None)))
+    return out
+
+
 def other_sends(command: str, cwd: str | CommandFolder, send_scan: Path, *, typed: bool = False,
                 fed: Input | None = None) -> list[Send]:
     """The sends of network commands other than curl / wget. A command with no reader here is
@@ -2685,6 +2703,10 @@ def other_sends(command: str, cwd: str | CommandFolder, send_scan: Path, *, type
         tool = os.path.basename(words[0])
         args = words[1:]
         stdin = told_inputs.told(one, start, folder, typed=typed)
+        if tool in tailscale_words.NAMES and (sent := tailscale_words.tailscale_send(args)):
+            tool, args = sent.tool, sent.args
+            if tool == "file":
+                out += taildrop_sends(sent, stdin, folder, send_scan, values, command)
         if tool in ("scp", "rsync"):
             out += copy_sends(tool, args, folder, send_scan, values, command)
         elif tool in ("ssh", "nc", "ncat", "netcat"):
