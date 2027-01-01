@@ -232,7 +232,7 @@ key_scan_stand_in() {
 import os
 import sys
 
-files, report = sys.argv[1:], None
+files, report = [word for word in sys.argv[1:] if word != "--binaries-as-runs"], None
 if files[:1] == ["--report-fd"]:
     report, files = int(files[1]), files[2:]
 at = [[number for number, line in enumerate(open(name, errors="replace"), 1) if "FAKE" + "KEY" in line]
@@ -1217,6 +1217,23 @@ spelled_call() {
     [[ "${output}" == *"[removed] ${ACME}/repo/kept.txt"* ]]
 }
 
+@test "hand-after: ... also where a short option is glued to its path, and a value that is no folder adds none" {
+    export GUARD_HAND_NAMED_LIMIT_S=10
+    printf 'b\n' > "${BOLT}/n.md"
+    printf 'import sys\nfor p in sys.argv[1:]:\n    open(p[2:], "w").write("changed\\n")\n' > "${OUT}/w.py"
+    printf 'keep\n' > "${ACME}/f.txt"
+    SESSION=s1 spelled_call "${OUT}" "P=\$(echo -o${ACME}/f.txt); python3 w.py \"\$P\""
+    reported
+    told_of "${ACME}/f.txt" place
+    read_in "${BOLT}/n.md" s2
+    began
+    run hook_entry "${HOOK}" <<< "$(jq -n --arg x "printf x -o json -ofile.txt -o/dev/null -op/nowhere/at/all > o.txt" --arg c "${OUT}" \
+        '{session_id: "s2", tool_name: "Bash", tool_use_id: "toolu_1", tool_input: {command: $x}, cwd: $c,
+          hook_event_name: "PreToolUse"}')"
+    [ -z "${output}" ] || { echo "refused: ${output}"; false; }
+    jq -e -s '.[1].spelled == []' "${AREA_GUARD_STATE}/area-writes/expected/s2_toolu_1"
+}
+
 @test "hand-after: ... and a removal where the session may remove, or by one that read nothing, says nothing" {
     printf 'b\n' > "${BOLT}/n.md"
     printf 'keep\n' > "${OUT}/g.txt"
@@ -1339,20 +1356,21 @@ cut_off_then() {
     [ -z "$(find "${AREA_GUARD_STATE}" -path '*walk-rests/*')" ]
 }
 
-@test "hand-after: cut off: after 3,644 files at once, the word in the last file a walk reaches is told" {
+@test "hand-after: cut off: after many files at once, the word in the last file a walk reaches is told" {
     local call
     mkdir -p "${ORG}/team/gen/z"
     began
-    # the files of a folder are read before the folders below it, so the one below is reached last
-    python3 -c 'import sys; [open(f"{sys.argv[1]}/{at}.txt", "w").write(f"{at}\n") for at in range(3643)]' \
+    # four walks of a step each; the files of a folder are read before the folders below it, so the one below
+    # is reached last
+    python3 -c 'import sys; [open(f"{sys.argv[1]}/{at}.txt", "w").write(f"{at}\n") for at in range(911)]' \
         "${ORG}/team/gen"
     printf 'signed %s\n' "${SENTINEL}" > "${ORG}/team/gen/z/last.md"
     expects toolu_1 "[[\"${ORG}/team/gen\", true]]" "company"
-    GUARD_HAND_WALK_STEP=1000 GUARD_AREA_WALK_LIMIT_S=0 after
+    GUARD_HAND_WALK_STEP=250 GUARD_AREA_WALK_LIMIT_S=0 after
     [[ "${output}" != *"last.md"* ]] || { echo "${output}"; false; }
     for call in 2 3 4 5 6 7; do
         began
-        GUARD_HAND_WALK_STEP=1000 GUARD_AREA_WALK_LIMIT_S=0 after "toolu_${call}" Bash "${OUT}" true
+        GUARD_HAND_WALK_STEP=250 GUARD_AREA_WALK_LIMIT_S=0 after "toolu_${call}" Bash "${OUT}" true
         [[ "${output}" != *"last.md"* ]] || break
     done
     reported
@@ -1454,4 +1472,16 @@ cut_in_temporary() {
     after toolu_3 Bash "${OUT}" true
     reported
     told_of "${OUT}/late.txt" secret:1
+}
+
+@test "hand-after: secret: a key behind the bytes of a picture is found, though a binary is read by its runs alone" {
+    local key="gh""p_R4nd0mQx7Lm2Vb9Tz5Kp8Wd3Hs6Fj1Yc0Ae4"
+    began
+    python3 -c 'import random, sys
+open(sys.argv[1], "wb").write(b"\x89PNG\r\n\x1a\n\0\0" + random.Random(3).randbytes(200_000)
+                              + b"\ntoken = \"" + sys.argv[2].encode() + b"\"\n")' "${PUBLIC}/shot.png" "${key}"
+    after toolu_1 Bash "${PUBLIC}"
+    reported
+    told_of "${PUBLIC}/shot.png" secret
+    [[ "${output}" != *"${key:4}"* ]]
 }

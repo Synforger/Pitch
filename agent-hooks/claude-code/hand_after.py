@@ -186,6 +186,8 @@ GIT_LIMIT_S = 2.0
 # A word of a command line or of the code in it, and a quoted path from the root or the home folder, spaces and all.
 SPELLED_WORD = re.compile(r"""[^\s'"`;|&()<>=,{}\[\]]+""")
 SPELLED_QUOTED = re.compile(r""""((?:~|\$HOME|\$\{HOME\})?/[^"\n]*)"|'(~?/[^'\n]*)'""")
+#: A short option a path is glued to (`-o/dir`, `-op/dir`, `-oout/dir`): the path is what follows it.
+GLUED_OPTION = re.compile(r"^-(?:[A-Za-z]{1,2}(?=[~/.])|[A-Za-z])")
 #: Where the part of a word that the line does not spell begins: a variable, a pattern.
 UNSPELLED_PART = re.compile(r"[$*?\[]")
 
@@ -562,7 +564,7 @@ def _spelled_folders(cwd: str | None, command: str) -> Iterator[tuple[Path, bool
     words = [found[1] or found[2] for found in SPELLED_QUOTED.finditer(command)]
     words += [word for word in SPELLED_WORD.findall(command) if "/" in word]
     for word in dict.fromkeys(words):
-        word = os.path.expanduser(word.replace("${HOME}", "~").replace("$HOME", "~"))
+        word = os.path.expanduser(GLUED_OPTION.sub("", word.replace("${HOME}", "~").replace("$HOME", "~")))
         if unspelled := UNSPELLED_PART.search(word):
             word = os.path.dirname(word[:unspelled.start()] + "_")      # the folder spelled ahead of it
         if not word or not (os.path.isabs(word) or cwd):
@@ -1377,8 +1379,8 @@ class _Look:
 
     def _unchecked_notes(self, judge: _Judge) -> list[str]:
         """What a check could not run over, with the files by name, told the first and the second time of a
-        content; those of the first time are put in `once_more`."""
-        failed = set().union(*judge.unchecked.values())
+        content; those of the first time are put in `once_more`. One gone since its check is not told."""
+        failed = area_after.present(set().union(*judge.unchecked.values()))
         self.once_more = {path for path in failed if _new_to_tell(self.session, path, {"unchecked"}, keep=True)}
         again = {path for path in failed - self.once_more
                  if _new_to_tell(self.session, path, {"unchecked again"}, keep=True)}
@@ -1883,11 +1885,18 @@ class _Judge:
         self.unfinished.update(opening)
         # no batch of no file: with no file named, the scan reads its standard input
         for batch in filter(None, area_after.batches(sorted(unknown, key=opening.__contains__), set())):
+            # one removed since it changed has nothing to look through, and would fail the run over all beside it
+            there = area_after.present(set(batch))
+            self.unfinished.update(set(batch) - there)
+            if not (batch := [path for path in batch if path in there]):
+                continue
             remaining = deadline - time.monotonic()
             try:
                 if remaining <= 0:
                     raise subprocess.TimeoutExpired("secret-scan", 0)
-                _, said = area_after.run_reporting([sys.executable, str(SECRET_SCAN)], batch, remaining)
+                # the look has its time alone: of a binary its printable runs; every way out reads it whole
+                command = [sys.executable, str(SECRET_SCAN), "--binaries-as-runs"]
+                _, said = area_after.run_reporting(command, batch, remaining)
             except subprocess.TimeoutExpired:
                 left |= set(batch)
                 continue

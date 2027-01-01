@@ -436,6 +436,23 @@ shared_name() {
     each denied s1 "echo x > ${A}/plain/plain.txt" "for f in plain.txt; do echo x > ${A}/plain/\$f; done"
 }
 
+@test "hand writes: tell stops a write through a name that may still hold a folder of another boundary" {
+    mode tell
+    reads s1 "${A}/memo.md"
+    each denied s1 "d=${B}; [ -n \"\$z\" ] && d=${SCRATCH}; echo x > \$d/memo.md" \
+        "d=${B}; if false; then d=\$(mktemp -d); fi; rm \$d/memo.md"
+    each passed s1 "d=${B}; d=${SCRATCH}; echo x > \$d/memo.md"
+}
+
+@test "hand writes: ... and of many values a name may hold, the folder of another boundary is not let go" {
+    mode tell
+    reads s1 "${A}/memo.md"
+    local n many=""
+    for n in $(seq 1 20); do many+="[ -n \"\$z\" ] && d=w${n}; "; done
+    each passed s1 "d=${SCRATCH}; ${many}[ -n \"\$z\" ] && d=${SCRATCH}/y; echo x > \$d/memo.md"
+    each denied s1 "d=${SCRATCH}; ${many}[ -n \"\$z\" ] && d=${B}; [ -n \"\$z\" ] && d=${SCRATCH}/y; echo x > \$d/memo.md"
+}
+
 @test "hand writes: ... and lets code write its work folder, and a file the session itself left" {
     reads_all
     printf 'old\n' > "${DESK}/old.txt"
