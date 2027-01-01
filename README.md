@@ -2419,7 +2419,8 @@ step earlier, before each tool call, from the same `areas.txt`:
   with `cp`, `mv` or `install` from a source the line can name (a file on the
   disk, or one the command writes). So is one that a shell the command starts
   writes or puts there: a script it runs or sources, `bash -c`, a here-document
-  fed to a shell, three shells deep. A file written under one spelling is the file
+  fed to a shell, three shells deep, past what stands before it (`timeout`, `env`, `nice`), in what `eval`
+  hands on, and with the words it hands a script written out. A file written under one spelling is the file
   run under another, in whatever case or Unicode form (`Fix.py` and `fix.py`). The file is read as the disk holds it and,
   as a second reading, with what the command writes there added, since a write
   may fail and the old file then runs; nothing a command adds takes away what

@@ -46,10 +46,12 @@ from pathlib import Path
 from typing import NamedTuple
 
 import cdpath
+import code_options
 import relative_links
 from calls.languages import language_of
+from calls.source import Source
 from programs import registry
-from shell_commands import ASSIGNMENT, PIPES, RUNTIME, VARIABLE, WRITES, Word, _tokens
+from shell_commands import ASSIGNMENT, PIPES, RUNTIME, VARIABLE, WRITES, Word, _tokens, program_of
 from shell_lines import HEREDOC
 
 #: How many shells deep the code a line starts is read for what it writes, and the largest script read for it.
@@ -158,9 +160,12 @@ def _read(command: str, cwd: str, home: str | None, shells: int, *_told: object)
                 printed = _written_by(words, step, piped, place, values, out)
                 for code in _shell_code(words, _fed(step.stdin, piped), place, values, out) if shells else ():
                     inner = _read(code, place.here, home, shells - 1, *_told)
+                    # each text and source once: a script started many times writes the same each time, and
+                    # every later reader reads each one it is given
                     for held, more in ((out.texts, inner.texts), (out.copies, inner.copies)):
                         for path, each in more.items():
-                            held.setdefault(path, []).extend(each)
+                            there = held.setdefault(path, [])
+                            there.extend(dict.fromkeys(one for one in each if one not in there))
         elif closed is not None:            # `( … ) > file`, `{ …; } | sh`: the group's output goes on as one
             printed = None if step.redirects else closed
             _note_unplaced([target for _, target in step.redirects], place, values, out)
@@ -214,30 +219,39 @@ def _written_by(words: list[Word], step: _Step, piped: list[str] | None, place: 
 
 def _shell_code(words: list[Word], fed: list[str] | None, place: _Place, values: dict[str, str],
                 out: Writes) -> list[str]:
-    """The shell code one command starts: what a shell is handed with `-c` or fed, and the script that a shell,
-    `source` or the script's own `.sh` path runs, as the disk holds it and as the line has written it."""
-    program, args = os.path.basename(words[0]), words[1:]
-    shell = language_of(program) == "shell"
-    if shell or program in ("source", "."):
-        first = next((at for at, word in enumerate(args) if not word.startswith("-")), None)
-        if shell and any(CODE_OPTION.fullmatch(word) for word in args[:first]):
-            return [] if first is None else [str(args[first])]
-        if first is None:
-            return fed or []
-        name = args[first]
-    elif "/" in words[0] and words[0].endswith(".sh"):
-        name = words[0]
-    else:
-        return []
-    if (path := _real(name, place.here, values)) is None:
-        return []
-    written = out.texts.get(path, [])
-    try:
-        if os.path.getsize(path) <= SCRIPT_BYTES:
-            return [Path(path).read_text(errors="replace"), *written]
-    except OSError:
-        pass
-    return written
+    """The shell code one command starts, past what stands before its program (`timeout`, `env`, `nice`): the command
+    line `eval` and its like hand on, what a shell is handed with `-c` or fed, and the script a shell, `source` or its
+    own path runs, with the words it is handed written out, as the disk holds it and as the line has written it."""
+    # here, not above: these ask calls.line, which asks this module
+    from calls import arguments, program_runs
+    program, lines, nested = program_of(list(words))
+    codes = list(lines)
+    for command in ([program] if program else []) + nested:
+        name = os.path.basename(command[0])
+        if language_of(name) == "shell" and (handed := code_options.first_code(name, command[1:])):
+            codes += handed
+            continue
+        found = program_runs.run_of(list(command), place.here, None)
+        if found is None and "/" in command[0] and command[0].endswith(".sh"):
+            found = ("shell", command[0], command[1:])
+        if found is None or found[0] != "shell":
+            continue
+        _, script, handed = found
+        if script == program_runs.STDIN:
+            codes += fed or []
+            continue
+        if (path := _real(script, place.here, values)) is None:
+            continue
+        texts = list(out.texts.get(path, []))
+        try:
+            if os.path.getsize(path) <= SCRIPT_BYTES:
+                texts.insert(0, Path(path).read_text(errors="replace"))
+        except OSError:
+            pass
+        words_handed = tuple(str(word) if (filled := _filled(word, values)) is None else filled for word in handed)
+        for each in texts:
+            codes += arguments.shell_variants(Source("bash", each, words_handed, Path(path), False))[0]
+    return codes
 
 
 def _steps(tokens: list[tuple]):

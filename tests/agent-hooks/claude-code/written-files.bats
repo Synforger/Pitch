@@ -276,6 +276,20 @@ TICKET_REASON='a ticket is written with `tabs ticket`'
     judged passed "bash good.sh" "bash kept.sh" "bash inner.sh"
 }
 
+@test "written files: a copy is followed past the words in front of a shell, its options, eval and the words handed on" {
+    script src.py "${TICKET_CODE}"
+    script harmless.py "${HARMLESS_CODE}"
+    script fix.py "${HARMLESS_CODE}"
+    script bad.sh "cp src.py fix.py${NL}python3 fix.py"
+    script arg.sh 'cp "$1" fix.py'"${NL}"'python3 fix.py'
+    script mid.sh 'bash bad.sh "$1"'"${NL}"'bash bad.sh "$1"'
+    judged denied \
+        "timeout 60 bash bad.sh" "env A=1 bash bad.sh" "nice -n 19 bash bad.sh" "bash -o pipefail bad.sh" \
+        "bash -o pipefail -c 'cp src.py fix.py && python3 fix.py'" "eval 'cp src.py fix.py && python3 fix.py'" \
+        "bash arg.sh src.py" "bash mid.sh x"
+    judged passed "bash arg.sh harmless.py" "timeout 60 bash arg.sh harmless.py"
+}
+
 # --- code a shell is fed on standard input ---------------------------------------------------------
 
 @test "written files: a heredoc, a here-string or a text piped into a shell is read as the shell's code" {
