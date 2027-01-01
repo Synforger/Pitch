@@ -23,7 +23,6 @@ from typing import NamedTuple
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "_common"))
 import code_opens  # noqa: E402
-import local_names  # noqa: E402
 from syntax_trees import own_tree, parsed, walked_of  # noqa: E402
 from later import later_pattern  # noqa: E402
 
@@ -297,8 +296,10 @@ class _Reader:
             return []
         texts = [each.node.value.strip() for value in given for each in self._held(_Value(value, scope), set())
                  if isinstance(each.node, ast.Constant) and isinstance(each.node.value, str)]
-        return [text for text in texts
-                if MACHINE.fullmatch(text) and not local_names.reaches_here(_without_port(text))]
+        if not (named := [text for text in texts if MACHINE.fullmatch(text)]):
+            return []
+        import local_names      # only here: a call that names no machine does not pay for it
+        return [text for text in named if not local_names.reaches_here(_without_port(text))]
 
     def _held(self, value: _Value, seen: set[tuple[str, Function | None]]) -> list[_Value]:
         """What an expression may be: itself, or what the names it is spelled as are given."""
