@@ -7864,11 +7864,22 @@ def holds_a_sure_folder(written: str, command: str) -> bool:
     return bool(given) and all(SURE_FOLDER.match(command, at) for at in given)
 
 
+@functools.lru_cache(maxsize=None)
+def sets_unread(name: str, command: str) -> bool:
+    """Whether `command` may give `name` a value no reading tells: by a builtin that writes into it (`read W`), in a
+    line it hands on (`eval "W=/b"`), or where what is set cannot be followed (`source`, `read "$n"`). A builtin that
+    names other variables (`read line`) does not. A command that cannot be read through may."""
+    told = list(shell_assignments.steps(command))
+    return not told or any(
+        step.kind == "opaque" or step.kind == "set" and step.word.partition("=")[0] == name
+        and (step.handed or step.removes or step.word.endswith(f"={shell_assignments.UNREAD_VALUE}")) for step in told)
+
+
 def may_be_set_anew(name: str, command: str) -> bool:
     """Whether the value `command` gives `name` may not be the one it holds later: something behind the first may
     set it anew, or one of them stands in a block."""
     given = [found.start() for found in re.finditer(rf"(?<![\w$]){name}=", command)]
-    return bool(given) and (bool(SETS_ANEW.search(command, given[0])) or any(
+    return bool(given) and (bool(SETS_ANEW.search(command, given[0])) and sets_unread(name, command) or any(
         len(OPENS_BLOCK.findall(command[:at]))
         > len(CLOSES_BLOCK.findall(SPELLED_APART.sub("_", _without_comments(command[:at])))) for at in given))
 
