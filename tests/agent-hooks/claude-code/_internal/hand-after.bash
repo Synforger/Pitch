@@ -70,7 +70,7 @@ began() { sleep 0.3; CALL_STARTED="$(python3 -c 'import time; print(time.time())
 # after [call id] [tool] [cwd] [command] — the check after the call that `began`; BACKGROUND=1 for a command the
 # tool runs in the background.
 after() {
-    local event ms check stamp
+    local event ms ended check stamp
     # where each look starts is set as a look before this call would have left it: a hook slow to start on a
     # loaded machine would else take the call to have begun after what it wrote
     mkdir -p "${AREA_GUARD_STATE}"
@@ -78,16 +78,19 @@ after() {
         stamp="${AREA_GUARD_STATE}/${SESSION:-s1}.${check}"
         [ -e "${stamp}" ] || printf '%s\n' "${CALL_STARTED}" > "${stamp}"
     done
-    # EXTRA_MS: a call that is to hold what was written in it, however late the hook starts
-    ms="$(python3 -c 'import sys, time; print(int((time.time() - float(sys.argv[1])) * 1000) + int(sys.argv[2]))' \
-        "${CALL_STARTED}" "${EXTRA_MS:-100}")"
+    # The call ends here: its length is measured with its end, and the hook is told that end, so that a hook slow to
+    # start on a loaded machine does not take the call to have begun after what it wrote. EXTRA_MS: a call taken to
+    # have begun that much before `began`
+    read -r ms ended <<< "$(python3 -c 'import sys, time; now = time.time()
+print(int((now - float(sys.argv[1])) * 1000) + int(sys.argv[2]), now)' "${CALL_STARTED}" "${EXTRA_MS:-100}")"
     event="$(jq -n --arg id "${1:-toolu_1}" --arg t "${2:-Bash}" --arg c "${3:-${OUT}}" --arg x "${4:-make}" \
         --argjson d "${ms}" --arg s "${SESSION:-s1}" --argjson b "${BACKGROUND:-0}" \
         '{session_id: $s, tool_name: $t, tool_input: ({command: $x} + if $b == 1 then {run_in_background: true}
           else {} end), tool_response: {}, tool_use_id: $id, cwd: $c, hook_event_name: "PostToolUse",
           duration_ms: $d}')"
     keep_start "${SESSION:-s1}" "${1:-toolu_1}" "${CALL_STARTED}"
-    run python3 "${AFTER}" <<< "${event}"
+    run python3 -c 'import sys; sys.path.insert(0, sys.argv[1]); import handed; handed.ENDED = float(sys.argv[2])
+sys.exit(handed.main())' "${AFTER%/*}" "${ended}" <<< "${event}"
 }
 passed() {
     [ "${status}" -eq 0 ] && [ -z "${output}" ] && return 0

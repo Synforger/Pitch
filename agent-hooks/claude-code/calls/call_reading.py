@@ -6,15 +6,21 @@ from __future__ import annotations
 import dataclasses
 import functools
 import os
+import re
 from pathlib import Path
 
 import agent_tooling
 import guard_places
 from calls import arguments, line, program_runs, python_imports, readings, startup_files, texts
 from calls.call import Call
+from calls.function_calls import defined_names
 from calls.languages import language_of
 from calls.source import Source
 from shell_commands import Word
+
+
+#: The first line of a script that bash or a plain shell runs.
+SHELL_LINE = re.compile(r"#!\s*(?:\S*/env\s+(?:-S\s+)?)?(?:\S*/)?(bash|sh|dash)(?:\s|$)")
 
 
 def is_deployed(path: Path) -> bool:
@@ -53,8 +59,17 @@ class CallReading:
     @functools.cached_property
     def every_form(self) -> tuple[Source, ...]:
         """`sources` with every script as it stands as well, sure or not: what a judgement of what is sent reads, so
-        that nothing written out of its own place can let a send by."""
+        that nothing written out of its own place can let a send by. Where a send runs from is read in
+        `sent_forms`."""
         return (*(source for source, _ in self._forms), *(own[0] for _, own in self._forms if own is not None))
+
+    @functools.cached_property
+    def sent_forms(self) -> tuple[Source, ...]:
+        """`every_form`, with the script as it stands read with the folder it takes from its own path written out
+        where that is one value (arguments.with_own_folder_told): what send_places reads, so that a script sending
+        from its own folder is judged there."""
+        return (*(self._own_folder_told(source) for source, _ in self._forms),
+                *(own[0] for _, own in self._forms if own is not None))
 
     @functools.cached_property
     def _forms(self) -> tuple[tuple[Source, tuple[Source, bool] | None], ...]:
@@ -87,10 +102,11 @@ class CallReading:
     @functools.cached_property
     def imported(self) -> tuple[Source, ...]:
         """The files of `imports`, as code the call runs. A module an agent keeps among its tools, as that agent
-        committed it, is left out: it holds the paths of the guard's own programs it calls."""
+        committed it, is left out: it holds the paths of the guard's own programs it calls. One of the template's
+        tools is read."""
         return tuple(Source("python3", code, (), path, False, self._call.environment)
                      for path, code in self.imports.files
-                     if not agent_tooling.is_committed_script(path, code, guard_places.agents_folder()))
+                     if not agent_tooling.is_committed_by_agent(path, code, guard_places.agents_folder()))
 
     @functools.cached_property
     def startup(self) -> tuple[Source, ...]:
@@ -104,12 +120,14 @@ class CallReading:
     @functools.cached_property
     def startup_unread(self) -> bool:
         """Whether a shell the call starts may run code that is not read: a name for `BASH_ENV` or `ENV` that the
-        line does not spell out, or a file that is there and holds no text the guard reads (a binary, a file too large)."""
+        line does not spell out, or a file that is there and holds no text the guard reads (a binary, a file too large).
+        A script with a NUL is read for a shell that is handed it; one that runs unasked is not let by on that reading."""
         for name in startup_files.named_for(self._call):
             if name is None:
                 return True
             path = texts.resolved(name, self._call.cwd)
-            if path.is_file() and not read(Call(("source", name), self._call.cwd)).sources:
+            if path.is_file() and (texts.disk_text(path) is None
+                                   or not read(Call(("source", name), self._call.cwd)).sources):
                 return True
         return False
 
@@ -124,6 +142,34 @@ class CallReading:
         return found is not None and found[1] != program_runs.STDIN \
             and os.path.basename(self._call.words[0]) not in ("source", ".")
 
+    def _own_folder_told(self, source: Source) -> Source:
+        """The script with its own folder told, where `bash` or `sh` runs it by the file's name and reads no other
+        file ahead of it; as it is otherwise. Their `$0` is the file all through the script, which another shell's
+        need not be (zsh names a function there)."""
+        if language_of(source.program) != "shell" or source.file is None or not self._runs_by_name() \
+                or self.startup or self.startup_unread:
+            return source
+        judged = line.current()
+        _, name, _ = program_runs.run_of(list(self._call.words), self._call.cwd, judged)
+        runner = os.path.basename(self._call.words[0])
+        if runner not in ("bash", "sh", "dash"):
+            found = SHELL_LINE.match(source.text) if "/" in self._call.words[0] else None
+            if found is None:
+                return source
+            runner = found[1]
+        command = "" if judged is None else judged.command
+        if any(arguments.TAKES_OVER.search(text) or defined_names(text) & arguments.TAKES_FOLDER
+               for text in (source.text, command)):
+            return source
+        absolute = os.path.isabs(os.path.expanduser(name))
+        # a relative folder is looked for along CDPATH first, wherever that is set
+        spoken = (source.text, command, *(given for given, _ in self._call.environment))
+        if not absolute and ("CDPATH" in os.environ or any("CDPATH" in text for text in spoken)):
+            return source
+        text = arguments.with_own_folder_told(source.text, source.file, absolute=absolute, bash=runner == "bash",
+                                              stands=_stands)
+        return source if text == source.text else dataclasses.replace(source, text=text)
+
     def _source(self, reading: readings.Reading | None, *, written: bool) -> Source | None:
         if reading is None:
             return None
@@ -132,14 +178,22 @@ class CallReading:
                       self._call.environment)
 
 
+def _stands(folder: str) -> bool:
+    """Whether the folder is there to be gone to, and a `..` after a link leads nowhere else than the text says:
+    `cd` takes the text, git the disk."""
+    return os.path.isdir(folder) and os.path.realpath(os.path.normpath(folder)) == os.path.realpath(folder)
+
+
 def _placed(source: Source, *, named: bool) -> tuple[Source, bool] | None:
     """(a shell script with its own place and words written out, whether that reading says all the script as it
     stands does: arguments.with_own_place), where it reads otherwise; None where it does not. A script of an agent's
-    tools as that agent committed it, and one of the guard's own as its deployment placed it (is_deployed), are read
+    tools, or of the template's, as its repository committed it, and one of the guard's own as its deployment placed it (is_deployed), are read
     as they are alone."""
     if language_of(source.program) != "shell" or source.file is None:
         return None
     text, sure = arguments.with_own_place(source.text, source.file, source.arguments, named=named)
+    if (run_named := arguments.with_run_names(text, source.text)) != text:
+        text, sure = run_named, False       # read beside the script, never in its place
     if text == source.text \
             or agent_tooling.is_committed_script(source.file, source.text, guard_places.agents_folder()) \
             or (not source.written_by_command and is_deployed(source.file)):

@@ -62,9 +62,10 @@ import warnings
 from collections.abc import Callable, Iterator
 
 import text_reads
+from calls import run_values
 from code_writes import handed_values, table_calls
 from programs import registry
-from syntax_trees import own_tree, parsed, walked, walked_of
+from syntax_trees import own_tree, parsed, shape_number, walked, walked_of
 
 #: Standard modules whose import runs nothing but the module itself. Importing one names no function as
 #: known: a module is not pure as a whole, since a function that runs a command
@@ -180,6 +181,10 @@ DATA_LISTING_CALLS = frozenset({"os.listdir", "glob.glob", "glob.iglob", "range"
 ENTRY_GIVERS = frozenset({"infolist", "getinfo"})
 SAME_ENTRIES = frozenset({"sorted", "list", "tuple", "reversed"})
 ENTRY_FIELDS = frozenset({"filename", "file_size", "compress_size", "date_time"})
+#: What makes an XML tree, whose `write` is handed the file it writes.
+TREE_MAKERS = frozenset(f"{module}.{name}" for module in ("xml.etree.ElementTree", "lxml.etree")
+                        for name in ("ElementTree", "parse"))
+
 #: Methods that write no file: a string's, a mapping's or a sequence's, a path's that read, a match's,
 #: an open file's (what it writes was opened for writing, which the `open` already gives).
 PURE_METHODS = frozenset({
@@ -206,6 +211,13 @@ PURE_METHODS = frozenset({
 PATH_MOVES = frozenset({"move", "move_into"})
 PATH_TRANSFERS = PATH_MOVES | {"copy", "copy_into"}
 _PATH_TARGET_KEYWORDS = ("target", "target_dir")
+#: A folder spelled by dots alone (`.`, `..`, `../..`) or by a bare name with no `/` and no extension (`sub`): a
+#: reader takes neither for a file while nothing of that name is there.
+UNTAKEN_FOLDER = re.compile(r"(?:\.{1,2}/)*\.{1,2}/?|[^/.]+")
+#: The names that stand for such a folder, and the calls that give the folder the code runs in.
+DOT_NAMES = {"os.curdir": ".", "os.path.curdir": ".", "posixpath.curdir": ".",
+             "os.pardir": "..", "os.path.pardir": "..", "posixpath.pardir": ".."}
+FOLDER_CALLS = frozenset({"os.getcwd", "pathlib.Path.cwd"})
 #: The classes of pathlib that have those methods (a pure path has none), and their methods that give one.
 PATH_CLASSES = frozenset({"pathlib.Path", "pathlib.PosixPath", "Path", "PosixPath"})
 _PATH_CLASS_MAKERS = frozenset({"home", "cwd", "from_uri"})
@@ -272,6 +284,29 @@ def _opens() -> frozenset[str]:
     return registry.calls_with(["writes"], language="python", opens=True)
 
 
+def _reading_calls() -> frozenset[str]:
+    return registry.calls_with(["reads"], language="python", reads_file=True, prefix=None)
+
+
+def _reading_prefixes() -> tuple[str, ...]:
+    return tuple(registry.calls_with(["reads"], language="python", reads_file=True, prefix=True))
+
+
+def _reading_methods() -> frozenset[str]:
+    return registry.methods_with(["reads"], language="python", reads_file=True)
+
+
+def _only_writes(call: ast.Call, position: int) -> bool:
+    """Whether the mode of an open (at `position`, or `mode=`) reads nothing of what is there: `w` or `x`, or `a` with
+    no `+`."""
+    mode = next((k.value for k in call.keywords if k.arg == "mode"),
+                call.args[position] if len(call.args) > position else None)
+    if not (isinstance(mode, ast.Constant) and isinstance(mode.value, str)):
+        return False
+    opened = mode.value.partition(":")[0]       # tarfile's `r:xz` reads
+    return "w" in opened or "x" in opened or "a" in opened and "+" not in opened
+
+
 def _local_writes() -> frozenset[str]:
     return registry.calls_with(["writes", "removes", "moves"], language="python", local=True)
 
@@ -297,6 +332,8 @@ def _local_links() -> frozenset[str]:
     return registry.calls_with(["links"], language="python", local=True)
 
 
+#: The keywords by which a function that reads a file is handed its path.
+_READ_PATH_KEYWORDS = ("file", "path", "filename", "filepath_or_buffer", "path_or_buf", "io", "database", "src")
 #: The keywords of the calls that move or remove a path that name the path they take away.
 _SOURCE_KEYWORDS = ("src", "path", "old")
 #: The keywords of the calls that make a link that name what the link leads to.
@@ -320,12 +357,19 @@ FOLDER_MOVES = frozenset({"os.chdir", "contextlib.chdir"})
 #: program the guard does not know may write any path it is given, but for the program itself (the
 #: first word of a list) and the variables they set (`env=`), which name no file it writes.
 RUNS_COMMAND = re.compile(r"subprocess\.\w+|os\.(?:system|popen|exec\w*|spawn\w*|posix_spawnp?)")
-#: A command that asks the guard's hook what it only answers: `[<python>, <the hook>, "may-read", <paths>...]` (the
-#: README's "A tool asks before it reads where the guard cannot see it walk"). The hook is a file the command runs
-#: and the paths are what it is asked about, so neither is a place the command writes. Whether a word is the hook as
-#: the deployment placed it is the guard's to tell (area-guard.py hands it in as `is_the_guard_hook`): a word that is
-#: any other file counts as before, since a program the guard does not know may write any path it is given.
-ASKS_THE_HOOK = "may-read"
+#: A command that asks the guard's hook what it only answers: `[<python>, <the hook>, "may-read", <paths>...]`,
+#: `may-write` (the README's "A tool asks before it reads where the guard cannot see it walk") or `reach`. The hook is
+#: a file the command runs and the words after it are what it is asked about, so neither is a place the command writes.
+#: Whether a path is the hook as the deployment placed it (`is_the_guard_hook`), and whether the call leaves a run of
+#: it as the code spells it (`question_stands`), is the guard's to tell (area-guard.py hands both in): any other command
+#: counts as before, since a program the guard does not know may write any path it is given.
+ASKS_THE_HOOK = frozenset({"may-read", "may-write", "reach"})
+#: The words not held to what the call sets, so what the line or `env=` sets does not decide whether they are a
+#: question: `reach` is asked with a copy of the environment that names the folder it is asked for
+#: (`GUARD_WORK_FOLDER`), and `may-read` by the tools that walk folders, among them the checks run as a session starts
+#: and closes, on lines that cannot be followed to the end (`source "$(…)"`), and by their tests with a hook of their
+#: own. Holding `may-read` to it would stop those.
+ASKS_OF_ANY_ENVIRONMENT = frozenset({"reach", "may-read"})
 #: A Python interpreter's file name: `python`, `python3`, `python3.12`.
 PYTHON_PROGRAM = re.compile(r"python(?:\d+(?:\.\d+)*)?")
 #: The shells whose code the program table says an option hands them, and that option, alone or in a bundle (`-lc`).
@@ -346,17 +390,50 @@ SYSTEM_PYTHON = re.compile(r"/(?:usr/bin|usr/local/bin|opt/homebrew/bin)/python(
                            r"|/Library/Frameworks/Python\.framework/Versions/\d+(?:\.\d+)*/bin/python(?:\d+(?:\.\d+)*)?")
 
 
-def _not_the_guard_hook(source: str) -> bool:
-    """The check the guard replaces: no word is the hook, so a command that names it counts its words."""
+def _not_the_guard_hook(path: str) -> bool:
+    """The check the guard replaces: no path is the hook, so a command that names it counts its words."""
     return False
 
 
-#: Whether the source of a word (the code that makes it, as `_sources` gives it) names the guard's hook as the
-#: deployment placed it. area-guard.py sets it once, as it is loaded.
+#: Whether `path` is the guard's hook as the deployment placed it. area-guard.py sets it once, as it is loaded.
 is_the_guard_hook = _not_the_guard_hook
 
 
-#: The entry guard's file: a list that runs it is held to `may-read` (ASKS_THE_HOOK), not to being a file Python reads.
+def _may_be_swapped(reads: frozenset[str]) -> bool:
+    """The check the guard replaces: the call may put something else in the hook's place."""
+    return False
+
+
+#: Whether the call being judged leaves a run of the hook as its code spells it, `reads` being the variables of the
+#: environment the hook's path is read from. area-guard.py sets it once, as it is loaded.
+question_stands = _may_be_swapped
+
+
+class _ForThisCall(str):
+    """A reading that holds for the call being judged alone (a question's depends on its line): it is not kept for
+    another one (text_reads)."""
+
+
+def _kept_text(reading: str) -> str:
+    if isinstance(reading, _ForThisCall):
+        raise TypeError("read for one call")
+    return reading
+
+
+#: The modules a question is run through: code that hands one on as a value, or sets an attribute of one, may put
+#: another run in its place.
+RUN_MODULES = frozenset({"builtins", "importlib", "os", "subprocess", "sys"})
+#: The calls that give a module by its spelling, so that what is put in its place does not show in the tree.
+GIVES_A_MODULE = frozenset({"importlib.import_module", "importlib.reload"})
+REPLACED_MODULES = ("builtins.", "os.", "pathlib.", "posixpath.", "subprocess.", "sys.executable")
+
+
+def _words_only(name: str) -> bool:
+    """Whether a variable a question is asked with changes the words of a message and nothing that runs."""
+    return name == "LANG" or name.startswith("LC_")
+
+
+#: The entry guard's file: a list that runs it is held to ASKS_THE_HOOK, not to being a file Python reads.
 ENTRY_HOOK = "area-guard.py"
 
 
@@ -422,21 +499,48 @@ def _reader(code: str) -> _Reader:
 
 
 def _writes_reader(code: str) -> _Reader:
-    """The reader of what `code` writes. A command that asks the guard's hook with `may-read` names no file it
-    writes (see ASKS_THE_HOOK), so it is read as the command without the hook and the paths: its words are
-    dropped from the tree, and the code is read again as the tree is written out, so that no part of what the
-    result of the command is given to (`answer = subprocess.run(...)`) carries them back."""
+    """The reader of what `code` writes. A command that asks the guard's hook names no file it writes (see
+    ASKS_THE_HOOK), so it is read as the command without the hook, the words and the options of the run: they are
+    dropped from the call, and the code is read again as the tree is written out, so that no part of what the result of
+    the command is given to (`answer = subprocess.run(...)`) carries them back. What is dropped is still code that
+    runs, so each stands at the end as a statement of its own, and what it writes is read."""
     reader = _reader(code)
     if not reader.asking_lists():
         return reader
     tree = own_tree(code)       # a tree of its own: the words are dropped from it
-    for line in _Reader(code, tree).asking_lists():
+    dropped = []
+    asking = _Reader(code, tree)
+    for line in asking.asking_lists():
+        dropped += [line.elts[1], *line.elts[3:]]
         line.elts = [line.elts[0], line.elts[2]]
-    return _reader(ast.unparse(tree))
+    for call in asking.asking_calls:
+        dropped += [keyword.value for keyword in call.keywords]
+        call.keywords = []
+    tree.body += [ast.Expr(word.value if isinstance(word, ast.Starred) else word) for word in dropped]
+    return _reader(ast.unparse(ast.fix_missing_locations(tree)))
+
+
+def asks_the_hook(code: str) -> bool:
+    """Whether `code` asks the guard's hook a question held to its call, as its lists are written
+    (_Reader.question_lists)."""
+    try:
+        reader = _reader(code)
+        return any(not reader._asks_anywhere(line) for _, line in reader.question_lists()[0])
+    except (SyntaxError, ValueError, RecursionError):
+        return False
+
+
+def environment_given(code: str) -> frozenset[str] | None:
+    """The names of the environment `code` sets for what it runs, in its own (`os.environ[…] = …`) and by an `env=`;
+    None where that cannot be told, as for code that does not parse."""
+    try:
+        return _reader(code).environment_given()
+    except (SyntaxError, ValueError, RecursionError):
+        return None
 
 
 @functools.lru_cache(maxsize=None)
-@text_reads.kept("written_code", variants=({}, {"known_writes_only": True}))
+@text_reads.kept("written_code", variants=({}, {"known_writes_only": True}), encode=_kept_text)
 def written_code(code: str, *, known_writes_only: bool = False, operands: bool = True) -> str:
     """The source of every part of `code` that can name a file it writes, one part a line, or the
     whole code when it does not parse. Without `operands`, the words a call that runs a command this module
@@ -458,7 +562,8 @@ def written_code(code: str, *, known_writes_only: bool = False, operands: bool =
         reader = _writes_reader(code)
     except (SyntaxError, ValueError):
         return code
-    return reader.written(known_writes_only=known_writes_only, operands=operands)
+    parts = reader.written(known_writes_only=known_writes_only, operands=operands)
+    return _ForThisCall(parts) if _reader(code).asked_the_call else parts
 
 
 @functools.lru_cache(maxsize=None)
@@ -556,6 +661,22 @@ def _commands_run(code: str) -> tuple[str, ...]:
         return ()
 
 
+def read_nodes(code: str) -> list[tuple[ast.Call, ast.expr]]:
+    """(the call, what names the file) for each call of `code` that reads one, as nodes of syntax_trees.parsed(code)."""
+    try:
+        return _reader(code).read_nodes()
+    except (SyntaxError, ValueError, RecursionError):
+        return []
+
+
+def written_nodes(code: str) -> list[tuple[ast.Call, ast.AST]]:
+    """(the call, what it writes) for each call of `code` known to write, as nodes of syntax_trees.parsed(code)."""
+    try:
+        return _reader(code).written_nodes()
+    except (SyntaxError, ValueError, RecursionError):
+        return []
+
+
 def without_printed_text(code: str) -> str:
     """`code` with every string it only prints written as an empty one: what `print` (to a standard
     stream), a write to one or `sys.exit` is handed as a plain string or an f-string that calls
@@ -619,14 +740,19 @@ class _Reader:
         self._own_values: dict[tuple[int, str], list[ast.AST]] = {}          # (function, name) -> values given there
         self._functions: dict[str, ast.FunctionDef | ast.AsyncFunctionDef] = {}
         self._classes: dict[str, ast.ClassDef] = {}
+        self._class_gives: dict[str, list[ast.AST]] | None = None      # _given_by_a_class, once asked
         self._used_up_names: set[str] = set()    # loop names every read of which goes no further (_used_up)
         self._counts: dict[str, int] = {}        # name -> how many bindings it has (_binding_counts)
         self._splatted = False                   # some call is handed `*arguments` or `**options`
         self._bound = False                      # the parameters were bound to the arguments of the calls
+        self.asked_the_call = False              # a question in it was judged by the call (question_stands)
+        self.asking_calls: list[ast.Call] = []   # the calls that run a list of question_lists
         # whether a put-together value is one the code holds (_is_held), by node and by shape: asked only once the
         # names have their values (_read_bindings, below), which no later question changes
         self._held_nodes: dict[ast.AST, bool] = {}
-        self._held_shapes: dict[str, bool] = {}
+        self._held_shapes: dict[int, bool] = {}
+        self._shape_numbers: dict[ast.AST, int] = {}     # shape_number's, for the nodes of this tree
+        self._shapes: dict[tuple, int] = {}
         self._handed: dict[str, list[ast.FunctionDef | ast.AsyncFunctionDef]] = {}   # _handed_functions, once bound
         self._rebound: set[str] = set()          # names something other than one def or one import binds
         self._aliases: dict[str, ast.expr] = {}  # a name one plain assignment alone binds -> what it is given
@@ -639,7 +765,9 @@ class _Reader:
 
     def written(self, *, known_writes_only: bool = False, operands: bool = True) -> str:
         if not known_writes_only and self._hands_on_unknown() is not None:
-            return self._code
+            # a folder spelled by dots or a bare name is no name in the code itself: it is put beside it as one
+            return "\n".join([self._code, *(repr(folder.value) for call in self._calls
+                                            for folder in self._folder_destination(call))])
         if known_writes_only:
             names: list[str] = []
             for target in (t for node in self._calls
@@ -673,6 +801,34 @@ class _Reader:
         for target in (t for node in self._calls for t in self._linked(node)):
             self._sources(target, seen, parts, joined=True)
         return "\n".join(parts)
+
+    def read_nodes(self) -> list[tuple[ast.Call, ast.expr]]:
+        return [(call, path) for call in self._calls for path in self._read_from(call)]
+
+    def written_nodes(self) -> list[tuple[ast.Call, ast.AST]]:
+        return [(call, target) for call in self._calls if not self._runs_command(call)
+                for target in self._targets(call, known_writes_only=True)]
+
+    def _read_from(self, call: ast.Call) -> list[ast.expr]:
+        """What names the file `call` reads: what a function that opens, or one the program table says reads a file
+        (`reads_file`), is handed first or by a keyword that names a file; what such a method is called on. Nothing for
+        an open that only writes, nor for a call that runs a command (read as the line it runs)."""
+        if self._defined_call(call):
+            return []
+        name = self._dotted(call.func)
+        if name is None:
+            if not isinstance(call.func, ast.Attribute) or call.func.attr not in _reading_methods():
+                return []
+            if call.func.attr == "open" and _only_writes(call, self._member_mode_place(call.func.value)):
+                return []
+            return [call.func.value]
+        if name in self._functions or RUNS_COMMAND.fullmatch(name) or RUNS_COMMAND_TOO.fullmatch(name):
+            return []
+        opens = name in _opens()
+        if not (opens or name in _reading_calls() or name.startswith(_reading_prefixes())) \
+                or opens and _only_writes(call, 1):
+            return []
+        return [k.value for k in call.keywords if k.arg in _READ_PATH_KEYWORDS][:1] or call.args[:1]
 
     def _linked(self, call: ast.Call) -> list[ast.AST]:
         """What `call` makes a link to: the first argument of a function of the program table that links local files
@@ -776,7 +932,10 @@ class _Reader:
         being read (one of `active`, or one met before) holds as it stands: what it is given is read
         once, where it is first met, so a name that is given itself, or a long chain of names, ends.
         The parts are read with a stack of this function's own, so that how long an expression or a
-        chain of names runs does not reach the depth of the program's; each node is read once."""
+        chain of names runs does not reach the depth of the program's; each node is read once. Where `node` is held,
+        so is every sum and call read on the way (what they are made of was read too), and _is_held is told, so that
+        a sum of thousands of terms asked level by level is not read as many times over."""
+        put_together: list[ast.AST] = []    # the sums and calls read
         pending: list[ast.AST] = [node]
         read: set[int] = set()              # the nodes read
         names_read = set(active)            # the names whose values were taken up
@@ -785,6 +944,8 @@ class _Reader:
             if id(part) in read:
                 continue
             read.add(id(part))
+            if isinstance(part, (ast.BinOp, ast.Call)):
+                put_together.append(part)
             if isinstance(part, ast.Constant):
                 continue
             if isinstance(part, ast.Name):
@@ -817,6 +978,8 @@ class _Reader:
                 pending.extend(child.value if isinstance(child, ast.keyword) else child
                                for child in ast.iter_child_nodes(part)
                                if isinstance(child, (ast.expr, ast.keyword, ast.comprehension)))
+        if not active:
+            self._held_nodes.update(dict.fromkeys(put_together, True))
         return True
 
     def reaches_out(self) -> str | None:
@@ -1462,13 +1625,43 @@ class _Reader:
     def _targets(self, call: ast.Call, *, known_writes_only: bool = False, operands: bool = True) -> list[ast.AST]:
         """What `call` writes (see the module's docstring): what it writes itself, and what a function handed
         to it may write when the call runs it."""
-        return [*self._own_targets(call, known_writes_only=known_writes_only, operands=operands), *self._run_on(call)]
+        return [*self._own_targets(call, known_writes_only=known_writes_only, operands=operands), *self._run_on(call),
+                *self._folder_destination(call)]
+
+    def _folder_destination(self, call: ast.Call) -> list[ast.AST]:
+        """Where a copy or a move puts into, spelled so that no reader takes it for a file (UNTAKEN_FOLDER:
+        `shutil.copytree("lib", ".")`, `Path(a).rename("..")`, `shutil.copytree("lib", "sub")`), written so that it
+        is read as the folder itself (table_calls.FOLDER_ITSELF)."""
+        name = self._dotted(call.func)
+        if name in _local_writes():         # a function is handed where it goes second
+            goes = table_calls.argument(call, 1, "dst")
+        elif isinstance(call.func, ast.Attribute) and (
+                name is None and call.func.attr in _receiver_moves() and len(call.args) == 1
+                or self._transfers_path(call.func)):
+            goes = next((k.value for k in call.keywords if k.arg in _PATH_TARGET_KEYWORDS),
+                        call.args[0] if call.args else None)
+        else:
+            return []
+        if goes is None:
+            return []
+        value = self._value(goes)
+        if isinstance(value, ast.Call) and self._dotted(value.func) in FOLDER_CALLS:
+            folder = "."
+        else:
+            folder = DOT_NAMES.get(self._dotted(value) or "") or self._spelled_folder(goes)
+        if folder is None or not UNTAKEN_FOLDER.fullmatch(folder):
+            return []
+        return [ast.Constant(value=table_calls.FOLDER_ITSELF.format(folder.rstrip("/")))]
 
     def _own_targets(self, call: ast.Call, *, known_writes_only: bool, operands: bool = True) -> list[ast.AST]:
         """What `call` writes itself; with `known_writes_only`, nothing for a call this module does not know
         as one that writes."""
         args = [*call.args, *(k.value for k in call.keywords)]
         name = self._dotted(call.func)
+        # A socket's address is opened, not written: that one argument is left out, every other one stays.
+        called = f".{call.func.attr}" if name is None and isinstance(call.func, ast.Attribute) else name
+        if called is not None and self._is_address(address := table_calls.address_of(called, call)):
+            args = [each for each in args if each is not address]
         if name is None and isinstance(call.func, ast.Attribute):
             method, receiver = call.func.attr, call.func.value
             # A logger writes where its handlers were set up to, not where it is handed a word.
@@ -1484,6 +1677,8 @@ class _Reader:
                 return [*([receiver] if method in PATH_MOVES and goes else []), *goes]
             if method == "open":
                 return [receiver] if table_calls.mode_writes(call, self._member_mode_place(receiver)) else []
+            if method == "write" and self._is_tree(receiver):
+                return [*call.args[:1], *(k.value for k in call.keywords if k.arg == "file_or_filename")]
             if method in PURE_METHODS or method in GROWS or method.startswith("is_") or known_writes_only \
                     or table_calls.only_reads(f".{method}", call):
                 return []
@@ -1498,10 +1693,10 @@ class _Reader:
             return []
         if name is not None and (RUNS_COMMAND.fullmatch(name) or RUNS_COMMAND_TOO.fullmatch(name)):
             first = call.args[0] if call.args else None
-            words = first.elts[1:] if isinstance(first, (ast.List, ast.Tuple)) and first.elts \
-                else [first] if first is not None else []
-            if self._runs_a_python_file(first):
-                words = words[1:]
+            words = []
+            for line in self._handed_lists(call) or ([first] if first is not None else []):
+                each = line.elts[1:] if isinstance(line, (ast.List, ast.Tuple)) and line.elts else [line]
+                words += each[1:] if self._runs_a_python_file(line) else each
             if (not operands and not self._names_a_writer) \
                     or self._runs_reading_list(call, known_writes_only=known_writes_only):
                 return []
@@ -1514,6 +1709,29 @@ class _Reader:
         if known_writes_only or name is None:
             return args
         return [*args, *table_calls.unpacked_into(name, call, self._spelled_folder)]
+
+    def _handed_lists(self, run: ast.Call) -> list[ast.expr] | None:
+        """The lists a function of the code is handed, where `run` is all that it does with them: `run` runs the one
+        parameter of a function of one parameter, which nothing else reads, with no output sent to a file, and every
+        use of the function is a call handing it a list written there. None otherwise."""
+        if len(run.args) != 1 or not isinstance(run.args[0], ast.Name) or self._dotted(run.func) not in LIST_RUNNERS \
+                or any(keyword.arg not in PLAIN_RUN_KEYWORDS
+                       or keyword.arg in ("stdout", "stderr") and self._dotted(keyword.value) not in UNFILED
+                       for keyword in run.keywords):
+            return None
+        name = run.args[0].id
+        function = next((each for each in self._functions.values()
+                         if [arg.arg for arg in ast.walk(each.args) if isinstance(arg, ast.arg)] == [name]
+                         and not (each.args.vararg or each.args.kwarg or each.args.defaults or each.decorator_list)
+                         and any(node is run for node in ast.walk(each))), None)
+        if function is None or not self._used_once(name) or self._counts.get(function.name) != 1:
+            return None
+        calls = [each for each in self._calls if isinstance(each.func, ast.Name) and each.func.id == function.name]
+        named = sum(isinstance(node, ast.Name) and node.id == function.name for node in self._nodes)
+        if not calls or named != len(calls) \
+                or any(len(each.args) != 1 or each.keywords or not _spelled_list(each.args[0]) for each in calls):
+            return None
+        return [each.args[0] for each in calls]
 
     def _runs_a_python_file(self, command: ast.expr) -> bool:
         """Whether `command`, the list a call runs, starts Python on a file, which it reads and does not write: the
@@ -1533,9 +1751,10 @@ class _Reader:
         self._sources(script, set(), parts)
         return not any(ENTRY_HOOK in part.casefold() for part in parts)
 
-    def _spelled_folder(self, node: ast.expr) -> str | None:
+    def _spelled_folder(self, node: ast.expr, *, whole: bool = False) -> str | None:
         """The one string `node` stands for as a path: written there, given to a name once, made a path or a string of,
-        or put together as `_joined` settles it. None where the code does not spell it."""
+        or put together as `_joined` settles it (with `whole`, also where no name takes part). None where the code
+        does not spell it."""
         followed: set[str] = set()
         while True:
             if isinstance(node, ast.Name) and node.id not in followed and node.id in self._given_once:
@@ -1547,7 +1766,7 @@ class _Reader:
             elif isinstance(node, ast.Constant):
                 return node.value if isinstance(node.value, str) else None
             else:
-                return self._joined(node)
+                return self._joined(node, whole=whole)
 
     @functools.cached_property
     def _handed_values(self) -> handed_values.HandedValues:
@@ -1701,30 +1920,45 @@ class _Reader:
         return True
 
     @functools.cached_property
-    def _changes_environment(self) -> bool:
-        """Whether the code may change the variables the commands it runs inherit: it calls or hands on `os.putenv`
-        or `os.unsetenv`, or names `os.environ` in any way but one that only reads it (a write, a `del`, another
-        name for it, handing it to a function), or takes every name of `os` (`from os import *`)."""
+    def _environment_put(self) -> frozenset[str] | None:
+        """The names the code writes into the variables the commands it runs inherit (`os.environ["X"] = …`, `del`);
+        None where it may change them any other way: it calls or hands on `os.putenv` or `os.unsetenv`, names
+        `os.environ` in any way but one that only reads it or writes a name it spells (another name for it, handing it
+        to a function), or takes every name of `os` (`from os import *`)."""
         if any(isinstance(node, ast.ImportFrom) and node.module in ("os", "posix")
                and any(alias.name == "*" for alias in node.names) for node in self._nodes):
-            return True
+            return None
         read: set[int] = set()              # the nodes standing where they are only read
+        put: set[str] = set()
         for node in self._nodes:
             if isinstance(node, ast.Attribute) and node.attr in ENVIRON_READS:
                 read.add(id(node.value))
             elif isinstance(node, ast.Subscript) and isinstance(node.ctx, ast.Load):
                 read.add(id(node.value))
+            elif isinstance(node, ast.Subscript) and self._dotted(node.value) == "os.environ" \
+                    and (name := self._held_word(node.slice)) != "_":
+                read.add(id(node.value))
+                put.add(name)
             elif isinstance(node, ast.Compare) and all(isinstance(op, (ast.In, ast.NotIn)) for op in node.ops):
                 read.update(map(id, node.comparators))
             elif isinstance(node, ast.Call) and self._dotted(node.func) == "dict":
                 read.update(map(id, node.args))
+            elif isinstance(node, ast.Call) and RUNS_COMMAND.fullmatch(self._dotted(node.func) or ""):
+                read.update(id(keyword.value) for keyword in node.keywords if keyword.arg == "env")      # a child's
             elif isinstance(node, ast.Dict):
                 read.update(id(value) for key, value in zip(node.keys, node.values) if key is None)
             elif isinstance(node, (ast.For, ast.comprehension)):
                 read.add(id(node.iter))
-        return any(named in ENVIRON_SETTERS or named in ENVIRONS and id(node) not in read
-                   for node in self._nodes if isinstance(node, (ast.Name, ast.Attribute))
-                   for named in [self._dotted(node)])
+        if any(named in ENVIRON_SETTERS or named in ENVIRONS and id(node) not in read
+               for node in self._nodes if isinstance(node, (ast.Name, ast.Attribute))
+               for named in [self._dotted(node)]):
+            return None
+        return frozenset(put)
+
+    @property
+    def _changes_environment(self) -> bool:
+        """Whether the code may change the variables the commands it runs inherit (_environment_put)."""
+        return self._environment_put != frozenset()
 
     def _run_on(self, call: ast.Call) -> list[ast.AST]:
         """What a writing function handed to `call` may be run on: the other arguments and a method's receiver.
@@ -1858,6 +2092,11 @@ class _Reader:
             node = given[0] if len(given) == 1 else node
         return node if isinstance(node, ast.Lambda) else None
 
+    def _is_tree(self, node: ast.AST) -> bool:
+        """Whether `node` is an XML tree (`ET.ElementTree(root)`, `ET.parse(path)`), or a name one of whose values is."""
+        values = self._values.get(node.id, []) if isinstance(node, ast.Name) else [node]
+        return any(isinstance(value, ast.Call) and self._dotted(value.func) in TREE_MAKERS for value in values)
+
     def _only_reads(self, call: ast.Call) -> bool:
         """Whether `call` is known to write no file and run nothing it is handed: a pure function, a pure
         method (`replace` only as a string's or a date's) or an `open` that reads."""
@@ -1870,6 +2109,8 @@ class _Reader:
                 return not table_calls.mode_writes(call, self._member_mode_place(call.func.value))
             if method == "replace" and not self._replaces_by_arguments(call):
                 return False
+            if method == "write" and self._is_tree(call.func.value):
+                return False
             if (call.args or call.keywords) and self._transfers_path(call.func):
                 return False
             return method in PURE_METHODS or method in GROWS or method.startswith("is_")
@@ -1878,20 +2119,110 @@ class _Reader:
         return name not in self._functions and _pure(name)
 
     def asking_lists(self) -> list[ast.List | ast.Tuple]:
-        """The lists of words that call the guard's hook with `may-read` (ASKS_THE_HOOK): one handed to a call that
-        runs a command, or one such a call is handed by name when nothing else uses the name (a list the code also
-        reads elsewhere, `open(command[1], "w")`, keeps its words)."""
-        found: list[ast.List | ast.Tuple] = []
+        """The lists of words that only ask the guard's hook (ASKS_THE_HOOK): one handed alone to a call that runs
+        what a list spells (LIST_RUNNERS), or given by name to it and used nowhere else. None of them where the code
+        can put another program or hook in the run's way; nor, for a word held to the call (all but
+        ASKS_OF_ANY_ENVIRONMENT), where it or the call being judged may put another variable there (question_stands)."""
+        found, reads = self.question_lists()
+        if not found or "str" in self._counts or self._environment_put is None or self._replaces_the_run():
+            return []
+        held = [line for _, line in found if not self._asks_anywhere(line)]
+        if held:
+            self.asked_the_call = True
+            if self.environment_given() is None or not all(map(_words_only, self._environment_put)) \
+                    or not question_stands(reads):
+                found = [(call, line) for call, line in found if line not in held]
+        self.asking_calls = [call for call, _ in found]
+        return [line for _, line in found]
+
+    def _asks_anywhere(self, line: ast.List | ast.Tuple) -> bool:
+        """Whether `line` asks a word of ASKS_OF_ANY_ENVIRONMENT."""
+        return self._held_word(line.elts[2]) in ASKS_OF_ANY_ENVIRONMENT
+
+    def question_lists(self) -> tuple[list[tuple[ast.Call, ast.List | ast.Tuple]], frozenset[str]]:
+        """(the call, the list it runs) for each question as written alone, and the variables the hooks of the words
+        held to the call are read from."""
+        found: list[tuple[ast.Call, ast.List | ast.Tuple]] = []
+        reads: set[str] = set()
         for call in self._calls:
-            name = self._dotted(call.func)
-            if name is None or not (RUNS_COMMAND.fullmatch(name) or RUNS_COMMAND_TOO.fullmatch(name)):
+            if self._dotted(call.func) not in LIST_RUNNERS or len(call.args) != 1:
                 continue
-            first = call.args[0] if call.args else None
-            if isinstance(first, ast.Name) and self._used_once(first.id):
-                first = self._value(first)
-            if isinstance(first, (ast.List, ast.Tuple)) and self._asks_the_hook(first) and first not in found:
-                found.append(first)
-        return found
+            first = call.args[0]
+            if isinstance(first, ast.Name):
+                first = self._given_alone(first.id)
+            if not isinstance(first, (ast.List, ast.Tuple)) or (read := self._asks_the_hook(first)) is None:
+                continue
+            anywhere = self._asks_anywhere(first)
+            if all(anywhere and keyword.arg == "env" or self._keeps_the_question(keyword) for keyword in call.keywords):
+                found.append((call, first))
+                if not anywhere:
+                    reads |= read
+        return found, frozenset(reads)
+
+    def _keeps_the_question(self, keyword: ast.keyword) -> bool:
+        """Whether an option of the run leaves its program, its words and what they are read by as the list says."""
+        if keyword.arg == "env":
+            names = self._handed_names(keyword.value)
+            return names is not None and all(map(_words_only, names))
+        return keyword.arg in PLAIN_RUN_KEYWORDS - {"cwd"}
+
+    def _handed_names(self, env: ast.expr) -> frozenset[str] | None:
+        """The names an `env=` sets over `os.environ`; None where it is not that with names written beside it."""
+        if self._dotted(env) == "os.environ":
+            return frozenset()
+        if not isinstance(env, ast.Dict) or None not in env.keys \
+                or any(key is None and self._dotted(value) != "os.environ" for key, value in zip(env.keys, env.values)):
+            return None
+        names = frozenset(self._held_word(key) for key in env.keys if key is not None)
+        return None if "_" in names else names
+
+    def environment_given(self) -> frozenset[str] | None:
+        """See the module's environment_given."""
+        names = self._environment_put
+        if names is None or self._replaces_the_run():
+            return None
+        unheld = [call for call, line in self.question_lists()[0] if self._asks_anywhere(line)]
+        for call in self._calls:
+            name = self._dotted(call.func) or ""
+            if call in unheld or not (RUNS_COMMAND.fullmatch(name) or RUNS_COMMAND_TOO.fullmatch(name)):
+                continue
+            if name.startswith("os.") and name.endswith(("e", "spawn", "spawnp")):      # handed one by place
+                return None
+            for keyword in call.keywords:
+                if keyword.arg not in (None, "env"):
+                    continue
+                handed = None if keyword.arg is None else self._handed_names(keyword.value)
+                if handed is None:
+                    return None
+                names |= handed
+        return names
+
+    def _replaces_the_run(self) -> bool:
+        """Whether any node of the code may replace what a run of it does (_may_replace), or an import brings in what
+        replaces one without naming it in the tree: a patch of a dotted name (`unittest.mock`), or every name of a file
+        that is none of the standard library's."""
+        if any(name.split(".")[0] == "mock" or name.startswith("unittest.mock") for name in self._modules.values()) \
+                or any(isinstance(node, ast.Import) and any(alias.name == "unittest.mock" for alias in node.names)
+                       or isinstance(node, ast.ImportFrom) and any(alias.name == "*" for alias in node.names)
+                       and (node.level or _outside_standard_library(node.module or "")) for node in self._nodes):
+            return True
+        roots = {id(node.value) for node in self._nodes if isinstance(node, ast.Attribute)}
+        return any(self._may_replace(node, id(node) in roots) for node in self._nodes)
+
+    def _may_replace(self, node: ast.AST, is_root: bool) -> bool:
+        """Whether `node` may put another run or another path in the place of the one the code spells: it runs or
+        reaches what the tree does not show, hands a module of a run on as a value, writes an attribute of one or
+        of a class, or reads what such a module hides."""
+        if isinstance(node, ast.Name):
+            module = self._modules.get(node.id)
+            return node.id in ("eval", "exec", "setattr", "globals", "__import__") \
+                or module in RUN_MODULES and not is_root or module in GIVES_A_MODULE
+        if not isinstance(node, ast.Attribute):
+            return False
+        name, hidden = self._dotted(node) or "", node.attr.startswith("__")
+        if not isinstance(node.ctx, ast.Load):
+            return hidden or name.startswith(REPLACED_MODULES)
+        return name == "sys.modules" or name in GIVES_A_MODULE or hidden and name.partition(".")[0] in RUN_MODULES
 
     def _used_once(self, name: str) -> bool:
         """Whether `name` is bound once and read once in the code, so what it holds goes to one place."""
@@ -1899,21 +2230,47 @@ class _Reader:
                     for node in self._nodes)
         return reads == 1 and self._counts.get(name) == 1
 
-    def _asks_the_hook(self, line: ast.AST | None) -> bool:
-        """Whether a command line (a list of words) runs the guard's hook with `may-read`: Python, then a word that
-        is the hook as the deployment placed it (ASKS_THE_HOOK), then the word `may-read`. The words after that
-        are the paths asked about. A command line that does more than ask (`child add`, no command, a hook that
-        was changed by hand) is not one."""
-        if not isinstance(line, (ast.List, ast.Tuple)) or len(line.elts) < 3:
-            return False
+    def _asks_the_hook(self, line: ast.List | ast.Tuple) -> frozenset[str] | None:
+        """The variables the hook's path is read from, where a command line (a list of words) asks the guard's hook:
+        Python, then the hook as the deployment placed it, then a word of ASKS_THE_HOOK. The words
+        after that are what is asked about. None for any other command line: one that does more than ask (`child
+        add`, no command, a hook that was changed by hand)."""
+        if len(line.elts) < 3 or any(isinstance(word, ast.Starred) for word in line.elts[:3]):
+            return None
         program, hook, command = line.elts[:3]
-        if self._word(command) != ASKS_THE_HOOK or isinstance(hook, ast.Starred) or isinstance(program, ast.Starred):
-            return False
-        if self._dotted(program) != "sys.executable" and not _is_an_interpreter(self._word(program)):
-            return False
-        parts: list[str] = []
-        self._sources(hook, set(), parts)
-        return is_the_guard_hook("\n".join(parts))
+        if self._held_word(command) not in ASKS_THE_HOOK or self._dotted(program) != "sys.executable" \
+                and not _is_an_interpreter(self._held_word(program)):
+            return None
+        return self._hook_path(hook)
+
+    def _hook_path(self, node: ast.expr) -> frozenset[str] | None:
+        """The variables `node` is read from, where it can only be the hook as the deployment placed it: a path
+        written whole or put together under the home folder (_spelled_folder), or that as the default of a
+        variable of the environment. Any other way of making it (a cut or a replacement of its text, a choice, a
+        word the code takes in) gives None."""
+        made: list[str] = []
+        self._sources(node, set(), made)
+        source = "\n".join(made)        # as it is written, with what the names in it were given
+        followed: set[str] = set()
+        while True:
+            if isinstance(node, ast.Name) and node.id not in followed and node.id in self._given_once:
+                followed.add(node.id)
+                node = self._given_once[node.id]
+            elif isinstance(node, ast.Call) and len(node.args) == 1 and not node.keywords \
+                    and self._dotted(node.func) in PATH_MAKERS | _SPELLING_CALLS:
+                node = node.args[0]
+            else:
+                break
+        reads: frozenset[str] = frozenset()
+        if isinstance(node, ast.Call) and len(node.args) == 2 and not node.keywords \
+                and self._dotted(node.func) in ("os.environ.get", "os.getenv"):
+            reads, node = frozenset({self._held_word(node.args[0])}), node.args[1]
+        path = self._spelled_folder(node, whole=True)
+        if "_" in reads or path is None or not path.startswith(("/", "~")) or "$" in path:
+            return None
+        if re.search(r"""["']~""", source) and "expanduser" not in source:      # a folder named `~`
+            return None
+        return reads if is_the_guard_hook(path) else None
 
     def _as_written(self, node: ast.AST, seen: set[int], names: list[str]) -> None:
         """Add to `names` each string `node` stands for as it is: a string constant, a path made of one
@@ -1963,13 +2320,19 @@ class _Reader:
                     outer += [f"{base.rstrip('/')}/{suffix}" for base in into]
 
     def git_skip(self) -> str | None:
-        runs = [call for call in self._calls if self._runs_command(call)]
-        if not runs:
+        # each call that runs a command -> what else is handed to it, where lambdas stand between
+        handed: dict[ast.Call, list[ast.AST]] = {call: [] for call in self._calls if self._runs_command(call)}
+        for found in run_values.runs_by_value(self._tree, self._runs_command):
+            handed.setdefault(found.call, []).extend(
+                [*found.within, *(value for group in found.bound for _, value in group)])
+        if not handed:
             return None
         program_wide = self._environment_settings()
-        for call in runs:
+        for call, also in handed.items():
             strings: list[str] = []
-            self._all_strings(call, set(), strings)
+            seen: set[int] = set()
+            for node in (call, *also):
+                self._all_strings(node, seen, strings)
             if not any(GIT_WORD.search(text) for text in strings):
                 continue
             if found := next((m.group(0) for text in strings if (m := GIT_SKIP.search(text))), None):
@@ -2009,19 +2372,35 @@ class _Reader:
         return None
 
     def _all_strings(self, node: ast.AST, seen: set[int], strings: list[str]) -> None:
-        """Every string constant `node` holds, and those of the values its names were given where a
-        value is written out of strings (BUILT_OF): a name given a call, a name or anything else is not
-        followed, so a large module's other constants under the same name stay out."""
+        """Every string constant `node` holds, and those written out in the values its names and the attributes a
+        class gives were given (_written_out): a name given a call or a name is not followed, so a large module's
+        other constants under the same name stay out."""
         if id(node) in seen:
             return
         seen.add(id(node))
         for inner in ast.walk(node):
             if isinstance(inner, ast.Constant) and isinstance(inner.value, str):
                 strings.append(inner.value)
-            elif isinstance(inner, ast.Name):
-                for value in self._values.get(inner.id, []):
-                    if all(isinstance(part, BUILT_OF) for part in ast.walk(value)):
-                        self._all_strings(value, seen, strings)
+            elif isinstance(inner, (ast.Name, ast.Attribute)):
+                values = self._values.get(inner.id, []) if isinstance(inner, ast.Name) else self._given_by_a_class(inner)
+                for value in values:
+                    for part in _written_out(value):
+                        self._all_strings(part, seen, strings)
+
+    def _given_by_a_class(self, node: ast.Attribute) -> list[ast.AST]:
+        """What a class of the code gives the attribute `node` reads, in its body or to `self.<name>`; none where it
+        reads an imported module's."""
+        root = node.value
+        while isinstance(root, ast.Attribute):
+            root = root.value
+        if not self._classes or isinstance(root, ast.Name) and root.id in self._modules:
+            return []
+        if self._class_gives is None:
+            self._class_gives = {}
+            for each in walked_of(self._tree, ast.ClassDef):
+                for name, value in run_values.class_gives(each):
+                    self._class_gives.setdefault(name, []).append(value)
+        return [*self._class_gives.get(node.attr, ()), *self._values.get(f"self.{node.attr}", ())]
 
     def commands_run(self) -> list[str]:
         lines: list[str] = []
@@ -2153,6 +2532,32 @@ class _Reader:
             node = self._values[node.id][0]
         return node
 
+    def _is_address(self, node: ast.AST | None) -> bool:
+        """Whether `node`, or what a name one plain assignment alone binds was given, is an internet socket's address
+        that brings no path: a tuple of a host, a port that is a number, and what follows them."""
+        node = self._given_once.get(node.id, node) if isinstance(node, ast.Name) else node
+        return isinstance(node, ast.Tuple) and len(node.elts) > 1 \
+            and all(self._brings_no_path(part, set()) for part in node.elts) \
+            and self._brings_no_path(node.elts[1], set(), number=True)
+
+    def _brings_no_path(self, node: ast.AST, met: set[str], *, number: bool = False) -> bool:
+        """Whether a part of an address can hold no path: a number, a text with neither `/` nor `~` (the words the
+        command line hands the code are written out as such texts), `int()` of anything, `str()` of these, each also
+        by a name one plain assignment alone binds. With `number`, only a number. A value of the environment is not
+        one: the code may have written it."""
+        if isinstance(node, ast.Name):
+            return node.id in self._given_once and node.id not in met \
+                and self._brings_no_path(self._given_once[node.id], met | {node.id}, number=number)
+        if isinstance(node, ast.Constant):
+            return isinstance(node.value, (int, float)) \
+                or not number and isinstance(node.value, str) and not {"/", "~"} & set(node.value)
+        if not isinstance(node, ast.Call) or node.keywords:
+            return False
+        called = self._dotted(node.func)
+        if called not in ("int", "str") or called in self._functions:
+            return False
+        return called == "int" or not number and all(self._brings_no_path(each, met) for each in node.args)
+
     def _word(self, node: ast.AST) -> str:
         """The word `node` stands for when it is a string the code holds, else `_`."""
         node = self._value(node)
@@ -2227,7 +2632,7 @@ class _Reader:
     def _is_held(self, node: ast.AST) -> bool:
         """_held, asked once for each node and each shape however many targets reach it."""
         if (answer := self._held_nodes.get(node)) is None:
-            shape = ast.dump(node)
+            shape = shape_number(node, self._shape_numbers, self._shapes)
             if (answer := self._held_shapes.get(shape)) is None:
                 answer = self._held_shapes[shape] = self._held(node, frozenset())
             self._held_nodes[node] = answer
@@ -2267,7 +2672,7 @@ class _Reader:
             lines[word.lineno - 1] = (line[:word.col_offset] + blank + line[word.end_col_offset:]).decode()
         return "".join(lines)
 
-    def _joined(self, node: ast.AST) -> str | None:
+    def _joined(self, node: ast.AST, *, whole: bool = False) -> str | None:
         """The one path `node` puts together of names and strings where the code leaves no doubt of it
         (`ROOT / "config/x"` with `ROOT = Path.home() / "platform"` is `~/platform/config/x`): each name in it is
         given once, by a plain assignment, and each call only joins or spells a path. What such a path goes through on
@@ -2326,7 +2731,7 @@ class _Reader:
             return join(found)
 
         path = text(node)
-        return path if named else None
+        return path if named or whole else None
 
     def _sources(self, node: ast.AST, seen: set[int], parts: list[str], name: str | None = None, *,
                  joined: bool = False) -> None:
@@ -2846,6 +3251,8 @@ LIST_RUNNERS = frozenset({"subprocess.run", "subprocess.check_output", "subproce
                           "subprocess.Popen"})
 PLAIN_RUN_KEYWORDS = frozenset({"capture_output", "text", "universal_newlines", "encoding", "errors", "check",
                                 "stdout", "stderr", "stdin", "input", "timeout", "cwd"})
+#: Where an output of a run may go without going to a file.
+UNFILED = frozenset({"subprocess.PIPE", "subprocess.DEVNULL", "subprocess.STDOUT"})
 #: What a plain code imports (_Reader._plain): modules that hand it no frame, no loader and no memory.
 PLAIN_IMPORTS = frozenset({"collections", "datetime", "fnmatch", "glob", "hashlib", "itertools", "json", "os",
                            "os.path", "pathlib", "re", "shutil", "subprocess", "sys", "textwrap", "time"})
@@ -2873,6 +3280,25 @@ def _reaches_in(name: str) -> bool:
 def _spelled_list(node: ast.AST | None) -> bool:
     """Whether `node` is a list or tuple written out, with no `*` in it."""
     return isinstance(node, (ast.List, ast.Tuple)) and not any(isinstance(each, ast.Starred) for each in node.elts)
+
+
+def _written_out(value: ast.AST) -> Iterator[ast.AST]:
+    """What of a value is written out: the parts made of BUILT_OF, reached through lists, tuples, sums and
+    f-strings, with what a `*` spreads or a sum adds by name. Each node is looked at once, without recursion, so a
+    sum of thousands of terms neither takes long nor breaks."""
+    waiting = [(value, False)]      # (a node, whether a sum adds it)
+    while waiting:
+        node, added = waiting.pop()
+        if isinstance(node, ast.Starred):
+            yield node.value
+        elif isinstance(node, (ast.List, ast.Tuple)):
+            waiting.extend((each, False) for each in reversed(node.elts))
+        elif isinstance(node, ast.JoinedStr):
+            waiting.extend((each, False) for each in reversed(node.values))
+        elif isinstance(node, ast.BinOp) and isinstance(node.op, ast.Add):
+            waiting.extend([(node.right, True), (node.left, True)])
+        elif added and isinstance(node, ast.Name) or all(isinstance(part, BUILT_OF) for part in ast.walk(node)):
+            yield node
 
 
 def _part_of_module_value(name: str) -> bool:

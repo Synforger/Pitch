@@ -95,6 +95,184 @@ pty.spawn(["git", "push", "--no-verify"])'; do
     done
 }
 
+# through_helper <line of Python>... — built.py: a helper that runs the list it is handed, then these lines.
+through_helper() {
+    printf '%s\n' 'import subprocess' 'def run(argv):' '    subprocess.run(argv)' "$@" > "${PERSONAL}/built.py"
+    bash_in "${PERSONAL}" "python3 built.py"
+}
+
+@test "area-guard: a skip flag in a list that holds a *name is read through a helper" {
+    local setting='"-c", "core.hooksPath=/dev/null"'
+    through_helper 'def git(*argv):' "    run([\"git\", ${setting}, *argv])" 'git("commit")'
+    denied || { echo "not refused, a *name: ${output}"; return 1; }
+    through_helper 'def git(*rest):' "    run([\"git\", ${setting}] + list(rest))" 'git("commit")'
+    denied || { echo "not refused, a sum: ${output}"; return 1; }
+    through_helper "cfg = [${setting}]" 'run(["git", *cfg, "commit"])'
+    denied || { echo "not refused, the *name holds it: ${output}"; return 1; }
+    through_helper 'def git(*argv):' '    run(["git", "push", "--no-verify", *argv])' 'git("origin")'
+    denied || { echo "not refused, a push: ${output}"; return 1; }
+}
+
+@test "area-guard: what a helper called twice runs is judged as the same line typed" {
+    through_helper 'run(["git", "config", "core.hooksPath", "/dev/null"])' 'run(["ls"])'
+    denied || { echo "not refused, a setting: ${output}"; return 1; }
+    through_helper "run([\"rm\", \"-f\", \"${AREA_GUARD_STATE}/s1.json\"])" 'run(["ls"])'
+    denied || { echo "not refused, a mark removed: ${output}"; return 1; }
+}
+
+@test "area-guard: a list with a *name and no setting of the guards passes through a helper" {
+    through_helper 'def git(*argv):' '    run(["git", "status", *argv])' 'git("-s")'
+    passed || { echo "refused, status: ${output}"; return 1; }
+    through_helper 'def git(*argv):' '    run(["git", "config", "--get", *argv])' 'git("core.hooksPath")'
+    passed || { echo "refused, a read of the setting: ${output}"; return 1; }
+    through_helper 'def git(*argv):' '    run(["git", "-c", "user.name=t", *argv])' 'git("log")' 'run(["ls"])'
+    passed || { echo "refused, another setting: ${output}"; return 1; }
+    through_helper 'def rm(*names):' '    run(["rm", "-f", *names])' "rm(\"${PERSONAL}/built.tmp\")"
+    passed || { echo "refused, a file of its own: ${output}"; return 1; }
+}
+
+# run_by_value <git words> <line of Python>... — built.py: these lines, where WORDS stands for the words of one git
+# call, run as the file of a command. It is refused with a setting that turns the hooks off, and passes as `git status`.
+run_by_value() {
+    local setting="$1" code words
+    shift
+    code="$(printf '%s\n' 'import functools, subprocess, threading' "$@")"
+    for words in "${setting}" '["git", "status"]'; do
+        printf '%s\n' "${code//WORDS/${words}}" > "${PERSONAL}/built.py"
+        bash_in "${PERSONAL}" "python3 built.py"
+        if [ "${words}" = "${setting}" ]; then
+            denied || { echo "not refused: $* ${output}"; return 1; }
+        else
+            passed || { echo "refused: $* ${output}"; return 1; }
+        fi
+    done
+}
+
+HOOKS_OFF='["git", "-c", "core.hooksPath=/dev/null", "push"]'
+
+@test "area-guard: a runner handed as a value, to map or a partial, is judged as the same line typed" {
+    run_by_value "${HOOKS_OFF}" 'list(map(subprocess.run, [WORDS]))'
+    run_by_value "${HOOKS_OFF}" 'functools.partial(subprocess.run, check=True)(WORDS)'
+}
+
+@test "area-guard: a runner handed to a thread is judged as the same line typed, its config too" {
+    run_by_value "${HOOKS_OFF}" 'threading.Thread(target=subprocess.run, args=(WORDS,)).start()'
+    run_by_value '["git", "config", "core.hooksPath", "/dev/null"]' 'list(map(subprocess.run, [WORDS]))'
+}
+
+@test "area-guard: a runner kept in a dict, got by getattr or under another name is judged as the same line typed" {
+    run_by_value "${HOOKS_OFF}" 'how = {"go": subprocess.run}' 'how["go"](WORDS)'
+    run_by_value "${HOOKS_OFF}" 'go = getattr(subprocess, "run")' 'go(WORDS)'
+}
+
+@test "area-guard: a runner under another name, or handed to a helper, is judged as the same line typed" {
+    run_by_value "${HOOKS_OFF}" 'sp = subprocess' 'sp.run(WORDS)'
+    run_by_value "${HOOKS_OFF}" 'def do(runner):' '    runner(WORDS)' 'do(subprocess.run)'
+}
+
+@test "area-guard: the words a method is handed or keeps are judged as the same line typed" {
+    run_by_value "${HOOKS_OFF}" 'class R:' '    def go(self, words):' '        subprocess.run(words)' 'R().go(WORDS)'
+    run_by_value "${HOOKS_OFF}" 'class R:' '    def __init__(self):' '        self.words = WORDS' \
+        '    def go(self):' '        subprocess.run(self.words)' 'R().go()'
+    run_by_value "${HOOKS_OFF}" 'class R:' '    def __init__(self):' '        self.run = subprocess.run' \
+        '    def go(self):' '        self.run(WORDS)' 'R().go()'
+}
+
+NO_VERIFY='["git", "push", "--no-verify"]'
+
+@test "area-guard: a lambda that runs what it is handed is judged as the same line typed" {
+    run_by_value "${NO_VERIFY}" 'go = lambda w: subprocess.run(w)' 'go(WORDS)'
+    run_by_value "${HOOKS_OFF}" '(lambda w: subprocess.run(w))(WORDS)'
+    run_by_value "${HOOKS_OFF}" 'go = lambda *a: subprocess.run(a)' 'go(*WORDS)'
+    run_by_value "${HOOKS_OFF}" 'go = lambda w=WORDS: subprocess.run(w)' 'go()'
+}
+
+@test "area-guard: a lambda that runs what it is handed is judged as the same line typed, handed on too" {
+    run_by_value "${HOOKS_OFF}" 'go = lambda w: subprocess.run(w)' 'list(map(go, [WORDS]))'
+    run_by_value "${HOOKS_OFF}" 'how = {"go": lambda w: subprocess.run(w)}' 'how["go"](WORDS)'
+    run_by_value "${HOOKS_OFF}" 'go = lambda w: subprocess.run(w)' 'functools.partial(go, WORDS)()'
+    run_by_value "${HOOKS_OFF}" 'one = lambda w: subprocess.run(w)' 'two = lambda v: one(v)' 'two(WORDS)'
+    run_by_value "${HOOKS_OFF}" 'do = lambda runner: runner(WORDS)' 'do(subprocess.run)'
+}
+
+@test "area-guard: a def handed on as a value is judged as the same line typed" {
+    run_by_value "${HOOKS_OFF}" 'def go(w):' '    subprocess.run(w)' 'list(map(go, [WORDS]))'
+    run_by_value "${HOOKS_OFF}" 'def go(w):' '    words = [*w]' '    subprocess.run(words)' \
+        'threading.Thread(target=go, args=(WORDS,)).start()'
+    run_by_value "${HOOKS_OFF}" 'def do(runner):' '    runner(WORDS)' 'def go(w):' '    subprocess.run(w)' 'do(go)'
+}
+
+@test "area-guard: a lambda a function gives back or takes as a default is judged as the same line typed" {
+    run_by_value "${HOOKS_OFF}" 'def mk():' '    return lambda w: subprocess.run(w)' 'mk()(WORDS)'
+    run_by_value "${HOOKS_OFF}" 'def f(run=lambda w: subprocess.run(w)):' '    run(WORDS)' 'f()'
+}
+
+@test "area-guard: a lambda that spreads what it is handed is judged as the same line typed" {
+    run_by_value "${HOOKS_OFF}" 'go = lambda **k: subprocess.run(**k)' 'go(args=WORDS)'
+    run_by_value "${HOOKS_OFF}" 'go = lambda *a: subprocess.run(*a)' 'go(WORDS)'
+}
+
+@test "area-guard: a method handed on as a value is judged as the same line typed" {
+    run_by_value "${HOOKS_OFF}" 'class R:' '    def go(self, w):' '        subprocess.run(w)' 'list(map(R().go, [WORDS]))'
+    run_by_value "${HOOKS_OFF}" 'class R:' '    def go(self, w):' '        subprocess.run(w)' \
+        '    def all(self):' '        threading.Thread(target=self.go, args=(WORDS,)).start()' 'R().all()'
+}
+
+@test "area-guard: a def handed on that puts none of what it is handed into its command passes" {
+    printf 'import subprocess\ndef go(note):\n    subprocess.run(["git", "status"])\nlist(map(go, ["git push --no-verify"]))\n' \
+        > "${PERSONAL}/built.py"
+    bash_in "${PERSONAL}" "python3 built.py"
+    passed || { echo "refused: ${output}"; return 1; }
+}
+
+@test "area-guard: the words a class keeps are judged as the same line typed, read off its name" {
+    run_by_value "${NO_VERIFY}" 'class R:' '    run = subprocess.run' '    words = WORDS' 'R.run(R.words)'
+    run_by_value "${HOOKS_OFF}" 'class R:' '    words = WORDS' 'subprocess.run(R.words)'
+    run_by_value "${HOOKS_OFF}" 'class R:' '    words: list = WORDS' 'subprocess.run(R.words)'
+    run_by_value "${HOOKS_OFF}" 'class R:' '    words = WORDS' 'r = R()' 'subprocess.run(r.words)'
+    run_by_value "${HOOKS_OFF}" 'class R:' '    words = WORDS' '    @classmethod' '    def go(cls):' \
+        '        subprocess.run(cls.words)' 'R.go()'
+}
+
+@test "area-guard: a lambda or a class attribute in Python handed on the line is refused" {
+    local body
+    for body in $'go = lambda w: subprocess.run(w)\ngo([\'git\', \'push\', \'--no-verify\'])' \
+        $'class R:\n    run = subprocess.run\n    words = [\'git\', \'push\', \'--no-verify\']\nR.run(R.words)'; do
+        bash_in "${PERSONAL}" "$(printf "python3 - <<'PY'\nimport subprocess\n%s\nPY" "${body}")"
+        denied || { echo "not refused: ${body} ${output}"; return 1; }
+    done
+}
+
+@test "area-guard: a lambda that puts none of what it is handed into its command passes" {
+    printf 'import subprocess\ngo = lambda note: subprocess.run(["git", "status"])\ngo("git push --no-verify")\n' \
+        > "${PERSONAL}/built.py"
+    bash_in "${PERSONAL}" "python3 built.py"
+    passed || { echo "refused: ${output}"; return 1; }
+}
+
+@test "area-guard: a setting whose first half is put into an f-string is judged as the same line typed" {
+    local named='["git", "-c", f"{head}.hooksPath=/dev/null", "push"]'
+    run_by_value "${named}" 'head = "core"' 'list(map(subprocess.run, [WORDS]))'
+    run_by_value "${named}" 'head = "core"' 'subprocess.run(WORDS)'
+}
+
+@test "area-guard: a list is still added to where the code has a method named append" {
+    through_helper 'class Log:' '    def append(self, line):' '        pass' \
+        'words = ["git", "push"]' 'words.append("--no-verify")' 'run(words)'
+    denied || { echo "not refused: ${output}"; return 1; }
+}
+
+@test "area-guard: a value run of words the code does not hold passes" {
+    local line
+    for line in 'list(map(subprocess.run, [sys.argv[1:]]))' 'how = {"go": subprocess.run}
+how["go"](sys.argv[1:])' 'go = getattr(subprocess, sys.argv[1])
+go(sys.argv[2:])'; do
+        printf 'import subprocess, sys\n%s\n' "${line}" > "${PERSONAL}/built.py"
+        bash_in "${PERSONAL}" "python3 built.py"
+        passed || { echo "refused: ${line} ${output}"; return 1; }
+    done
+}
+
 @test "area-guard: -n is read as git reads the options of a commit, wherever the commit stands" {
     for command in "git commit -qn -m x" "git commit -am x -n" "git -c user.name=x commit -n -m x" \
                    "git commit --no-verif -m x" "bash -c 'git commit -n -m x'" \

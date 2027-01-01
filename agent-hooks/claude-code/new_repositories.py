@@ -2,7 +2,8 @@
 git config of its own (`export GIT_CONFIG_GLOBAL="$T/gitconfig"`, as a test sets one to keep the
 machine's hooks out of its throwaway repository) takes the hooks off nothing that was there and
 nothing that leaves the machine. area-guard.py (send_places) hands over, in the order it reads them,
-each variable the line sets and each git call.
+each variable the line sets, each git call and each other command. For a line that pushes, what those
+commands bring into the config from a file is read too (brought_settings.py).
 
 It judges names and words alone. Anything it does not know (a subcommand, an option that may take the
 word after it, a config key) counts as reaching outside.
@@ -14,8 +15,10 @@ import re
 import sys
 from collections.abc import Callable, Sequence
 from pathlib import Path
+from typing import NamedTuple
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "_common"))
+from brought_settings import Configs, Redirected  # noqa: E402
 from later import later_pattern  # noqa: E402
 
 #: The variables that give git a config of the command's own in place of the machine's.
@@ -62,25 +65,60 @@ REMOTE_NAME = re.compile(r"[A-Za-z0-9_][A-Za-z0-9._-]*")
 ELSEWHERE = re.compile(r"[^/]*:")
 
 
+class Handed(NamedTuple):
+    """What a line had made by the time it ran some code, handed on to the reading of that code."""
+
+    repositories: tuple[str, ...] = ()
+    configs: tuple[tuple[str, str], ...] = ()     # (the variable of CONFIG_VARIABLES, the file it names)
+
+
 class NewRepositories:
     """The repositories a command line makes in its new folders, and what of its git reaches past them."""
 
-    def __init__(self, new_folders: set[str], resolve: Callable[[str, str], Path]) -> None:
+    def __init__(self, new_folders: set[str], resolve: Callable[[str, str], Path],
+                 before: Handed = Handed()) -> None:
         """`new_folders` is the caller's set of folders `mktemp -d` makes, filled as the line is read;
-        `resolve(path, base)` gives a path as it leads."""
+        `resolve(path, base)` gives a path as it leads. `before` is what the line that runs this code had made
+        (`handed`). A subcommand that stays in its own repository (LOCAL), run at the top of one of those, stays
+        there too, and no other is let by for them: a folder inside one may by now be a link or a repository that
+        leads out. What this code writes into their config files, and into that line's own, is looked
+        at, since the line may push after (`watches_config`)."""
         self._new_folders = new_folders
         self._resolve = resolve
         self._made: set[Path] = set()       # the repositories the line has made so far
+        self._made_before = {Path(folder) for folder in before.repositories}
+        self._handed_down = before != Handed()
+        self._bare: set[Path] = set()       # those made with no work tree, whose config lies at their top
         self._named: set[str] = set()       # variables holding a place in a new folder
         self._remotes: set[str] = set()     # the names the line has given a remote
         self._referred: list[str] = []      # the names a `declare -n` makes a name refer to
         self._outside: list[str] = []
         self._has_own_config = False
+        # the config files of the line's own, in its new folders, and the variable that names each
+        self._config_names = dict(before.configs)
+        self._configs = {Path(file) for _, file in before.configs}
+        self._commands: list[tuple[str, tuple[str, ...], str]] = []     # (program, its words, its folder)
+        self._pushes = False
 
     @property
     def has_own_config(self) -> bool:
         """The line gives git a config of its own (CONFIG_VARIABLES)."""
         return self._has_own_config
+
+    @property
+    def watches_config(self) -> bool:
+        """What the code writes may move where a push of the line goes: the line has a config of its own, or runs
+        this code after it made a repository or a config of its own."""
+        return self._has_own_config or self._handed_down
+
+    @property
+    def handed(self) -> Handed:
+        """What is made by now, by this line and those that run it, for the code it runs; nothing where no
+        config of a line's own is in question."""
+        if not self.watches_config:
+            return Handed()
+        return Handed(tuple(sorted(str(folder) for folder in self._made | self._made_before)),
+                      tuple(sorted(self._config_names.items())))
 
     @property
     def outside(self) -> tuple[str, ...]:
@@ -95,6 +133,10 @@ class NewRepositories:
         self._has_own_config = self._has_own_config or name in CONFIG_VARIABLES
         if self._is_new(value, folder):
             self._named.add(name)
+            if name in CONFIG_VARIABLES:
+                file = self._resolve(value, folder)
+                self._configs.add(file)
+                self._config_names[name] = str(file)
         elif name in PLACE_VARIABLES and value != os.devnull:
             self._outside.append(f"{name}={value}")
 
@@ -102,10 +144,31 @@ class NewRepositories:
         """A name the line makes another name refer to (`declare -n r=T`): setting `r` then sets `T`."""
         self._referred.append(target)
 
+    def add_command(self, program: str, words: Sequence[str], folder: str) -> None:
+        """A command that is no git call, its words written out as far as they can be, run in `folder`."""
+        self._commands.append((program, tuple(words), folder))
+
+    def check_brought(self, redirected: Sequence[Redirected]) -> list[str]:
+        """For a line that pushes under a config of its own, what its commands put into that config, or into the
+        config of a repository the line makes, that may move where git sends: each reason, counted as outside too.
+        `redirected` are the outputs the line sends to files."""
+        if not (self._pushes and self._has_own_config or self._handed_down):
+            return []
+        local = {made / ("config" if made in self._bare else ".git/config") for made in self._made}
+        # which of the caller's are bare is not handed on: both places are looked at
+        local |= {made / name for made in self._made_before for name in ("config", ".git/config")}
+        configs = Configs(self._configs | local, self._resolve, REWRITES)
+        found = [configs.brought_by_command(program, words, stood) for program, words, stood in self._commands]
+        found += [configs.brought_by_redirect(output) for output in redirected]
+        reasons = list(dict.fromkeys(reason for reason in found if reason))
+        self._outside.extend(reasons)
+        return reasons
+
     def add_call(self, places: Sequence[Path], settings: Sequence[str], sub: str, words: Sequence[str]) -> None:
         """One git call: the folders it works in (where it runs first), the values of its `-c`, its
         subcommand and the words after it."""
         here = str(places[0])
+        self._pushes = self._pushes or sub == "push"
         for setting in settings:
             if not HARMLESS_KEYS.match(setting):
                 self._outside.append(f"git -c {setting.split('=', 1)[0]}")
@@ -113,7 +176,7 @@ class NewRepositories:
             self._add_made(sub, here, places[1:], list(words))
             return
         for place in places:
-            if not self._is_made(place):
+            if not (self._is_made(place) or sub in LOCAL and self._was_made_before(place)):
                 self._outside.append(f"git {sub} in {place}, no repository the command makes")
                 return
         if sub in LOCAL:
@@ -168,6 +231,9 @@ class NewRepositories:
     def _is_made(self, place: Path) -> bool:
         return self._lies_in(self._resolve(str(place), str(place)), self._made)
 
+    def _was_made_before(self, place: Path) -> bool:
+        return self._resolve(str(place), str(place)) in self._made_before
+
     def _lies_in(self, path: Path, folders: set) -> bool:
         return any(path == Path(folder) or Path(folder) in path.parents for folder in folders)
 
@@ -185,8 +251,12 @@ class NewRepositories:
         for place in git_dirs:
             if not self._is_new(str(place), here):
                 self._outside.append(f"git {sub} in {place}, outside the new folders")
+        bare = "--bare" in words or "--mirror" in words
         if sub == "init":
-            self._make(operands[0] if operands else here, here, "git init")
+            target = operands[0] if operands else here
+            self._make(target, here, "git init")
+            if bare:
+                self._bare.add(self._resolve(target, here))
             return
         if not operands:
             self._outside.append("git clone with no source")
@@ -196,7 +266,10 @@ class NewRepositories:
         self._remotes.add(next((words[at + 1] for at, word in enumerate(words[:-1]) if word in ("-o", "--origin")),
                                "origin"))
         name = os.path.basename(operands[0].rstrip("/"))
-        self._make(operands[1] if len(operands) > 1 else name.removesuffix(".git"), here, "git clone")
+        target = operands[1] if len(operands) > 1 else name.removesuffix(".git")
+        self._make(target, here, "git clone")
+        if bare:
+            self._bare.add(self._resolve(target, here))
 
     def _add_addressed(self, sub: str, here: str, words: list[str]) -> None:
         operands = self._operands(f"git {sub}", words, ADDRESSED_OPTIONS, frozenset(), short=ADDRESSED_SHORT,

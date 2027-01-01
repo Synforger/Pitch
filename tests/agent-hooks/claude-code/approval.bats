@@ -1,7 +1,7 @@
 #!/usr/bin/env bats
 # agent-hooks/claude-code/area-guard.py + order.py — a change the guard keeps from an agent (switching
 # the hooks around, the guard's settings) takes no yes of the operator's. What only the operator's own
-# hand makes is refused to every session; the rest is asked of the guard's tab by a ticket.
+# hand makes is refused to every session; the rest is asked of the guard's tab by a task in Deck.
 #
 # A throwaway HOME holds a company folder with a client inside it and a repository in each; a
 # made-up transcript holds what the agent showed and what the operator answered.
@@ -52,8 +52,13 @@ write_to() { call Write "$(jq -n --arg f "$1" --arg c "$2" '{file_path: $f, cont
 passed() { [ "${status}" -eq 0 ] && [ -z "${output}" ] || { echo "refused: ${output}"; return 1; }; }
 # own — the call is refused as the operator's own to make, and says so.
 own() { denied && [[ "${output}" == *"the operator's own to do by hand"* ]]; }
-# ask_tab — the call is refused, and the refusal names the guard's tab and how to ask it.
-ask_tab() { denied && [[ "${output}" == *"ask the guard's tab"* ]] && [[ "${output}" == *'tabs ticket pass <id> 番人'* ]]; }
+# ask_tab — the call is refused, and the refusal names the guard's tab and how to ask it: no owner of these tests
+# is a tier, so its tier is left to the session to fill in.
+ask_tab() {
+    denied && [[ "${output}" == *"ask the guard's tab"* && "${output}" == *'tabs deck add task'* \
+        && "${output}" == *"--assignee <the guard's tier> --needed-by <your task>"* \
+        && "${output}" != *'tabs ticket'* ]]
+}
 
 HOOKS_OFF="git config core.hooksPath .husky"
 
@@ -164,6 +169,18 @@ owners() { printf '%s\n' "$@" > "${GUARD_CONFIG_DIR}/guard-owners.txt"; }
     passed
     write_to "${GUARD_CONFIG_DIR}/guard-owners.txt" "${owner}"
     passed
+}
+
+@test "owner: a refusal names the tier of guard-owners.txt as Deck takes an assignee" {
+    export AGENT_PLATFORM_ROOT="${H}/platform"
+    local owner="${AGENT_PLATFORM_ROOT}/agents/agent-a/tiers/guard"
+    mkdir -p "${owner}" "${H}/tabs/other"
+    owners "${H}/tabs/guard" "${owner}"
+    export GUARD_WORK_FOLDER="${H}/tabs/other"
+    said "fix the guard"
+    bash_in "${H}" "rm -rf ~/.git-hooks"
+    denied
+    [[ "${output}" == *'--assignee agent-a:tiers/guard --needed-by'* ]] || { echo "${output}"; return 1; }
 }
 
 @test "owner: what is the operator's own to do by hand is refused to an owner too" {

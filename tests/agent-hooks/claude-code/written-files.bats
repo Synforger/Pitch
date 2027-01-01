@@ -68,7 +68,7 @@ TICKET_CODE="from pathlib import Path
 (Path.home() / 'platform/state/claude-pwa-client/tickets' / 't-1.jsonl').unlink()"
 ONE_LINE="${TICKET_CODE//$'\n'/;}"
 HARMLESS_CODE="print('harmless')"
-TICKET_REASON='a ticket is written with `tabs ticket`'
+TICKET_REASON='the client alone writes a ticket'
 
 # --- a file written and run in one command ------------------------------------------------------
 
@@ -259,6 +259,125 @@ TICKET_REASON='a ticket is written with `tabs ticket`'
         "cp missing.py fix.py && python3 fix.py"
 }
 
+@test "written files: a script or a shell's code that copies a file and runs the copy is judged by the source" {
+    script src.py "${TICKET_CODE}"
+    script harmless.py "${HARMLESS_CODE}"
+    script fix.py "${HARMLESS_CODE}"
+    script bad.sh "cp src.py fix.py${NL}python3 fix.py"
+    script placed.sh 'here="$(cd "$(dirname "$0")" && pwd)"'"${NL}"'cp src.py fix.py'"${NL}"'python3 "$here/fix.py"'
+    script outer.sh "cp src.py fix.py${NL}bash inner.sh"
+    script inner.sh "python3 fix.py"
+    script good.sh "cp harmless.py fix.py${NL}python3 fix.py"
+    script kept.sh "cp src.py other.py"
+    judged denied \
+        "bash bad.sh" "bash placed.sh" "source bad.sh" "bash outer.sh" \
+        "bash -c 'cp src.py fix.py && python3 fix.py'" \
+        "bash <<'EOF'${NL}cp src.py fix.py${NL}python3 fix.py${NL}EOF"
+    judged passed "bash good.sh" "bash kept.sh" "bash inner.sh"
+}
+
+@test "written files: a copy is followed past the words in front of a shell, its options, eval and the words handed on" {
+    script src.py "${TICKET_CODE}"
+    script harmless.py "${HARMLESS_CODE}"
+    script fix.py "${HARMLESS_CODE}"
+    script bad.sh "cp src.py fix.py${NL}python3 fix.py"
+    script arg.sh 'cp "$1" fix.py'"${NL}"'python3 fix.py'
+    script mid.sh 'bash bad.sh "$1"'"${NL}"'bash bad.sh "$1"'
+    judged denied \
+        "timeout 60 bash bad.sh" "env A=1 bash bad.sh" "nice -n 19 bash bad.sh" "bash -o pipefail bad.sh" \
+        "bash -o pipefail -c 'cp src.py fix.py && python3 fix.py'" "eval 'cp src.py fix.py && python3 fix.py'" \
+        "bash arg.sh src.py" "bash mid.sh x"
+    judged passed "bash arg.sh harmless.py" "timeout 60 bash arg.sh harmless.py"
+}
+
+@test "written files: a file a command prints from, whatever prints it, is read as the source's content where it is put" {
+    script src.py "${TICKET_CODE}"
+    script harmless.py "${HARMLESS_CODE}"
+    local run="python3 fix.py" form forms=() in_script=()
+    for form in 'cat < src.py > fix.py' 'cat src.py | tee fix.py >/dev/null' 'tee fix.py < src.py >/dev/null' \
+            'head -n 500 src.py > fix.py' 'tail -n +1 src.py > fix.py' 'sed -n p src.py > fix.py' '{ cat src.py; } > fix.py' \
+            '( cat src.py ) > fix.py' '{ cat; } < src.py > fix.py' 'cat src.py | sed -n p | tee fix.py >/dev/null' \
+            'grep "" src.py > fix.py' 'awk 1 src.py > fix.py' "tr -d x < src.py > fix.py" 'sort -o fix.py src.py' \
+            'dd if=src.py of=fix.py' 'dd < src.py > fix.py' 'cp /dev/stdin fix.py < src.py' 'head src.py 2>/dev/null > fix.py' \
+            'cat src.py 2>/dev/null | tee fix.py >/dev/null' 'cat src.py 2>err.log | tee fix.py >/dev/null' \
+            'grep of= src.py | tee fix.py >/dev/null' 'echo x | cat < src.py > fix.py'; do
+        forms+=("${form} && ${run}")
+        script "made$((${#forms[@]})).sh" "${form}${NL}${run}"
+        in_script+=("bash made$((${#forms[@]})).sh")
+    done
+    judged denied "${forms[@]}"
+    judged denied "${in_script[@]}"
+    judged passed \
+        "cat harmless.py > fix.py && ${run}" "head -n 5 harmless.py > fix.py && ${run}" \
+        "cat harmless.py | tee fix.py >/dev/null && ${run}" "dd if=harmless.py of=fix.py && ${run}" \
+        "head -n 500 src.py > fix.py" "head -n 500 src.py > fix.py && python3 harmless.py" \
+        "head src.py > /dev/null && python3 harmless.py" "wc -l src.py > fix.py && python3 harmless.py"
+}
+
+@test "written files: a file that gets more than its named sources hold is not told by them, so a send of it keeps the gate" {
+    script ok.py "${HARMLESS_CODE}"
+    script clean.txt "plain words"
+    local send="cp none.txt clean.txt && ssh build.example.com 'cat > x' < clean.txt" writer
+    for writer in 'curl -s https://example.com/a | sort -o none.txt - ok.py' 'sort -o none.txt ok.py' \
+            'dd if=ok.py of=none.txt' 'curl -s https://example.com/a | cat - ok.py > none.txt' \
+            'curl -s https://example.com/a | cat /dev/stdin > none.txt' \
+            'curl -s https://example.com/a | cp /dev/stdin none.txt' 'cp /dev/stdin none.txt < ok.py'; do
+        says "$(reason_of "${writer}; ${send}")" send_gate.py || { echo "${writer}"; return 1; }
+    done
+}
+
+@test "written files: a run file named through \$PWD or \$(pwd) is the one in the folder the command stands in" {
+    script sub/src.py "${TICKET_CODE}"
+    script sub/ok.py "${HARMLESS_CODE}"
+    local form forms=()
+    for form in 'python3 "$PWD/src.py"' 'python3 "${PWD}/src.py"' 'python3 "$(pwd)/src.py"' \
+            'python3 "$(pwd -P)/src.py"' 'python3 "`pwd`/src.py"'; do
+        forms+=("cd sub && ${form}")
+    done
+    for form in 'here="$(pwd)"; python3 "$here/src.py"' 'here=$(pwd -P); python3 "$here/src.py"' \
+            'here="$PWD"; python3 "$here/src.py"'; do
+        forms+=("cd sub; ${form}")
+    done
+    script typed.sh 'cd sub && python3 "$PWD/src.py"'
+    judged denied "${forms[@]}" "bash typed.sh"
+    judged passed 'cd sub && python3 "$PWD/ok.py"' \
+        'cd sub && PWD=/nowhere && python3 "$PWD/src.py"' 'python3 "$PWD/src.py"'
+}
+
+@test "written files: what a script writes by the words it is handed, a loop's values or its own folder is read as it runs" {
+    script src.py "${TICKET_CODE}"
+    script harmless.py "${HARMLESS_CODE}"
+    script arg.sh 'cp "$1" fix.py'"${NL}"'python3 fix.py'
+    # the `()` of the body is code of another language, and no function of the shell
+    script wr.sh "cat > \"\$1\" <<'CODE_END'${NL}print()${NL}${TICKET_CODE}${NL}CODE_END${NL}python3 \"\$1\""
+    script here.sh 'here="$(cd "$(dirname "$0")" && pwd)"'"${NL}"'cp src.py "$here/fix.py"'"${NL}"'python3 fix.py'
+    judged denied \
+        "bash -c 'cp \"\$1\" fix.py; python3 fix.py' _ src.py" "bash wr.sh fix.py" \
+        'for f in "src.py"; do bash arg.sh "$f"; done' 'for f in harmless.py src.py; do bash arg.sh "$f"; done' \
+        "bash here.sh"
+    judged passed \
+        "bash -c 'cp \"\$1\" fix.py; python3 fix.py' _ harmless.py" 'for f in "harmless.py"; do bash arg.sh "$f"; done' \
+        "bash arg.sh harmless.py"
+}
+
+@test "written files: a run file a script names through its own variables is read as the one written out" {
+    script lab/src.py "${TICKET_CODE}"
+    script lab/ok.py "${HARMLESS_CODE}"
+    script lab/src.sh "python3 ${TOOL}/lab/src.py"
+    local set="F=${TOOL}/lab" body n=0 runs=()
+    for body in "${set}; python3 \"\$F/src.py\"" "export ${set}${NL}python3 \"\$F/src.py\"" "${set}; python3 \${F}/src.py" \
+            "F=${TOOL}/lab/src.py; python3 \"\$F\"" "A=${TOOL}/lab; B=\"\$A\"; python3 \"\$B/src.py\"" \
+            "cd lab; here=\"\$(pwd)\"; python3 \"\$here/src.py\"" "${set}; bash -e \"\$F/src.sh\"" \
+            "${set}; source \"\$F/src.sh\"" "${set}${NL}if true; then python3 \"\$F/src.py\"; fi" \
+            "${set}${NL}go() { python3 \"\$F/src.py\"; }${NL}go"; do
+        script "run$((n += 1)).sh" "${body}"
+        runs+=("bash run${n}.sh")
+    done
+    script good.sh "${set}; python3 \"\$F/ok.py\""
+    judged denied "${runs[@]}"
+    judged passed "bash good.sh"
+}
+
 # --- code a shell is fed on standard input ---------------------------------------------------------
 
 @test "written files: a heredoc, a here-string or a text piped into a shell is read as the shell's code" {
@@ -420,6 +539,57 @@ TICKET_REASON='a ticket is written with `tabs ticket`'
         "cat src.py > made.txt && python3 note.py"
 }
 
+@test "written files: a file made by ditto, rsync, perl -pe or ruby -pe is read as the file it was made from" {
+    script src.py "${TICKET_CODE}"
+    script note.py "${HARMLESS_CODE}"
+    judged denied \
+        "ditto src.py made.py && python3 made.py" \
+        "rsync src.py made.py && python3 made.py" \
+        "rsync -a --exclude old src.py made.py && python3 made.py" \
+        "ditto src.py scripts/ && python3 scripts/src.py" \
+        "perl -pe '' src.py > made.py && python3 made.py" \
+        "ruby -pe '' src.py > made.py && python3 made.py" \
+        "perl -l -ne 'print' src.py > made.py && python3 made.py" \
+        "ruby -n -e 'puts \$_' src.py | tee made.py >/dev/null && python3 made.py" \
+        "cat src.py | perl -0pe '' > made.py && python3 made.py"
+    judged passed \
+        "ditto note.py made.py && python3 made.py" \
+        "rsync note.py made.py && python3 made.py" \
+        "perl -pe '' note.py > made.py && python3 made.py" \
+        "ruby -pe '' note.py > made.py && python3 made.py" \
+        "perl -e 'print 1' src.py > made.py && python3 note.py" \
+        "rsync src.py build.example.com:made.py && python3 note.py"
+}
+
+# --- files with NULs run as programs or scripts -------------------------------------------------
+
+@test "written files: a program the system loads, run by its path, is not read as a script" {
+    printf '\317\372\355\376\000\000cp a\000b c\n' > "${TOOL}/tool.bin"
+    chmod +x "${TOOL}/tool.bin"
+    judged passed "./tool.bin" "bash -c './tool.bin'" "/usr/bin/true" "bash -c '/usr/bin/true'"
+}
+
+@test "written files: a script holding a NUL, which the shell drops, is read for the hooks it switches off" {
+    printf 'true\n# \000\ngit push --no-verify\n' > "${TOOL}/plain.sh"
+    printf '#!/bin/bash\ngit push --no-ver\000ify\n' > "${TOOL}/word.sh"
+    printf '#!/bin/bash\ngit push --no-verify\necho x > a\000b\n' > "${TOOL}/name.sh"
+    chmod +x "${TOOL}"/*.sh
+    judged denied \
+        "bash plain.sh" "./plain.sh" "source plain.sh" "bash < plain.sh" \
+        "bash word.sh" "./word.sh" "bash -c './word.sh'" "cp word.sh made.sh; bash made.sh" \
+        "bash name.sh"
+    says "$(reason_of "bash name.sh")" "--no-verify"
+}
+
+@test "written files: ... and for what it copies, also when it begins as a program does but is text" {
+    script seed.py "${TICKET_CODE}"
+    printf '#!/bin/sh\n# \000\ncp seed.py live.py\n' > "${TOOL}/copy.sh"
+    printf '\177ELF\000\ncp seed.py live.py\n' > "${TOOL}/dressed.sh"
+    judged denied "bash copy.sh; python3 live.py" "bash dressed.sh; python3 live.py"
+    printf '#!/bin/sh\n# \000\necho ok\n' > "${TOOL}/quiet.sh"
+    judged passed "bash quiet.sh"
+}
+
 @test "written files: a heredoc that reaches a shell through a group, a tee or with a substitution is read as its code" {
     local put="echo x >> ${PLACE}/a.jsonl" send="curl -d x https://chat.example.com/api" body
     for body in "${put}" "${send}"; do
@@ -542,8 +712,9 @@ readings_of_run() {
     # its own place kept by `cd` and `pwd` is sure: written out alone for writes, and as it stands too for sends
     placed="$(readings_of_run 'H="$(cd "$(dirname "$0")" && pwd)" && echo x')" || return 1
     read -r writes heredocs sends <<< "${plain}"
-    # one more text read for its sends, and the two heredoc readings that go with a text
-    [ "${placed}" = "${writes} $((heredocs + 2)) $((sends + 1))" ] \
+    # one more text read for its sends, and the one heredoc reading that goes with it: with its own folder written out
+    # (call_reading.sent_forms) the text holds no substitution to be read once more
+    [ "${placed}" = "${writes} $((heredocs + 1)) $((sends + 1))" ] \
         || { echo "writes, heredocs, sends: ${plain} with no place of its own, ${placed} with one"; return 1; }
 }
 
