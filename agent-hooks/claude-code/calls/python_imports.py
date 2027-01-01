@@ -25,6 +25,7 @@ from calls import texts
 from calls.languages import language_of
 from calls.reading_budget import MAX_KEPT_FILES, ReadingBudget, Verdict
 from calls.shell_assignments import steps
+from destination_words import HERE_SPELLED
 from shell_commands import program_of
 from syntax_trees import parsed, walked_of
 from later import later_pattern
@@ -42,8 +43,6 @@ VALUED_OPTION = re.compile(r"-([bBdEhiIOPqRsStuvVx]*)([cmWX])(.*)", re.S)
 #: An import as a line of code spells it, for code this Python cannot parse.
 IMPORT_LINE = later_pattern(r"(?:^|;)[ \t]*(?:from[ \t]+(\.*[\w.]*)[ \t]+import\b|import[ \t]+([\w.]+(?:[ \t]*,[ \t]*[\w.]+)*))",
                          re.M)
-#: The folder a call stands in as the shell spells it; with `-P` (the group), as it is with its links followed.
-HERE_SPELLED = re.compile(r"\$\{PWD\}|\$PWD\b|\$\(\s*pwd(\s+-P)?\s*\)|`\s*pwd(\s+-P)?\s*`")
 #: A folder a `cd` names that the line's text does not tell: an expansion or a pattern stands in it.
 UNTOLD_FOLDER = re.compile(r"[$`*?\[]")
 #: The calls that import the module a literal names.
@@ -155,7 +154,7 @@ def imported_names(code: str) -> tuple[list[tuple[int, str]], list[str]]:
         return names, []
     names: list[tuple[int, str]] = []
     paths: list[str] = []
-    for node in walked_of(tree, ast.Import, ast.ImportFrom, ast.Call):
+    for node in walked_of(tree, ast.Import, ast.ImportFrom, ast.Call, ast.Assign, ast.AugAssign):
         if isinstance(node, ast.Import):
             names += [(0, alias.name) for alias in node.names]
         elif isinstance(node, ast.ImportFrom):
@@ -167,6 +166,10 @@ def imported_names(code: str) -> tuple[list[tuple[int, str]], list[str]]:
                 names += [(0, literal) for literal in _literals(node)[:1]]
             elif called in ("insert", "append", "extend") and _of_sys_path(node.func):
                 paths += _literals(node)
+        else:       # `sys.path[:0] = […]`, `sys.path += […]`: a folder added by an assignment
+            targets = node.targets if isinstance(node, ast.Assign) else [node.target]
+            if any(re.fullmatch(r"sys\.path(\[.*\])?", ast.unparse(target)) for target in targets):
+                paths += _strings(node.value)
     return names, paths
 
 
@@ -185,8 +188,12 @@ def _of_sys_path(called: ast.expr) -> bool:
 
 def _literals(call: ast.Call) -> list[str]:
     """The strings written anywhere in a call's arguments."""
-    return [each.value for argument in call.args for each in ast.walk(argument)
-            if isinstance(each, ast.Constant) and isinstance(each.value, str)]
+    return [text for argument in call.args for text in _strings(argument)]
+
+
+def _strings(tree: ast.AST) -> list[str]:
+    """The strings written anywhere in `tree`."""
+    return [each.value for each in ast.walk(tree) if isinstance(each, ast.Constant) and isinstance(each.value, str)]
 
 
 def candidates_of(name: str, folder: Path) -> Iterator[Path]:

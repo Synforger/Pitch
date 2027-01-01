@@ -181,6 +181,10 @@ DATA_LISTING_CALLS = frozenset({"os.listdir", "glob.glob", "glob.iglob", "range"
 ENTRY_GIVERS = frozenset({"infolist", "getinfo"})
 SAME_ENTRIES = frozenset({"sorted", "list", "tuple", "reversed"})
 ENTRY_FIELDS = frozenset({"filename", "file_size", "compress_size", "date_time"})
+#: What makes an XML tree, whose `write` is handed the file it writes.
+TREE_MAKERS = frozenset(f"{module}.{name}" for module in ("xml.etree.ElementTree", "lxml.etree")
+                        for name in ("ElementTree", "parse"))
+
 #: Methods that write no file: a string's, a mapping's or a sequence's, a path's that read, a match's,
 #: an open file's (what it writes was opened for writing, which the `open` already gives).
 PURE_METHODS = frozenset({
@@ -207,6 +211,13 @@ PURE_METHODS = frozenset({
 PATH_MOVES = frozenset({"move", "move_into"})
 PATH_TRANSFERS = PATH_MOVES | {"copy", "copy_into"}
 _PATH_TARGET_KEYWORDS = ("target", "target_dir")
+#: A folder spelled by dots alone (`.`, `..`, `../..`) or by a bare name with no `/` and no extension (`sub`): a
+#: reader takes neither for a file while nothing of that name is there.
+UNTAKEN_FOLDER = re.compile(r"(?:\.{1,2}/)*\.{1,2}/?|[^/.]+")
+#: The names that stand for such a folder, and the calls that give the folder the code runs in.
+DOT_NAMES = {"os.curdir": ".", "os.path.curdir": ".", "posixpath.curdir": ".",
+             "os.pardir": "..", "os.path.pardir": "..", "posixpath.pardir": ".."}
+FOLDER_CALLS = frozenset({"os.getcwd", "pathlib.Path.cwd"})
 #: The classes of pathlib that have those methods (a pure path has none), and their methods that give one.
 PATH_CLASSES = frozenset({"pathlib.Path", "pathlib.PosixPath", "Path", "PosixPath"})
 _PATH_CLASS_MAKERS = frozenset({"home", "cwd", "from_uri"})
@@ -754,7 +765,9 @@ class _Reader:
 
     def written(self, *, known_writes_only: bool = False, operands: bool = True) -> str:
         if not known_writes_only and self._hands_on_unknown() is not None:
-            return self._code
+            # a folder spelled by dots or a bare name is no name in the code itself: it is put beside it as one
+            return "\n".join([self._code, *(repr(folder.value) for call in self._calls
+                                            for folder in self._folder_destination(call))])
         if known_writes_only:
             names: list[str] = []
             for target in (t for node in self._calls
@@ -1612,13 +1625,43 @@ class _Reader:
     def _targets(self, call: ast.Call, *, known_writes_only: bool = False, operands: bool = True) -> list[ast.AST]:
         """What `call` writes (see the module's docstring): what it writes itself, and what a function handed
         to it may write when the call runs it."""
-        return [*self._own_targets(call, known_writes_only=known_writes_only, operands=operands), *self._run_on(call)]
+        return [*self._own_targets(call, known_writes_only=known_writes_only, operands=operands), *self._run_on(call),
+                *self._folder_destination(call)]
+
+    def _folder_destination(self, call: ast.Call) -> list[ast.AST]:
+        """Where a copy or a move puts into, spelled so that no reader takes it for a file (UNTAKEN_FOLDER:
+        `shutil.copytree("lib", ".")`, `Path(a).rename("..")`, `shutil.copytree("lib", "sub")`), written so that it
+        is read as the folder itself (table_calls.FOLDER_ITSELF)."""
+        name = self._dotted(call.func)
+        if name in _local_writes():         # a function is handed where it goes second
+            goes = table_calls.argument(call, 1, "dst")
+        elif isinstance(call.func, ast.Attribute) and (
+                name is None and call.func.attr in _receiver_moves() and len(call.args) == 1
+                or self._transfers_path(call.func)):
+            goes = next((k.value for k in call.keywords if k.arg in _PATH_TARGET_KEYWORDS),
+                        call.args[0] if call.args else None)
+        else:
+            return []
+        if goes is None:
+            return []
+        value = self._value(goes)
+        if isinstance(value, ast.Call) and self._dotted(value.func) in FOLDER_CALLS:
+            folder = "."
+        else:
+            folder = DOT_NAMES.get(self._dotted(value) or "") or self._spelled_folder(goes)
+        if folder is None or not UNTAKEN_FOLDER.fullmatch(folder):
+            return []
+        return [ast.Constant(value=table_calls.FOLDER_ITSELF.format(folder.rstrip("/")))]
 
     def _own_targets(self, call: ast.Call, *, known_writes_only: bool, operands: bool = True) -> list[ast.AST]:
         """What `call` writes itself; with `known_writes_only`, nothing for a call this module does not know
         as one that writes."""
         args = [*call.args, *(k.value for k in call.keywords)]
         name = self._dotted(call.func)
+        # A socket's address is opened, not written: that one argument is left out, every other one stays.
+        called = f".{call.func.attr}" if name is None and isinstance(call.func, ast.Attribute) else name
+        if called is not None and self._is_address(address := table_calls.address_of(called, call)):
+            args = [each for each in args if each is not address]
         if name is None and isinstance(call.func, ast.Attribute):
             method, receiver = call.func.attr, call.func.value
             # A logger writes where its handlers were set up to, not where it is handed a word.
@@ -1634,6 +1677,8 @@ class _Reader:
                 return [*([receiver] if method in PATH_MOVES and goes else []), *goes]
             if method == "open":
                 return [receiver] if table_calls.mode_writes(call, self._member_mode_place(receiver)) else []
+            if method == "write" and self._is_tree(receiver):
+                return [*call.args[:1], *(k.value for k in call.keywords if k.arg == "file_or_filename")]
             if method in PURE_METHODS or method in GROWS or method.startswith("is_") or known_writes_only \
                     or table_calls.only_reads(f".{method}", call):
                 return []
@@ -2047,6 +2092,11 @@ class _Reader:
             node = given[0] if len(given) == 1 else node
         return node if isinstance(node, ast.Lambda) else None
 
+    def _is_tree(self, node: ast.AST) -> bool:
+        """Whether `node` is an XML tree (`ET.ElementTree(root)`, `ET.parse(path)`), or a name one of whose values is."""
+        values = self._values.get(node.id, []) if isinstance(node, ast.Name) else [node]
+        return any(isinstance(value, ast.Call) and self._dotted(value.func) in TREE_MAKERS for value in values)
+
     def _only_reads(self, call: ast.Call) -> bool:
         """Whether `call` is known to write no file and run nothing it is handed: a pure function, a pure
         method (`replace` only as a string's or a date's) or an `open` that reads."""
@@ -2058,6 +2108,8 @@ class _Reader:
             if method == "open":
                 return not table_calls.mode_writes(call, self._member_mode_place(call.func.value))
             if method == "replace" and not self._replaces_by_arguments(call):
+                return False
+            if method == "write" and self._is_tree(call.func.value):
                 return False
             if (call.args or call.keywords) and self._transfers_path(call.func):
                 return False
@@ -2479,6 +2531,32 @@ class _Reader:
             seen.add(node.id)
             node = self._values[node.id][0]
         return node
+
+    def _is_address(self, node: ast.AST | None) -> bool:
+        """Whether `node`, or what a name one plain assignment alone binds was given, is an internet socket's address
+        that brings no path: a tuple of a host, a port that is a number, and what follows them."""
+        node = self._given_once.get(node.id, node) if isinstance(node, ast.Name) else node
+        return isinstance(node, ast.Tuple) and len(node.elts) > 1 \
+            and all(self._brings_no_path(part, set()) for part in node.elts) \
+            and self._brings_no_path(node.elts[1], set(), number=True)
+
+    def _brings_no_path(self, node: ast.AST, met: set[str], *, number: bool = False) -> bool:
+        """Whether a part of an address can hold no path: a number, a text with neither `/` nor `~` (the words the
+        command line hands the code are written out as such texts), `int()` of anything, `str()` of these, each also
+        by a name one plain assignment alone binds. With `number`, only a number. A value of the environment is not
+        one: the code may have written it."""
+        if isinstance(node, ast.Name):
+            return node.id in self._given_once and node.id not in met \
+                and self._brings_no_path(self._given_once[node.id], met | {node.id}, number=number)
+        if isinstance(node, ast.Constant):
+            return isinstance(node.value, (int, float)) \
+                or not number and isinstance(node.value, str) and not {"/", "~"} & set(node.value)
+        if not isinstance(node, ast.Call) or node.keywords:
+            return False
+        called = self._dotted(node.func)
+        if called not in ("int", "str") or called in self._functions:
+            return False
+        return called == "int" or not number and all(self._brings_no_path(each, met) for each in node.args)
 
     def _word(self, node: ast.AST) -> str:
         """The word `node` stands for when it is a string the code holds, else `_`."""

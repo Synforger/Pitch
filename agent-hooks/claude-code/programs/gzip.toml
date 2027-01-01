@@ -1,0 +1,6 @@
+# gzip and bzip2: each file handed over is replaced by, or has beside it, the packed or unpacked one
+names = ["gzip", "gunzip", "bzip2", "bunzip2", "uncompress"]
+
+[[writes]]
+operand = "all"
+unless_options = ["c", "l", "t", "--stdout", "--to-stdout", "--list", "--test"]   # it only reads them

@@ -127,7 +127,7 @@ CALL_FORMS: dict[str, tuple[str, dict]] = {
     "curl that sends": ("Bash", {"command": "curl -s -X POST https://example.com/notes -d 'a note'"}),
     "command on another machine": ("Bash", {"command": "ssh example.com ls"}),
     "message to another tab": ("Bash", {"command": "tabs send ses_000000000000 <scratch>/note.txt"}),
-    "line added to a ticket": ("Bash", {"command": "tabs ticket add t-000000-00 <scratch>/note.txt"}),
+    "line added to a Deck row": ("Bash", {"command": "tabs deck log 1 --what 'a note'"}),
     "message to another session": ("SendMessage", {"to": "session-0000", "message": "a note"}),
     "watched command": ("Monitor", {"command": "tail -f <scratch>/note.txt", "description": "a note"}),
     "service tool that sends": (
