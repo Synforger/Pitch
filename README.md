@@ -3765,8 +3765,10 @@ side, and its line ends (`scanners/secrets/_internal/printable_runs.py`): read w
 one artifact of a test run took more than a look has. No rule finds a key in fewer characters. A binary that holds the
 header of a private key, or `airtable`, `facebook` or `sourcegraph` (words a rule needs that may stand outside what it
 finds), is read whole. Every way out (a commit, a push, a send, a file left for the operator) reads every byte. In a
-binary the look does not see a password whose characters past ASCII are written otherwise than in UTF-8; a way out
-still reads it. A key written in UTF-16, or packed inside a zip, is seen neither by the look nor by a scan of the
+binary the look does not see a password whose characters past ASCII are written otherwise than in UTF-8, nor the
+credentials of a `curl` whose name is followed at once by a byte that is not printable UTF-8 (a character in
+Shift-JIS, say): that run is shorter than eight characters and is left out, and the rule needs it. A way out still
+reads both. A key written in UTF-16, or packed inside a zip, is seen neither by the look nor by a scan of the
 bytes. What the runs leave is mostly empty lines, so the look shares its input among several `gitleaks` by the lines
 that hold something; a way out shares by all its lines.
 
