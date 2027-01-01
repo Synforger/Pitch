@@ -443,7 +443,7 @@ json.dump(d, open(p, 'w'))"
         write_to "${f}"
         service_signin || { echo "not the guard's tab's: ${f}"; echo "${output}"; return 1; }
     done
-    [[ "${output}" == *'tabs ticket pass <id> 番人'* ]]
+    [[ "${output}" == *'tabs deck add task'* && "${output}" == *"--assignee <the guard's tier>"* ]]
     said "はい"
     bash_call "gh auth login --web" toolu_2
     service_signin

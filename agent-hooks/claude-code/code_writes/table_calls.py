@@ -76,6 +76,13 @@ def only_reads(name: str, call: ast.Call) -> bool:
                for entry in registry.entries(name, "reads", language=PYTHON))
 
 
+def address_of(name: str, call: ast.Call) -> ast.expr | None:
+    """The argument of a call of `name` the table says is a socket's address (`[[reads]] address`), else None."""
+    if not any(entry.get("address") for entry in registry.entries(name, "reads", language=PYTHON)):
+        return None
+    return argument(call, 0, "address")
+
+
 def unpacked_into(name: str, call: ast.Call, spelled: Callable[[ast.expr], str | None]) -> list[ast.AST]:
     """The folder a call that opens an archive puts it into, besides what it is handed: the one it is handed, as far
     as the code spells it (`spelled`), else the current folder (`default`), also when it is handed none. Empty for any
@@ -86,7 +93,7 @@ def unpacked_into(name: str, call: ast.Call, spelled: Callable[[ast.expr], str |
     for entry in registry.entries(name, "unpacks_into", language=PYTHON):
         if through in entry.get("not_through", ()):
             continue
-        given = _argument(call, entry["argument"], entry["keyword"])
+        given = argument(call, entry["argument"], entry["keyword"])
         empty = given is None or isinstance(given, ast.Constant) and not given.value
         folder = None if empty else spelled(given)
         if folder is not None and folder.startswith(("/", "~")):
@@ -105,7 +112,7 @@ def _spread(call: ast.Call) -> bool:
     return any(isinstance(arg, ast.Starred) for arg in call.args) or any(k.arg is None for k in call.keywords)
 
 
-def _argument(call: ast.Call, position: int, keyword: str) -> ast.expr | None:
+def argument(call: ast.Call, position: int, keyword: str) -> ast.expr | None:
     """The argument of a call at `position` or by `keyword`, or None when the code does not show it there."""
     for given in call.keywords:
         if given.arg == keyword:

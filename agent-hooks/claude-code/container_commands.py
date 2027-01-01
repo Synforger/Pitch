@@ -170,14 +170,14 @@ def _given(words: Sequence[str], at: int, valued: frozenset[str]) -> tuple[str, 
 
 
 def compose_call(words: Sequence[str]) -> ComposeCall | None:
-    """The compose call `words` (its program first) when it starts services, else None."""
+    """The compose call `words` (its program first) when it starts services or builds their images, else None."""
     if not words or os.path.basename(words[0]) not in programs():
         return None
     subcommand = _subcommand(words)
     if subcommand is None or not _is_compose(words, subcommand):
         return None
     name = words[subcommand.at]
-    if name not in _table("compose_subcommands"):
+    if name not in _table("compose_subcommands") | _table("compose_build_subcommands"):
         return None
     run = name in _table("subcommands")
     valued = _table("options_with_value" if run else "compose_options_with_value")
@@ -229,7 +229,9 @@ def build_call(words: Sequence[str]) -> BuildCall | None:
             target = value if option in _table("target_options") else target
             at, _ = _skip_option(words, at, valued, frozenset())
         else:
-            context = words[at]     # the last word that is no option, past the value of one the table does not know
+            # the last word that is no option, past the value of one the table does not know; `-` stays, since the
+            # delimiter of the heredoc that feeds it stands among the words after it
+            context = context if context == "-" else words[at]
             at += 1
     return BuildCall(dockerfile, context, target) if context else None
 

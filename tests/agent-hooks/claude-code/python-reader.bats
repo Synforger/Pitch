@@ -89,7 +89,9 @@ $1"
                  $'WORK = ROOT + "/work"\nshutil.rmtree(WORK)' \
                  'shutil.rmtree(f"{ROOT}/work")' \
                  $'TOP = Path(ROOT)\nWORK = TOP / "work"\nshutil.rmtree(str(WORK.resolve()))' \
-                 $'BASE = Path(ROOT)\nWORK = BASE.joinpath("work", "out")\nWORK.write_text("x")'; do
+                 $'BASE = Path(ROOT)\nWORK = BASE.joinpath("work", "out")\nWORK.write_text("x")' \
+                 $'def drop(root):\n    shutil.rmtree(os.path.join(root, "work"))\ndrop(ROOT)' \
+                 $'WORK = (sys.argv[1] or ROOT) + "/work"\nshutil.rmtree(WORK)'; do
         under_root "${body}"
         passed || { echo "refused: ${body}"; echo "${output}"; return 1; }
     done
@@ -97,15 +99,27 @@ $1"
 
 @test "python reader: a written path the code does not settle counts every folder it may start from" {
     local body
-    for body in $'def drop(root):\n    shutil.rmtree(os.path.join(root, "work"))\ndrop(ROOT)' \
-                 $'for name in ("work", "out"):\n    shutil.rmtree(os.path.join(ROOT, name))' \
+    for body in $'for name in ("work", "out"):\n    shutil.rmtree(os.path.join(ROOT, name))' \
                  $'WORK = ROOT + ("/work" if sys.argv[1] else "/out")\nshutil.rmtree(WORK)' \
-                 $'WORK = (sys.argv[1] or ROOT) + "/work"\nshutil.rmtree(WORK)' \
                  $'WORK = os.path.join(ROOT, "work")\nif sys.argv[1]:\n    WORK = ROOT\nshutil.rmtree(WORK)' \
                  $'WORK = os.path.join(ROOT, sys.argv[1])\nshutil.rmtree(WORK)' \
                  'shutil.rmtree(os.path.join(ROOT, "guard-config"))' \
                  $'KEPT = Path(ROOT) / "home" / ".claude" / "projects"\nshutil.rmtree(KEPT)' \
                  $'OUT = os.path.join(ROOT, "work")\nshutil.rmtree(OUT)\nshutil.rmtree(ROOT)'; do
+        under_root "${body}"
+        denied || { echo "not refused: ${body}"; return 1; }
+    done
+}
+
+@test "python reader: a folder handed to a function, or named by a word or else the root, is refused where the guard keeps what it holds" {
+    local body
+    for body in $'def drop(root):\n    shutil.rmtree(root)\ndrop(ROOT)' \
+                 $'def drop(root):\n    shutil.rmtree(os.path.join(root, "guard-config"))\ndrop(ROOT)' \
+                 $'def drop(root, name):\n    shutil.rmtree(os.path.join(root, name))\ndrop(ROOT, "work")\ndrop(ROOT, "guard-config")' \
+                 $'def drop(root):\n    shutil.rmtree(os.path.join(root, "work", ".."))\ndrop(ROOT)' \
+                 $'WORK = sys.argv[1] or ROOT\nshutil.rmtree(WORK)' \
+                 $'WORK = (sys.argv[1] or ROOT) + "/guard-config"\nshutil.rmtree(WORK)' \
+                 $'WORK = (sys.argv[1] or ROOT) + "/home/.claude/projects"\nshutil.rmtree(WORK)'; do
         under_root "${body}"
         denied || { echo "not refused: ${body}"; return 1; }
     done
