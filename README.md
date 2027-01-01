@@ -1151,6 +1151,12 @@ Not looked through, or not found:
 - The members of one object that a compiler empties in one chain (`t.a=t.b=void 0`), where a name that holds `key`
   reads as set to the next one. Only the `=` of the chain are kept from the rules, so a key with a shape of its own is
   told in a name too, and so is any value a chain sets.
+- The name of a stored file in JSON, under `key` or a name that says so (`image_key`): folders of small letters, then 8
+  to 16 small hexadecimal digits (what 64 bits hold) and an ending at the most (`"key": "scene/<hash>"`). A secret of
+  this shape under such a name passes too; a longer one, one under `api_key` and one outside JSON are told.
+- The name of the file itself, under the same fields of its JSON (`<id>.json` that holds `"key": "<id>"`): 8 to 32 small
+  hexadecimal digits, the same as the file's name before its ending. Looked at only where the file's path is known, not
+  for a text handed on by itself; any other value under the field is told.
 
 A key written into code that a command runs, or into a URL it reads, is stopped like any other.
 
@@ -1510,7 +1516,9 @@ step earlier, before each tool call, from the same `areas.txt`:
   written out for this. A shell's `-c` string, and a heredoc fed to a
   shell (straight, or through a `( )` or `{ }` group or `tee`; what the shell fills in standing as written), is
   read as a command line of its own. Python code written into the
-  command (`python3 -c`, a heredoc or a here-string fed to it) is read as a
+  command (`python3 -c`, a heredoc or a here-string fed to it, or what an `echo` or a `printf` writes into the
+  standard input of an interpreter that takes its code there, through a pipe, a group, `tee`, a `cat` of no file
+  or `<( )`) is read as a
   syntax tree, and counts only the parts that reach a call that writes (an
   `open` in a writing mode, `Path.write_text` and the other methods of a path
   that write it, the destination of a rename) or a call the guard does not
@@ -3101,7 +3109,9 @@ session read (`scanners/destinations/send-scan.py`, which any other entry point 
   backtick or process substitution runs in a shell of its own and moves nothing outside it
   (`HERE="$(cd "$(dirname "$0")" && pwd)"; scp a.tar host:/x/` sends the start folder's `a.tar`);
   the commands inside it see it. After a `cd` to a folder only known when the command runs (`cd "$X"`,
-  `cd $(…)`, `cd -`, `popd`) or not there yet, a relative name cannot be scanned. A file of code run
+  `cd $(…)`, `cd -`, `popd`) or not there yet, a relative name cannot be scanned. Where the line sets the
+  variable to a value written out (`D=/a; cd "$D"`), what is run there is read in that folder too, and a relative
+  name still cannot be scanned: the shell has more ways to set `D` anew than are read. A file of code run
   by a relative name (`bash run.sh`, `python3 tool.py`, `source env.sh`, or a program named by a path from
   the folder, as in a `./` or a `scripts/` path, whose name ends as a file of code does, such as `.sh` or
   `.py`) is read in the folders known before that `cd`, and is
@@ -3132,7 +3142,11 @@ session read (`scanners/destinations/send-scan.py`, which any other entry point 
   `-e`) is read like one standing alone.
   Other network commands are read the same way: `scp` / `rsync` (the local
   files copied to a remote host, a host in brackets (`[host]:path`) read as the host; a folder
-  counts as a file that cannot be scanned), `ssh` / `nc` (the remote command and standard input), `mail` /
+  counts as a file that cannot be scanned, and the files under it are read besides, as far as the limits of a zip
+  reach, so that a key in one stops the send, those behind a link to a folder where the copy takes what the link leads to
+  (`scp -r`, `rsync -L` and its kind, and in a copy to a bucket or a remote `aws s3 cp --recursive` / `sync` unless
+  `--no-follow-symlinks`, and `rclone -L`); what an `rsync` leaves out by an `--exclude` or `--exclude-from` written
+  out, a name or a `*`, is not read, unless another rule or a variable may send it after all), `ssh` / `nc` (the remote command and standard input), `mail` /
   `mailx` / `sendmail` (subject, body and attachments, named `mail:<domain>`),
   HTTPie (`http` / `https` / `xh`: request items and uploaded files),
   `websocat` / `wscat` (standard input and the message given to send),
@@ -3659,10 +3673,23 @@ A call that takes something out only by a commit or by `tabs` commands (`send`, 
 `deck`) waits for less, where its words tell every file it may carry: only the looks that may list one of those files,
 and none where it carries no file, as for a `tabs deck log` whose words are written on the line. A `tabs` line is told
 only where every command of it writes what its words tell: `tabs`, a program that only reads, `git add` and `git
-commit`, with a file written by a redirection only from `cat`, `echo`, `printf`, `head` or `tail` that no pipe feeds. A
+commit`, with a file written by a redirection only from `cat`, `echo`, `printf`, `head` or `tail` that no pipe feeds,
+and with a `cd` only where it surely moves the shell that runs what follows: the `cd`s lead the line as
+`cd <folder>` followed by `&&`, `;` or a line break, no parenthesis stands on the line, and the list they begin is
+not sent to the background. A
 line that runs a program (`python3`, `make`, a script, `bash -c`), one the shell fills part of in (a variable, a
 substitution, a pattern), one that sends a file neither there nor written by it, or that names a folder, waits as any
 send does.
+
+A send of files does not wait for the looks of its own session where those files are held for nothing
+(`carried_check.py`). Before the call runs they are checked by the checks a look makes (the place, words of the lists,
+copies of documents, keys), with the areas each waiting call had read and with those read by now. Where all of them pass
+to the end, the call goes: the sheets stay, and what their looks find in other files is told after it rather than
+before. It waits as above where a file is held for something, where the check does not end in 4 s, where the line writes
+a file or runs `git`, where a `tabs` command of it is not `send`, `report` or `new`, where a file is not named by its own
+path (a link, a folder), is listed as left outside or lies in a folder of what is handed to people, where the call of a
+sheet ran with other `GUARD_` variables, and where the file changes while it is checked. A file written between this
+check and the send, as between the send check and the send, is left to the look at the call that wrote it.
 
 A commit is not always to be told from the words of a call (`make`, a script that is run), so `pre-commit` waits,
 however the commit was started (`left_outside.py --before-commit`): for the looks, of any session that had read an
@@ -3673,6 +3700,13 @@ A file changed after its call ended, by no call of the session, and not made dur
 whoever changed it. A sheet whose looker died is looked at again, and after the
 second time the session is told it was not looked at. Where no sheet can be kept or no worker started, and with
 `GUARD_LOOK_IN_FRONT` set (which only makes the call wait), the call makes the look itself.
+
+Where several sheets of one session wait, a look takes what was found in a file by a check that began after its call
+had ended, under the same variables, while what the file held then is still at its start (a log that only grew): the
+check of an earlier sheet,
+or, where the later sheets go to places the first does not, one run of each check over the files of all of them
+(`GUARD_LOOK_AHEAD_S`, 5 s). A file written over or replaced since is checked again, as is one no run reached, and
+each sheet is told of its own files as it would be by itself.
 
 **Bounded.** The hook after a call answers within about a second of its start, whatever stage it is at
 (`GUARD_FRONT_LIMIT_S`): it does its work in a process of its own, and what is not done by then goes on there, with a
@@ -3767,8 +3801,9 @@ lies in a call of theirs. Only its own may
 remove it; of any other the session is told to put back what it changed. It stays own while it holds what was
 listed; changed by another tab, it is nobody's own. A file moved or copied with its times keeps the creation
 time it had, so it is not the mover's to remove. The record goes when the file is removed, or is back to what git
-holds (tracked, clean, and not the listed content). A wrong entry is taken off by the guard's own tab:
-`left_outside.py --clear <path>`. The session's work folder, the agents' folders and the settings are
+holds (tracked, clean, and not the listed content); the id git stores the listed content under stays, and
+`pre-push` (`--check-sent`) refuses commits that hold it, or a listed file. A wrong entry is taken off by the
+guard's own tab: `left_outside.py --clear <path>`. The session's work folder, the agents' folders and the settings are
 never listed.
 
 What this look does not see:
@@ -4892,7 +4927,8 @@ A conversation still being written is judged again, whole, once it holds a new c
 other files the guard looks at (a script that a script runs), the tables of private documents, the programs the guard calls and `PATH`: after a change of one of those, remove
 the folder to judge again. It holds no command, path or reason, only the owner reads it, and a file written over 14
 days ago is removed by the next run: `<platform root>/cache/guard/new-stops`, or `~/.cache/guard-new-stops`
-without a platform root. A conversation with a call the guard did not answer, and one judged after a setting changed, are not kept.
+without a platform root. A conversation with a call the guard did not answer or broke on (its verdict is `broke`, not `stop`), and one judged after a
+setting changed, are not kept.
 
 The calls counted are those made within the last `--days` whose tool fits a `--tool` glob (every tool when none is
 given) and that a `--match` pattern finds (and `--with` too, when given). The patterns search the command of a Bash

@@ -2064,14 +2064,50 @@ class _Reader:
             name = self._dotted(call.func)
             if not name or not RUNS_COMMAND.fullmatch(name):
                 continue
-            words = self._command_words(name, call)
-            if words is None:
-                continue
             env = next((k.value for k in call.keywords if k.arg == "env"), None)
             settings = [f"{self._word(key)}={self._word(value)}" for key, value in
                         zip(env.keys, env.values) if key is not None] if isinstance(env, ast.Dict) else []
-            lines.append(" ".join([*map(shlex.quote, settings), words]))
+            lines += [" ".join([*map(shlex.quote, settings), words]) for each in self._taken_whole(call)
+                      if (words := self._command_words(name, each)) is not None]
         return lines
+
+    def _taken_whole(self, call: ast.Call) -> list[ast.Call]:
+        """`call`, or, where what it runs is all a `*name` takes (`lambda *a: run(list(a))`), such a call for each
+        call of that lambda or function, with that call's words."""
+        line = call.args[0] if call.args else None
+        if isinstance(line, ast.Call) and self._dotted(line.func) in ("list", "tuple") and len(line.args) == 1:
+            line = line.args[0]
+        if not isinstance(line, ast.Name):
+            return [call]
+        for node in self._nodes:
+            if not (isinstance(node, (ast.Lambda, ast.FunctionDef, ast.AsyncFunctionDef)) and node.args.vararg
+                    and node.args.vararg.arg == line.id and any(inner is call for inner in ast.walk(node))):
+                continue
+            names = {name for name, values in self._values.items() if values == [node]} \
+                if isinstance(node, ast.Lambda) else {node.name}
+            return [ast.Call(func=call.func, args=[ast.List(elts=each.args, ctx=ast.Load()), *call.args[1:]],
+                             keywords=call.keywords)
+                    for each in self._calls if isinstance(each.func, ast.Name) and each.func.id in names] or [call]
+        return [call]
+
+    def _split_string(self, node: ast.AST | None) -> ast.AST | None:
+        """The list `"a b".split()` or `shlex.split("a b")` makes of a string the program holds, else `node`."""
+        if not isinstance(node, ast.Call) or node.keywords:
+            return node
+        by_shell = self._dotted(node.func) == "shlex.split" and len(node.args) == 1
+        if by_shell:
+            text = self._value(node.args[0])
+        elif isinstance(node.func, ast.Attribute) and node.func.attr == "split" and not node.args:
+            text = self._value(node.func.value)
+        else:
+            return node
+        if not (isinstance(text, ast.Constant) and isinstance(text.value, str)):
+            return node
+        try:
+            words = shlex.split(text.value) if by_shell else text.value.split()
+        except ValueError:
+            return node
+        return ast.List(elts=[ast.Constant(word) for word in words], ctx=ast.Load())
 
     def _command_words(self, name: str, call: ast.Call) -> str | None:
         """The command line `call` runs, as a shell reads it, or None when it cannot be told."""
@@ -2088,7 +2124,7 @@ class _Reader:
                 line = ast.List(elts=args[skip:], ctx=ast.Load())
         else:
             line = args[0] if args else None
-        line = self._value(line)
+        line = self._split_string(self._value(line))
         if isinstance(line, (ast.List, ast.Tuple)):
             return " ".join(map(shlex.quote, self._list_words(line)))
         if isinstance(line, ast.Constant) and isinstance(line.value, str):
