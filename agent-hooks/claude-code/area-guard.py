@@ -4417,7 +4417,7 @@ def committed_script_named(source: calls.Source, names: tuple[str, ...]) -> bool
     its HEAD is no mark of the owner's hand. The same name changed since the commit, kept anywhere else, run with a
     variable given to it or with no line of the settings is not."""
     return source.file is not None and not source.written_by_command and source.file.name in names \
-        and agent_tooling.is_committed_script(source.file, source.text, guard_places.agents_folder()) \
+        and agent_tooling.is_committed_by_agent(source.file, source.text, guard_places.agents_folder()) \
         and trusted_scripts.is_listed(source.file, source.text)
 
 

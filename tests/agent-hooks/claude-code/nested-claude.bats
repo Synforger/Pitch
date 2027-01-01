@@ -372,6 +372,19 @@ settings_refused() {
     settings_refused "bash ${AGENT}/.tooling/distribute/sync-claude-settings.sh --apply"
 }
 
+@test "nested-claude: of the template's tools a listed test may start a stand-in, and no script writes the settings" {
+    agent_tools
+    local template="${AGENT_PLATFORM_ROOT}/tools/agent-template"
+    mkdir -p "${H}/.claude" "${template}/src"
+    cp -R "${AGENT}/.tooling" "${AGENT}/templates" "${template}/src/"
+    git init -q "${template}"
+    (cd "${template}" && git -c core.hooksPath=/dev/null add src && git -c core.hooksPath=/dev/null \
+        -c user.email="${ALLOWED_EMAIL}" -c user.name=Fixture -c commit.gpgsign=false commit -qm tools)
+    runs_free s1 "bash ${template}/src/.tooling/tests/stand-in.sh"
+    settings_refused "bash ${template}/src/.tooling/distribute/sync-claude-settings.sh --apply" \
+        "bash ${template}/src/.tooling/distribute/other-sync.sh"
+}
+
 @test "nested-claude: the test of the distribution script, as committed, writes the settings of its made-up home" {
     agent_tools
     runs_free s1 "bash ${AGENT}/.tooling/tests/test-sync-claude-settings.sh"
