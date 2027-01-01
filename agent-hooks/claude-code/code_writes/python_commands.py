@@ -364,12 +364,16 @@ class _Commands:
         files = [self._path(call.args[0])] if name == "runpy.run_path" else self._files_read_into(call.args[0])
         return [shlex.join(["python3", file]) for file in files if file]
 
+    def _settings(self, call: ast.Call) -> list[str]:
+        """The variables an `env=` mapping of `call` sets, as a shell line writes them before a command."""
+        env = next((k.value for k in call.keywords if k.arg == "env"), None)
+        pairs = zip(env.keys, env.values) if isinstance(env, ast.Dict) else ()
+        return [shlex.quote(f"{self._word(key)}={self._word(value)}") for key, value in pairs if key is not None]
+
     def _lines_run(self, name: str, call: ast.Call) -> list[str]:
         """The command lines a call that runs a command (RUNS_COMMAND) runs."""
-        env = next((k.value for k in call.keywords if k.arg == "env"), None)
-        settings = [f"{self._word(key)}={self._word(value)}" for key, value in
-                    zip(env.keys, env.values) if key is not None] if isinstance(env, ast.Dict) else []
-        return [" ".join([*map(shlex.quote, settings), words]) for each in self._taken_whole(call)
+        settings = self._settings(call)
+        return [" ".join([*settings, words]) for each in self._taken_whole(call)
                 if (words := self._command_words(name, each)) is not None]
 
     def _puts(self, name: str | None, call: ast.Call) -> list[tuple[tuple[str, ...], str | None, str | None]]:

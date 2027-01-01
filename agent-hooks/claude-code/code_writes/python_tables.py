@@ -420,6 +420,8 @@ def _words_only(name: str) -> bool:
 
 #: The entry guard's file: a list that runs it is held to ASKS_THE_HOOK, not to being a file Python reads.
 ENTRY_HOOK = "area-guard.py"
+#: Where the deployment links that file, under the home folder.
+ENTRY_HOOK_LINK = f"~/.git-hooks/agent-hooks/claude-code/{ENTRY_HOOK}"
 
 #: Decorators that hand a function on to be called as it is, and write nothing of their own.
 WRAPPING_DECORATORS = frozenset({"functools.cache", "functools.lru_cache", "functools.cached_property"})

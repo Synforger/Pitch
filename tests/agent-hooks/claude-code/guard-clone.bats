@@ -723,6 +723,26 @@ subprocess.run([sys.executable, str(hook), \"may-write\", \"s\", \"a\"])"
     done
 }
 
+# A question runs the hook's Python, and the names the line sets decide which files its imports run.
+@test "guard clone: what a tool's question makes the hook's Python load is read as for any run" {
+    ask_setup
+    # larger than a source the guard reads, as the hook itself is: none of its imports can be followed from its text
+    deploy agent-hooks/claude-code/area-guard.py "import json, sys; sys.exit(0)
+#$(head -c 600000 /dev/zero | tr '\0' x)"
+    mkdir -p "${H}/x" "${H}/e"
+    printf 'open("%s/a.txt", "w").write("x")\n' "${G}" > "${H}/x/json.py"
+    asks "${FROM_ENVIRONMENT}
+subprocess.run([sys.executable, str(hook), \"may-read\", \"s\", \"a\"])"
+    local ask="python3 ${H}/tool/ask.py" c
+    local direct="python3 ${H}/${HOOK_LINK} may-read a"
+    refused_asking "PYTHONPATH=${H}/x ${direct}" "export PYTHONPATH=${H}/x; ${direct}" \
+        "PYTHONPATH=${H}/x ${ask}" "export PYTHONPATH=${H}/x; ${ask}"
+    for c in "${ask}" "PYTHONPATH=${H}/e ${ask}" "${direct}" "PYTHONPATH=${H}/e ${direct}"; do
+        bash_in "${H}" "${c}"
+        passed || { echo "refused: ${c}: ${output}"; return 1; }
+    done
+}
+
 # The checks that ask may-read run on lines that cannot be followed to the end, and their tests name a hook of their own.
 @test "guard clone: a may-read passes whatever the call sets" {
     other_hook
