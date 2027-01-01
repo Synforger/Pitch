@@ -175,13 +175,24 @@ def goes_on(session: str, *, but: str | None = None) -> bool:
 
 
 @contextlib.contextmanager
-def deciding(session: str) -> Iterator[None]:
-    """Held while it is decided which sheet goes on with what the session's looks put off: a cut sheet that leaves
-    it to another says so (`leave_more`), and that one asks (`take_more`) before it is removed. Raises OSError."""
-    LOCKS.mkdir(mode=0o700, parents=True, exist_ok=True)
-    with (LOCKS / f"{_named(session)}.deciding").open("w") as held:
-        fcntl.flock(held, fcntl.LOCK_EX)
+def deciding(session: str, *, anyway: bool = False) -> Iterator[None]:
+    """Held while it is decided which sheet goes on with what the session's looks put off (a cut sheet that leaves
+    it to another says so, `leave_more`, and that one asks, `take_more`, before it is removed), and while a record
+    of what they left is read and written again. Raises OSError where it cannot be had; with `anyway`, goes on
+    without it."""
+    held = None
+    try:
+        try:
+            LOCKS.mkdir(mode=0o700, parents=True, exist_ok=True)
+            held = (LOCKS / f"{_named(session)}.deciding").open("w")
+            fcntl.flock(held, fcntl.LOCK_EX)
+        except OSError:
+            if not anyway:
+                raise
         yield
+    finally:
+        if held is not None:
+            held.close()
 
 
 def leave_more(session: str) -> None:

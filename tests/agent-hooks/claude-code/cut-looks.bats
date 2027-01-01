@@ -391,3 +391,102 @@ PY
     next_call toolu_last
     [[ "${output}" != *"more files were put off"* ]] || { echo "${output}"; false; }
 }
+
+# A commit or a send makes the looks it waits for without the lock of their session, so two looks of one session may
+# run at once.
+@test "cut-looks: two looks of a session at once: neither writes over what the other put off or left of a walk" {
+    printf 'note\n' > "${OUT}/first.txt"
+    printf 'note\n' > "${OUT}/late.txt"
+    mkdir -p "${H}/walked"
+    hold s1
+    carried "${OUT}/first.txt"
+    # the other look, as a process of its own: it says it is there, keeps a walk it left in the folder named (if
+    # any), and puts off the files, as written since this one took them
+    cat > "${BATS_TEST_TMPDIR}/other.py" <<'PY'
+import sys
+from pathlib import Path
+from types import SimpleNamespace
+
+hooks, marker, folder, *names = sys.argv[1:]
+sys.path.insert(0, hooks)
+import after_found
+import hand_after
+import walk_rests
+
+look = hand_after._Look({}, "s1")
+files = [Path(name).resolve() for name in names]
+look.found = {path: SimpleNamespace(changed_ns=path.stat().st_ctime_ns + 1) for path in files}
+Path(marker).touch()
+if folder != "-":
+    look.rests = [walk_rests.Rest(folder, True, False, [(0.0, 1.0)], [(folder + "/not-reached", None)], [])]
+    look._keep_rests()
+    after_found.commit()
+look._keep_later(set(files))
+PY
+    run python3 - "${GUARD_ROOT}/agent-hooks/claude-code" "${BATS_TEST_TMPDIR}" "${OUT}/first.txt" "${OUT}/late.txt" \
+        "${H}/walked" <<'PY'
+import contextlib
+import os
+import subprocess
+import sys
+import time
+from pathlib import Path
+
+hooks, tmp = sys.argv[1], Path(sys.argv[2])
+sys.path.insert(0, hooks)
+import after_queue
+import after_worker
+import area_marks
+import hand_after
+import walk_rests
+
+first, late = (Path(name).resolve() for name in sys.argv[3:5])
+walked, left_since = sys.argv[5], sys.argv[5] + "-since"
+# a walk an earlier look left, which this one takes and finishes
+walk_rests.save("s1", [walk_rests.Rest(walked, True, False, [(0.0, 1.0)], [(str(first), None)], [])])
+(name, _), = after_queue.waiting_sheets()
+held = after_queue.claim(name)
+sheet = after_queue.read(after_queue.TAKEN / name)
+plain_findings, plain_keep = hand_after._Judge.findings, area_marks.keep_unlooked
+others = []
+
+
+def other(marker: str, folder: str, file: Path) -> subprocess.Popen:
+    run = subprocess.Popen([sys.executable, str(tmp / "other.py"), hooks, str(tmp / marker), folder, str(file)])
+    while not (tmp / marker).exists():
+        assert run.poll() is None, "the other look ended before it began"
+        time.sleep(0.02)
+    return run
+
+
+def findings(judge, files, *rest, **more):     # while this look is under way
+    hand_after._Judge.findings = plain_findings
+    assert other("under-way", left_since, first).wait() == 0
+    return plain_findings(judge, files, *rest, **more)
+
+
+def keep_unlooked(*words):     # between the read of the list this look writes and the write
+    area_marks.keep_unlooked = plain_keep
+    others.append(other("writing", "-", late))
+    with contextlib.suppress(subprocess.TimeoutExpired):
+        others[0].wait(2)
+    plain_keep(*words)
+
+
+def no_child():
+    raise OSError("the look is made here, where the two above are")
+
+
+hand_after._Judge.findings, area_marks.keep_unlooked, os.fork = findings, keep_unlooked, no_child
+assert after_worker.finish(name, sheet, wide=False) == after_worker.DONE
+assert others[0].wait() == 0
+walks = [rest.folder for rest in walk_rests.load("s1")]
+kept = area_marks.unlooked("s1", hand_after.CARRIED)
+lost = [what for what, there in (("the walk the other left", walks == [left_since]),
+                                ("the file put off as this one wrote", late in kept),
+                                ("the file put off again as this one looked", first in kept)) if not there]
+assert not lost, (lost, walks, sorted(map(str, kept)))
+print("held")
+PY
+    [ "${status}" -eq 0 ] && [ "${output}" = held ] || { echo "${output}"; false; }
+}

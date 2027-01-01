@@ -72,9 +72,9 @@ import re
 import sys
 import time
 import zlib
-from collections.abc import Callable, Iterable, Iterator, Sequence
+from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from pathlib import Path
-from types import ModuleType
+from types import MappingProxyType, ModuleType
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "_common"))
 import after_found  # noqa: E402
@@ -695,8 +695,10 @@ class _Look:
     #: Whether the look stopped beginning checks before its time was over, and whether it ran out of its time or
     #: stopped so without finishing one file.
     yielded = stalled = False
-    #: The files carried from earlier looks that this one took, whose record it rewrites.
-    considered: frozenset[Path] | set[Path] = frozenset()
+    #: What earlier looks had left as this one began: the files carried that it took, each with the change time
+    #: kept, and what their walks had not reached. Its records take the place of these alone.
+    considered: Mapping[Path, int | None] = MappingProxyType({})
+    received: Sequence[walk_rests.Rest] = ()
 
     #: The folders whose cut walks a later look goes on with, and those let go as too much to keep.
     going_on: frozenset[str] | set[str] = frozenset()
@@ -792,14 +794,16 @@ class _Look:
         return told, notes, len(later) if cut else 0
 
     def _keep_later(self, later: set[Path]) -> None:
-        """Keep for a later look the files of `later` beside those carried that this look did not take."""
-        kept = {path: ns or 0 for path, ns in area_marks.unlooked(self.session, CARRIED).items()
-                if path not in self.considered}
-        kept.update((path, held.changed_ns) for path, held in self.found.items() if path in later)
-        # kept before the list is cut short: a look ended in between would else lose that it was
-        if (over := len(kept) - area_marks.UNLOOKED_KEPT) > 0:
-            area_marks.note_dropped(self.session, CARRIED, over)
-        area_marks.keep_unlooked(self.session, CARRIED, list(kept.items()))
+        """Keep for a later look the files of `later` beside those carried that this look did not take as they are
+        kept now: another look of the session may have put one off since."""
+        with after_queue.deciding(self.session, anyway=True):
+            kept = {path: ns or 0 for path, ns in area_marks.unlooked(self.session, CARRIED).items()
+                    if path not in self.considered or self.considered[path] != ns}
+            kept.update((path, held.changed_ns) for path, held in self.found.items() if path in later)
+            # kept before the list is cut short: a look ended in between would else lose that it was
+            if (over := len(kept) - area_marks.UNLOOKED_KEPT) > 0:
+                area_marks.note_dropped(self.session, CARRIED, over)
+            area_marks.keep_unlooked(self.session, CARRIED, list(kept.items()))
 
     def _dropped_told(self) -> list[str]:
         """The paragraph for the files put off that were one too many to keep, said once."""
@@ -873,7 +877,7 @@ class _Look:
         """Keep what the walks of this look left, once what it found is kept: a look ended half way walks it again."""
         rests, self.let_go = walk_rests.within_bounds(walk_rests.merged(self.rests))
         self.going_on = {rest.folder for rest in rests}
-        after_found.once_kept(functools.partial(walk_rests.save, self.session, rests))
+        after_found.once_kept(functools.partial(walk_rests.save, self.session, rests, self.received))
 
     def _let_go_lines(self) -> list[str]:
         """What is said of the walks that are not gone on with for being too much to keep; said each time, as it is
@@ -1023,11 +1027,15 @@ class _Look:
         """Add to `found` what earlier looks left: what their walks did not reach and, with `carried`, the files they
         put off."""
         deadline = time.monotonic() + area_after.WALK_LIMIT_S
-        for rest in walk_rests.load(self.session):
+        rests = walk_rests.load(self.session)
+        # copied before they are gone on with: what another look keeps meanwhile is told apart by these
+        self.received = [rest._replace(spans=list(rest.spans), files=list(rest.files), folders=list(rest.folders))
+                         for rest in rests]
+        for rest in rests:
             if (left := self._go_on(rest, deadline)) is not None:
                 self.rests.append(left)
         put_off = area_marks.unlooked(self.session, CARRIED) if carried else {}
-        self.considered = set(put_off)
+        self.considered = put_off
         for path, kept_ns in put_off.items():
             with contextlib.suppress(OSError):
                 if path not in self.found:

@@ -96,18 +96,23 @@ def within_bounds(rests: list[Rest]) -> tuple[list[Rest], list[str]]:
     return keeping, dropped
 
 
-def save(session: str, rests: list[Rest]) -> None:
-    """Keep these, in place of what was kept for the session; nothing forgets it."""
+def save(session: str, rests: list[Rest], received: list[Rest] | None = None) -> None:
+    """Keep these, in place of what was kept for the session; nothing forgets it. With `received`, what a look was
+    given as it began, they take the place of that alone: what another look of the session kept since stays beside
+    them."""
     record = _record(session)
-    try:
-        if not rests:
-            record.unlink(missing_ok=True)
-            return
-        record.parent.mkdir(parents=True, exist_ok=True)
-        area_marks.remove_stale(record.parent)
-        after_queue.write_private(record, json.dumps([session, rests]))
-    except OSError:
-        pass
+    with after_queue.deciding(session, anyway=True):
+        if received is not None:
+            rests = merged([*(rest for rest in load(session) if rest not in received), *rests])
+        try:
+            if not rests:
+                record.unlink(missing_ok=True)
+                return
+            record.parent.mkdir(parents=True, exist_ok=True)
+            area_marks.remove_stale(record.parent)
+            after_queue.write_private(record, json.dumps([session, rests]))
+        except OSError:
+            pass
 
 
 def _record(session: str) -> Path:

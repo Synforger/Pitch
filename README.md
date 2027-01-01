@@ -3730,7 +3730,8 @@ at what later calls left, so it is judged, and waited for, with the areas the se
 where that cannot be read. A commit or a send also waits for it
 while the record of what it goes on with is there and does not read. A sheet cut meanwhile leaves its own files to
 it, and it then looks once more before it goes. At most 20,000 files are carried: how many were over that is told,
-once, and they are not looked at until they change. Once it has run 5 s
+once, and they are not looked at until they change. Two looks of one session may run at once (a commit or a send
+makes those it waits for itself): neither writes over what the other put off or left of a walk. Once it has run 5 s
 (`GUARD_LOOK_RUN_S`) with a sheet of another session waiting, it begins no other group of checks. With nothing carried,
 a sheet cut off twice is told to its session.
 
