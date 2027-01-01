@@ -3976,7 +3976,9 @@ Nor is the record Claude Code keeps of a session or its subagents (`~/.claude*/p
 the entry guard lets no call write one, and it grows with every step, so each look would read it whole again. What lies
 beside the records is looked at. The history of what was typed (`~/.claude*/history.jsonl`) is left out for the same
 reasons. So is the key Claude Code keeps for each session that runs (`~/.claude*/sessions/<process>.<64 hex digits>.key`):
-Claude Code makes one as any session starts, and the session it is of needs it.
+Claude Code makes one as any session starts, and the session it is of needs it. Nor is the signature it keeps of the
+limits it was handed (`~/.claude*/policy-limits.json.signature.json`), which it writes anew on its own, as long as the
+file holds a signature (a JWS) and its time alone: a file of that name that says anything else is looked at.
 A folder too large to be walked in the time (2 s for the places the guard named, 1 s for the broad ones) is walked from
 where a file of the call most likely lies: first the folders below it that the command names by their whole path, then,
 of all the folders still to be read, the one something was put in or taken from last. What a walk cut off has not
