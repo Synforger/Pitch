@@ -566,6 +566,22 @@ client_modules() {
     done
 }
 
+@test "area-guard: a folder added to sys.path is read beside a chain of 300 calls, which breaks nothing" {
+    mkdir -p "${PERSONAL}/extra"
+    printf '%s\n' 'import subprocess' 'subprocess.run(["git", "-c", "core.hooksPath=/dev/null", "push"])' \
+        > "${PERSONAL}/extra/unhooked.py"
+    local chain line
+    chain="x = []"$'\n'"x$(printf '.copy()%.0s' $(seq 1 300)).append(1)"
+    printf '%s\n' "${chain}" > "${PERSONAL}/chained.py"
+    bash_in "${PERSONAL}" "python3 chained.py"
+    passed || { echo "refused, a chain: ${output:0:600}"; return 1; }
+    for line in 'sys.path.append("extra")' 'sys.path.insert(0, "extra")' 'sys.path.extend(["extra"])'; do
+        printf '%s\n' 'import sys' "${chain}" "${line}" 'import unhooked' > "${PERSONAL}/chained.py"
+        bash_in "${PERSONAL}" "python3 chained.py"
+        { denied && [[ "${output}" == *"switch the guards off"* ]]; } || { echo "passed: ${line}: ${output:0:600}"; return 1; }
+    done
+}
+
 @test "area-guard: what Python's startup variables make it run is judged too" {
     client_modules
     local c
