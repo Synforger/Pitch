@@ -356,11 +356,22 @@ def with_here(word: str, line: str) -> str:
     """with_line_values of the name of a file a command runs, with `$PWD` and `$(pwd)` read as the folder the command
     stands in (`.`): in the name itself, and in what the line sets after its last `cd`, which holds that folder still.
     A line that sets PWD itself is left to with_line_values."""
-    if not (isinstance(word, Word) and not word.expands or _set_at(line, "PWD") or _rebound(line, "PWD")):
-        word = HERE_SPELLED.sub(".", word)
-        moved = max((found.end() for found in CHANGES_FOLDER.finditer(line)), default=0)
-        line = line[:moved] + HERE_SPELLED.sub(".", line[moved:])
+    if "$" not in word and "`" not in word:
+        return word                         # nothing to write out, so the line is not read
+    held = _here_written_out(line)
+    if held is not None and not (isinstance(word, Word) and not word.expands):
+        word, line = HERE_SPELLED.sub(".", word), held
     return with_line_values(word, line)
+
+
+@functools.lru_cache(maxsize=None)
+def _here_written_out(line: str) -> str | None:
+    """`line` with the folder it stands in written as `.` after its last `cd`, or None for a line that sets PWD itself.
+    Kept for a call of the hook, as _known_values is: every word a script runs asks it of the whole line."""
+    if _set_at(line, "PWD") or _rebound(line, "PWD"):
+        return None
+    moved = max((found.end() for found in CHANGES_FOLDER.finditer(line)), default=0)
+    return line[:moved] + HERE_SPELLED.sub(".", line[moved:])
 
 
 def with_line_values(word: str, line: str) -> str:
