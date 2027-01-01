@@ -101,7 +101,7 @@ if log := os.environ.get("WRITES_LOG"):
 
 
 class Judge:
-    unchecked, unread = set(), set()
+    unchecked, unread = {}, set()
 
     def _shared(self):     # one look of its own: no other sheet's answers
         return None

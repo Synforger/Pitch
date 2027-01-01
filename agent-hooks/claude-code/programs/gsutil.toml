@@ -3,3 +3,18 @@ names = ["gsutil"]
 
 [[changes_credential]]
 service = true
+
+# The options of `cp` and `rsync`, as gsutil's source spells them for getopt (CP_SUB_ARGS, rsync's supported_sub_args):
+# those that take a value and those that take none. They stop at the first path, and a value may begin with `-`.
+# outgoing.py bucket_sends reads them.
+[[sends]]
+copies = true
+values_take_dashes = true
+options_ahead_only = true
+options_with_value = [
+  "-L", "-a", "-j", "-s", "-x", "-y", "-z",
+]
+flag_options = [
+  "-A", "-C", "-D", "-I", "-J", "-M", "-N", "-P", "-R", "-U", "-Z", "-c", "-d", "-e", "-i", "-n", "-p", "-r", "-t",
+  "-u", "-v",
+]

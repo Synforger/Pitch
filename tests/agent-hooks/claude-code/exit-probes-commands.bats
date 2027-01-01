@@ -214,6 +214,60 @@ each_held() {
         "aws s3api head-object --bucket declared-bucket --key body.txt"
 }
 
+# The options programs/*.toml lists take the next word as their value: it is no file, so it need not be one.
+@test "exit: the value of an option before the file of a copy is not read as a file" {
+    printf '%s\n' "${PLAIN}" > "${REPO}/body.txt"
+    each passed fresh \
+        "aws s3 cp --profile work body.txt s3://declared-bucket/x" \
+        "aws s3 cp --profile work s3://declared-bucket/x --recursive ./out" \
+        "aws s3 cp --content-type text/plain --exclude '*.tmp' body.txt s3://declared-bucket/x" \
+        "gcloud storage cp --project work -s STANDARD body.txt gs://declared-bucket/x" \
+        "gsutil cp -r -z html -L manifest.csv body.txt gs://declared-bucket/x" \
+        "rclone copy -P --transfers 4 body.txt declared:x" \
+        "rclone copy --log-file new.log body.txt declared:x"
+}
+
+@test "exit: a copy with a value set aside still takes no case content, in its file or in a value that goes with it" {
+    held send_command "aws s3 cp --profile work body.txt s3://declared-bucket/x"
+    held send_command "aws s3 cp --profile=work --region us-east-1 body.txt s3://declared-bucket/x"
+    refused fresh "${COPY}" send_command "aws s3 cp --metadata 'note={t}' ${REPO}/body.txt s3://declared-bucket/x"
+    refused fresh "${KEY}" send_command "aws s3 cp --profile {t} ${REPO}/body.txt s3://declared-bucket/x"
+}
+
+# stops_for_key <command line>... — refused while body.txt holds a key, beside a clean.txt that holds none.
+stops_for_key() {
+    printf '%s\n' "${PLAIN}" > "${REPO}/clean.txt"
+    printf '%s\n' "${KEY}" > "${REPO}/body.txt"
+    each denied fresh "$@"
+}
+
+@test "exit: a word is set aside only where the program surely takes it as a value" {
+    stops_for_key \
+        "rclone copy -L body.txt declared:x" \
+        "gsutil cp --profile body.txt gs://declared-bucket/x" \
+        "gsutil cp clean.txt -s body.txt gs://declared-bucket/x" \
+        "gsutil cp -q -s body.txt gs://declared-bucket/x" \
+        "rclone copy --config --log-file body.txt declared:x" \
+        "rclone copy --unknown --config body.txt declared:x" \
+        "aws s3 cp -- --profile body.txt s3://declared-bucket/x"
+}
+
+@test "exit: a variable that is the value of a listed option is no place a download could be sent to" {
+    printf '%s\n' "${KEY}" > "${REPO}/body.txt"
+    each passed fresh 'rclone copy -P declared:x body.txt --log-level "$L"'
+}
+
+@test "exit: a value the tool reads as a file, or one the line does not write out, is read as before" {
+    stops_for_key \
+        "aws s3 cp --metadata file://body.txt clean.txt s3://declared-bucket/x" \
+        "gcloud storage cp --custom-contexts-file body.txt clean.txt gs://declared-bucket/x" \
+        'aws s3 cp --content-type "$(cat body.txt)" clean.txt s3://declared-bucket/x' \
+        "aws s3 cp --content-type <(cat body.txt) clean.txt s3://declared-bucket/x" \
+        "aws s3 cp --exclude *.txt clean.txt s3://declared-bucket/x" \
+        "gsutil cp -I -L body.txt gs://declared-bucket/x" \
+        "aws s3 cp body.txt s3://declared-bucket/x --profile"
+}
+
 @test "exit: tmux types no case content into a session a line names" {
     held send_command "tmux -L exit-probe send-keys -t declared '{t}' Enter";
 }
