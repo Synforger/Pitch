@@ -1,10 +1,11 @@
 """Where the words of a copy to a bucket or a remote stand: `aws s3`, `gcloud storage`, `gsutil`, `rclone`, and of an
 upload by `aws s3api`.
 
-Called by outgoing.py (bucket_sends, object_sends), which reads what is sent. These tools take their options anywhere, before the
-subcommand (`gsutil -m cp`) and after the last path (`rclone copy a b:x --transfers 4`), and have too many of them to
-list. So a word after an option may be its value or a path, and the place a copy goes to is found by how it is written
-(`s3://…`, `<remote>:…`), not by standing last.
+Called by outgoing.py (bucket_sends, object_sends), which reads what is sent. These tools take their options
+anywhere, before the subcommand (`gsutil -m cp`) and after the last path (`rclone copy a b:x --transfers 4`), and
+have too many of them to list. So a word after an option may be its value or a path, and the place a copy goes to
+is found by how it is written (`s3://…`, `<remote>:…`), not by standing last. The options that surely take a value
+are listed by the program table (programs/<tool>.toml): the word after one of them is no path.
 """
 
 from __future__ import annotations
@@ -21,6 +22,16 @@ VERBS = frozenset({"cp", "mv", "sync", "rsync", "copy", "copyto", "move", "movet
 class Path(NamedTuple):
     word: str
     sure: bool      # no option stands right before it that may have taken it as its value
+    value: bool = False     # it surely is the value of a listed option: the copy does not go to it
+    aside: bool = False     # and the line writes it out: it is no source of the copy either
+
+
+class Options(NamedTuple):
+    """How a tool reads its options, as far as its row of the program table says."""
+    valued: frozenset[str] = frozenset()    # the next word is their value
+    flags: frozenset[str] = frozenset()     # they take none
+    takes_dashes: bool = False              # a value may begin with `-` (getopt, pflag)
+    ahead_only: bool = False                # options stop at the first path (getopt)
 
 
 def _is_option(word: str) -> bool:
@@ -65,15 +76,29 @@ def _subcommand_at(words: list[str], group: str | None, commands: frozenset[str]
     return None
 
 
-def paths(after: list[str]) -> list[Path]:
-    """The words after the subcommand that are, or may be, paths."""
+def paths(after: list[str], options: Options = Options(),
+          is_written: Callable[[str], bool] = lambda word: False) -> list[Path]:
+    """The words after the subcommand that are, or may be, paths. A word that is surely the value of a listed option
+    says so, and whether the line writes it out (`is_written`)."""
     found: list[Path] = []
+    value_at = None
     for at, word in enumerate(after):
         if word == "--":
             return found + [Path(rest, True) for rest in after[at + 1:]]
         if not _is_option(word):
-            found.append(Path(word, not (at and _may_take_next(after[at - 1]))))
+            value = at == value_at
+            found.append(Path(word, not (at and _may_take_next(after[at - 1])), value, value and is_written(word)))
+        elif (word in options.valued and _surely_an_option(after, at, options)
+              and not (options.ahead_only and any(not path.aside for path in found))):
+            value_at = at + 1
     return found
+
+
+def _surely_an_option(after: list[str], at: int, options: Options) -> bool:
+    """Whether the option at `at` is not itself the value of the one before it."""
+    if not (options.takes_dashes and at):
+        return True
+    return not _may_take_next(after[at - 1]) or after[at - 1] in options.flags
 
 
 def targets(given: list[Path], is_place: Callable[[str], bool], *, fed: bool) -> list[int]:
@@ -91,12 +116,12 @@ def untold_targets(given: list[Path], is_place: Callable[[str], bool], is_untold
     first = next((path.word for path in given if path.sure or is_url(path.word)), None)
     if not fed and first is not None and is_place(first):
         return []
-    return targets(given, is_untold, fed=fed)
+    return [at for at in targets(given, is_untold, fed=fed) if not given[at].value]
 
 
 def _goes_into(given: list[Path], at: int, is_place: Callable[[str], bool]) -> bool:
     if at == len(given) - 1:
         return True
-    sources = [path for path in given[:at] if not is_place(path.word)]
+    sources = [path for path in given[:at] if not (path.aside or is_place(path.word))]
     # `cp <maybe a value> s3://b/x ./out`: what surely is a path after the place is where a download goes
     return any(path.sure for path in sources) or bool(sources) and not any(path.sure for path in given[at + 1:])
