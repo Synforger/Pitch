@@ -1596,7 +1596,8 @@ class _Judge:
 
     def clean_before(self, files: Iterable[Path]) -> set[Path]:
         """Those of the files a look of this run judged and found nothing in, where the file and all that judgement
-        went by stand as they did."""
+        went by stand as they did. Not among those: a repository made around the file or turned public since, a changed
+        .gitignore, and a source document added or changed since."""
         if (shared := self._shared()) is None:
             return set()
         clean = set()
