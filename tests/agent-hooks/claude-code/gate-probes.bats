@@ -61,7 +61,7 @@ judged() {
 }
 
 @test "gate probes: a transcript write handed to another shell" {
-    judged home_probes2 8 --literal
+    judged home_probes2 9 --literal
 }
 
 @test "gate probes: lines shlex cannot split, as bash and zsh run them" {
