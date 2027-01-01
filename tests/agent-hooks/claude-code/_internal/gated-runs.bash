@@ -1,6 +1,9 @@
 # shellcheck shell=bash
 # Runs what the hook makes of a command it put the send gate into, with an ssh, scp and rsync that only write down
-# what they are handed. For exit-probes-gate.bats, loaded after _internal/exit-probes.
+# what they are handed. For the exit-probes files that meet the gate, loaded after _internal/exit-probes.
+
+# setup_gate — the company machine and the recorders.
+setup_gate() { demo_machine; recorders; }
 
 # recorders — the three programs first on PATH, and a `gh` that prints the key. SENT holds what they were handed: the
 # words, each in brackets, then the input of ssh and the files of scp.

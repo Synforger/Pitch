@@ -497,6 +497,10 @@ shaped() {
     shaped passes "cp -R My.app ${OUT}/"
     shaped stopped "cp -R My.app/Contents/Resources ${OUT}/"
     shaped passes "cp -R pack ${OUT}/"
+}
+
+@test "handed packed: ... and so it is where ditto lands it under another name" {
+    local forms=0
     shaped stopped "cp -R My.app/ ${OUT}/plain"
     shaped passes "ditto My.app ${OUT}/New.app"
     shaped stopped "ditto My.app ${OUT}/plain"
@@ -566,10 +570,12 @@ items() {
     alone_and_together word.zip text.zip number.zip clean.zip broken.zip
 }
 
-@test "handed packed: seven packed files with another client's text are all named, in two recipients' folders too" {
+@test "handed packed: seven packed files with another client's text are all named" {
     made() { zipped "${OUT}/$1" "${ACME_TEXT}"; }
     alone_and_together b1.zip b2.zip b3.zip b4.zip b5.zip b6.zip b7.zip
-    rm -rf "${OUT:?}"/*
+}
+
+@test "handed packed: ... and so are files in two recipients' folders" {
     zipped "${OUT}/for-beta.zip" "${ACME_TEXT}"
     zipped "${H}/org/clients/acme/handout/for-acme.zip" "${BETA_TEXT}"
     GUARD_HANDED_SETTLE_S=0 after 1000 two

@@ -1,0 +1,7 @@
+# zstd: writes beside each file handed over, or where `-o` says
+names = ["zstd", "unzstd", "zstdmt"]
+
+[[writes]]
+operand = "all"
+unless_options = ["c", "l", "t", "o", "--stdout", "--list", "--test"]
+output_options = ["-o"]

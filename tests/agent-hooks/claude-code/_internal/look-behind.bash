@@ -23,6 +23,20 @@ time.sleep(60)' "${AREA_GUARD_STATE}/behind/locks/$1" "${BATS_TEST_TMPDIR}/held.
     HOLDERS+=($!)
     until [ -e "${BATS_TEST_TMPDIR}/held.$1" ]; do sleep 0.05; done
 }
+# no_worker — no worker runs until `release`: every place one runs in is taken. A worker that runs gives back the sheet
+# of a dead looker as it comes round, which a test that looks at what the looker left would lose to.
+no_worker() {
+    python3 -c 'import sys, time
+sys.path.insert(0, sys.argv[1])
+import after_queue
+after_queue.FOLDER.mkdir(mode=0o700, parents=True, exist_ok=True)
+held = [after_queue.slot(0) for _ in range(after_queue.WORKERS)]
+assert None not in held, "a worker runs already"
+open(sys.argv[2], "w").close()
+time.sleep(60)' "${GUARD_ROOT}/agent-hooks/claude-code" "${BATS_TEST_TMPDIR}/held.workers" > /dev/null 2>&1 3>&- &
+    HOLDERS+=($!)
+    until [ -e "${BATS_TEST_TMPDIR}/held.workers" ]; do sleep 0.05; done
+}
 release() {
     kill "${HOLDERS[@]}"
     HOLDERS=()
