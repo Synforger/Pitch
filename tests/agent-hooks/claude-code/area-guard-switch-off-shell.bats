@@ -745,7 +745,7 @@ passed_each() {
 
 @test "area-guard: rsync that takes nothing from above the marks passes" {
     emptied_case
-    passed_each "${W}" "rsync -a --delete clean/ ${W}/out/" "rsync -a clean/ ${P}/" \
+    passed_each "${W}" "rsync -a --delete clean/ ${W}/out/" "rsync -a --delete clean/ \"\$PWD/out/\"" "rsync -a clean/ ${P}/" \
         "rsync -an --delete clean/ ${P}/state/" "rsync -avn --delete clean/ ${P}/state/" \
         "rsync -a --delete clean/ host:platform/state/" "rsync -a --delete ${P}/tools/x/ out/" \
         "rsync -a --delete clean/ \"\$DEST_UNSET/\"" "rsync -a --delete clean/ out/ --log-file ${W}/x.log"
