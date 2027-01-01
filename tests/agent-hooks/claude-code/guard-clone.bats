@@ -864,6 +864,18 @@ PY
 }
 HANDED_CODE="'import sys; exec(open(sys.argv[1]).read())'"
 
+@test "guard clone: a word the run file only stands under, or stands beside, is not run" {
+    handed_setup
+    mkdir -p "${H}/tool/tree"
+    printf 'x = 1\n' > "${H}/tool/tree/mod.py"
+    printf '%s\n' 'import sys, importlib.util as u' 'from pathlib import Path' \
+        'tree, listed = Path(sys.argv[1]), Path(sys.argv[2])' 'folder = tree' \
+        's = u.spec_from_file_location("m", folder / "mod.py")' 'm = u.module_from_spec(s); s.loader.exec_module(m)' \
+        'exec(listed.name)' > "${H}/tool/under.py"
+    bash_in "${H}/tool" "python3 under.py tree src.py"
+    passed || { echo "refused: ${output}"; return 1; }
+}
+
 @test "guard clone: a file the code takes from its words and runs is read as the file it runs" {
     handed_setup
     local line
