@@ -68,9 +68,14 @@ HERE_KEPT = re.compile(r"\\*(?:\$\{PWD\}|\$PWD\b|\$\(\s*pwd(?:\s+-P)?\s*\)|`\s*p
 LEFT_KEPT = re.compile(r"\\*\$(?:\{OLDPWD\}|OLDPWD\b)")
 
 
+# A `pwd` the line makes itself, which then says any folder it likes.
+OWN_PWD = re.compile(r"\bpwd\s*\(\s*\)|\b(?:function\s+|alias\s[^;&|\n]*)pwd\b")
+
+
 def sets_own(name: str, line: str) -> bool:
-    """Whether the line gives `name` (`PWD`, `OLDPWD`) a value itself, which then is not the shell's."""
-    return re.search(rf"(?<![\w$]){name}=", line) is not None
+    """Whether the line may give `name` (`PWD`, `OLDPWD`) a value itself, which then is not the shell's: the name
+    stands in it bare (`PWD=`, `PWD+=`, `read PWD`, `printf -v PWD`), or it makes a `pwd` of its own."""
+    return bool(re.search(rf"(?<![\w${{]){name}\b", line) or (name == "PWD" and OWN_PWD.search(line)))
 
 
 #: (a `cd`'s folder, the line it stands in) -> the folder with each variable written out whose value the line sets.
@@ -150,8 +155,6 @@ class CommandFolder(NamedTuple):
         target = operands[0]
         if TOPLEVEL.fullmatch(target):
             return self._moved_to_root()
-        if expands(target) and LEFT_KEPT.fullmatch(target) and len(self.paths) > 1 and not sets_own("OLDPWD", line):
-            return self          # a folder left is one of these already
         written = line
         if not sets_own("PWD", line):
             here = self.paths[-1]
