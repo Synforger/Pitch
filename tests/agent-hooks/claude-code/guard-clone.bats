@@ -980,6 +980,58 @@ every_denied() {
     done
 }
 
+# An assignment that may not run leaves what the name held before it: a write through the name is judged with both.
+@test "guard clone: a name set in a condition keeps the folder of the clone it held before" {
+    local form
+    for form in 'd=%s\nif false; then\n d="$(mktemp -d)"\nfi\nrm "$d/README.md"' \
+                'd=%s\n[ -n "$z" ] && d="$(mktemp -d)"\nrm "$d/README.md"' \
+                'f() {\n local d=%s\n if [ -n "$1" ]; then\n  d="$(mktemp -d)"\n fi\n > "$d/README.md"\n}\nf' \
+                'd=%s\n[ -n "$z" ] && d=/tmp/elsewhere\nrm "$d/README.md"' \
+                'd=%s\n[ -n "$z" ] && d="$(cat where)"\nrm "$d/README.md"'; do
+        printf "${form}\n" "${G}" > "${H}/s.sh"
+        bash_in "${G}" "bash ${H}/s.sh"
+        refused_as_clone || { echo "passed: ${form}: ${output}"; return 1; }
+    done
+    # a value the line does not tell takes the place of none: the name is read as written too, from the clone
+    for form in 'd=/tmp/elsewhere\n[ -n "$z" ] && d="$(cat where)"\nrm "$d/README.md"' \
+                'd=/tmp/elsewhere\n[ -n "$z" ] && d="$(cat where)"\nf="$d/y"\nrm "$f"'; do
+        printf '%b\n' "${form}" > "${H}/s.sh"
+        bash_in "${G}" "bash ${H}/s.sh"
+        refused_as_clone || { echo "passed: ${form}: ${output}"; return 1; }
+    done
+    # one the shell always reaches takes the place of what was held
+    for form in 'd=%s\nd="$(mktemp -d)"\nrm "$d/README.md"' 'd=%s\n{ d="$(mktemp -d)"; }\nrm "$d/README.md"'; do
+        printf "${form}\n" "${G}" > "${H}/s.sh"
+        bash_in "${G}" "bash ${H}/s.sh"
+        passed || { echo "refused: ${form}: ${output}"; return 1; }
+    done
+}
+
+# Of many values a name held, those that go the same way stand for one, and the rest are held up to a number: the
+# folder of the clone is past both and stays held.
+@test "guard clone: ... and of many values a name held, the folder of the clone is not let go" {
+    local n many="" folder
+    for n in $(seq 1 20); do many+="[ -n \"\$z\" ] && d=w${n}\n[ -n \"\$z\" ] && d=/tmp/p${n}\n"; done
+    for folder in "${G}" "${H}/pub"; do
+        printf "d=/tmp/elsewhere\n${many}[ -n \"\$z\" ] && d=%s\n[ -n \"\$z\" ] && d=/tmp/other\nrm \"\$d/README.md\"\n" \
+            "${folder}" > "${H}/s.sh"
+        bash_in "${OTHER}" "bash ${H}/s.sh"
+        if [ "${folder}" = "${G}" ]; then
+            refused_as_clone || { echo "passed: ${folder}: ${output}"; return 1; }
+        else
+            passed || { echo "refused: ${folder}: ${output}"; return 1; }
+        fi
+    done
+}
+
+@test "guard clone: ... and the folder of a conversation's record it held before" {
+    mkdir -p "${H}/.claude/projects/p"
+    printf '{}\n' > "${H}/.claude/projects/p/s.jsonl"
+    printf 'd=%s\n[ -n "$z" ] && d="$(mktemp -d)"\nrm "$d/s.jsonl"\n' "${H}/.claude/projects/p" > "${H}/s.sh"
+    bash_in "${H}" "bash ${H}/s.sh"
+    denied || { echo "passed: ${output}"; return 1; }
+}
+
 # A line whose string holds quotes inside a substitution is read a second time, as a copy. What a function body
 # declares its own is not carried out of the body, so the copy has to take it from mktemp again.
 @test "guard clone: a body's own name set from mktemp keeps its value where the line is read a second time" {

@@ -56,9 +56,8 @@ from programs import registry
 from shell_commands import ASSIGNMENT, PIPES, RUNTIME, VARIABLE, WRITES, Word, _tokens, program_of
 from shell_lines import HEREDOC
 
-#: How many shells deep the code a line starts is read for what it writes, and the largest script read for it.
+#: How many shells deep the code a line starts is read for what it writes.
 SHELL_DEPTH = 3
-SCRIPT_BYTES = 512 * 1024
 #: The operators that write a command's standard output into a file.
 STDOUT_FILES = WRITES - {"<>"}
 #: What `printf` is read to print: its conversions of a word (`%s`, `%b`, `%d`, `%i`) and `%%`.
@@ -269,6 +268,7 @@ def _shell_code(words: list[Word], fed: list[str] | None, place: _Place, values:
     own path runs, with the words it is handed written out, as the disk holds it and as the line has written it."""
     # here, not above: these ask calls.line, which asks this module
     from calls import arguments, program_runs
+    from calls.texts import script_text
     program, lines, nested = program_of(list(words))
     codes = list(lines)
     for command in ([program] if program else []) + nested:
@@ -288,11 +288,8 @@ def _shell_code(words: list[Word], fed: list[str] | None, place: _Place, values:
         if (path := _real(script, place.here, values)) is None:
             continue
         texts = list(out.texts.get(path, []))
-        try:
-            if os.path.getsize(path) <= SCRIPT_BYTES:
-                texts.insert(0, Path(path).read_text(errors="replace"))
-        except OSError:
-            pass
+        if (held := script_text(Path(path))) is not None:
+            texts.insert(0, held)
         words_handed = tuple(str(word) if (filled := _filled(word, values)) is None else filled for word in handed)
         for each in texts:
             codes += arguments.shell_variants(Source("bash", each, words_handed, Path(path), False))[0]
@@ -588,9 +585,10 @@ def _note_unplaced(names: list[Word], place: _Place, values: dict[str, str], out
 
 
 def _real(name: str, here: str, values: dict[str, str]) -> str | None:
-    """The real path a file name written in the command names from `here`, or None when it is only known as the command runs."""
+    """The real path a file name written in the command names from `here`, or None when it is only known as the command
+    runs, or names no file (it holds a NUL)."""
     filled = _filled(name, values)
-    if filled is None or (isinstance(name, Word) and name.globs):
+    if filled is None or "\0" in filled or (isinstance(name, Word) and name.globs):
         return None
     filled = os.path.expanduser(filled)
     return os.path.realpath(filled if os.path.isabs(filled) else os.path.join(here, filled))
