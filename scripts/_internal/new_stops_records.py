@@ -26,6 +26,8 @@ SECONDS_PER_DAY = 86400
 RECORD_SUFFIX = ".jsonl"
 #: Where, in the folder of marks, the guard keeps each session's work folder (`<session>.work`, call_records.py).
 WORK_FOLDER_SUFFIX = ".work"
+#: What a line that holds a tool call holds, looked for in the bytes: decoding every line took twice as long as looking.
+TOOL_USE = b'"tool_use"'
 
 
 class Call(NamedTuple):
@@ -138,15 +140,15 @@ def called_at(stamp: object) -> float | None:
 def tool_calls(record: Path) -> Iterator[Call]:
     """Every tool call of a record, in the order written; a record that cannot be read gives none."""
     try:
-        handle = record.open(encoding="utf-8", errors="replace")
+        handle = record.open("rb")
     except OSError:
         return
     with handle:
         for line in handle:
-            if '"tool_use"' not in line:
+            if TOOL_USE not in line:
                 continue
             try:
-                row = json.loads(line)
+                row = json.loads(line.decode("utf-8", "replace"))
             except ValueError:
                 continue
             message = row.get("message") if isinstance(row, dict) else None

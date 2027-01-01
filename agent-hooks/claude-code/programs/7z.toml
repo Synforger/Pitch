@@ -1,0 +1,15 @@
+# 7-Zip: the first word names what it does; every option is a word of its own, its value glued on
+names = ["7z", "7za", "7zz", "7zr"]
+
+[[archive]]
+puts_read_names = true
+default_mode = "read"                  # `l`, `t`, `h`, `i`, `b` and anything else write no file
+mode_words = true
+whole_words = true
+unpack_modes = ["x", "e"]
+write_modes = ["a", "u", "d", "rn"]
+read_options = ["-so"]                 # what it opens goes to the standard output
+archive_operand = "first"
+folder_options = ["-o"]
+attached_value_options = ["-o"]
+absolute_options = ["-spf", "-spf2"]   # members are written where they name themselves

@@ -172,7 +172,7 @@ writes_common() {
 
 # --- what goes into the box -------------------------------------------------------------------------
 
-@test "intake: a file made in a client's folder is put into the box by a copy, a move or a write" {
+@test "intake: a file made in a client's folder is put into the box by a copy or a move" {
     reads s1 "${A}/received/notes.md"
     local command CWD="${A}"
     for command in "cp made/page.md ${BOX}/" "mv made/page.md ${BOX}/" "ditto made/page.md ${BOX}/page.md" \
@@ -180,6 +180,11 @@ writes_common() {
         shell s1 "${command}"
         passed || { echo "${command}: ${output}"; return 1; }
     done
+}
+
+@test "intake: ... and by a write, and so is a second copy of the file in that folder" {
+    reads s1 "${A}/received/notes.md"
+    local CWD="${A}"
     write s1 "${BOX}/page.md" "${A_PAGE}"
     passed
     # a second copy of the file in the client's folder is that file too
@@ -317,23 +322,35 @@ ${text}"
     passed
 }
 
-@test "intake: a source that lies in no client's folder is no source: one client's file passes, no other does" {
+# only_own_passes_from <folder> — from there one client's own file goes into the box, and no other does.
+only_own_passes_from() {
+    local folder="$1"
     boxes 'company ~/org/intake' '_not-own */received/*'
     reads s1 "${A}/received/notes.md"
-    local CWD="${A}" folder
+    local CWD="${A}"
     mkdir -p "${B}/made"
-    for folder in "${COMMON}" "${H}/scratch" "${BOX}"; do
-        cp "${A}/made/page.md" "${folder}/page.md"
-        cp "${A}/received/notes.md" "${folder}/got.md"
-        shell s1 "mv ${folder}/page.md ${BOX}/renamed.md"
-        passed || { echo "own, from ${folder}: ${output}"; return 1; }
-        shell s1 "mv ${folder}/got.md ${BOX}/renamed.md"
-        denied "other than the one it is handed to" || { echo "received, from ${folder}: ${output}"; return 1; }
-        cp "${A}/made/page.md" "${B}/made/page.md"
-        shell s1 "mv ${folder}/page.md ${BOX}/renamed.md"
-        denied "other than the one it is handed to" || { echo "of two, from ${folder}: ${output}"; return 1; }
-        rm "${B}/made/page.md"
-    done
+    cp "${A}/made/page.md" "${folder}/page.md"
+    cp "${A}/received/notes.md" "${folder}/got.md"
+    shell s1 "mv ${folder}/page.md ${BOX}/renamed.md"
+    passed || { echo "own, from ${folder}: ${output}"; return 1; }
+    shell s1 "mv ${folder}/got.md ${BOX}/renamed.md"
+    denied "other than the one it is handed to" || { echo "received, from ${folder}: ${output}"; return 1; }
+    cp "${A}/made/page.md" "${B}/made/page.md"
+    shell s1 "mv ${folder}/page.md ${BOX}/renamed.md"
+    denied "other than the one it is handed to" || { echo "of two, from ${folder}: ${output}"; return 1; }
+    rm "${B}/made/page.md"
+}
+
+@test "intake: a source that lies in no client's folder is no source: one client's file passes, no other does" {
+    only_own_passes_from "${COMMON}"
+}
+
+@test "intake: ... and so from a folder of the home" {
+    only_own_passes_from "${H}/scratch"
+}
+
+@test "intake: ... and so from the box itself" {
+    only_own_passes_from "${BOX}"
 }
 
 # --- the table ---------------------------------------------------------------------------------------
@@ -377,15 +394,24 @@ shut() {
     passed
 }
 
-@test "intake: a box no copies line would compare is shut, and only it" {
+# shut_by_each <line>... — with that line of destinations the box is shut.
+shut_by_each() {
     reads s1 "${A}/received/notes.md"
     local lines
-    for lines in 'file:~/org/handout/* @here copies' 'file:~/org/intake/* company' 'file:~/org/intake/* a copies'; do
+    for lines in "$@"; do
         destinations "${lines}"
         shut "no \`file:" || return 1
         write s1 "${BOX}/new.txt"
         denied "A box is shut" || { echo "${lines}: ${output}"; return 1; }
     done
+}
+
+@test "intake: a box no copies line would compare is shut, and only it" {
+    shut_by_each 'file:~/org/handout/* @here copies' 'file:~/org/intake/* company'
+}
+
+@test "intake: ... also with a line that names copies for another, or one that takes its files first" {
+    shut_by_each 'file:~/org/intake/* a copies'
     # a line that stands before the copies line and takes the box's files
     destinations 'file:~/org/* company' 'file:~/org/intake/* @here copies'
     shut "no \`file:"

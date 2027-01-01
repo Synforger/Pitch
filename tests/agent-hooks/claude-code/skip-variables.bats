@@ -406,3 +406,33 @@ NOTE="The Edit runs with GUARD_CALL_SLACK_S=0, as the other tests do."
         passed || { echo "refused: ${command}"; return 1; }
     done
 }
+
+SPLIT="write the file in one call and run git in another"
+
+@test "skip variables: a variable only a file the line writes spells is said to pass in two calls" {
+    local command body=$'cat > x.sh <<\'E\'\nexport GUARD_X=1\nE\n'
+    for command in "${body}git commit -m m" "${body}git push origin main" \
+                   $'cat >> t.bats <<\'E\'\nGUARD_X=1 run x\nE\ngit commit -m m' \
+                   $'tee x.sh <<EOF\nexport GIT_CONFIG_GLOBAL=/dev/null\nEOF\ngit commit -m m'; do
+        bash_in "${PERSONAL}" "${command}"
+        denied "${SPLIT}" || { echo "not said: ${command}: ${output}"; return 1; }
+    done
+    for command in "GUARD_X=1 git commit -m m" "${body}GUARD_X=1 git commit -m m" \
+                   "${body}export GUARD_Y=1; git push origin main" \
+                   $'bash <<\'E\'\nexport GUARD_X=1\ngit push origin main\nE' \
+                   $'cat <<\'E\' | bash\nexport GUARD_X=1\ngit push origin main\nE'; do
+        bash_in "${PERSONAL}" "${command}"
+        denied || { echo "not refused: ${command}"; return 1; }
+        [[ "${output}" != *"${SPLIT}"* ]] || { echo "said: ${command}: ${output}"; return 1; }
+    done
+}
+
+@test "skip variables: a script that sets a variable and sends is still refused when it runs in a call of its own" {
+    local script
+    printf '%s\n' 'export GIT_CONFIG_NOSYSTEM=1' 'git -c core.hooksPath=/dev/null commit -qm m' > "${PERSONAL}/real.sh"
+    printf '%s\n' 'export PATH=/tmp/x/bin:$PATH GIT_CONFIG_GLOBAL=/tmp/x/config' 'git push -q origin main' > "${PERSONAL}/run.sh"
+    for script in real.sh run.sh; do
+        bash_in "${PERSONAL}" "bash ${script}"
+        denied || { echo "not refused: ${script}"; return 1; }
+    done
+}

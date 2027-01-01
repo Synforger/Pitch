@@ -1493,7 +1493,12 @@ step earlier, before each tool call, from the same `areas.txt`:
   letter, so that the value in `zip -rP word a.zip` is no archive; the log `-lf` names and the folder `-b` builds
   the archive in are written too, and the command of `-TT` is read as one), the folder `tar -x` and `unzip` open an archive into (`tar -t` reads, and so does `unzip`
   with an option that only lists, tests or prints: `-l`, `-v`, `-t`, `-p`, `-c`, `-z`, `-Z` with its `-Z1` and `-Z2`;
-  a letter in the value of `-d` or `-P` written in the same word is no such option), the file an option names as output: `--output`,
+  a letter in the value of `-d` or `-P` written in the same word is no such option), and so for the other programs the
+  program table gives an `archive` row (`cpio -i`, `-o` and `-p`, `pax -r`, `-w` and `-rw`, `7z`, `unrar`, `unar`, `jar`,
+  `xar`, `aa`, `ar`, `cabextract`, `pkgutil`, `hdiutil`) and each file `gzip`, `xz`, `zstd` and their kin write beside;
+  an archive opened to the names its members hold (`7z -spf`, `tar -P`, `cpio --insecure`) is refused to a session that
+  has read inside an area. Not read: a program the table does not know passes before the run as before, and a
+  destination the line does not spell (`"$(cat dest)"`) is not found by the look after the call either), the file an option names as output: `--output`,
   `--output-file`, `--log-file` and the like for any program, and the short ones of a
   program that means so, `curl -o`, `wget -O`, `sort -o`, a compiler's `-o`; the file a
   download is named after its URL in, the folder the command stands in or `--output-dir` /
@@ -1505,6 +1510,10 @@ step earlier, before each tool call, from the same `areas.txt`:
   `heavy-run --label L --`, also as `python3 heavy_run.py`, `script <file>`, `xargs`, …). A command line handed on (`eval`, `trap`, `env -S`, `script -c`, `watch`, the
   command after `find -exec` or `fd -x`) is read as one standing alone, and the words an
   `echo` or a `printf` pipes into `xargs` are words of the command it runs.
+  So is a line git hands to a shell by words of its call, in the folder `-C` names: the one of `rebase -x`,
+  `difftool -x`, `filter-branch`'s filters, `bisect run`, `submodule foreach`, `--upload-pack`, `--receive-pack`,
+  `grep -O`, and of the settings and variables that name a program (`-c core.editor=…`, `-c alias.x=!…`,
+  `GIT_SEQUENCE_EDITOR=…`). A `-c` alias that names a subcommand is read as that subcommand.
   So is a command line code of another language hands to a shell: the ones
   Python's calls that run a command run (`os.system("…")`, `shell=True`,
   `["sh", "-c", "…"]`), and every whole string of Node, Ruby, Perl, PHP or
@@ -1688,7 +1697,9 @@ step earlier, before each tool call, from the same `areas.txt`:
   makefile `export`s (`PATH` aside) set ahead of them; `$(MAKE)` is `make`, what `define` holds is put where a recipe
   names it, and a value `$(shell …)` or a function makes is not read, but for one that only looks a program up,
   `$(shell command -v git)`); not
-  spelled in a sentence a command only carries: a commit message, a pull request's text, an `echo`),
+  spelled in a sentence a command only carries: a commit message, a pull request's text, an `echo`; where the
+  variable stands only in the text of a file that `cat` or `tee` writes on the line, this refusal, and the one of a git
+  that changes the guard's clone, say to write the file in one call and run git in another),
   `git -c core.hooksPath=…`, a variable that swaps the git or the program it connects with
   (`PATH`, `GIT_SSH_COMMAND`, `GIT_SSH`, `GIT_SSH_VARIANT`, `GIT_EXEC_PATH`, `GIT_PROXY_COMMAND`, `GIT_SSL_NO_VERIFY`,
   `GIT_SSL_CAINFO`, `GIT_SSL_CAPATH`, and every `*_PROXY` and `*_proxy`) given to a `git push`, `fetch`, `pull`, `ls-remote`,
@@ -3826,7 +3837,10 @@ where that cannot be read. A commit or a send also waits for it
 while the record of what it goes on with is there and does not read. A sheet cut meanwhile leaves its own files to
 it, and it then looks once more before it goes. At most 20,000 files are carried: how many were over that is told,
 once, and they are not looked at until they change. Two looks of one session may run at once (a commit or a send
-makes those it waits for itself): neither writes over what the other put off or left of a walk. Once it has run 5 s
+makes those it waits for itself): neither writes over what the other put off or left of a walk. A file leaves the
+list of those carried only once what was found in it is kept, so a send of it waits until then; a record of the
+list, or of what walks left, that is there and does not read is told as not all looked at before it is written
+over. Once it has run 5 s
 (`GUARD_LOOK_RUN_S`) with a sheet of another session waiting, it begins no other group of checks. With nothing carried,
 a sheet cut off twice is told to its session.
 
