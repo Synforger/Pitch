@@ -312,3 +312,31 @@ subcommands = ["commit", "tag"]   # absent: whatever the program is given carrie
 options_before = ["--no-pager"]   # options of the program before its subcommand that take no value and leave its words as they were
 options_with_value = ["-C"]       # those that take the next word (an option of the program not named here, `git -c`, leaves the call out)
 except_words = ["--"]             # a word that, anywhere in the call, leaves the call out (`gh ... -- <words handed to git>`)
+
+# `runs_lines`: the program stays itself and hands words of its own to a shell (`git rebase -x <line>`,
+# `git -c core.editor=<line>`). shell_commands.py reads each as a command line of the call. An entry with no
+# `subcommands` is what the program takes whatever it does; one with them is read under those subcommands.
+[[runs_lines]]
+options_with_value = ["-C", "-c"]     # options before the subcommand that take the next word
+folder_options = ["-C"]               # those that move where the lines run
+setting_option = "-c"                 # the option that gives a setting `key=value` for the call
+setting = "core\\.editor"              # keys (a pattern, no case) whose value is a line
+bang_setting = "alias\\..+"            # keys whose value is a line after a leading `!`
+alias_setting = "alias."              # the prefix of a key whose plain value is a subcommand line of the program
+helper_setting = "credential\\.helper"    # keys whose value is a line when it starts with `!` or `/`
+helper_word = "get"                   # the word the program adds after such a line
+idle_helper = "gh auth git-credential"  # a pattern: such a value that is left unread
+variables = ["GIT_EDITOR"]            # variables in front of the command whose value is a line
+idle = ["cat", "true"]                # values that run nothing worth reading
+[[runs_lines]]
+subcommands = ["rebase"]
+options = ["-x", "--exec"]            # options whose value is a line, glued or as the next word; a long one may be cut short
+valued_letters = "CSXs"               # letters that take the rest of a bundle as their value
+[[runs_lines]]
+subcommands = ["grep"]
+options = ["-O"]
+glued_only = true                     # the value is taken only where it is joined to the option (`-O<line>`)
+[[runs_lines]]
+subcommands = ["submodule"]
+verb = "foreach"                      # the words after this verb (and its options) are the command
+words = "text"                        # several are joined by blanks for the shell; "argv" keeps each one a word
