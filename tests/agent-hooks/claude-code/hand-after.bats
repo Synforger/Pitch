@@ -1124,6 +1124,66 @@ PY
     [[ "${output}" == *"copies of documents in files changed here"* ]]
 }
 
+# zipped <zip> <name> <text>... — a zip of those files. A text that starts with `zip:` is a zip of one file that holds
+# the rest of it; `torn` is what starts as a zip and is none.
+zipped() {
+    python3 - "$@" <<'PY'
+import io
+import sys
+import zipfile
+
+
+def data(text):
+    if text == "torn":
+        return b"PK\x03\x04broken"
+    if not text.startswith("zip:"):
+        return text.encode()
+    inner = io.BytesIO()
+    with zipfile.ZipFile(inner, "w") as made:
+        made.writestr("in.txt", text[4:])
+    return inner.getvalue()
+
+
+with zipfile.ZipFile(sys.argv[1], "w") as made:
+    for name, text in zip(sys.argv[2::2], sys.argv[3::2]):
+        made.writestr(name, data(text))
+PY
+}
+
+@test "hand-after: names: a zip with a word in a file of it, or a file that cannot be read, is told by its name" {
+    began
+    zipped "${PUBLIC}/word.zip" a.txt "signed ${SENTINEL}"
+    zipped "${PUBLIC}/shut.zip" in.zip torn
+    zipped "${PUBLIC}/nested.zip" in.zip "zip:signed ${SENTINEL}"
+    zipped "${PUBLIC}/bare.zip" a.txt "nothing here"
+    zipped "${PUBLIC}/o.docx" word/document.xml "<a>${SENTINEL}</a>"
+    after toolu_1 Bash "${PUBLIC}"
+    reported
+    told_of "${PUBLIC}/word.zip" names
+    told_of "${PUBLIC}/nested.zip" names
+    told_of "${PUBLIC}/shut.zip" names
+    [[ "${output}" == *"shut.zip (could not be read"* ]]
+    # an Office document is told by its own lines, as before
+    told_of "${PUBLIC}/o.docx" names:1
+    [[ "${output}" != *"bare.zip"* && "${output}" != *"${SENTINEL}"* ]]
+    # an archive is told with no line
+    ! jq -r .reason <<< "${output}" | grep -E '\] [^ ]*\.zip .*names line'
+}
+
+@test "hand-after: copies: a zip told for a word in it is still compared with other areas' documents" {
+    read_in "${ACME}/received/notes.md"
+    began
+    zipped "${PUBLIC}/both.zip" a.txt "${CLIENT_TEXT}" b.txt "signed ${SENTINEL}"
+    # in the company's own folder the copy check holds the text to the company's words too, and numbers its lines
+    zipped "${ORG}/team/held.zip" a.txt "${CLIENT_TEXT}" b.txt "signed ${SENTINEL}"
+    expects toolu_1 "[[\"${PUBLIC}/both.zip\", false], [\"${ORG}/team/held.zip\", false]]" "acme company"
+    after
+    reported
+    told_of "${PUBLIC}/both.zip" names copies
+    told_of "${ORG}/team/held.zip" names
+    ! jq -r .reason <<< "${output}" | grep -E '\.zip .*names line'
+}
+
 # spelled_call <cwd> <command> — a session ($SESSION) that read in bolt alone makes the call as it goes: the check
 # before it lets it run, it runs, the check after it.
 spelled_call() {
