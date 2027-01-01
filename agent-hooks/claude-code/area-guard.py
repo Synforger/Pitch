@@ -9690,7 +9690,8 @@ def written_settings_sent(command: str, cwd: str) -> str | None:
     """What a line writes into the settings git reads and then commits or pushes under (settings_then_send), or None.
     A repository in a new folder of `mktemp -d` is left out: what it sends elsewhere is held by other lines."""
     command = plain_mktemp(command)
-    folders = {found.group(1): fresh_folder(f"$({found.group(3)})") for found in FRESH_VARIABLE.finditer(command)}
+    folders = {found.group(1): fresh_folder(f"$({found.group(3)})") for found in FRESH_SETTING.finditer(command)
+               if found.group(3) and not found.group(5)}        # the folder itself, not a path under it
     command = settings_then_send.with_new_folders(
         command, {name: folder for name, folder in folders.items() if folder and os.path.isabs(folder)})
     git_calls = send_places(command, cwd)[4]
