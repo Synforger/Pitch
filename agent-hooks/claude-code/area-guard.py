@@ -776,7 +776,7 @@ def calls_of(words: list[str]) -> list[list[str]]:
     breaks = outgoing_module().SHELL_BREAK
     calls: list[list[str]] = [[]]
     for word in words:
-        if word in breaks or word in KEYWORDS or set(word) <= set(";&|()"):     # `);` is two breaks glued
+        if word in breaks or word in KEYWORDS or not word.strip(";&|()"):     # `);` is two breaks glued
             calls.append([])
         elif calls[-1] or not (word in BEFORE_COMMAND or ASSIGNMENT.fullmatch(word)):
             calls[-1].append(word)
@@ -1911,11 +1911,11 @@ def steps_of(tokens: Iterable[str], labels: CaseLabels | None = None) -> Iterato
             elif not operator.endswith("&"):
                 redirects.append((operator, token))
             operator = None
-        elif token in breaks or (token and set(token) <= set(";&|()")):
+        elif token in breaks or (token and not token.strip(";&|()")):
             for ended_by in glued(token):
                 yield words, redirects, here, labels.step(words, ended_by)
                 words, redirects, here = [], [], None
-        elif token and set(token) <= set("<>&|") and set(token) & set("<>"):
+        elif token and not token.strip("<>&|") and ("<" in token or ">" in token):
             if words and words[-1].isdigit():   # the fd of `2>`
                 words.pop()
             operator = token
