@@ -80,6 +80,31 @@ def _plain_script(script: str) -> bool:
     return True
 
 
+#: A command of ex that only prints or leaves: nothing else of what it is handed is taken to keep a file.
+EX_READ_COMMAND = re.compile(r"\s*(?:[%$.,0-9]*(?:p|print|nu|number)?|qa?!?|quit!?)\s*")
+#: The options of ex whose next word is their value.
+EX_VALUED = re.compile(r"-[A-Za-z]*[cSTtuw]|--cmd")
+
+
+def ex_written(args: Sequence[str]) -> list[str]:
+    """The files an `ex` call may write: its operands, none where every command on its line only reads. A call
+    with no command on its line takes them from its input, so it may write."""
+    commands: list[str] = []
+    operands: list[str] = []
+    words = iter(args)
+    for word in words:
+        if word.startswith("+"):
+            commands.append(word[1:])
+        elif EX_VALUED.fullmatch(word):
+            value = next(words, "")
+            if word.endswith("c") or word == "--cmd":
+                commands.append(value)
+        elif not word.startswith("-"):
+            operands.append(word)
+    reads_only = commands and all(EX_READ_COMMAND.fullmatch(part) for each in commands for part in each.split("|"))
+    return [] if reads_only else operands
+
+
 def sed_scripts(args: Sequence[str]) -> tuple[list[str], bool]:
     """The scripts a `sed` call is given on its line, and whether each of its options is known."""
     scripts: list[str] = []

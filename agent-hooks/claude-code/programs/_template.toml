@@ -139,6 +139,7 @@ variables = ["NODE_OPTIONS"]      # variables that, set for the guard's own proc
 operand = "last"                  # which operands are written: "all", or "last" (the destination)
 remote = true                     # the last operand may be `host:path`
 when_option_prefix = ["-i"]       # it writes only with such an option (`sed -i`)
+joined_letters = "nE"               # the switches the prefix `-i` may stand after in one word (`-Ei`, `-ni`)
 when_option_letters = "wdc"       # it writes only with one of these short option letters, alone or in a bundle (`xattr -w`, `-rw`)
 unless_options = ["c", "--test"]  # (`operand = "all"`) with one of these, a short letter or a long option, it writes none of them (`gzip -c`)
 copies_content = true             # a file put under another name keeps the source's content
