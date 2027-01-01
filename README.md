@@ -1154,6 +1154,9 @@ Not looked through, or not found:
 - The name of a stored file in JSON, under `key` or a name that says so (`image_key`): folders of small letters, then 8
   to 16 small hexadecimal digits (what 64 bits hold) and an ending at the most (`"key": "scene/<hash>"`). A secret of
   this shape under such a name passes too; a longer one, one under `api_key` and one outside JSON are told.
+- The name of the file itself, under the same fields of its JSON (`<id>.json` that holds `"key": "<id>"`): 8 to 32 small
+  hexadecimal digits, the same as the file's name before its ending. Looked at only where the file's path is known, not
+  for a text handed on by itself; any other value under the field is told.
 
 A key written into code that a command runs, or into a URL it reads, is stopped like any other.
 
@@ -1513,7 +1516,9 @@ step earlier, before each tool call, from the same `areas.txt`:
   written out for this. A shell's `-c` string, and a heredoc fed to a
   shell (straight, or through a `( )` or `{ }` group or `tee`; what the shell fills in standing as written), is
   read as a command line of its own. Python code written into the
-  command (`python3 -c`, a heredoc or a here-string fed to it) is read as a
+  command (`python3 -c`, a heredoc or a here-string fed to it, or what an `echo` or a `printf` writes into the
+  standard input of an interpreter that takes its code there, through a pipe, a group, `tee`, a `cat` of no file
+  or `<( )`) is read as a
   syntax tree, and counts only the parts that reach a call that writes (an
   `open` in a writing mode, `Path.write_text` and the other methods of a path
   that write it, the destination of a rename) or a call the guard does not
@@ -3796,8 +3801,9 @@ lies in a call of theirs. Only its own may
 remove it; of any other the session is told to put back what it changed. It stays own while it holds what was
 listed; changed by another tab, it is nobody's own. A file moved or copied with its times keeps the creation
 time it had, so it is not the mover's to remove. The record goes when the file is removed, or is back to what git
-holds (tracked, clean, and not the listed content). A wrong entry is taken off by the guard's own tab:
-`left_outside.py --clear <path>`. The session's work folder, the agents' folders and the settings are
+holds (tracked, clean, and not the listed content); the id git stores the listed content under stays, and
+`pre-push` (`--check-sent`) refuses commits that hold it, or a listed file. A wrong entry is taken off by the
+guard's own tab: `left_outside.py --clear <path>`. The session's work folder, the agents' folders and the settings are
 never listed.
 
 What this look does not see:

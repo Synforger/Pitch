@@ -175,6 +175,7 @@ import new_repositories  # noqa: E402
 import path_checks  # noqa: E402
 from calls import Call, shell_assignments  # noqa: E402
 from calls.function_calls import defined_names, with_calls_filled  # noqa: E402
+from calls import program_runs  # noqa: E402
 from calls.shell_assignments import HELD_USE, HeldValues  # noqa: E402
 from calls.substituted_scripts import with_scripts_piped  # noqa: E402
 from programs import registry  # noqa: E402
@@ -1744,6 +1745,24 @@ def rough_commands(line: str) -> list[Step]:
 ANSI_C_OPENING = "$'"
 
 
+def piped_code(steps: list[Step]) -> list[Step]:
+    """The steps, where an interpreter takes its code from standard input and the line spells what reaches it
+    there (HeldValues.input_of), with those lines as its here-string: they are its code."""
+    held = HeldValues(steps)
+    for at, (words, redirects, here, ended_by) in enumerate(steps):
+        held.begin(at)
+        rest = program_words(words)[0] if words else []
+        if here is None and rest and calls.language_of(rest[0]) is not None:
+            if ("<", "<(") in redirects:        # the words of a `<( … )` stand on the command it feeds
+                rest = list(itertools.takewhile(lambda word: os.path.basename(word) not in ECHOES, rest))
+            found = program_runs.run_of(list(rest), ".", None)
+            if found is not None and found[1] == program_runs.STDIN and (lines := held.input_of(at)):
+                steps[at] = (words, redirects, "\n".join(lines), ended_by)
+        held.read(at)
+        held.end(at)
+    return steps
+
+
 def split_steps(line: str) -> list[Step]:
     """The commands of a line as stepped_commands gives them, a line shlex cannot split read by
     the reader of shell_commands (reread_tokens). A line with a `$'…'` string is read by that reader
@@ -1759,9 +1778,9 @@ def _split_steps(line: str) -> tuple[Step, ...]:
     split_steps gets lists of its own."""
     readers = (reread_tokens, line_tokens) if ANSI_C_OPENING in line else (line_tokens, reread_tokens)
     try:
-        return tuple(elements_emptied(list(steps_of(readers[0](line)))))
+        return tuple(piped_code(elements_emptied(list(steps_of(readers[0](line))))))
     except ValueError:
-        return tuple(elements_emptied(list(steps_of(readers[1](line)))))
+        return tuple(piped_code(elements_emptied(list(steps_of(readers[1](line))))))
 
 
 def elements_emptied(steps: list[Step]) -> list[Step]:
