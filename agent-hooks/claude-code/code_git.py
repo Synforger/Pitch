@@ -65,13 +65,16 @@ _TAKES_ITSELF = {"rename": 1, "replace": 1, "rmdir": 0, "unlink": 0}
 #: Code that makes another path of a path (its folder, a sibling, a cut of its text): what it takes away there is
 #: named by no literal of the code.
 _MAKES_A_PATH = re.compile(r"\b(?:parents?|dirname|pardir|normpath|with_name|removesuffix|replace|rsplit)\b|\[\s*-?\d*\s*:")
+#: Code that may take a path away: it names a function or a method that does (`replace` is among _MAKES_A_PATH). Such a
+#: call may take the folder the code stands in, which no literal names (`"."`, `os.getcwd()`, `Path("")`).
+_TAKES_A_PATH = re.compile(r"\b(?:remove|unlink|rmdir|removedirs|rmtree|rename|renames|move)\b")
 #: The methods that make another path of a path or a string, with how many words each is handed.
 _EDITS = {"removesuffix": 1, "replace": 2, "with_name": 1}
 #: Values that name no file: nothing, a folder itself or its parent, a number, a constant's name, bytes as written,
 #: and what lies under a temporary folder the code makes, whose name only the run tells.
 _NO_PATH = re.compile(r"\.{0,2}|-?\d+(?:\.\d+)?|None|True|False|b['\"].*|.*/made-by-the-code(?:/.*)?", re.DOTALL)
-#: Names that stand for a word: this Python, the way up.
-_NAMED_WORDS = {"os.pardir": "..", "sys.executable": "python3"}
+#: Names that stand for a word: this Python, the folder it stands in, the way up.
+_NAMED_WORDS = {"os.curdir": ".", "os.pardir": "..", "sys.executable": "python3"}
 
 #: `'git', ['push', …]` or `'git', 'push'` in the code of another interpreter.
 _LISTED_GIT = re.compile(r"""(['"])git\1\s*,\s*\[?((?:\s*(['"])(?:(?!\3).)*\3\s*,?)+)""")
@@ -231,10 +234,10 @@ def starts_read(code: str, file: str | None, base: str) -> Iterator[list[tuple[s
 @functools.lru_cache(maxsize=None)
 @text_reads.kept("python_taken", encode=list, decode=tuple)
 def python_taken(code: str) -> tuple[str, ...]:
-    """The paths Python `code` moves away or removes, each as the code makes it, for code that makes a path of a path
-    (`.parent`, `os.path.dirname`, `with_name`, a cut or a replacement of its text); none for other code, whose
-    literals name what it takes."""
-    if not _MAKES_A_PATH.search(code):
+    """The paths Python `code` moves away or removes, each as the code makes it, for code that names what takes a path
+    away or makes a path of a path (`.parent`, `os.path.dirname`, `with_name`, a cut or a replacement of its text); none
+    for other code, whose literals name what it takes."""
+    if not (_TAKES_A_PATH.search(code) or _MAKES_A_PATH.search(code)):
         return ()
     try:
         return tuple(dict.fromkeys(posixpath.normpath(path) for path in _Python(parsed(code), None).taken()))
@@ -670,6 +673,8 @@ class _Python:
 
     def _call(self, node: ast.Call, env: dict[str, list], depth: int) -> list:
         name = self._dotted(node.func)
+        if name in ("pathlib.Path", "pathlib.PurePath") and not node.args:
+            return ["."]
         if name in _SAME_VALUE and node.args:
             found = self._combined(_joined, [self._values(argument, env, depth) for argument in node.args])
             return [value or "." for value in found] if name in _EMPTY_IS_HERE else found
