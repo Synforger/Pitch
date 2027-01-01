@@ -96,6 +96,15 @@ STDIN_NAMES = frozenset({"-", "/dev/stdin", "/dev/fd/0"})
 ECHO_OPTIONS = re.compile(r"-[neE]+")
 
 
+class Code(NamedTuple):
+    """Python code a command line starts."""
+
+    text: str
+    words: tuple[str, ...]             # what it is handed, its `sys.argv[1:]`
+    here: str                          # the folder it runs in
+    of_the_line: bool                  # held by the line itself, not by a file it runs
+
+
 class Writes(NamedTuple):
     """What a command line writes and feeds (see the module's docstring)."""
 
@@ -105,6 +114,7 @@ class Writes(NamedTuple):
     delimiters: frozenset[str]         # the words that close the command's heredocs
     unread: list[tuple[str, str]]      # (how it is written, real path)
     unplaced: list[Word]               # the names it writes, copies or reads by that are filled in as it runs
+    codes: list[Code]                  # the Python code it starts (with `shells`), for who asks what that writes
 
 
 class _Step(NamedTuple):
@@ -143,7 +153,7 @@ def of(command: str, cwd: str, home: str | None = None, shells: int = 0) -> Writ
 @functools.lru_cache(maxsize=None)
 def _read(command: str, cwd: str, home: str | None, shells: int, *_told: object) -> Writes:
     """`of`. `_told` is what the answer reads beside its own arguments: what CDPATH is told."""
-    out = Writes({}, {}, [], frozenset(m.group(3) for m in HEREDOC.finditer(command)), [], [])
+    out = Writes({}, {}, [], frozenset(m.group(3) for m in HEREDOC.finditer(command)), [], [], [])
     try:
         tokens = _tokens(command)
     except ValueError:
@@ -202,6 +212,7 @@ def _read(command: str, cwd: str, home: str | None, shells: int, *_told: object)
                         for path, each in more.items():
                             there = held.setdefault(path, [])
                             there.extend(dict.fromkeys(one for one in each if one not in there))
+                    out.codes.extend(one for one in inner.codes if one not in out.codes)
         elif closed is not None:            # `( … ) > file`, `{ …; } | sh`: the group's output goes on as one
             texts, holds = closed
             holds = holds + _there([step.infile], place, values, out)         # `{ cat; } < file`
@@ -327,6 +338,7 @@ def _shell_code(words: list[Word], fed: list[str] | None, place: _Place, values:
             if language == "python":
                 after = command[handed[0].at + 2:]          # `sys.argv[1]` on
                 codes += code_writes.python.put_lines(handed[0].text, [str(word) for word in after])
+                out.codes.append(Code(handed[0].text, tuple(map(str, after)), place.here, True))
                 continue
             after = command[handed[0].at + 2:]          # the word `$0` takes, then `$1` on
             codes += _with_words(handed[0].text, None, after[1:], place, values, loops) if after[1:] else [handed[0].text]
@@ -338,6 +350,8 @@ def _shell_code(words: list[Word], fed: list[str] | None, place: _Place, values:
             continue
         kind, script, handed = found
         if script == program_runs.STDIN:
+            out.codes.extend(Code(code, tuple(map(str, handed)), place.here, True)
+                             for code in (fed or []) if kind == "python")
             codes += (fed or []) if kind == "shell" \
                 else [line for code in fed or [] for line in code_writes.python.put_lines(code, [*map(str, handed)])]
             continue
@@ -352,6 +366,7 @@ def _shell_code(words: list[Word], fed: list[str] | None, place: _Place, values:
                 continue
             words_handed = tuple(str(word) if (filled := _filled(word, values)) is None else filled for word in handed)
             codes += code_writes.python.put_lines(each, list(words_handed))
+            out.codes.append(Code(each, words_handed, place.here, False))
     return codes
 
 

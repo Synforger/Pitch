@@ -15,6 +15,7 @@ import connected
 import curl_options
 import given_variables
 import read_only
+from programs import registry
 
 #: The text of a file a command reads (`-` for its standard input), None where it cannot be told.
 Read = Callable[[str], str | None]
@@ -35,6 +36,8 @@ WGETRC_OPTIONS = {"postdata": "--post-data", "postfile": "--post-file", "bodydat
 WGETRC_PROXIES = frozenset({"httpproxy", "httpsproxy", "ftpproxy"})
 #: The short options of wget that take a value: the rest of the word, or the next one.
 WGET_VALUED = frozenset("aoitOTwQPlARDIXUeB")
+#: How a wgetrc command that is on may be written.
+WGETRC_ON = frozenset({"on", "1", "yes"})
 QUOTED_ESCAPES = {"t": "\t", "n": "\n", "r": "\r", "v": "\v"}
 #: The options of curl that send a request somewhere its addresses do not name.
 ELSEWHERE = connected.PROXY_OPTIONS | {"--connect-to", "--resolve", "--doh-url", "--dns-servers", "--alt-svc",
@@ -136,6 +139,7 @@ def as_read(tool: str, words: list[str], command: str, read: Read,
     if tool == "wget":
         unknown, typed, own_files = None, words, False
         passed_over: list[str] = []
+        words = [words[0], *registry.long_forms("wget", "sends", words[1:])]
         for file in wgetrc(words, command):
             if not there(file):
                 continue
@@ -235,6 +239,12 @@ def wgetrc_words(commands: list[str], read: Read, passed_over: list[str]) -> tup
         elif name in WGETRC_PROXIES and value:
             words.append(value)         # what is sent reaches this host too
             passed_over.append(name)
+        elif name == "base" and value:
+            words.append(value)         # what the lines of a list are sent to may be under it
+            passed_over.append(name)
+        elif name == "forcehtml" and value.lower() in WGETRC_ON:
+            unknown = unknown or "addresses read from a file as a page"
+            passed_over.append(name)
         elif name == "input":
             listed, why = _listed(value, read, passed_over)
             words += listed
@@ -265,10 +275,16 @@ def wget_files(words: list[str], read: Read, passed_over: list[str]) -> tuple[li
         kind = value = None
         if word.startswith("--"):
             name, equals, inline = word.partition("=")
+            if name == "--base" and inline:
+                out += [word, inline]
+                continue
             if name in ("--input-file", "--execute", "--config"):
                 kind, value = name, inline if equals else None
         elif word.startswith("-") and len(word) > 1:
             place = next((place for place, letter in enumerate(word) if place and letter in WGET_VALUED), None)
+            if place is not None and word[place] == "B" and word[place + 1:]:
+                out += [word, word[place + 1:]]
+                continue
             if place is not None and word[place] in "ie":
                 kind, value = {"i": "--input-file", "e": "--execute"}[word[place]], word[place + 1:] or None
                 if place > 1:
