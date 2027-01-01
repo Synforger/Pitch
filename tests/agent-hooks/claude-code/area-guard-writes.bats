@@ -1519,9 +1519,21 @@ each_judged() {
     read_case
     bash_in "${PERSONAL}" "python3 ${CASE}/serve.py 8000"
     passed
+    # a path beside the address or inside it stays written, and so does the word of the command line that is one
+    local body number=0
+    local -a handed=()
+    for body in 'out.connect(("127.0.0.1", 1), path)' 'out.connect(("127.0.0.1", 1), where=path)' \
+        'out.connect((path, 1))' 'out.connect((str(path), None))' 'pair = (path, 1)\nout.connect(pair)' \
+        'out.connect(("127.0.0.1", path))' 'out.connect(("127.0.0.1", 1, path))' 'out.connect((sys.argv[1], 1))' \
+        'socket.create_server((path, 1))'; do
+        number=$((number + 1))
+        printf 'import socket, sys\nout = __import__("part")\npath = "%s/f"\n%b\n' "${PERSONAL}" "${body}" \
+            > "${CASE}/beside${number}.py"
+        handed+=("python3 ${CASE}/beside${number}.py ${PERSONAL}/f")
+    done
     local command
     for command in "python3 ${CASE}/unix.py 1" "python3 ${CASE}/rel.py 1" "python3 ${CASE}/loop.py 1" \
-        "python3 ${CASE}/unpacked.py 1" "python3 ${CASE}/pair.py 1"; do
+        "python3 ${CASE}/unpacked.py 1" "python3 ${CASE}/pair.py 1" "${handed[@]}"; do
         bash_in "${PERSONAL}" "${command}"
         denied || { echo "not denied: ${command}: ${output}"; return 1; }
     done

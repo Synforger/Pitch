@@ -1469,6 +1469,10 @@ class _Reader:
         as one that writes."""
         args = [*call.args, *(k.value for k in call.keywords)]
         name = self._dotted(call.func)
+        # A socket's address is opened, not written: that one argument is left out, every other one stays.
+        called = f".{call.func.attr}" if name is None and isinstance(call.func, ast.Attribute) else name
+        if called is not None and self._is_address(address := table_calls.address_of(called, call)):
+            args = [each for each in args if each is not address]
         if name is None and isinstance(call.func, ast.Attribute):
             method, receiver = call.func.attr, call.func.value
             # A logger writes where its handlers were set up to, not where it is handed a word.
@@ -1485,14 +1489,14 @@ class _Reader:
             if method == "open":
                 return [receiver] if table_calls.mode_writes(call, self._member_mode_place(receiver)) else []
             if method in PURE_METHODS or method in GROWS or method.startswith("is_") or known_writes_only \
-                    or table_calls.only_reads(f".{method}", call, self._given):
+                    or table_calls.only_reads(f".{method}", call):
                 return []
             return [*args, *table_calls.unpacked_into(f".{method}", call, self._spelled_folder)]
         if self._defined_call(call) or self._runs_reading_lambda(call) or self._runs_reading_function(call):
             return []
         if name in _opens():
             return table_calls.opened_targets(name, call)
-        if name is not None and (name in self._functions or _pure(name) or table_calls.only_reads(name, call, self._given)):
+        if name is not None and (name in self._functions or _pure(name) or table_calls.only_reads(name, call)):
             return []
         if name == "shutil.which" and self._runs_as_spelled():     # it only looks a program up
             return []
@@ -2153,10 +2157,33 @@ class _Reader:
             node = self._values[node.id][0]
         return node
 
-    def _given(self, node: ast.AST | None) -> ast.AST | None:
-        """`node`, or what a name one plain assignment binds, and nothing else, was given. Unlike `_value` it never
-        takes the whole of what a loop walks or an unpacking splits for the value of one of their names."""
-        return self._given_once.get(node.id, node) if isinstance(node, ast.Name) else node
+    def _is_address(self, node: ast.AST | None) -> bool:
+        """Whether `node`, or what a name one plain assignment alone binds was given, is an internet socket's address
+        that brings no path: a tuple of a host, a port that is a number, and what follows them."""
+        node = self._given_once.get(node.id, node) if isinstance(node, ast.Name) else node
+        return isinstance(node, ast.Tuple) and len(node.elts) > 1 \
+            and all(self._brings_no_path(part, set()) for part in node.elts) \
+            and self._brings_no_path(node.elts[1], set(), number=True)
+
+    def _brings_no_path(self, node: ast.AST, met: set[str], *, number: bool = False) -> bool:
+        """Whether a part of an address can hold no path: a number, a text with neither `/` nor `~` (the words the
+        command line hands the code are written out as such texts), a value of the environment, `int()` or `str()`
+        of these, each also by a name one plain assignment alone binds. With `number`, only a number."""
+        if isinstance(node, ast.Name):
+            return node.id in self._given_once and node.id not in met \
+                and self._brings_no_path(self._given_once[node.id], met | {node.id}, number=number)
+        if isinstance(node, ast.Constant):
+            return isinstance(node.value, (int, float)) \
+                or not number and isinstance(node.value, str) and not {"/", "~"} & set(node.value)
+        if isinstance(node, ast.Subscript):
+            return not number and self._dotted(node.value) == "os.environ"
+        if not isinstance(node, ast.Call) or node.keywords:
+            return False
+        called = self._dotted(node.func)
+        if called in ("int", "str") and called not in self._functions:
+            return called == "int" or not number and all(self._brings_no_path(each, met) for each in node.args)
+        return not number and called in ("os.environ.get", "os.getenv") \
+            and all(self._brings_no_path(each, met) for each in node.args[1:])
 
     def _word(self, node: ast.AST) -> str:
         """The word `node` stands for when it is a string the code holds, else `_`."""

@@ -65,26 +65,22 @@ def member_mode_place(name: str) -> int:
                default=0)
 
 
-def only_reads(name: str, call: ast.Call, given: Callable[[ast.AST | None], ast.AST | None]) -> bool:
+def only_reads(name: str, call: ast.Call) -> bool:
     """Whether the table says a call of `name` only reads what it is handed: the row of that name, else one of a
     name it begins with (`pandas.read_`). Handed an argument with which it may do more (`writes_with`, by those
-    keywords or at the places of `writes_at`), or spread arguments that may hold one, it is not. With `address_only`
-    it only reads where what it is handed first (`given` of it) is a socket's address (`_is_address`): a text there
-    is the path of a unix socket, which the call makes."""
+    keywords or at the places of `writes_at`), or spread arguments that may hold one, it is not."""
     if registry.row(name, language=PYTHON) is None:
         name = next((prefix for prefix in registry.calls_with(["reads"], language=PYTHON, only=True, prefix=True)
                      if name.startswith(prefix)), name)
     return any(entry.get("only") and not _may_write_too(entry, call)
-               and (not entry.get("address_only") or _is_address(given(_argument(call, 0, "address"))))
                for entry in registry.entries(name, "reads", language=PYTHON))
 
 
-def _is_address(node: ast.AST | None) -> bool:
-    """Whether `node` is the address of an internet socket: a tuple of a host and a port, and a port is no text."""
-    if not isinstance(node, ast.Tuple) or len(node.elts) < 2:
-        return False
-    port = node.elts[1]
-    return not (isinstance(port, ast.Constant) and isinstance(port.value, str))
+def address_of(name: str, call: ast.Call) -> ast.expr | None:
+    """The argument of a call of `name` the table says is a socket's address (`[[reads]] address`), else None."""
+    if not any(entry.get("address") for entry in registry.entries(name, "reads", language=PYTHON)):
+        return None
+    return _argument(call, 0, "address")
 
 
 def unpacked_into(name: str, call: ast.Call, spelled: Callable[[ast.expr], str | None]) -> list[ast.AST]:
