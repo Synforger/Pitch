@@ -62,6 +62,8 @@ from shell_lines import HEREDOC
 #: How many shells deep the code a line starts is read for what it writes, and the largest script read for it.
 SHELL_DEPTH = 3
 SCRIPT_BYTES = 512 * 1024
+#: The head of the keys that stand for a name the line does not settle (spelled).
+SPELLED = "/$spelled"
 #: The most sets of words a script is read with, for the values the loops of a line hand it.
 LOOP_READINGS = 16
 #: The operators that write a command's standard output into a file.
@@ -640,16 +642,18 @@ def _note_unplaced(names: list[Word], place: _Place, values: dict[str, str], out
 
 
 def spelled(name: str, here: str, values: dict[str, str]) -> str | None:
-    """What stands for a file whose name the shell fills in with something the line does not set (`F=$(date).py`,
+    """What stands for a file whose own name the shell fills in with something the line does not set (`F=$(date).py`,
     then `> "$F"` and `python3 "$F"`): the name as spelled, what `values` holds written out, so that the same
     spelling reads as the same file. A name that begins with a variable may be absolute, and is the same in every
-    folder. None for a name with a substitution or a pattern in it, or with no variable."""
+    folder. It is under SPELLED, which no path is: only what reads a run file asks for it (calls.texts), and no other
+    reader of the writes takes it for a file. None for a name with a substitution or a pattern in it, and for one
+    whose last part holds no variable (`"$T/lib/x.py"`: a script's own test tree, run from files it copies there)."""
     if isinstance(name, Word) and name.globs:
         return None
     text = VARIABLE.sub(lambda m: values.get(m[1] or m[2], f"${m[1] or m[2]}"), str(name))
-    if "$" not in text or "$(" in text or "`" in text:
+    if "$" not in os.path.basename(text) or "$(" in text or "`" in text:
         return None
-    return os.path.normpath(os.path.join("/$" if text.startswith("$") else here, text))
+    return os.path.normpath(f"{SPELLED}/{os.path.join('/$' if text.startswith('$') else here, text)}")
 
 
 def _written_to(name: str, here: str, values: dict[str, str]) -> str | None:
