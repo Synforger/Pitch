@@ -8655,17 +8655,25 @@ def guards_reached(command: str, cwd: str) -> str | None:
     leads). The spelled and the led-to path are both held against the place. The switch and the hooks are
     read from the command line alone (at the depth where named_with_folders follows no file the line runs
     and no line inside it), as the spellings are. The marks are read from the files of code the line runs
-    too: with a mark gone, no line holds what the session read back from a way out. The guard's own
-    deployed programs keep their state there as their work, and are not read."""
+    too: with a mark gone, no line holds what the session read back from a way out. The marks go with
+    any folder above them, so a folder removed or moved away is held against their place both ways. The
+    guard's own deployed programs keep their state there as their work, and are not read."""
     written, removed, _ = named_with_folders(command, cwd, NESTED)
     folders = {*(Path(os.path.abspath(p)) for p in (STATE, guard_places.word_tables_folder())),
                real(STATE), WORD_TABLES}
     switches = {Path(os.path.abspath(OFF)), real(OFF)}
     hooks = {real(Path.home() / ".git-hooks"), real(Path.home() / ".git-hooks" / "agent-hooks")}
     of_files = named_with_folders(command, cwd, deployed_code=False)
-    for path in [*written, *removed, *of_files[0], *of_files[1]]:
-        if any(holds(folder, path) for folder in folders):
-            return MARKS_REWRITE
+    handed: list[Path] = []     # what a script takes away of the words it is handed (`python3 clean.py <folder>`)
+    script_argument_orders(command, cwd, None, deployed_code=False, taken=handed,
+                           refuses=lambda path: any(holds(path, folder) or holds(folder, path) for folder in folders))
+    # The home folder, or one above it, taken away by a line is refused further on for the transcripts and the
+    # settings it holds, which says more of what goes.
+    homes = {Path.home(), real(Path.home())}
+    gone = [*handed, *(path for path in [*removed, *of_files[1]] if not any(holds(path, home) for home in homes))]
+    if any(holds(folder, path) for path in [*written, *of_files[0], *gone] for folder in folders) \
+            or any(holds(path, folder) for path in gone for folder in folders):
+        return MARKS_REWRITE
     for path in written:
         if any(same_file(path, switch) for switch in switches):
             return "switches the entry guard off"

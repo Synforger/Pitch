@@ -440,6 +440,24 @@ marks_case() {
     done
 }
 
+@test "area-guard: a folder that holds the marks is not removed or moved away" {
+    local c up="${H}/box/state"
+    export AREA_GUARD_STATE="${up}/marks"
+    mkdir -p "${AREA_GUARD_STATE}" "${H}/w/build"
+    printf 'import shutil\nshutil.rmtree("%s")\n' "${up}" > "${H}/takes.py"
+    printf 'import shutil, sys\nshutil.rmtree(sys.argv[1])\n' > "${H}/handed.py"
+    for c in "rm -rf '${up}'" "mv '${up}' '${H}/aside'" "find '${up}' -type f -delete" "python3 takes.py" \
+             "python3 handed.py '${up}'" \
+             "python3 -c 'import shutil; shutil.rmtree(\"${up}\")'"; do
+        bash_in "${H}" "${c}"
+        { denied && [[ "${output}" == *"marks"* ]]; } || { echo "passed: ${c}: ${output}"; return 1; }
+    done
+    for c in "rm -rf w/build" "python3 handed.py w/build" "mv w/build w/old" "cd w && find . -name '*.pyc' -delete" "ls '${up}'" "touch '${up}/note'"; do
+        bash_in "${H}" "${c}"
+        passed || { echo "refused: ${c}: ${output}"; return 1; }
+    done
+}
+
 @test "area-guard: a file of code the line runs does not remove or write the marks" {
     local M="${AREA_GUARD_STATE}" c
     printf 'import os\nos.remove("%s/s1.json")\n' "${M}" > "${H}/removes.py"
