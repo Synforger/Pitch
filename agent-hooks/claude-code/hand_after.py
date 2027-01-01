@@ -1334,6 +1334,8 @@ class _Judge:
         # a check that could not run -> the files it was given then
         self.unchecked: dict[str, set[Path]] = {}
         self.unread: set[Path] = set()
+        # archives the word scan answered for by what lies inside them, which the copy check still reads
+        self.inside: set[Path] = set()
         # files another session's call may have written as well as one of this session's
         self.ambiguous: set[Path] = set()
         # files changed outside every call of this session
@@ -1517,16 +1519,18 @@ class _Judge:
                     left |= set(batch)
                     continue
                 for path, (flags, at) in said.items():
-                    if "h" in flags:
+                    # `m` and `x` are of a file inside an archive, which is told by the archive's name, with no line
+                    if "h" in flags or "m" in flags:
                         found.setdefault(path, {}).setdefault("names", []).extend(filter(None, at))
-                    # a file the scan could not read is not known to be clean
-                    if "u" in flags and path.exists():
+                    # a file the scan could not read, or one inside it, is not known to be clean
+                    if ("u" in flags or "x" in flags) and path.exists():
                         self.unread.add(path)
                         found.setdefault(path, {}).setdefault("names", [])
-                # kept for each file the scan read to its end; nor for an archive it said something of a member of,
-                # which is not nothing found
+                    if ("m" in flags or "x" in flags) and "u" not in flags:
+                        self.inside.add(path)
+                # kept only where the answer is of the file's own lines: what was said of a file inside is not kept
                 looked.save({path: list(filter(None, at)) if flags else None for path, (flags, at) in said.items()
-                             if "u" not in flags and "m" not in flags})
+                             if flags in ("", "h")})
                 nothing = r.returncode == 2 and area_after.NOTHING_SCANNED in r.stderr
                 if not said and not nothing:
                     self.unchecked.setdefault("the words of files changed here", set()).update(batch)
@@ -1600,7 +1604,7 @@ class _Judge:
             members, held = [], []
             compared = ("copies", target, taken, not_own)
             for path in files:
-                if "names" in found.get(path, {}):
+                if "names" in found.get(path, {}) and path not in self.inside:
                     continue        # already to be rewritten; what it is then is compared then
                 if shared and shared.take(compared, path)[0]:
                     continue        # compared since this call ended, and nothing found
@@ -1628,7 +1632,9 @@ class _Judge:
             for part in why.split("; ") if status else []:
                 if m := HANDED_LINE.match(part):
                     kind = "names" if "(word list)" in m[2] else "copies"
-                    found.setdefault(held[int(m[1])], {})[kind] = [int(n) for n in m[3].split(",") if n.strip()]
+                    # setdefault: an archive already told by a file inside it stays with no line
+                    found.setdefault(held[int(m[1])], {}).setdefault(
+                        kind, [int(n) for n in m[3].split(",") if n.strip()])
                     hit.add(held[int(m[1])])
             if status == 2:
                 if time.monotonic() >= deadline:
