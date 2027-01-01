@@ -740,6 +740,38 @@ print(sorted({word for file in pathlib.Path(sys.argv[1]).iterdir() for row in js
     [ -z "$(ls -A "${KEPT}")" ]
 }
 
+@test "new-stops: a refusal of a guard that broke is counted as broke, not as a stop, and is not kept" {
+    write_guard "ALWAYS FALLS" "area"
+    sed -i.bak 's|^AREA_WHY = .*|AREA_WHY = "area-guard: the guard broke on this call: OSError; this session reads only inside its area"|' \
+        "${G}/agent-hooks/claude-code/area-guard.py"
+    rm "${G}/agent-hooks/claude-code/area-guard.py.bak"
+    commit_guard falls
+    call 1 "echo FALLS" > "${R}/a.jsonl"
+    rm -f "${R}/b.jsonl"
+    run --separate-stderr bash "${NEW_STOPS}" first falls --repo "${G}" --match FALLS --records "${R}"
+    [ "${status}" -eq 0 ]
+    [[ "${output}" == *"pass->broke=1"* ]] || { echo "${output}"; return 1; }
+    run --separate-stderr bash "${NEW_STOPS}" first falls --repo "${G}" --match FALLS --records "${R}"
+    [[ "${stderr}" == *"1 of 2 judgements"* ]] || { echo "${stderr}"; return 1; }
+}
+
+@test "new-stops: a count whose own folder goes while it runs judges each call where it was made" {
+    cat > "${G}/agent-hooks/claude-code/area-guard.py" <<'PY'
+"""A stand-in that says where it stands."""
+import json, os, sys
+TRANSCRIPT_WHY = "a conversation record holds more than it shows"
+SETTINGS_WHY = "these are the guard's settings"
+AREA_WHY = "this session reads only inside its area"
+if os.path.realpath(os.getcwd()) != os.path.realpath(json.load(sys.stdin)["cwd"]):
+    print(json.dumps({"hookSpecificOutput": {"permissionDecision": "deny", "permissionDecisionReason": AREA_WHY}}))
+PY
+    commit_guard stands
+    call 1 "echo here" > "${R}/a.jsonl"
+    run --separate-stderr bash "${NEW_STOPS}" first stands --repo "${G}" --match here --records "${R}"
+    [ "${status}" -eq 0 ]
+    [[ "${output}" == *"pass->pass=1"* ]] || { echo "${output}"; return 1; }
+}
+
 @test "new-stops: --workers says how many calls are judged at once, and takes no number below one" {
     fill_records
     new_stops --match STOPME --records "${R}" --workers 1 --count-only
