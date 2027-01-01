@@ -135,9 +135,13 @@ lives() {
         git@github.byuser:acme/tool.git git@github.com.:acme/tool.git; do
         lives "${url}" "${WORK}" || return 1
     done
-    # not on GitHub: where the sending repository lives
-    for url in git@github.example.com:acme/tool.git git@gitlab.com:acme/tool.git /srv/git/acme/tool.git ../tool.git; do
+    # not on GitHub, a folder of this machine: where the sending repository lives
+    for url in /srv/git/acme/tool.git ../tool.git file:///srv/git/acme/tool.git; do
         lives "${url}" "${CLIENT}/repo" || return 1
+    done
+    # not on GitHub, a machine areas.txt names no folder of: outside every area
+    for url in git@github.example.com:acme/tool.git git@gitlab.com:acme/tool.git https://gitlab.com/acme/tool.git; do
+        lives "${url}" OUTSIDE || return 1
     done
     # cannot be told: outside every area, so it is checked against every one
     for url in git@broken:acme/tool.git git@github.com:team/acme/tool.git; do
