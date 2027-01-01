@@ -3266,6 +3266,7 @@ class ArchiveUse(NamedTuple):
     archive: str | None         # the archive a "write" names, None when it goes to the standard output
     folder: str | None          # where an "unpack" or a copy of a tree puts the files, None for where the command stands
     read: tuple[str, ...] = ()  # the words that name the archive an "unpack" opens, or what a copy takes
+    members: tuple[str, ...] = ()       # the files an "unpack" names to be taken out, each under its folder
 
 
 def archive_words(args: list[str], valued: frozenset[str]) -> list[tuple[str | None, str | None, int]]:
@@ -3416,8 +3417,10 @@ def archive_use(tool: str, args: list[str]) -> ArchiveUse:
         ends = tuple(listed("folder_operand_ends"))
         if folder is None and ends and len(operands) > 1 and operands[-1].endswith(ends):
             folder = operands[-1]
-        opened = tuple(value for name, value in options if name in listed("file_options") and value) or tuple(operands[:1])
-        return ArchiveUse(mode, archive, _opened_into(tool, mode, words, folder), opened if mode == "unpack" else ())
+        by_option = tuple(value for name, value in options if name in listed("file_options") and value)
+        members = tuple(each for each in operands[0 if by_option else 1:] if each != folder)
+        return ArchiveUse(mode, archive, _opened_into(tool, mode, words, folder),
+                          *((by_option or tuple(operands[:1]), members) if mode == "unpack" else ()))
     file_options = listed("file_options")
     mode = archive = folder = None
     if tool in registry.names_with("archive", dashed_modes=True):
@@ -3447,8 +3450,9 @@ def archive_use(tool: str, args: list[str]) -> ArchiveUse:
     if mode == "write" and archive is None and listed("archive_operand"):
         archive = next(iter(operands), None)
     opened = ((archive,) if archive else tuple(operands[:1])) if mode == "unpack" else ()
+    taken_out = mode == "unpack" and not given & listed("stdout_options")
     return ArchiveUse(mode, archive if mode == "write" and archive != "-" else None,
-                      _opened_into(tool, mode, given, folder), opened)
+                      _opened_into(tool, mode, given, folder), opened, tuple(operands) if taken_out else ())
 
 
 def _opened_into(tool: str, mode: str | None, given: set[str], folder: str | None) -> str | None:
@@ -4160,6 +4164,7 @@ def _names_read(command: str, cwd: str, depth: int, *, deployed_code: bool, dist
                 folder_orders.extend((root, here, ABOVE_HOME) for root in roots)
             elif tool in registry.names_with("archive") and (unpacked := unpacks_into(tool, args)) is not None:
                 written.append((unpacked, here))
+                written.extend((os.path.join(unpacked, each), here) for each in archive_use(tool, args).members)
                 order = (unpacked, here, CONFIG_HOMES)
                 folder_orders.append(order)
                 arriving.setdefault(order, []).append(Arrival(real(from_folder(unpacked, here)), True))
@@ -4214,6 +4219,9 @@ def _names_read(command: str, cwd: str, depth: int, *, deployed_code: bool, dist
                 for call in (each for one_made in made for each in links.calls(tuple(one_made), here)):
                     reading = calls.read(Call(tuple(call), here, tuple(filled(f) for f in fed)))
                     for source in (*reading.sources, *reading.imported, *reading.startup):
+                        if source.written_by_command and source.file:
+                            written.extend((name, here) for name in filtered_names(
+                                writers_of(commands, real(source.file), here), here))
                         if (deployed_code or not deployed_program(source)) \
                                 and (distribution_code or not committed_settings_script(source)):
                             # a module the call imports ("") is read as it stands
@@ -4237,6 +4245,10 @@ def _names_read(command: str, cwd: str, depth: int, *, deployed_code: bool, dist
         rest = program_words(words)[0]
         texts = [*words, *(target for _, target in redirects)]
         since = len(written), len(removed), len(unread_names), len(folder_orders)
+        if index and commands[index - 1][3] in ("|", "|&") \
+                and fed_code.takes_code_from_input(words, False) and not fed_code.parses_only(words):
+            written.extend((name, standing.here)
+                           for name in filtered_names(piped_into(commands, index), standing.here))
         own = False         # an assignment or a move, which `one` has taken in itself
         for _ in held.each_value(texts):    # once, and again for each other value a name it uses may hold
             written.extend((filled(target), standing.here) for operator, target in redirects if ">" in operator)
@@ -4268,6 +4280,7 @@ def _names_read(command: str, cwd: str, depth: int, *, deployed_code: bool, dist
     for program, body in waiting:
         run(program, body, str(real(cwd)))
     add_led_names(links, since, written, removed, unread_names, folder_orders, arriving)
+    written.extend((value, str(real(cwd))) for value in given_variables.values_set(command, OUTPUT_FILE_VARIABLES))
     if of_file:     # a file of code or its caller may set a name unseen, so its word stays and the path stands beside it
         for names in (written, removed):
             names += [(path, stood) for name, stood in names
@@ -4334,15 +4347,56 @@ def fed_files(steps: list[Step], at: int, here: str) -> list[str]:
     substituted = ("<", "<(") in redirects
     feeding = line_words = None
     if fed_code.takes_code_from_input(words, substituted) and not fed_code.parses_only(words):
-        groups = HeldValues(steps)
-        start = at
-        while start and steps[start - 1][3] in ("|", "|&"):
-            start = groups.group_start(start - 1)
-        feeding = words_of([*steps[start:at], *([steps[at]] if substituted else [])])
+        feeding = words_of([*piped_into(steps, at), *([steps[at]] if substituted else [])])
         line_words = words_of(steps)
     return fed_code.fed_files([target for operator, target in redirects if operator in ("<", "<>") and target != "<("],
                               steps[at - 1][0] if at and steps[at - 1][3] in ("|", "|&") else None,
                               feeding, line_words or (), here)
+
+
+def piped_into(steps: list[Step], at: int) -> list[Step]:
+    """The commands piped into the command `at`, a whole group before a pipe."""
+    groups = HeldValues(steps)
+    start = at
+    while start and steps[start - 1][3] in ("|", "|&"):
+        start = groups.group_start(start - 1)
+    return steps[start:at]
+
+
+#: The programs that hand on the text they are given as it is: what the others are told may end up in it.
+HANDS_ON_AS_IS = ECHOES | {"cat", "tee"}
+#: What stands between the names in the script of a filter: quotes, brackets, operators and the marks `s///` may
+#: divide by.
+BETWEEN_NAMES = re.compile(r"""[\s"'`(){}\[\];<>|&=,#@:]+""")
+
+
+def filtered_names(steps: list[Step], here: str) -> Iterator[str]:
+    """The names of files the words of the filters among `steps` hold (`sed 's/x/boundary.txt/'`): code that comes
+    through one may name them though no file it came from does. A word that names a file there is what the filter
+    reads, and holds none."""
+    for words, *_ in steps:
+        rest = program_words(words)[0]
+        if not rest or os.path.basename(rest[0]) in HANDS_ON_AS_IS:
+            continue
+        for word in rest[1:]:
+            if os.path.isfile(os.path.join(here, word)):
+                continue
+            for piece in BETWEEN_NAMES.split(word.replace("\\/", "\0").replace("\\", "")):
+                whole = [piece] if piece.startswith(("/", "~")) else []
+                for name in [*whole, *(part for part in piece.split("/") if "." in part.strip(".") or "\0" in part)]:
+                    yield name.replace("\0", "/")
+
+
+def writers_of(steps: list[Step], file: Path, here: str) -> list[Step]:
+    """The commands of a line that write `file` by a redirection or `tee`, each with what is piped into it."""
+    found: list[Step] = []
+    for at, (words, redirects, _, _) in enumerate(steps):
+        rest = program_words(words)[0]
+        targets = [target for operator, target in redirects if ">" in operator]
+        targets += rest[1:] if rest and os.path.basename(rest[0]) == "tee" else []
+        if any(real(os.path.join(here, target)) == file for target in targets):
+            found += [*piped_into(steps, at), steps[at]]
+    return found
 
 
 def words_of(steps: list[Step]) -> list[str]:
@@ -4695,8 +4749,14 @@ def clone_git_says(clone: Path, *words: str, stdin: str | None = None) -> str | 
 def deployed_program(source: calls.Source) -> bool:
     """Whether a file of code a command runs is one of the guard's own programs as the deployment placed it
     (deployed_file): what it writes as it runs is the guard's code at work, not the agent's writing. Code the
-    command line writes into that file first is not."""
-    return source.file is not None and not source.written_by_command and deployed_file(source.file)
+    command line writes into that file first is not, nor what is fed to a program on its standard input: a filter
+    on the line may have changed it (`sed … | python3`)."""
+    return source.file is not None and not source.written_by_command and not source.fed and deployed_file(source.file)
+
+
+#: The variables that name a file a program appends its answer to (those of an Actions step, which
+#: `.tooling/runners/same_tree.py` of the guard writes): a line that sets one writes that file.
+OUTPUT_FILE_VARIABLES = frozenset({"GITHUB_OUTPUT", "GITHUB_STEP_SUMMARY"})
 
 
 #: The guard's own programs that only read the places their arguments name, by their path in the clone.
@@ -5105,9 +5165,16 @@ def script_argument_orders(command: str, cwd: str, transcript: str | None, marks
             paths.append(resolved)
             orders.append(FolderOrder(resolved, written, RECORDS))
 
+    def filled_in(word: str, here: str) -> list[str]:
+        """What the shell hands a program for an argument word: `$PWD` written out, a glob as the files it matches."""
+        word = line_links.PWD.sub(lambda _: here, word)
+        return first_matches(os.path.join(here, word), GLOB_MATCHES) or [word]
+
     for source, here in ran_scripts_with_arguments(command, cwd):
         if words_of:
             source = dataclasses.replace(source, arguments=tuple(map(words_of, source.arguments)))
+        source = dataclasses.replace(source, arguments=tuple(
+            each for word in source.arguments for each in filled_in(word, here)))
         words = source.arguments
         # What one of the guard's own programs writes in its clone is the guard at work (clone_writes_by_line):
         # a word naming the clone does not have such a program read again with its words.

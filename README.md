@@ -2204,9 +2204,13 @@ step earlier, before each tool call, from the same `areas.txt`:
   `origin/develop` holds at the same path (git hashes the file and reads the blob), or what the clone's HEAD holds
   while HEAD is in the history of `origin/develop`: a merge the startup check has fetched and `guard-update.sh` has
   not yet deployed leaves the clone behind, and the tools that run the hook (`may-read`, `reach`) must go on meanwhile. A file
-  changed by hand there, or committed in the clone beyond `origin/develop`, is read as any other code). What the
+  changed by hand there, or committed in the clone beyond `origin/develop`, is read as any other code, and so is a
+  program's code an interpreter reads on its standard input: a filter on the line may have changed it, and a
+  file name in a filter's own words (`sed 's/x/boundary.txt/' … | python3`, or written to a file that the line
+  runs) counts as one the code writes). What the
   command line itself writes into the clone, a redirection of that
-  program's output included, is still refused. The file a list in Python code starts Python on
+  program's output included, is still refused, and the file `GITHUB_OUTPUT` or `GITHUB_STEP_SUMMARY` names on a
+  line counts as written, since a program of the guard's own appends to it. The file a list in Python code starts Python on
   (`subprocess.run([sys.executable, script, …])`, the program an interpreter the `may-read` form takes) is read by
   that Python and is not counted as written, unless it is the entry guard, whose lists are held to `may-read`,
   `may-write` and `reach`; the words after it are counted. A name holding a variable set to `$(mktemp …)` is a new

@@ -732,6 +732,8 @@ deployed_clone() {
     printf '#!/bin/sh\nrm -f boundary.txt\n' > "${CLONE}/scripts/drops.sh"
     printf '#!/bin/sh\necho x > "$1"\n' > "${CLONE}/scripts/put.sh"
     printf 'import sys\nopen(sys.argv[1], "w").write("x")\n' > "${CLONE}/scripts/put.py"
+    printf 'import os\nopen(os.environ["OUT"], "w").write("x")\n' > "${CLONE}/scripts/env.py"
+    printf '#!/bin/sh\necho x > "$OUT"\n' > "${CLONE}/scripts/env.sh"
     git init -q "${CLONE}"
     git -C "${CLONE}" add -A
     git -C "${CLONE}" -c user.name=t -c user.email=t@example.com commit -qm clone
@@ -798,4 +800,48 @@ refused_in_tier() {
         "sh ${CLONE}/scripts/put.sh boundary.txt" "python3 ${CLONE}/scripts/put.py boundary.txt" \
         "F=boundary.txt; sh ${CLONE}/scripts/put.sh \"\$F\"" "python3 ${CLONE}/scripts/new.py" \
         "cp ${CLONE}/scripts/names.py ${H}/w.py; python3 ${H}/w.py"
+}
+
+# --- writers that name the tier's boundary.txt in their words ---------------------------------
+
+@test "tier-boundary: ed, patch and a tar that takes it out write the tier's boundary.txt" {
+    from_the_company_tier
+    refused_in_tier "ed boundary.txt" "printf 'w\nq\n' | ed -s boundary.txt" "patch boundary.txt < d.patch" \
+        "patch -i d.patch boundary.txt" "patch -o boundary.txt notes.md d.patch" "tar xf a.tar boundary.txt" \
+        "tar xzf a.tgz -C . boundary.txt"
+}
+
+@test "tier-boundary: ed, patch and tar write other files, and only try or list the tier's boundary.txt" {
+    from_the_company_tier
+    passed_in_tier "ed notes.md" "patch notes.md d.patch" "patch --dry-run boundary.txt d.patch" \
+        "tar tf a.tar boundary.txt" "tar xf a.tar notes.md" "tar -xOf a.tar boundary.txt" "tar cf a.tar boundary.txt"
+}
+
+@test "tier-boundary: code of the clone that the line changes on the way to an interpreter is read" {
+    from_the_company_tier
+    refused_in_tier "sed 's/\"x\"/\"y\"/' ${CLONE}/scripts/names.py | python3" \
+        "(cat ${CLONE}/scripts/names.py; echo 'print(1)') | python3" "python3 < ${CLONE}/scripts/names.py"
+}
+
+@test "tier-boundary: a program handed boundary.txt by \$PWD, a glob or an output variable writes it" {
+    from_the_company_tier
+    refused_in_tier "python3 ${CLONE}/scripts/put.py \"\$PWD/boundary.txt\"" "sh ${CLONE}/scripts/put.sh boundary.t*" \
+        "GITHUB_OUTPUT=boundary.txt ${NAMES}" "export GITHUB_STEP_SUMMARY=boundary.txt; ${NAMES}"
+}
+
+@test "tier-boundary: a name a filter writes into code on its way to run counts as one the code writes" {
+    from_the_company_tier
+    local env="${CLONE}/scripts/env.py" put="s/os.environ\\[\"OUT\"\\]/\"boundary.txt\"/"
+    refused_in_tier "sed '${put}' ${env} | python3" "perl -pe '${put}' ${env} | python3" \
+        "sed '${put}' ${env} > w.py; python3 w.py" "sed '${put}' ${env} | tee w.py >/dev/null; python3 w.py" \
+        "awk '{sub(/os.environ\\[\"OUT\"\\]/, \"\\\"boundary.txt\\\"\"); print}' ${env} | python3" \
+        "sed 's/\"\\\$OUT\"/boundary.txt/' ${CLONE}/scripts/env.sh | bash"
+}
+
+@test "tier-boundary: a filter that names nothing, or whose text nothing runs, writes no boundary.txt" {
+    from_the_company_tier
+    printf 'print(1)\n' > "${CO}/note.py"
+    passed_in_tier "sed s/a/b/ note.py | python3" "sed s/a/b/ ${CLONE}/scripts/env.py | python3" \
+        "grep boundary.txt notes.md | sort" "sed -n '/boundary.txt/p' note.py | head" \
+        "sed s/boundary.txt/x/ note.py > w.txt; cat w.txt"
 }

@@ -1,0 +1,7 @@
+# patch: changes the file it is handed (or writes the one `-o` names), unless it only tries
+names = ["patch", "gpatch"]
+
+[[writes]]
+operand = "all"
+unless_options = ["C", "--check", "--dry-run"]
+output_options = ["-o", "--output"]
