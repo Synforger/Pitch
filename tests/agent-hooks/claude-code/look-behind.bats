@@ -979,6 +979,14 @@ after_worker._serve(after_queue.key(after_queue.environment()), after_worker._co
 # told_under <log> — "<call> <file>" for each file found, in the order of the looks.
 told_under() { awk '$1 == "sheet" { call = $2 } $1 == "told" { print call, $3 }' "$1"; }
 runs_of() { grep -cx "scan $1" "$2" || true; }
+# judged_twice <name>... — both looks of each of these `changed_between` runs judged clean.md.
+judged_twice() {
+    local name
+    for name in "$@"; do
+        [ "$(judged_of clean.md "${BATS_TEST_TMPDIR}/log.${name}")" -eq 2 ] \
+            || { echo "${name}"; cat "${BATS_TEST_TMPDIR}/log.${name}"; return 1; }
+    done
+}
 # judged_of <file name> <log> — how many looks judged the file.
 judged_of() { grep -cE "^judged (.* )?$1( |\$)" "$2" || true; }
 # changed_between <folder> <command> — two sheets of one session stand in the folder, which holds clean.md, and the
@@ -1098,10 +1106,10 @@ assert answers == [None, None] and not held, (answers, held)' "${GUARD_ROOT}/age
         || { cat "${log}"; return 1; }
 }
 
-@test "look-behind: a file is judged again after it, what the session read, a setting or a word list changed" {
+@test "look-behind: a file written over is judged again, with the same size and time of writing too" {
     export GUARD_CALL_SLACK_S=60
     mk_key
-    local name file kept
+    local file kept
     # written over with something else
     file="${ORG}/team/over/clean.md"
     changed_between "${file%/*}" "echo 'token = \"${FAKE_KEY}\"' > $(printf %q "${file}")"
@@ -1111,6 +1119,12 @@ assert answers == [None, None] and not held, (answers, held)' "${GUARD_ROOT}/age
     kept="$(printf %q "${BATS_TEST_TMPDIR}/kept-time")"
     changed_between "${file%/*}" "touch -r $(printf %q "${file}") ${kept}; printf 'a line about a zebrafisk\\n' > \
         $(printf %q "${file}"); touch -r ${kept} $(printf %q "${file}")"
+    judged_twice over same
+}
+
+@test "look-behind: a file is judged again after what the session read, a setting or a word list changed" {
+    export GUARD_CALL_SLACK_S=60
+    local file
     # the second call had read inside a boundary
     SESSION=marked expects toolu_marked_1 '[]' "company"
     changed_between "${ORG}/team/marked" "true"
@@ -1120,10 +1134,7 @@ assert answers == [None, None] and not held, (answers, held)' "${GUARD_ROOT}/age
     file="${ORG}/team/listed/clean.md"
     changed_between "${file%/*}" "echo zebrafish >> $(printf %q "${H}/.config/anon-words/company.txt")"
     grep -qF "told [names] ${file}" "${BATS_TEST_TMPDIR}/log.listed" || { cat "${BATS_TEST_TMPDIR}/log.listed"; return 1; }
-    for name in over same marked set listed; do
-        [ "$(judged_of clean.md "${BATS_TEST_TMPDIR}/log.${name}")" -eq 2 ] \
-            || { echo "${name}"; cat "${BATS_TEST_TMPDIR}/log.${name}"; return 1; }
-    done
+    judged_twice marked set listed
 }
 
 @test "look-behind: a file a look did not get through is judged again by the next" {
