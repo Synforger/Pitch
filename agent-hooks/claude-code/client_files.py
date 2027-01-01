@@ -86,10 +86,12 @@ def curl_configs(words: list[str], read: Read, odd: list[str], depth: int = 0) -
     out, at = words[:1], 1
     while at < len(words):
         word, value = words[at], words[at + 1] if at + 1 < len(words) else None
-        if word in CONFIG_OPTIONS and value is not None and depth < NESTED_CONFIGS \
+        name, equals, inline = word.partition("=")
+        named, value, taken = (name, inline, 1) if equals and name == "--config" else (word, value, 2)
+        if named in CONFIG_OPTIONS and value is not None and depth < NESTED_CONFIGS \
                 and (text := read(value)) is not None:
             out += curl_config(text, read, odd, depth)
-            at += 2
+            at += taken
             continue
         out.append(word)
         at += 1
