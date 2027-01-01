@@ -1763,7 +1763,9 @@ class _Judge:
             try:
                 if remaining <= 0:
                     raise subprocess.TimeoutExpired("secret-scan", 0)
-                _, said = area_after.run_reporting([sys.executable, str(SECRET_SCAN)], batch, remaining)
+                # the look has its time alone: of a binary its printable runs; every way out reads it whole
+                command = [sys.executable, str(SECRET_SCAN), "--binaries-as-runs"]
+                _, said = area_after.run_reporting(command, batch, remaining)
             except subprocess.TimeoutExpired:
                 left |= set(batch)
                 continue
