@@ -20,7 +20,6 @@ import functools
 import glob
 import os
 import re
-import subprocess
 from pathlib import Path
 
 import agent_tooling
@@ -111,6 +110,7 @@ def _scripts(line: str, here: str) -> list[str]:
 def _on_origin(path: str) -> bool:
     """Whether a branch of the origin of the repository the file stands in holds it as it is, at its path. What cannot
     be told (no repository, no origin, a git that does not answer) is no."""
+    import subprocess   # loaded where it is used: most calls guess no file
     # what git is told of another repository through the environment is left out
     environment = {name: value for name, value in os.environ.items() if not name.startswith("GIT_")}
 
