@@ -1154,6 +1154,9 @@ Not looked through, or not found:
 - The name of a stored file in JSON, under `key` or a name that says so (`image_key`): folders of small letters, then 8
   to 16 small hexadecimal digits (what 64 bits hold) and an ending at the most (`"key": "scene/<hash>"`). A secret of
   this shape under such a name passes too; a longer one, one under `api_key` and one outside JSON are told.
+- The name of the file itself, under the same fields of its JSON (`<id>.json` that holds `"key": "<id>"`): 8 to 32 small
+  hexadecimal digits, the same as the file's name before its ending. Looked at only where the file's path is known, not
+  for a text handed on by itself; any other value under the field is told.
 
 A key written into code that a command runs, or into a URL it reads, is stopped like any other.
 
@@ -3098,7 +3101,9 @@ session read (`scanners/destinations/send-scan.py`, which any other entry point 
   backtick or process substitution runs in a shell of its own and moves nothing outside it
   (`HERE="$(cd "$(dirname "$0")" && pwd)"; scp a.tar host:/x/` sends the start folder's `a.tar`);
   the commands inside it see it. After a `cd` to a folder only known when the command runs (`cd "$X"`,
-  `cd $(…)`, `cd -`, `popd`) or not there yet, a relative name cannot be scanned. A file of code run
+  `cd $(…)`, `cd -`, `popd`) or not there yet, a relative name cannot be scanned. Where the line sets the
+  variable to a value written out (`D=/a; cd "$D"`), what is run there is read in that folder too, and a relative
+  name still cannot be scanned: the shell has more ways to set `D` anew than are read. A file of code run
   by a relative name (`bash run.sh`, `python3 tool.py`, `source env.sh`, or a program named by a path from
   the folder, as in a `./` or a `scripts/` path, whose name ends as a file of code does, such as `.sh` or
   `.py`) is read in the folders known before that `cd`, and is
@@ -3798,8 +3803,9 @@ lies in a call of theirs. Only its own may
 remove it; of any other the session is told to put back what it changed. It stays own while it holds what was
 listed; changed by another tab, it is nobody's own. A file moved or copied with its times keeps the creation
 time it had, so it is not the mover's to remove. The record goes when the file is removed, or is back to what git
-holds (tracked, clean, and not the listed content). A wrong entry is taken off by the guard's own tab:
-`left_outside.py --clear <path>`. The session's work folder, the agents' folders and the settings are
+holds (tracked, clean, and not the listed content); the id git stores the listed content under stays, and
+`pre-push` (`--check-sent`) refuses commits that hold it, or a listed file. A wrong entry is taken off by the
+guard's own tab: `left_outside.py --clear <path>`. The session's work folder, the agents' folders and the settings are
 never listed.
 
 What this look does not see:
