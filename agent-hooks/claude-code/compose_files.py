@@ -2,13 +2,16 @@
 command of each service a `docker compose up`, `run`, `create` or `start` starts (those it depends on too), read from the
 project's files.
 
-The files are those `-f` names, else the first of DEFAULT_NAMES in the project folder or one above it, with the first of
-OVERRIDE_NAMES beside it. `extends` and `include` are followed one file deep, to a file under the folder of the file that
-names it. `${X}` takes the value the line, `.env` or `--env-file` writes out, else the default the file gives.
+The files are those `-f` names, else those COMPOSE_FILE names (on the line or in `.env`), else the first of
+DEFAULT_NAMES in the project folder or one above it, with the first of OVERRIDE_NAMES beside it. `extends` and `include`
+are followed one file deep, to a file under the folder of the file that names it. `${X}` takes the value the line, `.env` or `--env-file` writes out, else the default the file gives.
+
+A command that names a variable of the service's `environment` or `env_file` is read with its value. Where the call
+builds the images, the Dockerfile each service's `build` names is read too (built).
 
 A file that is not there, is larger than LARGEST_BYTES or is written in a form compose_yaml.py does not read gives no
-service. `environment` and `env_file` are not read: the guard reads no value that `docker run -e` or `--env-file` gives a
-container either. Not read too: COMPOSE_FILE, and what `build`, `healthcheck` and `post_start` of a service run.
+service. Not read: what `healthcheck` and `post_start` of a service run, and the values `docker run -e` or `--env-file`
+gives a container.
 """
 
 from __future__ import annotations
@@ -18,10 +21,11 @@ import re
 import shlex
 from collections.abc import Sequence
 from pathlib import Path
-from typing import Any
+from typing import Any, NamedTuple
 
 import compose_yaml
 import container_commands
+import dockerfile_runs
 
 #: The names compose looks for, in order, when no file is named, and those it lays over the one it finds.
 DEFAULT_NAMES = ("compose.yaml", "compose.yml", "docker-compose.yml", "docker-compose.yaml")
@@ -33,6 +37,10 @@ LARGEST_BYTES = 256 * 1024
 WRITTEN_OUT = re.compile(r"""(?:^|(?<=[\s;&|(]))([A-Za-z_]\w*)=("[^"$`\\]*"|'[^']*'|[^\s;&|<>()"'$`\\]*)(?=$|[\s;&|)])""")
 #: A line of an environment file.
 SET_IN_FILE = re.compile(r"""\s*(?:export\s+)?([A-Za-z_]\w*)\s*=\s*(?:"([^"]*)"|'([^']*)'|(.*))""")
+#: A variable as the shell inside a container reads it: `$X`, `${X}`.
+INNER_VARIABLE = re.compile(r"\$\{?([A-Za-z_]\w*)\}?")
+#: The compose subcommands after which an image a service builds may be built.
+BUILDING = frozenset({"build", "create", "run", "up"})
 #: `$$`, `${X}`, `${X:-word}` and its kin, `$X`.
 VARIABLE = re.compile(r"\$(?:(\$)|\{([A-Za-z_]\w*)(?:(:?[-?+])([^{}]*))?\}|([A-Za-z_]\w*))")
 
@@ -40,31 +48,93 @@ VARIABLE = re.compile(r"\$(?:(\$)|\{([A-Za-z_]\w*)(?:(:?[-?+])([^{}]*))?\}|([A-Z
 Service = dict[str, Any]
 
 
-def command_lines(words: Sequence[str], here: str, line: str) -> list[str]:
-    """The command of each service the call `words`, made in the folder `here` by the line `line`, starts, as a shell
-    line; empty for a call that starts none."""
+class _Read(NamedTuple):
+    """What a compose call reads of its project."""
+
+    call: container_commands.ComposeCall
+    paths: list[Path]                   # its files
+    services: dict[str, Service]
+    variables: dict[str, str]           # what `${X}` in the files takes
+    started: list[tuple[str, tuple[str, ...] | None, tuple[str, ...]]]      # as _started gives it
+
+
+def _read_project(words: Sequence[str], here: str, line: str) -> _Read | None:
+    """The project the compose call `words`, made in the folder `here` by the line `line`, works on; None for a call
+    that starts and builds nothing, or whose files give no service."""
     call = container_commands.compose_call(words)
     if call is None:
-        return []
+        return None
     folder = Path(os.path.normpath(Path(here, call.project_directory).expanduser()))
+    written = {found.group(1): found.group(2).strip("\"'") for found in WRITTEN_OUT.finditer(line)}
+    named = written.get("COMPOSE_FILE") or _env_file(folder / ".env").get("COMPOSE_FILE")
     if call.files:
         paths = [Path(here, name).expanduser() for name in call.files if name != "-"]
+    elif named:
+        paths = [Path(here, name).expanduser() for name in named.split(os.pathsep) if name]
     else:
         paths = _default_files(folder)
     services = _project(paths)
     if not services:
-        return []
+        return None
     variables: dict[str, str] = {}
     beside = folder if call.project_directory else paths[0].parent
     for path in [Path(here, name).expanduser() for name in call.env_files] or [beside / ".env"]:
         variables.update(_env_file(path))
-    variables.update({found.group(1): found.group(2).strip("\"'") for found in WRITTEN_OUT.finditer(line)})
+    variables.update(written)
     profiles = {*call.profiles, *filter(None, variables.get("COMPOSE_PROFILES", "").split(","))}
+    return _Read(call, paths, services, variables, _started(call, services, profiles))
+
+
+def command_lines(words: Sequence[str], here: str, line: str) -> list[str]:
+    """The command of each service the call `words`, made in the folder `here` by the line `line`, starts, as a shell
+    line; empty for a call that starts none."""
+    read = _read_project(words, here, line)
+    if read is None or read.call.subcommand == "build":
+        return []
     lines: list[str] = []
-    for name, entrypoint, command in _started(call, services, profiles):
-        if argv := _argv(services[name], entrypoint, command, variables):
+    for name, entrypoint, command in read.started:
+        service = read.services[name]
+        if argv := _argv(service, entrypoint, command, read.variables):
+            if inside := _environment(service, read.paths[0].parent, read.variables):
+                argv = [INNER_VARIABLE.sub(lambda found: inside.get(found[1], found[0]), word) for word in argv]
             lines.append(shlex.join(argv))
     return lines
+
+
+def built(words: Sequence[str], here: str, line: str) -> list[str]:
+    """The shell lines the RUN instructions run where the call `words` builds the images of its services."""
+    read = _read_project(words, here, line)
+    if read is None or read.call.subcommand not in BUILDING:
+        return []
+    lines: list[str] = []
+    for name, _, _ in read.started:
+        build = read.services[name].get("build")
+        if isinstance(build, str):
+            build = {"context": build}
+        if not isinstance(build, dict):
+            continue
+        context, dockerfile, target, inline = (_filled(str(build.get(key) or ""), read.variables)
+                                               for key in ("context", "dockerfile", "target", "dockerfile_inline"))
+        if dockerfile_runs.is_address(context):
+            continue
+        folder = Path(read.paths[0].parent, context or ".").expanduser()
+        lines += dockerfile_runs.lines_of(folder, dockerfile, target, inline)
+    return lines
+
+
+def _environment(service: Service, folder: Path, variables: dict[str, str]) -> dict[str, str]:
+    """What a container of the service finds in its environment, as its `env_file` and `environment` write it out."""
+    found: dict[str, str] = {}
+    files = service.get("env_file")
+    for item in files if isinstance(files, list) else [files]:
+        named = item.get("path") if isinstance(item, dict) else item
+        if isinstance(named, str):
+            found.update(_env_file(Path(folder, _filled(named, variables)).expanduser()))
+    written = service.get("environment")
+    pairs = written.items() if isinstance(written, dict) else \
+        [str(each).partition("=")[::2] for each in written] if isinstance(written, list) else []
+    found.update({str(name): _filled(str(value), variables) for name, value in pairs if value is not None})
+    return found
 
 
 def _read(path: Path) -> str | None:
