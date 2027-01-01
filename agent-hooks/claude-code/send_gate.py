@@ -35,13 +35,16 @@ from __future__ import annotations
 import fcntl
 import json
 import os
+import re
 import shlex
+import shutil
 import signal
 import stat
 import subprocess
 import sys
 import tempfile
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
+from fnmatch import fnmatchcase
 from pathlib import Path
 from typing import BinaryIO, NoReturn
 
@@ -51,7 +54,7 @@ import gate_after  # noqa: E402
 import gate_checks  # noqa: E402
 import send_tickets  # noqa: E402
 import stop_line  # noqa: E402
-from gated_words import GATED, INPUT_UNREAD, SCRIPT_SHELL, code_at  # noqa: E402
+from gated_words import CAUGHT, GATED, INPUT_UNREAD, SCRIPT_SHELL, code_at  # noqa: E402
 
 REFUSED = 126
 #: The most an input may hold: what is larger is not read by the guard either (outgoing.MAX_FILE).
@@ -72,30 +75,38 @@ class Refused(Exception):
 
 def main(argv: list[str]) -> int:
     try:
-        input_unread = argv[1:2] == [INPUT_UNREAD]
-        run = argv[1 + input_unread:]
+        input_unread, caught = argv[1:2] == [INPUT_UNREAD], argv[1:2] == [CAUGHT]
+        run = argv[1 + (input_unread or caught):]
         if not run or run[0] not in (GATED if input_unread else GATED | {SCRIPT_SHELL}):
             raise Refused("it is run by the guard alone, as part of a call it let run")
         ticket = send_tickets.read(Path(argv[0]))
         if ticket is not None:
             gate_after.ran(Path(argv[0]))
+        if ticket is None and caught:
+            run_unnoted(run)
         if ticket is None or run[0] not in ticket.programs:
             raise Refused("the guard's note about this call is gone, so the send cannot be judged: run the call again")
         if run[0] == SCRIPT_SHELL:
             run_script(ticket, Path(argv[0]), run)
         tool, words = run[0], run[1:]
-        reads = reads_input(tool, words) and not input_unread
+        beside = handed_on(run, os.environ) if caught else []
+        fed_nothing = caught and feeds_nothing()
+        if caught and not fed_nothing:
+            pass_unread(ticket, run, beside)
+        reads = not fed_nothing and reads_input(tool, words) and not input_unread
         path = file_fed() if reads else None
         before = as_it_was(path)
         fed = b"" if not reads else taken_in() if path is None else head_of(path)
-        if why := gate_checks.secret_carried(words, fed, os.environ) or gate_checks.carried_aside(words, os.environ):
+        # A caught line runs as it was typed: what ssh takes beside the words is judged by its value, not refused.
+        if why := gate_checks.secret_carried([*words, *values_of(beside)], fed, os.environ) \
+                or (None if caught else gate_checks.carried_aside(words, os.environ)):
             raise Refused(why)
-        ask_the_guard(ticket, run, fed, path=path, input_unread=input_unread)
+        ask_the_guard(ticket, run, fed, path=path, input_unread=input_unread, beside=beside)
         if as_it_was(path) != before:
             raise Refused("the file it is fed changed as it was judged: run the call again")
         if path is None and not input_unread:
             give_back(fed)
-        become(ticket.programs[tool], run, os.environ)
+        become(program_of_the_line(ticket, tool) if caught else ticket.programs[tool], run, os.environ)
     except Refused as refused:
         why = str(refused)
     except Exception as error:  # noqa: BLE001 -- a gate that breaks sends nothing
@@ -104,7 +115,67 @@ def main(argv: list[str]) -> int:
     if argv and send_tickets.read(Path(argv[0])) is not None:
         gate_after.refused(Path(argv[0]), why)
         stop_line.end(argv[0])
+    elif argv[1:2] == [CAUGHT]:
+        stop_line.end(argv[0])
     return REFUSED
+
+
+def handed_on(run: list[str], environment: Mapping[str, str]) -> list[tuple[str, str]]:
+    """The variables of the environment ssh may take to the other machine beside the words, as a line would set them
+    ahead of the program: a `LANG` or `LC_*` that holds something else than the name of a language, each a `SendEnv`
+    names, and the remote shell of an rsync where it sets or sends one."""
+    shell = environment.get("RSYNC_RSH", "") if run[0] == "rsync" else ""
+    named: list[str] = []
+    tokens = [token for word in [*run[1:], shell] for token in word.split()]
+    for before, token in zip(["", *tokens], tokens):
+        value = token if before == "-o" else token[2:] if token.startswith("-o") else ""
+        if (found := gate_checks.HANDS_ON.match(value)) and found.group().strip().lower() == "sendenv":
+            named += value[found.end():].lstrip(" \t=").replace('"', "").split()
+    beside = [(name, value) for name, value in environment.items() if name.isidentifier()
+              and (gate_checks.LOCALE_NAME.fullmatch(name) and not gate_checks.LOCALE.fullmatch(value)
+                   or any(fnmatchcase(name, pattern) for pattern in named))]
+    if re.search(r"(?i)setenv|sendenv", shell):
+        beside.append(("RSYNC_RSH", shell))
+    return beside
+
+
+def values_of(beside: list[tuple[str, str]]) -> list[str]:
+    return [f"{name}={value}" for name, value in beside]
+
+
+def feeds_nothing() -> bool:
+    """Whether the standard input is the null device, where reading it and leaving it alone come to the same."""
+    try:
+        return os.path.samestat(os.fstat(0), os.stat(os.devnull))
+    except OSError:
+        return False
+
+
+def pass_unread(ticket: send_tickets.Ticket, run: list[str], beside: list[tuple[str, str]]) -> None:
+    """Become the program, its input untouched, where the guard lets these words go fed by what it does not know: at
+    a machine no line names. Returns where it does not, for the send to be judged with its input."""
+    if why := gate_checks.secret_carried([*run[1:], *values_of(beside)], b"", os.environ):
+        raise Refused(why)
+    try:
+        ask_the_guard(ticket, run, b"", input_unread=True, beside=beside)
+    except Refused:
+        return
+    become(program_of_the_line(ticket, run[0]), run, os.environ)
+
+
+def run_unnoted(run: list[str]) -> NoReturn:
+    """Become the program of a line whose note is gone (it has run for longer than one is kept), where the look for a
+    secret that needs no note lets these words, and what goes beside them, go."""
+    if why := gate_checks.secret_carried([*run[1:], *values_of(handed_on(run, os.environ))], b"", os.environ):
+        raise Refused(why)
+    if run[0] not in GATED or (program := shutil.which(run[0])) is None:
+        raise Refused(f"there is no {run[0]} to run")
+    become(program, run, os.environ)
+
+
+def program_of_the_line(ticket: send_tickets.Ticket, tool: str) -> str:
+    """The program the line itself would have run: the first on its own PATH."""
+    return shutil.which(tool) or ticket.programs[tool]
 
 
 def run_script(ticket: send_tickets.Ticket, note: Path, words: list[str]) -> NoReturn:
@@ -116,7 +187,7 @@ def run_script(ticket: send_tickets.Ticket, note: Path, words: list[str]) -> NoR
     if code.held == "file" and not stands_alone(words[code.at]):
         raise Refused(f"the script {words[code.at]} is no file of its own that can be read ahead of its run (it is the "
                       f"input, a pipe or a device, or it is not there): write it to a file and name that file")
-    if os.environ.get("BASH_ENV"):
+    if (inherited := os.environ.get("BASH_ENV")) and not send_tickets.own_functions(inherited, note.parent):
         raise Refused("BASH_ENV names a file of its own, which the gate would take the place of")
     fed = taken_in() if code.held == "input" else b""
     ask_the_guard(ticket, words, fed, asks="script")
@@ -215,10 +286,10 @@ def taken_in() -> bytes:
 
 
 def ask_the_guard(ticket: send_tickets.Ticket, words: list[str], fed: bytes, *, path: str | None = None,
-                  input_unread: bool = False, asks: str = "send") -> None:
+                  input_unread: bool = False, asks: str = "send", beside: Sequence[tuple[str, str]] = ()) -> None:
     """Refuse a send, or a script, the guard would refuse had it been typed out, fed from the file at `path`, `fed`,
-    or, with `input_unread`, a program the guard cannot know."""
-    line, held = shlex.join(words), None
+    or, with `input_unread`, a program the guard cannot know. `beside` are variables set ahead of the program."""
+    line, held = " ".join([*(f"{name}={shlex.quote(value)}" for name, value in beside), shlex.join(words)]), None
     environment = {**ticket.environment, "PYTHONDONTWRITEBYTECODE": "1"}
     try:
         if input_unread:

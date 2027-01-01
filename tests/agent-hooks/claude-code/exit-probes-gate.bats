@@ -110,6 +110,13 @@ load _internal/gated-runs
     sent "[ls x]"
 }
 
+# head_of <command line> — the line passes with the functions of the gate at its head; `output` holds what it became.
+head_of() {
+    command_from fresh "$1"
+    output="$(jq -er '.hookSpecificOutput.updatedInput.command | select(startswith(". /"))' <<< "${output}")" \
+        || { echo "no head: $1 :: ${output}"; return 1; }
+}
+
 @test "gate: the program the gate becomes ends on a closed pipe as one the line starts itself" {
     setup_gate
     printf '#!/bin/bash\nyes 2> /dev/null | head -n 1 > /dev/null; echo "ended ${PIPESTATUS[0]}" >> "%s"\n' "${SENT}" > "${H}/bin/ssh"
@@ -118,6 +125,120 @@ load _internal/gated-runs
     printf 'yes 2> /dev/null | head -n 1 > /dev/null; echo "ended ${PIPESTATUS[0]}"; ssh demo "ls $1"\n' > "${REPO}/pipe.sh"
     at_gate read "T=x; bash pipe.sh \"\$T\""
     [[ "${output}" == *"ended 141"* ]] || { echo "the script: ${output}"; return 1; }
+    head_of "bash -c 'ssh demo uptime'"
+    rm -f "${SENT}"
+    cd "${REPO}" && run bash -c "${output}" < /dev/null
+    sent "ended 141"
+}
+
+@test "gate: a function at a line's head whose note is gone still keeps a key, and runs the program" {
+    setup_gate
+    local line
+    for line in "bash -c 'ssh demo uptime'" "export LC_X=1; ssh other uptime" \
+        "export DB_PASSWORD=plain-looking-words; export LC_X=\$DB_PASSWORD; bash -c 'ssh other uptime'"; do
+        head_of "${line}"
+        line="${output}"
+        find "${AREA_GUARD_STATE}/send-gate" -type f ! -name '*.bash' -delete
+        rm -f "${SENT}"
+        cd "${REPO}" && run bash -c "${line}" < /dev/null
+        case "${line}" in *DB_PASSWORD*) kept ;; *) sent "[uptime]" ;; esac
+    done
+}
+
+@test "gate: the gate's own functions inherited as BASH_ENV are taken for none" {
+    setup_gate
+    script one.sh 'ssh "$1" "cat > n" < "$2"'
+    head_of "bash -c 'ssh demo uptime'"
+    export BASH_ENV="${output##*export BASH_ENV=}"
+    BASH_ENV="${BASH_ENV%%;*}"
+    head_of "bash -c 'ssh demo uptime'"
+    at_gate read "F=a.cpp; bash one.sh demo \"\$F\""
+    sent "int main"
+}
+
+@test "gate: a locale of the line's own and a SetEnv go on from a function at its head" {
+    setup_gate
+    local host line
+    for host in demo other; do
+        for line in "export LC_X=1; ssh ${host} uptime" "export LC_TERMINAL=iTerm2; ssh ${host} uptime" \
+            "bash -c 'ssh -o SetEnv=A=1 ${host} uptime'"; do
+            head_of "${line}"
+            rm -f "${SENT}"
+            cd "${REPO}" && run bash -c "${output}" < /dev/null
+            sent "[${host}] [uptime]"
+        done
+    done
+}
+
+@test "gate: ... and with a key in such a value nothing goes" {
+    setup_gate
+    local host
+    for host in demo other; do
+        GATE_SHELLS=bash kept_from fresh "export LC_X=${KEY}; ssh ${host} uptime" \
+            "export LC_X=\$(cat ${KEYS}/token); ssh ${host} uptime" \
+            "export T=\$(cat ${KEYS}/token); bash -c 'ssh -o SetEnv=A=\$T ${host} uptime'" \
+            "export T=\$(cat ${KEYS}/token); bash -c 'ssh -o SendEnv=T ${host} uptime'"
+    done
+}
+
+@test "gate: a line whose functions cannot be put at its head is not run, and is told why" {
+    setup_gate
+    mkdir -p "${AREA_GUARD_STATE}/send-gate"
+    chmod 500 "${AREA_GUARD_STATE}/send-gate"
+    command_from fresh "bash -c 'ssh other uptime'"
+    chmod 700 "${AREA_GUARD_STATE}/send-gate"
+    denied "at its head"
+}
+
+@test "gate: a key written as who signs in, or in the path a copy lands at, is not sent" {
+    setup_gate
+    local host
+    for host in demo other; do
+        each denied fresh "ssh -l ${KEY} ${host} true" "ssh ${KEY}@${host} true" "ssh ${KEY}@${host}" \
+            "scp a.cpp ${host}:/tmp/${KEY}" "rsync a.cpp ${host}:/tmp/${KEY}"
+    done
+}
+
+@test "gate: ... nor one that only comes out there as the line runs" {
+    setup_gate
+    local host
+    for host in demo other; do
+        GATE_SHELLS=bash kept_from fresh "T=\$(cat ${KEYS}/token); ssh \"\$T@${host}\" true" \
+            "T=\$(cat ${KEYS}/token); ssh -l \"\$T\" ${host} true" "T=\$(cat ${KEYS}/token); scp a.cpp \"${host}:/tmp/\$T\""
+    done
+}
+
+@test "gate: ... while a name and a path that are none go, and a bare login is stopped by nothing new" {
+    setup_gate
+    printf 'host:blocked block\n' >> "${GUARD_CONFIG_DIR}/destinations.txt"
+    each passed fresh "ssh -l deploy demo true" "ssh deploy@other true" "ssh deploy@demo" "ssh deploy@blocked" \
+        "scp a.cpp demo:/tmp/plain" "rsync a.cpp other:/tmp/plain" "scp demo:/tmp/plain got"
+}
+
+# read_as_changed <what the answer is>... — `passed` does not take the answer in `output` for the line left as typed.
+read_as_changed() {
+    if passed; then echo "read as left as typed: $1 :: ${output}"; return 1; fi
+}
+
+@test "gate: only the functions at the head of the very line typed are read as the line left as it was" {
+    setup_gate
+    command_from fresh "bash -c 'ssh demo uptime'"
+    passed || { echo "a head was not read as left as typed: ${output}"; return 1; }
+    local answer="${output}"
+    output="$(jq -c '.hookSpecificOutput.updatedInput.command += " "' <<< "${answer}")"
+    read_as_changed "one character more behind the head"
+    output="$(jq -c '.hookSpecificOutput.permissionDecision = "allow"' <<< "${answer}")"
+    read_as_changed "a decision beside the head"
+    command_from fresh "T=x; ssh demo \"ls \$T\""
+    gated
+    read_as_changed "the gate put into the line"
+    local line
+    for line in "bash -c 'ls'" "ssh demo uptime"; do
+        command_from fresh "${line}"
+        output="$(jq -c --arg typed "${line}" '.hookSpecificOutput.updatedInput.command
+            |= (split("; ")[0:2] + [$typed] | join("; "))' <<< "${answer}")"
+        read_as_changed "a head on a line that lacks the name or the sign: ${line}"
+    done
 }
 
 # script <name> <text> — a shell script in the folder the commands are typed in.
