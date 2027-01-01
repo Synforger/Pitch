@@ -4365,6 +4365,9 @@ def _ran_scripts(command: str, cwd: str, depth: int, fed_only: bool, every_form:
         if rest and not standing.move(os.path.basename(rest[0]), rest[1:]):
             fed = tuple(fed_files(steps, index, standing.here))
             made: list[tuple[str, str]] = []
+            # a command line the line holds in a variable is a shell's line too, judged as one
+            for code in calls.arguments.held_lines(held, words[:len(words) - len(rest)], rest) if depth < NESTED else []:
+                found += [(calls.Source("sh", code, (), None, True), here) for here in places]
             handed_on = calls.arguments.handed_calls(held, index, words[:len(words) - len(rest)], rest)
             for typed in [each for made_call in handed_on for each in matched_calls(made_call, rest, places)]:
                 tool = os.path.basename(typed[0])
