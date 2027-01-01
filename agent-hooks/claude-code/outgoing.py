@@ -96,6 +96,7 @@ where that session has read, not by a line of destinations.txt (`peers.py`, next
 from __future__ import annotations
 
 import contextlib
+import contextvars
 import dataclasses
 import functools
 import importlib.util
@@ -374,11 +375,21 @@ def connections_here(tool: str, words: list[str], command: str, urls: list[str],
                               for name in lines_here(address, send_scan)))
 
 
+#: The command lines being read, outermost first: what one sets holds in the lines it hands on.
+_command_lines: contextvars.ContextVar[tuple[str, ...]] = contextvars.ContextVar("outgoing_lines", default=())
+
+
 def machines_on_the_way(tool: str, words: list[str], command: str, send_scan: Path) -> list[str]:
     """The names of the other machines a call is told to go through or to connect to (connected.machines): each
     takes what is sent as the machine the URL names does."""
-    return list(dict.fromkeys(name for address in connected.machines(tool, words, command)
-                              for name in places_of(address, send_scan) if name.startswith("host:")))
+    addresses, names = connected.machines(tool, words, (*_command_lines.get(), command))
+    found = [name for address in addresses for name in places_of(address, send_scan) if name.startswith("host:")]
+    judged = destinations_read_once(send_scan)
+    try:
+        found += [f"host:{name}" for name in names if judged.host_named(f"host:{name}")]
+    except judged.Broken:
+        found += [f"host:{name}" for name in names]     # the check then refuses for the file that cannot be read
+    return list(dict.fromkeys(found))
 
 
 def filled_in_here(urls: list[str], command: str, send_scan: Path) -> list[str]:
@@ -2258,6 +2269,7 @@ def http_sends(words: list[str], stdin, folder: CommandFolder, send_scan: Path, 
             texts.append(item)
     text, files, unknown = stdin_payload(stdin, folder, send_scan)
     unknown = unknown or unknown_file
+    places += [name for name in machines_on_the_way("http", words, command, send_scan) if name not in places]
     unknown = unknown or ("a substitution or a variable" if any(expands(i) for i in items) else None)
     unknown = unknown or (EXPANDED_NAME if any(globs(i) and "@" in i for i in items) else None)
     if not (items or stdin or method in SENDING_METHODS):
@@ -3178,7 +3190,7 @@ def sends(tool: str, args: dict, cwd: str | CommandFolder, send_scan: Path, tabs
             return [Send(UNREAD_LINE, "", [])]
         found, gate_wanted = _line_sends(command, cwd, send_scan, depth, from_code, fed, behind,
                                          calls.current(), calls.read, replaced_files.judged(), cdpath.judged_line(),
-                                         os.environ.get(cdpath.OFF), held_by(fed))
+                                         os.environ.get(cdpath.OFF), held_by(fed), _command_lines.get())
         if gate_wanted:
             gated_words.want()
         return list(found)
@@ -3199,10 +3211,14 @@ def _line_sends(command: str, cwd: str | CommandFolder, send_scan: Path, depth: 
     typed = depth == 0 and not from_code
     start = cwd if isinstance(cwd, CommandFolder) else CommandFolder((cwd,))
     with gated_words.noting() as wanted:
-        with replaced_files.reading(rounds, start.paths):
-            found = (curl_sends(rounds, cwd, send_scan, fed, typed_line=command if typed else None)
-                     + other_sends(rounds, cwd, send_scan, typed=typed, fed=fed)
-                     + code_sends(command, cwd, send_scan, depth, from_code, fed, behind=behind))
+        above = _command_lines.set((*_command_lines.get(), command))
+        try:
+            with replaced_files.reading(rounds, start.paths):
+                found = (curl_sends(rounds, cwd, send_scan, fed, typed_line=command if typed else None)
+                         + other_sends(rounds, cwd, send_scan, typed=typed, fed=fed)
+                         + code_sends(command, cwd, send_scan, depth, from_code, fed, behind=behind))
+        finally:
+            _command_lines.reset(above)
         if typed:
             found += filled_sends(command, cwd, send_scan, fed, behind)
             found += handed_key_sends(command, cwd, send_scan, fed)

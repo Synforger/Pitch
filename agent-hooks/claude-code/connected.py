@@ -23,6 +23,20 @@ PROXY_OPTIONS = frozenset({"-x", "--proxy", "--proxy1.0", "--preproxy", "--socks
 PROXY_VARIABLE = re.compile(r"(?i)(?<!\w)(?:https?|all)_proxy\s*=\s*[\"']?([^\s\"';&|<>]+)")
 # The same variables by the names a line sets them, for the machines they name.
 PROXY_NAMES = frozenset(name for lower in ("http_proxy", "https_proxy", "all_proxy") for name in (lower, lower.upper()))
+# What a text names a machine by: an address with a scheme or a name with a port, and a dotted name or a
+# number with neither.
+WRITTEN_ADDRESS = re.compile(r"(?i)\b[a-z][a-z0-9+.-]*://[^\s'\"`(){}<>|;&$]+"
+                             r"|(?<![\w.$/@])(?:[a-z0-9_][a-z0-9_-]*\.)+[a-z0-9-]+\.?:\d+")
+WRITTEN_NAME = re.compile(r"(?i)(?<![\w.$/@])(?:(?:[a-z0-9_][a-z0-9_-]*\.)+[a-z]{2,}|(?:\d{1,3}\.){3}\d{1,3})\.?(?![\w.:/-])")
+# Where one command of a line ends and the next begins, as far as the text alone tells.
+COMMAND_ENDS = re.compile(r"[;\n|]|&&|(?<![<>])&(?![>&])")
+# A command that puts a value into a variable it names by a word.
+SETS_BY_WORD = re.compile(r"\s*(?:(?:do|then|else|\{|\()\s*)*(?:for|select|read|readarray|mapfile|getopts|printf\s+-v|"
+                          r"declare|typeset|local|export)\b")
+BARE_PROXY_NAME = re.compile(r"(?<![\w$\{])(?:https?_proxy|all_proxy|HTTPS?_PROXY|ALL_PROXY)(?![\w=])")
+USED = re.compile(r"\$\{?([A-Za-z_]\w*)")
+# A command that sends: what stands in it is where it sends, not what a variable is given.
+SENDS = re.compile(r"(?<![\w./-])(?:curl|wget|http|https|xh)\s")
 HTTPIE_PROXY = re.compile(r"(?i)^(?:https?|all):(?=.)")
 OUTSIDE_BRACKETS = re.compile(r":(?![^\[]*\])")
 BEFORE_PATH = re.compile(r"^(?:[A-Za-z][\w+.-]*:)?/*[^/?#]*")
@@ -48,20 +62,65 @@ def addresses(tool: str, words: list[str], command: str, urls: list[str]) -> lis
                               for host, port in ends if host and str(port).isdecimal() for path in paths))
 
 
-def machines(tool: str, words: list[str], command: str) -> list[str]:
-    """The machines a curl or wget is told to go through, to connect to in place of the one it names or to ask
-    for that one's address, as URLs: by the options of `words` and by the proxy variables `command` sets. A
-    variable the session already has is none of the line's, and a host the line does not spell out is left out."""
+def machines(tool: str, words: list[str], lines: tuple[str, ...]) -> tuple[list[str], list[str]]:
+    """The machines a call is told to go through, to connect to in place of the one it names or to ask for that
+    one's address: by the options of `words` and by the proxy variables that `lines` set, the command lines the
+    call stands in, outermost first. A variable the session already has is none of theirs.
+
+    Gives the addresses, as URLs, and the dotted names found only as text for a value no line spells out, which
+    count where a destination line names them."""
     ends: list[tuple[str, str]] = []
+    unspelled: list[str] = []
     for flag, value in _options(words):
-        value = destination_words.with_line_values(value, command)
+        if not _elsewhere(tool, flag):
+            continue
+        value = destination_words.with_line_values(value, lines[-1])
+        if given_variables.UNSPELLED.search(value):
+            unspelled.append(value)
+            continue
         ends += _ends_of(tool, flag, value, NO_URL)
-        if tool == "curl" and flag == "--doh-url":
+        if flag == "--doh-url":
             ends.append(_end(value))
-    ends += [_end(destination_words.with_line_values(value, command), PROXY_PORT)
-             for value in given_variables.values_set(command, PROXY_NAMES)]
-    return list(dict.fromkeys(f"http://{_bracketed(host)}:{port}/" for host, port in ends
-                              if host and str(port).isdecimal() and not given_variables.UNSPELLED.search(host)))
+    for line in lines:
+        for value in given_variables.values_set(line, PROXY_NAMES):
+            value = destination_words.with_line_values(value, line)
+            if given_variables.UNSPELLED.search(value):
+                unspelled.append(value)
+            else:
+                ends.append(_end(value, PROXY_PORT))
+    texts = _put_into(unspelled, lines)
+    addresses = [f"http://{_bracketed(host)}:{port}/" for host, port in ends if host and str(port).isdecimal()]
+    addresses += [found for text in texts for found in WRITTEN_ADDRESS.findall(text)]
+    names = [found.rstrip(".") for text in texts for found in WRITTEN_NAME.findall(text)]
+    return list(dict.fromkeys(addresses)), list(dict.fromkeys(names))
+
+
+def _elsewhere(tool: str, flag: str) -> bool:
+    """Whether an option of `tool` tells it to go another way than to the machine its address names."""
+    if tool == "curl":
+        return flag in PROXY_OPTIONS or flag in ("--resolve", "--connect-to", "--doh-url")
+    return tool == "http" and flag == "--proxy"
+
+
+def _put_into(values: list[str], lines: tuple[str, ...]) -> list[str]:
+    """The text a machine may be named in where a value is not spelled out: each such value, and the commands of
+    `lines` that put something into a variable it uses, or into a proxy variable by another word than
+    `NAME=value` (`for`, `read`)."""
+    commands = [command for line in lines for command in COMMAND_ENDS.split(line)]
+    texts = [*values, *(command for command in commands if SETS_BY_WORD.match(command)
+                        and BARE_PROXY_NAME.search(command))]
+    waiting = [name for text in texts for name in USED.findall(text)]
+    asked: set[str] = set()
+    while waiting:
+        if (name := waiting.pop()) in asked:
+            continue
+        asked.add(name)
+        named = re.compile(rf"(?<![\w$\{{]){name}(?!\w)")
+        for command in commands:
+            if named.search(command) and not SENDS.search(command):
+                texts.append(command)
+                waiting += USED.findall(command)
+    return texts
 
 
 def _options(words: list[str]) -> Iterator[tuple[str, str]]:

@@ -188,6 +188,8 @@ DEFAULTS = [Line(pattern, OUTSIDE) for pattern in (
 FILE = "file:"
 HOST = "host:"
 LOCAL = "local:"
+# The host of a `host:` or `browser:` name that ends in the dot of the DNS root.
+ROOT_DOT = re.compile(r"(?i)^((?:host|browser):(?:\[[^\]]*\]|[^:/]*?))\.+(?=$|[:/])")
 ON_THIS_MACHINE = (LOCAL, "tmux:", FILE)
 
 
@@ -337,6 +339,12 @@ def rules() -> list[Line]:
     return out
 
 
+def undotted(name: str) -> str:
+    """The name without the dot of the DNS root at the end of its host: `host:example.com.` is the machine
+    `host:example.com` is."""
+    return ROOT_DOT.sub(r"\1", name)
+
+
 def remote_place(name: str) -> tuple[str, str | None]:
     """For `host:<host>:<path>` (a send to a path on another machine): (`host:<host>`, the area of
     the innermost root on that machine holding the path, or None). Anything else: (name, None)."""
@@ -365,6 +373,7 @@ def placed(name: str) -> tuple[str, bool, tuple[str, ...], bool]:
     A path on another machine sits in the area of the root holding it; its order, and where a path
     in no root sits, come from the machine's own line (`host:<host>`). What that leaves open is
     blocked when the address the name is a spelling of is (blocked_by_number)."""
+    name = undotted(name)
     machine, area = remote_place(name)
     lines = rules() + DEFAULTS
     line = first_line(machine, lines)
@@ -416,7 +425,7 @@ def blocked_by_number(name: str, lines: list[Line]) -> bool:
 def host_named(name: str) -> bool:
     """Whether a `host:` line names this host (`host:<host>`). A fetch is named by the host it
     reads only then: a line for every destination (`*`) or for the tool itself does not move it."""
-    lines = rules()
+    name, lines = undotted(name), rules()
     return any(p.lower().startswith(HOST) and fnmatch.fnmatchcase(name.lower(), p.lower()) for p, *_ in lines) \
         or blocked_by_number(name, lines)
 
@@ -439,7 +448,7 @@ def stays_here(name: str) -> bool:
 def named_above(name: str) -> tuple[str, str] | None:
     """For a host under one a line names (`host:<labels>.<host>`, `browser:` alike) that no line places
     itself: (the named host's name, the labels above it). The labels are words sent to that host."""
-    kind, _, host = name.partition(":")
+    kind, _, host = undotted(name).partition(":")
     parts = host.split(".")
     if kind not in ("host", "browser") or ":" in host or all(part.isdigit() for part in parts):
         return None
