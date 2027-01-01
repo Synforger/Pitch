@@ -257,6 +257,52 @@ PY"
     done
 }
 
+@test "area-guard: python does not empty the home folder in a loop either, but removes the files it picks in it" {
+    replaced_folders_case
+    local c head="import os, shutil, glob
+from pathlib import Path
+HOME = Path.home()"
+    for c in "for p in HOME.iterdir():
+    if p.is_dir(): shutil.rmtree(p)
+    else: p.unlink()" "for n in os.listdir(HOME):
+    shutil.rmtree(os.path.join(HOME, n))" "names = os.listdir(HOME)
+for n in sorted(names):
+    os.remove(f'{HOME}/{n}')" "with os.scandir(HOME) as entries:
+    for e in entries:
+        shutil.rmtree(e.path)" "for p in glob.glob(os.path.join(str(HOME), '*')):
+    shutil.rmtree(p)" "[shutil.rmtree(p) for p in HOME.rglob('*')]" "list(map(shutil.rmtree, HOME.iterdir()))" \
+             "for r, ds, fs in os.walk(HOME):
+    for f in fs:
+        os.remove(os.path.join(r, f))" "for p in (HOME / '.claude').iterdir():
+    shutil.rmtree(p)" "shutil.rmtree(Path.home().parents[0])"; do
+        bash_in "${H}" "python3 - <<'PY'
+${head}
+${c}
+PY"
+        { denied && [[ "${output}" == *"an order for a send is judged from it"* ]]; } || { echo "passed: ${c}: ${output}"; return 1; }
+    done
+    for c in "for p in HOME.iterdir():
+    if p.suffix == '.tmp':
+        p.unlink()" "for p in HOME.iterdir():
+    if not p.name.startswith('mine_'):
+        continue
+    p.unlink()" "for n in os.listdir(HOME):
+    low = n.lower()
+    if low.endswith('.log'):
+        os.remove(os.path.join(HOME, n))" "[p.unlink() for p in HOME.iterdir() if p.name.endswith('.bak')]" \
+             "for n in os.listdir(HOME):
+    os.remove(os.path.join('/tmp/mirror', n))" "for p in HOME.iterdir():
+    if p.is_dir(): p.rmdir()" "for p in (HOME / 'scratch').iterdir():
+    shutil.rmtree(p)" "for p in HOME.iterdir():
+    print(p)"; do
+        bash_in "${H}" "python3 - <<'PY'
+${head}
+${c}
+PY"
+        passed || { echo "refused: ${c}: ${output}"; return 1; }
+    done
+}
+
 @test "area-guard: nor the folder of transcripts, composed through a function of a file it runs" {
     replaced_folders_case
     local at spelled up name

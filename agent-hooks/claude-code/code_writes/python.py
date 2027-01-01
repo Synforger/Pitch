@@ -891,12 +891,157 @@ class _Reader:
                 targets += [target, *(value for value, _ in self._given_to_parameters(call, target))]
             for target in targets:
                 yield from self._whole_paths(target)
+        yield from self._emptied_folders()
+
+    def _emptied_folders(self) -> Iterator[str]:
+        """The folders a loop takes every entry away from (`for p in Path.home().iterdir(): shutil.rmtree(p)`, the
+        same with `os.listdir`, `os.scandir`, a pattern that matches any name, and `os.walk`): the folder is emptied
+        as `rm -rf folder/*` empties it. A loop that chooses what to remove by name or by what the entry holds is not
+        one; asking only whether it is a file or a folder chooses nothing."""
+        for call in self._calls:      # `map(shutil.rmtree, folder.iterdir())`
+            if len(call.args) == 2 and self._dotted(call.func) == "map" \
+                    and self._dotted(call.args[0]) in _local_takes_away() - {"os.rmdir", "os.removedirs"} \
+                    and (listed := self._listed_entries(call.args[1])) is not None and listed[1]:
+                yield from listed[0]
+        for loop in walked_of(self._tree, ast.For, ast.AsyncFor, ast.ListComp, ast.SetComp, ast.GeneratorExp,
+                              ast.DictComp):
+            if isinstance(loop, (ast.For, ast.AsyncFor)):
+                rounds = [(loop.target, loop.iter, loop.body)]
+            else:
+                parts = [loop.key, loop.value] if isinstance(loop, ast.DictComp) else [loop.elt]
+                rounds = [(each.target, each.iter, parts) for each in loop.generators]
+            for bound, over, body in rounds:
+                if isinstance(bound, ast.Name) and (listed := self._listed_entries(over)) is not None:
+                    yield from self._emptied_by(loop, body, bound.id, *listed, chosen_by={bound.id})
+                elif isinstance(bound, ast.Tuple) and len(bound.elts) == 3 \
+                        and all(isinstance(each, ast.Name) for each in bound.elts) \
+                        and isinstance(over, ast.Call) and over.args and self._dotted(over.func) == "os.walk":
+                    root, folders, files = (each.id for each in bound.elts)
+                    walked = set(self._whole_paths(over.args[0]))
+                    for inner in (node for part in body for node in ast.walk(part)):
+                        if isinstance(inner, (ast.For, ast.AsyncFor)) and isinstance(inner.target, ast.Name) \
+                                and isinstance(inner.iter, ast.Name) and inner.iter.id in (folders, files):
+                            yield from self._emptied_by(loop, inner.body, inner.target.id, walked, False,
+                                                        chosen_by={root, inner.target.id}, under=root)
+
+    def _emptied_by(self, loop: ast.AST, body: list[ast.AST], entry: str, folders: set[str], whole: bool, *,
+                    chosen_by: set[str], under: str | None = None) -> Iterator[str]:
+        """`folders`, when a call in `body` takes away the entry named `entry` of them and `loop` does not choose
+        which. `whole` says the entry is the path of the file and not its name alone; `under` is the name that holds
+        the folder of the entry (`os.walk`'s root)."""
+        for call in (node for part in body for node in ast.walk(part) if isinstance(node, ast.Call)):
+            if self._takes_empty_folders_only(call):
+                continue
+            if any(self._is_entry(target, entry, folders, whole, under) for target in self._taken_away(call)) \
+                    and not _chooses(loop, call, chosen_by):
+                yield from folders
+                return
+
+    def _takes_empty_folders_only(self, call: ast.Call) -> bool:
+        name = self._dotted(call.func)
+        if name is None:
+            return isinstance(call.func, ast.Attribute) and call.func.attr == "rmdir"
+        return name in ("os.rmdir", "os.removedirs")
+
+    def _listed_entries(self, node: ast.expr, followed: frozenset[str] = frozenset()) -> tuple[set[str], bool] | None:
+        """(the folders `node` lists every entry of, whether an entry is a path and not a name alone), or None where
+        it is no such listing."""
+        if isinstance(node, ast.Name):
+            if node.id in followed:
+                return None
+            given = self._given_once.get(node.id) or self._entered(node.id)
+            return None if given is None else self._listed_entries(given, followed | {node.id})
+        if isinstance(node, (ast.ListComp, ast.GeneratorExp)):
+            only = node.generators[0]
+            if len(node.generators) == 1 and not only.ifs and isinstance(node.elt, ast.Name) \
+                    and isinstance(only.target, ast.Name) and node.elt.id == only.target.id:
+                return self._listed_entries(only.iter, followed)
+            return None
+        if not isinstance(node, ast.Call):
+            return None
+        name = self._dotted(node.func)
+        if name is None and isinstance(node.func, ast.Name):
+            name = node.func.id
+        if name in path_values.SAME_ELEMENTS and len(node.args) == 1:
+            return self._listed_entries(node.args[0], followed)
+        if name in ("os.listdir", "os.scandir") and node.args:
+            folders = set(self._whole_paths(node.args[0]))
+            # what `scandir` gives stands for the path of the file, as its `.path` does
+            return (folders, name == "os.scandir") if folders else None
+        if name in ("glob.glob", "glob.iglob") and node.args:
+            folders = {folder for path in self._whole_paths(node.args[0]) if (folder := _matched_all_of(path))}
+            return (folders, True) if folders else None
+        if isinstance(node.func, ast.Attribute):
+            method = node.func.attr
+            every = method == "iterdir" and not node.args or method in ("glob", "rglob") and node.args \
+                and isinstance(node.args[0], ast.Constant) and node.args[0].value in EVERY_NAME
+            folders = set(self._whole_paths(node.func.value)) if every else set()
+            return (folders, True) if folders else None
+        return None
+
+    def _entered(self, name: str) -> ast.expr | None:
+        """What the one `with ... as name` of the code enters."""
+        given = [item.context_expr for node in walked_of(self._tree, ast.With, ast.AsyncWith) for item in node.items
+                 if isinstance(item.optional_vars, ast.Name) and item.optional_vars.id == name]
+        return given[0] if len(given) == 1 else None
+
+    def _is_entry(self, node: ast.expr, entry: str, folders: set[str], whole: bool, under: str | None) -> bool:
+        """Whether `node` is the path of the entry `entry` of one of `folders`: the entry itself or its `.path` where
+        it is a path, else its name put after the folder."""
+        while isinstance(node, ast.Call) and len(node.args) == 1 and not node.keywords \
+                and self._is_path_wrapper(node.func):
+            node = node.args[0]
+        if whole and (_is_name(node, entry) or isinstance(node, ast.Attribute) and node.attr == "path"
+                      and _is_name(node.value, entry)):
+            return True
+        head, last = self._split_last(node)
+        if head is None:
+            return False
+        named = isinstance(last, ast.Attribute) and last.attr == "name" and _is_name(last.value, entry) \
+            if whole else _is_name(last, entry)
+        if not named:
+            return False
+        if under is not None:
+            return _is_name(head, under)
+        return any(path.rstrip("/") in {folder.rstrip("/") for folder in folders} for path in self._whole_paths(head))
+
+    def _is_path_wrapper(self, function: ast.expr) -> bool:
+        name = self._dotted(function) or (function.id if isinstance(function, ast.Name) else None)
+        return name == "str" or name == "os.fspath" or name in path_values.PATH_MAKERS
+
+    def _split_last(self, node: ast.expr) -> tuple[ast.expr | None, ast.expr | None]:
+        """(the folder, the last part) of a path put together (`os.path.join(a, b)`, `a / b`, `a.joinpath(b)`,
+        `a + "/" + b`, `f"{a}/{b}"`), else (None, None)."""
+        if isinstance(node, ast.BinOp) and isinstance(node.op, (ast.Div, ast.Add)):
+            return node.left, node.right
+        if isinstance(node, ast.JoinedStr) and len(node.values) > 1 and isinstance(node.values[-1], ast.FormattedValue):
+            return ast.JoinedStr(values=node.values[:-1]), node.values[-1].value
+        if not isinstance(node, ast.Call) or not node.args or node.keywords:
+            return None, None
+        name = self._dotted(node.func)
+        if name in path_values.JOINS or name in path_values.PATH_MAKERS:
+            if len(node.args) == 2:
+                return node.args[0], node.args[1]
+            if len(node.args) > 2:
+                return ast.Call(func=node.func, args=node.args[:-1], keywords=[]), node.args[-1]
+        if name is None and isinstance(node.func, ast.Attribute) and node.func.attr == "joinpath" \
+                and len(node.args) == 1:
+            return node.func.value, node.args[0]
+        return None, None
 
     def _whole_paths(self, node: ast.expr) -> Iterable[str]:
         """The paths `node` stands for, the folder above one included (`Path.home().parent`, `os.path.dirname(x)`);
         none where they cannot all be composed."""
         if isinstance(node, ast.Attribute) and node.attr == "parent":
             return [posixpath.dirname(path) for path in self._whole_paths(node.value)]
+        if isinstance(node, ast.Subscript) and isinstance(node.value, ast.Attribute) and node.value.attr == "parents" \
+                and isinstance(node.slice, ast.Constant) and type(node.slice.value) is int and node.slice.value >= 0:
+            paths = list(self._whole_paths(node.value.value))
+            for _ in range(min(node.slice.value + 1, MOST_PARENTS)):
+                paths = [posixpath.dirname(path) for path in paths]
+            return paths
+        if isinstance(node, ast.Call) and len(node.args) == 1 and not node.keywords and self._is_path_wrapper(node.func):
+            return self._whole_paths(node.args[0])
         if isinstance(node, ast.Call) and node.args and self._dotted(node.func) == "os.path.dirname":
             return [posixpath.dirname(path) for path in self._whole_paths(node.args[0])]
         return self._folders().of(node) or ()
@@ -3910,6 +4055,67 @@ def _binding_counts(nodes: list[ast.AST]) -> dict[str, int]:
             for alias in node.names:
                 bind(alias.asname or alias.name.split(".")[0])
     return bindings
+
+
+#: The patterns that match every name of a folder (`glob`, `rglob`, the last part of what `glob.glob` is given).
+EVERY_NAME = frozenset({"*", "**", ".*", "**/*", "**/.*"})
+#: The questions that tell what kind of entry a path is and nothing of which one it is.
+KIND_QUESTIONS = frozenset({"is_dir", "is_file", "is_symlink", "exists", "isdir", "isfile", "islink", "lexists"})
+#: The most folders `parents[N]` is followed up: no path goes deeper.
+MOST_PARENTS = 64
+
+
+def _is_name(node: ast.AST, name: str) -> bool:
+    return isinstance(node, ast.Name) and node.id == name
+
+
+def _matched_all_of(pattern: str) -> str:
+    """The folder every entry of which `pattern` matches (`/a/*`, `/a/**/*`), or "" for one that chooses."""
+    folder, last = posixpath.split(pattern)
+    if last not in EVERY_NAME:
+        return ""
+    while posixpath.basename(folder) == "**":
+        folder = posixpath.dirname(folder)
+    return folder
+
+
+def _tells_apart(test: ast.AST, names: set[str]) -> bool:
+    """Whether `test` asks something of one of `names` that tells one entry from another: more than its kind."""
+    of_kind = {id(inner) for node in ast.walk(test)
+               if isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute) and node.func.attr in KIND_QUESTIONS
+               for inner in ast.walk(node)}
+    return any(isinstance(node, ast.Name) and node.id in names and id(node) not in of_kind for node in ast.walk(test))
+
+
+def _chooses(loop: ast.AST, call: ast.Call, names: set[str]) -> bool:
+    """Whether `loop` runs `call` for the entries it picks by what `names` hold and not for every one: a condition
+    the call stands under, one that skips or leaves the round before it, or the condition of a comprehension."""
+    nodes = list(ast.walk(loop))
+    held = set(names)
+    for node in nodes:
+        if isinstance(node, (ast.Assign, ast.AnnAssign, ast.NamedExpr)) and node.value is not None \
+                and any(isinstance(each, ast.Name) and each.id in held for each in ast.walk(node.value)):
+            targets = node.targets if isinstance(node, ast.Assign) else [node.target]
+            held.update(each.id for target in targets for each in ast.walk(target) if isinstance(each, ast.Name))
+
+    def holds(node: ast.AST) -> bool:
+        return any(inner is call for inner in ast.walk(node))
+
+    for node in nodes:
+        if isinstance(node, (ast.If, ast.IfExp, ast.While)):
+            skips = isinstance(node, ast.If) and node.lineno <= call.lineno \
+                and any(isinstance(inner, (ast.Continue, ast.Break, ast.Return)) for inner in ast.walk(node))
+            if (skips or holds(node)) and _tells_apart(node.test, held):
+                return True
+        elif isinstance(node, ast.comprehension):
+            if any(_tells_apart(test, held) for test in node.ifs):
+                return True
+        elif isinstance(node, ast.BoolOp):
+            if holds(node.values[-1]) and any(_tells_apart(value, held) for value in node.values[:-1]):
+                return True
+        elif isinstance(node, ast.Match) and holds(node) and _tells_apart(node.subject, held):
+            return True
+    return False
 
 
 def _aliases(nodes: list[ast.AST], bindings: dict[str, int]) -> dict[str, ast.expr]:

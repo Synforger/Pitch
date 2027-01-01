@@ -2760,6 +2760,9 @@ with or without areas, no session does either of two things (`agent-hooks/claude
   `rm`, `unlink`, the source of an `mv`, the files a `tar --remove-files` is handed (the option may be shortened down to
   `--rem`), `os.remove`, `os.rename`, `shutil.move`, and a `.claude*`
   folder that holds one (`rm -rf ~/.claude`), since the tab opened next has no hooks. Reading one passes.
+  In Python, emptying such a folder or the home in a loop over all of it (`iterdir`, `os.listdir`, `os.scandir`, a
+  pattern that matches any name, `os.walk`) is taking it away, unless the loop picks what it removes by more than
+  whether it is a file or a folder.
 - **A link to a settings file, or to a `.claude*` folder that holds one, is refused, wherever the link is made.**
   `ln` (symbolic or hard), `cp -s` and `cp -l` (`--symbolic-link`, `--link`; `cp -rs` of a folder), and in Python
   code `os.symlink`, `os.link`, `Path.symlink_to` and `hardlink_to`, from a command line, a function it defines,
