@@ -206,6 +206,8 @@ from shell_commands import _tokens as shell_tokens, begins_word, env_split, find
 import shell_lines  # noqa: E402
 from shell_lines import CONTINUES, with_line_breaks  # noqa: E402
 from substitution_words import cuts_a_string, substituted_commands, with_substitutions_held  # noqa: E402
+from calls import fed_code  # noqa: E402
+from calls.fed_code import ECHOES, SHELLS  # noqa: E402
 from later import later_part, later_pattern  # noqa: E402
 
 # Parts most calls use nothing of: each is loaded at its first use (_common/later.py).
@@ -339,7 +341,6 @@ def order_module():
 
 
 # The names a shell goes by, as a pattern: the program table lists the shells that take a command line by `-c`.
-SHELLS = "|".join(re.escape(name) for name in sorted(registry.names_with("code", shell_option="-c")))
 #: The names find goes by, from the program table.
 FIND_NAMES = frozenset(registry.row("find").names)
 #: The names of the programs that make links (`ln`, `gln`), from the program table, and the same as a pattern.
@@ -1579,23 +1580,7 @@ def _words_read(words: tuple[str, ...]) -> tuple[tuple[str, ...], tuple[str, ...
     rest = words[at:]
     if rest and os.path.basename(rest[0]) in MOVING and in_substitution_of(list(words[:at])):
         rest = ()
-    return rest, (*lines, *files_handed(rest, lines)), tuple(tuple(inner) for inner in nested)
-
-
-#: A substitution that is the whole of a code word and writes what files hold: `$(cat f)`, `$(< f)`, `` `cat f` ``.
-FILES_AS_CODE = re.compile(r"\s*(?:\$\(\s*(?:(?:\S*/)?cat\s|<)|`\s*(?:\S*/)?cat\s)([^()`;&|<>$\n]+)[)`]\s*")
-
-
-def files_handed(rest: Sequence[str], lines: Sequence[str]) -> list[str]:
-    """`bash f` for each file whose content is the code a shell is handed (`eval "$(cat f)"`, `bash -c "$(< f)"`):
-    the line that runs the same code."""
-    codes = list(lines)
-    if list(rest[:1]) == ["eval"]:      # an `eval` of a substitution hands on no line of its own
-        codes.append(" ".join(rest[1:]))
-    if rest and SHELL_CODE.fullmatch(os.path.basename(rest[0])):
-        codes += code_options.first_code(os.path.basename(rest[0]), list(rest[1:]))
-    return [f"bash {name}" for code in codes if (found := FILES_AS_CODE.fullmatch(code))
-            for name in found[1].split() if not name.startswith("-")]
+    return rest, (*lines, *fed_code.files_handed(rest, lines)), tuple(tuple(inner) for inner in nested)
 
 
 #: The commands that move where a command line stands.
@@ -1770,10 +1755,10 @@ def piped_code(steps: list[Step]) -> list[Step]:
     held = HeldValues(steps)
     for at, (words, redirects, here, ended_by) in enumerate(steps):
         held.begin(at)
-        if here is None and takes_code_from_input(words, redirects):
+        if here is None and fed_code.takes_code_from_input(words, ("<", "<(") in redirects):
             if lines := held.input_of(at):
                 steps[at] = (words, redirects, "\n".join(lines), ended_by)
-            elif ("<", "<(") in redirects and not parses_only(words):   # `bash < <(cat x.sh)` reads x.sh
+            elif ("<", "<(") in redirects and not fed_code.parses_only(words):   # `bash < <(cat x.sh)` reads x.sh
                 made = list(itertools.dropwhile(lambda word: word.startswith("-"), program_words(words)[0][1:]))
                 if made and os.path.basename(made[0]) not in ECHOES:
                     given = [("<", word) for word in made[1:] if not word.startswith("-")]
@@ -4062,10 +4047,6 @@ def _names_read(command: str, cwd: str, depth: int, *, deployed_code: bool, dist
     return distinct(spelled(written) + found[0]), distinct(spelled(removed) + found[1]), distinct(ordered + found[2])
 
 
-# Programs that write their words to their standard output.
-ECHOES = {"echo", "printf"}
-
-
 def echoed(previous: tuple) -> list[str]:
     """The words a command piped into the next one writes out, when it is an `echo` or a `printf` of
     words the line spells (`previous` is a step as stepped_commands gives it): what an `xargs` after
@@ -4090,60 +4071,27 @@ def code_command_lines(program: str, code: str) -> list[str]:
     return [text for text, whole in literals(code) if whole] if runs and runs.search(code) else []
 
 
-def takes_code_from_input(words: list[str], redirects: list[tuple[str, str]]) -> bool:
-    """Whether a command runs an interpreter that takes its code from standard input."""
-    rest = program_words(words)[0] if words else []
-    if not rest or calls.language_of(rest[0]) is None:
-        return False
-    if ("<", "<(") in redirects:        # the words of a `<( … )` stand on the command it feeds
-        rest = [rest[0], *itertools.takewhile(lambda word: word.startswith("-"), rest[1:])]
-    found = program_runs.run_of(list(rest), ".", None)
-    return found is not None and found[1] == program_runs.STDIN
-
-
-def parses_only(words: list[str]) -> bool:
-    """Whether a shell is told to read its code and run none of it (`bash -n`, `zsh -xn`)."""
-    rest = program_words(words)[0]
-    if not rest or not SHELL_CODE.fullmatch(os.path.basename(rest[0])):
-        return False
-    flags = list(itertools.takewhile(lambda word: word.startswith(("-", "+")), rest[1:]))
-    return any(re.fullmatch(r"-[A-Za-z]*n[A-Za-z]*", word) for word in flags) \
-        and not any(word.startswith("+") and "n" in word for word in flags)
-
-
 def fed_files(steps: list[Step], at: int, here: str) -> list[str]:
-    """The files the standard input of the command `at` comes from, where the line names them: a `<` redirection,
-    or the files of a plain `cat` piped into it. For a command that takes its code there, also every file on disk
-    that what feeds it names (files_feeding)."""
+    """fed_code.fed_files of the command `at`: what writes into it are the commands piped into it, a whole group
+    before a pipe, and a `<( )` of its own."""
     words, redirects = steps[at][0], steps[at][1]
-    files = [target for operator, target in redirects if operator in ("<", "<>") and target != "<("]
-    previous = steps[at - 1] if at else None
-    if not files and previous is not None and previous[3] in ("|", "|&") and previous[0] \
-            and os.path.basename(previous[0][0]) == "cat":
-        files = [word for word in previous[0][1:] if not word.startswith("-")]
-    if takes_code_from_input(words, redirects) and not parses_only(words):
-        files = list(dict.fromkeys([*files, *files_feeding(steps, at, here)]))
-    return files
+    substituted = ("<", "<(") in redirects
+    feeding = line_words = None
+    if fed_code.takes_code_from_input(words, substituted) and not fed_code.parses_only(words):
+        groups = HeldValues(steps)
+        start = at
+        while start and steps[start - 1][3] in ("|", "|&"):
+            start = groups.group_start(start - 1)
+        feeding = words_of([*steps[start:at], *([steps[at]] if substituted else [])])
+        line_words = words_of(steps)
+    return fed_code.fed_files([target for operator, target in redirects if operator in ("<", "<>") and target != "<("],
+                              steps[at - 1][0] if at and steps[at - 1][3] in ("|", "|&") else None,
+                              feeding, line_words or (), here)
 
 
-def files_feeding(steps: list[Step], at: int, here: str) -> list[str]:
-    """The files on disk, from `here`, that the commands writing into the standard input of the command `at` name:
-    those piped into it, a whole group before a pipe and a `<( )`; where one of them uses a variable or a
-    substitution, those the whole line names."""
-    groups = HeldValues(steps)
-    start = at
-    while start and steps[start - 1][3] in ("|", "|&"):
-        start = groups.group_start(start - 1)
-    feeding = [*steps[start:at], *([steps[at]] if ("<", "<(") in steps[at][1] else [])]
-
-    def words_of(some: list[Step]) -> list[str]:
-        return [word for step in some for word in [*step[0], *(target for _, target in step[1])]]
-
-    words = words_of(feeding)
-    if any("$" in word or "`" in word for word in words):
-        words = words_of(steps)
-    named = dict.fromkeys(part for word in words for part in re.split(r"[\s$(){}<>;|&\"'`=]+", word) if part)
-    return [name for name in named if os.path.isfile(os.path.join(here, name))]
+def words_of(steps: list[Step]) -> list[str]:
+    """The words of the commands and the targets of their redirections."""
+    return [word for step in steps for word in [*step[0], *(target for _, target in step[1])]]
 
 
 def ran_scripts(command: str, cwd: str, depth: int = 0, *, fed_only: bool = False,
