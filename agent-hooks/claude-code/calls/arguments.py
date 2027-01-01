@@ -117,6 +117,16 @@ MAY_MOVE = re.compile(r"(?<![\w-])(?:cd|pushd|popd|chdir|source|eval)(?![\w-])"
 SETS_PATH = re.compile(r"(?<![\w${])PATH\b")
 #: A `git -C`, which moves git alone: what it is handed is read where the script stands.
 GIT_FOLDER = re.compile(r"(?<![\w-])git[ \t]+-C(?![\w-])")
+#: Where a command begins, for the builtins below: the start of a line, after what joins or opens, or after a word
+#: that stands before a command, and any options of that word, assignment words and redirects.
+_AT_COMMAND = (r"(?:^|[;&|({)!`]|(?<![\w-])(?:then|do|else|elif|if|while|until|builtin|command|time))"
+               r"[ \t]*(?:(?:-[\w-]*|[A-Za-z_]\w*\+?=\S*|\d*[<>]+&?[ \t]*\S+)[ \t]+)*")
+#: A builtin that runs text of elsewhere in this shell, or names another program for a word: after it `dirname`,
+#: `cd` or the script's own path may be something else. BASH_CMDS and BASH_ALIASES name a program as `hash` does.
+REMAPS = re.compile(_AT_COMMAND + r"(?:eval|hash|enable)(?=[ \t]|$)|BASH_(?:CMDS|ALIASES)", re.MULTILINE)
+SOURCES = re.compile(_AT_COMMAND + r"(?:source|\.)(?=[ \t])", re.MULTILINE)
+#: What in a sourced file may change where the script that sources it pushes from.
+MOVES_SENDER = re.compile(r"(?<![\w-])(?:cd|pushd|popd|git)(?![\w-])|GIT_\w*=")
 #: Variables the shell gives a value by itself.
 SHELL_KEPT = frozenset({"OLDPWD", "OPTARG", "PWD", "REPLY"})
 
@@ -294,6 +304,66 @@ def with_own_folder_told(code: str, file: Path, *, absolute: bool, bash: bool,
     if sends and OWN_PATH.search(COMMENT_LINE.sub("", written_out)):
         return code
     return written_out
+
+
+def remaps(code: str, file: Path, *, sends: bool, sourced: Callable[[Path], str | None]) -> bool:
+    """Whether the script may change what `dirname`, `cd` or its own path means. With `sends`, by any builtin that
+    may (REMAPS, SOURCES, or a command only named as it runs). A push is let by a file sourced by a path written out,
+    the script's own folder too, that `sourced` reads, that sets nothing of that and that the script spells nowhere
+    else."""
+    plain = _spelled_plain(code)
+    count = len(SOURCES.findall(plain))
+    if REMAPS.search(plain) or count and sends:
+        return True
+    if not count and not sends:
+        return False
+    try:
+        places: list[tuple[int, int]] = []
+        tokens = _tokens(code, places=places)
+    except ValueError:
+        return True
+    read = 0
+    for command in _top_commands(code, tokens, places):
+        program = _program(command.words)
+        if sends and program.startswith(("$", "`")) and "/" not in program:
+            return True
+        if program not in (".", "source"):
+            continue
+        at = next(i for i, word in enumerate(command.words) if word[0] == program)
+        path = _written_path(command.words[at + 1][1], file) if at + 1 < len(command.words) else None
+        if path is None or plain.count(path.name) != 1 or not _leaves_sender(sourced(path)):
+            return True
+        read += 1
+    # one inside a substitution is none of the commands above
+    return read != count
+
+
+def _spelled_plain(code: str) -> str:
+    """The script without its comment lines, and without the quotes and `\\` that may stand inside a name."""
+    return re.sub(r"[\\'\"]", "", COMMENT_LINE.sub("", code))
+
+
+def _written_path(written: str, file: Path) -> Path | None:
+    """The one file a written word names, the script's own path written into it; None where it is not spelled out."""
+    if "'" in written and OWN_PATH.search(written):
+        return None
+    own = str(file)
+    try:
+        words = shlex.split(_folders_worked_out(OWN_PATH.sub(
+            lambda found: os.path.dirname(own) if found["folder"] else own, written)))
+    except ValueError:
+        return None
+    if len(words) != 1 or not os.path.isabs(words[0]) or re.search(r"[$`*?\[{]", words[0]):
+        return None
+    return Path(words[0])
+
+
+def _leaves_sender(text: str | None) -> bool:
+    """Whether a sourced file that was read sets nothing that changes where a push is sent from."""
+    if text is None:
+        return False
+    plain = _spelled_plain(text)
+    return not any(found.search(plain) for found in (REMAPS, SOURCES, MOVES_SENDER, SETS_PATH))
 
 
 def _in_comment(code: str, at: int) -> bool:

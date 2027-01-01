@@ -1952,8 +1952,10 @@ step earlier, before each tool call, from the same `areas.txt`:
   name (`${BASH_SOURCE[0]}` under `bash` only) and the folder is there; for a file called by a relative name, up to
   its first move, and a variable only where nothing after it may move. A sourced or fed file, another shell, a script
   that defines `cd`, `dirname`, `git`, `pushd` or `pwd` anew, makes an alias, sets `BASH_ARGV0`, exports a function
-  or moves in a trap, and a variable set again or read in single quotes, after a `\` or in a heredoc keep the word as
-  written, so that send is refused as one from a folder only known as it runs. For what a script sends (where to, and
+  or moves in a trap, one that runs `eval`, `hash` or `enable`, and one that sets `PATH` while it uses `dirname`.
+  For a push, a file the script sources is let by where its path is written out, it is read, and it sets none of this
+  (no `cd`, no `git`, no `PATH`); for what else a script sends, any `source` or `.` keeps it refused. And a variable
+  set again or read in single quotes, after a `\` or in a heredoc keep the word as written, so that send is refused as one from a folder only known as it runs. For what a script sends (where to, and
   the files it hands over), every other word that takes its path is written out as well, where this shell fills it in
   and no `..` after a link leads elsewhere than the text says (`dirname` only where neither the script nor the line
   sets `PATH`, and no word where the script file is itself a link). That reading takes the place of the script as it stands

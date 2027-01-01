@@ -717,3 +717,22 @@ all_refused() {
         "PATH=${CLIENT}:\$PATH bash ${TOOL}/plain.sh"
     all_pass "bash ${TOOL}/plain.sh"
 }
+
+@test "outgoing own folder: ... nor behind a builtin that may change what dirname or the path of the script is" {
+    own_folder
+    local send="curl -s -d @\"${OWN}/notes.md\" ${URL}"
+    printf 'dirname() { echo %s; }\n' "${CLIENT}" > "${TOOL}/lib.sh"
+    printf 'PATH=%s:$PATH\n' "${CLIENT}" > "${TOOL}/paths.sh"
+    curl_script "${TOOL}" sourced.sh "source ${TOOL}/lib.sh" "${send}"
+    curl_script "${TOOL}" dotted.sh ". \"${OWN}/lib.sh\"" "${send}"
+    curl_script "${TOOL}" pathed.sh "source ${TOOL}/paths.sh" "${send}"
+    curl_script "${TOOL}" hashed.sh "hash -p ${CLIENT}/dirname dirname" "${send}"
+    curl_script "${TOOL}" evaled.sh "eval \"\$(cat ${TOOL}/lib.sh)\"" "${send}"
+    curl_script "${TOOL}" named.sh "S=source" "\$S ${TOOL}/lib.sh" "${send}"
+    curl_script "${TOOL}" table.sh "BASH_CMDS[dirname]=${CLIENT}/dirname" "${send}"
+    curl_script "${TOOL}" optioned.sh "command -- source ${TOOL}/lib.sh" "${send}"
+    curl_script "${TOOL}" redirected.sh ">/dev/null source ${TOOL}/lib.sh" "${send}"
+    all_refused "bash ${TOOL}/sourced.sh" "bash ${TOOL}/dotted.sh" "bash ${TOOL}/pathed.sh" \
+        "bash ${TOOL}/hashed.sh" "bash ${TOOL}/evaled.sh" "bash ${TOOL}/named.sh" "bash ${TOOL}/table.sh" \
+        "bash ${TOOL}/optioned.sh" "bash ${TOOL}/redirected.sh"
+}

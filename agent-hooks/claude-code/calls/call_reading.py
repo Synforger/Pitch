@@ -169,10 +169,12 @@ class CallReading:
         if any(arguments.TAKES_OVER.search(text) or defined_names(text) & arguments.TAKES_FOLDER
                for text in (source.text, command)):
             return source
+        if arguments.remaps(source.text, source.file, sends=sends, sourced=_sourced):
+            return source
         # a script that is a link has two folders, the link's and its own; and `dirname` is whatever PATH finds
-        if sends and (os.path.islink(source.file) or "dirname" in source.text and (
+        if sends and os.path.islink(source.file) or "dirname" in source.text and (
                 any(arguments.SETS_PATH.search(text) for text in (source.text, command))
-                or any(given == "PATH" for given, _ in self._call.environment))):
+                or any(given == "PATH" for given, _ in self._call.environment)):
             return source
         absolute = os.path.isabs(os.path.expanduser(name))
         # a relative folder is looked for along CDPATH first, wherever that is set
@@ -190,6 +192,15 @@ class CallReading:
         found = program_runs.run_of(list(self._call.words), self._call.cwd, line.current())
         return Source(program, text, arguments, self.file, written and self.file is not None,
                       self._call.environment, found is not None and found[1] == program_runs.STDIN)
+
+
+def _sourced(path: Path) -> str | None:
+    """The text of a file a script sources, where it defines nothing that takes a folder over; None otherwise, and
+    where it is not read."""
+    text = texts.disk_text(path) if path.is_file() else None
+    if text is None or arguments.TAKES_OVER.search(text) or defined_names(text) & arguments.TAKES_FOLDER:
+        return None
+    return text
 
 
 def _leads(path: str) -> bool:
