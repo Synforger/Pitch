@@ -85,6 +85,7 @@ import area_marks  # noqa: E402
 import browser_profiles  # noqa: E402
 import call_changes  # noqa: E402
 import call_records  # noqa: E402
+import escaped_dollars  # noqa: E402
 import guard_places  # noqa: E402
 import hand_writes  # noqa: E402
 import installed_files  # noqa: E402
@@ -207,7 +208,7 @@ def expect(session: str, tool_use_id: str | None, places: Iterable[tuple[str | o
     is another boundary's to such a session (area-guard's told_outside): the folders `command` spells a path of
     that are, are looked at, and what is gone from them or from `cwd` afterwards is told. What the call itself
     names does not open its removal: that is judged by `before`, as the check before the call judges it."""
-    if not active():
+    if not active() or os.environ.get(escaped_dollars.AGAIN):    # the first judgement's record stands
         return
     record = _expected_file(session, tool_use_id)
     record.parent.mkdir(parents=True, exist_ok=True)

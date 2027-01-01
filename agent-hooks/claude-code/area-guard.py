@@ -148,6 +148,7 @@ import calls  # noqa: E402
 import cdpath  # noqa: E402
 import children  # noqa: E402
 import closed_files  # noqa: E402
+import escaped_dollars  # noqa: E402
 import command_folder  # noqa: E402
 import no_put  # noqa: E402
 import opened_loops  # noqa: E402
@@ -1085,7 +1086,10 @@ def spell_home(command: str) -> str:
     HOME to a folder `mktemp -d` makes (a test's throwaway home), `$HOME` after each such setting is
     spelled with that folder instead, but only where every setting of HOME reads so (_fresh_homes):
     otherwise the real home is read throughout. `~` is the real home wherever it stands: bash 5.3
-    opens it at the home the shell started with, also after HOME is set anew."""
+    opens it at the home the shell started with, also after HOME is set anew. A `$HOME` that a shell the line
+    starts is to read (`\\$HOME` in double quotes) is written out with its backslash still ahead of it, so the
+    second judgement takes the backslash out first (escaped_dollars.as_split)."""
+    command = escaped_dollars.as_split(command)
     home = str(Path.home())
 
     def spelled(text: str, folder: str) -> str:
@@ -1702,7 +1706,7 @@ def line_tokens(line: str) -> tuple[str, ...]:
     """The tokens of a command line, split once a call of the hook however many judgements read it.
     Raises ValueError on an unclosed quote."""
     judged = calls.line.current()
-    read = with_substitutions_held(with_read_files_held(with_line_breaks(line),
+    read = with_substitutions_held(with_read_files_held(with_line_breaks(escaped_dollars.as_split(line)),
                                                         None if judged is None else judged.command))
     lexer = shlex.shlex(read, posix=True, punctuation_chars=True)
     lexer.whitespace_split = True
@@ -11395,32 +11399,35 @@ def noting_start(judge: Callable[[], int]) -> Callable[[], int]:
     return noting
 
 
-def judged_without_cdpath_too(judge: Callable[[], int]) -> Callable[[], int]:
-    """`judge`, with a call it let pass after reading a `cd` to where CDPATH takes it judged once more as
-    without CDPATH, in a process of its own: what that judgement refuses is refused."""
-    @functools.wraps(judge)
-    def both() -> int:
-        if len(sys.argv) > 1 or os.environ.get(cdpath.OFF):
-            return judge()
-        call = sys.stdin.read()
-        sys.stdin = io.StringIO(call)
-        printed = io.StringIO()
-        try:
-            with contextlib.redirect_stdout(printed):
-                status = judge()
-        except BaseException:
-            sys.stdout.write(printed.getvalue())    # what was already refused stands
-            raise
-        answer = printed.getvalue()
-        if status == 0 and cdpath.took() and '"deny"' not in answer:
-            import subprocess   # only a call that went where CDPATH took it is judged again
-            plain = subprocess.run([sys.executable, str(Path(__file__).resolve())], input=call, text=True,
-                                   capture_output=True, env={**os.environ, cdpath.OFF: "1"}, check=True)
-            if '"deny"' in plain.stdout:
-                answer = plain.stdout
-        sys.stdout.write(answer)
-        return status
-    return both
+def judged_again_too(variable: str, asks: Callable[[], bool]) -> Callable[[Callable[[], int]], Callable[[], int]]:
+    """A `judge` with a call it let pass, and for which `asks` says so, judged once more in a process of its own with
+    `variable` set, which reads it the other way: what that judgement refuses is refused. Read so for CDPATH
+    (cdpath.OFF: as without it) and for the words a shell hands another (escaped_dollars.AGAIN)."""
+    def wrapped(judge: Callable[[], int]) -> Callable[[], int]:
+        @functools.wraps(judge)
+        def both() -> int:
+            if len(sys.argv) > 1 or os.environ.get(variable):
+                return judge()
+            call = sys.stdin.read()
+            sys.stdin = io.StringIO(call)
+            printed = io.StringIO()
+            try:
+                with contextlib.redirect_stdout(printed):
+                    status = judge()
+            except BaseException:
+                sys.stdout.write(printed.getvalue())    # what was already refused stands
+                raise
+            answer = printed.getvalue()
+            if status == 0 and asks() and '"deny"' not in answer:
+                import subprocess   # only a call that asks for it is judged again
+                other = subprocess.run([sys.executable, str(Path(__file__).resolve())], input=call, text=True,
+                                       capture_output=True, env={**os.environ, variable: "1"}, check=True)
+                if '"deny"' in other.stdout:
+                    answer = other.stdout
+            sys.stdout.write(answer)
+            return status
+        return both
+    return wrapped
 
 
 def forgetting_answers(judge: Callable[[], int]) -> Callable[[], int]:
@@ -11448,7 +11455,8 @@ def refusing_unjudged(judge: Callable[[], int]) -> Callable[[], int]:
 
 
 @noting_start
-@judged_without_cdpath_too
+@judged_again_too(cdpath.OFF, cdpath.took)
+@judged_again_too(escaped_dollars.AGAIN, escaped_dollars.found)
 @refusing_unjudged
 @forgetting_answers
 def main() -> int:
@@ -11486,6 +11494,7 @@ def main() -> int:
         args = {**args, "command": syntax_checks.as_reads(args["command"])}
         HINTS.extend(refusal_hints.for_syntax_check(split_heredocs(args["command"])[0]))
         HINTS.extend(refusal_hints.for_carried_find(args["command"]))
+    escaped_dollars.judging()
     cdpath.judging(split_heredocs(monitor_calls.as_shell(tool, args)[1].get("command", ""))[0])
     # A closed file stays closed whatever the session read, and on a machine with no areas.
     if why := closed_refusal(*monitor_calls.as_shell(tool, args), cwd):

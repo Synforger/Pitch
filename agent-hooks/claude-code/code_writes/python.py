@@ -67,6 +67,7 @@ import text_reads
 from calls import run_values
 from code_writes import handed_values, table_calls
 from code_writes.file_text import READ_IN_METHODS, FileText
+from escaped_dollars import as_split
 from programs import registry
 from syntax_trees import own_tree, parsed, shape_number, walked, walked_of
 
@@ -3763,7 +3764,7 @@ def _plain_commands(code: str) -> list[list[str]]:
         return []
     commands: list[list[str]] = [[]]
     for line in code.split("\n"):
-        lexer = shlex.shlex(line, posix=True, punctuation_chars=True)
+        lexer = shlex.shlex(as_split(line), posix=True, punctuation_chars=True)
         lexer.whitespace_split = True
         try:
             for token in lexer:

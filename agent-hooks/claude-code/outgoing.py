@@ -116,6 +116,7 @@ import code_opens  # noqa: E402
 import code_options  # noqa: E402
 import code_writes  # noqa: E402
 import destination_words  # noqa: E402
+import escaped_dollars  # noqa: E402
 import gated_words  # noqa: E402
 import handed_to_addresses  # noqa: E402
 import makefile_recipes  # noqa: E402
@@ -415,7 +416,7 @@ def shell_words(command: str) -> list[str]:
     a break glued to a word was read as an argument of the command before it. Raises ValueError
     on an unclosed quote, as `shlex.split` does. A line break that ends a command is a `;`."""
     judged = calls.current()
-    read = with_substitutions_held(with_read_files_held(with_line_breaks(command),
+    read = with_substitutions_held(with_read_files_held(with_line_breaks(escaped_dollars.as_split(command)),
                                                         None if judged is None else judged.command))
     lexer = shlex.shlex(read, posix=True, punctuation_chars=True)
     lexer.whitespace_split = True

@@ -32,6 +32,7 @@ from collections import namedtuple
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "_common"))
+import escaped_dollars  # noqa: E402
 import guard_places  # noqa: E402
 import private_files  # noqa: E402
 
@@ -62,7 +63,7 @@ AreaMark = namedtuple("AreaMark", ["area", "folder", "words", "walks", "skips", 
 
 def leave(session: str, call: str | None, marks: list[AreaMark]) -> None:
     """Keep that this call may have written into these areas' folders. Nothing is left for no marks."""
-    if not marks:
+    if not marks or os.environ.get(escaped_dollars.AGAIN):       # the first judgement's record stands
         return
     record = _mark_file(session, call)
     try:

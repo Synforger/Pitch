@@ -1090,3 +1090,105 @@ with calls.judged_as("bash run.sh b", tool):
 assert calls.read(Call(("bash", "run.sh", "a"), tool)) is plain
 PY
 }
+
+# --- code a double-quoted word hands to another shell -----------------------------------------
+
+# quoted <code> — the code as one double-quoted word that the shell reads back as the code.
+quoted() {
+    local s="$1"
+    s="${s//\\/\\\\}" s="${s//\"/\\\"}" s="${s//\$/\\\$}" s="${s//\`/\\\`}"
+    printf '"%s"' "$s"
+}
+
+@test "written files: a variable escaped into the code a shell is handed names what the shell will write" {
+    local d="export d=${GUARD_CONFIG_DIR}; " w='cp /tmp/x "$d/areas.txt"' one two
+    one="$(quoted "${w}")" two="$(quoted "bash -c ${one}")"
+    judged denied "bash -c 'cp /tmp/x ${GUARD_CONFIG_DIR}/areas.txt'" \
+        "${d}bash -c ${one}" "${d}bash -c ${two}" "${d}bash -c $(quoted "bash -c ${two}")" \
+        "${d}bash -c 'cp /tmp/x '$(quoted '"$d/areas.txt"')" \
+        "${d}bash -c $(quoted 'echo x >> "$d/areas.txt"')" "${d}bash -c $(quoted 'rm -f "$d/areas.txt"')" \
+        "${d}bash -c $(quoted 'echo x | tee "$d/areas.txt"')" "${d}bash -c $(quoted 'cp /tmp/x "${d}/areas.txt"')" \
+        "${d}sh -c ${one}" "${d}sudo bash -c ${one}" "${d}eval ${one}" "${d}eval eval $(quoted "${one}")" \
+        "${d}echo | xargs -I{} bash -c ${one}" "${d}find /tmp -maxdepth 0 -exec bash -c ${one} \\;"
+}
+
+@test "written files: a variable escaped into handed code that names a place of no one's is let through" {
+    judged passed "export d=/tmp/zz; bash -c $(quoted 'cp /tmp/x "$d/y"')" \
+        "export d=/tmp/zz; bash -c $(quoted "bash -c $(quoted 'cp /tmp/x "$d/y"')")" \
+        'echo "cost \$d" > /tmp/zz-out' "bash -c $(quoted 'x=1; echo "$x"')"
+}
+
+# helper_that <shell line> — a file a Python call imports, which hands the line to a shell.
+helper_that() {
+    script helper.py "import os
+
+
+def go():
+    os.system($(python3 -c 'import sys; print(repr(sys.argv[1]))' "$1"))"
+    script run.py "import helper
+
+helper.go()"
+}
+
+@test "written files: a \$HOME escaped into handed code is the home that shell writes under, each time the call is judged" {
+    # the guard's own settings, reached only through HOME: a file a name alone protects would be
+    # refused with the word unread
+    mkdir -p "${H}/.config/guard"
+    cp "${GUARD_CONFIG_DIR}"/*.txt "${H}/.config/guard/"
+    export GUARD_CONFIG_DIR="${H}/.config/guard"
+    local write
+    write="bash -c $(quoted 'cp /tmp/x "$HOME/.config/guard/areas.txt"')"
+    helper_that "${write}"
+    judged denied "${write}" "sh -c $(quoted "${write}")"
+    # three calls in a row on one state: what was read of the imported file is kept from the first on
+    judged denied "python3 run.py"
+    judged denied "python3 run.py"
+    judged denied "python3 run.py"
+    # a script, whatever else stands in it
+    script job.sh "echo start
+${write}
+echo end"
+    judged denied "bash job.sh"
+}
+
+@test "written files: a script asks no second judgement for a dollar that expands nothing, or for one whose text names no shell" {
+    local kept_in="${AREA_GUARD_STATE}/text-reads"
+    helper_that "echo harmless"
+    # the ends of patterns (`\)\$"`, `\\$/`) in a script that names a shell, and a `\$d` in one that names none
+    script anchors.sh 'bash -c true
+grep "^owner \\(${A}\\)\$" /dev/null
+sed -e "/\\$/N" /dev/null'
+    script bare.sh 'echo "cost \$d"'
+    judged passed "bash anchors.sh; bash bare.sh; python3 run.py"
+    [ "$(ls "${kept_in}" | wc -l | tr -d ' ')" -eq 1 ] || { echo "judged twice: $(ls "${kept_in}")"; return 1; }
+}
+
+@test "written files: an escaped dollar and a shell's name that no one string of an imported file holds ask no second judgement" {
+    local kept_in="${AREA_GUARD_STATE}/text-reads"
+    script helper.py '"""A `\\` escaping a quote in `env`, and bash -c "\$HOME" in words."""
+import os
+
+PRICE = "cost \\$d"   # sh
+
+
+def go():
+    os.system("env true")'
+    script run.py "import helper
+
+helper.go()"
+    judged passed "python3 run.py"
+    [ "$(ls "${kept_in}" | wc -l | tr -d ' ')" -eq 1 ] || { echo "judged twice: $(ls "${kept_in}")"; return 1; }
+}
+
+@test "written files: a call judged twice leaves the readings the first judgement keeps as they were" {
+    local kept_in="${AREA_GUARD_STATE}/text-reads" before first
+    helper_that "echo harmless"
+    judged passed "python3 run.py"
+    before="$(cd "${kept_in}" && find . -type f -exec shasum {} + | sort)"
+    first="$(ls "${kept_in}")"
+    [ -n "${before}" ]
+    judged passed "python3 run.py; bash -c $(quoted 'echo "$HOME"')"
+    [ "$(ls "${kept_in}" | wc -l | tr -d ' ')" -eq 2 ] || { echo "no second judgement: $(ls "${kept_in}")"; return 1; }
+    [ "$(cd "${kept_in}" && find "./${first}" -type f -exec shasum {} + | sort)" = "${before}" ]
+}
+
