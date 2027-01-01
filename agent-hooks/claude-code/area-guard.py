@@ -5881,7 +5881,26 @@ def python_runs(command: str, cwd: str, depth: int = 0, source: Source = None,
     (calls.read), a `-c` string, a heredoc or a here-string fed to Python, and the same inside the
     command lines and the shell code the command runs. `source` is where `command` itself was read
     from: code written into it comes from there. With `filled`, a variable that a shell text decides by `mktemp` alone
-    (mktemp_values) is written out in the words the code is handed."""
+    (mktemp_values) is written out in the words the code is handed. A call of the hook reads each command line from
+    each folder once, and each caller gets lists of words of its own."""
+    # what the reading reads beside its arguments: the line being judged (the files it names are read with what it
+    # writes), and the line and the switch `cd` takes its CDPATH from (Standing)
+    judged = (calls.current(), cdpath.judged_line(), os.environ.get(cdpath.OFF))
+    return ((code, list(words), here, read_from)
+            for code, words, here, read_from in _python_runs(command, cwd, depth, source, filled, judged))
+
+
+@functools.lru_cache(maxsize=None)
+def _python_runs(command: str, cwd: str, depth: int, source: Source, filled: bool,
+                 _judged: tuple) -> tuple[tuple[str, list[str], str, Source], ...]:
+    """python_runs, kept by what was asked and what is read beside it: a script that scripts call many times over is
+    read once."""
+    return tuple(_python_runs_of(command, cwd, depth, source, filled))
+
+
+def _python_runs_of(command: str, cwd: str, depth: int, source: Source,
+                    filled: bool) -> Iterator[tuple[str, list[str], str, Source]]:
+    """python_runs, as this one line gives it: what it runs in turn is asked of python_runs."""
     if depth > NESTED:
         return
     written = spell_home(in_run_order(command))
