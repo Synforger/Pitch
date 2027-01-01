@@ -159,13 +159,18 @@ def _may_list(sheets: list[tuple[str, dict]], paths: list[Path], *, root: Path |
 
 def _lists(sheet: dict, paths: list[Path], root: Path | None) -> bool:
     """Whether the look of a sheet may list one of these files: one that stands where the file is, of a call since
-    whose start it changed; a sheet that goes on with what earlier looks left, only a file those put off."""
+    whose start it changed. A sheet that goes on with what earlier looks left may list a file those put off, and is
+    held to where it stands only while a walk of the session is left: what a walk did not reach is not told by name."""
     hand = sheet["hand"]
     if hand.get("goes_on"):
         import area_marks
         import hand_after   # loaded where they are used: only a sheet that goes on asks
+        import walk_rests
         carried = {str(path).casefold() for path in area_marks.unlooked(sheet["session"], hand_after.CARRIED)}
-        return any(str(path).casefold() in carried for path in paths)
+        if any(str(path).casefold() in carried for path in paths):
+            return True
+        if not walk_rests.kept(sheet["session"]):
+            return False
     return any(_meet(at, path) and _changed_in(path, root or _root(path, at), hand["since"])
                for path in paths for at in _stands(hand))
 

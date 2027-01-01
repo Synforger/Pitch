@@ -59,7 +59,8 @@ PY
     looked
 }
 
-# carried <file>... — these are what a cut look of the session left, and a sheet of it waits to go on with them.
+# carried <file>... — these are what a cut look of the session left, and a sheet of it waits to go on with them. The
+# sheet stands in the folder STANDS names, or nowhere.
 carried() {
     python3 - "${GUARD_ROOT}/agent-hooks/claude-code" "$@" <<'PY'
 import os
@@ -77,7 +78,7 @@ variables = after_queue.environment()
 after_queue.put({"session": "s1", "event": {"tool_use_id": "toolu_left"}, "env": variables,
                  "key": after_queue.key(variables), "marks": [], "handed": None,
                  "hand": {"goes_on": True, "marks": [], "since": os.stat(files[0]).st_ctime, "places": [],
-                          "running_on": [], "broad": []}})
+                          "running_on": [], "broad": [[os.environ["STANDS"], True]] if "STANDS" in os.environ else []}})
 PY
 }
 
@@ -113,6 +114,36 @@ sheets = after_queue.waiting_sheets()
 for name, listed in (("left.txt", True), ("other.txt", False)):
     found = after_settle._may_list(sheets, [out / name], session="s1")
     assert bool(found) is listed, (name, found)
+print("held")
+PY
+    [ "${status}" -eq 0 ] && [ "${output}" = held ] || { echo "${output}"; false; }
+}
+
+@test "cut-looks: while a walk is left, a commit waits for a sheet that goes on for a file where it stands too" {
+    printf 'note\n' > "${OUT}/left.txt"
+    mkdir -p "${H}/walked"
+    STANDS="${H}/walked" carried "${OUT}/left.txt"
+    printf 'note\n' > "${H}/walked/not-reached.txt"
+    run python3 - "${GUARD_ROOT}/agent-hooks/claude-code" "${OUT}/left.txt" "${H}/walked" <<'PY'
+import sys
+from pathlib import Path
+
+sys.path.insert(0, sys.argv[1])
+import after_queue
+import after_settle
+import walk_rests
+
+left, walked = Path(sys.argv[2]).resolve(), Path(sys.argv[3]).resolve()
+file = walked / "not-reached.txt"
+
+
+def held(path: Path) -> bool:
+    return bool(after_settle._may_list(after_queue.waiting_sheets(), [path], session="s1"))
+
+
+assert held(left) and not held(file), "with no walk left, only a file put off is waited for"
+walk_rests.save("s1", [walk_rests.Rest(str(walked), True, False, [(0.0, 1.0)], [(str(file), None)], [])])
+assert held(left) and held(file), "a walk is left"
 print("held")
 PY
     [ "${status}" -eq 0 ] && [ "${output}" = held ] || { echo "${output}"; false; }
