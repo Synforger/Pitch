@@ -3709,6 +3709,13 @@ or, where the later sheets go to places the first does not, one run of each chec
 (`GUARD_LOOK_AHEAD_S`, 5 s). A file written over or replaced since is checked again, as is one no run reached, and
 each sheet is told of its own files as it would be by itself.
 
+A file that one of those looks judged to its end with nothing found is not judged by the later ones while the file, and
+what its judgement went by, are as they were: the session, what it has read inside, the areas, the settings, the word
+lists, the key scan and the variables. This is kept in the process that looks, never on disk. Until the file itself
+changes, such a run does not see a repository that was made around the file or turned public since, a changed
+`.gitignore`, or a document the file is a copy of that was added or changed since. A commit, a push and a send look at
+the file as ever.
+
 **Bounded.** The hook after a call answers within about a second of its start, whatever stage it is at
 (`GUARD_FRONT_LIMIT_S`): it does its work in a process of its own, and what is not done by then goes on there, with a
 sheet that says so, which a later send waits for. That work is given up after 60 s and told. Where the marks cannot be
