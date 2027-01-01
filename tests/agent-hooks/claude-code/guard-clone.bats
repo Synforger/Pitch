@@ -878,6 +878,27 @@ fill(os)'; do
     done
 }
 
+# What an `env=` sets reaches that child alone: a file beside the question sets no run of the hook by it.
+@test "guard clone: a file beside a question sets its own children's environment, and not the question's" {
+    ask_setup
+    local hook='hook = Path.home() / ".git-hooks/agent-hooks/claude-code/area-guard.py"'
+    asks "${hook}
+subprocess.run([sys.executable, str(hook), \"may-write\", \"s\", \"a\"])"
+    local line="python3 ${H}/tool/ask.py; python3 ${H}/tool/beside.py" body
+    for body in 'subprocess.run(sys.argv[1:], env={**os.environ, "PYTHONIOENCODING": "utf-8"})' \
+                'subprocess.run(sys.argv[1:], env={**os.environ, "GIT_OPTIONAL_LOCKS": "0"})' \
+                'def run(command, given): subprocess.run(command, env=given)'; do
+        printf '%s\n' 'import os, subprocess, sys' "${body}" > "${H}/tool/beside.py"
+        bash_in "${H}" "${line}"
+        passed || { echo "refused: ${body}: ${output}"; return 1; }
+    done
+    for body in "os.environ[\"PYTHONPATH\"] = \"${H}/tool\"" \
+                'subprocess.run = print'; do
+        printf '%s\n' 'import os, subprocess, sys' "${body}" 'subprocess.run(sys.argv[1:])' > "${H}/tool/beside.py"
+        refused_asking "${line}" || { echo "${body}"; return 1; }
+    done
+}
+
 @test "guard clone: a tool that asks passes whatever it imports, and one that replaces what it runs does not" {
     ask_setup
     local hook='hook = Path.home() / ".git-hooks/agent-hooks/claude-code/area-guard.py"'

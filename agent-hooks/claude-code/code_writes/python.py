@@ -570,11 +570,12 @@ def hook_names_asked(code: str) -> frozenset[str]:
         return frozenset()
 
 
-def environment_given(code: str) -> frozenset[str] | None:
-    """The names of the environment `code` sets for what it runs, in its own (`os.environ[…] = …`) and by an `env=`;
-    None where that cannot be told, as for code that does not parse."""
+def environment_given(code: str, *, by_its_runs: bool = True) -> frozenset[str] | None:
+    """The names of the environment `code` sets for what it runs, in its own (`os.environ[…] = …`) and, with
+    `by_its_runs`, by an `env=`, which reaches that child alone; None where that cannot be told, as for code that does
+    not parse."""
     try:
-        return _reader(code).environment_given()
+        return _reader(code).environment_given(by_its_runs=by_its_runs)
     except (SyntaxError, ValueError, RecursionError):
         return None
 
@@ -2371,11 +2372,13 @@ class _Reader:
         names = frozenset(self._held_word(key) for key in env.keys if key is not None)
         return None if "_" in names else names
 
-    def environment_given(self) -> frozenset[str] | None:
+    def environment_given(self, *, by_its_runs: bool = True) -> frozenset[str] | None:
         """See the module's environment_given."""
         names = self._environment_put
         if names is None or self._replaces_the_run():
             return None
+        if not by_its_runs:
+            return names
         unheld = [call for call, line in self.question_lists()[0] if self._asks_anywhere(line)]
         for call in self._calls:
             name = self._dotted(call.func) or ""

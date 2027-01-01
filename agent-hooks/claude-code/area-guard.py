@@ -4770,8 +4770,9 @@ def hook_asked_as_it_is(command: str, cwd: str, reads: frozenset[str], depth: in
     """Whether what a command line runs asks the hook with nothing on the way that changes what a run of the hook does:
     None where nothing read of it asks. On the way are the line, each file that starts what asks, and each file of code
     the line runs beside it (an import runs in the same process): none sets a variable of
-    given_variables.changes_the_hook, no folder a Python file of them is run from holds a file under the name of a
-    standard module, and none is of a language other than the shell and Python. Read no deeper than NESTED."""
+    given_variables.changes_the_hook (an `env=` counts only in what asks or starts what asks), no folder a Python file
+    of them is run from holds a file under the name of a standard module, and none is of a language other than the
+    shell and Python. Read no deeper than NESTED."""
     if depth > NESTED:
         return None
     changes = functools.partial(given_variables.changes_the_hook, reads=reads)
@@ -4789,19 +4790,24 @@ def hook_asked_as_it_is(command: str, cwd: str, reads: frozenset[str], depth: in
         else:
             other = True
     pythons = {key: file for key, file in pythons.items() if file is None or not is_deployed_hook(str(file))}
+    asking = set()   # the Python that asks, or starts what asks
     for (code, here), file in pythons.items():
         import code_git   # only a call that runs Python
-        asks = asks or code_writes.python.asks_the_hook(code)
+        own = code_writes.python.asks_the_hook(code)
         with code_git.starts_read(code, str(file) if file else None, here) as starts:
             inner = [*((line, here) for line in code_writes.python.commands_run(code)), *starts]
-            below += [hook_asked_as_it_is(line, folder, reads, depth + 1) for line, folder in inner]
+            started = [hook_asked_as_it_is(line, folder, reads, depth + 1) for line, folder in inner]
+        asks = asks or own
+        below += started
+        if own or any(found is not None for found in started):
+            asking.add((code, here))
     for found in below:
         if found is not None:
             asks, clean = True, clean and found
     if not asks:
         return None
     for (code, here), file in pythons.items():
-        given = code_writes.python.environment_given(code)
+        given = code_writes.python.environment_given(code, by_its_runs=(code, here) in asking)
         if given is None or any(map(changes, given)) \
                 or holds_standard_name(real(file).parent if file else Path(here)):
             return False
