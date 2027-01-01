@@ -10894,6 +10894,11 @@ def main() -> int:
         deny(f"area-guard: an agent does not run {why}: what that ref holds counts as public text, so it is "
              f"moved by a fetch of origin alone")
         return 0
+    # Ahead of the marks: a line the gate was put into hands it a folder of theirs, and only this says what to type.
+    at_gate = bool(event.get("send_gate"))      # the gate asks about one send, its words filled in
+    if tool == "Bash" and not at_gate and RUNS_SEND_GATE.search(args.get("command", "")):
+        deny("area-guard: the send gate is run by the guard alone: type the send itself")
+        return 0
     # Switching the guards off or around is refused even on a machine with no areas: the hooks' own
     # settings and the ways round a scan are no tab's to change, and the rest is the guard's tab's.
     if tool == "Bash" and (reason := bypass(args.get("command", ""), cwd, areas)):
@@ -11064,10 +11069,6 @@ def main() -> int:
                               outside=lambda place: told_outside(place, before, areas))
 
     given = event.get("tool_input", {})
-    at_gate = bool(event.get("send_gate"))      # the gate asks about one send, its words filled in
-    if tool == "Bash" and not at_gate and RUNS_SEND_GATE.search(args.get("command", "")):
-        deny("area-guard: the send gate is run by the guard alone: type the send itself")
-        return 0
     gated: list = []        # how the send gate is put in, where only the running line can tell what goes
     may_gate = event.get("tool_name") == "Bash" and keeps and not at_gate and given.get("command") == args.get("command")
     tabs = state.setdefault("tabs", {})
