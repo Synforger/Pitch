@@ -181,6 +181,10 @@ DATA_LISTING_CALLS = frozenset({"os.listdir", "glob.glob", "glob.iglob", "range"
 ENTRY_GIVERS = frozenset({"infolist", "getinfo"})
 SAME_ENTRIES = frozenset({"sorted", "list", "tuple", "reversed"})
 ENTRY_FIELDS = frozenset({"filename", "file_size", "compress_size", "date_time"})
+#: What makes an XML tree, whose `write` is handed the file it writes.
+TREE_MAKERS = frozenset(f"{module}.{name}" for module in ("xml.etree.ElementTree", "lxml.etree")
+                        for name in ("ElementTree", "parse"))
+
 #: Methods that write no file: a string's, a mapping's or a sequence's, a path's that read, a match's,
 #: an open file's (what it writes was opened for writing, which the `open` already gives).
 PURE_METHODS = frozenset({
@@ -1668,6 +1672,8 @@ class _Reader:
                 return [*([receiver] if method in PATH_MOVES and goes else []), *goes]
             if method == "open":
                 return [receiver] if table_calls.mode_writes(call, self._member_mode_place(receiver)) else []
+            if method == "write" and self._is_tree(receiver):
+                return [*call.args[:1], *(k.value for k in call.keywords if k.arg == "file_or_filename")]
             if method in PURE_METHODS or method in GROWS or method.startswith("is_") or known_writes_only \
                     or table_calls.only_reads(f".{method}", call):
                 return []
@@ -2081,6 +2087,11 @@ class _Reader:
             node = given[0] if len(given) == 1 else node
         return node if isinstance(node, ast.Lambda) else None
 
+    def _is_tree(self, node: ast.AST) -> bool:
+        """Whether `node` is an XML tree (`ET.ElementTree(root)`, `ET.parse(path)`), or a name one of whose values is."""
+        values = self._values.get(node.id, []) if isinstance(node, ast.Name) else [node]
+        return any(isinstance(value, ast.Call) and self._dotted(value.func) in TREE_MAKERS for value in values)
+
     def _only_reads(self, call: ast.Call) -> bool:
         """Whether `call` is known to write no file and run nothing it is handed: a pure function, a pure
         method (`replace` only as a string's or a date's) or an `open` that reads."""
@@ -2092,6 +2103,8 @@ class _Reader:
             if method == "open":
                 return not table_calls.mode_writes(call, self._member_mode_place(call.func.value))
             if method == "replace" and not self._replaces_by_arguments(call):
+                return False
+            if method == "write" and self._is_tree(call.func.value):
                 return False
             if (call.args or call.keywords) and self._transfers_path(call.func):
                 return False
