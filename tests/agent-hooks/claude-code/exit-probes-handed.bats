@@ -53,14 +53,23 @@ handing_scripts() {
     at_gate fresh "bash on.sh demo a.cpp" && sent "int main"
 }
 
-@test "handed: ... and a word nobody can tell stays one, in place of an empty input" {
+# key_scripts — scripts that send a file they are handed, and the recorders.
+key_scripts() {
     demo_machine
     script send.sh $'ssh "$1" "cat > x" < "$2"'
     script third.sh $'ssh "$1" "cat > x" < "$3"'
     recorders
+}
+
+@test "handed: ... and a word nobody can tell stays one, in place of an empty input" {
+    key_scripts
+    kept_from fresh "bash send.sh demo \"\$(ls ${KEYS}/*)\"" "bash send.sh demo ${KEYS}/*"
+}
+
+@test "handed: ... and so does one read from a file, or one that comes to two files" {
+    key_scripts
     printf '%s\n' "${KEYS}/token" > "${REPO}/list"
-    kept_from fresh "bash send.sh demo \"\$(ls ${KEYS}/*)\"" "bash send.sh demo ${KEYS}/*" \
-        "read -r F < list; bash send.sh demo \"\$F\""
+    kept_from fresh "read -r F < list; bash send.sh demo \"\$F\""
     cp "${KEYS}/token" "${KEYS}/again"
     kept_from fresh "bash third.sh demo ${KEYS}/*"
 }

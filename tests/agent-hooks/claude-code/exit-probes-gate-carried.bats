@@ -189,8 +189,13 @@ carried_refused() {
     setup_gate
     read_case
     each passed read "LC_ALL=C ssh demo uptime" "LANG=ja_JP.UTF-8 ssh demo uptime" "ssh -o SetEnv=TERM=xterm demo uptime" \
-        "ssh -o ProxyCommand='ssh -W %h:%p jump' demo uptime" "ssh -o ConnectTimeout=3 demo uptime" \
-        "rsync -e 'ssh -p 2222' a.cpp demo:/tmp/" "FOO=${KEY} ssh demo uptime" "ssh -o SendEnv=FOO demo uptime" \
+        "ssh -o ProxyCommand='ssh -W %h:%p jump' demo uptime" "ssh -o ConnectTimeout=3 demo uptime"
+}
+
+@test "beside: ... also with a remote shell, a value kept here, or a copy" {
+    setup_gate
+    read_case
+    each passed read "rsync -e 'ssh -p 2222' a.cpp demo:/tmp/" "FOO=${KEY} ssh demo uptime" "ssh -o SendEnv=FOO demo uptime" \
         "ssh -o SetEnv=TERM=xterm ${NAMED_HOST}" "LC_ALL=C sort a.cpp; ssh ${NAMED_HOST} uptime" \
         "LANG=C scp a.cpp ${OTHER_HOST}:/tmp/"
 }
@@ -221,13 +226,21 @@ quux_folder() {
     printf 'client host:demo:/srv/quux\n' >> "${GUARD_CONFIG_DIR}/areas.txt"
 }
 
+# letter_commands_pass <host> — ordinary commands with a letter ssh also has, on that machine.
+letter_commands_pass() {
+    local host="$1"
+    each passed fresh "ssh ${host} grep -e word f" "ssh ${host} tail -n 5 f" "ssh ${host} sed -n 1,5p f" \
+        "ssh ${host} -p 22 uptime" "ssh -tt ${host} top" "ssh -n ${host} uptime"
+}
+
 @test "words: ... while ordinary commands with such a letter pass as before" {
     quux_folder
-    local host
-    for host in demo "${OTHER_HOST}"; do
-        each passed fresh "ssh ${host} grep -e word f" "ssh ${host} tail -n 5 f" "ssh ${host} sed -n 1,5p f" \
-            "ssh ${host} -p 22 uptime" "ssh -tt ${host} top" "ssh -n ${host} uptime"
-    done
+    letter_commands_pass demo
+}
+
+@test "words: ... and so do they on a machine no line names" {
+    quux_folder
+    letter_commands_pass "${OTHER_HOST}"
 }
 
 @test "words: ... a folder of a case named behind such a letter is read" {
@@ -237,19 +250,26 @@ quux_folder() {
 }
 
 # rsync takes its remote shell from RSYNC_RSH where it is handed none, and sftp hands on what ssh does.
-@test "doors: a key in RSYNC_RSH, or beside an sftp, is refused" {
+# doors_refused <host> — a key in RSYNC_RSH, or beside an sftp, on the way to that machine.
+doors_refused() {
     setup_gate
-    local host line
-    for host in demo "${OTHER_HOST}"; do
-        for line in "RSYNC_RSH='ssh -o SetEnv=X=${KEY}' rsync a.cpp ${host}:/tmp/" \
-            "export RSYNC_RSH='ssh -o SetEnv=X=${KEY}'; rsync a.cpp ${host}:/tmp/" \
-            "env RSYNC_RSH='ssh -o SetEnv=X=${KEY}' rsync ${host}:/tmp/f ." \
-            "echo ls | sftp -o SetEnv=X=${KEY} ${host}" "LC_X=${KEY} sftp ${host}" \
-            "export FOO=${KEY}; sftp -o SendEnv=FOO ${host}"; do
-            command_from fresh "${line}"
-            denied "secret key" || { echo "not refused for the key: ${line} :: ${output}"; return 1; }
-        done
+    local host="$1" line
+    for line in "RSYNC_RSH='ssh -o SetEnv=X=${KEY}' rsync a.cpp ${host}:/tmp/" \
+        "export RSYNC_RSH='ssh -o SetEnv=X=${KEY}'; rsync a.cpp ${host}:/tmp/" \
+        "env RSYNC_RSH='ssh -o SetEnv=X=${KEY}' rsync ${host}:/tmp/f ." \
+        "echo ls | sftp -o SetEnv=X=${KEY} ${host}" "LC_X=${KEY} sftp ${host}" \
+        "export FOO=${KEY}; sftp -o SendEnv=FOO ${host}"; do
+        command_from fresh "${line}"
+        denied "secret key" || { echo "not refused for the key: ${line} :: ${output}"; return 1; }
     done
+}
+
+@test "doors: a key in RSYNC_RSH, or beside an sftp, is refused" {
+    doors_refused demo
+}
+
+@test "doors: ... and so it is on the way to a machine no line names" {
+    doors_refused "${OTHER_HOST}"
 }
 
 @test "doors: ... while an -e of rsync's own wins over RSYNC_RSH, and ordinary ones pass" {
