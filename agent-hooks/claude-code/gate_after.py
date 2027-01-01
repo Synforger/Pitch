@@ -9,8 +9,10 @@ and what it sent was judged by nobody, so the agent is told.
 A line can end without reaching its send, and a call in the background is looked at before it does. So a gate that did
 not start is told only where the command the call shows holds no gate either.
 
-A note is one file per call under `<marks folder>/gated/`, named by the session and the call. It holds the path of the
-call's ticket (send_tickets.py), and is removed by the check that reads it. A call with no note costs one look for it.
+A note is one file per call under `<marks folder>/gated/`, named by the session and the call. It holds one line for each
+time the call was judged with the gate put into it: the path of that judgement's ticket (send_tickets.py). The line that
+runs holds the ticket of one of them only. The note is removed by the check that reads it. A call with no note costs one
+look for it.
 """
 
 from __future__ import annotations
@@ -27,12 +29,13 @@ FOLDER = "gated"
 
 
 def leave(session: str, call: str | None, ticket: Path) -> None:
-    """Keep which ticket the gate of this call reads. Raises OSError when it cannot be kept: a call that cannot be
+    """Add `ticket` to those the gate of this call may read. Raises OSError when it cannot be kept: a call that cannot be
     checked after is not let run."""
     note = _note(session, call)
     note.parent.mkdir(parents=True, exist_ok=True)
     remove_stale(note.parent)
-    note.write_text(str(ticket), encoding="utf-8")
+    with open(note, "a", encoding="utf-8") as out:
+        out.write(f"{ticket}\n")
 
 
 def ran(ticket: Path) -> None:
@@ -52,15 +55,16 @@ def reasons(event: dict, session: str) -> list[str]:
         return []
     note = _note(session, event.get("tool_use_id"))
     try:
-        ticket = Path(note.read_text(encoding="utf-8"))
+        tickets = [Path(line) for line in note.read_text(encoding="utf-8").splitlines()]
     except FileNotFoundError:
         return []
     note.unlink(missing_ok=True)
-    try:
-        return [f"send-gate: this command was stopped at a send, which did not go: {_refusals(ticket).read_text(encoding='utf-8').strip()}"]
-    except FileNotFoundError:
-        pass
-    if _started(ticket).exists() or str(ticket) in str((event.get("tool_input") or {}).get("command")):
+    stopped = [_refusals(ticket).read_text(encoding="utf-8").strip() for ticket in tickets if _refusals(ticket).exists()]
+    if stopped:
+        why = "\n".join(stopped)
+        return [f"send-gate: this command was stopped at a send, which did not go: {why}"]
+    command = str((event.get("tool_input") or {}).get("command"))
+    if any(_started(ticket).exists() or str(ticket) in command for ticket in tickets):
         return []
     return ["area-guard: this command was to run with the send gate in it and ran without: what it sent was judged by "
             "nobody. Send nothing more that way, and tell the guard's tab with the version of Claude Code"]
