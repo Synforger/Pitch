@@ -415,7 +415,7 @@ class _Python:
                     self._modules[alias.asname or alias.name] = f"{node.module}.{alias.name}"
             elif isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
                 self._functions[node.name] = node
-                for inner in ast.walk(node):        # an inner function comes later in the walk and wins
+                for inner in walked(node):          # an inner function comes later in the walk and wins
                     if inner is not node:
                         self._inside[id(inner)] = node
             elif isinstance(node, ast.ClassDef):
