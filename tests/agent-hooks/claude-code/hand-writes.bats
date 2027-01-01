@@ -453,6 +453,26 @@ shared_name() {
     each denied s1 "d=${SCRATCH}; ${many}[ -n \"\$z\" ] && d=${B}; [ -n \"\$z\" ] && d=${SCRATCH}/y; echo x > \$d/memo.md"
 }
 
+@test "hand writes: tell stops a write through a name printf -v, mapfile, read, += or a name reference gives another boundary" {
+    mode tell
+    reads s1 "${A}/memo.md"
+    printf '%s\n' "${SCRATCH}" > "${SCRATCH}/where"
+    each denied s1 "d=${SCRATCH}; printf -v d %s ${B}; echo x > \$d/memo.md" \
+        "d=${SCRATCH}; mapfile -t d <<< ${B}; rm \$d/memo.md" \
+        "d=${SCRATCH}; readarray -t d <<< ${B}; cp ${SCRATCH}/plain.txt \$d/memo.md" \
+        "d=${H}; d+=/org/clients/b; echo x > \$d/memo.md" \
+        "d=${SCRATCH}; declare -n r=d; r=${B}; echo x > \$d/memo.md" \
+        "d=${SCRATCH}; typeset -n r=d; r=${B}; rm \$r/memo.md" \
+        "d=${B}; read -r d < ${SCRATCH}/where; echo x > \$d/memo.md" \
+        "d=${B}; printf -v d %s-%s a b; echo x > \$d/memo.md" \
+        "d=${B}; mapfile -t -s 1 d < ${SCRATCH}/where; echo x > \$d/memo.md"
+    each passed s1 "d=${SCRATCH}; printf -v d %s ${SCRATCH}/n; echo x > \$d/memo.md" \
+        "d=${SCRATCH}; mapfile -t d <<< ${SCRATCH}/n; rm \$d/memo.md" \
+        "d=${SCRATCH}; d+=/n; echo x > \$d/memo.md" \
+        "d=${SCRATCH}; declare -n r=d; r=${SCRATCH}/n; echo x > \$d/memo.md" \
+        "d=${SCRATCH}; read -r d < ${SCRATCH}/where; echo x > \$d/memo.md"
+}
+
 @test "hand writes: ... and lets code write its work folder, and a file the session itself left" {
     reads_all
     printf 'old\n' > "${DESK}/old.txt"

@@ -182,7 +182,7 @@ import path_checks  # noqa: E402
 from calls import Call, shell_assignments  # noqa: E402
 from calls.function_calls import defined_names, with_calls_filled  # noqa: E402
 from calls import program_runs  # noqa: E402
-from calls.shell_assignments import HELD_USE, HeldValues  # noqa: E402
+from calls.shell_assignments import HELD_USE, HeldValues, printed_lines  # noqa: E402
 from calls.substituted_scripts import with_scripts_piped  # noqa: E402
 from programs import registry  # noqa: E402
 import refusal_hints  # noqa: E402
@@ -2343,6 +2343,19 @@ def with_held_written(code: str, environment: dict[str, list[str]]) -> list[str]
             for at in range(choices)]
 
 
+#: A substitution that only prints the words it spells (`$(echo /a/b)`, a `printf` in backticks).
+PRINTING = r"""((?:echo|printf) [^$`'"\\;&|<>()*?#]*)"""
+PRINTED = re.compile(rf"\$\({PRINTING}\)|`{PRINTING}`")
+
+
+def as_printed(word: str) -> str:
+    """`word` with each substitution that prints one word written as that word."""
+    def one(found: re.Match) -> str:
+        lines = printed_lines((found[1] or found[2]).split())
+        return lines[0] if len(lines) == 1 and len(lines[0].split()) == 1 else found[0]
+    return PRINTED.sub(one, word)
+
+
 @functools.lru_cache(maxsize=None)
 def named_stretches(command: str, cwd: str, depth: int = 0, relative: bool = True) -> tuple[Said, ...]:
     """Each stretch that can name a file, of a Bash command (said) and of the code of a file it runs
@@ -3888,6 +3901,7 @@ def _names_read(command: str, cwd: str, depth: int, *, deployed_code: bool, dist
     unread_names: list[tuple[str, str]] = []   # (the name as written, the folder it is read from) of Reached.may_take
     kept_places: list[list[Path]] = []  # kept_roots, read once and only when a value has a literal head
     weigh = functools.cache(lambda value: held_weight(value, kept_places))
+    held.weigh = weigh
     handed: set[tuple[str, str, str, bool]] = set()
 
     reads_tmpdir = only_reads_tmpdir(command)
@@ -4019,7 +4033,8 @@ def _names_read(command: str, cwd: str, depth: int, *, deployed_code: bool, dist
 
     def run_given(given: dict[str, str], tool: str, code: str, base: str, **how) -> None:
         """`run` for code a call hands on with the variables `given` set in front of it; Python code written into the
-        command also with the environment's paths written where it reads them."""
+        command also with the environment's paths written where it reads them. A shell's code is read once more with
+        what the line holds set ahead of it: an export reaches the shell however the code is handed to it."""
         if tool.startswith("python") and not how.get("from_file"):
             read = {name: value for name in CODE_NAMES.findall(code)
                     if (value := held_environment.path_value(name, "", "/", (command, *outer))) is not None}
@@ -4027,8 +4042,11 @@ def _names_read(command: str, cwd: str, depth: int, *, deployed_code: bool, dist
             asked = code_writes.python.hook_names_asked(code)
             code = environment_paths.with_values(code, {name: value for name, value in read.items() if name not in asked})
         elif tool in SHELLS:
-            code = "".join(f"{name}={shlex.quote(value) if not UNKNOWN.search(value) else '$(:)'}\n"
-                           for name, value in given.items() if re.search(rf"\$\{{?{name}\b", code)) + code
+            def behind(names: dict[str, str]) -> str:
+                return "".join(f"{name}={shlex.quote(value) if not UNKNOWN.search(value) else '$(:)'}\n"
+                               for name, value in names.items() if re.search(rf"\$\{{?{name}\b", code)) + code
+            run(tool, behind(given), base, **how)       # what it was refused for stays refused
+            code = behind({**values, **given})
         run(tool, code, base, **how)
 
     def lines_run(tool: str, code: str, base: str, file: str | None) -> None:
@@ -4113,6 +4131,9 @@ def _names_read(command: str, cwd: str, depth: int, *, deployed_code: bool, dist
             words = [*words, *piped]        # xargs adds the words it reads to the command
         if words[:1] == ["eval"]:       # `eval "$S"` runs what the line set S to
             lines = list(dict.fromkeys([*lines, " ".join(filled(for_zsh_within(word)) for word in words[1:])]))
+        elif words[:1] == ["trap"]:     # its action, where the line holds every value it spells (`$tmp` unknown: not read)
+            action = map(filled, words[1 + (words[1:2] == ["--"]):][:1])
+            lines = list(dict.fromkeys([*lines, *(code for code in action if not UNKNOWN.search(code))]))
         for code in lines:
             handed_code("bash", code, standing.here)
         for inner in nested:
@@ -4299,6 +4320,10 @@ def _names_read(command: str, cwd: str, depth: int, *, deployed_code: bool, dist
         for names in (written, removed):
             names += [(path, stood) for name, stood in names
                       if (path := held_environment.written_out(name, (command, *outer))) != name]
+    # What a substitution prints into a name is that name: read beside the word as it stands, never in its place.
+    for names in (written, removed):
+        names += [(path, stood) for name, stood in names if (path := as_printed(name)) != name]
+    folder_orders += [(path, stood, reach) for name, stood, reach in folder_orders if (path := as_printed(name)) != name]
 
     def matched(name: str, stood: str) -> list[str]:
         """The names a word stands for, written out from the folder the command stood in (a glob: its matches)."""
@@ -9609,6 +9634,88 @@ def installed_hooks() -> set[Path]:
     return {real(Path.home() / ".git-hooks"), real(Path.home() / ".git-hooks" / "agent-hooks")}
 
 
+#: The options of `rsync` that take away, from the folder copied into, what the source does not hold.
+RSYNC_DELETES = re.compile(r"--del(?:ete(?:-[a-z-]+)?)?")
+#: A value of `clean.requireForce` that lets `git clean` remove without `-f`.
+UNFORCED_CLEAN = re.compile(r"(?i)clean\.requireforce=(?:false|no|off|0)?")
+
+
+def options_and_operands(words: list[str], valued: set[str]) -> tuple[set[str], list[str]]:
+    """(the options among the words, the other words) of a program whose options `valued` take a value: of a bundle,
+    the letters up to one that takes a value, the rest of its word (else the next word) being that value; a long
+    option without its `=value`. `--` ends the options."""
+    options: set[str] = set()
+    operands: list[str] = []
+    skip = ended = False
+    for word in words:
+        if skip:
+            skip = False
+        elif ended or not word.startswith("-") or word == "-":
+            operands.append(word)
+        elif word == "--":
+            ended = True
+        elif word.startswith("--"):
+            name, equals, _ = word.partition("=")
+            options.add(name)
+            skip = not equals and name in valued
+        else:
+            for at, letter in enumerate(word[1:], 2):
+                options.add(f"-{letter}")
+                if f"-{letter}" in valued:
+                    skip = at == len(word)
+                    break
+    return options, operands
+
+
+def asks_for(options: set[str], letter: str, long: str) -> bool:
+    """Whether the options hold `letter`, or `long` in full or cut short."""
+    return letter in options or any(len(name) > 2 and long.startswith(name) for name in options)
+
+
+def emptied_folders(command: str, cwd: str) -> list[Path]:
+    """The folders a command takes files out of without naming them: the one `rsync --delete` copies into on this
+    machine, and what `git clean` sweeps (its paths, else the folder it stands in or `-C` leads to) with `-f`, `-i` or
+    `clean.requireForce` off. A dry run takes none. A word is read with the variables the line surely holds and a
+    spelling of the folder (`$PWD`) written out; one that stays unfilled names no folder above the call's."""
+    found: list[Path] = []
+    if "--del" not in command and "clean" not in command:
+        return found
+    line = split_heredocs(spell_home(in_run_order(command)))[0]
+    for words, _, here in calls_of_runners(command, cwd, programs=frozenset({"rsync", "git"})):
+        tool = os.path.basename(words[0])
+        # the shell fills a spelling of the folder with the one the call stands in
+        args = [with_values_held(destination_words.HERE_SPELLED.sub(
+            lambda spelled: os.path.realpath(here) if any(spelled.groups()) else here, word), line)
+            for word in words[1:]]
+        if tool == "rsync":
+            options, operands = options_and_operands(
+                args, set(registry.words_of("rsync", "walks", "options_with_value"))
+                | set(registry.words_of("rsync", "sends", "long_options_with_value")))
+            dry = asks_for(options, "-n", "--dry-run") and "--no-dry-run" not in options
+            if dry or not any(RSYNC_DELETES.fullmatch(name) for name in options) or len(operands) < 2 \
+                    or re.match(r"[^/]*:", operands[-1]):
+                continue
+            found += [path for each in brace_expanded(operands[-1]) for path in taken_paths(each, here)]
+        elif tool == "git":
+            at, folder, unforced = 0, here, False
+            while at < len(args) and args[at].startswith("-"):
+                value = args[at + 1] if at + 1 < len(args) else ""
+                if args[at] == "-C":
+                    folder = os.path.join(folder, os.path.expanduser(value))
+                unforced = unforced or (args[at] == "-c" and UNFORCED_CLEAN.fullmatch(value) is not None)
+                at += 2 if args[at] in git_valued() else 1
+            if args[at:at + 1] != ["clean"]:
+                continue
+            options, paths = options_and_operands(args[at + 1:], {"-e", "--exclude"})
+            dry = asks_for(options, "-n", "--dry-run") and "--no-dry-run" not in options
+            if dry or not (unforced or asks_for(options, "-f", "--force") or asks_for(options, "-i", "--interactive")):
+                continue
+            for each in paths or ["."]:
+                # a pattern of git reaches every depth under the folder, which no list of matches says
+                found += taken_paths("." if each.startswith(":") or "*" in each else each, folder)
+    return found
+
+
 def guards_reached(command: str, cwd: str) -> str | None:
     """Which of the guard's own places a command writes or removes by where its paths lead, not by how
     they are spelled: MARKS_REWRITE, the switch, or HOOKS_REMOVED; None when it reaches none. The
@@ -9637,6 +9744,9 @@ def guards_reached(command: str, cwd: str) -> str | None:
     gone = [*handed, *(path for path in [*removed, *of_files[1]] if not any(holds(path, home) for home in homes))]
     if any(holds(folder, path) for path in [*written, *of_files[0], *by_words, *gone] for folder in folders) \
             or any(holds(path, folder) for path in gone for folder in folders):
+        return MARKS_REWRITE
+    # Emptied, not named: a folder above the marks loses them too.
+    if any(holds(path, folder) or holds(folder, path) for path in emptied_folders(command, cwd) for folder in folders):
         return MARKS_REWRITE
     for path in written:
         if any(same_file(path, switch) for switch in switches):
@@ -10178,12 +10288,13 @@ CONTAINER_SEND = "a git commit, a git push or a gh call run in a container, in a
 
 
 @functools.lru_cache(maxsize=None)
-def calls_of_runners(command: str, cwd: str, depth: int = 0) -> tuple[tuple[tuple[str, ...], str, str], ...]:
+def calls_of_runners(command: str, cwd: str, depth: int = 0,
+                     programs: frozenset[str] = frozenset()) -> tuple[tuple[tuple[str, ...], str, str], ...]:
     """(the words of the call, the folder it runs in, the folder it is made from) for each call of `make` and of a
     program that runs a command in a container (container_commands.programs), in order, following where the command
     stands (Standing) and the command lines it hands on (a shell's `-c` string, `eval`). A call that `-C` moves runs in
-    the folder it moves to."""
-    wanted = makefile_recipes.programs() | container_commands.programs()
+    the folder it moves to. `programs` asks for the calls of those in their place."""
+    wanted = programs or makefile_recipes.programs() | container_commands.programs()
     if not any(name in command for name in wanted):
         return ()
     written = spell_home(in_run_order(command))
@@ -10202,7 +10313,7 @@ def calls_of_runners(command: str, cwd: str, depth: int = 0) -> tuple[tuple[tupl
                 codes += code_options.first_code(os.path.basename(rest[0]), rest[1:])
         for code in codes if depth < NESTED else []:
             for here in places:
-                found += calls_of_runners(code, here, depth + 1)
+                found += calls_of_runners(code, here, depth + 1, programs)
         if ended_by == "(":
             standing.open()
         elif ended_by == ")":
