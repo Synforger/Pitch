@@ -3390,7 +3390,8 @@ def check(tool: str, args: dict, cwd: str, send_scan: Path,
           marks: frozenset[str] = frozenset(), area_of=lambda path: None, tabs: dict | None = None,
           event: dict | None = None, state: Path | None = None, *, shown: dict | None = None,
           call_reads=frozenset, run_by_code: tuple[tuple[str, str], ...] = (),
-          gated: list[Gated] | None = None, behind: bool = False) -> str | None:
+          gated: list[Gated] | None = None, behind: bool = False,
+          split: Callable[[str], tuple[str, list[tuple[str, str]]]] | None = None) -> str | None:
     """The one-line refusal for this call, or None when every send in it passes.
 
     A file whose text cannot be taken out (too large, or not text) cannot be scanned. It is
@@ -3626,7 +3627,8 @@ def check(tool: str, args: dict, cwd: str, send_scan: Path,
         line = args.get("command", "")
         import send_tickets   # loaded only for a line that may be given the functions
         inherited = os.environ.get("BASH_ENV")
-        if gated_words.catchable(line) and not (inherited and not send_tickets.own_functions(inherited)) \
+        if gated_words.catchable(line, split and split(line)) \
+                and not (inherited and not send_tickets.own_functions(inherited)) \
                 and not any(map(ordered_there, going)) \
                 and not (PRINTS_A_SECRET.search(line) or gated_words.hides_text(line)):
             gated.append(Gated(False, caught=True))

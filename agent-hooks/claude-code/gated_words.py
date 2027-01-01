@@ -139,18 +139,26 @@ HANDS_ENVIRONMENT = re.compile(_HANDS_ENVIRONMENT)
 INTERPRETS = re.compile(_INTERPRETS)
 #: A stretch between quotes: what stands there is a word handed on, no command of the line.
 QUOTED = re.compile(r"'[^']*'|\"(?:\\.|[^\"\\])*\"")
-#: A sign that something goes to another machine: `ssh` or `sftp`, or a word such as `host:path`.
-REACHES_MACHINE = re.compile(r"(?<![\w.-])(?:ssh|sftp)(?![\w.-])|[\w}\]\"']:")
+#: A sign that something goes to another machine: `ssh` or `sftp`, or a word such as `host:path` of an `scp` or `rsync`.
+REACHES_MACHINE = re.compile(r"(?<![\w.-])(?:ssh|sftp)(?![\w.-])|(?<![\w.-])(?:scp|rsync)(?![\w.-])[^;&|\n]*?[\w}\]\"']:")
 
 
-def catchable(line: str) -> bool:
+def catchable(line: str, split: tuple[str, list[tuple[str, str]]] | None = None) -> bool:
     """Whether a line the gate is not put into may still send from code it hands on: it names a program that sends,
     and a shell may run what it hands on, or something goes to a machine and the line hands its environment on, or
     hands code to another interpreter beside a sender typed in the line. Its shell, and every bash under it, then get
     the programs as functions of the gate. Where no bash is started and nothing goes to a machine, the functions
-    would have nothing to see, and they reach no sender an interpreter starts by itself."""
+    would have nothing to see, and they reach no sender an interpreter starts by itself.
+
+    `split` is the line without the bodies of its heredocs and each body with the program it feeds (area-guard's
+    split_heredocs): the signs are then looked for where something may run them, not in a text only written down."""
     if not NAMES_GATED.search(line):
         return False
+    if split is not None:
+        shells = registry.names_with("code", shell_option="-c")
+        # a body a shell reads runs; one another program reads may hand a sender it names on to a shell
+        line = "\n".join([split[0], *(body for program, body in split[1] if program in shells
+                                      or program not in ("cat", "tee") and NAMES_GATED.search(body))])
     if RUNS_SHELL.search(line):
         return True
     handed = HANDS_ENVIRONMENT.search(line) or INTERPRETS.search(line) and NAMES_GATED.search(QUOTED.sub("", line))

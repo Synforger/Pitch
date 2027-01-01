@@ -12484,7 +12484,7 @@ def main() -> int:
     try:
         reason = outgoing_module().check(
             tool, args, cwd, SEND_SCAN, frozenset(marks), private_area, tabs, event, STATE, shown=shown,
-            gated=gated if may_gate else None, behind=event.get("send_gate") == "script",
+            gated=gated if may_gate else None, behind=event.get("send_gate") == "script", split=split_heredocs,
             call_reads=lambda: areas_of_read({"tool_name": tool, "tool_input": args, "cwd": cwd}, areas)
             if areas else set(),
             run_by_code=one_line_a_read(code_lines(args.get("command", ""), cwd))
