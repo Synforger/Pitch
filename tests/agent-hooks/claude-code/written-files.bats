@@ -430,6 +430,78 @@ urllib.request.urlopen('https://chat.example.com/api', data=b'x')"
         'D=$(mktemp -d); cp src.py "$D/run.py" && python3 "$D/run.py"'
 }
 
+# files_for_names: the source and the harmless file the scripts below run.
+files_for_names() {
+    script pkg/src.py "${SEND_CODE}"
+    script pkg/note.py "${HARMLESS_CODE}"
+}
+
+@test "written files: a run name a script leaves unsettled is read as each spelled file that fits it, however it sets the folder" {
+    files_for_names
+    local lab="${TOOL}/pkg" body n=0 runs=()
+    for body in "declare F=${lab}${NL}python3 \"\$F/src.py\"" "go() { local F=${lab}; python3 \"\$F/src.py\"; }${NL}go" \
+            "F=${TOOL}/none${NL}F=${lab}${NL}python3 \"\$F/src.py\"" "F=\"\${1:-${lab}}\"${NL}python3 \"\$F/src.py\"" \
+            'for F in pkg; do python3 "$F/src.py"; done' 'for F in none pkg; do python3 "$F/src.py"; done' \
+            "case x in x) F=${lab};; esac${NL}python3 \"\$F/src.py\""; do
+        script "run$((n += 1)).sh" "${body}"
+        runs+=("bash run${n}.sh")
+    done
+    script good.sh "declare F=${lab}${NL}python3 \"\$F/note.py\""
+    script gone.sh "F=${TOOL}/none${NL}python3 \"\$F/src.py\""
+    judged denied "${runs[@]}"
+    judged passed "bash good.sh" "bash gone.sh"
+}
+
+@test "written files: a guessed file is one its origin does not hold and that does not write the name itself" {
+    script a.sh 'bash "$LAND"'
+    script b.sh 'echo b'
+    script c.sh 'echo c'
+    git -C "${TOOL}" -c core.hooksPath=/dev/null add c.sh
+    git -C "${TOOL}" -c core.hooksPath=/dev/null -c user.email="${ALLOWED_EMAIL}" -c user.name=Fixture \
+        -c commit.gpgsign=false commit -qm scripts
+    git -C "${TOOL}" update-ref refs/remotes/origin/develop HEAD
+    run python3 - "${HOOK%/*}" "${TOOL}" <<'PY'
+import sys
+
+sys.path[:0] = [sys.argv[1], f"{sys.argv[1]}/../../_common"]
+import cdpath
+from calls import spelled_files
+
+cdpath.judging("bash a.sh b.sh c.sh")
+print([path.rsplit("/", 1)[1] for path in spelled_files.fitting("$LAND", "shell", sys.argv[2])])
+PY
+    [ "${output}" = "['b.sh']" ] || { echo "${output}"; return 1; }
+}
+
+# an_agent_script — an agent's repository with no origin, whose tool runs a file by a name that is guessed at, as
+# a script outside its tools does; both committed.
+an_agent_script() {
+    AGENT="${H}/platform/agents/helper"
+    script pkg/src.py "${SEND_CODE}"
+    mkdir -p "${AGENT}/.tooling" "${AGENT}/notes"
+    printf 'declare F=%s\npython3 "$F/src.py"\n' "${TOOL}/pkg" | tee "${AGENT}/.tooling/go.sh" "${AGENT}/notes/go.sh" > /dev/null
+    git init -q "${AGENT}"
+    git -C "${AGENT}" -c core.hooksPath=/dev/null add .tooling notes
+    git -C "${AGENT}" -c core.hooksPath=/dev/null -c user.email="${ALLOWED_EMAIL}" -c user.name=Fixture \
+        -c commit.gpgsign=false commit -qm scripts
+}
+
+@test "written files: a script of an agent's tools as committed is not guessed from" {
+    an_agent_script
+    judged passed "bash ${AGENT}/.tooling/go.sh"
+}
+
+@test "written files: ... the same script changed and not committed is guessed from" {
+    an_agent_script
+    printf ': changed\n' >> "${AGENT}/.tooling/go.sh"
+    judged denied "bash ${AGENT}/.tooling/go.sh"
+}
+
+@test "written files: ... and a committed script of an agent's folder outside its tools is guessed from" {
+    an_agent_script
+    judged denied "bash ${AGENT}/notes/go.sh"
+}
+
 # --- code a shell is fed on standard input ---------------------------------------------------------
 
 @test "written files: a heredoc, a here-string or a text piped into a shell is read as the shell's code" {
