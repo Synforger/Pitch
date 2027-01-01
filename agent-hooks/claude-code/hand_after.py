@@ -154,6 +154,9 @@ UNCHECKED_HEAD = ("could not be checked, so these are not known to be clean, and
 UNCHECKED_AGAIN_HEAD = ("could not be checked again, so these are not known to be clean, and are not looked at again "
                         "until they change:")
 SKIPPED_FOLDERS = frozenset({".git", "__pycache__"})
+#: Where Linux shows what the kernel holds as if it were files. No call writes a file there, the times of many are always
+#: new, and some have no end to read to (the `pagemap` of a process).
+KERNEL_VIEWS = ("/proc", "/sys")
 #: Set by a worker while it takes the sheets of one session one after another: the folders its looks listed, the
 #: states they asked git for and what their checks found in files (shared_checks.py), which the looks after them
 #: take. A look takes what was listed, asked or checked after its own call ended. None: every look does its own.
@@ -403,11 +406,18 @@ def _homes(home: str) -> frozenset[Path]:
     return frozenset({Path(home), resolved(home)})
 
 
+def _in_kernel_view(path: str) -> bool:
+    """Whether the path is one of KERNEL_VIEWS or lies below one."""
+    return any(path == view or path.startswith(f"{view}/") for view in KERNEL_VIEWS)
+
+
 def _no_call_wrote(path: Path, stat: os.stat_result) -> bool:
-    """Whether no call of the session can have put the file there: it is a record or the key Claude Code keeps of a
-    session, its history of what was typed or the signature of the limits it was handed, or it is another user's, and
-    this one may write neither it nor the folder it is in. A call has no `sudo`; in a folder it may write, it can have put such a file all the same (one a
-    container wrote through a mount, one moved there)."""
+    """Whether no call of the session can have put the file there: the kernel shows it, or it is a record or the key
+    Claude Code keeps of a session, its history of what was typed or the signature of the limits it was handed, or it is
+    another user's, and this one may write neither it nor the folder it is in. A call has no `sudo`; in a folder it may
+    write, it can have put such a file all the same (one a container wrote through a mount, one moved there)."""
+    if _in_kernel_view(str(path)):
+        return True
     # asked of every file a walk meets, and most lie in no config folder, where what Claude Code keeps is
     if f"/{conversation_records.CONFIG_OPENING}" in str(path).lower():
         homes = _homes(str(Path.home()))
@@ -476,6 +486,8 @@ def _files_below(folder: Path, *, deep: bool, deadline: float,
                 heapq.heappush(waiting, (NAMED, -math.inf, str(path), came or root_moved))
     while waiting:
         rank, _, where, moved_at = heapq.heappop(waiting)
+        if _in_kernel_view(where):
+            continue
         try:
             listing = iter(_listing(where, after))
             for entry in listing:
