@@ -6600,6 +6600,28 @@ def holds_kept_place(folder: str, cache: list[list[Path]]) -> bool:
         or any(lies_in(place, roots) for place in linked_from(where))
 
 
+def removal_may_lose(folder: str) -> bool:
+    """Whether a removal the reader of Python would read at `folder` alone, not at every folder its names stand for,
+    may lose a place the guard keeps: one of kept_roots, the table of the tabs' conversations or the installed hooks
+    is `folder` or lies below it, or is where a link in it leads (holds_kept_place). A folder not told from the root
+    stands wherever the command runs, and may; so may any while areas.txt cannot be read."""
+    if not os.path.isabs(os.path.expanduser(folder)):
+        return True
+    try:
+        places = kept_roots()
+    except AreasBroken:
+        return True
+    table, root = guard_places.tab_bindings(), guard_places.platform_root()
+    places += [*installed_hooks(), *([real(table)] if table else [])]
+    if root:    # the machine's own tables stand there, whatever place a variable names for this call
+        places.append(real(root / guard_places.CORPUS))
+    where = real(folder)
+    return any(lies_in(place, [where]) for place in places) or holds_kept_place(folder, [places])
+
+
+code_writes.python.folder_holds_kept_place = removal_may_lose
+
+
 def linked_from(folder: Path) -> list[Path]:
     """Where each link directly in `folder` leads, as it is spelled once its links are followed; none for a
     folder that is not there (a link cannot be in it) or cannot be read."""
@@ -8617,6 +8639,11 @@ MARKS_REWRITE = "removes or rewrites the entry guard's marks"
 HOOKS_REMOVED = "removes the guards' installed hooks"
 
 
+def installed_hooks() -> set[Path]:
+    """The folders of the guards' installed hooks, which only the operator removes."""
+    return {real(Path.home() / ".git-hooks"), real(Path.home() / ".git-hooks" / "agent-hooks")}
+
+
 def guards_reached(command: str, cwd: str) -> str | None:
     """Which of the guard's own places a command writes or removes by where its paths lead, not by how
     they are spelled: MARKS_REWRITE, the switch, or HOOKS_REMOVED; None when it reaches none. The
@@ -8631,7 +8658,7 @@ def guards_reached(command: str, cwd: str) -> str | None:
     folders = {*(Path(os.path.abspath(p)) for p in (STATE, guard_places.word_tables_folder())),
                real(STATE), WORD_TABLES}
     switches = {Path(os.path.abspath(OFF)), real(OFF)}
-    hooks = {real(Path.home() / ".git-hooks"), real(Path.home() / ".git-hooks" / "agent-hooks")}
+    hooks = installed_hooks()
     of_files = named_with_folders(command, cwd, deployed_code=False)
     for path in [*written, *removed, *of_files[0], *of_files[1]]:
         if any(holds(folder, path) for folder in folders):

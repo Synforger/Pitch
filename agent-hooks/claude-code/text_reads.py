@@ -218,15 +218,13 @@ def _prune() -> None:
 
 @functools.cache
 def version() -> str:
-    """The hash of what the kept readings were made on: the files of the guard they run on, the Python, the home, the
-    folder of temporary files and the folder of the marks."""
+    """The hash of what the kept readings were made on: the files of the guard they run on, the Python, the home and
+    the folder of temporary files."""
     import hashlib
-
-    import guard_places
 
     digest = hashlib.sha256()
     temporary = "\0".join(os.environ.get(name, "") for name in TEMPORARY_VARIABLES)
-    digest.update(f"{sys.version}\0{Path.home()}\0{temporary}\0{guard_places.marks_folder()}\0".encode())
+    digest.update(f"{sys.version}\0{Path.home()}\0{temporary}\0".encode())
     for folder in _guard_folders():
         for path in _versioned_files(folder):
             digest.update(str(path.relative_to(folder)).encode() + b"\0")

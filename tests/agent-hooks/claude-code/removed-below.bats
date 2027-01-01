@@ -2,6 +2,7 @@
 # agent-hooks/claude-code/area-guard.py with code_writes/python.py and path_values.py — code that removes
 # below a folder it holds (`for old in (root / "state" / "x").glob(...)`) is judged there, not at `root`, which its
 # names only go through. The platform's folder holds the guard's settings and marks here, as on a machine.
+# A removal under a folder that holds a place the guard keeps is read as written.
 
 load ../../_internal/helpers
 load _internal/verdicts
@@ -184,4 +185,80 @@ shutil.rmtree(x)" \
     shutil.rmtree(p)
 wipe(${BELOW})
 list(map(wipe, [Path(root)]))"
+}
+
+# kept — the platform with every place the guard keeps in it: the guard's clone its hooks link to, the table of the
+# tabs' conversations, the corpus tables, the audit logs, the word tables and a tier's boundary
+kept() {
+    mkdir -p "${ROOT}/tools/guard-dispatcher/scripts" "${ROOT}/state/claude-pwa-client/data" "${ROOT}/cache/guard/corpus" \
+        "${ROOT}/state/guard/audit" "${ROOT}/state/guard/word-tables" "${ROOT}/agents/a/tiers/co" "${H}/.git-hooks" \
+        "${H}/field/co"
+    printf 'x\n' > "${ROOT}/tools/guard-dispatcher/scripts/guard-update.sh"
+    ln -s "${ROOT}/tools/guard-dispatcher/scripts" "${H}/.git-hooks/scripts"
+    printf 'co ~/field/co\n' > "${ROOT}/agents/a/tiers/co/boundary.txt"
+    export AGENT_PLATFORM_ROOT="${ROOT}"
+}
+
+# filed <refused|passed> <python>... — each written to a file the session then starts, all judged at once
+filed() {
+    local want="$1" code answer n=0 waited=()
+    shift
+    for code in "$@"; do
+        n=$((n + 1))
+        printf '%s\n' "${HEAD}${code}" > "${OUT}/f${n}.py"
+        jq -n --arg x "python3 f${n}.py" --arg c "${OUT}" --arg s "f${n}" \
+            '{session_id: $s, tool_name: "Bash", tool_input: {command: $x}, cwd: $c, hook_event_name: "PreToolUse"}' \
+            > "${OUT}/f${n}.event"
+        hook_entry "${HOOK}" < "${OUT}/f${n}.event" > "${OUT}/f${n}.answer" &
+        waited+=($!)
+    done
+    for n in "${waited[@]}"; do wait "${n}" || return 1; done
+    n=0
+    for code in "$@"; do
+        n=$((n + 1))
+        answer=passed
+        grep -q '"permissionDecision": "deny"' "${OUT}/f${n}.answer" && answer=refused
+        [ "${answer}" = "${want}" ] || { echo "not ${want}: ${code}"; cat "${OUT}/f${n}.answer"; return 1; }
+    done
+}
+
+# ways <place> — code that removes what the folder at the place holds: by its listing, by `*`, the old ones of it
+ways() {
+    local at="(Path(root) / \"$1\")"
+    printf 'for p in %s.iterdir():\n    shutil.rmtree(p)\0' "${at}"
+    printf 'for p in %s.glob("*"):\n    shutil.rmtree(p)\0' "${at}"
+    printf 'for p in sorted(%s.glob("*"))[3:]:\n    shutil.rmtree(p)\0' "${at}"
+}
+
+PLACES='tools state/claude-pwa-client cache cache/guard state state/guard agents config'
+
+@test "removed below: a file that removes under a folder holding a place the guard keeps is refused, the root from the environment" {
+    kept
+    local place code forms=()
+    for place in ${PLACES}; do
+        forms+=("shutil.rmtree(Path(root) / \"${place}\")")
+        while IFS= read -r -d '' code; do forms+=("${code}"); done < <(ways "${place}")
+    done
+    filed refused "${forms[@]}"
+    filed passed "$(ways state/runs/logs | tr '\0' '\n')"
+}
+
+@test "removed below: ... and with the root spelled from the home folder, which one path settles" {
+    kept
+    local place code forms=() home='root = str(Path.home() / "agent-platform")'$'\n'
+    for place in ${PLACES}; do
+        while IFS= read -r -d '' code; do forms+=("${home}${code}"); done < <(ways "${place}")
+    done
+    filed refused "${forms[@]}"
+    filed passed "${home}$(ways state/runs/logs | tr '\0' '\n')"
+}
+
+@test "removed below: a listing that may give the folder itself is read as written where what holds it is removed" {
+    kept
+    local at='(Path(root) / "config" / "x")' pattern forms=()
+    for pattern in 'glob("**")' 'glob("**/")' 'glob(pattern="**")' 'rglob("")' 'rglob("**")' 'glob("a/**")'; do
+        forms+=("for f in ${at}.${pattern}:"$'\n''    shutil.rmtree(f.parent)')
+    done
+    filed refused "${forms[@]}"
+    filed passed "for f in (Path(root) / \"state\" / \"x\" / \"y\").glob(\"*\"):"$'\n''    shutil.rmtree(f.parent)'
 }

@@ -411,6 +411,9 @@ def _may_stand_in() -> bool:
 #: Whether every standard module a Python call of the line imports is the standard one, no file of the folders it
 #: looks in standing under its name. area-guard.py sets it once, as it is loaded.
 standard_imports_hold = _may_stand_in
+#: Whether a removal read at one folder may lose a place the guard keeps. area-guard.py sets it once, as it is loaded;
+#: until then every folder may, and a removal is read with all its names.
+folder_holds_kept_place: Callable[[str], bool] = lambda folder: True
 #: Decorators that hand a function on to be called as it is, and write nothing of their own.
 WRAPPING_DECORATORS = frozenset({"functools.cache", "functools.lru_cache", "functools.cached_property"})
 #: Attributes of the values known calls give (a path, a match, a date, a stat, an open file, a number,
@@ -493,12 +496,32 @@ def written_code(code: str, *, known_writes_only: bool = False, operands: bool =
     return reader.written(known_writes_only=known_writes_only, operands=operands)
 
 
-@functools.lru_cache(maxsize=None)
-@text_reads.kept("taken_away_code")
 def taken_away_code(code: str) -> str:
     """The source of every part of `code` that names a path a call moves away or removes (`os.rename(src, dst)`:
-    `src`; `shutil.rmtree(folder)`: `folder`; `Path(p).rename(dst)`: `Path(p)`), one part a line, with the strings
-    its names were given (as `written_code` gives them). Nothing for code that does not parse: it runs nothing."""
+    `src`; `shutil.rmtree(folder)`: `folder`; `Path(p).rename(dst)`: `Path(p)`), one part a line. Where what is removed
+    stays in folders the code holds, those folders are given and not the names on the way to them; where one of them
+    holds a place the guard keeps (folder_holds_kept_place), every name on the way is given instead, with the strings
+    it was given (as `written_code` gives them). Nothing for code that does not parse: it runs nothing."""
+    narrowed, folders = _taken_away_in_folders(code)
+    return _taken_away_by_names(code) if any(map(folder_holds_kept_place, folders)) else narrowed
+
+
+@functools.lru_cache(maxsize=None)
+@text_reads.kept("taken_away_in_folders", decode=lambda kept: (kept[0], tuple(kept[1])))
+def _taken_away_in_folders(code: str) -> tuple[str, tuple[str, ...]]:
+    """taken_away_code read in the folders what is removed stays in, and those folders."""
+    try:
+        reader = _writes_reader(code)
+    except (SyntaxError, ValueError, RecursionError):
+        return "", ()
+    folders: set[str] = set()
+    return reader.taken_away_targets(folders), tuple(sorted(folders))
+
+
+@functools.lru_cache(maxsize=None)
+@text_reads.kept("taken_away_by_names")
+def _taken_away_by_names(code: str) -> str:
+    """taken_away_code read with every name on the way."""
     try:
         reader = _writes_reader(code)
     except (SyntaxError, ValueError, RecursionError):
@@ -707,12 +730,13 @@ class _Reader:
             self._sources(target, seen, parts, joined=True)
         return "\n".join(parts)
 
-    def taken_away_targets(self) -> str:
-        """The source of what the calls move away or remove, and of the values their names were given."""
+    def taken_away_targets(self, folders: set[str] | None = None) -> str:
+        """The source of what the calls move away or remove, and of the values their names were given. With `folders`,
+        what stays in folders the code holds is given as those folders, which are put into `folders` too."""
         seen: set[int] = set()
         parts: list[str] = []
         for target in (t for node in self._calls for t in self._taken_away(node)):
-            self._sources(target, seen, parts, joined=True, target=True)
+            self._sources(target, seen, parts, joined=True, folders=folders)
         return "\n".join(parts)
 
     def linked_targets(self) -> str:
@@ -2435,7 +2459,12 @@ class _Reader:
                 return [(receiver, None, False), *((arg, None, None) for arg in part.args)]
             if method in _LISTING_METHODS:
                 # A pattern that climbs has a `..` in the code, where no target is read this way at all.
-                return [(receiver, None, False)] if all(isinstance(arg, ast.Constant) for arg in part.args) else None
+                patterns = [*part.args, *(k.value for k in part.keywords if k.arg == "pattern")]
+                if not all(isinstance(each, ast.Constant) and isinstance(each.value, str) for each in patterns):
+                    return None
+                if beside and method != "iterdir" and any(_may_give_itself(each.value) for each in patterns):
+                    return None     # the folder holding what is the folder itself stands above it
+                return [(receiver, None, False)]
             if method in _SIBLING_METHODS:
                 return None if beside else [(receiver, None, True)]
             return [(receiver, None, beside)] if method in _SAME_PATH and not part.args else None
@@ -2453,18 +2482,16 @@ class _Reader:
         return None
 
     def _sources(self, node: ast.AST, seen: set[int], parts: list[str], name: str | None = None, *,
-                 joined: bool = False, target: bool = False) -> None:
+                 joined: bool = False, folders: set[str] | None = None) -> None:
         """Add the source of `node`, and of every value its names were given, to `parts`. A value is
         given as `name = value`, so a reader of the parts still sees which name stands for it (`h =
         Path.home()` and `h / "a"`). A function the code defines, handed on without being called, adds
         its whole definition: what it is handed to may read its annotations and defaults or run its body
         (`typing.get_type_hints(f)`). With `joined`, for the targets of calls, a path put together that the code settles
         (_joined) is given as that one path, and what it was put together from is not followed; and a string that is
-        only tested for (_tested_for) is left out of the source. With `target`, `node` is itself what is removed or
+        only tested for (_tested_for) is left out of the source. With `folders`, `node` is itself what is removed or
         moved away: where it stays in folders the code holds, those folders are given and the names on the way are not,
-        so removing what is under `root / "state"` is not removing `root`. Where one of those folders holds the guard's
-        marks (_holds_marks), `node` is also read as written: the marks are held by where they are, and a folder
-        above them says nothing of them.
+        so removing what is under `root / "state" / "x"` is not removing `root`, and `folders` gets them.
 
         The parts are read with a stack of its own, so that how long a chain of names runs does not
         reach the depth of the program's; each node, each value of a name (however often the name is
@@ -2475,7 +2502,6 @@ class _Reader:
         # (None: the node is read as written)
         stack: list[Iterator[tuple[ast.AST, str | None, bool | None]]] = []
         read_as_target: set[tuple[int, bool]] = set()
-        over_marks = False
         unread: dict[int, Iterator[tuple[ast.AST, str | None]]] = {}   # values not yet read, shared by the places
         lines: list[str] = []                                          # the code's lines, split on the first use
 
@@ -2500,7 +2526,6 @@ class _Reader:
         def enter(part: ast.AST, label: str | None, beside: bool | None,
                   ) -> Iterator[tuple[ast.AST, str | None, bool | None]] | None:
             """The parts that follow `part`, or None when `part` was read or is a path the code settles."""
-            nonlocal over_marks
             if id(part) in seen or (id(part), beside) in read_as_target:
                 return None
             path = self._joined(part) if joined else None
@@ -2508,18 +2533,16 @@ class _Reader:
                 read_as_target.add((id(part), beside))
                 if path is not None:
                     found = frozenset({path})
-                elif (folders := self._folders()).goes_up:
+                elif (composed := self._folders()).goes_up:
                     return enter(part, label, None)
                 else:
-                    found = folders.of(part)
+                    found = composed.of(part)
                 if found is not None:
                     stays = sorted({posixpath.dirname(folder) or folder if beside else folder for folder in found})
-                    if (path is None or beside) and any(map(_holds_marks, stays)):
-                        over_marks = True
-                    else:
-                        for folder in stays:
-                            add(_path_source(folder), label)
-                        return iter(())
+                    folders.update(stays)
+                    for folder in stays:
+                        add(_path_source(folder), label)
+                    return iter(())
                 if (onward := self._stays_in(part, beside)) is not None:
                     add(source_of(part), label)
                     return iter(onward)
@@ -2548,7 +2571,7 @@ class _Reader:
                     yield from unread[id(function.body)]
                     seen.add(id(function.body))
 
-        if (follows := enter(node, name, False if target else None)) is not None:
+        if (follows := enter(node, name, None if folders is None else False)) is not None:
             stack.append(follows)
         while stack:
             for part, label, beside in stack[-1]:
@@ -2557,8 +2580,6 @@ class _Reader:
                     break
             else:
                 stack.pop()
-        if over_marks:
-            self._sources(node, seen, parts, name, joined=joined)
 
 
 #: The keywords of `ArgumentParser(...)` that change nothing in how the words are taken.
@@ -3295,16 +3316,10 @@ def _path_source(path: str) -> str:
     return f"Path.home() / {path[2:]!r}" if path.startswith("~/") else repr(path)
 
 
-def _holds_marks(folder: str) -> bool:
-    """Whether the folder of the guard's marks, or of the word tables beside it, is `folder` or somewhere in it."""
-    import guard_places
-
-    above = os.path.expanduser(folder)
-    if not os.path.isabs(above):
-        return False
-    above = os.path.realpath(above).rstrip(os.sep).casefold() + os.sep
-    return any((os.path.realpath(kept).casefold() + os.sep).startswith(above)
-               for kept in (guard_places.marks_folder(), guard_places.word_tables_folder()))
+def _may_give_itself(pattern: str) -> bool:
+    """Whether a pattern of `glob` or `rglob` may give the folder it is asked of (`**`, `**/`, an empty one)."""
+    parts = [part for part in pattern.split("/") if part not in ("", ".")]
+    return not parts or parts[-1] == "**"
 
 
 def _lines_of(code: str) -> list[str]:
