@@ -2617,6 +2617,12 @@ with or without areas, no session does either of two things (`agent-hooks/claude
   "${T}/../settings.json"` with `T` set to something the line cannot read (`T=$(mktemp -d "$HOME/.claude/x.XXXXXX")`):
   the `..` goes when the path is made even, and the folder it comes to is not told, so it may be a `.claude` folder.
   Any other name passes.
+- **A throwaway home is followed.** Where a command or a script it runs sets `HOME` to a folder
+  `mktemp -d` makes (or to a path under a variable that holds one), `$HOME` after each such setting is
+  that folder. `~` is still read as the real home, as bash 5.3 opens it at the home the shell started
+  with. Every setting has to be a statement of its own the shell always reaches: one before a command,
+  after `&&`, in a condition, a loop, a pipeline or a job leaves the real home read for the whole
+  command, as does anything else that writes the word `HOME`.
 - **A temporary place passes.** A settings file whose real path (links followed) lies under `/tmp`,
   `/private/var/folders` or the folder `TMPDIR` names is no write of one, unless it also lies under the
   home folder or the folder the session works in: a Claude Code session never reads settings there (an
@@ -3150,8 +3156,9 @@ session read (`scanners/destinations/send-scan.py`, which any other entry point 
   `websocat` / `wscat` (standard input and the message given to send),
   `aws s3` / `gcloud storage` / `gsutil` / `rclone` (local sources copied to
   `s3:<bucket>`, `gs:<bucket>` or `rclone:<remote>`, wherever the options stand and
-  with a place the line keeps in a variable written out), and `aws s3api` (the file
-  given as the body of an object). Where the line does not tell the place
+  with a place the line keeps in a variable written out; the value of an option the
+  program table lists is not taken for a file), and `aws s3api` (the file given as
+  the body of an object). Where the line does not tell the place
   (`"$DEST"`), what can be read is judged as sent to `s3:?`, `gs:?` or `rclone:?`.
   `socat` and `sftp` to
   another host are refused, since what they send is only known as they run.
@@ -3732,6 +3739,11 @@ A change that lies in no call of this session (another hand between two calls, a
 with `changed outside this session's calls, so who changed it cannot be told`, and the file is not the session's
 to remove. A call whose look never came (refused at the permission prompt, broken off) is no call of the session
 here: only one that began after the call being looked at is taken to be still running.
+Where all that leads to such a file is a temporary folder of the machine let write whole (`/tmp`, `/private/var/folders`,
+`$TMPDIR`: code that makes a file there under a name of its own names no narrower place), it is not told: every session
+and every program writes there. One changed there in a call of the session is told, and so is one below a narrower place
+of a call that may still be running, or in a folder the command names. What a command left running puts elsewhere in such
+a folder is not told; where it goes from there (a commit, a push, a send) it is looked at as ever.
 
 The session is told once of each content of a file, in one notice, a line a file: a tag for each kind at
 its head (`[place]`, `[names]`, `[copies]`, `[secret]`), the path and the lines, never the word, the text,
@@ -3748,7 +3760,8 @@ is looked at as any other, since a call can have put it there (a container throu
 Nor is the record Claude Code keeps of a session or its subagents (`~/.claude*/projects/<folder>/<session id>.jsonl`):
 the entry guard lets no call write one, and it grows with every step, so each look would read it whole again. What lies
 beside the records is looked at. The history of what was typed (`~/.claude*/history.jsonl`) is left out for the same
-reasons.
+reasons. So is the key Claude Code keeps for each session that runs (`~/.claude*/sessions/<process>.<64 hex digits>.key`):
+Claude Code makes one as any session starts, and the session it is of needs it.
 A folder too large to be walked in the time (2 s for the places the guard named, 1 s for the broad ones) is walked from
 where a file of the call most likely lies: first the folders below it that the command names by their whole path, then,
 of all the folders still to be read, the one something was put in or taken from last. Where the walk was cut off, it
