@@ -784,6 +784,32 @@ module_code() {
     done
 }
 
+# A destination spelled by dots alone holds no name, and is the folder itself; a bare name not there yet is one too.
+@test "area-guard: a copy or a move into a folder spelled by dots alone, or by a bare name, writes that folder" {
+    local line made="${GUARD_CONFIG_DIR}/made"
+    mkdir -p "${made}"
+    for line in 'shutil.copytree(W, ".", dirs_exist_ok=True)' 'shutil.copytree(src=W, dst="./")' \
+        'shutil.copytree(W, "..", dirs_exist_ok=True)' 'shutil.copy(W, ".")' 'shutil.copy2(W, "..")' \
+        'D = "."; shutil.copy(W, D)' 'shutil.copy(W, os.curdir)' 'shutil.copy(W, os.path.pardir)' \
+        'shutil.copy(W, os.getcwd())' 'shutil.move(W, ".")' 'os.rename(W, "..")' 'os.replace(W, ".")' \
+        'Path(W).rename(".")' 'Path(W).replace("..")' \
+        'shutil.copytree(W, "sub")' 'shutil.copy(W, "sub")' 'os.rename(W, "sub")' 'Path(W).rename("sub")'; do
+        bash_in "${made}" "python3 -c 'import os, shutil; from pathlib import Path; W = \"${PERSONAL}/w\"; ${line}'"
+        denied "settings" || { echo "passed: ${line} :: ${output}"; return 1; }
+    done
+}
+
+@test "area-guard: a folder spelled by dots that a copy only reads from, or a string's replace, writes nothing there" {
+    local line made="${GUARD_CONFIG_DIR}/made"
+    mkdir -p "${made}"
+    for line in 'shutil.copytree(".", W)' 'print("a".replace(".", ".."))' \
+        'x = "a-b".replace("-", "."); print(x)' 'os.makedirs(W, exist_ok=True)' \
+        'shutil.copytree("sub", W)' 'print("a".replace("a", "sub"))'; do
+        bash_in "${made}" "python3 -c 'import os, shutil; W = \"${PERSONAL}/w\"; ${line}'"
+        passed || { echo "held: ${line} :: ${output}"; return 1; }
+    done
+}
+
 @test "area-guard: a copy into the package's folder split from a text or handed on by *args is held when python runs the package next" {
     local body c
     for body in 'subprocess.run("cp -R build/. scripts".split())' \
@@ -1560,7 +1586,8 @@ each_judged() {
     printf 'echo 1\n' > "${CASE}/ok.sh"
     each_judged denied \
         "eval \"\$(cat fix.sh)\"" "bash -c \"\$(cat fix.sh)\"" "sh -c \"\$(< fix.sh)\"" "eval \"\`cat fix.sh\`\"" \
-        "bash -lc \"\$(cat -- ok.sh fix.sh)\"" "S='echo x > ${out}'; eval \"\$S\""
+        "bash -lc \"\$(cat -- ok.sh fix.sh)\"" "S='echo x > ${out}'; eval \"\$S\"" \
+        "echo 'echo x > ${out}' > made.sh; bash < <(head made.sh)" "bash < <(sed s/a/a/ fix.sh)"
     each_judged passed "eval \"\$(cat ok.sh)\"" "echo \"\$(cat fix.sh)\"" "eval \"\$(ssh-agent -s)\"" \
         "bash -n <(sed s/a/a/ fix.sh)" "bash -n < <(cat fix.sh)"
 }

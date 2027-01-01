@@ -37,7 +37,7 @@ from pathlib import Path
 from typing import BinaryIO
 
 import guard_places
-from shared_checks import SharedChecks
+from shared_checks import SharedChecks, settled
 
 HERE = Path(__file__).resolve().parent
 SCANNERS = HERE.parents[1] / "scanners"
@@ -58,11 +58,6 @@ SWEPT = "swept"
 STORE_SUFFIX = ".jsonl"
 # The variables that change what a check's programs do: a result made under them is not one for a run without.
 SCAN_VARIABLES = ("LANG", "LC_ALL", "LC_CTYPE", "PERL5LIB", "PERL5OPT", "PERLLIB", "PERL_UNICODE", "BASH_ENV")
-# A file written again within one tick of the file system's clock keeps its stamps, so one changed this lately is
-# not kept: ten times the longest tick of Linux (10 ms).
-SETTLED_S = 0.1
-# A stamp of a whole second is taken for that of a file system that keeps no finer ones, 2 s at the coarsest (FAT).
-COARSE_SETTLED_S = 2.0
 # The header of a private key, as the one rule of gitleaks with no bound on its lines starts.
 PRIVATE_KEY = re.compile(rb"(?i)-----BEGIN[ A-Z0-9_-]{0,100}PRIVATE KEY")
 # Longer than the longest such header: a header cut by the end of one read is whole in the next.
@@ -177,7 +172,7 @@ class LookedFiles:
             return None
         key, stamps = read
         changed_ns = stamps[-2]
-        if time.time() - changed_ns / 1e9 >= (COARSE_SETTLED_S if changed_ns % 1_000_000_000 == 0 else SETTLED_S):
+        if settled(changed_ns, time.time()):
             self._asked[path] = read
         kept = self.kept(key)
         if kept is not None and self._shared is not None:
