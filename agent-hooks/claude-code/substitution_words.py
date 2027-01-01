@@ -309,6 +309,15 @@ def cuts_a_string(line: str) -> bool:
         return False
 
 
+def cuts_a_string_past(cut_before: bool, rest: str) -> bool:
+    """cuts_a_string of a line whose head left nothing open, `cut_before` where that head is cut, and ends with
+    `rest`: quotes and brackets that cannot be followed make it False for the whole line."""
+    try:
+        return _inner_quotes_escaped(rest) != rest or cut_before
+    except ValueError:
+        return False
+
+
 def _cuts(span: str) -> bool:
     """Whether shlex, taking each bare `"` of a substitution in a `"…"` for the end or the start of that string,
     gives other words than the string with the substitution in it. It does not where the quotes pair up, nothing

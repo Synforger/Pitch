@@ -210,7 +210,7 @@ import work_reads  # noqa: E402
 from shell_commands import _tokens as shell_tokens, begins_word, env_split, find_runs, for_shell, option_runs, program_of, runner_option, with_inner_first, xargs_replace, WRITES as SHELL_WRITES  # noqa: E402
 import shell_lines  # noqa: E402
 from shell_lines import CONTINUES, with_line_breaks  # noqa: E402
-from substitution_words import cuts_a_string, substituted_commands, with_read_files_held, with_substitutions_held  # noqa: E402
+from substitution_words import cuts_a_string, substituted_commands, with_read_files_held, with_substitutions_held, cuts_a_string_past  # noqa: E402
 from calls import fed_code  # noqa: E402
 from calls.fed_code import ECHOES, SHELLS  # noqa: E402
 from calls import lone_line  # noqa: E402
@@ -403,11 +403,12 @@ def marked_command(line: str) -> list[str] | None:
 
 
 @functools.lru_cache(maxsize=None)
-def _marked_words(line: str) -> tuple[str, ...] | None:
+def _marked_words(line: str, as_the_shell: bool | None = None) -> tuple[str, ...] | None:
     """marked_command, read once for each line. What piped_code adds to the commands of _split_steps changes no
-    words but those of a command fed by a `<( … )`, so it is read only where the marked command is one."""
+    words but those of a command fed by a `<( … )`, so it is read only where the marked command is one.
+    `as_the_shell`: see _steps_as_split."""
     try:
-        for step in (found := _steps_as_split(line)):
+        for step in (found := _steps_as_split(line, as_the_shell=as_the_shell)):
             if OPENING_MARK in step[0]:
                 if ("<", "<(") in step[1]:
                     found = _split_steps(line)
@@ -447,7 +448,7 @@ def fed_program(words: list[str], ahead: str) -> str:
         return words[at]
     if program := program_of(words)[0]:
         return program[0]
-    segment = re.split(r"[;&|(\n]", ahead)[-1].split()
+    segment = ahead[max(ahead.rfind(mark) for mark in ";&|(\n") + 1:].split()
     return next((word for word in segment if "=" not in word and word not in registry.runners()), "")
 
 
@@ -610,15 +611,93 @@ def run_code(command: str, found: Heredoc) -> str:
     return CRON_TIME.sub("", body) if found.runs_as == "crontab" else heredoc_runs.code_of(found.runs_as, body)
 
 
-def heredoc_places(command: str) -> Iterator[tuple[re.Match, int, int, int, str, int]]:
+#: From this length on, what stands before a clean place of a command is not read again for each heredoc.
+HEAD_CUT_FROM = 2000
+#: Of the line starts that may be clean, how many of the last are tried at a heredoc.
+HEAD_TRIES = 3
+#: Two heredocs on one line: where the second body lies is not told, so no head of such a command is left out.
+TWO_HEREDOCS = re.compile(r"<<(?!<)[^\n]*(?<!<)<<(?!<)")
+#: A word written behind a head to see that it starts a command of its own there.
+HEAD_PROBE = "__GUARD_NEXT__"
+
+
+class ReadHead:
+    """How much of a text that only grows leaves no reading open. What stands before `cut` changes nothing in how the
+    rest is read, so a reader of the command at the end is handed the rest alone. `ansi` and `cuts` keep what of
+    that head decides which reader reads the whole first (_steps_as_split)."""
+
+    def __init__(self) -> None:
+        self.cut = 0
+        self.ansi = self.cuts = False
+        self._scanned = self._braces = self._failed = 0
+        self._even: list[int] = []      # the line starts past `cut` that stand in no `{` and go on from no line
+
+    def advance(self, text: str) -> None:
+        """Move `cut` as far into `text`, which the text of the last call begins, as is surely clean."""
+        while (end := text.find("\n", self._scanned)) >= 0:
+            line = text[self._scanned:end]
+            self._braces += line.count("{") - line.count("}")
+            self._scanned = end + 1
+            if not self._braces and not line.endswith("\\"):
+                self._even.append(end + 1)
+        # a head the readers keep failing on is left whole, so that they read it no more than a few times
+        for place in reversed(self._even[-HEAD_TRIES:] if self._failed < HEAD_TRIES else []):
+            head = text[self.cut:place]
+            if open_context(head) != "":
+                continue
+            if leaves_nothing_open(head):
+                self.cut = place
+                self.ansi = self.ansi or ANSI_C_OPENING in head
+                self.cuts = self.cuts or cuts_a_string(head)
+                self._even = [each for each in self._even if each > place]
+                return
+            self._failed += 1
+
+
+def leaves_nothing_open(head: str) -> bool:
+    """Whether `head`, which ends at a line break with no quote, substitution or comment open (open_context), is read
+    whole by both readers and leaves nothing for what follows: a word behind it is a command of that word alone (no
+    operator of the head takes it, or the line break ahead of it), with no `case` and no list of an array open."""
+    for reader in (line_tokens, reread_tokens):
+        labels = CaseLabels()
+        try:
+            steps = list(steps_of(reader(head + HEAD_PROBE), labels))
+        except ValueError:
+            return False
+        if steps[-1] != ([HEAD_PROBE], [], None, "") or labels.open or list_left_open(steps):
+            return False
+    return True
+
+
+def marked_past(head: ReadHead, line: str) -> list[str] | None:
+    """marked_command of `line`, its head up to `head.cut` left unread where the rest alone is surely read as the
+    whole would be; else read whole."""
+    rest = line[head.cut:]
+    # the head may not reach the mark: a word that runs a substituted `cat` can stand lines before its heredoc
+    if head.cut and head.cut < len(line) - len(OPENING_MARK) - 1 and "<(" not in rest:
+        # a `<( … )` may be quoted into its word, and a copy of the line written behind it, as the whole line decides
+        broken = with_line_breaks(escaped_dollars.as_split(rest))
+        if with_substitutions_held(broken) == broken:
+            words = _marked_words(rest, head.ansi or ANSI_C_OPENING in rest or cuts_a_string_past(head.cuts, rest))
+            if words is not None:
+                return list(words)
+    return marked_command(line)
+
+
+def heredoc_places(command: str) -> Iterator[tuple[re.Match, int, int, int, str, int, ReadHead]]:
     """Where each heredoc of the command stands: (the match of its `<<`, where the line that opens it ends,
     where its body ends, where its closing line ends, `before`, `pos`). `pos` is where the body before this one
     ended (0 for the first) and `before` the command up to there with the earlier bodies taken out. A `<<` in a
     quote, a comment or arithmetic opens none: the lines after it are code (opens_outside_quotes)."""
     pos = search_from = 0
     outside: list[str] = []     # the command before `pos`, its heredoc bodies taken out
+    head = ReadHead()
+    may_cut = len(command) >= HEAD_CUT_FROM and not TWO_HEREDOCS.search(command)
     while (m := HEREDOC.search(command, search_from)):
-        if not opens_outside_quotes("".join(outside) + command[pos:m.start()], command[m.start():]):
+        ahead = "".join(outside) + command[pos:m.start()]
+        if may_cut and len(ahead) - head.cut >= HEAD_CUT_FROM:
+            head.advance(ahead)
+        if not opens_outside_quotes(ahead[head.cut:], command[m.start():]):
             search_from = m.end()
             continue
         line_end = command.find("\n", m.end())
@@ -626,7 +705,7 @@ def heredoc_places(command: str) -> Iterator[tuple[re.Match, int, int, int, str,
             return
         end = shell_lines.closing_line(command, line_end + 1, m.group(3), bool(m.group(1)))
         body_end = end.start() if end else len(command)
-        yield m, line_end, body_end, end.end() if end else len(command), "".join(outside), pos
+        yield m, line_end, body_end, end.end() if end else len(command), "".join(outside), pos, head
         outside.append(command[pos:line_end + 1])
         pos = search_from = body_end
 
@@ -634,14 +713,14 @@ def heredoc_places(command: str) -> Iterator[tuple[re.Match, int, int, int, str,
 def opened_heredocs(command: str) -> Iterator[tuple[Heredoc, int]]:
     """Each heredoc of the command (heredoc_places) with who the line that opens it feeds, and where its closing
     line ends."""
-    for m, line_end, body_end, after, before, pos in heredoc_places(command):
+    for m, line_end, body_end, after, before, pos, head in heredoc_places(command):
         word_at = substitution_runner(command[pos:m.start()])
         # code is written ahead of that word only where a word of the line can stand
-        if word_at is not None and marked_command(f"{before}{command[pos:pos + word_at]} {OPENING_MARK}") is not None:
+        if word_at is not None and marked_past(head, f"{before}{command[pos:pos + word_at]} {OPENING_MARK}") is not None:
             program, runner, runs_at = "sh", "cat", pos + word_at
         else:
             line = f"{before}{command[pos:m.start()]} {OPENING_MARK} {command[m.end():line_end]}"
-            words = marked_command(line) or []
+            words = marked_past(head, line) or []
             runner, runs_at = stdin_runner(words), m.start()
             program = "sh" if runner else fed_program(words, command[:m.start()])
         yield Heredoc(m.start(), m.end(), line_end, body_end, program, runner, runs_at), after
@@ -1597,6 +1676,11 @@ class CaseLabels:
         self._depth = 0
         self._expecting = False
 
+    @property
+    def open(self) -> bool:
+        """Whether a `case` is still open, or a label of one awaited."""
+        return bool(self._depth) or self._expecting
+
     def step(self, words: list[str], ended_by: str) -> str:
         """What ends the command `words`: `ended_by`, or `;` when it ends a label."""
         lead = list(words)
@@ -1812,13 +1896,14 @@ def stepped_commands(line: str):
     yield from steps_of(line_tokens(line))
 
 
-def steps_of(tokens: Iterable[str]) -> Iterator[Step]:
-    """The tokens of a command line as the commands stepped_commands gives."""
+def steps_of(tokens: Iterable[str], labels: CaseLabels | None = None) -> Iterator[Step]:
+    """The tokens of a command line as the commands stepped_commands gives. `labels`, where given, is left holding
+    the `case` statements still open at the end."""
     breaks = outgoing_module().SHELL_BREAK
     words: list[str] = []
     redirects: list[tuple[str, str]] = []
     here = operator = None
-    labels = CaseLabels()
+    labels = labels or CaseLabels()
     for token in tokens:
         if operator is not None:
             if operator == "<<<":
@@ -1903,16 +1988,35 @@ def _split_steps(line: str) -> tuple[Step, ...]:
     return tuple(_steps_as_split(line, piped_code))
 
 
-def _steps_as_split(line: str, finish: Callable[[list[Step]], list[Step]] = lambda steps: steps) -> list[Step]:
+def _steps_as_split(line: str, finish: Callable[[list[Step]], list[Step]] = lambda steps: steps,
+                    as_the_shell: bool | None = None) -> list[Step]:
     """The commands of a line as one of the two readers splits them, `finish` then run over them. Raises ValueError
-    where neither reads it."""
+    where neither reads it. `as_the_shell`, which of the two reads first, is given where `line` is the end of a
+    longer one, and the whole decides it."""
     # as the shell reads them first: a `$'…'` string, and a `"…"` that shlex cuts at the quotes of a `$( )` in it
-    as_the_shell = ANSI_C_OPENING in line or cuts_a_string(line)
+    if as_the_shell is None:
+        as_the_shell = ANSI_C_OPENING in line or cuts_a_string(line)
     readers = (reread_tokens, line_tokens) if as_the_shell else (line_tokens, reread_tokens)
     try:
         return finish(elements_emptied(list(steps_of(readers[0](line)))))
     except ValueError:
         return finish(elements_emptied(list(steps_of(readers[1](line)))))
+
+
+def list_left_open(steps: list[Step]) -> bool:
+    """Whether the list of an array is still open past `steps`, as elements_emptied follows it."""
+    listing, depth = False, 0
+    for words, _, _, ended_by in steps:
+        if not listing:
+            listing = ended_by == "(" and opens_array_list(words)
+        elif ended_by == "(":
+            depth += 1
+        elif ended_by == ")":
+            if depth:
+                depth -= 1
+            else:
+                listing = False
+    return listing
 
 
 def elements_emptied(steps: list[Step]) -> list[Step]:
