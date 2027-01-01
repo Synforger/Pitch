@@ -24,7 +24,7 @@ import re
 import shlex
 from typing import NamedTuple
 
-from calls.arguments import COMMENT_LINE, POSITIONAL, shell_variants
+from calls.arguments import ANYWHERE, COMMENT_LINE, POSITIONAL, shell_variants
 from calls.languages import language_of
 from calls.source import Source
 from code_options import code_words
@@ -53,12 +53,15 @@ HOLDS = re.compile(r"\b\w+=[\s\S]*\$\{?[A-Za-z_]")
 #: `PY=$(which python3)`, `PY="$(command -v python3)"`: the program asked for by its name.
 FOUND_BY_NAME = re.compile(r'''\w+="?\$\(\s*(?:which|command\s+-v)\s+([\w.-]+)\s*\)"?''')
 #: The same call written again and again with nothing else between: past the second, a body behind it reads as the
-#: one behind the second does. The second is written for what the first one left (a variable it set and reads).
+#: one behind the second does. The second is written for what the first one left on disk (a link it made).
 MAX_ALIKE = 2
 #: What stands between two calls with nothing else between them.
 ONLY_ENDS = re.compile(r"[\s;]*")
-#: A variable a body builds on its own value (`p="$p/x"`, `a+=`): each run of it may leave another one.
-BUILDS_ON = re.compile(r"\w\+=|\b(\w+)=[^;&|\n]*\$\{?\1(?!\w)")
+#: A variable given a value, and one read. A body that reads what it sets may leave another value with each run.
+SETS_NAME = re.compile(r"(?<![\w$])([A-Za-z_]\w*)(?:\[[^\]]*\])?=")
+READS_NAME = re.compile(r"\$\{?#?(\w+)")
+#: What sets or reads a variable without naming it that way: `a+=`, `${!name}`.
+UNNAMED = re.compile(r"\w\+=|\]\+=|\$\{!")
 #: The words that may stand before assignments that are the whole of a command.
 DECLARES = frozenset({"declare", "export", "local", "readonly", "typeset"})
 #: `for f; do`: a loop over the words of the call.
@@ -219,7 +222,7 @@ class _Filling:
                 function, given, zero = handed
             else:
                 continue
-            if alike > MAX_ALIKE and _runs_alike(function.body, functions):
+            if alike > MAX_ALIKE and _runs_alike(function.body, spelled, functions):
                 continue
             bodies = self._bodies(line, given, function, functions, depth, zero=zero, once=once)
             if not bodies:
@@ -286,11 +289,15 @@ class _Filling:
         return "".join(texts)
 
 
-def _runs_alike(body: str, functions: dict[str, _Function]) -> bool:
-    """Whether the body leaves after a second run what it left after the first: it moves to no folder, builds no
-    variable on that variable's own value, and calls no function, which might do either."""
-    return not (MOVES_FOLDER.search(body) or BUILDS_ON.search(body)
-                or any(token.kind == "word" and str(token.value) in functions for token in _read(body)))
+def _runs_alike(body: str, call: str, functions: dict[str, _Function]) -> bool:
+    """Whether a run of `body` for the call spelled `call` leaves what the run before it left: it moves to no folder,
+    neither it nor the call's words read a variable it sets, and it runs no text of elsewhere and no function, which
+    might do either."""
+    if MOVES_FOLDER.search(body) or UNNAMED.search(body) or ANYWHERE.search(body):
+        return False
+    if set(SETS_NAME.findall(body)) & set(READS_NAME.findall(f"{body} {call}")):
+        return False
+    return not any(token.kind == "word" and str(token.value) in functions for token in _read(body))
 
 
 def _own_line(line: str, place: int, ends: bool) -> str:

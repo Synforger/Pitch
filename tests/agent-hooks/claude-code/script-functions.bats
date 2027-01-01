@@ -247,3 +247,9 @@ handed_kept() {
     mkdir -p "${GUARD_CONFIG_DIR}/a/b"
     refused_all "bash held.sh" "bash climbs.sh"
 }
+
+@test "script functions: a value a body hands on from call to call is followed to the last of them" {
+    local call="f \"\$a\" \"\$b\" ${KEPT}"
+    script rotate.sh 'f() { cp x.txt "$1"; a=$2; b=$3; }' "${call}" "${call}" "${call}"
+    refused_all "bash rotate.sh"
+}
