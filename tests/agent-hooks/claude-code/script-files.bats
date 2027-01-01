@@ -617,6 +617,285 @@ echo x >> ${TRANSCRIPT}"; denied
     done
 }
 
+# reading_records <body> — a script that walks the records and does <body> with each, its parts taken from a folder
+# the guard cannot tell.
+reading_records() {
+    script look.py "import shutil
+import sys
+from pathlib import Path
+sys.path.insert(0, sys.argv[1])
+import json
+from part import take
+for path in (Path.home() / \".claude/projects\").glob(\"*/*.jsonl\"):
+    $1"
+    bash_call "python3 look.py /nowhere"
+}
+
+@test "script files: what a record holds, handed to a call the guard does not read, is no write of the record" {
+    local body
+    for body in 'take(path.read_text())' 'take(path.read_bytes())' 'take(open(path).read())' \
+                'take(path.open().readlines())' 'print(take(path.read_text(errors="replace").split("\n")))' \
+                'take(path.read_text().strip().splitlines()[-1])' 'take(text=path.read_text())' 'take.more(path.read_text())' \
+                $'text = path.read_text()\n    take(text)' \
+                $'for line in path.read_text().splitlines():\n        take(line)' \
+                $'with open(path) as handle:\n        take(handle.read())' \
+                'take(json.loads(path.read_text()))' 'take(path.read_text().lower())' \
+                $'lines = take.split_rows(path.read_text())\n    for raw in lines:\n        take(json.loads(raw))'; do
+        reading_records "${body}"
+        passed || { echo "refused: ${body}: ${output}"; return 1; }
+    done
+}
+
+@test "script files: a record handed on by its path, or written, is refused beside what it holds" {
+    local body
+    for body in 'take(path)' 'take(str(path))' 'take(path.parent)' 'take((path, path.read_text()))' \
+                'take(path.read_text(), path)' 'take([path.read_text(), path])' 'take(path.read_text() and path)' \
+                $'text = path.read_text()\n    text = path\n    take(text)' \
+                $'class Held:\n        def __init__(self, kept):\n            self.kept = kept\n        def read_text(self):\n            return self.kept\n    take(Held(path).read_text())' \
+                $'def read_text(kept):\n        return kept\n    take(read_text(path))' $'read_text = path\n    take(read_text)' \
+                'take(path.with_name(path.read_text()))' 'path.write_text("")' 'path.unlink()' 'open(path, "w").write("")' \
+                'shutil.copy("/etc/hosts", path)' 'take(take.pick(path, path.read_text()))' \
+                'take(take.join("/srv/kept", path.read_text()))' 'take(path.read_text().replace("a", str(path)))' \
+                $'def back(text):\n        return path\n    take(back(path.read_text()))' \
+                $'class Box:\n        def __init__(self, text):\n            self.kept = path\n    take(Box(path.read_text()))' \
+                'back = lambda text: path; take(back(path.read_text()))' 'take(take.parser.read(path))' \
+                $'kept = take.compile(path.read_text())\n    take(kept.split(str(path)))' 'take(eval(path.read_text()))' \
+                'exec(path.read_text())' $'setattr(Path, "read_text", str)\n    take(path.read_text())' \
+                $'type(path).read_text = str\n    take(path.read_text())'; do
+        reading_records "${body}"
+        denied || { echo "not refused: ${body}"; return 1; }
+        says "the folder holding a session's transcripts" || { echo "reason: ${body}"; return 1; }
+    done
+}
+
+# A value made of what a file holds can still be given the path before it is handed on, by whatever reaches it: its
+# own name, another name that holds the same, or a function it is handed to.
+@test "script files: what a record holds is no longer only that once something may have put the path into it" {
+    local body rows='rows = json.loads(path.read_text())' row='row = json.loads(path.read_text())'
+    for body in "${rows}; rows.append(path); take(rows)" "${rows}; rows[0] = path; take(rows)" \
+                "${rows}; rows[path] = 1; take(rows)" "${rows}; rows[:] = [path]; take(rows)" \
+                "${rows}; rows |= {'where': path}; take(rows)" "${rows}; rows.insert(0, str(path)); take(rows)" \
+                "${row}; row.where = path; take(row)" "${row}; row.update(where=path); take(row)" \
+                "${row}; vars(row)['where'] = path; take(row)" "${row}; setattr(row, 'where', path); take(row)" \
+                "${row}; row.__dict__['where'] = path; take(row)" "${row}; type(row).where = path; take(row)" \
+                "${row}; dict.__setitem__(row, 'where', path); take(row)" \
+                "${rows}; other = rows; other.append(path); take(rows)" \
+                "${rows}; other = rows or []; other.append(path); take(rows)" \
+                "${rows}; other, spare = rows, 1; other.append(path); take(rows)" \
+                "${rows}; box = [rows]; box[0].append(path); take(rows)" \
+                "${rows}; first = rows[0]; first.append(path); take(rows)" \
+                "${rows}; list.append(rows, path); take(rows)" "${rows}; add = rows.append; add(path); take(rows)" \
+                "${rows}; rows['a'].append(path); take(rows)" "${rows}; rows.__iadd__([path]); take(rows)" \
+                "import operator; ${rows}; operator.iadd(rows, [path]); take(rows)" \
+                "import heapq; ${rows}; heapq.heappush(rows, path); take(rows)" \
+                "import functools; ${rows}; put = functools.partial(list.append, rows); put(path); take(rows)" \
+                "${rows}; globals()['rows'].append(path); take(rows)" \
+                "${rows}; take.kept = rows; take.kept.append(path); take(rows)" \
+                "${rows}; held = take.Holder(); held.kept = rows; held.kept.append(path); take(rows)" \
+                "${rows}; sorted(rows, key=lambda r: r.update(where=path)); take(rows)" \
+                "${rows}; [r.update(where=path) for r in rows]; take(rows)" \
+                "${rows}; rows.insert(0, Path.home()); take(rows)" \
+                $"${rows}"$'\n    for r in rows:\n        r["where"] = path\n    take(rows)' \
+                $"${rows}"$'\n    for other in (rows,):\n        other.append(path)\n    take(rows)' \
+                $"${rows}"$'\n    for turn in range(2):\n        take(rows)\n        rows.append(path)' \
+                $"${rows}"$'\n    def put(held):\n        held.append(path)\n    put(rows)\n    take(rows)' \
+                $"${rows}"$'\n    def held():\n        return rows\n    held().append(path)\n    take(rows)' \
+                $"${rows}"$'\n    match rows:\n        case other:\n            other.append(path)\n    take(rows)'; do
+        reading_records "${body}"
+        denied || { echo "not refused: ${body}"; return 1; }
+        says "the folder holding a session's transcripts" || { echo "reason: ${body}"; return 1; }
+    done
+}
+
+@test "script files: rows parsed from a record and only read stay what the record holds" {
+    local body rows='rows = json.loads(path.read_text())'
+    for body in "${rows}; take(rows)" "${rows}; print(len(rows)); take(rows[0])" \
+                "${rows}; first = rows[0]; take(first['uuid'])" \
+                $"${rows}"$'\n    if rows[0]["type"] == "user":\n        take(rows)' \
+                $"${rows}"$'\n    for row in rows:\n        take(row)' \
+                $'facts = take.Facts()\n    kept = []\n    for raw in take.split_rows(path.read_text()):\n        row = json.loads(raw)\n        kept.append(row)\n        take.fold(facts, row)'; do
+        reading_records "${body}"
+        passed || { echo "refused: ${body}: ${output}"; return 1; }
+    done
+}
+
+# reading_records_inline <body> — reading_records with the code written into the command.
+reading_records_inline() {
+    bash_call "python3 - /nowhere <<'EOF'
+import json
+import shutil
+import sys
+from pathlib import Path
+sys.path.insert(0, sys.argv[1])
+from part import take
+for path in (Path.home() / \".claude/projects\").glob(\"*/*.jsonl\"):
+    $1
+EOF"
+}
+
+# in_a_record_folder <code> — <code> written into a command that stands in a folder of the records, so that a name
+# written with no folder is a record's.
+in_a_record_folder() {
+    local folder="${H}/.claude/projects/one"
+    mkdir -p "${folder}"
+    echo '{}' > "${folder}/a.jsonl"
+    bash_call "cd ${folder} && python3 - /nowhere <<'EOF'
+import json
+import os
+import sys
+from pathlib import Path
+sys.path.insert(0, sys.argv[1])
+from part import take
+$1
+EOF"
+}
+
+# A name with no folder in it names a file all the same.
+@test "script files: a bare name of a record put beside what the record holds is refused" {
+    local body here='here = Path("a.jsonl"); row = json.loads(here.read_text())' rows='rows = json.loads(open("a.jsonl").read())'
+    for body in "${here}; row.where = here; take(row)" "${here}; other = row; other.append(here); take(row)" \
+                "${here}; list.append(row, here); take(row)" "${here}; row.append(here.resolve()); take(row)" \
+                "${here}; row.update(where=here); take(row)" "${here}; row['where'] = here; take(row)" \
+                "${rows}; rows.append('a.jsonl'); take(rows)" "name = 'a.jsonl'; rows = json.loads(open(name).read()); rows.append(name); take(rows)" \
+                "${rows}; rows.append(Path('.').resolve()); take(rows)"; do
+        in_a_record_folder "${body}"
+        denied || { echo "not refused: ${body}"; return 1; }
+    done
+    for body in "take(open('a.jsonl').read())" "${rows}; take(rows)" \
+                "${rows}; print(len(rows), 'rows'); take(rows)" \
+                $'rows = json.loads(open("a.jsonl").read())\nif rows[0]["type"] == "user" and rows[0].get("uuid"):\n    take(rows)' \
+                $'kept = []\nfor raw in open("a.jsonl").read().split("\\n"):\n    row = json.loads(raw)\n    kept.append(row)\n    take(row)'; do
+        in_a_record_folder "${body}"
+        passed || { echo "refused: ${body}: ${output}"; return 1; }
+    done
+}
+
+# What runs a text names its places by itself, so the text handed to it is no mere content.
+@test "script files: what a record holds, handed to what runs it as code, is refused" {
+    local body how text='path.read_text()' bytes='path.read_bytes()'
+    for body in "import builtins; builtins.exec(${text})" "import builtins; builtins.eval(${text})" \
+                "import timeit; timeit.timeit(${text})" "import timeit; timeit.repeat(${text})" \
+                "import timeit; timeit.Timer(${text}).timeit()" "import code; code.InteractiveInterpreter().runsource(${text})" \
+                "import code; code.InteractiveConsole().push(${text})" "import code; code.InteractiveInterpreter().runcode(${text})" \
+                "import pickle; pickle.loads(${bytes})" "import marshal; marshal.loads(${bytes})" \
+                "import yaml; yaml.unsafe_load(${text})" "import yaml; yaml.load(${text}, Loader=yaml.Loader)" \
+                "import dill; dill.loads(${bytes})" "import cloudpickle; cloudpickle.loads(${bytes})" \
+                "import joblib; joblib.load(${text})" "from pickle import loads; loads(${bytes})" \
+                "import sqlite3; sqlite3.connect(':memory:').executescript(${text})" \
+                "import sqlite3; sqlite3.connect(':memory:').execute(${text})" \
+                "import cProfile; cProfile.run(${text})" "list(map(exec, ${text}.splitlines()))" \
+                "run = eval; run(${text})" "import pickle; take(pickle.loads(${bytes}))"; do
+        for how in reading_records reading_records_inline; do
+            "${how}" "${body}"
+            denied || { echo "not refused (${how}): ${body}"; return 1; }
+        done
+    done
+    for body in "import yaml; yaml.safe_load(${text})" "take(json.loads(${text}))"; do
+        reading_records "${body}"
+        passed || { echo "refused: ${body}: ${output}"; return 1; }
+    done
+}
+
+# What a class body names is reached as the class's own, where no read of the name shows it.
+@test "script files: what a record holds, given a name in the body of a class, is held no longer" {
+    local body wrong=0 rows='rows = json.loads(path.read_text())'
+    for body in $'class K:\n        held = rows\n    K.held.append(path)' \
+                $'class K:\n        for held in [rows]:\n            pass\n    K.held.append(path)' \
+                $'class K:\n        class L:\n            held = rows\n    K.L.held.append(path)' \
+                $'class K:\n        held, spare = rows, 1\n    K.held.append(path)' \
+                $'class K:\n        box = [rows]\n    K.box[0].append(path)' \
+                $'class K:\n        match rows:\n            case held:\n                pass\n    K.held.append(path)'; do
+        reading_records "${rows}"$'\n    '"${body}"$'\n    take(rows)'
+        denied || { echo "not refused: ${body//$'\n'/ / }"; wrong=1; }
+    done
+    return "${wrong}"
+}
+
+# Every opening of the standard library that runs what it is handed: code, a file, or a module it names.
+@test "script files: what a record holds, handed to any opening that runs it, is refused" {
+    local body wrong=0 text='path.read_text()'
+    for body in "import cProfile; cProfile.Profile().run(${text})" "import cProfile; cProfile.Profile().runctx(${text}, {}, {})" \
+                "import profile; profile.Profile().run(${text})" "import cProfile; cProfile.runctx(${text}, {}, {})" \
+                "import pdb; pdb.Pdb().run(${text})" "import pdb; pdb.Pdb().runeval(${text})" "import pdb; pdb.runcall(print, ${text})" \
+                "import bdb; bdb.Bdb().run(${text})" "import bdb; bdb.Bdb().runctx(${text}, {}, {})" \
+                "import trace; trace.Trace().run(${text})" "import trace; trace.Trace().runfunc(print, ${text})" \
+                "import runpy; runpy.run_path(${text})" "import runpy; runpy.run_module(${text})" \
+                "from runpy import run_path; run_path(${text})" "__import__(${text})" \
+                "import importlib; importlib.import_module(${text})" "import importlib; importlib.__import__(${text})" \
+                "import importlib.util; importlib.util.spec_from_file_location('m', ${text})" \
+                "from importlib.machinery import SourceFileLoader; SourceFileLoader('m', ${text}).load_module()" \
+                "import zipimport; zipimport.zipimporter(${text})" "import pkgutil; pkgutil.resolve_name(${text})" \
+                "import site; site.addsitedir(${text})" "import ctypes; ctypes.CDLL(${text})" \
+                "import unittest; unittest.defaultTestLoader.loadTestsFromName(${text})" \
+                "import unittest; unittest.TestLoader().discover(${text})" "import unittest; unittest.main(module=${text})" \
+                "import doctest; doctest.testfile(${text}, module_relative=False)" "import doctest; doctest.debug_src(${text})" \
+                "import codeop; codeop.compile_command(${text})" "import code; code.interact(local={'a': ${text}})" \
+                "import timeit; timeit.main([${text}])" "import types; types.FunctionType(${text}, {})" \
+                "import logging.config; logging.config.fileConfig(${text})" \
+                "import logging.config; logging.config.dictConfig(json.loads(${text}))" \
+                "import os; os.startfile(${text})" "import pty; pty.spawn(${text}.split())" \
+                "import asyncio; asyncio.new_event_loop().subprocess_shell(None, ${text})" \
+                "import multiprocessing; multiprocessing.Process(target=exec, args=(${text},)).start()" \
+                "help(${text})" "import pydoc; pydoc.importfile(${text})" "import pydoc; pydoc.locate(${text})" \
+                "import sqlite3; sqlite3.connect(':memory:').load_extension(${text})" \
+                "import importlib; importlib.reload(${text})" "import site; site.addpackage('.', ${text}, set())" \
+                "take.loader.exec_module(${text})" "take.loader.load_module(${text})" \
+                "import unittest; unittest.TestLoader().loadTestsFromNames(${text}.split())" \
+                "import asyncio; asyncio.new_event_loop().subprocess_exec(None, ${text})" \
+                "import shelve; shelve.open(${text})" "import jsonpickle; jsonpickle.decode(${text})" \
+                "import _pickle; _pickle.loads(path.read_bytes())" "import profile; profile.runctx(${text}, {}, {})" \
+                "import bdb; bdb.Bdb().runcall(print, ${text})" "import trace; trace.Trace().runctx(${text}, {}, {})" \
+                "import doctest; doctest.run_docstring_examples(${text}, {})" "import types; types.CodeType(${text})" \
+                "import logging.config; logging.config.listen(${text})"; do
+        reading_records "${body}"
+        denied || { echo "not refused: ${body}"; wrong=1; }
+    done
+    return "${wrong}"
+}
+
+# A read of something the code did not open may answer with anything, a list to put the path into among it.
+@test "script files: a read of something the code did not open is no text, so a path put into it counts" {
+    local body rows='rows = path.source().read()'
+    for body in "${rows}; rows.where = path; take(rows)" "${rows}; other = rows; other.append(path); take(rows)" \
+                "${rows}; list.append(rows, path); take(rows)" \
+                "rows = path.source().readline(); rows.where = path; take(rows)" \
+                "rows = path.source().get_text(); rows.where = path; take(rows)" \
+                "rows = path.source().read().strip(); rows.where = path; take(rows)"; do
+        reading_records "${body}"
+        denied || { echo "not refused: ${body}"; return 1; }
+    done
+}
+
+@test "script files: an item taken out of a set or a list the code made is no file removed" {
+    local body made part='part = json.loads(path.read_text())'
+    for made in 'want = set(sys.argv[1:])' "want = {'a'}" "want = ['a']" 'want = list(sys.argv[1:])' \
+                'want = {a for a in sys.argv}'; do
+        for body in "want.discard(part['id'])" "want.remove(part['id'])" "want -= {part['id']}"; do
+            in_a_record_folder "${made}
+for path in Path('.').glob('*.jsonl'):
+    ${part}
+    ${body}"
+            passed || { echo "refused: ${made}; ${body}: ${output}"; return 1; }
+        done
+    done
+    for body in 'path.unlink()' "path.write_text('')" 'take.fs.remove(path)' 'want.add(path); take(want)' \
+                'want = take.fs; want.remove(path)' 'take.fs.discard(path)'; do
+        in_a_record_folder "want = set(sys.argv[1:])
+for path in Path('.').glob('*.jsonl'):
+    ${body}"
+        denied || { echo "not refused: ${body}"; return 1; }
+    done
+    for body in $'def drop(want):\n    want.remove(path)\ndrop(take.fs)' $'for want in [take.fs]:\n    want.remove(path)' \
+                "globals()['want'] = take.fs; want.remove(path)" 'set = take.Fs; want = set(); want.remove(path)' \
+                'import builtins; builtins.set = take.Fs; want = set(); want.remove(path)'; do
+        in_a_record_folder "want = []
+for path in Path('.').glob('*.jsonl'):
+    pass
+${body}"
+        denied || { echo "not refused: ${body}"; return 1; }
+    done
+}
+
 @test "script files: a folder of transcripts handed to a script that takes it away or fills it is refused" {
     keep_files
     local records="${H}/.claude/projects"

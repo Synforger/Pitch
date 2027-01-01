@@ -1,0 +1,5 @@
+# ed: edits the file it is handed and writes it back
+names = ["ed", "red"]
+
+[[writes]]
+operand = "all"

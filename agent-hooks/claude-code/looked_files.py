@@ -89,8 +89,9 @@ class LookedFiles:
     @classmethod
     def of_key_values(cls) -> LookedFiles:
         """What the key scan (scanners/secrets/secret-scan.py) found in files."""
+        # outgoing.py reads the zips the scan looks into
         inputs = [SCANNERS / "secrets/secret-scan.py", *_secret_code(), guard_places.setting("secret-allow.txt"),
-                  *READERS]
+                  HERE / "outgoing.py", *READERS]
         # a pattern of secret-allow.txt may start at the home folder
         return cls("secret", inputs, [_program("gitleaks"), os.path.expanduser("~")])
 

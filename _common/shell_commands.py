@@ -219,6 +219,12 @@ RUNTIME = re.compile(r"[`$]")
 VARIABLE = re.compile(r"\$\{([A-Za-z_][A-Za-z0-9_]*)\}|\$([A-Za-z_][A-Za-z0-9_]*)")
 # A variable as zsh alone reads it, with what it does to the value ahead of its name (`$=T`, `$~T`, `$^T`, `$+T`).
 FLAGGED_BY_ZSH = re.compile(r"\$[=~^+]+(?:[A-Za-z_][A-Za-z0-9_]*|[0-9]+)")
+# A variable zsh alone spells otherwise than `$T` and fills with the same text, or with that text settled as an absolute
+# path: a flag ahead of the name (`$=T`, `${~T}`, `${(e)T}`) or `:a`, `:A`, `:P` behind it. `$+T` is none: it is 0 or 1.
+_NAME = r"[A-Za-z_][A-Za-z0-9_]*"
+# What stands behind the `$` of such a variable.
+ZSH_RESPELLED = (rf"(?:\{{(?:\(e\))?[=~^]*(?P<braced>{_NAME})(?::[aAP])*\}}"
+                 rf"|[=~^]+(?P<flagged>{_NAME})(?::[aAP])*|(?P<modified>{_NAME})(?::[aAP])+)")
 # A pattern the shell expands into file names, in a word's unquoted characters (a quoted or
 # filled-in character is a NUL there); the same, for a word whose quoting is not known.
 GLOB = re.compile(r"[*?]|\[[^\]\0]+\]|\{[^{}\0]*(?:,|\.\.)[^{}\0]*\}")
@@ -736,6 +742,21 @@ def _double(line: str, at: int, inner: list[str], spots: list[tuple[int, int]] |
     raise ValueError("No closing quotation")
 
 
+def for_shell(program: str, code: str, dollar: str = "$") -> str:
+    """`code` as the readers take it when `program` runs it: where zsh does, each variable it alone spells otherwise
+    (ZSH_RESPELLED) is written `$T`, by which its value is followed. Code another shell runs stays as it is. `dollar`
+    is what stands for the `$` in `code`, where a reader has marked it, and is kept."""
+    if os.path.basename(program) != "zsh" or dollar not in code:
+        return code
+
+    def plain(found: re.Match[str]) -> str:
+        name = found["braced"] or found["flagged"] or found["modified"]
+        follows = code[found.end():found.end() + 1]
+        return f"{dollar}{{{name}}}" if follows.isalnum() or follows == "_" else f"{dollar}{name}"
+
+    return re.sub(rf"(?<!\$){re.escape(dollar)}{ZSH_RESPELLED}", plain, code)
+
+
 def _dollar(line: str, at: int, inner: list[str], quoted: bool) -> tuple[str, bool, int]:
     """What a `$` at `at` stands for: (its text as written, whether the shell fills it in, where it ends)."""
     follows = line[at + 1:at + 2]
@@ -882,14 +903,83 @@ def _closes_in_word(text: str) -> bool:
     return False
 
 
+#: The words a `case` is made of, each where it ends as a word does.
+CASE_WORD = re.compile(r"(case|esac|in)(?![^\s;&|()<>`])")
+#: What ends a branch of a `case`.
+BRANCH_END = re.compile(r";;&?|;&")
+#: The words a reserved word may follow on its command.
+RESERVED_FOLLOWS = frozenset({"then", "do", "else", "elif", "if", "while", "until", "time", "!", "fi", "done", "esac"})
+#: The word that ends a stretch of code.
+LAST_WORD = re.compile(r"[^\s;&|()]*\Z")
+#: How far back the words before a reserved word are looked for.
+WORDS_BEFORE = 80
+
+
+def _at_command(line: str, opened: int, at: int) -> bool:
+    """Whether a reserved word may stand at `at`, in the code that starts at `opened`: at its start, after an operator
+    or a bracket that opens, after `f()`, or after reserved words that themselves stand so (`echo then` does not)."""
+    before = line[max(opened, at - WORDS_BEFORE):at].replace("\\\n", "")
+    while before := before.rstrip(" \t"):
+        if before[-1] in ";&|({}\n`" or before.endswith("()"):
+            return True
+        word = LAST_WORD.search(before)[0]
+        if word not in RESERVED_FOLLOWS:
+            return False
+        before = before[:-len(word)]
+    return True
+
+
+def _case_step(line: str, opened: int, at: int, cases: list[str]) -> int | None:
+    """Where to go on from `at` when what stands there belongs to a `case` of the `(` whose text starts at `opened`,
+    else None: the `)` that ends a pattern closes nothing. `cases` holds, for each `case` open, what comes next:
+    its `in`, the `start` of a pattern, the rest of a `pattern`, the `first` word of a command (what stands there may
+    be reserved), or the rest of the `body` of a branch."""
+    char, state = line[at], cases[-1] if cases else None
+    if char == "(" and at > opened and line[at - 1] == "=":      # the list an array is set to: words, no command
+        return _closing(line, at + 1, words=True) + 1
+    if state in ("start", "pattern") and char == ")":
+        cases[-1] = "first"
+        return at + 1
+    if state == "start":
+        if char == "(":         # the `(` a pattern may open with
+            cases[-1] = "pattern"
+            return at + 1
+        if char not in " \t\n" and not (line.startswith("esac", at) and CASE_WORD.match(line, at)):
+            cases[-1] = "pattern"
+    elif state in ("in", "pattern") and char == "(":        # a substitution, or a group of a pattern
+        return _closing(line, at + 1) + 1
+    elif state in ("first", "body"):
+        if ended := BRANCH_END.match(line, at):
+            cases[-1] = "start"
+            return ended.end()
+        if char == "(" and (state == "first" or _at_command(line, opened, at)):     # a subshell
+            cases[-1] = "first"
+            return _closing(line, at + 1) + 1
+        if char not in " \t\n":
+            cases[-1] = "body"
+    if char not in "cei" or not (found := CASE_WORD.match(line, at)) or not begins_word(line, at):
+        return None
+    word = found[1]
+    reserved = state == "first" or _at_command(line, opened, at)
+    if word == "in" and state == "in":
+        cases[-1] = "start"
+    elif word == "esac" and (state == "start" or state in ("first", "body") and reserved):
+        cases.pop()
+    elif word == "case" and state in (None, "first", "body") and reserved:
+        cases.append("in")
+    return found.end()
+
+
 def _closing(line: str, at: int, opening: str = "(", closing: str = ")", *, code: bool | None = None,
-             quotes: bool = True) -> int:
+             quotes: bool = True, words: bool = False) -> int:
     """Where the bracket opened just before `at` closes, past the quotes and brackets inside. In a `(` with command
     lines in it (`code`) a comment and the body of a heredoc are passed over too, whatever quote they hold. Without
-    `quotes`, a single quote is a letter."""
+    `quotes`, a single quote is a letter. With `words` the bracket holds words, as an array's list does, and no
+    `case`."""
     code = opening == "(" if code is None else code
     depth, size = 1, len(line)
     pending: list[tuple[bool, str, bool, list]] = []
+    opened, cases = at, []
     while at < size:
         char = line[at]
         if char == "\\":
@@ -932,6 +1022,9 @@ def _closing(line: str, at: int, opening: str = "(", closing: str = ")", *, code
         if char == "\n" and pending:
             at = _bodies(line, at + 1, pending, [], within=closing)
             pending = []
+            continue
+        if code and not words and (step := _case_step(line, opened, at, cases)) is not None:
+            at = step
             continue
         if char == opening:
             depth += 1

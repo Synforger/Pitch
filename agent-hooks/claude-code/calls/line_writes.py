@@ -55,8 +55,9 @@ from typing import NamedTuple
 import cdpath
 import code_options
 import relative_links
-from calls.languages import language_of
+from calls.languages import SHELL, language_of
 from calls.source import Source
+from destination_words import HERE_SPELLED
 from programs import registry
 from shell_commands import ASSIGNMENT, PIPES, RUNTIME, VARIABLE, WRITES, Word, _tokens, program_of
 from shell_lines import HEREDOC
@@ -149,6 +150,7 @@ def _read(command: str, cwd: str, home: str | None, shells: int, *_told: object)
     values = {"HOME": home or str(Path.home())}
     saved: list[dict[str, str]] = []
     piped: list[str] | None = None          # what the command before a pipe prints
+    rough: list[str] = []                   # the same as written, where a part of it is not told
     piped_from: list[str] = []              # the files whose content that may be (_taken_from)
     groups: list[tuple[list[str], list[str]]] = []          # the two for each open `( )` or `{ }`
     closed: tuple[list[str], list[str]] | None = None       # and for the group that has just closed
@@ -173,6 +175,9 @@ def _read(command: str, cwd: str, home: str | None, shells: int, *_told: object)
         printed, taken = None, []
         if words:
             if not place.move(os.path.basename(words[0]), words[1:]):
+                # a shell fed a line with a part not told still runs what the line spells of it
+                if SHELL.fullmatch(os.path.basename(words[0])) and _fed(step.stdin, piped) is None:
+                    out.fed.extend((os.path.basename(words[0]), Untold(text)) for text in rough)
                 printed, taken = _written_by(words, step, piped, piped_from, place, values, out)
                 for code in _shell_code(words, _fed(step.stdin, piped), place, values, loops, out) if shells else ():
                     inner = _read(code, place.here, home, shells - 1, *_told)
@@ -192,6 +197,7 @@ def _read(command: str, cwd: str, home: str | None, shells: int, *_told: object)
                     out.texts.setdefault(path, []).extend(texts)
                     _carry(out, path, holds)
         closed = None
+        rough = _as_written(words, values) if ended_by in PIPES and printed is None and not step.redirects else []
         if ended_by in PIPES:
             piped, piped_from = printed, taken
         else:
@@ -291,7 +297,8 @@ def _shell_code(words: list[Word], fed: list[str] | None, place: _Place, values:
     """The shell code one command starts, past what stands before its program (`timeout`, `env`, `nice`): the command
     line `eval` and its like hand on, what a shell is handed with `-c` or fed, and the script a shell, `source` or its
     own path runs, with the words it is handed written out (_with_words), as the disk holds it and as the line has
-    written it. Of Python code handed, fed or run the same ways, the command lines it runs."""
+    written it. Of Python code handed, fed or run the same ways, the command lines it runs and those that put files
+    where it puts them (code_writes.python.put_lines)."""
     # here, not above: these ask calls.line, which asks this module
     import code_writes
     from calls import arguments, program_runs
@@ -303,7 +310,8 @@ def _shell_code(words: list[Word], fed: list[str] | None, place: _Place, values:
         language = language_of(name)
         if language in ("shell", "python") and (handed := code_options.code_words(name, command[1:])[:1]):
             if language == "python":
-                codes += code_writes.python.commands_run(handed[0].text)
+                after = command[handed[0].at + 2:]          # `sys.argv[1]` on
+                codes += code_writes.python.put_lines(handed[0].text, [str(word) for word in after])
                 continue
             after = command[handed[0].at + 2:]          # the word `$0` takes, then `$1` on
             codes += _with_words(handed[0].text, None, after[1:], place, values, loops) if after[1:] else [handed[0].text]
@@ -316,7 +324,7 @@ def _shell_code(words: list[Word], fed: list[str] | None, place: _Place, values:
         kind, script, handed = found
         if script == program_runs.STDIN:
             codes += (fed or []) if kind == "shell" \
-                else [line for code in fed or [] for line in code_writes.python.commands_run(code)]
+                else [line for code in fed or [] for line in code_writes.python.put_lines(code, [*map(str, handed)])]
             continue
         if (path := _real(script, place.here, values)) is None:
             continue
@@ -328,7 +336,7 @@ def _shell_code(words: list[Word], fed: list[str] | None, place: _Place, values:
                 codes += _with_words(each, Path(path), handed, place, values, loops)
                 continue
             words_handed = tuple(str(word) if (filled := _filled(word, values)) is None else filled for word in handed)
-            codes += arguments.python_runs(Source("python3", each, words_handed, Path(path), False))
+            codes += code_writes.python.put_lines(each, list(words_handed))
     return codes
 
 
@@ -434,6 +442,14 @@ def _written_out(text: str, values: dict[str, str]) -> str:
     left = FILLED_IN.sub(lambda m: m[0] if m[1] or m[2] else "", text)
     out = FILLED_IN.sub(lambda m: values.get(m[1] or m[2], m[0]) if m[1] or m[2] else m[0], text)
     return Untold(out) if FILLS.search(left) else out
+
+
+def _as_written(words: list[Word], values: dict[str, str]) -> list[str]:
+    """What an `echo` or a `printf` prints with each part the line does not tell left as it is written."""
+    program = os.path.basename(words[0]) if words else ""
+    if program not in ("echo", "printf"):
+        return []
+    return printed_by(program, [Word(_written_out(str(word), values)) for word in words[1:]], None, values) or []
 
 
 def _fed(stdin: str | None | bool, piped: list[str] | None) -> list[str] | None:
@@ -577,7 +593,8 @@ def _operands(program: str, args: list[Word]) -> list[Word]:
 
 def _copied(program: str, args: list[Word], operands: list[Word], taken: list[str], place: _Place,
             values: dict[str, str], out: Writes) -> None:
-    """A copy puts each source's content at the destination (the last operand; under it when it is a folder).
+    """A copy puts each source's content at the destination (the last operand; under it when it is a folder, and one
+    that is not on the disk is read both ways: the line may make it a folder before the copy runs, as `mkdir` does).
     A symbolic link reads its source from the folder the link stands in, as the system resolves it; it takes
     the folder a `-t` option names too."""
     folder_options = registry.words_of(program, "writes", "folder_options")
@@ -593,8 +610,10 @@ def _copied(program: str, args: list[Word], operands: list[Word], taken: list[st
     destination = _written_to(destination_name, place.here, values)
     if destination is None:
         return
-    folder = named is not None or os.path.isdir(destination) or destination_name.endswith("/")
+    there = os.path.isdir(destination)
+    folder = named is not None or there or destination_name.endswith("/")
     link_folder = destination if folder else os.path.dirname(destination)
+    contents = program in registry.names_with("writes", copies_folder_contents=True)
     relative = symbolic and relative_links.is_relative(program, args)
     for name in sources:
         if program in REMOTE_COPIES and _on_another_machine(name):
@@ -604,8 +623,17 @@ def _copied(program: str, args: list[Word], operands: list[Word], taken: list[st
             if source is None:
                 out.unread.append((program, destination))
                 break
-            target = os.path.join(destination, os.path.basename(source)) if folder else destination
-            out.copies.setdefault(target, []).append(source)
+            under = os.path.join(destination, os.path.basename(source))
+            target = under if folder else destination
+            lands = [target]
+            if not there and not folder:        # `mkdir out && cp x out`; `rsync -a pkg out` makes `out/pkg` itself
+                lands.append(under)
+            # what is in a folder, not the folder, is put there: `pkg/`, `pkg/.`, a destination not made yet
+            if folder and (contents or os.path.basename(name) in ("", ".") or not there) \
+                    and not os.path.isfile(source):
+                lands.append(destination)
+            for landed in lands:
+                out.copies.setdefault(landed, []).append(source)
             if name in STDIN_NAMES:             # `cp /dev/stdin made.py < file`
                 out.unread.append((program, target))
                 _carry(out, target, taken)
@@ -674,7 +702,9 @@ def _written_to(name: str, here: str, values: dict[str, str]) -> str | None:
 
 def _real(name: str, here: str, values: dict[str, str]) -> str | None:
     """The real path a file name written in the command names from `here`, or None when it is only known as the command
-    runs, or names no file (it holds a NUL)."""
+    runs, or names no file (it holds a NUL). `$PWD` and `$(pwd)` in it are `here`, unless the line sets PWD."""
+    if isinstance(name, Word) and name.expands and "PWD" not in values and HERE_SPELLED.search(name):
+        name = Word(HERE_SPELLED.sub(lambda _: here, name), expands=True, globs=name.globs)
     filled = _filled(name, values)
     if filled is None or "\0" in filled or (isinstance(name, Word) and name.globs):
         return None

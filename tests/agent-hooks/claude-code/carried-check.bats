@@ -211,3 +211,39 @@ print("held")
 PY
     [ "${status}" -eq 0 ] && [ "${output}" = held ] || { echo "${output}"; false; }
 }
+
+# A send may not go on a check that never began: the folder is renamed as the word scan is about to start in it.
+@test "carried-check: a file whose folder goes before its word scan starts is not said to hold nothing" {
+    git init -q "${H}/repos/wt"
+    printf 'all done\n' > "${H}/repos/wt/report.md"
+    run python3 - "${GUARD_ROOT}/agent-hooks/claude-code" "${H}/repos/wt" "${H}/repos/wt-renamed" <<'PY'
+import sys
+import time
+from pathlib import Path
+
+sys.path.insert(0, sys.argv[1])
+import area_after
+import hand_after
+
+tree, away = Path(sys.argv[2]).resolve(), Path(sys.argv[3]).resolve()
+plain = area_after.run_scan
+
+
+def nothing_found() -> bool:
+    return hand_after.finds_nothing([tree / "report.md"], "s1", set(), time.monotonic() + 60)
+
+
+def renamed_first(*words: object, **more: object) -> object:
+    tree.rename(away)
+    return plain(*words, **more)
+
+
+area_after.run_scan = renamed_first
+assert nothing_found() is False
+area_after.run_scan = plain
+away.rename(tree)
+assert nothing_found() is True
+print("held")
+PY
+    [ "${status}" -eq 0 ] && [ "${output}" = held ] || { echo "${output}"; false; }
+}

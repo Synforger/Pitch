@@ -6,7 +6,8 @@ of `PYTHONPATH`, and those the code adds to `sys.path` as literals. A startup va
 makes it run files of the folder it names before any code. Each such file is code the call runs, as its own file is.
 
 `of` tells three things apart: the files to read, the paths whose writing by the same command would change what runs,
-and why something that runs cannot be read at all.
+and why something that runs cannot be read at all. One file that cannot be read runs all the same: a package's file
+too large to read, as its installer left it (installed.py); what the command may not write while it does is told too.
 """
 
 from __future__ import annotations
@@ -21,7 +22,7 @@ from pathlib import Path
 from typing import NamedTuple
 
 import text_reads
-from calls import texts
+from calls import installed, texts
 from calls.languages import language_of
 from calls.reading_budget import MAX_KEPT_FILES, ReadingBudget, Verdict
 from calls.shell_assignments import steps
@@ -55,6 +56,7 @@ class Imported(NamedTuple):
     files: tuple[tuple[Path, str], ...]     # (file, its code)
     candidates: tuple[Path, ...]            # what, written by the same command, would change what runs
     unreadable: tuple[str, ...]             # why something it runs cannot be read
+    sealed: tuple[Path, ...] = ()           # the `site-packages` folders a file runs unread from
 
 
 #: What a call that starts no Python runs beside its code.
@@ -68,6 +70,15 @@ def _as_spelled(text: str, line: str) -> str:
 #: A value with the variables written out whose value the command line leaves in no doubt, as
 #: (the value, the line). The guard hands in its own reading of them (area-guard.py, `with_values_held`).
 with_values_held = _as_spelled
+
+
+def _all_kept(path: Path, text: str) -> str | None:
+    return "nothing tells what is kept"
+
+
+#: Why a file as installed (installed.py), of this path and text, is still not run unread, or None. The guard hands
+#: in what it keeps (area-guard.py, `kept_from_unread`).
+kept_from_unread = _all_kept
 
 
 class Invocation(NamedTuple):
@@ -212,20 +223,31 @@ def candidates_of(name: str, folder: Path) -> Iterator[Path]:
         yield stem / "__init__.py"
 
 
+def startup_given(command: str, scripts: tuple[str, ...]) -> dict[str, list[tuple[str, str, bool]]]:
+    """(the value, the text it is set in, whether that is the command line) for each variable of Python's startup
+    that the command line or a script it runs (`scripts`) sets."""
+    given: dict[str, list[tuple[str, str, bool]]] = {}
+    for at, text in enumerate((command, *scripts)):
+        for name, values in startup_variables(text).items():
+            given.setdefault(name, []).extend((value, text, at == 0) for value in values)
+    return given
+
+
 @functools.lru_cache(maxsize=None)
 def of(words: tuple[str, ...], here: str, script: Path | None, codes: tuple[str, ...], command: str,
-       environment: tuple[tuple[str, str], ...] = ()) -> Imported:
+       environment: tuple[tuple[str, str], ...] = (), scripts: tuple[str, ...] = ()) -> Imported:
     """What the Python call of `words`, standing in `here`, runs beside `codes`, the code of its file or standard input
-    (`script`, the file it is read from, if one), when the command line is `command`. A call of the hook reads each
-    one once: every reader of the line asks, and no file changes while it is judged."""
+    (`script`, the file it is read from, if one), when the command line is `command` and `scripts` are the texts of the
+    shell scripts it runs. A call of the hook reads each one once: every reader of the line asks, and no file changes
+    while it is judged."""
     called = invocation(words)
     if called is None and not codes:
         return NOTHING
     called = called or Invocation(None, None, frozenset(), ())
-    given = startup_variables(command)
+    given = startup_given(command, scripts)
     for name, value in environment:
         if STARTUP_ASSIGNMENT.fullmatch(f"{name}={value}"):
-            given.setdefault(name, []).append(value)
+            given.setdefault(name, []).append((value, command, True))
     if "I" in called.flags or "E" in called.flags:
         given = {}
     reading = _Reading(here)
@@ -233,14 +255,14 @@ def of(words: tuple[str, ...], here: str, script: Path | None, codes: tuple[str,
     isolated = bool({"I", "P"} & called.flags)
     run_folder = None if isolated else script.parent if script is not None and called.module is None else Path(here)
     search = [folder for folder in (run_folder,) if folder is not None]
-    startup = reading.startup_folders(given, command)
+    startup = reading.startup_folders(given)
     search += startup.searched
     roots = [(0, name) for name in ([called.module, f"{called.module}.__main__"] if called.module else [])]
-    for value in [*given.get("PYTHONWARNINGS", []), *called.warnings]:
+    for value in [*(value for value, *_ in given.get("PYTHONWARNINGS", [])), *called.warnings]:
         for spelled in value.split(","):
             category = spelled.split(":")[2] if spelled.count(":") >= 2 else ""
             roots += [(0, category.rpartition(".")[0])] if "." in category else []
-    roots += [(0, value.rpartition(".")[0]) for value in given.get("PYTHONBREAKPOINT", []) if "." in value]
+    roots += [(0, value.rpartition(".")[0]) for value, *_ in given.get("PYTHONBREAKPOINT", []) if "." in value]
     for name in STARTUP_MODULES:
         reading.follow(name, startup.searched)
     for code in startup.codes:
@@ -258,7 +280,8 @@ def of(words: tuple[str, ...], here: str, script: Path | None, codes: tuple[str,
             elif folder is not None and dots <= len(folder.parents):
                 reading.follow(name, [folder if dots == 1 else folder.parents[dots - 2]])
     reading.finish()
-    return Imported(tuple(reading.files.items()), tuple(reading.candidates), tuple(dict.fromkeys(reading.unreadable)))
+    return Imported(tuple(reading.files.items()), tuple(reading.candidates), tuple(dict.fromkeys(reading.unreadable)),
+                    tuple(reading.sealed))
 
 
 class _Startup(NamedTuple):
@@ -280,6 +303,8 @@ class _Reading:
         self.budget = ReadingBudget()
         self.left_unread: set[Path] = set()
         self.followed: set[tuple[str, Path]] = set()
+        self.passed: set[Path] = set()
+        self.sealed: dict[Path, None] = {}
 
     def follow(self, name: str, folders: Sequence[Path]) -> None:
         """Take the files importing `name` from any of `folders` runs."""
@@ -301,7 +326,7 @@ class _Reading:
         time, the file is left to the next call."""
         text = texts.disk_text(path)
         if text is None:
-            self.unreadable.append(f"{path} is not text of at most {texts.MAX_BYTES} bytes")
+            self._take_unread(path)
             return
         if path in self.left_unread:
             return
@@ -314,6 +339,23 @@ class _Reading:
         self.files[path] = text
         self.queue.append((text, path.parent))
 
+    def _take_unread(self, path: Path) -> None:
+        """A file the guard cannot read: a package's file too large to read, as its installer left it, runs unread, and
+        its imports are still followed; any other refuses the call."""
+        if path in self.passed:
+            return
+        real = Path(os.path.realpath(path))
+        found = installed.as_installed(real)
+        why = None if found is None else kept_from_unread(real, found[1])
+        if found is None or why is not None:
+            self.unreadable.append(f"{path} is not text of at most {texts.MAX_BYTES} bytes"
+                                   + (f", and {why}" if why else ""))
+            return
+        folder, text = found
+        self.passed.add(path)
+        self.sealed[folder] = None
+        self.queue.append((text, path.parent))
+
     def finish(self) -> None:
         """Say why the reading stopped, where it did: what is left is not run unread, the call is refused."""
         if self.budget.is_over:
@@ -324,11 +366,15 @@ class _Reading:
                                    f"{self.budget.read_count} of the {self.budget.found_count} found so far were "
                                    f"read): run the command again and the reading goes on")
 
-    def startup_folders(self, given: dict[str, list[str]], command: str) -> _Startup:
-        """Where the startup variables send Python, and the code it runs from there."""
+    def startup_folders(self, given: dict[str, list[tuple[str, str, bool]]]) -> _Startup:
+        """Where the startup variables send Python, and the code it runs from there (`given`: startup_given).
+
+        A script often spells a folder through what it works out as it runs. From a value a script sets, the folders
+        the reading can tell and that are there are taken, and the rest is not refused: the refusals for a value that
+        cannot be followed are the command line's."""
         found = _Startup([], [])
         for name, values in given.items():
-            for value in values:
+            for value, command, typed in values:
                 written = with_values_held(value, command)
                 # the reading of the values writes `$PWD` out too: judge the spelling the line holds, then fill it
                 if HERE_SPELLED.search(value) or HERE_SPELLED.search(written):
@@ -337,6 +383,10 @@ class _Reading:
                         if filled_where_called(f"{name}={value}", command) else value
                 written = os.path.expanduser(written)
                 written = re.sub(r"\$(\{HOME\}|HOME\b)", lambda _: str(Path.home()), written)
+                if not typed:
+                    written = self._told_of_script(name, written)
+                    if not written:
+                        continue
                 if "$" in written or "`" in written:
                     self.unreadable.append(f"{name} is filled in by the shell: write the folder out, or set the "
                                            f"variable to it as written text in a command of its own earlier in the line")
@@ -358,6 +408,14 @@ class _Reading:
                     else:
                         self.unreadable.append(f"{name} names {path}, which is not there: name a file that is there")
         return found
+
+    def _told_of_script(self, name: str, written: str) -> str:
+        """What of a value a script sets names something that is there: of PYTHONPATH each such folder, of another
+        variable the whole value, or nothing."""
+        entries = written.split(os.pathsep) if name == "PYTHONPATH" else [written]
+        return os.pathsep.join(entry for entry in entries
+                               if entry and "$" not in entry and "`" not in entry
+                               and texts.resolved(entry, self.here).exists())
 
     def _startup_folder(self, name: str, folder: Path, found: _Startup) -> None:
         """A folder a startup variable names: it is searched, and its `.pth` files run their `import` lines."""

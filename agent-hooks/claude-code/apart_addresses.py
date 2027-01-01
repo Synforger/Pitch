@@ -49,7 +49,7 @@ def in_code(code: str, *, python: bool, decided: Sequence[str]) -> list[str]:
     """The addresses the strings and numbers of `code` make. `decided` are the port patterns of the `local:` lines."""
     if not decided:
         return []
-    strings, numbers = _python_literals(code) if python else _quoted_literals(code)
+    strings, numbers = python_literals(code) if python else _quoted_literals(code)
     return paired(_parts(strings, numbers), decided)
 
 
@@ -121,7 +121,7 @@ def _parts(strings: Iterable[str], numbers: Iterable[str]) -> Parts:
 
 
 @functools.cache
-def _python_literals(code: str) -> tuple[Sequence[str], Sequence[str]]:
+def python_literals(code: str) -> tuple[Sequence[str], Sequence[str]]:
     """The strings and the whole numbers Python code holds, but for the strings that stand alone (docstrings)."""
     try:
         tree = parsed(code)

@@ -56,6 +56,10 @@ class ClosedFiles:
     def __init__(self, listed: list[Names]) -> None:
         self._listed = listed
 
+    def listed(self) -> list[Path]:
+        """The listed paths, without their case, as they are compared."""
+        return [Path(*names) for names in self._listed]
+
     def closes(self, path: str | Path) -> bool:
         """Whether `path` is a listed one, or lies under one."""
         return any(len(names) >= len(line) and _match(names, line)

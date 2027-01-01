@@ -62,7 +62,7 @@ def record(event: dict, session: str, *, marked: bool) -> None:
     duration_ms = event.get("duration_ms")
     if isinstance(duration_ms, bool) or not isinstance(duration_ms, (int, float)):
         return
-    ended = time.time()
+    ended = event.get("ended_at") or time.time()     # a check made again says when the call returned
     path = _file(session)
     try:
         path.parent.mkdir(parents=True, exist_ok=True)

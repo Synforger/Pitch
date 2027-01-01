@@ -161,9 +161,11 @@ def changed_files_within(places: list[tuple[Path, bool]], since: float, *, hidde
 
 
 def call_started(event: dict) -> float:
-    """When this call itself began: its duration, given by Claude Code, back from now, and the slack."""
+    """When this call itself began: its duration, given by Claude Code, back from now, and the slack. A check made
+    again later (handed.py) counts from when the call returned, `ended_at`."""
     duration_ms = event.get("duration_ms")
-    return time.time() - (duration_ms / 1000 if isinstance(duration_ms, (int, float)) else UNTIMED_CALL_S) - SLACK_S
+    ended = event.get("ended_at") or time.time()
+    return ended - (duration_ms / 1000 if isinstance(duration_ms, (int, float)) else UNTIMED_CALL_S) - SLACK_S
 
 
 def call_began(event: dict, session: str, *, check: str, keeps: list[Callable[[], None]] | None = None) -> float:

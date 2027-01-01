@@ -105,6 +105,20 @@ def goes_on(line: bytes) -> bool:
 
 def new_files(blobs: set[bytes]) -> dict[bytes, list[bytes]]:
     """The lines of each blob, all read by one git."""
+    files = {}
+    for blob, data in new_bytes(blobs).items():
+        lines = data.split(b"\n")
+        files[blob] = lines[:-1] if lines[-1] == b"" else lines
+    return files
+
+
+def binaries(found: list[Added]) -> dict[bytes, bytes]:
+    """The bytes of each new file an added line of which holds a NUL, as a binary's do, by blob."""
+    return new_bytes({added.blob for added in found if any(b"\0" in line for line in added.lines)})
+
+
+def new_bytes(blobs: set[bytes]) -> dict[bytes, bytes]:
+    """The bytes of each blob, all read by one git."""
     if not blobs:
         return {}
     wanted = sorted(blobs)
@@ -116,8 +130,7 @@ def new_files(blobs: set[bytes]) -> dict[bytes, list[bytes]]:
         if len(head) != 3:
             raise ValueError(f"git has no object {blob.decode('ascii', 'replace')}")
         at = end + 1 + int(head[2])
-        lines = out[end + 1:at].split(b"\n")
-        files[blob] = lines[:-1] if lines[-1] == b"" else lines
+        files[blob] = out[end + 1:at]
         at += 1
     return files
 

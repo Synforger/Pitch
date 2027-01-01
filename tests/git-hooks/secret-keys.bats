@@ -4,6 +4,7 @@
 
 load ../_internal/helpers
 load ../_internal/secret-keys
+load ../_internal/zips
 
 setup() {
     setup_words
@@ -269,4 +270,21 @@ staged() {
     push_of "${base}"
     [ "$status" -ne 0 ]
     [[ "${output}" == *"config.txt:7: curl-auth-user"* ]]
+}
+
+@test "pre-push: a key in a file of a compressed zip the commits add stops the push, under the zip and the file" {
+    mk_repo synforger
+    mkdir made && (cd made && mk_zips "${FAKE_KEY}")
+    cp made/clean.whl held.zip
+    git add held.zip
+    commit_bypassing_hooks "a zip with nothing in it"
+    base="$(git rev-parse HEAD)"
+    # written over: a zip a commit changes is read as one it adds is
+    cp made/held.zip held.zip
+    git add held.zip
+    commit_bypassing_hooks "a key in the zip"
+    push_of "${base}"
+    [ "$status" -ne 0 ] || { echo "${output}"; return 1; }
+    stopped_for_key
+    [[ "${output}" == *"held.zip!conf/.env.sample:41:"* ]] || { echo "${output}"; return 1; }
 }

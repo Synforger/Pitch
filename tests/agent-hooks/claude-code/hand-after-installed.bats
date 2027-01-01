@@ -7,6 +7,7 @@ load ../../_internal/helpers
 load _internal/verdicts
 load _internal/hand-after
 load ../../_internal/secret-keys
+load ../../_internal/zips
 
 setup() {
     hand_setup
@@ -207,4 +208,18 @@ sys.exit(hand_after.finds_nothing([Path(sys.argv[2])], "s1", set(), time.monoton
     run python3 -c 'import sys; sys.path.insert(0, sys.argv[1]); import handed_contents, installed_files
 assert installed_files.PASSED_OVER in handed_contents.FETCHED_FOLDERS' "${GUARD_ROOT}/agent-hooks/claude-code"
     [ "${status}" -eq 0 ]
+}
+
+@test "hand-after: installed: a zip unpacked with a package is not opened for keys, the same zip beside it is" {
+    local store="${BATS_TEST_TMPDIR}/store"
+    mkdir -p "${store}/node_modules/x" "${BATS_TEST_TMPDIR}/made"
+    (cd "${BATS_TEST_TMPDIR}/made" && mk_zips "${FAKE_KEY}" && mk_unread_zips)
+    cp "${BATS_TEST_TMPDIR}/made/held.zip" "${BATS_TEST_TMPDIR}/made/locked.zip" "${store}/node_modules/x/"
+    printf '#!/bin/sh\ncp -R "%s/node_modules/." node_modules/\n' "${store}" > "${BATS_TEST_TMPDIR}/bin/npm"
+    chmod +x "${BATS_TEST_TMPDIR}/bin/npm"
+    called "npm install"
+    passed
+    called "cp ${BATS_TEST_TMPDIR}/made/held.zip ${APP}/held.zip"
+    reported
+    [[ "${output}" == *"[secret] ${APP}/held.zip"* && "${output}" != *"node_modules"* ]] || { echo "${output}"; false; }
 }

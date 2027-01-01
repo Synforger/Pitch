@@ -508,7 +508,9 @@ made, moved or removed counts from the next call.
 
 An agent writes a `boundary.txt` only where the operator's grant (`agent-writes.txt`, see *Agent
 entry guard*) hands it the settings file that would hold the same lines; otherwise it is the guard's tab's
-to write (*A change an agent does not make*):
+to write (*A change an agent does not make*). A `boundary.txt` that only the code of one of the guard's own
+programs names (run from the deployed clone, as the corpus scan is) is that program at work and counts as no
+write; one the command line, or a word handed to such a program, names is judged:
 
 | the call | the grant it takes |
 |---|---|
@@ -1079,7 +1081,7 @@ everything.
 `scanners/secrets/secret-scan.py [--name <shown>] [<file>...]` reads files, or standard input, with the
 default rules of the installed gitleaks, and prints one line per key, `<name>:<line>: <kind of key>`,
 never its value (`--fingerprints` adds the print `secret-allow.txt` takes). Exit 0 nothing found, 1
-found, 2 nothing could be looked through. Every way out asks it:
+found, 2 something could not be looked through and no key was found in the rest. Every way out asks it:
 
 | way out | what is looked through |
 |---|---|
@@ -1089,6 +1091,16 @@ found, 2 nothing could be looked through. Every way out asks it:
 | a file left for the operator | its text, after the call that wrote it, and before a copy puts it under a `copies` line |
 | a message to another session, a ticket | its text |
 | `gh`, `scripts/pr-create.sh` | the arguments, the bodies and the files sent (`gh secret set` is left out: a secret store is where a key belongs) |
+
+A zip (a file, or one a commit or a push adds, that starts as a zip does: a `.docx`, a `.jar` or a
+`.whl` too) holds its files compressed, where no key shows, so it is read file by file, with the reading
+and the limits of a file handed on: 2,000 files, 64 MB once opened, 2 zips deep, 60 s. A key is told
+under `<name>!<file in the zip>`, and the look after a call names the zip and the file. A zip that cannot
+be opened, is past a limit or holds bytes outside its structure, and a file in one that is encrypted or
+packed another way, is told as not read, never as holding no key: a push that adds one is refused, unless
+a file pattern of `secret-allow.txt` names the zip. A zip in `node_modules` that the call did not name is
+passed over after a call as every file there is, and is read on the way out. A changed zip is read whole, not
+only what is new in it. Archives of other kinds inside (`.tar.gz`, `.7z`) are looked through as their bytes.
 
 Only lines that stand together are read as one text. A run of added lines ends where the file holds a line
 that was not added (an empty one too), and each run, each file and each commit is read apart, so a `curl`
@@ -1691,7 +1703,9 @@ step earlier, before each tool call, from the same `areas.txt`:
   a pipe into a shell), code that puts it in its own environment (`os.environ[…]`, `process.env.X`, `$ENV{X}`), code
   a command hands the variable to (`GUARD_X=1 python3 push.py`, `env GUARD_X=1 bash push.sh`: a send the code runs is read with
   the variable in front of it, and code of another language that spells a send is refused; `make push GUARD_X=1` hands
-  it to the recipes of the makefile `make` reads, which are read the same way, with those of the files it `include`s,
+  it to the recipes of the makefile `make` reads (under `-C`, bundled as `-kC` too, those of two folders: the one it
+  leads to, spelled from where the call stands as `$(pwd)/sub` too, and the one the call is made from), which are read
+  the same way, with those of the files it `include`s,
   and once more with each variable given a literal value there, by the call or in front of it (`GIT = git`, `make
   GIT=git`, `GIT=git make`; with `make -e` that one stands over the makefile's) put in, and with the variables the
   makefile `export`s (`PATH` aside) set ahead of them; `$(MAKE)` is `make`, what `define` holds is put where a recipe
@@ -1734,7 +1748,12 @@ step earlier, before each tool call, from the same `areas.txt`:
   without the line or its scripts naming the file. A push after the same line changed where it goes (`git remote add`
   or `set-url`, `git config remote.*.url`, `pushurl`, `pushDefault`, `branch.*.remote`) is judged there as well as
   where it went before (`rewritten_remotes.py`); an address the line does not spell is refused as one only known as it
-  runs, and taking an address away (`--unset`, `set-url --delete`, `remote remove`) is not followed. Not read: a variable's name the command does not
+  runs. After the line takes an address away or renames a remote (`--unset`, `set-url --delete`, `remote remove`,
+  `remote rename`), a later push is judged at every address the repository held. A commit, push or
+  `gh` call given a git dir (`GIT_DIR`, `--git-dir`, `GIT_COMMON_DIR`), as its own word, set earlier on the line,
+  exported, or handed to a `-c` string or a script, is judged in that repository as well as in the folder the words
+  lead to; one told a work tree alone is judged in the repository found from where it runs as well. An exported one
+  whose value the line does not show leaves the send unread. Not read: a variable's name the command does not
   spell (`eval`, `export "$n"=…`), code of a language other than Python, a shell and `make` that is given a swapping variable
   from outside, and the files `Include` brings into ssh's config; a variable set inside a subshell counts for the push after it, setting `core.hooksPath` / `guard.scope` /
   `guard.exemptPrefix`, widening the trust in a repository's own hooks
@@ -1953,6 +1972,15 @@ step earlier, before each tool call, from the same `areas.txt`:
   opens a string of its own: the guard reads the commands of such a line as the shell does (what a substitution
   runs first, each string one word), so the `|` of `F="$(grep -lE "a|b" *.py)"` is no pipe. The readers of what
   a line sends read it once more with the outer string kept one word, beside the reading that cuts at that `"`.
+  One line has no cutting reading: a `<( )` in the words of a program that runs none of them and writes no file it is
+  named (`cat`, `cmp`, `comm`, `cut`, `diff`, `echo`, `grep`, `head`, `join`, `paste`, `tail`, `tr`, `wc`) is one word
+  from the start, so `diff <(…) run.sh` reads `run.sh` and does not run it. Only on a plain line: simple commands
+  joined by `;`, `&&`, `||`, `|`, `&`, line breaks or a subshell's brackets, each one of those programs, `cd`, `ls`,
+  `pwd`, `true`, `tabs`, `sort` without an output option or a git that only reads (`diff`, `log`, `rev-parse`,
+  `show`, `status`), with no redirection but to `/dev/null` or another descriptor, no `$` or backtick anywhere and no
+  `--output` however quoted, what each `<( )` runs being such a line too, and what the program prints piped to those
+  readers alone. Both the line that is read and the line being judged are held to this, so a script the line runs is
+  read as before.
 - A word the shell may fill with nothing in front of a `git` leaves `git` the command: a variable
   that neither the line nor the environment sets, one set empty, or a substitution in backticks
   (``` `true` git commit --no-verify ```, `$EMPTY git push`). In front of any other command such a word
@@ -1966,8 +1994,8 @@ step earlier, before each tool call, from the same `areas.txt`:
   (`HOME="$HOME"`) moves nothing.
 - On every machine, a `git` commit or push and a sending `gh` call are judged where they run:
   the command is followed through `cd`, `pushd` / `popd`, a subshell and `git -C`, with a
-  variable set to a literal earlier in the command (`W=/a/b; cd $W`) or in the session's
-  environment (`$HOME`) written out. A folder still only known as the command runs
+  variable set to a literal earlier in the command (`W=/a/b; cd $W`), to one built at its head
+  from such a variable (`R=/a; W=$R/b; cd $W`) or in the session's environment (`$HOME`) written out. A folder still only known as the command runs
   (`cd $W` with `W` set elsewhere, `git -C "$(…)"`) is refused, with the reason asking for the
   folder written out: the guard cannot tell which repository's hooks and areas the send meets.
   So is a push whose remote or URL is still a variable or a substitution at that point
@@ -2176,9 +2204,11 @@ step earlier, before each tool call, from the same `areas.txt`:
   `origin/develop` holds at the same path (git hashes the file and reads the blob), or what the clone's HEAD holds
   while HEAD is in the history of `origin/develop`: a merge the startup check has fetched and `guard-update.sh` has
   not yet deployed leaves the clone behind, and the tools that run the hook (`may-read`, `reach`) must go on meanwhile. A file
-  changed by hand there, or committed in the clone beyond `origin/develop`, is read as any other code). What the
+  changed by hand there, or committed in the clone beyond `origin/develop`, is read as any other code, and so is a
+  program's code an interpreter reads on its standard input: a filter on the line may have changed it). What the
   command line itself writes into the clone, a redirection of that
-  program's output included, is still refused. The file a list in Python code starts Python on
+  program's output included, is still refused, and the file `GITHUB_OUTPUT` or `GITHUB_STEP_SUMMARY` names on a
+  line counts as written, since a program of the guard's own appends to it. The file a list in Python code starts Python on
   (`subprocess.run([sys.executable, script, …])`, the program an interpreter the `may-read` form takes) is read by
   that Python and is not counted as written, unless it is the entry guard, whose lists are held to `may-read`,
   `may-write` and `reach`; the words after it are counted. A name holding a variable set to `$(mktemp …)` is a new
@@ -2210,7 +2240,7 @@ step earlier, before each tool call, from the same `areas.txt`:
   `+src:dst`, `src:dst` or `tag <name>`, `worktree add -B develop`). A fetch with `-u`, `--upload-pack`,
   `--refmap` or `--set-upstream` is refused whatever it fetches. A push from anywhere whose destination is the
   clone or a worktree of it (a path, a `file://` URL, or a remote whose URL is one) is refused whatever ref it
-  writes. Every other ref is made and removed (`branch <name>`, `branch -D <merged branch>`,
+  writes, and so is a push from a repository where a git asked for that destination fails. Every other ref is made and removed (`branch <name>`, `branch -D <merged branch>`,
   `tag <name> <commit>`, `tag -d`, `update-ref` on another ref, `fetch origin pull/5/head:refs/remotes/pr/5`),
   and `push`, `worktree add -b` / `remove`, `gc`, `prune`, `repack`, `notes`, `reflog`, `maintenance run` and
   `merge-tree` (it adds at most objects; one given a strategy option, `-X`, which may run a filter of the
@@ -2229,8 +2259,11 @@ step earlier, before each tool call, from the same `areas.txt`:
   table is read from (`background.txt`: under a `published` folder or inside a listed one, or a worktree of
   one), a git that writes `refs/remotes/origin/*` by hand is refused: `update-ref`, a `symbolic-ref` that
   writes, a fetch or pull from anywhere but `origin` whose refspec writes one (a path, `.`, a `file://` URL,
-  another remote), and a fetch with `--refmap` or `--upload-pack`. A commit never pushed would otherwise count
-  as published, and the words of an area in it would be cleared. A fetch or pull of origin, and every other
+  another remote), a fetch with `--refmap` or `--upload-pack`, pointing origin at a folder of this machine
+  (`remote set-url`, `remote.origin.url`, `-c`), renaming another remote to `origin`, a push into the
+  repository's remote-tracking refs, and a write to the git folder's packed or remote-tracking ref files. A commit never
+  pushed would otherwise count as published, and the words of an area in it would be cleared. `git replace` needs
+  no stop: the table reads objects as they are. A fetch or pull of origin, and every other
   ref, pass. So does one of the URL the repository has for origin, however it is spelled (`https://`, `ssh://`,
   `git@host:`, a host name of ssh's settings, read with `ssh -G`), with no `-c` but an empty `credential.helper`.
 - **A transcript holds what its session read.** Every session's transcript sits under the
@@ -2478,7 +2511,15 @@ step earlier, before each tool call, from the same `areas.txt`:
   where the same command writes such a file or puts files where one would be
   looked for (a recursive copy, a move, a glob, an unpacked archive), and where
   one cannot be read (a file that is not text, a file over 512 KiB, one that is compiled only, or more files
-  than any call can judge in time, about 1,370). A package too large to read in one call is read
+  than any call can judge in time, about 1,370). One file over 512 KiB runs unread: a text under a folder
+  named `site-packages` that a `*.dist-info/RECORD` there lists with the sha256 of what it holds now, outside
+  every area and not kept from every tab, and spelling none of what the guard keeps: its clone or settings, a
+  boundary's folder or its name (a name of English letters alone only as part of a path), a closed file, a
+  folder of Claude's records, `--no-verify`, `hooksPath`, `GIT_CONFIG_` or `SKIP=`. The refusal names which, and
+  for a boundary only its kind and the line. Its imports are followed as any file's, and the command is
+  refused where it writes under that folder. A RECORD is an ordinary file, which an install of one's own
+  package writes too, so such a package, or a file rewritten together with its row, passes, and what such a
+  file writes, sends or runs is not judged: a name it puts together as it runs is not found. A package too large to read in one call is read
   over a few: each call reads the files it can in its time and is refused until they are all read (it
   says how many of the files found so far were read, and to run the command again); what was read of
   a file's text is kept under the sha256 of the text, in a folder of the marks for each version of the
@@ -2491,7 +2532,10 @@ step earlier, before each tool call, from the same `areas.txt`:
   from text the line holds (a heredoc or here-string given to `cat` or `tee`,
   the text `echo` and `printf` print, written by `>` or `>>`), or puts there
   with `cp`, `mv`, `install`, `ditto` or `rsync` from a source the line can name
-  (a file on the disk, or one the command writes). A file that gets the output of a command, unless an
+  (a file on the disk, or one the command writes). Where the source is a folder, a file below the new name is
+  read as the one at the same place below the source (after `cp -R pkg out`, a script run out of `out` is the
+  one in `pkg`), with the folder's contents put straight in where the command does so (`ditto`, a source that
+  ends in a slash or a dot, a destination not made yet). A file that gets the output of a command, unless an
   interpreter's (but one that runs code of the line over each line of its files, `perl -pe` or `ruby -ne`),
   is read with all of each file that command may pass on, whatever the program: one named to it, `<`, a pipe, `( )` or
   `{ }`, into `>`, `tee`, `-o` or `of=`. So is one that a shell the command starts
@@ -2501,7 +2545,9 @@ step earlier, before each tool call, from the same `areas.txt`:
   one of them, and the folder a script takes from its own path. So is one written or put there by a command
   Python code runs (`subprocess.run(["cp", a, b])`, then the run of `b`), in code handed with `-c`, fed, or
   in a script the command runs; such a run of a module (`python -m`) is held to what the command writes as a
-  typed one is. A file written under one spelling is the file
+  typed one is. So is one the Python code puts there itself (`shutil.copy`, `copytree`, `move`, `os.rename`,
+  `symlink`, a file read and written to another), also from a word of the call (`sys.argv`) or from the folder
+  `cwd=` names; a file it runs by `exec` or `runpy.run_path` is read as a script Python runs. A file written under one spelling is the file
   run under another, in whatever case or Unicode form (`Fix.py` and `fix.py`). The file is read as the disk holds it and,
   as a second reading, with what the command writes there added, since a write
   may fail and the old file then runs; nothing a command adds takes away what
@@ -2560,7 +2606,10 @@ step earlier, before each tool call, from the same `areas.txt`:
   The commands in the branches of a `case`, a `for` or an `if` are read as the
   commands they are, in the folder the command stands in there. A quoted word of
   a loop that spells a file with what runs it (`for c in "$PY x.py"; do $c; done`)
-  runs that file in that language, not as a shell script.
+  runs that file in that language, not as a shell script. Where a variable
+  stands for the program, or hands a shell its `-c` line, and holds a line of
+  several words (`c="git commit -n"; $c`) or is a loop's, the line is also read
+  with the held words written out.
 
 - **A tool asks before it reads where the guard cannot see it walk.** A tool
   that goes over the tiers or the folders of the areas in a way the hook does
@@ -2590,9 +2639,10 @@ step earlier, before each tool call, from the same `areas.txt`:
   list is read as a question only where it is written to run that hook: its path
   written whole or put together under the home folder (or the default of a
   variable that holds no other file), a plain run, and code that puts no other
-  run in its place. `may-write` also asks that no variable set by the line, a
-  file it runs or `env=` changes what the hook does (`PYTHON*`, `PATH`, `HOME`,
-  the guard's own). `may-read` and `reach` do not: the checks that ask `may-read`
+  run in its place. `may-write` also asks that no variable set by the line or a
+  file it runs, nor an `env=` of what asks or starts what asks, changes what the
+  hook does (`PYTHON*`, `PATH`, `HOME`, the guard's own): an `env=` reaches that
+  child alone. `may-read` and `reach` do not: the checks that ask `may-read`
   as a session starts and closes run on lines that cannot be followed to the end,
   and the tools that ask `reach` hand it a copy of their environment with the
   folder they ask for. Otherwise the words count as written. The
@@ -2621,6 +2671,8 @@ step earlier, before each tool call, from the same `areas.txt`:
   - **Whom it talks to.** Only its parent: `tabs send` addressed to the parent's tab id (a
     name or another machine is refused), `tabs report`, `SendMessage` to the parent's running
     session or the child's own subagents. The client's message endpoint is not called by hand.
+    The send is read in the command line and in each line it hands to a shell (`bash -c`, `eval`, a
+    substitution, a heredoc fed to a shell); the words standing in any other text are no send.
   - **A child that mends a tool** has places that all publish outside every area (a public
     repository, or one `destinations.txt` declares outside). It is the one child that does not
     inherit what its parent read, since no session that read an area could write such a place;
@@ -2628,7 +2680,8 @@ step earlier, before each tool call, from the same `areas.txt`:
     `child add` print `area` or `tool`.
 
   `area-guard.py marks SESSION` prints the areas a session is held to. An agent does not run
-  `child add` itself, nor write the register under the guard's state folder.
+  `child add` itself, in the line or in one it hands to a shell, nor write the register under the
+  guard's state folder.
 
 - **A conversation written out under a new session id carries what it read.** A client that forks
   a conversation, or moves it to another account, writes its lines out under a new id, and the
@@ -3258,6 +3311,15 @@ session read (`scanners/destinations/send-scan.py`, which any other entry point 
   (`"$DEST"`), what can be read is judged as sent to `s3:?`, `gs:?` or `rclone:?`.
   `socat` and `sftp` to
   another host are refused, since what they send is only known as they run.
+  A recipe that `make` runs is read as a typed line where it, a file it runs, or a
+  recipe it has `make` run spells `scp`, `sftp` or `rsync`: the recipes of the
+  targets the call names and of what they need. Under `-C` two makefiles are read,
+  that of the folder `-C` leads to and that of the folder the call is made from, each
+  with its paths taken from its own folder: the line may put the former there before
+  `make` runs. Every recipe of a makefile is read where which ones run cannot be
+  told: under `-C`, and where a recipe calls `make` by a variable whose value is not read (`M := $(shell echo
+  make)`). Not read: a copy that a script of another language starts through a
+  further script.
   A folder on another machine joins an area with a `host:<host>:<path>` root
   on the area's line in `areas.txt` (`client host:build1:/srv/work/acme`; the
   area needs a folder on this machine too, which holds the text scanned). A
@@ -3270,7 +3332,12 @@ session read (`scanners/destinations/send-scan.py`, which any other entry point 
   `ssh` command whose command or standard input names a path in it, is a send
   into that area (`corpus-scan.py --where --dest <url>` names the area's folder
   here); a path in no root is
-  judged by the machine's own `host:<host>` line. Naming such a path marks an
+  judged by the machine's own `host:<host>` line. An `ssh` command is a send into
+  the area alone only while it writes into such folders or only reads them
+  (`remote_writes.py`): one that writes elsewhere, mentions the folder in an
+  argument, a comment or its input, takes something beside the command, or runs
+  what cannot be told to stay there (another program, a variable or a
+  substitution) is judged by the machine's own line as well. Naming such a path marks an
   agent session as naming a folder here does.
   Every host a `curl` pattern stands for (`{a,b}`, `[1-3]`) is a destination, and
   a variable whose value the command line leaves in no doubt (a literal, `$HOME`,
@@ -4775,8 +4842,8 @@ contract:
   GitHub**: over https, `github.com` or `www.github.com`; over ssh, `github.com`,
   a `github-<alias>`, or a host that `ssh -G <user>@<host>` resolves to `github.com` or
   `ssh.github.com` (a dot that closes the host's name is dropped; one ssh cannot be asked about counts as GitHub, and so does an
-  alias it does not know where `core.sshCommand` or `GIT_SSH_COMMAND` is set, if its name has no dot or is
-  `github.com-<name>`). An `origin`
+  alias it does not know where `core.sshCommand` or `GIT_SSH_COMMAND` is set, or git fails to say whether one is,
+  if its name has no dot or is `github.com-<name>`). An `origin`
   on any other host has none of them to read. This is wider than what lets a
   repository's own hooks run, which takes no other ssh name than
   `github-<alias>`.
@@ -5026,7 +5093,7 @@ A shell handed a process substitution as its script (`bash <(cat run.sh) a`, `sh
 judged as the pipe that runs the same code (`cat run.sh | bash -s -- a`;
 `agent-hooks/claude-code/calls/substituted_scripts.py`), so
 `<(curl …)` is judged as `curl … | bash` is. A `<( )` handed to a program that is no shell (`diff <(cat a) <(cat b)`)
-is read as before. What the pipe does not read stays unread this way too: the output of anything but a plain `cat`
+is not read as a script. What the pipe does not read stays unread this way too: the output of anything but a plain `cat`
 of named files or a text the line spells, and `bash < <(…)`.
 
 ### Reading a command line from its syntax tree (side by side)

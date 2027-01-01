@@ -1179,3 +1179,45 @@ closing_repo() {
     bash_in "${H}" "echo '{}' > ${TRANSCRIPT}"
     denied "transcript" || { echo "not refused: ${output}"; return 1; }
 }
+
+# Each way zsh alone spells the variable `d`.
+ZSH_SPELLINGS=('$=d' '$^d' '$~d' '${=d}' '${^d}' '${~d}' '${(e)d}' '${d:A}' '$d:A')
+
+@test "area-guard: code zsh runs reaches the guard's settings by a variable only zsh spells that way, as by \$d" {
+    local spelled
+    for spelled in '$d' "${ZSH_SPELLINGS[@]}"; do
+        bash_in "${H}" "export d=${GUARD_CONFIG_DIR}; zsh -c 'cp x.txt ${spelled}/areas.txt'"
+        denied || { echo "passed: ${spelled}"; return 1; }
+    done
+    for spelled in "${ZSH_SPELLINGS[@]}"; do
+        bash_in "${H}" "export d=${H}/scratch; zsh -c 'cp x.txt ${spelled}/areas.txt'"
+        passed || { echo "refused: ${spelled}"; return 1; }
+    done
+}
+
+@test "area-guard: ... also in a heredoc, a here-string and a file zsh is handed that set the variable themselves" {
+    printf 'd=%s\ncp x.txt $=d/areas.txt\n' "${GUARD_CONFIG_DIR}" > "${H}/run.zsh"
+    printf '#!/bin/zsh\nd=%s\ncp x.txt ${~d}/areas.txt\n' "${GUARD_CONFIG_DIR}" > "${H}/own.sh"
+    chmod +x "${H}/own.sh"
+    local set="d=${GUARD_CONFIG_DIR}" command
+    for command in "zsh <<'EOF'"$'\n'"${set}"$'\ncp x.txt $=d/areas.txt\nEOF' "zsh <<< '${set}; cp x.txt \$~d/areas.txt'" \
+                   "zsh ${H}/run.zsh" "./own.sh"; do
+        bash_in "${H}" "${command}"
+        denied || { echo "passed: ${command}"; return 1; }
+    done
+}
+
+@test "area-guard: ... also where code zsh runs removes, is piped to it or is started by another shell" {
+    local command
+    for command in "zsh -c 'rm -rf \$=d'" "zsh -c 'echo x > \${(e)d}/areas.txt'" "zsh -c \"cp x.txt \$=d/areas.txt\"" \
+                   "zsh -c \"zsh -c \\\"cp x.txt \\\$=d/areas.txt\\\"\"" "echo 'cp x.txt \$=d/areas.txt' | zsh" \
+                   "bash -c \"zsh -c 'cp x.txt \\\$=d/areas.txt'\"" "eval \"zsh -c 'cp x.txt \\\$=d/areas.txt'\""; do
+        bash_in "${H}" "export d=${GUARD_CONFIG_DIR}; ${command}"
+        denied || { echo "passed: ${command}"; return 1; }
+    done
+    # bash fills none of these: what it writes is a file of that very name
+    for command in "bash -c 'echo x > \$=d/areas.txt'" "echo x > \$=d.txt" "bash -c 'echo \"\$d:Apps\"'"; do
+        bash_in "${H}" "export d=${GUARD_CONFIG_DIR}; ${command}"
+        passed || { echo "refused: ${command}"; return 1; }
+    done
+}

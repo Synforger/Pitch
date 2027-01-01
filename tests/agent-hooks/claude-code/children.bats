@@ -234,6 +234,16 @@ to_session() {
     denied
 }
 
+@test "children: a session does not register a child from a line it hands to a shell, or from a script it writes and runs" {
+    places mine "${TOOL_FIX}"
+    local c add="python3 ${HOOK} child add --child ${CHILD} --parent ${PARENT} --writes ${PLACES}"
+    for c in "bash -c '${add}'" "eval '${add}'" "bash <<< '${add}'" \
+        "cat > ${BATS_TEST_TMPDIR}/s.sh <<'EOF'"$'\n'"${add}"$'\n'"EOF"$'\n'"bash ${BATS_TEST_TMPDIR}/s.sh"; do
+        bash_as "${PARENT}" "${ID_PARENT}" "${H}" "${c}"
+        denied || { echo "not refused: ${c}"; return 1; }
+    done
+}
+
 @test "children: a tab nobody registered is no child, whatever tab id it carries" {
     write_as "${CHILD}" "${ID_CHILD}" "${TOOL_FIX}/a.py"
     passed
@@ -391,6 +401,27 @@ child_send_refused() {
 @test "children: a child sends to no other tab through any program that runs the words after it (the exec, runner and launcher ones)" {
     child_send_refused "exec SEND" "FOO=1 timeout 5 ionice SEND" "direnv exec ${H} SEND" "arch -arm64 SEND" \
         "launchctl asuser 501 SEND" "sudo -Eu me SEND" "uv run SEND" "npx -y SEND" "mise exec -- SEND"
+}
+
+@test "children: a child sends to no other tab from the line a shell is handed, or from a substitution" {
+    child_send_refused "bash -c 'SEND'" 'echo "$(SEND)"' 'X="$(SEND)"' 'echo "$(case a in a) :;; esac; SEND)"' \
+        "eval 'SEND'" "bash <<< 'SEND'" $'bash <<\'EOF\'\nSEND\nEOF' 'diff <(SEND) <(true)'
+}
+
+@test "children: a child sends to no other tab from a compound command" {
+    child_send_refused "if true; then SEND; fi" "while read a; do SEND; done" "{ SEND; }" "f() { SEND; }; f"
+}
+
+@test "children: a child sends to its parent from a handed line, and a line that only holds the words is none" {
+    register "${CHILD}" "${PARENT}"
+    [ "${status}" -eq 0 ]
+    local c stranger="tabs send ${STRANGER} /x/body.txt"
+    for c in "bash -c 'tabs send ${PARENT} /x/body.txt'" "if true; then tabs send ${PARENT} /x/body.txt; fi" \
+        "echo '${stranger}'" "grep -n '${stranger}' ${BATS_TEST_TMPDIR}/rules.md" \
+        "cat <<'EOF' > ${BATS_TEST_TMPDIR}/note.md"$'\n'"${stranger}"$'\n'"EOF"; do
+        bash_as "${CHILD}" "${ID_CHILD}" "${H}" "${c}"
+        passed || { echo "refused: ${c}"; return 1; }
+    done
 }
 
 @test "children: a child sends to its parent through a program that runs the words after it" {

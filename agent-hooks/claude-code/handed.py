@@ -596,7 +596,7 @@ def noted_sheet(event: dict, session: str) -> tuple[dict | None, list[str]]:
     hand, failed = None, []
     if hand_after.active():
         try:
-            hand = hand_after.note(event, session, ended=ENDED)
+            hand = hand_after.note(event, session, ended=event.get("ended_at", ENDED))
         except Exception as error:  # noqa: BLE001 -- what cannot be kept is told, and the other checks still run
             failed.append(hand_after.failed(error))
     handed = handed_note(event, session)
@@ -625,6 +625,8 @@ def look(sheet: dict, *, limit_s: float = math.inf) -> tuple[list[str], list[str
     `limit_s` what was not reached is put off to a later look. A look at the files left for the operator that fails
     is told beside what the other look found, and the next call's begins where it did."""
     session = sheet["session"]
+    if sheet.get("front"):      # its process died: the whole check is made again (after_queue.give_back)
+        return *front(sheet["event"], session), 0
     refused, notes, passed, reasons = [], [], [], []
     deadline, put_off, count = time.monotonic() + limit_s, [], 0
     if sheet["hand"] is not None:
@@ -741,13 +743,19 @@ def front(event: dict, session: str) -> tuple[list[str], list[str]]:
     reasons = narrowed_after.reasons(event, session)
     reasons += settings_watch.reasons(event, session)   # whatever the session read and the settings say
     reasons += gate_after.reasons(event, session)
-    sheet, refused = noted_sheet(event, session)
     notes: list[str] = []
-    if sheet is not None and not queued(sheet):
-        found, notes, _ = look(sheet)
-        if not hand_after.active():     # the look into area folders follows, and may be cut off with the hook
-            found, notes = kept_first(session, found, notes, sheet["env"])
-        reasons += found
+    try:
+        sheet, refused = noted_sheet(event, session)
+        if sheet is not None and not queued(sheet):
+            found, notes, _ = look(sheet)
+            if not hand_after.active():     # the look into area folders follows, and may be cut off with the hook
+                found, notes = kept_first(session, found, notes, sheet["env"])
+            reasons += found
+    finally:
+        # What was kept of the call is with the sheet now, looked at, or given up. Only a process that is killed
+        # leaves it, for the check made again.
+        if hand_after.active():
+            hand_after.forget(event, session)
     reasons += refused
     if not hand_after.active():
         # when the call began is read only by a check that has files to look at, and written down only for one
@@ -787,8 +795,10 @@ def apart(event: dict, session: str) -> None:
     """Run `front` in a process of its own and answer within FRONT_LIMIT_S of the hook's start: with what it found
     where it is done, else with nothing of this call, which is then told after a later one."""
     variables = after_queue.environment()
+    # the call without its result, which may be long, and when it returned
+    call = {**{key: value for key, value in event.items() if key != "tool_response"}, "ended_at": ENDED}
     try:
-        name, held = after_queue.front_mark(session, {key: event.get(key) for key in SHEET_EVENT}, variables)
+        name, held = after_queue.front_mark(session, call, variables)
     except OSError:
         return bounded(event, session)      # no sheet can be kept, so nothing can be handed over
     done, ending = os.pipe()

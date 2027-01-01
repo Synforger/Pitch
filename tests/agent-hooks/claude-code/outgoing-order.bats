@@ -787,6 +787,23 @@ shown_then() {
     passed
 }
 
+@test "order: a command judged twice, for a dollar escaped into handed code, spends one shown block" {
+    held
+    destinations 'host:hooks.example.com company order'
+    local command='curl -s -d ping https://hooks.example.com/x; bash -c "echo \$HOME"' block
+    block="$(printf '```send\ntool: Bash\ncommand:\n%s\n```' "${command}")"
+    said "post it twice"
+    replied "$(printf '%s\n\n%s\n' "${block}" "${block}")"
+    said "送信して"
+    ordered Bash "$(jq -n --arg c "${command}" '{command: $c}')"
+    passed
+    ordered Bash "$(jq -n --arg c "${command}" '{command: $c}')" toolu_2
+    passed                                                # two blocks, two sends: each call spent one
+    ordered Bash "$(jq -n --arg c "${command}" '{command: $c}')" toolu_3
+    denied
+    [[ "${output}" == *"already been spent"* ]]
+}
+
 @test "order: a command is refused when its body is not in it, or it is not the shown one" {
     held
     destinations 'host:hooks.example.com company order'

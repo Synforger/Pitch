@@ -116,11 +116,13 @@ import code_opens  # noqa: E402
 import code_options  # noqa: E402
 import code_writes  # noqa: E402
 import destination_words  # noqa: E402
+import escaped_dollars  # noqa: E402
 import gated_words  # noqa: E402
 import handed_to_addresses  # noqa: E402
 import makefile_recipes  # noqa: E402
 import path_checks  # noqa: E402
 import placed_copies  # noqa: E402
+import remote_writes  # noqa: E402
 import replaced_files  # noqa: E402
 import rsync_excluded  # noqa: E402
 import sent_programs  # noqa: E402
@@ -135,7 +137,7 @@ from command_inputs import held_by  # noqa: E402
 from path_forms import resolved  # noqa: E402
 from shell_commands import NESTED, Command, Input, Word, expands, globs, program_of, simple_commands  # noqa: E402
 from shell_lines import with_line_breaks  # noqa: E402
-from substitution_words import with_substitutions_held  # noqa: E402
+from substitution_words import with_read_files_held, with_substitutions_held  # noqa: E402
 from later import later_part  # noqa: E402
 
 # Parts the judging of most calls uses nothing of: each is loaded at its first use (_common/later.py).
@@ -414,7 +416,10 @@ def shell_words(command: str) -> list[str]:
     and each redirection (`> f`, `2>&1`, `< f`) left out. `shlex.split` keeps `a;` as one word, so
     a break glued to a word was read as an argument of the command before it. Raises ValueError
     on an unclosed quote, as `shlex.split` does. A line break that ends a command is a `;`."""
-    lexer = shlex.shlex(with_substitutions_held(with_line_breaks(command)), posix=True, punctuation_chars=True)
+    judged = calls.current()
+    read = with_substitutions_held(with_read_files_held(with_line_breaks(escaped_dollars.as_split(command)),
+                                                        None if judged is None else judged.command))
+    lexer = shlex.shlex(read, posix=True, punctuation_chars=True)
     lexer.whitespace_split = True
     lexer.commenters = ""      # with_line_breaks left the comments out: a `#` inside a word (`$#`) is no comment
     words: list[str] = []
@@ -1875,12 +1880,20 @@ def shell_sends(tool: str, words: list[str], stdin, folder: CommandFolder, send_
     if expands(host):
         return [Send(UNREAD, payload, unreadable, unknown or MACHINE_UNKNOWN, remedy=remedy, spoken=spoken, doubt=doubt)]
     # A command that names folders of areas on that machine is judged as sent into them; one that
-    # names none, by the machine's own line.
+    # names none, by the machine's own line. One that does not keep to those folders (remote_writes), and what
+    # ssh takes there beside the command, are judged by the machine's line as well.
     roots = remote_roots(send_scan) if tool == "ssh" else []
     corpus = corpus_module(send_scan) if roots else None
     places = sorted({f"host:{host}:{p}" for p in ABS_PATH.findall("\n".join([*line, text]))
-                     if corpus and corpus.remote_area(host, p, roots)}) or [f"host:{host}"]
+                     if corpus and corpus.remote_area(host, p, roots)})
+    if not places or beside or not remote_writes.keeps_inside(
+            " ".join(carried), text, lambda path: corpus.remote_area(host, path, roots) is not None):
+        places.append(f"host:{host}")
     sends = [Send(place, payload, unreadable, unknown, remedy=remedy, spoken=spoken) for place in places]
+    if len(places) > 1 and places[-1] == f"host:{host}":
+        # the machine holds those folders: where they lie is no news to it, so its own line is not asked about a path
+        beyond = ABS_PATH.sub(lambda path: "" if corpus.remote_area(host, path.group(), roots) else path.group(), text)
+        sends[-1] = sends[-1]._replace(payload="\n".join([*map(without_paths, line), *beside, beyond]))
     for jump in jump_hosts.of(options) if tool == "ssh" else []:       # the connection is made to each jump host too
         jump = destination_words.filled(jump, values)
         sends.append(Send(UNREAD, payload, unreadable, unknown or MACHINE_UNKNOWN, remedy=remedy, spoken=spoken)
@@ -2354,10 +2367,13 @@ def code_sends(command: str, cwd: str | CommandFolder, send_scan: Path, depth: i
                           if send not in heard]
         if os.path.basename(words[0]) in makefile_recipes.programs() and depth < NESTED:
             for here in folder.paths:
-                for _, recipe in makefile_recipes.recipes_of(list(words), here, command, reached_only=True):
-                    if COPIES.search(recipe):
-                        heard += [send for send in sends("Bash", {"command": recipe}, read_in, send_scan,
-                                                         depth=depth + 1, from_code=from_code) if send not in heard]
+                for made_in in makefile_recipes.folders_of(words, here):
+                    for _, recipe in makefile_recipes.recipes_of(list(words), made_in, command, reached_only=True):
+                        if runs_a_copy(recipe, made_in, depth + 1):
+                            stands = read_in if made_in == here else made_in
+                            heard += [send for send in sends("Bash", {"command": recipe}, stands, send_scan,
+                                                             depth=depth + 1, from_code=from_code)
+                                      if send not in heard]
         out += as_it_runs(commands[index], heard, run_files, fed_by_line=fed_by_line,
                           typed=depth == 0 and not from_code, behind=behind)
     return out
@@ -2365,6 +2381,40 @@ def code_sends(command: str, cwd: str | CommandFolder, send_scan: Path, depth: i
 
 #: A line that copies files to another host: what code or a recipe runs is read as typed where it holds one.
 COPIES = re.compile(r"(?<![\w-])(?:scp|sftp|rsync)(?![\w-])")
+
+
+def runs_a_copy(script: str, here: str, depth: int) -> bool:
+    """Whether a shell script run in `here`, the code of a file it runs, or a recipe it has `make` run spells a copy to
+    another host: what decides that a recipe is read as a typed line is (sends). The files are found and read as
+    code_sends does."""
+    if COPIES.search(script):
+        return True
+    if depth >= NESTED:
+        return False
+    try:
+        commands = sent_programs.files_of(script, here)
+    except ValueError:
+        return False
+    # the commands that may run a file: an interpreter, a file named by its path, `source`, `uv run`, `make`
+    runs = {at for at, (words, _) in enumerate(commands) if os.sep in words[0] or calls.language_of(words[0]) is not None
+            or words[0] in ("source", ".", "uv") or words[0] in makefile_recipes.programs()}
+    if not runs:
+        return False
+    for at, ((words, _), folder) in enumerate(zip(commands, CommandFolder.along(commands, here, script))):
+        for path in folder.paths if at in runs else ():
+            reading = calls.read(calls.Call(tuple(words), path))
+            for source in (*reading.every_form, *reading.imported, *reading.startup):
+                if calls.language_of(source.program) == "shell":
+                    if runs_a_copy(source.text, path, depth + 1):
+                        return True
+                elif COPIES.search(source.text):
+                    return True
+            if os.path.basename(words[0]) in makefile_recipes.programs():
+                for made_in in makefile_recipes.folders_of(words, path):
+                    recipes = makefile_recipes.recipes_of(list(words), made_in, script, reached_only=True)
+                    if any(runs_a_copy(recipe, made_in, depth + 1) for _, recipe in recipes):
+                        return True
+    return False
 
 
 def behind_the_gate(words: list[str]) -> list[str]:

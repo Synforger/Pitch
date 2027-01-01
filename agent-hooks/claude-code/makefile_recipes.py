@@ -16,6 +16,10 @@ read once more as `export`ed ahead of the recipes.
 `$(MAKE)` is `make`, what `define` holds is put where a recipe names it, and a value that only looks a program up
 (`$(shell command -v git)`) is that program.
 
+`make` runs in the folder `-C` / `--directory` leads to. A caller that asks which folders to read (`folders_of`)
+gets the one the call is made from as well: the line may put the makefile in the other before `make` runs. A variable whose value is not read may be `make` itself (`M := $(shell echo make)`): where a reached
+recipe calls it for a target, or its value names make, which recipes run cannot be told.
+
 Not read: a variable whose value `$(shell ...)`, `!=` or another function otherwise makes, a substitution
 (`$(X:.c=.o)`), a name made of another variable (`$($(X))`), a variable of one target, one the environment held before
 the line, the folders of `-I` and MAKEFILES, an exported PATH, `e` in MAKEFLAGS, a pattern with a folder of its own
@@ -33,6 +37,7 @@ from collections.abc import Iterator, Sequence
 from pathlib import Path
 from typing import NamedTuple
 
+from destination_words import HERE_SPELLED
 from programs import registry
 
 #: The names make looks for, in order, when no makefile is named.
@@ -79,6 +84,12 @@ SUFFIX_RULE = re.compile(r"(\.[A-Za-z0-9]+)(\.[A-Za-z0-9]+)?")
 MAKE_WORD = re.compile(r"(?<![\w.-])g?make(?![\w.-])")
 #: A value that only looks a program up: `$(shell command -v git)`, `$(shell which git)`. Group 1: the program.
 LOOKED_UP = re.compile(r"\$\(shell[ \t]+(?:command[ \t]+-v|which)[ \t]+([\w./-]+)(?:[ \t]+2>[ \t]*/dev/null)?[ \t]*\)")
+#: `$(shell ... make ...)` written where a recipe runs it: a make whose targets are not read.
+SHELLED_MAKE = re.compile(r"\$[({]shell\b[^)}]*\bg?make\b")
+#: A value that names make: `make`, `gmake`, `$(MAKE)`.
+NAMES_MAKE = re.compile(rf"{MAKE_WORD.pattern}|\$[({{]MAKE[)}}]")
+#: What stands before a word that is a command's name: nothing, or what ends the command before it.
+AT_COMMAND = re.compile(r"(?:^|[;&|(])[ \t]*$")
 ENDS_DEFINE = re.compile(r"^[ \t]*endef\b")
 COMMENT = re.compile(r"(?<!\\)#.*$")
 
@@ -121,6 +132,22 @@ def _arguments(words: Sequence[str]) -> Iterator[tuple[str, str]]:
         if next_word:
             value, at = (words[at] if at < len(words) else ""), at + 1
         yield option if whole in file_options else whole, value
+
+
+def folders_of(words: Sequence[str], here: str) -> tuple[str, ...]:
+    """The folders whose makefile a `make` call made from `here` is read in: `here`, and the one `-C` / `--directory`
+    lead to, each in turn, where every one of them is spelled. `make` runs in the latter, and `here` is read too since
+    what stands in the other as the call is judged may not be what stands there as it runs. A spelling of the folder
+    (`$(pwd)/sub`) is `here`: the shell fills it before `make` runs, so no earlier `-C` moves it."""
+    moves = registry.words_of("make", "reads", "chdir_options")
+    folder = here
+    for option, value in _arguments(words):
+        if option in moves:
+            value = HERE_SPELLED.sub(lambda spelled: os.path.realpath(here) if any(spelled.groups()) else here, value)
+            if not value or "$" in value or "`" in value:
+                return (here,)
+            folder = os.path.join(folder, os.path.expanduser(value))
+    return (here,) if folder == here else (here, folder)
 
 
 def named_files(words: Sequence[str]) -> list[str]:
@@ -483,13 +510,32 @@ def _goals(words: Sequence[str], known: set[str]) -> list[str]:
     return goals
 
 
-def _made_by(script: str, words: Sequence[str], known: set[str]) -> list[str]:
+def _calls_unread_make(line: str, known: set[str], unread: dict[str, str]) -> bool:
+    """Whether a recipe line may run `make` by a word that is not read: a `$(shell ... make ...)`, or a variable of
+    `unread` (its value as written) that names make, or that stands as a command ahead of a target's name."""
+    if SHELLED_MAKE.search(line):
+        return True
+    for found in REFERENCE.finditer(line):
+        name = next((group for group in found.groups() if group is not None), None)
+        if name not in unread:
+            continue
+        if NAMES_MAKE.search(unread[name]):
+            return True
+        handed = re.split(r"[;&|<>]", line[found.end():])[0].split()
+        if AT_COMMAND.search(line[:found.start()]) and any(word in known for word in handed):
+            return True
+    return False
+
+
+def _made_by(script: str, words: Sequence[str], known: set[str], unread: dict[str, str]) -> list[str]:
     """The targets the `make` calls of a recipe script name in the same makefile ("" for the default one). A `make`
     that is not a call of its own, runs elsewhere or reads another file is not told."""
     found: list[str] = []
     # `xargs make`, `parallel make`: the targets are what it is fed
     handers = registry.names_with_any(("runs_rest", "code"), hands_input=True)
     for line in CONTINUED.sub("", script).split("\n"):
+        if _calls_unread_make(line, known, unread):
+            raise _Untold
         if not MAKE_WORD.search(line):
             continue
         lexer = shlex.shlex(line, posix=True, punctuation_chars=True)
@@ -533,6 +579,9 @@ def _reached(words: Sequence[str], here: str, texts: list[tuple[str, str]], vari
                     if Path(here, name).exists() and _read(Path(here, name)) is None:
                         raise _Untold
                     remade.append(name)
+    # the variables make sets to what is not read, each with its value as written
+    unread = {found.group(1): found.group(3) for _, text in texts for line in _rule_lines(text)
+              if (found := ASSIGNMENT.match(line)) and found.group(1) not in variables}
     kept: list[set[int]] = [set() for _ in texts]
     done: set[str] = set()
     queue = [*(named or defaults), *(name for name in remade if name in known or any(_matches(p, name, here) for p in patterns))]
@@ -551,7 +600,7 @@ def _reached(words: Sequence[str], here: str, texts: list[tuple[str, str]], vari
                 mine |= new
                 added.append(_filled(recipe_script("\n".join(each.lines[at] for at in sorted(new))), variables))
             queue += each.needs.get(name, {})
-        for made in [made for script in added for made in _made_by(script, words, known)]:
+        for made in [made for script in added for made in _made_by(script, words, known, unread)]:
             if made and made not in known:
                 raise _Untold
             queue += [made] if made else defaults

@@ -39,6 +39,29 @@ class _Written(ast.NodeTransformer):
         return self._value(node.args[0], node) if node.args and self._values.dotted(node.func) in READS else node
 
 
+#: What changes the environment code reads, so that the environment of the call is not what a later read gets.
+CHANGES = frozenset({"os.environ.update", "os.environ.setdefault", "os.environ.pop", "os.environ.clear", "os.putenv",
+                     "os.unsetenv"})
+
+
+def with_values(code: str, environment: Mapping[str, str]) -> str:
+    """`code` with each read of a name of `environment` written as its value; as it is where it reads none, changes the
+    environment it reads, or does not parse."""
+    if not environment or ("environ" not in code and "getenv" not in code):
+        return code
+    try:
+        tree = ast.parse(code)
+        values = path_values.PathValues(tree, code_walks._imports(tree))
+        if any(isinstance(node, ast.Subscript) and not isinstance(node.ctx, ast.Load) and values.dotted(node.value) == "os.environ"
+               or isinstance(node, ast.Call) and values.dotted(node.func) in CHANGES for node in ast.walk(tree)):
+            return code
+        reads = _Written(values, environment)
+        tree = reads.visit(tree)
+        return ast.unparse(ast.fix_missing_locations(tree)) if reads.written else code
+    except (SyntaxError, ValueError, RecursionError):
+        return code
+
+
 def _filled(code: str, environment: Mapping[str, Sequence[str]]) -> Iterator[tuple[ast.AST, set[str]]]:
     """(the tree of `code` with each read of a name of `environment` written as its value, the values written), once
     for each choice of what the names may hold; none where it reads none of them, or does not parse."""

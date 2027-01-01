@@ -23,6 +23,8 @@ import re
 from collections.abc import Callable
 from pathlib import Path
 
+import rewritten_remotes
+
 #: The reason given for a subcommand in none of the tables below.
 UNKNOWN_CHANGE = "the guard does not know what it changes"
 #: Subcommands that only read the repository, whatever their words (from `git help -a`; one that may write a file,
@@ -387,6 +389,12 @@ def same_repository(url: str, other: str, ssh_hostname: Callable[[str], str]) ->
     return first == second
 
 
+def of_this_machine(address: str) -> bool:
+    """Whether a remote's address names a folder of this machine, or one the line does not spell: no host stands
+    ahead of a `:` in it."""
+    return address.startswith(("file://", ".", "/", "~", "$", "`")) or ":" not in address
+
+
 def public_ref_change(sub: str, rest: tuple[str, ...], *, origin: str = "", settings: tuple[str, ...] = (),
                       ssh_hostname: Callable[[str], str] = str) -> str | None:
     """What of PUBLIC_REFS a `git <sub> <rest>` writes by hand, or None, run in a repository the table of public
@@ -399,8 +407,18 @@ def public_ref_change(sub: str, rest: tuple[str, ...], *, origin: str = "", sett
     no setting for the call (`settings`) but NO_CREDENTIAL_HELPER: a clone fetched without signing in."""
     if sub in ("update-ref", "symbolic-ref"):
         return named_ref_change(sub, rest, PUBLIC_REFS)
+    if sub in ("remote", "config"):
+        if sub == "remote" and rest[:1] == ("rename",) and rest[-1:] == ("origin",):
+            return "which remote is origin"
+        address = next((value for key, value in rewritten_remotes.written(sub, list(rest))
+                        if key.lower() == "remote.origin.url"), None)
+        return None if address is None or not of_this_machine(address) else f"where origin is fetched from, to {address}"
     if sub not in ("fetch", "pull"):
         return None
+    moved = next((value for key, _, value in (setting.partition("=") for setting in settings)
+                  if key.lower() == "remote.origin.url" and of_this_machine(value)), None)
+    if moved is not None and git_words(rest, FETCH_VALUED)[1][:1] in ([], ["origin"]):
+        return f"the refs of origin, fetched from {moved}"
     valued = PULL_VALUED if sub == "pull" else FETCH_VALUED
     options, words = git_words(rest, valued)
     of_origin = words[:1] == ["origin"] or (bool(words) and all(each.lower() == NO_CREDENTIAL_HELPER

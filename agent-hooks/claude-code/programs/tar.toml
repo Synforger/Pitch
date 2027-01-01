@@ -16,6 +16,7 @@ write_modes = ["c", "r", "u", "A", "--create", "--append", "--update", "--concat
 unpack_modes = ["x", "--extract", "--get"]
 read_modes = ["t", "d", "--list", "--diff", "--compare"]
 file_options = ["-f", "--file"]
+stdout_options = ["-O", "--to-stdout"]   # the members it opens go to the standard output, so none is written
 folder_options = ["-C", "--directory"]
 valued_options = ["-b", "-T", "-X", "--files-from", "--exclude-from", "--blocking-factor", "--exclude", "--include"]
 absolute_options = ["-P", "--absolute-names", "--absolute-paths"]   # members are opened where they name themselves

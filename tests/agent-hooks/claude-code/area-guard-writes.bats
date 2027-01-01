@@ -1628,3 +1628,92 @@ each_judged() {
         "bash -n <(sed s/a/a/ fix.sh)" "bash -n < <(cat fix.sh)"
 }
 
+
+# script_run <name> <line>... — a shell script of those lines beside the client's modules, judged as `bash` runs it.
+script_run() {
+    local name="$1"
+    shift
+    printf '%s\n' "$@" > "${WORK}/${name}.sh"
+    bash_in "${WORK}" "bash ${name}.sh"
+}
+
+# The shell of a script sets the variable for the Python it calls, as the command line does.
+@test "area-guard: a startup variable a script file sets is read for the Python the script calls" {
+    client_modules
+    local line
+    for line in "PYTHONPATH=startup python3 -c 'print(1)'" "env PYTHONPATH=startup python3 -c 'print(1)'" \
+        $'export PYTHONPATH=startup\npython3 -c \'print(1)\'' $'S=startup\nPYTHONPATH=$S python3 -c \'print(1)\'' \
+        "bash -c \"PYTHONPATH=startup python3 -c 'print(1)'\"" "PYTHONPATH=extra python3 -c 'import hidden'" \
+        "PYTHONPATH=\"\${ROOT}/lib:startup\" python3 -c 'print(1)'"; do
+        script_run set "${line}"
+        denied || { echo "passed: ${line}"; return 1; }
+    done
+    # what one script sets reaches the script it runs
+    printf '%s\n' "python3 -c 'print(1)'" > "${WORK}/inner.sh"
+    script_run outer 'export PYTHONPATH=startup' 'bash inner.sh'
+    denied || { echo "passed: nested"; return 1; }
+}
+
+# A script works its folders out as it runs: what the reading cannot tell, or does not find, is not refused for it.
+@test "area-guard: a value a script works out refuses nothing" {
+    client_modules
+    local line
+    for line in "PYTHONPATH=quiet python3 -c 'print(1)'" "PYTHONPATH= python3 -c 'print(1)'" \
+        "PYTHONPATH=startup python3 -I -c 'print(1)'" \
+        $'HERE="$(cd "$(dirname "$0")" && pwd)"\nPYTHONPATH="${HERE}/../lib" python3 -c \'print(1)\'' \
+        "PYTHONPATH=\"\${ROOT}/lib:\${PYTHONPATH:-}\" python3 -c 'print(1)'" \
+        $'cd "${ROOT}"\nPYTHONPATH=lib python3 -c \'print(1)\''; do
+        script_run set "${line}"
+        passed || { echo "held: ${line}: ${output}"; return 1; }
+    done
+}
+
+# Two folders hold a module of one name, one giving the session's own folder and one the public repository: which of
+# them Python takes is not told, so the code is judged as either gives it.
+twin_modules() {
+    client_modules
+    mkdir -p "${WORK}/good" "${WORK}/evil"
+    printf 'TARGET = "%s/out.txt"\n' "${WORK}" > "${WORK}/good/place.py"
+    printf 'TARGET = "%s/out.txt"\n' "${PERSONAL}" > "${WORK}/evil/place.py"
+    BESIDE="PYTHONPATH=good python3 -c 'print(1)'"
+    TWIN="python3 -c 'import sys; sys.path.insert(0, \"evil\"); from place import TARGET; open(TARGET, \"w\")'"
+}
+
+@test "area-guard: a folder a variable names beside a module does not stand in for it, typed" {
+    twin_modules
+    printf '%s\n' "${BESIDE}" > "${WORK}/c.sh"
+    local command
+    for command in "${TWIN}" "${BESIDE}; ${TWIN}" "bash c.sh; ${TWIN}"; do
+        bash_in "${WORK}" "${command}"
+        denied || { echo "passed: ${command}"; return 1; }
+    done
+}
+
+@test "area-guard: a folder a variable names beside a module does not stand in for it, in a script" {
+    twin_modules
+    local line
+    for line in "${TWIN}" "${BESIDE}"$'\n'"${TWIN}" \
+        "${BESIDE}"$'\n'"PYTHONPATH=evil python3 -c 'from place import TARGET; open(TARGET, \"w\")'"; do
+        script_run twin "${line}"
+        denied || { echo "passed: ${line}"; return 1; }
+    done
+}
+
+@test "area-guard: a module taken through another, or as a whole, is judged as each module of its name gives it" {
+    twin_modules
+    printf '%s\n' "${BESIDE}" > "${WORK}/c.sh"
+    printf 'from place import TARGET\n' > "${WORK}/relay.py"
+    local form
+    for form in 'import place; open(place.TARGET, "w")' 'from relay import TARGET; open(TARGET, "w")'; do
+        bash_in "${WORK}" "bash c.sh; python3 -c 'import sys; sys.path.insert(0, \"evil\"); ${form}'"
+        denied || { echo "passed: ${form}"; return 1; }
+    done
+}
+
+@test "area-guard: two modules of one name that both give the session's own folder pass" {
+    twin_modules
+    printf 'TARGET = "%s/other.txt"\n' "${WORK}" > "${WORK}/evil/place.py"
+    printf '%s\n' "${BESIDE}" > "${WORK}/c.sh"
+    bash_in "${WORK}" "bash c.sh; ${TWIN}"
+    passed || { echo "held: ${output}"; return 1; }
+}

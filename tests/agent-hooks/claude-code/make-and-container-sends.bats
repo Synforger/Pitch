@@ -637,3 +637,32 @@ PY
     bash_in "${PERSONAL}" "GUARD_X=1 make -f self.mk go"
     denied "sends with" || { echo "not refused: ${output}"; return 1; }
 }
+
+# skipping_makefiles — `sub` pushes with the checks skipped, `clean` sends nowhere.
+skipping_makefiles() {
+    mkdir -p "${PERSONAL}/sub" "${PERSONAL}/clean"
+    printf 'push:\n\tgit push --no-verify origin main\n' > "${PERSONAL}/sub/Makefile"
+    printf 'push:\n\techo hi\n' > "${PERSONAL}/clean/Makefile"
+}
+
+@test "make: -C bundled with other options, or spelled from the folder the call stands in, is read for a skip and a send" {
+    skipping_makefiles
+    local command
+    for command in "make -kC sub push" 'make -C "$(pwd)/sub" push' 'make -C `pwd -P`/sub push'; do
+        bash_in "${PERSONAL}" "${command}"
+        denied "git push --no-verify" || { echo "not refused: ${command}: ${output}"; return 1; }
+    done
+    bash_in "${PERSONAL}" 'make -C "$(pwd)/sub" push GUARD_X=1'
+    denied "GUARD_X" || { echo "the send: ${output}"; return 1; }
+    for command in "make -kC clean push" 'make -C "$(pwd)/clean" push'; do
+        bash_in "${PERSONAL}" "${command}"
+        passed || { echo "refused: ${command}: ${output}"; return 1; }
+    done
+}
+
+@test "make: a skip in the makefile of the calling folder is read under -C, which the line may copy there before make" {
+    skipping_makefiles
+    cp "${PERSONAL}/sub/Makefile" "${PERSONAL}/Makefile"
+    bash_in "${PERSONAL}" "mkdir t && cp Makefile t/ && make -C t push"
+    denied "git push --no-verify" || { echo "not refused: ${output}"; return 1; }
+}

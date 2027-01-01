@@ -277,7 +277,7 @@ import hand_after
 
 
 class Judge:
-    unchecked, unread, inside, unfinished = {}, set(), set(), set()
+    unchecked, unread, inside, unfinished, holders = {}, set(), set(), set(), {}
 
     def _shared(self):     # one look of its own: no other sheet's answers
         return None
