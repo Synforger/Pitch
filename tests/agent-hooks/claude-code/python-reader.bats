@@ -1261,3 +1261,10 @@ sorted(['../../.claude/projects/-w/abc.jsonl'], key=lambda p: os.remove(p))"
         $'pass\nclass A:\n    def get(self, p): return len(p)\na = A()\nprint(list(map(lambda p: a.get(p), ["M/s1.json"])))' \
         "${wipe}"'print(sorted(["M/s1.json"], key=lambda p: len(p)))'
 }
+
+# A member found by its name may hand back the very name: the walk takes each name once and answers.
+@test "python reader: members of a class of the code that name one another are each read once, and the call is answered" {
+    each_call denied \
+        $'pass\nclass A:\n    def get(self, p): return len(p)\nclass B:\n    get = A().get\nprint(sorted(["M/s1.json"], key=lambda p: B().get(p)))' \
+        $'pass\nclass A:\n    get = A0().size\n    size = A0().get\nprint(sorted(["M/s1.json"], key=lambda p: A().get(p)))'
+}

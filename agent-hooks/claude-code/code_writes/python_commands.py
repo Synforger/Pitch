@@ -145,9 +145,11 @@ class _Commands:
         to write (what `known_writes_only` counts, and a write method called off a path's class), itself or in a
         function or a class's member of the code it calls or hands on; a member is found by its name alone. A call
         this module does not know makes it no writer: a key or a replacement function calls many that write
-        nothing. The parts are read with a stack of this function's own, each function once."""
+        nothing. The parts are read with a stack of this function's own, each function once and each member's name
+        once, so members that name one another end."""
         pending = [node]
         met: set[int] = set()
+        asked: set[str] = set()
         while pending:
             part = pending.pop()
             if isinstance(part, ast.IfExp):
@@ -160,9 +162,9 @@ class _Commands:
                 return True
             elif isinstance(value, ast.Call) and value.args and self._dotted(value.func) == "operator.methodcaller":
                 pending.extend(self._members_named(
-                    self._joined(self._value(value.args[0]), whole=True) or self._word(value.args[0])))
+                    self._joined(self._value(value.args[0]), whole=True) or self._word(value.args[0]), asked))
             elif isinstance(part, ast.Attribute) and self._dotted(part) is None:
-                pending.extend(self._members_named(part.attr))
+                pending.extend(self._members_named(part.attr, asked))
             elif (function := part if isinstance(part, (ast.FunctionDef, ast.AsyncFunctionDef))
                     else self._lambda(part) or self._function(part)) is not None and id(function) not in met:
                 met.add(id(function))
@@ -178,8 +180,12 @@ class _Commands:
                         pending.append(inner.func)
         return False
 
-    def _members_named(self, name: str) -> Iterator[ast.AST]:
-        """The methods, and the values of a class's body, that a class of the code gives `name`."""
+    def _members_named(self, name: str, asked: set[str]) -> Iterator[ast.AST]:
+        """The methods, and the values of a class's body, that a class of the code gives `name`; nothing for a name
+        in `asked`, which it joins."""
+        if name in asked:
+            return
+        asked.add(name)
         for cls in walked_of(self._tree, ast.ClassDef):
             yield from (node for node in cls.body
                         if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)) and node.name == name)
