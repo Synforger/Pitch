@@ -35,10 +35,10 @@ test_companions = [
 # What a call writes besides the archive (the folder it builds it in, its log), and the command it tests one with.
 also_written = ["-b", "--logfile-path", "--temp-path", "-lf"]
 command_options = ["-TT", "--unzip-command"]
-# Options run together are read letter by letter, up to one that takes a value (`-rP word a.zip`): these are the
-# ones spelled with two characters, so that `-db` is not read as `-d` and `-b`.
 # The options whose values go on until a word `@` (`zip -x "*.o" "*.c" @ out.zip f`).
 closed_list_options = ["--exclude", "--include", "-i", "-x"]
+# Options run together are read letter by letter, up to one that takes a value (`-rP word a.zip`): these are the
+# ones spelled with two characters, so that `-db` is not read as `-d` and `-b`.
 two_letter_options = [
   "-DF", "-FF", "-FI", "-FS", "-MM", "-RE", "-TT", "-UN", "-db", "-dc", "-dd", "-dg", "-ds", "-du", "-dv", "-fd",
   "-fz", "-h2", "-la", "-lf", "-li", "-ll", "-mm", "-nw", "-sU", "-sb", "-sc", "-sd", "-sf", "-so", "-sp", "-su",
