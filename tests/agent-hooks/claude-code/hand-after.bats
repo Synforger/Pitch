@@ -1051,6 +1051,23 @@ PY
     told_of "${PUBLIC}/${name}" secret:1
 }
 
+@test "hand-after: the signature Claude Code keeps of its limits is not looked at, and a file of its name that says more is" {
+    key_scan_stand_in
+    local value="FAKE""KEY-6" work="${H}/.claude-work" other="${H}/.claude-other" name=policy-limits.json.signature.json
+    mkdir -p "${work}" "${other}"
+    began
+    printf '{"jws":"eyJhbGciOiJFUzI1NiJ9.%s.c2ln","receivedAt":1}\n' "${value}" | tee "${work}/${name}" "${work}/x${name}" \
+        "${PUBLIC}/${name}" > /dev/null
+    printf '{"jws":"eyJhbGciOiJFUzI1NiJ9.e30.c2ln","receivedAt":1,"note":"%s"}\n' "${value}" > "${other}/${name}"
+    expects toolu_1 "[[\"${work}\", true], [\"${other}\", true]]"
+    after toolu_1 Bash "${PUBLIC}"
+    reported
+    [[ "${output}" != *".claude-work/${name}"* ]] || { echo "${output}"; return 1; }
+    told_of "${work}/x${name}" secret:1
+    told_of "${PUBLIC}/${name}" secret:1
+    told_of "${other}/${name}" secret:1
+}
+
 # in_temporary <seconds before and after the write> <file> — a key put into <file> of the temporary folder a call left
 # running was let write whole, with that long between the write and the calls around it; then the look of the later call
 # (the command it runs: LATER).

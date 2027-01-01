@@ -32,6 +32,11 @@ INPUT_HISTORY_NAME = "history.jsonl"
 INPUT_HISTORY = re.compile(r"\.claude[^/]*/" + re.escape(INPUT_HISTORY_NAME), re.IGNORECASE)
 #: The key Claude Code makes as it starts and keeps for that running session, by the number of its process.
 SESSION_KEY = re.compile(r"\.claude[^/]*/sessions/[0-9]+\.[0-9a-f]{64}\.key", re.IGNORECASE)
+#: The signature Claude Code keeps beside the limits its service handed it, written anew as it asks again: a JWS, which
+#: shows who signed and opens nothing.
+LIMITS_SIGNATURE = re.compile(r"\.claude[^/]*/policy-limits\.json\.signature\.json", re.IGNORECASE)
+JWS = re.compile(r"eyJ[\w-]+\.[\w-]+\.[\w-]+", re.ASCII)
+LIMITS_SIGNATURE_BYTES = 64 * 1024
 #: The records of one config folder. Named step by step, so a `projects` that is a link is followed:
 #: several config folders may share one, and `rglob` steps into no link below the folder it starts at.
 OF_ONE = "projects/*/*.jsonl*"
@@ -140,6 +145,21 @@ def is_session_key(path: Path, homes: Iterable[Path]) -> bool:
     """Whether `path` is the key Claude Code keeps for a session that runs: every session has one of its own, and the
     session it is of needs it as long as it runs."""
     return any(home in path.parents and SESSION_KEY.fullmatch(path.relative_to(home).as_posix()) for home in homes)
+
+
+def is_limits_signature(path: Path, homes: Iterable[Path]) -> bool:
+    """Whether `path` is the signature Claude Code keeps of the limits it was handed, and holds that alone: a call may
+    write under this name too, so a file that says anything else is none."""
+    if not any(home in path.parents and LIMITS_SIGNATURE.fullmatch(path.relative_to(home).as_posix()) for home in homes):
+        return False
+    import json     # loaded where it is used: most calls find no such file
+    try:
+        with open(path, encoding="utf-8") as file:
+            held = json.loads(file.read(LIMITS_SIGNATURE_BYTES))
+    except (OSError, ValueError, RecursionError):
+        return False
+    return isinstance(held, dict) and set(held) == {"jws", "receivedAt"} and type(held["receivedAt"]) is int \
+        and isinstance(held["jws"], str) and JWS.fullmatch(held["jws"]) is not None
 
 
 def may_be_input_history(place: Path, homes: Iterable[Path]) -> bool:
