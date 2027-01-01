@@ -131,7 +131,7 @@ class _Walk:
                 word.startswith("-") or word == "pipefail" for word in args):
             return True
         if program == "cd":
-            if len(paths) != 1 or not self._takes(paths[0]):
+            if paths is None or len(paths) != 1 or not self._takes(paths[0]):
                 return False
             self._folder, self.used = self._absolute(paths[0]), True
             return True
@@ -181,6 +181,10 @@ class _Walk:
 
     def _paths(self, program: str, args: list[str]) -> list[str] | None:
         """The words of a command that name paths, or None where one of its words does something else."""
+        # an option may hold the place it writes to (`--output=/tmp/x`, `-o/tmp/x`, `cp -t /tmp`)
+        if any(word.startswith("-") and "/" in word for word in args) or program in ("cp", "mv") and any(
+                re.fullmatch(r"-[A-Za-z]*t|--target-directory", word) for word in args):
+            return None
         if program == "git":
             folder = args[1] if args[:1] == ["-C"] and len(args) > 2 else None
             rest = args[2:] if folder else args

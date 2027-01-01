@@ -38,6 +38,12 @@ remote_roots() {
     passed
 }
 
+# refused_by_machine <command> — the line is refused by the line of the machine itself
+refused_by_machine() {
+    bash_call "$1"
+    denied && [[ "${output}" == *"host:build1"* ]] || { echo "not refused: $1: ${output}"; return 1; }
+}
+
 @test "outgoing remote: a folder's name in an argument, after an ls, in a comment or in the input is no send into it" {
     remote_roots
     local command
@@ -45,12 +51,20 @@ remote_roots() {
         "ssh build1 'ls /srv/work/acme; echo ${CLIENT_TEXT}'" \
         "ssh build1 'ls /srv/work/acme # ${CLIENT_TEXT}'" \
         "ssh build1 cat <<< '/srv/work/acme ${CLIENT_TEXT}'" \
-        "ssh build1 'cat > /tmp/note; ls /srv/work/acme' < body.txt" \
+        "ssh build1 'cat > /tmp/note; ls /srv/work/acme' < body.txt"; do
+        refused_by_machine "${command}"
+    done
+}
+
+@test "outgoing remote: a write beside the folder, or to a place the line does not tell, is no send into it alone" {
+    remote_roots
+    local command
+    for command in \
         "ssh build1 'cat > \"\$OUT\"; ls /srv/work/acme' < body.txt" \
         "ssh build1 'cat > /srv/work/acme/\$NAME' < body.txt" \
-        "ssh build1 'cat > /srv/work/acme/../other/body.txt' < body.txt"; do
-        bash_call "${command}"
-        denied && [[ "${output}" == *"host:build1"* ]] || { echo "not refused: ${command}: ${output}"; return 1; }
+        "ssh build1 'cat > /srv/work/acme/../other/body.txt' < body.txt" \
+        "ssh build1 'cat > /srv/work/acme/a && cp -t /tmp /srv/work/acme/a' < body.txt"; do
+        refused_by_machine "${command}"
     done
 }
 
@@ -62,7 +76,16 @@ remote_roots() {
         "ssh build1 'cd /srv/work/acme && cat > in/body.txt' < body.txt" \
         "ssh build1 'tee /srv/work/acme/in/body.txt > /dev/null' < body.txt" \
         "ssh build1 'cat >> /srv/work/acme/log.txt' <<< '${CLIENT_TEXT}'" \
-        "ssh build1 'echo \"${CLIENT_TEXT}\" > /srv/work/acme/log.txt'" \
+        "ssh build1 'echo \"${CLIENT_TEXT}\" > /srv/work/acme/log.txt'"; do
+        bash_call "${command}"
+        passed || { echo "refused: ${command}: ${output}"; return 1; }
+    done
+}
+
+@test "outgoing remote: a heredoc written into the folder, and a command that only reads it, are sent into it" {
+    remote_roots
+    local command
+    for command in \
         $'ssh build1 \'cat > /srv/work/acme/in/note.txt\' <<\'E\'\n'"${CLIENT_TEXT}"$'\nE' \
         $'ssh build1 <<\'E\'\ncd /srv/work/acme\necho \''"${CLIENT_TEXT}"$'\' >> log.txt\nE' \
         "ssh build1 'cat /srv/work/acme/notes.md | grep -e calibration'" \
