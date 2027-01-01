@@ -17,6 +17,7 @@ the only one, but for what judges what is sent: it reads the script as it stands
 
 from __future__ import annotations
 
+import functools
 import os
 import re
 import shlex
@@ -125,6 +126,7 @@ def with_own_place(code: str, file: Path, words: Sequence[str], *, named: bool) 
     return written, sure
 
 
+@functools.lru_cache(maxsize=32)        # a script run by many commands is asked of each time
 def with_run_names(text: str, code: str) -> str:
     """`text` (the script `code`, its own place written out) with the name of each file it runs written out where the
     script settles the variables in it (`F=t; python3 "$F/x.py"`), as a typed line's are (destination_words.with_here).
@@ -137,6 +139,7 @@ def with_run_names(text: str, code: str) -> str:
     except ValueError:
         return text
     written: list[tuple[int, int, str]] = []
+    values: dict[tuple[str, bool], str] = {}    # a name many commands run is settled once
     words: list[Word] = []
     spots: dict[int, tuple[int, int]] = {}      # id of a word -> where the text holds it
     redirected = False
@@ -153,7 +156,9 @@ def with_run_names(text: str, code: str) -> str:
             runs = language_of(name) is not None or name in ("source", ".")
             file = next((word for word in program[1:] if not word.startswith("-")), None) if runs else program[0]
             if file is not None and id(file) in spots and ("$" in file or "`" in file):
-                value = destination_words.with_here(file, code)
+                if (key := (str(file), file.expands)) not in values:
+                    values[key] = destination_words.with_here(file, code)
+                value = values[key]
                 if value != file and "$" not in value and "`" not in value:
                     written.append((*spots[id(file)], shlex.quote(value)))
         words, spots = [], {}
