@@ -281,3 +281,9 @@ EOF"
     read_line "{ : } always { scp f h: }"
     grep -q '"scp", "f", "h:"' <<< "${output}"
 }
+
+@test "shell_commands: a line read on from an earlier one that begins the same is read as from its head" {
+    run python3 "${BATS_TEST_DIRNAME}/_internal/read_on.py" "${GUARD_ROOT}/_common"
+    [ "${status}" -eq 0 ] || { echo "${output}"; return 1; }
+    [ "${output}" = $'gone on from a head: many\ndiffer: 0' ] || { echo "${output}"; return 1; }
+}

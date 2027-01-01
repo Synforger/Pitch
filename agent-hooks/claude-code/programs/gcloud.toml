@@ -4,3 +4,17 @@ names = ["gcloud"]
 [[changes_credential]]
 service = true
 global_options_with_value = ["--account", "--configuration", "--project"]
+
+# The options of `storage cp` and `mv` whose next word is surely their value (gcloud reference; those whose value is a
+# file or a key are not here). outgoing.py bucket_sends reads them.
+[[sends]]
+copies = true
+options_with_value = [
+  "-L", "-a", "-j", "-s", "-z", "--account", "--billing-project", "--canned-acl", "--configuration",
+  "--content-md5", "--flatten", "--format", "--gzip-in-flight", "--gzip-local", "--if-generation-match",
+  "--if-metageneration-match", "--impersonate-service-account", "--manifest-path", "--predefined-acl", "--project",
+  "--retain-until", "--retention-mode", "--storage-class", "--trace-token", "--verbosity", "--additional-headers",
+  "--cache-control", "--content-disposition", "--content-encoding", "--content-language", "--content-type",
+  "--custom-contexts", "--custom-metadata", "--custom-time", "--remove-custom-contexts", "--remove-custom-metadata",
+  "--update-custom-contexts", "--update-custom-metadata",
+]
