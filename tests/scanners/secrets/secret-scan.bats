@@ -428,30 +428,58 @@ PY
     [ -z "${output}" ]
 }
 
-@test "secret-scan: a longer number, a quoted one and one that is more than a number are still told" {
+# told <first> <count> — each of those lines is told as a key.
+told() {
     # the program's name is put in as the test runs: written out, its `-u` lines are what gitleaks takes for keys
     local name=key line sixteen program="cu""rl"
     mk_hex 16
     sixteen="${HEX}"
     mk_hex 17
-    for line in "${name} = 0x${HEX}ULL;" \
-        "${name} = \"0x${sixteen}ULL\";" "${name} = '0x${sixteen}ULL';" "${name} = \" 0x${sixteen}ULL\";" \
-        "${name} = \`0x${sixteen}ULL\`" "${name} = 0x${sixteen}ULLx;" "${name} = 0x${sixteen}ULL-1;" \
-        "${name} = Zm9vYmFyYmF6/0x${sixteen}" "${name} = Zm9vYmFyYmF6+0x${sixteen}" \
-        "${name} = Zm9vYmFyYmF6.0x${sixteen}" "${name} = Zm9vYmFyYmF6=0x${sixteen}" \
-        "${name}: \"Zm9vYmFyYmF6=0x${sixteen}\"" "${name}=Zm9vYmFyYmF6=0x${sixteen}" \
+    local -a forms=("${name} = 0x${HEX}ULL;" \
+        "${name} = \"0x${sixteen}ULL\";" \
+        "${name} = '0x${sixteen}ULL';" \
+        "${name} = \" 0x${sixteen}ULL\";" \
+        "${name} = \`0x${sixteen}ULL\`" \
+        "${name} = 0x${sixteen}ULLx;" \
+        "${name} = 0x${sixteen}ULL-1;" \
+        "${name} = Zm9vYmFyYmF6/0x${sixteen}" \
+        "${name} = Zm9vYmFyYmF6+0x${sixteen}" \
+        "${name} = Zm9vYmFyYmF6.0x${sixteen}" \
+        "${name} = Zm9vYmFyYmF6=0x${sixteen}" \
+        "${name}: \"Zm9vYmFyYmF6=0x${sixteen}\"" \
+        "${name}=Zm9vYmFyYmF6=0x${sixteen}" \
         "${program} -u 0x${sixteen}:Zm9vYmFyYmF6cXV4MTI https://x.example" \
         "${program} -u alice:0x${sixteen} https://x.example" \
         "${program} -H 'Authorization: Bearer 0x${sixteen}' https://x.example" \
-        "API_${name^^}=0x${sixteen}" "run --${name}=0x${sixteen}" "${name}:=0x${sixteen}" "x-api-${name}: 0x${sixteen}" \
-        "x-api-${name}: 0x${sixteen}ULL" "{${name}: 0x${sixteen}n }" "${name} => 0x${sixteen}ULL" \
-        "${name} || 0x${sixteen}ULL" "password,0x${sixteen}" "alice,${name},0x${sixteen}" \
-        "${name} = ${sixteen}${sixteen}"; do
+        "API_${name^^}=0x${sixteen}" \
+        "run --${name}=0x${sixteen}" \
+        "${name}:=0x${sixteen}" \
+        "x-api-${name}: 0x${sixteen}" \
+        "x-api-${name}: 0x${sixteen}ULL" \
+        "{${name}: 0x${sixteen}n }" \
+        "${name} => 0x${sixteen}ULL" \
+        "${name} || 0x${sixteen}ULL" \
+        "password,0x${sixteen}" \
+        "alice,${name},0x${sixteen}" \
+        "${name} = ${sixteen}${sixteen}")
+    for line in "${forms[@]:$1:$2}"; do
         printf 'first\n%s\n' "${line}" > one.cpp
         run python3 "${SCAN}" one.cpp
         [ "$status" -eq 1 ] || { echo "not told: ${line}"; return 1; }
         [[ "${output}" == one.cpp:2:\ * ]]
     done
+}
+
+@test "secret-scan: a longer number, a quoted one and one that is more than a number are still told" {
+    told 0 10
+}
+
+@test "secret-scan: ... and so is one a program or a variable of the line is handed" {
+    told 10 9
+}
+
+@test "secret-scan: ... and one after an arrow, a bar or a comma, or twice as long" {
+    told 19 8
 }
 
 @test "secret-scan: a key beside an integer constant, or behind one that stands in its name, is told" {

@@ -339,6 +339,21 @@ TYPED_ASSIGNMENT = later_pattern(
     r"('[^'\n]*'|\"[^\"`\\\n]*\"|[^\s;&|<>()`\"'\\]*)(?=[ \t]*(?:[;&|)\n]|$))")
 
 
+#: The folder a command stands in, as the shell spells it; with `-P` (a group), as it is with its links followed.
+HERE_SPELLED = re.compile(r"\$\{PWD\}|\$PWD\b|\$\(\s*pwd(\s+-P)?\s*\)|`\s*pwd(\s+-P)?\s*`")
+
+
+def with_here(word: str, line: str) -> str:
+    """with_line_values of the name of a file a command runs, with `$PWD` and `$(pwd)` read as the folder the command
+    stands in (`.`): in the name itself, and in what the line sets after its last `cd`, which holds that folder still.
+    A line that sets PWD itself is left to with_line_values."""
+    if not (isinstance(word, Word) and not word.expands or _set_at(line, "PWD") or _rebound(line, "PWD")):
+        word = HERE_SPELLED.sub(".", word)
+        moved = max((found.end() for found in CHANGES_FOLDER.finditer(line)), default=0)
+        line = line[:moved] + HERE_SPELLED.sub(".", line[moved:])
+    return with_line_values(word, line)
+
+
 def with_line_values(word: str, line: str) -> str:
     """`word`, the name of a file a command runs, with each variable written out that `line`, the command line it
     stands in, both uses and sets to one value that surely holds there: set by a command of its own at the top of

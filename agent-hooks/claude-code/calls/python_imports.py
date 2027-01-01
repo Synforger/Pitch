@@ -25,6 +25,7 @@ from calls import texts
 from calls.languages import language_of
 from calls.reading_budget import MAX_KEPT_FILES, ReadingBudget, Verdict
 from calls.shell_assignments import steps
+from destination_words import HERE_SPELLED
 from shell_commands import program_of
 from syntax_trees import parsed, walked_of
 from later import later_pattern
@@ -42,8 +43,6 @@ VALUED_OPTION = re.compile(r"-([bBdEhiIOPqRsStuvVx]*)([cmWX])(.*)", re.S)
 #: An import as a line of code spells it, for code this Python cannot parse.
 IMPORT_LINE = later_pattern(r"(?:^|;)[ \t]*(?:from[ \t]+(\.*[\w.]*)[ \t]+import\b|import[ \t]+([\w.]+(?:[ \t]*,[ \t]*[\w.]+)*))",
                          re.M)
-#: The folder a call stands in as the shell spells it; with `-P` (the group), as it is with its links followed.
-HERE_SPELLED = re.compile(r"\$\{PWD\}|\$PWD\b|\$\(\s*pwd(\s+-P)?\s*\)|`\s*pwd(\s+-P)?\s*`")
 #: A folder a `cd` names that the line's text does not tell: an expansion or a pattern stands in it.
 UNTOLD_FOLDER = re.compile(r"[$`*?\[]")
 #: The calls that import the module a literal names.
@@ -165,13 +164,26 @@ def imported_names(code: str) -> tuple[list[tuple[int, str]], list[str]]:
             called = node.func.attr if isinstance(node.func, ast.Attribute) else getattr(node.func, "id", "")
             if called in IMPORTING_CALLS:
                 names += [(0, literal) for literal in _literals(node)[:1]]
-            elif called in ("insert", "append", "extend") and ast.unparse(node.func).startswith("sys.path."):
+            elif called in ("insert", "append", "extend") and _of_sys_path(node.func):
                 paths += _literals(node)
         else:       # `sys.path[:0] = […]`, `sys.path += […]`: a folder added by an assignment
             targets = node.targets if isinstance(node, ast.Assign) else [node.target]
             if any(re.fullmatch(r"sys\.path(\[.*\])?", ast.unparse(target)) for target in targets):
                 paths += _strings(node.value)
     return names, paths
+
+
+def _of_sys_path(called: ast.expr) -> bool:
+    """Whether `called` is reached through `sys.path.` (`sys.path.append`). Followed by a loop: a chain of calls ahead
+    of an `append` may be longer than a walk by recursion goes."""
+    while isinstance(called, (ast.Attribute, ast.Call, ast.Subscript)):
+        if isinstance(called, ast.Attribute):
+            path = called.value
+            if isinstance(path, ast.Attribute) and path.attr == "path" and isinstance(path.value, ast.Name) \
+                    and path.value.id == "sys":
+                return True
+        called = called.func if isinstance(called, ast.Call) else called.value
+    return False
 
 
 def _literals(call: ast.Call) -> list[str]:
