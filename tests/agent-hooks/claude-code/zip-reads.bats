@@ -206,6 +206,17 @@ each_code() {
         $'import xml.etree.ElementTree as ET\nclass T:\n    def start(self, tag, a):\n        open(tag, "w")\n    def close(self):\n        return 1\nET.fromstring("<o/>", parser=ET.XMLParser(target=T()))'
 }
 
+@test "zip reads: an XML tree writes the file its write is handed" {
+    local tree='import xml.etree.ElementTree as ET'
+    each_code denied \
+        "${tree}"$'\nET.ElementTree(ET.Element("a")).write("out.xml")' \
+        "${tree}"$'\nt = ET.parse("here.zip")\nt.write("out.xml")' \
+        $'from xml.etree import ElementTree\nElementTree.parse("a").write(file_or_filename="out.xml")'
+    each_code passed \
+        "${tree}"$'\nprint(ET.fromstring("<a/>").tag)' \
+        "${tree}"$'\nET.ElementTree(ET.Element("a")).write("'"${CASE}"$'/out.xml")'
+}
+
 @test "zip reads: a function of the code that only reads, mapped over values shown to be data, is no write" {
     each_code passed \
         $'def size(p):\n    return len(open(p).read())\nprint(list(map(size, ["here.zip"])))' \
