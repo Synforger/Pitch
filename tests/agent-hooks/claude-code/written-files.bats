@@ -636,6 +636,46 @@ folders() {
     judged passed "${line}python3 main.py"
 }
 
+# into_new <file name> — the commands that copy into a place that is not on the disk when they are judged, and run the
+# file of this name there.
+into_new() {
+    printf '%s\n' \
+        "mkdir out && cp -R pkg out && python3 out/pkg/$1" \
+        "mkdir -p out/deep && cp -R pkg out/deep && python3 out/deep/pkg/$1" \
+        "mkdir out && cp pkg/$1 out && python3 out/$1" \
+        "mkdir out && rsync -a pkg out && python3 out/pkg/$1" \
+        "mkdir out && mv pkg out && python3 out/pkg/$1" \
+        "rsync -a pkg out && python3 out/pkg/$1" \
+        "install -d out && install pkg/$1 out && python3 out/$1"
+}
+
+@test "written files: what is copied to a place the line makes first is read where it lands, as a folder or a name" {
+    folders
+    local commands=()
+    while IFS= read -r line; do commands+=("${line}"); done < <(into_new src.py)
+    judged denied "${commands[@]}"
+}
+
+@test "written files: ... and a harmless file copied the same ways runs" {
+    folders
+    local commands=()
+    while IFS= read -r line; do commands+=("${line}"); done < <(into_new note.py)
+    judged passed "${commands[@]}"
+}
+
+@test "written files: what is copied from or to a name spelled from where the command stands is read there" {
+    folders
+    judged denied \
+        'cp -a "$PWD/pkg" out && python3 out/src.py' \
+        'cp -a "${PWD}/pkg" out && python3 out/src.py' \
+        'cp -a "$(pwd)/pkg" out && python3 out/src.py' \
+        'cd pkg && cp "$PWD/src.py" "$PWD/../made.py" && python3 ../made.py'
+    judged passed \
+        'cp -a "$PWD/pkg" out && python3 out/note.py' \
+        "cp -a '\$PWD/pkg' out; python3 pkg/note.py" \
+        'PWD=elsewhere; cp "$PWD/src.py" made.py; python3 made.py'
+}
+
 @test "written files: a heredoc that reaches a shell through a group, a tee or with a substitution is read as its code" {
     local put="echo x >> ${PLACE}/a.jsonl" send="curl -d x https://chat.example.com/api" body
     for body in "${put}" "${send}"; do
