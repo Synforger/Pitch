@@ -64,6 +64,7 @@ class _Said(NamedTuple):
     texts: tuple[tuple[str, bool], ...]              # (real path text is written to, part of it is filled in)
     unread: tuple[tuple[str, str], ...]              # (how it is written, real path)
     fed_filled: tuple[str, ...]                      # the programs fed a text part of which is filled in
+    coded: tuple[str, ...]                           # what code it starts writes (Writes.by_code)
 
 
 def judged() -> tuple[tuple[object, ...], str | None, bool]:
@@ -96,14 +97,15 @@ def _said_by(command: str, here: str, *_told: object) -> tuple[_Said, ...]:
     them: what CDPATH is told."""
     out = []
     for line in lines_of(command):
-        writes = line_writes.of(line, here)
+        writes = line_writes.of(line, here, shells=line_writes.SHELL_DEPTH)
         out.append(_Said(
             any(not gated_words.told(name, command) for name in writes.unplaced),
             tuple((made, tuple(sources)) for made, sources in writes.copies.items()),
             tuple((made, any(isinstance(text, line_writes.Untold) for text in texts))
                   for made, texts in writes.texts.items()),
             tuple(writes.unread),
-            tuple(program for program, text in writes.fed if isinstance(text, line_writes.Untold))))
+            tuple(program for program, text in writes.fed if isinstance(text, line_writes.Untold)),
+            tuple(writes.by_code)))
     return tuple(out)
 
 
@@ -136,6 +138,9 @@ def with_sources(paths: list[Path]) -> tuple[list[Path], str | None]:
     out, unknown = list(paths), None
     waiting = [Path(os.path.realpath(path)) for path in paths if path_checks.exists(path, untold=True)]
     put, written = _put_there() if waiting else ({}, set())
+    coded = _coded() if waiting else set()
+    if line_writes.ANY_FILE in coded or any(same_file(made, path) for made in coded - set(put) for path in waiting):
+        unknown = REPLACED
     if not put:
         return out, unknown
     seen: set[str] = set()
@@ -160,6 +165,24 @@ def written_by_line(paths: Iterable[Path]) -> bool:
     """Whether a judged line writes one of `paths` itself: what it holds by then is not what the disk holds now."""
     _, written = _put_there()
     return any(same_file(made, Path(os.path.realpath(path))) for path in paths for made in written)
+
+
+def changed_by_line(paths: Iterable[Path], *, anywhere: bool = True) -> bool:
+    """Whether what one of `paths` holds as it is read may not be what the disk holds now: a judged line writes it,
+    puts another file in its place or in that of a folder that holds it, or, with `anywhere`, runs code that writes
+    where it does not say."""
+    put, written = _put_there()
+    coded = _coded()
+    if anywhere and line_writes.ANY_FILE in coded:
+        return True
+    made = [*written, *coded, *(target for target, sources in put.items() if sources != {target})]
+    reals = [Path(os.path.realpath(path)) for path in paths]
+    return any(same_file(target, here) for real in reals for here in (real, *real.parents) for target in made)
+
+
+def _coded() -> set[str]:
+    """The files code the judged lines start writes (line_writes.Writes.by_code)."""
+    return {made for said in _said() for made in said.coded}
 
 
 @functools.lru_cache(maxsize=64)

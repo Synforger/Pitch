@@ -1448,9 +1448,10 @@ def body_text(tool: str, flag: str, value: str, folder: CommandFolder,
 
 def client_text(ref: str, folder: CommandFolder, stdin, told: str | None = None) -> str | None:
     """The text a curl or wget takes from `ref`, a file of its own or `-` for its standard input, as the command
-    will read it; None where that cannot be told: not there, written by the line itself, named by what the shell
-    fills in, or an input the line does not spell. `told` is what of the standard input the line tells, given for a
-    curl, whose config is read as far as that goes: the words as typed still stand for what is not told."""
+    will read it; None where that cannot be told: not there, written or put in place by the line itself, named by
+    what the shell fills in, or an input the line does not spell. `told` is what of the standard input the line
+    tells, given for a curl, whose config is read as far as that goes: the words as typed still stand for what is
+    not told."""
     if ref in STDIN_CONFIGS and told is not None:
         return told or None
     if ref == "-":
@@ -1458,7 +1459,7 @@ def client_text(ref: str, folder: CommandFolder, stdin, told: str | None = None)
         if not inputs or any(kind != "text" for kind, _ in inputs):
             return None
         return "\n".join(source for _, source in inputs)
-    if expands(ref) or globs(ref) or (paths := folder.paths_of(ref)) is None or replaced_files.written_by_line(paths):
+    if expands(ref) or globs(ref) or (paths := folder.paths_of(ref)) is None or replaced_files.changed_by_line(paths):
         return None
     there = [path for path in paths if path_checks.is_file(path, untold=True)]
     try:
@@ -1472,7 +1473,7 @@ def client_text(ref: str, folder: CommandFolder, stdin, told: str | None = None)
 def client_file_there(name: str, folder: CommandFolder) -> bool:
     """Whether a file a curl or wget reads by itself may be there as the command runs."""
     paths = folder.paths_of(name)
-    return paths is None or replaced_files.written_by_line(paths) \
+    return paths is None or replaced_files.changed_by_line(paths, anywhere=False) \
         or any(path_checks.is_file(path, untold=True) for path in paths)
 
 
