@@ -13,7 +13,7 @@ import functools
 import os
 from pathlib import Path
 
-from calls import languages
+from calls import languages, line_writes
 from calls.line import Line
 from path_forms import holds
 
@@ -25,6 +25,13 @@ SNIFF_BYTES = 8192
 SHEBANG_BYTES = 256
 #: How many copies of copies are followed to the content they put in a file.
 COPY_DEPTH = 4
+
+
+def _keys(name: str, here: str) -> list[str]:
+    """What the command line may have written the file `name` under: its real path, and what stands for a name the
+    shell fills in (line_writes.spelled)."""
+    stands = line_writes.spelled(name, os.path.realpath(here), {"HOME": str(Path.home())})
+    return [os.path.realpath(resolved(name, here)), *([stands] if stands else [])]
 
 
 def resolved(name: str, here: str) -> Path:
@@ -40,7 +47,7 @@ def head(name: str, here: str, line: Line | None) -> bytes | None:
     command writes. None when there is none. Read once a call of the hook (see `text`)."""
     path = resolved(name, here)
     written = [text.encode("utf-8", "replace").split(b"\n", 1)[0][:SHEBANG_BYTES]
-               for text in written_at(os.path.realpath(path), COPY_DEPTH, line)]
+               for key in _keys(name, here) for text in written_at(key, COPY_DEPTH, line)]
     if shebang := next((first for first in written if first.startswith(b"#!")), None):
         return shebang
     try:
@@ -58,8 +65,8 @@ def text(name: str, here: str, line: Line | None) -> str | None:
     Read once a call of the hook for each name, folder and judged line: each command that runs a file asks
     again. The disk is as the call finds it, and a line keeps what it writes (Line.writes)."""
     path = resolved(name, here)
-    texts = [each for each in (disk_text(path), *written_at(os.path.realpath(path), COPY_DEPTH, line))
-             if each is not None]
+    written = (each for key in _keys(name, here) for each in written_at(key, COPY_DEPTH, line))
+    texts = [each for each in (disk_text(path), *written) if each is not None]
     return "\n".join(texts) if texts else None
 
 

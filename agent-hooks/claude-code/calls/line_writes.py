@@ -26,7 +26,8 @@ is not text this reads; a heredoc's body and a here-string are read as the line 
 line set to a literal written out where the shell fills them in, and the rest standing as it is. The disk is
 looked at once: whether a `cp` destination is a folder.
 
-A file is a key of its real path; its texts are all the texts the command writes there. `>` and
+A file is a key of its real path (of its name as spelled, where the line does not set what fills it in: spelled);
+its texts are all the texts the command writes there. `>` and
 `>>` give the same: the readers read what the file holds and what is written, since a write may fail
 and the old file then runs.
 
@@ -183,7 +184,7 @@ def _read(command: str, cwd: str, home: str | None, shells: int, *_told: object)
             printed, taken = None if step.redirects else texts, holds
             _note_unplaced([target for _, target in step.redirects], place, values, out)
             for _, target in step.redirects:
-                if (path := _real(target, place.here, values)) is not None:
+                if (path := _written_to(target, place.here, values)) is not None:
                     out.texts.setdefault(path, []).extend(texts)
                     _carry(out, path, holds)
         closed = None
@@ -224,7 +225,7 @@ def _written_by(words: list[Word], step: _Step, piped: list[str] | None, piped_f
     if catted and any(target != os.devnull for _, target in step.redirects):
         _note_unplaced(args, place, values, out)
     for _, target in step.redirects:
-        if (path := _real(target, place.here, values)) is None:
+        if (path := _written_to(target, place.here, values)) is None:
             continue
         if catted:
             out.copies.setdefault(path, []).extend(catted)
@@ -510,7 +511,7 @@ def _file_writes(program: str, args: list[Word], fed: list[str] | None, taken: l
     outputs += [Word(word[3:], expands=word.expands, globs=word.globs) for word in args
                 if program == "dd" and word.startswith("of=")]
     for name in outputs:
-        if (path := _real(name, place.here, values)) is not None:
+        if (path := _written_to(name, place.here, values)) is not None:
             out.unread.append((program, path))      # as for `>`: its text is not in the line
             _carry(out, path, taken)
     # a program that reads `host:path` puts nothing here when its destination is another machine's
@@ -523,7 +524,7 @@ def _file_writes(program: str, args: list[Word], fed: list[str] | None, taken: l
                        place, values, out)
     if program == "tee":
         for name in operands:
-            if (path := _real(name, place.here, values)) is not None:
+            if (path := _written_to(name, place.here, values)) is not None:
                 if fed is None:
                     out.unread.append(("tee", path))
                 else:
@@ -577,7 +578,7 @@ def _copied(program: str, args: list[Word], operands: list[Word], taken: list[st
         return
     else:
         destination_name, sources = operands[-1], operands[:-1]
-    destination = _real(destination_name, place.here, values)
+    destination = _written_to(destination_name, place.here, values)
     if destination is None:
         return
     folder = named is not None or os.path.isdir(destination) or destination_name.endswith("/")
@@ -636,6 +637,25 @@ def _note_unplaced(names: list[Word], place: _Place, values: dict[str, str], out
             out.unplaced.append(name if _filled(name, values) is not None else Word(name))
         elif place.lost and not os.path.isabs(os.path.expanduser(name)):
             out.unplaced.append(name)
+
+
+def spelled(name: str, here: str, values: dict[str, str]) -> str | None:
+    """What stands for a file whose name the shell fills in with something the line does not set (`F=$(date).py`,
+    then `> "$F"` and `python3 "$F"`): the name as spelled, what `values` holds written out, so that the same
+    spelling reads as the same file. A name that begins with a variable may be absolute, and is the same in every
+    folder. None for a name with a substitution or a pattern in it, or with no variable."""
+    if isinstance(name, Word) and name.globs:
+        return None
+    text = VARIABLE.sub(lambda m: values.get(m[1] or m[2], f"${m[1] or m[2]}"), str(name))
+    if "$" not in text or "$(" in text or "`" in text:
+        return None
+    return os.path.normpath(os.path.join("/$" if text.startswith("$") else here, text))
+
+
+def _written_to(name: str, here: str, values: dict[str, str]) -> str | None:
+    """The key the text or the copy put into `name` is kept under: its real path, else what stands for it (spelled)."""
+    path = _real(name, here, values)
+    return path if path is not None or not _named_by_the_run(name) else spelled(name, here, values)
 
 
 def _real(name: str, here: str, values: dict[str, str]) -> str | None:
