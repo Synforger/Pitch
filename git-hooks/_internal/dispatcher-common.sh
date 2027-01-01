@@ -57,9 +57,14 @@
 # Is this the URL of a repository of the Synforger org? Accepts both HTTPS
 # (github.com/Synforger/…) and SSH (git@github.com:Synforger/…) forms, including custom
 # host aliases like `github-synforger`. Case-insensitive to tolerate the org name being
-# written in any case.
+# written in any case. An address that names the org in its path without spelling `github`
+# (an alias of ssh's settings, `git@work:Synforger/…`) is read by pr_host.py; anything but its
+# `no` counts as the org, the safe side. No other address starts python.
 dispatcher::is_synforger_url() {
-    printf '%s' "${1:-}" | grep -Eqi '(github[^/:]*[/:])synforger/'
+    local url="${1:-}"
+    printf '%s' "${url}" | grep -Eqi '(github[^/:]*[/:])synforger/' && return 0
+    printf '%s' "${url}" | grep -Eqi '[/:]synforger/' || return 1
+    [ "$(python3 "$(dispatcher::guard_root)/git-hooks/_internal/pr_host.py" "${url}" synforger)" != "no" ]
 }
 
 # dispatcher::in_agent_folder — true when the repository's working tree lies inside an agent's
@@ -327,11 +332,12 @@ dispatcher::protected_branch() {
 # a direct local push to main/develop there skips the review. A remote with no
 # pull requests at all (a plain ssh host holding a rail's history) has no such
 # flow, and refusing there only makes the sanctioned direct push impossible.
-# Unknown (= no URL given) counts as a pull-request host, the safe side.
+# pr_host.py reads the address. Anything but its `no` counts as a pull-request
+# host, the safe side: no URL given, a host that cannot be told, a failed read.
 dispatcher::merges_through_prs() {
     local url="${1:-}"
     [ -z "${url}" ] && return 0
-    printf '%s' "${url}" | grep -Eqi '(^|[@/.])github[^/:]*[/:]'
+    [ "$(python3 "$(dispatcher::guard_root)/git-hooks/_internal/pr_host.py" "${url}")" != "no" ]
 }
 
 # Return the name of the default branch (best effort, no origin fetch).
