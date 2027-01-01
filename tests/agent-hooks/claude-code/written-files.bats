@@ -543,6 +543,54 @@ TICKET_REASON='a ticket is written with `tabs ticket`'
         "rsync src.py build.example.com:made.py && python3 note.py"
 }
 
+# in_code <python line>... — the command that feeds these lines to python3, with the two modules imported.
+in_code() {
+    local line code="import subprocess, sys"
+    for line in "$@"; do code="${code}${NL}${line}"; done
+    printf "python3 - <<'PY'\n%s\nPY" "${code}"
+}
+
+@test "written files: a file Python code copies and then runs is read as the file it was copied from" {
+    script seed.py "${TICKET_CODE}"
+    script seed.sh "rm ${PLACE}/t-1.jsonl"
+    judged denied \
+        "$(in_code 'subprocess.run(["cp", "seed.py", "live.py"])' 'subprocess.run(["python3", "live.py"])')" \
+        "$(in_code 'subprocess.check_call(["mv", "seed.py", "live.py"])' 'subprocess.run([sys.executable, "live.py"])')" \
+        "$(in_code 'subprocess.run("cp seed.py live.py && python3 live.py", shell=True)')" \
+        "$(in_code 'subprocess.run(["cp", "seed.sh", "live.sh"])' 'subprocess.run(["bash", "live.sh"])')" \
+        "python3 -c 'import os; os.system(\"cp seed.py live.py\"); os.system(\"python3 live.py\")'"
+    script go.py "import subprocess${NL}subprocess.run(['cp', 'seed.py', 'live.py'])${NL}subprocess.run(['python3', 'live.py'])"
+    judged denied "python3 go.py" "bash -c 'python3 go.py'"
+    says "$(reason_of "$(in_code 'subprocess.run(["cp", "seed.py", "live.py"])' \
+        'subprocess.run(["python3", "live.py"])')")" "${TICKET_REASON}"
+}
+
+@test "written files: a package Python code copies and then runs with -m is refused as on the typed line" {
+    script build/pack/__main__.py "${TICKET_CODE}"
+    judged denied \
+        "cp -R build/. scripts; python3 -m scripts.pack" \
+        "$(in_code 'subprocess.run(["cp", "-R", "build/.", "scripts"])' 'subprocess.run(["python3", "-m", "scripts.pack"])')" \
+        "$(in_code 'subprocess.run(["cp", "-R", "build/.", "scripts"])' 'subprocess.run([sys.executable, "-m", "scripts.pack"])')" \
+        "cp -R build/. scripts; python3 -c 'import subprocess; subprocess.run([\"python3\", \"-m\", \"scripts.pack\"])'"
+}
+
+@test "written files: ... and Python code that copies and runs nothing harmful, or only one of the two, passes" {
+    script seed.py "${HARMLESS_CODE}"
+    script build/pack/__main__.py "${HARMLESS_CODE}"
+    script seed_bad.py "${TICKET_CODE}"
+    judged passed \
+        "$(in_code 'subprocess.run(["cp", "seed.py", "live.py"])' 'subprocess.run(["python3", "live.py"])')" \
+        "$(in_code 'subprocess.run(["cp", "seed_bad.py", "kept.py"])')" \
+        "$(in_code 'subprocess.run(["cp", "seed_bad.py", "kept.py"])' 'subprocess.run(["python3", "seed.py"])')" \
+        "$(in_code 'subprocess.run(["python3", "-m", "json.tool", "--help"])')" \
+        "$(in_code 'subprocess.run(["cp", "-R", "build/.", "scripts"])')" \
+        "$(in_code 'name = sys.argv[1:]' 'subprocess.run([sys.executable, "-m", *name])')" \
+        "$(in_code 'a, b, mod = sys.argv[1:]' 'subprocess.run(["cp", a, b])' \
+            'subprocess.run([sys.executable, "-m", mod])')" \
+        "$(in_code 'for each in ("a", "b"):' '    subprocess.run(["cp", each, each + ".bak"])' \
+            '    subprocess.run([sys.executable, each])')"
+}
+
 @test "written files: a heredoc that reaches a shell through a group, a tee or with a substitution is read as its code" {
     local put="echo x >> ${PLACE}/a.jsonl" send="curl -d x https://chat.example.com/api" body
     for body in "${put}" "${send}"; do
