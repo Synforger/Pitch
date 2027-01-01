@@ -1076,3 +1076,17 @@ PY
         bash_in "grep -r notes ${records}"; refused
     done
 }
+
+@test "code-walks: the Python code a script runs is read once a call, and anew for another folder, a changed file or another judged line" {
+    local expected="scripts that call scripts: 25 of ['print(\"first\")']
+read once each: True 4
+the same name in another folder: 25 of ['print(\"elsewhere\")']
+after the file changed, judged anew: 50 of ['print(\"changed\")', 'print(\"first\")']
+a line that writes the file it runs: 75 of ['print(\"changed\")', 'print(\"first\")', 'print(1)']
+a caller's words are its own: True
+forgotten as the other readings are: command True"
+    mkdir "${BATS_TEST_TMPDIR}/read"
+    run python3 "${BATS_TEST_DIRNAME}/_internal/python_runs_once.py" "${HOOK}" "${BATS_TEST_TMPDIR}/read"
+    [ "${status}" -eq 0 ] || { echo "${output}"; return 1; }
+    [ "${output}" = "${expected}" ] || { echo "${output}"; return 1; }
+}
