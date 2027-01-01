@@ -131,7 +131,9 @@ def handed_calls(held: HeldValues, at: int, before: Sequence[str], call: Sequenc
     code = {each.at + 1 for each in code_options.code_words(os.path.basename(call[0]), list(call[1:]))}
     out: list[list[str]] = []
     for made in held.xargs_calls(at, before, call) or [list(call)]:
-        out += held.variants(made, keep=code)
+        runs = held.runs_of(made[0]) if made else []
+        out += [[*run, *rest] for run in runs for rest in held.variants(made[1:])] \
+            or held.variants(made, keep=code)
     return out[:opened_loops.MOST_COMMANDS]
 
 
