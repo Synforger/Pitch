@@ -1160,6 +1160,21 @@ def runner_option(name: str, word: str) -> tuple[str, str | None]:
 
 
 def program_of(words: list[Word]) -> tuple[list[Word], list[str], list[list[Word]]]:
+    """_program_of, read once for words that are all plain text: nothing but the words and the program table decides
+    the answer then, and the readers of a long line ask it of the same command over and over. Each caller gets lists
+    of its own."""
+    if any(type(word) is not str for word in words):       # a Word holds more than its letters
+        return _program_of(words)
+    program, lines, nested = _program_of_plain(tuple(words))
+    return list(program), list(lines), [list(each) for each in nested]
+
+
+@functools.lru_cache(maxsize=None)
+def _program_of_plain(words: tuple[str, ...]) -> tuple[list[Word], list[str], list[list[Word]]]:
+    return _program_of(list(words))
+
+
+def _program_of(words: list[Word]) -> tuple[list[Word], list[str], list[list[Word]]]:
     """(the words from the program on, the command lines its words hand on to run, the commands
     they hand on as words): past keywords, assignments and the programs that run the next words.
     A compound command's header or end runs nothing; `eval`, `trap` and `env -S` hand on a command

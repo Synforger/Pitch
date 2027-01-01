@@ -386,6 +386,8 @@ PIPED_AFTER = frozenset({"|", "|&"})
 APART_BEFORE = PIPED_AFTER | {"&"}
 #: The words that may stand before the first word of a command, a `{` aside.
 BEFORE_COMMAND = frozenset({"!", "do", "then", "else", "elif", "if", "time", "while", "until"})
+#: The same with `{`: the words a `{ }` group is opened behind.
+BEFORE_GROUP = BEFORE_COMMAND | {"{"}
 #: The words that open and close a block whose commands may not run, or run over again.
 BLOCKS_OPEN = frozenset({"case", "for", "if", "select", "until", "while"})
 BLOCKS_CLOSE = frozenset({"done", "esac", "fi"})
@@ -522,7 +524,11 @@ class HeldValues:
                 if operator in ("<<", "<<-") and bodies:
                     self._heredocs.setdefault(at, []).append(bodies.pop(0))
             self._inside.append(depth)
-            keyword = next((word for word in words if word in BLOCKS_OPEN or word not in BEFORE_COMMAND | {"{"}), "")
+            keyword = ""
+            for word in words:
+                if word in BLOCKS_OPEN or word not in BEFORE_GROUP:
+                    keyword = word
+                    break
             if keyword in BLOCKS_OPEN:
                 depth += 1
                 if keyword != "if" and keyword != "case":
@@ -534,8 +540,11 @@ class HeldValues:
             if words[:1] == ["function"] and words[2:3] == ["{"]:
                 named, opened = words[1], 1
             else:
-                opened = sum(1 for word in itertools.takewhile(lambda w: w == "{" or w in BEFORE_COMMAND, words)
-                             if word == "{")
+                opened = 0
+                for word in words:
+                    if word not in BEFORE_GROUP:
+                        break
+                    opened += word == "{"
             for _ in range(opened):
                 braces.append((at, named))
                 named = ""

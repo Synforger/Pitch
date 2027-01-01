@@ -396,10 +396,21 @@ def marked_command(line: str) -> list[str] | None:
     """The other words of the command that holds the word OPENING_MARK in `line` (a command with its
     earlier heredoc bodies taken out). None when the mark is no word there: inside quotes or a
     comment, or in a line that cannot be split."""
+    words = _marked_words(line)
+    return None if words is None else list(words)
+
+
+@functools.lru_cache(maxsize=None)
+def _marked_words(line: str) -> tuple[str, ...] | None:
+    """marked_command, read once for each line. What piped_code adds to the commands of _split_steps changes no
+    words but those of a command fed by a `<( … )`, so it is read only where the marked command is one."""
     try:
-        for words, _, _, _ in _split_steps(line):     # only read: no copy of every command for each heredoc
-            if OPENING_MARK in words:
-                return [word for word in words if word != OPENING_MARK]
+        for step in (found := _steps_as_split(line)):
+            if OPENING_MARK in step[0]:
+                if ("<", "<(") in step[1]:
+                    found = _split_steps(line)
+                    step = next((each for each in found if OPENING_MARK in each[0]), None)
+                return None if step is None else tuple(word for word in step[0] if word != OPENING_MARK)
     except ValueError:
         pass
     return None
@@ -1843,10 +1854,14 @@ ANSI_C_OPENING = "$'"
 def piped_code(steps: list[Step]) -> list[Step]:
     """The steps, where an interpreter takes its code from standard input and the line spells what reaches it
     there (HeldValues.input_of), with those lines as its here-string: they are its code."""
+    taking = {at for at, (words, redirects, here, _) in enumerate(steps)
+              if here is None and fed_code.takes_code_from_input(words, ("<", "<(") in redirects)}
+    if not taking:
+        return steps        # most lines feed no code: the values they hold are then not followed
     held = HeldValues(steps)
-    for at, (words, redirects, here, ended_by) in enumerate(steps):
+    for at, (words, redirects, here, ended_by) in enumerate(steps[:max(taking) + 1]):
         held.begin(at)
-        if here is None and fed_code.takes_code_from_input(words, ("<", "<(") in redirects):
+        if at in taking:
             if lines := held.input_of(at):
                 steps[at] = (words, redirects, "\n".join(lines), ended_by)
             elif ("<", "<(") in redirects and not fed_code.parses_only(words):   # `bash < <(cat x.sh)` reads x.sh
@@ -1873,13 +1888,19 @@ def split_steps(line: str) -> list[Step]:
 def _split_steps(line: str) -> tuple[Step, ...]:
     """split_steps, read once a call of the hook for each line: it reads nothing but the line. Each caller of
     split_steps gets lists of its own."""
+    return tuple(_steps_as_split(line, piped_code))
+
+
+def _steps_as_split(line: str, finish: Callable[[list[Step]], list[Step]] = lambda steps: steps) -> list[Step]:
+    """The commands of a line as one of the two readers splits them, `finish` then run over them. Raises ValueError
+    where neither reads it."""
     # as the shell reads them first: a `$'…'` string, and a `"…"` that shlex cuts at the quotes of a `$( )` in it
     as_the_shell = ANSI_C_OPENING in line or cuts_a_string(line)
     readers = (reread_tokens, line_tokens) if as_the_shell else (line_tokens, reread_tokens)
     try:
-        return tuple(piped_code(elements_emptied(list(steps_of(readers[0](line))))))
+        return finish(elements_emptied(list(steps_of(readers[0](line)))))
     except ValueError:
-        return tuple(piped_code(elements_emptied(list(steps_of(readers[1](line))))))
+        return finish(elements_emptied(list(steps_of(readers[1](line)))))
 
 
 def elements_emptied(steps: list[Step]) -> list[Step]:

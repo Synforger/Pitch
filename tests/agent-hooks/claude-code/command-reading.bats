@@ -633,3 +633,31 @@ code() { printf 'python3 -c %s' "'import subprocess, os; K = \"${KEPT}\"; D = \"
         "D=${REPO}; f() { D=${GUARD_CONFIG_DIR}; }; rm -f \$D/x" \
         "{ D=${REPO}; }; rm -f \$D/x"
 }
+
+@test "command reading: a command that stands many times on a long line is read once, and no values are followed for it" {
+    run python3 - "${GUARD_ROOT}" <<'PY'
+import importlib.util
+import sys
+from pathlib import Path
+
+root = Path(sys.argv[1])
+sys.path[:0] = [str(root / "agent-hooks" / "claude-code"), str(root / "_common")]
+spec = importlib.util.spec_from_file_location("area_guard", root / "agent-hooks" / "claude-code" / "area-guard.py")
+guard = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(guard)
+import shell_commands
+
+# runner_option is asked once for the `-k` of each reading of the command; HeldValues follows the values of a line
+asked, followed = [], []
+option, init = shell_commands.runner_option, guard.HeldValues.__init__
+shell_commands.runner_option = lambda *words: asked.append(words) or option(*words)
+guard.HeldValues.__init__ = lambda *args, **given: followed.append(1) or init(*args, **given)
+steps = guard.split_steps("timeout -k 1 5 echo a b; " * 50)
+print(len(steps), len(asked), len(followed))
+PY
+    [ "${status}" -eq 0 ]
+    read -r steps asked followed <<< "${output}"
+    [ "${steps}" -ge 50 ]
+    [ "${asked}" -eq 1 ] || { echo "the command was read ${asked} times"; return 1; }
+    [ "${followed}" -eq 0 ] || { echo "values were followed ${followed} times"; return 1; }
+}
