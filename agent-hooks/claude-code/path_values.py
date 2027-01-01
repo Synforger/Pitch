@@ -25,7 +25,7 @@ environment -- is read as the code finds it. Code that rewrites one of them (`os
 `os.environ[...] =`, a function put in the place of `Path.home`) stands on another: a composition that uses
 it composes to nothing, wherever in the code the rewrite is, since the order is not followed.
 
-The reader of code_writes/python.py asks PathFolders where what a call writes or removes stays.
+The reader of code_writes/python.py asks PathFolders where what a call removes or moves away stays.
 """
 
 from __future__ import annotations
@@ -526,7 +526,7 @@ class _Rewrites:
 
 
 class PathFolders(PathValues):
-    """The paths a target of a write or a removal stands for, for the reader of code_writes/python.py: composed widely,
+    """The paths a target of a removal or a move stands for, for the reader of code_writes/python.py: composed widely,
     a name or an attribute being every value that reader gives it where it stands (`values_at`), so a function's own
     name is its own. A code that spells a `..` composes nothing here: what it puts under a folder may climb out."""
 

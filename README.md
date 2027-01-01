@@ -1295,8 +1295,8 @@ step earlier, before each tool call, from the same `areas.txt`:
   nothing. A value set ahead of `.`, `source` or `eval` is still that value after it: what they set is not read. A
   path that Python code composes from what it holds (`Path(d) / ".."`, `os.path.join`, an f-string, `__file__`) is
   read where a call that reads a file is handed it or the code walks it; one only the run tells is not. Not read as a
-  write, before the call or after it: a composed path handed to a call not known to write it. What Python writes or
-  removes under a folder it composes (`for old in (root / "state" / name).glob("*.log")`, a name put under it that
+  write, before the call or after it: a composed path handed to a call not known to write it. What Python removes or
+  moves away under a folder it composes (`for old in (root / "state" / name).glob("*.log")`, a name put under it that
   only the run tells) is judged in that folder, not at `root`, which its names only go through; code that may climb out
   of the folder (`..` anywhere in it, `.parent.parent`, `os.path.dirname`) and a folder that holds the guard's marks
   are read as written, with all they name. A folder that

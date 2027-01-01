@@ -1,5 +1,5 @@
 #!/usr/bin/env bats
-# agent-hooks/claude-code/area-guard.py with code_writes/python.py and path_values.py — code that removes or writes
+# agent-hooks/claude-code/area-guard.py with code_writes/python.py and path_values.py — code that removes
 # below a folder it holds (`for old in (root / "state" / "x").glob(...)`) is judged there, not at `root`, which its
 # names only go through. The platform's folder holds the guard's settings and marks here, as on a machine.
 

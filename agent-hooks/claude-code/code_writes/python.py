@@ -412,8 +412,7 @@ def _may_stand_in() -> bool:
 #: looks in standing under its name. area-guard.py sets it once, as it is loaded.
 standard_imports_hold = _may_stand_in
 #: Decorators that hand a function on to be called as it is, and write nothing of their own.
-WRAPPING_DECORATORS = frozenset({"functools.cache", "functools.lru_cache", "functools.cached_property",
-                                 "contextlib.contextmanager"})
+WRAPPING_DECORATORS = frozenset({"functools.cache", "functools.lru_cache", "functools.cached_property"})
 #: Attributes of the values known calls give (a path, a match, a date, a stat, an open file, a number,
 #: what a command that ran gave back)
 #: that hold data and run nothing: handed on as a value, they are not a method a known call may call.
@@ -705,7 +704,7 @@ class _Reader:
         seen: set[int] = set()
         parts: list[str] = []
         for target in targets:
-            self._sources(target, seen, parts, joined=True, target=True)
+            self._sources(target, seen, parts, joined=True)
         return "\n".join(parts)
 
     def taken_away_targets(self) -> str:
@@ -1009,8 +1008,7 @@ class _Reader:
 
     def _used_up(self, node: ast.AST) -> bool:
         """Whether the value of `node` goes no further than where it stands: it is compared, written into an f-string,
-        divided (a path's `/` makes a new path of it, and a method raises there), used as a subscript or handed by
-        position to a builtin that only makes text or a number of it. What is taken out
+        used as a subscript or handed by position to a builtin that only makes text or a number of it. What is taken out
         of it (by a subscript, a loop's name, an attribute or a method call on it) is followed to where that goes, and
         has to end the same way: handed to a call, given a name, returned or put into a list, it may be a method that is
         called later. The loop names a value of the answer yes was followed through are kept (_used_up_names), as
@@ -1023,8 +1021,7 @@ class _Reader:
                 above = self._parents[id(part)]
                 if isinstance(above, (ast.Compare, ast.FormattedValue, ast.Expr)) \
                         or isinstance(above, ast.Subscript) and part is above.slice \
-                        or isinstance(above, ast.Call) and part in above.args and self._makes_a_value(above.func) \
-                        or isinstance(above, ast.BinOp) and isinstance(above.op, ast.Div):
+                        or isinstance(above, ast.Call) and part in above.args and self._makes_a_value(above.func):
                     break
                 if isinstance(above, ast.Subscript):
                     part = above
@@ -2463,8 +2460,8 @@ class _Reader:
         its whole definition: what it is handed to may read its annotations and defaults or run its body
         (`typing.get_type_hints(f)`). With `joined`, for the targets of calls, a path put together that the code settles
         (_joined) is given as that one path, and what it was put together from is not followed; and a string that is
-        only tested for (_tested_for) is left out of the source. With `target`, `node` is itself what is written or
-        removed: where it stays in folders the code holds, those folders are given and the names on the way are not,
+        only tested for (_tested_for) is left out of the source. With `target`, `node` is itself what is removed or
+        moved away: where it stays in folders the code holds, those folders are given and the names on the way are not,
         so removing what is under `root / "state"` is not removing `root`. Where one of those folders holds the guard's
         marks (_holds_marks), `node` is also read as written: the marks are held by where they are, and a folder
         above them says nothing of them.
