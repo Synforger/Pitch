@@ -3215,7 +3215,9 @@ session read (`scanners/destinations/send-scan.py`, which any other entry point 
   pipe and a `<`), since zsh gives them all one after another where bash gives the last. `<( … )` as an input
   cannot be told. A file the line puts under another name with `cp`, `mv`, `install`, `ln` or `cat … >` before a
   send reads that name is read as what is put there too (`replaced_files.py`), and the send is refused where that
-  cannot be read, or is written by the line itself. A file the line writes before `scp` or `rsync` takes it is not
+  cannot be read, or is written by the line itself. A file run after a copy onto a name the line took away first
+  (`rm -rf out; cp -R pkg out`), or through a relative link put into a folder the line makes, is read as what lands
+  there. A file the line writes before `scp` or `rsync` takes it is not
   known. Not read: a descriptor filled on another line than the one that reads it, and a file the line
   overwrites by `echo`, a heredoc or another program before `curl` sends it.
   A file that is there is read with what the line writes into it, and is not known where the line puts

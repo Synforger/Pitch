@@ -11,7 +11,9 @@ line, in order, for:
   by `>` or `>>`, or through `tee`, which also passes it on (`printf` with `%s`, `%b`, `%d` and `%%`; any other
   conversion leaves the text unread), and what the commands of a `( )` or `{ }` print, as one;
 - a file `cp`, `mv`, `install`, `ditto` or `rsync` puts under another name, and the files `cat` prints into a
-  file: the content is the source's, read where calls.texts reads (the disk, and what this command writes first);
+  file: the content is the source's, read where calls.texts reads (the disk, and what this command writes first).
+  A destination the line takes away first (`rm -rf out; cp -R pkg out`) is read under its own name too, as the
+  copy may make it anew;
 - the files any other command but an interpreter is handed, reads with `<` or gets through a pipe, `( )` or `{ }`,
   into the file that gets its output: each is read there as all of it (_taken_from). An interpreter that runs code
   of the line over each line of its files (`perl -pe`, `ruby -ne`) counts among them;
@@ -85,6 +87,8 @@ ESCAPED_NAMES = re.compile(r"\\\$\{?([A-Za-z_]\w*)")
 DECLARES = frozenset({"declare", "export", "readonly", "typeset"})
 #: The programs that read a `host:` ahead of a path as the machine it is on.
 REMOTE_COPIES = frozenset({"rsync", "scp"})
+#: The programs after which what they are given may be gone (`mv`: all but where it moves to).
+TAKES_AWAY = frozenset({"mv", "rm", "rmdir", "trash"})
 #: The names of standard input as a file: what comes by them is not in the line.
 STDIN_NAMES = frozenset({"-", "/dev/stdin", "/dev/fd/0"})
 #: The options of `echo` that change what it prints.
@@ -175,6 +179,7 @@ def _read(command: str, cwd: str, home: str | None, shells: int, *_told: object)
         printed, taken = None, []
         if words:
             if not place.move(os.path.basename(words[0]), words[1:]):
+                place.note_taken(os.path.basename(words[0]), words[1:], values)
                 # a shell fed a line with a part not told still runs what the line spells of it
                 if SHELL.fullmatch(os.path.basename(words[0])) and _fed(step.stdin, piped) is None:
                     out.fed.extend((os.path.basename(words[0]), Untold(text)) for text in rough)
@@ -611,6 +616,8 @@ def _copied(program: str, args: list[Word], operands: list[Word], taken: list[st
     if destination is None:
         return
     there = os.path.isdir(destination)
+    # `rm -rf out; cp -R pkg out`: what is on the disk is gone by the time of the copy, which may make it anew
+    gone = any(destination == taken or destination.startswith(taken + os.sep) for taken in place.removed)
     folder = named is not None or there or destination_name.endswith("/")
     link_folder = destination if folder else os.path.dirname(destination)
     contents = program in registry.names_with("writes", copies_folder_contents=True)
@@ -632,8 +639,14 @@ def _copied(program: str, args: list[Word], operands: list[Word], taken: list[st
             if folder and (contents or os.path.basename(name) in ("", ".") or not there) \
                     and not os.path.isfile(source):
                 lands.append(destination)
+            elif gone and folder:       # taken away first: the copy may be made under the very name
+                lands.append(destination)
             for landed in lands:
                 out.copies.setdefault(landed, []).append(source)
+            # `mkdir out && ln -s ../pkg out`: a link put into a folder not there yet is read from inside that folder
+            if symbolic and not relative and not there and not folder \
+                    and (inner := _real(name, destination, values)) not in (None, source):
+                out.copies.setdefault(os.path.join(destination, os.path.basename(inner)), []).append(inner)
             if name in STDIN_NAMES:             # `cp /dev/stdin made.py < file`
                 out.unread.append((program, target))
                 _carry(out, target, taken)
@@ -721,6 +734,7 @@ class _Place:
     def __init__(self, cwd: str, line: str) -> None:
         self.here = self.previous = os.path.realpath(cwd)
         self.lost = False       # whether a `cd` went to a folder only known as the command runs
+        self.removed: list[str] = []        # what the line has taken away so far (note_taken)
         self._line = line
         self._moves: collections.Counter[str] = collections.Counter()    # the `cd`s to each word so far
         self._dirs: list[str] = []
@@ -750,6 +764,14 @@ class _Place:
                 self.previous, self.here = self.here, self._dirs.pop()
             return True
         return False
+
+    def note_taken(self, program: str, args: list[Word], values: dict[str, str]) -> None:
+        """Keep what a command takes away from where it stands: what stands there on the disk may not when a later
+        command of the line runs."""
+        if program in TAKES_AWAY:
+            names = [word for word in args if not word.startswith("-")]
+            self.removed += [path for name in (names[:-1] if program == "mv" else names)
+                             if (path := _real(name, self.here, values)) is not None]
 
     def open(self) -> None:
         """A subshell opens: its place is given back when it closes."""

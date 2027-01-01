@@ -1299,3 +1299,29 @@ TAKE_OWN='H="$(cd "$(dirname "$0")" && pwd)"'
     judged passed "bash scripts/tmp.sh" "bash scripts/quiet.sh" "bash scripts/say.sh"
     judged passed "bash scripts/list.sh" "bash scripts/own.sh" 'for f in --no-verify; do echo "$f"; done'
 }
+
+# copies_case — `pkg` holds code that moves a ticket and code that only writes a note; `out` stands before the line runs.
+copies_case() {
+    script pkg/src.py "${TICKET_CODE}"
+    script pkg/note.py "${HARMLESS_CODE}"
+    script out/old.py "${HARMLESS_CODE}"
+}
+
+@test "written files: a copy into a folder the line takes away first is read under the name it makes anew" {
+    copies_case
+    judged denied "rm -rf out; cp -R pkg out; python3 out/src.py" "rm -rf out && cp -R pkg out && python3 out/src.py" \
+        "rm -r -f ./out; cp -a pkg out; cd out && python3 src.py" "rm -rf out; cp pkg/src.py out; python3 out"
+    judged passed "rm -rf out; cp -R pkg out; python3 out/note.py" "rm -rf out && cp -R pkg out && python3 out/note.py" \
+        "rm -r -f ./out; cp -a pkg out; cd out && python3 note.py" "rm -rf out; cp pkg/note.py out; python3 out"
+}
+
+@test "written files: a file run through a relative link put into a folder the line makes is read" {
+    copies_case
+    judged denied "mkdir o2 && ln -s ../pkg o2/p && python3 o2/p/src.py" \
+        "mkdir o3 && ln -s ../pkg/src.py o3/x.py && python3 o3/x.py" \
+        "mkdir -p o4 && ln -s ../pkg o4 && python3 o4/pkg/src.py" \
+        "mkdir o5 && cd o5 && ln -s ../pkg/src.py x.py && python3 x.py"
+    judged passed "mkdir o2 && ln -s ../pkg o2/p && python3 o2/p/note.py" \
+        "mkdir o3 && ln -s ../pkg/note.py o3/x.py && python3 o3/x.py" \
+        "mkdir -p o4 && ln -s ../pkg o4 && python3 o4/pkg/note.py"
+}
