@@ -74,6 +74,29 @@ passed() { [ "${status}" -eq 0 ] && [ -z "${output}" ]; }
         'echo x > "$X/f"'
 }
 
+# The default of `${E:-…}` is where the write lands when nothing of the line sets E.
+@test "unplaced writes: a removal through the default of a name nothing sets is refused where it names another area" {
+    printf 'old\n' > "${OTHER}/f"
+    refused_each \
+        "rm -f \"\${E:-${OTHER}/f}\"" \
+        "rm -f \${E:-${OTHER}/f}"
+}
+
+@test "unplaced writes: ... and so is a rewrite through it, by sed -i or a redirection" {
+    printf 'old\n' > "${OTHER}/f"
+    refused_each \
+        "sed -i '' s/old/new/ \"\${E:-${OTHER}/f}\"" \
+        "echo x > \"\${E:-${OTHER}/f}\""
+}
+
+@test "unplaced writes: ... while a name the line settles on its own side is removed and rewritten" {
+    printf 'old\n' > "${OTHER}/f"
+    pass_each \
+        "E=sub/f; rm -f \"\${E:-${OTHER}/f}\"" \
+        "E=sub/f; sed -i '' s/old/new/ \"\${E:-${OTHER}/f}\"" \
+        "E=sub/f; echo x > \"\${E:-${OTHER}/f}\""
+}
+
 @test "unplaced writes: a new folder made in another area is another area" {
     refused_each \
         "T=\$(mktemp -d -p ${OTHER}); cp memo.md \"\$T/f\"" \

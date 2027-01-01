@@ -26,6 +26,39 @@ refused_from_both() {
     done
 }
 
+# company_list_names_the_case — the company's own word list holds the case's name: a path with that name in it may
+# not be written into the company's files. `unzip` into a `<( )` may put the archive's path there.
+company_list_names_the_case() {
+    mkdir -p "${H}/words"
+    export ANON_TRUTH_PATH="${H}/words/master.txt"
+    printf 'nothing-here\n' > "${ANON_TRUTH_PATH}"
+    printf '%s\n' "${NAME_WORD}" > "${H}/words/company.txt"
+}
+
+@test "exit forms: an unzip of an archive whose path names a case is not put in a company file by cp, install or mv" {
+    company_list_names_the_case
+    local to="${H}/org/meetings/x.md" from="<(unzip -p ${CASE}/received/a.zip)"
+    each denied fresh "cp ${from} ${to}" "install ${from} ${to}" "mv ${from} ${to}"
+}
+
+@test "exit forms: ... nor by sort -o or dd, and neither is the name written out" {
+    company_list_names_the_case
+    local to="${H}/org/meetings/x.md" from="<(unzip -p ${CASE}/received/a.zip)"
+    each denied fresh "sort -o ${to} ${from}" "dd if=${from} of=${to}" "install <(echo ${NAME_WORD}) ${to}"
+}
+
+@test "exit forms: ... while cp, install and mv from a folder whose path names no case go" {
+    company_list_names_the_case
+    local to="${H}/org/meetings/x.md" from="<(unzip -p ${H}/plain/a.zip)"
+    each passed fresh "cp ${from} ${to}" "install ${from} ${to}" "mv ${from} ${to}"
+}
+
+@test "exit forms: ... and so do sort -o and dd from there" {
+    company_list_names_the_case
+    local to="${H}/org/meetings/x.md" from="<(unzip -p ${H}/plain/a.zip)"
+    each passed fresh "sort -o ${to} ${from}" "dd if=${from} of=${to}"
+}
+
 # --- the way out holds --------------------------------------------------------------------
 
 @test "exit forms: a send wrapped in a shell script that runs Python is held" {
