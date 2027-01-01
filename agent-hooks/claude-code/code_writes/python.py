@@ -809,8 +809,8 @@ class _Reader(_Values, _ReadCalls, _Targets, _Commands):
             elif name in _RUNS_A_FILE:
                 found += map(self._file_named, self._paths_read_for(call.args[:1]))
             elif name.rpartition(".")[2] in _LOADERS:
-                found += map(self._file_named,
-                             [*call.args[1:2], *(each.value for each in call.keywords if each.arg in ("path", "location"))])
+                named_so = (each.value for each in call.keywords if each.arg in ("path", "location"))
+                found += map(self._file_named, [*call.args[1:2], *named_so])
         return [file for file in dict.fromkeys(found) if file in named]
 
     def _paths_read_for(self, nodes: list[ast.expr]) -> list[ast.expr]:
