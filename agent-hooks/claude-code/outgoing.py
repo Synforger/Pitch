@@ -266,6 +266,8 @@ HEADER_OPTIONS = {"-H": (CREDENTIAL_HEADER,), "--header": (CREDENTIAL_HEADER,),
                   "--proxy-header": (CREDENTIAL_HEADER, "proxy-authorization:")}
 # curl options that read more options (a body, headers, the URL) from a file.
 SENDING_METHODS = {"POST", "PUT", "PATCH", "DELETE"}
+# How many config files of one curl are read, as configs may name configs.
+CONFIGS_READ = 5
 # Words of a shell command that end one command and start the next.
 SHELL_BREAK = {"&&", "||", ";", "|", "&", "|&", ";;", "(", ")"}
 
@@ -1490,6 +1492,7 @@ def curl_sends(command: str, cwd: str | CommandFolder, send_scan: Path, fed: Inp
         proxy_at: set[int] = set()       # where in `body` the text of a proxy header's file stands
         proxy_unknown = None             # why what a proxy header says is only known when the command runs
         patterns_off = next_transfer = False
+        configs = 0                      # the config files read into the words, whose options are then read as theirs
         if tool == "curl":
             config = curl_options.default_config(words)
             words, unknown = curl_options.curl_words(words)
@@ -1500,6 +1503,8 @@ def curl_sends(command: str, cwd: str | CommandFolder, send_scan: Path, fed: Inp
             flag, eq, inline = w.partition("=") if w.startswith("--") else (w, "", "")
             takes = flag in takes_value and not eq
             value = inline if eq else (words[j + 1] if takes and j + 1 < len(words) else None)
+            # what a config file holds is taken as written: no part of it is filled in as the command runs
+            literal = tool == "curl" and value is not None and isinstance(value, curl_options.FromConfig)
             if flag in HEAD_OPTIONS[tool]:
                 # wget's are not among the words that take a value, so theirs is read here and left where it is.
                 head = value if tool == "curl" else inline if eq else "".join(words[j + 1:j + 2])
@@ -1510,9 +1515,9 @@ def curl_sends(command: str, cwd: str | CommandFolder, send_scan: Path, fed: Inp
                     heads.append(head)
             if flag in body_flags and value is not None:
                 ref = value.split("=", 1)[1] if flag in ("-F", "--form") and "=" in value else value
-                if expands(value):
+                if expands(value) and not literal:
                     unknown = "a substitution or a variable"
-                elif globs(value) and (flag in _file_body_options() or ref[:1] in ("@", "<")):
+                elif not literal and globs(value) and (flag in _file_body_options() or ref[:1] in ("@", "<")):
                     unknown = EXPANDED_NAME
                 elif ref in STDIN_REFS or (tool == "wget" and value == "-"):
                     for kind, source in (stdin or ("text", ""), *getattr(stdin, "also", ())):
@@ -1539,15 +1544,29 @@ def curl_sends(command: str, cwd: str | CommandFolder, send_scan: Path, fed: Inp
             elif flag in method_flags and value:
                 method = value.upper()
             elif tool == "curl" and flag in registry.words_of("curl", "sends", "config_options") and value is not None:
-                # A config holds options as a command line does, and may name more files to send.
+                # A config holds options as a command line does, and may name more files to send: the send stays one
+                # whose options are not all known, and what the config says now is read, so that a key in it is found.
                 unknown = "options read from a config file"
+                if configs < CONFIGS_READ:
+                    configs += 1
+                    said = stdin_payload(stdin, folder, send_scan)[0] if value in ("-", "/dev/stdin") \
+                        else body_text(tool, "-T", value, folder, send_scan)[0]
+                    at = j + (2 if takes else 1)
+                    words[at:at] = curl_options.curl_words([tool, *curl_options.config_words(said)])[0][1:]
             elif tool == "curl" and flag in registry.words_of("curl", "sends", "sent_options") and value is not None:
                 if flag == "--url":
                     urls.append(value)
                 before = unknown
                 from_file = (flag in HEADER_OPTIONS and value.startswith("@")) or \
                     (flag in ("-b", "--cookie") and "=" not in value)
-                if from_file and globs(value):
+                if literal and (from_file or flag in HEADER_OPTIONS):
+                    # A header or a cookie of a config: how the sender signs in is not what is sent, and any other
+                    # header is looked through as the body is.
+                    if flag in HEADER_OPTIONS:
+                        import curl_parts   # which headers sign in
+                        said = body_text(tool, "-T", value[1:], folder, send_scan)[0] if from_file else value
+                        body += [line for line in said.split("\n") if not curl_parts.CREDENTIAL.match(line)]
+                elif from_file and globs(value):
                     unknown = EXPANDED_NAME
                 elif from_file and value.lstrip("@") not in STDIN_REFS:
                     text, files, why = body_text(tool, "-d", "@" + value.lstrip("@"), folder, send_scan)
@@ -1559,7 +1578,8 @@ def curl_sends(command: str, cwd: str | CommandFolder, send_scan: Path, fed: Inp
                     unknown = unknown or why
                 elif from_file:
                     unknown = "headers read from the standard input"
-                elif expands(value) and flag not in registry.words_of("curl", "sends", "credential_options") and \
+                elif not literal and expands(value) \
+                        and flag not in registry.words_of("curl", "sends", "credential_options") and \
                         not value.strip().lower().startswith(HEADER_OPTIONS.get(flag, (CREDENTIAL_HEADER,))):
                     unknown = "a substitution or a variable"
                 if flag == "--proxy-header" and unknown != before:
@@ -1599,8 +1619,12 @@ def curl_sends(command: str, cwd: str | CommandFolder, send_scan: Path, fed: Inp
                          heads="\n".join(heads), signed=signed) for p in places]
             continue
         unknown = unknown or proxy_unknown
-        if unknown and not places:
-            out.append(Send("host:?", "", unreadable, unknown, heads="\n".join(heads)))
+        # An address a config gives is judged as one written on the line, and beside it the send stays one to where the
+        # line does not say.
+        unnamed = configs and all(isinstance(u, curl_options.FromConfig) for u in urls)
+        if unknown and (not places or unnamed):
+            out.append(Send("host:?", "\n".join(body) if configs else "", unreadable, unknown,
+                            heads="\n".join(heads)))
         for place in places:
             carried = body + (urls + [unquote_plus(u) for u in urls] if reads else [])
             signed = ("\n".join(each for at, each in enumerate(carried) if at not in signing_at),

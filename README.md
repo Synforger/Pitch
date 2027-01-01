@@ -1090,7 +1090,7 @@ found, 2 something could not be looked through and no key was found in the rest.
 |---|---|
 | `git commit` | the lines the staged changes add, in every repository, `exempt` and `corpus` too; in a merge, the lines neither side had |
 | `git push` | the lines the outgoing commits add, in every repository (the range is the one `dest-known.py` decides) |
-| a tool or network send | the body and the files, to a destination `destinations.txt` does not name too |
+| a tool or network send | the body and the files, to a destination `destinations.txt` does not name too; of a curl config file (`-K`, `--config`, `-K -`), what it puts in the body, a form or a header that does not sign in |
 | a file left for the operator | its text, after the call that wrote it, and before a copy puts it under a `copies` line |
 | a message to another session, a ticket | its text |
 | `gh`, `scripts/pr-create.sh` | the arguments, the bodies and the files sent (`gh secret set` is left out: a secret store is where a key belongs) |

@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import functools
 import os
+import re
 from pathlib import Path
 
 import path_checks
@@ -75,6 +76,49 @@ def curl_words(words: list[str]) -> tuple[list[str], str | None]:
                 odd = odd or f"a curl option it does not know ({word})"
                 break
     return out, odd
+
+
+class FromConfig(str):
+    """A parameter a config file holds. curl takes it as written: nothing in it is filled in as the command runs."""
+
+
+# A line of a config, as curl(1) has it under --config: an option written with its dashes ends at whitespace, one
+# written without them at whitespace, `=` or `:`.
+DASHED_LINE = re.compile(r"(-\S*)\s*(.*)", re.S)
+BARE_LINE = re.compile(r"([^\s:=]+)[\s:=]*(.*)", re.S)
+# Within double quotes: what each escape stands for. A backslash ahead of any other letter is dropped.
+ESCAPES = {"t": "\t", "n": "\n", "r": "\r", "v": "\v"}
+QUOTED_PART = re.compile(r'\\(.)|"|[^"\\]+', re.S)
+
+
+def config_words(text: str) -> list[str]:
+    """The words a command line would hold for the options of a config file: one option a line, its parameter a
+    FromConfig, in double quotes or up to the first whitespace; a line that starts with `#` says nothing."""
+    words: list[str] = []
+    for line in text.split("\n"):
+        line = line.strip()
+        if not line or line.startswith("#"):
+            continue
+        dashed = line.startswith("-")
+        if not (match := (DASHED_LINE if dashed else BARE_LINE).match(line)):
+            continue
+        option, rest = match[1] if dashed else f"--{match[1]}", match[2]
+        words.append(option)
+        if rest.startswith('"'):
+            words.append(FromConfig(_unquoted(rest[1:])))
+        elif rest:
+            words.append(FromConfig(rest.split()[0]))
+    return words
+
+
+def _unquoted(rest: str) -> str:
+    """The text up to the quote that closes it."""
+    out = []
+    for match in QUOTED_PART.finditer(rest):
+        if match[0] == '"':
+            break
+        out.append(ESCAPES.get(match[1], match[1]) if match[1] is not None else match[0])
+    return "".join(out)
 
 
 def default_config(words: list[str]) -> Path | None:
