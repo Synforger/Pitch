@@ -314,14 +314,50 @@ TICKET_REASON='the client alone writes a ticket'
         "head src.py > /dev/null && python3 harmless.py" "wc -l src.py > fix.py && python3 harmless.py"
 }
 
-@test "written files: a file sort -o or dd of= writes is not told by its sources alone, so a send of it keeps the gate" {
+@test "written files: a file that gets more than its named sources hold is not told by them, so a send of it keeps the gate" {
     script ok.py "${HARMLESS_CODE}"
     script clean.txt "plain words"
     local send="cp none.txt clean.txt && ssh build.example.com 'cat > x' < clean.txt" writer
     for writer in 'curl -s https://example.com/a | sort -o none.txt - ok.py' 'sort -o none.txt ok.py' \
-            'dd if=ok.py of=none.txt'; do
-        says "$(reason_of "${writer}; ${send}")" send_gate.py || return 1
+            'dd if=ok.py of=none.txt' 'curl -s https://example.com/a | cat - ok.py > none.txt' \
+            'curl -s https://example.com/a | cat /dev/stdin > none.txt' \
+            'curl -s https://example.com/a | cp /dev/stdin none.txt' 'cp /dev/stdin none.txt < ok.py'; do
+        says "$(reason_of "${writer}; ${send}")" send_gate.py || { echo "${writer}"; return 1; }
     done
+}
+
+@test "written files: a run file named through \$PWD or \$(pwd) is the one in the folder the command stands in" {
+    script sub/src.py "${TICKET_CODE}"
+    script sub/ok.py "${HARMLESS_CODE}"
+    local form forms=()
+    for form in 'python3 "$PWD/src.py"' 'python3 "${PWD}/src.py"' 'python3 "$(pwd)/src.py"' \
+            'python3 "$(pwd -P)/src.py"' 'python3 "`pwd`/src.py"'; do
+        forms+=("cd sub && ${form}")
+    done
+    for form in 'here="$(pwd)"; python3 "$here/src.py"' 'here=$(pwd -P); python3 "$here/src.py"' \
+            'here="$PWD"; python3 "$here/src.py"'; do
+        forms+=("cd sub; ${form}")
+    done
+    script typed.sh 'cd sub && python3 "$PWD/src.py"'
+    judged denied "${forms[@]}" "bash typed.sh"
+    judged passed 'cd sub && python3 "$PWD/ok.py"' \
+        'cd sub && PWD=/nowhere && python3 "$PWD/src.py"' 'python3 "$PWD/src.py"'
+}
+
+@test "written files: what a script writes by the words it is handed, a loop's values or its own folder is read as it runs" {
+    script src.py "${TICKET_CODE}"
+    script harmless.py "${HARMLESS_CODE}"
+    script arg.sh 'cp "$1" fix.py'"${NL}"'python3 fix.py'
+    # the `()` of the body is code of another language, and no function of the shell
+    script wr.sh "cat > \"\$1\" <<'CODE_END'${NL}print()${NL}${TICKET_CODE}${NL}CODE_END${NL}python3 \"\$1\""
+    script here.sh 'here="$(cd "$(dirname "$0")" && pwd)"'"${NL}"'cp src.py "$here/fix.py"'"${NL}"'python3 fix.py'
+    judged denied \
+        "bash -c 'cp \"\$1\" fix.py; python3 fix.py' _ src.py" "bash wr.sh fix.py" \
+        'for f in "src.py"; do bash arg.sh "$f"; done' 'for f in harmless.py src.py; do bash arg.sh "$f"; done' \
+        "bash here.sh"
+    judged passed \
+        "bash -c 'cp \"\$1\" fix.py; python3 fix.py' _ harmless.py" 'for f in "harmless.py"; do bash arg.sh "$f"; done' \
+        "bash arg.sh harmless.py"
 }
 
 # --- code a shell is fed on standard input ---------------------------------------------------------
