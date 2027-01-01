@@ -769,9 +769,11 @@ class _Look:
     def look(self, noted: dict, session_marks: set[str]) -> tuple[list[str], list[str]]:
         """Gather the changed files, judge them, tell."""
         if (collected := self._collect(noted, session_marks)) is None:
+            lost = self._lost_told()
             self._keep_rests()
             self._keep_later(set())
-            return self._dropped_told(), ["hand-after: " + "\n".join(lines)] if (lines := self._let_go_lines()) else [], 0
+            notes = ["hand-after: " + "\n".join(lines)] if (lines := self._let_go_lines()) else []
+            return lost + self._dropped_told(), notes, 0
         judge, files, removed = collected
         listed = not left_outside.empty()
         for path in files:
@@ -787,6 +789,7 @@ class _Look:
         self._keep_rests()
         later = left | self.put_off
         notes = self._notes(judge)     # first: it says which files a check did not run over (`once_more`)
+        told += self._lost_told()
         self._keep_later(later | self.once_more)
         told += self._dropped_told()
         cut = self.yielded or time.monotonic() >= self.deadline
@@ -794,8 +797,13 @@ class _Look:
         return told, notes, len(later) if cut else 0
 
     def _keep_later(self, later: set[Path]) -> None:
-        """Keep for a later look the files of `later` beside those carried that this look did not take as they are
-        kept now: another look of the session may have put one off since."""
+        """Keep for a later look the files of `later` beside those carried that this look did not take, once what it
+        found is kept: a send of a file it took waits for it until what was found in that file can be told."""
+        after_found.once_kept(functools.partial(self._write_later, later))
+
+    def _write_later(self, later: set[Path]) -> None:
+        """The write of `_keep_later`, over the list as it is then: another look of the session may have put a file
+        off since this one took it."""
         with after_queue.deciding(self.session, anyway=True):
             kept = {path: ns or 0 for path, ns in area_marks.unlooked(self.session, CARRIED).items()
                     if path not in self.considered or self.considered[path] != ns}
@@ -804,6 +812,19 @@ class _Look:
             if (over := len(kept) - area_marks.UNLOOKED_KEPT) > 0:
                 area_marks.note_dropped(self.session, CARRIED, over)
             area_marks.keep_unlooked(self.session, CARRIED, list(kept.items()))
+
+    def _lost_told(self) -> list[str]:
+        """The paragraph for the records of earlier looks that are there and do not read: what they held is looked at
+        by nobody, so it is said before this look writes over them."""
+        lost = [] if area_marks.unlooked_known(self.session, CARRIED) is not None \
+            else ["the list of the files they put off does not read"]
+        if walk_rests.load_known(self.session) is None:
+            lost.append("the record of what their walks had not reached does not read")
+        if not lost:
+            return []
+        return [f"hand-after: the files changed during earlier calls were not all looked at: {', and '.join(lost)}. "
+                f"Those files are not looked at until they change, so they are not known to be clean. Tell the "
+                f"guard's tab"]
 
     def _dropped_told(self) -> list[str]:
         """The paragraph for the files put off that were one too many to keep, said once."""
@@ -888,7 +909,8 @@ class _Look:
     def _note_of_the_left(self, marks: set[str], ended: float) -> dict | None:
         """What `look` takes of a call nothing is looked at for, where an earlier look left something: it goes on
         with that alone. None where nothing is left."""
-        if not (walk_rests.kept(self.session) or area_marks.unlooked(self.session, CARRIED)):
+        # a list that does not read is something left too: the look is what says so
+        if not (walk_rests.kept(self.session) or area_marks.unlooked_known(self.session, CARRIED) != {}):
             return None
         none = ("places", "there", "unlisted", "absent", "broad", "running_on", "named", "watched", "before",
                 "spelled", "gone", "gone_before")
