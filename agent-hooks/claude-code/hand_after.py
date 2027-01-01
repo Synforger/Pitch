@@ -1261,8 +1261,8 @@ class _Look:
 
     def _unchecked_notes(self, judge: _Judge) -> list[str]:
         """What a check could not run over, with the files by name, told the first and the second time of a
-        content; those of the first time are put in `once_more`."""
-        failed = set().union(*judge.unchecked.values())
+        content; those of the first time are put in `once_more`. One gone since its check is not told."""
+        failed = area_after.present(set().union(*judge.unchecked.values()))
         self.once_more = {path for path in failed if _new_to_tell(self.session, path, {"unchecked"}, keep=True)}
         again = {path for path in failed - self.once_more
                  if _new_to_tell(self.session, path, {"unchecked again"}, keep=True)}
@@ -1759,6 +1759,11 @@ class _Judge:
         self.unfinished.update(opening)
         # no batch of no file: with no file named, the scan reads its standard input
         for batch in filter(None, area_after.batches(sorted(unknown, key=opening.__contains__), set())):
+            # one removed since it changed has nothing to look through, and would fail the run over all beside it
+            there = area_after.present(set(batch))
+            self.unfinished.update(set(batch) - there)
+            if not (batch := [path for path in batch if path in there]):
+                continue
             remaining = deadline - time.monotonic()
             try:
                 if remaining <= 0:
