@@ -38,7 +38,9 @@ judgement in `scanners/destinations/send-scan.py`, which decides as for a push (
   "Calendar"`, `Application("com.apple.iCal")`); its payload is the script.
 
 A secret key in what a send carries stops it wherever it goes, declared or not, except for what stays
-on this machine (`local:`, `tmux:`; scanners/secrets/secret_check.py). Past that, only a destination
+on this machine (`local:`, `tmux:`; scanners/secrets/secret_check.py). What a send carries holds the
+text of the files that Python code opens and hands to its addresses, but for what only signs the
+sender in (handed_to_addresses.without_sign_in). Past that, only a destination
 declared in destinations.txt (or outside by send-scan's defaults) is judged: an undeclared one passes,
 with nothing else scanned or refused (see send-scan.py).
 
@@ -553,6 +555,7 @@ class Send(NamedTuple):
     # its path words, or what code hands to the addresses it calls, with the files it hands them.
     spoken: str | None = None
     spoken_opens: tuple[Path, ...] | None = None
+    carried: tuple[Path, ...] = ()       # the files whose text goes with the send, looked through for keys
     held_only: bool = False              # named for the senders.txt lines alone: no send of its own to judge
     # Why what goes may not be what was read. It is scanned as it was read, and where that would let it go, it is not told.
     doubt: str = ""
@@ -2333,7 +2336,7 @@ def code_sends(command: str, cwd: str | CommandFolder, send_scan: Path, depth: i
             # what a substitution hands as the code of `-c` or `eval` is a command line that runs it
             forms = [("bash", line) for line in fed_code.files_handed(program_of(list(words))[0], [])]
             for reading in [*readings, *read_beside]:
-                forms += [form for source in (*reading.every_form, *reading.imported, *reading.startup)
+                forms += [form for source in (*reading.sending_forms, *reading.imported, *reading.startup)
                           for form in ((source.program, source.text), *handed_forms(source)) if form not in forms]
             on_disk = [reading.on_disk for reading in readings]
             run_files = [reading.file for reading in [*readings, *read_beside] if reading.file is not None]
@@ -2359,7 +2362,7 @@ def code_sends(command: str, cwd: str | CommandFolder, send_scan: Path, depth: i
         handed = input_handed_on(commands[index], start, folder, typed=depth == 0 and not from_code)
         # the words each file of code is handed, which its `sys.argv[1:]` holds
         argv = {source.text: source.arguments for reading in readings
-                for source in (*reading.every_form, *reading.imported, *reading.startup)} if depth < NESTED else {}
+                for source in (*reading.sending_forms, *reading.imported, *reading.startup)} if depth < NESTED else {}
         for script in forms:
             # A send two readings of one file both find is one send.
             with replaced_files.script(scripts) if script is not None else contextlib.nullcontext():
@@ -2624,8 +2627,13 @@ def _code_form_sends(words: list[str], stdin, script: tuple[str, str] | None, bo
             opens, untold = opened_by(code, python, source, command, folder)
             handed = handed_to_addresses.handed(code, python=python, typed=script is None)
             handed_opens, _ = opened_by(code, python, source, command, folder, handed.code)
+            carried = handed_opens
+            if python and carried:      # what a file only signs in with is not what goes
+                sent = handed_to_addresses.handed(handed_to_addresses.without_sign_in(code), python=True,
+                                                  typed=script is None)
+                carried, _ = opened_by(code, python, source, command, folder, sent.code)
             out += [Send(place, code, [], because=because, opens=opens, untold=untold, spoken=handed.text,
-                         spoken_opens=handed_opens) for place in places]
+                         spoken_opens=handed_opens, carried=carried) for place in places]
     return out
 
 
@@ -3089,7 +3097,11 @@ def check(tool: str, args: dict, cwd: str, send_scan: Path,
         # A secret key is looked for wherever the send goes, a destination no line declares too: no place makes a key
         # safe to send. The look runs beside the rest, and a key it finds is what is told, whatever the rest says. A
         # message to a session is looked through by peers.py.
-        keys = beside.Beside(lambda: secret_check.send_why(name, "\n".join(filter(None, (payload, handles))),
+        carried: list[str] = []
+        for path in () if name.startswith(secret_check.STAYS_HERE) else send.carried:
+            if path_checks.is_file(path, untold=True):
+                add_file(path, send_scan, carried, [])
+        keys = beside.Beside(lambda: secret_check.send_why(name, "\n".join(filter(None, (payload, handles, *carried))),
                                                     args.get("command") if tool == "Bash" else None, cwd))
 
         def key_found() -> str | None:
