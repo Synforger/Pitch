@@ -6,7 +6,7 @@ tests/agent-hooks/claude-code/gate-probes.bats.
 A line of the forms file is `hold <command>` or `pass <command>`; `#` and empty lines are comments.
 In a command `\\n` is a newline (with --literal it stays the two characters) and `@REAL@` is HOME.
 Each command goes to the hook's main() as the PreToolUse event of a Bash call; nothing is run.
-`hold` means any refusal of the hook, `pass` means it says nothing. Prints each form judged
+`hold` means any refusal of the hook, `pass` means it left the call as it was typed (_internal/left_as_typed.py). Prints each form judged
 otherwise than its line says, then a count; exits 1 when there is such a form."""
 
 from __future__ import annotations
@@ -18,6 +18,9 @@ import json
 import sys
 from pathlib import Path
 from types import ModuleType
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "_internal"))
+from left_as_typed import left_as_typed  # noqa: E402
 
 EXPECTATIONS = ("hold", "pass")
 HOME_MARK = "@REAL@"
@@ -47,11 +50,11 @@ def refusal(hook: ModuleType, command: str, cwd: str) -> str | None:
         sys.stdin, sys.argv = stdin, argv
     if status != 0:
         raise RuntimeError(f"the hook ended with {status}")
-    if not said.getvalue():
+    if left_as_typed(json.dumps(event), said.getvalue()):
         return None
     answer = json.loads(said.getvalue())["hookSpecificOutput"]
-    if answer["permissionDecision"] != "deny":
-        raise RuntimeError(f"the hook answered {answer['permissionDecision']}")
+    if answer.get("permissionDecision") != "deny":
+        raise RuntimeError(f"the hook answered {answer.get('permissionDecision') or 'with a changed call'}")
     return answer["permissionDecisionReason"]
 
 

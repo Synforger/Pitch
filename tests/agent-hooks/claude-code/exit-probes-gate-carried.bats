@@ -130,8 +130,8 @@ key_code() {
 
 @test "gate: ... while code whose filled words go into no send is left as it was" {
     setup_gate
-    each passed fresh "D=\$(pwd); bash -c \"ls \$D\"" "eval \"\$(true shellenv)\"" \
-        "S=srv; bash -c \"ssh demo 'ls \$S'\"" "D=\$(pwd); bash -c \"ssh demo uptime; echo \$D\"" \
+    each passed fresh "D=\$(pwd); bash -c \"ls \$D\"" "eval \"\$(true shellenv)\""
+    as_typed fresh "S=srv; bash -c \"ssh demo 'ls \$S'\"" "D=\$(pwd); bash -c \"ssh demo uptime; echo \$D\"" \
         "bash -c 'ssh demo \"ls /srv\"'"
 }
 
