@@ -80,7 +80,7 @@ def address_of(name: str, call: ast.Call) -> ast.expr | None:
     """The argument of a call of `name` the table says is a socket's address (`[[reads]] address`), else None."""
     if not any(entry.get("address") for entry in registry.entries(name, "reads", language=PYTHON)):
         return None
-    return _argument(call, 0, "address")
+    return argument(call, 0, "address")
 
 
 def unpacked_into(name: str, call: ast.Call, spelled: Callable[[ast.expr], str | None]) -> list[ast.AST]:
