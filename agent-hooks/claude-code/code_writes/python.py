@@ -66,7 +66,7 @@ import path_values
 import text_reads
 from calls import run_values
 from code_writes import handed_values, table_calls
-from code_writes.file_text import READ_IN_METHODS, RUNS_ITS_TEXT, FileText
+from code_writes.file_text import READ_IN_METHODS, FileText
 from programs import registry
 from syntax_trees import own_tree, parsed, shape_number, walked, walked_of
 
@@ -1668,7 +1668,7 @@ class _Reader:
             if method in PURE_METHODS or method in GROWS or method.startswith("is_") or known_writes_only \
                     or table_calls.only_reads(f".{method}", call):
                 return []
-            return [*self._but_file_text(args), *table_calls.unpacked_into(f".{method}", call, self._spelled_folder)]
+            return [*self._but_file_text(call, args), *table_calls.unpacked_into(f".{method}", call, self._spelled_folder)]
         if self._defined_call(call) or self._runs_reading_lambda(call) or self._runs_reading_function(call):
             return []
         if name in _opens():
@@ -1694,20 +1694,23 @@ class _Reader:
             return []
         if known_writes_only or name is None:
             return args
-        if not writes and name not in RUNS_ITS_TEXT:
-            args = self._but_file_text(args)
+        if not writes:
+            args = self._but_file_text(call, args)
         return [*args, *table_calls.unpacked_into(name, call, self._spelled_folder)]
 
-    def _but_file_text(self, args: list[ast.expr]) -> list[ast.expr]:
-        """`args` of a call this module does not know, without those that are what a file holds (FileText): such a call
-        is handed no path by them, so the file they were read from is not one it writes."""
+    def _but_file_text(self, call: ast.Call, args: list[ast.expr]) -> list[ast.expr]:
+        """`args` of `call`, one this module does not know, without those that are what a file holds (FileText): such a
+        call is handed no path by them, so the file they were read from is not one it writes. All of them where the call
+        runs what it is handed."""
+        if self._file_text.runs_text(call):
+            return args
         return [arg for arg in args if not self._file_text.holds(arg)]
 
     @functools.cached_property
     def _file_text(self) -> FileText:
         return FileText(nodes=self._nodes, parents=self._parents, reads=self._reads, values=self._values,
                         assigned=self._assigned, counts=self._counts, functions=self._functions, classes=self._classes,
-                        modules=self._modules, dotted=self._dotted)
+                        modules=self._modules, dotted=self._dotted, makes_a_value=self._makes_a_value)
 
     def _handed_lists(self, run: ast.Call) -> list[ast.expr] | None:
         """The lists a function of the code is handed, where `run` is all that it does with them: `run` runs the one

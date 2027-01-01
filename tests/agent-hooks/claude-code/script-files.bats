@@ -719,6 +719,83 @@ for path in (Path.home() / \".claude/projects\").glob(\"*/*.jsonl\"):
     done
 }
 
+# reading_records_inline <body> — reading_records with the code written into the command.
+reading_records_inline() {
+    bash_call "python3 - /nowhere <<'EOF'
+import json
+import shutil
+import sys
+from pathlib import Path
+sys.path.insert(0, sys.argv[1])
+from part import take
+for path in (Path.home() / \".claude/projects\").glob(\"*/*.jsonl\"):
+    $1
+EOF"
+}
+
+# in_a_record_folder <code> — <code> written into a command that stands in a folder of the records, so that a name
+# written with no folder is a record's.
+in_a_record_folder() {
+    local folder="${H}/.claude/projects/one"
+    mkdir -p "${folder}"
+    echo '{}' > "${folder}/a.jsonl"
+    bash_call "cd ${folder} && python3 - /nowhere <<'EOF'
+import json
+import os
+import sys
+from pathlib import Path
+sys.path.insert(0, sys.argv[1])
+from part import take
+$1
+EOF"
+}
+
+# A name with no folder in it names a file all the same.
+@test "script files: a bare name of a record put beside what the record holds is refused" {
+    local body here='here = Path("a.jsonl"); row = json.loads(here.read_text())' rows='rows = json.loads(open("a.jsonl").read())'
+    for body in "${here}; row.where = here; take(row)" "${here}; other = row; other.append(here); take(row)" \
+                "${here}; list.append(row, here); take(row)" "${here}; row.append(here.resolve()); take(row)" \
+                "${here}; row.update(where=here); take(row)" "${here}; row['where'] = here; take(row)" \
+                "${rows}; rows.append('a.jsonl'); take(rows)" "name = 'a.jsonl'; rows = json.loads(open(name).read()); rows.append(name); take(rows)" \
+                "${rows}; rows.append(Path('.').resolve()); take(rows)"; do
+        in_a_record_folder "${body}"
+        denied || { echo "not refused: ${body}"; return 1; }
+    done
+    for body in "take(open('a.jsonl').read())" "${rows}; take(rows)" \
+                "${rows}; print(len(rows), 'rows'); take(rows)" \
+                $'rows = json.loads(open("a.jsonl").read())\nif rows[0]["type"] == "user" and rows[0].get("uuid"):\n    take(rows)' \
+                $'kept = []\nfor raw in open("a.jsonl").read().split("\\n"):\n    row = json.loads(raw)\n    kept.append(row)\n    take(row)'; do
+        in_a_record_folder "${body}"
+        passed || { echo "refused: ${body}: ${output}"; return 1; }
+    done
+}
+
+# What runs a text names its places by itself, so the text handed to it is no mere content.
+@test "script files: what a record holds, handed to what runs it as code, is refused" {
+    local body how text='path.read_text()' bytes='path.read_bytes()'
+    for body in "import builtins; builtins.exec(${text})" "import builtins; builtins.eval(${text})" \
+                "import timeit; timeit.timeit(${text})" "import timeit; timeit.repeat(${text})" \
+                "import timeit; timeit.Timer(${text}).timeit()" "import code; code.InteractiveInterpreter().runsource(${text})" \
+                "import code; code.InteractiveConsole().push(${text})" "import code; code.InteractiveInterpreter().runcode(${text})" \
+                "import pickle; pickle.loads(${bytes})" "import marshal; marshal.loads(${bytes})" \
+                "import yaml; yaml.unsafe_load(${text})" "import yaml; yaml.load(${text}, Loader=yaml.Loader)" \
+                "import dill; dill.loads(${bytes})" "import cloudpickle; cloudpickle.loads(${bytes})" \
+                "import joblib; joblib.load(${text})" "from pickle import loads; loads(${bytes})" \
+                "import sqlite3; sqlite3.connect(':memory:').executescript(${text})" \
+                "import sqlite3; sqlite3.connect(':memory:').execute(${text})" \
+                "import cProfile; cProfile.run(${text})" "list(map(exec, ${text}.splitlines()))" \
+                "run = eval; run(${text})" "import pickle; take(pickle.loads(${bytes}))"; do
+        for how in reading_records reading_records_inline; do
+            "${how}" "${body}"
+            denied || { echo "not refused (${how}): ${body}"; return 1; }
+        done
+    done
+    for body in "import yaml; yaml.safe_load(${text})" "take(json.loads(${text}))"; do
+        reading_records "${body}"
+        passed || { echo "refused: ${body}: ${output}"; return 1; }
+    done
+}
+
 @test "script files: a folder of transcripts handed to a script that takes it away or fills it is refused" {
     keep_files
     local records="${H}/.claude/projects"

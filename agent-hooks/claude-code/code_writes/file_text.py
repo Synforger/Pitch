@@ -15,16 +15,30 @@ from collections.abc import Callable
 READ_IN_METHODS = frozenset({"read", "read_text", "read_bytes", "readline", "readlines", "get_text"})
 #: The methods that cut a text a file holds into pieces of it.
 TEXT_CUTS = frozenset({"split", "strip", "splitlines"})
-#: The calls that run the text they are handed as code: what such a text names is not told by where it was read.
-RUNS_ITS_TEXT = frozenset({"eval", "exec"})
-#: The reads whose answer nothing can be put into afterwards (a text or bytes; `readlines` answers with a list).
-_FIXED_READS = READ_IN_METHODS - {"readlines"}
+#: What runs the text or bytes it is handed, by the methods it is known by whatever it is called on, the builtins, the
+#: other dotted names, and the modules whose loading runs what the bytes say.
+_RUNNING_METHODS = frozenset({"eval", "exec", "runsource", "runcode", "push", "runstring", "runctx", "runeval",
+                              "run_code", "timeit", "repeat", "Timer", "execute", "executemany", "executescript"})
+_RUNNING_BUILTINS = frozenset({"eval", "exec", "compile"})
+_RUNNING_NAMES = frozenset({"cProfile.run", "profile.run", "pdb.run", "types.FunctionType", "code.interact"})
+_LOADING_MODULES = frozenset({"pickle", "_pickle", "marshal", "yaml", "dill", "cloudpickle", "joblib", "shelve",
+                              "jsonpickle"})
+#: The reads of a path, whose answer nothing can be put into (a text or bytes), and those of an open file.
+_PATH_READS = frozenset({"read_text", "read_bytes"})
+_HANDLE_READS = frozenset({"read", "readline"})
+#: The methods that only look something up in what they are called on: what they are handed stays out of it.
+_LOOKUPS = frozenset({"get", "keys", "values", "items", "count", "index", "startswith", "endswith"}) | TEXT_CUTS
+#: How long a written-out text handed to a cut may be to be a separator and no name of a file.
+_SEPARATOR_CHARS = 2
 #: The calls that reach a value by the spelling of its name, so its uses are not all in sight (`vars()` too).
-_BY_SPELLING = frozenset({"eval", "exec", "globals", "locals"})
+_BY_SPELLING = frozenset({"eval", "exec", "globals", "locals", "builtins.eval", "builtins.exec"})
 #: The modules whose calls may answer with a path though they are handed none (`os.getcwd()`, `Path.home()`).
 _PATH_SOURCES = ("os.", "pathlib.", "tempfile.")
-#: What a written-out text holds where it may name a place.
-_PLACE_MARKS = ("/", "~")
+
+
+def _is_separator(node: ast.expr) -> bool:
+    return isinstance(node, ast.Constant) and (not isinstance(node.value, (str, bytes))
+                                               or 0 < len(node.value) <= _SEPARATOR_CHARS)
 
 
 class FileText:
@@ -34,10 +48,28 @@ class FileText:
     def __init__(self, *, nodes: list[ast.AST], parents: dict[int, ast.AST], reads: dict[str, list[ast.Name]],
                  values: dict[str, list[ast.AST]], assigned: dict[str, list[tuple[ast.AST, ast.AST]]],
                  counts: dict[str, int], functions: dict[str, ast.AST], classes: dict[str, ast.ClassDef],
-                 modules: dict[str, str], dotted: Callable[[ast.AST], str | None]) -> None:
+                 modules: dict[str, str], dotted: Callable[[ast.AST], str | None],
+                 makes_a_value: Callable[[ast.expr], bool]) -> None:
         self._nodes, self._parents, self._reads = nodes, parents, reads
         self._values, self._assigned, self._counts = values, assigned, counts
         self._functions, self._classes, self._modules, self._dotted = functions, classes, modules, dotted
+        self._makes_a_value = makes_a_value
+
+    def runs_text(self, call: ast.Call) -> bool:
+        """Whether `call` runs what it is handed as code, or hands something that does to be called
+        (`map(exec, lines)`): what such a text names is not told by where it was read."""
+        return self._runs(call.func) or any(
+            isinstance(part, (ast.Name, ast.Attribute)) and self._runs(part)
+            for arg in [*call.args, *(k.value for k in call.keywords)] for part in ast.walk(arg))
+
+    def _runs(self, function: ast.expr) -> bool:
+        name = self._dotted(function) or ""
+        module, _, last = name.rpartition(".")
+        if name in _RUNNING_BUILTINS | _RUNNING_NAMES or module == "builtins" and last in _RUNNING_BUILTINS:
+            return True
+        if module.partition(".")[0] in _LOADING_MODULES:
+            return not last.startswith(("safe_", "dump"))
+        return isinstance(function, ast.Attribute) and function.attr in _RUNNING_METHODS
 
     def holds(self, node: ast.AST) -> bool:
         """Whether the value of `node` is what files hold: a call of a method of READ_IN_METHODS whose name the code
@@ -77,21 +109,24 @@ class FileText:
 
     def _inputs(self, call: ast.Call) -> list[ast.AST] | None:
         """What must be the text of files for the value of `call` to be one (holds): nothing for a read, the text for a
-        cut of it, every argument for another call. A read and a cut are handed written-out values alone
-        (`ConfigParser.read(path)` answers with the path, a separator may be one). None where the value cannot be one: a
-        method or a function the code defines answers with what its body says, and a call handed nothing answers from
-        elsewhere."""
+        cut of it, every argument for another call. A read is handed no written-out name and a cut a separator at most
+        (`ConfigParser.read(path)` answers with the path). None where the value cannot be one: a method or a function
+        the code defines answers with what its body says, what runs a text answers with anything, and a call handed
+        nothing answers from elsewhere."""
         method = call.func.attr if isinstance(call.func, ast.Attribute) else None
         if method is not None and (method in self._functions or method in self._values or self._puts_attribute(method)):
             return None
         inputs = [*call.args, *(k.value for k in call.keywords)]
-        written = all(isinstance(arg, ast.Constant) for arg in inputs)
         if method in READ_IN_METHODS:
-            return [] if written and not any("/" in str(arg.value) for arg in inputs) else None
+            named = [arg for arg in inputs if not isinstance(arg, ast.Constant) or isinstance(arg.value, (str, bytes))]
+            # `read_text` takes an encoding, `get_text` a separator
+            takes = method == "read_text" and all(isinstance(arg, ast.Constant) for arg in named) \
+                or method == "get_text" and all(map(_is_separator, named))
+            return [] if not named or takes else None
         if method in TEXT_CUTS:
-            return [call.func.value] if written else None
+            return [call.func.value] if all(map(_is_separator, inputs)) else None
         name = self._dotted(call.func)
-        if name in self._functions or name in self._classes or name in RUNS_ITS_TEXT or name is None and method is None:
+        if name in self._functions or name in self._classes or self.runs_text(call) or name is None and method is None:
             return None
         if name is None:
             inputs.append(call.func.value)
@@ -126,9 +161,11 @@ class FileText:
             if isinstance(part, ast.Subscript):
                 pending.append(part.value)
             elif isinstance(part, ast.Call) and isinstance(part.func, ast.Attribute):
-                if part.func.attr == "strip":
-                    pending.append(part.func.value)
-                elif part.func.attr not in _FIXED_READS:
+                attr, receiver = part.func.attr, part.func.value
+                if attr == "strip":
+                    pending.append(receiver)
+                elif not (attr in _PATH_READS and not self._is_of_a_module(receiver)
+                          or attr in _HANDLE_READS and self._is_opened(receiver)):
                     return False
             elif not isinstance(part, ast.Name):
                 return False
@@ -139,6 +176,24 @@ class FileText:
                     return False
                 pending.extend(values)
         return True
+
+    def _is_of_a_module(self, node: ast.expr) -> bool:
+        """Whether `node` is read off an imported module (`part.source`): what such a value is, is not told."""
+        while isinstance(node, ast.Attribute):
+            node = node.value
+        return isinstance(node, ast.Name) and node.id in self._modules
+
+    def _is_opened(self, node: ast.expr) -> bool:
+        """Whether `node` is a file the code opened: a call of `open`, or a name only ever given one."""
+        if isinstance(node, ast.Name):
+            values = self._bindings(node.id)
+            return bool(values) and all(isinstance(value, ast.Call) and self._is_opened(value) for value in values)
+        if not isinstance(node, ast.Call):
+            return False
+        if isinstance(node.func, ast.Name):
+            return node.func.id == "open" and "open" not in self._counts
+        return isinstance(node.func, ast.Attribute) and node.func.attr == "open" \
+            and (not self._is_of_a_module(node.func.value) or self._dotted(node.func) in ("io.open", "gzip.open"))
 
     def _takes_no_path(self, names: set[str]) -> bool:
         """Whether nothing can put a path into what `names` hold: each is given only values that bring none, and read
@@ -159,13 +214,13 @@ class FileText:
         return True
 
     def _brings_no_path(self, node: ast.AST, pending: list[str]) -> bool:
-        """Whether the value of `node` can carry no path the code names. The names it takes part of are added to
-        `pending`, to be held to _takes_no_path."""
+        """Whether the value of `node` can carry no path. Any written-out text may name a file (`a.jsonl`), and so may
+        what is made of one. The names `node` takes part of are added to `pending`, to be held to _takes_no_path."""
         parts = [node]
         while parts:
             part = parts.pop()
             if isinstance(part, ast.Constant):
-                if isinstance(part.value, (str, bytes)) and any(mark in str(part.value) for mark in _PLACE_MARKS):
+                if isinstance(part.value, (str, bytes)):
                     return False
             elif isinstance(part, ast.Name):
                 if part.id in self._modules:
@@ -176,7 +231,10 @@ class FileText:
                 method = part.func.attr if isinstance(part.func, ast.Attribute) else None
                 if method in READ_IN_METHODS and self._inputs(part) is not None:
                     continue
-                if not self._is_plain_callee(part.func, parts):
+                if method in _LOOKUPS and all(map(_is_separator, part.args if method in TEXT_CUTS else [])):
+                    parts.extend([part.func.value, *(part.args[1:] if method == "get" else [])])
+                    continue
+                if self.runs_text(part) or not self._is_plain_callee(part.func, parts):
                     return False
                 inputs = [*part.args, *(k.value for k in part.keywords)]
                 if not inputs and (self._dotted(part.func) or "").startswith(_PATH_SOURCES):
@@ -219,10 +277,12 @@ class FileText:
                 if isinstance(above.ctx, (ast.Store, ast.Del)):
                     return self._stores_no_path(above, pending) \
                         and (isinstance(above, ast.Attribute) or self._brings_no_path(above.slice, pending))
-            elif isinstance(above, ast.Subscript) or isinstance(above, ast.Expr) \
-                    or isinstance(above, (ast.If, ast.While, ast.Assert)) and part is above.test:
-                return True
-            elif isinstance(above, ast.Call):
+            elif isinstance(above, (ast.Subscript, ast.Expr, ast.Compare, ast.UnaryOp)) \
+                    or isinstance(above, (ast.If, ast.While, ast.Assert, ast.IfExp)) and part is above.test \
+                    or isinstance(above, ast.Call) and part in above.args and self._makes_a_value(above.func):
+                return True     # what is looked up by it, compared with it or made into a text or a number of it
+            elif isinstance(above, ast.Call) and not (part is above.func and isinstance(part, ast.Attribute)
+                                                      and part.attr in _LOOKUPS):
                 others = [arg for arg in [*above.args, *(k.value for k in above.keywords)]
                           if arg is not part and getattr(arg, "value", None) is not part]
                 callee: list[ast.AST] = []
@@ -240,8 +300,8 @@ class FileText:
             elif isinstance(above, ast.comprehension):
                 return True     # one of its `if`s
             elif not isinstance(above, (ast.keyword, ast.Starred, ast.Tuple, ast.List, ast.Set, ast.Dict, ast.BinOp,
-                                        ast.BoolOp, ast.UnaryOp, ast.Compare, ast.IfExp, ast.JoinedStr,
-                                        ast.FormattedValue, ast.ListComp, ast.SetComp, ast.GeneratorExp, ast.DictComp)):
+                                        ast.BoolOp, ast.IfExp, ast.JoinedStr, ast.FormattedValue, ast.ListComp,
+                                        ast.SetComp, ast.GeneratorExp, ast.DictComp, ast.Call)):
                 return False
             part = above
 
