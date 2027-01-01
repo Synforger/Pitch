@@ -232,7 +232,7 @@ key_scan_stand_in() {
 import os
 import sys
 
-files, report = sys.argv[1:], None
+files, report = [word for word in sys.argv[1:] if word != "--binaries-as-runs"], None
 if files[:1] == ["--report-fd"]:
     report, files = int(files[1]), files[2:]
 at = [[number for number, line in enumerate(open(name, errors="replace"), 1) if "FAKE" + "KEY" in line]
@@ -1373,4 +1373,16 @@ cut_in_temporary() {
     after toolu_3 Bash "${OUT}" true
     reported
     told_of "${OUT}/late.txt" secret:1
+}
+
+@test "hand-after: secret: a key behind the bytes of a picture is found, though a binary is read by its runs alone" {
+    local key="gh""p_R4nd0mQx7Lm2Vb9Tz5Kp8Wd3Hs6Fj1Yc0Ae4"
+    began
+    python3 -c 'import random, sys
+open(sys.argv[1], "wb").write(b"\x89PNG\r\n\x1a\n\0\0" + random.Random(3).randbytes(200_000)
+                              + b"\ntoken = \"" + sys.argv[2].encode() + b"\"\n")' "${PUBLIC}/shot.png" "${key}"
+    after toolu_1 Bash "${PUBLIC}"
+    reported
+    told_of "${PUBLIC}/shot.png" secret
+    [[ "${output}" != *"${key:4}"* ]]
 }

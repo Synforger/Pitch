@@ -604,3 +604,90 @@ PY
     [ "${output}" = "${alone}" ] || { printf '%s\n--\n%s\n' "${alone}" "${output}"; return 1; }
     [ "$(wc -l < "${STARTS}")" -gt 1 ]
 }
+
+# mk_places <folder> — three made-up keys, each put at six places of a file: <key>-<place>
+mk_places() {
+    python3 - "$1" <<'PY'
+import io
+import random
+import sys
+import zipfile
+from pathlib import Path
+
+folder = Path(sys.argv[1])
+folder.mkdir()
+noise = random.Random(7).randbytes
+text = "".join(f'{{"type": "click", "id": {at}}}\n' for at in range(400)).encode()
+# the third name stands apart from its value: written on one line, it is what gitleaks takes for a key
+name = b"api_" + b"key"
+keys = {"aws": b'{"aws_access_key_id": "AKIA' + b'Q7RT2LMNAVXZ4PWK"}',
+        "github": b'token = "ghp_' + b'R4nd0mQx7Lm2Vb9Tz5Kp8Wd3Hs6Fj1Yc0Ae4"',
+        "api": b'"' + name + b'": "x9Kq2mVb7LpT' + b'4sWz8HnD3fGj"'}
+
+
+def zipped(data: bytes, how: int) -> bytes:
+    out = io.BytesIO()
+    with zipfile.ZipFile(out, "w", how) as made:
+        made.writestr("0-trace.trace", data)
+    return out.getvalue()
+
+
+for name, line in keys.items():
+    picture = b"\x89PNG\r\n\x1a\n\0\0\0" + noise(60_000)
+    places = {"json": text + line + b"\n", "stored": zipped(line + b"\n", zipfile.ZIP_STORED),
+              "packed": zipped(text + line + b"\n" + text, zipfile.ZIP_DEFLATED),
+              "picture": picture + b"\n" + line + b"\n", "picture-end": picture + line,
+              "video": b"\x1a\x45\xdf\xa3\0\0" + noise(60_000) + b"\n" + line + b"\n"}
+    for place, data in places.items():
+        (folder / f"{name}-{place}").write_bytes(data)
+PY
+}
+# files_told — the files the scan named, each once
+files_told() { cut -d: -f1 <<< "${output}" | sort -u | tr '\n' ' '; }
+
+@test "secret-scan: a binary read by its printable runs gives up every key the whole read does" {
+    mk_places places
+    cd places || return 1
+    run python3 "${SCAN}" *
+    [ "$status" -eq 1 ]
+    local whole key place expected=""
+    whole="$(files_told)"
+    run python3 "${SCAN}" --binaries-as-runs *
+    [ "$status" -eq 1 ]
+    [ "$(files_told)" = "${whole}" ] || { echo "whole: ${whole}"; echo "runs: $(files_told)"; false; }
+    # a key packed inside a zip is found by neither: the packed bytes are what is read
+    for key in api aws github; do
+        for place in json picture picture-end stored video; do expected+="${key}-${place} "; done
+    done
+    [ "${whole}" = "${expected}" ] || { echo "found: ${whole}"; false; }
+}
+
+@test "secret-scan: a binary is read whole unless its runs alone are asked for, which the look after a call alone does" {
+    run python3 - "${GUARD_ROOT}/scanners/secrets" <<'PY'
+import sys
+
+sys.path[:0] = [sys.argv[1], sys.argv[1] + "/_internal"]
+import gitleaks_run
+import printable_runs
+import secret_check
+
+seen = []
+gitleaks_run.hits = lambda blocks, files: seen.extend(blocks) or []
+data = b"\0" * 40 + bytes([1, 2, 3, 4, 5, 6]) * 500 + "the pässword of it\n".encode() + b"\x01\x02\n"
+secret_check.findings([secret_check.Part("a", data)])
+secret_check.why("a", data)
+secret_check.findings([secret_check.Part("a", data)], binaries_as_runs=True)
+print(seen[0] == data, seen[1] == data, len(seen[2]) < 60, "the pässword of it".encode() in seen[2],
+      seen[2].count(b"\n") == data.count(b"\n"))
+# text, and a block that holds a word a rule needs outside what it finds, are shown whole
+print(all(printable_runs.shown(whole) == whole for whole in
+          (b"plain text\x01\n", data + b"AirTable", data + b"-----BEGIN RSA PRIVATE KEY-----")))
+PY
+    [ "$status" -eq 0 ] || { echo "${output}"; false; }
+    [ "${lines[0]}" = "True True True True True" ] || { echo "${output}"; false; }
+    [ "${lines[1]}" = "True" ]
+    run bash -c 'cd "$1" && grep -rlE "binaries.as.runs" --include="*.py" --include="*.sh" --include="pre-*" \
+        agent-hooks git-hooks scanners scripts _common | sort | tr "\n" " "' _ "${GUARD_ROOT}"
+    [ "${output}" = "agent-hooks/claude-code/hand_after.py scanners/secrets/secret-scan.py scanners/secrets/secret_check.py " ] \
+        || { echo "${output}"; false; }
+}
