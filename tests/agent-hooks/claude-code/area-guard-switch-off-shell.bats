@@ -678,3 +678,83 @@ PY"
     done
     [ "${#wrong[@]}" -eq 0 ] || { printf 'passed: %s\n' "${wrong[@]}"; return 1; }
 }
+
+# emptied_case — a platform folder with the marks deep in it (P), and a work folder beside it (W) that holds `clean/`.
+emptied_case() {
+    P="${H}/platform"
+    W="${H}/work"
+    export AREA_GUARD_STATE="${P}/state/guard/marks"
+    mkdir -p "${AREA_GUARD_STATE}" "${W}/clean" "${P}/tools/x"
+}
+
+# refused_for_marks <folder> <command>... — each command, run in the folder, is refused for the marks.
+refused_for_marks() {
+    local folder="$1" c
+    shift
+    for c in "$@"; do
+        bash_in "${folder}" "${c}"
+        { denied && [[ "${output}" == *"marks"* ]]; } || { echo "passed: ${c}: ${output}"; return 1; }
+    done
+}
+
+# passed_each <folder> <command>...
+passed_each() {
+    local folder="$1" c
+    shift
+    for c in "$@"; do
+        bash_in "${folder}" "${c}"
+        passed || { echo "refused: ${c}: ${output}"; return 1; }
+    done
+}
+
+@test "area-guard: rsync --delete into the marks or a folder above them is refused: part 1" {
+    emptied_case
+    printf 'rsync -a --delete clean/ %s/state/\n' "${P}" > "${W}/w.sh"
+    refused_for_marks "${W}" "rsync -a --delete clean/ ${AREA_GUARD_STATE}/" "rsync -a --delete clean/ ${P}/state/" \
+        "rsync -a --delete-after clean/ ~/platform" "cd ${P} && rsync -a --del /tmp/x/ state/" \
+        "bash -c 'rsync -a --delete clean/ ${P}/state/'" "bash w.sh" \
+        "python3 -c 'import subprocess; subprocess.run([\"rsync\",\"-a\",\"--delete\",\"clean/\",\"${P}/state/\"])'"
+}
+
+@test "area-guard: rsync --delete into the marks or a folder above them is refused: part 2" {
+    emptied_case
+    refused_for_marks "${W}" "cd ${P} && rsync -a --delete /tmp/x/ \"\$PWD/state/\"" \
+        "cd ${P} && rsync -a --delete /tmp/x/ \"\$(pwd)/state/\"" \
+        "D=~/platform; rsync -a --delete clean/ \"\$D/\"" "D=\$HOME/platform/state; rsync -a --delete clean/ \${D}/" \
+        "rsync -a --delete -essh-nt clean/ ${P}/state/" "rsync -a --delete '-f- none' clean/ ${P}/state/"
+}
+
+@test "area-guard: a git clean that sweeps the marks or a folder above them is refused: part 1" {
+    emptied_case
+    printf 'cd %s\ngit clean -fdx\n' "${P}" > "${W}/w.sh"
+    refused_for_marks "${P}/state/guard" "git clean -fdx"
+    refused_for_marks "${P}" "git clean -fdx" "git clean -fdx state" "git clean -fdx -enode_modules" \
+        "git clean -fdx -e node_modules" "git clean --forc -dx" "git clean -n --no-dry-run -fdx" \
+        "git -c clean.requireForce=false clean -dx"
+}
+
+@test "area-guard: a git clean that sweeps the marks or a folder above them is refused: part 2" {
+    emptied_case
+    printf 'cd %s\ngit clean -fdx\n' "${P}" > "${W}/w.sh"
+    refused_for_marks "${W}" "git -C ${P} clean -xdf" "cd ~/platform/state && git clean -fd" "bash w.sh" \
+        "git -c clean.requireforce=0 -C ${P} clean -d" "cd ${P} && git -C \"\$PWD\" clean -fdx" \
+        "cd ${P} && git -C \"\$(pwd)/state\" clean -fdx" "D=~/platform; cd \"\$D\"; git clean -fdx" \
+        "D=~/platform; git -C \"\$D\" clean -fdx"
+    refused_for_marks "${P}/state" "git clean --force -d -x"
+}
+
+@test "area-guard: rsync that takes nothing from above the marks passes" {
+    emptied_case
+    passed_each "${W}" "rsync -a --delete clean/ ${W}/out/" "rsync -a clean/ ${P}/" \
+        "rsync -an --delete clean/ ${P}/state/" "rsync -avn --delete clean/ ${P}/state/" \
+        "rsync -a --delete clean/ host:platform/state/" "rsync -a --delete ${P}/tools/x/ out/" \
+        "rsync -a --delete clean/ \"\$DEST_UNSET/\"" "rsync -a --delete clean/ out/ --log-file ${W}/x.log"
+}
+
+@test "area-guard: a git clean of one's own folder, or one that takes nothing, passes" {
+    emptied_case
+    passed_each "${W}" "git clean -fdx" "git -C ${W} clean -fdx"
+    passed_each "${P}" "git clean -ndx" "git clean -fdxn" "git -C ${W} clean -fdx" "git clean -fdx tools/x" \
+        "git clean -d" "git clean -d -efoo" "git -c clean.requireForce=true clean -dx" \
+        "D=${W}; git -C \"\$D\" clean -fdx" "git -C \"\$DEST_UNSET\" clean -fdx"
+}
