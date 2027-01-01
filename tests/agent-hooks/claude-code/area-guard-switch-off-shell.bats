@@ -303,6 +303,31 @@ PY"
     done
 }
 
+@test "area-guard: node does not take away the home folder or its config folders, but removes what stands in it" {
+    replaced_folders_case
+    local c head="const fs = require('fs'), os = require('os'), path = require('path');"
+    for c in "fs.rmSync(os.homedir(), {recursive: true, force: true});" "fs.rmSync(process.env.HOME, {recursive: true});" \
+             "require('fs').rmSync(require('os').homedir(), {recursive: true});" \
+             "fs.rmSync(path.join(os.homedir(), '.claude'), {recursive: true});" \
+             'fs.promises.rm(`${os.homedir()}`, {recursive: true});' \
+             "fs.rmSync(path.dirname(os.homedir()), {recursive: true});" "fs.renameSync(os.homedir(), '/tmp/aside');"; do
+        bash_in "${H}" "node - <<'JS'
+${head}
+${c}
+JS"
+        { denied && [[ "${output}" == *"an order for a send is judged from it"* ]]; } || { echo "passed: ${c}: ${output}"; return 1; }
+    done
+    for c in "for (const n of names) fs.rmSync(path.join(os.homedir(), n), {recursive: true});" \
+             "fs.rmSync(path.join(os.homedir(), 'scratch'), {recursive: true});" "console.log(fs.readdirSync(os.homedir()));" \
+             "process.env.HOME = fs.mkdtempSync('/tmp/h-'); fs.rmSync(process.env.HOME, {recursive: true});"; do
+        bash_in "${H}" "node - <<'JS'
+${head}
+${c}
+JS"
+        passed || { echo "refused: ${c}: ${output}"; return 1; }
+    done
+}
+
 @test "area-guard: nor the folder of transcripts, composed through a function of a file it runs" {
     replaced_folders_case
     local at spelled up name

@@ -173,6 +173,7 @@ import listed_names  # noqa: E402
 import made_walks  # noqa: E402
 import monitor_calls  # noqa: E402
 import nested_claude  # noqa: E402
+import node_removals  # noqa: E402
 import brought_settings  # noqa: E402
 import new_repositories  # noqa: E402
 import held_environment  # noqa: E402
@@ -4049,6 +4050,11 @@ def _names_read(command: str, cwd: str, depth: int, *, deployed_code: bool, dist
                 # The home folder, or a config folder, may be named by no string (`rmtree(Path.home())`). It goes
                 # with the transcripts and the settings in it, as `rm -rf ~` does.
                 for path in code_writes.python.taken_away_paths(code):
+                    if holds_transcripts(real(from_folder(path, base)), ABOVE_HOME):
+                        removed.append((path, base))
+                        folder_orders.append((path, base, ABOVE_HOME))
+            elif tool in node_removals.RUNNERS:
+                for path in node_removals.taken_away_paths(code):
                     if holds_transcripts(real(from_folder(path, base)), ABOVE_HOME):
                         removed.append((path, base))
                         folder_orders.append((path, base, ABOVE_HOME))

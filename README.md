@@ -2762,7 +2762,8 @@ with or without areas, no session does either of two things (`agent-hooks/claude
   folder that holds one (`rm -rf ~/.claude`), since the tab opened next has no hooks. Reading one passes.
   In Python, emptying such a folder or the home in a loop over all of it (`iterdir`, `os.listdir`, `os.scandir`, a
   pattern that matches any name, `os.walk`) is taking it away, unless the loop picks what it removes by more than
-  whether it is a file or a folder.
+  whether it is a file or a folder. In Node code, a removal or a move of the home, or of a path written out whole
+  from it (`fs.rmSync(os.homedir())`), is too.
 - **A link to a settings file, or to a `.claude*` folder that holds one, is refused, wherever the link is made.**
   `ln` (symbolic or hard), `cp -s` and `cp -l` (`--symbolic-link`, `--link`; `cp -rs` of a folder), and in Python
   code `os.symlink`, `os.link`, `Path.symlink_to` and `hardlink_to`, from a command line, a function it defines,
