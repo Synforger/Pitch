@@ -119,6 +119,18 @@ each_told() {
         '(sleep 0.1; cp key.js node_modules/x/behind.js) & wait'
 }
 
+@test "hand-after: installed: a file the Write tool writes there is told" {
+    run hook_entry "${HOOK}" <<< "$(jq -n --arg f "${APP}/node_modules/x/written.js" --arg c "${APP}" \
+        '{session_id: "s1", tool_name: "Write", tool_input: {file_path: $f, content: "x"}, tool_use_id: "toolu_1",
+          cwd: $c, hook_event_name: "PreToolUse"}')"
+    [ "${status}" -eq 0 ] && [ -z "${output}" ]
+    began
+    cp "${APP}/key.js" "${APP}/node_modules/x/written.js"
+    after toolu_1 Write "${APP}"
+    reported
+    told_of "${APP}/node_modules/x/written.js" secret:1
+}
+
 @test "hand-after: installed: a call whose destination cannot be read, or that names one in node_modules, is looked through whole" {
     npm_unpacks "y/a.js" "const t = \"${FAKE_KEY}\";"
     called 'cp key.js node_modules/x/k$RANDOM.js'
