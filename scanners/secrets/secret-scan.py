@@ -65,20 +65,22 @@ def added_parts(args: argparse.Namespace, unread: Unread) -> list[secret_check.P
                 or zip_members(data, name_of(whole.commit, whole.path), whole.path, parts, unread):
             read.append(whole)
     if args.commits:
-        parts += tag_parts(args.commits)
+        parts += message_parts(args.commits)
     return (parts + [part_of(run.commit, run.path, run.lines, run.numbers)
                      for whole in read for run in added_lines.runs(whole)]
             + [part_of(command.commit, command.path, command.lines, command.numbers, new_lines)
                for command, new_lines in added_lines.commands(read)])
 
 
-def tag_parts(revs: list[str]) -> list[secret_check.Part]:
-    """The texts of the annotated tags a push sends: no added line of a commit holds them."""
+def message_parts(revs: list[str]) -> list[secret_check.Part]:
+    """The texts of the commits and the annotated tags a push sends: no added line holds them."""
     import added_lines
     dest = added_lines.dest_known_module()
     known = os.environ.get("GUARD_DEST_KNOWN")
-    return [secret_check.Part(f"{sha[:10]}:tag message", text.encode())
-            for sha, text in dest.tag_messages(Path(known) if known else None, revs)]
+    folder = Path(known) if known else None
+    return [secret_check.Part(f"{sha[:10]}:{kind} message", text.encode())
+            for kind, texts in (("commit", dest.commit_messages(folder, revs)), ("tag", dest.tag_messages(folder, revs)))
+            for sha, text in texts]
 
 
 def zip_members(source: Path | bytes, name: str, path: str, parts: list[secret_check.Part], unread: Unread) -> bool:

@@ -1,5 +1,6 @@
 #!/usr/bin/env bats
-# The text of an annotated tag is published with the tag, and pre-push judges it as it judges a commit's.
+# What is published beside the added lines -- the texts of commits and annotated tags, who made a tag -- and
+# pre-push judges it: a tag's text as a commit's, a tagger as an author.
 
 load ../_internal/helpers
 
@@ -102,4 +103,49 @@ refused() {
     ! grep -q "${SENTINEL}" "${out}/messages"
     python3 "${GUARD_ROOT}/scanners/destinations/dest-known.py" sent "" "${out}" "${BASE}..$(git rev-parse v1)"
     grep -q "${SENTINEL}" "${out}/messages"
+}
+
+@test "push text: a secret key in a commit's message is refused, on a commit no hook saw" {
+    key="ghp_$(printf 'a1B2c3D4e5F6%.0s' 1 2 3)"
+    made="$(git commit-tree -p "${BASE}" -m "docs: a note" -m "token = ${key}" "$(git rev-parse "${BASE}^{tree}")")"
+    git update-ref refs/heads/feature/x "${made}"
+    refused "refs/heads/feature/x ${made} refs/heads/feature/x ${BASE}"
+    [[ "${output}" == *"commit message"* ]]
+    git config guard.scope exempt
+    refused "refs/heads/feature/x ${made} refs/heads/feature/x ${BASE}"
+}
+
+@test "push text: a key in the message of a commit the destination holds is not judged again" {
+    commit_bypassing_hooks_empty() { git -c core.hooksPath=/dev/null commit -q --allow-empty -m "$1"; }
+    commit_bypassing_hooks_empty "token = ghp_$(printf 'a1B2c3D4e5F6%.0s' 1 2 3)"
+    git update-ref refs/remotes/origin/feature/x HEAD
+    published="$(git rev-parse HEAD)"
+    echo "clean" > ok.txt && git add ok.txt && commit_bypassing_hooks "docs: a note"
+    passes "refs/heads/feature/x $(git rev-parse HEAD) refs/heads/feature/x ${published}"
+}
+
+@test "push tagger: an annotated tag made under an identity that is not allowed is refused, one inside another too" {
+    GIT_COMMITTER_EMAIL=someone@example.org git tag -a v1 -m "release one" "${BASE}"
+    refused "$(tag_line v1)"
+    [[ "${output}" == *"someone@example.org"* ]]
+    git tag -a v2 -m "release two" v1
+    refused "$(tag_line v2)"
+    GIT_COMMITTER_EMAIL='1+helper[bot]@users.noreply.github.com' git tag -a v3 -m "release three" "${BASE}"
+    passes "$(tag_line v3)"
+}
+
+@test "push tagger: a flagged word in the tagger's name is refused" {
+    GIT_COMMITTER_NAME="${SENTINEL}" git tag -a v1 -m "release" "${BASE}"
+    refused "$(tag_line v1)"
+}
+
+@test "push tagger: a tagger the destination already holds is not judged again" {
+    GIT_COMMITTER_EMAIL=someone@example.org git tag -a old -m "release" "${BASE}"
+    held="${BATS_TEST_TMPDIR}/held"
+    python3 "${GUARD_ROOT}/scanners/destinations/dest-known.py" build "${held}" refs/tags/old
+    GIT_COMMITTER_EMAIL=someone@example.org git tag -a new -m "release again" "${BASE}"
+    run python3 "${GUARD_ROOT}/scanners/destinations/dest-known.py" addresses "${held}" "${SYNFORGER_URL}" "${BASE}..$(git rev-parse new)"
+    [ "${status}" -eq 0 ] && [ -z "${output}" ]
+    run python3 "${GUARD_ROOT}/scanners/destinations/dest-known.py" addresses "" "${SYNFORGER_URL}" "${BASE}..$(git rev-parse new)"
+    [ "${output}" = "someone@example.org" ]
 }
