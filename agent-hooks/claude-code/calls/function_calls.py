@@ -52,6 +52,13 @@ HELD = re.compile(r"\$(?:(\w+)|\{(\w+)\})")
 HOLDS = re.compile(r"\b\w+=[\s\S]*\$\{?[A-Za-z_]")
 #: `PY=$(which python3)`, `PY="$(command -v python3)"`: the program asked for by its name.
 FOUND_BY_NAME = re.compile(r'''\w+="?\$\(\s*(?:which|command\s+-v)\s+([\w.-]+)\s*\)"?''')
+#: The same call written again and again with nothing else between: past the second, a body behind it reads as the
+#: one behind the second does. The second is written for what the first one left (a variable it set and reads).
+MAX_ALIKE = 2
+#: What stands between two calls with nothing else between them.
+ONLY_ENDS = re.compile(r"[\s;]*")
+#: A variable a body builds on its own value (`p="$p/x"`, `a+=`): each run of it may leave another one.
+BUILDS_ON = re.compile(r"\w\+=|\b(\w+)=[^;&|\n]*\$\{?\1(?!\w)")
 #: The words that may stand before assignments that are the whole of a command.
 DECLARES = frozenset({"declare", "export", "local", "readonly", "typeset"})
 #: `for f; do`: a loop over the words of the call.
@@ -197,8 +204,13 @@ class _Filling:
                depth: int) -> list[tuple[int, str]]:
         """(where, what to write there) for each call among `tokens`."""
         found: list[tuple[int, str]] = []
+        before, ended, alike = "", 0, 0     # the command before this one, and how often it stood in a row
         for command in _commands(tokens) if depth < NESTED else []:
             words = _command_words(command)
+            spelled = line[command[0].start:command[-1].end]
+            again = spelled == before and words[:1] == command[:1] and all(token.kind == "word" for token in command) \
+                and ONLY_ENDS.fullmatch(line, ended, command[0].start) is not None
+            before, ended, alike = spelled, command[-1].end, alike + 1 if again else 1
             zero, once = None, False
             if words and str(words[0].value) in functions:
                 function, given = functions[str(words[0].value)], words[1:]
@@ -206,6 +218,8 @@ class _Filling:
             elif handed := _handed_code(words):
                 function, given, zero = handed
             else:
+                continue
+            if alike > MAX_ALIKE and _runs_alike(function.body, functions):
                 continue
             bodies = self._bodies(line, given, function, functions, depth, zero=zero, once=once)
             if not bodies:
@@ -270,6 +284,13 @@ class _Filling:
             opens, closes = (behind + "{ :;", "}") if stays and number == len(variants) - 1 else ("(", ")")
             texts.append(f" ; {opens} {self.fill(text, functions, depth + 1)}{ended} {closes}")
         return "".join(texts)
+
+
+def _runs_alike(body: str, functions: dict[str, _Function]) -> bool:
+    """Whether the body leaves after a second run what it left after the first: it moves to no folder, builds no
+    variable on that variable's own value, and calls no function, which might do either."""
+    return not (MOVES_FOLDER.search(body) or BUILDS_ON.search(body)
+                or any(token.kind == "word" and str(token.value) in functions for token in _read(body)))
 
 
 def _own_line(line: str, place: int, ends: bool) -> str:

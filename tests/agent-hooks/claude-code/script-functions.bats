@@ -233,3 +233,17 @@ handed_kept() {
     script looks.sh 'cmd_put() { cp x.txt note.md; }' 'cmd_look() { grep -c x "$2"; }' '"cmd_$1" "$@"'
     passed_all "${commands[@]}" "bash head.sh ${KEPT} note.md" "bash looks.sh look ${KEPT}"
 }
+
+@test "script functions: the same call many times in a row leaves the bodies for the calls behind it" {
+    local number calls=()
+    for ((number = 0; number < 210; number++)); do calls+=('say found'); done
+    script many.sh 'say() { echo "$1"; }' "${PUT}" "${calls[@]}" "put ${KEPT}"
+    refused_all "bash many.sh"
+}
+
+@test "script functions: a call written again sees what the one before it left" {
+    script held.sh 'put() { cp x.txt "$d/areas.txt"; d="$1"; }' "put ${GUARD_CONFIG_DIR}" "put ${GUARD_CONFIG_DIR}"
+    script climbs.sh 'up() { cd "$1"; }' "cd ${GUARD_CONFIG_DIR}/a/b" 'up ..' 'up ..' 'cp x.txt areas.txt'
+    mkdir -p "${GUARD_CONFIG_DIR}/a/b"
+    refused_all "bash held.sh" "bash climbs.sh"
+}
