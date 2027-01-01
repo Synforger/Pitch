@@ -12,12 +12,12 @@ from code_writes.file_text import FileText
 from collections.abc import Iterable, Iterator
 from syntax_trees import walked, walked_of
 from code_writes.python_tables import (
-    DATE_PARTS, DOT_NAMES, FOLDER_CALLS, FOLDER_MOVES, GROWS, PATH_CLASSES, PATH_MAKERS, PATH_MOVES, PATH_TRANSFERS,
-    PURE_METHODS, RUNS_COMMAND, RUNS_COMMAND_TOO, TAKES_OUT, TEXT_OR_DATE_CALLS, TEXT_OR_DATE_METHODS, TREE_MAKERS,
-    UNTAKEN_FOLDER, _KEEPS_PATHS, _LISTING_METHODS, _LOGGER_METHODS, _PATH_CLASS_MAKERS, _PATH_PARTS, _PATH_STEPS,
-    _PATH_TARGET_KEYWORDS, _PLAIN_LOGGING, _READ_PATH_KEYWORDS, _SAME_PATH, _SIBLING_METHODS, _SPELLING_CALLS,
-    _TEMPORARY_MAKERS, _command_writers, _local_takes_away, _local_writes, _only_writes, _opens, _reading_calls,
-    _reading_methods, _reading_prefixes, _receiver_moves, _receiver_writes)
+    DATE_PARTS, DOT_NAMES, FOLDER_CALLS, FOLDER_MOVES, PATH_CLASSES, PATH_MAKERS, PATH_MOVES, PATH_TRANSFERS,
+    RUNS_COMMAND, RUNS_COMMAND_TOO, TAKES_OUT, TEXT_OR_DATE_CALLS, TEXT_OR_DATE_METHODS, TREE_MAKERS, UNTAKEN_FOLDER,
+    _KEEPS_PATHS, _LISTING_METHODS, _LOGGER_METHODS, _PATH_CLASS_MAKERS, _PATH_PARTS, _PATH_STEPS, _PATH_TARGET_KEYWORDS,
+    _PLAIN_LOGGING, _READ_PATH_KEYWORDS, _SAME_PATH, _SIBLING_METHODS, _SPELLING_CALLS, _TEMPORARY_MAKERS,
+    _command_writers, _local_takes_away, _local_writes, _only_writes, _opens, _reading_calls, _reading_methods,
+    _reading_prefixes, _receiver_moves, _receiver_writes)
 from code_writes.python_tree import (
     EVERY_NAME, LIST_RUNNERS, MOST_PARENTS, PLAIN_RUN_KEYWORDS, UNFILED, _canonical, _chooses, _is_name, _matched_all_of,
     _may_give_itself, _pure, _spelled_list)
@@ -419,8 +419,7 @@ class _Targets:
                 return [receiver] if table_calls.mode_writes(call, self._member_mode_place(receiver)) else []
             if method == "write" and self._is_tree(receiver):
                 return [*call.args[:1], *(k.value for k in call.keywords if k.arg == "file_or_filename")]
-            if method in PURE_METHODS or method in GROWS or method.startswith("is_") or known_writes_only \
-                    or table_calls.only_reads(f".{method}", call):
+            if self._pure_method(method) or known_writes_only or table_calls.only_reads(f".{method}", call):
                 return []
             return [*self._but_file_text(call, args), *table_calls.unpacked_into(f".{method}", call, self._spelled_folder)]
         if self._defined_call(call) or self._runs_reading_lambda(call) or self._runs_reading_function(call):
