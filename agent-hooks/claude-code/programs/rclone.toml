@@ -54,6 +54,28 @@ subcommands = ["moveid", "rescue", "set", "shortcut", "untrash"]
 [[changes_credential]]
 service = true
 
+# The options whose next word is their value (rclone.org/flags; those that name a list of files or run a command are
+# not here), and options that take none. A value may begin with `-`. outgoing.py bucket_sends reads them.
+[[sends]]
+copies = true
+values_take_dashes = true
+options_with_value = [
+  "-f", "--buffer-size", "--bwlimit", "--cache-dir", "--checkers", "--color", "--config", "--contimeout",
+  "--cutoff-mode", "--exclude", "--exclude-if-present", "--filter", "--include", "--log-file", "--log-format",
+  "--log-level", "--low-level-retries", "--max-age", "--max-backlog", "--max-delete", "--max-depth",
+  "--max-duration", "--max-size", "--max-transfer", "--min-age", "--min-size", "--modify-window",
+  "--multi-thread-chunk-size", "--multi-thread-cutoff", "--multi-thread-streams", "--order-by", "--retries",
+  "--retries-sleep", "--stats", "--stats-log-level", "--stats-unit", "--streaming-upload-cutoff", "--temp-dir",
+  "--timeout", "--tpslimit", "--tpslimit-burst", "--transfers", "--header", "--header-download", "--header-upload",
+  "--partial-suffix", "--suffix", "--user-agent",
+]
+flag_options = [
+  "-I", "-L", "-M", "-P", "-c", "-i", "-l", "-n", "-q", "-u", "-v", "--check-first", "--checksum", "--copy-links",
+  "--create-empty-src-dirs", "--delete-excluded", "--dry-run", "--fast-list", "--ignore-case", "--ignore-checksum",
+  "--ignore-existing", "--ignore-size", "--ignore-times", "--immutable", "--inplace", "--interactive", "--links",
+  "--metadata", "--no-check-dest", "--no-traverse", "--progress", "--quiet", "--size-only", "--update", "--verbose",
+]
+
 # Copies go down into the folders they are given; `-L` sends what their symlinks lead to.
 [[walks]]
 operand = "all_but_last"
