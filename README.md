@@ -508,7 +508,9 @@ made, moved or removed counts from the next call.
 
 An agent writes a `boundary.txt` only where the operator's grant (`agent-writes.txt`, see *Agent
 entry guard*) hands it the settings file that would hold the same lines; otherwise it is the guard's tab's
-to write (*A change an agent does not make*):
+to write (*A change an agent does not make*). A `boundary.txt` that only the code of one of the guard's own
+programs names (run from the deployed clone, as the corpus scan is) is that program at work and counts as no
+write; one the command line, or a word handed to such a program, names is judged:
 
 | the call | the grant it takes |
 |---|---|

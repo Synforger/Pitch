@@ -4836,7 +4836,9 @@ def boundaries_touched(tool: str, args: dict, cwd: str, written: str, transcript
     if tool != "Bash":
         return []
     command = args.get("command", "")
-    wrote, removed, _ = named_with_folders(command, cwd)
+    # what one of the guard's own programs writes as it runs is the guard at work; the files its words name are
+    # judged below
+    wrote, removed, _ = named_with_folders(command, cwd, deployed_code=False)
     by_argument, _ = script_argument_orders(command, cwd, transcript,
                                             refuses=lambda path: bool(boundary_keys.touched([path], [path])))
     wrote, removed = [*wrote, *by_argument], list(removed)
@@ -5196,6 +5198,11 @@ def kept_by(command: str, cwd: str, transcript: str | None,
                     continue
                 # the path as counted: a name the line does not tell (`$MASTER`) shows standing in the clone
                 return f"{what[0]} ({path})", what[1]
+            # a tier's boundary.txt that only the code of one of the guard's own programs names is the guard at
+            # work, as in boundaries_touched: it counts where the line or the words of a program name it
+            if boundary_keys.boundary_file(path) is not None and path not in script_paths \
+                    and not any(path in named for named in named_with_folders(command, cwd, deployed_code=False)[:2]):
+                continue
             return what
     # A folder written as itself takes a file under a name the command does not say (`curl -OJ`), so
     # the folder of a setting only the operator writes is that setting's to keep.

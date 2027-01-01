@@ -713,3 +713,89 @@ python_passes() {
     runs s1 "git -C ${AGENT} status"; passed
     runs s1 "git -C ${AGENT} checkout -b topic"; passed
 }
+
+# runs_in <folder> <command> — the command from a session that stands in that folder.
+runs_in() {
+    local event
+    event="$(jq -n --arg c "$2" --arg cwd "$1" \
+        '{session_id: "in1", tool_name: "Bash", tool_input: {command: $c}, cwd: $cwd, hook_event_name: "PreToolUse"}')"
+    run hook_entry "${HOOK}" <<< "${event}"
+}
+
+# A clone of the guard as a deployment placed it: `~/.git-hooks/scripts` leads into it and what it holds is what its
+# origin/develop holds. Two programs of it name boundary.txt in their own code, two write the file their word names.
+deployed_clone() {
+    CLONE="${H}/checkouts/guard"
+    mkdir -p "${CLONE}/scripts" "${H}/.git-hooks"
+    cp -R "${GUARD_ROOT}/scanners" "${GUARD_ROOT}/_common" "${CLONE}/"
+    printf 'open("boundary.txt", "w").write("x")\n' > "${CLONE}/scripts/names.py"
+    printf '#!/bin/sh\nrm -f boundary.txt\n' > "${CLONE}/scripts/drops.sh"
+    printf '#!/bin/sh\necho x > "$1"\n' > "${CLONE}/scripts/put.sh"
+    printf 'import sys\nopen(sys.argv[1], "w").write("x")\n' > "${CLONE}/scripts/put.py"
+    git init -q "${CLONE}"
+    git -C "${CLONE}" add -A
+    git -C "${CLONE}" -c user.name=t -c user.email=t@example.com commit -qm clone
+    git -C "${CLONE}" update-ref refs/remotes/origin/develop HEAD
+    ln -s "${CLONE}/scripts" "${H}/.git-hooks/scripts"
+}
+
+# from_the_company_tier — a session in the company's tier, with the deployed clone.
+from_the_company_tier() {
+    tiers_alone
+    deployed_clone
+    export GUARD_WORK_FOLDER="${CO}"
+    NAMES="python3 ${CLONE}/scripts/names.py"
+}
+
+passed_in_tier() {
+    local command stopped=()
+    for command in "$@"; do
+        runs_in "${CO}" "${command}"
+        passed || stopped+=("${command}: ${output}")
+    done
+    [ "${#stopped[@]}" -eq 0 ] || { printf 'stopped: %s\n' "${stopped[@]}"; return 1; }
+}
+
+refused_in_tier() {
+    local command passing=()
+    for command in "$@"; do
+        runs_in "${CO}" "${command}"
+        denied || passing+=("${command}")
+    done
+    [ "${#passing[@]}" -eq 0 ] || { printf 'passed: %s\n' "${passing[@]}"; return 1; }
+}
+
+@test "tier-boundary: a deployed program that names boundary.txt in its own code runs from the tier" {
+    from_the_company_tier
+    passed_in_tier "${NAMES}" "sh ${CLONE}/scripts/drops.sh" "F=notes.md; cp \"\$F\" kept.md; ${NAMES}"
+}
+
+@test "tier-boundary: the deployed scan runs from the tier" {
+    from_the_company_tier
+    passed_in_tier "python3 ${CLONE}/scanners/corpus/corpus-scan.py --settings"
+}
+
+@test "tier-boundary: a line with a deployed program writes no boundary.txt by a redirect or a shell command" {
+    from_the_company_tier
+    refused_in_tier "${NAMES} > boundary.txt" "${NAMES} >> boundary.txt" "${NAMES} | tee boundary.txt" \
+        "${NAMES}; echo x > boundary.txt" "${NAMES} && rm boundary.txt" "${NAMES}; unlink boundary.txt" \
+        "${NAMES}; mv boundary.txt kept.md"
+}
+
+@test "tier-boundary: a line with a deployed program writes no boundary.txt by a program that changes a file" {
+    from_the_company_tier
+    refused_in_tier "${NAMES}; cp notes.md boundary.txt" "${NAMES}; ln -sf notes.md boundary.txt" \
+        "${NAMES}; sed -i '' s/co/x/ boundary.txt" "${NAMES}; truncate -s0 boundary.txt" \
+        "${NAMES}; dd of=boundary.txt" "${NAMES}; bash -c 'echo x > boundary.txt'" \
+        "${NAMES}; git mv boundary.txt kept.md"
+}
+
+@test "tier-boundary: a line writes no boundary.txt by code, by a program handed its name, or by one not deployed" {
+    from_the_company_tier
+    cp "${CLONE}/scripts/names.py" "${CLONE}/scripts/new.py"
+    refused_in_tier "${NAMES}; python3 -c 'open(\"boundary.txt\",\"w\")'" \
+        "${NAMES}; python3 -c 'import os; os.remove(\"boundary.txt\")'" \
+        "sh ${CLONE}/scripts/put.sh boundary.txt" "python3 ${CLONE}/scripts/put.py boundary.txt" \
+        "F=boundary.txt; sh ${CLONE}/scripts/put.sh \"\$F\"" "python3 ${CLONE}/scripts/new.py" \
+        "cp ${CLONE}/scripts/names.py ${H}/w.py; python3 ${H}/w.py"
+}
