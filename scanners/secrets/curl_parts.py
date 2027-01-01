@@ -41,7 +41,7 @@ def read(command: str, cwd: str | CommandFolder) -> Curls:
     signing_in: set[str] = set()
     through_socket: set[str] = set()
     over_network: set[str] = set()
-    for (words, _), folder in zip(commands, CommandFolder.along(commands, cwd)):
+    for (words, _), folder in zip(commands, CommandFolder.along(commands, cwd, command)):
         if os.path.basename(words[0]) != "curl":
             continue
         signing_in |= signing_in_lines(words, folder)

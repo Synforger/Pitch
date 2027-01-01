@@ -145,6 +145,38 @@ moved_files() {
     [[ "${output}" == *"host:build1"* ]]
 }
 
+@test "outgoing cd: code run after a cd to a variable the line sets is read in that folder" {
+    moved_files
+    local sub="${H}/repos/tool/sub" c
+    destinations 'host:build1 company' 'local:9999/pty/* block'
+    printf 'echo nothing\n' > "${H}/repos/tool/type.sh"
+    printf 'curl -s -d x http://127.0.0.1:9999/pty/a/send\n' > "${sub}/type.sh"
+    for c in "S=${H}/repos/tool; cd \"\${S}/sub\" && bash type.sh" $'S=sub\ncd "$S"\nbash type.sh' \
+             'true && S=sub && cd "$S" && bash type.sh' 'S=sub; pushd "$S" && bash type.sh' \
+             "bash -c 'S=sub; cd \"\$S\" && bash type.sh'"; do
+        bash_call "${c}"
+        denied "local:9999/pty/" || { echo "not judged in the folder: ${c}: ${output}"; return 1; }
+    done
+}
+
+# The shell has more ways to set the variable anew than a reader counts, so the folder the line spells is one more to
+# read in and never the only one: a relative name after such a `cd` is refused though the file there is clean.
+@test "outgoing cd: a cd to a variable the line sets tells no folder for a relative name" {
+    moved_files
+    destinations 'host:build1 company' 'local:9999/pty/* block'
+    printf 'curl -s -d x http://127.0.0.1:9999/pty/a/send\n' > "${H}/repos/tool/sub/type.sh"
+    printf 'S=other\n' > "${H}/repos/tool/moves.sh"
+    bash_call 'S=none; cd "$S" || true; bash sub/type.sh'          # the folder before a cd that fails is still read
+    denied "local:9999/pty/"
+    local set_anew
+    local -a lines=('S=sub' 'S=$(echo sub)' 'S=sub; . ./moves.sh' 'D=.; S=sub; $D ./moves.sh' 'S=sub; eval ". ./moves.sh"' \
+        'S=sub; declare -n R=S; R=other' "S=sub; printf -v 'S' '%s' other" 'S=sub; R=S; printf -v "$R" other' \
+        'S=sub; R=S; declare "$R=other"' 'S=sub; f() { declare -g "$1=other"; }; f S' 'S=sub; S[0]=other' 'false && S=sub')
+    for set_anew in "${lines[@]}"; do
+        not_told "only known when the command runs" "${set_anew}; cd \"\$S\" && scp c.txt build1:/d/"
+    done
+}
+
 @test "outgoing cd: a name after a cd to a folder only known when the command runs is refused to a declared destination" {
     moved_files
     not_told "only known when the command runs" 'cd "$X" && scp c.txt build1:/d/' 'cd $(pwd) && rsync c.txt build1:/d/' \
