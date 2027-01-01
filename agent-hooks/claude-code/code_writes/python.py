@@ -94,6 +94,12 @@ from code_writes.python_tree import (  # noqa: F401
     _rebound_names, _self_name, _slice_of, _spelled_list, _string_annotations, _tells_apart, _with_handed, _written_out)
 from code_writes.python_values import _Values  # noqa: F401
 
+#: The calls of BEYOND_THE_CODE_CALLS that write through a descriptor: they are handed the path they open themselves,
+#: so module_code counts them as the calls of a module from outside.
+_DESCRIPTOR_CALLS = frozenset({"os.open", "os.write"})
+#: The modules whose functions write files: one handed on by its name may be called where no call says so.
+_WRITING_MODULES = frozenset({"io", "os", "shutil"})
+
 
 def _not_the_guard_hook(path: str) -> bool:
     """The check the guard replaces: no path is the hook, so a command that names it counts its words."""
@@ -237,6 +243,19 @@ def written_code(code: str, *, known_writes_only: bool = False, operands: bool =
     except (SyntaxError, ValueError):
         return code
     return reader.written(known_writes_only=known_writes_only, operands=operands)
+
+
+def module_code(code: str, read: frozenset[str]) -> str | None:
+    """The source of the parts of a module a call imports that can reach a file it writes: what a call known to write,
+    a call of a module that is none of `read` (the names of the files the call was read to import), or a method of what
+    such a call gave is handed, through the values its names were given and the arguments of the module's own functions.
+    A string the module only keeps, or hands among what is its own, is none. None where the whole module is to be read:
+    it does not parse, hands on something that writes other than by calling it, or runs code that is not in it."""
+    try:
+        reader = _writes_reader(code)
+    except (SyntaxError, ValueError, RecursionError):
+        return None
+    return reader.reaching_writes(read)
 
 
 def taken_away_code(code: str) -> str:
@@ -553,6 +572,53 @@ class _Reader(_Values, _ReadCalls, _Targets, _Commands):
         for target in targets:
             self._sources(target, seen, parts, joined=True)
         return "\n".join(parts)
+
+    def reaching_writes(self, read: frozenset[str]) -> str | None:
+        """What module_code gives for the code read."""
+        if self._may_write_unseen():
+            return None
+        outside = {module.partition(".")[0] for module in self._modules.values()} - read - {""}
+
+        def from_outside(node: ast.AST) -> bool:
+            return isinstance(node, ast.Call) and (self._dotted(node.func) or "").partition(".")[0] in outside
+
+        given = {name.id for node in self._nodes if isinstance(node, (ast.Assign, ast.AnnAssign, ast.withitem))
+                 and from_outside(getattr(node, "value", None) or getattr(node, "context_expr", None))
+                 for bound in getattr(node, "targets", None) or [getattr(node, "target", None),
+                                                                 getattr(node, "optional_vars", None)]
+                 if bound is not None for name in ast.walk(bound) if isinstance(name, ast.Name)}
+        seen: set[int] = set()
+        parts: list[str] = []
+        for call in self._calls:
+            on_given = isinstance(call.func, ast.Attribute) and isinstance(call.func.value, ast.Name) \
+                and call.func.value.id in given
+            if not (on_given or from_outside(call) or self._targets(call, known_writes_only=True)):
+                continue
+            for target in self._targets(call):
+                self._sources(target, seen, parts, joined=True)
+                for value, name in self._given_to_parameters(call, target):
+                    self._sources(value, seen, parts, name, joined=True)
+        return "\n".join(parts)
+
+    def _may_write_unseen(self) -> bool:
+        """Whether the code may write by what no call of it names: it hands on, other than by calling it, a function or
+        a method that writes, or a module that holds such, or it runs code it makes or finds."""
+        writers = _local_writes() | FOLDER_MOVES | {"open"}
+        for node in self._nodes:
+            if isinstance(node, ast.Call) and self._dotted(node.func) in BEYOND_THE_CODE_CALLS - _DESCRIPTOR_CALLS:
+                return True
+            if not isinstance(node, (ast.Name, ast.Attribute)) or not isinstance(node.ctx, ast.Load) \
+                    or id(node) in self._called:
+                continue
+            name = self._dotted(node)
+            if name in writers:
+                return True
+            if name is None and isinstance(node, ast.Attribute) and node.attr in _receiver_writes() - {"replace"}:
+                return True
+            if isinstance(node, ast.Name) and self._modules.get(node.id) in _WRITING_MODULES \
+                    and not isinstance(self._parents.get(id(node)), ast.Attribute):
+                return True
+        return False
 
     def taken_away_targets(self, folders: set[str] | None = None) -> str:
         """The source of what the calls move away or remove, and of the values their names were given. With `folders`,

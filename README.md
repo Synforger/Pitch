@@ -2535,7 +2535,10 @@ step earlier, before each tool call, from the same `areas.txt`:
   or is told to run with `-m`, from the folder of its script (the folder it
   stands in, for code on the command line), from the folders of `PYTHONPATH` and
   from those the code adds to `sys.path` as written strings, and what Python's
-  startup variables make it run. In such a variable `$PWD`, `$(pwd)` and
+  startup variables make it run. For the places the look after a call walks, a
+  module of the guard's own (in its deployed clone, or a worktree git lists of it)
+  gives only what can reach a call that writes: what such a module merely holds,
+  or hands among the guard's own code, is no place. In such a variable `$PWD`, `$(pwd)` and
   `` `pwd` `` stand for the folder the call stands in; where the shell may move
   between the assignment and the call, the call is refused. It is refused too
   where the same command writes such a file or puts files where one would be
