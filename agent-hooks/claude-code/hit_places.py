@@ -111,6 +111,7 @@ class _Alone:
         self._reading = reading
         self.sources = sources
         self.every_form = sources
+        self.sending_forms = sources
         self.imported = ()
         self.startup = ()
 
