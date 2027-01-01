@@ -77,8 +77,12 @@ runs() {
     files "${COPY}"
     runs "{ ssh HOST 'cat > n'; } < a.cpp" \
         "( ssh HOST 'cat > n' ) < a.cpp" \
-        "while read l; do ssh HOST 'cat > n'; done < a.cpp" \
-        "exec < a.cpp; ssh HOST 'cat > n'" \
+        "while read l; do ssh HOST 'cat > n'; done < a.cpp"
+}
+
+@test "exit: ... and so does one fed by exec, a pipe or a list of machines" {
+    files "${COPY}"
+    runs "exec < a.cpp; ssh HOST 'cat > n'" \
         "cat a.cpp | while read l; do ssh HOST 'cat > n'; done" \
         "while read h; do ssh \$h uptime; done < list.txt" \
         "cat list.txt | while read h; do ssh HOST uptime; done" \
@@ -91,8 +95,12 @@ runs() {
         "while read l; do ssh -n HOST uptime; done < body.txt" \
         "cat body.txt | { ssh -n HOST uptime; }" \
         "while read l; do echo \$l; done < body.txt; ssh HOST uptime" \
-        "{ ssh HOST 'cat > n' < a.cpp; } < body.txt" \
-        "( exec < body.txt ); ssh HOST uptime" \
+        "{ ssh HOST 'cat > n' < a.cpp; } < body.txt"
+}
+
+@test "exit: ... and so does one behind an exec of a subshell, a descriptor or a file of its own" {
+    files "${COPY}"
+    runs "( exec < body.txt ); ssh HOST uptime" \
         "while read h <&3; do ssh HOST uptime; done 3< body.txt" \
         "ssh HOST uptime < /dev/null" \
         "cat body.txt | ( ssh HOST 'cat > n' < a.cpp )"
@@ -139,6 +147,10 @@ runs() {
         "exec 3< body.txt; ssh HOST 'cat > n' <&3" \
         "{ ssh HOST 'cat > n' <&3; } 3< body.txt" \
         "ssh HOST 'cat > n' <&4"
+}
+
+@test "exit: ... while a descriptor that carries the sender's own words, or nothing, goes" {
+    files "${COPY}"
     runs "ssh HOST 'cat > n' 0<&3 3< a.cpp" \
         "exec 3> out.log; ssh HOST uptime >&3" \
         "ssh HOST uptime <&-"
@@ -168,8 +180,12 @@ runs() {
     files "${COPY}"
     stops "{ssh HOST 'cat > n' < body.txt}" \
         "{ ssh HOST 'cat > n' < body.txt}" \
-        "{ssh HOST 'cat > n'} < body.txt" \
-        "{ true } always { ssh HOST 'cat > n' < body.txt }" \
+        "{ssh HOST 'cat > n'} < body.txt"
+}
+
+@test "exit: ... and so is one behind always or repeat, in a function or a pipe" {
+    files "${COPY}"
+    stops "{ true } always { ssh HOST 'cat > n' < body.txt }" \
         "{ ssh HOST 'cat > n' } always { true } < body.txt" \
         "repeat 2 {ssh HOST 'cat > n'} < body.txt" \
         "f() {ssh HOST 'cat > n'}; f < body.txt" \
@@ -195,6 +211,10 @@ runs() {
         "eval \"\$C\" 'ssh HOST \"cat > n\"' < body.txt" \
         "eval 'ssh HOST \"cat > n\" < body.txt' \"\$C\"" \
         "eval ssh HOST \"\$C\" < body.txt"
+}
+
+@test "exit: ... and an eval that sends nothing of note, or takes no input, goes" {
+    files "${COPY}"
     runs "C='A=1;'; eval \"\$C\" 'ssh HOST \"cat > n\" < a.cpp'" \
         "eval \"\$(ssh-agent -s)\"; ssh HOST uptime" \
         "eval \"\$C\"; ssh HOST uptime" \
@@ -217,8 +237,13 @@ runs() {
     files "${PLAIN}"
     local send="cat a.cpp | ssh HOST 'cat > n'"
     stops "read \"PATH?p\" <<< /tmp/x; ${send}" \
-        "read \"\$x\" <<< /tmp/x; ${send}" \
-        "printf -v PATH /tmp/x; ${send}" \
+        "read \"\$x\" <<< /tmp/x; ${send}"
+}
+
+@test "exit: ... nor after one printf or set writes" {
+    files "${PLAIN}"
+    local send="cat a.cpp | ssh HOST 'cat > n'"
+    stops "printf -v PATH /tmp/x; ${send}" \
         "set -A path /tmp/x; ${send}"
 }
 
