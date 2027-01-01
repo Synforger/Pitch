@@ -331,12 +331,17 @@ LINES
     denied "an agent does not write or remove"
 }
 
-@test "service readers: a root= condition is met only by the call that gives that Drive root folder" {
+# one_root_granted — the gatherer reads the whole remote, the research tier one Drive folder of it.
+one_root_granted() {
     printf '%s\n' \
         'group  gatherer   ~/org/hub' \
         'group  research   ~/org/research' \
         'rclone:fakedrive  gatherer' \
         'rclone:fakedrive  research  root=1AaLabFolder path=fakedrive:*' > "${READERS}"
+}
+
+@test "service readers: a root= condition is met only by the call that gives that Drive root folder" {
+    one_root_granted
     as "${R}"
     call Bash '{"command": "rclone cat --drive-root-folder-id 1AaLabFolder fakedrive:notes.txt"}'
     passed
@@ -350,6 +355,10 @@ LINES
     passed
     call Bash '{"command": "RCLONE_DRIVE_ROOT_FOLDER_ID=1AaLabFolder rclone cat fakedrive:notes.txt"}'
     passed
+}
+
+@test "service readers: ... and a call under another grant is refused where it, or may be, that folder" {
+    one_root_granted
     as "${G}"
     call Bash '{"command": "rclone cat fakedrive:notes.txt"}' s2
     passed

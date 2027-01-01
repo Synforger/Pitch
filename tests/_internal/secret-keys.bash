@@ -49,3 +49,23 @@ for folder in os.environ["PATH"].split(os.pathsep):
 PY
     printf '%s' "${BATS_TEST_TMPDIR}/no-gitleaks"
 }
+
+# mk_dependency_shapes — what published packages hold that reads as a key: a pin of a public key in a comment, in
+# PIN_LINE; an assignment between two names for the keys of a syntax tree, in NAMES_LINE; a signed token an example
+# is made of, in TOKEN_LINE; and a random value asked of an address as `key`, in QUERY_LINE. Put together as the
+# test runs: written out, they are read as keys.
+mk_dependency_shapes() {
+    local digest random made
+    made="$(python3 -c 'import base64, json, random, string
+made = random.Random(7)
+part = lambda value: base64.urlsafe_b64encode(json.dumps(value).encode()).decode().rstrip("=")
+letters = string.ascii_letters + string.digits
+print(base64.b64encode(made.randbytes(32)).decode(), "".join(made.sample(letters, 40)),
+      ".".join([part({"alg": "HS256", "typ": "JWT"}), part({"sub": "1234567890", "name": "x"}),
+                "".join(made.sample(letters, 43))]))')"
+    read -r digest random made <<< "${made}"
+    PIN_LINE=" *   Public key ping-sha256: ${digest}"
+    NAMES_LINE="$(printf 'exports.get%s = eslint_visitor_%s_1.get%s;' Keys keys Keys)"
+    TOKEN_LINE="const token = \"${made}\";"
+    QUERY_LINE="const input = \"https://example.com?key""=${random}\";"
+}

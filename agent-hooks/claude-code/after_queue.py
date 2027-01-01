@@ -31,6 +31,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "_common"))
 import guard_places  # noqa: E402
+import private_files  # noqa: E402
 
 FOLDER = guard_places.marks_folder() / "behind"
 JOBS = FOLDER / "jobs"
@@ -73,16 +74,6 @@ def key(variables: dict[str, str]) -> int:
     return zlib.crc32(json.dumps(shared).encode("utf-8", "surrogateescape"))
 
 
-def write_private(path: Path, text: str) -> None:
-    """Put a file in place whole, readable by its owner alone. Raises OSError."""
-    path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
-    scratch = path.with_name(f".{path.name}.{os.getpid()}")
-    opened = os.open(scratch, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
-    with os.fdopen(opened, "w", encoding="utf-8", errors="surrogateescape") as out:
-        out.write(text)
-    os.replace(scratch, path)
-
-
 def _written(sheet: dict) -> str:
     """The text of a sheet: its first line, and the files that were there before the call, if any, on a second."""
     hand = sheet.get("hand")
@@ -118,7 +109,7 @@ def read_head(path: Path) -> dict | None:
 def put(sheet: dict) -> str:
     """Keep a sheet to be looked at; its name, which sorts by the time it was put. Raises OSError."""
     name = f"{time.time_ns():020d}-{os.getpid()}"
-    write_private(JOBS / name, _written(sheet))
+    private_files.write(JOBS / name, _written(sheet))
     return name
 
 
@@ -127,8 +118,8 @@ def front_mark(session: str, event: dict, variables: dict[str, str]) -> tuple[st
     call waits for it: (its name, its lock, which the process that does the check holds). Raises OSError."""
     name = f"{time.time_ns():020d}-{os.getpid()}"
     scratch = TAKEN / f".{name}"
-    write_private(scratch, json.dumps({"front": True, "session": session, "event": event, "env": variables,
-                                       "key": key(variables), "marks": [], "hand": None, "handed": None}))
+    private_files.write(scratch, json.dumps({"front": True, "session": session, "event": event, "env": variables,
+                                             "key": key(variables), "marks": [], "hand": None, "handed": None}))
     if (opened := lock(scratch)) is None:
         raise OSError(f"cannot lock {scratch}")
     os.replace(scratch, TAKEN / name)
@@ -276,7 +267,7 @@ def give_back(name: str) -> dict | None:
         (TAKEN / name).unlink(missing_ok=True)
         return sheet
     try:
-        write_private(JOBS / name, _written(sheet))
+        private_files.write(JOBS / name, _written(sheet))
         (TAKEN / name).unlink(missing_ok=True)
     except OSError:
         pass
@@ -286,7 +277,7 @@ def give_back(name: str) -> dict | None:
 def put_again(name: str, sheet: dict) -> None:
     """A taken sheet whose look did not get through in its time waits once more, under the same name. The caller
     holds its lock. Raises OSError."""
-    write_private(JOBS / name, _written(sheet))
+    private_files.write(JOBS / name, _written(sheet))
     (TAKEN / name).unlink(missing_ok=True)
 
 
