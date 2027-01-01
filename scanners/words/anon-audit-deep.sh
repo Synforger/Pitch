@@ -209,14 +209,16 @@ if [ -n "${RANGE}" ]; then
         exit 2
     fi
     n_commits="$(git rev-list --count "${RANGE_REVS[@]}" 2>/dev/null || echo 0)"
-    # an annotated tag sends its own text, with no commit beside it too
-    if ! tags="$(python3 "${SCRIPT_DIR}/../destinations/dest-known.py" tags "${RANGE_REVS[@]}")"; then
-        echo "error: dest-known.py could not tell the tags of ${RANGE}" >&2
-        exit 2
-    fi
-    if [ "${n_commits}" -eq 0 ] && [ -z "${tags}" ]; then
-        printf '(deep audit: push range %s has no commits, skipping)\n' "${RANGE}" >&2
-        exit 0
+    if [ "${n_commits}" -eq 0 ]; then
+        # an annotated tag sends its own text, with no commit beside it too
+        if ! tags="$(python3 "${SCRIPT_DIR}/../destinations/dest-known.py" tags "${RANGE_REVS[@]}")"; then
+            echo "error: dest-known.py could not tell the tags of ${RANGE}" >&2
+            exit 2
+        fi
+        if [ -z "${tags}" ]; then
+            printf '(deep audit: push range %s has no commits, skipping)\n' "${RANGE}" >&2
+            exit 0
+        fi
     fi
     printf '\n=== deep audit: push range mode (%s, %s commits) ===\n' "${RANGE}" "${n_commits}" >&2
 fi
