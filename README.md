@@ -3157,8 +3157,9 @@ session read (`scanners/destinations/send-scan.py`, which any other entry point 
   `websocat` / `wscat` (standard input and the message given to send),
   `aws s3` / `gcloud storage` / `gsutil` / `rclone` (local sources copied to
   `s3:<bucket>`, `gs:<bucket>` or `rclone:<remote>`, wherever the options stand and
-  with a place the line keeps in a variable written out), and `aws s3api` (the file
-  given as the body of an object). Where the line does not tell the place
+  with a place the line keeps in a variable written out; the value of an option the
+  program table lists is not taken for a file), and `aws s3api` (the file given as
+  the body of an object). Where the line does not tell the place
   (`"$DEST"`), what can be read is judged as sent to `s3:?`, `gs:?` or `rclone:?`.
   `socat` and `sftp` to
   another host are refused, since what they send is only known as they run.
