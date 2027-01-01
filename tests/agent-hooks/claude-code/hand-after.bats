@@ -967,6 +967,67 @@ PY
     told_of "${PUBLIC}/history.jsonl" secret:1
 }
 
+@test "hand-after: the key Claude Code keeps for a running session is not looked at, and what lies beside it or is only named so is" {
+    key_scan_stand_in
+    local value="FAKE""KEY-5" config="${H}/.claude-work" name
+    name="4242.$(printf 'ab%.0s' {1..32}).key"
+    mkdir -p "${config}/sessions/below"
+    began
+    printf 'key=%s\n' "${value}" | tee "${config}/sessions/${name}" "${config}/sessions/4242.key" "${config}/sessions/x${name}" \
+        "${config}/sessions/below/${name}" "${config}/${name}" "${PUBLIC}/${name}" > /dev/null
+    expects toolu_1 "[[\"${config}\", true]]"
+    after toolu_1 Bash "${PUBLIC}"
+    reported
+    [[ "${output}" != *".claude-work/sessions/${name}"* ]] || { echo "${output}"; return 1; }
+    told_of "${config}/sessions/4242.key" secret:1
+    told_of "${config}/sessions/x${name}" secret:1
+    told_of "${config}/sessions/below/${name}" secret:1
+    told_of "${config}/${name}" secret:1
+    told_of "${PUBLIC}/${name}" secret:1
+}
+
+# in_temporary <seconds before and after the write> <file> — a key put into <file> of the temporary folder a call left
+# running was let write whole, with that long between the write and the calls around it; then the look of the later call
+# (the command it runs: LATER).
+in_temporary() {
+    key_scan_stand_in
+    export TMPDIR="${H}/tmp"
+    mkdir -p "$(dirname "$2")"
+    began
+    expects toolu_1 "[[\"${TMPDIR}\", true]${NARROW:+, [\"${NARROW}\", true]}]"
+    BACKGROUND=1 after toolu_1 Bash "${OUT}" "python3 gen.py"
+    passed
+    sleep "$1"
+    [ "$1" != 0 ] || { began; expects toolu_2 "[]"; }
+    printf 'key=%s\n' "FAKE""KEY-6" > "$2"
+    sleep "$1"
+    [ "$1" = 0 ] || { began; expects toolu_2 "[]"; }
+    after toolu_2 Bash "${OUT}" "${LATER:-true}"
+}
+
+@test "hand-after: a temporary folder let write whole says nothing of a file changed there in no call of the session" {
+    in_temporary 1.5 "${H}/tmp/theirs/kept.json"
+    passed
+}
+
+@test "hand-after: ... but of one changed there in a call of the session" {
+    in_temporary 0 "${H}/tmp/mine/kept.json"
+    reported
+    told_of "${H}/tmp/mine/kept.json" secret:1
+}
+
+@test "hand-after: ... and of one below a narrower place the call left running was let write" {
+    NARROW="${H}/tmp/job" in_temporary 1.5 "${H}/tmp/job/kept.json"
+    reported
+    told_of "${H}/tmp/job/kept.json" secret:1
+}
+
+@test "hand-after: ... and of one in a folder the command of the later call names" {
+    LATER="make -C ${H}/tmp/job" in_temporary 1.5 "${H}/tmp/job/kept.json"
+    reported
+    told_of "${H}/tmp/job/kept.json" secret:1
+}
+
 @test "hand-after: a key file this session made and closed to writing is told, in a closed folder too" {
     key_scan_stand_in
     local shut="${PUBLIC}/shut"
@@ -992,6 +1053,27 @@ PY
     PATH="${H}/shim:${PATH}" after toolu_1 Bash "${PUBLIC}"
     reported
     [ "$(wc -l < "${H}/asked")" -lt 10 ] || { echo "asked $(wc -l < "${H}/asked") times"; false; }
+}
+
+@test "hand-after: the home folder's links are followed once for all the files a walk meets, not once a file" {
+    mkdir -p "${OUT}/many"
+    (cd "${OUT}/many" && touch {1..200})
+    run python3 - "${GUARD_ROOT}/agent-hooks/claude-code" "${OUT}/many" <<'PY'
+import sys
+import time
+from pathlib import Path
+
+sys.path.insert(0, sys.argv[1])
+import hand_after
+
+followed, resolved = [], hand_after.resolved
+hand_after.resolved = lambda path: (followed.append(path), resolved(path))[1]
+look = hand_after._Look({}, "s1")
+look.since = 0.0
+look._walk(Path(sys.argv[2]), deep=True, deadline=time.monotonic() + 15, after=None)
+print(len(look.found), len(followed) <= 1)
+PY
+    [ "${output}" = "200 True" ] || { echo "${output}"; return 1; }
 }
 
 @test "hand-after: the top folders of the machine, named all at once, take no time from a place of the call and are told as one" {
@@ -1040,6 +1122,66 @@ PY
     reported
     told_of "${BOLT}/named.md" copies:1
     [[ "${output}" == *"copies of documents in files changed here"* ]]
+}
+
+# zipped <zip> <name> <text>... — a zip of those files. A text that starts with `zip:` is a zip of one file that holds
+# the rest of it; `torn` is what starts as a zip and is none.
+zipped() {
+    python3 - "$@" <<'PY'
+import io
+import sys
+import zipfile
+
+
+def data(text):
+    if text == "torn":
+        return b"PK\x03\x04broken"
+    if not text.startswith("zip:"):
+        return text.encode()
+    inner = io.BytesIO()
+    with zipfile.ZipFile(inner, "w") as made:
+        made.writestr("in.txt", text[4:])
+    return inner.getvalue()
+
+
+with zipfile.ZipFile(sys.argv[1], "w") as made:
+    for name, text in zip(sys.argv[2::2], sys.argv[3::2]):
+        made.writestr(name, data(text))
+PY
+}
+
+@test "hand-after: names: a zip with a word in a file of it, or a file that cannot be read, is told by its name" {
+    began
+    zipped "${PUBLIC}/word.zip" a.txt "signed ${SENTINEL}"
+    zipped "${PUBLIC}/shut.zip" in.zip torn
+    zipped "${PUBLIC}/nested.zip" in.zip "zip:signed ${SENTINEL}"
+    zipped "${PUBLIC}/bare.zip" a.txt "nothing here"
+    zipped "${PUBLIC}/o.docx" word/document.xml "<a>${SENTINEL}</a>"
+    after toolu_1 Bash "${PUBLIC}"
+    reported
+    told_of "${PUBLIC}/word.zip" names
+    told_of "${PUBLIC}/nested.zip" names
+    told_of "${PUBLIC}/shut.zip" names
+    [[ "${output}" == *"shut.zip (could not be read"* ]]
+    # an Office document is told by its own lines, as before
+    told_of "${PUBLIC}/o.docx" names:1
+    [[ "${output}" != *"bare.zip"* && "${output}" != *"${SENTINEL}"* ]]
+    # an archive is told with no line
+    ! jq -r .reason <<< "${output}" | grep -E '\] [^ ]*\.zip .*names line'
+}
+
+@test "hand-after: copies: a zip told for a word in it is still compared with other areas' documents" {
+    read_in "${ACME}/received/notes.md"
+    began
+    zipped "${PUBLIC}/both.zip" a.txt "${CLIENT_TEXT}" b.txt "signed ${SENTINEL}"
+    # in the company's own folder the copy check holds the text to the company's words too, and numbers its lines
+    zipped "${ORG}/team/held.zip" a.txt "${CLIENT_TEXT}" b.txt "signed ${SENTINEL}"
+    expects toolu_1 "[[\"${PUBLIC}/both.zip\", false], [\"${ORG}/team/held.zip\", false]]" "acme company"
+    after
+    reported
+    told_of "${PUBLIC}/both.zip" names copies
+    told_of "${ORG}/team/held.zip" names
+    ! jq -r .reason <<< "${output}" | grep -E '\.zip .*names line'
 }
 
 # spelled_call <cwd> <command> — a session ($SESSION) that read in bolt alone makes the call as it goes: the check

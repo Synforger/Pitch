@@ -101,7 +101,7 @@ if log := os.environ.get("WRITES_LOG"):
 
 
 class Judge:
-    unchecked, unread = {}, set()
+    unchecked, unread, inside = {}, set(), set()
 
     def _shared(self):     # one look of its own: no other sheet's answers
         return None
@@ -656,4 +656,14 @@ for path in unread:
     print(path.name.encode("unicode_escape").decode(), "unread")
 PY
     told 'h:1.txt 2' 'h\u20281.txt 2' 'h\n1.txt 2' 'u:1.zip unread' 'u\u20281.zip unread' 'u\n1.zip unread'
+}
+
+@test "looked-files: a zip a file of which cannot be read is not kept as clean" {
+    python3 -c 'import sys, zipfile
+with zipfile.ZipFile(sys.argv[1], "w") as made:
+    made.writestr("in.zip", b"PK\x03\x04broken")' "${W}/shut.zip"
+    settle
+    said names "${W}/shut.zip" "shut.zip names "
+    said names "${W}/shut.zip" "shut.zip names "
+    [ "$(runs names)" -eq 2 ]
 }
