@@ -70,7 +70,7 @@ def _run_by_script(name: str, words: list[Word]) -> list[list[Word]]:
         takes = registry.words_of(name, "code_file", "options_with_value")
         while at < len(words) and words[at].startswith("-"):
             at += 2 if words[at] in takes else 1
-    runner = _script_runners().get(os.path.basename(words[at])) if at < len(words) else None
+    runner = _script_runners().get(words[at][words[at].rfind("/") + 1:]) if at < len(words) else None
     return [[Word(runner), *words[at + 1:]]] if runner else []
 
 
@@ -1206,7 +1206,7 @@ def _program_of(words: list[Word]) -> tuple[list[Word], list[str], list[list[Wor
         if getattr(word, "found", False) and known_program(word[1:]):      # one with no row is judged as it is spelled
             word = Word(word[1:], expands=expands(word))
             words = [*words[:at], word, *words[at + 1:]]
-        name = os.path.basename(word)
+        name = word[word.rfind("/") + 1:]      # os.path.basename, without its cost: read for every word of a command
         if word in LEADS or ASSIGNMENT.fullmatch(word) or ITEM_ASSIGNMENT.fullmatch(word):
             at += 1
         elif word == "[[" and "]]" in words[at:-1]:

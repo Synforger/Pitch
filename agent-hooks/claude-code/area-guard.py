@@ -435,7 +435,7 @@ def crontab_reads_stdin(args: list[str]) -> bool:
 def xargs_place(words: list[str]) -> int | None:
     """Where `xargs` stands as the program of a command, past what runs it, or None."""
     return next((at for at, word in enumerate(words)
-                 if os.path.basename(word) == "xargs" and not program_of(words[:at + 1])[0]), None)
+                 if word[word.rfind("/") + 1:] == "xargs" and not program_of(words[:at + 1])[0]), None)
 
 
 def fed_program(words: list[str], ahead: str) -> str:
@@ -455,14 +455,14 @@ def fed_program(words: list[str], ahead: str) -> str:
 def stdin_runner(words: list[str]) -> str:
     """The program of a command that runs what it is fed as shell though it is not named a shell
     (`source /dev/stdin`, `at`, `crontab -`, `xargs sh -c`, `docker exec ... sh`), or ""."""
-    names = [os.path.basename(word) for word in words]
+    names = [word[word.rfind("/") + 1:] for word in words]     # os.path.basename, without its cost
     if (at := xargs_place(words)) is not None:
         shell = next((i for i in range(at + 1, len(names)) if SHELL_CODE.fullmatch(names[i])), len(names))
         return names[at] if shell < len(names) and code_options.stands(names[shell], words[shell + 1:]) else ""
     program = program_of(words)[0]
     if not program:
         return ""
-    tool, args = os.path.basename(program[0]), program[1:]
+    tool, args = program[0][program[0].rfind("/") + 1:], program[1:]
     if tool in ("source", "."):
         files = args[1:] if args[:1] == ["--"] else args
         runs = bool(files) and files[0] in STDIN_FILES
