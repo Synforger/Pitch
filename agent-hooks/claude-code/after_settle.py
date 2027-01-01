@@ -22,6 +22,9 @@ was there before the look, as it would have before that call's own check had end
 Where a call takes something out only by a commit or by `tabs` commands, and its words tell every file that may
 carry, only the looks count that may list one of those files: a call that carries no file waits for none.
 
+A `tabs` send does not wait for a look of its own session where the files it carries, checked before the call by the
+checks of a look, are held for nothing (carried_check.py): what the look finds in other files is told after.
+
 A commit is waited for in git's own hook as well, as the words of a call do not always show one (`make`, a script that
 is run): there only the looks count that may list a file the commit holds, of whichever session.
 
@@ -42,6 +45,8 @@ import guard_places
 WAIT_S = float(os.environ.get("GUARD_LOOK_WAIT_S", "4"))
 #: The longest a call is held before it runs, waiting and looking together.
 BEFORE_S = float(os.environ.get("GUARD_LOOK_BEFORE_S", "10"))
+#: How long the check of the files a send carries may take (carried_check.py).
+CARRIED_S = float(os.environ.get("GUARD_LOOK_CARRIED_S", "4"))
 #: How long a read of a folder waits for another session's look.
 BRIEF_S = 1.0
 STEP_S = 0.05
@@ -56,12 +61,14 @@ STOPPED = ("area-guard: what your earlier calls left was looked at before this c
 
 
 def before(session: str, *, reading: bool, takes_out: Callable[[], bool], places: Callable[[], list[Path]],
-           carried: Callable[[], list[Path] | None], marks: set[str]) -> tuple[str | None, bool]:
+           carried: Callable[[], list[Path] | None], marks: set[str],
+           clear: Callable[[list[Path], list[dict], float], bool]) -> tuple[str | None, bool]:
     """(why this call is not to run yet, or None; whether it waited, so that the session's marks may have grown
     since they were read). `reading`: the call is a reading tool's; `takes_out`: whether it sends, commits, pushes
     or hands on; `places`: what it reads, and for a send where it stands; `carried`: the files a call may carry where
     its words tell them all, else None; `marks`: the areas this session has read. The callables are asked only when a
-    look or a finding waits."""
+    look or a finding waits. `clear` says whether the carried files, checked here and now, are held for nothing
+    (carried_check.py): the session's own looks are then not waited for."""
     if not after_queue.any_waiting():
         return None, False
     end = time.monotonic() + BEFORE_S
@@ -80,12 +87,21 @@ def before(session: str, *, reading: bool, takes_out: Callable[[], bool], places
     files = carried() if sends else None
     where = places() if files is None else []
     first = min(time.monotonic() + WAIT_S, end)
+    # by the names of the session's own sheets that may list a carried file, what `clear` said of them
+    cleared: dict[frozenset[str], bool] = {}
     # asked again once those are made: the check in front of a call, waited for, puts its sheet as it ends
     for _ in range(ROUNDS):
         if files is None:
             wanted, brief = _matter(sheets, session, where, sends=sends, marks=marks)
         else:
             wanted, brief = _may_list(sheets, files, session=session), {}
+            if own := {name: sheet for name, sheet in wanted.items() if sheet.get("session") == session}:
+                if (names := frozenset(own)) not in cleared:
+                    waited = True
+                    cleared[names] = clear(files, list(own.values()), min(time.monotonic() + CARRIED_S, end))
+                if cleared[names]:
+                    after_queue.ensure_worker(next(iter(own.values()))["env"])
+                    wanted = {name: sheet for name, sheet in wanted.items() if name not in own}
         if brief:
             waited = True
             wait(list(brief), min(time.monotonic() + BRIEF_S, end))
