@@ -367,15 +367,23 @@ def _all_over(folders: set[Path]) -> set[Path]:
     return tops if len(tops) > 1 else set()
 
 
+@functools.cache
+def _homes(home: str) -> frozenset[Path]:
+    """The home folder as it is spelled and as its links lead."""
+    return frozenset({Path(home), resolved(home)})
+
+
 def _no_call_wrote(path: Path, stat: os.stat_result) -> bool:
     """Whether no call of the session can have put the file there: it is a record or the key Claude Code keeps of a
     session, or its history of what was typed, or it is another user's, and this one may write neither it nor the
     folder it is in. A call has no `sudo`; in a folder it may write, it can have put such a file all the same (one a
     container wrote through a mount, one moved there)."""
-    homes = {Path.home(), resolved(Path.home())}
-    if conversation_records.is_own_record(path, homes) or conversation_records.is_input_history(path, homes) \
-            or conversation_records.is_session_key(path, homes):
-        return True
+    # asked of every file a walk meets, and most lie in no config folder, where what Claude Code keeps is
+    if f"/{conversation_records.CONFIG_OPENING}" in str(path).lower():
+        homes = _homes(str(Path.home()))
+        if conversation_records.is_own_record(path, homes) or conversation_records.is_input_history(path, homes) \
+                or conversation_records.is_session_key(path, homes):
+            return True
     return stat.st_uid != os.geteuid() and not os.access(path, os.W_OK) and not os.access(path.parent, os.W_OK)
 
 
