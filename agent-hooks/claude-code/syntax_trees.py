@@ -53,3 +53,31 @@ def walked(node: ast.AST) -> tuple[ast.AST, ...]:
         found = tuple(ast.walk(node))
         node._walked = found        # type: ignore[attr-defined]
     return found
+
+
+def shape_number(node: ast.AST, numbers: dict[ast.AST, int], shapes: dict[tuple, int]) -> int:
+    """A number that two nodes share when they are written alike wherever they stand: the same types and values all
+    the way down, which is what `ast.dump` tells apart. Numbered from the leaves up without recursion, each node once
+    for one pair of `numbers` and `shapes`, which the caller keeps."""
+    waiting = [node]
+    while waiting:
+        part = waiting[-1]
+        if part in numbers:
+            waiting.pop()
+        elif below := [child for child in ast.iter_child_nodes(part) if child not in numbers]:
+            waiting.extend(below)
+        else:
+            waiting.pop()
+            shape = (type(part), *(_field_shape(getattr(part, name, None), numbers) for name in part._fields))
+            numbers[part] = shapes.setdefault(shape, len(shapes))
+    return numbers[node]
+
+
+def _field_shape(value: object, numbers: dict[ast.AST, int]) -> object:
+    """A field of a node as shape_number compares it: a node by its number, a value with its type (`1` is not
+    `True`)."""
+    if isinstance(value, ast.AST):
+        return numbers[value]
+    if isinstance(value, list):
+        return tuple(_field_shape(each, numbers) for each in value)
+    return type(value), value
