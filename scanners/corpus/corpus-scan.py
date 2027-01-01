@@ -106,8 +106,10 @@ a public repository leaves the client all the same:
                                      outside every area (fail-closed)
     another machine, in a root of areas.txt (`build1:/srv/acme/x.git`, `ssh://build1/srv/acme/x.git`)
                                      the area of the innermost root holding the path
-    not on GitHub (a local path, another host)
+    a folder of this machine (a path, `file://`), or another machine a `host:` line names, outside its roots
                                      where the sending repository lives
+    any other host that is not GitHub
+                                     outside every area (fail-closed)
     whether it is on GitHub, or which repository, cannot be told (_common/github_host.py)
                                      outside every area (fail-closed)
 
@@ -1227,6 +1229,25 @@ def remote_area(host: str, path: str, remote: list[tuple[str, str, str]]) -> str
         if h == host and (path == root or path.startswith(root.rstrip("/") + "/")):
             return name
     return None
+
+
+def names_machine(url: str, remote: list[tuple[str, str, str]]) -> bool:
+    """Whether a root on another machine (load_remote_areas) is on the machine `url` goes to."""
+    parts = remote_address.split(url.strip())
+    return parts is not None and any(host == parts[2].lower() for _, host, _ in remote)
+
+
+def on_unnamed_machine(url: str) -> bool:
+    """Whether `url` goes to a machine that is not GitHub and that no `host:` line of areas.txt names: a send there is
+    outside every area, and what a remote there holds may never have been judged. True too where the lines cannot be
+    read."""
+    url = url.strip()
+    if remote_address.is_folder_here(url) or github_reading(url)[0] is not False:
+        return False
+    try:
+        return not names_machine(url, load_remote_areas())
+    except ValueError:
+        return True
 
 
 def load_carries(areas: dict[str, list[Path]], source: Path | None = None) -> dict[str, list[str]]:
@@ -3066,7 +3087,7 @@ def github_reading(url: str, folder: Path | None = None) -> tuple[bool | None, s
     for shape in GITHUB_NAMED:
         if m := shape.match(url):
             return True, f"{m.group(1)}/{m.group(2)}".lower()
-    if url and "://" not in url and ":" not in url.split("/", 1)[0]:
+    if url and remote_address.is_folder_here(url):
         return False, None                  # a path from the current folder, as git reads it
     written = re.sub(r"\.git(/?)$", r".git\1", url, flags=re.I)
     if (parts := remote_address.split(written)) is None:
@@ -3709,19 +3730,22 @@ def main(argv: list[str] | None = None) -> int:
                            sender, areas)
     elif args.dest and (reading := github_reading(args.dest, sender))[1]:
         here = destination({reading[1]}, sender, areas)
-    elif args.dest and (place := push_place(args.dest)):
+    elif args.dest and not remote_address.is_folder_here(args.dest.strip()):
         try:
-            area = remote_area(*place, load_remote_areas())
+            remote = load_remote_areas()
         except ValueError as error:
             say(f"REFUSED — {error}")
             return 2
+        place = push_place(args.dest)
+        area = remote_area(*place, remote) if place else None
         if area is not None:
             # A folder on another machine has no text here: the area stands in by its folder here.
             here = areas[area][0]
         elif reading[0] is None:
             here = destination(set(), sender, areas)       # it may be a repository on GitHub
-    elif args.dest and reading[0] is None:
-        here = destination(set(), sender, areas)
+        elif not names_machine(args.dest, remote):
+            say("destination is a machine no `host:` line of areas.txt names -- checked against every area")
+            here = None
     elif args.dest_area:
         # A service has no folder: the area it sits in is declared, and stands in by its first
         # root. Several areas (`a,b`) are a session that has read in all.

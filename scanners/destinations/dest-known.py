@@ -10,7 +10,8 @@ rewrite they stopped it one after another, for the same reason.
                   history, is a rewrite. A new branch also leaves out what another remote holds
                   when a push there is checked against the same areas (corpus-scan --checked):
                   those commits have crossed every boundary this push crosses (a company's
-                  history pushed for the first time to another machine of the company)
+                  history pushed for the first time to another machine of the company). A remote
+                  on a machine areas.txt names no folder of is not counted
   of a rewrite    what the destination already holds is left out, compared by content: a rewrite
                   gives every commit a new hash, colleagues' too, and the destination has carried
                   them all along
@@ -185,14 +186,17 @@ def checked_by(url: str) -> str | None:
 @functools.lru_cache(maxsize=None)
 def same_boundary(remote: str) -> tuple[str, ...]:
     """The other remotes a push to `remote` is checked against the same areas as. What they hold has
-    already crossed every boundary this push crosses, so it carries nothing new across one.
+    already crossed every boundary this push crosses, so it carries nothing new across one. A remote on a
+    machine areas.txt names no folder of is not among them: what it holds may never have been judged (fetched
+    from there, or written there).
     `remote` is a remote's name, or the URL itself when the push names one (`git push host:/x.git`)."""
     names = git("remote").split()
     url = {name: git("remote", "get-url", "--push", name).strip() for name in names}
     this = checked_by(url.get(remote, remote))
     if this is None:
         return ()
-    return tuple(name for name in names if name != remote and checked_by(url[name]) == this)
+    return tuple(name for name in names if name != remote and not corpus_scan().on_unnamed_machine(url[name])
+                 and checked_by(url[name]) == this)
 
 
 @functools.lru_cache(maxsize=None)
