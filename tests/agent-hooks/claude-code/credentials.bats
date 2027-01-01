@@ -481,3 +481,24 @@ print(credentials.is_own(['gh', 'auth', 'login']), credentials.is_own(['passwd']
     [ "${lines[1]}" = "None" ]
     [ "${lines[2]}" = "False True True" ]
 }
+
+@test "credentials: a key's path held in a variable the line sets is the path, where it is taken away or opened up" {
+    local command
+    for command in 'H=~/.ssh/id_ed25519; rm -f "$H"' 'export H=~/.ssh/id_ed25519; rm -f "${H}"' \
+            'H=~/.ssh; rm "$H/id_ed25519"' 'H=$HOME/.ssh/id_ed25519; rm "$H"' 'D=~/.ssh; K=$D/id_ed25519; rm "$K"' \
+            'K=~/.ssh/id_ed25519; mv "$K" old.key' 'K=~/.ssh/id_ed25519; cp note "$K"' \
+            'K=~/.ssh/id_ed25519; echo x > "$K"' 'K=~/.ssh/id_ed25519; chmod 644 "$K"'; do
+        bash_call "${command}"
+        held || { echo "passed: ${command}: ${output}"; return 1; }
+    done
+}
+
+@test "credentials: another file held in a variable, a read of a key and a value the line does not settle pass" {
+    local command
+    for command in 'H=~/sample/draft.txt; rm -f "$H"' 'H=~/sample; rm "$H/draft.txt"' 'H=~/.ssh/id_ed25519; ls -l "$H"' \
+            'H=~/.ssh/id_ed25519; cat "$H"' 'rm "$1"' 'H=$(cat note); rm "$H"' "H=~/.ssh/id_ed25519; rm -f '\$H'" \
+            'false && H=~/.ssh/id_ed25519; rm "$H"' 'H=~/.ssh/id_ed25519; H2=~/sample/draft.txt; rm "$H2"'; do
+        bash_call "${command}"
+        passed || { echo "refused: ${command}: ${output}"; return 1; }
+    done
+}
