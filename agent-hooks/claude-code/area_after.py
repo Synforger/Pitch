@@ -377,19 +377,19 @@ def _scan(mark: AreaMark, files: list[Path], deadline: float, heavy: set[Path]) 
     for at, batch in enumerate(groups):
         scanned = _scan_batch(mark, batch, deadline - time.monotonic())
         if scanned is None:
-            return hits, _present(unread), {path for rest in groups[at:] for path in rest}
+            return hits, present(unread), {path for rest in groups[at:] for path in rest}
         found, missed = scanned
         hits.update(found)
         unread |= missed
-    return hits, _present(unread), set()
+    return hits, present(unread), set()
 
 
-def _present(unread: set[Path]) -> set[Path]:
-    """The files of `unread` that are there now. One that is gone (nor the folder it was in) has nothing left to
-    read: it was taken away while the scan was at work, which is not a failure to read it. One that cannot
-    be read for another reason (no right to read it) is there."""
+def present(files: set[Path]) -> set[Path]:
+    """The files of `files` that are there now. One that is gone (nor the folder it was in) has nothing left to
+    read: taken away while a check was at work, it is not one the check failed to read. One that cannot
+    be looked at for another reason (no right to) is there."""
     kept = set()
-    for path in unread:
+    for path in files:
         try:
             path.stat()
         except FileNotFoundError:
@@ -430,7 +430,7 @@ def _scan_batch(mark: AreaMark, files: list[Path], timeout_s: float) -> tuple[di
     if r.returncode == 0:
         return {}, set()
     # exit 2 and "nothing scanned": every file of the batch was gone (or no file) when the scan came to
-    # it; a file taken away before it was read has nothing left to tell, as `_present` holds below
+    # it; a file taken away before it was read has nothing left to tell, as `present` holds below
     if r.returncode == 2 and NOTHING_SCANNED in r.stderr:
         return {}, set()
     hits = {path: len(at) or 1 for path, (flags, at) in said.items() if "h" in flags or "m" in flags}
