@@ -232,6 +232,13 @@ def expect(session: str, tool_use_id: str | None, places: Iterable[tuple[str | o
                                            "spelled": [(str(folder), deep) for folder, deep in spelled]}))
 
 
+def forget(event: dict, session: str) -> None:
+    """Remove what `expect` and area-guard kept of the call, once what `note` took of it is where it is not lost."""
+    with contextlib.suppress(OSError):
+        _expected_file(session, event.get("tool_use_id")).unlink(missing_ok=True)
+    area_marks.forget(session, event.get("tool_use_id") or area_marks.UNNAMED_CALL)
+
+
 def note(event: dict, session: str, *, ended: float | None = None) -> dict | None:
     """What a look at this call needs that is only there as it returns, kept as words and numbers: the places,
     what stood there before, when the call ran (it had ended by `ended`, now when None). None where no look is
@@ -986,7 +993,6 @@ class _Look:
             kept = {}
             for line in filter(None, record.read_text().split("\n")):
                 kept.update(json.loads(line))
-            record.unlink(missing_ok=True)
             places = [(resolved(path), deep, True) for path, deep in kept["places"] if path]
             self.unread_destination = any(path is None for path, _ in kept["places"])
             marks = set(kept["marks"])
@@ -1002,7 +1008,7 @@ class _Look:
             self.absent = {str(path).casefold() for path, _, _ in places} - self.was_there
         except (OSError, ValueError, KeyError, TypeError):
             pass
-        for mark in area_marks.take(self.session, self.event.get("tool_use_id") or area_marks.UNNAMED_CALL):
+        for mark in area_marks.left(self.session, self.event.get("tool_use_id") or area_marks.UNNAMED_CALL):
             places += [*((path, deep, False) for path, deep in mark.walks),
                        *((path, False, True) for path in mark.named)]
         return places, marks

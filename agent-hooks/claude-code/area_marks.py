@@ -21,6 +21,7 @@ Both hooks start a process for every tool call, so this file imports little: no 
 
 from __future__ import annotations
 
+import contextlib
 import json
 import os
 import re
@@ -76,10 +77,21 @@ def leave(session: str, call: str | None, marks: list[AreaMark]) -> None:
 
 def take(session: str, call: str | None) -> list[AreaMark]:
     """The marks this call left, removed; an empty list when it left none."""
-    record = _mark_file(session, call)
+    marks = left(session, call)
+    forget(session, call)
+    return marks
+
+
+def forget(session: str, call: str | None) -> None:
+    """Remove the marks this call left."""
+    with contextlib.suppress(OSError):
+        _mark_file(session, call).unlink(missing_ok=True)
+
+
+def left(session: str, call: str | None) -> list[AreaMark]:
+    """The marks this call left, which stay; an empty list when it left none."""
     try:
-        found = json.loads(record.read_text())
-        record.unlink(missing_ok=True)
+        found = json.loads(_mark_file(session, call).read_text())
         return [AreaMark(item["area"], item["folder"], item["words"], [(Path(p), bool(deep)) for p, deep in item["walks"]],
                          tuple(Path(p) for p in item["skips"]), tuple(Path(p) for p in item.get("named", [])))
                 for item in found]
