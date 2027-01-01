@@ -675,6 +675,15 @@ cat ${c}/received/memo.md" "[ -d ${c} ] && cat ${c}/received/memo.md" "[ -d ${c}
               "file ${c}/received/memo.md" "stat ${c}/received/\$NAME" "head ${c}/received/memo.md"
 }
 
+@test "area-guard: anything more than a lone check on an area path still marks: a read inside a quoted substitution" {
+    local f="~/org/clients/acme/received/memo.md"
+    marked_by "X=\"\$(python3 -c 'print(open(\"${H}/org/clients/acme/received/memo.md\").read())')\"" \
+        "echo \"\$(case a in a) : ;; esac; cat ${f})\"" "echo \"\$(echo \$(echo \$(cat ${f})))\""
+    bash_in "${H}" "echo \"\$(case a in a) : ;; esac; cat ${PERSONAL}/a.py)\" \"\$(echo \$(echo \$(date)))\"" free
+    write_to "${COMPANY_REPO}/c.py" free
+    passed
+}
+
 # --- a name inside text is not a read ---------------------------------------
 # A path counts where it stands by itself: a word of the command line, a string of inline code,
 # a line of what a program is fed. Inside a sentence it is text, and nothing opens it.

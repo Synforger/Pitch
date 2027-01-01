@@ -1799,7 +1799,8 @@ step earlier, before each tool call, from the same `areas.txt`:
   name, word, …]`, each word spelled there) is read with the words in place of `$1` and `$@`.
   So is a call that runs a command (or one made by name: `exec`,
   `getattr`, `__import__`) whose arguments hold git and a skip however the code builds them (`" ".join`,
-  `+`, an f-string, a name given such strings), and git run while the code sets a skip variable for
+  `+`, an f-string, a `*name` in a list, a name given such strings), every command the reading of sends finds
+  (a helper called twice among them), and git run while the code sets a skip variable for
   the whole program (`os.environ[…]`, `os.putenv`). Another language's code is not read for the
   commands it runs: code that names git together with `--no-verify`, `core.hooksPath`, `GIT_CONFIG_…`
   or `HUSKY` is held as it stands.
@@ -2424,7 +2425,10 @@ step earlier, before each tool call, from the same `areas.txt`:
   set, or on a line that sets `PATH` or `NODE_OPTIONS`, it is read as a run.
   Not read: a
   program found on PATH by its bare name, what the code starts in turn, an
-  installed package, a file over 512 KiB and one that is not text. What a Python
+  installed package, a file over 512 KiB and one that is not text. A script a
+  shell runs is read without its NULs, which the shell drops, so a NUL in it
+  leaves it text; a program the system loads itself (ELF, Mach-O) is not read as
+  a script. What a Python
   call runs beside its own code is read as its file is: the modules it imports,
   or is told to run with `-m`, from the folder of its script (the folder it
   stands in, for code on the command line), from the folders of `PYTHONPATH` and
@@ -2510,7 +2514,9 @@ step earlier, before each tool call, from the same `areas.txt`:
   stays outside: a script in another language, a word passed on through an
   environment variable or a file, and a path the script builds from the word.
   The commands in the branches of a `case`, a `for` or an `if` are read as the
-  commands they are, in the folder the command stands in there.
+  commands they are, in the folder the command stands in there. A quoted word of
+  a loop that spells a file with what runs it (`for c in "$PY x.py"; do $c; done`)
+  runs that file in that language, not as a shell script.
 
 - **A tool asks before it reads where the guard cannot see it walk.** A tool
   that goes over the tiers or the folders of the areas in a way the hook does
@@ -4597,10 +4603,15 @@ contract:
 - On identity-enforced repositories (enforced org / no-remote /
   `guard.scope enforced`), additionally: the committer and every author
   in the outgoing range must be on the identity allow-list, and direct
-  pushes to protected branches of a pull-request host (GitHub, including
-  ssh host aliases) are refused. A remote without pull requests — a plain
-  ssh host holding a rail's history — has no review flow to bypass, so a
-  direct push there is allowed. Pinned in `tests/git-hooks/hooks.bats`.
+  pushes to protected branches of a pull-request host are refused. That
+  host is GitHub as `_common/github_host.py` reads it, an alias of ssh's
+  settings too, and an address it cannot tell of counts. A remote without
+  pull requests — a plain ssh host holding a rail's history, a folder of
+  this machine — has no review flow to bypass, so a direct push there is
+  allowed. A host with a label that begins `github` (a GitHub Enterprise
+  one) counts as such a host too. The enforced org is read the same way:
+  by an address that spells `github`, and by any other name of the host
+  that reaches it. Pinned in `tests/git-hooks/hooks.bats`.
 - PRs opened through `scripts/pr-create.sh` have their title and body
   scanned before `gh pr create` runs.
 - **Nothing the `gh` CLI sends leaves unscanned** while the PATH shim is

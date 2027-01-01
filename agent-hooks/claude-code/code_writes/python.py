@@ -64,7 +64,7 @@ from collections.abc import Callable, Iterator
 import text_reads
 from code_writes import handed_values, table_calls
 from programs import registry
-from syntax_trees import own_tree, parsed, walked, walked_of
+from syntax_trees import own_tree, parsed, shape_number, walked, walked_of
 
 #: Standard modules whose import runs nothing but the module itself. Importing one names no function as
 #: known: a module is not pure as a whole, since a function that runs a command
@@ -679,7 +679,9 @@ class _Reader:
         # whether a put-together value is one the code holds (_is_held), by node and by shape: asked only once the
         # names have their values (_read_bindings, below), which no later question changes
         self._held_nodes: dict[ast.AST, bool] = {}
-        self._held_shapes: dict[str, bool] = {}
+        self._held_shapes: dict[int, bool] = {}
+        self._shape_numbers: dict[ast.AST, int] = {}     # shape_number's, for the nodes of this tree
+        self._shapes: dict[tuple, int] = {}
         self._handed: dict[str, list[ast.FunctionDef | ast.AsyncFunctionDef]] = {}   # _handed_functions, once bound
         self._rebound: set[str] = set()          # names something other than one def or one import binds
         self._aliases: dict[str, ast.expr] = {}  # a name one plain assignment alone binds -> what it is given
@@ -859,7 +861,10 @@ class _Reader:
         being read (one of `active`, or one met before) holds as it stands: what it is given is read
         once, where it is first met, so a name that is given itself, or a long chain of names, ends.
         The parts are read with a stack of this function's own, so that how long an expression or a
-        chain of names runs does not reach the depth of the program's; each node is read once."""
+        chain of names runs does not reach the depth of the program's; each node is read once. Where `node` is held,
+        so is every sum and call read on the way (what they are made of was read too), and _is_held is told, so that
+        a sum of thousands of terms asked level by level is not read as many times over."""
+        put_together: list[ast.AST] = []    # the sums and calls read
         pending: list[ast.AST] = [node]
         read: set[int] = set()              # the nodes read
         names_read = set(active)            # the names whose values were taken up
@@ -868,6 +873,8 @@ class _Reader:
             if id(part) in read:
                 continue
             read.add(id(part))
+            if isinstance(part, (ast.BinOp, ast.Call)):
+                put_together.append(part)
             if isinstance(part, ast.Constant):
                 continue
             if isinstance(part, ast.Name):
@@ -900,6 +907,8 @@ class _Reader:
                 pending.extend(child.value if isinstance(child, ast.keyword) else child
                                for child in ast.iter_child_nodes(part)
                                if isinstance(child, (ast.expr, ast.keyword, ast.comprehension)))
+        if not active:
+            self._held_nodes.update(dict.fromkeys(put_together, True))
         return True
 
     def reaches_out(self) -> str | None:
@@ -2127,9 +2136,9 @@ class _Reader:
         return None
 
     def _all_strings(self, node: ast.AST, seen: set[int], strings: list[str]) -> None:
-        """Every string constant `node` holds, and those of the values its names were given where a
-        value is written out of strings (BUILT_OF): a name given a call, a name or anything else is not
-        followed, so a large module's other constants under the same name stay out."""
+        """Every string constant `node` holds, and those written out in the values its names were given
+        (_written_out): a name given a call or a name is not followed, so a large module's other constants
+        under the same name stay out."""
         if id(node) in seen:
             return
         seen.add(id(node))
@@ -2138,8 +2147,8 @@ class _Reader:
                 strings.append(inner.value)
             elif isinstance(inner, ast.Name):
                 for value in self._values.get(inner.id, []):
-                    if all(isinstance(part, BUILT_OF) for part in ast.walk(value)):
-                        self._all_strings(value, seen, strings)
+                    for part in _written_out(value):
+                        self._all_strings(part, seen, strings)
 
     def commands_run(self) -> list[str]:
         lines: list[str] = []
@@ -2345,7 +2354,7 @@ class _Reader:
     def _is_held(self, node: ast.AST) -> bool:
         """_held, asked once for each node and each shape however many targets reach it."""
         if (answer := self._held_nodes.get(node)) is None:
-            shape = ast.dump(node)
+            shape = shape_number(node, self._shape_numbers, self._shapes)
             if (answer := self._held_shapes.get(shape)) is None:
                 answer = self._held_shapes[shape] = self._held(node, frozenset())
             self._held_nodes[node] = answer
@@ -2991,6 +3000,25 @@ def _reaches_in(name: str) -> bool:
 def _spelled_list(node: ast.AST | None) -> bool:
     """Whether `node` is a list or tuple written out, with no `*` in it."""
     return isinstance(node, (ast.List, ast.Tuple)) and not any(isinstance(each, ast.Starred) for each in node.elts)
+
+
+def _written_out(value: ast.AST) -> Iterator[ast.AST]:
+    """What of a value is written out: the parts made of BUILT_OF, reached through lists, tuples, sums and
+    f-strings, with what a `*` spreads or a sum adds by name. Each node is looked at once, without recursion, so a
+    sum of thousands of terms neither takes long nor breaks."""
+    waiting = [(value, False)]      # (a node, whether a sum adds it)
+    while waiting:
+        node, added = waiting.pop()
+        if isinstance(node, ast.Starred):
+            yield node.value
+        elif isinstance(node, (ast.List, ast.Tuple)):
+            waiting.extend((each, False) for each in reversed(node.elts))
+        elif isinstance(node, ast.JoinedStr):
+            waiting.extend((each, False) for each in reversed(node.values))
+        elif isinstance(node, ast.BinOp) and isinstance(node.op, ast.Add):
+            waiting.extend([(node.right, True), (node.left, True)])
+        elif added and isinstance(node, ast.Name) or all(isinstance(part, BUILT_OF) for part in ast.walk(node)):
+            yield node
 
 
 def _part_of_module_value(name: str) -> bool:
