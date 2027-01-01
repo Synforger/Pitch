@@ -615,6 +615,47 @@ echo x >> ${TRANSCRIPT}"; denied
     done
 }
 
+# reading_records <body> — a script that walks the records and does <body> with each, its parts taken from a folder
+# the guard cannot tell.
+reading_records() {
+    script look.py "import shutil
+import sys
+from pathlib import Path
+sys.path.insert(0, sys.argv[1])
+from part import take
+for path in (Path.home() / \".claude/projects\").glob(\"*/*.jsonl\"):
+    $1"
+    bash_call "python3 look.py /nowhere"
+}
+
+@test "script files: what a record holds, handed to a call the guard does not read, is no write of the record" {
+    local body
+    for body in 'take(path.read_text())' 'take(path.read_bytes())' 'take(open(path).read())' \
+                'take(path.open().readlines())' 'print(take(path.read_text(errors="replace").split("\n")))' \
+                'take(path.read_text().strip().splitlines()[-1])' 'take(text=path.read_text())' 'take.more(path.read_text())' \
+                $'text = path.read_text()\n    take(text)' \
+                $'for line in path.read_text().splitlines():\n        take(line)' \
+                $'with open(path) as handle:\n        take(handle.read())'; do
+        reading_records "${body}"
+        passed || { echo "refused: ${body}: ${output}"; return 1; }
+    done
+}
+
+@test "script files: a record handed on by its path, or written, is refused beside what it holds" {
+    local body
+    for body in 'take(path)' 'take(str(path))' 'take(path.parent)' 'take((path, path.read_text()))' \
+                'take(path.read_text(), path)' 'take([path.read_text(), path])' 'take(path.read_text() and path)' \
+                $'text = path.read_text()\n    text = path\n    take(text)' \
+                $'class Held:\n        def __init__(self, kept):\n            self.kept = kept\n        def read_text(self):\n            return self.kept\n    take(Held(path).read_text())' \
+                $'def read_text(kept):\n        return kept\n    take(read_text(path))' $'read_text = path\n    take(read_text)' \
+                'take(path.with_name(path.read_text()))' 'path.write_text("")' 'path.unlink()' 'open(path, "w").write("")' \
+                'shutil.copy("/etc/hosts", path)'; do
+        reading_records "${body}"
+        denied || { echo "not refused: ${body}"; return 1; }
+        says "the folder holding a session's transcripts" || { echo "reason: ${body}"; return 1; }
+    done
+}
+
 @test "script files: a folder of transcripts handed to a script that takes it away or fills it is refused" {
     keep_files
     local records="${H}/.claude/projects"
