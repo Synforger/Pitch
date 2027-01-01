@@ -4455,7 +4455,7 @@ def _names_read(command: str, cwd: str, depth: int, *, deployed_code: bool, dist
                 made = matched_calls([filled(words[0]), *args], words, [here], standing.stood)
                 for call in (each for one_made in made for each in links.calls(tuple(one_made), here)):
                     reading = calls.read(Call(tuple(call), here, tuple(filled(f) for f in fed),
-                                              calls.python_imports.pythonpath_of(ahead, here)))
+                                              calls.python_imports.pythonpath_of((command, *outer), here)))
                     for source in (*reading.sources, *reading.imported, *reading.startup):
                         if source.written_by_command and source.file:
                             written.extend((name, here) for name in filtered_names(
@@ -7195,21 +7195,24 @@ def only_looked_up(leading: list[str]) -> bool:
 
 
 @functools.lru_cache(maxsize=None)
-def python_imports_of(command: str, cwd: str, depth: int = 0) -> tuple[calls.python_imports.Imported, ...]:
+def python_imports_of(command: str, cwd: str, depth: int = 0,
+                      outer: tuple[str, ...] = ()) -> tuple[calls.python_imports.Imported, ...]:
     """What each Python call a command makes runs beside its own code, following where the command stands, a shell's
-    `-c` string and a shell script it runs included (as ran_scripts_with_arguments walks them)."""
+    `-c` string and a shell script it runs included (as ran_scripts_with_arguments walks them). `outer`: the lines
+    that hand `command` on, whose PYTHONPATH reaches it."""
     found: list[calls.python_imports.Imported] = []
+    outer = (command, *outer)
     for handed, words, leading, places, fed in calls_of_line(command, cwd):
         for code in handed if depth < NESTED else []:
             for here in places:
-                found += python_imports_of(code, here, depth + 1)
+                found += python_imports_of(code, here, depth + 1, outer)
         looked_up = only_looked_up(leading)
         for here in places if words else ():
-            reading = calls.read(Call(tuple(words), here, fed, calls.python_imports.pythonpath_of(leading, here)))
+            reading = calls.read(Call(tuple(words), here, fed, calls.python_imports.pythonpath_of(outer, here)))
             if reading.imports != calls.python_imports.NOTHING and not looked_up:
                 found.append(reading.imports)
             for code in shells_of(reading, words, (*reading.sources, *reading.startup)) if depth < NESTED else []:
-                found += python_imports_of(code, here, depth + 1)
+                found += python_imports_of(code, here, depth + 1, outer)
     return distinct(found)
 
 

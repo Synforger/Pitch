@@ -792,6 +792,37 @@ subprocess.run(${CHILD}, env={\"PYTHONPATH\": p})"; do
     done
 }
 
+# shell_lines <folder> — the runs of a shell line, of two commands or more, that hand the child the folder
+shell_lines() {
+    local child="python3 ${H}/child/plain.py" env="{**os.environ, \"PYTHONPATH\": \"$1\"}" line
+    for line in "cd ${H} && ${child}" "true; ${child}" "true\\n${child}" "bash -c 'cd ${H} && ${child}'"; do
+        LINES_RUN+=("subprocess.run(\"${line}\", shell=True, env=${env})")
+    done
+    for line in "export PYTHONPATH=$1; ${child}" "export PYTHONPATH=$1 && ${child}" "export PYTHONPATH=$1\\n${child}" \
+                "export PYTHONPATH=$1:\$PYTHONPATH; ${child}" "bash -c 'export PYTHONPATH=$1; ${child}'" \
+                "export PYTHONPATH=$1; bash -c 'true; ${child}'"; do
+        LINES_RUN+=("subprocess.run(\"${line}\", shell=True)")
+    done
+    LINES_RUN+=("os.system(\"export PYTHONPATH=$1; ${child}\")" "subprocess.run([\"bash\", \"-c\", \"true; ${child}\"], env=${env})")
+}
+
+@test "guard clone: the PYTHONPATH of a shell line code runs reaches its later commands" {
+    pythonpath_setup
+    local LINES_RUN=()
+    shell_lines "${H}/x"
+    refused_given "${LINES_RUN[@]}"
+}
+
+@test "guard clone: a shell line code runs with a harmless PYTHONPATH passes" {
+    pythonpath_setup
+    local LINES_RUN=() body
+    shell_lines "${H}/ok"
+    for body in "${LINES_RUN[@]}"; do
+        given "${body}"
+        passed || { echo "refused: ${body}: ${output}"; return 1; }
+    done
+}
+
 # A question runs the hook's Python, and the names the line sets decide which files its imports run.
 @test "guard clone: what a tool's question makes the hook's Python load is read as for any run" {
     ask_setup
