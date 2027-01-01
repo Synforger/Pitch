@@ -104,6 +104,66 @@ subcommands = [
   "verify-commit", "verify-pack", "verify-tag", "version", "whatchanged",
 ]
 
+# What git hands to a shell by words of the call (shell_commands.run_lines).
+[[runs_lines]]
+options_with_value = ["-C", "-c", "--git-dir", "--work-tree", "--namespace", "--config-env", "--super-prefix"]
+folder_options = ["-C", "--work-tree"]
+setting_option = "-c"
+setting = "core\\.(editor|pager|fsmonitor|sshcommand|askpass)|sequence\\.editor|pager\\..+|diff\\.external|diff\\..+\\.(command|textconv)|difftool\\..+\\.cmd|mergetool\\..+\\.cmd|filter\\..+\\.(clean|smudge|process)|merge\\..+\\.driver|gpg(\\..+)?\\.program|uploadpack\\.packobjectshook|remote\\..+\\.(receivepack|uploadpack)|interactive\\.difffilter|core\\.alternaterefscommand|tar\\..+\\.command"
+bang_setting = "alias\\..+"
+alias_setting = "alias."
+helper_setting = "credential(\\..+)?\\.helper"
+helper_word = "get"                   # git adds the operation it asks for after a helper's line
+# gh's own helper, as `gh auth setup-git` writes it. It is left unread: read as a command, `gh auth <verb>` counts as a
+# change of a login.
+idle_helper = "(/(opt/homebrew|usr/local|usr)/bin/)?gh auth git-credential"
+variables = [
+  "GIT_ASKPASS", "GIT_EDITOR", "GIT_EXTERNAL_DIFF", "GIT_PAGER", "GIT_SEQUENCE_EDITOR", "GIT_SSH_COMMAND",
+]
+idle = [":", "cat", "false", "less", "true"]
+
+[[runs_lines]]
+subcommands = ["rebase"]
+options = ["-x", "--exec"]
+valued_letters = "CSXs"
+
+[[runs_lines]]
+subcommands = ["difftool"]
+options = ["-x", "--extcmd"]
+valued_letters = "t"
+
+[[runs_lines]]
+subcommands = ["filter-branch"]
+options = [
+  "--commit-filter", "--env-filter", "--index-filter", "--msg-filter", "--parent-filter", "--setup",
+  "--tag-name-filter", "--tree-filter",
+]
+
+[[runs_lines]]
+subcommands = ["clone", "fetch", "ls-remote", "pull"]
+options = ["--upload-pack"]
+
+[[runs_lines]]
+subcommands = ["push"]
+options = ["--exec", "--receive-pack"]
+valued_letters = "o"
+
+[[runs_lines]]
+subcommands = ["grep"]
+options = ["-O", "--open-files-in-pager"]
+valued_letters = "ABCefm"
+glued_only = true
+
+[[runs_lines]]
+subcommands = ["bisect"]
+verb = "run"
+words = "argv"
+
+[[runs_lines]]
+subcommands = ["submodule"]
+verb = "foreach"
+words = "text"
+
 # A hook the same line writes and a later git call runs (heredoc_runs.py).
 [[code_file]]
 runs_written = true
@@ -113,3 +173,7 @@ subcommands = [
 ]
 options_with_value = ["-C", "-c"]
 default_folders = [".git/hooks", ".githooks", ".husky"]
+
+[[writes]]
+subcommand = "archive"
+output_options = ["-o"]                    # `git archive -o FILE`

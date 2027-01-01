@@ -1,0 +1,12 @@
+# unrar: opens a RAR archive; a last operand that ends in `/` or the value glued to `-op` is where
+names = ["unrar"]
+
+[[archive]]
+puts_read_names = true
+default_mode = "read"                  # `l`, `v`, `t`, `p` and their kin
+mode_words = true
+whole_words = true
+unpack_modes = ["x", "e"]
+folder_options = ["-op"]
+attached_value_options = ["-op"]
+folder_operand_ends = ["/"]

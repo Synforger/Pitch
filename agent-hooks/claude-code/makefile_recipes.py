@@ -2,8 +2,9 @@
 a recipe runs as shell, so its lines are held to what a script's lines are, with the variables the call hands it.
 
 The makefile is the one `-f` / `--file` / `--makefile` names, or the first of GNUmakefile, makefile and Makefile in the
-folder the call runs in. The target is not solved: every recipe line of the file is read, and a file that cannot be read
-(not there, too large, not text) gives none.
+folder the call runs in. Every recipe line of the file is read, and a file that cannot be read (not there, too large, not
+text) gives none. A caller that asks for the reached recipes only (`reached_only`) gets those of the targets the call
+names and of what they need, and all of them again where that cannot be told (`_reached`).
 
 `include`, `-include` and `sinclude` are followed to a file named as written, or to the files a pattern names in the
 folder the call runs in. A variable given a literal value, by the makefile, a file it includes or a word of the call
@@ -28,8 +29,9 @@ import itertools
 import os
 import re
 import shlex
-from collections.abc import Sequence
+from collections.abc import Iterator, Sequence
 from pathlib import Path
+from typing import NamedTuple
 
 from programs import registry
 
@@ -63,6 +65,18 @@ SPAN = re.compile(r"\$\([^()]*\)|\$\{[^{}]*\}")
 #: A rule up to the `;` its recipe follows on the same line; `push: X = a;b` sets a variable of one target and is none.
 INLINE_RECIPE = re.compile(r"(?![\t#])[^:#;=]+::?(?!=)[^;#=]*;")
 DEFINES = re.compile(r"^[ \t]*(?:(?:export|override)[ \t]+)*define[ \t]+([\w.-]+)")
+#: A rule's line with its `$( )` masked: the targets, `:` (`::`, `&:`), and what stands after it.
+RULE = re.compile(r"([^#=:\t]+?)[ \t]*&?::?(?![:=])(.*)$")
+#: The directives that make no rule and change none.
+DIRECTIVES = frozenset({"export", "unexport", "override", "private", "undefine", "vpath", "load", "else"})
+#: A function at the head of a line that only prints.
+ONLY_PRINTS = re.compile(r"\$\((?:info|warning|error)[ \t]")
+DEFAULT_GOAL = re.compile(r"\.DEFAULT_GOAL[ \t]*:{0,3}=[ \t]*([^\s$#]+)[ \t]*$")
+#: `.PHONY`, `.DEFAULT` and the other names make gives a meaning of its own, and an old suffix rule (`.c.o`, `.sh`).
+SPECIAL_TARGET = re.compile(r"\.[A-Z_]+")
+SUFFIX_RULE = re.compile(r"(\.[A-Za-z0-9]+)(\.[A-Za-z0-9]+)?")
+#: `make` standing as a word in a recipe line.
+MAKE_WORD = re.compile(r"(?<![\w.-])g?make(?![\w.-])")
 #: A value that only looks a program up: `$(shell command -v git)`, `$(shell which git)`. Group 1: the program.
 LOOKED_UP = re.compile(r"\$\(shell[ \t]+(?:command[ \t]+-v|which)[ \t]+([\w./-]+)(?:[ \t]+2>[ \t]*/dev/null)?[ \t]*\)")
 ENDS_DEFINE = re.compile(r"^[ \t]*endef\b")
@@ -77,33 +91,43 @@ def programs() -> frozenset[str]:
     return registry.names_with("reads", file_options="-f")
 
 
-def named_files(words: Sequence[str]) -> list[str]:
-    """The makefiles the words of a `make` call name (`-f x`, `-fx`, `--file=x`, `--file x`, `-kf x`), in order. The
-    value of another option that takes one (`-C dir`, `-o file`) is passed over."""
+def _arguments(words: Sequence[str]) -> Iterator[tuple[str, str]]:
+    """The words of a `make` call as (option, value) for each option that takes a value, and ("", word) for each word
+    that is no option. A long option cut short is given whole, but one that names a makefile stays as typed, so that it
+    names none (`named_files`)."""
     file_options = registry.words_of("make", "reads", "file_options")
     valued = file_options | registry.words_of("make", "reads", "options_with_value") \
         | registry.words_of("make", "reads", "chdir_options")
-    found: list[str] = []
     at = 1
     while at < len(words):
         word = words[at]
         at += 1
         if word.startswith("--"):
             option, equals, value = word.partition("=")
+            whole = option
+            if option not in valued and len(option) > 2:
+                whole = next((long for long in sorted(valued) if long.startswith(option)), option)
             next_word = not equals
         elif word.startswith("-") and len(word) > 1:
             option, value, next_word = next(((f"-{letter}", word[place:], not word[place:])
                                              for place, letter in enumerate(word[1:], 2) if f"-{letter}" in valued),
                                             ("", "", False))
+            whole = option
         else:
+            yield "", word
             continue
-        if option not in valued:
+        if whole not in valued:
             continue
         if next_word:
             value, at = (words[at] if at < len(words) else ""), at + 1
-        if option in file_options and value:
-            found.append(value)
-    return found
+        yield option if whole in file_options else whole, value
+
+
+def named_files(words: Sequence[str]) -> list[str]:
+    """The makefiles the words of a `make` call name (`-f x`, `-fx`, `--file=x`, `--file x`, `-kf x`), in order. The
+    value of another option that takes one (`-C dir`, `-o file`) is passed over."""
+    file_options = registry.words_of("make", "reads", "file_options")
+    return [value for option, value in _arguments(words) if option in file_options and value]
 
 
 def makefiles(words: Sequence[str], here: str) -> list[Path]:
@@ -332,7 +356,217 @@ def _environment_wins(words: Sequence[str]) -> bool:
     return False
 
 
-def recipes_of(words: Sequence[str], here: str, line: str) -> list[tuple[str, str]]:
+class _Untold(Exception):
+    """Which recipes a call runs cannot be told."""
+
+
+class _Rules(NamedTuple):
+    """The rules of one makefile; a line is told by its place in `lines`."""
+
+    lines: list[str]
+    of_target: dict[str, set[int]]          # the lines of each target's rules, their recipes among them
+    needs: dict[str, dict[str, None]]       # what each target's rules need
+    has_recipe: set[str]
+    patterns: set[str]                      # the targets of pattern rules and of old suffix rules
+    defines: dict[int, str]                 # the lines `define` holds, each with its name
+    firsts: list[str]                       # the targets `make` with no target may run
+
+
+def _words(text: str, variables: Variables) -> list[str]:
+    """The words of the targets or prerequisites of a rule, with the variables put in."""
+    from untold_writes import UNREAD    # only where a makefile is read: a call that passes loads no such part
+    found = [word for reading in _readings(text, variables) for word in reading.split()]
+    if any(UNREAD.search(word) or "*" in word or "?" in word or "[" in word for word in found):
+        raise _Untold
+    return found
+
+
+def _rules(text: str, variables: Variables) -> _Rules:
+    rules = _Rules(text.splitlines(), {}, {}, set(), set(), {}, [])
+    owners: list[str] = []          # the targets a recipe line here belongs to
+    branches: list[tuple[list[str], list[str]]] = []    # of each open branch: the owners ahead of it, at its arms' ends
+    defining, held, at_lines, in_recipe, default_met = "", "", [], False, False
+    for at, raw in enumerate(rules.lines):
+        if in_recipe or (not held and not defining and raw.startswith("\t") and owners):
+            for target in owners:
+                rules.of_target[target].add(at)
+                rules.has_recipe.add(target)
+            in_recipe = _continues(raw)
+            continue
+        at_lines.append(at)
+        if _continues(raw):
+            held += raw[:-1].strip() + " "
+            continue
+        line, held, mine, at_lines = (held + raw.strip()).strip(), "", at_lines, []
+        if defining:
+            if ENDS_DEFINE.match(line):
+                defining = ""
+            else:
+                rules.defines.update(dict.fromkeys(mine, defining))
+            continue
+        if found := DEFINES.match(line):
+            defining = found.group(1)
+        elif not line or line.startswith("#"):
+            pass
+        elif OPENS_BRANCH.match(line):
+            branches.append((owners, []))
+        elif line.split()[0] == "else":
+            if branches:
+                branches[-1][1].extend(owners)
+                owners = branches[-1][0]
+        elif CLOSES_BRANCH.match(line):
+            if branches:                # a line after the branch may belong to the rule of any arm
+                before, ends = branches.pop()
+                owners = list(dict.fromkeys((*before, *ends, *owners)))
+        elif found := DEFAULT_GOAL.match(line):
+            rules.firsts.append(found.group(1))
+        elif INCLUDE.match(line) or ASSIGNMENT.match(line) or line.split()[0] in DIRECTIVES:
+            pass
+        elif line.startswith("$"):
+            if not ONLY_PRINTS.match(line) or "eval" in line:
+                raise _Untold
+        else:
+            bare = COMMENT.sub("", line)
+            while SPAN.search(bare):
+                bare = SPAN.sub(lambda span: "_" * len(span.group()), bare)
+            found = RULE.match(bare)
+            if not found:
+                if bare.startswith("."):
+                    continue            # `.ONESHELL`, `.DEFAULT_GOAL` set to what is not a word
+                raise _Untold
+            rest, semicolon, _ = found.group(2).partition(";")
+            if ASSIGNMENT.match(rest.strip()):
+                continue                # a variable of one target
+            targets = _words(line[:found.end(1)], variables)
+            if all(SPECIAL_TARGET.fullmatch(target) and target != ".DEFAULT" for target in targets):
+                continue                # `.PHONY`, `.PRECIOUS`: what they name is not run for them
+            if ":" in rest or "%" in rest:
+                raise _Untold           # a static pattern rule
+            needed = line[found.start(2):found.start(2) + len(rest)]
+            needed_words = [word for word in _words(needed, variables) if word != "|"]
+            owners = targets
+            for target in targets:
+                rules.of_target.setdefault(target, set()).update(mine)
+                rules.needs.setdefault(target, {}).update(dict.fromkeys(needed_words))
+                if semicolon:
+                    rules.has_recipe.add(target)
+                if "%" in target:
+                    rules.patterns.add(target)
+                elif suffixes := SUFFIX_RULE.fullmatch(target):       # `.c.o` is `%.o`, `.sh` needs `name.sh`
+                    rules.patterns.add(f"%{suffixes.group(2)}" if suffixes.group(2) else target)
+            plain = [target for target in targets if "%" not in target and (not target.startswith(".") or "/" in target)]
+            if plain and not default_met:
+                rules.firsts.append(plain[0])
+                default_met = not branches
+    return rules
+
+
+def _matches(pattern: str, name: str, here: str) -> bool:
+    """Whether a pattern rule may make `name`; a pattern with no `%` is a suffix, whose rule makes `name` from `name.sh`."""
+    if "%" not in pattern:
+        return Path(here, name + pattern).is_file()
+    shape = re.escape(pattern).replace("%", ".+")
+    return bool(re.fullmatch(shape, name) or ("/" not in pattern and re.fullmatch(shape, os.path.basename(name))))
+
+
+def _goals(words: Sequence[str], known: set[str]) -> list[str]:
+    """The targets a `make` call names; a number no rule makes is the value of `-j 4` or part of `2>&1`. A call told
+    to change folder, to take more makefile text or another option with a value is not told."""
+    file_options = registry.words_of("make", "reads", "file_options")
+    goals: list[str] = []
+    for option, value in _arguments(words):
+        if not option:
+            if not ASSIGNMENT.match(value) and (value in known or not value.isdigit()):
+                goals.append(value)
+        elif option not in file_options:
+            raise _Untold
+    return goals
+
+
+def _made_by(script: str, words: Sequence[str], known: set[str]) -> list[str]:
+    """The targets the `make` calls of a recipe script name in the same makefile ("" for the default one). A `make`
+    that is not a call of its own, runs elsewhere or reads another file is not told."""
+    found: list[str] = []
+    # `xargs make`, `parallel make`: the targets are what it is fed
+    handers = registry.names_with_any(("runs_rest", "code"), hands_input=True)
+    for line in CONTINUED.sub("", script).split("\n"):
+        if not MAKE_WORD.search(line):
+            continue
+        lexer = shlex.shlex(line, posix=True, punctuation_chars=True)
+        lexer.whitespace_split = True
+        try:
+            tokens = list(lexer)
+        except ValueError:
+            raise _Untold from None
+        moved = False
+        for breaks, group in itertools.groupby(tokens, lambda token: bool(token) and set(token) <= set(lexer.punctuation_chars)):
+            if breaks:
+                continue
+            command = list(group)
+            at = next((at for at, word in enumerate(command) if os.path.basename(word) in programs()), None)
+            if at is not None:
+                fed = any(os.path.basename(word) in handers for word in command[:at])
+                if moved or fed or named_files(command[at:]) != named_files(words):
+                    raise _Untold
+                found += _goals(command[at:], known) or [""]
+            elif command[0] not in ("echo", "printf") and any(MAKE_WORD.search(word) for word in command):
+                raise _Untold
+            moved = moved or command[0] == "cd"
+    return found
+
+
+def _reached(words: Sequence[str], here: str, texts: list[tuple[str, str]], variables: Variables) -> list[tuple[str, str]]:
+    """`texts` cut down to the recipes the call runs: those of the targets it names, of what they need, of what their
+    recipes call `make` for, and of a rule that makes a makefile over. Where that cannot be told, `_Untold`."""
+    rules = [_rules(text, variables) for _, text in texts]
+    known = {target for each in rules for target in each.of_target}
+    patterns = {pattern for each in rules for pattern in each.patterns}
+    defaults = [name for each in rules for name in each.firsts]
+    named = _goals(words, known)
+    if any(goal not in known for goal in named):
+        raise _Untold
+    remade = [name for name, _ in texts]
+    for _, text in texts:
+        for line in _rule_lines(text):
+            if found := INCLUDE.match(line):
+                for name in _words(COMMENT.sub("", found.group(1)), variables):
+                    if Path(here, name).exists() and _read(Path(here, name)) is None:
+                        raise _Untold
+                    remade.append(name)
+    kept: list[set[int]] = [set() for _ in texts]
+    done: set[str] = set()
+    queue = [*(named or defaults), *(name for name in remade if name in known or any(_matches(p, name, here) for p in patterns))]
+    while queue:
+        name = queue.pop()
+        if name in done:
+            continue
+        done.add(name)
+        if not any(name in each.has_recipe for each in rules) and any(_matches(p, name, here) for p in patterns):
+            raise _Untold
+        if name not in known and ".DEFAULT" in known:
+            raise _Untold
+        added: list[str] = []
+        for each, mine in zip(rules, kept):
+            if new := each.of_target.get(name, set()) - mine:
+                mine |= new
+                added.append(_filled(recipe_script("\n".join(each.lines[at] for at in sorted(new))), variables))
+            queue += each.needs.get(name, {})
+        for made in [made for script in added for made in _made_by(script, words, known)]:
+            if made and made not in known:
+                raise _Untold
+            queue += [made] if made else defaults
+    # what `define` holds is kept where a reached recipe, or a value it names, names it
+    mentioned = "\n".join(each.lines[at] for each, mine in zip(rules, kept) for at in mine)
+    names: set[str] = set()
+    while new := {name for name in variables if name not in names and re.search(rf"(?<![\w.-]){re.escape(name)}(?![\w.-])", mentioned)}:
+        names |= new
+        mentioned = "\n".join([mentioned, *(value for name in new for value in variables[name])])
+    for each, mine in zip(rules, kept):
+        mine |= {at for at, name in each.defines.items() if name in names}
+    return [(name, "\n".join(each.lines[at] for at in sorted(mine))) for (name, _), each, mine in zip(texts, rules, kept)]
+
+
+def recipes_of(words: Sequence[str], here: str, line: str, *, reached_only: bool = False) -> list[tuple[str, str]]:
     """(the makefile's name, its recipes as a script) for each makefile a `make` call reads whose recipes hold a line,
     the files it includes among them; a file that cannot be read is left out. A file whose recipes name variables with
     known values comes a second time with them put in, and, where the makefile exports variables, once more with them
@@ -351,6 +585,11 @@ def recipes_of(words: Sequence[str], here: str, line: str) -> list[tuple[str, st
     seen: set[Path] = set()
     for path in makefiles(words, here):
         _load(path, here, variables, frozenset(given), texts, seen, exported, assigned)
+    if reached_only:
+        try:
+            texts = _reached(words, here, texts, variables)
+        except (_Untold, RecursionError):
+            pass
     ahead = _exports(variables, exported, assigned)
     found_scripts: list[tuple[str, str]] = []
     for name, text in texts:

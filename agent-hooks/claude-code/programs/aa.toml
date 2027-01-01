@@ -1,0 +1,15 @@
+# aa (Apple Archive): the first word names what it does; `-d` is the folder an extract fills
+names = ["aa", "yaa"]
+
+[[archive]]
+puts_read_names = true
+default_mode = "read"
+mode_words = true
+whole_words = true
+unpack_modes = ["extract"]
+folder_options = ["-d", "-dir"]
+file_options = ["-i"]                  # the archive it reads
+options_with_value = ["-d", "-dir", "-i", "-o", "-p"]
+
+[[writes]]
+output_options = ["-o"]                # the archive `archive` and `convert` make
