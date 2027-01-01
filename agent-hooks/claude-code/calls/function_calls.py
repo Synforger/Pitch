@@ -1,12 +1,14 @@
-"""A call of a function the command line defines, read with the words the call hands it. Asked by area-guard.py's
-in_run_order, so every reader of a line reads it. Pure: it reads no file.
+"""A call of a function a command line or a shell script defines, and of `bash -c <code> <$0> <words>`, read with
+the words the call hands it. Asked by area-guard.py's in_run_order (a line), call_reading (a script file) and
+script_argument_orders (the script's own words). Pure: it reads no file.
 
 A function's body is read where it is defined, its `$1` as a variable, and the words a call hands it are then part of
 no command (`f() { rm -f "$1"; }; f <path>`). So behind each call the body is written once more with those words in
 place: of a `{ }` function between braces, so that its `cd` and the variables it sets hold for what follows the call,
 as they do in the shell; of a `( )` function, and of a body that declares variables of its own (`local`), in
-parentheses, which give back the folder and the variables. Only the functions the command line itself defines are
-filled; a script file the line runs keeps its own as they are read.
+parentheses, which give back the folder and the variables. A line is filled with the functions it defines itself, a
+script file with its own. The code of `bash -c` is a body of the same kind, the words after its `$0` those of the
+call.
 
 A program held in a variable is a call of a name the line gives too (`PY=python3; $PY x.py`): behind it the call is
 written once more with the program's name in place, where the variable holds an interpreter or a shell.
@@ -14,15 +16,19 @@ written once more with the program's name in place, where the variable holds an 
 
 from __future__ import annotations
 
+import dataclasses
 import functools
+import itertools
+import os
 import re
 import shlex
 from typing import NamedTuple
 
-from calls.arguments import POSITIONAL, shell_variants
+from calls.arguments import COMMENT_LINE, POSITIONAL, shell_variants
 from calls.languages import language_of
 from calls.source import Source
-from shell_commands import ASSIGNMENT, LEADS, NESTED, Word, _tokens
+from code_options import code_words
+from shell_commands import ASSIGNMENT, LEADS, NESTED, Word, _tokens, program_of
 
 #: The most bodies written behind the calls of one line: functions that call themselves or each other many times
 #: would grow without end, and past this the calls are read as they were.
@@ -35,6 +41,11 @@ NAME = re.compile(r"[^=\s$`'\"(){}]+")
 QUOTED_ONE = re.compile(r'"\$(\{[1-9]\}|[1-9])"')
 #: A body that declares variables of its own: what it sets must not be read as the caller's.
 OWN_VARIABLES = re.compile(r"(?<![\w$-])(?:local|declare|typeset)\s")
+#: A line that may hand a shell's `-c` code words of its own.
+HANDS = re.compile(r"\s-[A-Za-z]*c\s[\s\S]*\$(?:[0-9@*]|\{[0-9@*])")
+#: `$0` in the code of a `-c`, and an `awk` line, whose `$0` is its own.
+ZERO = re.compile(r'"\$(?:0|\{0\})"|\$(?:0(?!\d)|\{0\})')
+AWK = re.compile(r"\bawk\b")
 #: A variable standing as the program of a command: `$PY`, `${PY}`.
 HELD = re.compile(r"\$(?:(\w+)|\{(\w+)\})")
 #: A line that may hold one: a variable is set and one is read.
@@ -47,6 +58,8 @@ DECLARES = frozenset({"declare", "export", "local", "readonly", "typeset"})
 LOOPS_OVER_WORDS = re.compile(r"\bfor\s+\w+\s*(?:;|\n)\s*do\b")
 #: A function a command line defines, `name()` or `function name`, wherever in it (a `-c` string, a heredoc).
 DEFINED = re.compile(r"(?<![^\s;&|(){}'\"`])([^=\s$`'\"(){};&|<>]+)[ \t]*\([ \t]*\)|\bfunction[ \t]+([^\s(){};&|<>]+)")
+#: A body that may leave the caller in another folder.
+MOVES_FOLDER = re.compile(r"(?<![\w$.-])(?:cd|pushd|popd)(?![\w.-])")
 #: What closes each way a function's body opens.
 CLOSERS = {"{": "}", "(": ")"}
 
@@ -107,6 +120,15 @@ def _definition(tokens: list[_Token], at: int) -> tuple[str, int, int] | None:
     return None
 
 
+def _command_words(command: list[_Token]) -> list[_Token]:
+    """The words of a simple command from its program on: past redirections, keywords and assignments."""
+    words = [token for index, token in enumerate(command)
+             if token.kind == "word" and (not index or command[index - 1].kind != "redirect")]
+    while words and (words[0].value in LEADS or ASSIGNMENT.fullmatch(str(words[0].value))):
+        words = words[1:]
+    return words
+
+
 def _commands(tokens: list[_Token]) -> list[list[_Token]]:
     """The tokens of each simple command, in order: what stands between two operators or line breaks."""
     found: list[list[_Token]] = [[]]
@@ -121,19 +143,33 @@ def _commands(tokens: list[_Token]) -> list[list[_Token]]:
 class _Function(NamedTuple):
     body: str
     braced: bool        # `{ }`: it runs in the caller's shell
+    sourced: bool = False       # a sourced file's
 
 
 class _Filling:
     """One line's calls, filled: the names to fill and how many bodies have been written."""
 
-    def __init__(self, names: frozenset[str] | None) -> None:
+    def __init__(self, names: frozenset[str] | None, *, of_file: bool = False) -> None:
         self.names = names      # the functions to fill; None for every one
+        self.of_file = of_file      # the text is a script's
         self.written = 0
+        self.filled: set[str] = set()       # the functions a body was written for
+        self.late: set[str] = set()         # those with a body written behind the whole text
+        self.once: frozenset[str] = frozenset()     # those to be moved to their one call
 
-    def fill(self, line: str, functions: dict[str, _Function], depth: int) -> str:
-        """`line` with each call of a function followed by its body, the call's words in place."""
+    def fill(self, line: str, functions: dict[str, _Function], depth: int,
+             moved: dict[str, list[tuple[int, int]]] | None = None) -> str:
+        """`line` with each call of a function followed by its body, the call's words in place. A function of
+        `moved` (the places of its bodies) that has one body and had it written behind a call is left empty where it
+        is defined: it is read once, where it runs."""
         tokens = _read(line)
         functions = dict(functions)
+        if moved:
+            defined_at = {tokens[at + (tokens[at].value == "function")].start
+                          for at in range(len(tokens)) if _definition(tokens, at)}
+            called = [words[0].value for command in _commands(tokens)
+                      if (words := _command_words(command)) and words[0].start not in defined_at]
+            self.once = frozenset(name for name, spans in moved.items() if len(spans) == 1 == called.count(name))
         added: list[tuple[int, str]] = []
         at, start = 0, 0
         while at < len(tokens):
@@ -147,43 +183,58 @@ class _Filling:
                 functions[name] = _Function(line[tokens[opener].end:tokens[closer].start], tokens[opener].value == "{")
             at = start = closer + 1
         added += self._calls(line, tokens[start:], functions, depth)
-        for place, text in sorted(added, reverse=True):
-            line = line[:place] + text + line[place:]
+        edits = [(place, place, text) for place, text in added]
+        end = 0
+        for first, stop, name in sorted((*spans[0], name) for name, spans in (moved or {}).items() if len(spans) == 1):
+            if first >= end and name in self.filled - self.late:     # one defined inside another goes with it
+                edits.append((first, stop, " :; "))
+                end = stop
+        for first, stop, text in sorted(edits, reverse=True):
+            line = line[:first] + text + line[stop:]
         return line
 
     def _calls(self, line: str, tokens: list[_Token], functions: dict[str, _Function],
                depth: int) -> list[tuple[int, str]]:
         """(where, what to write there) for each call among `tokens`."""
         found: list[tuple[int, str]] = []
-        for command in _commands(tokens) if functions and depth < NESTED else []:
-            words = [token for index, token in enumerate(command)
-                     if token.kind == "word" and (not index or command[index - 1].kind != "redirect")]
-            while words and (words[0].value in LEADS or ASSIGNMENT.fullmatch(str(words[0].value))):
-                words = words[1:]
-            if not words or str(words[0].value) not in functions:
+        for command in _commands(tokens) if depth < NESTED else []:
+            words = _command_words(command)
+            zero, once = None, False
+            if words and str(words[0].value) in functions:
+                function, given = functions[str(words[0].value)], words[1:]
+                once = str(words[0].value) in self.once
+            elif handed := _handed_code(words):
+                function, given, zero = handed
+            else:
                 continue
-            bodies = self._bodies(line, words[1:], functions[str(words[0].value)], functions, depth)
+            bodies = self._bodies(line, given, function, functions, depth, zero=zero, once=once)
             if not bodies:
                 continue
+            self.filled.add(str(words[0].value))
             place = command[-1].end
-            # a heredoc's body starts at the next line break: text with one of its own goes behind the whole line
-            if "\n" in bodies and "<<" in line[line.rfind("\n", 0, place) + 1:]:
+            # a heredoc's body starts at the next line break: text with one of its own goes behind the whole line. In
+            # a script only the heredoc of the call's own line is in the way, and what stands later is read after
+            if "\n" in bodies and "<<" in _own_line(line, place, self.of_file or function.sourced):
                 place = len(line)
+                self.late.add(str(words[0].value))
             found.append((place, bodies))
         return found
 
     def _bodies(self, line: str, words: list[_Token], function: _Function, functions: dict[str, _Function],
-                depth: int) -> str:
-        """The body with the call's words in place, once for each word a loop over them takes. The last of them
-        stands for where the call leaves its caller, and is the one written between braces."""
+                depth: int, *, zero: _Token | None, once: bool) -> str:
+        """The body with the call's words in place, once for each word a loop over them takes, and once for each
+        number of words taken away where a `shift` or a `set` in it moves them where the text does not say. The last
+        of them stands for where the call leaves its caller, and is the one written between braces. A body that takes
+        no word is written only where it is moved to its one call (`once`): it is read in the folder the call stands
+        in."""
         body = function.body
-        uses = POSITIONAL.search(body) or LOOPS_OVER_WORDS.search(body) \
+        uses = POSITIONAL.search(body) or LOOPS_OVER_WORDS.search(body) or zero and ZERO.search(body) \
             or any(token.kind == "word" and str(token.value) in functions for token in _read(body))
-        if not uses or self.written >= MAX_FILLED:
+        if not (uses or once) or self.written >= MAX_FILLED:
             return ""
         given: list[str] = []
         as_written: dict[str, str] = {}
-        for number, token in enumerate(words):
+        for number, token in enumerate([*words, *([zero] if zero else [])]):
             word = token.value
             if isinstance(word, Word) and (word.expands or word.globs):
                 # filled in by the shell: keep it as the call spells it, read as such a word is anywhere else
@@ -192,19 +243,56 @@ class _Filling:
                 given.append(mark)
             else:
                 given.append(str(word))
+        if zero:
+            named = given.pop()
+            named = named if named in as_written else shlex.quote(named)
+            body = "\n".join(text if AWK.search(text) else ZERO.sub(lambda _: named, text) for text in body.split("\n"))
         source = Source("bash", QUOTED_ONE.sub(r"$\1", body), tuple(given), None, False)
         texts = []
-        variants = list(dict.fromkeys(shell_variants(source)[0]))
-        stays = function.braced and not OWN_VARIABLES.search(body)
+        plain, moves_words = shell_variants(source)
+        # where the text does not say how far the words have moved on, `$1` may be any of them
+        shifted = [text for taken in range(1, len(given)) if moves_words
+                   for text in shell_variants(dataclasses.replace(source, arguments=tuple(given[taken:])))[0]]
+        variants = list(dict.fromkeys([*shifted, *plain]))
+        # the folder a sourced file's function moves to is not followed: no reading beside this one keeps the old
+        held = function.sourced and (MOVES_FOLDER.search(body) or any(
+            token.kind == "word" and str(token.value) in functions for token in _read(body)))
+        # a script's body is read nowhere else once it is moved, so what it sets is always handed on; it may not be
+        # set (a `return` ahead of it, a `local` of the same name): behind `&&` both values are read
+        stays = function.braced and (self.of_file or uses and not held and not OWN_VARIABLES.search(body))
+        behind = ": && " if self.of_file or function.sourced else ""
         for number, text in enumerate(variants):
             text = _written_in(text, as_written)
             self.written += 1
             # the reader of the words joins the lines again: a heredoc's end and a comment need their line break back
             ended = "\n" if body.endswith("\n") else ""
             # `{ :;` leaves the body's first command to stand alone: the readers of assignments take no `{` before one
-            opens, closes = ("{ :;", "}") if stays and number == len(variants) - 1 else ("(", ")")
+            opens, closes = (behind + "{ :;", "}") if stays and number == len(variants) - 1 else ("(", ")")
             texts.append(f" ; {opens} {self.fill(text, functions, depth + 1)}{ended} {closes}")
         return "".join(texts)
+
+
+def _own_line(line: str, place: int, ends: bool) -> str:
+    """What stands on the line of `place`, from its start past the `\\` that join it to the ones before; to the next
+    line break with `ends`, else to the end of the text."""
+    start = line.rfind("\n", 0, place) + 1
+    while line[:start].endswith("\\\n"):
+        start = line.rfind("\n", 0, start - 1) + 1
+    stop = line.find("\n", place) if ends else -1
+    return line[start:] if stop < 0 else line[start:stop]
+
+
+def _handed_code(words: list[_Token]) -> tuple[_Function, list[_Token], _Token] | None:
+    """(the code a shell's `-c` takes in the command `words`, as a body in parentheses; the words that are its `$1`
+    on; the word that is its `$0`), or None where no word follows the code."""
+    program = program_of([token.value for token in words])[0] if len(words) > 2 else []
+    if not program or language_of(os.path.basename(program[0])) != "shell":
+        return None
+    args = words[len(words) - len(program) + 1:]
+    handed = code_words(os.path.basename(program[0]), [str(token.value) for token in args])[:1]
+    if not handed or handed[0].attached or len(args) < handed[0].at + 2:
+        return None
+    return _Function(handed[0].text, False), args[handed[0].at + 2:], args[handed[0].at + 1]
 
 
 def _inside_double_quotes(text: str) -> bool:
@@ -275,17 +363,166 @@ def _with_programs_written_out(line: str) -> str:
     return line
 
 
+def _defined(code: str) -> dict[str, _Function]:
+    """Each function `code` defines at its top, by name."""
+    tokens = _read(code)
+    found: dict[str, _Function] = {}
+    at = 0
+    while at < len(tokens):
+        defined = _definition(tokens, at)
+        if defined is None:
+            at += 1
+            continue
+        name, opener, closer = defined
+        found[name] = _Function(code[tokens[opener].end:tokens[closer].start], tokens[opener].value == "{", True)
+        at = closer + 1
+    return found
+
+
+def moves_past_definitions(code: str) -> bool:
+    """Whether the script `code` changes folder past the first function it defines, in a body or between a definition
+    and a call: a body read at its call may then stand elsewhere than where it is defined, and a `cd` in a body may
+    fail or not run. Such a script is read as it stands as well, which keeps every folder it stood in before."""
+    first = DEFINES.search(code)
+    return first is not None and MOVES_FOLDER.search(code, first.start()) is not None
+
+
+def with_script_calls(code: str) -> str:
+    """The text of a shell script with the body of each function it defines written behind each call of it. Where
+    every use of a function is such a call, its body is moved there rather than written twice: a script is read no
+    longer for having its calls filled."""
+    return _Filling(None, of_file=True).fill(code, {}, 0, _own_bodies(code)) if DEFINES.search(code) else code
+
+
+def _array_words(tokens: list[_Token]) -> set[int]:
+    """Where each word of an array's value starts (`a=( ... )`): it is no program."""
+    found: set[int] = set()
+    within = False
+    for at, token in enumerate(tokens):
+        if within:
+            within = not (token.kind == "control" and token.value == ")")
+            found.add(token.start)
+        elif token.kind == "control" and token.value == "(" and at and str(tokens[at - 1].value).endswith("="):
+            within = True
+    return found
+
+
+#: The builtins that run the command their words spell in this shell.
+RUNS_ITS_WORDS = frozenset({"command", "builtin"})
+#: The option of `command` that only tells what a name is.
+ASKS_ONLY = re.compile(r"-p?[vV]+")
+
+
+def _calls_unseen(tokens: list[_Token], bodies: dict[str, list[tuple[int, int]]], *, handed: bool) -> bool:
+    """Whether a function may be called where the text names none: a command whose program is filled in by the shell
+    (`${name}t`, `"$@"` outside a body) and holds no `/`, also inside a substitution; with `handed`, also a file read
+    into this shell, which has the script's words, an `eval` of a text filled in, and a trap (_trap_unseen)."""
+    arrays = _array_words(tokens)
+    if any(token.kind == "inner" and _calls_unseen(_read(str(token.value)), {}, handed=handed) for token in tokens):
+        return True
+    for command in _commands(tokens):
+        words = _command_words(command)
+        while len(words) > 1 and words[0].value in RUNS_ITS_WORDS:
+            words = [] if ASKS_ONLY.fullmatch(str(words[1].value)) else _past_options(words[1:])
+        if not words or words[0].start in arrays:
+            continue
+        program = words[0].value
+        inside = any(start <= words[0].start < stop for spans in bodies.values() for start, stop in spans)
+        if isinstance(program, Word) and program.expands and "/" not in re.sub(r"\$\{[^}]*\}", "", program) \
+                and not (inside and POSITIONAL.fullmatch(str(program))):
+            return True
+        if handed and program == "trap" and any(_trap_unseen(token.value, bodies) for token in _past_options(words[1:])[:1]):
+            return True
+        if handed and (program in ("source", ".") or program == "eval" and any(
+                isinstance(token.value, Word) and token.value.expands for token in words[1:])):
+            return True
+    return False
+
+
+def _past_options(words: list[_Token]) -> list[_Token]:
+    """The words behind the options (`-p`, `--`) that stand ahead of them."""
+    return list(itertools.dropwhile(lambda token: str(token.value).startswith("-"), words))
+
+
+def _trap_unseen(text: object, bodies: dict[str, list[tuple[int, int]]]) -> bool:
+    """Whether the text a trap runs may call a function without its name standing in it as written."""
+    if isinstance(text, Word) and text.expands:
+        return True
+    tokens = _read(str(text))
+    return any(words and words[0].value in bodies for words in map(_command_words, _commands(tokens))) \
+        or _calls_unseen(tokens, {}, handed=True)
+
+
+def _own_bodies(code: str, *, handed: bool = False) -> dict[str, list[tuple[int, int]]]:
+    """Where the bodies stand of each function of the script `code` whose every use is a call this module fills:
+    every place its name is written is its definition or the program of a command. A function named any other way (a
+    trap, a `$( )`, a string) may be called where no words are seen, and is not given here; nor is any where a call
+    may name none (_calls_unseen, which `handed` is passed to)."""
+    tokens = _read(code)
+    bodies: dict[str, list[tuple[int, int]]] = {}
+    defined_at: set[int] = set()
+    at = 0
+    while at < len(tokens):
+        defined = _definition(tokens, at)
+        if defined is None:
+            at += 1
+            continue
+        name, opener, closer = defined
+        bodies.setdefault(name, []).append((tokens[opener].end, tokens[closer].start))
+        defined_at.add(tokens[at + 1 if tokens[at].value == "function" else at].start)
+        at = opener + 1
+    if _calls_unseen(tokens, bodies, handed=handed):
+        return {}
+    written = COMMENT_LINE.sub(lambda comment: " " * len(comment[0]), code)
+    found: dict[str, list[tuple[int, int]]] = {}
+    for name, spans in bodies.items():
+        seen = defined_at | {token.start for at, token in enumerate(tokens) if token.kind == "word"
+                             and token.value == name and _opens_command(tokens, at)}
+        if all(use.start() in seen for use in re.finditer(rf"(?<![\w$.-]){re.escape(name)}(?![\w.-])", written)):
+            found[name] = spans
+    return found
+
+
+def script_variants(source: Source) -> tuple[list[str], bool]:
+    """shell_variants of a shell script whose calls are filled, the words the script is handed put only outside the
+    functions it calls itself: a `$1` or a `shift` in such a body is the call's, and the body behind each call already
+    holds its words. Past MAX_FILLED bodies a call may have none, and every `$1` takes the script's words. A script
+    that moves past its definitions is read as it stands as well (moves_past_definitions)."""
+    as_it_stands = shell_variants(source) if moves_past_definitions(source.text) else ([], False)
+    filling = _Filling(None, of_file=True)
+    code = filling.fill(source.text, {}, 0) if DEFINES.search(source.text) else source.text
+    source = dataclasses.replace(source, text=code)
+    if filling.written >= MAX_FILLED:
+        return shell_variants(source)
+    kept, end = [], 0
+    parts: list[str] = []
+    for start, stop in sorted(span for spans in _own_bodies(code, handed=True).values() for span in spans):
+        if start >= end:            # a function defined inside another is kept with it
+            parts += [code[end:start], f" \x02{len(kept)}\x02 "]
+            kept.append(code[start:stop])
+            end = stop
+    if not kept:
+        return shell_variants(source)
+    texts, unreadable = shell_variants(dataclasses.replace(source, text="".join([*parts, code[end:]])))
+    for number, body in enumerate(kept):
+        texts = [text.replace(f" \x02{number}\x02 ", body) for text in texts]
+    return [*texts, *as_it_stands[0]], unreadable or as_it_stands[1]
+
+
 def defined_names(command: str) -> frozenset[str]:
     """The name of each function `command` defines."""
     return frozenset(found[1] or found[2] for found in DEFINED.finditer(command))
 
 
 @functools.lru_cache(maxsize=256)
-def with_calls_filled(line: str, names: frozenset[str] | None = None) -> str:
+def with_calls_filled(line: str, names: frozenset[str] | None = None, sourced: tuple[str, ...] = ()) -> str:
     """`line` with the body of each function it defines written once more behind each call of it, the call's words
-    in place: of the functions `names` holds, or every one where none are given; and with each program held in a
-    variable written out behind its call. A line with neither is given back as it is."""
+    in place: of the functions `names` holds, or every one where none are given; with those of the `sourced` texts,
+    the files the line reads into its shell; and with each program held in a variable written out behind its call. A
+    line with none of these is given back as it is."""
     # a call is filled only by a definition this line holds: one that defines none of the names is not read again
-    if DEFINES.search(line) and not (names is not None and names.isdisjoint(defined_names(line))):
-        line = _Filling(names).fill(line, {}, 0)
+    if DEFINES.search(line) and not (names is not None and names.isdisjoint(defined_names(line))) \
+            or HANDS.search(line) or sourced:
+        functions = {name: function for text in sourced for name, function in _defined(text).items()}
+        line = _Filling(names).fill(line, functions, 0)
     return _with_programs_written_out(line) if HOLDS.search(line) else line

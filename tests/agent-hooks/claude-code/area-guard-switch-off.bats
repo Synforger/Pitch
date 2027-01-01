@@ -753,6 +753,41 @@ SCRIPT
 
 # --- what the guard judges from is the operator's to write --------------------------------------
 
+@test "area-guard: a write behind a \`cd\` that fails or stands in a pipe is judged where the shell stays too" {
+    local g="${GUARD_CONFIG_DIR}" line
+    for line in "cd ${H}/none; echo x > notes.txt" "cd ${H}/none || true; echo x > notes.txt" \
+        "cd ${H} | true; echo x > notes.txt" "Q=${H}; cd \"\$Q/none\"; echo x > notes.txt" \
+        "Q=${H}; cd \"\$Q\" | true; echo x > notes.txt" \
+        "D=\$(mktemp -d); D=${H}/none; cd \"\$D\"; echo x > notes.txt" \
+        "D=\$(mktemp -d); cd \"\$D/none\"; echo x > notes.txt" \
+        "mkdir -p ~/a; cd ~/none; echo x > notes.txt" "mkdir -p \"~/q\"; cd ~/q; echo x > notes.txt" \
+        "git worktree add ~/a HEAD && cd ~/none && echo x > notes.txt" \
+        "git worktree add ~/a HEAD && cd ~/none; echo x > notes.txt" \
+        "mkdir -p ${H}/a && cd ${H}/none; echo x > notes.txt" \
+        "mkdir -p ~/none-b; cd ~/none; echo x > notes.txt"; do
+        bash_in "${g}" "${line}"
+        denied || { echo "passed: ${line}"; return 1; }
+    done
+}
+
+@test "area-guard: a write behind a \`cd\` that surely moves goes on" {
+    local g="${GUARD_CONFIG_DIR}" line
+    for line in "cd ${H}; echo x > notes.txt" "cd ${H}/none && echo x > notes.txt" \
+        "mkdir -p ${H}/made; cd ${H}/made; echo x > notes.txt" \
+        "D=${H}/new; mkdir -p \"\$D\"; cd \"\$D\"; echo x > notes.txt" \
+        "Q=${H}/none; cd \"\$Q\" && echo x > notes.txt" \
+        "mkdir -p ~/made; cd ~/made; echo x > notes.txt" \
+        "W=~/tree; git worktree add -q --detach \"\$W\" HEAD && cd \"\$W\" && echo x > notes.txt" \
+        "git worktree add -q --detach ~/tree HEAD && cd ~/tree && echo x > notes.txt" \
+        "git clone -q a ~/cloned; cd ~/cloned; echo x > notes.txt" \
+        "git init -q ~/begun && cd ~/begun && echo x > notes.txt" \
+        "mkdir -p ${H}/kept 2>&1; cd ${H}/kept; echo x > notes.txt" \
+        "mkdir -p ${H}/kept/in; cd ${H}/kept; echo x > notes.txt"; do
+        bash_in "${g}" "${line}"
+        passed || { echo "refused: ${line} ${output}"; return 1; }
+    done
+}
+
 @test "area-guard: the agent writes neither the guard's settings nor a transcript with Write or Edit" {
     session_files
     local f g="${GUARD_CONFIG_DIR}"

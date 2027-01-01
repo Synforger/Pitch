@@ -224,6 +224,15 @@ def candidates_of(name: str, folder: Path) -> Iterator[Path]:
         yield stem / "__init__.py"
 
 
+def pythonpath_of(leading: Sequence[str], here: str) -> tuple[tuple[str, str], ...]:
+    """The environment a command's own leading words give it for PYTHONPATH, of the folders they name that are there: a
+    line made from what code runs carries it there, and neither the judged line nor a script of it spells it."""
+    return tuple(("PYTHONPATH", os.pathsep.join(there)) for name, _, value in (word.partition("=") for word in leading)
+                 if name == "PYTHONPATH" and value
+                 and (there := [entry for entry in value.split(os.pathsep)
+                                if os.path.isdir(os.path.join(here, os.path.expanduser(entry)))]))
+
+
 def _standard_names(folder: Path) -> Iterator[str]:
     """The names of the standard library's modules that `folder` holds a file or a folder under."""
     if not folder.is_dir():

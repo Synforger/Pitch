@@ -455,7 +455,7 @@ class _ReadCalls:
                 return not table_calls.mode_writes(call, self._member_mode_place(call.func.value))
             if method == "replace" and not self._replaces_by_arguments(call):
                 return False
-            if method == "write" and self._is_tree(call.func.value):
+            if method == "write" and self._may_be_tree(call.func.value):
                 return False
             if (call.args or call.keywords) and self._transfers_path(call.func):
                 return False
