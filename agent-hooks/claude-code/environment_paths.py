@@ -5,7 +5,8 @@ area-guard.py (said) names them as it names a path the command spells. path_valu
 from __future__ import annotations
 
 import ast
-from collections.abc import Mapping, Sequence
+import functools
+from collections.abc import Iterator, Mapping, Sequence
 
 import code_walks
 import path_values
@@ -38,25 +39,71 @@ class _Written(ast.NodeTransformer):
         return self._value(node.args[0], node) if node.args and self._values.dotted(node.func) in READS else node
 
 
-def composed(code: str, environment: Mapping[str, Sequence[str]]) -> list[str]:
-    """The paths `code` composes with a value of `environment` (each name and what it may hold); none where it
-    reads none of those names, or does not parse."""
+def _filled(code: str, environment: Mapping[str, Sequence[str]]) -> Iterator[tuple[ast.AST, set[str]]]:
+    """(the tree of `code` with each read of a name of `environment` written as its value, the values written), once
+    for each choice of what the names may hold; none where it reads none of them, or does not parse."""
     if "environ" not in code and "getenv" not in code:
-        return []
-    found: list[str] = []
+        return
     for at in range(max(map(len, environment.values()), default=0)):
         held = {name: values[min(at, len(values) - 1)] for name, values in environment.items() if values}
         try:
             tree = ast.parse(code)
             reads = _Written(path_values.PathValues(tree, code_walks._imports(tree)), held)
-            tree = ast.fix_missing_locations(reads.visit(tree))
-            if not reads.written:
-                continue
+            tree = reads.visit(tree)
+        except (SyntaxError, ValueError, RecursionError):
+            return
+        if reads.written:       # the places of the new nodes are filled in only where the tree is used
+            yield ast.fix_missing_locations(tree), reads.written
+
+
+@functools.lru_cache(maxsize=None)
+def _strings(code: str) -> frozenset[str]:
+    """The strings `code` writes out, none where it does not parse."""
+    try:
+        return frozenset(node.value for node in ast.walk(ast.parse(code))
+                         if isinstance(node, ast.Constant) and isinstance(node.value, str))
+    except (SyntaxError, ValueError, RecursionError):
+        return frozenset()
+
+
+def _named(code: str, environment: Mapping[str, Sequence[str]]) -> dict[str, Sequence[str]]:
+    """What of `environment` can change the reading of `code`: the names it may read of the environment and writes as
+    strings (`_Written` fills no other). A line holds many names its code never asks for; with them each code would
+    be parsed and written out again for every value they take."""
+    if "environ" not in code and "getenv" not in code:
+        return {}
+    strings = _strings(code)
+    return {name: values for name, values in environment.items() if name in strings}
+
+
+def composed(code: str, environment: Mapping[str, Sequence[str]]) -> list[str]:
+    """The paths `code` composes with a value of `environment` (each name and what it may hold); none where it
+    reads none of those names, or does not parse."""
+    found: list[str] = []
+    for tree, written in _filled(code, _named(code, environment)):
+        try:
             values = path_values.PathValues(tree, code_walks._imports(tree), widely=True)
             for node in ast.walk(tree):
                 if isinstance(node, (ast.BinOp, ast.JoinedStr, ast.Call)):
-                    found += [path for path in values.of(node) or ()
-                              if any(value in path for value in reads.written)]
+                    found += [path for path in values.of(node) or () if any(value in path for value in written)]
         except (SyntaxError, ValueError, RecursionError):
             return []
     return list(dict.fromkeys(found))
+
+
+def written_out(code: str, environment: Mapping[str, Sequence[str]]) -> list[str]:
+    """`code` with the values of `environment` written where it reads them, for the readers of what code writes;
+    none where it reads none of those names."""
+    if not (named := _named(code, environment)):
+        return []
+    return list(_written_out(code, tuple(sorted((name, tuple(values)) for name, values in named.items()))))
+
+
+@functools.lru_cache(maxsize=None)
+def _written_out(code: str, held: tuple[tuple[str, tuple[str, ...]], ...]) -> tuple[str, ...]:
+    """written_out, worked out once a call of the hook for each code and what it may read: a line that hands the same
+    code on is read many times over, and each time would parse and write it out again."""
+    try:
+        return tuple(dict.fromkeys(ast.unparse(tree) for tree, _ in _filled(code, dict(held))))
+    except (ValueError, RecursionError):
+        return ()

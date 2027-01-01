@@ -1,0 +1,9 @@
+# ar: the first word is its mode letters, with or without a dash, and the archive follows
+names = ["ar", "gar", "llvm-ar"]
+
+[[archive]]
+puts_read_names = true
+write_modes = ["r", "q", "d", "m", "s"]
+unpack_modes = ["x"]
+read_modes = ["t", "p"]
+archive_operand = "first"

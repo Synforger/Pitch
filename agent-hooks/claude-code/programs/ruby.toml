@@ -5,6 +5,7 @@ stdin_code = "ruby"
 [[code]]
 option = ["-e"]
 interpreter = true
+line_options = ["-n", "-p"]
 shell_calls = "\\b(?:system|exec|spawn)\\b|`|%x|IO\\.popen|Open3"
 
 [[code]]

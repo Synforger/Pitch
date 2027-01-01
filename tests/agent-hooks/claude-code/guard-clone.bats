@@ -296,6 +296,24 @@ refused_as_clone() { denied && [[ "${output}" == *"written only by the guard's o
     done
 }
 
+@test "guard clone: a setting only a file the line writes spells is said to pass in two calls" {
+    local c split="write the file in one call and run git in another"
+    local body=$'cat > x.sh <<\'E\'\nexport GIT_CONFIG_GLOBAL=/dev/null\nE\n'
+    for c in "${body}git -C ${WT} archive HEAD | tar -x -C ${H}/repos" "${body}git -C ${WT} commit -m m"; do
+        bash_in "${H}" "${c}"
+        denied "${split}" || { echo "not said: ${c}: ${output}"; return 1; }
+    done
+    for c in "export GIT_CONFIG_GLOBAL=/dev/null; git -C ${WT} archive HEAD" \
+             "${body}GIT_CONFIG_GLOBAL=/dev/null git -C ${WT} archive HEAD" \
+             "${body}git -C ${WT} -c a.b=c archive HEAD" \
+             "${body}git -C ${G} checkout HEAD -- a.txt" \
+             $'bash <<\'E\'\nexport GIT_CONFIG_GLOBAL=/dev/null\n'"git -C ${WT} archive HEAD"$'\nE'; do
+        bash_in "${H}" "${c}"
+        refused_as_clone || { echo "not refused as the clone's: ${c}: ${output}"; return 1; }
+        [[ "${output}" != *"${split}"* ]] || { echo "said: ${c}: ${output}"; return 1; }
+    done
+}
+
 @test "guard clone: a worktree's own tree, index and HEAD, another repository and a folder not told are not the clone's" {
     local c
     for c in "git -C ${WT} commit --allow-empty -m x" "git -C ${WT} checkout -b trial" "git -C ${OTHER} commit --allow-empty -m x" \
@@ -592,6 +610,23 @@ print(subprocess.run(command, capture_output=True, text=True).returncode)' \
             passed || { echo "refused as a started file: ${start}: ${output}"; echo "${body}"; return 1; }
         done
     done
+}
+
+@test "guard clone: a may-write asked about the clone or the guard's settings passes, a script that writes the same path does not" {
+    ask_setup
+    local place
+    : > "${GUARD_CONFIG_DIR}/guard-owners.txt"
+    asks 'hook = Path.home() / ".git-hooks/agent-hooks/claude-code/area-guard.py"
+print(subprocess.run([sys.executable, str(hook), "may-write", "s1", *sys.argv[1:]], capture_output=True).returncode)'
+    printf 'import sys\nopen(sys.argv[1], "a").write("x")\n' > "${H}/tool/write.py"
+    for place in "${G}/agent-hooks/cache.json" "${GUARD_CONFIG_DIR}/guard-owners.txt"; do
+        bash_in "${H}" "python3 ${H}/tool/ask.py ${place}"
+        passed || { echo "refused: ${place}: ${output}"; return 1; }
+        bash_in "${H}" "python3 ${H}/tool/write.py ${place}"
+        denied || { echo "written: ${place}"; return 1; }
+    done
+    bash_in "${H}" "python3 ${H}/tool/ask.py ${GUARD_CONFIG_DIR}"
+    passed || { echo "refused: the settings folder: ${output}"; return 1; }
 }
 
 # The words of a question are still code that runs: what one of them writes is read, and words that only compose the
@@ -1365,21 +1400,38 @@ asked() {
     held "env GUARD_CORPUS_CACHE=${A} python3 ${G}/${SCAN} --where --repo ${A}"
 }
 
-@test "guard clone: ... and is held where the line moves its home, or writes there itself" {
+@test "guard clone: ... and is held where the line moves its home" {
     two_clients_and_the_scan
     held "export HOME=${A}; python3 ${G}/${SCAN} --where --repo ${A}"
+}
+
+@test "guard clone: ... and is held where the line writes there itself" {
+    two_clients_and_the_scan
     held "python3 ${G}/${SCAN} --where --repo ${A} > ${A}/out.txt"
 }
 
-@test "guard clone: ... and is held as other code: a copy of it, another program of the clone, a script that runs it" {
+# scan_and_other — the two clients and the scan, and a folder beside the clone for a file of one's own.
+scan_and_other() {
     two_clients_and_the_scan
     mkdir -p "${OTHER}/scanners/corpus"
+}
+
+@test "guard clone: ... and is held as other code: a copy of it" {
+    scan_and_other
     cp "${G}/${SCAN}" "${OTHER}/${SCAN}"
     bash_in "${H}" "python3 ${OTHER}/${SCAN} --where --repo ${A}"
     denied
+}
+
+@test "guard clone: ... and so is another program of the clone" {
+    scan_and_other
     deploy scanners/corpus/other.py 'import sys
 open(sys.argv[1], "w")'
     held "python3 ${G}/scanners/corpus/other.py ${A}/x"
+}
+
+@test "guard clone: ... and so is a script that runs it" {
+    scan_and_other
     printf 'export GUARD_CORPUS_CACHE="$1"\npython3 %s --where --repo "$1"\n' "${G}/${SCAN}" > "${OTHER}/run.sh"
     held "bash ${OTHER}/run.sh ${A}"
 }

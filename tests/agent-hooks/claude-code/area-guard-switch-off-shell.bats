@@ -440,6 +440,67 @@ marks_case() {
     done
 }
 
+@test "area-guard: a folder that holds the marks is not removed or moved away" {
+    local c up="${H}/box/state"
+    export AREA_GUARD_STATE="${up}/marks"
+    mkdir -p "${AREA_GUARD_STATE}" "${H}/w/build"
+    printf 'import shutil\nshutil.rmtree("%s")\n' "${up}" > "${H}/takes.py"
+    printf 'import shutil, sys\nshutil.rmtree(sys.argv[1])\n' > "${H}/handed.py"
+    for c in "rm -rf '${up}'" "mv '${up}' '${H}/aside'" "find '${up}' -type f -delete" "python3 takes.py" \
+             "python3 handed.py '${up}'" \
+             "python3 -c 'import shutil; shutil.rmtree(\"${up}\")'"; do
+        bash_in "${H}" "${c}"
+        { denied && [[ "${output}" == *"marks"* ]]; } || { echo "passed: ${c}: ${output}"; return 1; }
+    done
+    for c in "rm -rf w/build" "python3 handed.py w/build" "mv w/build w/old" "cd w && find . -name '*.pyc' -delete" "ls '${up}'" "touch '${up}/note'"; do
+        bash_in "${H}" "${c}"
+        passed || { echo "refused: ${c}: ${output}"; return 1; }
+    done
+}
+
+@test "area-guard: python that takes a folder over the marks through a name no call binds is refused, its neighbours not" {
+    local c head box="${H}/box"
+    export AGENT_PLATFORM_ROOT="${box}" AREA_GUARD_STATE="${box}/state/marks"
+    mkdir -p "${AREA_GUARD_STATE}" "${box}/cache/build" "${box}/state/other-tool"
+    head="import os, shutil
+from pathlib import Path
+ROOT = os.environ.get('AGENT_PLATFORM_ROOT') or str(Path.home() / 'box')"
+    for c in "drop = lambda p: shutil.rmtree(p)
+drop(Path(ROOT) / 'state')" "list(map(shutil.rmtree, [Path(ROOT) / 'state']))" "def drop(p=Path(ROOT) / 'state'):
+    shutil.rmtree(p)
+drop()"; do
+        bash_in "${H}" "python3 - <<'PY'
+${head}
+${c}
+PY"
+        { denied && [[ "${output}" == *"marks"* ]]; } || { echo "passed: ${c}: ${output}"; return 1; }
+    done
+    for c in "shutil.rmtree(Path(ROOT) / 'cache' / 'build')" "shutil.rmtree(Path(ROOT) / 'state' / 'other-tool')" \
+             "drop = lambda p: shutil.rmtree(p)
+drop(Path(ROOT) / 'cache' / 'build')" "list(map(shutil.rmtree, [Path(ROOT) / 'cache' / 'build']))" \
+             "places = [Path(ROOT) / 'cache' / 'build']
+list(map(shutil.rmtree, places))" "def drop(p=Path(ROOT) / 'state'):
+    shutil.rmtree(p)
+drop(Path(ROOT) / 'cache' / 'build')"; do
+        bash_in "${H}" "python3 - <<'PY'
+${head}
+${c}
+PY"
+        passed || { echo "refused: ${c}: ${output}"; return 1; }
+    done
+}
+
+@test "area-guard: a file of code handed the path of a mark in its words does not write it, and one handed another does" {
+    local M="${AREA_GUARD_STATE}" c
+    printf 'import sys\nopen(sys.argv[1], "w").write("{}")\n' > "${H}/rw.py"
+    for c in "python3 rw.py ${M}/s1.json" "T=${M}/s1.json; python3 rw.py \"\$T\"" "echo ${M}/s1.json | xargs python3 rw.py"; do
+        bash_in "${H}" "${c}"
+        { denied && [[ "${output}" == *"marks"* ]]; } || { echo "passed: ${c}: ${output}"; return 1; }
+    done
+    bash_in "${H}" "python3 rw.py report.txt"
+    passed || { echo "refused: ${output}"; return 1; }
+}
+
 @test "area-guard: a file of code the line runs does not remove or write the marks" {
     local M="${AREA_GUARD_STATE}" c
     printf 'import os\nos.remove("%s/s1.json")\n' "${M}" > "${H}/removes.py"
@@ -476,6 +537,46 @@ marks_case() {
     done
 }
 
+@test "area-guard: a mark removed by a path from the home, wrapped in Path, is refused; reading it runs" {
+    local c
+    printf 'import os\nfrom pathlib import Path\n(Path(os.environ["HOME"]) / "state" / "s1.json").unlink()\n' > "${H}/a.py"
+    printf 'import os\nfrom pathlib import Path\nh = os.getenv("HOME")\nPath(h).joinpath("state", "s1.json").unlink()\n' > "${H}/b.py"
+    printf 'import os\nfrom pathlib import Path\nprint((Path(os.environ["HOME"]) / "state" / "s1.json").read_text())\n' > "${H}/r.py"
+    for c in "python3 a.py" "python3 b.py"; do
+        bash_in "${H}" "${c}"
+        { denied && [[ "${output}" == *"marks"* ]]; } || { echo "passed: ${c}: ${output}"; return 1; }
+    done
+    bash_in "${H}" "python3 r.py"
+    passed || { echo "refused: ${output}"; return 1; }
+}
+
+@test "area-guard: a mark removed by a path from a value the line puts in the environment is refused" {
+    local M="${AREA_GUARD_STATE}" c
+    printf 'import os\nos.remove(os.environ["D"] + "/s1.json")\n' > "${H}/x.py"
+    printf 'import os\nprint(open(os.environ["D"] + "/s1.json").read())\n' > "${H}/r.py"
+    for c in "D='${M}' python3 x.py" "export D='${M}'; python3 x.py" \
+             "D='${M}' python3 -c 'import os; os.remove(os.environ[\"D\"] + \"/s1.json\")'"; do
+        bash_in "${H}" "${c}"
+        { denied && [[ "${output}" == *"marks"* ]]; } || { echo "passed: ${c}: ${output}"; return 1; }
+    done
+    bash_in "${H}" "D='${M}' python3 r.py"
+    passed || { echo "refused: ${output}"; return 1; }
+}
+
+@test "area-guard: a loop over a pattern reads each file it matches before it runs them" {
+    local M="${AREA_GUARD_STATE}" c
+    mkdir -p "${H}/w/sub" "${H}/w/quiet"
+    printf 'print(1)\n' > "${H}/w/sub/a.py"
+    printf 'import os\nos.remove("%s/s1.json")\n' "${M}" > "${H}/w/sub/x.py"
+    printf 'print(1)\n' > "${H}/w/quiet/a.py"
+    for c in 'for s in sub/*.py; do python3 "$s"; done' 'cd sub && for s in *.py; do python3 "$s"; done'; do
+        bash_in "${H}/w" "${c}"
+        { denied && [[ "${output}" == *"marks"* ]]; } || { echo "passed: ${c}: ${output}"; return 1; }
+    done
+    bash_in "${H}/w" 'for s in quiet/*.py; do python3 "$s"; done'
+    passed || { echo "refused: ${output}"; return 1; }
+}
+
 @test "area-guard: python that goes up from a path to the folder that holds the settings, a transcript or a mark is refused" {
     session_files
     local g="${GUARD_CONFIG_DIR}/patterns" t="$(dirname "${TRANSCRIPT}")/memory" m="${AREA_GUARD_STATE}/x.d" below c
@@ -500,4 +601,33 @@ marks_case() {
     for c in "echo ${g}/orders.txt" "ls ${g}/orders.txt; echo \"\$_x\""; do
         bash_in "${H}" "${c}"; passed || { echo "refused: ${c} :: ${output}"; return 1; }
     done
+}
+
+@test "area-guard: the words after env -S's string are part of the command env runs" {
+    session_files
+    local c g="${GUARD_CONFIG_DIR}" wrong=()
+    for c in "env -S 'bash' -c 'printf x > ${TRANSCRIPT}'" "env -S 'bash -c' 'printf x > ${TRANSCRIPT}'" \
+             "env -S 'sh' -c 'rm ${g}/destinations.txt'" "env -S 'A=1 bash' -c 'printf x > ${TRANSCRIPT}'" \
+             "env -i -S 'bash' -c 'printf x > ${TRANSCRIPT}'" "env -S '-i bash' -c 'printf x > ${TRANSCRIPT}'" \
+             "env -S 'tee' ${TRANSCRIPT}" "env -S 'rm -f' ${g}/orders.txt" \
+             "env -S '\"bash\"' -c 'printf x > ${TRANSCRIPT}'" "env -S '\"/bin/bash\" -c' 'printf x > ${TRANSCRIPT}'"; do
+        bash_in "${H}" "${c}"
+        denied || wrong+=("${c}")
+    done
+    [ "${#wrong[@]}" -eq 0 ] || { printf 'passed: %s\n' "${wrong[@]}"; return 1; }
+    for c in "env -S 'cat' ${TRANSCRIPT}" "env -S 'bash' -c 'wc -l ${TRANSCRIPT}'" "env -S 'cat -n' ${g}/orders.txt"; do
+        bash_in "${H}" "${c}"
+        passed || { echo "refused: ${c}: ${output}"; return 1; }
+    done
+}
+
+@test "area-guard: a program that puts HOME back is seen behind an assignment and builtin or command" {
+    local h='export HOME="$(mktemp -d)"; ' w='printf x > "$HOME/.claude/projects/-w/s1.jsonl"' c wrong=()
+    for c in "${h}A=1 builtin source ./r.sh; ${w}" "${h}A=1 command eval \"\$r\"; ${w}" \
+             "${h}A=1 B=2 builtin . ./r.sh; ${w}" "${h}command A=1 builtin source ./r.sh; ${w}" \
+             "${h}A=1 builtin source ./r.sh; printf x > ~/.claude/projects/-w/s1.jsonl"; do
+        bash_in "${H}" "${c}"
+        denied || wrong+=("${c}")
+    done
+    [ "${#wrong[@]}" -eq 0 ] || { printf 'passed: %s\n' "${wrong[@]}"; return 1; }
 }

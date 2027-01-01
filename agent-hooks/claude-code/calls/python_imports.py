@@ -25,6 +25,7 @@ from calls import texts
 from calls.languages import language_of
 from calls.reading_budget import MAX_KEPT_FILES, ReadingBudget, Verdict
 from calls.shell_assignments import steps
+from destination_words import HERE_SPELLED
 from shell_commands import program_of
 from syntax_trees import parsed, walked_of
 from later import later_pattern
@@ -42,8 +43,6 @@ VALUED_OPTION = re.compile(r"-([bBdEhiIOPqRsStuvVx]*)([cmWX])(.*)", re.S)
 #: An import as a line of code spells it, for code this Python cannot parse.
 IMPORT_LINE = later_pattern(r"(?:^|;)[ \t]*(?:from[ \t]+(\.*[\w.]*)[ \t]+import\b|import[ \t]+([\w.]+(?:[ \t]*,[ \t]*[\w.]+)*))",
                          re.M)
-#: The folder a call stands in as the shell spells it; with `-P` (the group), as it is with its links followed.
-HERE_SPELLED = re.compile(r"\$\{PWD\}|\$PWD\b|\$\(\s*pwd(\s+-P)?\s*\)|`\s*pwd(\s+-P)?\s*`")
 #: A folder a `cd` names that the line's text does not tell: an expansion or a pattern stands in it.
 UNTOLD_FOLDER = re.compile(r"[$`*?\[]")
 #: The calls that import the module a literal names.
@@ -115,11 +114,18 @@ def invocation(words: Sequence[str]) -> Invocation | None:
 def startup_variables(command: str) -> dict[str, list[str]]:
     """The values the command line sets each variable of Python's startup to, in any of its commands
     (shell_assignments: a word the shell takes as an assignment, and no other)."""
+    return {name: list(values) for name, values in _startup_variables(command)}
+
+
+@functools.lru_cache(maxsize=None)
+def _startup_variables(command: str) -> tuple[tuple[str, tuple[str, ...]], ...]:
+    """startup_variables, worked out once a call of the hook for each line: it is asked for every code read that
+    imports, and the line is cut into its commands each time."""
     given: dict[str, list[str]] = {}
     for step in steps(command):
         if step.kind == "set" and (found := STARTUP_ASSIGNMENT.fullmatch(step.word)):
             given.setdefault(found[1], []).append(found[2])
-    return given
+    return tuple((name, tuple(values)) for name, values in given.items())
 
 
 def filled_where_called(word: str, command: str) -> bool:

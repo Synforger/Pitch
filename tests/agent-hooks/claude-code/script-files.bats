@@ -74,7 +74,7 @@ ${TICKET_FIX}"
                    "echo start; (cd ${H}/repos && python3 tool/fix.py)"; do
         bash_call "${command}"
         denied || { echo "not refused: ${command}"; return 1; }
-        says 'a ticket is written with `tabs ticket`'
+        says 'the client alone writes a ticket'
     done
 }
 
@@ -304,7 +304,7 @@ shutil.copy("/etc/hosts", "a.jsonl")'; do
         script rel.py "${body}"
         bash_in "${PLACE}" "python3 ${TOOL}/rel.py"
         denied || { echo "not refused: ${body}"; return 1; }
-        says 'a ticket is written with `tabs ticket`'
+        says 'the client alone writes a ticket'
     done
 }
 
@@ -1118,7 +1118,7 @@ wrapper() {
                    "cd ${H} && bash repos/tool/scripts/here.sh" "bash scripts/argument.sh ${TOOL}/scripts" \
                    "bash scripts/word.sh scripts"; do
         bash_call "${command}"
-        denied "a ticket is written with" || { echo "not denied: ${command} -> ${output}"; return 1; }
+        denied "the client alone writes a ticket" || { echo "not denied: ${command} -> ${output}"; return 1; }
     done
 }
 
@@ -1151,7 +1151,7 @@ ${TICKET_FIX}"
                    'D=scripts; bash < "$D/run.sh"' 'D=scripts; cat "$D/run.sh" | bash' 'F=scripts/fix.py; python3 $F' \
                    'cd . && D=scripts && python3 "$D/fix.py"'; do
         bash_call "${command}"
-        denied "a ticket is written with" || { echo "not denied: ${command} -> ${output}"; return 1; }
+        denied "the client alone writes a ticket" || { echo "not denied: ${command} -> ${output}"; return 1; }
     done
 }
 
@@ -1229,7 +1229,7 @@ curl -d @\"${own}/memo.md\" ${url}"
     script scripts/rm.sh "cd ${PLACE}
 rm \"\$(dirname \"\$0\")/t-1.jsonl\""
     bash_call "cd scripts && bash rm.sh"
-    denied "a ticket is written with" || { echo "not denied: ${output}"; return 1; }
+    denied "the client alone writes a ticket" || { echo "not denied: ${output}"; return 1; }
 }
 
 @test "script files: a script that reads its own path where it may have moved is judged where a relative one leads" {
@@ -1250,7 +1250,7 @@ rm -f \"\$1/t.jsonl\""
     script scripts/handed.sh "bash scripts/child.sh \"${own}\" ${PLACE}"
     for name in subst quoted process kept env fed handed; do
         bash_call "bash scripts/${name}.sh"
-        denied "a ticket is written with" || wrong+=("${name} -> ${output}")
+        denied "the client alone writes a ticket" || wrong+=("${name} -> ${output}")
     done
     [ "${#wrong[@]}" -eq 0 ] || { printf 'not denied: %s\n' "${wrong[@]}"; return 1; }
     # the folder kept as `cd` found it is the one the script was started in, wherever it moves afterwards
