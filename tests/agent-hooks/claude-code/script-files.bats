@@ -666,6 +666,57 @@ for path in (Path.home() / \".claude/projects\").glob(\"*/*.jsonl\"):
     done
 }
 
+# A value made of what a file holds can still be given the path before it is handed on, by whatever reaches it: its
+# own name, another name that holds the same, or a function it is handed to.
+@test "script files: what a record holds is no longer only that once something may have put the path into it" {
+    local body rows='rows = json.loads(path.read_text())' row='row = json.loads(path.read_text())'
+    for body in "${rows}; rows.append(path); take(rows)" "${rows}; rows[0] = path; take(rows)" \
+                "${rows}; rows[path] = 1; take(rows)" "${rows}; rows[:] = [path]; take(rows)" \
+                "${rows}; rows |= {'where': path}; take(rows)" "${rows}; rows.insert(0, str(path)); take(rows)" \
+                "${row}; row.where = path; take(row)" "${row}; row.update(where=path); take(row)" \
+                "${row}; vars(row)['where'] = path; take(row)" "${row}; setattr(row, 'where', path); take(row)" \
+                "${row}; row.__dict__['where'] = path; take(row)" "${row}; type(row).where = path; take(row)" \
+                "${row}; dict.__setitem__(row, 'where', path); take(row)" \
+                "${rows}; other = rows; other.append(path); take(rows)" \
+                "${rows}; other = rows or []; other.append(path); take(rows)" \
+                "${rows}; other, spare = rows, 1; other.append(path); take(rows)" \
+                "${rows}; box = [rows]; box[0].append(path); take(rows)" \
+                "${rows}; first = rows[0]; first.append(path); take(rows)" \
+                "${rows}; list.append(rows, path); take(rows)" "${rows}; add = rows.append; add(path); take(rows)" \
+                "${rows}; rows['a'].append(path); take(rows)" "${rows}; rows.__iadd__([path]); take(rows)" \
+                "import operator; ${rows}; operator.iadd(rows, [path]); take(rows)" \
+                "import heapq; ${rows}; heapq.heappush(rows, path); take(rows)" \
+                "import functools; ${rows}; put = functools.partial(list.append, rows); put(path); take(rows)" \
+                "${rows}; globals()['rows'].append(path); take(rows)" \
+                "${rows}; take.kept = rows; take.kept.append(path); take(rows)" \
+                "${rows}; held = take.Holder(); held.kept = rows; held.kept.append(path); take(rows)" \
+                "${rows}; sorted(rows, key=lambda r: r.update(where=path)); take(rows)" \
+                "${rows}; [r.update(where=path) for r in rows]; take(rows)" \
+                "${rows}; rows.insert(0, Path.home()); take(rows)" \
+                $"${rows}"$'\n    for r in rows:\n        r["where"] = path\n    take(rows)' \
+                $"${rows}"$'\n    for other in (rows,):\n        other.append(path)\n    take(rows)' \
+                $"${rows}"$'\n    for turn in range(2):\n        take(rows)\n        rows.append(path)' \
+                $"${rows}"$'\n    def put(held):\n        held.append(path)\n    put(rows)\n    take(rows)' \
+                $"${rows}"$'\n    def held():\n        return rows\n    held().append(path)\n    take(rows)' \
+                $"${rows}"$'\n    match rows:\n        case other:\n            other.append(path)\n    take(rows)'; do
+        reading_records "${body}"
+        denied || { echo "not refused: ${body}"; return 1; }
+        says "the folder holding a session's transcripts" || { echo "reason: ${body}"; return 1; }
+    done
+}
+
+@test "script files: rows parsed from a record and only read stay what the record holds" {
+    local body rows='rows = json.loads(path.read_text())'
+    for body in "${rows}; take(rows)" "${rows}; print(len(rows)); take(rows[0])" \
+                "${rows}; first = rows[0]; take(first['uuid'])" \
+                $"${rows}"$'\n    if rows[0]["type"] == "user":\n        take(rows)' \
+                $"${rows}"$'\n    for row in rows:\n        take(row)' \
+                $'facts = take.Facts()\n    kept = []\n    for raw in take.split_rows(path.read_text()):\n        row = json.loads(raw)\n        kept.append(row)\n        take.fold(facts, row)'; do
+        reading_records "${body}"
+        passed || { echo "refused: ${body}: ${output}"; return 1; }
+    done
+}
+
 @test "script files: a folder of transcripts handed to a script that takes it away or fills it is refused" {
     keep_files
     local records="${H}/.claude/projects"

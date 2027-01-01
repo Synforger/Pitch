@@ -63,6 +63,7 @@ from collections.abc import Callable, Iterator
 
 import text_reads
 from code_writes import handed_values, table_calls
+from code_writes.file_text import READ_IN_METHODS, RUNS_ITS_TEXT, FileText
 from programs import registry
 from syntax_trees import own_tree, parsed, walked, walked_of
 
@@ -163,11 +164,6 @@ MODULE_VALUES = frozenset({
 #: and (by method name) what a file or a stream holds.
 READ_IN_VALUES = frozenset({"os.environ", "sys.stdin", "sys.argv"})
 READ_IN_CALLS = frozenset({"os.getenv", "input"})
-READ_IN_METHODS = frozenset({"read", "read_text", "read_bytes", "readline", "readlines", "get_text"})
-#: The methods that cut a text a file holds into pieces of it.
-TEXT_CUTS = frozenset({"split", "strip", "splitlines"})
-#: The calls that run the text they are handed as code: what such a text names is not told by where it was read.
-RUNS_ITS_TEXT = frozenset({"eval", "exec"})
 #: Calls that write through a file descriptor, where no file is named at the write, and calls that
 #: bring in or run code by a name the code builds: what they do is not in the code that was read.
 BEYOND_THE_CODE_CALLS = frozenset({"os.open", "os.write", "__import__", "importlib.import_module",
@@ -1522,63 +1518,15 @@ class _Reader:
         return [*args, *table_calls.unpacked_into(name, call, self._spelled_folder)]
 
     def _but_file_text(self, args: list[ast.expr]) -> list[ast.expr]:
-        """`args` of a call this module does not know, without those that are what a file holds (_is_file_text): such a
-        call is handed no path by them, so the file they were read from is not one it writes."""
-        return [arg for arg in args if not self._is_file_text(arg)]
+        """`args` of a call this module does not know, without those that are what a file holds (FileText): such a call
+        is handed no path by them, so the file they were read from is not one it writes."""
+        return [arg for arg in args if not self._file_text.holds(arg)]
 
-    def _is_file_text(self, node: ast.AST) -> bool:
-        """Whether the value of `node` is made of what files hold and nothing else: a call of a method of READ_IN_METHODS
-        whose name the code gives nothing of its own, a cut or a subscript of such a text, a call of nothing the code
-        defines whose every argument (and, for a method, the value it is called on) is one, or a name whose every
-        binding is an assignment, a loop or a `with` that gives it one. A path, a written-out value or anything else
-        that takes part makes it none. Read with a stack of this function's own, as _reads_in is."""
-        pending: list[ast.AST] = [node]
-        met: set[str] = set()
-        while pending:
-            part = pending.pop()
-            if isinstance(part, ast.Subscript):
-                pending.append(part.value)
-            elif isinstance(part, ast.Call):
-                inputs = self._file_text_inputs(part)
-                if inputs is None:
-                    return False
-                pending.extend(inputs)
-            elif not isinstance(part, ast.Name):
-                return False
-            elif part.id not in met:
-                met.add(part.id)
-                values, assigned = self._values.get(part.id, []), self._assigned.get(part.id, [])
-                if not values or not len(values) == len(assigned) >= self._counts.get(part.id, 0):
-                    return False
-                pending.extend(values)
-        return True
-
-    def _file_text_inputs(self, call: ast.Call) -> list[ast.AST] | None:
-        """What must be the text of files for the value of `call` to be one (_is_file_text): nothing for a read, the
-        text for a cut of it, every argument for another call. A read and a cut are handed written-out values alone
-        (`ConfigParser.read(path)` answers with the path, a separator may be one). None where the value cannot be one: a
-        method or a function the code defines answers with what its body says, and a call handed nothing answers from
-        elsewhere."""
-        method = call.func.attr if isinstance(call.func, ast.Attribute) else None
-        if method is not None and (method in self._functions or method in self._values or self._puts_attribute(method)):
-            return None
-        inputs = [*call.args, *(k.value for k in call.keywords)]
-        written = all(isinstance(arg, ast.Constant) for arg in inputs)
-        if method in READ_IN_METHODS:
-            return [] if written and not any("/" in str(arg.value) for arg in inputs) else None
-        if method in TEXT_CUTS:
-            return [call.func.value] if written else None
-        name = self._dotted(call.func)
-        if name in self._functions or name in self._classes or name in RUNS_ITS_TEXT or name is None and method is None:
-            return None
-        if name is None:
-            inputs.append(call.func.value)
-        return inputs or None
-
-    def _puts_attribute(self, attribute: str) -> bool:
-        """Whether the code may give a value an `attribute` of its own: it stores one of that name, or calls `setattr`."""
-        return any(isinstance(node, ast.Attribute) and node.attr == attribute and isinstance(node.ctx, ast.Store)
-                   for node in self._nodes) or any(self._dotted(call.func) == "setattr" for call in self._calls)
+    @functools.cached_property
+    def _file_text(self) -> FileText:
+        return FileText(nodes=self._nodes, parents=self._parents, reads=self._reads, values=self._values,
+                        assigned=self._assigned, counts=self._counts, functions=self._functions, classes=self._classes,
+                        modules=self._modules, dotted=self._dotted)
 
     def _runs_a_python_file(self, command: ast.expr) -> bool:
         """Whether `command`, the list a call runs, starts Python on a file, which it reads and does not write: the
