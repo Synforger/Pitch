@@ -9,6 +9,7 @@ when_option_prefix = ["-i", "--in-place"]
 [[code]]
 option = ["-E", "-e"]
 interpreter = true
+line_options = ["-n", "-p"]
 shell_calls = "\\b(?:system|exec|qx)\\b|`|\\bopen\\b[^;]*\\|"
 
 [[code]]
