@@ -297,7 +297,8 @@ def _shell_code(words: list[Word], fed: list[str] | None, place: _Place, values:
     """The shell code one command starts, past what stands before its program (`timeout`, `env`, `nice`): the command
     line `eval` and its like hand on, what a shell is handed with `-c` or fed, and the script a shell, `source` or its
     own path runs, with the words it is handed written out (_with_words), as the disk holds it and as the line has
-    written it. Of Python code handed, fed or run the same ways, the command lines it runs."""
+    written it. Of Python code handed, fed or run the same ways, the command lines it runs and those that put files
+    where it puts them (code_writes.python.put_lines)."""
     # here, not above: these ask calls.line, which asks this module
     import code_writes
     from calls import arguments, program_runs
@@ -309,7 +310,8 @@ def _shell_code(words: list[Word], fed: list[str] | None, place: _Place, values:
         language = language_of(name)
         if language in ("shell", "python") and (handed := code_options.code_words(name, command[1:])[:1]):
             if language == "python":
-                codes += code_writes.python.commands_run(handed[0].text)
+                after = command[handed[0].at + 2:]          # `sys.argv[1]` on
+                codes += code_writes.python.put_lines(handed[0].text, [str(word) for word in after])
                 continue
             after = command[handed[0].at + 2:]          # the word `$0` takes, then `$1` on
             codes += _with_words(handed[0].text, None, after[1:], place, values, loops) if after[1:] else [handed[0].text]
@@ -322,7 +324,7 @@ def _shell_code(words: list[Word], fed: list[str] | None, place: _Place, values:
         kind, script, handed = found
         if script == program_runs.STDIN:
             codes += (fed or []) if kind == "shell" \
-                else [line for code in fed or [] for line in code_writes.python.commands_run(code)]
+                else [line for code in fed or [] for line in code_writes.python.put_lines(code, [*map(str, handed)])]
             continue
         if (path := _real(script, place.here, values)) is None:
             continue
@@ -334,7 +336,7 @@ def _shell_code(words: list[Word], fed: list[str] | None, place: _Place, values:
                 codes += _with_words(each, Path(path), handed, place, values, loops)
                 continue
             words_handed = tuple(str(word) if (filled := _filled(word, values)) is None else filled for word in handed)
-            codes += arguments.python_runs(Source("python3", each, words_handed, Path(path), False))
+            codes += code_writes.python.put_lines(each, list(words_handed))
     return codes
 
 

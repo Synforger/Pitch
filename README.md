@@ -2533,7 +2533,9 @@ step earlier, before each tool call, from the same `areas.txt`:
   one of them, and the folder a script takes from its own path. So is one written or put there by a command
   Python code runs (`subprocess.run(["cp", a, b])`, then the run of `b`), in code handed with `-c`, fed, or
   in a script the command runs; such a run of a module (`python -m`) is held to what the command writes as a
-  typed one is. A file written under one spelling is the file
+  typed one is. So is one the Python code puts there itself (`shutil.copy`, `copytree`, `move`, `os.rename`,
+  `symlink`, a file read and written to another), also from a word of the call (`sys.argv`) or from the folder
+  `cwd=` names; a file it runs by `exec` or `runpy.run_path` is read as a script Python runs. A file written under one spelling is the file
   run under another, in whatever case or Unicode form (`Fix.py` and `fix.py`). The file is read as the disk holds it and,
   as a second reading, with what the command writes there added, since a write
   may fail and the old file then runs; nothing a command adds takes away what

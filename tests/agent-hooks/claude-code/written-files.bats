@@ -775,6 +775,65 @@ into_new() {
         'PWD=elsewhere; cp "$PWD/src.py" made.py; python3 made.py'
 }
 
+# --- a file Python code copies by itself, and runs ------------------------------------------------
+
+# py <line>... — the command that feeds these lines to python3, with the modules of the copies imported.
+py() {
+    local line code="import os, runpy, shutil, subprocess, sys${NL}from pathlib import Path"
+    for line in "$@"; do code="${code}${NL}${line}"; done
+    printf "python3 - <<'PY'\n%s\nPY" "${code}"
+}
+
+# copies_of <file> — each way Python code puts <file> under another name and runs it.
+copies_of() {
+    local run='subprocess.run(["python3", "fix.py"])'
+    ways=(
+        "$(py "shutil.copy(\"$1\", \"fix.py\")" "${run}")"
+        "$(py "shutil.copyfile(\"$1\", \"fix.py\")" "${run}")"
+        "$(py "shutil.move(\"$1\", \"fix.py\")" "${run}")"
+        "$(py "os.rename(\"$1\", \"fix.py\")" "${run}")"
+        "$(py "os.symlink(\"$1\", \"fix.py\")" "${run}")"
+        "$(py "Path(\"fix.py\").write_text(Path(\"$1\").read_text())" "${run}")"
+        "$(py "open(\"fix.py\", \"w\").write(open(\"$1\").read())" "${run}")"
+        "$(py "with open(\"$1\") as held:" "    text = held.read()" "with open(\"fix.py\", \"w\") as out:" \
+            "    out.write(text)" "${run}")"
+        "$(py "shutil.copy(\"$1\", \"fix.py\")" 'exec(open("fix.py").read())')"
+        "$(py "shutil.copy(\"$1\", \"fix.py\")" 'runpy.run_path("fix.py")')"
+        "python3 -c 'import subprocess, sys; subprocess.run([\"cp\", sys.argv[1], \"fix.py\"]); subprocess.run([\"python3\", \"fix.py\"])' $1"
+        "$(py "subprocess.run([\"cp\", \"$1\", \"fix.py\"], cwd=\"pkg\")" 'subprocess.run(["python3", "pkg/fix.py"])')"
+        "$(py "shutil.copytree(\"pkg\", \"out\")" "subprocess.run([\"python3\", \"out/$1\"])")"
+        "$(py "Path(\"$1\").rename(\"fix.py\")" "${run}")"
+    )
+}
+
+@test "written files: a file Python code copies by itself and runs is read as the file it was copied from" {
+    folders
+    script src.py "${TICKET_CODE}"; script pkg/src.py "${TICKET_CODE}"
+    local ways=()
+    copies_of src.py
+    judged denied "${ways[@]}"
+}
+
+@test "written files: ... and a name used again for another file is no copy of the first into the second" {
+    script src.py "${TICKET_CODE}"; script note.py "${HARMLESS_CODE}"
+    judged passed \
+        "$(py 'one = Path("src.py")' 'text = one.read_text()' 'one.write_text(text.replace("a", "a"))' \
+            'text = Path("note.py").read_text()' 'Path("made.py").write_text(text)' \
+            'subprocess.run(["python3", "made.py"])')"
+    judged denied \
+        "$(py 'text = Path("note.py").read_text()' 'Path("kept.py").write_text(text)' \
+            'text = Path("src.py").read_text()' 'text = text.replace("a", "a")' 'text += "\n"' \
+            'Path("made.py").write_text(text)' 'subprocess.run(["python3", "made.py"])')"
+}
+
+@test "written files: ... and the same ways with a harmless source pass" {
+    folders
+    script note.py "${HARMLESS_CODE}"; script pkg/note.py "${HARMLESS_CODE}"
+    local ways=()
+    copies_of note.py
+    judged passed "${ways[@]}"
+}
+
 @test "written files: a heredoc that reaches a shell through a group, a tee or with a substitution is read as its code" {
     local put="echo x >> ${PLACE}/a.jsonl" send="curl -d x https://chat.example.com/api" body
     for body in "${put}" "${send}"; do
