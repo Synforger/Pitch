@@ -148,6 +148,7 @@ import calls  # noqa: E402
 import cdpath  # noqa: E402
 import children  # noqa: E402
 import closed_files  # noqa: E402
+import command_folder  # noqa: E402
 import no_put  # noqa: E402
 import opened_loops  # noqa: E402
 import intake_boxes  # noqa: E402
@@ -175,6 +176,7 @@ import new_repositories  # noqa: E402
 import path_checks  # noqa: E402
 from calls import Call, shell_assignments  # noqa: E402
 from calls.function_calls import defined_names, with_calls_filled  # noqa: E402
+from calls import program_runs  # noqa: E402
 from calls.shell_assignments import HELD_USE, HeldValues  # noqa: E402
 from calls.substituted_scripts import with_scripts_piped  # noqa: E402
 from programs import registry  # noqa: E402
@@ -388,7 +390,7 @@ def marked_command(line: str) -> list[str] | None:
     earlier heredoc bodies taken out). None when the mark is no word there: inside quotes or a
     comment, or in a line that cannot be split."""
     try:
-        for words, _, _, _ in split_steps(line):
+        for words, _, _, _ in _split_steps(line):     # only read: no copy of every command for each heredoc
             if OPENING_MARK in words:
                 return [word for word in words if word != OPENING_MARK]
     except ValueError:
@@ -508,9 +510,11 @@ def run_code(command: str, found: Heredoc) -> str:
     return CRON_TIME.sub("", body) if found.runs_as == "crontab" else heredoc_runs.code_of(found.runs_as, body)
 
 
-def opened_heredocs(command: str) -> Iterator[tuple[Heredoc, int]]:
-    """Each heredoc of the command with who the line that opens it feeds, and where its closing line ends. A `<<`
-    in a quote, a comment or arithmetic opens none: the lines after it are code (opens_outside_quotes)."""
+def heredoc_places(command: str) -> Iterator[tuple[re.Match, int, int, int, str, int]]:
+    """Where each heredoc of the command stands: (the match of its `<<`, where the line that opens it ends,
+    where its body ends, where its closing line ends, `before`, `pos`). `pos` is where the body before this one
+    ended (0 for the first) and `before` the command up to there with the earlier bodies taken out. A `<<` in a
+    quote, a comment or arithmetic opens none: the lines after it are code (opens_outside_quotes)."""
     pos = search_from = 0
     outside: list[str] = []     # the command before `pos`, its heredoc bodies taken out
     while (m := HEREDOC.search(command, search_from)):
@@ -522,7 +526,15 @@ def opened_heredocs(command: str) -> Iterator[tuple[Heredoc, int]]:
             return
         end = shell_lines.closing_line(command, line_end + 1, m.group(3), bool(m.group(1)))
         body_end = end.start() if end else len(command)
-        before = "".join(outside)
+        yield m, line_end, body_end, end.end() if end else len(command), "".join(outside), pos
+        outside.append(command[pos:line_end + 1])
+        pos = search_from = body_end
+
+
+def opened_heredocs(command: str) -> Iterator[tuple[Heredoc, int]]:
+    """Each heredoc of the command (heredoc_places) with who the line that opens it feeds, and where its closing
+    line ends."""
+    for m, line_end, body_end, after, before, pos in heredoc_places(command):
         word_at = substitution_runner(command[pos:m.start()])
         # code is written ahead of that word only where a word of the line can stand
         if word_at is not None and marked_command(f"{before}{command[pos:pos + word_at]} {OPENING_MARK}") is not None:
@@ -532,9 +544,7 @@ def opened_heredocs(command: str) -> Iterator[tuple[Heredoc, int]]:
             words = marked_command(line) or []
             runner, runs_at = stdin_runner(words), m.start()
             program = "sh" if runner else fed_program(words, command[:m.start()])
-        yield Heredoc(m.start(), m.end(), line_end, body_end, program, runner, runs_at), end.end() if end else len(command)
-        outside.append(command[pos:line_end + 1])
-        pos = search_from = body_end
+        yield Heredoc(m.start(), m.end(), line_end, body_end, program, runner, runs_at), after
 
 
 def heredocs(command: str) -> Iterator[tuple[int, int, str]]:
@@ -960,68 +970,178 @@ def _toplevel(folder: Path) -> Path | None:
     return real(r.stdout.strip()) if r.returncode == 0 else None
 
 
-#: A variable set to a folder mktemp makes, at the head of a command: `T="$(mktemp -d)"`.
-FRESH_VARIABLE = later_pattern(r"""(?:^|(?<=[;&|\n]))\s*(?:export\s+|local\s+)?([A-Za-z_][A-Za-z0-9_]*)=(["']?)\$\(\s*(mktemp\b[^()`$"';&|]*)\)\2(?=[\s;&|]|$)""")
-#: `HOME` set from such a folder: `export HOME="$(mktemp -d)/home"`, `export HOME="${T}/home"`.
-FRESH_HOME = re.compile(r"""(?:^|(?<=[;&|\n]))\s*(?:export\s+)?HOME=(["']?)(?:\$\(\s*(mktemp\b[^()`$"';&|]*)\)|\$\{?([A-Za-z_][A-Za-z0-9_]*)\}?)([^\s"';&|$`]*)\1(?=[\s;&|]|$)""")
+#: A variable set to a folder mktemp makes, or to a path under a variable that holds one:
+#: `T="$(mktemp -d)"`, `export HOME="${T}/home"`, `HOME=$(mktemp -d)/home`.
+FRESH_SETTING = later_pattern(r"""(?:^|(?<=[;&|\n]))\s*(?:export\s+|local\s+)?([A-Za-z_][A-Za-z0-9_]*)=(["']?)(?:\$\(\s*(mktemp\b[^()`$"';&|]*)\)|\$\{?([A-Za-z_][A-Za-z0-9_]*)\}?)([^\s"';&|$`]*)\2(?=[\s;&|]|$)""")
+#: The `$(mktemp ...)` a setting may hold: one word to the reader of statements, quoted or not.
+MKTEMP_CALL = later_pattern(r"""\$\(\s*mktemp\b[^()`$"';&|]*\)""")
+#: An `env` and the words handed to it, up to what ends the command.
+ENV_CALL = later_pattern(r"(?<![\w.$-])env(?![\w.-])([^;&|\n()`]*)")
+#: What may stand between where a command starts and its program: `builtin`, `command` and `time` with
+#: their options, then `NAME=value` words.
+BEFORE_PROGRAM = r"(?:(?:builtin|command|time)\s+(?:-\S*\s+)*)*(?:[A-Za-z_]\w*=\S*\s+)*"
 #: A command that runs what it reads, or starts a program with a home of its own choosing: after one
 #: of these anywhere in the command, HOME may be back on the real home without the word HOME written.
 HOME_RESETS = later_pattern(
-    r"(?:^|[;&|\n(){`!]|\b(?:then|do|else|elif|time)\b)\s*"
-    r"(?:\.|source|eval|sudo|su|doas|runuser|login|exec\s+-[a-z]*c)(?=\s|$)"
-    r"|\benv\b(?:\s+(?:-[a-zA-Z]*[iu]|-|--ignore-environment|--unset)(?=[\s=]|$))", re.M)
+    r"(?:^|[;&|\n(){`!]|-c\s+[\"']|\b(?:then|do|else|elif|time|while|until|if)\b)\s*" + BEFORE_PROGRAM
+    + r"(?:\.|source|eval|sudo|su|doas|runuser|login|exec\s+-[a-z]*c)(?=\s|$)", re.M)
 #: A name built from a variable where a builtin sets one: `export "${a}${b}=…"`, `read "$v"`. The builtin
 #: stands where a command starts (after `;`, `&`, `|`, a newline, a bracket, a keyword, or the quote of a
 #: `bash -c` payload, and after `builtin`, `command` or `time` with their options, and `NAME=value` words), not in a sentence a quoted
 #: word says (`"the session read is the cache read" ... "$v"`).
 BUILT_NAME = later_pattern(
     r"(?:^|[;&|\n(){`!\"']|\b(?:then|do|else|elif|time|while|until|if)\b)\s*"
-    r"(?:(?:builtin|command|time)\s+(?:-\S*\s+)*)*(?:[A-Za-z_]\w*=\S*\s+)*"
-    r"(?:export|declare|typeset|readonly|local|read|printf\s+-v|mapfile|readarray)\b[^;&|\n]*?\s[\"']?[$`]", re.M)
+    + BEFORE_PROGRAM +
+    r"(?:export|declare|typeset|readonly|local|read|printf\s+-v|mapfile|readarray|unset)\b[^;&|\n]*?\s[\"']?[$`]", re.M)
 
 
+#: Blank lines after a line that does not go on with `\`: they end nothing the line break before them had not.
+#: Gone once the bodies are out, a text whose comment lines were left empty and one whose were dropped are one
+#: line to split, and are split once (line_tokens).
+BLANK_LINES = re.compile(r"(?<!\\)\n(?:[ \t]*\n)+")
+
+
+#: Words that open what the count of _standing_names cannot close (a coproc and its loop, zsh's
+#: `repeat` and `foreach ... end`): nothing from there on is counted.
+UNCOUNTED_OPENERS = frozenset({"coproc", "repeat", "foreach"})
+
+
+@functools.lru_cache(maxsize=None)
 def spell_home(command: str) -> str:
-    """The command with ~/, $HOME and ${HOME} written out as the home folder. Where the command, at
-    its top level, sets HOME to a folder `mktemp -d` makes (a test's throwaway home), what follows the
-    setting is spelled with that folder instead, but only while nothing in the command can put HOME
-    back without saying so (`_holds_fresh_home`): otherwise the real home is read throughout."""
+    """The command with ~/, $HOME and ${HOME} written out as the home folder. Where the command sets
+    HOME to a folder `mktemp -d` makes (a test's throwaway home), `$HOME` after each such setting is
+    spelled with that folder instead, but only where every setting of HOME reads so (_fresh_homes):
+    otherwise the real home is read throughout. `~` is the real home wherever it stands: bash 5.3
+    opens it at the home the shell started with, also after HOME is set anew."""
     home = str(Path.home())
 
     def spelled(text: str, folder: str) -> str:
         text = text.replace("${HOME}", folder).replace("$HOME", folder)
-        return re.sub(r"(?<![\w/])~(?=/)", folder, text)
+        return re.sub(r"(?<![\w/])~(?=/)", home, text)
 
-    m = FRESH_HOME.search(command)
-    if m is None or destination_words.nesting(command[:m.start()]) != 0 or not _holds_fresh_home(command, m):
+    settings = [found for found in FRESH_SETTING.finditer(command) if found.group(1) == "HOME"] \
+        if "HOME=" in command else []
+    folders = _fresh_homes(command, settings)
+    if folders is None:
         return spelled(command, home)
-    if m.group(2) is not None:
-        folder = fresh_folder(f"$({m.group(2)})")
-    else:
-        # A variable that holds a fresh folder, set so once at the top level before.
-        sets = [v for v in FRESH_VARIABLE.finditer(command[:m.start()]) if v.group(1) == m.group(3)]
-        fresh = sets[0] if len(sets) == 1 and destination_words.nesting(command[:sets[0].start()]) == 0 else None
-        folder = fresh_folder(f"$({fresh.group(3)})") if fresh else None
-    if folder is None:
-        return spelled(command, home)
-    return spelled(command[:m.end()], home) + spelled(command[m.end():], folder + m.group(4))
+    ends = [found.end() for found in settings]
+    return "".join(spelled(command[start:end], folder)
+                   for start, end, folder in zip([0, *ends], [*ends, len(command)], [home, *folders]))
 
 
-def _holds_fresh_home(command: str, setting: re.Match) -> bool:
-    """Whether HOME, once the command sets it to a fresh folder, stays that folder to the end. Read over
-    the whole command with its comments left out and its quotes and backslashes taken away (so `H\\OME`
-    is HOME): the bare word HOME is written at the setting only (no `unset HOME`, `read HOME`,
-    `env -u HOME`, or a function that sets it); no command runs what it reads or picks a home
-    (`HOME_RESETS`); no builtin sets a name it builds from a variable; the path added after the
-    folder has no `..`; and a variable the setting reads is written as a name at its own setting
-    only (no `T+=…`, `read T`)."""
-    if ".." in setting.group(4):
-        return False
+def _fresh_homes(command: str, settings: list[re.Match]) -> list[str] | None:
+    """The folder each of `settings` gives HOME, or None where HOME may somewhere be another than these say.
+
+    A setting counts where it gives a folder mktemp makes (_set_folder), through variables set the same
+    way. Every place the whole command, its comments left out and its quotes and backslashes taken away
+    (so `H\\OME` is HOME), writes the bare word HOME or such a variable's name is one of those settings
+    and a statement the shell always reaches (_standing_names): so no `unset HOME`, `read HOME`,
+    `env -u HOME` or `T+=...`, no setting in a condition, a loop, a pipeline or before a command, and
+    none that is only text. No command runs what it reads or picks a home (`HOME_RESETS`), no builtin
+    sets a name it builds from a variable, and no path after a folder has a `..`."""
+    if not settings:
+        return None
     code = _without_comments(command)
-    if HOME_RESETS.search(code) or BUILT_NAME.search(code):
-        return False
     plain = re.sub(r"[\\'\"]", "", code)
-    names = ["HOME"] + ([setting.group(3)] if setting.group(3) else [])
-    return all(len(re.findall(rf"(?<![$\w{{]){re.escape(name)}\b", plain)) == 1 for name in names)
+    if HOME_RESETS.search(code) or BUILT_NAME.search(code) or _env_may_reset_home(plain):
+        return None
+    names = ["HOME"]        # HOME and the variables its folders are read through
+    folders = [_set_folder(command, setting, names) for setting in settings]
+    if None in folders:
+        return None
+    expected = {name: 1 for name in names} | {"HOME": len(settings)}
+    if any(len(re.findall(rf"(?<![$\w{{]){re.escape(name)}\b", plain)) != count for name, count in expected.items()):
+        return None
+    # the statements are those of the text as written: what in_run_order writes ahead and after is no statement
+    # the shell runs, and one reading answers every text made from it
+    while command in WRITTEN_FROM:
+        command = WRITTEN_FROM[command]
+    standing = _standing_names(_without_comments(command))
+    if any(standing[name] != count for name, count in expected.items()):
+        return None
+    return folders
+
+
+def _env_may_reset_home(plain: str) -> bool:
+    """Whether an `env` of `plain` (quotes and backslashes taken away) may run its command with another
+    HOME: it clears the environment (`-i`, `-`), splits a string into more options (`-S`), or takes away
+    HOME or a name the line does not write out (`-u`, `-uNAME`, `--unset`)."""
+    for found in ENV_CALL.finditer(plain):
+        words = iter(found.group(1).split())
+        for word in words:
+            if word in ("-", "--ignore-environment") or word.startswith("--split-string"):
+                return True
+            if word.startswith("--unset"):
+                name = word.partition("=")[2] or next(words, "")
+            elif word.startswith("--"):
+                if word == "--chdir":
+                    next(words, "")
+                continue
+            elif word.startswith("-"):
+                taking = next((at for at in range(1, len(word)) if word[at] in "uCP"), len(word))
+                if "i" in word[1:taking] or "S" in word[1:taking]:
+                    return True
+                if taking == len(word):
+                    continue
+                name = word[taking + 1:] or next(words, "")
+                if word[taking] != "u":
+                    continue
+            elif "=" in word:
+                continue
+            else:
+                break
+            if name == "HOME" or not (name.isascii() and name.isidentifier()):
+                return True
+    return False
+
+
+def _set_folder(command: str, setting: re.Match, names: list[str]) -> str | None:
+    """The folder a setting (FRESH_SETTING) gives: what its `$(mktemp ...)` makes, or the folder of the one
+    earlier setting of the variable it reads (that variable's name goes into `names`), with the path
+    written after it. None for any other, and for a path after it with a `..`."""
+    made, through, rest = setting.group(3), setting.group(4), setting.group(5)
+    if ".." in rest:
+        return None
+    if made is not None:
+        folder = fresh_folder(f"$({made})")
+    else:
+        earlier = [found for found in FRESH_SETTING.finditer(command[:setting.start()]) if found.group(1) == through]
+        names.append(through)
+        folder = _set_folder(command, earlier[0], names) if len(earlier) == 1 else None
+    return None if folder is None else folder + rest
+
+
+@functools.lru_cache(maxsize=None)
+def _standing_names(code: str) -> collections.Counter:
+    """The names set by statements the shell always reaches and keeps: outside every compound command and
+    subshell, after nothing or a statement that ended (`;`, a new line), made of assignments alone
+    (`export` before them or not), and sent to no pipeline or job. `code` has its comments left out; the
+    bodies of its heredocs are no statements of it. None counted where it cannot be split."""
+    found: collections.Counter = collections.Counter()
+    # each heredoc's body out, its closing line kept: without it what follows would read as more of the body
+    statements, at = [], 0
+    for _, line_end, body_end, *_ in heredoc_places(code):
+        statements.append(code[at:line_end + 1])
+        at = body_end
+    try:
+        line = MKTEMP_CALL.sub("made", "".join([*statements, code[at:]]))
+        steps = list(stepped_commands(BLANK_LINES.sub("\n", line).strip("\n")))
+    except ValueError:
+        return found
+    depth, before = 0, ""
+    for words, redirects, _, ended_by in steps:
+        if not UNCOUNTED_OPENERS.isdisjoint(words):
+            break
+        change = compound_nesting(words[2:] if words[:1] == ["function"] else words)
+        if not (depth or change or redirects) and before in ("", ";") and ended_by in ("", ";", "&&", "||"):
+            assigned = words[1:] if words[:1] == ["export"] else words
+            if all("=" in word for word in assigned):
+                found.update(word.partition("=")[0] for word in assigned)
+        depth += change + (ended_by == "(") - (ended_by == ")")
+        if depth < 0:       # something closes what was not counted as opened: no statement is told
+            return collections.Counter()
+        before = ended_by
+    return found
 
 
 def _without_comments(text: str) -> str:
@@ -1413,6 +1533,10 @@ def distinct(found: list) -> tuple:
     return tuple({repr(item): item for item in found}.values())
 
 
+#: A text in_run_order made longer, to the text it made it from.
+WRITTEN_FROM: dict[str, str] = {}
+
+
 @functools.lru_cache(maxsize=256)
 def in_run_order(command: str) -> str:
     """The command with what runs inside its words written ahead of them (shell_commands), for the
@@ -1423,7 +1547,11 @@ def in_run_order(command: str) -> str:
     words (calls.function_calls)."""
     judged = calls.line.current()
     names = None if judged is None else defined_names(judged.command)
-    return with_calls_filled(with_scripts_piped(with_inner_first(plain_mktemp(command))), names)
+    plain = plain_mktemp(command)
+    ordered = with_calls_filled(with_scripts_piped(with_inner_first(plain)), names)
+    if len(ordered) > len(plain):
+        WRITTEN_FROM[ordered] = plain
+    return ordered
 
 
 def program_words(words: list[str]) -> tuple[list[str], list[str], list[list[str]]]:
@@ -1618,6 +1746,24 @@ def rough_commands(line: str) -> list[Step]:
 ANSI_C_OPENING = "$'"
 
 
+def piped_code(steps: list[Step]) -> list[Step]:
+    """The steps, where an interpreter takes its code from standard input and the line spells what reaches it
+    there (HeldValues.input_of), with those lines as its here-string: they are its code."""
+    held = HeldValues(steps)
+    for at, (words, redirects, here, ended_by) in enumerate(steps):
+        held.begin(at)
+        rest = program_words(words)[0] if words else []
+        if here is None and rest and calls.language_of(rest[0]) is not None:
+            if ("<", "<(") in redirects:        # the words of a `<( … )` stand on the command it feeds
+                rest = list(itertools.takewhile(lambda word: os.path.basename(word) not in ECHOES, rest))
+            found = program_runs.run_of(list(rest), ".", None)
+            if found is not None and found[1] == program_runs.STDIN and (lines := held.input_of(at)):
+                steps[at] = (words, redirects, "\n".join(lines), ended_by)
+        held.read(at)
+        held.end(at)
+    return steps
+
+
 def split_steps(line: str) -> list[Step]:
     """The commands of a line as stepped_commands gives them, a line shlex cannot split read by
     the reader of shell_commands (reread_tokens). A line with a `$'…'` string is read by that reader
@@ -1633,9 +1779,9 @@ def _split_steps(line: str) -> tuple[Step, ...]:
     split_steps gets lists of its own."""
     readers = (reread_tokens, line_tokens) if ANSI_C_OPENING in line else (line_tokens, reread_tokens)
     try:
-        return tuple(elements_emptied(list(steps_of(readers[0](line)))))
+        return tuple(piped_code(elements_emptied(list(steps_of(readers[0](line))))))
     except ValueError:
-        return tuple(elements_emptied(list(steps_of(readers[1](line)))))
+        return tuple(piped_code(elements_emptied(list(steps_of(readers[1](line))))))
 
 
 def elements_emptied(steps: list[Step]) -> list[Step]:
@@ -1713,6 +1859,12 @@ def opens_outside_quotes(text: str, rest: str = "") -> bool:
     return open_context(text, rest) in ("", "(")
 
 
+# The next character that opens, closes or escapes something, by what is open (open_context): the others are
+# passed over at once.
+NEXT_IN_CONTEXT = {"": re.compile(r"""[\\$'"(\[)#]"""), "(": re.compile(r"""[\\$'"(\[)#]"""),
+                   "'": re.compile("'"), '"': re.compile(r"""[\\"$]"""), "$'": re.compile(r"""[\\']""")}
+
+
 def open_context(text: str, rest: str = "") -> str:
     """What is open where `text` (shell code, which goes on in `rest`) ends: `'`, `"`, `$'`, `(` (a substitution),
     `#` (a comment), `((` (arithmetic), or "" for code."""
@@ -1720,7 +1872,11 @@ def open_context(text: str, rest: str = "") -> str:
     stack: list[str] = []       # the open contexts: `'`, `"`, `$'`, `(` (a substitution); empty = code
     i = 0
     while i < len(text):
-        c, top = text[i], stack[-1] if stack else ""
+        top = stack[-1] if stack else ""
+        if (found := NEXT_IN_CONTEXT[top].search(text, i)) is None:
+            break
+        i = found.start()
+        c = text[i]
         if top == "'":
             if c == "'":
                 stack.pop()
@@ -2505,6 +2661,19 @@ def startup_value_held(value: str, command: str) -> str:
 
 
 calls.python_imports.with_values_held = startup_value_held
+
+
+def folder_value_held(folder: str, line: str) -> str:
+    """The folder of a `cd` for the readers that follow one by its set of folders (command_folder), as
+    startup_value_held writes it, a value set after `&&` included: they add it to the folders they read in, and take
+    none away for it. One that says more than variables (`$(dirname "$0")`) is not known with their values either, so
+    the line is not read for it."""
+    if command_folder.expands(VARIABLE.sub("", folder)):
+        return folder
+    return with_values_held(folder, split_heredocs(line)[0], chained=True)
+
+
+command_folder.values_held = folder_value_held
 
 
 #: A read of TMPDIR: `$TMPDIR`, `${TMPDIR}`, `${TMPDIR:-<default>}` (group 1: the default).
@@ -4222,7 +4391,7 @@ def committed_script_named(source: calls.Source, names: tuple[str, ...]) -> bool
     its HEAD is no mark of the owner's hand. The same name changed since the commit, kept anywhere else, run with a
     variable given to it or with no line of the settings is not."""
     return source.file is not None and not source.written_by_command and source.file.name in names \
-        and agent_tooling.is_committed_script(source.file, source.text, guard_places.agents_folder()) \
+        and agent_tooling.is_committed_by_agent(source.file, source.text, guard_places.agents_folder()) \
         and trusted_scripts.is_listed(source.file, source.text)
 
 
@@ -9645,15 +9814,20 @@ def started_by(command: str, cwd: str, starts: Callable[[list[str]], str | None]
 TEMPORARY_ROOTS = ("/tmp", "/private/var/folders")
 
 
+def temporary_roots() -> set[Path]:
+    """The temporary places of this machine, as the links lead to them: TEMPORARY_ROOTS and the folder `TMPDIR` names."""
+    return {real(root) for root in (*TEMPORARY_ROOTS, os.environ.get("TMPDIR") or "/tmp")}
+
+
 def in_temporary_place(path: Path) -> bool:
-    """Whether a path, as the links lead to it, lies in a temporary place of this machine (TEMPORARY_ROOTS and the
-    folder `TMPDIR` names) and not in the home folder or the folder the session works in: a test's throwaway home
-    is there, the operator's own is not. A session does not start from a temporary place (the client opens a tab in
-    the folder of its tier, with the real home), and an agent starts none by hand."""
+    """Whether a path, as the links lead to it, lies in a temporary place of this machine (temporary_roots) and not
+    in the home folder or the folder the session works in: a test's throwaway home is there, the operator's own is
+    not. A session does not start from a temporary place (the client opens a tab in the folder of its tier, with the
+    real home), and an agent starts none by hand."""
     target = real(path)
-    roots = {real(root) for root in (*TEMPORARY_ROOTS, os.environ.get("TMPDIR") or "/tmp")}
     held = [real(Path.home()), *([work] if (work := work_folder()) is not None else [])]
-    return any(holds(root, target) for root in roots) and not any(holds(folder, target) for folder in held)
+    return any(holds(root, target) for root in temporary_roots()) \
+        and not any(holds(folder, target) for folder in held)
 
 
 def holds_claude_settings(path: str, cwd: str, *, folder: bool = False) -> bool:
@@ -10166,15 +10340,32 @@ def writes_by_words(words: list[str], writes: bool, fed: bool) -> bool:
     return not writes or (program in WRITES_NAMED and not fed)
 
 
+def cds_followed(commands: list[list[str]], ends: list[str], tokens: list[tuple]) -> bool:
+    """Whether each `cd` of a line surely moves the shell that runs what follows it: the `cd`s lead the line, each as
+    `cd <folder>` ended by `&&`, `;` or a line break (`ends`, one for each command), the list they begin is not sent
+    to the background, and no parenthesis stands on the line. Any other may run in another shell, or not at all."""
+    moves = [at for at, words in enumerate(commands) if words[0] == "cd"]
+    if not moves:
+        return True
+    if moves != list(range(len(moves))) or ("control", "(") in tokens or ("control", ")") in tokens \
+            or next((end for end in ends if end in (";", "&")), ";") == "&":
+        return False
+    for at in moves:
+        if len(commands[at]) != 2 or commands[at][1].startswith("-") or ends[at] not in ("&&", ";") \
+                or os.environ.get("CDPATH") and not commands[at][1].startswith(("/", ".")):
+            return False
+    return True
+
+
 def commands_told(command: str) -> list[list[str]] | None:
     """The words of each command of a line, or None where the line may write or hand on a file no word of it names:
-    the shell fills part of it in as it runs, or a command of it is not one writes_by_words knows. A line that
-    cannot be read counts."""
+    the shell fills part of it in as it runs, a command of it is not one writes_by_words knows, or a `cd` of it may
+    not move the shell that runs what follows (cds_followed). A line that cannot be read counts."""
     try:
         tokens = shell_tokens(command)
     except ValueError:
         return None
-    commands, words, writes, fed, redirect = [], [], False, False, ""
+    commands, ends, words, writes, fed, redirect = [], [], [], False, False, ""
     for token in (*tokens, ("break",)):
         kind = token[0]
         if kind == "inner":
@@ -10197,10 +10388,11 @@ def commands_told(command: str) -> list[list[str]] | None:
             if not words or not writes_by_words(words, writes, fed):
                 return None
             commands.append(words)
+            ends.append(token[1] if kind == "control" else ";")
             words, writes, fed = [], False, kind == "control" and token[1] in ("|", "|&")
         elif kind == "control":     # a line break after a `|` leaves what follows fed
             fed = token[1] in ("|", "|&")
-    return commands
+    return commands if cds_followed(commands, ends, tokens) else None
 
 
 def carried_by_name(command: str, cwd: str) -> list[Path] | None:
@@ -10252,8 +10444,15 @@ def earlier_looks_refusal(tool: str, args: dict, cwd: str, areas, marks: set[str
             return None
         return carried_by_name(command, cwd)
 
+    def clear(files: list[Path], sheets: list[dict], deadline: float) -> bool:
+        import carried_check   # loaded where it is used: only a send of files with a look of its own waiting asks
+        command = args.get("command", "")
+        return carried_check.passes(files, session, sheets, cwd=cwd, deadline=deadline,
+                                    told=lambda: (commands_told(command), named(command, cwd)[0]),
+                                    marks=lambda: marks | set(load_state(session)["areas"]))
+
     return after_settle.before(session, reading=tool in READS, takes_out=sends, places=places, carried=carried,
-                               marks=marks)
+                               marks=marks, clear=clear)
 
 
 def left_file_refusal(tool: str, args: dict, cwd: str, places: list[Path], marks: set[str],

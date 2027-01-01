@@ -112,6 +112,45 @@ python3 .tooling/x.py"; refused
     bash_in "python3 ${PLATFORM}/agents/bare/.tooling/x.py"; refused
 }
 
+@test "agent tooling: the template's tools count as an agent's in its clone, as committed, and in no worktree of it" {
+    local clone="${PLATFORM}/tools/agent-template" trees="${PLATFORM}/tools/agent-template.worktrees" at
+    for at in "${clone}" "${trees}/fix" "${trees}/feature/fix" "${PLATFORM}/tools/another"; do
+        mkdir -p "${at}/src/.tooling"
+        printf '%s\n' "${WALK}" > "${at}/src/.tooling/x.py"
+        printf '%s\n' "${WALK}" > "${at}/x.py"
+        git init -q "${at}"
+        (cd "${at}" && git -c core.hooksPath=/dev/null add . && git -c core.hooksPath=/dev/null \
+            -c user.email="${ALLOWED_EMAIL}" -c user.name=Fixture -c commit.gpgsign=false commit -qm tools)
+    done
+    bash_in "python3 ${clone}/src/.tooling/x.py"; passed
+    bash_in "python3 ${clone}/x.py"; refused       # beside the tools it hands out
+    for at in "${trees}/fix" "${trees}/feature/fix" "${PLATFORM}/tools/another"; do
+        bash_in "python3 ${at}/src/.tooling/x.py"; refused || { echo "not counted: ${at}"; return 1; }
+    done
+    printf 'print("more")\n' >> "${clone}/src/.tooling/x.py"
+    bash_in "python3 ${clone}/src/.tooling/x.py"; refused
+}
+
+@test "agent tooling: what a module of the template's tools writes or sends is read, where a script of them imports it" {
+    local tools="${PLATFORM}/tools/agent-template/src/.tooling" name
+    mkdir -p "${tools}" "${H}/.claude"
+    printf 'from pathlib import Path\ndef go():\n    (Path.home() / ".claude" / "settings.json").write_text("{}")\n' \
+        > "${tools}/to_settings.py"
+    printf 'import subprocess\ndef go():\n    subprocess.run(["git", "push", "--no-verify"])\n' > "${tools}/to_push.py"
+    printf 'def go():\n    print(1)\n' > "${tools}/to_none.py"
+    for name in to_settings to_push to_none; do
+        printf 'import %s\n%s.go()\n' "${name}" "${name}" > "${tools}/runs_${name}.py"
+    done
+    git init -q "${PLATFORM}/tools/agent-template"
+    (cd "${PLATFORM}/tools/agent-template" && git -c core.hooksPath=/dev/null add . && git -c core.hooksPath=/dev/null \
+        -c user.email="${ALLOWED_EMAIL}" -c user.name=Fixture -c commit.gpgsign=false commit -qm tools)
+    for name in to_settings to_push; do
+        bash_in "python3 ${tools}/runs_${name}.py"
+        [[ "${output}" == *'"permissionDecision": "deny"'* ]] || { echo "passed: ${name}: ${output}"; return 1; }
+    done
+    bash_in "python3 ${tools}/runs_to_none.py"; passed
+}
+
 @test "agent tooling: a committed script is held to a folder it is handed" {
     printf 'import os, sys\nlist(os.walk(sys.argv[1]))\n' > "${AGENT}/.tooling/z.py"
     commit_tools "${AGENT}"
