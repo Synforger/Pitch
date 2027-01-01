@@ -3831,7 +3831,7 @@ the file. The one exception is a path the guard named itself where no file was: 
 
 A call that may go on after it returns (a command the tool runs in the background or that holds `&`, `nohup` or
 `setsid`, a Monitor watch) leaves those places with its session, the newest 64, and every later look reads them
-too, so that what is written after the call ended is told. Of those places, the top folders of the machine that came
+too, so that what is written after the call ended is told. Of those places, `/` and the top folders of the machine that came
 several at once (below) are not kept: every later look would read through each of them.
 
 **Made apart from the call.** The call does not wait for this look, nor for the look at the files left for the
@@ -3967,6 +3967,8 @@ back and a pile is worked off over the next calls. A file larger than that is be
 time left; one not finished then is told once as too large, and is looked at again only once it changes.
 The top folders of the machine (`/Library`, `/usr`), where a call names several at once, as a `/*` in the text of the
 code it runs does, are looked at last, for the time of the broad folders (`GUARD_HAND_BROAD_LIMIT_S`), and told as one.
+So is `/` itself, named with them or alone, as a `/` in that text does: what is looked at below it in that time starts
+with the folders the command names.
 A file of another user that this user may not write, in a folder it may not write either (a log of the system), is
 not looked at: no call of the session, which has no `sudo`, put it there. In a folder this user may write, such a file
 is looked at as any other, since a call can have put it there (a container through a mount, a `mv`).
@@ -3982,7 +3984,7 @@ reached is kept for the session (`walk_rests.py`), and its later looks go on fro
 reads too: each looks at 500 entries at the least before it asks the time, so the walk comes to an end however slow
 the machine is. What it goes on to is held to what the cut calls changed or made: what was changed later, in no call of
 this session, is not told, and in a temporary folder let write whole neither is what no call of this session wrote at
-all. Two walks are not gone on with and are named as cut off: the top folders of the machine a `/*` came to, and what would take the kept entries of a session
+all. Two walks are not gone on with and are named as cut off: `/` and the top folders of the machine a `/*` came to, and what would take the kept entries of a session
 past 50,000. A call of `git` that runs out of time is not asked again either.
 
 **What of a binary the look reads for keys.** A file of text is read whole. Of a binary one (a NUL in its first 8,000
