@@ -179,6 +179,14 @@ each_code() {
         "cd ${CASE} && zip ${TOOL}/here.zip --outp new.zip" "zip -sf here.zip" "cd ${CASE} && zip -r new.zip . -x a b"
 }
 
+# zip's manual on -sf: it shows the files and exits, and "if the option is negated, -sf-, output only to an open log
+# file". The log is judged by the option that names it.
+@test "zip reads: showing the files with the screen turned off writes no archive either, only the log it names" {
+    each_command passed "cd ${CASE} && zip -sf- ${TOOL}/here.zip memo.md" "cd ${CASE} && zip -rsf- ${TOOL}/here.zip ." \
+        "cd ${CASE} && zip ${TOOL}/here.zip memo.md -sf-" "cd ${CASE} && zip -rsf ${TOOL}/here.zip ."
+    each_command denied "cd ${CASE} && zip -sf- -lf ${TOOL}/log.txt x.zip memo.md"
+}
+
 @test "zip reads: the log zip writes, the folder it builds in and the command it tests with are judged too" {
     each_command denied \
         "cd ${CASE} && zip -lf ${TOOL}/log.txt x.zip memo.md" "cd ${CASE} && zip -qlf ${TOOL}/log.txt x.zip memo.md" \
