@@ -458,6 +458,38 @@ marks_case() {
     done
 }
 
+@test "area-guard: python that takes a folder over the marks through a name no call binds is refused, its neighbours not" {
+    local c head box="${H}/box"
+    export AGENT_PLATFORM_ROOT="${box}" AREA_GUARD_STATE="${box}/state/marks"
+    mkdir -p "${AREA_GUARD_STATE}" "${box}/cache/build" "${box}/state/other-tool"
+    head="import os, shutil
+from pathlib import Path
+ROOT = os.environ.get('AGENT_PLATFORM_ROOT') or str(Path.home() / 'box')"
+    for c in "drop = lambda p: shutil.rmtree(p)
+drop(Path(ROOT) / 'state')" "list(map(shutil.rmtree, [Path(ROOT) / 'state']))" "def drop(p=Path(ROOT) / 'state'):
+    shutil.rmtree(p)
+drop()"; do
+        bash_in "${H}" "python3 - <<'PY'
+${head}
+${c}
+PY"
+        { denied && [[ "${output}" == *"marks"* ]]; } || { echo "passed: ${c}: ${output}"; return 1; }
+    done
+    for c in "shutil.rmtree(Path(ROOT) / 'cache' / 'build')" "shutil.rmtree(Path(ROOT) / 'state' / 'other-tool')" \
+             "drop = lambda p: shutil.rmtree(p)
+drop(Path(ROOT) / 'cache' / 'build')" "list(map(shutil.rmtree, [Path(ROOT) / 'cache' / 'build']))" \
+             "places = [Path(ROOT) / 'cache' / 'build']
+list(map(shutil.rmtree, places))" "def drop(p=Path(ROOT) / 'state'):
+    shutil.rmtree(p)
+drop(Path(ROOT) / 'cache' / 'build')"; do
+        bash_in "${H}" "python3 - <<'PY'
+${head}
+${c}
+PY"
+        passed || { echo "refused: ${c}: ${output}"; return 1; }
+    done
+}
+
 @test "area-guard: a file of code the line runs does not remove or write the marks" {
     local M="${AREA_GUARD_STATE}" c
     printf 'import os\nos.remove("%s/s1.json")\n' "${M}" > "${H}/removes.py"
