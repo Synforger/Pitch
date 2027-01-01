@@ -1870,6 +1870,18 @@ SUBSTITUTION = re.compile(r"\$\(((?:[^()]|\([^()]*\))*)\)|`([^`]*)`")
 NESTED = 4      # how deep a command line inside a command line is followed
 
 
+def substitutions(word: str) -> list[str]:
+    """The command lines the substitutions of a word run: what SUBSTITUTION cuts, which follows one bracket inside,
+    and what each closing bracket cuts however deep they stand; where the end of one cannot be told (the `)` of a
+    `case` pattern), all that follows the first opening."""
+    found = [m.group(1) or m.group(2) or "" for m in SUBSTITUTION.finditer(word)]
+    try:
+        found += substituted_commands(word)
+    except ValueError:
+        found.append(word.partition("$(")[2])
+    return [line for line in dict.fromkeys(found) if line]
+
+
 #: How a stretch of a command may name a file by a relative name (relative_standing): a word of the
 #: command line, a whole string of code written into it, a line of text a program is fed.
 WORD, STRING_OF_CODE, FED_LINE = "word", "string", "line"
@@ -2020,8 +2032,8 @@ def said(command: str, cwd: str, depth: int = 0) -> Iterator[Said]:
                 kind = None if pattern or at >= labels or (tiers and at >= first) else WORD
                 for stood in [moved[at]] if at in moved else stands:
                     yield from (Said(each, stood, kind) for each in with_braces(word))
-                for m in SUBSTITUTION.finditer(word) if depth < NESTED else []:
-                    yield from said(m.group(1) or m.group(2) or "", here, depth + 1)
+                for inner in substitutions(word) if depth < NESTED else []:
+                    yield from said(inner, here, depth + 1)
                 if at in handed_at:             # code joined to its option (`-c'print(1)'`) is read as the word too
                     for stood in stands:
                         yield from given(tool, handed_at[at].text, stood, environment)
