@@ -21,7 +21,7 @@ import os
 import sys
 
 log = os.environ["SCAN_LOG"]
-files, report = sys.argv[1:], None
+files, report = [word for word in sys.argv[1:] if word != "--binaries-as-runs"], None
 if files[:1] == ["--report-fd"]:
     report, files = int(files[1]), files[2:]
 with open(log + ".secret", "a") as ran:
