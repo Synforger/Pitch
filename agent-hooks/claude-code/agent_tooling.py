@@ -5,11 +5,11 @@ walk its Python code makes of that folder (left_out) nor the relative names its 
 
 Such a script is a file under `<agents folder>/<agent>/.tooling/`, in the agent's own git
 repository, or under `src/.tooling/` of the template those tools are handed out from
-(`tools/agent-template` beside the agents' folder, or a worktree of it in
-`tools/agent-template.worktrees/`), and the code is what the repository's HEAD holds for it. A file
-changed since, one the repository does not hold, code that is more than the file (a command that
-writes to it before running it) and a run that gives the script a variable that changes what it does
-(`BASH_ENV=… bash test.sh`, given_variables) are none.
+(the clone at `tools/agent-template` beside the agents' folder), and the code is what the
+repository's HEAD holds for it. A file changed since, one the repository does not hold, code that is
+more than the file (a command that writes to it before running it) and a run that gives the script a
+variable that changes what it does (`BASH_ENV=… bash test.sh`, given_variables) are none. Nor is one in
+a worktree of the template: what the clone's HEAD holds was reviewed, a commit there was not.
 """
 
 from __future__ import annotations
@@ -45,20 +45,15 @@ def repository_of(file: Path, agents: Path | None) -> Path | None:
 
 
 def template_of(file: Path, agents: Path | None) -> Path | None:
-    """The checkout of the template (the clone or a worktree of it) a file of the tools it hands the agents lies in,
-    or None for any other file."""
+    """The template's clone, where a file is one of the tools it hands the agents, or None for any other file."""
     if agents is None:
         return None
-    tools = agents.resolve().parent / "tools"
+    clone = agents.resolve().parent / "tools" / TEMPLATE
     try:
-        parts = file.resolve().relative_to(tools).parts
-    except (OSError, ValueError):
+        inside = file.resolve().is_relative_to(clone.joinpath(*TEMPLATE_TOOLS))
+    except OSError:
         return None
-    depth = 1 if parts[:1] == (TEMPLATE,) else 2 if parts[:1] == (f"{TEMPLATE}.worktrees",) else 0
-    if not depth or parts[depth:depth + len(TEMPLATE_TOOLS)] != TEMPLATE_TOOLS:
-        return None
-    checkout = tools.joinpath(*parts[:depth])
-    return checkout if (checkout / ".git").exists() else None
+    return clone if inside and (clone / ".git").exists() else None
 
 
 def is_committed_script(file: Path, code: str, agents: Path | None) -> bool:

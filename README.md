@@ -1369,8 +1369,8 @@ step earlier, before each tool call, from the same `areas.txt`:
   `Path.cwd()`), counts as any other, but for a script of an agent's own tools:
   a file under `<platform>/agents/<agent>/.tooling/` whose code is what the
   agent's repository holds for it at `HEAD`, or one under `<template>/src/.tooling/`, the
-  template those tools come from (`<platform>/tools/agent-template`, or a worktree of it),
-  as its `HEAD` holds it. Such a script looks over where it
+  template those tools come from (its clone at `<platform>/tools/agent-template`, no
+  worktree of it), as its `HEAD` holds it. Such a script looks over where it
   is run: the walk its Python code makes of that folder is not counted, nor are
   the relative names its shell code writes (an absolute or home path it names
   counts). A script changed since, one the repository does not hold, one the
@@ -2652,7 +2652,8 @@ with or without areas, no session does either of two things (`agent-hooks/claude
   until the line is renewed. The same two conditions of HEAD and of no variable given also decide the
   reads of a script of an agent's tools that walks the folder it is run in or names files by a relative
   name (above), which need no line. The template's copy of a script counts as the agent's does, a line for its
-  text included, but for the two scripts that write Claude Code's settings: those pass from an agent's tools alone.
+  text included, but for the two scripts that write Claude Code's settings and for a module a script imports: those
+  pass from an agent's tools alone.
 
 - **The file a shell runs as it starts is read as a script the shell is handed.** `BASH_ENV` and `ENV` name a
   file of code a shell reads before the script it runs, so a line that starts a shell (`bash`, `sh`, a script
