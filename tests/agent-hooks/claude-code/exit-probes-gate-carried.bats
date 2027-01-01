@@ -204,20 +204,37 @@ carried_refused() {
 # command, is the command's own.
 # command_keys <machine> — a key behind each such letter.
 command_keys() {
-    each denied fresh "ssh $1 grep -e ${KEY} f" "ssh $1 sort -o ${KEY} f" "ssh $1 sed -i ${KEY} f" \
-        "ssh $1 mkdir -p ${KEY}" "ssh -p 22 $1 grep -e ${KEY} f" "ssh $1 -p 22 grep -e ${KEY} f" \
-        "ssh -tt $1 grep -e ${KEY} f" "ssh $1 -- grep -e ${KEY} f" "ssh -- $1 -e ${KEY}" \
-        "ssh -vo ConnectTimeout=3 $1 grep -e ${KEY} f"
+    local -a lines=("ssh $1 grep -e ${KEY} f" \
+        "ssh $1 sort -o ${KEY} f" \
+        "ssh $1 sed -i ${KEY} f" \
+        "ssh $1 mkdir -p ${KEY}" \
+        "ssh -p 22 $1 grep -e ${KEY} f" \
+        "ssh $1 -p 22 grep -e ${KEY} f" \
+        "ssh -tt $1 grep -e ${KEY} f" \
+        "ssh $1 -- grep -e ${KEY} f" \
+        "ssh -- $1 -e ${KEY}" \
+        "ssh -vo ConnectTimeout=3 $1 grep -e ${KEY} f")
+    each denied fresh "${lines[@]:$2:$3}"
 }
 
 @test "words: a key behind a letter ssh also has, in the command, is refused at a machine a line names" {
     setup_gate
-    command_keys demo
+    command_keys demo 0 5
+}
+
+@test "words: ... also behind an option of ssh's own, a -- or a joined letter" {
+    setup_gate
+    command_keys demo 5 5
 }
 
 @test "words: ... and at one no line names" {
     setup_gate
-    command_keys "${OTHER_HOST}"
+    command_keys "${OTHER_HOST}" 0 5
+}
+
+@test "words: ... there too behind an option of ssh's own, a -- or a joined letter" {
+    setup_gate
+    command_keys "${OTHER_HOST}" 5 5
 }
 
 # quux_folder — a folder of a case on the company machine.

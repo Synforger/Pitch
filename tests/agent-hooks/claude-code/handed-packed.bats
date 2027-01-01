@@ -328,8 +328,16 @@ said() {
     local one
     linked "${W}/path.zip"
     linked "${W}/folder/path.zip"
-    for one in "cp -a path.zip" "cp -r path.zip" "cp -RP path.zip" "cp -L -a path.zip" "rsync -a path.zip" \
-        "rsync -l path.zip" "cp -R -H folder" "rsync -a folder" "ditto folder"; do
+    for one in "cp -a path.zip" "cp -r path.zip" "cp -RP path.zip" "cp -L -a path.zip" "rsync -a path.zip"; do
+        said "${one}" "it carries a name of a boundary"
+    done
+}
+
+@test "handed packed: ... also by rsync of a folder and by ditto" {
+    local one
+    linked "${W}/path.zip"
+    linked "${W}/folder/path.zip"
+    for one in "rsync -l path.zip" "cp -R -H folder" "rsync -a folder" "ditto folder"; do
         said "${one}" "it carries a name of a boundary"
     done
 }
@@ -338,8 +346,16 @@ said() {
     local one
     linked "${W}/path.zip"
     linked "${W}/folder/path.zip"
-    for one in "cp -L path.zip" "cp -R -L path.zip" "cp -a -L path.zip" "cp -R -H path.zip" "cp -P -L path.zip" \
-        "rsync -aL path.zip" "rsync path.zip" "ditto path.zip" "install path.zip" "cp -R -L folder"; do
+    for one in "cp -L path.zip" "cp -R -L path.zip" "cp -a -L path.zip" "cp -R -H path.zip" "cp -P -L path.zip"; do
+        said "${one}" passes
+    done
+}
+
+@test "handed packed: ... also by rsync, ditto, install, and of a folder" {
+    local one
+    linked "${W}/path.zip"
+    linked "${W}/folder/path.zip"
+    for one in "rsync -aL path.zip" "rsync path.zip" "ditto path.zip" "install path.zip" "cp -R -L folder"; do
         said "${one}" passes
     done
 }
@@ -506,13 +522,16 @@ shaped() {
     shaped stopped "ditto My.app ${OUT}/plain"
 }
 
-@test "handed packed: a copy into an app that is there, and rsync and mv, are told the same before as after" {
+@test "handed packed: a copy into an app that is there is told the same before as after" {
     local forms=0
     into='app "${OUT}/There.app" "a build of its own"'
     shaped passes "cp -R extra ${OUT}/There.app/Contents/Resources/"
     into='mkdir -p "${OUT}/Empty.app"'
     shaped passes "cp -R My.app/Contents ${OUT}/Empty.app/"
-    into=""
+}
+
+@test "handed packed: ... and so are rsync and mv" {
+    local forms=0
     shaped passes "rsync -a My.app ${OUT}/"
     shaped stopped "rsync -a My.app/Contents/Resources/ ${OUT}/res/"
     shaped stopped "mv My.app/Contents/Resources ${OUT}/"

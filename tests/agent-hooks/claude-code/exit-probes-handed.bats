@@ -50,6 +50,11 @@ handing_scripts() {
     handing_scripts
     recorders
     at_gate fresh "bash send.sh demo a.cpp" && sent "int main"
+}
+
+@test "handed: ... also where another script hands it on" {
+    handing_scripts
+    recorders
     at_gate fresh "bash on.sh demo a.cpp" && sent "int main"
 }
 

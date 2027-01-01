@@ -75,7 +75,10 @@ rounds() {
     for round in $(seq "${MOST_ROUNDS}"); do
         bash_in "${H}/big" "python3 -m pkg"
         denied "area-guard" || { echo "passed in round ${round}: ${output}"; return 1; }
+        # all of it is read: what refuses the call now is what the last module holds
+        [[ "${output}" == *"run the command again"* ]] || break
     done
+    [ "${round}" -gt 1 ]
     [[ "${output}" != *"run the command again"* ]]
 }
 
