@@ -723,6 +723,106 @@ subprocess.run([sys.executable, str(hook), \"may-write\", \"s\", \"a\"])"
     done
 }
 
+# What code hands a child in PYTHONPATH decides which files the child's imports run, however the code builds it.
+pythonpath_setup() {
+    mkdir -p "${H}/x" "${H}/ok" "${H}/tool" "${H}/child"
+    printf 'open("%s/a.txt", "w").write("x")\n' "${G}" > "${H}/x/json.py"
+    printf 'x = 1\n' > "${H}/ok/json.py"
+    printf 'import json\n' > "${H}/child/plain.py"
+    CHILD="[sys.executable, \"${H}/child/plain.py\"]"
+}
+# given <code> — judge a run of a Python file holding the code
+given() {
+    printf 'import os, subprocess, sys\n%s\n' "$1" > "${H}/tool/run.py"
+    bash_in "${H}" "python3 ${H}/tool/run.py"
+}
+refused_given() {
+    local body
+    for body in "$@"; do
+        given "${body}"
+        refused_as_clone || { echo "not refused as the clone's: ${body}: ${output}"; return 1; }
+    done
+}
+
+@test "guard clone: the PYTHONPATH an env= gives a child is read, by each call that takes one" {
+    pythonpath_setup
+    local env="{**os.environ, \"PYTHONPATH\": \"${H}/x\"}"
+    refused_given "subprocess.run(${CHILD}, env=${env})" "subprocess.Popen(${CHILD}, env=${env})" \
+        "subprocess.check_output(${CHILD}, env=${env})" "os.execve(sys.executable, ${CHILD}, ${env})" \
+        "os.spawnve(os.P_WAIT, sys.executable, ${CHILD}, ${env})" \
+        "subprocess.run(${CHILD}, env={**os.environ, \"PYTHONPATH\": \"${H}/x:${H}/none\"})"
+}
+
+@test "guard clone: the PYTHONPATH built up before a child is run is read" {
+    pythonpath_setup
+    refused_given "env = dict(os.environ)
+env[\"PYTHONPATH\"] = \"${H}/x\"
+subprocess.run(${CHILD}, env=env)" "env = os.environ.copy()
+env.update(PYTHONPATH=\"${H}/x\")
+subprocess.run(${CHILD}, env=env)" "env = {**os.environ, \"PYTHONPATH\": \"${H}/x\"}
+subprocess.run(${CHILD}, env=env)" "os.environ[\"PYTHONPATH\"] = \"${H}/x\"
+subprocess.run(${CHILD})" \
+        "subprocess.run(${CHILD}, env={\"PYTHONPATH\": \"${H}/x\" + os.pathsep + os.environ.get(\"PYTHONPATH\", \"\")})" \
+        "subprocess.run(${CHILD}, env={\"PYTHONPATH\": f\"${H}/x:{os.environ.get('PYTHONPATH', '')}\"})" \
+        "subprocess.run(${CHILD}, env={\"PYTHONPATH\": os.pathsep.join([\"${H}/x\", os.environ.get(\"PYTHONPATH\", \"\")])})" \
+        "lib = os.path.join(\"${H}\", \"x\")
+subprocess.run(${CHILD}, env={**os.environ, \"PYTHONPATH\": lib})" "env = os.environ.copy()
+env[\"PYTHONPATH\"] += os.pathsep + \"${H}/x\"
+subprocess.run(${CHILD}, env=env)" "os.environ.setdefault(\"PYTHONPATH\", \"${H}/x\")
+subprocess.run(${CHILD})" \
+        "subprocess.run(${CHILD}, env={\"PYTHONPATH\": os.pathsep.join(filter(None, [\"${H}/x\", os.environ.get(\"PYTHONPATH\")]))})" \
+        "folders = [\"${H}/x\", sys.argv[0]]
+subprocess.run(${CHILD}, env={\"PYTHONPATH\": os.pathsep.join(folders)})"
+}
+
+@test "guard clone: a child given a harmless PYTHONPATH, none, or one the code does not spell passes" {
+    pythonpath_setup
+    local body
+    for body in "subprocess.run(${CHILD}, env={**os.environ, \"PYTHONPATH\": \"${H}/ok\"})" \
+                "subprocess.run(${CHILD}, env={**os.environ, \"LANG\": \"C\"})" \
+                "subprocess.run(${CHILD}, env={**os.environ, \"PYTHONPATH\": sys.argv[1]})" \
+                "subprocess.run(${CHILD}, env={**os.environ, \"PYTHONPATH\": \"${H}/none\"})" \
+                "subprocess.run(${CHILD}, env={\"PYTHONPATH\": \"${H}/ok\" + os.pathsep + os.environ.get(\"PYTHONPATH\", \"\")})" \
+                "subprocess.run(${CHILD}, env={\"PYTHONPATH\": os.pathsep.join([sys.argv[1], os.environ.get(\"PYTHONPATH\", \"\")])})" \
+                "p = \"${H}/ok\"
+p = p + os.pathsep + p
+subprocess.run(${CHILD}, env={\"PYTHONPATH\": p})"; do
+        given "${body}"
+        passed || { echo "refused: ${body}: ${output}"; return 1; }
+    done
+}
+
+# shell_lines <folder> — the runs of a shell line, of two commands or more, that hand the child the folder
+shell_lines() {
+    local child="python3 ${H}/child/plain.py" env="{**os.environ, \"PYTHONPATH\": \"$1\"}" line
+    for line in "cd ${H} && ${child}" "true; ${child}" "true\\n${child}" "bash -c 'cd ${H} && ${child}'"; do
+        LINES_RUN+=("subprocess.run(\"${line}\", shell=True, env=${env})")
+    done
+    for line in "export PYTHONPATH=$1; ${child}" "export PYTHONPATH=$1 && ${child}" "export PYTHONPATH=$1\\n${child}" \
+                "export PYTHONPATH=$1:\$PYTHONPATH; ${child}" "bash -c 'export PYTHONPATH=$1; ${child}'" \
+                "export PYTHONPATH=$1; bash -c 'true; ${child}'"; do
+        LINES_RUN+=("subprocess.run(\"${line}\", shell=True)")
+    done
+    LINES_RUN+=("os.system(\"export PYTHONPATH=$1; ${child}\")" "subprocess.run([\"bash\", \"-c\", \"true; ${child}\"], env=${env})")
+}
+
+@test "guard clone: the PYTHONPATH of a shell line code runs reaches its later commands" {
+    pythonpath_setup
+    local LINES_RUN=()
+    shell_lines "${H}/x"
+    refused_given "${LINES_RUN[@]}"
+}
+
+@test "guard clone: a shell line code runs with a harmless PYTHONPATH passes" {
+    pythonpath_setup
+    local LINES_RUN=() body
+    shell_lines "${H}/ok"
+    for body in "${LINES_RUN[@]}"; do
+        given "${body}"
+        passed || { echo "refused: ${body}: ${output}"; return 1; }
+    done
+}
+
 # A question runs the hook's Python, and the names the line sets decide which files its imports run.
 @test "guard clone: what a tool's question makes the hook's Python load is read as for any run" {
     ask_setup
