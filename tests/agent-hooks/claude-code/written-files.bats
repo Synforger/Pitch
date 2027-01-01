@@ -1353,3 +1353,13 @@ folder_said() {
     folder_said ok.sh
     judged passed "${forms[@]}"
 }
+
+@test "written files: ... and a harmless folder of that name elsewhere does not stand for one the line makes" {
+    local made='cd old; mkdir other; cp ../lab/* other; bash -c "cd \$PWD/other && bash src.sh"'
+    script lab/src.sh 'python3 src.py'; script other/src.sh 'true'; script old/keep.txt 'x'
+    script lab/src.py "${TICKET_CODE}"
+    judged denied "${made}"
+    script lab/src.py "${SEND_CODE}"
+    judged denied "${made}"
+    judged passed 'bash -c "cd \$PWD/other && bash src.sh"'
+}
