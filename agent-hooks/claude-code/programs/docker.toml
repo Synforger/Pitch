@@ -52,6 +52,8 @@ compose_groups = ["compose"]
 # A `compose` call of `compose_subcommands` starts services, whose commands its files give (compose_files.py).
 # `compose_options_with_value` take the next word after `up`, `create` and `start`.
 compose_subcommands = ["create", "run", "start", "up"]
+# `compose_build_subcommands` build the images of the services and start none.
+compose_build_subcommands = ["build"]
 compose_options_with_value = [
   "--attach", "--exit-code-from", "--no-attach", "--pull", "--scale", "--timeout", "-t", "--wait-timeout",
 ]
