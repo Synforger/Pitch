@@ -113,3 +113,21 @@ with zipfile.ZipFile("doc.docx", "w") as z:
     sends release download v1
     sends release view v1
 }
+
+@test "release assets: UTF-16 text that says so at its head is read, and bytes that only start like it are not" {
+    iconv -f UTF-8 -t UTF-16 worded.txt > marked.txt
+    holds release upload v1 marked.txt
+    { head -c 9000000 /dev/zero | tr '\0' 'a'; printf '\n%s\n' "${SENTINEL}"; } | iconv -f UTF-8 -t UTF-16 > big.txt
+    holds release upload v1 big.txt
+    printf '\377\376\0\0\1\2\3' > looks.bin
+    sends release upload v1 looks.bin
+    [[ "${output}" == *"not read: looks.bin"* ]]
+}
+
+@test "release assets: large UTF-16 text that does not read as text to its end is said to be unread" {
+    # just past the 8 MB a document is read whole to: beyond it the head alone tells text from the rest
+    { yes "$(printf 'a%.0s' {1..79})" | head -n 54000; printf '%s\n' "${SENTINEL}"; } | iconv -f UTF-8 -t UTF-16 > half.txt
+    printf 'x' >> half.txt
+    sends release upload v1 half.txt
+    [[ "${output}" == *"not read: half.txt (not a text file); only its name was looked at"* ]]
+}

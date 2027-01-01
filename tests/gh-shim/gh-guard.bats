@@ -476,3 +476,64 @@ words_by_declared_owner() {
     [ "$status" -eq 0 ]
     ran
 }
+
+# holds / sends <gh argument>... — the call is stopped before the real CLI / reaches it.
+holds() {
+    rm -f "${RAN_MARKER}"
+    run gh "$@"
+    if [ "${status}" -eq 0 ] || ran; then echo "sent: gh $*"; return 1; fi
+}
+sends() {
+    rm -f "${RAN_MARKER}"
+    run gh "$@"
+    if [ "${status}" -ne 0 ] || ! ran; then echo "held: gh $* :: ${output}"; return 1; fi
+}
+
+@test "gh-guard: a body, notes or template file is scanned however its option is written" {
+    printf 'note %s\n' "${SENTINEL}" > "${BATS_TEST_TMPDIR}/notes.md"
+    cd "${BATS_TEST_TMPDIR}" || return 1
+    holds release create v1 -Fnotes.md
+    holds release create v1 -F=notes.md
+    holds release create v1 -dFnotes.md
+    holds release create v1 -dF notes.md
+    holds pr create -t t -Fnotes.md
+    holds pr create -t t -Tnotes.md
+    holds pr create -t t -T notes.md
+    holds pr create -t t --template=notes.md
+    holds pr create -t t --body-file=notes.md
+}
+
+@test "gh-guard: a body read from the standard input is scanned however -F says it" {
+    cd "${BATS_TEST_TMPDIR}" || return 1
+    local form
+    for form in "-F -" "-F-" "-F=-" "-dF -"; do
+        rm -f "${RAN_MARKER}"
+        run bash -c "printf 'note %s\n' '${SENTINEL}' | gh pr create -t t ${form}"
+        if [ "${status}" -eq 0 ] || ran; then echo "sent: ${form}"; return 1; fi
+    done
+}
+
+@test "gh-guard: the fields of an api call are read as they were, and ordinary files pass" {
+    printf 'note %s\n' "${SENTINEL}" > "${BATS_TEST_TMPDIR}/worded.md"
+    printf 'plain\n' > "${BATS_TEST_TMPDIR}/plain.md"
+    cd "${BATS_TEST_TMPDIR}" || return 1
+    holds api repos/synforger/tool/issues -F body=@worded.md
+    holds api repos/synforger/tool/issues -f body=@worded.md
+    holds api repos/synforger/tool/issues --input=worded.md
+    sends api repos/synforger/tool/issues -F body=@plain.md
+    sends pr create -t t -Fplain.md
+    sends pr create -dF plain.md -t t
+    sends pr create -t "Fix the build" -b "Tests pass"
+    sends issue comment 1 -b "see worded.md"
+}
+
+@test "gh-guard: a file or an input with a NUL in it does not hide a short word in the arguments" {
+    cd "${BATS_TEST_TMPDIR}" || return 1
+    printf 'a\0b\n' > bin.dat
+    holds pr create -t "${SENTINEL}" -Fbin.dat
+    holds pr create -t "${SENTINEL}" -F bin.dat
+    holds gist create bin.dat -d "${SENTINEL}"
+    rm -f "${RAN_MARKER}"
+    run bash -c "printf 'a\0b\n' | gh pr create -t '${SENTINEL}' -F -"
+    if [ "${status}" -eq 0 ] || ran; then echo "sent with a NUL on the input"; return 1; fi
+}
