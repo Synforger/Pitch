@@ -4278,8 +4278,8 @@ def _names_read(command: str, cwd: str, depth: int, *, deployed_code: bool, dist
                 # stays for unplaced_write to judge; a word that is the program's code is no name.
                 code = set(written_words.sed_scripts(args)[0]) if tool in ("sed", "gsed") \
                     else {handed.text for handed in code_options.code_words(tool, args)}
-                written.extend((p, here) for p in paths if p not in code and (UNREAD_HEAD.match(p) or any(
-                    path_checks.is_file(Path(each), untold=True) for each in [real(p, here), *links.led_name(p, here)])))
+                written.extend((p, here) for p in paths if p not in code and UNREAD_HEAD.match(p) or any(
+                    path_checks.is_file(Path(each), untold=True) for each in [real(p, here), *links.led_name(p, here)]))
             elif tool == "dd":
                 written.extend((a[3:], here) for a in args if a.startswith("of="))
             modes = registry.names_with("writes", changes_mode=True)
