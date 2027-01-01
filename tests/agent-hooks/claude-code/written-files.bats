@@ -290,6 +290,30 @@ TICKET_REASON='a ticket is written with `tabs ticket`'
     judged passed "bash arg.sh harmless.py" "timeout 60 bash arg.sh harmless.py"
 }
 
+@test "written files: a file a command prints from, whatever prints it, is read as the source's content where it is put" {
+    script src.py "${TICKET_CODE}"
+    script harmless.py "${HARMLESS_CODE}"
+    local run="python3 fix.py" form forms=() in_script=()
+    for form in 'cat < src.py > fix.py' 'cat src.py | tee fix.py >/dev/null' 'tee fix.py < src.py >/dev/null' \
+            'head -n 500 src.py > fix.py' 'tail -n +1 src.py > fix.py' 'sed -n p src.py > fix.py' '{ cat src.py; } > fix.py' \
+            '( cat src.py ) > fix.py' '{ cat; } < src.py > fix.py' 'cat src.py | sed -n p | tee fix.py >/dev/null' \
+            'grep "" src.py > fix.py' 'awk 1 src.py > fix.py' "tr -d x < src.py > fix.py" 'sort -o fix.py src.py' \
+            'dd if=src.py of=fix.py' 'dd < src.py > fix.py' 'cp /dev/stdin fix.py < src.py' 'head src.py 2>/dev/null > fix.py' \
+            'cat src.py 2>/dev/null | tee fix.py >/dev/null' 'cat src.py 2>err.log | tee fix.py >/dev/null' \
+            'grep of= src.py | tee fix.py >/dev/null'; do
+        forms+=("${form} && ${run}")
+        script "made$((${#forms[@]})).sh" "${form}${NL}${run}"
+        in_script+=("bash made$((${#forms[@]})).sh")
+    done
+    judged denied "${forms[@]}"
+    judged denied "${in_script[@]}"
+    judged passed \
+        "cat harmless.py > fix.py && ${run}" "head -n 5 harmless.py > fix.py && ${run}" \
+        "cat harmless.py | tee fix.py >/dev/null && ${run}" "dd if=harmless.py of=fix.py && ${run}" \
+        "head -n 500 src.py > fix.py" "head -n 500 src.py > fix.py && python3 harmless.py" \
+        "head src.py > /dev/null && python3 harmless.py" "wc -l src.py > fix.py && python3 harmless.py"
+}
+
 # --- code a shell is fed on standard input ---------------------------------------------------------
 
 @test "written files: a heredoc, a here-string or a text piped into a shell is read as the shell's code" {

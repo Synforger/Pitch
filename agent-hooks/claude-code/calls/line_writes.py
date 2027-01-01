@@ -12,6 +12,8 @@ line, in order, for:
   conversion leaves the text unread), and what the commands of a `( )` or `{ }` print, as one;
 - a file `cp`, `mv` or `install` puts under another name, and the files `cat` prints into a file: the content is
   the source's, read where calls.texts reads (the disk, and what this command writes first);
+- the files a program prints what it is given of (`head`, `sed`, `grep`, `tee` and their like, `dd`), through `<`,
+  pipes and `( )` or `{ }`, into the file that gets the output: each is read there as all of it (_taken_from);
 - the text a program is fed on standard input: a heredoc, a here-string, or what `cat`, `echo` or
   `printf` print into a pipe to it.
 
@@ -74,6 +76,11 @@ ESCAPED_NAMES = re.compile(r"\\\$\{?([A-Za-z_]\w*)")
 DECLARES = frozenset({"declare", "export", "readonly", "typeset"})
 #: The programs that read a `host:` ahead of a path as the machine it is on.
 REMOTE_COPIES = frozenset({"rsync", "scp"})
+#: The programs that print what they are given, beside those the table says print what a file holds (`prints`). The
+#: table does not say it of these: other readers take `prints` to mean no file handed to it is put where it writes.
+PASSES_ON = frozenset({"awk", "egrep", "fgrep", "gawk", "ggrep", "grep", "gsed", "nl", "tee", "tr"})
+#: The names of standard input as a file.
+STDIN_NAMES = frozenset({"-", "/dev/stdin", "/dev/fd/0"})
 #: The options of `echo` that change what it prints.
 ECHO_OPTIONS = re.compile(r"-[neE]+")
 
@@ -93,6 +100,7 @@ class _Step(NamedTuple):
     words: list[Word]
     redirects: list[tuple[str, Word]]   # (operator, file) of its redirections of standard output
     stdin: str | None | bool            # the text fed in; None when the line holds none; False when it is not known
+    infile: Word | None = None          # the file `<` feeds it
 
 
 class Untold(str):
@@ -135,8 +143,9 @@ def _read(command: str, cwd: str, home: str | None, shells: int, *_told: object)
     values = {"HOME": home or str(Path.home())}
     saved: list[dict[str, str]] = []
     piped: list[str] | None = None          # what the command before a pipe prints
-    groups: list[list[str]] = []            # what each open `( )` or `{ }` prints
-    closed: list[str] | None = None         # what the group that has just closed prints
+    piped_from: list[str] = []              # the files whose content that may be (_taken_from)
+    groups: list[tuple[list[str], list[str]]] = []          # the two for each open `( )` or `{ }`
+    closed: tuple[list[str], list[str]] | None = None       # and for the group that has just closed
     escaped = frozenset(ESCAPED_NAMES.findall(command))
     for step, ended_by in _steps(tokens):
         if isinstance(step.stdin, _Body):
@@ -146,16 +155,16 @@ def _read(command: str, cwd: str, home: str | None, shells: int, *_told: object)
             step = step._replace(stdin=_written_out(step.stdin, unescaped))
         words = list(step.words)
         while words[:1] == ["{"]:
-            groups.append([])
+            groups.append(([], []))
             del words[0]
         if words[:1] == ["}"]:
             closed = groups.pop() if groups else None
             del words[0]
         words = _past_assignments(words, values)
-        printed = None
+        printed, taken = None, []
         if words:
             if not place.move(os.path.basename(words[0]), words[1:]):
-                printed = _written_by(words, step, piped, place, values, out)
+                printed, taken = _written_by(words, step, piped, piped_from, place, values, out)
                 for code in _shell_code(words, _fed(step.stdin, piped), place, values, out) if shells else ():
                     inner = _read(code, place.here, home, shells - 1, *_told)
                     # each text and source once: a script started many times writes the same each time, and
@@ -165,23 +174,27 @@ def _read(command: str, cwd: str, home: str | None, shells: int, *_told: object)
                             there = held.setdefault(path, [])
                             there.extend(dict.fromkeys(one for one in each if one not in there))
         elif closed is not None:            # `( … ) > file`, `{ …; } | sh`: the group's output goes on as one
-            printed = None if step.redirects else closed
+            texts, holds = closed
+            holds = holds + _input_files(step, [], place, values, out)        # `{ cat; } < file`
+            printed, taken = None if step.redirects else texts, holds
             _note_unplaced([target for _, target in step.redirects], place, values, out)
             for _, target in step.redirects:
                 if (path := _real(target, place.here, values)) is not None:
-                    out.texts.setdefault(path, []).extend(closed)
+                    out.texts.setdefault(path, []).extend(texts)
+                    _carry(out, path, holds)
         closed = None
         if ended_by in PIPES:
-            piped = printed
+            piped, piped_from = printed, taken
         else:
-            if groups and printed:
-                groups[-1].extend(printed)
+            if groups:
+                groups[-1][0].extend(printed or [])
+                groups[-1][1].extend(taken)
             if words or ended_by != "(":    # `echo x | ( sh )`: what is piped in reaches the commands inside
-                piped = None
+                piped, piped_from = None, []
         if ended_by == "(":
             saved.append(dict(values))
             place.open()
-            groups.append([])
+            groups.append(([], []))
         elif ended_by == ")":
             values = saved.pop() if saved else values
             place.close()
@@ -189,14 +202,16 @@ def _read(command: str, cwd: str, home: str | None, shells: int, *_told: object)
     return out
 
 
-def _written_by(words: list[Word], step: _Step, piped: list[str] | None, place: _Place,
-                values: dict[str, str], out: Writes) -> list[str] | None:
-    """Take what one command writes and is fed into `out`; the text it prints on its standard output, when the line
-    holds it and no redirection takes it away."""
+def _written_by(words: list[Word], step: _Step, piped: list[str] | None, piped_from: list[str], place: _Place,
+                values: dict[str, str], out: Writes) -> tuple[list[str] | None, list[str]]:
+    """Take what one command writes and is fed into `out`. What it prints on its standard output: the text, when the
+    line holds it and no redirection takes it away, and the files whose content it may be (kept whatever it redirects:
+    `2>log` leaves standard output where it was)."""
     program, args = os.path.basename(words[0]), words[1:]
     fed = _fed(step.stdin, piped)
     printed = _printed(program, args, fed, values)
     catted = _catted(program, args, place, values)
+    taken = _taken_from(program, args, _input_files(step, piped_from, place, values, out), place, values, out)
     if fed is not None:
         out.fed.extend((program, text) for text in fed)
     _note_unplaced([target for _, target in step.redirects], place, values, out)
@@ -211,8 +226,49 @@ def _written_by(words: list[Word], step: _Step, piped: list[str] | None, place: 
             out.unread.append((program if program in ("echo", "printf", "cat") else "redirect", path))
         else:
             out.texts.setdefault(path, []).extend(printed)
-    _file_writes(program, args, fed, place, values, out)
-    return None if step.redirects else printed
+        _carry(out, path, taken)
+    _file_writes(program, args, fed, taken, place, values, out)
+    return None if step.redirects else printed, taken
+
+
+def _taken_from(program: str, args: list[Word], given: list[str], place: _Place, values: dict[str, str],
+                out: Writes) -> list[str]:
+    """The files whose content one command's output may be, in whole or in part. A program that prints what it is given
+    gives the files it is named that are there, or that the line has written, and else what comes on its standard input
+    (`given`); `dd` names its file by `if=`; a copy of standard input takes `given`. Read as all of each file."""
+    if program == "dd":
+        named = [Word(word[3:], expands=word.expands, globs=word.globs) for word in args if word.startswith("if=")]
+    elif program in PASSES_ON or program in registry.names_with("reads", prints=("all", "one")):
+        named = [] if program == "tee" else [word for word in args if not word.startswith("-")]
+    elif program in registry.names_with("writes", copies_content=True):
+        return given if STDIN_NAMES.intersection(args) else []
+    else:
+        return []
+    paths = [_real(name, place.here, values) for name in named if name not in STDIN_NAMES]
+    found = [path for path in paths if path is not None and _held(path, out)]
+    return list(dict.fromkeys(found + given if not found or STDIN_NAMES.intersection(args) else found))
+
+
+def _input_files(step: _Step, piped_from: list[str], place: _Place, values: dict[str, str], out: Writes) -> list[str]:
+    """The files whose content a command may read on its standard input: the one `<` names, else what is piped to it."""
+    if step.infile is None:
+        return piped_from
+    path = _real(step.infile, place.here, values)
+    return [path] if path is not None and _held(path, out) else []
+
+
+def _held(path: str, out: Writes) -> bool:
+    """Whether a file is there, or is one the line has put something into."""
+    return os.path.isfile(path) or path in out.copies or path in out.texts
+
+
+def _carry(out: Writes, path: str, sources: list[str]) -> None:
+    """`path` gets the content of `sources`, beside what else is known of it. Added only: a file whose text the line
+    does not hold stays listed as one."""
+    held = out.copies.get(path, ())
+    new = [source for source in dict.fromkeys(sources) if source != path and source not in held]
+    if new and path != os.devnull:
+        out.copies.setdefault(path, []).extend(new)
 
 
 def _shell_code(words: list[Word], fed: list[str] | None, place: _Place, values: dict[str, str],
@@ -258,6 +314,7 @@ def _steps(tokens: list[tuple]):
     words: list[Word] = []
     redirects: list[tuple[str, Word]] = []
     stdin: str | None | bool = None
+    infile: Word | None = None
     piped = False
     at = 0
     while at < len(tokens):
@@ -276,14 +333,14 @@ def _steps(tokens: list[tuple]):
                 elif operator == "<<<" and target[0] == "word":
                     stdin = _HereString(target[1] + "\n") if target[1].expands else str(target[1]) + "\n"
                 elif operator in ("<", "<>"):
-                    stdin = False
+                    stdin, infile = False, target[1] if target[0] == "word" else None
         elif token[0] in ("control", "break"):
             operator = token[1] if token[0] == "control" else ";"
-            yield _Step(words, redirects, False if stdin is None and piped else stdin), operator
+            yield _Step(words, redirects, False if stdin is None and piped else stdin, infile), operator
             piped = operator in PIPES
-            words, redirects, stdin = [], [], None
+            words, redirects, stdin, infile = [], [], None, None
         at += 1
-    yield _Step(words, redirects, False if stdin is None and piped else stdin), ""
+    yield _Step(words, redirects, False if stdin is None and piped else stdin, infile), ""
 
 
 def _body(body: Word | None) -> str | bool:
@@ -405,11 +462,18 @@ def _unescaped(text: str) -> str:
     return ESCAPE.sub(one, text)
 
 
-def _file_writes(program: str, args: list[Word], fed: list[str] | None, place: _Place,
+def _file_writes(program: str, args: list[Word], fed: list[str] | None, taken: list[str], place: _Place,
                  values: dict[str, str], out: Writes) -> None:
     """The files a program writes by its own operands: `tee`'s, from its input; a copy's, from its
     source; and those whose text the line does not hold."""
     operands = [a for a in args if not a.startswith("-") or a == "-"]
+    options = registry.words_of(program, "writes", "output_options")        # `sort -o made.py file`
+    outputs = [args[at + 1] for at, word in enumerate(args[:-1]) if word in options]
+    outputs += [Word(word[3:], expands=word.expands, globs=word.globs) for word in args
+                if program == "dd" and word.startswith("of=")]
+    for name in outputs:
+        if (path := _real(name, place.here, values)) is not None:
+            _carry(out, path, taken)
     if program == "tee" or program in registry.names_with("writes", copies_content=True):
         _note_unplaced(args, place, values, out)
     if program == "tee":
@@ -419,9 +483,10 @@ def _file_writes(program: str, args: list[Word], fed: list[str] | None, place: _
                     out.unread.append(("tee", path))
                 else:
                     out.texts.setdefault(path, []).extend(fed)
+                _carry(out, path, taken)
     elif program in registry.names_with("writes", copies_content=True):      # put a file under another name, with the source's content
         args = registry.long_forms(program, "writes", args)     # `ln --sy` is `ln --symbolic`
-        _copied(program, args, _operands(program, args), place, values, out)
+        _copied(program, args, _operands(program, args), taken, place, values, out)
     elif program in registry.names_with("writes", fetch=True):      # write a file whose text the line does not hold
         options = registry.words_of(program, "writes", "fetch_options")
         names = [args[at + 1] for at, word in enumerate(args[:-1]) if word in options] \
@@ -448,8 +513,8 @@ def _operands(program: str, args: list[Word]) -> list[Word]:
     return operands
 
 
-def _copied(program: str, args: list[Word], operands: list[Word], place: _Place, values: dict[str, str],
-            out: Writes) -> None:
+def _copied(program: str, args: list[Word], operands: list[Word], taken: list[str], place: _Place,
+            values: dict[str, str], out: Writes) -> None:
     """A copy puts each source's content at the destination (the last operand; under it when it is a folder).
     A symbolic link reads its source from the folder the link stands in, as the system resolves it; it takes
     the folder a `-t` option names too."""
@@ -477,6 +542,7 @@ def _copied(program: str, args: list[Word], operands: list[Word], place: _Place,
                 break
             target = os.path.join(destination, os.path.basename(source)) if folder else destination
             out.copies.setdefault(target, []).append(source)
+            _carry(out, target, taken)          # `cp /dev/stdin made.py < file`
 
 
 def _is_symbolic(program: str, args: list[Word]) -> bool:
