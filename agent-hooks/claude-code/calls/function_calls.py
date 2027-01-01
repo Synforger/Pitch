@@ -9,6 +9,8 @@ as they do in the shell; of a `( )` function, and of a body that declares variab
 parentheses, which give back the folder and the variables. A line is filled with the functions it defines itself, a
 script file with its own. The code of `bash -c` is a body of the same kind, the words after its `$0` those of the
 call.
+The same call repeated with nothing between is written out twice and no more, where each run of its body leaves what
+the one before left (_runs_alike).
 
 A program held in a variable is a call of a name the line gives too (`PY=python3; $PY x.py`): behind it the call is
 written once more with the program's name in place, where the variable holds an interpreter or a shell.
