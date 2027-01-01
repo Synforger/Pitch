@@ -36,7 +36,8 @@ the line settles it all the same is for its reader to ask (gated_words.told).
 
 What is written without text in the line (`curl -o`, `wget -O`, `rsync`, `ditto`, `ln`, `sed -i`, a
 copy of something this cannot name, a redirection of any other command's output, `tee` of a pipe it
-cannot read) is listed as unread, with how it writes: those files run as the disk holds them.
+cannot read) is listed as unread, with how it writes: those files run as the disk holds them, and with the
+files _taken_from names beside it.
 """
 
 from __future__ import annotations
@@ -59,6 +60,8 @@ from shell_lines import HEREDOC
 
 #: How many shells deep the code a line starts is read for what it writes.
 SHELL_DEPTH = 3
+#: The most sets of words a script is read with, for the values the loops of a line hand it.
+LOOP_READINGS = 16
 #: The operators that write a command's standard output into a file.
 STDOUT_FILES = WRITES - {"<>"}
 #: What `printf` is read to print: its conversions of a word (`%s`, `%b`, `%d`, `%i`) and `%%`.
@@ -76,6 +79,8 @@ ESCAPED_NAMES = re.compile(r"\\\$\{?([A-Za-z_]\w*)")
 DECLARES = frozenset({"declare", "export", "readonly", "typeset"})
 #: The programs that read a `host:` ahead of a path as the machine it is on.
 REMOTE_COPIES = frozenset({"rsync", "scp"})
+#: The names of standard input as a file: what comes by them is not in the line.
+STDIN_NAMES = frozenset({"-", "/dev/stdin", "/dev/fd/0"})
 #: The options of `echo` that change what it prints.
 ECHO_OPTIONS = re.compile(r"-[neE]+")
 
@@ -142,6 +147,7 @@ def _read(command: str, cwd: str, home: str | None, shells: int, *_told: object)
     groups: list[tuple[list[str], list[str]]] = []          # the two for each open `( )` or `{ }`
     closed: tuple[list[str], list[str]] | None = None       # and for the group that has just closed
     escaped = frozenset(ESCAPED_NAMES.findall(command))
+    loops: dict[str, list[str]] = {}        # the name of each `for` of the line -> the words it takes
     for step, ended_by in _steps(tokens):
         if isinstance(step.stdin, _Body):
             step = step._replace(stdin=_written_out(step.stdin, values))
@@ -156,11 +162,13 @@ def _read(command: str, cwd: str, home: str | None, shells: int, *_told: object)
             closed = groups.pop() if groups else None
             del words[0]
         words = _past_assignments(words, values)
+        if words[:1] == ["for"] and words[2:3] == ["in"]:
+            loops[str(words[1])] = [filled for word in words[3:] if (filled := _filled(word, values)) is not None]
         printed, taken = None, []
         if words:
             if not place.move(os.path.basename(words[0]), words[1:]):
                 printed, taken = _written_by(words, step, piped, piped_from, place, values, out)
-                for code in _shell_code(words, _fed(step.stdin, piped), place, values, out) if shells else ():
+                for code in _shell_code(words, _fed(step.stdin, piped), place, values, loops, out) if shells else ():
                     inner = _read(code, place.here, home, shells - 1, *_told)
                     # each text and source once: a script started many times writes the same each time, and
                     # every later reader reads each one it is given
@@ -273,10 +281,11 @@ def _carry(out: Writes, path: str, sources: list[str]) -> None:
 
 
 def _shell_code(words: list[Word], fed: list[str] | None, place: _Place, values: dict[str, str],
-                out: Writes) -> list[str]:
+                loops: dict[str, list[str]], out: Writes) -> list[str]:
     """The shell code one command starts, past what stands before its program (`timeout`, `env`, `nice`): the command
     line `eval` and its like hand on, what a shell is handed with `-c` or fed, and the script a shell, `source` or its
-    own path runs, with the words it is handed written out, as the disk holds it and as the line has written it."""
+    own path runs, with the words it is handed written out (_with_words), as the disk holds it and as the line has
+    written it."""
     # here, not above: these ask calls.line, which asks this module
     from calls import arguments, program_runs
     from calls.texts import script_text
@@ -284,8 +293,9 @@ def _shell_code(words: list[Word], fed: list[str] | None, place: _Place, values:
     codes = list(lines)
     for command in ([program] if program else []) + nested:
         name = os.path.basename(command[0])
-        if language_of(name) == "shell" and (handed := code_options.first_code(name, command[1:])):
-            codes += handed
+        if language_of(name) == "shell" and (handed := code_options.code_words(name, command[1:])[:1]):
+            after = command[handed[0].at + 2:]          # the word `$0` takes, then `$1` on
+            codes += _with_words(handed[0].text, None, after[1:], place, values, loops) if after[1:] else [handed[0].text]
             continue
         found = program_runs.run_of(list(command), place.here, None)
         if found is None and "/" in command[0] and command[0].endswith(".sh"):
@@ -301,10 +311,33 @@ def _shell_code(words: list[Word], fed: list[str] | None, place: _Place, values:
         texts = list(out.texts.get(path, []))
         if (held := script_text(Path(path))) is not None:
             texts.insert(0, held)
-        words_handed = tuple(str(word) if (filled := _filled(word, values)) is None else filled for word in handed)
         for each in texts:
-            codes += arguments.shell_variants(Source("bash", each, words_handed, Path(path), False))[0]
+            codes += _with_words(each, Path(path), handed, place, values, loops)
     return codes
+
+
+def _with_words(code: str, file: Path | None, handed: list[Word], place: _Place, values: dict[str, str],
+                loops: dict[str, list[str]]) -> list[str]:
+    """The shell code with the words it is handed written in, once for each word a `for` of the line gives one that
+    is its name (`for f in a b; do x.sh "$f"`); a script of a `file` with the folder it takes from its own path
+    (`here="$(cd "$(dirname "$0")" && pwd)"`), and as it stands too where that is not sure (arguments.with_own_place)."""
+    # here, not above: this asks calls.line, which asks this module
+    from calls import arguments
+    sets: list[tuple[str, ...]] = [()]
+    for word in handed:
+        looped = VARIABLE.fullmatch(word)
+        taken = (looped and loops.get(looped[1] or looped[2])) \
+            or [str(word) if (filled := _filled(word, values)) is None else filled]
+        sets = [(*before, each) for before in sets for each in taken][:LOOP_READINGS]
+    out: list[str] = []
+    for words in sets:
+        texts = [code]
+        if file is not None and arguments.OWN_PATH.search(code):
+            placed, sure = arguments.with_own_place(code, file, words, named=True)
+            texts = [placed] if sure or placed == code else [code, placed]      # as the other readers read it
+        for text in texts:
+            out += arguments.shell_variants(Source("bash", text, words, file or Path(place.here), False))[0]
+    return list(dict.fromkeys(out))
 
 
 def _steps(tokens: list[tuple]):
@@ -416,8 +449,10 @@ def _marked(printed: list[str] | None, args: list[Word]) -> list[str] | None:
 
 def _catted(program: str, args: list[Word], place: _Place, values: dict[str, str]) -> list[str]:
     """The real paths of the files a `cat` prints, when the line names every one of them: its output written to a
-    file puts their content there, as a copy does. None of them for any other command."""
-    names = [a for a in args if not a.startswith("-")] if program == "cat" else []
+    file puts their content there, as a copy does. None of them for any other command, nor where it prints its
+    standard input beside them."""
+    whole = program == "cat" and not STDIN_NAMES.intersection(args)
+    names = [a for a in args if not a.startswith("-")] if whole else []
     paths = [_real(name, place.here, values) for name in names]
     return [] if None in paths else [path for path in paths if path is not None]
 
@@ -555,8 +590,9 @@ def _copied(program: str, args: list[Word], operands: list[Word], taken: list[st
                 break
             target = os.path.join(destination, os.path.basename(source)) if folder else destination
             out.copies.setdefault(target, []).append(source)
-            if name.startswith("/dev/"):
-                _carry(out, target, taken)      # `cp /dev/stdin made.py < file`
+            if name in STDIN_NAMES:             # `cp /dev/stdin made.py < file`
+                out.unread.append((program, target))
+                _carry(out, target, taken)
 
 
 def _is_symbolic(program: str, args: list[Word]) -> bool:
