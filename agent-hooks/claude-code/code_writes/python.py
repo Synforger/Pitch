@@ -1485,14 +1485,14 @@ class _Reader:
             if method == "open":
                 return [receiver] if table_calls.mode_writes(call, self._member_mode_place(receiver)) else []
             if method in PURE_METHODS or method in GROWS or method.startswith("is_") or known_writes_only \
-                    or table_calls.only_reads(f".{method}", call):
+                    or table_calls.only_reads(f".{method}", call, self._given):
                 return []
             return [*args, *table_calls.unpacked_into(f".{method}", call, self._spelled_folder)]
         if self._defined_call(call) or self._runs_reading_lambda(call) or self._runs_reading_function(call):
             return []
         if name in _opens():
             return table_calls.opened_targets(name, call)
-        if name is not None and (name in self._functions or _pure(name) or table_calls.only_reads(name, call)):
+        if name is not None and (name in self._functions or _pure(name) or table_calls.only_reads(name, call, self._given)):
             return []
         if name == "shutil.which" and self._runs_as_spelled():     # it only looks a program up
             return []
@@ -2152,6 +2152,11 @@ class _Reader:
             seen.add(node.id)
             node = self._values[node.id][0]
         return node
+
+    def _given(self, node: ast.AST | None) -> ast.AST | None:
+        """`node`, or what a name one plain assignment binds, and nothing else, was given. Unlike `_value` it never
+        takes the whole of what a loop walks or an unpacking splits for the value of one of their names."""
+        return self._given_once.get(node.id, node) if isinstance(node, ast.Name) else node
 
     def _word(self, node: ast.AST) -> str:
         """The word `node` stands for when it is a string the code holds, else `_`."""

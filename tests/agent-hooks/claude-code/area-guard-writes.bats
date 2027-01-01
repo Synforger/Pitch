@@ -1504,3 +1504,25 @@ each_judged() {
         "echo '${py}' | timeout 9 python3 -" "echo '${py}' | python3 -u" "C='${py}'; echo \"\$C\" | python3" \
         "python3 /dev/stdin < fix.py"
 }
+
+@test "area-guard writes: the address a script handed arguments binds, connects or serves at is no file, a unix socket's path is" {
+    printf '%s\n' 'import socket, sys' 'port = int(sys.argv[1])' 's = socket.socket()' 's.bind(("127.0.0.1", port))' \
+        'address = ("localhost", port)' 'c = socket.socket()' 'c.connect(address)' \
+        'socket.create_server(("0.0.0.0", port))' > "${CASE}/serve.py"
+    printf '%s\n' 'import socket, sys' 's = socket.socket(socket.AF_UNIX)' "s.bind(\"${PERSONAL}/x.sock\")" > "${CASE}/unix.py"
+    printf '%s\n' 'import socket, sys' 'path = "x.sock"' 's = socket.socket(socket.AF_UNIX)' 's.connect(path)' > "${CASE}/rel.py"
+    printf '%s\n' 'import socket, sys' 'for path in ("a.sock", "b.sock"):' \
+        '    socket.socket(socket.AF_UNIX).bind(path)' > "${CASE}/loop.py"
+    printf '%s\n' 'import socket, sys' 'path, count = "x.sock", 1' \
+        'socket.socket(socket.AF_UNIX).bind(path)' > "${CASE}/unpacked.py"
+    printf '%s\n' 'import sys' 'out = __import__(sys.argv[1])' 'out.connect(("x.txt", "w"))' > "${CASE}/pair.py"
+    read_case
+    bash_in "${PERSONAL}" "python3 ${CASE}/serve.py 8000"
+    passed
+    local command
+    for command in "python3 ${CASE}/unix.py 1" "python3 ${CASE}/rel.py 1" "python3 ${CASE}/loop.py 1" \
+        "python3 ${CASE}/unpacked.py 1" "python3 ${CASE}/pair.py 1"; do
+        bash_in "${PERSONAL}" "${command}"
+        denied || { echo "not denied: ${command}: ${output}"; return 1; }
+    done
+}
