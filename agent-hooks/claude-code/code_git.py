@@ -43,6 +43,8 @@ MAX_VALUES = 24
 MAX_DEPTH = 12
 #: How many expressions one code is evaluated for before what is left counts as untold.
 MAX_STEPS = 20000
+#: What each command is still read with once those are spent, so that a short one is read as written.
+STEPS_EACH = 200
 
 #: Calls that give back the path or the string they are handed.
 _SAME_VALUE = frozenset({"str", "os.fspath", "pathlib.Path", "pathlib.PurePath", "os.path.expanduser",
@@ -149,7 +151,10 @@ def _runs(code: str, file: str | None, words: tuple[str, ...]) -> tuple[Run, ...
         code = code_writes.python.with_arguments(code, list(words))
     try:
         reading = _Python(parsed(code), file)
-        return tuple(dict.fromkeys(reading.runs()))
+        runs = list(reading.runs())
+        if reading.ran_out:     # what was left untold may be a send: each the code spells runs in a folder not told
+            runs += [Run(f"git {found[1]}", UNTOLD) for found in _SPELLED_SEND.finditer(code)]
+        return tuple(dict.fromkeys(runs))
     except (SyntaxError, ValueError, RecursionError):
         return ()
 
@@ -324,6 +329,17 @@ def _summed(values: list):
     return tuple(words)
 
 
+def _grown(value, how: str, more):
+    """`value` after `append`, `extend` or `+=` is handed `more`: a list takes a word or words, a text only `+=` of
+    a text."""
+    if how == "append":
+        return (*value, more if isinstance(more, str) else UNTOLD) if isinstance(value, tuple) else value
+    if isinstance(value, tuple) and isinstance(more, tuple) \
+            or how == "more" and isinstance(value, str) and isinstance(more, str):
+        return value + more
+    return value
+
+
 def _parent(path, times: int = 1):
     if not isinstance(path, str) or path == UNTOLD:
         return UNTOLD
@@ -349,8 +365,10 @@ class _Python:
         self._attributes: dict[str, list[ast.AST]] = {}     # what `self.<name>` is given, in a method or a class body
         self._named_elsewhere: set[str] = set()     # names the code reads, as a name or as an attribute
         self._resolving: dict[str, list] = {}       # a name being followed -> its values so far (`x = x + more`)
-        self._bound_to: dict[str, list] = {}        # _environments, by function
+        self._bound_to: dict[str, tuple[int, list]] = {}    # _environments, by function, with the depth read at
         self._steps = 0
+        self._limit = MAX_STEPS
+        self.ran_out = False        # something was left untold for the steps
         self._bind()
 
     def _bind(self) -> None:
@@ -439,7 +457,10 @@ class _Python:
     def _values(self, node: ast.AST | None, env: dict[str, list], depth: int = 0) -> list:
         """What `node` may be, as the code says it."""
         self._steps += 1
-        if node is None or depth > MAX_DEPTH or self._steps > MAX_STEPS:
+        if node is None or depth > MAX_DEPTH:
+            return [UNTOLD]
+        if self._steps > self._limit:
+            self.ran_out = True
             return [UNTOLD]
         deeper = depth + 1
         if isinstance(node, ast.Constant):
@@ -527,16 +548,16 @@ class _Python:
                 elif how == "each":
                     found += self._each(node, place, env, depth)
             del self._resolving[name]
+        grown: list = []    # what any of the values added makes, a text added to among them
         for how, node, _ in self._given.get(name, []):
             if how not in ("append", "extend", "more"):
                 continue
-            more = self._values(node, env, depth)[0]
-            if how != "append" and isinstance(more, tuple):
-                found = [value + more if isinstance(value, tuple) else value for value in found]
-            elif how == "append":
-                word = more if isinstance(more, str) else UNTOLD
-                found = [(*value, word) if isinstance(value, tuple) else value for value in found]
-        return _some(found) or [UNTOLD]
+            added = self._values(node, env, depth)
+            before = [*found, *grown]
+            found = [_grown(value, how, added[0]) if isinstance(value, tuple) else value for value in found]
+            if len(grown) <= MAX_VALUES:        # past that, only that there are more is kept
+                grown = _some([*grown, *(_grown(value, how, more) for value in before for more in added)])
+        return _some([*found, *grown]) or [UNTOLD]
 
     def _each(self, iterable: ast.AST, place: int | None, env: dict[str, list], depth: int) -> list:
         """What a loop's name takes from a list the code writes out."""
@@ -637,8 +658,10 @@ class _Python:
         if method in _SAME_METHOD:
             return receiver
         if _EDITS.get(method) == len(node.args):
-            words = [self._texts(argument, env, depth)[0] for argument in node.args]
-            return _some(_edited(value, method, words) for value in receiver)
+            words = [self._texts(argument, env, depth) for argument in node.args]
+            first = [_edited(value, method, [each[0] for each in words]) for value in receiver]
+            every = self._combined(lambda way: _edited(way[0], method, list(way[1:])), [receiver, *words])
+            return _some([*first, *every])
         if method == "joinpath":
             choices = [receiver, *(self._values(argument, env, depth) for argument in node.args)]
             return self._combined(_joined, choices)
@@ -707,6 +730,7 @@ class _Python:
         function = self._inside.get(id(at))
         before = [move for place, move in moves if place < (at.lineno, at.col_offset)]
         cwd = next((keyword.value for keyword in call.keywords if keyword.arg == "cwd"), None)
+        self._limit = max(MAX_STEPS, self._steps + STEPS_EACH)
         for env, called in self._environments(function, 0):
             for group in bound:
                 env = {**env, **{parameter: self._values(value, env) for parameter, value in group}}
@@ -723,10 +747,14 @@ class _Python:
         of it is read (a method, a callback), once with every parameter untold."""
         if function is None:
             return [({}, True)]
-        if (known := self._bound_to.get(function.name)) is None:
-            self._bound_to[function.name] = []      # a function that calls itself binds nothing more
-            known = self._bound_to[function.name] = self._bind_calls(function, depth)
-        return known
+        known = self._bound_to.get(function.name)
+        if known is None or depth < known[0]:       # read from deeper, fewer of its callers were followed
+            self._bound_to[function.name] = (depth, [])     # a function that calls itself binds nothing more
+            found = self._bind_calls(function, depth)
+            if known:       # what was told then stays told
+                found += [each for each in known[1] if each not in found]
+            known = self._bound_to[function.name] = (depth, found)
+        return known[1]
 
     def _bind_calls(self, function, depth: int) -> list[tuple[dict[str, list], bool]]:
         arguments = function.args
