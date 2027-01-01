@@ -9293,20 +9293,20 @@ def spells_send(line: str, depth: int = 0) -> bool:
     return spells_call(line, is_send, depth)
 
 
-def fed_to(line: str, words: tuple[str, ...]) -> tuple[list[str], list[str]]:
-    """(the texts, the files) the line feeds the standard input of the call `words`: the heredocs of its program, its
-    here-string, the file `<` names, and what a `cat`, `echo` or `printf` piped into it writes (fed_files)."""
+def fed_to(line: str, words: tuple[str, ...], here: str) -> tuple[list[str], list[str]]:
+    """(the texts, the files) the line feeds the standard input of the call `words`, made in the folder `here`: the
+    heredocs of its program, its here-string, the file `<` names, and what a `cat`, `echo` or `printf` piped into it
+    writes (fed_files)."""
     bare, bodies = split_heredocs(line)
     texts = [body for program, body in bodies if program == os.path.basename(words[0])]
     files: list[str] = []
-    previous = None
-    for step in read_steps(bare, written=line):
+    steps = list(read_steps(bare, written=line))
+    for at, step in enumerate(steps):
         if tuple(program_words(step[0])[0]) == words:
             texts += [step[2]] if step[2] else []
-            files += fed_files(step[1], previous)
-            if previous is not None and previous[3] in ("|", "|&"):
-                texts.append("\n".join(shell_assignments.printed_lines(previous[0])))
-        previous = step
+            files += fed_files(steps, at, here)
+            if at and steps[at - 1][3] in ("|", "|&"):
+                texts.append("\n".join(shell_assignments.printed_lines(steps[at - 1][0])))
     return texts, files
 
 
@@ -9331,7 +9331,7 @@ def container_send(words: tuple[str, ...], here: str, line: str) -> bool:
         return True
     if not container_commands.build_call(words):
         return False
-    lines = dockerfile_runs.command_lines(words, here, *fed_to(line, words))
+    lines = dockerfile_runs.command_lines(words, here, *fed_to(line, words, here))
     return any(spells_call(text, leaves_the_image) for text in lines)
 
 
