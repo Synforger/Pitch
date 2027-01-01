@@ -58,6 +58,7 @@ import cdpath
 import code_options
 import relative_links
 from calls.languages import SHELL, language_of
+from calls.shell_assignments import BEFORE_COMMAND
 from calls.source import Source
 from destination_words import HERE_SPELLED
 from programs import registry
@@ -159,8 +160,9 @@ def _read(command: str, cwd: str, home: str | None, shells: int, *_told: object)
     groups: list[tuple[list[str], list[str]]] = []          # the two for each open `( )` or `{ }`
     closed: tuple[list[str], list[str]] | None = None       # and for the group that has just closed
     escaped = frozenset(ESCAPED_NAMES.findall(command))
-    loops: dict[str, list[str]] = {}        # the name of each `for` of the line -> the words it takes
-    for step, ended_by in _steps(tokens):
+    loops: dict[str, list[str]] = {}        # the name of each `for` and `read` of the line -> the words it takes
+    steps = list(_steps(tokens))
+    for at, (step, ended_by) in enumerate(steps):
         if isinstance(step.stdin, _Body):
             step = step._replace(stdin=_written_out(step.stdin, values))
         elif isinstance(step.stdin, _HereString):
@@ -174,8 +176,16 @@ def _read(command: str, cwd: str, home: str | None, shells: int, *_told: object)
             closed = groups.pop() if groups else None
             del words[0]
         words = _past_assignments(words, values)
-        if words[:1] == ["for"] and words[2:3] == ["in"]:
-            loops[str(words[1])] = [filled for word in words[3:] if (filled := _filled(word, values)) is not None]
+        bare = words[next((at for at, word in enumerate(words) if word not in BEFORE_COMMAND), len(words)):]
+        if bare[:1] == ["for"] and bare[2:3] == ["in"]:
+            loops[str(bare[1])] = [filled for word in bare[3:] if (filled := _filled(word, values)) is not None]
+        elif bare[:1] == ["read"] and len(names := [str(word) for word in bare[1:] if not word.startswith("-")]) == 1:
+            # the lines it is given here, or at the `done` of the loop it is the condition of
+            given = step.stdin if isinstance(step.stdin, str) else next(
+                (each.stdin for each, _ in steps[at + 1:] if each.words[:1] == ["done"]), None) \
+                if words[:1] == ["while"] else None
+            if isinstance(given, str):
+                loops[names[0]] = [line.strip() for line in given.splitlines() if line.strip()]
         printed, taken = None, []
         if words:
             if not place.move(os.path.basename(words[0]), words[1:]):
