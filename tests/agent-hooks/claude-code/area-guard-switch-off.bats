@@ -204,6 +204,15 @@ NO_VERIFY='["git", "push", "--no-verify"]'
         '        subprocess.run(cls.words)' 'R.go()'
 }
 
+@test "area-guard: a lambda or a class attribute in Python handed on the line is refused" {
+    local body
+    for body in $'go = lambda w: subprocess.run(w)\ngo([\'git\', \'push\', \'--no-verify\'])' \
+        $'class R:\n    run = subprocess.run\n    words = [\'git\', \'push\', \'--no-verify\']\nR.run(R.words)'; do
+        bash_in "${PERSONAL}" "$(printf "python3 - <<'PY'\nimport subprocess\n%s\nPY" "${body}")"
+        denied || { echo "not refused: ${body} ${output}"; return 1; }
+    done
+}
+
 @test "area-guard: a lambda that puts none of what it is handed into its command passes" {
     printf 'import subprocess\ngo = lambda note: subprocess.run(["git", "status"])\ngo("git push --no-verify")\n' \
         > "${PERSONAL}/built.py"
