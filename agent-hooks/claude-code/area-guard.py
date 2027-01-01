@@ -213,6 +213,7 @@ from shell_lines import CONTINUES, with_line_breaks  # noqa: E402
 from substitution_words import cuts_a_string, substituted_commands, with_read_files_held, with_substitutions_held  # noqa: E402
 from calls import fed_code  # noqa: E402
 from calls.fed_code import ECHOES, SHELLS  # noqa: E402
+from calls import lone_line  # noqa: E402
 from later import later_part, later_pattern  # noqa: E402
 
 # Parts most calls use nothing of: each is loaded at its first use (_common/later.py).
@@ -1940,6 +1941,64 @@ def opens_array_list(words: list[str]) -> bool:
     return all(ARRAY_SET.match(w) or (declared and w[:1] in ("-", "+")) for w in before)
 
 
+class SubstitutionTails:
+    """Follows the pieces of a line cut at its brackets, and says what the words after a `)` go on from: they are
+    words of the command that holds the substitution, though the line as written is cut there."""
+
+    def __init__(self, line: str) -> None:
+        self._redefined = defined_names(line)
+        self._aliased = False
+        self._held: str | None = None   # the program whose `$( … )` the piece at hand goes on from
+        # of each bracket still open: (the program it goes on for, whether a process substitution opened it), or None
+        self._opened: list[tuple[str, bool] | None] = []
+
+    def past(self, words: list[str], ended_by: str) -> str | None:
+        """Take the next piece, its `words` and what ended it. The answer is about the piece after it: "", it goes on
+        after a `<( … )` or a `>( … )`; a program, it holds that program's words; None, it is read as a command of
+        its own.
+
+        A program is answered after `$( … )` only for one that runs nothing it is handed (lone_line.RUNS_NOTHING):
+        after any other, what stands there is also read as a command of its own, since what the substitution prints
+        may be an option that leaves the next word the one to run (`sudo $(…) ./x`). Nor inside a substitution or a
+        subshell, where what the holder prints may be the code that runs, nor for a name the line may have made
+        another thing, by a function or an alias."""
+        holder, self._held = self._held, None
+        self._aliased = self._aliased or words[:1] == ["alias"]
+        for word in words:
+            if re.fullmatch(r"[<>]\(+", word):
+                self._opened += [("", True), *[None] * (len(word) - 2)]
+        if ended_by == "(":
+            substituted = bool(words) and words[-1].endswith("$")
+            self._opened.append((holder or words[0], False) if substituted else None)
+        elif ended_by == ")" and self._opened and (closed := self._opened.pop()):
+            program, by_process = closed
+            if by_process:
+                return ""
+            self._held = program
+            # `cd` takes the first of its words, not these
+            if program in lone_line.RUNS_NOTHING - {"cd"} and program not in self._redefined \
+                    and not self._aliased and not self._opened:
+                return program
+        return None
+
+
+def as_their_holders_words(words: list[str], program: str | None) -> list[str]:
+    """`words` with `program`, that of the command they go on from (SubstitutionTails.past), written ahead, so they
+    are read as that program's; as they are where there is none, or where they begin with a redirection."""
+    if program and words and not words[0].startswith(("<", ">")):
+        return [program, *words]
+    return words
+
+
+def with_holders_words(steps: list[Step], line: str) -> list[Step]:
+    """The `steps` of `line`, each that goes on past a `$( … )` read as its holder's words (SubstitutionTails)."""
+    tails, program, read = SubstitutionTails(line), None, []
+    for words, redirects, here, ended_by in steps:
+        read.append((as_their_holders_words(words, program), redirects, here, ended_by))
+        program = tails.past(words, ended_by)
+    return read
+
+
 def read_steps(line: str, *, written: str, rough_line: str | None = None) -> list[Step]:
     """split_steps, for a judgement that must not pass a line it cannot read. `line` was made from
     `written` (its heredoc bodies taken out, a shell's body written as its code). Where `line`
@@ -1948,7 +2007,7 @@ def read_steps(line: str, *, written: str, rough_line: str | None = None) -> lis
     (rough_commands; `rough_line` when given)."""
     for candidate in (line, written):
         try:
-            return split_steps(candidate)
+            return with_holders_words(split_steps(candidate), candidate)
         except ValueError:
             pass
     return rough_commands(line if rough_line is None else rough_line)
@@ -4586,23 +4645,14 @@ def matched_calls(made: list[str], typed: Sequence[str], places: Sequence[str]) 
     return [made]
 
 
-def words_after_substitutions(steps: list[Step]) -> frozenset[int]:
-    """The places among the commands of a line where the words go on past the `)` of a `<( … )` or `>( … )`: they are
-    words of the command that holds it, though the line as written is cut there. None where the line was not read
-    a second time with the substitution in its word (substitution_words), which is where such words are read."""
+def words_after_substitutions(steps: list[Step], line: str) -> frozenset[int]:
+    """The places among the commands of `line` where the words go on past the `)` of a `<( … )` or `>( … )`: no word
+    there names a program. None where the line was not read a second time with the substitution in its word
+    (substitution_words), which is where such words are read."""
     if not any(word.startswith(("<(", ">(")) and word.endswith(")") for words, _, _, _ in steps for word in words):
         return frozenset()
-    found: list[int] = []
-    opened: list[bool] = []         # of each bracket still open, whether a process substitution opened it
-    for at, (words, _, _, ended_by) in enumerate(steps):
-        for word in words:
-            if re.fullmatch(r"[<>]\(+", word):
-                opened += [True, *[False] * (len(word) - 2)]
-        if ended_by == "(":
-            opened.append(False)
-        elif ended_by == ")" and opened and opened.pop():
-            found.append(at + 1)
-    return frozenset(found)
+    tails = SubstitutionTails(line)
+    return frozenset(at + 1 for at, (words, _, _, ended_by) in enumerate(steps) if tails.past(words, ended_by) == "")
 
 
 #: A file of code a command runs, as ran_scripts_with_arguments gives it: (the code read -- the program it is
@@ -4634,7 +4684,7 @@ def _ran_scripts(command: str, cwd: str, depth: int, fed_only: bool, every_form:
     standing = Standing(cwd, line=line)
     held = HeldValues(steps, written, bodies)
     links = line_links.LineLinks(led_by)
-    gone_on = words_after_substitutions(steps)
+    gone_on = words_after_substitutions(steps, line)
     for index, (words, redirects, _, ended_by) in enumerate(steps):
         held.begin(index)
         arguments = index in gone_on and words[:1] != [] and not words[0].startswith(("<", ">"))
@@ -8152,14 +8202,16 @@ def send_places(command: str, cwd: str, depth: int = 0, given: tuple[tuple[str, 
     current: list[str] = []
     labels = CaseLabels()
     listing, inside = False, 0          # in an array's list, and how deep in a group inside it (elements_emptied)
+    tails, goes_on = SubstitutionTails(command), None
     for w in [p for word in words for p in pieces(word)] + [";"]:
         if w not in breaks:
             current.append(w)
             continue
         if not listing or inside:
-            run(current)
+            run(as_their_holders_words(current, goes_on))
         opens_list = not listing and w == "(" and opens_array_list(current)
         w = labels.step(current, w)
+        goes_on = tails.past(current, w)
         current = []
         if listing and w == "(":
             inside += 1
