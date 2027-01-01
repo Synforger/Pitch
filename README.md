@@ -1696,7 +1696,14 @@ step earlier, before each tool call, from the same `areas.txt`:
   by `cp`, `mv`, `ln`, `install`, `rsync`, `ditto`, `dd of=` or `tee`, whatever it holds (a copy taken from one passes),
   and so is one a redirect carries there from anywhere but the words and heredocs of the command (`cat file >`, a pipe
   into `cat`, `sed … >`), and
-  any write of ssh's own config file in the operator's `.ssh` folder. Not read: a variable's name the command does not
+  any write of ssh's own config file in the operator's `.ssh` folder; and a line that writes one of git's settings
+  files, whatever it writes and however (a redirect, a heredoc, `sed -i`, Python), or has `git config` set
+  `include.path`, `includeIf.*.path`, `url.*.insteadOf` or `pushInsteadOf`, and then commits or pushes from a repository
+  that reads it, as the guard reads the settings before the line runs (`settings_then_send.py`; a line that sends first,
+  a repository in a new folder of `mktemp -d` and another repository's settings pass). Not seen there: a file the
+  settings already include, written ahead of the send; a bare repository's `config`; a remote's address that the same
+  line changes with `git remote set-url` or `git config remote.*.url` before it pushes; and a write a program makes
+  without the line or its scripts naming the file. Not read: a variable's name the command does not
   spell (`eval`, `export "$n"=…`), code of a language other than Python, a shell and `make` that is given a swapping variable
   from outside, and the files `Include` brings into ssh's config; a variable set inside a subshell counts for the push after it, setting `core.hooksPath` / `guard.scope` /
   `guard.exemptPrefix`, widening the trust in a repository's own hooks

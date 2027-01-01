@@ -172,6 +172,7 @@ import monitor_calls  # noqa: E402
 import nested_claude  # noqa: E402
 import brought_settings  # noqa: E402
 import new_repositories  # noqa: E402
+import settings_then_send  # noqa: E402
 import path_checks  # noqa: E402
 from calls import Call, shell_assignments  # noqa: E402
 from calls.function_calls import defined_names, with_calls_filled  # noqa: E402
@@ -9493,6 +9494,58 @@ def settings_call_change(words: list[str], cwd: str) -> str | None:
     return None
 
 
+def common_git_folder(folder: Path) -> Path | None:
+    """The git folder the repository at `folder` keeps its settings in (a worktree shares its clone's), or None."""
+    import subprocess
+    try:
+        asked = subprocess.run(["git", "-C", str(folder), "rev-parse", "--path-format=absolute", "--git-common-dir"],
+                               capture_output=True, text=True, timeout=GIT_ASK_TIMEOUT_S)
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+    return real(asked.stdout.strip()) if asked.returncode == 0 and asked.stdout.strip() else None
+
+
+def settings_reach(target: Path, repository: Path) -> bool:
+    """Whether the settings written at `target` may be read by a git that runs in `repository`: the operator's and the
+    machine's by any, a repository's by its own, and one whose path only the run tells by any."""
+    if UNKNOWN.search(str(target)) or settings_file_kind(target) == "git":
+        return True
+    common = common_git_folder(repository)
+    if common is not None:
+        return common in target.parents
+    owner = Path(*target.parts[:target.parts.index(".git")])     # a repository that is not there yet
+    return repository == owner or owner in repository.parents
+
+
+def written_settings_sent(command: str, cwd: str) -> str | None:
+    """What a line writes into the settings git reads and then commits or pushes under (settings_then_send), or None.
+    A repository in a new folder of `mktemp -d` is left out: what it sends elsewhere is held by other lines."""
+    command = plain_mktemp(command)
+    folders = {found.group(1): fresh_folder(f"$({found.group(3)})") for found in FRESH_VARIABLE.finditer(command)}
+    command = settings_then_send.with_new_folders(
+        command, {name: folder for name, folder in folders.items() if folder and os.path.isabs(folder)})
+    git_calls = send_places(command, cwd)[4]
+    sends = [(at, places[0]) for at, (places, sub, _, _) in enumerate(git_calls)
+             if sub in settings_then_send.SENDS and FRESH_FOLDER_NAME not in str(places[0])]
+    if not sends:
+        return None
+    every = sum(sub in settings_then_send.SENDS for _, sub, _, _ in git_calls)
+    ahead = settings_then_send.ahead_of_last_send(command, every)
+    for target in named_with_folders(command if ahead is None else ahead, cwd, deployed_code=False)[0]:
+        if FRESH_FOLDER_NAME not in str(target) and settings_file_kind(target) in ("git", "repository") \
+                and any(settings_reach(real(target), repository) for _, repository in sends):
+            return str(target)
+    for at, (places, sub, rest, _) in enumerate(git_calls):
+        if sub != "config" or FRESH_FOLDER_NAME in str(places[0]) or not (key := settings_then_send.moving_key(list(rest))):
+            continue
+        later = [repository for send_at, repository in sends if ahead is None or send_at > at]
+        common = common_git_folder(places[0])
+        if later and ({"--global", "--system"} & set(rest)
+                      or any(common_git_folder(repository) == common for repository in later)):
+            return f"git config {key}"
+    return None
+
+
 def settings_change(tool: str, args: dict, cwd: str, written: str, depth: int = 0) -> str | None:
     """What a call writes of the files git and ssh read their settings from, that moves where a send goes or what it
     connects with, or None (git_settings_files): a Write or an Edit of one, and for a Bash command a `git config` that
@@ -10704,6 +10757,12 @@ def main() -> int:
 
     if moved := settings_change(tool, args, cwd, written):
         deny(f"area-guard: an agent does not write {moved}: {OPERATORS_OWN}")
+        return 0
+
+    if tool == "Bash" and (rewritten := written_settings_sent(args.get("command", ""), cwd)):
+        deny(f"area-guard: this command writes {rewritten} and then commits or pushes under it, before the guard can "
+             f"read what was written: run the one that writes the settings and the one that commits or pushes as two "
+             f"calls")
         return 0
 
     # Words are judged where they leave. While hand writes are told, only a handoff folder is such a place here.
