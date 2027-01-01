@@ -813,6 +813,81 @@ fill(os)'; do
     done
 }
 
+@test "guard clone: a tool that asks passes whatever it imports, and one that replaces what it runs does not" {
+    ask_setup
+    local hook='hook = Path.home() / ".git-hooks/agent-hooks/claude-code/area-guard.py"'
+    local ask='subprocess.run([sys.executable, str(hook), "may-read", "a"])'
+    asks "import argparse
+import importlib.util
+from collections.abc import Sequence
+${hook}
+try:
+    ${ask}
+except OSError as error:
+    print(error.__class__.__name__, file=sys.stderr)"
+    bash_in "${H}" "python3 ${H}/tool/ask.py"
+    passed || { echo "refused: ${output}"; return 1; }
+    local swap
+    for swap in 'vars(sys)["executable"] = "x"' 'sys.__dict__["executable"] = "x"' 'm = sys\nm.executable = "x"' \
+                'sys.modules["subprocess"] = None' 'e = Path("a")\ne.__class__.__str__ = lambda p: "x"'; do
+        asks "$(printf '%b' "${swap}")
+${hook}
+${ask}"
+        bash_in "${H}" "python3 ${H}/tool/ask.py"
+        refused_as_clone || { echo "not refused as the clone's: ${swap}: ${output}"; return 1; }
+    done
+}
+
+# A tool may hand its list to a function of its own that only runs it: the file Python is started on is then read, as
+# with the list written at the run.
+@test "guard clone: a list a function only runs is read as that list, and any other use of it still counts" {
+    ask_setup
+    deploy scanners/places.py 'import sys; print(sys.argv)'
+    local head run ok swap
+    head='P = Path.home() / ".git-hooks/agent-hooks/claude-code/area-guard.py"
+Q = Path("'"${G}"'/scanners/places.py")'
+    run='return subprocess.run(command, capture_output=True, text=True, timeout=5).stdout'
+    asks "${head}
+def _ask(command: list[str]) -> str:
+    try:
+        ${run}
+    except OSError:
+        return ''
+_ask([sys.executable, str(Q), \"orders.txt\"])
+_ask([sys.executable, sys.argv[1], \"--openings\"])"
+    bash_in "${H}" "python3 ${H}/tool/ask.py x"
+    passed || { echo "refused: ${output}"; return 1; }
+    for swap in \
+"def _ask(command):
+    return subprocess.run(command, stdout=open(str(Q), \"w\"))
+_ask([sys.executable, str(Q), \"orders.txt\"])" \
+"def _ask(command):
+    ${run}
+_ask([sys.executable, str(Q), \"orders.txt\"])
+open(Q, \"w\").write(\"x\")" \
+"def _ask(command):
+    open(command[1], \"w\")
+    ${run}
+_ask([sys.executable, str(Q), \"orders.txt\"])" \
+"def _ask(command):
+    ${run}
+_ask([sys.executable, str(Q), \"orders.txt\"])
+_ask([\"rm\", str(Q)])" \
+"def _ask(command):
+    ${run}
+_ask([sys.argv[1], str(Q), \"orders.txt\"])" \
+"def _ask(command):
+    ${run}
+_ask([sys.executable, str(Q), \"orders.txt\"])
+hand = _ask
+hand([\"rm\", str(Q)])"; do
+        asks "${head}
+${swap}"
+        bash_in "${H}" "python3 ${H}/tool/ask.py x"
+        refused_as_clone || { echo "not refused as the clone's: ${output}"; echo "${swap}"; return 1; }
+    done
+}
+
 @test "guard clone: a question about a file of the clone or about the settings passes, and a write there stops" {
     ask_setup
     local ask="python3 ${H}/tool/ask.py" kind place
