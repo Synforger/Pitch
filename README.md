@@ -4610,10 +4610,15 @@ contract:
 - On identity-enforced repositories (enforced org / no-remote /
   `guard.scope enforced`), additionally: the committer and every author
   in the outgoing range must be on the identity allow-list, and direct
-  pushes to protected branches of a pull-request host (GitHub, including
-  ssh host aliases) are refused. A remote without pull requests — a plain
-  ssh host holding a rail's history — has no review flow to bypass, so a
-  direct push there is allowed. Pinned in `tests/git-hooks/hooks.bats`.
+  pushes to protected branches of a pull-request host are refused. That
+  host is GitHub as `_common/github_host.py` reads it, an alias of ssh's
+  settings too, and an address it cannot tell of counts. A remote without
+  pull requests — a plain ssh host holding a rail's history, a folder of
+  this machine — has no review flow to bypass, so a direct push there is
+  allowed. A host with a label that begins `github` (a GitHub Enterprise
+  one) counts as such a host too. The enforced org is read the same way:
+  by an address that spells `github`, and by any other name of the host
+  that reaches it. Pinned in `tests/git-hooks/hooks.bats`.
 - PRs opened through `scripts/pr-create.sh` have their title and body
   scanned before `gh pr create` runs.
 - **Nothing the `gh` CLI sends leaves unscanned** while the PATH shim is
