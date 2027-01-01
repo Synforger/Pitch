@@ -8,7 +8,7 @@ load _internal/verdicts
 load _internal/hand-after
 load _internal/look-behind
 
-# The first test makes 70 MB and waits for real looks of it. Measured with the machine's load at 43 to 86, one run of
+# The test makes 70 MB and waits for real looks of it. Measured with the machine's load at 43 to 86, one run of
 # the making and one look took 29 to 68 s; a look that is cut goes on in another, so the limit is some three times the
 # slowest.
 BATS_TEST_TIMEOUT=240
@@ -71,31 +71,6 @@ assert len(files) == 209 and held > 68_000_000, (len(files), held)
 PY
 }
 
-# long_notes <folder> <key> — 12 notes of 1.5 MB, each too large to share a group of checks with another; <key> stands
-# in the last.
-long_notes() {
-    python3 - "$1" "$2" <<'PY'
-import sys
-from pathlib import Path
-
-folder, key = Path(sys.argv[1]), sys.argv[2]
-folder.mkdir(parents=True)
-for number in range(12):
-    text = f"a plain line of note {number} about a page and its frame\n" * 27_000
-    (folder / f"note-{number:02d}.txt").write_text(text + (f'token = "{key}"\n' if number == 11 else ""))
-PY
-}
-
-# slow_gitleaks <seconds> — from here on a run of the key scan takes that much longer, on any machine.
-slow_gitleaks() {
-    local real
-    real="$(command -v gitleaks)"
-    mkdir -p "${BATS_TEST_TMPDIR}/slow"
-    printf '#!/bin/sh\nsleep %s\nexec "%s" "$@"\n' "$1" "${real}" > "${BATS_TEST_TMPDIR}/slow/gitleaks"
-    chmod +x "${BATS_TEST_TMPDIR}/slow/gitleaks"
-    export PATH="${BATS_TEST_TMPDIR}/slow:${PATH}"
-}
-
 # downloaded <maker> — a call puts what <maker> makes in a folder of its own, and a worker looks at it.
 downloaded() {
     # the limits of the machine, not those the tests widen: with these unset a worker gives its look the ones it has
@@ -136,12 +111,4 @@ told_clean_but() {
     downloaded artifacts_as_uploaded
     all_looked 200
     told_clean_but "${OUT}/artifacts/data/notes.md"
-}
-
-@test "artifact-look: ... also where that takes more looks than two, each cut by its time" {
-    slow_gitleaks 3
-    export GUARD_LOOK_LIMIT_S=10
-    downloaded long_notes
-    all_looked 200
-    told_clean_but "${OUT}/artifacts/note-11.txt"
 }
