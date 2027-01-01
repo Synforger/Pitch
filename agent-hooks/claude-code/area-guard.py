@@ -4506,18 +4506,71 @@ def committed_settings_script(source: calls.Source) -> bool:
     return committed_script_named(source, nested_claude.DISTRIBUTION_SCRIPTS)
 
 
-def is_deployed_hook(source: str) -> bool:
-    """Whether the code that makes a word of a command line (`source`) names the guard's hook as the deployment
-    placed it: every path it names, through the home folder and the links, is `area-guard.py` of a deployed
-    clone that holds what origin/develop holds (deployed_file), and it names one. Python code that runs the hook
-    with `may-read` or `reach` (code_writes.python) does not write the hook or the paths it asks about; code that runs
-    another file or a hook changed by hand does."""
-    home = str(Path.home())
-    paths = [real(p, home) for p in code_paths(source, home)]
-    return bool(paths) and all(p.name == children.rules.GUARD_ENTRY and deployed_file(p) for p in paths)
+def is_deployed_hook(path: str) -> bool:
+    """Whether `path`, through the home folder and the links, is `area-guard.py` of a deployed clone that holds what
+    origin/develop holds (deployed_file). Python code that runs that file with `may-read`, `may-write` or
+    `reach` (code_writes.python) does not write it or what it asks about; code that runs another file or a hook changed by
+    hand does."""
+    found = real(path, str(Path.home()))
+    return found.name == children.rules.GUARD_ENTRY and deployed_file(found)
+
+
+def question_stands(reads: frozenset[str]) -> bool:
+    """Whether the call being judged leaves a question to the hook as its code spells it
+    (code_writes.python.question_stands), `reads` being the variables the hook's path is read from: none of them holds
+    another file here, and nothing on the way to what asks changes what runs (hook_asked_as_it_is)."""
+    judged = calls.line.current()
+    if judged is None or any((held := os.environ.get(name)) is not None and not is_deployed_hook(held)
+                             for name in reads):
+        return False
+    return bool(hook_asked_as_it_is(judged.command, judged.here, reads))
+
+
+@functools.lru_cache(maxsize=None)
+def hook_asked_as_it_is(command: str, cwd: str, reads: frozenset[str], depth: int = 0) -> bool | None:
+    """Whether what a command line runs asks the hook with nothing on the way that changes what a run of the hook does:
+    None where nothing read of it asks. On the way are the line, each file that starts what asks, and each file of code
+    the line runs beside it (an import runs in the same process): none sets a variable of
+    given_variables.changes_the_hook, no folder a Python file of them is run from holds a file under the name of a
+    standard module, and none is of a language other than the shell and Python. Read no deeper than NESTED."""
+    if depth > NESTED:
+        return None
+    changes = functools.partial(given_variables.changes_the_hook, reads=reads)
+    clean = not given_variables.sets_where(command, changes)
+    asks = other = False
+    below: list[bool | None] = []
+    # the Python of the line, written into it or in a file (python_runs), and what the files it runs import
+    pythons = {(code, here): read_from[0] if read_from and read_from[1] == code else None
+               for code, _, here, read_from in python_runs(command, cwd)}
+    for source, here in ran_scripts_with_arguments(command, cwd):
+        if source.program.startswith("python"):
+            pythons[source.text, here] = source.file
+        elif SHELL_CODE.fullmatch(source.program):
+            below.append(hook_asked_as_it_is(source.text, here, reads, depth + 1))
+        else:
+            other = True
+    pythons = {key: file for key, file in pythons.items() if file is None or not is_deployed_hook(str(file))}
+    for (code, here), file in pythons.items():
+        import code_git   # only a call that runs Python
+        asks = asks or code_writes.python.asks_the_hook(code)
+        with code_git.starts_read(code, str(file) if file else None, here) as starts:
+            inner = [*((line, here) for line in code_writes.python.commands_run(code)), *starts]
+            below += [hook_asked_as_it_is(line, folder, reads, depth + 1) for line, folder in inner]
+    for found in below:
+        if found is not None:
+            asks, clean = True, clean and found
+    if not asks:
+        return None
+    for (code, here), file in pythons.items():
+        given = code_writes.python.environment_given(code)
+        if given is None or any(map(changes, given)) \
+                or holds_standard_name(real(file).parent if file else Path(here)):
+            return False
+    return clean and not other
 
 
 code_writes.python.is_the_guard_hook = is_deployed_hook
+code_writes.python.question_stands = question_stands
 
 
 def kept(path: Path, transcript: str | None, marks: set[str] | None = None) -> tuple[str, str] | None:

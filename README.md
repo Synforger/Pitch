@@ -2146,8 +2146,8 @@ step earlier, before each tool call, from the same `areas.txt`:
   command line itself writes into the clone, a redirection of that
   program's output included, is still refused. The file a list in Python code starts Python on
   (`subprocess.run([sys.executable, script, …])`, the program an interpreter the `may-read` form takes) is read by
-  that Python and is not counted as written, unless it is the entry guard, whose lists are held to `may-read` and `reach`; the
-  words after it are counted. A name holding a variable set to `$(mktemp …)` is a new
+  that Python and is not counted as written, unless it is the entry guard, whose lists are held to `may-read`,
+  `may-write` and `reach`; the words after it are counted. A name holding a variable set to `$(mktemp …)` is a new
   temporary file or folder, not a file of the clone (`2> "$tmp"` after `tmp=$(mktemp)`), and so is a name
   made under such a folder that does not leave it by `..`, unless the command names `TMPDIR` (one that
   `mktemp` makes where the command stands, from a template with no `/`, is a file of that folder); any other
@@ -2543,9 +2543,18 @@ step earlier, before each tool call, from the same `areas.txt`:
   nothing, so a tool that runs it, as a shell command or as a list in Python
   (`subprocess.run([sys.executable, hook, "may-read", *folders])`), does not
   write the hook or the folders it asks about. `reach` (the areas a session of
-  `GUARD_WORK_FOLDER` may read inside) only answers too, and passes the same
-  way; any other command of the hook
-  (`child add`) and a hook changed by hand still count as writing the clone. The
+  `GUARD_WORK_FOLDER` may read inside) and `may-write` only answer too, and pass
+  the same way; any other command of the hook
+  (`child add`) and a hook changed by hand still count as writing the clone. A
+  list is read as a question only where it is written to run that hook: its path
+  written whole or put together under the home folder (or the default of a
+  variable that holds no other file), a plain run, and code that puts no other
+  run in its place. `may-write` also asks that no variable set by the line, a
+  file it runs or `env=` changes what the hook does (`PYTHON*`, `PATH`, `HOME`,
+  the guard's own). `may-read` and `reach` do not: the checks that ask `may-read`
+  as a session starts and closes run on lines that cannot be followed to the end,
+  and the tools that ask `reach` hand it a copy of their environment with the
+  folder they ask for. Otherwise the words count as written. The
   program of such a list is the interpreter in use (`sys.executable`), a name with no
   `/` that the PATH finds (`python3`), a system interpreter by its whole path
   (`/usr/bin/python3`, `/opt/homebrew/bin/python3.12`) or one of the platform's

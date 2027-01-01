@@ -152,9 +152,11 @@ goes() {
     [ $((SECONDS - began)) -lt 15 ] || { echo "took $((SECONDS - began)) s"; return 1; }
 }
 
-# The tools that ask the hook (`may-write`) stay unread here: typed, such a tool is taken for writing the hook.
-@test "launched code: a started file that names the entry guard is not followed" {
-    printf 'import subprocess, sys\nsubprocess.run([sys.executable, "%s", "may-write", "s", "p"])\n' "${HOOK}" \
-        > "${PUBLIC}/lib/ask.py"
-    goes 'P = Path("lib/ask.py"); subprocess.run([sys.executable, str(P)])'
+# What asks the deployed hook passes (guard-clone.bats). Another file of that name may do anything with what it is handed.
+@test "launched code: a started file that runs another file under the entry guard's name is read as one typed is" {
+    printf 'import subprocess, sys\nsubprocess.run([sys.executable, "%s", "may-write", "s", "p"])\n' \
+        "${BOLT}/area-guard.py" > "${PUBLIC}/lib/ask.py"
+    printf 'stop\n' > "${GUARD_CONFIG_DIR}/hand-writes.txt"
+    runs 'P = Path("lib/ask.py"); subprocess.run([sys.executable, str(P)])'
+    denied "cannot write ${BOLT}/area-guard.py" || { echo "${output}"; return 1; }
 }
