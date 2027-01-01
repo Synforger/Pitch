@@ -763,7 +763,8 @@ SCRIPT
         "mkdir -p ~/a; cd ~/none; echo x > notes.txt" "mkdir -p \"~/q\"; cd ~/q; echo x > notes.txt" \
         "git worktree add ~/a HEAD && cd ~/none && echo x > notes.txt" \
         "git worktree add ~/a HEAD && cd ~/none; echo x > notes.txt" \
-        "mkdir -p ${H}/a && cd ${H}/none; echo x > notes.txt"; do
+        "mkdir -p ${H}/a && cd ${H}/none; echo x > notes.txt" \
+        "mkdir -p ~/none-b; cd ~/none; echo x > notes.txt"; do
         bash_in "${g}" "${line}"
         denied || { echo "passed: ${line}"; return 1; }
     done
@@ -780,7 +781,8 @@ SCRIPT
         "git worktree add -q --detach ~/tree HEAD && cd ~/tree && echo x > notes.txt" \
         "git clone -q a ~/cloned; cd ~/cloned; echo x > notes.txt" \
         "git init -q ~/begun && cd ~/begun && echo x > notes.txt" \
-        "mkdir -p ${H}/kept 2>&1; cd ${H}/kept; echo x > notes.txt"; do
+        "mkdir -p ${H}/kept 2>&1; cd ${H}/kept; echo x > notes.txt" \
+        "mkdir -p ${H}/kept/in; cd ${H}/kept; echo x > notes.txt"; do
         bash_in "${g}" "${line}"
         passed || { echo "refused: ${line} ${output}"; return 1; }
     done
