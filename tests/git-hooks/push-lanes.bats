@@ -132,3 +132,20 @@ refused_when() {
     [[ "${output}" != *"documents: said"* ]]
     [[ "${output}" != *"deep: said"* ]]
 }
+
+@test "push lanes: a refusal is not followed by what a check that passed says" {
+    export HOW_documents=refuse
+    push_copy
+    [ "$status" -eq 1 ]
+    [[ "${output}" == *"documents: said"* ]]
+    [[ "${output}" != *"deep: said"* ]]
+}
+
+@test "push lanes: a push of two refs is checked once over both" {
+    run bash -c "printf '%s\n%s\n' \"\$1\" \"\$2\" | bash '${COPY}/git-hooks/pre-push' origin '${SYNFORGER_URL}'" _ \
+        "refs/heads/feature/x ${HEAD_SHA} refs/heads/feature/x ${BASE}" \
+        "refs/heads/second ${HEAD_SHA} refs/heads/second ${BASE}"
+    printf '%s\n' "${output}"
+    [ "$status" -eq 0 ]
+    [[ "${output}" == *"(2 refs at once)"* ]]
+}
