@@ -124,7 +124,7 @@ def placed_files(command: str, cwd: str | CommandFolder, split_options: SplitOpt
         return []
     values = destination_words.known_values(command)
     found = []
-    for (words, _), folder in zip(commands, CommandFolder.along(commands, cwd)):
+    for (words, _), folder in zip(commands, CommandFolder.along(commands, cwd, command)):
         if program := PLACERS.get(os.path.basename(words[0])):
             args = [destination_words.filled(word, values) for word in words[1:]]
             found += _placed_by(program, args, folder, split_options, is_wanted)

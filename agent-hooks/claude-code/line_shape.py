@@ -28,11 +28,15 @@ class Node:
         self.parent: Group | None = None
         self.pipeline: list[Node] = []
         self.order = 0
+        self._program: tuple[int, list[str]] = (-1, [])     # (how many words it was read of, what was read)
 
     @property
     def program(self) -> list[str]:
-        """The program and its words, past what runs it (`sudo`, `env`, an assignment); empty where there is none."""
-        return program_of(list(self.words))[0]
+        """The program and its words, past what runs it (`sudo`, `env`, an assignment); empty where there is none.
+        Read once for the words the node holds, which are only added to: the readers ask for it over and over."""
+        if self._program[0] != len(self.words):
+            self._program = len(self.words), program_of(list(self.words))[0]
+        return self._program[1]
 
     @property
     def name(self) -> str:
@@ -49,6 +53,8 @@ class Group(Node):
         self.opener, self.function = opener, function
         self.nodes: list[Node] = []
         self.holder: tuple[Node, str] | None = None
+        # of a whole line: the bodies of its functions by name and the calls of them (line_flow, filled by it)
+        self.functions: tuple[dict, dict] | None = None
 
 
 class _Reader:

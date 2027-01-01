@@ -1455,3 +1455,52 @@ through_links() {
         "ln -s ${other}/note.md zz" "ln -s ${other}/note.md zz && cat zz" "ln -s ${other}/note.md zz && rm zz" \
         "ln -s ${other} zz && rm -rf zz" "ln -s ${other} zz && mv zz yy" "echo x > zz; ln -s ${other}/note.md zz"
 }
+
+# each_judged <denied|passed> <command>... — every command gets the answer named.
+each_judged() {
+    local want="$1" form wrong=0
+    shift
+    for form in "$@"; do
+        bash_in "${CASE}" "${form}"
+        "${want}" || { echo "not ${want}: ${form}: ${output}"; wrong=1; }
+    done
+    [ "${wrong}" -eq 0 ]
+}
+
+@test "area guard: words made by split or taken by *args are read as the command's words" {
+    read_case
+    local out="${PERSONAL}/piped.md"
+    each_judged denied \
+        "python3 -c 'import subprocess; subprocess.run(\"cp note.md ${out}\".split())'" \
+        "python3 -c 'import shlex, subprocess; subprocess.run(shlex.split(\"cp note.md ${out}\"))'" \
+        "python3 -c 'import subprocess; run = lambda *a: subprocess.run(list(a)); run(\"cp\", \"note.md\", \"${out}\")'" \
+        "$(printf 'python3 - <<E\nimport subprocess\ndef run(*a):\n    subprocess.run(a)\nrun("cp", "note.md", "%s")\nE' "${out}")"
+    each_judged passed "python3 -c 'import subprocess; subprocess.run(\"ls -l\".split())'"
+}
+
+@test "area guard: code piped to an interpreter is read as its code" {
+    read_case
+    local out="${PERSONAL}/piped.md"
+    local js="require(\"fs\").writeFileSync(\"${out}\", \"x\")"
+    each_judged denied \
+        "echo '${js}' | node" "printf '%s\\n' '${js}' | node -" \
+        "echo 'File.write(\"${out}\", \"x\")' | ruby" "echo 'open(F, \">\", \"${out}\")' | perl" \
+        "echo 'Deno.writeTextFileSync(\"${out}\", \"x\")' | deno run -" "echo 'open(\"${out}\", \"w\")' | python3" \
+        "echo 'touch ${out}' | bash" "echo 'do shell script \"echo x > ${out}\"' | osascript -"
+    # a program that is handed a file of code, or code of its own, reads what is piped to it as data
+    printf 'x\n' > "${CASE}/s.js"
+    each_judged passed "echo '${out}' | node s.js" "echo '${out}' | python3 -c 'print(input())'" \
+        "echo '${out}' | python3 -m json.tool" "echo 'console.log(1)' | node"
+}
+
+@test "area guard: code that reaches an interpreter through a group, a pipe of pipes, a wrapper or a name is read" {
+    read_case
+    local out="${PERSONAL}/piped.md"
+    local py="open(\"${out}\", \"w\")"
+    printf "open('%s','w').write('x')\n" "${out}" > "${CASE}/fix.py"
+    each_judged denied \
+        "{ echo '${py}'; } | python3" "(echo '${py}') | python3" "echo '${py}' | cat | python3" \
+        "echo '${py}' | tee k.py | python3" "python3 < <(echo '${py}')" "echo '${py}' | env X=1 python3" \
+        "echo '${py}' | timeout 9 python3 -" "echo '${py}' | python3 -u" "C='${py}'; echo \"\$C\" | python3" \
+        "python3 /dev/stdin < fix.py"
+}
