@@ -3110,6 +3110,7 @@ class Standing:
 
     def __init__(self, cwd: str, *, line: str = "", unknown_stays: bool = True, cdpath_line: str = "") -> None:
         self.here = self.previous = str(real(cwd))
+        self.stood = [self.here]        # every folder the line has stood in (files_under)
         self.dirs: list[str] = []
         self._subshells: list[tuple[str, str, list[str], list[str | None], str | None, object]] = []
         self._line = line
@@ -3145,6 +3146,7 @@ class Standing:
                 self.unread_name = None
             new = self.previous if target == "-" else str(real(searched or target or str(Path.home()), self.here))
             self.previous, self.here = self.here, new
+            self.stood.append(new)
             return True
         if tool == "popd":
             if self.dirs:
@@ -4440,7 +4442,7 @@ def _names_read(command: str, cwd: str, depth: int, *, deployed_code: bool, dist
                 for text in in_environment(tool, for_shell(tool, stdin), ahead):
                     handed_code(tool, text, here)
             if depth < NESTED:
-                made = matched_calls([filled(words[0]), *args], words, [here])
+                made = matched_calls([filled(words[0]), *args], words, [here], standing.stood)
                 for call in (each for one_made in made for each in links.calls(tuple(one_made), here)):
                     reading = calls.read(Call(tuple(call), here, tuple(filled(f) for f in fed),
                                               calls.python_imports.pythonpath_of(ahead, here)))
@@ -4659,17 +4661,35 @@ def ran_scripts(command: str, cwd: str, depth: int = 0, *, fed_only: bool = Fals
             in ran_scripts_with_arguments(command, cwd, depth, fed_only=fed_only, every_form=every_form)]
 
 
-def matched_calls(made: list[str], typed: Sequence[str], places: Sequence[str]) -> list[list[str]]:
+#: A file named under a head no reading settles: `$D/x.py`, `$OLDPWD/x.py`, `$(git rev-parse --show-toplevel)/x.py`.
+UNTOLD_HEAD = re.compile(r"(?:\$\{?\w+\}?|\$\([^()]*\)|`[^`]*`)/(?P<rest>[^$`*?\[\]]+)")
+
+
+def files_under(word: str, folders: Sequence[str]) -> list[str]:
+    """The files a word with such a head may name: the rest of it in each of `folders` and in the repository each
+    stands in."""
+    if not (found := UNTOLD_HEAD.fullmatch(word)):
+        return []
+    roots = [str(above) for folder in folders for above in (Path(folder), *Path(folder).parents)
+             if (above / ".git").exists()]
+    return [path for folder in dict.fromkeys([*folders, *roots])
+            if os.path.isfile(path := os.path.join(folder, found["rest"]))]
+
+
+def matched_calls(made: list[str], typed: Sequence[str], places: Sequence[str],
+                  stood: Sequence[str] = ()) -> list[list[str]]:
     """`made`, the call `typed` as the line's values write it out. Where a value put in is a pattern (`for s in
     ./*.py; do python3 "$s"`), the call once for each file it matches from the folders the command stands in, the
-    first opened_loops.MOST_WORDS of each; else, or where it matches nothing, `made` alone."""
+    first opened_loops.MOST_WORDS of each; else, or where it matches nothing, `made`. Beside `made`, the call with
+    each file a word may name whose head is not told (files_under, over `places` and `stood`)."""
     for at, word in enumerate(made):
         if word not in typed and GLOB.search(word):
             found = [match for here in places
                      for match in first_matches(from_folder(word, glob.escape(here)), opened_loops.MOST_WORDS)]
             if found:
                 return [[*made[:at], match, *made[at + 1:]] for match in sorted(set(found))]
-    return [made]
+    return [made, *([*made[:at], path, *made[at + 1:]] for at, word in enumerate(made)
+                    for path in files_under(word, [*places, *stood]))]
 
 
 def words_after_substitutions(steps: list[Step], line: str) -> frozenset[int]:
@@ -4728,7 +4748,8 @@ def _ran_scripts(command: str, cwd: str, depth: int, fed_only: bool, every_form:
             for code in calls.arguments.held_lines(held, words[:len(words) - len(rest)], rest) if depth < NESTED else []:
                 found += [(calls.Source("sh", code, (), None, True), here) for here in places]
             handed_on = calls.arguments.handed_calls(held, index, words[:len(words) - len(rest)], rest)
-            for typed in [each for made_call in handed_on for each in matched_calls(made_call, rest, places)]:
+            for typed in [each for made_call in handed_on
+                          for each in matched_calls(made_call, rest, places, standing.stood)]:
                 tool = os.path.basename(typed[0])
                 for call, here in [(each, here) for here in places for each in links.calls(typed, here)]:
                     made += links_of(tool, call[1:], here, links.is_folder)

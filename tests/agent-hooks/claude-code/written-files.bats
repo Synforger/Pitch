@@ -1363,3 +1363,26 @@ folder_said() {
     judged denied "${made}"
     judged passed 'bash -c "cd \$PWD/other && bash src.sh"'
 }
+
+# named_later <file> — the ways a run file <file>.py is named by a folder the line left behind or a loop's value.
+named_later() {
+    local f="$1.py"
+    forms=("cd pkg; D=\$(pwd); cd ..; python3 \"\$D/$f\"" "cd pkg; python3 \"\$OLDPWD/$f\"" \
+        "python3 \"\$(git rev-parse --show-toplevel)/$f\"" \
+        "for a in x; do for f in $f; do bash arg.sh \"\$f\"; done; done" \
+        "while read -r f; do bash arg.sh \"\$f\"; done <<< $f" "read -r f <<< $f; bash arg.sh \"\$f\"")
+}
+
+@test "written files: a run file named by a folder the line left behind or a loop's value is read" {
+    local forms
+    script src.py "${TICKET_CODE}"; script pkg/src.py "${TICKET_CODE}"; script arg.sh 'cp "$1" fix.py'"${NL}"'python3 fix.py'
+    named_later src
+    judged denied "${forms[@]}"
+}
+
+@test "written files: ... and the same names of a file with harmless code pass" {
+    local forms
+    script note.py "${HARMLESS_CODE}"; script pkg/note.py "${HARMLESS_CODE}"; script arg.sh 'cp "$1" fix.py'"${NL}"'python3 fix.py'
+    named_later note
+    judged passed "${forms[@]}" "for f in *.py; do python3 \"\$f\"; done"
+}
