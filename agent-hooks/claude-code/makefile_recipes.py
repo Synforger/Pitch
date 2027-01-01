@@ -34,7 +34,6 @@ from pathlib import Path
 from typing import NamedTuple
 
 from programs import registry
-from untold_writes import UNREAD
 
 #: The names make looks for, in order, when no makefile is named.
 DEFAULT_NAMES = ("GNUmakefile", "makefile", "Makefile")
@@ -375,6 +374,7 @@ class _Rules(NamedTuple):
 
 def _words(text: str, variables: Variables) -> list[str]:
     """The words of the targets or prerequisites of a rule, with the variables put in."""
+    from untold_writes import UNREAD    # only where a makefile is read: a call that passes loads no such part
     found = [word for reading in _readings(text, variables) for word in reading.split()]
     if any(UNREAD.search(word) or "*" in word or "?" in word or "[" in word for word in found):
         raise _Untold
