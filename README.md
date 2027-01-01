@@ -1294,11 +1294,18 @@ step earlier, before each tool call, from the same `areas.txt`:
   it walks, is judged with the values the line holds written out too (`d=a; cat "$d/../x"`, the name `read` takes
   from an `echo`, an element of an array, what `xargs` takes from an `echo`). Code handed to a shell or an
   interpreter (`bash -c`, `eval`, a heredoc) is read with those values written out too, and Python that composes a
-  path from `os.environ` or `os.getenv` with them. A value the line does not spell (`$(…)`, an argument) fills
+  path from `os.environ` or `os.getenv` with them, a file of code the line runs included. A value that is a
+  pattern (`for s in ./*.py; do python3 "$s"`) runs each file it matches, 16 at most, and each of them is read.
+  A value the line does not spell (`$(…)`, an argument) fills
   nothing. A value set ahead of `.`, `source` or `eval` is still that value after it: what they set is not read. A
   path that Python code composes from what it holds (`Path(d) / ".."`, `os.path.join`, an f-string, `__file__`) is
   read where a call that reads a file is handed it or the code walks it; one only the run tells is not. Not read as a
-  write, before the call or after it: a composed path handed to a call not known to write it. A folder that
+  write, before the call or after it: a composed path handed to a call not known to write it. What Python removes or
+  moves away under a folder it composes (`for old in (root / "state" / name).glob("*.log")`, a name put under it that
+  only the run tells) is judged in that folder, not at `root`, which its names only go through; code that may climb out
+  of the folder (`..` anywhere in it, `.parent.parent`, `os.path.dirname`) and a folder that holds a place the guard
+  keeps (its clone, settings, marks, tables and logs, the tabs' table, a boundary) are read as written, with all they
+  name. A folder that
   `grep --exclude-dir` keeps out of the walk is not read, and the word `--exclude-dir`,
   `--exclude` or `--include` takes is no folder or pattern of the call, in a word of its own
   as after `=`.
@@ -1806,7 +1813,10 @@ step earlier, before each tool call, from the same `areas.txt`:
   `getattr`, `__import__`) whose arguments hold git and a skip however the code builds them (`" ".join`,
   `+`, an f-string, a `*name` in a list, a name given such strings), every command the reading of sends finds
   (a helper called twice among them), and git run while the code sets a skip variable for
-  the whole program (`os.environ[…]`, `os.putenv`). Another language's code is not read for the
+  the whole program (`os.environ[…]`, `os.putenv`). A command run through a value is one too, for both
+  readings (`agent-hooks/claude-code/calls/run_values.py`): a runner handed to a call (`map`, `submit`, a thread, a helper),
+  built into a `partial`, kept in a dict, a name or an attribute, or got by `getattr`; the words a method
+  is handed or keeps in `self` are read with it. Words the code does not write out refuse nothing there. Another language's code is not read for the
   commands it runs: code that names git together with `--no-verify`, `core.hooksPath`, `GIT_CONFIG_…`
   or `HUSKY` is held as it stands.
   Writing `guard.scope corpus` into the own config of a repository inside an agent's own folder
@@ -2159,8 +2169,8 @@ step earlier, before each tool call, from the same `areas.txt`:
   command line itself writes into the clone, a redirection of that
   program's output included, is still refused. The file a list in Python code starts Python on
   (`subprocess.run([sys.executable, script, …])`, the program an interpreter the `may-read` form takes) is read by
-  that Python and is not counted as written, unless it is the entry guard, whose lists are held to `may-read` and `reach`; the
-  words after it are counted. A name holding a variable set to `$(mktemp …)` is a new
+  that Python and is not counted as written, unless it is the entry guard, whose lists are held to `may-read`,
+  `may-write` and `reach`; the words after it are counted. A name holding a variable set to `$(mktemp …)` is a new
   temporary file or folder, not a file of the clone (`2> "$tmp"` after `tmp=$(mktemp)`), and so is a name
   made under such a folder that does not leave it by `..`, unless the command names `TMPDIR` (one that
   `mktemp` makes where the command stands, from a template with no `/`, is a file of that folder); any other
@@ -2542,7 +2552,10 @@ step earlier, before each tool call, from the same `areas.txt`:
   The commands in the branches of a `case`, a `for` or an `if` are read as the
   commands they are, in the folder the command stands in there. A quoted word of
   a loop that spells a file with what runs it (`for c in "$PY x.py"; do $c; done`)
-  runs that file in that language, not as a shell script.
+  runs that file in that language, not as a shell script. Where a variable
+  stands for the program, or hands a shell its `-c` line, and holds a line of
+  several words (`c="git commit -n"; $c`) or is a loop's, the line is also read
+  with the held words written out.
 
 - **A tool asks before it reads where the guard cannot see it walk.** A tool
   that goes over the tiers or the folders of the areas in a way the hook does
@@ -2566,9 +2579,18 @@ step earlier, before each tool call, from the same `areas.txt`:
   nothing, so a tool that runs it, as a shell command or as a list in Python
   (`subprocess.run([sys.executable, hook, "may-read", *folders])`), does not
   write the hook or the folders it asks about. `reach` (the areas a session of
-  `GUARD_WORK_FOLDER` may read inside) only answers too, and passes the same
-  way; any other command of the hook
-  (`child add`) and a hook changed by hand still count as writing the clone. The
+  `GUARD_WORK_FOLDER` may read inside) and `may-write` only answer too, and pass
+  the same way; any other command of the hook
+  (`child add`) and a hook changed by hand still count as writing the clone. A
+  list is read as a question only where it is written to run that hook: its path
+  written whole or put together under the home folder (or the default of a
+  variable that holds no other file), a plain run, and code that puts no other
+  run in its place. `may-write` also asks that no variable set by the line, a
+  file it runs or `env=` changes what the hook does (`PYTHON*`, `PATH`, `HOME`,
+  the guard's own). `may-read` and `reach` do not: the checks that ask `may-read`
+  as a session starts and closes run on lines that cannot be followed to the end,
+  and the tools that ask `reach` hand it a copy of their environment with the
+  folder they ask for. Otherwise the words count as written. The
   program of such a list is the interpreter in use (`sys.executable`), a name with no
   `/` that the PATH finds (`python3`), a system interpreter by its whole path
   (`/usr/bin/python3`, `/opt/homebrew/bin/python3.12`) or one of the platform's

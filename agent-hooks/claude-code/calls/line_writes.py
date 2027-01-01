@@ -55,9 +55,9 @@ from typing import NamedTuple
 import cdpath
 import code_options
 import relative_links
-from destination_words import HERE_SPELLED
-from calls.languages import language_of
+from calls.languages import SHELL, language_of
 from calls.source import Source
+from destination_words import HERE_SPELLED
 from programs import registry
 from shell_commands import ASSIGNMENT, PIPES, RUNTIME, VARIABLE, WRITES, Word, _tokens, program_of
 from shell_lines import HEREDOC
@@ -150,6 +150,7 @@ def _read(command: str, cwd: str, home: str | None, shells: int, *_told: object)
     values = {"HOME": home or str(Path.home())}
     saved: list[dict[str, str]] = []
     piped: list[str] | None = None          # what the command before a pipe prints
+    rough: list[str] = []                   # the same as written, where a part of it is not told
     piped_from: list[str] = []              # the files whose content that may be (_taken_from)
     groups: list[tuple[list[str], list[str]]] = []          # the two for each open `( )` or `{ }`
     closed: tuple[list[str], list[str]] | None = None       # and for the group that has just closed
@@ -174,6 +175,9 @@ def _read(command: str, cwd: str, home: str | None, shells: int, *_told: object)
         printed, taken = None, []
         if words:
             if not place.move(os.path.basename(words[0]), words[1:]):
+                # a shell fed a line with a part not told still runs what the line spells of it
+                if SHELL.fullmatch(os.path.basename(words[0])) and _fed(step.stdin, piped) is None:
+                    out.fed.extend((os.path.basename(words[0]), Untold(text)) for text in rough)
                 printed, taken = _written_by(words, step, piped, piped_from, place, values, out)
                 for code in _shell_code(words, _fed(step.stdin, piped), place, values, loops, out) if shells else ():
                     inner = _read(code, place.here, home, shells - 1, *_told)
@@ -193,6 +197,7 @@ def _read(command: str, cwd: str, home: str | None, shells: int, *_told: object)
                     out.texts.setdefault(path, []).extend(texts)
                     _carry(out, path, holds)
         closed = None
+        rough = _as_written(words, values) if ended_by in PIPES and printed is None and not step.redirects else []
         if ended_by in PIPES:
             piped, piped_from = printed, taken
         else:
@@ -435,6 +440,14 @@ def _written_out(text: str, values: dict[str, str]) -> str:
     left = FILLED_IN.sub(lambda m: m[0] if m[1] or m[2] else "", text)
     out = FILLED_IN.sub(lambda m: values.get(m[1] or m[2], m[0]) if m[1] or m[2] else m[0], text)
     return Untold(out) if FILLS.search(left) else out
+
+
+def _as_written(words: list[Word], values: dict[str, str]) -> list[str]:
+    """What an `echo` or a `printf` prints with each part the line does not tell left as it is written."""
+    program = os.path.basename(words[0]) if words else ""
+    if program not in ("echo", "printf"):
+        return []
+    return printed_by(program, [Word(_written_out(str(word), values)) for word in words[1:]], None, values) or []
 
 
 def _fed(stdin: str | None | bool, piped: list[str] | None) -> list[str] | None:
