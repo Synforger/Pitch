@@ -358,7 +358,7 @@ TEXT_RUN = re.compile(r"<(?:a:|w:)?t(?:\s[^>]*)?>([^<]*)</(?:a:|w:)?t>")
 XML_TEXT = re.compile(r">([^<>]+)<")
 XML_WORDS = later_pattern(r'<(?:[\w.-]+:)?(?:sheet|section|property|definedName)\s[^>]*?\bname="([^"]+)"'
                        r'|\s(?:descr|title)="([^"]+)"')
-XML_LINK = re.compile(r'<Relationship\s(?=[^>]*\bTargetMode="External")[^>]*?\bTarget="([^"]+)"')
+XML_LINK = later_pattern(r'<Relationship\s(?=[^>]*\bTargetMode="External")[^>]*?\bTarget="([^"]+)"')
 LETTER = re.compile(r"[^\W\d_]")
 # What a PDF says where no page shows it (`pdf_sent_units`): the values of XMP's attributes, and the
 # titles in the outline pdftohtml prints.
@@ -385,8 +385,8 @@ GITHUB_NAMED = (
 GITHUB_NAME = later_pattern(r"[\w.-]+")
 #: The `<owner>/<name>` an endpoint of `gh api` names: `repos/<owner>/<name>...`, or a team's permission on a
 #: repository (`orgs/<org>/teams/<team>/repos/<owner>/<name>`, `teams/<id>/repos/<owner>/<name>`).
-GH_API_REPO = re.compile(r"^/?(?:(?:orgs/[\w.-]+/teams/[\w.-]+|teams/\d+)/)?repos/([\w.-]+)/([\w.-]+)")
-COMMENT_MARKS = re.compile(r"^\s*(?:#+|//+|/\*+|\*+|--|;+|%+|<!--|'''|\"\"\")\s*|\s*(?:\*/|-->)\s*$")
+GH_API_REPO = later_pattern(r"^/?(?:(?:orgs/[\w.-]+/teams/[\w.-]+|teams/\d+)/)?repos/([\w.-]+)/([\w.-]+)")
+COMMENT_MARKS = later_pattern(r"^\s*(?:#+|//+|/\*+|\*+|--|;+|%+|<!--|'''|\"\"\")\s*|\s*(?:\*/|-->)\s*$")
 
 
 def say(message: str) -> None:
@@ -3340,7 +3340,7 @@ def written_from(group: str, sender: Path) -> Path:
     return (sender / path).parent if path and path != "message" else sender
 
 
-HUNK = re.compile(r"^@@ -\d+(?:,(\d+))? \+(\d+)(?:,(\d+))? @@")
+HUNK = later_pattern(r"^@@ -\d+(?:,(\d+))? \+(\d+)(?:,(\d+))? @@")
 
 
 def added_lines(diff: str) -> list[tuple[str, str, str]]:

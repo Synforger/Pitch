@@ -18,10 +18,11 @@ from calls.function_calls import defined_names
 from calls.languages import kind_row, language_of
 from calls.source import Source
 from shell_commands import Word
+from later import later_pattern
 
 
 #: The first line of a script that bash or a plain shell runs.
-SHELL_LINE = re.compile(r"#!\s*(?:\S*/env\s+(?:-S\s+)?)?(?:\S*/)?(bash|sh|dash)(?:\s|$)")
+SHELL_LINE = later_pattern(r"#!\s*(?:\S*/env\s+(?:-S\s+)?)?(?:\S*/)?(bash|sh|dash)(?:\s|$)")
 
 
 def is_deployed(path: Path) -> bool:

@@ -133,14 +133,14 @@ _HANDS_ENVIRONMENT = (r"(?<![\w.-])export(?![\w.-])|(?<![\w.-])(?:declare|typese
 #: Code handed to another interpreter.
 _INTERPRETS = r"(?<![\w.-])(?:python[\d.]*|perl|ruby|node)\s+(?:-\S+\s+)*-[A-Za-z]*[ce](?![\w-])"
 #: A sign that a line hands code, or its environment, to another shell or program.
-HANDS_ON_CODE = re.compile("|".join((_RUNS_SHELL, _HANDS_ENVIRONMENT, _INTERPRETS)))
-RUNS_SHELL = re.compile(_RUNS_SHELL)
-HANDS_ENVIRONMENT = re.compile(_HANDS_ENVIRONMENT)
-INTERPRETS = re.compile(_INTERPRETS)
+HANDS_ON_CODE = later_pattern("|".join((_RUNS_SHELL, _HANDS_ENVIRONMENT, _INTERPRETS)))
+RUNS_SHELL = later_pattern(_RUNS_SHELL)
+HANDS_ENVIRONMENT = later_pattern(_HANDS_ENVIRONMENT)
+INTERPRETS = later_pattern(_INTERPRETS)
 #: A stretch between quotes: what stands there is a word handed on, no command of the line.
 QUOTED = re.compile(r"'[^']*'|\"(?:\\.|[^\"\\])*\"")
 #: A sign that something goes to another machine: `ssh` or `sftp`, or a word such as `host:path` of an `scp` or `rsync`.
-REACHES_MACHINE = re.compile(r"(?<![\w.-])(?:ssh|sftp)(?![\w.-])|(?<![\w.-])(?:scp|rsync)(?![\w.-])[^;&|\n]*?[\w}\]\"']:")
+REACHES_MACHINE = later_pattern(r"(?<![\w.-])(?:ssh|sftp)(?![\w.-])|(?<![\w.-])(?:scp|rsync)(?![\w.-])[^;&|\n]*?[\w}\]\"']:")
 
 
 def catchable(line: str, split: tuple[str, list[tuple[str, str]]] | None = None) -> bool:

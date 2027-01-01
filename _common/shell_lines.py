@@ -14,6 +14,8 @@ line, and the readers fell back to splitting the whole line on spaces, a commit 
 
 from __future__ import annotations
 
+import functools
+
 import re
 import shlex
 
@@ -28,6 +30,11 @@ CONTINUES = set("&|(;")
 FOUND_BY_ZSH = re.compile(r"=([A-Za-z0-9_.+-]+)(?=[\s;&|()<>]|$)")
 
 
+#: A character with_line_breaks looks at. What stands between two of them goes over as it is, in one piece.
+LOOKED_AT = re.compile(r"""['"\\#($\[=<\n]""")
+
+
+@functools.lru_cache(maxsize=None)
 def with_line_breaks(command: str) -> str:
     """The command with each line break that ends a command written as `;`.
 
@@ -82,8 +89,10 @@ def with_line_breaks(command: str) -> str:
             out.append(" " if not last or last in CONTINUES else " ; ")
             at += 1
         else:
-            out.append(char)
-            at += 1
+            found = LOOKED_AT.search(command, at + 1)
+            end = found.start() if found else size
+            out.append(command[at:end])
+            at = end
     return "".join(out)
 
 

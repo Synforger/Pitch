@@ -1247,12 +1247,22 @@ def _standing_names(code: str) -> collections.Counter:
     return found
 
 
+#: A character that may escape, quote or begin a comment; _without_comments takes the rest in one piece.
+MAY_QUOTE_OR_COMMENT = re.compile(r"""[\\'"#]""")
+
+
 def _without_comments(text: str) -> str:
     """`text` with each shell comment (a `#` that starts a word outside quotes, to the end of its
     line) left out."""
     out, quote, i = [], None, 0
     while i < len(text):
         char = text[i]
+        if char not in "\\'\"#":
+            found = MAY_QUOTE_OR_COMMENT.search(text, i + 1)
+            end = found.start() if found else len(text)
+            out.append(text[i:end])
+            i = end
+            continue
         if char == "\\" and quote != "'":
             out.append(text[i:i + 2])
             i += 2
@@ -2005,12 +2015,18 @@ def read_steps(line: str, *, written: str, rough_line: str | None = None) -> lis
     cannot be split, `written` is: a `<<` inside quotes, taken for a heredoc, takes the closing
     quote out with its body. Where neither can (a quote really left open), `line` is read roughly
     (rough_commands; `rough_line` when given)."""
+    return [(list(words), list(redirects), here, ended_by)
+            for words, redirects, here, ended_by in _read_steps(line, written, rough_line)]
+
+
+@functools.lru_cache(maxsize=None)
+def _read_steps(line: str, written: str, rough_line: str | None) -> tuple:
     for candidate in (line, written):
         try:
-            return with_holders_words(split_steps(candidate), candidate)
+            return tuple(with_holders_words(split_steps(candidate), candidate))
         except ValueError:
             pass
-    return rough_commands(line if rough_line is None else rough_line)
+    return tuple(rough_commands(line if rough_line is None else rough_line))
 
 
 def split_heredocs(text: str) -> tuple[str, list[tuple[str, str]]]:
@@ -7879,7 +7895,7 @@ SPELLED_APART = re.compile(r"""\\.|'[^']*'|"(?:\\.|[^"\\])*\"""", re.S)
 #: `set -e`: a command that fails ends the shell, a `cd` among them.
 ERREXIT = re.compile(r"(?:^|[;&\n])\s*set\s+(?:-[A-Za-z]*e[A-Za-z]*|-o\s+errexit)\b")
 #: A `cd` with a pipe on either side of it runs in a shell of its own, and moves no other.
-PIPED_CD = re.compile(r"\bcd\b[^;&\n|]*\|(?!\|)|(?<!\|)\|&?[ \t]*cd\b")
+PIPED_CD = later_pattern(r"\bcd\b[^;&\n|]*\|(?!\|)|(?<!\|)\|&?[ \t]*cd\b")
 #: A command that makes a folder, so that a `cd` to one not there yet finds it, up to where the command ends:
 #: the `&` of a redirection (`2>&1`, `&>`) ends none.
 MAKES_A_FOLDER = r"\b(?:mkdir|clone|init|worktree\s+add)\b(?:[^;\n&|]|(?<=>)&|&(?=>))*"

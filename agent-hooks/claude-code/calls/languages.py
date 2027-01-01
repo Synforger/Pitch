@@ -22,6 +22,7 @@ def kind_row(kind: str) -> dict:
     return dict(registry.find("code_file", kind=kind))
 
 
+@functools.lru_cache(maxsize=None)
 def language_of(program: str) -> str | None:
     """The kind of code a program runs (a `kind` of the program table's `code_file`), from its name or path, or None."""
     name = os.path.basename(program)

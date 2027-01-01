@@ -19,6 +19,7 @@ import re
 from collections.abc import Sequence
 
 from calls import shell_assignments
+from later import later_pattern
 
 #: A variable read: `${NAME:-x}`, `${NAME-x}`, `${NAME}`, `$NAME`. A default may hold no `$`, so a nested one
 #: (`${A:-${B:-x}}`) is read from the inside out. Not `${NAME:+x}`, `${NAME#x}` and the like.
@@ -30,12 +31,12 @@ _ENV_BEFORE = r"""(?<![\w-])env(?:\s+(?:-[CSP]\s+[^\s;|&]+|-[0v]+|--(?!ignore-en
               r"""|[A-Za-z_]\w*=(?:"[^"]*"|'[^']*'|[^\s;|&])*))*\s+"""
 #: What runs a program with no environment: `env -i` however its letters are bundled, `env -`, `exec -c`, and an option
 #: of `env` the line does not spell.
-NO_ENVIRONMENT = re.compile(_ENV_BEFORE + r"""(?:-(?:[0v]*i[0iv]*|--?ignore-environment)|-(?=\s|$)|"?\$)"""
+NO_ENVIRONMENT = later_pattern(_ENV_BEFORE + r"""(?:-(?:[0v]*i[0iv]*|--?ignore-environment)|-(?=\s|$)|"?\$)"""
                             r"|(?<![\w-])exec\s+(?:-l\s+|-a\s+\S+\s+)*-l*c[al]*(?![\w-])"
                             # any `-i` after `env` on its command, that of the program it runs too
                             r"|\benv\b[^;|&\n]*\s(?:-i|--ignore-environment|-)(?=\s)")
 #: A name `env` takes out of the environment (`-u X`, `-uX`, `--unset=X`); group 1: the name as written.
-UNSET_BY_ENV = re.compile(_ENV_BEFORE + r"""(?:-[0iv]*u\s*|--unset(?:=|\s+))(["']?[^\s;|&"']+)""")
+UNSET_BY_ENV = later_pattern(_ENV_BEFORE + r"""(?:-[0iv]*u\s*|--unset(?:=|\s+))(["']?[^\s;|&"']+)""")
 #: A line continued in the next, and quotes around an option: the shell reads neither.
 CONTINUED = re.compile(r"\\\n")
 QUOTED_OPTION = re.compile(r"""(["'])(-[^"'\s]*)\1""")

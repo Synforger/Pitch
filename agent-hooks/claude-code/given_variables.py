@@ -37,7 +37,7 @@ STARTUP_VARIABLES = frozenset({"BASH_ENV", "ENV"})
 UNSPELLED = re.compile(r"[$`]")
 #: What the reading of assignments (calls.shell_assignments) does not tell: a function put in the environment
 #: (`export -f`, `declare -fx`, `env 'BASH_FUNC_x%%=…'`), and a name an expansion spells (`env "$name=/x"`).
-HIDDEN_ASSIGNMENT = re.compile(r"BASH_FUNC_|\$[^\s=;|&)]*=|\b(?:export|declare|typeset)\b[^;&|\n]*\s-[A-Za-z]*f")
+HIDDEN_ASSIGNMENT = later_pattern(r"BASH_FUNC_|\$[^\s=;|&)]*=|\b(?:export|declare|typeset)\b[^;&|\n]*\s-[A-Za-z]*f")
 
 
 def given(command: str) -> Iterator[Step]:

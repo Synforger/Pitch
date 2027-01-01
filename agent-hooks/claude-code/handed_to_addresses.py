@@ -33,7 +33,7 @@ PYTHON_CALLS_OUT = later_pattern(r"\b(?:urllib\w*|urlopen|requests|httpx|aiohttp
 OTHER_CALLS_OUT = later_pattern(r"\bfetch\s*\(|\baxios\b|\bXMLHttpRequest\b|\bWebSocket\b|\bhttps?\.(?:request|get)\b|"
                              r"Net::HTTP|open-uri|\bLWP\b|file_get_contents|\bcurl(?:_\w+)?\b|\bwget\b")
 #: A string that is an address, or a command line that is handed one.
-ADDRESS = re.compile(r"\s*(?:(?:https?|wss?)://|(?:curl|wget)\s.*https?://)", re.IGNORECASE | re.DOTALL)
+ADDRESS = later_pattern(r"\s*(?:(?:https?|wss?)://|(?:curl|wget)\s.*https?://)", re.IGNORECASE | re.DOTALL)
 #: Calls handed the name of a machine as it is, no address: those that make a connection to it, and those handed it
 #: in a pair with a port. `connect` also takes a name alone on what one of the first kind made.
 TAKE_A_MACHINE = frozenset({"HTTPConnection", "HTTPSConnection", "SMTP", "SMTP_SSL", "LMTP", "FTP", "FTP_TLS"})
@@ -64,7 +64,7 @@ CARRIES = frozenset({
 #: Calls handed the name of a file: the name is not what goes.
 NAMES_A_FILE = code_opens.OPENERS | code_opens.PATH_MAKERS | {"os.path.join", "os.path.expanduser"}
 #: One word that is a path (`/x`, `~/x`, `./x`, `a/b`): a place on this machine, or a media type.
-PATH = re.compile(r"(?:~|\.{1,2})?/\S*|(?!\S*://)[!-~]*/[!-~]*")
+PATH = later_pattern(r"(?:~|\.{1,2})?/\S*|(?!\S*://)[!-~]*/[!-~]*")
 #: How many expressions are followed in one piece of code.
 FOLLOWED_AT_MOST = 2000
 #: Arguments that hold what a request carries; calls whose second argument does; calls on a client whose first does.
@@ -75,7 +75,7 @@ BODY_FIRST = frozenset({"send", "sendall", "send_json", "send_str", "send_text",
 
 
 #: A keyword that hands a call what signs the sender in, not what is sent.
-SIGNS_IN = re.compile(r"(?i)auth|cookies|credentials|(?:\w+_)?(?:password|passwd|api_?key|token|secret|access_key|private_key)")
+SIGNS_IN = later_pattern(r"(?i)auth|cookies|credentials|(?:\w+_)?(?:password|passwd|api_?key|token|secret|access_key|private_key)")
 
 
 class Handed(NamedTuple):

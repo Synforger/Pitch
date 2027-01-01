@@ -24,6 +24,7 @@ from pathlib import Path
 import closed_files
 import code_writes
 import new_repositories
+from later import later_pattern
 
 REFUSAL = ("area-guard: no session puts anything into {folder}: it is listed in {table}, and this call writes "
            "{place}. Put it in a folder of your own work; reading what is there and moving it out pass")
@@ -39,7 +40,7 @@ WORKTREE_VALUED = new_repositories.WORKTREE_VALUED | {"--reason"}
 #: the names a `from shutil import ...` takes.
 COPY_CALL = re.compile(r"\bshutil\.copy(?:2|file|tree)?\b")
 FROM_SHUTIL = re.compile(r"(?<=\bfrom shutil import )[\w \t,]+")
-COPY_NAME = re.compile(r"\b(copy(?:2|file|tree)?)\b(\s+as\s+\w+)?")
+COPY_NAME = later_pattern(r"\b(copy(?:2|file|tree)?)\b(\s+as\s+\w+)?")
 #: The name of a program that copies or moves, where it begins a command code runs (`['cp', ...]`, `'cp a b'`).
 RUN_COPIER = re.compile(r"""(["'])(?:cp|mv|ditto|rsync)(?=\1|\s)""")
 #: How a name begins whose value is known only as the command runs.

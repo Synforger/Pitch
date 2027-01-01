@@ -23,6 +23,8 @@ A heredoc body bash expands is text but for the substitutions in it, which subst
 
 from __future__ import annotations
 
+import functools
+
 import re
 import shlex
 from collections.abc import Callable
@@ -54,7 +56,7 @@ _READERS = r"(?:cat|cmp|comm|cut|diff|echo|grep|head|join|paste|tail|tr|wc)"
 READS_ITS_FILES = re.compile(rf"\s*{_READERS}(?=\s)")
 #: The start of a command that can neither change what a name stands for nor run what it is handed: a reader, `cd`,
 #: `ls`, `pwd`, `true`, `tabs`, `sort` on a line where it writes no file (SORT_WRITES), or a git that only reads.
-PLAIN_COMMAND = re.compile(rf"\s*(?:{_READERS}|cd|ls|pwd|true|tabs|sort|git(?:\s+-C\s+[^\s-]\S*)*"
+PLAIN_COMMAND = later_pattern(rf"\s*(?:{_READERS}|cd|ls|pwd|true|tabs|sort|git(?:\s+-C\s+[^\s-]\S*)*"
                            r"\s+(?:diff|log|rev-parse|show|status))(?!\S)")
 SORT = re.compile(r"(?<![\w./-])sort(?![\w./-])")
 SORT_WRITES = re.compile(r"(?:^|\s)-(?:[A-Za-z]*o|-(?:o|co))")
@@ -101,6 +103,7 @@ def substituted_commands(body: str) -> list[str]:
     return found
 
 
+@functools.lru_cache(maxsize=None)
 def with_substitutions_held(line: str) -> str:
     """`line`, comments out and line breaks written as `;` (shell_lines.with_line_breaks), and after it, each in a
     subshell of its own, the other ways to read it: with each unquoted substitution quoted, where a command goes on
@@ -222,6 +225,12 @@ def with_substitutions_quoted(line: str) -> str:
     return line if held is None else held
 
 
+#: A character that may open what _held quotes: an escape, a quote, a substitution. It passes the rest in one step.
+MAY_OPEN = re.compile(r"""[\\"'$<>`]""")
+#: The same for _inner_quotes_escaped, which looks at quoted strings alone.
+MAY_QUOTE = re.compile(r"""[\\'"$]""")
+
+
 def _held(line: str, quoted: Callable[[str], str] = shlex.quote) -> str | None:
     """`line` with each unquoted substitution that shlex would split quoted into its word (`quoted`), or None when
     no command goes on past one of them."""
@@ -242,8 +251,11 @@ def _held(line: str, quoted: Callable[[str], str] = shlex.quote) -> str | None:
             at = _closing(line, at + 2, opening="{", closing="}") + 1
         elif line[at] == "`":
             at = _backticks(line, at, [])[1]
-        else:
+        elif line[at] in "$<>":
             at += 1
+        else:
+            found = MAY_OPEN.search(line, at + 1)
+            at = found.start() if found else len(line)
         span = line[start:at]
         if span[:1] in ("$", "<", ">", "`") and span[1:2] != "'" and SPLITS.search(span[1:]):
             out += [line[done:start], quoted(span)]
@@ -283,7 +295,8 @@ def _inner_quotes_escaped(line: str) -> str:
                     done = end
                     cut = cut or _cuts(span)
         else:
-            at += 1
+            found = MAY_QUOTE.search(line, at + 1)
+            at = found.start() if found else len(line)
     return "".join([*out, line[done:]]) if cut else line
 
 

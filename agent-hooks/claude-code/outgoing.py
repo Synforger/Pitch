@@ -146,7 +146,7 @@ from path_forms import resolved  # noqa: E402
 from shell_commands import NESTED, Command, Input, Word, expands, globs, program_of, simple_commands  # noqa: E402
 from shell_lines import with_line_breaks  # noqa: E402
 from substitution_words import with_read_files_held, with_substitutions_held  # noqa: E402
-from later import later_part  # noqa: E402
+from later import later_part, later_pattern  # noqa: E402
 
 # Parts the judging of most calls uses nothing of: each is loaded at its first use (_common/later.py).
 apart_addresses = later_part("apart_addresses")
@@ -1797,7 +1797,7 @@ BRACKETED_HOST = re.compile(r"^(?:[^@/\[\]]+@)?\[([^\[\]]+)\]:(.*)$", re.S)
 
 
 #: The user of an address OpenSSH reads: all of it before the first `@`, a `/`, a `?` or a `#` too.
-OPENSSH_USER = re.compile(r"^((?:ssh|sftp|scp)://)[^@]*@", re.I)
+OPENSSH_USER = later_pattern(r"^((?:ssh|sftp|scp)://)[^@]*@", re.I)
 
 
 def without_user(address: str) -> str:
@@ -2087,7 +2087,7 @@ def copy_sends(tool: str, words: list[str], folder: CommandFolder, send_scan: Pa
 
 # A word that starts as a path does (`/x`, `~/x`, `./x`, `$D/x`, `name/x`, `--dir=/x`, `2>/x`). A sentence in
 # another script that only holds a `/` is no path.
-PATH_WORD = re.compile(r"""^[0-9<>&("'`]*(?:~|\.{1,2}|\$\{?\w+\}?|[\w.+@=:,-]*)/""", re.ASCII)
+PATH_WORD = later_pattern(r"""^[0-9<>&("'`]*(?:~|\.{1,2}|\$\{?\w+\}?|[\w.+@=:,-]*)/""", re.ASCII)
 
 
 def without_paths(typed: str) -> str:
@@ -2566,13 +2566,13 @@ def tmux_command(server: list[str], words: list[str]) -> list[Send]:
 # The options read as handing code to a program whose row of the table lists neither an option nor a subcommand for it.
 UNLISTED_CODE_FLAGS = frozenset({"-c", "-e", "--eval", "-E", "-r"})
 # An address as far as a space or a quote ends it: its path and its query hold what a reading call says.
-ADDRESS = re.compile(r"(?i)\b(?:https?|wss?|ftp)://[^\s'\"`<>\\]+")
+ADDRESS = later_pattern(r"(?i)\b(?:https?|wss?|ftp)://[^\s'\"`<>\\]+")
 URL = re.compile(r"(?i)\b(?:https?|wss?|ftp)://[A-Za-z0-9.-]+(?::\d+)?(?:/[^\s'\"`\\)<>]*)?")
 HEREDOC = re.compile(r"<<-?\s*(['\"]?)(\w+)\1[^\n]*\n(.*?)\n\s*\2\s*(?:\n|$)", re.S)
 
 
 # ssh options whose value is a command line ssh runs on this machine (`-o ProxyCommand=...`).
-LOCAL_COMMAND = re.compile(r"(?is)^\s*(?:ProxyCommand|LocalCommand|KnownHostsCommand)\s*[=\s]\s*(.+)$")
+LOCAL_COMMAND = later_pattern(r"(?is)^\s*(?:ProxyCommand|LocalCommand|KnownHostsCommand)\s*[=\s]\s*(.+)$")
 
 
 def local_commands(tool: str, args: list[str], assignments: Sequence[str] = ()) -> list[str]:
@@ -2605,7 +2605,7 @@ def server_line(value: str) -> str:
 
 
 #: A command of sftp that runs on this machine, behind the `-` and `@` a line of a batch may start with.
-SFTP_LOCAL = re.compile(r"^[\s@-]*!(.*\S)")
+SFTP_LOCAL = later_pattern(r"^[\s@-]*!(.*\S)")
 
 
 def sftp_local_commands(args: list[str], stdin: Input | None, folder: CommandFolder, send_scan: Path) -> list[str]:
@@ -3355,7 +3355,7 @@ def decoded_addresses(text: str) -> str:
 
 # Text that names a place of the network: a reading call handed one goes there, with all it is written with.
 # An rclone remote written with settings of its own (`drive,host=x:path`) may name one.
-NAMES_A_PLACE = re.compile(r"://|^\s*(?:[\w.-]+\.[a-z]{2,}|\d{1,3}(?:\.\d{1,3}){3}|\[[\da-f:]+\])(?::\d+)?[/?#]"
+NAMES_A_PLACE = later_pattern(r"://|^\s*(?:[\w.-]+\.[a-z]{2,}|\d{1,3}(?:\.\d{1,3}){3}|\[[\da-f:]+\])(?::\d+)?[/?#]"
                            r"|^:?[^:/\n]*,[^:\n]*=", re.I | re.M)
 
 
@@ -3400,7 +3400,7 @@ class GoesUntold(Untold):
 NOT_A_SENDER = "true"
 #: A command that prints a password or a token, which may have no shape the scan for keys knows: what a line that runs
 #: one sends is not left to the gate.
-PRINTS_A_SECRET = re.compile(
+PRINTS_A_SECRET = later_pattern(
     r"\bfind-(?:generic|internet)-password\b|\bauth\s+(?:\S+\s+)*(?:token|print-\S*token)\b|\bop\s+(?:read|item|document)\b"
     r"|\bpass\s+(?:show|\S+/)|\bvault\s+(?:read|kv)\b|\bsecretsmanager\b|\bget-(?:session-token|login-password)\b"
     r"|\bsecrets\s+versions\s+access\b|\bcredential(?:-\w+)?\s+(?:fill|get)\b|\bconfigure\s+get\b"
@@ -3408,7 +3408,7 @@ PRINTS_A_SECRET = re.compile(
 
 
 # The dots that end the host of a destination's name (`host:blocked.`, `host:blocked.:/x`).
-ENDING_DOTS = re.compile(r"^(host:[^:]*[^.:])\.+(?=:|$)")
+ENDING_DOTS = later_pattern(r"^(host:[^:]*[^.:])\.+(?=:|$)")
 
 
 def check(tool: str, args: dict, cwd: str, send_scan: Path,
