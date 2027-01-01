@@ -2467,7 +2467,12 @@ step earlier, before each tool call, from the same `areas.txt`:
   used after `;` (`cd x && D=t; …`), one set and used inside `bash -c '…'`, and a
   name built by a substitution (`$(dirname …)`). In a script file a run name is
   settled by what the script itself sets, the same way, and the script is read
-  with it written out beside how it stands. A file written
+  with it written out beside how it stands. A run file a script names that is left
+  so (`declare F=…`, `local`, `${1:-…}`, `for`, `case`) is read as every file that
+  fits it among those the line, and the shell scripts it names itself, spell: under
+  each folder they spell where the end of the name is written (`"$D/src.py"`), else
+  each spelled file of its kind. Only a script no branch of its origin holds as it
+  is, and no agent's own tool as committed, is guessed from. A file written
   under a name whose last part the line does not set (`F=$(date +%s).py; cat > "$F" …`) is read where the line runs that same
   spelling (`python3 "$F"`). A Python file differs in
   one thing: the program only starts there, so a relative name in it is a file

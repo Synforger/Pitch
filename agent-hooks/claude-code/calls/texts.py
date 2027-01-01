@@ -39,6 +39,11 @@ def _keys(name: str, here: str) -> list[str]:
     return [os.path.realpath(resolved(name, here)), *([stands] if stands else [])]
 
 
+def line_holds(name: str, here: str, line: Line | None) -> bool:
+    """Whether the command writes anything under a name the shell fills in, as that name is spelled."""
+    return any(written_at(key, COPY_DEPTH, line) for key in _keys(name, here)[1:])
+
+
 def resolved(name: str, here: str) -> Path:
     """The file a name written in a command is, from the folder the command stands in."""
     name = os.path.expanduser(name)
