@@ -622,6 +622,7 @@ reading_records() {
 import sys
 from pathlib import Path
 sys.path.insert(0, sys.argv[1])
+import json
 from part import take
 for path in (Path.home() / \".claude/projects\").glob(\"*/*.jsonl\"):
     $1"
@@ -635,7 +636,9 @@ for path in (Path.home() / \".claude/projects\").glob(\"*/*.jsonl\"):
                 'take(path.read_text().strip().splitlines()[-1])' 'take(text=path.read_text())' 'take.more(path.read_text())' \
                 $'text = path.read_text()\n    take(text)' \
                 $'for line in path.read_text().splitlines():\n        take(line)' \
-                $'with open(path) as handle:\n        take(handle.read())'; do
+                $'with open(path) as handle:\n        take(handle.read())' \
+                'take(json.loads(path.read_text()))' 'take(path.read_text().lower())' \
+                $'lines = take.split_rows(path.read_text())\n    for raw in lines:\n        take(json.loads(raw))'; do
         reading_records "${body}"
         passed || { echo "refused: ${body}: ${output}"; return 1; }
     done
@@ -649,7 +652,11 @@ for path in (Path.home() / \".claude/projects\").glob(\"*/*.jsonl\"):
                 $'class Held:\n        def __init__(self, kept):\n            self.kept = kept\n        def read_text(self):\n            return self.kept\n    take(Held(path).read_text())' \
                 $'def read_text(kept):\n        return kept\n    take(read_text(path))' $'read_text = path\n    take(read_text)' \
                 'take(path.with_name(path.read_text()))' 'path.write_text("")' 'path.unlink()' 'open(path, "w").write("")' \
-                'shutil.copy("/etc/hosts", path)'; do
+                'shutil.copy("/etc/hosts", path)' 'take(take.pick(path, path.read_text()))' \
+                'take(take.join("/srv/kept", path.read_text()))' 'take(path.read_text().replace("a", str(path)))' \
+                $'def back(text):\n        return path\n    take(back(path.read_text()))' \
+                $'class Box:\n        def __init__(self, text):\n            self.kept = path\n    take(Box(path.read_text()))' \
+                'back = lambda text: path; take(back(path.read_text()))'; do
         reading_records "${body}"
         denied || { echo "not refused: ${body}"; return 1; }
         says "the folder holding a session's transcripts" || { echo "reason: ${body}"; return 1; }
