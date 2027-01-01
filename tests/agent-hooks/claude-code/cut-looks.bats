@@ -23,9 +23,10 @@ teardown() {
     record_test_duration
 }
 
-# three_groups — a call that leaves three files, too large for two of them to share a group of checks; the word of
-# the list is in the one written first, which is checked last.
+# three_groups — a call that leaves three files, too large for two of them to share a group of checks (which the
+# variable makes small); the word of the list is in the one written first, which is checked last.
 three_groups() {
+    export GUARD_HAND_GROUP_BYTES=4096
     began
     python3 - "${ORG}/team" "${SENTINEL}" <<'PY'
 import sys
@@ -33,7 +34,7 @@ from pathlib import Path
 
 folder, word = Path(sys.argv[1]), sys.argv[2]
 for number in range(3):
-    text = "a plain line of a long file\n" * 45_000
+    text = "a plain line of a long file\n" * 100
     (folder / f"long-{number}.txt").write_text(text + (f"signed {word}\n" if number == 0 else ""))
 PY
     expects toolu_three "[[\"${ORG}/team\", true]]" "company"
@@ -77,8 +78,9 @@ area_marks.keep_unlooked("s1", hand_after.CARRIED, [(path, path.stat().st_ctime_
 variables = after_queue.environment()
 after_queue.put({"session": "s1", "event": {"tool_use_id": "toolu_left"}, "env": variables,
                  "key": after_queue.key(variables), "marks": [], "handed": None,
-                 "hand": {"goes_on": True, "marks": [], "since": os.stat(files[0]).st_ctime, "places": [],
-                          "running_on": [], "broad": [[os.environ["STANDS"], True]] if "STANDS" in os.environ else []}})
+                 "hand": {**{name: [] for name in ("places", "there", "unlisted", "absent", "running_on")}, "goes_on": True,
+                          "marks": [], "since": (since := os.stat(files[0]).st_ctime), "until": since, "began": since,
+                          "broad": [[os.environ["STANDS"], True]] if "STANDS" in os.environ else []}})
 PY
 }
 
@@ -147,6 +149,84 @@ assert held(left) and held(file), "a walk is left"
 print("held")
 PY
     [ "${status}" -eq 0 ] && [ "${output}" = held ] || { echo "${output}"; false; }
+}
+
+# later_cut — a sheet of the session, made before it had read anything, waits to go on; the session has read the
+# company since, and a later call, cut and put away for that sheet, left <file>, put off, in a public repository and
+# a walk below ${H}/walked.
+later_cut() {
+    printf 'note\n' > "${OUT}/first.txt"
+    hold s1
+    carried "${OUT}/first.txt"
+    read_in "${ORG}/team/x.txt" || true
+    mkdir -p "${H}/walked"
+    printf 'signed %s\n' "${SENTINEL}" > "${PUBLIC}/later.txt"
+    printf 'note\n' > "${H}/walked/not-reached.txt"
+    python3 - "${GUARD_ROOT}/agent-hooks/claude-code" "${OUT}/first.txt" "${PUBLIC}/later.txt" "${H}/walked" <<'PY'
+import sys
+from pathlib import Path
+
+sys.path.insert(0, sys.argv[1])
+import area_marks
+import hand_after
+import walk_rests
+
+first, later, walked = (Path(name).resolve() for name in sys.argv[2:])
+area_marks.keep_unlooked("s1", hand_after.CARRIED, [(path, path.stat().st_ctime_ns) for path in (first, later)])
+walk_rests.save("s1", [walk_rests.Rest(str(walked), True, False, [(0.0, 1.0)],
+                                       [(str(walked / "not-reached.txt"), None)], [])])
+PY
+}
+
+@test "cut-looks: a sheet that goes on judges what a later call left with the areas the session has read by now" {
+    printf 'plain\n' > "${ORG}/team/x.txt"
+    later_cut
+    run python3 - "${GUARD_ROOT}/agent-hooks/claude-code" <<'PY'
+import os
+import sys
+
+sys.path.insert(0, sys.argv[1])
+import after_queue
+import handed
+
+(_, sheet), = after_queue.waiting_sheets()
+assert sheet["marks"] == [] and sheet["hand"]["marks"] == []
+refused, _, _ = handed.look(sheet)
+print("\n".join(refused))
+PY
+    [ "${status}" -eq 0 ] || { echo "${output}"; false; }
+    line="$(grep -F "${PUBLIC}/later.txt" <<< "${output}")" || { echo "${output}"; false; }
+    [[ "${line}" == *"[place]"* && "${line}" == *"[names]"* ]] || { echo "${output}"; false; }
+}
+
+# commit_waits <file> — whether a commit of the file, which has no session of its own, waits for a sheet that waits.
+commit_waits() {
+    python3 - "${GUARD_ROOT}/agent-hooks/claude-code" "$1" <<'PY'
+import sys
+from pathlib import Path
+
+sys.path.insert(0, sys.argv[1])
+import after_queue
+import after_settle
+
+raise SystemExit(0 if after_settle._may_list(after_queue.waiting_sheets(), [Path(sys.argv[2]).resolve()]) else 1)
+PY
+}
+
+@test "cut-looks: a commit waits for a file a later call put off, by the areas the session has read by now" {
+    printf 'plain\n' > "${ORG}/team/x.txt"
+    later_cut
+    commit_waits "${PUBLIC}/later.txt"
+    # where what the session has read cannot be read, it counts as having read
+    printf '{' > "$(python3 -c 'import sys; sys.path.insert(0, sys.argv[1]); import after_queue, guard_places, session_state
+print(session_state._file(guard_places.marks_folder(), "s1"))' "${GUARD_ROOT}/agent-hooks/claude-code")"
+    commit_waits "${PUBLIC}/later.txt"
+}
+
+@test "cut-looks: a commit waits for a file below a folder the walk of a later call left" {
+    printf 'plain\n' > "${ORG}/team/x.txt"
+    later_cut
+    commit_waits "${H}/walked/not-reached.txt"
 }
 
 @test "cut-looks: a sheet put back to go on stands behind those that waited, and begins no other check for them" {

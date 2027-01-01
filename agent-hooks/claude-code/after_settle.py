@@ -152,27 +152,50 @@ def _may_list(sheets: list[tuple[str, dict]], paths: list[Path], *, root: Path |
     `root`: the repository of the files, where the caller knows it."""
     paths = [path for path in paths if not guard_places.in_own_folder(path)] if sheets else []
     return {name: sheet for name, sheet in sheets
-            if (hand := sheet.get("hand"))
-            and (hand["marks"] or sheet["marks"] or (session is not None and sheet.get("session") == session))
+            if sheet.get("hand")
+            and (_marks_of(sheet) != set() or (session is not None and sheet.get("session") == session))
             and _lists(sheet, paths, root)}
+
+
+def _marks_of(sheet: dict) -> set[str] | None:
+    """The areas a look of the sheet is made with: those of its call and, for a sheet that goes on, which looks at
+    what later calls left too, those its session has read by now. None where that cannot be read."""
+    marks = set(sheet["hand"]["marks"]) | set(sheet["marks"])
+    if sheet["hand"].get("goes_on"):
+        import session_state   # loaded where it is used: only a sheet that goes on asks
+        if (held := session_state.areas_now(guard_places.marks_folder(), sheet["session"])) is None:
+            return None
+        marks |= set(held)
+    return marks
 
 
 def _lists(sheet: dict, paths: list[Path], root: Path | None) -> bool:
     """Whether the look of a sheet may list one of these files: one that stands where the file is, of a call since
-    whose start it changed. A sheet that goes on with what earlier looks left may list a file those put off, and is
-    held to where it stands only while a walk of the session is left: what a walk did not reach is not told by name."""
+    whose start it changed. A sheet that goes on with what earlier looks left may list a file those put off, and one
+    below a folder a walk of the session left; while such a walk is left it is held to where it stands as well."""
     hand = sheet["hand"]
     if hand.get("goes_on"):
-        import area_marks
-        import hand_after   # loaded where they are used: only a sheet that goes on asks
-        import walk_rests
-        carried = {str(path).casefold() for path in area_marks.unlooked(sheet["session"], hand_after.CARRIED)}
+        import walk_rests   # loaded where it is used: only a sheet that goes on asks
+        carried = {str(path).casefold() for path in _put_off(sheet["session"])}
         if any(str(path).casefold() in carried for path in paths):
             return True
         if not walk_rests.kept(sheet["session"]):
             return False
+        # what a walk did not reach is not told by name: the folders it left, from when their calls began
+        for rest in walk_rests.load(sheet["session"]):
+            folder = Path(rest.folder)
+            if any((_holds(folder, path) if rest.deep else _same(folder, path.parent))
+                   and _changed_in(path, root or _root(path, folder), rest.since) for path in paths):
+                return True
     return any(_meet(at, path) and _changed_in(path, root or _root(path, at), hand["since"])
                for path in paths for at in _stands(hand))
+
+
+def _put_off(session: str) -> list[Path]:
+    """The files earlier looks of the session put off."""
+    import area_marks
+    import hand_after   # loaded where they are used: only a sheet that goes on asks
+    return list(area_marks.unlooked(session, hand_after.CARRIED))
 
 
 def _root(path: Path, at: Path) -> Path:
@@ -203,18 +226,31 @@ def _matter(sheets: list[tuple[str, dict]], session: str, places: list[Path], *,
                 wanted[name] = sheet
             continue
         hand = sheet.get("hand")
-        if not hand or set(hand["marks"]) | set(sheet["marks"]) <= marks:
+        if not hand or ((held := _marks_of(sheet)) is not None and held <= marks):
             continue
-        stands = _stands(hand)
+        stands, since = _reaches(sheet)
         met = [place for place in places if any(_meet(at, place) for at in stands)]
         if sends:
             if met:
                 wanted[name] = sheet
-        elif any(not place.is_dir() and _changed_since(place, hand["since"]) for place in met):
+        elif any(not place.is_dir() and _changed_since(place, since) for place in met):
             wanted[name] = sheet
         elif any(place.is_dir() for place in met):
             brief[name] = sheet
     return wanted, brief
+
+
+def _reaches(sheet: dict) -> tuple[list[Path], float]:
+    """(the places a look of the sheet may look at, from when a change there is its): those it stands at and, for a
+    sheet that goes on, the files put off and the folders the walks of its session left."""
+    hand = sheet["hand"]
+    stands, since = _stands(hand), hand["since"]
+    if hand.get("goes_on"):
+        import walk_rests   # loaded where it is used: only a sheet that goes on asks
+        rests = walk_rests.load(sheet["session"])
+        stands += [*_put_off(sheet["session"]), *(Path(rest.folder) for rest in rests)]
+        since = min([since, *(rest.since for rest in rests)])
+    return stands, since
 
 
 def _stands(hand: dict) -> list[Path]:

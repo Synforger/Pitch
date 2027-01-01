@@ -89,6 +89,7 @@ import hand_writes  # noqa: E402
 import left_outside  # noqa: E402
 import monitor_calls  # noqa: E402
 import records as conversation_records  # noqa: E402
+import session_state  # noqa: E402
 import walk_rests  # noqa: E402
 from path_forms import compared_names, holds, holds_below, resolved  # noqa: E402
 from shared_checks import SharedChecks, stamps_of  # noqa: E402
@@ -115,7 +116,7 @@ TEST_LOOK_GROUPS = "GUARD_TEST_LOOK_GROUPS"
 LIST_LIMIT_S = float(os.environ.get("GUARD_HAND_LIST_LIMIT_S", "0.05"))
 # How much of the files one run of the checks takes: a check stopped by the time loses all it was given, so what a
 # look finishes must be small beside the look (4 s). Key values are the slowest to look for, some 2.4 MB/s.
-GROUP_BYTES = 2 << 20
+GROUP_BYTES = int(os.environ.get("GUARD_HAND_GROUP_BYTES", str(2 << 20)))   # the variable makes groups small for the tests
 # A file larger than that is begun only with this much of the look's time left. One that has it and is not
 # finished never will be: it is told, and not kept for the next look.
 LARGE_FILE_SHARE = 0.75
@@ -842,7 +843,13 @@ class _Look:
             return None
         guard = _guard()
         areas = guard.load_areas()
-        judge = _Judge(guard, areas, self._marks(guard, areas, set(noted["marks"]) | session_marks), self.session)
+        kept = set(noted["marks"]) | session_marks
+        # a sheet that goes on also looks at what later calls left, which may have read more than its own call: the
+        # marks only grow, so those the session holds now are all of theirs
+        if noted.get("goes_on"):
+            held = session_state.areas_now(guard_places.marks_folder(), self.session)
+            kept |= {name for name, _ in areas} if held is None else set(held)
+        judge = _Judge(guard, areas, self._marks(guard, areas, kept), self.session)
         judge.ended = self.until
         self.temporary = guard.temporary_roots()
         led = {place for place, *_ in [*places, *self.broad, *self.spelled, *self.running_on]} | set(self.named)

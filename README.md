@@ -3717,8 +3717,10 @@ the files it has not reached after 50 s (`GUARD_LOOK_LIMIT_S`) and its process i
 (`GUARD_LOOK_HARD_S`). Where files it put off are carried for the session, the sheet goes on with them under its own
 name, behind the sheets that wait, until all are looked at; it is given up and told only where two looks in a row finish
 not one more, and the files stay carried for a later call. While it waits, no other look of the session takes those
-files, a commit or a `tabs` command waits for it where it carries one of them, and also, while a walk of the session is
-left, where it holds a file below the places the sheet stands at that changed since its call; once it has run 5 s
+files, a commit or a `tabs` command waits for it where it carries one of them, or a changed file below a folder a walk
+of the session left, and, while such a walk is left, one below the places the sheet stands at too. The sheet also looks
+at what later calls left, so it is judged, and waited for, with the areas the session has read by then; with every area
+where that cannot be read. Once it has run 5 s
 (`GUARD_LOOK_RUN_S`) with a sheet of another session waiting, it begins no other group of checks. With nothing carried,
 a sheet cut off twice is told to its session.
 
