@@ -1313,9 +1313,10 @@ class _Judge:
         self.too_large: set[Path] = set()
         # files a check did not go through: none counts as judged
         self.unfinished: set[Path] = set()
-        # for the looks after this one (`keep_clean`): when the checks of a file began and its stamps then, how old
-        # the held answers they took were, the word lists it was held to, and the version of each list asked
-        self._begun: dict[Path, tuple[float, tuple]] = {}
+        # for the looks after this one (`keep_clean`): when the checks of a file began, its stamps and what every check
+        # goes by (`_goes_by`) then, how old the held answers they took were, the word lists it was held to, and the
+        # version of each list asked
+        self._begun: dict[Path, tuple[float, tuple, tuple]] = {}
         self._served: dict[Path, float] = {}
         self._lists: dict[Path, list[tuple[str | None, Path | None, str | None]]] = {}
         self._versions: dict[tuple[str | None, Path | None], str | None] = {}
@@ -1391,10 +1392,9 @@ class _Judge:
         for path in set(files) - found.keys() - left - self.unread - self.unfinished - self.too_large - self.ambiguous:
             lists = self._lists.get(path, [])
             if path in self._begun and all(version is not None for *_, version in lists):
-                begun, stamps = self._begun[path]
+                begun, stamps, common = self._begun[path]
                 # as old as the oldest answer it rests on; 0, which keeps nothing, where one covers only its start
-                shared.give_clean(path, min(begun, self._served.get(path, begun)), stamps,
-                                  (self._goes_by, tuple(lists)))
+                shared.give_clean(path, min(begun, self._served.get(path, begun)), stamps, (common, tuple(lists)))
 
     @functools.cached_property
     def _goes_by(self) -> tuple:
@@ -1461,8 +1461,10 @@ class _Judge:
         # files of a repository in no area, asked where it publishes only once a word is found in them
         unplaced: dict[Path, Path] = {}
         if reused is not None:
-            begun = time.time()
-            self._begun.update((path, (begun, stamps)) for path in files if (stamps := stamps_of(path)) is not None)
+            # taken before the checks: what changes while they run is then not what is held
+            begun, common = time.time(), self._goes_by
+            self._begun.update((path, (begun, stamps, common)) for path in files
+                               if (stamps := stamps_of(path)) is not None)
         for path in files:
             top = _repository(path.parent)
             own_folder = guard_places.in_own_folder(path) or holds(self.settings, path)

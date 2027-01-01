@@ -975,7 +975,8 @@ hand_after.expect(sys.argv[2], "toolu_running", [[sys.argv[3], False]], [], cwd=
 # scanning_worker <log> [<command>] — the waiting sheets are looked at by a worker's own loop, and the command runs
 # before each look. The log gets each run of the key scan and of the word scan, each sheet as it is looked at, the files
 # each look judges and each line of what was found for it. With BREAK_AHEAD set, the check of the sheets together
-# breaks; with TIMES_OUT_ONCE naming a file that is not there, the first run of the key scan runs out of its time.
+# breaks; with TIMES_OUT_ONCE naming a file that is not there, the first run of the key scan runs out of its time; with
+# CHANGED_WHILE_SCANNING naming a file, a line is added to it as a key scan runs.
 scanning_worker() {
     python3 -c 'import os, subprocess, sys
 sys.path.insert(0, sys.argv[1])
@@ -994,6 +995,9 @@ def run(args, *rest, **more):
         if word.endswith("secret-scan.py") and once and not os.path.exists(once):
             open(once, "w").close()
             raise subprocess.TimeoutExpired(args, 0)
+        if word.endswith("secret-scan.py") and os.environ.get("CHANGED_WHILE_SCANNING"):
+            with open(os.environ["CHANGED_WHILE_SCANNING"], "a") as out:
+                out.write("# added while a scan ran\n")
         # stands for a check whose answer goes by a variable of the call: it hits where the variable is set
         if word.endswith("secret-scan.py") and os.environ.get("HITS_WHERE_KNOWN") \
                 and os.environ.get("GUARD_DEST_KNOWN"):
@@ -1201,4 +1205,14 @@ assert answers == [None, None] and not held, (answers, held)' "${GUARD_ROOT}/age
     scanning_worker "${log}" "if [ -e ${first} ]; then [ -e ${second} ] || { touch ${second}; \
         echo 'one more line' >> $(printf %q "${folder}/clean.md"); }; else touch ${first}; fi"
     [ "$(judged_of clean.md "${log}")" -eq 3 ] || { cat "${log}"; return 1; }
+}
+
+@test "look-behind: a file judged while a setting changed is judged again by the next" {
+    export GUARD_CALL_SLACK_S=60
+    local log="${BATS_TEST_TMPDIR}/log" folder="${ORG}/team/meanwhile"
+    mkdir -p "${folder}"
+    printf 'a line about a zebrafish\n' > "${folder}/clean.md"
+    WRITES=0 waits s1 "${folder}" 2
+    CHANGED_WHILE_SCANNING="${GUARD_CONFIG_DIR}/secret-allow.txt" scanning_worker "${log}"
+    [ "$(judged_of clean.md "${log}")" -eq 2 ] || { cat "${log}"; return 1; }
 }
