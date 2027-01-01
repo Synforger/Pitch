@@ -2083,8 +2083,8 @@ step earlier, before each tool call, from the same `areas.txt`:
   not an error; a word found is an error, cut off or not. The scan takes the files in this order:
   those the command names as written, then the rest of the files the call changed, the newest first,
   then those an earlier look of the session did not reach. A walk that was cut off is told once to a
-  session for the same places; a scan that was cut off before the call's own files were all held is
-  told at every call it happens in, with its numbers. The files a scan did not reach are kept for the
+  session for the same places, every folder of it named, and is not gone on with here; a scan that was cut off before
+  the call's own files were all held is told at every call it happens in, with its numbers. The files a scan did not reach are kept for the
   session and the area (20,000 files at most, the newest kept), and the session's next call that
   leaves a mark on that area holds them in the time its own files leave: a word found in one is told,
   and running out of time before them is not. A kept file that has changed since is held as that
@@ -3805,9 +3805,13 @@ reasons. So is the key Claude Code keeps for each session that runs (`~/.claude*
 Claude Code makes one as any session starts, and the session it is of needs it.
 A folder too large to be walked in the time (2 s for the places the guard named, 1 s for the broad ones) is walked from
 where a file of the call most likely lies: first the folders below it that the command names by their whole path, then,
-of all the folders still to be read, the one something was put in or taken from last. Where the walk was cut off, it
-missed what lies in the folders that changed longest ago: a file rewritten in place there, or one below a folder
-nothing was put in or taken from for long.
+of all the folders still to be read, the one something was put in or taken from last. What a walk cut off has not
+reached is kept for the session (`walk_rests.py`), and its later looks go on from there, after any call, one that only
+reads too: each looks at 500 entries at the least before it asks the time, so the walk comes to an end however slow
+the machine is. What it goes on to is held to what the cut calls changed or made: what was changed later, in no call of
+this session, is not told, and in a temporary folder let write whole neither is what no call of this session wrote at
+all. Two walks are not gone on with and are named as cut off: the top folders of the machine a `/*` came to, and what would take the kept entries of a session
+past 50,000. A call of `git` that runs out of time is not asked again either.
 
 **Looked at once.** The same content is checked again and again: by every session working in a repository after its
 calls, by its commit, by its push. What a check found is therefore kept for all of them (`looked_files.py`, under the
