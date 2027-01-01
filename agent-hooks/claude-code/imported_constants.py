@@ -76,7 +76,15 @@ def written_in(code: str, folder: str, command: str) -> str:
     if not _imports(code):
         return code
     judged = judged_line()
-    given = python_imports.startup_given(command, () if judged is None else judged.scripts).get("PYTHONPATH", [])
+    return _written_in(code, folder, command, () if judged is None else judged.scripts)
+
+
+@functools.lru_cache(maxsize=None)
+def _written_in(code: str, folder: str, command: str, scripts: tuple[str, ...]) -> str:
+    """written_in, once for each code read from one folder: several readers ask of it, writing the tree out again
+    takes long for a large program, and no file changes while a call is judged. `scripts` are the shell scripts the
+    line runs."""
+    given = python_imports.startup_given(command, scripts).get("PYTHONPATH", [])
     named = [*(each for value, *_ in given for each in value.split(":") if each),
              *python_imports.imported_names(code)[1]]
     search = [Path(folder), *(texts.resolved(each, folder) for each in named)]
