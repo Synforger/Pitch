@@ -4,8 +4,8 @@
 the call may connect is paired with every path it asks for. Which URL an option applies to is not worked out: a
 pair counts only where the operator closed that port and path.
 
-`machines` for the machines a curl or wget is told to go through or to connect to, which take what it sends as
-the machine its URL names does.
+`machines` for the machines a curl, wget, HTTPie, `git push` or gh call is told to go through or to connect to,
+which take what it sends as the machine it names does.
 """
 
 from __future__ import annotations
@@ -16,6 +16,7 @@ from urllib.parse import urlsplit
 
 import destination_words
 import given_variables
+import send_program_variables
 
 PROXY_OPTIONS = frozenset({"-x", "--proxy", "--proxy1.0", "--preproxy", "--socks4", "--socks4a", "--socks5",
                            "--socks5-hostname"})
@@ -37,6 +38,8 @@ BARE_PROXY_NAME = re.compile(r"(?<![\w$\{])(?:https?_proxy|all_proxy|HTTPS?_PROX
 USED = re.compile(r"\$\{?([A-Za-z_]\w*)")
 # A command that sends: what stands in it is where it sends, not what a variable is given.
 SENDS = re.compile(r"(?<![\w./-])(?:curl|wget|http|https|xh)\s")
+# The settings of git whose value is a proxy: `http.proxy`, `http.<url>.proxy` and `remote.<name>.proxy`.
+GIT_PROXY_SETTING = re.compile(r"(?i)(?:http|remote)\.(?:.*\.)?proxy")
 HTTPIE_PROXY = re.compile(r"(?i)^(?:https?|all):(?=.)")
 OUTSIDE_BRACKETS = re.compile(r":(?![^\[]*\])")
 BEFORE_PATH = re.compile(r"^(?:[A-Za-z][\w+.-]*:)?/*[^/?#]*")
@@ -62,10 +65,25 @@ def addresses(tool: str, words: list[str], command: str, urls: list[str]) -> lis
                               for host, port in ends if host and str(port).isdecimal() for path in paths))
 
 
-def machines(tool: str, words: list[str], lines: tuple[str, ...]) -> tuple[list[str], list[str]]:
+def git_proxies(words: list[str], line_words: list[list[str]]) -> list[str]:
+    """The proxies git is told to use by a setting: one the call of `words` is given (`-c`, `--config-env`), or one a
+    `git config` among the commands of its line (`line_words`, the words of each) writes."""
+    values = [value for _, value in send_program_variables.swapping_settings(words, GIT_PROXY_SETTING)]
+    for other in line_words:
+        if not other or other[0].rpartition("/")[2] != "git":
+            continue
+        sub, after = send_program_variables.subcommand(other)
+        if sub == "config":
+            values += [value for key, value in zip(after, after[1:]) if GIT_PROXY_SETTING.fullmatch(key)]
+    return values
+
+
+def machines(tool: str, words: list[str], lines: tuple[str, ...],
+             settings: list[str] | None = None) -> tuple[list[str], list[str]]:
     """The machines a call is told to go through, to connect to in place of the one it names or to ask for that
     one's address: by the options of `words` and by the proxy variables that `lines` set, the command lines the
-    call stands in, outermost first. A variable the session already has is none of theirs.
+    call stands in, outermost first, and by the proxies its `settings` name (git_proxies). A variable the session
+    already has is none of theirs.
 
     Gives the addresses, as URLs, and the dotted names found only as text for a value no line spells out, which
     count where a destination line names them."""
@@ -81,13 +99,14 @@ def machines(tool: str, words: list[str], lines: tuple[str, ...]) -> tuple[list[
         ends += _ends_of(tool, flag, value, NO_URL)
         if flag == "--doh-url":
             ends.append(_end(value))
-    for line in lines:
-        for value in given_variables.values_set(line, PROXY_NAMES):
-            value = destination_words.with_line_values(value, line)
-            if given_variables.UNSPELLED.search(value):
-                unspelled.append(value)
-            else:
-                ends.append(_end(value, PROXY_PORT))
+    named = [(value, line) for line in lines for value in given_variables.values_set(line, PROXY_NAMES)]
+    named += [(value, lines[-1]) for value in settings or []]
+    for value, line in named:
+        value = destination_words.with_line_values(value, line)
+        if given_variables.UNSPELLED.search(value):
+            unspelled.append(value)
+        else:
+            ends.append(_end(value, PROXY_PORT))
     texts = _put_into(unspelled, lines)
     addresses = [f"http://{_bracketed(host)}:{port}/" for host, port in ends if host and str(port).isdecimal()]
     addresses += [found for text in texts for found in WRITTEN_ADDRESS.findall(text)]

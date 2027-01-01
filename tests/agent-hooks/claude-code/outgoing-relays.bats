@@ -226,3 +226,61 @@ OURS="-T ours.txt https://api.example.com/x"
         "echo 'export https_proxy when behind http://door.example.com'; curl -sS ${SEND}" \
         "read -r answer <<< yes; curl -sS ${SEND}"
 }
+
+# gh and git push take the proxy their line names. A blocked one is not gone through; nothing else changes.
+DOOR="http://door.example.com:80"
+PROXIED="https_proxy=${DOOR}"
+
+@test "relays: a blocked proxy is not gone through by a gh that sends" {
+    relayed
+    stops "${PROXIED} gh pr create -t a -b b" \
+        "export HTTPS_PROXY=${DOOR}; gh issue comment 3 -b b" \
+        "ALL_PROXY=${DOOR} gh api -f a=b repos/o/r/issues" \
+        "${PROXIED} bash -c 'gh pr create -t a -b b'"
+    [[ "${output}" == *"door.example.com"* ]]
+}
+
+@test "relays: a blocked proxy a setting of git names is not pushed through" {
+    relayed
+    stops "git -c http.proxy=${DOOR} push origin main" \
+        "git -c remote.origin.proxy=${DOOR} push origin main" \
+        "git -C . -c http.https://example.com/.proxy=${DOOR} push" \
+        "${PROXIED} git push origin main"
+}
+
+@test "relays: a blocked proxy the line sets for git before a push is not pushed through" {
+    relayed
+    stops "git config remote.origin.proxy ${DOOR} && git push origin main" \
+        "git config set http.proxy ${DOOR}; git -C . push"
+}
+
+@test "relays: a proxy nothing blocks, and no proxy, leave git and gh as before" {
+    relayed
+    goes "git push origin main" "gh pr create -t a -b b" \
+        "git -c remote.origin.proxy=http://relay.example.net:80 push origin main" \
+        "https_proxy=http://relay.example.net:80 gh pr create -t a -b b" \
+        "git config remote.origin.proxy http://relay.example.net:80 && git push origin main"
+}
+
+@test "relays: what reads through a blocked proxy, or only names it, goes as before for git and gh" {
+    relayed
+    goes "${PROXIED} gh pr view 3" \
+        "${PROXIED} gh api repos/o/r/issues" \
+        "git -c remote.origin.proxy=${DOOR} fetch origin" \
+        "git config remote.origin.proxy ${DOOR}" \
+        "echo ${PROXIED}; gh pr create -t a -b b"
+}
+
+# answers <command> — `denied` or `passed`.
+answers() { bash_call "$1"; if denied; then echo denied; else echo passed; fi; }
+
+@test "relays: a proxy no line names changes no answer of git or gh after an area was read" {
+    relayed
+    git init -q "${H}/org/meetings/own"
+    printf '[core]\n\thooksPath = %s\n' "${GUARD_ROOT}/git-hooks" > "${H}/.gitconfig"   # a push with `-c` asks for it
+    call Read "$(jq -n --arg f "${H}/org/meetings/plan.md" '{file_path: $f}')"
+    local there="cd ${H}/org/meetings/own && " relay="http://nobody.example.net:80"
+    [ "$(answers "${there}git push origin main")" = passed ]
+    [ "$(answers "${there}git -c remote.origin.proxy=${relay} push origin main")" = passed ]
+    [ "$(answers "${there}https_proxy=${relay} gh pr create -t a -b b")" = "$(answers "${there}gh pr create -t a -b b")" ]
+}
