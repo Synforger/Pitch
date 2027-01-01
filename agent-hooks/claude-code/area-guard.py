@@ -10012,16 +10012,17 @@ CONTAINER_SEND = "a git commit, a git push or a gh call run in a container, in a
 
 
 @functools.lru_cache(maxsize=None)
-def calls_of_runners(command: str, cwd: str, depth: int = 0) -> tuple[tuple[tuple[str, ...], str], ...]:
-    """(the words of the call, the folder it runs in) for each call of `make` and of a program that runs a command in a
-    container (container_commands.programs), in order, following where the command stands (Standing) and the command
-    lines it hands on (a shell's `-c` string, `eval`). A call that `-C` moves stands in the folder it moves to."""
+def calls_of_runners(command: str, cwd: str, depth: int = 0) -> tuple[tuple[tuple[str, ...], str, str], ...]:
+    """(the words of the call, the folder it runs in, the folder it is made from) for each call of `make` and of a
+    program that runs a command in a container (container_commands.programs), in order, following where the command
+    stands (Standing) and the command lines it hands on (a shell's `-c` string, `eval`). A call that `-C` moves runs in
+    the folder it moves to."""
     wanted = makefile_recipes.programs() | container_commands.programs()
     if not any(name in command for name in wanted):
         return ()
     written = spell_home(in_run_order(command))
     line, _ = split_heredocs(written)
-    found: list[tuple[tuple[str, ...], str]] = []
+    found: list[tuple[tuple[str, ...], str, str]] = []
     standing = Standing(cwd, line=line)
     for words, _, _, ended_by in read_steps(line, written=written):
         rest, lines, nested = program_words(words)
@@ -10030,7 +10031,7 @@ def calls_of_runners(command: str, cwd: str, depth: int = 0) -> tuple[tuple[tupl
         if rest and not standing.move(os.path.basename(rest[0]), rest[1:]):
             tool = os.path.basename(rest[0])
             if tool in wanted:
-                found.append((tuple(rest), places[-1]))
+                found.append((tuple(rest), places[-1], places[0]))
             elif SHELL_CODE.fullmatch(tool):
                 codes += code_options.first_code(os.path.basename(rest[0]), rest[1:])
         for code in codes if depth < NESTED else []:
@@ -10173,13 +10174,21 @@ def made_or_contained_send(command: str, cwd: str, areas, depth: int, outermost:
     container's git does not run them."""
     if depth >= NESTED:
         return None
-    for words, here in calls_of_runners(command, cwd):
+    for words, here, made_from in calls_of_runners(command, cwd):
         if os.path.basename(words[0]) in makefile_recipes.programs():
             made = tuple(word.partition("=")[0] for word in words[1:]
                          if ASSIGNMENT.fullmatch(word) and send_program_variables.swaps(word.partition("=")[0]))
-            for name, script in makefile_recipes.recipes_of(words, here, command):
-                if reason := recipe_refusal(script, here, areas, depth + 1, outermost, given, (*swapped, *made)):
-                    return reason._replace(reason=f"{reason.reason}, in a recipe of {name}")
+            # as the sends are read (outgoing.py): the makefile of the folder the call is made from too, since what
+            # stands in the one `-C` leads to as the call is judged may not be what stands there as it runs. There,
+            # only what the target reaches; in the folder the call runs in, every recipe.
+            reached_only = {here: False}
+            for folder in makefile_recipes.folders_of(words, made_from):
+                reached_only.setdefault(folder, folder == made_from)
+            for folder, reached in reached_only.items():
+                for name, script in makefile_recipes.recipes_of(words, folder, command, reached_only=reached):
+                    if reason := recipe_refusal(script, folder, areas, depth + 1, outermost, given,
+                                                (*swapped, *made)):
+                        return reason._replace(reason=f"{reason.reason}, in a recipe of {name}")
         elif container_send(words, here, spell_home(in_run_order(command))):
             return Refused(CONTAINER_SEND, operators=True)
     return None

@@ -1703,7 +1703,9 @@ step earlier, before each tool call, from the same `areas.txt`:
   a pipe into a shell), code that puts it in its own environment (`os.environ[…]`, `process.env.X`, `$ENV{X}`), code
   a command hands the variable to (`GUARD_X=1 python3 push.py`, `env GUARD_X=1 bash push.sh`: a send the code runs is read with
   the variable in front of it, and code of another language that spells a send is refused; `make push GUARD_X=1` hands
-  it to the recipes of the makefile `make` reads, which are read the same way, with those of the files it `include`s,
+  it to the recipes of the makefile `make` reads (under `-C`, bundled as `-kC` too, those of two folders: the one it
+  leads to, spelled from where the call stands as `$(pwd)/sub` too, and the one the call is made from), which are read
+  the same way, with those of the files it `include`s,
   and once more with each variable given a literal value there, by the call or in front of it (`GIT = git`, `make
   GIT=git`, `GIT=git make`; with `make -e` that one stands over the makefile's) put in, and with the variables the
   makefile `export`s (`PATH` aside) set ahead of them; `$(MAKE)` is `make`, what `define` holds is put where a recipe

@@ -37,6 +37,7 @@ from collections.abc import Iterator, Sequence
 from pathlib import Path
 from typing import NamedTuple
 
+from destination_words import HERE_SPELLED
 from programs import registry
 
 #: The names make looks for, in order, when no makefile is named.
@@ -136,11 +137,13 @@ def _arguments(words: Sequence[str]) -> Iterator[tuple[str, str]]:
 def folders_of(words: Sequence[str], here: str) -> tuple[str, ...]:
     """The folders whose makefile a `make` call made from `here` is read in: `here`, and the one `-C` / `--directory`
     lead to, each in turn, where every one of them is spelled. `make` runs in the latter, and `here` is read too since
-    what stands in the other as the call is judged may not be what stands there as it runs."""
+    what stands in the other as the call is judged may not be what stands there as it runs. A spelling of the folder
+    (`$(pwd)/sub`) is `here`: the shell fills it before `make` runs, so no earlier `-C` moves it."""
     moves = registry.words_of("make", "reads", "chdir_options")
     folder = here
     for option, value in _arguments(words):
         if option in moves:
+            value = HERE_SPELLED.sub(lambda spelled: os.path.realpath(here) if any(spelled.groups()) else here, value)
             if not value or "$" in value or "`" in value:
                 return (here,)
             folder = os.path.join(folder, os.path.expanduser(value))
