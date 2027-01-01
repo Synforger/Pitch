@@ -485,6 +485,28 @@ TICKET_REASON='the client alone writes a ticket'
         "cat src.py > made.txt && python3 note.py"
 }
 
+@test "written files: a file made by ditto, rsync, perl -pe or ruby -pe is read as the file it was made from" {
+    script src.py "${TICKET_CODE}"
+    script note.py "${HARMLESS_CODE}"
+    judged denied \
+        "ditto src.py made.py && python3 made.py" \
+        "rsync src.py made.py && python3 made.py" \
+        "rsync -a --exclude old src.py made.py && python3 made.py" \
+        "ditto src.py scripts/ && python3 scripts/src.py" \
+        "perl -pe '' src.py > made.py && python3 made.py" \
+        "ruby -pe '' src.py > made.py && python3 made.py" \
+        "perl -l -ne 'print' src.py > made.py && python3 made.py" \
+        "ruby -n -e 'puts \$_' src.py | tee made.py >/dev/null && python3 made.py" \
+        "cat src.py | perl -0pe '' > made.py && python3 made.py"
+    judged passed \
+        "ditto note.py made.py && python3 made.py" \
+        "rsync note.py made.py && python3 made.py" \
+        "perl -pe '' note.py > made.py && python3 made.py" \
+        "ruby -pe '' note.py > made.py && python3 made.py" \
+        "perl -e 'print 1' src.py > made.py && python3 note.py" \
+        "rsync src.py build.example.com:made.py && python3 note.py"
+}
+
 # --- files with NULs run as programs or scripts -------------------------------------------------
 
 @test "written files: a program the system loads, run by its path, is not read as a script" {

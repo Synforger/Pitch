@@ -81,6 +81,7 @@ option = ["-e"]                   # options that hand it its code (`python -c`),
                                   # A short one may stand in a bundle (`-Ec`, `-pe`) or joined to its code (`-c'...'`): code_options.py reads it so
 interpreter = true                # the program is the interpreter of a language, and `option` hands it code
 subcommand = ["eval"]             # with `interpreter`, beside or instead of `option`: the subcommand whose first operand is the code (`deno eval`)
+line_options = ["-n", "-p"]       # switches that run that code over each line of its files, then its input (`perl -pe`)
 reads_shell_calls = true          # what `shell_calls` finds is also read for what it reads, as a command line (area-guard.py)
 shell_option = ["-c"]             # a shell and the option that hands it a command line
 operand = "rest"                  # the words after its options are the code, joined (`watch`, `parallel`)
