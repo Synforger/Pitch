@@ -28,7 +28,8 @@ is not text this reads; a heredoc's body and a here-string are read as the line 
 line set to a literal written out where the shell fills them in, and the rest standing as it is. The disk is
 looked at once: whether a `cp` destination is a folder.
 
-A file is a key of its real path; its texts are all the texts the command writes there. `>` and
+A file is a key of its real path (of its name as spelled, where the line does not set what fills it in: spelled);
+its texts are all the texts the command writes there. `>` and
 `>>` give the same: the readers read what the file holds and what is written, since a write may fail
 and the old file then runs.
 
@@ -61,10 +62,10 @@ from programs import registry
 from shell_commands import ASSIGNMENT, PIPES, RUNTIME, VARIABLE, WRITES, Word, _tokens, program_of
 from shell_lines import HEREDOC
 
-#: How many starts deep (a shell, Python code) the code a line starts is read for what it writes, and the largest
-#: script read for it.
+#: How many starts deep (a shell, Python code) the code a line starts is read for what it writes.
 SHELL_DEPTH = 3
-SCRIPT_BYTES = 512 * 1024
+#: The head of the keys that stand for a name the line does not settle (spelled).
+SPELLED = "/$spelled"
 #: The most sets of words a script is read with, for the values the loops of a line hand it.
 LOOP_READINGS = 16
 #: The operators that write a command's standard output into a file.
@@ -188,7 +189,7 @@ def _read(command: str, cwd: str, home: str | None, shells: int, *_told: object)
             printed, taken = None if step.redirects else texts, holds
             _note_unplaced([target for _, target in step.redirects], place, values, out)
             for _, target in step.redirects:
-                if (path := _real(target, place.here, values)) is not None:
+                if (path := _written_to(target, place.here, values)) is not None:
                     out.texts.setdefault(path, []).extend(texts)
                     _carry(out, path, holds)
         closed = None
@@ -218,7 +219,7 @@ def _written_by(words: list[Word], step: _Step, piped: list[str] | None, piped_f
     `2>log` leaves standard output where it was)."""
     program, args = os.path.basename(words[0]), words[1:]
     fed = _fed(step.stdin, piped)
-    printed = _printed(program, args, fed, values)
+    printed = printed_by(program, args, fed, values)
     catted = _catted(program, args, place, values)
     # a `<` takes the place of what is piped in, so a text the pipe holds is then not what is printed
     taken = [] if printed is not None and step.infile is None \
@@ -229,7 +230,7 @@ def _written_by(words: list[Word], step: _Step, piped: list[str] | None, piped_f
     if catted and any(target != os.devnull for _, target in step.redirects):
         _note_unplaced(args, place, values, out)
     for _, target in step.redirects:
-        if (path := _real(target, place.here, values)) is None:
+        if (path := _written_to(target, place.here, values)) is None:
             continue
         if catted:
             out.copies.setdefault(path, []).extend(catted)
@@ -295,6 +296,7 @@ def _shell_code(words: list[Word], fed: list[str] | None, place: _Place, values:
     # here, not above: these ask calls.line, which asks this module
     import code_writes
     from calls import arguments, program_runs
+    from calls.texts import disk_text, script_text
     program, lines, nested = program_of(list(words))
     codes = list(lines)
     for command in ([program] if program else []) + nested:
@@ -320,11 +322,8 @@ def _shell_code(words: list[Word], fed: list[str] | None, place: _Place, values:
         if (path := _real(script, place.here, values)) is None:
             continue
         texts = list(out.texts.get(path, []))
-        try:
-            if os.path.getsize(path) <= SCRIPT_BYTES:
-                texts.insert(0, Path(path).read_text(errors="replace"))
-        except OSError:
-            pass
+        if (held := (script_text if kind == "shell" else disk_text)(Path(path))) is not None:
+            texts.insert(0, held)
         for each in texts:
             if kind == "shell":
                 codes += _with_words(each, Path(path), handed, place, values, loops)
@@ -445,7 +444,7 @@ def _fed(stdin: str | None | bool, piped: list[str] | None) -> list[str] | None:
     return piped if stdin is False and piped is not None else None
 
 
-def _printed(program: str, args: list[Word], fed: list[str] | None, values: dict[str, str]) -> list[str] | None:
+def printed_by(program: str, args: list[Word], fed: list[str] | None, values: dict[str, str]) -> list[str] | None:
     """The texts a command prints on its standard output when the line holds them, else None."""
     words = [_filled(word, values) for word in args]
     if program == "echo":
@@ -525,7 +524,7 @@ def _file_writes(program: str, args: list[Word], fed: list[str] | None, taken: l
     outputs += [Word(word[3:], expands=word.expands, globs=word.globs) for word in args
                 if program == "dd" and word.startswith("of=")]
     for name in outputs:
-        if (path := _real(name, place.here, values)) is not None:
+        if (path := _written_to(name, place.here, values)) is not None:
             out.unread.append((program, path))      # as for `>`: its text is not in the line
             _carry(out, path, taken)
     # a program that reads `host:path` puts nothing here when its destination is another machine's
@@ -538,7 +537,7 @@ def _file_writes(program: str, args: list[Word], fed: list[str] | None, taken: l
                        place, values, out)
     if program == "tee":
         for name in operands:
-            if (path := _real(name, place.here, values)) is not None:
+            if (path := _written_to(name, place.here, values)) is not None:
                 if fed is None:
                     out.unread.append(("tee", path))
                 else:
@@ -593,7 +592,7 @@ def _copied(program: str, args: list[Word], operands: list[Word], taken: list[st
         return
     else:
         destination_name, sources = operands[-1], operands[:-1]
-    destination = _real(destination_name, place.here, values)
+    destination = _written_to(destination_name, place.here, values)
     if destination is None:
         return
     there = os.path.isdir(destination)
@@ -665,13 +664,34 @@ def _note_unplaced(names: list[Word], place: _Place, values: dict[str, str], out
             out.unplaced.append(name)
 
 
+def spelled(name: str, here: str, values: dict[str, str]) -> str | None:
+    """What stands for a file whose own name the shell fills in with something the line does not set (`F=$(date).py`,
+    then `> "$F"` and `python3 "$F"`): the name as spelled, what `values` holds written out, so that the same
+    spelling reads as the same file. A name that begins with a variable may be absolute, and is the same in every
+    folder. It is under SPELLED, which no path is: only what reads a run file asks for it (calls.texts), and no other
+    reader of the writes takes it for a file. None for a name with a substitution or a pattern in it, and for one
+    whose last part holds no variable (`"$T/lib/x.py"`: a script's own test tree, run from files it copies there)."""
+    if isinstance(name, Word) and name.globs:
+        return None
+    text = VARIABLE.sub(lambda m: values.get(m[1] or m[2], f"${m[1] or m[2]}"), str(name))
+    if "$" not in os.path.basename(text) or "$(" in text or "`" in text:
+        return None
+    return os.path.normpath(f"{SPELLED}/{os.path.join('/$' if text.startswith('$') else here, text)}")
+
+
+def _written_to(name: str, here: str, values: dict[str, str]) -> str | None:
+    """The key the text or the copy put into `name` is kept under: its real path, else what stands for it (spelled)."""
+    path = _real(name, here, values)
+    return path if path is not None or not _named_by_the_run(name) else spelled(name, here, values)
+
+
 def _real(name: str, here: str, values: dict[str, str]) -> str | None:
     """The real path a file name written in the command names from `here`, or None when it is only known as the command
-    runs. `$PWD` and `$(pwd)` in it are `here`, unless the line sets PWD."""
+    runs, or names no file (it holds a NUL). `$PWD` and `$(pwd)` in it are `here`, unless the line sets PWD."""
     if isinstance(name, Word) and name.expands and "PWD" not in values and HERE_SPELLED.search(name):
         name = Word(HERE_SPELLED.sub(lambda _: here, name), expands=True, globs=name.globs)
     filled = _filled(name, values)
-    if filled is None or (isinstance(name, Word) and name.globs):
+    if filled is None or "\0" in filled or (isinstance(name, Word) and name.globs):
         return None
     filled = os.path.expanduser(filled)
     return os.path.realpath(filled if os.path.isabs(filled) else os.path.join(here, filled))

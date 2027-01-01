@@ -28,12 +28,12 @@ import itertools
 import os
 import re
 import shlex
-from collections.abc import Callable, Iterable, Iterator, Sequence
+from collections.abc import Callable, Hashable, Iterable, Iterator, Sequence
 from typing import NamedTuple
 
 import code_options
 import opened_loops
-from calls.languages import SHELL
+from calls.languages import SHELL, language_of
 from shell_commands import ASSIGNMENT, HEADERS, LEADS, NESTED, RUNTIME, WRITES, Word, _tokens, program_of
 from later import later_pattern
 
@@ -449,6 +449,30 @@ class _Frame(NamedTuple):
     own: set[str]               # the names the body declares its own
 
 
+#: How many of the values a name held that are kept nowhere (Weigh) it goes on holding. In the whole hook one more
+#: value adds about 11 ms to a use: four add under half a second to 60 conditional assignments and 20 uses.
+MOST_UNKEPT = 4
+#: What a reader says of a value a name held: what it stands for beside others, and whether it is never let go.
+Weigh = Callable[[str], tuple[Hashable, bool]]
+
+
+def _let_go(values: Sequence[str], weigh: Weigh) -> tuple[str, ...]:
+    """Of `values`, oldest first, those still held: the oldest of those that stand for one another, every one that is
+    never let go, and of the rest the oldest MOST_UNKEPT. Each use of a name is read once for each
+    value it may hold, so a script that sets it under one condition after another would else be read without end."""
+    first: dict[Hashable, tuple[str, bool]] = {}
+    for value in values:
+        stands, stays = weigh(value)
+        first.setdefault(stands, (value, stays))
+    spare = MOST_UNKEPT
+    held = []
+    for value, stays in first.values():
+        if stays or spare > 0:
+            held.append(value)
+            spare -= not stays
+    return tuple(held)
+
+
 class HeldValues:
     """What each variable may hold as the commands of a line are read in order, as the shell keeps it: a function's
     definition sets nothing, and a call of it sets what its body does but for what the body declares its own; a
@@ -467,6 +491,8 @@ class HeldValues:
         self.values: dict[str, str] = {}
         self.also: dict[str, tuple[str, ...]] = {}
         self.arrays: dict[str, list[str]] = {}
+        # a loop's variable: (what it held, what `$name` runs where it stands for the program), see runs_of
+        self._runs: dict[str, tuple[tuple[str | None, ...], list[list[str]]]] = {}
         self._frames: list[_Frame] = []
         self._functions: dict[str, tuple[dict[str, str], dict[str, tuple[str, ...]], set[str]]] = {}
         self._opens: dict[int, list[tuple[str, int]]] = {}   # where a frame opens: (function's name or "", its end)
@@ -552,7 +578,23 @@ class HeldValues:
         a call's body is written in (calls.function_calls) stands as the call does."""
         if self.commands[at][0][:2] == ["{", ":"] and at >= 2 and self.commands[at - 2][3] in CONDITIONAL:
             return True
-        return self._inside[at] > 0 or (at > 0 and self.commands[at - 1][3] in CONDITIONAL)
+        return self._inside[at] > 0 or self._ran_after(at) in CONDITIONAL
+
+    def _ran_after(self, at: int) -> str:
+        """The operator the command `at` runs after, "" for the first. What its substitutions run stands ahead of
+        it as `( … ) ;` (area-guard's in_run_order), and is stepped over: `x && d=$(mktemp -d)` runs after the `&&`."""
+        back = at - 1
+        if any("$(" in word or "`" in word for word in self.commands[at][0]):
+            while back > 0 and not self.commands[back][0] and self.commands[back - 1][3] == ")":
+                back, depth = back - 1, 0
+                while back >= 0:
+                    ended_by = self.commands[back][3]
+                    depth += (ended_by == ")") - (ended_by == "(")
+                    if not depth:
+                        break
+                    back -= 1
+                back -= 1
+        return self.commands[back][3] if back >= 0 else ""
 
     def snapshot(self) -> tuple[dict[str, str], dict[str, tuple[str, ...]]]:
         return dict(self.values), dict(self.also)
@@ -568,23 +610,28 @@ class HeldValues:
     def _may_also(self, name: str, value: str) -> None:
         if name not in self.values:
             self.values[name] = value
-        elif value != self.values[name] and value not in self.also.get(name, ()):
-            self.also[name] = (*self.also.get(name, ()), value)[:opened_loops.MOST_WORDS - 1]
+        elif value != self.values[name] and value not in (also := self.also.get(name, ())) \
+                and len(also) < opened_loops.MOST_WORDS - 1:    # what writing kept past that many stays
+            self.also[name] = (*also, value)
 
-    def writing(self, at: int, name: str, *, own: bool = False, maybe: bool = False) -> None:
+    def writing(self, at: int, name: str, *, own: bool = False, maybe: bool = False,
+                weigh: Weigh | None = None) -> None:
         """Say that the command `at` writes `name`, before the value is put in `values`. With `own` the body it
         stands in declares it its own (`local`). With `own` or `maybe`, a command that may not run keeps what the
-        name held beside what it is given."""
+        name held beside what it is given: all of it, or with `weigh`, for a name that is not the body's own, as
+        _let_go says."""
         if own:
             body = next((frame for frame in reversed(self._frames) if frame.function), None)
             if body is not None:
                 body.own.add(name)
         if (own or maybe) and self._conditional(at):
             if name in self.values:
-                self.also[name] = tuple(dict.fromkeys((*self.also.get(name, ()), self.values[name])))
+                beside = tuple(dict.fromkeys((*self.also.get(name, ()), self.values[name])))
+                self.also[name] = beside if own or weigh is None else _let_go(beside, weigh)
         else:
             self.also.pop(name, None)
         self.arrays.pop(name, None)
+        self._runs.pop(name, None)     # the lines a loop gave it, whatever it is given now
 
     def hold(self, at: int, name: str, given: Sequence[str], *, own: bool = False, maybe: bool = True) -> None:
         """The command `at` gives `name` one of the values of `given`; with none, one the line does not spell."""
@@ -598,9 +645,14 @@ class HeldValues:
         if values[1:]:
             self.also[name] = tuple(values[1:])
 
-    def settle(self, name: str, others: Sequence[str] = ()) -> None:
+    def settle(self, name: str, others: Sequence[str] = (), *, untold: bool = False) -> None:
         """After a reader wrote `name`: keep `others` as what it may hold besides, and where the reader spelled no
-        value but the name may still hold one, hold that."""
+        value but the name may still hold one, hold that. With `untold`, the value written is one the line does not
+        tell: none takes its place, so that a use of the name is read as written too, beside each it may hold."""
+        if untold:
+            if beside := tuple(dict.fromkeys((*self.also.get(name, ()), *others))):
+                self.also[name] = beside
+            return
         for other in others:
             self._may_also(name, other)
         if name not in self.values and name in self.also:
@@ -679,6 +731,19 @@ class HeldValues:
                     filled.append(HELD_USE.sub(lambda found: self._used(found, written), word))
             out.append(filled)
         return out
+
+    def runs_of(self, word: str) -> list[list[str]]:
+        """The calls `word` makes where it stands for the program, when it is the variable of a loop whose words
+        spell a file of code with what runs it (`for c in "$PY x.py"; do $c`) and still holds what the loop gave
+        it: each such line whole, as the shell splits it. Held apart they would run `x.py` as a program of its own,
+        read as a shell script. Empty for any other word."""
+        found = HELD_USE.fullmatch(word)
+        name = found and (found[1] or found[3])
+        held, runs = self._runs.get(name, ((), []))
+        return runs if held == self._holding(name) else []
+
+    def _holding(self, name: str) -> tuple[str | None, ...]:
+        return self.values.get(name), *self.also.get(name, ())
 
     def _used(self, found: re.Match, written: dict[str, str]) -> str:
         name, place = found[1] or found[3], found[2]
@@ -792,14 +857,26 @@ class HeldValues:
                 self.arrays[name] = [filled for word in listed.pop(0) for filled in self.written_out(word)]
         elif head in LOOPS and len(bare) > 2 and bare[2] == "in":
             items: list[str] = []
+            runs: list[list[str]] = []
             for word in bare[3:]:
                 if "$" not in word:
                     items.append(word)
+                    runs.append([word])
                     continue
+                quoted = len(word.split()) > 1     # a word with blanks of its own stood in quotes: one line
                 for each in self.variants([word]):
                     # what a variable holds is cut at its blanks, as an unquoted use of it is
-                    items += [part for filled in each if not NOT_SPELLED.search(filled) for part in filled.split()]
+                    for filled in each:
+                        if NOT_SPELLED.search(filled):
+                            continue
+                        parts = filled.split()
+                        items += parts
+                        # a shell's file is read the same either way; another language's is not
+                        whole = quoted and len(parts) > 1 and language_of(parts[0]) not in (None, "shell")
+                        runs += [parts] if whole else [[part] for part in parts]
             self.hold(at, bare[1], items, maybe=False)
+            if len(runs) < len(items):
+                self._runs[bare[1]] = self._holding(bare[1]), runs[:opened_loops.MOST_WORDS]
         elif head == "read":
             self._read_builtin(at, bare[1:])
         elif head in ("unset", "printf", "mapfile", "readarray", "getopts", "let"):

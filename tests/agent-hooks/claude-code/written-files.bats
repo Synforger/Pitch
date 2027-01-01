@@ -68,7 +68,7 @@ TICKET_CODE="from pathlib import Path
 (Path.home() / 'platform/state/claude-pwa-client/tickets' / 't-1.jsonl').unlink()"
 ONE_LINE="${TICKET_CODE//$'\n'/;}"
 HARMLESS_CODE="print('harmless')"
-TICKET_REASON='a ticket is written with `tabs ticket`'
+TICKET_REASON='the client alone writes a ticket'
 
 # --- a file written and run in one command ------------------------------------------------------
 
@@ -360,6 +360,62 @@ TICKET_REASON='a ticket is written with `tabs ticket`'
         "bash arg.sh harmless.py"
 }
 
+@test "written files: a run file a script names through its own variables is read as the one written out" {
+    script lab/src.py "${TICKET_CODE}"
+    script lab/ok.py "${HARMLESS_CODE}"
+    script lab/src.sh "python3 ${TOOL}/lab/src.py"
+    local set="F=${TOOL}/lab" body n=0 runs=()
+    for body in "${set}; python3 \"\$F/src.py\"" "export ${set}${NL}python3 \"\$F/src.py\"" "${set}; python3 \${F}/src.py" \
+            "F=${TOOL}/lab/src.py; python3 \"\$F\"" "A=${TOOL}/lab; B=\"\$A\"; python3 \"\$B/src.py\"" \
+            "cd lab; here=\"\$(pwd)\"; python3 \"\$here/src.py\"" "${set}; bash -e \"\$F/src.sh\"" \
+            "${set}; source \"\$F/src.sh\"" "${set}${NL}if true; then python3 \"\$F/src.py\"; fi" \
+            "${set}${NL}go() { python3 \"\$F/src.py\"; }${NL}go"; do
+        script "run$((n += 1)).sh" "${body}"
+        runs+=("bash run${n}.sh")
+    done
+    script good.sh "${set}; python3 \"\$F/ok.py\""
+    judged denied "${runs[@]}"
+    judged passed "bash good.sh"
+}
+
+# What code that sends to the declared company host does.
+SEND_CODE="import urllib.request
+urllib.request.urlopen('https://chat.example.com/api', data=b'x')"
+
+@test "written files: ... and the same for code that sends, which the write reading does not see" {
+    script lab/src.py "${SEND_CODE}"
+    script lab/ok.py "${HARMLESS_CODE}"
+    script lab/src.sh "python3 ${TOOL}/lab/src.py"
+    local set="F=${TOOL}/lab" body n=0 runs=()
+    for body in "${set}; python3 \"\$F/src.py\"" "export ${set}${NL}python3 \"\$F/src.py\"" "${set}; python3 \${F}/src.py" \
+            "F=${TOOL}/lab/src.py; python3 \"\$F\"" "A=${TOOL}/lab; B=\"\$A\"; python3 \"\$B/src.py\"" \
+            "cd lab; here=\"\$(pwd)\"; python3 \"\$here/src.py\"" "${set}; bash -e \"\$F/src.sh\"" \
+            "${set}; source \"\$F/src.sh\"" "${set}${NL}if true; then python3 \"\$F/src.py\"; fi" \
+            "${set}${NL}go() { python3 \"\$F/src.py\"; }${NL}go"; do
+        script "run$((n += 1)).sh" "${body}"
+        runs+=("bash run${n}.sh")
+    done
+    script good.sh "${set}; python3 \"\$F/ok.py\""
+    judged denied "${runs[@]}"
+    judged passed "bash good.sh"
+}
+
+@test "written files: a file whose name the line does not settle is read by its spelling where the line runs it" {
+    script src.py "${SEND_CODE}"
+    script harmless.py "${HARMLESS_CODE}"
+    local name='F=$(date +%s).py' heredoc="cat > \"\$F\" <<'EOF'${NL}${SEND_CODE}${NL}EOF" form forms=()
+    for form in "${name}; ${heredoc}${NL}python3 \"\$F\"" "${name}; cp src.py \"\$F\" && python3 \"\$F\"" \
+            "${name}; cat src.py | tee \"\$F\" >/dev/null; python3 \"\${F}\"" "${name}; { cat src.py; } > \"\$F\"; python3 \"\$F\"" \
+            'F=$(mktemp); cp src.py "$F"; cd scripts; python3 "$F"' "${name}; cp src.py \"\$F.py\" && python3 \"\$F.py\"" \
+            "${name}; ${heredoc}${NL}read F; python3 \"\$F\""; do
+        forms+=("${form}")
+    done
+    script typed.sh "${forms[0]}"
+    judged denied "${forms[@]}" "bash typed.sh"
+    judged passed "${name}; cp harmless.py \"\$F\" && python3 \"\$F\"" "${name}; ${heredoc}" "${name}; ${heredoc}${NL}python3 \"\$G\"" \
+        'D=$(mktemp -d); cp src.py "$D/run.py" && python3 "$D/run.py"'
+}
+
 # --- code a shell is fed on standard input ---------------------------------------------------------
 
 @test "written files: a heredoc, a here-string or a text piped into a shell is read as the shell's code" {
@@ -590,6 +646,34 @@ in_code() {
         "$(in_code 'for each in ("a", "b"):' '    subprocess.run(["cp", each, each + ".bak"])' \
             '    subprocess.run([sys.executable, each])')"
 }
+
+# --- files with NULs run as programs or scripts -------------------------------------------------
+
+@test "written files: a program the system loads, run by its path, is not read as a script" {
+    printf '\317\372\355\376\000\000cp a\000b c\n' > "${TOOL}/tool.bin"
+    chmod +x "${TOOL}/tool.bin"
+    judged passed "./tool.bin" "bash -c './tool.bin'" "/usr/bin/true" "bash -c '/usr/bin/true'"
+}
+
+@test "written files: a script holding a NUL, which the shell drops, is read for the hooks it switches off" {
+    printf 'true\n# \000\ngit push --no-verify\n' > "${TOOL}/plain.sh"
+    printf '#!/bin/bash\ngit push --no-ver\000ify\n' > "${TOOL}/word.sh"
+    printf '#!/bin/bash\ngit push --no-verify\necho x > a\000b\n' > "${TOOL}/name.sh"
+    chmod +x "${TOOL}"/*.sh
+    judged denied \
+        "bash plain.sh" "./plain.sh" "source plain.sh" "bash < plain.sh" \
+        "bash word.sh" "./word.sh" "bash -c './word.sh'" "cp word.sh made.sh; bash made.sh" \
+        "bash name.sh"
+    says "$(reason_of "bash name.sh")" "--no-verify"
+}
+
+@test "written files: ... and for what it copies, also when it begins as a program does but is text" {
+    script seed.py "${TICKET_CODE}"
+    printf '#!/bin/sh\n# \000\ncp seed.py live.py\n' > "${TOOL}/copy.sh"
+    printf '\177ELF\000\ncp seed.py live.py\n' > "${TOOL}/dressed.sh"
+    judged denied "bash copy.sh; python3 live.py" "bash dressed.sh; python3 live.py"
+    printf '#!/bin/sh\n# \000\necho ok\n' > "${TOOL}/quiet.sh"
+    judged passed "bash quiet.sh"
 
 # --- a folder put under another name, and a file of it run --------------------------------------
 

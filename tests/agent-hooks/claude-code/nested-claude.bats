@@ -438,6 +438,15 @@ settings_refused() {
     settings_refused "echo '{}' > ${H}/.claude/settings.json" "echo '{}' > ${PERSONAL}/.claude/settings.local.json"
 }
 
+@test "nested-claude: a settings file a started shell writes through a variable the line did not hand on is refused" {
+    local made="${BATS_TEST_TMPDIR}/made" write='printf x > "${T}$HOME/.claude/settings.json"'
+    mkdir -p "${H}/.claude"
+    settings_refused "T=${made}; bash -c '${write}'" "T=\$(mktemp -d); sh -c '${write}'" \
+        "T=${made}"$'\n'"bash <<'SH'"$'\n'"${write}"$'\n'"SH" "export T=${made}; env -i bash -c '${write}'"
+    runs_free s1 "T=${made}; ${write}" "export T=${made}; bash -c '${write}'" \
+        "T=${made}; bash -c \"printf x > \$T\$HOME/.claude/settings.json\""
+}
+
 @test "nested-claude: a link from a temporary place into the home does not make the settings file a temporary one" {
     local scratch="${BATS_TEST_TMPDIR}/scratch"
     mkdir -p "${scratch}" "${H}/.claude"
