@@ -223,20 +223,31 @@ def candidates_of(name: str, folder: Path) -> Iterator[Path]:
         yield stem / "__init__.py"
 
 
+def startup_given(command: str, scripts: tuple[str, ...]) -> dict[str, list[tuple[str, str, bool]]]:
+    """(the value, the text it is set in, whether that is the command line) for each variable of Python's startup
+    that the command line or a script it runs (`scripts`) sets."""
+    given: dict[str, list[tuple[str, str, bool]]] = {}
+    for at, text in enumerate((command, *scripts)):
+        for name, values in startup_variables(text).items():
+            given.setdefault(name, []).extend((value, text, at == 0) for value in values)
+    return given
+
+
 @functools.lru_cache(maxsize=None)
 def of(words: tuple[str, ...], here: str, script: Path | None, codes: tuple[str, ...], command: str,
-       environment: tuple[tuple[str, str], ...] = ()) -> Imported:
+       environment: tuple[tuple[str, str], ...] = (), scripts: tuple[str, ...] = ()) -> Imported:
     """What the Python call of `words`, standing in `here`, runs beside `codes`, the code of its file or standard input
-    (`script`, the file it is read from, if one), when the command line is `command`. A call of the hook reads each
-    one once: every reader of the line asks, and no file changes while it is judged."""
+    (`script`, the file it is read from, if one), when the command line is `command` and `scripts` are the texts of the
+    shell scripts it runs. A call of the hook reads each one once: every reader of the line asks, and no file changes
+    while it is judged."""
     called = invocation(words)
     if called is None and not codes:
         return NOTHING
     called = called or Invocation(None, None, frozenset(), ())
-    given = startup_variables(command)
+    given = startup_given(command, scripts)
     for name, value in environment:
         if STARTUP_ASSIGNMENT.fullmatch(f"{name}={value}"):
-            given.setdefault(name, []).append(value)
+            given.setdefault(name, []).append((value, command, True))
     if "I" in called.flags or "E" in called.flags:
         given = {}
     reading = _Reading(here)
@@ -244,14 +255,14 @@ def of(words: tuple[str, ...], here: str, script: Path | None, codes: tuple[str,
     isolated = bool({"I", "P"} & called.flags)
     run_folder = None if isolated else script.parent if script is not None and called.module is None else Path(here)
     search = [folder for folder in (run_folder,) if folder is not None]
-    startup = reading.startup_folders(given, command)
+    startup = reading.startup_folders(given)
     search += startup.searched
     roots = [(0, name) for name in ([called.module, f"{called.module}.__main__"] if called.module else [])]
-    for value in [*given.get("PYTHONWARNINGS", []), *called.warnings]:
+    for value in [*(value for value, *_ in given.get("PYTHONWARNINGS", [])), *called.warnings]:
         for spelled in value.split(","):
             category = spelled.split(":")[2] if spelled.count(":") >= 2 else ""
             roots += [(0, category.rpartition(".")[0])] if "." in category else []
-    roots += [(0, value.rpartition(".")[0]) for value in given.get("PYTHONBREAKPOINT", []) if "." in value]
+    roots += [(0, value.rpartition(".")[0]) for value, *_ in given.get("PYTHONBREAKPOINT", []) if "." in value]
     for name in STARTUP_MODULES:
         reading.follow(name, startup.searched)
     for code in startup.codes:
@@ -355,11 +366,15 @@ class _Reading:
                                    f"{self.budget.read_count} of the {self.budget.found_count} found so far were "
                                    f"read): run the command again and the reading goes on")
 
-    def startup_folders(self, given: dict[str, list[str]], command: str) -> _Startup:
-        """Where the startup variables send Python, and the code it runs from there."""
+    def startup_folders(self, given: dict[str, list[tuple[str, str, bool]]]) -> _Startup:
+        """Where the startup variables send Python, and the code it runs from there (`given`: startup_given).
+
+        A script often spells a folder through what it works out as it runs. From a value a script sets, the folders
+        the reading can tell and that are there are taken, and the rest is not refused: the refusals for a value that
+        cannot be followed are the command line's."""
         found = _Startup([], [])
         for name, values in given.items():
-            for value in values:
+            for value, command, typed in values:
                 written = with_values_held(value, command)
                 # the reading of the values writes `$PWD` out too: judge the spelling the line holds, then fill it
                 if HERE_SPELLED.search(value) or HERE_SPELLED.search(written):
@@ -368,6 +383,10 @@ class _Reading:
                         if filled_where_called(f"{name}={value}", command) else value
                 written = os.path.expanduser(written)
                 written = re.sub(r"\$(\{HOME\}|HOME\b)", lambda _: str(Path.home()), written)
+                if not typed:
+                    written = self._told_of_script(name, written)
+                    if not written:
+                        continue
                 if "$" in written or "`" in written:
                     self.unreadable.append(f"{name} is filled in by the shell: write the folder out, or set the "
                                            f"variable to it as written text in a command of its own earlier in the line")
@@ -389,6 +408,14 @@ class _Reading:
                     else:
                         self.unreadable.append(f"{name} names {path}, which is not there: name a file that is there")
         return found
+
+    def _told_of_script(self, name: str, written: str) -> str:
+        """What of a value a script sets names something that is there: of PYTHONPATH each such folder, of another
+        variable the whole value, or nothing."""
+        entries = written.split(os.pathsep) if name == "PYTHONPATH" else [written]
+        return os.pathsep.join(entry for entry in entries
+                               if entry and "$" not in entry and "`" not in entry
+                               and texts.resolved(entry, self.here).exists())
 
     def _startup_folder(self, name: str, folder: Path, found: _Startup) -> None:
         """A folder a startup variable names: it is searched, and its `.pth` files run their `import` lines."""

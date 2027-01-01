@@ -6929,6 +6929,24 @@ def python_imports_of(command: str, cwd: str, depth: int = 0) -> tuple[calls.pyt
     """What each Python call a command makes runs beside its own code, following where the command stands, a shell's
     `-c` string and a shell script it runs included (as ran_scripts_with_arguments walks them)."""
     found: list[calls.python_imports.Imported] = []
+    for handed, words, leading, places, fed in calls_of_line(command, cwd):
+        for code in handed if depth < NESTED else []:
+            for here in places:
+                found += python_imports_of(code, here, depth + 1)
+        looked_up = only_looked_up(leading)
+        for here in places if words else ():
+            reading = calls.read(Call(tuple(words), here, fed))
+            if reading.imports != calls.python_imports.NOTHING and not looked_up:
+                found.append(reading.imports)
+            for code in shells_of(reading, words, (*reading.sources, *reading.startup)) if depth < NESTED else []:
+                found += python_imports_of(code, here, depth + 1)
+    return distinct(found)
+
+
+def calls_of_line(command: str, cwd: str) -> Iterator[tuple[list[str], list[str], list[str], tuple[str, ...],
+                                                            tuple[str, ...]]]:
+    """For each command of a line, following where the line stands: the command lines it hands on, its program and
+    words (none where it only moves), the words before the program, the folders it stands in and what files feed it."""
     written = spell_home(in_run_order(command))
     line, _ = split_heredocs(written)
     steps = read_steps(line, written=written)
@@ -6936,27 +6954,42 @@ def python_imports_of(command: str, cwd: str, depth: int = 0) -> tuple[calls.pyt
     for index, (words, redirects, _, ended_by) in enumerate(steps):
         rest, lines, nested = program_words(words)
         places = standing.of_call(words)
-        for code in [*lines, *map(shlex.join, nested)] if depth < NESTED else []:
-            for here in places:
-                found += python_imports_of(code, here, depth + 1)
-        if rest and not standing.move(os.path.basename(rest[0]), rest[1:]):
-            fed = tuple(fed_files(steps, index, standing.here))
-            looked_up = only_looked_up(words[:len(words) - len(rest)])
-            for here in places:
-                reading = calls.read(Call(tuple(rest), here, fed))
-                if reading.imports != calls.python_imports.NOTHING and not looked_up:
-                    found.append(reading.imports)
-                shells = [source.text for source in (*reading.sources, *reading.startup)
-                          if SHELL_CODE.fullmatch(source.program)]
-                if reading.on_disk is None and SHELL_CODE.fullmatch(os.path.basename(rest[0])):
-                    shells += code_options.first_code(os.path.basename(rest[0]), rest[1:])
-                for code in shells if depth < NESTED else []:
-                    found += python_imports_of(code, here, depth + 1)
+        leading = words[:len(words) - len(rest)]
+        if rest and standing.move(os.path.basename(rest[0]), rest[1:]):
+            rest = []
+        fed = tuple(fed_files(steps, index, standing.here)) if rest else ()
+        yield [*lines, *map(shlex.join, nested)], rest, leading, places, fed
         if ended_by == "(":
             standing.open()
         elif ended_by == ")":
             standing.close()
-    return distinct(found)
+
+
+def shells_of(reading: calls.CallReading, words: list[str], sources: tuple[calls.Source, ...]) -> list[str]:
+    """The text of each shell script among `sources`, and the string a shell is handed as its code."""
+    shells = [source.text for source in sources if SHELL_CODE.fullmatch(source.program)]
+    if reading.on_disk is None and SHELL_CODE.fullmatch(os.path.basename(words[0])):
+        shells += code_options.first_code(os.path.basename(words[0]), words[1:])
+    return shells
+
+
+@functools.lru_cache(maxsize=None)
+def scripts_run(command: str, cwd: str, depth: int = 0) -> tuple[str, ...]:
+    """The text of each shell script and `-c` string a command runs, and of what those run in turn. A variable one of
+    them sets reaches the calls it makes, as one set on the line does. It asks for no imports: they ask for this."""
+    found: list[str] = []
+    for handed, words, _, places, fed in calls_of_line(command, cwd) if depth < NESTED else ():
+        for code in handed:
+            for here in places:
+                found += [code, *scripts_run(code, here, depth + 1)]
+        for here in places if words else ():
+            reading = calls.read(Call(tuple(words), here, fed))
+            for code in shells_of(reading, words, reading.sources):
+                found += [code, *scripts_run(code, here, depth + 1)]
+    return tuple(dict.fromkeys(found))
+
+
+calls.line.scripts_run = scripts_run
 
 
 def standard_imports_hold() -> bool:

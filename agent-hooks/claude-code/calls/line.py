@@ -9,10 +9,14 @@ from __future__ import annotations
 
 import contextlib
 import functools
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 
 from calls import line_writes
 from shell_commands import with_inner_first
+
+#: The text of each shell script and `-c` string a line runs, from a line and the folder it stands in. area-guard.py
+#: puts its reading here, since it is the one that follows where a line stands; a hook without it reads none.
+scripts_run: Callable[[str, str], tuple[str, ...]] = lambda command, here: ()
 
 
 class Line:
@@ -31,6 +35,11 @@ class Line:
         from calls import substituted_scripts
         return line_writes.of(substituted_scripts.with_scripts_piped(with_inner_first(self.command)), self.here,
                               shells=line_writes.SHELL_DEPTH)
+
+    @functools.cached_property
+    def scripts(self) -> tuple[str, ...]:
+        """The text of each shell script and `-c` string the line runs (scripts_run)."""
+        return scripts_run(self.command, self.here)
 
 
 _judged: Line | None = None
