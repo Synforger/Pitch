@@ -300,7 +300,7 @@ TICKET_REASON='a ticket is written with `tabs ticket`'
             'grep "" src.py > fix.py' 'awk 1 src.py > fix.py' "tr -d x < src.py > fix.py" 'sort -o fix.py src.py' \
             'dd if=src.py of=fix.py' 'dd < src.py > fix.py' 'cp /dev/stdin fix.py < src.py' 'head src.py 2>/dev/null > fix.py' \
             'cat src.py 2>/dev/null | tee fix.py >/dev/null' 'cat src.py 2>err.log | tee fix.py >/dev/null' \
-            'grep of= src.py | tee fix.py >/dev/null'; do
+            'grep of= src.py | tee fix.py >/dev/null' 'echo x | cat < src.py > fix.py'; do
         forms+=("${form} && ${run}")
         script "made$((${#forms[@]})).sh" "${form}${NL}${run}"
         in_script+=("bash made$((${#forms[@]})).sh")
