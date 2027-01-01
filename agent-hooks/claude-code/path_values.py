@@ -538,6 +538,11 @@ class PathFolders(PathValues):
                            for node in walked_of(tree, ast.Constant)) \
             or any(node.attr == "pardir" for node in walked_of(tree, ast.Attribute))
 
+    def elements(self, node: ast.expr) -> list[ast.expr]:
+        """The expressions that make the elements of the list `node` is, none where the code does not show them."""
+        self._steps = 0
+        return self._elements(node, frozenset()) or []
+
     def _of(self, node: ast.expr, following: frozenset[int]) -> Paths:
         if not isinstance(node, (ast.Name, ast.Attribute)) or not (values := self._values_at(node)):
             return super()._of(node, following)
