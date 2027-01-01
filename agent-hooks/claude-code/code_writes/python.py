@@ -1657,6 +1657,10 @@ class _Reader:
         as one that writes."""
         args = [*call.args, *(k.value for k in call.keywords)]
         name = self._dotted(call.func)
+        # A socket's address is opened, not written: that one argument is left out, every other one stays.
+        called = f".{call.func.attr}" if name is None and isinstance(call.func, ast.Attribute) else name
+        if called is not None and self._is_address(address := table_calls.address_of(called, call)):
+            args = [each for each in args if each is not address]
         if name is None and isinstance(call.func, ast.Attribute):
             method, receiver = call.func.attr, call.func.value
             # A logger writes where its handlers were set up to, not where it is handed a word.
@@ -2506,6 +2510,32 @@ class _Reader:
             seen.add(node.id)
             node = self._values[node.id][0]
         return node
+
+    def _is_address(self, node: ast.AST | None) -> bool:
+        """Whether `node`, or what a name one plain assignment alone binds was given, is an internet socket's address
+        that brings no path: a tuple of a host, a port that is a number, and what follows them."""
+        node = self._given_once.get(node.id, node) if isinstance(node, ast.Name) else node
+        return isinstance(node, ast.Tuple) and len(node.elts) > 1 \
+            and all(self._brings_no_path(part, set()) for part in node.elts) \
+            and self._brings_no_path(node.elts[1], set(), number=True)
+
+    def _brings_no_path(self, node: ast.AST, met: set[str], *, number: bool = False) -> bool:
+        """Whether a part of an address can hold no path: a number, a text with neither `/` nor `~` (the words the
+        command line hands the code are written out as such texts), `int()` of anything, `str()` of these, each also
+        by a name one plain assignment alone binds. With `number`, only a number. A value of the environment is not
+        one: the code may have written it."""
+        if isinstance(node, ast.Name):
+            return node.id in self._given_once and node.id not in met \
+                and self._brings_no_path(self._given_once[node.id], met | {node.id}, number=number)
+        if isinstance(node, ast.Constant):
+            return isinstance(node.value, (int, float)) \
+                or not number and isinstance(node.value, str) and not {"/", "~"} & set(node.value)
+        if not isinstance(node, ast.Call) or node.keywords:
+            return False
+        called = self._dotted(node.func)
+        if called not in ("int", "str") or called in self._functions:
+            return False
+        return called == "int" or not number and all(self._brings_no_path(each, met) for each in node.args)
 
     def _word(self, node: ast.AST) -> str:
         """The word `node` stands for when it is a string the code holds, else `_`."""

@@ -35,3 +35,13 @@ load _internal/agent-words
     agent_words
     every passed "xattr -p k ${C}/notes.md" "xattr -l ${C}/notes.md" "pax -r -f ${AGENT}/_scratch/in.pax"
 }
+
+@test "repository writes: an archive opened from another folder writes its own name at most, unless the line keeps what it prints" {
+    agent_words
+    every passed "7z x ${AGENT}/_scratch/in.7z" "pax -rf ${AGENT}/_scratch/in.pax" "jar -xf ${AGENT}/_scratch/in.jar" \
+        "7z x ${AGENT}/_scratch/in.7z -o${C}/in"
+    every denied "7z x ${H}/handlename.7z" "7z x ${AGENT}/_scratch/in.7z -o${C}/handlename" \
+        "pax -r -f ${AGENT}/_scratch/in.pax -s ,^,handlename/," "7z x handlename/in -o${C}/handlename/in" \
+        "7z x ${AGENT}/_scratch/in.7z > ${C}/log.txt" "7z x ${AGENT}/_scratch/in.7z | tee ${C}/log.txt" \
+        "7z x ${AGENT}/_scratch/in.7z && ln -s \$_ ${C}/l" "script -q ${C}/log.txt 7z x ${AGENT}/_scratch/in.7z"
+}

@@ -1,0 +1,11 @@
+# jar: packs and opens Java archives, with tar's letters
+names = ["jar"]
+
+[[archive]]
+puts_read_names = true
+write_modes = ["c", "u", "--create", "--update"]
+unpack_modes = ["x", "--extract"]
+read_modes = ["t", "--list"]
+file_options = ["-f", "--file"]
+folder_options = ["-C", "--directory", "--dir"]
+valued_options = ["-e", "-m", "--main-class", "--manifest", "--release"]
