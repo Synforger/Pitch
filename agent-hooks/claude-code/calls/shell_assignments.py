@@ -589,6 +589,7 @@ class HeldValues:
         else:
             self.also.pop(name, None)
         self.arrays.pop(name, None)
+        self._runs.pop(name, None)     # the lines a loop gave it, whatever it is given now
 
     def hold(self, at: int, name: str, given: Sequence[str], *, own: bool = False, maybe: bool = True) -> None:
         """The command `at` gives `name` one of the values of `given`; with none, one the line does not spell."""

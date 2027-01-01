@@ -1,9 +1,9 @@
 """Whether the host of a git remote address is GitHub: yes, no, or it cannot be told.
 
-Asked by the deep audit's GitHub sources (scanners/words/_internal/audit_repository.py) and by the
-private-document scan (scanners/corpus/corpus-scan.py). Which way an address that cannot be told falls
-is for each caller: one that would call unread text clean takes it as GitHub, one that would place a
-send by its repository does not. The trust of a repository's own hooks (git-hooks/_internal/hook_trust.py)
+Asked by the deep audit's GitHub sources (scanners/words/_internal/audit_repository.py), by the
+private-document scan (scanners/corpus/corpus-scan.py) and by pre-push (git-hooks/_internal/pr_host.py).
+Which way an address that cannot be told falls is for each caller: one that would call unread text clean, or
+let a push skip a review, takes it as GitHub, one that would place a send by its repository does not. The trust of a repository's own hooks (git-hooks/_internal/hook_trust.py)
 takes no answer from ssh and keeps a rule of its own.
 
 GitHub is

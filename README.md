@@ -1707,7 +1707,16 @@ step earlier, before each tool call, from the same `areas.txt`:
   by `cp`, `mv`, `ln`, `install`, `rsync`, `ditto`, `dd of=` or `tee`, whatever it holds (a copy taken from one passes),
   and so is one a redirect carries there from anywhere but the words and heredocs of the command (`cat file >`, a pipe
   into `cat`, `sed … >`), and
-  any write of ssh's own config file in the operator's `.ssh` folder. Not read: a variable's name the command does not
+  any write of ssh's own config file in the operator's `.ssh` folder; and a line that writes one of git's settings
+  files, whatever it writes and however (a redirect, a heredoc, `sed -i`, Python), or has `git config` set
+  `include.path`, `includeIf.*.path`, `url.*.insteadOf` or `pushInsteadOf`, and then commits or pushes from a repository
+  that reads it, as the guard reads the settings before the line runs (`settings_then_send.py`; a line that sends first,
+  a repository in a new folder of `mktemp -d` and another repository's settings pass). Not seen there: a file the
+  settings already include, written ahead of the send; a bare repository's `config`; and a write a program makes
+  without the line or its scripts naming the file. A push after the same line changed where it goes (`git remote add`
+  or `set-url`, `git config remote.*.url`, `pushurl`, `pushDefault`, `branch.*.remote`) is judged there as well as
+  where it went before (`rewritten_remotes.py`); an address the line does not spell is refused as one only known as it
+  runs, and taking an address away (`--unset`, `set-url --delete`, `remote remove`) is not followed. Not read: a variable's name the command does not
   spell (`eval`, `export "$n"=…`), code of a language other than Python, a shell and `make` that is given a swapping variable
   from outside, and the files `Include` brings into ssh's config; a variable set inside a subshell counts for the push after it, setting `core.hooksPath` / `guard.scope` /
   `guard.exemptPrefix`, widening the trust in a repository's own hooks
@@ -1790,7 +1799,8 @@ step earlier, before each tool call, from the same `areas.txt`:
   name, word, …]`, each word spelled there) is read with the words in place of `$1` and `$@`.
   So is a call that runs a command (or one made by name: `exec`,
   `getattr`, `__import__`) whose arguments hold git and a skip however the code builds them (`" ".join`,
-  `+`, an f-string, a name given such strings), and git run while the code sets a skip variable for
+  `+`, an f-string, a `*name` in a list, a name given such strings), every command the reading of sends finds
+  (a helper called twice among them), and git run while the code sets a skip variable for
   the whole program (`os.environ[…]`, `os.putenv`). Another language's code is not read for the
   commands it runs: code that names git together with `--no-verify`, `core.hooksPath`, `GIT_CONFIG_…`
   or `HUSKY` is held as it stands.
@@ -3758,7 +3768,19 @@ the file as ever.
 sheet that says so, which a later send waits for. That work is given up after 60 s and told. Where the marks cannot be
 written, the hook is ended at the same second and says the call's files were not looked at. One sheet's look puts off
 the files it has not reached after 50 s (`GUARD_LOOK_LIMIT_S`) and its process is ended at 60 s
-(`GUARD_LOOK_HARD_S`); a sheet cut off twice is told to its session.
+(`GUARD_LOOK_HARD_S`). Where files it put off are carried for the session, the sheet goes on with them under its own
+name, behind the sheets that wait, until all are looked at; it is given up and told only where two looks in a row finish
+not one more, and the files stay carried for a later call. While it waits, no other look of the session takes those
+files, a commit or a `tabs` command waits for it where it carries one of them, or a changed file below a folder a walk
+of the session left, and, while such a walk is left, one below the places the sheet stands at too. The sheet also looks
+at what later calls left, so it is judged, and waited for, with the areas the session has read by then; with every area
+where that cannot be read. A commit or a send also waits for it
+while the record of what it goes on with is there and does not read. A sheet cut meanwhile leaves its own files to
+it, and it then looks once more before it goes. At most 20,000 files are carried: how many were over that is told,
+once, and they are not looked at until they change. Two looks of one session may run at once (a commit or a send
+makes those it waits for itself): neither writes over what the other put off or left of a walk. Once it has run 5 s
+(`GUARD_LOOK_RUN_S`) with a sheet of another session waiting, it begins no other group of checks. With nothing carried,
+a sheet cut off twice is told to its session.
 
 What each changed file is held to:
 
@@ -4581,10 +4603,15 @@ contract:
 - On identity-enforced repositories (enforced org / no-remote /
   `guard.scope enforced`), additionally: the committer and every author
   in the outgoing range must be on the identity allow-list, and direct
-  pushes to protected branches of a pull-request host (GitHub, including
-  ssh host aliases) are refused. A remote without pull requests — a plain
-  ssh host holding a rail's history — has no review flow to bypass, so a
-  direct push there is allowed. Pinned in `tests/git-hooks/hooks.bats`.
+  pushes to protected branches of a pull-request host are refused. That
+  host is GitHub as `_common/github_host.py` reads it, an alias of ssh's
+  settings too, and an address it cannot tell of counts. A remote without
+  pull requests — a plain ssh host holding a rail's history, a folder of
+  this machine — has no review flow to bypass, so a direct push there is
+  allowed. A host with a label that begins `github` (a GitHub Enterprise
+  one) counts as such a host too. The enforced org is read the same way:
+  by an address that spells `github`, and by any other name of the host
+  that reaches it. Pinned in `tests/git-hooks/hooks.bats`.
 - PRs opened through `scripts/pr-create.sh` have their title and body
   scanned before `gh pr create` runs.
 - **Nothing the `gh` CLI sends leaves unscanned** while the PATH shim is

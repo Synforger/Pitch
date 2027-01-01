@@ -173,6 +173,8 @@ import monitor_calls  # noqa: E402
 import nested_claude  # noqa: E402
 import brought_settings  # noqa: E402
 import new_repositories  # noqa: E402
+import rewritten_remotes  # noqa: E402
+import settings_then_send  # noqa: E402
 import path_checks  # noqa: E402
 from calls import Call, shell_assignments  # noqa: E402
 from calls.function_calls import defined_names, with_calls_filled  # noqa: E402
@@ -980,8 +982,8 @@ MKTEMP_CALL = later_pattern(r"""\$\(\s*mktemp\b[^()`$"';&|]*\)""")
 #: An `env` and the words handed to it, up to what ends the command.
 ENV_CALL = later_pattern(r"(?<![\w.$-])env(?![\w.-])([^;&|\n()`]*)")
 #: What may stand between where a command starts and its program: `builtin`, `command` and `time` with
-#: their options, then `NAME=value` words.
-BEFORE_PROGRAM = r"(?:(?:builtin|command|time)\s+(?:-\S*\s+)*)*(?:[A-Za-z_]\w*=\S*\s+)*"
+#: their options, and `NAME=value` words, in any order.
+BEFORE_PROGRAM = r"(?:(?:builtin|command|time)\s+(?:-\S*\s+)*|[A-Za-z_]\w*=\S*\s+)*"
 #: A command that runs what it reads, or starts a program with a home of its own choosing: after one
 #: of these anywhere in the command, HOME may be back on the real home without the word HOME written.
 HOME_RESETS = later_pattern(
@@ -2008,6 +2010,18 @@ SUBSTITUTION = re.compile(r"\$\(((?:[^()]|\([^()]*\))*)\)|`([^`]*)`")
 NESTED = 4      # how deep a command line inside a command line is followed
 
 
+def substitutions(word: str) -> list[str]:
+    """The command lines the substitutions of a word run: what SUBSTITUTION cuts, which follows one bracket inside,
+    and what each closing bracket cuts however deep they stand; where the end of one cannot be told (the `)` of a
+    `case` pattern), all that follows the first opening."""
+    found = [m.group(1) or m.group(2) or "" for m in SUBSTITUTION.finditer(word)]
+    try:
+        found += substituted_commands(word)
+    except ValueError:
+        found.append(word.partition("$(")[2])
+    return [line for line in dict.fromkeys(found) if line]
+
+
 #: How a stretch of a command may name a file by a relative name (relative_standing): a word of the
 #: command line, a whole string of code written into it, a line of text a program is fed.
 WORD, STRING_OF_CODE, FED_LINE = "word", "string", "line"
@@ -2158,8 +2172,8 @@ def said(command: str, cwd: str, depth: int = 0) -> Iterator[Said]:
                 kind = None if pattern or at >= labels or (tiers and at >= first) else WORD
                 for stood in [moved[at]] if at in moved else stands:
                     yield from (Said(each, stood, kind) for each in with_braces(word))
-                for m in SUBSTITUTION.finditer(word) if depth < NESTED else []:
-                    yield from said(m.group(1) or m.group(2) or "", here, depth + 1)
+                for inner in substitutions(word) if depth < NESTED else []:
+                    yield from said(inner, here, depth + 1)
                 if at in handed_at:             # code joined to its option (`-c'print(1)'`) is read as the word too
                     for stood in stands:
                         yield from given(tool, handed_at[at].text, stood, environment)
@@ -7399,6 +7413,11 @@ def send_places(command: str, cwd: str, depth: int = 0, given: tuple[tuple[str, 
         found.extend((repo, []) for repo in fresh_pushes)
     else:
         unread.extend(BroughtConfig(brought[0]) if brought else str(repo) for repo in fresh_pushes)
+    if depth == 0:      # the git calls of the whole line, in order, are known only here
+        sends, untold, forced = rewritten_pushes(command, git_calls)
+        found += sends
+        unread += untold
+        forcing += forced
     return (distinct(found), distinct(unread), distinct(skipping), distinct(forcing), distinct(git_calls),
             distinct(list(new.outside)))
 
@@ -7439,6 +7458,53 @@ def push_urls(repo: Path, named: str | None, settings: Sequence[str] = ()) -> li
         return [url]
     top = repo_root(repo) or repo
     return [name if any((top / f"{name}{end}").exists() for end in ("", ".git")) else ""]
+
+
+def rewritten_pushes(command: str, git_calls: list) -> tuple[list, list, list]:
+    """(the sends, the addresses only known as the line runs, and the forced pushes) that the pushes of a line add by
+    the settings of a remote the line writes ahead of them (rewritten_remotes): each such push is judged by those
+    settings as well as by the ones there before it. Where the order cannot be told (settings_then_send), every
+    setting the line writes counts for every push of that repository. A repository in a new folder is left out."""
+    sends: list = []
+    untold: list = []
+    forced: list = []
+    writes = [(at, places[0], "--global" in rest or "--system" in rest, key, value)
+              for at, (places, sub, rest, _) in enumerate(git_calls) if FRESH_FOLDER_NAME not in str(places[0])
+              for key, value in rewritten_remotes.written(sub, list(rest))]
+    if not writes:
+        return sends, untold, forced
+    straight = not settings_then_send.OUT_OF_ORDER.search(command)
+    for at, (places, sub, rest, settings) in enumerate(git_calls):
+        if sub != "push" or FRESH_FOLDER_NAME in str(places[0]):
+            continue
+        repo, words = places[0], list(rest)
+        named = push_options.remote(words)
+        mine = [(key, value) for written_at, where, everywhere, key, value in writes
+                if (not straight or written_at < at) and rewritten_remotes.concerns(key, named)
+                and (everywhere or same_repository(where, repo))]
+        if not mine:
+            continue
+        if unknown := next((value for key, value in mine if UNKNOWN.search(value) or UNKNOWN.search(key)), None):
+            untold.append(UnreadAddress(unknown))
+            continue
+        moving = [word for setting in settings if PUSH_MOVING_KEYS.fullmatch(setting.partition("=")[0])
+                  for word in ("-c", setting)]
+        written = [word for key, value in mine for word in ("-c", f"{key}={value}")]
+        for url in push_urls(repo, named, [*moving, *written]):
+            sends.append((repo, ["--dest", url]))
+            if form := push_options.forces(words):
+                forced.append((repo, url, form, push_options.forced_branches(words)))
+            if deleted := push_options.deletes(words):
+                forced.append((repo, url, *deleted))
+    return sends, untold, forced
+
+
+def same_repository(one: Path, other: Path) -> bool:
+    """Whether two folders are of one repository, which shares its settings."""
+    if one == other:
+        return True
+    common = common_git_folder(one)
+    return common is not None and common == common_git_folder(other)
 
 
 #: The variables that change which host `gh` sends to, or which settings it reads its default host from (the
@@ -9609,7 +9675,12 @@ def bypass(command: str, cwd: str, areas, depth: int = 0,
             return reason
     for program, code, here in handed_code(command, cwd) if depth < NESTED else []:
         if calls.language_of(program) == "python":
-            for line in code_writes.python.commands_run(code):
+            import code_git   # only a command that hands Python its code
+            # both readings: commands_run gives up on a `*name` and on a name given more than once (a helper
+            # called twice), which the reading of what code sends follows
+            ran = [*code_writes.python.commands_run(code),
+                   *(code_git.command_line(run, here) for run in code_git.python_runs(code, None))]
+            for line in dict.fromkeys(ran):
                 if reason := bypass(line, here, areas, depth + 1, outermost, given, swapped):
                     return reason._replace(reason=f"{reason.reason}, in a command the Python code runs")
             if found := code_writes.python.git_skip(code):
@@ -9779,6 +9850,59 @@ def settings_call_change(words: list[str], cwd: str) -> str | None:
     key = next((word for word in positional if word not in config_words("write_words") | config_words("read_words")), "")
     if git_settings_files.moves(key, repository=repository):
         return f"{where} with {key}: {MOVES_SENDS}"
+    return None
+
+
+def common_git_folder(folder: Path) -> Path | None:
+    """The git folder the repository at `folder` keeps its settings in (a worktree shares its clone's), or None."""
+    import subprocess
+    try:
+        asked = subprocess.run(["git", "-C", str(folder), "rev-parse", "--path-format=absolute", "--git-common-dir"],
+                               capture_output=True, text=True, timeout=GIT_ASK_TIMEOUT_S)
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+    return real(asked.stdout.strip()) if asked.returncode == 0 and asked.stdout.strip() else None
+
+
+def settings_reach(target: Path, repository: Path) -> bool:
+    """Whether the settings written at `target` may be read by a git that runs in `repository`: the operator's and the
+    machine's by any, a repository's by its own, and one whose path only the run tells by any."""
+    if UNKNOWN.search(str(target)) or settings_file_kind(target) == "git":
+        return True
+    common = common_git_folder(repository)
+    if common is not None:
+        return common in target.parents
+    owner = Path(*target.parts[:target.parts.index(".git")])     # a repository that is not there yet
+    return repository == owner or owner in repository.parents
+
+
+def written_settings_sent(command: str, cwd: str) -> str | None:
+    """What a line writes into the settings git reads and then commits or pushes under (settings_then_send), or None.
+    A repository in a new folder of `mktemp -d` is left out: what it sends elsewhere is held by other lines."""
+    command = plain_mktemp(command)
+    folders = {found.group(1): fresh_folder(f"$({found.group(3)})") for found in FRESH_SETTING.finditer(command)
+               if found.group(3) and not found.group(5)}        # the folder itself, not a path under it
+    command = settings_then_send.with_new_folders(
+        command, {name: folder for name, folder in folders.items() if folder and os.path.isabs(folder)})
+    git_calls = send_places(command, cwd)[4]
+    sends = [(at, places[0]) for at, (places, sub, _, _) in enumerate(git_calls)
+             if sub in settings_then_send.SENDS and FRESH_FOLDER_NAME not in str(places[0])]
+    if not sends:
+        return None
+    every = sum(sub in settings_then_send.SENDS for _, sub, _, _ in git_calls)
+    ahead = settings_then_send.ahead_of_last_send(command, every)
+    for target in named_with_folders(command if ahead is None else ahead, cwd, deployed_code=False)[0]:
+        if FRESH_FOLDER_NAME not in str(target) and settings_file_kind(target) in ("git", "repository") \
+                and any(settings_reach(real(target), repository) for _, repository in sends):
+            return str(target)
+    for at, (places, sub, rest, _) in enumerate(git_calls):
+        if sub != "config" or FRESH_FOLDER_NAME in str(places[0]) or not (key := settings_then_send.moving_key(list(rest))):
+            continue
+        later = [repository for send_at, repository in sends if ahead is None or send_at > at]
+        common = common_git_folder(places[0])
+        if later and ({"--global", "--system"} & set(rest)
+                      or any(common_git_folder(repository) == common for repository in later)):
+            return f"git config {key}"
     return None
 
 
@@ -11034,6 +11158,12 @@ def main() -> int:
 
     if moved := settings_change(tool, args, cwd, written):
         deny(f"area-guard: an agent does not write {moved}: {OPERATORS_OWN}")
+        return 0
+
+    if tool == "Bash" and (rewritten := written_settings_sent(args.get("command", ""), cwd)):
+        deny(f"area-guard: this command writes {rewritten} and then commits or pushes under it, before the guard can "
+             f"read what was written: run the one that writes the settings and the one that commits or pushes as two "
+             f"calls")
         return 0
 
     # Words are judged where they leave. While hand writes are told, only a handoff folder is such a place here.
