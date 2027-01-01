@@ -320,13 +320,16 @@ FOLDER_MOVES = frozenset({"os.chdir", "contextlib.chdir"})
 #: program the guard does not know may write any path it is given, but for the program itself (the
 #: first word of a list) and the variables they set (`env=`), which name no file it writes.
 RUNS_COMMAND = re.compile(r"subprocess\.\w+|os\.(?:system|popen|exec\w*|spawn\w*|posix_spawnp?)")
-#: A command that asks the guard's hook what it only answers: `[<python>, <the hook>, "may-read", <paths>...]`, or
-#: `may-write` (the README's "A tool asks before it reads where the guard cannot see it walk"). The hook is a file the
-#: command runs and the words after it are what it is asked about, so neither is a place the command writes. Whether a
-#: path is the hook as the deployment placed it (`is_the_guard_hook`), and whether the call leaves a run of it as
-#: the code spells it (`question_stands`), is the guard's to tell (area-guard.py hands both in): any other command
+#: A command that asks the guard's hook what it only answers: `[<python>, <the hook>, "may-read", <paths>...]`,
+#: `may-write` (the README's "A tool asks before it reads where the guard cannot see it walk") or `reach`. The hook is
+#: a file the command runs and the words after it are what it is asked about, so neither is a place the command writes.
+#: Whether a path is the hook as the deployment placed it (`is_the_guard_hook`), and whether the call leaves a run of
+#: it as the code spells it (`question_stands`), is the guard's to tell (area-guard.py hands both in): any other command
 #: counts as before, since a program the guard does not know may write any path it is given.
-ASKS_THE_HOOK = frozenset({"may-read", "may-write"})
+ASKS_THE_HOOK = frozenset({"may-read", "may-write", "reach"})
+#: The words not held to what the call sets: `reach` is asked with a copy of the environment that names the folder it
+#: is asked for (`GUARD_WORK_FOLDER`), so what the line or `env=` sets does not decide whether it is a question.
+ASKS_OF_ANY_ENVIRONMENT = frozenset({"reach"})
 #: A Python interpreter's file name: `python`, `python3`, `python3.12`.
 PYTHON_PROGRAM = re.compile(r"python(?:\d+(?:\.\d+)*)?")
 #: The shells whose code the program table says an option hands them, and that option, alone or in a bundle (`-lc`).
@@ -476,9 +479,11 @@ def _writes_reader(code: str) -> _Reader:
 
 
 def asks_the_hook(code: str) -> bool:
-    """Whether `code` runs the guard's hook to ask it, as its lists are written (_Reader.question_lists)."""
+    """Whether `code` asks the guard's hook a question held to its call, as its lists are written
+    (_Reader.question_lists)."""
     try:
-        return bool(_reader(code).question_lists()[0])
+        reader = _reader(code)
+        return any(not reader._asks_anywhere(line) for _, line in reader.question_lists()[0])
     except (SyntaxError, ValueError, RecursionError):
         return False
 
@@ -1979,30 +1984,42 @@ class _Reader:
     def asking_lists(self) -> list[ast.List | ast.Tuple]:
         """The lists of words that only ask the guard's hook (ASKS_THE_HOOK): one handed alone to a call that runs
         what a list spells (LIST_RUNNERS), or given by name to it and used nowhere else. None of them where the code
-        can put another program, hook or variable in the run's way, or the call being judged does
-        (question_stands)."""
+        can put another program or hook in the run's way; nor, for a word held to the call (all but
+        ASKS_OF_ANY_ENVIRONMENT), where it or the call being judged may put another variable there (question_stands)."""
         found, reads = self.question_lists()
-        if not found or "str" in self._counts or self.environment_given() is None \
-                or not all(map(_words_only, self._environment_put)):
+        if not found or "str" in self._counts or self._environment_put is None or self._replaces_the_run():
             return []
-        self.asked_the_call = True
-        return found if question_stands(reads) else []
+        held = [line for _, line in found if not self._asks_anywhere(line)]
+        if held:
+            self.asked_the_call = True
+            if self.environment_given() is None or not all(map(_words_only, self._environment_put)) \
+                    or not question_stands(reads):
+                found = [(call, line) for call, line in found if line not in held]
+        self.asking_calls = [call for call, _ in found]
+        return [line for _, line in found]
 
-    def question_lists(self) -> tuple[list[ast.List | ast.Tuple], frozenset[str]]:
-        """The lists of asking_lists by how they are written alone, and the variables their hooks are read from."""
-        found: list[ast.List | ast.Tuple] = []
+    def _asks_anywhere(self, line: ast.List | ast.Tuple) -> bool:
+        """Whether `line` asks a word of ASKS_OF_ANY_ENVIRONMENT."""
+        return self._held_word(line.elts[2]) in ASKS_OF_ANY_ENVIRONMENT
+
+    def question_lists(self) -> tuple[list[tuple[ast.Call, ast.List | ast.Tuple]], frozenset[str]]:
+        """(the call, the list it runs) for each question as written alone, and the variables the hooks of the words
+        held to the call are read from."""
+        found: list[tuple[ast.Call, ast.List | ast.Tuple]] = []
         reads: set[str] = set()
         for call in self._calls:
-            if self._dotted(call.func) not in LIST_RUNNERS or len(call.args) != 1 \
-                    or not all(map(self._keeps_the_question, call.keywords)):
+            if self._dotted(call.func) not in LIST_RUNNERS or len(call.args) != 1:
                 continue
             first = call.args[0]
             if isinstance(first, ast.Name):
                 first = self._given_alone(first.id)
-            if isinstance(first, (ast.List, ast.Tuple)) and (read := self._asks_the_hook(first)) is not None:
-                found.append(first)
-                self.asking_calls.append(call)
-                reads |= read
+            if not isinstance(first, (ast.List, ast.Tuple)) or (read := self._asks_the_hook(first)) is None:
+                continue
+            anywhere = self._asks_anywhere(first)
+            if all(anywhere and keyword.arg == "env" or self._keeps_the_question(keyword) for keyword in call.keywords):
+                found.append((call, first))
+                if not anywhere:
+                    reads |= read
         return found, frozenset(reads)
 
     def _keeps_the_question(self, keyword: ast.keyword) -> bool:
@@ -2025,14 +2042,12 @@ class _Reader:
     def environment_given(self) -> frozenset[str] | None:
         """See the module's environment_given."""
         names = self._environment_put
-        if names is None:
+        if names is None or self._replaces_the_run():
             return None
-        roots = {id(node.value) for node in self._nodes if isinstance(node, ast.Attribute)}
-        if any(self._may_replace(node, id(node) in roots) for node in self._nodes):
-            return None
+        unheld = [call for call, line in self.question_lists()[0] if self._asks_anywhere(line)]
         for call in self._calls:
             name = self._dotted(call.func) or ""
-            if not (RUNS_COMMAND.fullmatch(name) or RUNS_COMMAND_TOO.fullmatch(name)):
+            if call in unheld or not (RUNS_COMMAND.fullmatch(name) or RUNS_COMMAND_TOO.fullmatch(name)):
                 continue
             if name.startswith("os.") and name.endswith(("e", "spawn", "spawnp")):      # handed one by place
                 return None
@@ -2044,6 +2059,11 @@ class _Reader:
                     return None
                 names |= handed
         return names
+
+    def _replaces_the_run(self) -> bool:
+        """Whether any node of the code may replace what a run of it does (_may_replace)."""
+        roots = {id(node.value) for node in self._nodes if isinstance(node, ast.Attribute)}
+        return any(self._may_replace(node, id(node) in roots) for node in self._nodes)
 
     def _may_replace(self, node: ast.AST, is_root: bool) -> bool:
         """Whether `node` may put another run or another path in the place of the one the code spells: it runs or
@@ -2067,7 +2087,7 @@ class _Reader:
 
     def _asks_the_hook(self, line: ast.List | ast.Tuple) -> frozenset[str] | None:
         """The variables the hook's path is read from, where a command line (a list of words) asks the guard's hook:
-        Python, then the hook as the deployment placed it, then `may-read` or `may-write` (ASKS_THE_HOOK). The words
+        Python, then the hook as the deployment placed it, then a word of ASKS_THE_HOOK. The words
         after that are what is asked about. None for any other command line: one that does more than ask (`child
         add`, no command, a hook that was changed by hand)."""
         if len(line.elts) < 3 or any(isinstance(word, ast.Starred) for word in line.elts[:3]):

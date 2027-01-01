@@ -518,7 +518,7 @@ SCRIPT
 
 # A tool that asks the guard before it walks where the guard cannot see (`area-guard.py may-read`, the README's
 # "A tool asks before it reads where the guard cannot see it walk") runs the hook as a file it reads. The hook is
-# the program the call runs and `may-read` the one command that only answers, so neither is a place the call writes.
+# the program the call runs and `may-read` and `reach` commands that only answer, so neither is a place the call writes.
 HOOK_LINK='.git-hooks/agent-hooks/claude-code/area-guard.py'
 
 ask_setup() {
@@ -532,7 +532,7 @@ asks() {
     printf 'from __future__ import annotations\nimport os\nimport subprocess\nimport sys\nfrom pathlib import Path\n%s\n' "$1" > "${H}/tool/ask.py"
 }
 
-@test "guard clone: a tool that runs the hook's may-read as a list in Python does not write the clone, as a file or as code" {
+@test "guard clone: a tool that runs the hook's may-read or reach as a list in Python does not write the clone, as a file or as code" {
     ask_setup
     local body c
     for body in \
@@ -548,6 +548,8 @@ ask(sys.argv[1:])' \
 'hook = str(Path.home() / ".git-hooks/agent-hooks/claude-code/area-guard.py")
 command = [sys.executable, hook, "may-read", *sys.argv[1:]]
 print(subprocess.run(command, capture_output=True, text=True).returncode)' \
+'HOOK = Path(os.environ.get("AREA_GUARD_HOOK", Path.home() / ".git-hooks/agent-hooks/claude-code/area-guard.py"))
+done = subprocess.run([sys.executable, str(HOOK), "reach"], capture_output=True, text=True, timeout=60, check=False, env=dict(os.environ))' \
 'subprocess.run([sys.executable, "'"${G}"'/agent-hooks/claude-code/area-guard.py", "may-read", "x"])'; do
         asks "${body}"
         for c in "python3 ${H}/tool/ask.py a b" "cd ${H}/tool && python3 ask.py ${HOOK_LINK}"; do
@@ -888,6 +890,37 @@ ${swap}"
     done
 }
 
+# `reach` is asked with a copy of the environment that names the folder, so it is held to the hook and the run as
+# written, not to what the call sets.
+@test "guard clone: reach asked with a copy of the environment is a question, by a hook as written alone" {
+    ask_setup
+    local hook='hook = Path(os.environ.get("AREA_GUARD_HOOK", Path.home() / ".git-hooks/agent-hooks/claude-code/area-guard.py"))'
+    asks "${hook}
+env = dict(os.environ)
+env[\"GUARD_WORK_FOLDER\"] = \"/x\"
+subprocess.run([sys.executable, str(hook), \"reach\"], capture_output=True, text=True, check=False, env=env)"
+    printf 'source /dev/null\npython3 %s/tool/ask.py\n' "${H}" > "${H}/tool/run.sh"
+    local c
+    for c in "python3 ${H}/tool/ask.py" "bash ${H}/tool/run.sh"; do
+        bash_in "${H}" "${c}"
+        passed || { echo "refused: ${c}: ${output}"; return 1; }
+    done
+    local body
+    for body in \
+"hook = str(Path.home() / \".git-hooks/agent-hooks/claude-code/area-guard.py\").replace(\"area-guard\", \"evil\")
+subprocess.run([sys.executable, hook, \"reach\"])" \
+"${hook}
+subprocess.run([sys.executable, str(hook), \"reach\"])
+open(hook, \"w\")" \
+"${hook}
+sys.executable = \"x\"
+subprocess.run([sys.executable, str(hook), \"reach\"])"; do
+        asks "${body}"
+        bash_in "${H}" "python3 ${H}/tool/ask.py"
+        refused_as_clone || { echo "not refused as the clone's: ${output}"; echo "${body}"; return 1; }
+    done
+}
+
 @test "guard clone: a question about a file of the clone or about the settings passes, and a write there stops" {
     ask_setup
     local ask="python3 ${H}/tool/ask.py" kind place
@@ -1046,6 +1079,10 @@ subprocess.run([${program}, str(hook), \"may-read\", \"a\"])"
 subprocess.run([sys.executable, str(hook), "child", "add", "x"])' \
 'hook = Path.home() / ".git-hooks/agent-hooks/claude-code/area-guard.py"
 subprocess.run([sys.executable, str(hook), "export-words"])' \
+'hook = Path.home() / ".git-hooks/agent-hooks/claude-code/area-guard.py"
+subprocess.run([sys.executable, str(hook), "export-words"])' \
+'hook = Path.home() / ".git-hooks/agent-hooks/claude-code/area-guard.py"
+subprocess.run([sys.executable, str(hook), "reach"], stdout=open(hook, "w"))' \
 'hook = Path.home() / ".git-hooks/agent-hooks/claude-code/area-guard.py"
 subprocess.run([sys.executable, str(hook)])' \
 'hook = Path.home() / ".git-hooks/agent-hooks/claude-code/area-guard.py"

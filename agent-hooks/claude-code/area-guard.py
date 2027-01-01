@@ -4410,8 +4410,8 @@ def committed_settings_script(source: calls.Source) -> bool:
 
 def is_deployed_hook(path: str) -> bool:
     """Whether `path`, through the home folder and the links, is `area-guard.py` of a deployed clone that holds what
-    origin/develop holds (deployed_file). Python code that runs that file with `may-read` or `may-write`
-    (code_writes.python) does not write it or what it asks about; code that runs another file or a hook changed by
+    origin/develop holds (deployed_file). Python code that runs that file with `may-read`, `may-write` or
+    `reach` (code_writes.python) does not write it or what it asks about; code that runs another file or a hook changed by
     hand does."""
     found = real(path, str(Path.home()))
     return found.name == children.rules.GUARD_ENTRY and deployed_file(found)
