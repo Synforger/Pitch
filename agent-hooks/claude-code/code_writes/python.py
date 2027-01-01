@@ -62,6 +62,7 @@ import warnings
 from collections.abc import Callable, Iterator
 
 import text_reads
+from calls import run_values
 from code_writes import handed_values, table_calls
 from programs import registry
 from syntax_trees import own_tree, parsed, shape_number, walked, walked_of
@@ -2315,6 +2316,8 @@ class _Reader:
 
     def git_skip(self) -> str | None:
         runs = [call for call in self._calls if self._runs_command(call)]
+        by_value = run_values.runs_by_value(self._tree, self._runs_command)
+        runs += dict.fromkeys(found.call for found in by_value)
         if not runs:
             return None
         program_wide = self._environment_settings()
