@@ -893,9 +893,12 @@ ${swap}"
     local ask="python3 ${H}/tool/ask.py" kind place
     for kind in may-read may-write; do
         asks "hook = Path.home() / \".git-hooks/agent-hooks/claude-code/area-guard.py\"
+TIMEOUT_SEC = 60
 def main(argv):
-    subprocess.run([sys.executable, str(hook), \"${kind}\", \"s\", *argv])
-main(sys.argv[1:])"
+    done = subprocess.run([sys.executable, str(hook), \"${kind}\", \"s\", *argv], stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=TIMEOUT_SEC)
+    print(done.returncode, file=sys.stderr)
+    return done.returncode
+sys.exit(main(sys.argv[1:]))"
         for place in "${G}/a.txt" "${G}/agent-hooks/claude-code/area-guard.py" "${GUARD_CONFIG_DIR}"; do
             bash_in "${H}" "${ask} ${place}"
             passed || { echo "refused: ${kind} ${place}: ${output}"; return 1; }
@@ -1044,24 +1047,6 @@ subprocess.run([sys.executable, str(hook), "child", "add", "x"])' \
 'hook = Path.home() / ".git-hooks/agent-hooks/claude-code/area-guard.py"
 subprocess.run([sys.executable, str(hook), "export-words"])' \
 'hook = Path.home() / ".git-hooks/agent-hooks/claude-code/area-guard.py"
-subprocess.run([sys.executable, str(hook), "child", "may-write", "a"])' \
-'hook = Path.home() / ".git-hooks/agent-hooks/claude-code/area-guard.py"
-subprocess.run([sys.executable, str(hook), "--command", "may-write", "a"])' \
-'hook = Path.home() / ".git-hooks/agent-hooks/claude-code/area-guard.py"
-subprocess.run([sys.executable, str(hook), "may-write", "s1", "a"])
-open(hook, "w").write("x")' \
-'hook = Path.home() / ".git-hooks/agent-hooks/claude-code/area-guard.py"
-subprocess.run([sys.executable, str(hook), "may-write", "s1", "a"]); subprocess.run(["cp", "/etc/hosts", "'"${G}"'/a.txt"])' \
-'hook = Path.home() / ".git-hooks/agent-hooks/claude-code/area-guard.py"
-subprocess.run([sys.executable, str(hook), "may-write", "s1", "a"], stdout=open("'"${G}"'/a.txt", "w"))' \
-'hook = Path.home() / ".git-hooks/agent-hooks/claude-code/area-guard.py"
-command = [sys.executable, str(hook), "may-write", "s1", "a"]
-subprocess.run(command)
-open(command[1], "w").write("x")' \
-'subprocess.run([sys.executable, "'"${H}"'/tool/area-guard.py", "may-write", "s1", "'"${G}"'/a.txt"])' \
-'hook = Path.home() / ".git-hooks/agent-hooks/claude-code/area-guard.py"
-subprocess.run(["/tmp/python3", str(hook), "may-write", "s1", "a"])' \
-'hook = Path.home() / ".git-hooks/agent-hooks/claude-code/area-guard.py"
 subprocess.run([sys.executable, str(hook)])' \
 'hook = Path.home() / ".git-hooks/agent-hooks/claude-code/area-guard.py"
 subprocess.run([sys.executable, str(hook), "may-read", "a"])
@@ -1100,6 +1085,34 @@ subprocess.run([sys.executable, str(hook), "may-write", "s1", *sys.argv[1:]])'
              "cp /etc/hosts ${H}/${HOOK_LINK}" "echo x > ${H}/${HOOK_LINK}" "tee ${H}/${HOOK_LINK} < /dev/null"; do
         bash_in "${H}" "${c}"
         refused_as_clone || { echo "not refused as the clone's: ${c}: ${output}"; return 1; }
+    done
+}
+
+@test "guard clone: a tool that asks may-write and does more than ask is still refused" {
+    ask_setup
+    local body
+    for body in \
+'hook = Path.home() / ".git-hooks/agent-hooks/claude-code/area-guard.py"
+subprocess.run([sys.executable, str(hook), "child", "may-write", "a"])' \
+'hook = Path.home() / ".git-hooks/agent-hooks/claude-code/area-guard.py"
+subprocess.run([sys.executable, str(hook), "--command", "may-write", "a"])' \
+'hook = Path.home() / ".git-hooks/agent-hooks/claude-code/area-guard.py"
+subprocess.run([sys.executable, str(hook), "may-write", "s1", "a"])
+open(hook, "w").write("x")' \
+'hook = Path.home() / ".git-hooks/agent-hooks/claude-code/area-guard.py"
+subprocess.run([sys.executable, str(hook), "may-write", "s1", "a"]); subprocess.run(["cp", "/etc/hosts", "'"${G}"'/a.txt"])' \
+'hook = Path.home() / ".git-hooks/agent-hooks/claude-code/area-guard.py"
+subprocess.run([sys.executable, str(hook), "may-write", "s1", "a"], stdout=open("'"${G}"'/a.txt", "w"))' \
+'hook = Path.home() / ".git-hooks/agent-hooks/claude-code/area-guard.py"
+command = [sys.executable, str(hook), "may-write", "s1", "a"]
+subprocess.run(command)
+open(command[1], "w").write("x")' \
+'subprocess.run([sys.executable, "'"${H}"'/tool/area-guard.py", "may-write", "s1", "'"${G}"'/a.txt"])' \
+'hook = Path.home() / ".git-hooks/agent-hooks/claude-code/area-guard.py"
+subprocess.run(["/tmp/python3", str(hook), "may-write", "s1", "a"])'; do
+        asks "${body}"
+        bash_in "${H}" "python3 ${H}/tool/ask.py"
+        refused_as_clone || { echo "not refused as the clone's: ${output}"; echo "${body}"; return 1; }
     done
 }
 

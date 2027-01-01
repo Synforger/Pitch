@@ -455,18 +455,22 @@ def _reader(code: str) -> _Reader:
 
 def _writes_reader(code: str) -> _Reader:
     """The reader of what `code` writes. A command that asks the guard's hook names no file it writes (see
-    ASKS_THE_HOOK), so it is read as the command without the hook and the words: they are dropped from the list, and
-    the code is read again as the tree is written out, so that no part of what the result of the command is given to
-    (`answer = subprocess.run(...)`) carries them back. A dropped word is still code that runs, so each stands at the
-    end as a statement of its own, and what it writes is read."""
+    ASKS_THE_HOOK), so it is read as the command without the hook, the words and the options of the run: they are
+    dropped from the call, and the code is read again as the tree is written out, so that no part of what the result of
+    the command is given to (`answer = subprocess.run(...)`) carries them back. What is dropped is still code that
+    runs, so each stands at the end as a statement of its own, and what it writes is read."""
     reader = _reader(code)
     if not reader.asking_lists():
         return reader
     tree = own_tree(code)       # a tree of its own: the words are dropped from it
     dropped = []
-    for line in _Reader(code, tree).asking_lists():
+    asking = _Reader(code, tree)
+    for line in asking.asking_lists():
         dropped += [line.elts[1], *line.elts[3:]]
         line.elts = [line.elts[0], line.elts[2]]
+    for call in asking.asking_calls:
+        dropped += [keyword.value for keyword in call.keywords]
+        call.keywords = []
     tree.body += [ast.Expr(word.value if isinstance(word, ast.Starred) else word) for word in dropped]
     return _reader(ast.unparse(ast.fix_missing_locations(tree)))
 
@@ -678,6 +682,7 @@ class _Reader:
         self._splatted = False                   # some call is handed `*arguments` or `**options`
         self._bound = False                      # the parameters were bound to the arguments of the calls
         self.asked_the_call = False              # a question in it was judged by the call (question_stands)
+        self.asking_calls: list[ast.Call] = []   # the calls that run a list of question_lists
         # whether a put-together value is one the code holds (_is_held), by node and by shape: asked only once the
         # names have their values (_read_bindings, below), which no later question changes
         self._held_nodes: dict[ast.AST, bool] = {}
@@ -1996,6 +2001,7 @@ class _Reader:
                 first = self._given_alone(first.id)
             if isinstance(first, (ast.List, ast.Tuple)) and (read := self._asks_the_hook(first)) is not None:
                 found.append(first)
+                self.asking_calls.append(call)
                 reads |= read
         return found, frozenset(reads)
 
