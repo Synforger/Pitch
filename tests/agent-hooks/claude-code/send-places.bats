@@ -827,3 +827,25 @@ linked_into() {
         passed || { echo "not judged where the value points: ${c}: ${output}"; return 1; }
     done
 }
+
+@test "own folder: a variable kept by a script called by a relative name is not told where the script moves" {
+    own_script "${TOOL}" kept.sh "${KEPT}" "cd ${AGENT}" "${USE}"
+    from_agent "cd ${TOOL} && bash kept.sh"
+    denied || { echo "passed: ${output}"; return 1; }
+}
+
+@test "own folder: ... nor where a command of it moves inside a substitution, another shell or a program told to" {
+    local direct='git -C "$(dirname "$0")" push' name command wrong=()
+    own_script "${TOOL}" substituted.sh "${KEPT}" "x=\$(cd ${AGENT} && ${USE})"
+    own_script "${TOOL}" shelled.sh "${KEPT}" "bash -c \"cd ${AGENT}; git -C \$H push\""
+    own_script "${TOOL}" told.sh "${KEPT}" "env -C ${AGENT} ${USE}"
+    own_script "${TOOL}" execdir.sh "${KEPT}" "find ${AGENT} -maxdepth 0 -execdir git -C \"\$H\" push \\;"
+    own_script "${TOOL}" direct.sh "env -C ${AGENT} ${direct}"
+    own_script "${TOOL}" chdir.sh "env --chdir=${AGENT} ${direct}"
+    own_script "${TOOL}" found.sh "find ${AGENT} -maxdepth 0 -execdir ${direct} \\;"
+    for name in substituted shelled told execdir direct chdir found; do
+        from_agent "cd ${TOOL} && bash ${name}.sh"
+        denied || wrong+=("${name} -> ${output}")
+    done
+    [ "${#wrong[@]}" -eq 0 ] || { printf 'passed: %s\n' "${wrong[@]}"; return 1; }
+}

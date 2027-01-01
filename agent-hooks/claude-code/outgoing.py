@@ -2332,7 +2332,7 @@ def code_sends(command: str, cwd: str | CommandFolder, send_scan: Path, depth: i
             # what a substitution hands as the code of `-c` or `eval` is a command line that runs it
             forms = [("bash", line) for line in fed_code.files_handed(program_of(list(words))[0], [])]
             for reading in [*readings, *read_beside]:
-                forms += [form for source in (*reading.every_form, *reading.imported, *reading.startup)
+                forms += [form for source in (*reading.sending_forms, *reading.imported, *reading.startup)
                           for form in ((source.program, source.text), *handed_forms(source)) if form not in forms]
             on_disk = [reading.on_disk for reading in readings]
             run_files = [reading.file for reading in [*readings, *read_beside] if reading.file is not None]
@@ -2358,7 +2358,7 @@ def code_sends(command: str, cwd: str | CommandFolder, send_scan: Path, depth: i
         handed = input_handed_on(commands[index], start, folder, typed=depth == 0 and not from_code)
         # the words each file of code is handed, which its `sys.argv[1:]` holds
         argv = {source.text: source.arguments for reading in readings
-                for source in (*reading.every_form, *reading.imported, *reading.startup)} if depth < NESTED else {}
+                for source in (*reading.sending_forms, *reading.imported, *reading.startup)} if depth < NESTED else {}
         for script in forms:
             # A send two readings of one file both find is one send.
             with replaced_files.script(scripts) if script is not None else contextlib.nullcontext():
