@@ -260,3 +260,28 @@ SH"; do
         bash_in "${command}"; refused || { echo "passed: ${command}"; return 1; }
     done
 }
+
+@test "agent tooling: git is asked for what was committed once, however many scripts of the tools a command runs" {
+    local name git log="${BATS_TEST_TMPDIR}/asked"
+    for name in a b c d; do
+        printf '%s\n' "${WALK}" > "${AGENT}/.tooling/${name}.py"
+        printf 'python3 .tooling/%s.py\n' "${name}" >> "${AGENT}/.tooling/run.sh"
+    done
+    commit_tools "${AGENT}"
+    git="$(command -v git)"
+    mkdir "${BATS_TEST_TMPDIR}/bin"
+    printf '#!/bin/bash\nprintf "%%s\\n" "$*" >> %q\nexec %q "$@"\n' "${log}" "${git}" > "${BATS_TEST_TMPDIR}/bin/git"
+    chmod +x "${BATS_TEST_TMPDIR}/bin/git"
+    PATH="${BATS_TEST_TMPDIR}/bin:${PATH}" bash_in 'bash .tooling/run.sh'
+    passed
+    [ "$(grep -cE 'cat-file blob|ls-tree' "${log}")" -eq 1 ] || { cat "${log}"; return 1; }
+    # one of them changed since is counted all the same
+    printf 'print("more")\n' >> "${AGENT}/.tooling/c.py"
+    bash_in 'bash .tooling/run.sh'; refused
+}
+
+@test "agent tooling: a script whose bytes are no UTF-8 is counted, committed or not" {
+    printf '# caf\xe9\n%s\n' "${WALK}" > "${AGENT}/.tooling/x.py"
+    commit_tools "${AGENT}"
+    bash_in 'python3 .tooling/x.py'; refused
+}
