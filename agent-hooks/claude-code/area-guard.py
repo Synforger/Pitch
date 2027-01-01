@@ -10829,7 +10829,8 @@ def credential_change(command: str, cwd: str, depth: int = 0) -> Refused | None:
                 return reason
         home = real(str(Path.home()))
         for word in credentials.changed_paths(rest):
-            kept = real(os.path.expanduser(word), cwd)
+            # a variable the line sets to one value is that value: `K=~/.ssh/id; rm "$K"` takes the key away
+            kept = real(os.path.expanduser(destination_words.with_line_values(word, command)), cwd)
             if credentials.holds_credentials(kept, home):
                 return Refused(f"{tool} {word} takes away, moves or opens up what keeps a password, a key or a token",
                                credentials.holds_credentials(kept, home, own=True))
