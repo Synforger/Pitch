@@ -1177,8 +1177,11 @@ sorted(['../../.claude/projects/-w/abc.jsonl'], key=lambda p: os.remove(p))"
         $'import operator\nk = operator.methodcaller("touch")\ndef run(p): sorted([p], key=k)\nrun(Path("M/s1.json"))' \
         $'import operator\ndef run(p): list(map(operator.methodcaller("unlink"), [p]))\nrun(Path("M/s1.json"))' \
         $'from operator import methodcaller\nk = methodcaller("write_text", "x")\ndef run(p): max([p], key=k)\nrun(Path("M/s1.json"))' \
-        $'import operator\nk = operator.methodcaller("open", "w")\ndef run(p): sorted([p], key=k)\nrun(Path("M/s1.json"))'
+        $'import operator\nk = operator.methodcaller("open", "w")\ndef run(p): sorted([p], key=k)\nrun(Path("M/s1.json"))' \
+        $'import operator\nk = operator.methodcaller("open", mode="w")\ndef run(p): sorted([p], key=k)\nrun(Path("M/s1.json"))' \
+        $'import operator\ndef run(p, how): sorted([p], key=operator.methodcaller("open", **how))\nrun(Path("M/s1.json"), {"mode": "w"})'
     each_call passed \
+        $'import operator\nk = operator.methodcaller("open", mode="r", encoding="utf-8")\ndef run(p): sorted([p], key=k)\nrun(Path("M/s1.json"))' \
         $'import operator\nk = operator.methodcaller("stat")\ndef run(p): sorted([p], key=k)\nrun(Path("M/s1.json"))' \
         $'import operator\nk = operator.methodcaller("replace", "a", "b")\nsorted(["M/s1.json"], key=k)' \
         $'import operator\nk = operator.methodcaller("open", "r")\ndef run(p): sorted([p], key=k)\nrun(Path("M/s1.json"))'

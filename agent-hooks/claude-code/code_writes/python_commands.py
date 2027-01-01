@@ -173,7 +173,9 @@ class _Commands:
             return False
         method = self._word(node.args[0])
         if method == "open":
-            return len(node.args) > 1 and any(mark in self._word(node.args[1]) for mark in "wax+")
+            modes = [*node.args[1:2], *(keyword.value for keyword in node.keywords if keyword.arg == "mode")]
+            return any(keyword.arg is None for keyword in node.keywords) \
+                or any(mark in self._word(mode) for mode in modes for mark in "wax+")
         return method in _receiver_writes() and not (method == "replace" and len(node.args) != 2)
 
     def _asks_anywhere(self, line: ast.List | ast.Tuple) -> bool:
