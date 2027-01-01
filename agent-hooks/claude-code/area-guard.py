@@ -3928,7 +3928,9 @@ def _names_read(command: str, cwd: str, depth: int, *, deployed_code: bool, dist
         `ahead`: the words before the program."""
         if not program.startswith("python"):
             return [code]
-        return [code, *environment_paths.written_out(code, held_for(held, ahead))]
+        asked = code_writes.python.hook_names_asked(code)
+        return [code, *environment_paths.written_out(
+            code, {name: values for name, values in held_for(held, ahead).items() if name not in asked})]
 
     def one(words: list[str], stdin: str | None, fed: list[str], piped: list[str] | None = None,
             at: int = 0) -> bool:

@@ -540,6 +540,19 @@ def asks_the_hook(code: str) -> bool:
         return False
 
 
+def hook_names_asked(code: str) -> frozenset[str]:
+    """The variables `code` reads the guard's hook from, for a question whose words are not held to what the call sets
+    (ASKS_OF_ANY_ENVIRONMENT): what the line puts there does not decide whether it is a question."""
+    if not any(word in code for word in ASKS_OF_ANY_ENVIRONMENT):
+        return frozenset()
+    try:
+        reader = _reader(code)
+        return frozenset().union(*(reader._asks_the_hook(line) or () for _, line in reader.question_lists()[0]
+                                   if reader._asks_anywhere(line)))
+    except (SyntaxError, ValueError, RecursionError):
+        return frozenset()
+
+
 def environment_given(code: str) -> frozenset[str] | None:
     """The names of the environment `code` sets for what it runs, in its own (`os.environ[…] = …`) and by an `env=`;
     None where that cannot be told, as for code that does not parse."""
