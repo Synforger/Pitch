@@ -97,6 +97,27 @@ passed() { [ "${status}" -eq 0 ] && [ -z "${output}" ]; }
         "E=sub/f; echo x > \"\${E:-${OTHER}/f}\""
 }
 
+@test "unplaced writes: a file rewritten in place under a name nothing sets is refused, as one copied there is" {
+    refused_each \
+        "sed -i '' s/old/new/ \"\$X/f\"" \
+        'perl -i -pe s/old/new/ "$X/f"' \
+        'xattr -c "$X/f"'
+}
+
+@test "unplaced writes: ... while one whose name the line settles, or spells in its own folder, goes" {
+    pass_each \
+        "X=sub; sed -i '' s/old/new/ \"\$X/f\"" \
+        "sed -i '' s/old/new/ memo.md" \
+        "for f in sub/a sub/b; do sed -i '' s/old/new/ \"\$f\"; done"
+}
+
+@test "unplaced writes: ... and a script that begins like a variable is no name" {
+    pass_each \
+        "sed -i '' '\$d' memo.md" \
+        'sed -i "\$d" memo.md' \
+        "perl -i -pe '\$_ = 1' memo.md"
+}
+
 @test "unplaced writes: a new folder made in another area is another area" {
     refused_each \
         "T=\$(mktemp -d -p ${OTHER}); cp memo.md \"\$T/f\"" \
