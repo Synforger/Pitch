@@ -39,7 +39,7 @@ call() {
 bash_call() { call Bash "$(jq -n --arg c "$1" '{command: $c}')"; }
 
 passed() { [ "${status}" -eq 0 ] && [ -z "${output}" ]; }
-says_tabs() { [[ "${output}" == *'a ticket is written with `tabs ticket`'* ]]; }
+says_tabs() { [[ "${output}" == *'the client alone writes a ticket'* ]]; }
 
 # --- a direct write into a tickets folder ------------------------------------------------------
 
