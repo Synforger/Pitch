@@ -2470,7 +2470,10 @@ step earlier, before each tool call, from the same `areas.txt`:
   The commands in the branches of a `case`, a `for` or an `if` are read as the
   commands they are, in the folder the command stands in there. A quoted word of
   a loop that spells a file with what runs it (`for c in "$PY x.py"; do $c; done`)
-  runs that file in that language, not as a shell script.
+  runs that file in that language, not as a shell script. Where a variable
+  stands for the program, or hands a shell its `-c` line, and holds a line of
+  several words (`c="git commit -n"; $c`) or is a loop's, the line is also read
+  with the held words written out.
 
 - **A tool asks before it reads where the guard cannot see it walk.** A tool
   that goes over the tiers or the folders of the areas in a way the hook does
