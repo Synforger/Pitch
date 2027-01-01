@@ -1753,7 +1753,10 @@ step earlier, before each tool call, from the same `areas.txt`:
   `gh` call given a git dir (`GIT_DIR`, `--git-dir`, `GIT_COMMON_DIR`), as its own word, set earlier on the line,
   exported, or handed to a `-c` string or a script, is judged in that repository as well as in the folder the words
   lead to; one told a work tree alone is judged in the repository found from where it runs as well. An exported one
-  whose value the line does not show leaves the send unread. Not read: a variable's name the command does not
+  whose value the line does not show leaves the send unread. A `for` whose list holds an option, a setting or a path
+  is also judged with each word written into its body (`for f in --no-verify; do git commit $f`), for a refusal alone,
+  and a script that keeps its own folder in a name it sets again (a loop, `read`) is read as it spells it too.
+  Not read: a variable's name the command does not
   spell (`eval`, `export "$n"=…`), code of a language other than Python, a shell and `make` that is given a swapping variable
   from outside, and the files `Include` brings into ssh's config; a variable set inside a subshell counts for the push after it, setting `core.hooksPath` / `guard.scope` /
   `guard.exemptPrefix`, widening the trust in a repository's own hooks

@@ -1264,3 +1264,38 @@ helper.go()"
     [ "$(cd "${kept_in}" && find "./${first}" -type f -exec shasum {} + | sort)" = "${before}" ]
 }
 
+
+# The folder a script keeps of itself, as many scripts do.
+TAKE_OWN='H="$(cd "$(dirname "$0")" && pwd)"'
+
+@test "written files: a name set again after a script keeps its own folder in it is read as the script spells it" {
+    script scripts/place.sh "${TAKE_OWN}${NL}for H in ${PLACE}; do rm -f \"\$H/t-1.jsonl\"; done"
+    script scripts/place_read.sh "${TAKE_OWN}${NL}read -r H <<< ${PLACE}${NL}rm -f \"\$H/t-1.jsonl\""
+    script scripts/hooks.sh "${TAKE_OWN}${NL}for H in ~/.git-hooks; do rm -rf \"\$H\"; done"
+    script scripts/settings.sh "${TAKE_OWN}${NL}for H in ~/.claude/settings.json; do rm -f \"\$H\"; done"
+    judged denied "bash scripts/place.sh" "bash scripts/place_read.sh"
+    judged denied "bash scripts/hooks.sh" "bash scripts/settings.sh"
+}
+
+@test "written files: a flag, a setting or a key a for loop hands its body is judged in its round" {
+    script scripts/skip.sh 'for H in --no-verify; do git commit $H -m x; done'
+    script scripts/skip_taken.sh "${TAKE_OWN}${NL}for H in --no-verify; do git commit \$H -m x; done"
+    script scripts/setting.sh "${TAKE_OWN}${NL}for H in core.hooksPath=/dev/null; do git -c \$H commit -m x; done"
+    script scripts/key.sh 'for H in ~/.ssh/id_ed25519; do rm -f "$H"; done'
+    script scripts/key_taken.sh "${TAKE_OWN}${NL}for H in ~/.ssh/id_ed25519; do rm -f \"\$H\"; done"
+    script scripts/exits.sh "set -e${NL}for f in -n; do git commit \$f -m x; done${NL}exit 0"
+    judged denied "bash scripts/skip.sh" "bash scripts/skip_taken.sh" "bash scripts/setting.sh"
+    judged denied "bash scripts/key.sh" "bash scripts/key_taken.sh" "bash scripts/exits.sh"
+    judged denied 'for f in --no-verify; do git commit "$f" -m x; done'
+}
+
+@test "written files: a loop or a name set again that takes and skips nothing passes" {
+    script scripts/tmp.sh "${TAKE_OWN}${NL}for H in a b; do rm -f \"\$H/x.tmp\"; done"
+    script scripts/quiet.sh "${TAKE_OWN}${NL}for H in --quiet --no-edit; do git commit \$H -m x; done"
+    script scripts/say.sh 'for H in --no-verify; do echo "$H"; done'
+    script scripts/list.sh 'for H in ~/.ssh/config ./a.txt; do ls "$H"; done'
+    script scripts/own.sh "${TAKE_OWN}${NL}for f in \"\$H\"/*.py; do python3 \"\$H/note.py\"; done"
+    script scripts/note.py "${HARMLESS_CODE}"
+    judged passed "bash scripts/tmp.sh" "bash scripts/quiet.sh" "bash scripts/say.sh"
+    judged passed "bash scripts/list.sh" "bash scripts/own.sh" 'for f in --no-verify; do echo "$f"; done'
+}
