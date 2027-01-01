@@ -7014,20 +7014,23 @@ def holds_kept_place(folder: str, cache: list[list[Path]]) -> bool:
 def removal_may_lose(folder: str) -> bool:
     """Whether a removal the reader of Python would read at `folder` alone, not at every folder its names stand for,
     may lose a place the guard keeps: one of kept_roots, the table of the tabs' conversations or the installed hooks
-    is `folder` or lies below it, or is where a link in it leads (holds_kept_place). A folder not told from the root
-    stands wherever the command runs, and may; so may any while areas.txt cannot be read."""
+    is `folder` or lies below it, or is where a link in it leads (holds_kept_place), or a file closed to every
+    session lies below it (closed.txt). A folder not told from the root stands wherever the command runs, and may; so
+    may any while areas.txt or closed.txt cannot be read."""
     if not os.path.isabs(os.path.expanduser(folder)):
         return True
     try:
         places = kept_roots()
-    except AreasBroken:
+        closed = closed_files.ClosedFiles.load(CLOSED)
+    except (AreasBroken, closed_files.ClosedFilesBroken):
         return True
     table, root = guard_places.tab_bindings(), guard_places.platform_root()
     places += [*installed_hooks(), *([real(table)] if table else [])]
     if root:    # the machine's own tables stand there, whatever place a variable names for this call
         places.append(real(root / guard_places.CORPUS))
     where = real(folder)
-    return any(lies_in(place, [where]) for place in places) or holds_kept_place(folder, [places])
+    return any(lies_in(place, [where]) for place in places) or holds_kept_place(folder, [places]) \
+        or closed is not None and closed.held_under(where)
 
 
 code_writes.python.folder_holds_kept_place = removal_may_lose

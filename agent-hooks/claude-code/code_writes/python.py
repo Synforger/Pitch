@@ -2756,7 +2756,8 @@ class _Reader:
             one_up = isinstance(part, ast.Attribute) and part.attr == "parent"
             return [(part.value, None, True)] if one_up and not beside else None
         if isinstance(part, ast.IfExp):
-            return [(part.body, None, beside), (part.orelse, None, beside)]
+            # what the condition names is read as written: a string it holds to the value may be the one taken
+            return [(part.test, None, None), (part.body, None, beside), (part.orelse, None, beside)]
         if isinstance(part, ast.Subscript):
             return [(part.value, None, beside)] if self._is_listing(part) else None
         if isinstance(part, ast.BinOp):
