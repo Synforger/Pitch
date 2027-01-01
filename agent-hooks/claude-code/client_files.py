@@ -39,7 +39,8 @@ QUOTED_ESCAPES = {"t": "\t", "n": "\n", "r": "\r", "v": "\v"}
 def config_words(text: str) -> list[str]:
     """The words a curl config file stands for: one option a line, its name cut at a blank, `=` or `:` (a name
     written with dashes, at a blank only), its value a word or a text in double quotes; a line that starts with
-    `#` is a comment. A name without dashes is the long option of that name."""
+    `#` is a comment. A name without dashes is the long option of that name. A value is a
+    curl_options.FromConfig: curl takes it as the file writes it."""
     words: list[str] = []
     for line in text.split("\n"):
         line = line.strip()
@@ -50,9 +51,9 @@ def config_words(text: str) -> list[str]:
         name, rest = line[:at], line[at:].lstrip(ends)
         words.append(name if name.startswith("-") else f"--{name}")
         if rest.startswith('"'):
-            words.append(_quoted(rest[1:]))
+            words.append(curl_options.FromConfig(_quoted(rest[1:])))
         elif rest:
-            words.append(rest.split()[0])
+            words.append(curl_options.FromConfig(rest.split()[0]))
     return words
 
 

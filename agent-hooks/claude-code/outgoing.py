@@ -1427,10 +1427,13 @@ def body_text(tool: str, flag: str, value: str, folder: CommandFolder,
     return value, [], None
 
 
-def client_text(ref: str, folder: CommandFolder, stdin) -> str | None:
+def client_text(ref: str, folder: CommandFolder, stdin, told: str | None = None) -> str | None:
     """The text a curl or wget takes from `ref`, a file of its own or `-` for its standard input, as the command
     will read it; None where that cannot be told: not there, written by the line itself, named by what the shell
-    fills in, or an input the line does not spell."""
+    fills in, or an input the line does not spell. `told` is what of the standard input the line tells, given for a
+    curl, whose config is read as far as that goes: the words as typed still stand for what is not told."""
+    if ref in STDIN_CONFIGS and told is not None:
+        return told or None
     if ref == "-":
         inputs = (stdin, *getattr(stdin, "also", ())) if stdin is not None else ()
         if not inputs or any(kind != "text" for kind, _ in inputs):
@@ -1469,6 +1472,8 @@ def form_file(ref: str) -> str:
 
 # The input that feeds a command nothing.
 NOTHING_FED = "/dev/null"
+# Names a curl config is given by for the command's standard input.
+STDIN_CONFIGS = ("-", "/dev/stdin")
 # Body values that send the command's standard input.
 STDIN_REFS = {"@-", "-", "<-"}
 # Why a file named by a pattern is not known.
@@ -1525,8 +1530,9 @@ def curl_sends(command: str, cwd: str | CommandFolder, send_scan: Path, fed: Inp
             if config is not None:
                 unknown = f"options curl reads from {config}"
         sends = transfer_sends(tool, typed, unknown, stdin, folder, command, send_scan)
+        told = stdin_payload(stdin, folder, send_scan)[0] if tool == "curl" else None
         written, why = client_files.as_read(tool, words, command,
-                                            functools.partial(client_text, folder=folder, stdin=stdin),
+                                            functools.partial(client_text, folder=folder, stdin=stdin, told=told),
                                             functools.partial(client_file_there, folder=folder))
         if (written, why) != (typed, unknown):
             sends += [send for send in transfer_sends(tool, written, why, stdin, folder, command, send_scan)
@@ -1567,6 +1573,8 @@ def transfer_sends(tool: str, words: list[str], unknown: str | None, stdin, fold
         flag, eq, inline = w.partition("=") if w.startswith("--") else (w, "", "")
         takes = flag in takes_value and not eq
         value = inline if eq else (words[j + 1] if takes and j + 1 < len(words) else None)
+        # what a config file holds is taken as written: no part of it is filled in as the command runs
+        literal = tool == "curl" and value is not None and isinstance(value, curl_options.FromConfig)
         if flag in HEAD_OPTIONS[tool]:
             # wget's are not among the words that take a value, so theirs is read here and left where it is.
             head = value if tool == "curl" else inline if eq else "".join(words[j + 1:j + 2])
@@ -1577,9 +1585,9 @@ def transfer_sends(tool: str, words: list[str], unknown: str | None, stdin, fold
                 heads.append(head)
         if flag in body_flags and value is not None:
             ref = value.split("=", 1)[1] if flag in ("-F", "--form") and "=" in value else value
-            if expands(value):
+            if expands(value) and not literal:
                 unknown = "a substitution or a variable"
-            elif globs(value) and (flag in _file_body_options() or ref[:1] in ("@", "<")):
+            elif not literal and globs(value) and (flag in _file_body_options() or ref[:1] in ("@", "<")):
                 unknown = EXPANDED_NAME
             elif ref in STDIN_REFS or (tool == "wget" and value == "-"):
                 for kind, source in (stdin or ("text", ""), *getattr(stdin, "also", ())):
@@ -1614,7 +1622,14 @@ def transfer_sends(tool: str, words: list[str], unknown: str | None, stdin, fold
             before = unknown
             from_file = (flag in HEADER_OPTIONS and value.startswith("@")) or \
                 (flag in ("-b", "--cookie") and "=" not in value)
-            if from_file and globs(value):
+            if literal and (from_file or flag in HEADER_OPTIONS):
+                # A header or a cookie of a config: how the sender signs in is not what is sent, and any other
+                # header is looked through as the body is.
+                if flag in HEADER_OPTIONS:
+                    import curl_parts   # which headers sign in
+                    said = body_text(tool, "-T", value[1:], folder, send_scan)[0] if from_file else value
+                    body += [line for line in said.split("\n") if not curl_parts.CREDENTIAL.match(line)]
+            elif from_file and globs(value):
                 unknown = EXPANDED_NAME
             elif from_file and value.lstrip("@") not in STDIN_REFS:
                 text, files, why = body_text(tool, "-d", "@" + value.lstrip("@"), folder, send_scan)
@@ -1626,7 +1641,8 @@ def transfer_sends(tool: str, words: list[str], unknown: str | None, stdin, fold
                 unknown = unknown or why
             elif from_file:
                 unknown = "headers read from the standard input"
-            elif expands(value) and flag not in registry.words_of("curl", "sends", "credential_options") and \
+            elif not literal and expands(value) \
+                    and flag not in registry.words_of("curl", "sends", "credential_options") and \
                     not value.strip().lower().startswith(HEADER_OPTIONS.get(flag, (CREDENTIAL_HEADER,))):
                 unknown = "a substitution or a variable"
             if flag == "--proxy-header" and unknown != before:
