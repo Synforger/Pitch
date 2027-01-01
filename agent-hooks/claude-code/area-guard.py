@@ -10649,6 +10649,11 @@ def made_or_contained_send(command: str, cwd: str, areas, depth: int, outermost:
     return None
 
 
+#: A `for` whose list holds an option or a setting, and one whose list holds a path.
+LOOPS_OVER_OPTIONS = re.compile(r"\bfor\s+\w+\s+in\b[^;\n]*?\s(?:-|[\w.-]+=)")
+LOOPS_OVER_PATHS = re.compile(r"\bfor\s+\w+\s+in\b[^;\n]*?[/~]")
+
+
 def bypass(command: str, cwd: str, areas, depth: int = 0,
            outermost: tuple[str, str] | None = None, given: tuple[str, ...] = (),
            swapped: tuple[str, ...] = ()) -> Refused | None:
@@ -10665,6 +10670,12 @@ def bypass(command: str, cwd: str, areas, depth: int = 0,
     '...git push...'` runs `GUARD_X=1 git push`), and code of another language that spells a send is held to them
     as a text, as skip_variables.hides_a_send holds it. `swapped` is the same for the variables that swap what a send
     runs or connects with (send_program_variables): the code a line runs is read as a send with them set."""
+    # A flag or a setting a loop hands its body (`for f in --no-verify; do git commit $f`) is judged in its round.
+    if LOOPS_OVER_OPTIONS.search(command):
+        import written_loops
+        rounds = written_loops.opened(command, every=True)
+        if rounds != command and (reason := bypass(rounds, cwd, areas, depth, outermost, given, swapped)):
+            return reason
     outermost = outermost or (command, cwd)
     inherited = given
     given = tuple(dict.fromkeys([*given, *variables_set(command)]))
@@ -10756,6 +10767,12 @@ def credential_change(command: str, cwd: str, depth: int = 0) -> Refused | None:
     `do shell script`: credentials.handed_lines). A file it writes, takes away, moves away or opens up
     that keeps a password, a key or a token changes one too, and so does a folder that holds one.
     A line that cannot be split into words is read as read_steps reads it, never passed unread."""
+    # a path a loop hands its body (`for k in ~/.ssh/id; do rm $k`) is judged in its round
+    if LOOPS_OVER_PATHS.search(command):
+        import written_loops
+        rounds = written_loops.opened(command, every=True)
+        if rounds != command and (reason := credential_change(rounds, cwd, depth)):
+            return reason
     for program, code, here in ran_scripts(command, cwd) if depth < NESTED else []:
         lines = "\n".join(line for line in code.splitlines() if not line.lstrip().startswith("#"))
         if SHELL_CODE.fullmatch(program) and (reason := credential_change(lines, here, depth + 1)):
