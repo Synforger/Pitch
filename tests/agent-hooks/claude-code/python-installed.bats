@@ -1,7 +1,7 @@
 #!/usr/bin/env bats
 # agent-hooks/claude-code/calls/installed.py — a package's file too large to read runs unread only as its installer left
 # it: under a `site-packages` folder, listed by a RECORD there with the sha256 of what it holds, where the command writes
-# nothing under that folder, outside every area.
+# nothing under that folder, outside every area or inside one the session may read.
 # The fixtures are in _internal/area-guard.bash: a client's folder, a personal (public) repository, a throwaway HOME.
 
 load ../../_internal/helpers
@@ -111,6 +111,43 @@ setup_site() {
     refused "cannot be read"
     installed "${GUARD_CONFIG_DIR}/site-packages"
     importing "${GUARD_CONFIG_DIR}/site-packages"
+    refused "cannot be read"
+}
+
+@test "python installed: inside an area, a large file as installed runs for a session that may read there, and for no other" {
+    setup_site
+    local site="${CASE}/runtime/site-packages"
+    installed "${site}"
+    # a session told of no work folder, and one that works outside the area
+    importing "${site}"
+    refused "it lies inside a boundary"
+    GUARD_WORK_FOLDER="${PERSONAL}" importing "${site}"
+    denied
+    unmarked
+    # one that works in the area runs it, and has read inside the area by that
+    export GUARD_WORK_FOLDER="${CASE}"
+    importing "${site}"
+    passed
+    jq -e '.areas | index("client")' "${AREA_GUARD_STATE}/s1.json"
+    write_to "${PERSONAL}/a.py"
+    denied
+}
+
+@test "python installed: inside the session's own area, a large file is held to what one outside every area is" {
+    setup_site
+    local site="${CASE}/runtime/site-packages" run
+    export GUARD_WORK_FOLDER="${CASE}"
+    installed "${site}"
+    run="PYTHONPATH=${site} python3 -c 'import frames'"
+    bash_in "${H}/work" "echo x >> ${site}/frames/other.py; ${run}"
+    refused "writes under its site-packages"
+    big "${site}/frames/frame.py" 'FLAG = "--no-verify"'
+    record "${site}" frames/__init__.py frames/frame.py
+    importing "${site}"
+    refused "which the guard keeps"
+    installed "${site}"
+    printf '#\n' >> "${site}/frames/frame.py"
+    importing "${site}"
     refused "cannot be read"
 }
 
