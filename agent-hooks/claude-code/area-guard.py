@@ -475,6 +475,74 @@ def substitution_runner(before: str) -> int | None:
     return words[-1].start() if words and SHELL_CODE.fullmatch(os.path.basename(words[-1].group())) else None
 
 
+#: Stands for a `$` the shell that reads a line takes as a letter: no reader of variables finds one there, and
+#: code handed to another shell gets it back (unmarked).
+LETTER_DOLLAR = "\ue000"
+
+
+def letters_marked(command: str) -> str:
+    """The command with each `$` its own shell takes as a letter written as LETTER_DOLLAR (open_context), and so
+    is every one in the body of a heredoc whose delimiter is quoted; in a body the shell fills in, one after a
+    backslash."""
+    if "$" not in command:
+        return command
+    letters: list[int] = []
+    pieces: list[tuple[int, str]] = []      # the line without the bodies: where each piece starts in the command
+    pos = 0
+    for found in read_heredocs(command):
+        pieces.append((pos, command[pos:found.line_end + 1]))
+        quoted = HEREDOC.match(command, found.opening_start).group(2)
+        start = found.line_end + 1
+        letters += [start + each.end() - 1 for each in re.finditer(r"\\?\$", command[start:found.body_end])
+                    if quoted or len(each[0]) == 2]
+        pos = found.body_end
+    pieces.append((pos, command[pos:]))
+    in_line: list[int] = []
+    open_context("".join(piece for _, piece in pieces), letters=in_line)
+    at = 0
+    for start, piece in pieces:
+        letters += [start + each - at for each in in_line if at <= each < at + len(piece)]
+        at += len(piece)
+    marked = list(command)
+    for each in letters:
+        marked[each] = LETTER_DOLLAR
+    return "".join(marked)
+
+
+def unmarked(word: str) -> str:
+    return word.replace(LETTER_DOLLAR, "$")
+
+
+#: A `$` kept as a letter and the name it reads (`$W`, `${W:-x}`).
+LETTER_NAME = re.compile(LETTER_DOLLAR + r"(?=\{?([A-Za-z_]\w*))")
+
+
+def handed_on(name: str, line: str) -> bool:
+    """Whether a shell the line starts gets `name` with the value it has here: the environment holds it, or the line
+    exports it (`export`, `declare -x`, `set -a`). Not where the line takes it back (`env -i`, `env -u`, `export -n`,
+    `unset`). A value given before the command (`W=x bash -c …`) is handed to that reading by its caller."""
+    named = rf"[^;&|\n]*[ \t]{name}(?![\w])"
+    if re.search(rf"(?<![\w.-])env(?:[ \t]+\S+)*?[ \t]+(?:-i|-|--ignore-environment|(?:-u|--unset)[ \t=]*{name})(?![\w-])"
+                 rf"|(?<![\w.-])(?:unset|export[ \t]+-n)(?![\w-]){named}", line):
+        return False
+    return name in os.environ or bool(re.search(
+        r"(?<![\w.-])set[ \t]+(?:-[A-Za-z]*a[A-Za-z]*|-o[ \t]+allexport)(?![\w-])"
+        rf"|(?<![\w.-])(?:export|(?:declare|typeset)[ \t]+-[A-Za-z]*x[A-Za-z]*)(?![\w-]){named}", line))
+
+
+def for_a_shell(word: str, line: str) -> str:
+    """`word` (as letters_marked leaves it) as a shell the line starts reads it: a `$` kept as a letter stays one,
+    unless the line hands its name on (handed_on)."""
+    return LETTER_NAME.sub(lambda m: "$" if handed_on(m.group(1), line) else m.group(0), word)
+
+
+def starts_shell_with_letters(words: list[str]) -> bool:
+    """Whether a command (as letters_marked leaves its words) names a shell and hands on a `$` its own shell takes
+    as a letter: that shell may read it with variables of its own, which this line's values do not tell."""
+    return any(LETTER_DOLLAR in word for word in words) \
+        and any(SHELL_CODE.fullmatch(os.path.basename(unmarked(word))) for word in words)
+
+
 def read_heredocs(command: str) -> Iterator[Heredoc]:
     """Each heredoc of the command as a Heredoc, in order. Who runs a body is told here alone: the program it is fed
     (opened_heredocs), and, where that is no shell, what the line does with what goes through it (heredoc_runs).
@@ -1873,18 +1941,27 @@ NEXT_IN_CONTEXT = {"": re.compile(r"""[\\$'"(\[)#]"""), "(": re.compile(r"""[\\$
                    "'": re.compile("'"), '"': re.compile(r"""[\\"$]"""), "$'": re.compile(r"""[\\']""")}
 
 
-def open_context(text: str, rest: str = "") -> str:
+DOLLAR = re.compile(r"\$")
+
+
+def open_context(text: str, rest: str = "", letters: list[int] | None = None) -> str:
     """What is open where `text` (shell code, which goes on in `rest`) ends: `'`, `"`, `$'`, `(` (a substitution),
-    `#` (a comment), `((` (arithmetic), or "" for code."""
+    `#` (a comment), `((` (arithmetic), or "" for code. `letters` is given the place of each `$` the shell takes
+    as a letter on the way: in `'…'` or `$'…'`, or after a backslash."""
     whole = text + rest
     stack: list[str] = []       # the open contexts: `'`, `"`, `$'`, `(` (a substitution); empty = code
     i = 0
     while i < len(text):
         top = stack[-1] if stack else ""
-        if (found := NEXT_IN_CONTEXT[top].search(text, i)) is None:
+        found = NEXT_IN_CONTEXT[top].search(text, i)
+        if letters is not None and top in ("'", "$'"):      # the ones stepped over: letters, all of them
+            letters += [each.start() for each in DOLLAR.finditer(text, i, found.start() if found else len(text))]
+        if found is None:
             break
         i = found.start()
         c = text[i]
+        if letters is not None and top != "'" and c == "\\" and text.startswith("$", i + 1):
+            letters.append(i + 1)
         if top == "'":
             if c == "'":
                 stack.pop()
@@ -3690,6 +3767,11 @@ def _names_read(command: str, cwd: str, depth: int, *, deployed_code: bool, dist
         written_line = UNQUOTED_MKTEMP.sub(r'\1"\2"', written_line)
     line, fed = split_heredocs(written_line)
     commands = read_steps(line, written=written_line)
+    # The words of the line with a `$` their own shell takes as a letter, by how they read once split.
+    marked = letters_marked(written_line)
+    with_letters = {} if marked == written_line else {
+        unmarked(word): word for words, *_ in read_steps(split_heredocs(marked)[0], written=marked)
+        for word in words if LETTER_DOLLAR in word}
     lost: list[str] = []        # following: the words a `cd` was handed whose folder the line does not tell
     written: list[tuple[str, str]] = []     # (the name as written, the folder the command stood in)
     removed: list[tuple[str, str]] = []
@@ -3989,6 +4071,12 @@ def _names_read(command: str, cwd: str, depth: int, *, deployed_code: bool, dist
                            listed_names.awk_written(args) if tool in listed_names.AWKS else []))
             for handed_text in code_options.code_words(tool, args):
                 run(tool, handed_text.text, here)
+            # A shell reads what stands in single quotes with its own variables: its code is read so as well.
+            if SHELL_CODE.fullmatch(tool) and any(word in with_letters for word in words[1:]):
+                kept = registry.long_forms(tool, "writes", [
+                    unmarked(filled(for_a_shell(with_letters.get(word, word), written_line))) for word in words[1:]])
+                for handed_text in code_options.code_words(tool, kept):
+                    run(tool, handed_text.text, here)
             for command_line in commands_run:
                 run("sh", command_line, here)
             if stdin is not None:
@@ -6705,6 +6793,14 @@ def unread_python_refusal(command: str, cwd: str) -> str | None:
             why, _, remedy = found.unreadable[0].partition(": ")
             return f"python would run what cannot be read ({why})" + (f": {remedy}" if remedy else "")
         candidates.update(map(real, found.candidates))
+    # what Python code runs (`subprocess.run(["python3", "-m", "x"])`) looks for its files where a typed line does.
+    # A word the code does not hold reads as `_` (commands_run), and names no file: two of them are not one file.
+    for program, code, here in handed_code(command, cwd):
+        if calls.language_of(program) == "python":
+            for line in code_writes.python.commands_run(code):
+                for found in python_imports_of(line, here):
+                    candidates.update(real(each) for each in found.candidates
+                                      if all(part.partition(".")[0] != "_" for part in Path(each).parts))
     if not candidates:
         return None
     written, _, orders = named_with_folders(command, cwd)
@@ -7067,7 +7163,8 @@ def git_past_nothing(words: list[str]) -> list[str] | None:
 
 @functools.lru_cache(maxsize=None)
 def send_places(command: str, cwd: str, depth: int = 0, given: tuple[tuple[str, str], ...] = (),
-                found_in: str | None = None) -> tuple[
+                found_in: str | None = None,
+                before: new_repositories.Handed = new_repositories.Handed()) -> tuple[
         tuple[tuple[Path, list[str]], ...], tuple[str, ...], tuple[str, ...], tuple[tuple[Path, str, str], ...],
         tuple[tuple[tuple[Path, ...], str, tuple[str, ...], tuple[str, ...]], ...], tuple[str, ...]]:
     """(every send in a command -- git commit / push, a sending gh call -- as (repository it runs
@@ -7102,7 +7199,8 @@ def send_places(command: str, cwd: str, depth: int = 0, given: tuple[tuple[str, 
     try:
         # Python written into the command is no command line: a quote it leaves open turns the words
         # into plain spaces, and a shell line quoted inside it would be read as a send.
-        words = shell_words(UNQUOTED_MKTEMP.sub(r'\1"\2"', shell_heredocs_as_code(command)), shell_only=True)
+        words = shell_words(UNQUOTED_MKTEMP.sub(r'\1"\2"', shell_heredocs_as_code(letters_marked(command))),
+                            shell_only=True)
     except ValueError:
         return (), (), (), (), (), ()
     breaks = outgoing_module().SHELL_BREAK
@@ -7114,7 +7212,7 @@ def send_places(command: str, cwd: str, depth: int = 0, given: tuple[tuple[str, 
     # Folders a variable was set to by `$(mktemp -d)`: a commit there is judged where the folder lies;
     # a push from one goes where only the commands before it say (new_repositories).
     fresh: set[str] = set()
-    new = new_repositories.NewRepositories(fresh, real)
+    new = new_repositories.NewRepositories(fresh, real, before)
     fresh_pushes: list[Path] = []
     handed_outputs: list = []      # what the code the line hands on sends to files (brought_steps)
     # A shell script read from standard input (`bash < run.sh`): the words below drop redirections.
@@ -7137,7 +7235,8 @@ def send_places(command: str, cwd: str, depth: int = 0, given: tuple[tuple[str, 
     # A line that names BASH_ENV or ENV anywhere (`export BASH_ENV=…; X=… bash s.sh`) may have the
     # shell read a file of code first: the script is then not all it runs, and gets no value.
     startup_named = bool(STARTUP_NAMED.search(command))
-    values: dict[str, str] = dict(head)
+    # the config variables of the line that runs this code are exported to it
+    values: dict[str, str] = {**dict(before.configs), **head}
     # Names once given a value not known: a branch read before may have left it there, so a fresh
     # folder given later does not stand for it. Nor does it for a name that holds a value already.
     once_unknown: set[str] = set()
@@ -7168,12 +7267,17 @@ def send_places(command: str, cwd: str, depth: int = 0, given: tuple[tuple[str, 
             return place
         return None if place.startswith(("/", "~")) else before
 
-    def run(argv: list[str]) -> None:
+    def run(argv: list[str], letters_kept: bool = False) -> None:
+        """Read one command of the line. With `letters_kept`, the second reading of one that starts a shell
+        (starts_shell_with_letters): what that shell takes as its own is not written out."""
         nonlocal lost, in_found, moved
-        argv = branches.step(argv)
+        if not letters_kept:    # an `if` is told from the words as the shell has them: the marks stay behind them
+            argv = argv[len(argv) - len(branches.step([unmarked(w) for w in argv])):]
         if not branches.live():
             return
-        argv = [filled(w) for w in argv]
+        if not letters_kept and starts_shell_with_letters(argv):
+            run(argv, letters_kept=True)
+        argv = [unmarked(filled(for_a_shell(w, command))) if letters_kept else filled(unmarked(w)) for w in argv]
         whole = argv
         assigned = argv[argv[0] in DECLARES:] if argv else []
         if assigned and all(ASSIGNMENT.fullmatch(w) for w in assigned):
@@ -7301,14 +7405,14 @@ def send_places(command: str, cwd: str, depth: int = 0, given: tuple[tuple[str, 
                   starts_in: str | None = in_found) -> None:
             if depth >= NESTED:
                 return
-            if new.has_own_config:      # what the code brings into a config, its words read with the line's values
+            if new.watches_config:      # what the code brings into a config, its words read with the line's values
                 commands, outputs = brought_steps(in_run_order(code), str(here), filled)
                 for program, words, stood in commands:
                     if program not in ("git", "gh"):
                         new.add_command(program, words, stood)
                 handed_outputs.extend(outputs)
-            sends, unreadable, skips, forces, calls_of_git, reaching = send_places(code, str(here), depth + 1,
-                                                                                    environment, starts_in)
+            sends, unreadable, skips, forces, calls_of_git, reaching = send_places(
+                code, str(here), depth + 1, environment, starts_in, new.handed)
             for reason in reaching:
                 new.add_outside(reason)
             if lost and (sends or calls_of_git):
@@ -7336,7 +7440,7 @@ def send_places(command: str, cwd: str, depth: int = 0, given: tuple[tuple[str, 
         if not argv:
             return
         reading = calls.read(Call(tuple(argv), str(here), environment=handed))
-        for source in (*reading.every_form, *reading.startup):
+        for source in (*reading.sent_forms, *reading.startup):
             if SHELL_CODE.fullmatch(source.program):
                 for text in handed_texts(source):
                     inner(text, source.environment)
@@ -7477,14 +7581,14 @@ def send_places(command: str, cwd: str, depth: int = 0, given: tuple[tuple[str, 
             lost, in_found = standing.close()
             moved = moved_outside.pop() if moved_outside else moved
     shell_text, takes_text_in = shell_text_for_names(command)
-    split = calls_of(words)     # the words read above: the line is split once
+    split = calls_of([unmarked(word) for word in words])     # the words read above: the line is split once
     for target in reference_targets(split):
         new.add_reference(target)
     if spelling := spelled_setter(split):
         new.add_outside(f"`{spelling}` sets a name only known as it runs")
     new.check_code(_without_comments(command), _without_comments(shell_text),
                    other_language_text(command) if takes_text_in else "")
-    brought = new.check_brought(brought_steps(command, cwd, filled)[1] + handed_outputs) if new.has_own_config else []
+    brought = new.check_brought(brought_steps(command, cwd, filled)[1] + handed_outputs) if new.watches_config else []
     if new.has_own_config and not new.outside:
         found.extend((repo, []) for repo in fresh_pushes)
     else:

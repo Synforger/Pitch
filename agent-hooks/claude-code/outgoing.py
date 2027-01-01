@@ -2421,7 +2421,8 @@ def handed_forms(source: calls.Source) -> list[tuple[str, str]]:
     no plain word, stays one the script fills in, with every word after it, as it may stand for several. None for a
     script with functions, whose words are their own, or that takes its words in a way its text does not say."""
     if source.program not in registry.names_with("code", shell_option="-c") \
-            or not calls.arguments.POSITIONAL.search(source.text) or DEFINES_FUNCTION.search(source.text):
+            or not calls.arguments.POSITIONAL.search(source.text) \
+            or DEFINES_FUNCTION.search(destination_words.HEREDOC_BODY.sub(r"\1", source.text)):  # a body is no shell here
         return []
     plain = [str(word) for word in itertools.takewhile(
         lambda word: calls.arguments.PLAIN_WORD.fullmatch(word) and not expands(word) and not globs(word), source.arguments)]

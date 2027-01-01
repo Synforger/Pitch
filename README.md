@@ -1735,7 +1735,12 @@ step earlier, before each tool call, from the same `areas.txt`:
   (`mktemp -d`):
   - each call runs in a repository the command made there with `git init`, `git clone` or
     `git worktree add` (a new folder it makes none in is not enough: git goes up from it), and so
-    do `-C`, `--git-dir`, `--work-tree`, `GIT_DIR` and `GIT_WORK_TREE`;
+    do `-C`, `--git-dir`, `--work-tree`, `GIT_DIR` and `GIT_WORK_TREE`. In a shell script the command
+    runs after it made one, a subcommand that sends nothing and works in its own repository (`tag`,
+    `cat-file`, `log`, …) also counts as staying when it runs at the top of that repository; a folder
+    inside it may by then be a link or a repository that leads out. What such a script, or one it runs
+    in turn, brings from a file into that repository's config or into the config of the command's own
+    is read as below;
   - every address (what a clone is taken from, where a push, fetch, pull or `ls-remote` goes, the
     URL given to `git remote add` / `set-url`) is a path in a new folder, and a remote called by
     its name is one the command set;
@@ -1900,7 +1905,15 @@ step earlier, before each tool call, from the same `areas.txt`:
   read with its own path (`$0`, `${BASH_SOURCE[0]}`, `$(dirname ...)`) and the words it was handed
   (`$1`) written out, so what it runs by them is read as the same call typed; a parameter no word was handed
   stays as written, and so do all of them in a script that shifts its words or defines functions. What judges what
-  is sent reads the script as it stands as well, always. For writes, reads and the rest, the written-out reading is
+  is sent reads the script as it stands as well, always. Where its `git` and `gh` sends run from, that reading has
+  the folder the script takes from its own path written out where it is one value: the word of a `cd` or `pushd` that
+  surely runs, the word right after `git -C`, and what a variable keeps that is set once and read by this shell alone.
+  This holds where `bash` or `sh` runs the file by its name (`${BASH_SOURCE[0]}` under `bash` only) and the folder is
+  there; for a file called by a relative name, up to its first move. A sourced or fed file, another shell, a script
+  that defines `cd`, `dirname`, `git`, `pushd` or `pwd` anew, makes an alias, sets `BASH_ARGV0`, exports a function
+  or moves in a trap, and a variable set again or read in single quotes, after a `\` or in a heredoc keep the word as
+  written, so that send is refused as one from a folder only known as it runs. For writes, reads and the rest, the
+  written-out reading is
   the only one where it is sure to say all the script does: each place it writes its own path stands at its top level,
   not beside `||`, `&&`, `|` or `&` and not redirected, and is either the folder kept as `$(cd <folder> && pwd)` gives
   it ahead of the first move (`cd`, `pushd`, `popd`, `source`, `eval`), or the folder or a file that the first move
@@ -2390,11 +2403,16 @@ step earlier, before each tool call, from the same `areas.txt`:
   earlier in the same `&&` chain, outside every condition and loop. The value is
   a literal, one from the home folder (`D=~/t`; a quoted `~` stays a `~`), or
   one built from variables set that way before it (`A=t; B=$A/x`, `$HOME`,
-  `$PWD`). A value from a substitution, a name set twice to two values, a prefix
-  (`D=t python3 …`), a word in single quotes and a variable the line does not set
-  leave the name as written. Not read either: a variable set in an `&&` chain and
+  `$PWD`). `$PWD` and `$(pwd)` in the name are the folder the command stands in, after any `cd`, and so is a
+  name set to one of them with no `cd` after it (`here="$(pwd)"; python3 "$here/fix.py"`). A value from another
+  substitution, a name set twice to two values, a prefix (`D=t python3 …`), a word in single quotes and a variable
+  the line does not set leave the name as written. Not read either: a variable set in an `&&` chain and
   used after `;` (`cd x && D=t; …`), one set and used inside `bash -c '…'`, and a
-  name built by a substitution (`$(dirname …)`). A Python file differs in
+  name built by a substitution (`$(dirname …)`). In a script file a run name is
+  settled by what the script itself sets, the same way, and the script is read
+  with it written out beside how it stands. A file written
+  under a name whose last part the line does not set (`F=$(date +%s).py; cat > "$F" …`) is read where the line runs that same
+  spelling (`python3 "$F"`). A Python file differs in
   one thing: the program only starts there, so a relative name in it is a file
   of the command's folder only where it reaches a call known to write it (an
   `open` in a writing mode, a path's method that writes, `os` and `shutil`
@@ -2454,13 +2472,18 @@ step earlier, before each tool call, from the same `areas.txt`:
   guards off. A file the same command writes first is read too: one it writes
   from text the line holds (a heredoc or here-string given to `cat` or `tee`,
   the text `echo` and `printf` print, written by `>` or `>>`), or puts there
-  with `cp`, `mv` or `install` from a source the line can name (a file on the
-  disk, or one the command writes). A file that gets the output of a command, unless an interpreter's,
+  with `cp`, `mv`, `install`, `ditto` or `rsync` from a source the line can name
+  (a file on the disk, or one the command writes). A file that gets the output of a command, unless an
+  interpreter's (but one that runs code of the line over each line of its files, `perl -pe` or `ruby -ne`),
   is read with all of each file that command may pass on, whatever the program: one named to it, `<`, a pipe, `( )` or
   `{ }`, into `>`, `tee`, `-o` or `of=`. So is one that a shell the command starts
   writes or puts there: a script it runs or sources, `bash -c`, a here-document
-  fed to a shell, three shells deep, past what stands before it (`timeout`, `env`, `nice`), in what `eval`
-  hands on, and with the words it hands a script written out. A file written under one spelling is the file
+  fed to a shell, three starts deep, past what stands before it (`timeout`, `env`, `nice`), in what `eval`
+  hands on, and with the words it hands a script or a `-c` string written out, each value a `for` of the line gives
+  one of them, and the folder a script takes from its own path. So is one written or put there by a command
+  Python code runs (`subprocess.run(["cp", a, b])`, then the run of `b`), in code handed with `-c`, fed, or
+  in a script the command runs; such a run of a module (`python -m`) is held to what the command writes as a
+  typed one is. A file written under one spelling is the file
   run under another, in whatever case or Unicode form (`Fix.py` and `fix.py`). The file is read as the disk holds it and,
   as a second reading, with what the command writes there added, since a write
   may fail and the old file then runs; nothing a command adds takes away what
