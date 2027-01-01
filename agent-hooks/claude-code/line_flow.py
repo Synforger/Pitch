@@ -16,6 +16,20 @@ WRITES = frozenset({">", ">>", ">|", "&>", "&>>"})
 PRINTS_ARGUMENTS = frozenset({"echo", "printf"})
 
 
+def _functions(line: Group) -> tuple[dict[str, list[Group]], dict[str, list[Node]]]:
+    """(the bodies of the functions the line defines, the calls of them), by name."""
+    bodies: dict[str, list[Group]] = {}
+    calls: dict[str, list[Node]] = {}
+    nodes = list(every_node(line))
+    for node in nodes:
+        if isinstance(node, Group) and node.function:
+            bodies.setdefault(node.function, []).append(node)
+    for node in nodes:
+        if not isinstance(node, Group) and node.name in bodies:
+            calls.setdefault(node.name, []).append(node)
+    return bodies, calls
+
+
 class Flow:
     """Where what a command is fed, or prints, can go: the commands that get it on their standard input
     (`receivers`), the files it is written to (`files`), the commands that are handed it as a word (`handed`),
@@ -26,15 +40,9 @@ class Flow:
         self.files: list[str] = []
         self.handed: list[tuple[Node, str]] = []
         self.kept = False
-        self._calls: dict[str, list[Node]] = {}
-        self._bodies: dict[str, list[Group]] = {}
-        nodes = list(every_node(line))
-        for node in nodes:
-            if isinstance(node, Group) and node.function:
-                self._bodies.setdefault(node.function, []).append(node)
-        for node in nodes:
-            if not isinstance(node, Group) and node.name in self._bodies:
-                self._calls.setdefault(node.name, []).append(node)
+        if line.functions is None:
+            line.functions = _functions(line)
+        self._bodies, self._calls = line.functions
         self._seen: set[int] = set()
         self._left: set[int] = set()
         self._queue = [start]

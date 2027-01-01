@@ -259,6 +259,71 @@ TICKET_REASON='the client alone writes a ticket'
         "cp missing.py fix.py && python3 fix.py"
 }
 
+@test "written files: a script or a shell's code that copies a file and runs the copy is judged by the source" {
+    script src.py "${TICKET_CODE}"
+    script harmless.py "${HARMLESS_CODE}"
+    script fix.py "${HARMLESS_CODE}"
+    script bad.sh "cp src.py fix.py${NL}python3 fix.py"
+    script placed.sh 'here="$(cd "$(dirname "$0")" && pwd)"'"${NL}"'cp src.py fix.py'"${NL}"'python3 "$here/fix.py"'
+    script outer.sh "cp src.py fix.py${NL}bash inner.sh"
+    script inner.sh "python3 fix.py"
+    script good.sh "cp harmless.py fix.py${NL}python3 fix.py"
+    script kept.sh "cp src.py other.py"
+    judged denied \
+        "bash bad.sh" "bash placed.sh" "source bad.sh" "bash outer.sh" \
+        "bash -c 'cp src.py fix.py && python3 fix.py'" \
+        "bash <<'EOF'${NL}cp src.py fix.py${NL}python3 fix.py${NL}EOF"
+    judged passed "bash good.sh" "bash kept.sh" "bash inner.sh"
+}
+
+@test "written files: a copy is followed past the words in front of a shell, its options, eval and the words handed on" {
+    script src.py "${TICKET_CODE}"
+    script harmless.py "${HARMLESS_CODE}"
+    script fix.py "${HARMLESS_CODE}"
+    script bad.sh "cp src.py fix.py${NL}python3 fix.py"
+    script arg.sh 'cp "$1" fix.py'"${NL}"'python3 fix.py'
+    script mid.sh 'bash bad.sh "$1"'"${NL}"'bash bad.sh "$1"'
+    judged denied \
+        "timeout 60 bash bad.sh" "env A=1 bash bad.sh" "nice -n 19 bash bad.sh" "bash -o pipefail bad.sh" \
+        "bash -o pipefail -c 'cp src.py fix.py && python3 fix.py'" "eval 'cp src.py fix.py && python3 fix.py'" \
+        "bash arg.sh src.py" "bash mid.sh x"
+    judged passed "bash arg.sh harmless.py" "timeout 60 bash arg.sh harmless.py"
+}
+
+@test "written files: a file a command prints from, whatever prints it, is read as the source's content where it is put" {
+    script src.py "${TICKET_CODE}"
+    script harmless.py "${HARMLESS_CODE}"
+    local run="python3 fix.py" form forms=() in_script=()
+    for form in 'cat < src.py > fix.py' 'cat src.py | tee fix.py >/dev/null' 'tee fix.py < src.py >/dev/null' \
+            'head -n 500 src.py > fix.py' 'tail -n +1 src.py > fix.py' 'sed -n p src.py > fix.py' '{ cat src.py; } > fix.py' \
+            '( cat src.py ) > fix.py' '{ cat; } < src.py > fix.py' 'cat src.py | sed -n p | tee fix.py >/dev/null' \
+            'grep "" src.py > fix.py' 'awk 1 src.py > fix.py' "tr -d x < src.py > fix.py" 'sort -o fix.py src.py' \
+            'dd if=src.py of=fix.py' 'dd < src.py > fix.py' 'cp /dev/stdin fix.py < src.py' 'head src.py 2>/dev/null > fix.py' \
+            'cat src.py 2>/dev/null | tee fix.py >/dev/null' 'cat src.py 2>err.log | tee fix.py >/dev/null' \
+            'grep of= src.py | tee fix.py >/dev/null' 'echo x | cat < src.py > fix.py'; do
+        forms+=("${form} && ${run}")
+        script "made$((${#forms[@]})).sh" "${form}${NL}${run}"
+        in_script+=("bash made$((${#forms[@]})).sh")
+    done
+    judged denied "${forms[@]}"
+    judged denied "${in_script[@]}"
+    judged passed \
+        "cat harmless.py > fix.py && ${run}" "head -n 5 harmless.py > fix.py && ${run}" \
+        "cat harmless.py | tee fix.py >/dev/null && ${run}" "dd if=harmless.py of=fix.py && ${run}" \
+        "head -n 500 src.py > fix.py" "head -n 500 src.py > fix.py && python3 harmless.py" \
+        "head src.py > /dev/null && python3 harmless.py" "wc -l src.py > fix.py && python3 harmless.py"
+}
+
+@test "written files: a file sort -o or dd of= writes is not told by its sources alone, so a send of it keeps the gate" {
+    script ok.py "${HARMLESS_CODE}"
+    script clean.txt "plain words"
+    local send="cp none.txt clean.txt && ssh build.example.com 'cat > x' < clean.txt" writer
+    for writer in 'curl -s https://example.com/a | sort -o none.txt - ok.py' 'sort -o none.txt ok.py' \
+            'dd if=ok.py of=none.txt'; do
+        says "$(reason_of "${writer}; ${send}")" send_gate.py || return 1
+    done
+}
+
 # --- code a shell is fed on standard input ---------------------------------------------------------
 
 @test "written files: a heredoc, a here-string or a text piped into a shell is read as the shell's code" {
