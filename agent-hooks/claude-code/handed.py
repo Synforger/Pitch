@@ -50,8 +50,9 @@ until the table is mended and it is judged.
 A change is recorded as judged once what the look found is kept (after_found.py), so a look that stops
 before that judges it again when its sheet is looked at again. A look that fails is named in place of what it
 would have found, beside what the other looks found; it takes none of its files for judged, and the next call's
-look begins where it did, once. What a look made in front found is kept before area_after.py runs, which may cut
-the hook off.
+look begins where it did, once. What the look of hand_after.py found is kept before the look at the files left for
+the operator starts, which may never come back; and what a look made in front found is kept before area_after.py
+runs, which may cut the hook off.
 
 A file whose text cannot be taken out while it is still being written (a PDF an application is
 saving) is held, not reported: it is looked at again at each later call, and reported only once it
@@ -630,6 +631,8 @@ def look(sheet: dict, *, limit_s: float = math.inf) -> tuple[list[str], list[str
         # looked at first: what it lists as left outside, handed_reasons does not hand on
         refused, notes, count = hand_after.look(sheet["hand"], sheet["event"], session, sheet["marks"],
                                                 deadline=deadline)
+        if sheet["handed"] is not None:     # the look below may not come back
+            refused, notes = kept_first(session, refused, notes, sheet["env"])
     if sheet["handed"] is not None:
         try:
             reasons = handed_reasons(sheet["handed"], session, passed, deadline=deadline, put_off=put_off)
@@ -720,8 +723,8 @@ def stopping(event: dict, session: str) -> int:
 
 def kept_first(session: str, found: list[str], notes: list[str],
                variables: dict[str, str]) -> tuple[list[str], list[str]]:
-    """Keep what a look made in front found, for `tell` to hand over, before a check that may not come back runs;
-    what is still to be told from here where it cannot be kept."""
+    """Keep what a look found, for `tell` to hand over, before a check that may not come back runs; what is still
+    to be told from here where it cannot be kept."""
     try:
         after_found.keep(session, found, notes, variables)
     except OSError:

@@ -51,7 +51,7 @@ def findings(parts: list[Part]) -> list[Finding]:
     # Parts that hold lines beside the new ones are read after all the others: what the others are read as is then
     # the same with them as without.
     parts = sorted((part for part in parts if part.data.strip()), key=lambda part: part.new_lines is not None)
-    shown, files = [_shown(part.data) for part in parts], [part.name for part in parts]
+    shown, files = [_shown(part) for part in parts], [part.name for part in parts]
     if not parts or not (hits := gitleaks_run.hits(shown, files)):
         return []
     allowed = secret_allow.load()
@@ -70,11 +70,12 @@ def findings(parts: list[Part]) -> list[Finding]:
     return list(found.values())
 
 
-def _shown(data: bytes) -> bytes:
-    """What of the data the scanner is shown: what only reads as a key is blanked, byte for byte."""
-    for reads_as_no_key in (emptied_members, empty_assignments, dated_names, integer_constants, stored_names):
+def _shown(part: Part) -> bytes:
+    """What of the part the scanner is shown: what only reads as a key is blanked, byte for byte."""
+    data = part.data
+    for reads_as_no_key in (emptied_members, empty_assignments, dated_names, integer_constants):
         data = reads_as_no_key.blanked(data)
-    return data
+    return stored_names.blanked(data, part.path)
 
 
 def why_parts(parts: list[Part]) -> tuple[int, str]:

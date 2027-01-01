@@ -148,6 +148,7 @@ import calls  # noqa: E402
 import cdpath  # noqa: E402
 import children  # noqa: E402
 import closed_files  # noqa: E402
+import command_folder  # noqa: E402
 import no_put  # noqa: E402
 import opened_loops  # noqa: E402
 import intake_boxes  # noqa: E402
@@ -2526,6 +2527,19 @@ def startup_value_held(value: str, command: str) -> str:
 
 
 calls.python_imports.with_values_held = startup_value_held
+
+
+def folder_value_held(folder: str, line: str) -> str:
+    """The folder of a `cd` for the readers that follow one by its set of folders (command_folder), as
+    startup_value_held writes it, a value set after `&&` included: they add it to the folders they read in, and take
+    none away for it. One that says more than variables (`$(dirname "$0")`) is not known with their values either, so
+    the line is not read for it."""
+    if command_folder.expands(VARIABLE.sub("", folder)):
+        return folder
+    return with_values_held(folder, split_heredocs(line)[0], chained=True)
+
+
+command_folder.values_held = folder_value_held
 
 
 #: A read of TMPDIR: `$TMPDIR`, `${TMPDIR}`, `${TMPDIR:-<default>}` (group 1: the default).
@@ -8611,7 +8625,8 @@ def guards_reached(command: str, cwd: str) -> str | None:
     leads). The spelled and the led-to path are both held against the place. The switch and the hooks are
     read from the command line alone (at the depth where named_with_folders follows no file the line runs
     and no line inside it), as the spellings are. The marks are read from the files of code the line runs
-    too: with a mark gone, no line holds what the session read back from a way out. The guard's own
+    too: with a mark gone, no line holds what the session read back from a way out; a file handed the folder
+    of marks in its words is read with them in place (script_argument_orders). The guard's own
     deployed programs keep their state there as their work, and are not read."""
     written, removed, _ = named_with_folders(command, cwd, NESTED)
     folders = {*(Path(os.path.abspath(p)) for p in (STATE, guard_places.word_tables_folder())),
@@ -8619,7 +8634,9 @@ def guards_reached(command: str, cwd: str) -> str | None:
     switches = {Path(os.path.abspath(OFF)), real(OFF)}
     hooks = {real(Path.home() / ".git-hooks"), real(Path.home() / ".git-hooks" / "agent-hooks")}
     of_files = named_with_folders(command, cwd, deployed_code=False)
-    for path in [*written, *removed, *of_files[0], *of_files[1]]:
+    by_words = script_argument_orders(command, cwd, None, deployed_code=False, plain_guesses=False,
+                                      refuses=lambda path: any(holds(folder, path) for folder in folders))[0]
+    for path in [*written, *removed, *of_files[0], *of_files[1], *by_words]:
         if any(holds(folder, path) for folder in folders):
             return MARKS_REWRITE
     for path in written:
@@ -9224,16 +9241,20 @@ def spells_send(line: str, depth: int = 0) -> bool:
     return spells_call(line, is_send, depth)
 
 
-def fed_to(line: str, words: tuple[str, ...]) -> tuple[list[str], list[str]]:
-    """(the texts, the files) the line feeds the standard input of the call `words`: the heredocs of its program, its
-    here-string and the file `<` names."""
+def fed_to(line: str, words: tuple[str, ...], here: str) -> tuple[list[str], list[str]]:
+    """(the texts, the files) the line feeds the standard input of the call `words`, made in the folder `here`: the
+    heredocs of its program, its here-string, the file `<` names, and what a `cat`, `echo` or `printf` piped into it
+    writes (fed_files)."""
     bare, bodies = split_heredocs(line)
     texts = [body for program, body in bodies if program == os.path.basename(words[0])]
     files: list[str] = []
-    for step, redirects, here_string, _ in read_steps(bare, written=line):
-        if tuple(program_words(step)[0]) == words:
-            texts += [here_string] if here_string else []
-            files += [target for operator, target in redirects if operator == "<"]
+    steps = list(read_steps(bare, written=line))
+    for at, step in enumerate(steps):
+        if tuple(program_words(step[0])[0]) == words:
+            texts += [step[2]] if step[2] else []
+            files += fed_files(steps, at, here)
+            if at and steps[at - 1][3] in ("|", "|&"):
+                texts.append("\n".join(shell_assignments.printed_lines(steps[at - 1][0])))
     return texts, files
 
 
@@ -9253,12 +9274,33 @@ def container_send(words: tuple[str, ...], here: str, line: str) -> bool:
                 return True
         elif found.words and spells_send(shlex.join(found.words)):
             return True
-    if any(spells_send(text) for text in compose_files.command_lines(words, here, line)):
+    if any(spells_send(text) for text in compose_files.command_lines(words, here, line)) \
+            or any(spells_call(text, leaves_the_image) for text in compose_files.built(words, here, line)):
         return True
     if not container_commands.build_call(words):
         return False
-    lines = dockerfile_runs.command_lines(words, here, *fed_to(line, words))
+    lines = dockerfile_runs.command_lines(words, here, *fed_to(line, words, here))
     return any(spells_call(text, leaves_the_image) for text in lines)
+
+
+#: What reading a recipe gave in this call of the hook, by the recipe, its folder and what it was read with: (the depth
+#: it was read at, the refusal or None).
+RECIPES_READ: dict[tuple, tuple[int, Refused | None]] = {}
+
+
+def recipe_refusal(script: str, here: str, areas, depth: int, outermost: tuple[str, str],
+                   given: tuple[str, ...], swapped: tuple[str, ...]) -> Refused | None:
+    """bypass on a recipe, read once for each recipe, folder and values: one that calls its own makefile again
+    (`$(MAKE) x`) would else be read once for each such call at every depth. A reading stands for a call no shallower
+    than its own, which would read no further into what the recipe calls; a shallower call reads again. While a recipe is
+    being read it answers None: what it holds is being looked at."""
+    key = (script, here, outermost, given, swapped)
+    if (kept := RECIPES_READ.get(key)) is not None and kept[0] <= depth:
+        return kept[1]
+    RECIPES_READ[key] = (depth, None)
+    reason = bypass(script, here, areas, depth, outermost, given, swapped)
+    RECIPES_READ[key] = (depth, reason)
+    return reason
 
 
 def made_or_contained_send(command: str, cwd: str, areas, depth: int, outermost: tuple[str, str],
@@ -9275,7 +9317,7 @@ def made_or_contained_send(command: str, cwd: str, areas, depth: int, outermost:
             made = tuple(word.partition("=")[0] for word in words[1:]
                          if ASSIGNMENT.fullmatch(word) and send_program_variables.swaps(word.partition("=")[0]))
             for name, script in makefile_recipes.recipes_of(words, here, command):
-                if reason := bypass(script, here, areas, depth + 1, outermost, given, (*swapped, *made)):
+                if reason := recipe_refusal(script, here, areas, depth + 1, outermost, given, (*swapped, *made)):
                     return reason._replace(reason=f"{reason.reason}, in a recipe of {name}")
         elif container_send(words, here, spell_home(in_run_order(command))):
             return Refused(CONTAINER_SEND, operators=True)
@@ -10151,15 +10193,32 @@ def writes_by_words(words: list[str], writes: bool, fed: bool) -> bool:
     return not writes or (program in WRITES_NAMED and not fed)
 
 
+def cds_followed(commands: list[list[str]], ends: list[str], tokens: list[tuple]) -> bool:
+    """Whether each `cd` of a line surely moves the shell that runs what follows it: the `cd`s lead the line, each as
+    `cd <folder>` ended by `&&`, `;` or a line break (`ends`, one for each command), the list they begin is not sent
+    to the background, and no parenthesis stands on the line. Any other may run in another shell, or not at all."""
+    moves = [at for at, words in enumerate(commands) if words[0] == "cd"]
+    if not moves:
+        return True
+    if moves != list(range(len(moves))) or ("control", "(") in tokens or ("control", ")") in tokens \
+            or next((end for end in ends if end in (";", "&")), ";") == "&":
+        return False
+    for at in moves:
+        if len(commands[at]) != 2 or commands[at][1].startswith("-") or ends[at] not in ("&&", ";") \
+                or os.environ.get("CDPATH") and not commands[at][1].startswith(("/", ".")):
+            return False
+    return True
+
+
 def commands_told(command: str) -> list[list[str]] | None:
     """The words of each command of a line, or None where the line may write or hand on a file no word of it names:
-    the shell fills part of it in as it runs, or a command of it is not one writes_by_words knows. A line that
-    cannot be read counts."""
+    the shell fills part of it in as it runs, a command of it is not one writes_by_words knows, or a `cd` of it may
+    not move the shell that runs what follows (cds_followed). A line that cannot be read counts."""
     try:
         tokens = shell_tokens(command)
     except ValueError:
         return None
-    commands, words, writes, fed, redirect = [], [], False, False, ""
+    commands, ends, words, writes, fed, redirect = [], [], [], False, False, ""
     for token in (*tokens, ("break",)):
         kind = token[0]
         if kind == "inner":
@@ -10182,10 +10241,11 @@ def commands_told(command: str) -> list[list[str]] | None:
             if not words or not writes_by_words(words, writes, fed):
                 return None
             commands.append(words)
+            ends.append(token[1] if kind == "control" else ";")
             words, writes, fed = [], False, kind == "control" and token[1] in ("|", "|&")
         elif kind == "control":     # a line break after a `|` leaves what follows fed
             fed = token[1] in ("|", "|&")
-    return commands
+    return commands if cds_followed(commands, ends, tokens) else None
 
 
 def carried_by_name(command: str, cwd: str) -> list[Path] | None:
@@ -10237,8 +10297,15 @@ def earlier_looks_refusal(tool: str, args: dict, cwd: str, areas, marks: set[str
             return None
         return carried_by_name(command, cwd)
 
+    def clear(files: list[Path], sheets: list[dict], deadline: float) -> bool:
+        import carried_check   # loaded where it is used: only a send of files with a look of its own waiting asks
+        command = args.get("command", "")
+        return carried_check.passes(files, session, sheets, cwd=cwd, deadline=deadline,
+                                    told=lambda: (commands_told(command), named(command, cwd)[0]),
+                                    marks=lambda: marks | set(load_state(session)["areas"]))
+
     return after_settle.before(session, reading=tool in READS, takes_out=sends, places=places, carried=carried,
-                               marks=marks)
+                               marks=marks, clear=clear)
 
 
 def left_file_refusal(tool: str, args: dict, cwd: str, places: list[Path], marks: set[str],
