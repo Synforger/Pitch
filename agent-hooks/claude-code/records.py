@@ -30,6 +30,8 @@ RECORDS = ".claude*/projects/*/*.jsonl*"
 #: each thing typed.
 INPUT_HISTORY_NAME = "history.jsonl"
 INPUT_HISTORY = re.compile(r"\.claude[^/]*/" + re.escape(INPUT_HISTORY_NAME), re.IGNORECASE)
+#: The key Claude Code makes as it starts and keeps for that running session, by the number of its process.
+SESSION_KEY = re.compile(r"\.claude[^/]*/sessions/[0-9]+\.[0-9a-f]{64}\.key", re.IGNORECASE)
 #: The records of one config folder. Named step by step, so a `projects` that is a link is followed:
 #: several config folders may share one, and `rglob` steps into no link below the folder it starts at.
 OF_ONE = "projects/*/*.jsonl*"
@@ -132,6 +134,12 @@ def is_input_history(path: Path, homes: Iterable[Path]) -> bool:
     """Whether `path` is the history Claude Code keeps of what was typed to it: the entry guard lets no call write
     there either."""
     return any(home in path.parents and INPUT_HISTORY.fullmatch(path.relative_to(home).as_posix()) for home in homes)
+
+
+def is_session_key(path: Path, homes: Iterable[Path]) -> bool:
+    """Whether `path` is the key Claude Code keeps for a session that runs: every session has one of its own, and the
+    session it is of needs it as long as it runs."""
+    return any(home in path.parents and SESSION_KEY.fullmatch(path.relative_to(home).as_posix()) for home in homes)
 
 
 def may_be_input_history(place: Path, homes: Iterable[Path]) -> bool:

@@ -9825,15 +9825,20 @@ def started_by(command: str, cwd: str, starts: Callable[[list[str]], str | None]
 TEMPORARY_ROOTS = ("/tmp", "/private/var/folders")
 
 
+def temporary_roots() -> set[Path]:
+    """The temporary places of this machine, as the links lead to them: TEMPORARY_ROOTS and the folder `TMPDIR` names."""
+    return {real(root) for root in (*TEMPORARY_ROOTS, os.environ.get("TMPDIR") or "/tmp")}
+
+
 def in_temporary_place(path: Path) -> bool:
-    """Whether a path, as the links lead to it, lies in a temporary place of this machine (TEMPORARY_ROOTS and the
-    folder `TMPDIR` names) and not in the home folder or the folder the session works in: a test's throwaway home
-    is there, the operator's own is not. A session does not start from a temporary place (the client opens a tab in
-    the folder of its tier, with the real home), and an agent starts none by hand."""
+    """Whether a path, as the links lead to it, lies in a temporary place of this machine (temporary_roots) and not
+    in the home folder or the folder the session works in: a test's throwaway home is there, the operator's own is
+    not. A session does not start from a temporary place (the client opens a tab in the folder of its tier, with the
+    real home), and an agent starts none by hand."""
     target = real(path)
-    roots = {real(root) for root in (*TEMPORARY_ROOTS, os.environ.get("TMPDIR") or "/tmp")}
     held = [real(Path.home()), *([work] if (work := work_folder()) is not None else [])]
-    return any(holds(root, target) for root in roots) and not any(holds(folder, target) for folder in held)
+    return any(holds(root, target) for root in temporary_roots()) \
+        and not any(holds(folder, target) for folder in held)
 
 
 def holds_claude_settings(path: str, cwd: str, *, folder: bool = False) -> bool:
