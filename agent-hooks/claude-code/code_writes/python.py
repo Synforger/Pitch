@@ -357,11 +357,12 @@ FOLDER_MOVES = frozenset({"os.chdir", "contextlib.chdir"})
 #: first word of a list) and the variables they set (`env=`), which name no file it writes.
 RUNS_COMMAND = re.compile(r"subprocess\.\w+|os\.(?:system|popen|exec\w*|spawn\w*|posix_spawnp?)")
 #: A command that asks the guard's hook what it only answers: `[<python>, <the hook>, "may-read", <paths>...]` (the
-#: README's "A tool asks before it reads where the guard cannot see it walk"). The hook is a file the command runs
-#: and the paths are what it is asked about, so neither is a place the command writes. Whether a word is the hook as
+#: README's "A tool asks before it reads where the guard cannot see it walk") or `[<python>, <the hook>, "reach"]`.
+#: The hook is a file the command runs and the paths are what it is asked about, so neither is a place the command
+#: writes. Whether a word is the hook as
 #: the deployment placed it is the guard's to tell (area-guard.py hands it in as `is_the_guard_hook`): a word that is
 #: any other file counts as before, since a program the guard does not know may write any path it is given.
-ASKS_THE_HOOK = "may-read"
+ASKS_THE_HOOK = frozenset({"may-read", "reach"})
 #: A Python interpreter's file name: `python`, `python3`, `python3.12`.
 PYTHON_PROGRAM = re.compile(r"python(?:\d+(?:\.\d+)*)?")
 #: The shells whose code the program table says an option hands them, and that option, alone or in a bundle (`-lc`).
@@ -392,7 +393,7 @@ def _not_the_guard_hook(source: str) -> bool:
 is_the_guard_hook = _not_the_guard_hook
 
 
-#: The entry guard's file: a list that runs it is held to `may-read` (ASKS_THE_HOOK), not to being a file Python reads.
+#: The entry guard's file: a list that runs it is held to ASKS_THE_HOOK, not to being a file Python reads.
 ENTRY_HOOK = "area-guard.py"
 
 
@@ -458,7 +459,7 @@ def _reader(code: str) -> _Reader:
 
 
 def _writes_reader(code: str) -> _Reader:
-    """The reader of what `code` writes. A command that asks the guard's hook with `may-read` names no file it
+    """The reader of what `code` writes. A command that asks the guard's hook one of ASKS_THE_HOOK names no file it
     writes (see ASKS_THE_HOOK), so it is read as the command without the hook and the paths: its words are
     dropped from the tree, and the code is read again as the tree is written out, so that no part of what the
     result of the command is given to (`answer = subprocess.run(...)`) carries them back."""
@@ -1995,7 +1996,7 @@ class _Reader:
         return name not in self._functions and _pure(name)
 
     def asking_lists(self) -> list[ast.List | ast.Tuple]:
-        """The lists of words that call the guard's hook with `may-read` (ASKS_THE_HOOK): one handed to a call that
+        """The lists of words that ask the guard's hook (ASKS_THE_HOOK): one handed to a call that
         runs a command, or one such a call is handed by name when nothing else uses the name (a list the code also
         reads elsewhere, `open(command[1], "w")`, keeps its words)."""
         found: list[ast.List | ast.Tuple] = []
@@ -2017,14 +2018,14 @@ class _Reader:
         return reads == 1 and self._counts.get(name) == 1
 
     def _asks_the_hook(self, line: ast.AST | None) -> bool:
-        """Whether a command line (a list of words) runs the guard's hook with `may-read`: Python, then a word that
-        is the hook as the deployment placed it (ASKS_THE_HOOK), then the word `may-read`. The words after that
+        """Whether a command line (a list of words) asks the guard's hook: Python, then a word that
+        is the hook as the deployment placed it (ASKS_THE_HOOK), then a word of ASKS_THE_HOOK. The words after that
         are the paths asked about. A command line that does more than ask (`child add`, no command, a hook that
         was changed by hand) is not one."""
         if not isinstance(line, (ast.List, ast.Tuple)) or len(line.elts) < 3:
             return False
         program, hook, command = line.elts[:3]
-        if self._word(command) != ASKS_THE_HOOK or isinstance(hook, ast.Starred) or isinstance(program, ast.Starred):
+        if self._word(command) not in ASKS_THE_HOOK or isinstance(hook, ast.Starred) or isinstance(program, ast.Starred):
             return False
         if self._dotted(program) != "sys.executable" and not _is_an_interpreter(self._word(program)):
             return False
