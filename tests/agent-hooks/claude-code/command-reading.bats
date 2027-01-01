@@ -328,16 +328,17 @@ print(taken, plain)'
     [ "${output}" = "['base/named'] ['named']" ]
 }
 
-@test "command reading: the paths inline code names are read once for each folder it is read from" {
+@test "command reading: the paths inline code names are read once, and asked of the disk in each folder" {
+    mkdir -p "${H}/bare" "${H}/held/made"
     folders_read 'read, literals = [], guard.literals
 guard.literals = lambda code, **options: read.append(code) or literals(code, **options)
-code = "open(\"made/out.txt\", \"w\")"
-first = guard.code_paths(code, cwd)
+code = "open(\"made\")"
+bare, held = (os.path.join(os.path.expanduser("~"), name) for name in ("bare", "held"))
+first = guard.code_paths(code, bare)
 once = len(read)
-print(guard.code_paths(code, cwd) == first, len(read) == once)
-guard.code_paths(code, os.path.dirname(cwd))
-print(len(read) == 2 * once > 0)'
-    [ "${output}" = "True True
+print(first == (), guard.code_paths(code, held) == ("made",), guard.code_paths(code, bare) == first)
+print(len(read) == once > 0)'
+    [ "${output}" = "True True True
 True" ]
 }
 
