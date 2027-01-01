@@ -798,12 +798,12 @@ EOF"
 
 # A read of something the code did not open may answer with anything, a list to put the path into among it.
 @test "script files: a read of something the code did not open is no text, so a path put into it counts" {
-    local body rows='rows = take.source.read()'
-    for body in "${rows}; rows.append(path); take(rows)" "${rows}; rows['where'] = path; take(rows)" \
-                "${rows}; setattr(rows, 'where', path); take(rows)" \
-                "rows = take.source.readline(); rows.append(path); take(rows)" \
-                "rows = take.source.get_text(); rows[0] = path; take(rows)" \
-                "rows = take.source.read().strip(); rows.append(path); take(rows)"; do
+    local body rows='rows = path.source().read()'
+    for body in "${rows}; rows.where = path; take(rows)" "${rows}; other = rows; other.append(path); take(rows)" \
+                "${rows}; list.append(rows, path); take(rows)" \
+                "rows = path.source().readline(); rows.where = path; take(rows)" \
+                "rows = path.source().get_text(); rows.where = path; take(rows)" \
+                "rows = path.source().read().strip(); rows.where = path; take(rows)"; do
         reading_records "${body}"
         denied || { echo "not refused: ${body}"; return 1; }
     done
