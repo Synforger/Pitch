@@ -21,19 +21,26 @@ import os
 import sys
 
 log = os.environ["SCAN_LOG"]
+files, report = sys.argv[1:], None
+if files[:1] == ["--report-fd"]:
+    report, files = int(files[1]), files[2:]
 with open(log + ".secret", "a") as ran:
-    ran.write(" ".join(os.path.basename(name) for name in sys.argv[1:]) + "\n")
+    ran.write(" ".join(os.path.basename(name) for name in files) + "\n")
 if os.path.exists(log + ".broken"):
     sys.exit(2)
-hits = []
-for name in sys.argv[1:]:
+hits, answers = [], []
+for number, name in enumerate(files):
     with open(name, errors="replace") as opened:
-        hits += [f"{name}:{number}: api key" for number, line in enumerate(opened, 1) if "FAKE" + "KEY" in line]
+        at = [line_at for line_at, line in enumerate(opened.read().split("\n"), 1) if "FAKE" + "KEY" in line]
+    hits += [f"{name}:{line_at}: api key" for line_at in at]
+    answers.append(f"{number} {'h' if at else '-'} {','.join(map(str, at)) or '-'}\n")
     if os.path.exists(log + ".rewrite"):     # a command still writing the file while it is read
         with open(name, "a") as opened:
             opened.write("FAKE" + "KEY\n")
 if hits:
     print("\n".join(hits))
+if report is not None:
+    os.write(report, "".join([*answers, "end\n"]).encode())
 sys.exit(1 if hits else 0)
 PY
     python3 - "${TREE}/scanners/words/anon-scan.sh" <<'PY'
@@ -41,9 +48,10 @@ import sys
 
 path = sys.argv[1]
 said = open(path).read()
-ran = '(for name in ${ANON_SCAN_PATHS:-}; do printf "%s " "${name##*/}"; done; echo) >> "${SCAN_LOG}.names"\n'
-assert "set -uo pipefail\n" in said
-open(path, "w").write(said.replace("set -uo pipefail\n", "set -uo pipefail\n" + ran))
+ran = '(for name in ${files[@]+"${files[@]}"}; do printf "%q " "${name##*/}"; done; echo) >> "${SCAN_LOG}.names"\n'
+ahead = "# Run with no file as well"
+assert said.count(ahead) == 1
+open(path, "w").write(said.replace(ahead, ran + ahead))
 PY
     AFTER="${TREE}/agent-hooks/claude-code/handed.py"
     LOOKED="${AREA_GUARD_STATE}/looked"
@@ -93,8 +101,10 @@ if log := os.environ.get("WRITES_LOG"):
 
 
 class Judge:
-    unchecked, unread = set(), set()
-    _named_lines = staticmethod(hand_after._Judge._named_lines)
+    unchecked, unread, inside = {}, set(), set()
+
+    def _shared(self):     # one look of its own: no other sheet's answers
+        return None
 
 
 table, folder, check, files = sys.argv[2], sys.argv[3], sys.argv[4], [Path(name) for name in sys.argv[5:]]
@@ -106,7 +116,7 @@ else:
     hand_after._Judge._names(judge, {group: files}, found, deadline)
 for path in sorted(found):
     for kind, lines in found[path].items():
-        print(path.name, kind, ",".join(map(str, sorted(set(lines)))))
+        print(path.name.encode("unicode_escape").decode(), kind, ",".join(map(str, sorted(set(lines)))))
 for what in sorted(judge.unchecked):
     print("unchecked:", what)
 if log:
@@ -199,7 +209,7 @@ past() { python3 -c 'import os, sys, time; os.utime(sys.argv[1], (time.time() - 
     [ "$(cat "${SCAN_LOG}.names")" = "$(printf 'a.zip b.txt \na.zip ')" ] || { cat "${SCAN_LOG}.names"; return 1; }
 }
 
-@test "looked-files: a file whose hit may be taken for another file's is not kept as clean" {
+@test "looked-files: a file whose name begins with another's is told its own hit, kept as its own" {
     local odd
     odd="$(printf 'no\342\200\250te.txt')"
     printf 'the plan of %s\n' "${SENTINEL}" | tee "${W}/notes" "${W}/notes:2" "${W}/a.txt" > "${W}/${odd}"
@@ -207,10 +217,9 @@ past() { python3 -c 'import os, sys, time; os.utime(sys.argv[1], (time.time() - 
     look names "${W}/notes" "${W}/notes:2"
     look names "${W}/a.txt" "${W}/${odd}"
     [ "$(runs names)" -eq 2 ]
-    # asked for alone, each is scanned again
-    look names "${W}/notes:2"
-    look names "${W}/${odd}"
-    [ "$(runs names)" -eq 4 ] || { cat "${SCAN_LOG}.names"; return 1; }
+    said names "${W}/notes:2" "notes:2 names 1"
+    said names "${W}/${odd}" 'no\u2028te.txt names 1'
+    [ "$(runs names)" -eq 2 ] || { cat "${SCAN_LOG}.names"; return 1; }
 }
 
 @test "looked-files: a file that could not be read, under a name that breaks a line, is not kept as clean" {
@@ -475,4 +484,186 @@ PY
     [ "$(runs secret)" -eq 10 ]
     said secret "${W}/1.txt" ""
     [ "$(runs secret)" -eq 11 ]
+}
+
+# odd_names — the three characters a scan's lines can be cut at, in a name.
+odd_names() { printf '%s\0' ':' "$(printf '\342\200\250')" $'\n'; }
+# told <expected lines> — the output of the last look holds just these, in any order.
+told() {
+    [ "$(printf '%s\n' "${output}" | LC_ALL=C sort)" = "$(printf '%s\n' "$@" | LC_ALL=C sort)" ] && return 0
+    printf 'output=%s\n' "${output}"
+    return 1
+}
+
+@test "looked-files: a name holding a colon, a line separator or a newline gets the word result of its own file" {
+    local sep files=()
+    printf 'nothing here\n' | tee "${W}/h" "${W}/u" > "${W}/c"
+    files=("${W}/h" "${W}/u" "${W}/c")
+    while IFS= read -r -d '' sep; do
+        printf 'the plan of %s\n' "${SENTINEL}" > "${W}/h${sep}1.txt"
+        printf 'PK\003\004broken' > "${W}/u${sep}1.zip"
+        printf 'nothing here\n' > "${W}/c${sep}1.txt"
+        files+=("${W}/h${sep}1.txt" "${W}/u${sep}1.zip" "${W}/c${sep}1.txt")
+    done < <(odd_names)
+    settle
+    local expected=('h:1.txt names 1' 'h\u20281.txt names 1' 'h\n1.txt names 1'
+                    'u:1.zip names ' 'u\u20281.zip names ' 'u\n1.zip names ')
+    run look names "${files[@]}"
+    told "${expected[@]}"
+    # the three that could not be read are the only ones without a kept result
+    [ "$(entries)" -eq 9 ] || { records; return 1; }
+    run look names "${files[@]}"
+    told "${expected[@]}"
+    [ "$(runs names)" -eq 2 ]
+}
+
+@test "looked-files: a name holding a colon, a line separator or a newline gets the key result of its own file" {
+    local sep files=()
+    printf 'nothing here\n' > "${W}/h"
+    files=("${W}/h")
+    while IFS= read -r -d '' sep; do
+        printf 'FAKE%s\n' "KEY" > "${W}/h${sep}1.txt"
+        files+=("${W}/h${sep}1.txt")
+    done < <(odd_names)
+    settle
+    local expected=('h:1.txt secret 1' 'h\u20281.txt secret 1' 'h\n1.txt secret 1')
+    run look secret "${files[@]}"
+    told "${expected[@]}"
+    run look secret "${files[@]}"
+    told "${expected[@]}"
+}
+
+@test "looked-files: a run with a key in it keeps none of its files as clean" {
+    printf 'FAKE%s\n' "KEY" > "${W}/a.txt"
+    printf 'nothing\n' > "${W}/b.txt"
+    settle
+    said secret "${W}/a.txt" "a.txt secret 1"
+    look secret "${W}/a.txt" "${W}/b.txt"
+    rm "${SCAN_LOG}.secret"
+    local n
+    for n in 1 2 3; do
+        printf 'FAKE%s\n' "KEY" > "${W}/k${n}.txt"
+        printf 'clean %s\n' "${n}" > "${W}/c${n}.txt"
+    done
+    settle
+    look secret "${W}/k1.txt" "${W}/c1.txt"
+    said secret "${W}/c1.txt" ""
+    said secret "${W}/c1.txt" ""
+    said secret "${W}/k1.txt" "k1.txt secret 1"
+    [ "$(cat "${SCAN_LOG}.secret")" = "$(printf 'k1.txt c1.txt\nc1.txt')" ] || { cat "${SCAN_LOG}.secret"; return 1; }
+}
+
+@test "looked-files: a word scan that does not finish its report keeps nothing and says it did not look" {
+    python3 - "${TREE}/scanners/words/_internal/scan_files.pl" <<'PY'
+import sys
+
+said = open(sys.argv[1]).read()
+after = "    scan_path($path, $current);\n"
+assert said.count(after) == 1
+said = said.replace(after, after + "    kill 9, $$ if $ENV{SCAN_DIES} && ++$main::seen == $ENV{SCAN_DIES};\n")
+open(sys.argv[1], "w").write(said)
+PY
+    printf 'nothing\n' > "${W}/a.txt"
+    printf 'nothing else\n' > "${W}/b.txt"
+    settle
+    # dies after the second file: the first was read to its end, and still no result of it is kept
+    SCAN_DIES=2 run look names "${W}/a.txt" "${W}/b.txt"
+    [ "${output}" = "unchecked: the words of files changed here" ] || { echo "${output}"; return 1; }
+    [ -z "$(store)" ]
+    run look names "${W}/a.txt" "${W}/b.txt"
+    [ -z "${output}" ] || { echo "${output}"; return 1; }
+    [ "$(runs names)" -eq 2 ]
+}
+
+@test "looked-files: a file left out by its name, or gone, moves no result to another file" {
+    printf 'the plan of %s\n' "${SENTINEL}" | tee "${W}/b.lock" "${W}/c.txt" > /dev/null
+    printf 'nothing here\n' > "${W}/d.txt"
+    settle
+    local files=("${W}/a.txt" "${W}/b.lock" "${W}/c.txt" "${W}/d.txt")
+    said_of() { run look names "${files[@]}" && [ "${output}" = "c.txt names 1" ] || { echo "${output}"; return 1; }; }
+    said_of
+    said_of
+    [ "$(cat "${SCAN_LOG}.names")" = "c.txt d.txt " ] || { cat "${SCAN_LOG}.names"; return 1; }
+}
+
+@test "looked-files: a report without its last line answers for no file" {
+    run python3 - "${TREE}" <<'PY'
+import sys
+from pathlib import Path
+
+sys.path[:0] = [sys.argv[1] + "/agent-hooks/claude-code", sys.argv[1] + "/_common"]
+import area_after
+
+files = [Path("a"), Path("b")]
+print(area_after.read_report("0 - -\n1 h 3,0\nend\n", files) == {files[0]: ("", []), files[1]: ("h", [3, 0])})
+for cut in ("", "0 - -\n", "0 - -\n1 h 3\n", "0 - -\nen", "0 - -\nend"):
+    print(area_after.read_report(cut, files))
+PY
+    [ "${output}" = "$(printf 'True\n{}\n{}\n{}\n{}\n{}')" ] || { echo "${output}"; return 1; }
+}
+
+@test "looked-files: the key scan writes its report by the number of each file, and none where it could not look" {
+    cp "${GUARD_ROOT}/scanners/secrets/secret-scan.py" "${TREE}/scanners/secrets/real-scan.py"
+    printf 'nothing\n' > "${W}/a.txt"
+    printf -- '-----BEGIN %s KEY-----\n%s\n-----END %s KEY-----\n' "RSA PRIVATE" \
+        "$(printf 'MIIEowIBAAKCAQEA%.0s' 1 2 3 4 5 6)" "RSA PRIVATE" > "${W}/b:1.pem"
+    run bash -c 'python3 "$1" --report-fd 3 "$2" "$3" 3> "$4" > /dev/null' _ "${TREE}/scanners/secrets/real-scan.py" \
+        "${W}/a.txt" "${W}/b:1.pem" "${BATS_TEST_TMPDIR}/report"
+    [ "${status}" -eq 1 ]
+    [ "$(cat "${BATS_TEST_TMPDIR}/report")" = "$(printf '0 - -\n1 h 1\nend')" ] \
+        || { cat "${BATS_TEST_TMPDIR}/report"; return 1; }
+    run bash -c 'python3 "$1" --report-fd 3 "$2" "$3" 3> "$4" > /dev/null' _ "${TREE}/scanners/secrets/real-scan.py" \
+        "${W}/a.txt" "${W}/gone.txt" "${BATS_TEST_TMPDIR}/report"
+    [ "${status}" -eq 2 ]
+    [ ! -s "${BATS_TEST_TMPDIR}/report" ]
+}
+
+@test "looked-files: the lines of a file read by several processes at once are all named" {
+    python3 - "${W}/big.txt" "${SENTINEL}" <<'PY'
+import sys
+
+lines = ["nothing to see in this line of the file"] * 30_000
+for at in (1, 12_000, 29_999):
+    lines[at - 1] = f"the plan of {sys.argv[2]}"
+open(sys.argv[1], "w").write("\n".join(lines) + "\n")
+PY
+    settle
+    said names "${W}/big.txt" "big.txt names 1,12000,29999"
+    said names "${W}/big.txt" "big.txt names 1,12000,29999"
+    [ "$(runs names)" -eq 1 ]
+}
+
+@test "looked-files: the check after a call counts the places of each file of an odd name, and names the unread" {
+    local sep
+    while IFS= read -r -d '' sep; do
+        printf 'the plan of %s\nand of %s\n' "${SENTINEL}" "${SENTINEL}" > "${W}/h${sep}1.txt"
+        printf 'PK\003\004broken' > "${W}/u${sep}1.zip"
+    done < <(odd_names)
+    printf 'nothing here\n' > "${W}/h"
+    run python3 - "${TREE}" "${TABLE}" "${W}" <<'PY'
+import sys
+from pathlib import Path
+from types import SimpleNamespace
+
+sys.path[:0] = [sys.argv[1] + "/agent-hooks/claude-code", sys.argv[1] + "/_common"]
+import area_after
+
+files = sorted(Path(sys.argv[3]).iterdir())
+hits, unread = area_after._scan_batch(SimpleNamespace(words=sys.argv[2]), files, 30)
+for path, count in hits.items():
+    print(path.name.encode("unicode_escape").decode(), count)
+for path in unread:
+    print(path.name.encode("unicode_escape").decode(), "unread")
+PY
+    told 'h:1.txt 2' 'h\u20281.txt 2' 'h\n1.txt 2' 'u:1.zip unread' 'u\u20281.zip unread' 'u\n1.zip unread'
+}
+
+@test "looked-files: a zip a file of which cannot be read is not kept as clean" {
+    python3 -c 'import sys, zipfile
+with zipfile.ZipFile(sys.argv[1], "w") as made:
+    made.writestr("in.zip", b"PK\x03\x04broken")' "${W}/shut.zip"
+    settle
+    said names "${W}/shut.zip" "shut.zip names "
+    said names "${W}/shut.zip" "shut.zip names "
+    [ "$(runs names)" -eq 2 ]
 }

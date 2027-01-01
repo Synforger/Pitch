@@ -277,8 +277,10 @@ import hand_after
 
 
 class Judge:
-    unchecked, unread = set(), set()
-    _named_lines = staticmethod(hand_after._Judge._named_lines)
+    unchecked, unread, inside = {}, set(), set()
+
+    def _shared(self):     # one look of its own: no other sheet's answers
+        return None
 
 
 path, found, deadline = Path(sys.argv[2]), {}, time.monotonic() + 30

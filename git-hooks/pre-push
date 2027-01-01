@@ -8,7 +8,8 @@
 #      does not skip the baseline below). stdin ref lines are captured
 #      once and re-fed to both consumers.
 #   2. On every repo, `exempt` too, refuse a secret key in the lines the outgoing commits add
-#      (scanners/secrets/secret-scan.py).
+#      (scanners/secrets/secret-scan.py), and what they hold of a file left outside the folder it belongs to
+#      (agent-hooks/claude-code/left_outside.py --check-sent).
 #      On every repo except an explicit `exempt`, parse the captured ref
 #      ranges and run the guard's `scanners/words/anon-audit-deep.sh --range` on each
 #      outgoing commit range + scan the ref name. Default-on. Missing
@@ -79,10 +80,13 @@ if [ -z "${dest_tool}" ] || [ -z "${secret_tool}" ]; then
 fi
 
 # secret_scan <revspec> <dest known folder> <kin file> — a secret key in the lines the commits add stops
-# the push, in every repository (`exempt` and `corpus` too), and so does a scan that could not look.
+# the push, in every repository (`exempt` and `corpus` too), and so does a scan that could not look. So does what
+# the commits hold of a file left outside the folder it belongs to (left_outside.py).
 secret_scan() {
-    local sent status=0
+    local sent status=0 left
     read -ra sent <<< "$1"
+    left="$(dispatcher::guard_root)/agent-hooks/claude-code/left_outside.py"
+    [ ! -f "${left}" ] || python3 "${left}" --check-sent "${sent[@]}" >&2 || return 1
     GUARD_DEST_KNOWN="$2" GUARD_DEST_KIN="$3" python3 "${secret_tool}" --fingerprints --commits "${sent[@]}" >&2 || status=$?
     [ "${status}" -eq 0 ] && return 0
     printf '[pre-push] refused for secret keys in %s: what looks like one is listed above (the value is not shown), or it could not be looked through\n' "$1" >&2
