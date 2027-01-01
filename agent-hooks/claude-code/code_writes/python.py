@@ -489,16 +489,22 @@ class _Reader(_Values, _ReadCalls, _Targets, _Commands):
                                             for folder in self._folder_destination(call))])
         if known_writes_only:
             names: list[str] = []
-            for target in (t for node in self._calls
-                           for t in self._targets(node, known_writes_only=True, operands=operands)):
+            for target in self._every_target(known_writes_only=True, operands=operands):
                 self._as_written(target, set(), names)
                 self._known_strings(target, set(), names)
             return "\n".join(repr(name) for name in dict.fromkeys(names))
         return self.written_targets(operands=operands)
 
+    def _every_target(self, **how: bool) -> Iterator[ast.AST]:
+        """What the code writes: the targets of its calls (_targets, by `how`), and what its subscripts hand a
+        `__getitem__` of its own."""
+        for node in self._calls:
+            yield from self._targets(node, **how)
+        yield from self._indexed
+
     def written_targets(self, *, operands: bool = True) -> str:
         """The source of the targets of the calls that write, and of the values their names were given."""
-        targets = [t for node in self._calls for t in self._targets(node, operands=operands)]
+        targets = list(self._every_target(operands=operands))
         seen: set[int] = set()
         parts: list[str] = []
         for target in targets:
@@ -515,6 +521,8 @@ class _Reader(_Values, _ReadCalls, _Targets, _Commands):
                 self._sources(target, seen, parts, joined=True, folders=folders)
                 for value, name in self._given_to_parameters(call, target):
                     self._sources(value, seen, parts, name, joined=True, folders=folders)
+        for index in self._indexed:
+            self._sources(index, seen, parts, joined=True, folders=folders)
         return "\n".join(parts)
 
     def taken_away_paths(self) -> Iterator[str]:
@@ -589,13 +597,13 @@ class _Reader(_Values, _ReadCalls, _Targets, _Commands):
                                    or handed.attr in _receiver_writes() or handed.attr == "open"
                                    or self._transfers_path(handed)):
             return True
-        return any(not self._held(target, frozenset()) for node in self._calls for target in self._targets(node))
+        return any(not self._held(target, frozenset()) for target in self._every_target())
 
     def writes_where_read(self) -> bool:
         """Whether a call writes a target made of a value the program takes in as it runs (the
         environment, standard input, what a file holds): the code holds the target as a name, and
         `_held` takes `os.environ` for one of its own values."""
-        return any(self._reads_in(target, frozenset()) for node in self._calls for target in self._targets(node))
+        return any(self._reads_in(target, frozenset()) for target in self._every_target())
 
     def writes_beyond_the_code(self) -> bool:
         """Whether the code may write through what this reading did not read: it brings in a module
