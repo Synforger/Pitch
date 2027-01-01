@@ -131,6 +131,7 @@ import remote_writes  # noqa: E402
 import replaced_files  # noqa: E402
 import text_reads  # noqa: E402
 import rsync_excluded  # noqa: E402
+import send_program_variables  # noqa: E402
 import sent_programs  # noqa: E402
 import tailscale_words  # noqa: E402
 import told_inputs  # noqa: E402
@@ -379,10 +380,11 @@ def connections_here(tool: str, words: list[str], command: str, urls: list[str],
 _command_lines: contextvars.ContextVar[tuple[str, ...]] = contextvars.ContextVar("outgoing_lines", default=())
 
 
-def machines_on_the_way(tool: str, words: list[str], command: str, send_scan: Path) -> list[str]:
+def machines_on_the_way(tool: str, words: list[str], command: str, send_scan: Path,
+                        settings: list[str] | None = None) -> list[str]:
     """The names of the other machines a call is told to go through or to connect to (connected.machines): each
     takes what is sent as the machine the URL names does."""
-    addresses, names = connected.machines(tool, words, (*_command_lines.get(), command))
+    addresses, names = connected.machines(tool, words, (*_command_lines.get(), command), settings)
     found = [name for address in addresses for name in places_of(address, send_scan) if name.startswith("host:")]
     judged = destinations_read_once(send_scan)
     try:
@@ -1834,6 +1836,26 @@ def jumped_by(options: list[tuple[str, str | None]], values: dict[str, str]) -> 
     return [Send(f"host:{host}", "", []) for host in hosts if not expands(host)]
 
 
+def relayed_sends(words: list[str], line_words: list[list[str]], command: str, send_scan: Path) -> list[Send]:
+    """A send of nothing to each blocked machine a `git push` or a sending gh call is told to go through
+    (connected). One no line blocks decides nothing here: what the call carries is judged by the guard's git hooks
+    and its gh."""
+    tool, settings = os.path.basename(words[0]), []
+    if tool == "git":
+        if send_program_variables.subcommand(words)[0] != "push":
+            return []
+        settings = connected.git_proxies(words, line_words)
+    elif not send_program_variables.gh_sends(words[1:]):
+        return []
+    names = machines_on_the_way(tool, words[1:], command, send_scan, settings)
+    judged = destinations_read_once(send_scan)
+    try:
+        names = [name for name in names if judged.where(name) == judged.BLOCK]
+    except judged.Broken:
+        pass                # the check then refuses for the file that cannot be read
+    return [Send(name, "", []) for name in names]
+
+
 def remote_path(arg: str) -> str | None:
     """The path a remote argument names on its host: absolute (`host:/srv/x`, `scp://host/srv/x`), or
     under the remote home as `~/…` (`host:~/x`, and `host:x`, which scp and rsync read from the home),
@@ -3099,6 +3121,8 @@ def other_sends(command: str, cwd: str | CommandFolder, send_scan: Path, *, type
             out += sftp_sends(args, stdin, folder, send_scan, values, command)
         elif tool == "osascript":
             out += osascript_sends(args, stdin, command, folder, send_scan)
+        elif tool in ("git", "gh"):
+            out += relayed_sends(words, [each.words for each in commands], command, send_scan)
         elif tool == "twine" or tool in HF_PROGRAMS:
             out += publish_sends(tool, args, folder, send_scan)
     for host, port in dict.fromkeys(DEV_SOCKET.findall(command)):

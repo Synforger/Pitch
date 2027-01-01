@@ -8394,7 +8394,7 @@ def _send_places(command: str, cwd: str, depth: int, given: tuple[tuple[str, str
                                 forcing.append((target, url, *deleted))
         elif name == "gh":
             args = [a for a in args if a != ADDED_WORD]
-            sends = gh_sends(args)
+            sends = send_program_variables.gh_sends(args)
             if sends:
                 new.add_outside("a gh call that sends")
             if sends and (lost or standing.unread_name or in_found or unaimed):
@@ -10742,16 +10742,6 @@ def is_send(words: list[str]) -> bool:
     return program == "gh" or (program == "git" and git_subcommand(words) in ("commit", "push"))
 
 
-def gh_sends(args: list[str]) -> bool:
-    """Whether the words after `gh` send: `api` with a body or a method, else a subcommand that is none of the reading
-    ones (programs/gh.toml)."""
-    rest = [a for a in args if not a.startswith("-")]
-    if rest[:1] == ["api"]:   # GET by default; it sends only with a body or a method
-        return any(re.match(r"-[XfF]|--(method|field|raw-field|input)(=|$)", a) for a in args)
-    reading = registry.words_of("gh", "sends", "except_subcommands")
-    return len(rest) >= 2 and rest[0] != "search" and rest[1] not in reading
-
-
 def leaves_the_image(words: list[str]) -> bool:
     """Whether a command of a RUN line writes outside the image it builds: a `git push`, or a gh call that sends
     (gh_sends), one of `api` that names GET as its method not among them. A commit stays in the image."""
@@ -10763,7 +10753,7 @@ def leaves_the_image(words: list[str]) -> bool:
     methods += [a.removeprefix("--method=").removeprefix("-X") for a in args
                 if a.startswith("--method=") or (a.startswith("-X") and a != "-X")]
     got = [a for a in args if not a.startswith("-")][:1] == ["api"] and {m.upper() for m in methods} == {"GET"}
-    return not got and gh_sends(args)
+    return not got and send_program_variables.gh_sends(args)
 
 
 def spells_send(line: str, depth: int = 0) -> bool:

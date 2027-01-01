@@ -21,6 +21,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "_common"))
 from calls.shell_assignments import Step, steps  # noqa: E402
 from later import later_pattern  # noqa: E402
+from programs import registry  # noqa: E402
 
 #: The variables whose value is another git, another program git connects with, or another way to reach the remote.
 NAMES = frozenset({
@@ -94,9 +95,19 @@ def subcommand(words: list[str]) -> tuple[str, list[str]]:
     return (words[at], words[at + 1:]) if at < len(words) else ("", [])
 
 
-def swapping_settings(words: list[str]) -> Iterator[tuple[str, str]]:
+def gh_sends(args: list[str]) -> bool:
+    """Whether the words after `gh` send: `api` with a body or a method, else a subcommand that is none of the reading
+    ones (programs/gh.toml)."""
+    rest = [a for a in args if not a.startswith("-")]
+    if rest[:1] == ["api"]:   # GET by default; it sends only with a body or a method
+        return any(re.match(r"-[XfF]|--(method|field|raw-field|input)(=|$)", a) for a in args)
+    reading = registry.words_of("gh", "sends", "except_subcommands")
+    return len(rest) >= 2 and rest[0] != "search" and rest[1] not in reading
+
+
+def swapping_settings(words: list[str], pattern=SWAPPING_SETTING) -> Iterator[tuple[str, str]]:
     """(the key, the value) of the settings the words of one git call give it (`-c key=value`, `-ckey=value`,
-    `--config-env key=VAR`) that swap what it connects with (SWAPPING_SETTING)."""
+    `--config-env key=VAR`) whose key `pattern` matches: by default those that swap what it connects with."""
     at = 1
     while at < len(words) and words[at].startswith("-"):
         word = words[at]
@@ -109,6 +120,6 @@ def swapping_settings(words: list[str]) -> Iterator[tuple[str, str]]:
         elif word.startswith("-c") and not word.startswith("--"):
             setting = word[2:]
         key, _, value = (setting or "").partition("=")
-        if setting is not None and SWAPPING_SETTING.fullmatch(key):
+        if setting is not None and pattern.fullmatch(key):
             yield key, ("$" + value if word.startswith("--config-env") else value)
         at += 2 if word in ("-C", "--git-dir", "--work-tree", "--namespace") else 1

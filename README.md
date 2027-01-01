@@ -4042,6 +4042,11 @@ left, some of it has no end to read to, and under `/dev/fd` a look would read wh
 The output Claude Code keeps of another conversation's background command
 (`<temporary root>/claude-<user id>/<project>/<conversation>/tasks/<name>.output`) is not told, where the file was made
 during a call of that conversation and no call of this one, and the guard did not hand it over as a destination.
+Nor is what the tests of another conversation make in the folder of their bats run while it goes on (`bats_runs.py`):
+a file that only a temporary folder led the look to, that the guard did not hand over, in a `bats-run-` folder some process names as
+its `BATS_RUN_TMPDIR` with another conversation's `CLAUDE_CODE_SESSION_ID` and none with this one's or its tab's
+(`PWA_SID`). The processes are asked only where a check found something; where none can be read (a run that has ended,
+a program of macOS itself), the file is told as before.
 A file of another user that this user may not write, in a folder it may not write either (a log of the system), is
 not looked at: no call of the session, which has no `sudo`, put it there. In a folder this user may write, such a file
 is looked at as any other, since a call can have put it there (a container through a mount, a `mv`).
