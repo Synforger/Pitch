@@ -17,6 +17,7 @@ the only one, but for what judges what is sent: it reads the script as it stands
 
 from __future__ import annotations
 
+import functools
 import os
 import re
 import shlex
@@ -26,11 +27,13 @@ from typing import NamedTuple
 
 import code_options
 import code_writes
+import destination_words
 import opened_loops
+from calls.languages import language_of
 from calls.shell_assignments import HeldValues
 from calls.source import Source
 from programs import registry
-from shell_commands import _tokens
+from shell_commands import Word, _tokens, program_of
 
 #: A positional parameter of a shell script: `$1` `${1}` `${1:-x}` `${1=x}` `$@` `${@}` `$*` `${@:2}`.
 POSITIONAL = re.compile(
@@ -123,6 +126,47 @@ def with_own_place(code: str, file: Path, words: Sequence[str], *, named: bool) 
     return written, sure
 
 
+@functools.lru_cache(maxsize=32)        # a script run by many commands is asked of each time
+def with_run_names(text: str, code: str) -> str:
+    """`text` (the script `code`, its own place written out) with the name of each file it runs written out where the
+    script settles the variables in it (`F=t; python3 "$F/x.py"`), as a typed line's are (destination_words.with_here).
+    A run file is the program where it is a path, else the first operand of a shell, an interpreter or `source`."""
+    if "$" not in text and "`" not in text:
+        return text
+    places: list[tuple[int, int]] = []
+    try:
+        tokens = _tokens(text, places=places)
+    except ValueError:
+        return text
+    written: list[tuple[int, int, str]] = []
+    values: dict[tuple[str, bool], str] = {}    # a name many commands run is settled once
+    words: list[Word] = []
+    spots: dict[int, tuple[int, int]] = {}      # id of a word -> where the text holds it
+    redirected = False
+    for token, spot in [*zip(tokens, places), (("break",), None)]:
+        if token[0] == "word" and not redirected:
+            words.append(token[1])
+            spots[id(token[1])] = spot
+        redirected = token[0] == "redirect"
+        if token[0] not in ("control", "break") or not words:
+            continue
+        program = program_of(words)[0]
+        if program:
+            name = os.path.basename(program[0])
+            runs = language_of(name) is not None or name in ("source", ".")
+            file = next((word for word in program[1:] if not word.startswith("-")), None) if runs else program[0]
+            if file is not None and id(file) in spots and ("$" in file or "`" in file):
+                if (key := (str(file), file.expands)) not in values:
+                    values[key] = destination_words.with_here(file, code)
+                value = values[key]
+                if value != file and "$" not in value and "`" not in value:
+                    written.append((*spots[id(file)], shlex.quote(value)))
+        words, spots = [], {}
+    for start, end, value in reversed(written):
+        text = text[:start] + value + text[end:]
+    return text
+
+
 def handed_calls(held: HeldValues, at: int, before: Sequence[str], call: Sequence[str]) -> list[list[str]]:
     """The calls the command `at` of a line makes of `call`, a program and its words, with what the line spells
     written out: a word that uses a variable as each value it may hold (the script's own path too), and the words
@@ -131,7 +175,9 @@ def handed_calls(held: HeldValues, at: int, before: Sequence[str], call: Sequenc
     code = {each.at + 1 for each in code_options.code_words(os.path.basename(call[0]), list(call[1:]))}
     out: list[list[str]] = []
     for made in held.xargs_calls(at, before, call) or [list(call)]:
-        out += held.variants(made, keep=code)
+        runs = held.runs_of(made[0]) if made else []
+        out += [[*run, *rest] for run in runs for rest in held.variants(made[1:])] \
+            or held.variants(made, keep=code)
     return out[:opened_loops.MOST_COMMANDS]
 
 

@@ -31,6 +31,7 @@ from collections import namedtuple
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "_common"))
+import after_queue  # noqa: E402
 import guard_places  # noqa: E402
 
 STATE = guard_places.marks_folder() / "area-writes"
@@ -39,7 +40,7 @@ STALE_S = 24 * 3600.0
 # What stands for the call of a hook event that carries no id.
 UNNAMED_CALL = "unnamed"
 # How many files a session's cut-off looks leave for its next call in an area, at most: the newest are kept.
-UNLOOKED_KEPT = 20_000
+UNLOOKED_KEPT = int(os.environ.get("GUARD_UNLOOKED_KEPT", "20000"))   # the variable lowers it for the tests
 # The side files, `<session>.<ending>` in the marks folder, that go once they were not written for SIDE_KEPT_S: a
 # conversation that comes back is judged no looser without them. A missing `.ide` has its record read from the
 # start again, and a missing `.work` is written again by its next call; until then no other session's look takes
@@ -133,7 +134,9 @@ def keep_unlooked(session: str, area: str, files: list[tuple[Path, int]]) -> Non
             return
         record.parent.mkdir(parents=True, exist_ok=True)
         remove_stale(record.parent)
-        record.write_text(json.dumps([session, area, [[str(path), ns] for path, ns in files[-UNLOOKED_KEPT:]]]))
+        # whole or not at all: a commit asks this record while a look writes it
+        after_queue.write_private(record, json.dumps([session, area, [[str(path), ns]
+                                                                      for path, ns in files[-UNLOOKED_KEPT:]]]))
     except OSError:
         pass
 
@@ -150,6 +153,11 @@ def unlooked(session: str, area: str) -> dict[Path, int | None]:
     """The files the session's earlier looks in the area did not reach, with the change time each was
     found with (None when kept without one); empty when there are none. They stay kept, for a look that may end
     before it says what it keeps (`keep_unlooked`)."""
+    return unlooked_known(session, area) or {}
+
+
+def unlooked_known(session: str, area: str) -> dict[Path, int | None] | None:
+    """`unlooked`, or None where a record is there and does not read: what it holds is then not known."""
     record = _unlooked_file(session, area)
     try:
         kept_session, kept_area, files = json.loads(record.read_text())
@@ -158,8 +166,37 @@ def unlooked(session: str, area: str) -> dict[Path, int | None]:
         if all(isinstance(item, str) for item in files):        # kept by a version that kept names alone
             return {Path(item): None for item in files}
         return {Path(path): int(ns) for path, ns in files}
-    except (OSError, ValueError, TypeError):
+    except FileNotFoundError:
         return {}
+    except (OSError, ValueError, TypeError):
+        return None
+
+
+def note_dropped(session: str, area: str, count: int) -> None:
+    """Keep that `count` files put off were one too many to keep (`keep_unlooked`), until the session is told."""
+    record = _dropped_file(session, area)
+    try:
+        record.parent.mkdir(parents=True, exist_ok=True)
+        remove_stale(record.parent)
+        after_queue.write_private(record, str(dropped(session, area) + count))
+    except OSError:
+        pass
+
+
+def dropped(session: str, area: str) -> int:
+    """How many files put off were not kept and have not been told."""
+    try:
+        return int(_dropped_file(session, area).read_text())
+    except (OSError, ValueError):
+        return 0
+
+
+def forget_dropped(session: str, area: str) -> None:
+    _dropped_file(session, area).unlink(missing_ok=True)
+
+
+def _dropped_file(session: str, area: str) -> Path:
+    return STATE / "unlooked-dropped" / _unlooked_file(session, area).name
 
 
 def _unlooked_file(session: str, area: str) -> Path:

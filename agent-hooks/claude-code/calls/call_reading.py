@@ -141,6 +141,8 @@ def _placed(source: Source, *, named: bool) -> tuple[Source, bool] | None:
     if language_of(source.program) != "shell" or source.file is None:
         return None
     text, sure = arguments.with_own_place(source.text, source.file, source.arguments, named=named)
+    if (run_named := arguments.with_run_names(text, source.text)) != text:
+        text, sure = run_named, False       # read beside the script, never in its place
     if text == source.text \
             or agent_tooling.is_committed_script(source.file, source.text, guard_places.agents_folder()) \
             or (not source.written_by_command and is_deployed(source.file)):
