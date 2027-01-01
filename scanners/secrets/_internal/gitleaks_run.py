@@ -15,6 +15,7 @@ from __future__ import annotations
 import bisect
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -42,6 +43,7 @@ TIMEOUT_S = 170      # inside the 180 s the send checks are given; each gitleaks
 # 100,000: 1.9 s -> 0.6 s); below SHARE_LINES the one run is kept.
 SHARE_LINES = 5_000
 SHARES = 4
+FILLED = re.compile(rb"^.", re.MULTILINE)     # a line that holds something
 TEST_SHARE_LINES = "GUARD_TEST_SHARE_LINES"      # read for the tests alone, and only lowers SHARE_LINES
 REDACTED = "REDACTED"      # what gitleaks puts where the value stood, in the text a rule matched
 DECODED = "decoded:"       # the tag of a hit in what gitleaks decoded: its text is not the lines of the block
@@ -62,9 +64,11 @@ class Hit(NamedTuple):
     value_last: int
 
 
-def hits(blocks: list[bytes], files: list[str]) -> list[Hit]:
+def hits(blocks: list[bytes], files: list[str], *, filled_lines: bool = False) -> list[Hit]:
     """Where gitleaks finds a key in the blocks; `files` names the file each block is of. Many lines are shared out
-    among several gitleaks, cut only where that name changes, the order of the blocks kept."""
+    among several gitleaks, cut only where that name changes, the order of the blocks kept. With `filled_lines` only
+    the lines that hold something count as many: for blocks left mostly empty (printable_runs.py), which cost one
+    gitleaks less than the start of another."""
     program = shutil.which("gitleaks")
     if not program or not os.path.isabs(program):
         raise CannotScan(MISSING)
@@ -72,7 +76,7 @@ def hits(blocks: list[bytes], files: list[str]) -> list[Hit]:
     asked = [at for at in range(len(blocks)) if kept is None or not kept.found_nothing(keys[at])]
     if not asked:
         return []
-    found = _shared(program, [blocks[at] for at in asked], [files[at] for at in asked])
+    found = _shared(program, [blocks[at] for at in asked], [files[at] for at in asked], filled_lines)
     found = [hit._replace(block=asked[hit.block]) for hit in found]
     if kept is not None and not found:      # a hit placed on the wrong block would keep the right one as clean
         kept.keep({keys[at]: None for at in asked[:KEPT_AT_ONCE]})
@@ -97,9 +101,9 @@ def _kept_of(program: str, blocks: list[bytes]) -> tuple[object, list[str]]:
         return None, []
 
 
-def _shared(program: str, blocks: list[bytes], files: list[str]) -> list[Hit]:
+def _shared(program: str, blocks: list[bytes], files: list[str], filled_lines: bool) -> list[Hit]:
     """The keys in the blocks, read by as many gitleaks as their size asks for."""
-    shares = _shares(blocks, files)
+    shares = _shares(blocks, files, filled_lines)
     if len(shares) == 1:
         return _read(program, blocks, 0)
     from concurrent.futures import ThreadPoolExecutor   # most calls hold a few lines: not loaded for them
@@ -108,12 +112,13 @@ def _shared(program: str, blocks: list[bytes], files: list[str]) -> list[Hit]:
         return [hit for part in found for hit in part]
 
 
-def _shares(blocks: list[bytes], files: list[str]) -> list[range]:
+def _shares(blocks: list[bytes], files: list[str], filled_lines: bool) -> list[range]:
     """The blocks as runs of one after another, of about one size, each read by one gitleaks."""
     named = os.environ.get(TEST_SHARE_LINES, "")
     least = min(int(named), SHARE_LINES) if named.isdigit() and int(named) else SHARE_LINES
     count = min(SHARES, os.cpu_count() or 1)
-    if sum(block.count(b"\n") + 1 for block in blocks) < least:
+    lines = (len(FILLED.findall(block)) if filled_lines else block.count(b"\n") + 1 for block in blocks)
+    if sum(lines) < least:
         count = 1
     total = sum(map(len, blocks))
     cuts, before = [0], 0

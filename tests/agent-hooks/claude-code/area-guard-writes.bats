@@ -784,6 +784,32 @@ module_code() {
     done
 }
 
+# A destination spelled by dots alone holds no name, and is the folder itself; a bare name not there yet is one too.
+@test "area-guard: a copy or a move into a folder spelled by dots alone, or by a bare name, writes that folder" {
+    local line made="${GUARD_CONFIG_DIR}/made"
+    mkdir -p "${made}"
+    for line in 'shutil.copytree(W, ".", dirs_exist_ok=True)' 'shutil.copytree(src=W, dst="./")' \
+        'shutil.copytree(W, "..", dirs_exist_ok=True)' 'shutil.copy(W, ".")' 'shutil.copy2(W, "..")' \
+        'D = "."; shutil.copy(W, D)' 'shutil.copy(W, os.curdir)' 'shutil.copy(W, os.path.pardir)' \
+        'shutil.copy(W, os.getcwd())' 'shutil.move(W, ".")' 'os.rename(W, "..")' 'os.replace(W, ".")' \
+        'Path(W).rename(".")' 'Path(W).replace("..")' \
+        'shutil.copytree(W, "sub")' 'shutil.copy(W, "sub")' 'os.rename(W, "sub")' 'Path(W).rename("sub")'; do
+        bash_in "${made}" "python3 -c 'import os, shutil; from pathlib import Path; W = \"${PERSONAL}/w\"; ${line}'"
+        denied "settings" || { echo "passed: ${line} :: ${output}"; return 1; }
+    done
+}
+
+@test "area-guard: a folder spelled by dots that a copy only reads from, or a string's replace, writes nothing there" {
+    local line made="${GUARD_CONFIG_DIR}/made"
+    mkdir -p "${made}"
+    for line in 'shutil.copytree(".", W)' 'print("a".replace(".", ".."))' \
+        'x = "a-b".replace("-", "."); print(x)' 'os.makedirs(W, exist_ok=True)' \
+        'shutil.copytree("sub", W)' 'print("a".replace("a", "sub"))'; do
+        bash_in "${made}" "python3 -c 'import os, shutil; W = \"${PERSONAL}/w\"; ${line}'"
+        passed || { echo "held: ${line} :: ${output}"; return 1; }
+    done
+}
+
 @test "area-guard: a copy into the package's folder split from a text or handed on by *args is held when python runs the package next" {
     local body c
     for body in 'subprocess.run("cp -R build/. scripts".split())' \
@@ -1537,6 +1563,42 @@ each_judged() {
         "python3 /dev/stdin < fix.py"
 }
 
+@test "area-guard writes: the address a script handed arguments binds, connects or serves at is no file, a unix socket's path is" {
+    printf '%s\n' 'import socket, sys' 'port = int(sys.argv[1])' 's = socket.socket()' 's.bind(("127.0.0.1", port))' \
+        'address = ("localhost", port)' 'c = socket.socket()' 'c.connect(address)' \
+        'socket.create_server(("0.0.0.0", port))' > "${CASE}/serve.py"
+    printf '%s\n' 'import socket, sys' 's = socket.socket(socket.AF_UNIX)' "s.bind(\"${PERSONAL}/x.sock\")" > "${CASE}/unix.py"
+    printf '%s\n' 'import socket, sys' 'path = "x.sock"' 's = socket.socket(socket.AF_UNIX)' 's.connect(path)' > "${CASE}/rel.py"
+    printf '%s\n' 'import socket, sys' 'for path in ("a.sock", "b.sock"):' \
+        '    socket.socket(socket.AF_UNIX).bind(path)' > "${CASE}/loop.py"
+    printf '%s\n' 'import socket, sys' 'path, count = "x.sock", 1' \
+        'socket.socket(socket.AF_UNIX).bind(path)' > "${CASE}/unpacked.py"
+    printf '%s\n' 'import sys' 'out = __import__(sys.argv[1])' 'out.connect(("x.txt", "w"))' > "${CASE}/pair.py"
+    read_case
+    bash_in "${PERSONAL}" "python3 ${CASE}/serve.py 8000"
+    passed
+    # a path beside the address or inside it stays written, and so does the word of the command line that is one
+    local body number=0
+    local -a handed=()
+    for body in 'out.connect(("127.0.0.1", 1), path)' 'out.connect(("127.0.0.1", 1), where=path)' \
+        'out.connect((path, 1))' 'out.connect((str(path), None))' 'pair = (path, 1)\nout.connect(pair)' \
+        'out.connect(("127.0.0.1", path))' 'out.connect(("127.0.0.1", 1, path))' 'out.connect((sys.argv[1], 1))' \
+        'socket.create_server((path, 1))' \
+        'os.environ["H"] = str(path)\nout.connect((os.environ["H"], 1))' \
+        'os.environ["H"] = str(path)\nout.connect((os.environ.get("H", "a"), 1))'; do
+        number=$((number + 1))
+        printf 'import os, socket, sys\nout = __import__("part")\npath = "%s/f"\n%b\n' "${PERSONAL}" "${body}" \
+            > "${CASE}/beside${number}.py"
+        handed+=("python3 ${CASE}/beside${number}.py ${PERSONAL}/f")
+    done
+    local command
+    for command in "python3 ${CASE}/unix.py 1" "python3 ${CASE}/rel.py 1" "python3 ${CASE}/loop.py 1" \
+        "python3 ${CASE}/unpacked.py 1" "python3 ${CASE}/pair.py 1" "${handed[@]}"; do
+        bash_in "${PERSONAL}" "${command}"
+        denied || { echo "not denied: ${command}: ${output}"; return 1; }
+    done
+}
+
 @test "area guard: the files that feed an interpreter reading its code from standard input are read" {
     read_case
     local out="${PERSONAL}/fed.md"
@@ -1560,7 +1622,8 @@ each_judged() {
     printf 'echo 1\n' > "${CASE}/ok.sh"
     each_judged denied \
         "eval \"\$(cat fix.sh)\"" "bash -c \"\$(cat fix.sh)\"" "sh -c \"\$(< fix.sh)\"" "eval \"\`cat fix.sh\`\"" \
-        "bash -lc \"\$(cat -- ok.sh fix.sh)\"" "S='echo x > ${out}'; eval \"\$S\""
+        "bash -lc \"\$(cat -- ok.sh fix.sh)\"" "S='echo x > ${out}'; eval \"\$S\"" \
+        "echo 'echo x > ${out}' > made.sh; bash < <(head made.sh)" "bash < <(sed s/a/a/ fix.sh)"
     each_judged passed "eval \"\$(cat ok.sh)\"" "echo \"\$(cat fix.sh)\"" "eval \"\$(ssh-agent -s)\"" \
         "bash -n <(sed s/a/a/ fix.sh)" "bash -n < <(cat fix.sh)"
 }

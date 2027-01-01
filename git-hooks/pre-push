@@ -190,10 +190,10 @@ load_kin() {
 # escape hatch.
 refused_protected() {
     [ "${enforce_identity}" = "1" ] \
-        && dispatcher::merges_through_prs "${push_url}" \
         && dispatcher::protected_branch "$1" \
         && [ "$2" != "${zero}" ] \
-        && [ "${GUARD_ALLOW_PROTECTED_PUSH:-0}" != "1" ]
+        && [ "${GUARD_ALLOW_PROTECTED_PUSH:-0}" != "1" ] \
+        && dispatcher::merges_through_prs "${push_url}"
 }
 
 # outgoing_ids — the addresses of the outgoing commits (${revs[@]}) no remote holds, less the

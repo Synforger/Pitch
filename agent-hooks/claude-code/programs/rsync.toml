@@ -8,6 +8,9 @@ remote = true
 [[writes]]
 fetch = true
 
+[[writes]]
+copies_content = true
+
 [[walks]]
 operand = "all_but_last"
 recursive_when = "copy"

@@ -18,6 +18,7 @@ A sheet is removed once it is looked at. The entry guard imports this file on ev
 
 from __future__ import annotations
 
+import contextlib
 import fcntl
 import json
 import os
@@ -25,10 +26,12 @@ import re
 import sys
 import time
 import zlib
+from collections.abc import Iterator
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "_common"))
 import guard_places  # noqa: E402
+import private_files  # noqa: E402
 
 FOLDER = guard_places.marks_folder() / "behind"
 JOBS = FOLDER / "jobs"
@@ -71,16 +74,6 @@ def key(variables: dict[str, str]) -> int:
     return zlib.crc32(json.dumps(shared).encode("utf-8", "surrogateescape"))
 
 
-def write_private(path: Path, text: str) -> None:
-    """Put a file in place whole, readable by its owner alone. Raises OSError."""
-    path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
-    scratch = path.with_name(f".{path.name}.{os.getpid()}")
-    opened = os.open(scratch, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
-    with os.fdopen(opened, "w", encoding="utf-8", errors="surrogateescape") as out:
-        out.write(text)
-    os.replace(scratch, path)
-
-
 def _written(sheet: dict) -> str:
     """The text of a sheet: its first line, and the files that were there before the call, if any, on a second."""
     hand = sheet.get("hand")
@@ -116,7 +109,7 @@ def read_head(path: Path) -> dict | None:
 def put(sheet: dict) -> str:
     """Keep a sheet to be looked at; its name, which sorts by the time it was put. Raises OSError."""
     name = f"{time.time_ns():020d}-{os.getpid()}"
-    write_private(JOBS / name, _written(sheet))
+    private_files.write(JOBS / name, _written(sheet))
     return name
 
 
@@ -125,8 +118,8 @@ def front_mark(session: str, event: dict, variables: dict[str, str]) -> tuple[st
     call waits for it: (its name, its lock, which the process that does the check holds). Raises OSError."""
     name = f"{time.time_ns():020d}-{os.getpid()}"
     scratch = TAKEN / f".{name}"
-    write_private(scratch, json.dumps({"front": True, "session": session, "event": event, "env": variables,
-                                       "key": key(variables), "marks": [], "hand": None, "handed": None}))
+    private_files.write(scratch, json.dumps({"front": True, "session": session, "event": event, "env": variables,
+                                             "key": key(variables), "marks": [], "hand": None, "handed": None}))
     if (opened := lock(scratch)) is None:
         raise OSError(f"cannot lock {scratch}")
     os.replace(scratch, TAKEN / name)
@@ -161,6 +154,63 @@ def is_waiting(name: str) -> bool:
     return any((folder / name).exists() for folder in (JOBS, TAKEN, JOBS))
 
 
+def turn(name: str, sheet: dict) -> int:
+    """Where a waiting sheet stands in line: by when it was put, or last put back to go on."""
+    return sheet.get("again") or int(name.partition("-")[0])
+
+
+def goes_on(session: str, *, but: str | None = None) -> bool:
+    """Whether a sheet of the session, other than `but`, waits to go on with what its earlier looks left."""
+    return any(name != but and sheet.get("session") == session and (sheet.get("hand") or {}).get("goes_on")
+               for name, sheet in waiting_sheets())
+
+
+@contextlib.contextmanager
+def deciding(session: str, *, anyway: bool = False) -> Iterator[None]:
+    """Held while it is decided which sheet goes on with what the session's looks put off (a cut sheet that leaves
+    it to another says so, `leave_more`, and that one asks, `take_more`, before it is removed), and while a record
+    of what they left is read and written again. Raises OSError where it cannot be had; with `anyway`, goes on
+    without it."""
+    held = None
+    try:
+        try:
+            LOCKS.mkdir(mode=0o700, parents=True, exist_ok=True)
+            held = (LOCKS / f"{_named(session)}.deciding").open("w")
+            fcntl.flock(held, fcntl.LOCK_EX)
+        except OSError:
+            if not anyway:
+                raise
+        yield
+    finally:
+        if held is not None:
+            held.close()
+
+
+def leave_more(session: str) -> None:
+    """Say that the sheet of the session that goes on was left more. The caller is `deciding`. Raises OSError."""
+    (LOCKS / f"{_named(session)}.more").touch()
+
+
+def take_more(session: str) -> bool:
+    """Whether `leave_more` was said since this was last asked. The caller is `deciding`."""
+    try:
+        (LOCKS / f"{_named(session)}.more").unlink()
+    except OSError:
+        return False
+    return True
+
+
+def _named(session: str) -> str:
+    """The session as a file name."""
+    return re.sub(r"[^\w-]", "_", session)
+
+
+def others_wait(session: str) -> bool:
+    """Whether a sheet of another session waits for a worker."""
+    return any((sheet := read_head(JOBS / name)) is not None and sheet.get("session") != session
+               for name in names(JOBS))
+
+
 def lock(path: Path, *, create: bool = False) -> int | None:
     """A lock on the file at `path`, as an open descriptor, or None when another holds it or it is not there.
     The file met after the lock is had is the one still at `path`."""
@@ -184,7 +234,7 @@ def session_lock(session: str) -> int | None:
         LOCKS.mkdir(mode=0o700, parents=True, exist_ok=True)
     except OSError:
         return None
-    return lock(LOCKS / re.sub(r"[^\w-]", "_", session), create=True)
+    return lock(LOCKS / _named(session), create=True)
 
 
 def claim(name: str) -> int | None:
@@ -217,7 +267,7 @@ def give_back(name: str) -> dict | None:
         (TAKEN / name).unlink(missing_ok=True)
         return sheet
     try:
-        write_private(JOBS / name, _written(sheet))
+        private_files.write(JOBS / name, _written(sheet))
         (TAKEN / name).unlink(missing_ok=True)
     except OSError:
         pass
@@ -227,7 +277,7 @@ def give_back(name: str) -> dict | None:
 def put_again(name: str, sheet: dict) -> None:
     """A taken sheet whose look did not get through in its time waits once more, under the same name. The caller
     holds its lock. Raises OSError."""
-    write_private(JOBS / name, _written(sheet))
+    private_files.write(JOBS / name, _written(sheet))
     (TAKEN / name).unlink(missing_ok=True)
 
 
