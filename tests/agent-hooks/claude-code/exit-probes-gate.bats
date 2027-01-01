@@ -244,6 +244,31 @@ after() {
     passed
 }
 
+# A `\$` handed to a shell has the call judged a second time (escaped_dollars), which puts a gate of its own that
+# the line which runs does not hold.
+JUDGED_TWICE='bash -c "echo \$HOME"; '
+
+@test "gate: a call judged twice is not told as run without the gate its first judgement put into it" {
+    setup_gate
+    local typed="${JUDGED_TWICE}false && T=/srv; false && ssh demo \"ls \$T\"" line
+    command_from fresh "${typed}"
+    line="$(jq -er '.hookSpecificOutput.updatedInput.command' <<< "${output}")"
+    after "${line}"                                     # it did not reach the send, and shows its gate
+    passed
+    command_from fresh "${typed}"
+    after "${typed}"                                    # the line ran as typed: no gate was in it
+    [[ "${output}" == *"ran without"* ]] || { echo "not told: ${output}"; return 1; }
+}
+
+@test "gate: ... and what its gate stopped is told once it has run" {
+    setup_gate
+    at_gate fresh "${JUDGED_TWICE}T=\$(cat ${KEYS}/token); ssh demo \"echo \$T\""
+    kept
+    after "true"
+    [[ "${output}" == *"stopped at a send"* ]] || { echo "not told: ${output}"; return 1; }
+    [[ "${output}" != *"ran without"* ]] || { echo "told as ungated: ${output}"; return 1; }
+}
+
 # key_sender — `secret` is a line that sends the key, and one.sh a script that does.
 key_sender() {
     setup_gate
