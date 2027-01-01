@@ -270,29 +270,42 @@ moved_files() {
     done
 }
 
+# set_anew <line>... — each sets S and leaves the folder of a `cd "$S"` behind it untold.
+set_anew() {
+    local line
+    for line in "$@"; do
+        not_told "only known when the command runs" "${line}; cd \"\$S\" && scp c.txt build1:/d/"
+    done
+}
+
 # The shell has more ways to set the variable anew than a reader counts, so the folder the line spells is one more to
 # read in and never the only one: a relative name after such a `cd` is refused though the file there is clean.
-@test "outgoing cd: a cd to a variable the line sets tells no folder for a relative name" {
+@test "outgoing cd: a cd to a variable the line sets tells no folder for a relative name (1 of 2)" {
     moved_files
     destinations 'host:build1 company' 'local:9999/pty/* block'
     printf 'curl -s -d x http://127.0.0.1:9999/pty/a/send\n' > "${H}/repos/tool/sub/type.sh"
     printf 'S=other\n' > "${H}/repos/tool/moves.sh"
     bash_call 'S=none; cd "$S" || true; bash sub/type.sh'          # the folder before a cd that fails is still read
     denied "local:9999/pty/"
-    local set_anew
-    local -a lines=('S=sub' 'S=$(echo sub)' 'S=sub; . ./moves.sh' 'D=.; S=sub; $D ./moves.sh' 'S=sub; eval ". ./moves.sh"' \
-        'S=sub; declare -n R=S; R=other' "S=sub; printf -v 'S' '%s' other" 'S=sub; R=S; printf -v "$R" other' \
-        'S=sub; R=S; declare "$R=other"' 'S=sub; f() { declare -g "$1=other"; }; f S' 'S=sub; S[0]=other' 'false && S=sub')
-    for set_anew in "${lines[@]}"; do
-        not_told "only known when the command runs" "${set_anew}; cd \"\$S\" && scp c.txt build1:/d/"
-    done
+    set_anew 'S=sub' 'S=$(echo sub)' 'S=sub; . ./moves.sh' 'D=.; S=sub; $D ./moves.sh' 'S=sub; eval ". ./moves.sh"'
 }
 
-@test "outgoing cd: a name after a cd to a folder only known when the command runs is refused to a declared destination" {
+@test "outgoing cd: a cd to a variable the line sets tells no folder for a relative name (2 of 2)" {
+    moved_files
+    destinations 'host:build1 company' 'local:9999/pty/* block'
+    set_anew 'S=sub; declare -n R=S; R=other' "S=sub; printf -v 'S' '%s' other" 'S=sub; R=S; printf -v "$R" other' \
+        'S=sub; R=S; declare "$R=other"' 'S=sub; f() { declare -g "$1=other"; }; f S' 'S=sub; S[0]=other' 'false && S=sub'
+}
+
+@test "outgoing cd: a name after a cd to a folder only known when the command runs is refused to a declared destination (1 of 2)" {
     moved_files
     not_told "only known when the command runs" 'cd "$X" && scp c.txt build1:/d/' 'cd $(pwd) && rsync c.txt build1:/d/' \
         'cd - && scp c.txt build1:/d/' 'popd && scp c.txt build1:/d/' 'cd sub && cd "$X" && scp c.txt build1:/d/' \
         'cd "$X" && ssh build1 cat < c.txt'
+}
+
+@test "outgoing cd: a name after a cd to a folder only known when the command runs is refused to a declared destination (2 of 2)" {
+    moved_files
     bash_call 'cd "$X" && curl -T c.txt https://api.example.com/x'
     denied "only known when the command runs"
     bash_call 'cd "$X" && scp /etc/hosts build1:/d/'     # an absolute name does not depend on the folder
@@ -301,11 +314,15 @@ moved_files() {
     passed
 }
 
-@test "outgoing cd: a local file that is not there before the command runs is refused, not read as nothing" {
+@test "outgoing cd: a local file that is not there before the command runs is refused, not read as nothing (1 of 2)" {
     moved_files
-    local c
     not_told "a file that is not there before the command runs" "scp missing.tar build1:/d/" "cd sub && scp missing.tar build1:/d/" \
         "cd sub && scp c.txt build1:/d/ && scp ../c.txt build1:/d/" "cd sub && rsync -a missing/ build1:/d/"
+}
+
+@test "outgoing cd: a local file that is not there before the command runs is refused, not read as nothing (2 of 2)" {
+    moved_files
+    local c
     for c in "mail -s hi -a missing.tar who@files.example.com" "aws s3 cp missing.tar s3://bucket/x" "http POST https://api.example.com/x @missing.tar"; do
         bash_call "${c}"
         denied || { echo "passed: ${c}"; return 1; }
@@ -339,7 +356,7 @@ moved_files() {
 }
 
 # c.txt lies in sub alone and is clean: a line that is refused is refused because the folder is not told.
-@test "outgoing cd: a folder said by \$PWD or \$(pwd) is where a name is read, and not where the line may set them itself" {
+@test "outgoing cd: a folder said by \$PWD or \$(pwd) is where a name is read, and not where the line may set them itself (1 of 2)" {
     kept_apart
     local c
     for c in 'cd $PWD/sub && scp c.txt build1:/d/' 'cd $(pwd)/sub && scp c.txt build1:/d/' \
@@ -347,6 +364,10 @@ moved_files() {
         bash_call "${c}"
         passed || { echo "denied: ${c}: ${output}"; return 1; }
     done
+}
+
+@test "outgoing cd: a folder said by \$PWD or \$(pwd) is where a name is read, and not where the line may set them itself (2 of 2)" {
+    kept_apart
     not_told "only known when the command runs" 'read PWD <<< /srv; cd $PWD/sub && scp c.txt build1:/d/' \
         'printf -v PWD %s /srv; cd $PWD/sub && scp c.txt build1:/d/' 'PWD+=/other; cd $PWD/sub && scp c.txt build1:/d/' \
         'pwd() { echo /srv; }; cd $(pwd)/sub && scp c.txt build1:/d/' \
