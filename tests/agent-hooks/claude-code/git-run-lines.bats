@@ -34,6 +34,8 @@ git -c core.pager='LINE' log
 git -c credential.helper='!LINE' fetch
 git fetch --upload-pack='LINE' origin
 git grep -O'LINE' x
+git -c remote.origin.receivepack='LINE' push origin main
+git -c interactive.diffFilter='LINE' add -p
 DOORS
 }
 
