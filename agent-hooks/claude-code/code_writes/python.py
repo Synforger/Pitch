@@ -60,7 +60,7 @@ import sys
 import types
 import typing
 import warnings
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Iterable, Iterator
 
 import path_values
 import text_reads
@@ -602,6 +602,19 @@ def taken_away_code(code: str) -> str:
 
 
 @functools.lru_cache(maxsize=None)
+@text_reads.kept("taken_away_paths", encode=list, decode=tuple)
+def taken_away_paths(code: str) -> tuple[str, ...]:
+    """The paths `code` moves away or removes that it composes whole, no string of it naming them (`Path.home()`,
+    `os.environ["HOME"]`, the words of a listed `rm` or `mv`), and the folders what is removed stays in (a caller that
+    asks about a folder above another takes those too). Nothing for code that does not parse."""
+    try:
+        reader = _writes_reader(code)
+        return tuple(dict.fromkeys(reader.taken_away_paths()))
+    except (SyntaxError, ValueError, RecursionError):
+        return ()
+
+
+@functools.lru_cache(maxsize=None)
 @text_reads.kept("taken_away_in_folders", decode=lambda kept: (kept[0], tuple(kept[1])))
 def _taken_away_in_folders(code: str) -> tuple[str, tuple[str, ...]]:
     """taken_away_code read in the folders what is removed stays in, and those folders."""
@@ -843,6 +856,36 @@ class _Reader:
                 for value, name in self._given_to_parameters(call, target):
                     self._sources(value, seen, parts, name, joined=True, folders=folders)
         return "\n".join(parts)
+
+    def taken_away_paths(self) -> Iterator[str]:
+        """Each path what a call moves away or removes stands for, where all of it composes."""
+        for call in self._calls:
+            targets = [*self._listed_removal(call)]
+            for target in self._taken_away(call):
+                targets += [target, *(value for value, _ in self._given_to_parameters(call, target))]
+            for target in targets:
+                yield from self._whole_paths(target)
+
+    def _whole_paths(self, node: ast.expr) -> Iterable[str]:
+        """The paths `node` stands for, the folder above one included (`Path.home().parent`, `os.path.dirname(x)`);
+        none where they cannot all be composed."""
+        if isinstance(node, ast.Attribute) and node.attr == "parent":
+            return [posixpath.dirname(path) for path in self._whole_paths(node.value)]
+        if isinstance(node, ast.Call) and node.args and self._dotted(node.func) == "os.path.dirname":
+            return [posixpath.dirname(path) for path in self._whole_paths(node.args[0])]
+        return self._folders().of(node) or ()
+
+    def _listed_removal(self, call: ast.Call) -> list[ast.expr]:
+        """What a command `call` runs as a list takes away (`["rm", "-rf", folder]`; `["mv", source, dest]`)."""
+        name = self._dotted(call.func)
+        if not (name and RUNS_COMMAND.fullmatch(name) and call.args and isinstance(call.args[0], (ast.List, ast.Tuple))):
+            return []
+        words = call.args[0].elts
+        if not (words and isinstance(words[0], ast.Constant) and words[0].value in ("rm", "mv")):
+            return []
+        operands = [word for word in words[1:]
+                    if not (isinstance(word, ast.Constant) and str(word.value).startswith("-"))]
+        return operands if words[0].value == "rm" else operands[:-1]
 
     def _given_to_parameters(self, call: ast.Call, target: ast.AST) -> Iterator[tuple[ast.expr, str]]:
         """(a value, the parameter's name) for each parameter `target` names that gets a value no call is bound to:

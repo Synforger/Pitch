@@ -3943,6 +3943,12 @@ def _names_read(command: str, cwd: str, depth: int, *, deployed_code: bool, dist
                 made_paths = [os.path.expanduser(path) for path in code_git.python_taken(code)]
                 removed.extend((path, base) for path in made_paths)
                 folder_orders.extend((path, base, RECORDS) for path in made_paths)
+                # The home folder, or a config folder, may be named by no string (`rmtree(Path.home())`). It goes
+                # with the transcripts and the settings in it, as `rm -rf ~` does.
+                for path in code_writes.python.taken_away_paths(code):
+                    if holds_transcripts(real(from_folder(path, base)), ABOVE_HOME):
+                        removed.append((path, base))
+                        folder_orders.append((path, base, ABOVE_HOME))
             if reached is not None and is_python and (made := code_writes.python.linked_code(code)):
                 link_names.extend((path, base) for path in code_paths(
                     made, base, relative=not from_file, known_writes=made if from_file else "", printed_paths=printed_paths))
