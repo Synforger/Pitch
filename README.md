@@ -3846,6 +3846,10 @@ then makes the ones left itself, 10 s in all; where there is something to act on
 is a send, or a read of a file, where another session's look not yet made stands there and read an area the caller has
 not: that look may list the file. A read waits only for a file changed since that look's call began, and a read of a
 folder waits 1 s and passes. Where 10 s are not enough the call is refused, to be run again.
+Each such refusal leaves one line in `<marks folder>/behind/refused/<day>.log` (`refused_waits.py`): when and whose call
+was refused, and for each look it waited for the call and the session it is after, the seconds since its sheet was put,
+how many listed files that session's looks have left and the first folder. A day's file goes 7 days after its last line.
+The refusal itself names none of these.
 
 A call that takes something out only by a commit or by `tabs` commands (`send`, `report`, `new`, the writing words of
 `deck`) waits for less, where its words tell every file it may carry: only the looks that may list one of those files,

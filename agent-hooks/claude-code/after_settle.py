@@ -10,7 +10,8 @@ call must not:
 - one that reads a file a look may be about to list as left outside (left_outside.py)
 
 Such a call waits for them, WAIT_S at most, and then makes the looks left itself, BEFORE_S in all at most. Where that
-is not enough it is refused, to be run again; the sheets stay, and a worker goes on with them.
+is not enough it is refused, to be run again; the sheets stay, and a worker goes on with them. What a refused call
+waited for is kept (refused_waits.py).
 
 A look matters to a send when it is of this session, and to a send or a read when it is of another session, stands
 where the call reads or sends from, and was made with an area the caller has not read: only such a look can list a file
@@ -76,8 +77,8 @@ def before(session: str, *, reading: bool, takes_out: Callable[[], bool], places
     if not reading and (front := _in_front(session)):
         waited = True
         _take_up_lost(session)
-        if wait(front, end):
-            return UNFINISHED, waited
+        if left := wait(front, end):
+            return _refused(session, {name: sheet for name, sheet in after_queue.waiting_sheets() if name in left})
     sheets = after_queue.waiting_sheets()
     # a finding left for another conversation costs this call no reading of what it sends
     if not sheets:
@@ -110,10 +111,10 @@ def before(session: str, *, reading: bool, takes_out: Callable[[], bool], places
             break
         waited = True
         if not _finish(wanted, first, end):
-            return UNFINISHED, waited
+            return _refused(session, wanted)
         sheets = after_queue.waiting_sheets()
     else:
-        return UNFINISHED, waited
+        return _refused(session, wanted)
     if not sends:
         return None, waited
     import after_found
@@ -121,6 +122,15 @@ def before(session: str, *, reading: bool, takes_out: Callable[[], bool], places
         if not refused:
             return None, waited
         return "\n\n".join([STOPPED, *refused, *notes]), waited
+
+
+def _refused(session: str, wanted: dict[str, dict]) -> tuple[str, bool]:
+    """What `before` answers a call that is not to run yet, once what it waited for is kept: the sheets of `wanted`
+    still waiting."""
+    import refused_waits   # loaded where it is used: a call is seldom refused
+    waiting = {name: sheet for name, sheet in wanted.items() if after_queue.is_waiting(name)}
+    refused_waits.keep(session, waiting or wanted)
+    return UNFINISHED, True
 
 
 def before_commit(paths: list[Path], root: Path) -> str | None:
