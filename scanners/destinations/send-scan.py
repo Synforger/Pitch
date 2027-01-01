@@ -188,6 +188,8 @@ DEFAULTS = [Line(pattern, OUTSIDE) for pattern in (
 FILE = "file:"
 HOST = "host:"
 LOCAL = "local:"
+# The host of a `host:` or `browser:` name that ends in the dot of the DNS root.
+ROOT_DOT = re.compile(r"(?i)^((?:host|browser):(?:\[[^\]]*\]|[^:/]*?))\.+(?=$|[:/])")
 ON_THIS_MACHINE = (LOCAL, "tmux:", FILE)
 
 
@@ -337,6 +339,12 @@ def rules() -> list[Line]:
     return out
 
 
+def undotted(name: str) -> str:
+    """The name without the dot of the DNS root at the end of its host: `host:example.com.` is the machine
+    `host:example.com` is."""
+    return ROOT_DOT.sub(r"\1", name)
+
+
 def remote_place(name: str) -> tuple[str, str | None]:
     """For `host:<host>:<path>` (a send to a path on another machine): (`host:<host>`, the area of
     the innermost root on that machine holding the path, or None). Anything else: (name, None)."""
@@ -365,6 +373,7 @@ def placed(name: str) -> tuple[str, bool, tuple[str, ...], bool]:
     A path on another machine sits in the area of the root holding it; its order, and where a path
     in no root sits, come from the machine's own line (`host:<host>`). What that leaves open is
     blocked when the address the name is a spelling of is (blocked_by_number)."""
+    name = undotted(name)
     machine, area = remote_place(name)
     lines = rules() + DEFAULTS
     line = first_line(machine, lines)
@@ -416,7 +425,7 @@ def blocked_by_number(name: str, lines: list[Line]) -> bool:
 def host_named(name: str) -> bool:
     """Whether a `host:` line names this host (`host:<host>`). A fetch is named by the host it
     reads only then: a line for every destination (`*`) or for the tool itself does not move it."""
-    lines = rules()
+    name, lines = undotted(name), rules()
     return any(p.lower().startswith(HOST) and fnmatch.fnmatchcase(name.lower(), p.lower()) for p, *_ in lines) \
         or blocked_by_number(name, lines)
 
@@ -439,7 +448,7 @@ def stays_here(name: str) -> bool:
 def named_above(name: str) -> tuple[str, str] | None:
     """For a host under one a line names (`host:<labels>.<host>`, `browser:` alike) that no line places
     itself: (the named host's name, the labels above it). The labels are words sent to that host."""
-    kind, _, host = name.partition(":")
+    kind, _, host = undotted(name).partition(":")
     parts = host.split(".")
     if kind not in ("host", "browser") or ":" in host or all(part.isdigit() for part in parts):
         return None
@@ -486,7 +495,7 @@ def needs_order(name: str) -> bool:
 
 
 def judge(name: str, payload: Path, reading: bool = False, handles: Path | None = None,
-          web_lookup: bool = False, read_inside: tuple[str, ...] = ()) -> tuple[int, str]:
+          web_lookup: bool = False, read_inside: tuple[str, ...] = (), attached: Path | None = None) -> tuple[int, str]:
     """(exit status, the line why) for a payload bound for `name`. A reading call to a destination
     blocked for sending is judged as outside every area: reading through it still works, except at
     an endpoint of this machine (`local:`), which a block closes to reads as well. `handles`
@@ -551,7 +560,11 @@ def judge(name: str, payload: Path, reading: bool = False, handles: Path | None 
             print(f"    {words_hint()}", file=sys.stderr)
             return 1, flagged_why(name, place) + unnamed
     if seen_first:
-        return 0, ""      # the operator's eyes hold the documents here; the word list is checked above
+        # The operator's eyes hold the documents for the words of the call, and the word list is checked above. What
+        # a file of it holds is on no screen, so that is compared; a `file:` place takes files the operator hands on.
+        if attached is None or name.lower().startswith(FILE):
+            return 0, ""
+        payload = attached
     status, why = documents(name, place, dest_area, payload, env,
                             f"Replace the text, or declare where it sits in {DESTINATIONS}", taken, scan=beside)
     return status, why + unnamed if why else why
@@ -1226,6 +1239,8 @@ def main() -> int:
     parser.add_argument("--where", metavar="NAME", help="print where NAME sits")
     parser.add_argument("--handles", type=Path, help="a file holding the ids the call names the service's "
                         "objects by: read against the word list, not against the private documents")
+    parser.add_argument("--attached", type=Path, help="a file holding the text of the files the call uploads: compared "
+                        "with the private documents also where the operator reads the call first")
     parser.add_argument("--reading", action="store_true", help="the payload is a reading call's own strings")
     parser.add_argument("--read-inside", metavar="AREAS", default="", help="the areas the sending session has read "
                         "inside (joined by commas): a destination no line names is then judged for them")
@@ -1262,7 +1277,7 @@ def main() -> int:
     if not (args.dest and args.text):
         parser.error("give --dest and --text, or --where")
     status, why = judge(args.dest, args.text, args.reading, args.handles, args.web_lookup,
-                        tuple(n for n in args.read_inside.split(",") if n))
+                        tuple(n for n in args.read_inside.split(",") if n), args.attached)
     if why:
         print(f"send-scan: {why}", file=sys.stderr)
     return status

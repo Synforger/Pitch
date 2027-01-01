@@ -47,6 +47,7 @@ files _taken_from names beside it.
 
 from __future__ import annotations
 
+import ast
 import collections
 import functools
 import os
@@ -66,6 +67,8 @@ from shell_lines import HEREDOC
 
 #: How many starts deep (a shell, Python code) the code a line starts is read for what it writes.
 SHELL_DEPTH = 3
+#: In `Writes.by_code`: code of the line writes where it does not say, which may be any file.
+ANY_FILE = "/$any"
 #: The head of the keys that stand for a name the line does not settle (spelled).
 SPELLED = "/$spelled"
 #: The most sets of words a script is read with, for the values the loops of a line hand it.
@@ -104,6 +107,7 @@ class Writes(NamedTuple):
     delimiters: frozenset[str]         # the words that close the command's heredocs
     unread: list[tuple[str, str]]      # (how it is written, real path)
     unplaced: list[Word]               # the names it writes, copies or reads by that are filled in as it runs
+    by_code: list[str]                 # the real paths the Python code it starts writes (with `shells`)
 
 
 class _Step(NamedTuple):
@@ -142,7 +146,7 @@ def of(command: str, cwd: str, home: str | None = None, shells: int = 0) -> Writ
 @functools.lru_cache(maxsize=None)
 def _read(command: str, cwd: str, home: str | None, shells: int, *_told: object) -> Writes:
     """`of`. `_told` is what the answer reads beside its own arguments: what CDPATH is told."""
-    out = Writes({}, {}, [], frozenset(m.group(3) for m in HEREDOC.finditer(command)), [], [])
+    out = Writes({}, {}, [], frozenset(m.group(3) for m in HEREDOC.finditer(command)), [], [], [])
     try:
         tokens = _tokens(command)
     except ValueError:
@@ -192,6 +196,7 @@ def _read(command: str, cwd: str, home: str | None, shells: int, *_told: object)
                         for path, each in more.items():
                             there = held.setdefault(path, [])
                             there.extend(dict.fromkeys(one for one in each if one not in there))
+                    out.by_code.extend(one for one in inner.by_code if one not in out.by_code)
         elif closed is not None:            # `( … ) > file`, `{ …; } | sh`: the group's output goes on as one
             texts, holds = closed
             holds = holds + _there([step.infile], place, values, out)         # `{ cat; } < file`
@@ -317,6 +322,7 @@ def _shell_code(words: list[Word], fed: list[str] | None, place: _Place, values:
             if language == "python":
                 after = command[handed[0].at + 2:]          # `sys.argv[1]` on
                 codes += code_writes.python.put_lines(handed[0].text, [str(word) for word in after])
+                _code_writes(handed[0].text, [str(word) for word in after], place, values, out, of_the_line=True)
                 continue
             after = command[handed[0].at + 2:]          # the word `$0` takes, then `$1` on
             codes += _with_words(handed[0].text, None, after[1:], place, values, loops) if after[1:] else [handed[0].text]
@@ -328,6 +334,8 @@ def _shell_code(words: list[Word], fed: list[str] | None, place: _Place, values:
             continue
         kind, script, handed = found
         if script == program_runs.STDIN:
+            for code in (fed or []) if kind == "python" else ():
+                _code_writes(code, [*map(str, handed)], place, values, out, of_the_line=True)
             codes += (fed or []) if kind == "shell" \
                 else [line for code in fed or [] for line in code_writes.python.put_lines(code, [*map(str, handed)])]
             continue
@@ -342,7 +350,43 @@ def _shell_code(words: list[Word], fed: list[str] | None, place: _Place, values:
                 continue
             words_handed = tuple(str(word) if (filled := _filled(word, values)) is None else filled for word in handed)
             codes += code_writes.python.put_lines(each, list(words_handed))
+            _code_writes(each, list(words_handed), place, values, out, of_the_line=False)
     return codes
+
+
+def _code_writes(code: str, words: list[str], place: _Place, values: dict[str, str], out: Writes, *,
+                 of_the_line: bool) -> None:
+    """Add to `out.by_code` the files Python `code` handed `words` writes. Of code the line holds, a write whose
+    place it does not tell counts as one to any file."""
+    import code_writes   # here, not above, as in _shell_code
+    filled = code_writes.python.with_arguments(code, words) if words else code
+    for named in code_writes.python.written_code(filled, known_writes_only=True, operands=False).splitlines():
+        try:
+            name = ast.literal_eval(named)
+        except (SyntaxError, ValueError):
+            continue
+        if isinstance(name, str) and (path := _real(name, place.here, values)) is not None:
+            out.by_code.append(path)
+    if of_the_line and (code_writes.python.writes_where_unknown(filled) or
+                        any(map(_composed, code_writes.python.written_code(filled, operands=False).splitlines()))):
+        out.by_code.append(ANY_FILE)
+
+
+def _composed(part: str) -> bool:
+    """Whether a part of what code writes to puts a name together (`stem + ".txt"`, `os.path.join(d, n)`), which is
+    then none of the words it is made of."""
+    try:
+        tree = ast.parse(part)
+    except SyntaxError:
+        return False
+    for node in ast.walk(tree):
+        if isinstance(node, ast.BinOp):
+            return True
+        if isinstance(node, ast.Call):
+            name = getattr(node.func, "attr", getattr(node.func, "id", ""))
+            if name in ("join", "joinpath", "format") or name in ("Path", "PurePath") and len(node.args) > 1:
+                return True
+    return False
 
 
 def _with_words(code: str, file: Path | None, handed: list[Word], place: _Place, values: dict[str, str],

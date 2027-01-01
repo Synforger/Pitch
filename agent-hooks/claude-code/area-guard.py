@@ -862,7 +862,7 @@ def sender_calls(tool: str, args: dict, cwd: str, tabs: dict, depth: int = 0) ->
     command = args.get("command", "")
     # rclone's own sends name no path, so what it changes is taken from the `held_only` ones.
     found = [each for send in out.sends(tool, args, cwd, SEND_SCAN, tabs)
-             if not send.reading and not send.dest.startswith("file:")
+             if not send.reading and not send.keys_only and not send.dest.startswith("file:")
              and (send.held_only or not send.dest.startswith("rclone:"))
              for each in senders.sent(send.dest, send.arguments)]
     found += repository_calls(command, cwd) + file_calls(command, cwd)
@@ -7084,8 +7084,8 @@ def clone_git_refusal(command: str, cwd: str) -> str | None:
     clones = deployed_clones(str(Path.home()))
     if not clones:
         return None
-    # A setting a variable of the line gives (GIT_CONFIG_*) may name a program as `-c` may; NOSYSTEM gives none.
-    injected = any(name.startswith("GIT_CONFIG_") and name != "GIT_CONFIG_NOSYSTEM" for name in variables_set(command))
+    # A setting a variable of the line gives may name a program as `-c` may.
+    injected = gives_git_config(command)
     for places, sub, rest, settings in send_places(command, cwd)[4]:
         folders = [real(place) for place in places]
         if any(in_guard_clone(folder) for folder in folders):
@@ -7334,11 +7334,16 @@ def unread_python_refusal(command: str, cwd: str) -> str | None:
     return None
 
 
+def gives_git_config(command: str) -> bool:
+    """Whether a variable the line sets gives git settings (GIT_CONFIG_*; NOSYSTEM gives none)."""
+    return any(name.startswith("GIT_CONFIG_") and name != "GIT_CONFIG_NOSYSTEM" for name in variables_set(command))
+
+
 def public_ref_refusal(command: str, cwd: str) -> str | None:
     """Why a command moves by hand what the table of public text is read at, or None: in a folder the table is read
     from (background.txt, corpus-scan.py public_roots) or a worktree of a repository there, a git that writes
     `refs/remotes/origin/*` or points origin at a folder of this machine (clone_git.public_ref_change), a push into
-    its remote-tracking refs, and a write to a file that holds refs. A fetch of the URL the repository there has for
+    its remote-tracking refs, a `git config -f` of its settings, and a write to a file that holds refs or settings. A fetch of the URL the repository there has for
     origin is a fetch of origin. The folders are read only for such a command."""
     roots = functools.cache(lambda: tuple(map(real, corpus_module().public_roots(guard_places.setting("background.txt")))))
 
@@ -7346,18 +7351,34 @@ def public_ref_refusal(command: str, cwd: str) -> str | None:
         return any(root == folder or root in folder.parents for root in roots()) \
             or bool(clone_of_worktree(folder, roots()))
 
+    def changed(folder: Path, sub: str, rest: tuple[str, ...], settings: tuple[str, ...]) -> str | None:
+        if not read_from(folder):
+            return None
+        origin = git_config(folder, "--get", "remote.origin.url")
+        if what := clone_git.public_ref_change(sub, rest, origin=origin, settings=settings, ssh_hostname=ssh_hostname):
+            return f"git {sub} in a repository the table of public text is read from (it changes {what})"
+        return None
+
+    injected = gives_git_config(command)
     for places, sub, rest, settings in send_places(command, cwd)[4]:
+        # settings a variable gives may send a fetch anywhere, and the words do not show where
+        if injected and sub in ("fetch", "pull") and any(map(read_from, map(real, places))):
+            return (f"git {sub} in a repository the table of public text is read from, under settings a variable of "
+                    "the line gives (GIT_CONFIG_*)")
         if sub == "push" and any(map(read_from, pushed_into_tracking(places, rest))):
             return "git push into the remote-tracking refs of a repository the table of public text is read from"
+        if sub == "config" and (named := config_file_named(rest)):
+            # `git config -f <repository>/.git/config` writes that repository's settings, wherever it runs
+            file, words = named
+            for folder in places:
+                if (repo := holder_of_refs(real(file, str(folder)))) is not None \
+                        and (why := changed(repo, sub, words, settings)):
+                    return why
+            continue
         if not clone_git.public_ref_change(sub, rest, settings=settings):
             continue
-        for folder in map(real, places):
-            if not read_from(folder):
-                continue
-            origin = git_config(folder, "--get", "remote.origin.url")
-            if what := clone_git.public_ref_change(sub, rest, origin=origin, settings=settings,
-                                                   ssh_hostname=ssh_hostname):
-                return f"git {sub} in a repository the table of public text is read from (it changes {what})"
+        if why := next((why for folder in map(real, places) if (why := changed(folder, sub, rest, settings))), None):
+            return why
     if ".git" in command:
         for target in write_targets(command, cwd):
             if (repo := holder_of_refs(target)) is not None and read_from(repo):
@@ -7376,12 +7397,23 @@ def public_ref_file_refusal(args: dict, cwd: str) -> str | None:
     return f"{target.name} in a repository the table of public text is read from"
 
 
+def config_file_named(rest: tuple[str, ...]) -> tuple[str, tuple[str, ...]] | None:
+    """(the file `-f` / `--file` of a `git config` names, the other words), or None where it names none."""
+    for at, word in enumerate(rest):
+        if word in ("-f", "--file") and at + 1 < len(rest):
+            return rest[at + 1], (*rest[:at], *rest[at + 2:])
+        if word.startswith("--file="):
+            return word[7:], (*rest[:at], *rest[at + 1:])
+    return None
+
+
 def holder_of_refs(target: Path) -> Path | None:
-    """The repository whose `.git/packed-refs` or `.git/refs/remotes/...` the path is, or None."""
+    """The repository whose `.git/packed-refs`, `.git/refs/remotes/...` or settings file the path is, or None."""
     for folder in target.parents:
         if folder.name.casefold() == ".git":
             below = [part.casefold() for part in target.relative_to(folder).parts]
-            return folder.parent if below == ["packed-refs"] or below[:2] == ["refs", "remotes"] else None
+            held = below in (["packed-refs"], ["config"], ["config.worktree"]) or below[:2] == ["refs", "remotes"]
+            return folder.parent if held else None
     return None
 
 
@@ -10797,7 +10829,8 @@ def credential_change(command: str, cwd: str, depth: int = 0) -> Refused | None:
                 return reason
         home = real(str(Path.home()))
         for word in credentials.changed_paths(rest):
-            kept = real(os.path.expanduser(word), cwd)
+            # a variable the line sets to one value is that value: `K=~/.ssh/id; rm "$K"` takes the key away
+            kept = real(os.path.expanduser(destination_words.with_line_values(word, command)), cwd)
             if credentials.holds_credentials(kept, home):
                 return Refused(f"{tool} {word} takes away, moves or opens up what keeps a password, a key or a token",
                                credentials.holds_credentials(kept, home, own=True))
@@ -11815,7 +11848,8 @@ PLAIN_WORD = re.compile(r"[\w@%+=:,./-]+", re.ASCII)
 RUNS_SEND_GATE = re.compile(r"(?:^|[\s;&|(])(?:\S*python[\d.]*\s+(?:-\S+\s+)*)?[\"']?[^\s\"';&|]*send_gate\.py[\"']?\s+[^\s;&|]*send-gate/")
 
 
-def put_behind_gate(arguments: dict, session: str, call: str | None, *, scripts: bool, input_unread: bool) -> None:
+def put_behind_gate(arguments: dict, session: str, call: str | None, *, scripts: bool, input_unread: bool,
+                    caught: bool = False) -> None:
     """Let a command run with the send gate ahead of each send whose words are only known then (send_gate.py), and
     of each script that makes one."""
     import gate_after
@@ -11825,13 +11859,23 @@ def put_behind_gate(arguments: dict, session: str, call: str | None, *, scripts:
         ticket = send_tickets.leave(session)
         gate_after.leave(session, call, ticket)
         ahead = (sys.executable, "-I", str(SEND_GATE), str(ticket))
+        functions = send_tickets.functions(ticket, [*ahead, gated_words.CAUGHT], keeps=False) if caught else None
     except OSError as error:
-        ahead, why = (), f" ({type(error).__name__})"
+        ahead, functions, why = (), None, f" ({type(error).__name__})"
     else:
         why = ""
     unread = (gated_words.INPUT_UNREAD,) if input_unread else ()
-    line = gated_words.placed(arguments["command"], ahead, scripts=scripts, unread=unread) \
-        if ahead and all(map(PLAIN_WORD.fullmatch, ahead)) else None
+    if not (ahead and all(map(PLAIN_WORD.fullmatch, ahead))):
+        line = None
+    elif caught:
+        line = f". {functions}; export BASH_ENV={functions}; {arguments['command']}"
+    else:
+        line = gated_words.placed(arguments["command"], ahead, scripts=scripts, unread=unread)
+    if line is None and caught:
+        deny(f"outgoing: not run: this line names ssh, scp, sftp or rsync and hands code on to another shell, so the functions "
+             f"of the send gate go at its head, and the guard could not put them there{why}. Nothing of the line ran. "
+             f"Tell the guard's tab with the command")
+        return
     if line is None:
         deny(f"outgoing: not sent: what goes is only known when the command runs, and the send gate cannot be put "
              f"into it here{why}. Write the values out in the command")
@@ -12282,8 +12326,7 @@ def main() -> int:
             session_state.add(STATE, session, tabs=opened)
     if not areas:
         if gated:
-            put_behind_gate(given, session, event.get("tool_use_id"), scripts=gated[0].scripts,
-                            input_unread=gated[0].input_unread)
+            put_behind_gate(given, session, event.get("tool_use_id"), **gated[0]._asdict())
         expect_after(set())
         return 0
     touched: list[Path] = []
@@ -12485,8 +12528,7 @@ def main() -> int:
     if narrowed:
         replace_input(narrowed.arguments)
     if gated:
-        put_behind_gate(given, session, event.get("tool_use_id"), scripts=gated[0].scripts,
-                        input_unread=gated[0].input_unread)
+        put_behind_gate(given, session, event.get("tool_use_id"), **gated[0]._asdict())
     expect_after(marks | new)
     return 0
 
