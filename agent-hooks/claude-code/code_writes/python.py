@@ -327,9 +327,12 @@ RUNS_COMMAND = re.compile(r"subprocess\.\w+|os\.(?:system|popen|exec\w*|spawn\w*
 #: it as the code spells it (`question_stands`), is the guard's to tell (area-guard.py hands both in): any other command
 #: counts as before, since a program the guard does not know may write any path it is given.
 ASKS_THE_HOOK = frozenset({"may-read", "may-write", "reach"})
-#: The words not held to what the call sets: `reach` is asked with a copy of the environment that names the folder it
-#: is asked for (`GUARD_WORK_FOLDER`), so what the line or `env=` sets does not decide whether it is a question.
-ASKS_OF_ANY_ENVIRONMENT = frozenset({"reach"})
+#: The words not held to what the call sets, so what the line or `env=` sets does not decide whether they are a
+#: question: `reach` is asked with a copy of the environment that names the folder it is asked for
+#: (`GUARD_WORK_FOLDER`), and `may-read` by the tools that walk folders, among them the checks run as a session starts
+#: and closes, on lines that cannot be followed to the end (`source "$(…)"`), and by their tests with a hook of their
+#: own. Holding `may-read` to it would stop those.
+ASKS_OF_ANY_ENVIRONMENT = frozenset({"reach", "may-read"})
 #: A Python interpreter's file name: `python`, `python3`, `python3.12`.
 PYTHON_PROGRAM = re.compile(r"python(?:\d+(?:\.\d+)*)?")
 #: The shells whose code the program table says an option hands them, and that option, alone or in a bundle (`-lc`).

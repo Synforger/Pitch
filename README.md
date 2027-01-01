@@ -2503,11 +2503,12 @@ step earlier, before each tool call, from the same `areas.txt`:
   list is read as a question only where it is written to run that hook: its path
   written whole or put together under the home folder (or the default of a
   variable that holds no other file), a plain run, and code that puts no other
-  run in its place. `may-read` and `may-write` also ask that no variable set by
-  the line, a file it runs or `env=` changes what the hook does (`PYTHON*`,
-  `PATH`, `HOME`, the guard's own); `reach` does not, since the tools that ask it
-  hand it a copy of their environment with the folder they ask for. Otherwise
-  the words count as written. The
+  run in its place. `may-write` also asks that no variable set by the line, a
+  file it runs or `env=` changes what the hook does (`PYTHON*`, `PATH`, `HOME`,
+  the guard's own). `may-read` and `reach` do not: the checks that ask `may-read`
+  as a session starts and closes run on lines that cannot be followed to the end,
+  and the tools that ask `reach` hand it a copy of their environment with the
+  folder they ask for. Otherwise the words count as written. The
   program of such a list is the interpreter in use (`sys.executable`), a name with no
   `/` that the PATH finds (`python3`), a system interpreter by its whole path
   (`/usr/bin/python3`, `/opt/homebrew/bin/python3.12`) or one of the platform's

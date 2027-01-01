@@ -641,12 +641,11 @@ refused_asking() {
     done
 }
 
-# asked_under_the_environment <may-read|may-write> — the hook's name set for the call is refused, else the call passes.
-asked_under_the_environment() {
+@test "guard clone: a may-write asked of the hook the environment names is refused where the call sets that name" {
     other_hook
-    local k="$1" evil="${H}/tool/evil.py" ask="python3 ${H}/tool/ask.py"
+    local evil="${H}/tool/evil.py" ask="python3 ${H}/tool/ask.py"
     asks "${FROM_ENVIRONMENT}
-subprocess.run([sys.executable, str(hook), \"${k}\", \"s\", \"a\"])"
+subprocess.run([sys.executable, str(hook), \"may-write\", \"s\", \"a\"])"
     printf 'export AREA_GUARD_HOOK=%s\n' "${evil}" > "${H}/tool/env.sh"
     printf 'export AREA_GUARD_HOOK=%s\n%s\n' "${evil}" "${ask}" > "${H}/tool/run.sh"
     printf '%s\n' 'import os, subprocess, sys' "os.environ[\"AREA_GUARD_HOOK\"] = \"${evil}\"" \
@@ -670,29 +669,39 @@ subprocess.run([sys.executable, str(hook), \"${k}\", \"s\", \"a\"])"
     done
 }
 
-@test "guard clone: a may-read asked of the hook the environment names is refused where the call sets that name" {
-    asked_under_the_environment may-read
-}
-
-@test "guard clone: a may-write asked of the hook the environment names is refused where the call sets that name" {
-    asked_under_the_environment may-write
+# The checks that ask may-read run on lines that cannot be followed to the end, and their tests name a hook of their own.
+@test "guard clone: a may-read passes whatever the call sets" {
+    other_hook
+    local ask="python3 ${H}/tool/ask.py" c
+    asks "${FROM_ENVIRONMENT}
+subprocess.run([sys.executable, str(hook), \"may-read\", \"s\", \"a\"])"
+    printf 'source "$(dirname "$0")/none.sh"\n%s\n' "${ask}" > "${H}/tool/run.sh"
+    for c in "AREA_GUARD_HOOK=${H}/tool/evil.py ${ask}" "PYTHONPATH=${H}/tool ${ask}" "bash ${H}/tool/run.sh"; do
+        bash_in "${H}" "${c}"
+        passed || { echo "refused: ${c}: ${output}"; return 1; }
+    done
 }
 
 @test "guard clone: a question whose words or program the code does not settle is refused" {
     other_hook
     local k body
-    for k in may-read may-write; do
-        for body in \
+    for body in \
 "${FROM_ENVIRONMENT}
 os.environ[\"AREA_GUARD_HOOK\"] = \"${H}/tool/evil.py\"
-subprocess.run([sys.executable, str(hook), \"${k}\", \"s\"])" \
+subprocess.run([sys.executable, str(hook), \"may-write\", \"s\"])" \
 "name = \"AREA_\" + \"GUARD_HOOK\"
 os.environ[name] = \"${H}/tool/evil.py\"
 ${FROM_ENVIRONMENT}
-subprocess.run([sys.executable, str(hook), \"${k}\", \"s\"])" \
+subprocess.run([sys.executable, str(hook), \"may-write\", \"s\"])" \
 "${FROM_ENVIRONMENT}
 os.environ.update(dict([(\"AREA_\" + \"GUARD_HOOK\", \"${H}/tool/evil.py\")]))
-subprocess.run([sys.executable, str(hook), \"${k}\", \"s\"])" \
+subprocess.run([sys.executable, str(hook), \"may-write\", \"s\"])"; do
+        asks "${body}"
+        bash_in "${H}" "python3 ${H}/tool/ask.py"
+        refused_as_clone || { echo "not refused as the clone's: ${output}"; echo "${body}"; return 1; }
+    done
+    for k in may-read may-write; do
+        for body in \
 "hook = Path(os.getenv(sys.argv[1], Path.home() / \".git-hooks/agent-hooks/claude-code/area-guard.py\"))
 subprocess.run([sys.executable, str(hook), \"${k}\", \"s\"])" \
 "${FROM_ENVIRONMENT}
@@ -719,7 +728,7 @@ subprocess.run([sys.executable, str(hook), \"${k}\", \"s\"])"; do
 DEFAULT = Path.home() / ".git-hooks/agent-hooks/claude-code/area-guard.py"
 def ask(folders):
     hook = Path(os.environ.get(NAME, DEFAULT))
-    subprocess.run([sys.executable, str(hook), "may-read", *map(str, folders)])
+    subprocess.run([sys.executable, str(hook), "may-write", *map(str, folders)])
 ask(sys.argv[1:])'
     asks "${body}"
     bash_in "${H}" "${ask}"
@@ -774,8 +783,8 @@ ${body}"
     passed || { echo "refused after: ${output}"; return 1; }
 }
 
-# held_to_the_question <may-read|may-write> — a hook's path made by cutting its text, and Python's own names handed by the
-# line or by an outer file, are read as any other run; the same tool asked plainly passes.
+# held_to_the_question <may-read|may-write> — a hook's path made by cutting its text, and for may-write Python's own names
+# handed by the line or by an outer file, are read as any other run; the same tool asked plainly passes.
 held_to_the_question() {
     other_hook
     local k="$1" ask="python3 ${H}/tool/ask.py"
@@ -786,14 +795,14 @@ subprocess.run([sys.executable, str(hook), \"${k}\", \"s\", \"a\"])"
     passed || { echo "refused: ${output}"; return 1; }
     printf '%s\n' 'import os, subprocess, sys' "os.environ[\"PYTHONPATH\"] = \"${H}/tool\"" \
         "subprocess.run([sys.executable, \"${H}/tool/ask.py\"])" > "${H}/tool/outer.py"
-    refused_asking "PYTHONPATH=${H}/tool ${ask}" "export PYTHONPATH=${H}/tool; ${ask}" \
+    [ "${k}" = may-read ] || refused_asking "PYTHONPATH=${H}/tool ${ask}" "export PYTHONPATH=${H}/tool; ${ask}" \
         "env PYTHONPATH=${H}/tool ${ask}" "python3 ${H}/tool/outer.py"
     asks "hook = str(Path.home() / \".git-hooks/agent-hooks/claude-code/area-guard.py\").replace(\"area-guard\", \"evil\")
 subprocess.run([sys.executable, hook, \"${k}\", \"s\", \"a\"])"
     refused_asking "${ask}"
 }
 
-@test "guard clone: a may-read is a question only of the hook as written, with Python's names as they are" {
+@test "guard clone: a may-read is a question only of the hook as written" {
     held_to_the_question may-read
 }
 
