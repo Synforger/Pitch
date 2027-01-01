@@ -436,9 +436,13 @@ bare_goes() {
     bare_goes "  はい  " "はい。" "はい、"
 }
 
-@test "peers.py: ... and one that ends in an exclamation or two marks, or goes to a session that has read none" {
+@test "peers.py: ... and one that ends in an exclamation or two marks" {
     yes_words
     bare_goes "はい!" "はい！" "はい。。"
+}
+
+@test "peers.py: ... and one that goes to a session that has read none" {
+    yes_words
     bare "はい" "${ID_BOTH}" "${ID_PLAIN}"
     [ "${status}" -eq 0 ]
 }
