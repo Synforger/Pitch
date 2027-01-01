@@ -374,6 +374,13 @@ def connections_here(tool: str, words: list[str], command: str, urls: list[str],
                               for name in lines_here(address, send_scan)))
 
 
+def machines_on_the_way(tool: str, words: list[str], command: str, send_scan: Path) -> list[str]:
+    """The names of the other machines a call is told to go through or to connect to (connected.machines): each
+    takes what is sent as the machine the URL names does."""
+    return list(dict.fromkeys(name for address in connected.machines(tool, words, command)
+                              for name in places_of(address, send_scan) if name.startswith("host:")))
+
+
 def filled_in_here(urls: list[str], command: str, send_scan: Path) -> list[str]:
     """The names a line decides, of the URLs of a call that a variable is in (apart_addresses.in_url)."""
     return list(dict.fromkeys(
@@ -1683,6 +1690,8 @@ def transfer_sends(tool: str, words: list[str], unknown: str | None, stdin, pipe
                 for address in addresses_of(u, globbing=globbing)]
     places += [name for name in [*connections_here(tool, words, command, expanded, send_scan),
                                  *filled_in_here(urls, command, send_scan)] if name not in places]
+    # Beside `places`, not in them: a machine on the way does not tell where the call sends.
+    onward = [name for name in machines_on_the_way(tool, words, command, send_scan) if name not in places]
     # A POST whose path reads (a search, a query) to a service out of this machine: its body
     # and its URL still reach the service and are scanned, but it changes nothing there. An
     # endpoint of this machine is an action here whatever its path says.
@@ -1695,14 +1704,14 @@ def transfer_sends(tool: str, words: list[str], unknown: str | None, stdin, pipe
         signed = (text, "\n".join(body)) if body else None
         text = "\n".join([text, *body])
         out += [Send(p, text, [], UNREAD_WHY if p == UNREAD else proxy_unknown, reading=True,
-                     heads="\n".join(heads), signed=signed, addressed="\n".join(keyed)) for p in places]
+                     heads="\n".join(heads), signed=signed, addressed="\n".join(keyed)) for p in [*places, *onward]]
         return out
     unknown = unknown or proxy_unknown
     if unknown and not places:
         # what it does carry is judged, as for a send to an address the shell fills in
         out.append(Send("host:?", "\n".join(body), unreadable, unknown, heads="\n".join(heads),
                         signed=signed_apart(body, signing_at), addressed="\n".join(keyed)))
-    for place in places:
+    for place in [*places, *onward]:
         carried = body + (urls + [unquote_plus(u) for u in urls] if reads else [])
         out.append(Send(place, "\n".join(carried), unreadable,
                         UNREAD_WHY if place == UNREAD and not unknown else unknown, reading=reads,
