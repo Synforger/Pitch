@@ -1695,7 +1695,9 @@ step earlier, before each tool call, from the same `areas.txt`:
   makefile `export`s (`PATH` aside) set ahead of them; `$(MAKE)` is `make`, what `define` holds is put where a recipe
   names it, and a value `$(shell …)` or a function makes is not read, but for one that only looks a program up,
   `$(shell command -v git)`); not
-  spelled in a sentence a command only carries: a commit message, a pull request's text, an `echo`),
+  spelled in a sentence a command only carries: a commit message, a pull request's text, an `echo`; where the
+  variable stands only in the text of a file that `cat` or `tee` writes on the line, this refusal, and the one of a git
+  that changes the guard's clone, say to write the file in one call and run git in another),
   `git -c core.hooksPath=…`, a variable that swaps the git or the program it connects with
   (`PATH`, `GIT_SSH_COMMAND`, `GIT_SSH`, `GIT_SSH_VARIANT`, `GIT_EXEC_PATH`, `GIT_PROXY_COMMAND`, `GIT_SSL_NO_VERIFY`,
   `GIT_SSL_CAINFO`, `GIT_SSL_CAPATH`, and every `*_PROXY` and `*_proxy`) given to a `git push`, `fetch`, `pull`, `ls-remote`,
