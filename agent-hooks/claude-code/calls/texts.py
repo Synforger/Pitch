@@ -3,7 +3,8 @@ writes there (calls.line_writes), for calls.readings and calls.program_runs.
 
 A file is read as the disk holds it and with what the command line writes at its real path: the text it
 holds, and the content of each file it copies there (what that file holds on the disk, and what the
-command writes there). A file larger than MAX_BYTES is not one an agent wrote for a call, and one that is
+command writes there). A file below a folder the command puts under another name is read as the file at the
+same place below the source. A file larger than MAX_BYTES is not one an agent wrote for a call, and one that is
 not text (a compiled AppleScript) is not read. A shell script is read as a shell runs it (script_text).
 """
 
@@ -115,26 +116,40 @@ def _disk_bytes(path: Path) -> bytes | None:
         return None
 
 
-def written_at(path: str, depth: int, line: Line | None,
-               read: Callable[[Path], str | None] = disk_text) -> list[str]:
+def written_at(path: str, depth: int, line: Line | None, read: Callable[[Path], str | None] = disk_text,
+               through: frozenset[str] = frozenset()) -> list[str]:
     """The texts the command writes at a real path: the text it holds, and the content of each file
-    it copies there (what that file holds on the disk, and what the command writes there)."""
+    it copies there, or to a folder over it (what that file holds on the disk, and what the command
+    writes there). A folder over it is followed once (`through`): where its sources stand inside it
+    (`ditto a .; ditto b .`), following it again would read every order of them."""
     if line is None:
         return []
     writes = line.writes
     texts = [each for key, held in writes.texts.items() if _same_place(key, path) for each in held]
-    sources = [source for key, held in writes.copies.items() if depth and _same_place(key, path) for source in held]
-    for source in sources:
-        texts += [each for each in (read(Path(source)), *written_at(source, depth - 1, line, read))
-                  if each is not None]
+    for key, held in writes.copies.items():
+        below = _below(key, path) if depth else None
+        if below is None or below and key in through:
+            continue
+        for source in held:
+            if below:
+                source = os.path.join(source, *below)
+            texts += [each for each in (read(Path(source)),
+                                        *written_at(source, depth - 1, line, read, through | {key} if below else through))
+                      if each is not None]
     return texts
 
 
-def _same_place(written: str, run: str) -> bool:
-    """Whether two real paths name one file, in whatever case or Unicode form either is spelled: a file
-    written as `Fix.py` is the one run as `fix.py`, as the file system opens it."""
+def _below(written: str, run: str) -> tuple[str, ...] | None:
+    """The names that lead from a real path written down to one run: none when they name one file, None when the
+    run one is neither it nor under it. In whatever case or Unicode form either is spelled: a file written as
+    `Fix.py` is the one run as `fix.py`, as the file system opens it."""
     one, other = Path(written), Path(run)
-    return len(one.parts) == len(other.parts) and holds(one, other)
+    return other.parts[len(one.parts):] if holds(one, other) else None
+
+
+def _same_place(written: str, run: str) -> bool:
+    """Whether two real paths name one file (see _below)."""
+    return _below(written, run) == ()
 
 
 def closes_heredoc(name: str, here: str, line: Line | None) -> bool:

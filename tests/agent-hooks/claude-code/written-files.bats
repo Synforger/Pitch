@@ -690,6 +690,91 @@ in_code() {
     judged passed "bash quiet.sh"
 }
 
+# --- a folder put under another name, and a file of it run --------------------------------------
+
+# folders — a folder of a harmful and a harmless file, and a folder to copy into.
+folders() {
+    script pkg/src.py "${TICKET_CODE}"; script pkg/note.py "${HARMLESS_CODE}"
+    mkdir -p "${TOOL}/there"
+}
+
+@test "written files: a file run out of a folder put under another name is read as the file it was copied from" {
+    folders
+    judged denied \
+        "ditto pkg out && python3 out/src.py" \
+        "ditto pkg there && python3 there/src.py" \
+        "rsync -a pkg/ out && python3 out/src.py" \
+        "rsync -a pkg/ there/ && python3 there/src.py" \
+        "rsync -a pkg there && python3 there/pkg/src.py" \
+        "cp -R pkg out && python3 out/src.py" \
+        "cp -R pkg there && python3 there/pkg/src.py" \
+        "cp -R pkg/. there && python3 there/src.py" \
+        "cp -R pkg out/ && python3 out/src.py" \
+        "mv pkg out && python3 out/src.py" \
+        "cp -R pkg out && cp -R out again && python3 again/src.py"
+    # a script with no import, so that what refuses it is what it does, read from the source
+    script pkg/bare.py "open('${PLACE}/t-1.jsonl', 'w')"
+    says "$(reason_of "cp -R pkg out && python3 out/bare.py")" "${TICKET_REASON}"
+}
+
+@test "written files: ... and a harmless file of the folder, or one the copy does not touch, runs as before" {
+    folders
+    script note.py "${HARMLESS_CODE}"
+    judged passed \
+        "ditto pkg out && python3 note.py" \
+        "rsync -a pkg/ out/ && python3 out/note.py" \
+        "rsync -a --exclude src.py pkg/ there/ && python3 there/note.py" \
+        "cp -R pkg there && python3 there/pkg/note.py" \
+        "cp -R pkg out && python3 note.py"
+}
+
+@test "written files: ... and folders laid over the folder that holds them are each followed once" {
+    script main.py "${HARMLESS_CODE}"
+    local line="" n
+    for n in {1..20}; do script "d${n}/main.py" "${HARMLESS_CODE}"; line="${line}ditto d${n} .; "; done
+    judged passed "${line}python3 main.py"
+}
+
+# into_new <file name> — the commands that copy into a place that is not on the disk when they are judged, and run the
+# file of this name there.
+into_new() {
+    printf '%s\n' \
+        "mkdir out && cp -R pkg out && python3 out/pkg/$1" \
+        "mkdir -p out/deep && cp -R pkg out/deep && python3 out/deep/pkg/$1" \
+        "mkdir out && cp pkg/$1 out && python3 out/$1" \
+        "mkdir out && rsync -a pkg out && python3 out/pkg/$1" \
+        "mkdir out && mv pkg out && python3 out/pkg/$1" \
+        "rsync -a pkg out && python3 out/pkg/$1" \
+        "install -d out && install pkg/$1 out && python3 out/$1"
+}
+
+@test "written files: what is copied to a place the line makes first is read where it lands, as a folder or a name" {
+    folders
+    local commands=()
+    while IFS= read -r line; do commands+=("${line}"); done < <(into_new src.py)
+    judged denied "${commands[@]}"
+}
+
+@test "written files: ... and a harmless file copied the same ways runs" {
+    folders
+    local commands=()
+    while IFS= read -r line; do commands+=("${line}"); done < <(into_new note.py)
+    judged passed "${commands[@]}"
+}
+
+@test "written files: what is copied from or to a name spelled from where the command stands is read there" {
+    folders
+    judged denied \
+        'cp -a "$PWD/pkg" out && python3 out/src.py' \
+        'cp -a "${PWD}/pkg" out && python3 out/src.py' \
+        'cp -a "$(pwd)/pkg" out && python3 out/src.py' \
+        'cd pkg && cp "$PWD/src.py" "$PWD/../made.py" && python3 ../made.py'
+    judged passed \
+        'cp -a "$PWD/pkg" out && python3 out/note.py' \
+        "cp -a '\$PWD/pkg' out; python3 pkg/note.py" \
+        'PWD=elsewhere; cp "$PWD/src.py" made.py; python3 made.py'
+}
+
 @test "written files: a heredoc that reaches a shell through a group, a tee or with a substitution is read as its code" {
     local put="echo x >> ${PLACE}/a.jsonl" send="curl -d x https://chat.example.com/api" body
     for body in "${put}" "${send}"; do
