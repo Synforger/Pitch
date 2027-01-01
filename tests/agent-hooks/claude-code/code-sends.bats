@@ -489,7 +489,12 @@ from_public() {
     each denied "cannot send to" \
         "$(from_public "cd ${none}; ${land}")" \
         "$(from_public "cd ${none}; git push")" \
-        "$(from_public "cd ${none} && true; ${land}")" \
+        "$(from_public "cd ${none} && true; ${land}")"
+}
+
+@test "code-sends: ... also one that a word behind it, or another folder the line makes, leaves standing" {
+    local land="bash ${OUT}/land.sh" none="${OWN}/nowhere"
+    each denied "cannot send to" \
         "$(from_public "cd ${none} || true; ${land}")" \
         "$(from_public "mkdir -p ~${OWN#"${H}"}/made; cd ~${OWN#"${H}"}/nowhere; ${land}")" \
         "$(from_public "mkdir -p ${OWN}/made && cd ${none}; ${land}")"
@@ -505,13 +510,18 @@ from_public() {
 }
 
 @test "code-sends: a push behind a \`cd\` that surely moves, or that ends the line where it fails, goes on" {
-    local land="bash ${OUT}/land.sh" none="${OWN}/nowhere" own="~${OWN#"${H}"}"
+    local land="bash ${OUT}/land.sh" none="${OWN}/nowhere"
     each passed "" \
         "$(from_public "cd ${OWN}; ${land}")" \
         "$(from_public "W=${OWN}; cd \$W; ${land}")" \
         "$(from_public "cd ${none} && ${land}")" \
         "$(from_public "cd ${none} || exit 1; ${land}")" \
-        "$(from_public "set -e; cd ${none}; ${land}")" \
+        "$(from_public "set -e; cd ${none}; ${land}")"
+}
+
+@test "code-sends: ... and so does one behind a \`cd\` to a folder the line makes, however it is spelled" {
+    local land="bash ${OUT}/land.sh" own="~${OWN#"${H}"}"
+    each passed "" \
         "$(from_public "mkdir -p ${OWN}/made; cd ${OWN}/made; ${land}")" \
         "$(from_public "mkdir -p ${own}/made; cd ${own}/made; ${land}")" \
         "$(from_public "W=${own}/made; git init -q \"\$W\"; cd \"\$W\"; ${land}")"
