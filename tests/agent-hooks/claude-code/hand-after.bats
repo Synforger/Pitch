@@ -265,6 +265,32 @@ PY
     [[ "${output}" != *"held.txt"* && "${output}" != *".env"* && "${output}" != *"ignored.txt"* ]]
 }
 
+@test "hand-after: secret: a key that python writes in a folder handed to it by a variable is told" {
+    key_scan_stand_in
+    local value command event one="${OUT}/one" two="${OUT}/two"
+    value="FAKE""KEY-$(date +%s)"
+    printf 'key=%s\n' "${value}" > "${OUT}/seed"
+    mkdir -p "${one}" "${two}"
+    command="d=${one}; e=${two}
+python3 -c 'import sys; open(sys.argv[1] + \"/a.txt\", \"w\").write(open(sys.argv[2]).read())' \"\$d\" ${OUT}/seed
+python3 -I - \"\$e\" <<'EOF'
+import sys
+from pathlib import Path
+(Path(sys.argv[1]) / 'b.txt').write_text(Path('${OUT}/seed').read_text())
+EOF"
+    began
+    event="$(jq -n --arg x "${command}" --arg c "${PUBLIC}" \
+        '{session_id: "s1", tool_name: "Bash", tool_input: {command: $x}, cwd: $c, tool_use_id: "toolu_1",
+          hook_event_name: "PreToolUse"}')"
+    run hook_entry "${HOOK}" <<< "${event}"
+    passed
+    (cd "${PUBLIC}" && bash -c "${command}")
+    after toolu_1 Bash "${PUBLIC}" "${command}"
+    reported
+    told_of "${one}/a.txt" secret:1
+    told_of "${two}/b.txt" secret:1
+}
+
 @test "hand-after: secret: the .git file of a worktree is still looked through for keys" {
     key_scan_stand_in
     mkdir -p "${ORG}/team/wt"

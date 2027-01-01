@@ -2407,21 +2407,43 @@ def named_stretches(command: str, cwd: str, depth: int = 0, relative: bool = Tru
 
 
 def composed_paths(command: str, cwd: str, picks: Callable[[str], list], *, launched: bool = False,
-                   depth: int = 0) -> Iterator[tuple[str, str, bool, bool]]:
+                   handed: bool = False, depth: int = 0) -> Iterator[tuple[str, str, bool, bool]]:
     """(path, folder the code runs in, whether the code is a file as it stood before the call, whether the path is the
     one value of its expression) for what `picks` takes of the Python a command runs, opened as the code composes it
-    (code_git.python_paths); with `launched`, of the files that Python starts with a Python too."""
+    (code_git.python_paths); with `launched`, of the files that Python starts with a Python too; with `handed`, with
+    `sys.argv[n]` written out as the word the call hands the code."""
     written = {source.text for source, _ in ran_scripts_with_arguments(command, cwd) if source.written_by_command}
-    for code, _, here, read_from in python_runs(command, cwd):
+    for code, words, here, read_from in python_runs(command, cwd):
         import code_git   # only a call that runs Python
         own_file = read_from is not None and read_from[1] == code
         file = str(read_from[0]) if own_file else None
-        for path, sole in opened_paths(code, file, picks(code)):
-            yield path, here, own_file and code not in written, sole
+        opened, untold = with_handed_words(code, words, command) if handed and words else (code, ())
+        for path, sole in opened_paths(opened, file, picks(opened)):
+            if not any(word in path for word in untold):
+                yield path, here, own_file and code not in written, sole
         if launched and depth < NESTED:
             with code_git.starts_read(code, file, here) as starts:
                 for line, folder in starts:
-                    yield from composed_paths(line, folder, picks, launched=True, depth=depth + 1)
+                    yield from composed_paths(line, folder, picks, launched=True, handed=handed, depth=depth + 1)
+
+
+def with_handed_words(code: str, words: list[str], command: str) -> tuple[str, tuple[str, ...]]:
+    """`code` with `sys.argv[n]` written out as the word the line hands it, each with what the line settles or
+    spells for it, and the words it does not tell, of which no path is made. For where to look after the call, so a
+    value that may not hold there is written out too."""
+    # `python3 -I - a b`: the code's words start at `a`
+    if "-" in words and all(word.startswith("-") for word in words[:words.index("-")]):
+        words = words[words.index("-") + 1:]
+    written = spell_home(in_run_order(command))
+    steps = read_steps(split_heredocs(written)[0], written=written)
+    held = HeldValues(steps, written)
+    for at in range(len(steps)):
+        held.begin(at)
+        held.read(at)
+        held.end(at)
+    words = [destination_words.with_here(word, command) for word in words]
+    words = [next(iter(held.written_out(word)), word) if "$" in word else word for word in words]
+    return code_writes.python.with_arguments(code, words), tuple(word for word in words if "$" in word or "`" in word)
 
 
 def composed_text(code: str, file: str | None) -> str:
@@ -11622,7 +11644,7 @@ def written_places(tool: str, args: dict, cwd: str, argument_writes: list[Path])
         places.append((None, True))
     # What Python writes at a path it composes and `said` does not hold (a script on the disk, a path made more than one
     # way) is looked at after the call. All below a place is read where nothing stands there yet.
-    for path, here, _, _ in composed_paths(command, cwd, code_writes.python.written_nodes, launched=True):
+    for path, here, _, _ in composed_paths(command, cwd, code_writes.python.written_nodes, launched=True, handed=True):
         target = real(path, here)
         if target not in said:
             places.append((target, not path_checks.exists(target, untold=False)))
