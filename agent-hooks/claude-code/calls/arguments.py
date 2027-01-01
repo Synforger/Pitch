@@ -94,6 +94,11 @@ ENTERED = re.compile(r"\$\(\s*cd\s+(?:-P\s+)?(?:--\s+)?" + _WRITTEN
                      + r"(?:\s*>\s*/dev/null(?:\s+2>&1)?)?\s*(?:&&|;)\s*pwd(?:\s+-P)?\s*\)")
 #: A line that sets one variable and does nothing else: its name and the value, quoted or not.
 SETS = re.compile(r'''\s*(?:(?:export|readonly|local)\s+)?(?P<name>[A-Za-z_]\w*)=''' + _WRITTEN + r"\s*;?\s*")
+#: A command that gives the variable `{name}` a value without `{name}=`: a loop over it, `read` and the other
+#: builtins that take names (up to a redirection, whose word is none of them), `printf -v`, `+=`.
+SET_ANOTHER_WAY = (r"\b(?:for|select)\s+{name}(?!\w)"
+                   r"|\b(?:read|mapfile|readarray|getopts|unset)\b[^\n;&|<>]*(?<![\w$./{{-]){name}(?![\w./-])"
+                   r"|\s-v\s+{name}(?!\w)|(?<![\w$]){name}\+=")
 #: What moves a script's words on, or takes them where the text does not say.
 MOVES_WORDS = re.compile(r"\bshift\b")
 #: A line that names awk, whose `$0` and `$1` are awk's own.
@@ -156,10 +161,11 @@ def with_own_place(code: str, file: Path, words: Sequence[str], *, named: bool) 
         if PLAIN_WORD.fullmatch(own):
             line = OWN_PATH.sub(lambda found: os.path.dirname(own) if found["folder"] else own, line)
         lines[number] = _given(line, handed)
-    written = _set_from_own_place(code, _folders_worked_out("".join(lines)))
+    written, set_again = _set_from_own_place(code, _folders_worked_out("".join(lines)))
     sure = not (words and POSITIONAL.search(code)) \
         and (named or not OWN_PATH.search(code)) \
-        and _stays_put(code)
+        and _stays_put(code) \
+        and not set_again
     return written, sure
 
 
@@ -660,13 +666,16 @@ def _on_an_awk_line(code: str, begin: int, end: int) -> bool:
     return bool(AWK.search(code[code.rfind("\n", 0, begin) + 1:after if after >= 0 else len(code)]))
 
 
-def _set_from_own_place(code: str, written: str) -> str:
-    """`written` (the script `code` with its place and words written out) with the variables set from them written
-    out too: `HERE=<folder>` and then `$HERE/x.py`. Only a variable the script sets once, on a line of its own, whose
-    value the writing out changed: every other one is read as the script spells it."""
+def _set_from_own_place(code: str, written: str) -> tuple[str, bool]:
+    """(`written` (the script `code` with its place and words written out) with the variables set from them written
+    out too: `HERE=<folder>` and then `$HERE/x.py`, whether one of them is also given a value some other way). Only a
+    variable the script sets once by `NAME=`, on a line of its own, whose value the writing out changed: every other
+    one is read as the script spells it. Where a loop, `read` and the like set the name again, a use written out
+    may stand for another value, so the script as it stands says more."""
     lines = written.splitlines(keepends=True)
     as_spelled = code.splitlines(keepends=True)
     values: dict[str, str] = {}
+    set_again = False
     for number, line in enumerate(lines):
         for name, value in values.items():
             line = re.sub(rf"\$\{{{name}\}}|\${name}(?!\w)", lambda _: value, line)
@@ -675,9 +684,11 @@ def _set_from_own_place(code: str, written: str) -> str:
         if found is None or (number < len(as_spelled) and lines[number] == as_spelled[number]):
             continue
         name = found["name"]
-        if len(re.findall(rf"(?<![\w$]){name}=", code)) == 1:
+        once = len(re.findall(rf"(?<![\w$]){name}=", code)) == 1
+        set_again = set_again or not once or re.search(SET_ANOTHER_WAY.format(name=name), code) is not None
+        if once:
             values[name] = found["quoted"] if found["quoted"] is not None else found["bare"]
-    return "".join(lines)
+    return "".join(lines), set_again
 
 
 def _without_shifts(code: str, words: list[str], keep_escaped: bool) -> tuple[str, bool]:

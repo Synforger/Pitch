@@ -77,14 +77,20 @@ def curl_words(words: list[str]) -> tuple[list[str], str | None]:
     return out, odd
 
 
-def default_config(words: list[str]) -> Path | None:
+def default_config(words: list[str], *, everywhere: bool = False) -> Path | None:
     """The config curl reads by itself before the command's own options, or None: with no `-q`
     (`--disable`) as the first option, curl reads `.curlrc` from $CURL_HOME, $XDG_CONFIG_HOME or
     the home folder, and it sends what that file says (`data = "@file"`) though no word of the
-    command shows it."""
+    command shows it. With `everywhere`, `curlrc` in $XDG_CONFIG_HOME and in the `.config` of the home
+    folder, which curl reads too, are looked for as well."""
     first = words[1] if len(words) > 1 else ""
     if first == "--disable" or (first.startswith("-q") and not first.startswith("--")):
         return None
-    folders = [os.environ.get("CURL_HOME"), os.environ.get("XDG_CONFIG_HOME"), os.path.expanduser("~")]
-    return next((Path(f) / ".curlrc" for f in folders
-                 if f and path_checks.is_file(Path(f) / ".curlrc", untold=True)), None)
+    curl_home, xdg = os.environ.get("CURL_HOME"), os.environ.get("XDG_CONFIG_HOME")
+    home = os.path.expanduser("~")
+    places = [(curl_home, ".curlrc"), (xdg, ".curlrc"), (home, ".curlrc")]
+    if everywhere:
+        places[1:1] = [(xdg, "curlrc")]
+        places.append((home, ".config/curlrc"))
+    files = [Path(f) / name for f, name in places if f]
+    return next((file for file in files if path_checks.is_file(file, untold=True)), None)

@@ -1753,7 +1753,10 @@ step earlier, before each tool call, from the same `areas.txt`:
   `gh` call given a git dir (`GIT_DIR`, `--git-dir`, `GIT_COMMON_DIR`), as its own word, set earlier on the line,
   exported, or handed to a `-c` string or a script, is judged in that repository as well as in the folder the words
   lead to; one told a work tree alone is judged in the repository found from where it runs as well. An exported one
-  whose value the line does not show leaves the send unread. Not read: a variable's name the command does not
+  whose value the line does not show leaves the send unread. A `for` whose list holds an option, a setting or a path
+  is also judged with each word written into its body (`for f in --no-verify; do git commit $f`), for a refusal alone,
+  and a script that keeps its own folder in a name it sets again (a loop, `read`) is read as it spells it too.
+  Not read: a variable's name the command does not
   spell (`eval`, `export "$n"=…`), code of a language other than Python, a shell and `make` that is given a swapping variable
   from outside, and the files `Include` brings into ssh's config; a variable set inside a subshell counts for the push after it, setting `core.hooksPath` / `guard.scope` /
   `guard.exemptPrefix`, widening the trust in a repository's own hooks
@@ -3212,7 +3215,9 @@ session read (`scanners/destinations/send-scan.py`, which any other entry point 
   pipe and a `<`), since zsh gives them all one after another where bash gives the last. `<( … )` as an input
   cannot be told. A file the line puts under another name with `cp`, `mv`, `install`, `ln` or `cat … >` before a
   send reads that name is read as what is put there too (`replaced_files.py`), and the send is refused where that
-  cannot be read, or is written by the line itself. A file the line writes before `scp` or `rsync` takes it is not
+  cannot be read, or is written by the line itself. A file run after a copy onto a name the line took away first
+  (`rm -rf out; cp -R pkg out`), or through a relative link put into a folder the line makes, is read as what lands
+  there. A file the line writes before `scp` or `rsync` takes it is not
   known. Not read: a descriptor filled on another line than the one that reads it, and a file the line
   overwrites by `echo`, a heredoc or another program before `curl` sends it.
   A file that is there is read with what the line writes into it, and is not known where the line puts
@@ -3976,7 +3981,9 @@ Nor is the record Claude Code keeps of a session or its subagents (`~/.claude*/p
 the entry guard lets no call write one, and it grows with every step, so each look would read it whole again. What lies
 beside the records is looked at. The history of what was typed (`~/.claude*/history.jsonl`) is left out for the same
 reasons. So is the key Claude Code keeps for each session that runs (`~/.claude*/sessions/<process>.<64 hex digits>.key`):
-Claude Code makes one as any session starts, and the session it is of needs it.
+Claude Code makes one as any session starts, and the session it is of needs it. Nor is the signature it keeps of the
+limits it was handed (`~/.claude*/policy-limits.json.signature.json`), which it writes anew on its own, as long as the
+file holds a signature (a JWS) and its time alone: a file of that name that says anything else is looked at.
 A folder too large to be walked in the time (2 s for the places the guard named, 1 s for the broad ones) is walked from
 where a file of the call most likely lies: first the folders below it that the command names by their whole path, then,
 of all the folders still to be read, the one something was put in or taken from last. What a walk cut off has not
