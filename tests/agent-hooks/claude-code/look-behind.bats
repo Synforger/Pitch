@@ -916,8 +916,10 @@ hand_after.expect(sys.argv[2], "toolu_running", [[sys.argv[3], False]], [], cwd=
         "${GUARD_ROOT}/agent-hooks/claude-code" "$1" "$2"
 }
 # scanning_worker <log> [<command>] — the waiting sheets are looked at by a worker's own loop, and the command runs
-# before each look. The log gets each run of the key scan and of the word scan, each sheet as it is looked at and each
-# line of what was found for it. With BREAK_AHEAD set, the check of the sheets together breaks.
+# before each look. The log gets each run of the key scan and of the word scan, each sheet as it is looked at, the files
+# each look judges and each line of what was found for it. With BREAK_AHEAD set, the check of the sheets together
+# breaks; with TIMES_OUT_ONCE naming a file that is not there, the first run of the key scan runs out of its time; with
+# CHANGED_WHILE_SCANNING naming a file, a line is added to it as a key scan runs.
 scanning_worker() {
     python3 -c 'import os, subprocess, sys
 sys.path.insert(0, sys.argv[1])
@@ -932,6 +934,13 @@ def run(args, *rest, **more):
             names = more["input"].split("\0")[:-1] if more.get("input") else list(map(str, args[4:]))
             note("scan " + os.path.basename(word))
             note("looked " + os.path.basename(word) + " " + " ".join(map(os.path.basename, names)))
+        once = os.environ.get("TIMES_OUT_ONCE")
+        if word.endswith("secret-scan.py") and once and not os.path.exists(once):
+            open(once, "w").close()
+            raise subprocess.TimeoutExpired(args, 0)
+        if word.endswith("secret-scan.py") and os.environ.get("CHANGED_WHILE_SCANNING"):
+            with open(os.environ["CHANGED_WHILE_SCANNING"], "a") as out:
+                out.write("# added while a scan ran\n")
         # stands for a check whose answer goes by a variable of the call: it hits where the variable is set
         if word.endswith("secret-scan.py") and os.environ.get("HITS_WHERE_KNOWN") \
                 and os.environ.get("GUARD_DEST_KNOWN"):
@@ -944,6 +953,11 @@ import after_queue, after_worker
 after_worker._preload()
 import after_found, hand_after
 plain_keep, plain_finish = after_found.keep, after_worker.finish
+plain_findings = hand_after._Judge.findings
+def findings(judge, files, deadline):
+    note("judged " + " ".join(sorted(path.name for path in files)))
+    return plain_findings(judge, files, deadline)
+hand_after._Judge.findings = findings
 def keep(session, refused, notes, env):
     for line in "\n".join(refused).splitlines():
         if line.strip().startswith("["):
@@ -965,6 +979,19 @@ after_worker._serve(after_queue.key(after_queue.environment()), after_worker._co
 # told_under <log> — "<call> <file>" for each file found, in the order of the looks.
 told_under() { awk '$1 == "sheet" { call = $2 } $1 == "told" { print call, $3 }' "$1"; }
 runs_of() { grep -cx "scan $1" "$2" || true; }
+# judged_of <file name> <log> — how many looks judged the file.
+judged_of() { grep -cE "^judged (.* )?$1( |\$)" "$2" || true; }
+# changed_between <folder> <command> — two sheets of one session stand in the folder, which holds clean.md, and the
+# command runs between their looks. The log is ${BATS_TEST_TMPDIR}/log.<name of the folder>.
+changed_between() {
+    local name="${1##*/}" first
+    first="${BATS_TEST_TMPDIR}/first.${name}"
+    mkdir -p "$1"
+    printf 'a line about a zebrafish\n' > "$1/clean.md"
+    WRITES=0 waits "${name}" "$1" 2
+    scanning_worker "${BATS_TEST_TMPDIR}/log.${name}" \
+        "if [ -e $(printf %q "${first}") ]; then $2; else touch $(printf %q "${first}"); fi"
+}
 
 @test "look-behind: the waiting sheets of one session are looked through together, though a log of theirs grows" {
     mk_key
@@ -1057,4 +1084,78 @@ assert answers == [None, None] and not held, (answers, held)' "${GUARD_ROOT}/age
     GUARD_DEST_KNOWN="${BATS_TEST_TMPDIR}" ALSO_WRITE="${OUT}/two/held.md" WRITES=0 waits s2 "${OUT}/two" 1 9
     HITS_WHERE_KNOWN=1 scanning_worker "${log}"
     [ "$(told_under "${log}")" = "toolu_s2_9 ${OUT}/two/held.md" ] || { cat "${log}"; return 1; }
+}
+
+@test "look-behind: a file an earlier sheet judged and found nothing in is not judged again by the next" {
+    # every sheet's window reaches back to the file, as that of the call after one that spread many files does
+    export GUARD_CALL_SLACK_S=60
+    local log="${BATS_TEST_TMPDIR}/log" folder="${ORG}/team/twice"
+    mkdir -p "${folder}"
+    printf 'a line about a zebrafish\n' > "${folder}/clean.md"
+    WRITES=0 waits s1 "${folder}" 3
+    scanning_worker "${log}"
+    [ "$(grep -c '^sheet ' "${log}")" -eq 3 ] && [ "$(judged_of clean.md "${log}")" -eq 1 ] \
+        || { cat "${log}"; return 1; }
+}
+
+@test "look-behind: a file is judged again after it, what the session read, a setting or a word list changed" {
+    export GUARD_CALL_SLACK_S=60
+    mk_key
+    local name file kept
+    # written over with something else
+    file="${ORG}/team/over/clean.md"
+    changed_between "${file%/*}" "echo 'token = \"${FAKE_KEY}\"' > $(printf %q "${file}")"
+    grep -qF "told [secret] ${file}" "${BATS_TEST_TMPDIR}/log.over" || { cat "${BATS_TEST_TMPDIR}/log.over"; return 1; }
+    # written over with as many bytes, and its time of writing put back: only the time of its change tells
+    file="${ORG}/team/same/clean.md"
+    kept="$(printf %q "${BATS_TEST_TMPDIR}/kept-time")"
+    changed_between "${file%/*}" "touch -r $(printf %q "${file}") ${kept}; printf 'a line about a zebrafisk\\n' > \
+        $(printf %q "${file}"); touch -r ${kept} $(printf %q "${file}")"
+    # the second call had read inside a boundary
+    SESSION=marked expects toolu_marked_1 '[]' "company"
+    changed_between "${ORG}/team/marked" "true"
+    # a setting of the guard
+    changed_between "${ORG}/team/set" "echo '# one more line' >> $(printf %q "${GUARD_CONFIG_DIR}/destinations.txt")"
+    # a word the file holds is put on the list
+    file="${ORG}/team/listed/clean.md"
+    changed_between "${file%/*}" "echo zebrafish >> $(printf %q "${H}/.config/anon-words/company.txt")"
+    grep -qF "told [names] ${file}" "${BATS_TEST_TMPDIR}/log.listed" || { cat "${BATS_TEST_TMPDIR}/log.listed"; return 1; }
+    for name in over same marked set listed; do
+        [ "$(judged_of clean.md "${BATS_TEST_TMPDIR}/log.${name}")" -eq 2 ] \
+            || { echo "${name}"; cat "${BATS_TEST_TMPDIR}/log.${name}"; return 1; }
+    done
+}
+
+@test "look-behind: a file a look did not get through is judged again by the next" {
+    export GUARD_CALL_SLACK_S=60
+    local log="${BATS_TEST_TMPDIR}/log" folder="${ORG}/team/cut"
+    mkdir -p "${folder}"
+    printf 'a line about a zebrafish\n' > "${folder}/clean.md"
+    WRITES=0 waits s1 "${folder}" 3
+    TIMES_OUT_ONCE="${BATS_TEST_TMPDIR}/timed-out" scanning_worker "${log}"
+    [ "$(judged_of clean.md "${log}")" -eq 2 ] || { cat "${log}"; return 1; }
+}
+
+@test "look-behind: a file that grew since the answer it was served is not counted as judged" {
+    export GUARD_CALL_SLACK_S=60
+    local log="${BATS_TEST_TMPDIR}/log" folder="${ORG}/team/served" first second
+    first="$(printf %q "${BATS_TEST_TMPDIR}/first")" second="$(printf %q "${BATS_TEST_TMPDIR}/second")"
+    mkdir -p "${folder}"
+    printf 'a line about a zebrafish\n' > "${folder}/clean.md"
+    WRITES=0 waits s1 "${folder}" 3
+    # written on once before the second look, as by a command still running: the answers of the first look serve it,
+    # and say nothing of the new line, so the third look judges it too
+    scanning_worker "${log}" "if [ -e ${first} ]; then [ -e ${second} ] || { touch ${second}; \
+        echo 'one more line' >> $(printf %q "${folder}/clean.md"); }; else touch ${first}; fi"
+    [ "$(judged_of clean.md "${log}")" -eq 3 ] || { cat "${log}"; return 1; }
+}
+
+@test "look-behind: a file judged while a setting changed is judged again by the next" {
+    export GUARD_CALL_SLACK_S=60
+    local log="${BATS_TEST_TMPDIR}/log" folder="${ORG}/team/meanwhile"
+    mkdir -p "${folder}"
+    printf 'a line about a zebrafish\n' > "${folder}/clean.md"
+    WRITES=0 waits s1 "${folder}" 2
+    CHANGED_WHILE_SCANNING="${GUARD_CONFIG_DIR}/secret-allow.txt" scanning_worker "${log}"
+    [ "$(judged_of clean.md "${log}")" -eq 2 ] || { cat "${log}"; return 1; }
 }
