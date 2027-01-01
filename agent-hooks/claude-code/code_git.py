@@ -371,10 +371,8 @@ class _Python:
                 for item in node.body:
                     if isinstance(item, (ast.FunctionDef, ast.AsyncFunctionDef)):
                         self._methods[item.name] = item
-                    elif isinstance(item, ast.Assign):
-                        for target in item.targets:
-                            if isinstance(target, ast.Name):
-                                self._attributes.setdefault(target.id, []).append(item.value)
+                for name, value in run_values.class_gives(node):
+                    self._attributes.setdefault(name, []).append(value)
             elif isinstance(node, ast.Assign):
                 for target in node.targets:
                     self._give(target, "is", node.value)
@@ -467,18 +465,18 @@ class _Python:
             return [word]
         if isinstance(node, ast.Attribute) and node.attr == "parent":
             return _some(_parent(value) for value in self._values(node.value, env, deeper))
-        if isinstance(node, ast.Attribute) and isinstance(node.value, ast.Name) and node.value.id == "self" \
-                and node.attr in self._attributes:
-            return self._held_by_self(node.attr, env, deeper)
+        if isinstance(node, ast.Attribute) and node.attr in self._attributes and not self._of_a_module(node):
+            return self._held_by_class(node.attr, env, deeper)
         if isinstance(node, ast.Subscript):
             return self._subscript(node, env, deeper)
         if isinstance(node, ast.Call):
             return self._call(node, env, deeper)
         return [UNTOLD]
 
-    def _held_by_self(self, attribute: str, env: dict[str, list], depth: int) -> list:
-        """What `self.<attribute>` may be: one value not told, since an object may be given more than its own class
-        writes, and each value the code puts there. The one not told is first: a reader of one value takes it."""
+    def _held_by_class(self, attribute: str, env: dict[str, list], depth: int) -> list:
+        """What `<attribute>`, read off `self`, a class or one of it, may be: one value not told, since an object may
+        be given more than its own class writes, and each value the code puts there. The one not told is first: a
+        reader of one value takes it."""
         name = f"self.{attribute}"
         if name in self._resolving:
             return [UNTOLD]
@@ -680,7 +678,7 @@ class _Python:
         for found in run_values.runs_by_value(self._tree, self._runs_by_name):
             handed = ast.Call(ast.Name(found.name, ast.Load()), found.args, found.keywords)
             # a value not told is not taken for a command: only what the code writes is judged
-            yield from (run for run in self._runs_of(found.call, found.name, handed, moves)
+            yield from (run for run in self._runs_of(found.call, found.name, handed, moves, found.bound)
                         if not run.line.startswith('"${' + _UNTOLD_NAME))
 
     def _runs_by_name(self, call: ast.Call) -> bool:
@@ -688,12 +686,15 @@ class _Python:
         name = self._dotted(call.func)
         return bool(name and (RUNS_COMMAND.fullmatch(name) or RUNS_COMMAND_TOO.fullmatch(name)))
 
-    def _runs_of(self, at: ast.Call, name: str, call: ast.Call, moves: list) -> Iterator[Run]:
-        """The commands `name` runs with the words of `call`, where the code stands at the call `at`."""
+    def _runs_of(self, at: ast.Call, name: str, call: ast.Call, moves: list, bound: tuple = ()) -> Iterator[Run]:
+        """The commands `name` runs with the words of `call`, where the code stands at the call `at`. `bound` is what
+        the parameters of the lambdas between hold (run_values.ValueRun)."""
         function = self._inside.get(id(at))
         before = [move for place, move in moves if place < (at.lineno, at.col_offset)]
         cwd = next((keyword.value for keyword in call.keywords if keyword.arg == "cwd"), None)
         for env, called in self._environments(function, 0):
+            for group in bound:
+                env = {**env, **{parameter: self._values(value, env) for parameter, value in group}}
             folders = self._folders(before[-1] if before else None, cwd, env)
             for value in self._values_run(name, call, env):
                 words = " ".join(value) if isinstance(value, tuple) else value

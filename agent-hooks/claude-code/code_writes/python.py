@@ -729,6 +729,7 @@ class _Reader:
         self._own_values: dict[tuple[int, str], list[ast.AST]] = {}          # (function, name) -> values given there
         self._functions: dict[str, ast.FunctionDef | ast.AsyncFunctionDef] = {}
         self._classes: dict[str, ast.ClassDef] = {}
+        self._class_gives: dict[str, list[ast.AST]] | None = None      # _given_by_a_class, once asked
         self._used_up_names: set[str] = set()    # loop names every read of which goes no further (_used_up)
         self._counts: dict[str, int] = {}        # name -> how many bindings it has (_binding_counts)
         self._splatted = False                   # some call is handed `*arguments` or `**options`
@@ -2267,15 +2268,19 @@ class _Reader:
                     outer += [f"{base.rstrip('/')}/{suffix}" for base in into]
 
     def git_skip(self) -> str | None:
-        runs = [call for call in self._calls if self._runs_command(call)]
-        by_value = run_values.runs_by_value(self._tree, self._runs_command)
-        runs += dict.fromkeys(found.call for found in by_value)
-        if not runs:
+        # each call that runs a command -> what else is handed to it, where lambdas stand between
+        handed: dict[ast.Call, list[ast.AST]] = {call: [] for call in self._calls if self._runs_command(call)}
+        for found in run_values.runs_by_value(self._tree, self._runs_command):
+            handed.setdefault(found.call, []).extend(
+                [*found.within, *(value for group in found.bound for _, value in group)])
+        if not handed:
             return None
         program_wide = self._environment_settings()
-        for call in runs:
+        for call, also in handed.items():
             strings: list[str] = []
-            self._all_strings(call, set(), strings)
+            seen: set[int] = set()
+            for node in (call, *also):
+                self._all_strings(node, seen, strings)
             if not any(GIT_WORD.search(text) for text in strings):
                 continue
             if found := next((m.group(0) for text in strings if (m := GIT_SKIP.search(text))), None):
@@ -2315,19 +2320,35 @@ class _Reader:
         return None
 
     def _all_strings(self, node: ast.AST, seen: set[int], strings: list[str]) -> None:
-        """Every string constant `node` holds, and those written out in the values its names were given
-        (_written_out): a name given a call or a name is not followed, so a large module's other constants
-        under the same name stay out."""
+        """Every string constant `node` holds, and those written out in the values its names and the attributes a
+        class gives were given (_written_out): a name given a call or a name is not followed, so a large module's
+        other constants under the same name stay out."""
         if id(node) in seen:
             return
         seen.add(id(node))
         for inner in ast.walk(node):
             if isinstance(inner, ast.Constant) and isinstance(inner.value, str):
                 strings.append(inner.value)
-            elif isinstance(inner, ast.Name):
-                for value in self._values.get(inner.id, []):
+            elif isinstance(inner, (ast.Name, ast.Attribute)):
+                values = self._values.get(inner.id, []) if isinstance(inner, ast.Name) else self._given_by_a_class(inner)
+                for value in values:
                     for part in _written_out(value):
                         self._all_strings(part, seen, strings)
+
+    def _given_by_a_class(self, node: ast.Attribute) -> list[ast.AST]:
+        """What a class of the code gives the attribute `node` reads, in its body or to `self.<name>`; none where it
+        reads an imported module's."""
+        root = node.value
+        while isinstance(root, ast.Attribute):
+            root = root.value
+        if not self._classes or isinstance(root, ast.Name) and root.id in self._modules:
+            return []
+        if self._class_gives is None:
+            self._class_gives = {}
+            for each in walked_of(self._tree, ast.ClassDef):
+                for name, value in run_values.class_gives(each):
+                    self._class_gives.setdefault(name, []).append(value)
+        return [*self._class_gives.get(node.attr, ()), *self._values.get(f"self.{node.attr}", ())]
 
     def commands_run(self) -> list[str]:
         lines: list[str] = []
