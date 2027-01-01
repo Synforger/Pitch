@@ -50,12 +50,13 @@ def _reading(words: tuple[str, ...], cwd: str, fed: tuple[str, ...], _filled: tu
     kind, name, arguments = found
     if name == program_runs.STDIN or texts.closes_heredoc(name, call.cwd, line):
         if call.fed:    # a word among them that is no file (`sed s/a/a/ f`) hides none of the files beside it
-            fed = [read for file in call.fed if (read := texts.text(file, call.cwd, line)) is not None]
+            fed = [read for file in call.fed
+                   if (read := texts.text(file, call.cwd, line, kind == "shell")) is not None]
         else:
             fed = texts.fed_texts(kind, line)
         text = None if not fed or None in fed else "\n".join(fed)
     else:
-        text = texts.text(name, call.cwd, line)
+        text = texts.text(name, call.cwd, line, kind == "shell")
     return None if text is None else (kind_row(kind)["read_as"], text, len(arguments))
 
 
