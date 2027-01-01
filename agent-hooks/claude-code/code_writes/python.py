@@ -353,11 +353,12 @@ FOLDER_MOVES = frozenset({"os.chdir", "contextlib.chdir"})
 #: first word of a list) and the variables they set (`env=`), which name no file it writes.
 RUNS_COMMAND = re.compile(r"subprocess\.\w+|os\.(?:system|popen|exec\w*|spawn\w*|posix_spawnp?)")
 #: A command that asks the guard's hook what it only answers: `[<python>, <the hook>, "may-read", <paths>...]` (the
-#: README's "A tool asks before it reads where the guard cannot see it walk"). The hook is a file the command runs
-#: and the paths are what it is asked about, so neither is a place the command writes. Whether a word is the hook as
+#: README's "A tool asks before it reads where the guard cannot see it walk") or `[<python>, <the hook>, "reach"]`.
+#: The hook is a file the command runs and the paths are what it is asked about, so neither is a place the command
+#: writes. Whether a word is the hook as
 #: the deployment placed it is the guard's to tell (area-guard.py hands it in as `is_the_guard_hook`): a word that is
 #: any other file counts as before, since a program the guard does not know may write any path it is given.
-ASKS_THE_HOOK = "may-read"
+ASKS_THE_HOOK = frozenset({"may-read", "reach"})
 #: A Python interpreter's file name: `python`, `python3`, `python3.12`.
 PYTHON_PROGRAM = re.compile(r"python(?:\d+(?:\.\d+)*)?")
 #: The shells whose code the program table says an option hands them, and that option, alone or in a bundle (`-lc`).
@@ -388,7 +389,7 @@ def _not_the_guard_hook(source: str) -> bool:
 is_the_guard_hook = _not_the_guard_hook
 
 
-#: The entry guard's file: a list that runs it is held to `may-read` (ASKS_THE_HOOK), not to being a file Python reads.
+#: The entry guard's file: a list that runs it is held to ASKS_THE_HOOK, not to being a file Python reads.
 ENTRY_HOOK = "area-guard.py"
 
 
@@ -457,7 +458,7 @@ def _reader(code: str) -> _Reader:
 
 
 def _writes_reader(code: str) -> _Reader:
-    """The reader of what `code` writes. A command that asks the guard's hook with `may-read` names no file it
+    """The reader of what `code` writes. A command that asks the guard's hook one of ASKS_THE_HOOK names no file it
     writes (see ASKS_THE_HOOK), so it is read as the command without the hook and the paths: its words are
     dropped from the tree, and the code is read again as the tree is written out, so that no part of what the
     result of the command is given to (`answer = subprocess.run(...)`) carries them back."""
@@ -1979,7 +1980,7 @@ class _Reader:
         return name not in self._functions and _pure(name)
 
     def asking_lists(self) -> list[ast.List | ast.Tuple]:
-        """The lists of words that call the guard's hook with `may-read` (ASKS_THE_HOOK): one handed to a call that
+        """The lists of words that ask the guard's hook (ASKS_THE_HOOK): one handed to a call that
         runs a command, or one such a call is handed by name when nothing else uses the name (a list the code also
         reads elsewhere, `open(command[1], "w")`, keeps its words)."""
         found: list[ast.List | ast.Tuple] = []
@@ -2001,14 +2002,14 @@ class _Reader:
         return reads == 1 and self._counts.get(name) == 1
 
     def _asks_the_hook(self, line: ast.AST | None) -> bool:
-        """Whether a command line (a list of words) runs the guard's hook with `may-read`: Python, then a word that
-        is the hook as the deployment placed it (ASKS_THE_HOOK), then the word `may-read`. The words after that
+        """Whether a command line (a list of words) asks the guard's hook: Python, then a word that
+        is the hook as the deployment placed it (ASKS_THE_HOOK), then a word of ASKS_THE_HOOK. The words after that
         are the paths asked about. A command line that does more than ask (`child add`, no command, a hook that
         was changed by hand) is not one."""
         if not isinstance(line, (ast.List, ast.Tuple)) or len(line.elts) < 3:
             return False
         program, hook, command = line.elts[:3]
-        if self._word(command) != ASKS_THE_HOOK or isinstance(hook, ast.Starred) or isinstance(program, ast.Starred):
+        if self._word(command) not in ASKS_THE_HOOK or isinstance(hook, ast.Starred) or isinstance(program, ast.Starred):
             return False
         if self._dotted(program) != "sys.executable" and not _is_an_interpreter(self._word(program)):
             return False
@@ -2130,14 +2131,50 @@ class _Reader:
             name = self._dotted(call.func)
             if not name or not RUNS_COMMAND.fullmatch(name):
                 continue
-            words = self._command_words(name, call)
-            if words is None:
-                continue
             env = next((k.value for k in call.keywords if k.arg == "env"), None)
             settings = [f"{self._word(key)}={self._word(value)}" for key, value in
                         zip(env.keys, env.values) if key is not None] if isinstance(env, ast.Dict) else []
-            lines.append(" ".join([*map(shlex.quote, settings), words]))
+            lines += [" ".join([*map(shlex.quote, settings), words]) for each in self._taken_whole(call)
+                      if (words := self._command_words(name, each)) is not None]
         return lines
+
+    def _taken_whole(self, call: ast.Call) -> list[ast.Call]:
+        """`call`, or, where what it runs is all a `*name` takes (`lambda *a: run(list(a))`), such a call for each
+        call of that lambda or function, with that call's words."""
+        line = call.args[0] if call.args else None
+        if isinstance(line, ast.Call) and self._dotted(line.func) in ("list", "tuple") and len(line.args) == 1:
+            line = line.args[0]
+        if not isinstance(line, ast.Name):
+            return [call]
+        for node in self._nodes:
+            if not (isinstance(node, (ast.Lambda, ast.FunctionDef, ast.AsyncFunctionDef)) and node.args.vararg
+                    and node.args.vararg.arg == line.id and any(inner is call for inner in ast.walk(node))):
+                continue
+            names = {name for name, values in self._values.items() if values == [node]} \
+                if isinstance(node, ast.Lambda) else {node.name}
+            return [ast.Call(func=call.func, args=[ast.List(elts=each.args, ctx=ast.Load()), *call.args[1:]],
+                             keywords=call.keywords)
+                    for each in self._calls if isinstance(each.func, ast.Name) and each.func.id in names] or [call]
+        return [call]
+
+    def _split_string(self, node: ast.AST | None) -> ast.AST | None:
+        """The list `"a b".split()` or `shlex.split("a b")` makes of a string the program holds, else `node`."""
+        if not isinstance(node, ast.Call) or node.keywords:
+            return node
+        by_shell = self._dotted(node.func) == "shlex.split" and len(node.args) == 1
+        if by_shell:
+            text = self._value(node.args[0])
+        elif isinstance(node.func, ast.Attribute) and node.func.attr == "split" and not node.args:
+            text = self._value(node.func.value)
+        else:
+            return node
+        if not (isinstance(text, ast.Constant) and isinstance(text.value, str)):
+            return node
+        try:
+            words = shlex.split(text.value) if by_shell else text.value.split()
+        except ValueError:
+            return node
+        return ast.List(elts=[ast.Constant(word) for word in words], ctx=ast.Load())
 
     def _command_words(self, name: str, call: ast.Call) -> str | None:
         """The command line `call` runs, as a shell reads it, or None when it cannot be told."""
@@ -2154,7 +2191,7 @@ class _Reader:
                 line = ast.List(elts=args[skip:], ctx=ast.Load())
         else:
             line = args[0] if args else None
-        line = self._value(line)
+        line = self._split_string(self._value(line))
         if isinstance(line, (ast.List, ast.Tuple)):
             return " ".join(map(shlex.quote, self._list_words(line)))
         if isinstance(line, ast.Constant) and isinstance(line.value, str):

@@ -298,6 +298,21 @@ places() {
     done
 }
 
+@test "settings files: what a redirect carries into git's or a repository's own settings from elsewhere is refused" {
+    local config="${PERSONAL}/.git/config" command
+    for command in "cat /tmp/x > ${config}" "cat /tmp/x >> ${config}" "cat < /tmp/x >> ${H}/.gitconfig" \
+                   "cat /tmp/x | cat >> ${config}" "sed s/a/b/ /tmp/x > ${config}" "git -C ${PERSONAL} show HEAD:x > ${config}" \
+                   "cd ${PERSONAL} && cat /tmp/x > .git/config && git push origin HEAD"; do
+        bash_in "${PERSONAL}" "${command}"
+        denied "moves where git sends" || { echo "not refused: ${command}: ${output}"; return 1; }
+    done
+    for command in "cat ${config} > /tmp/backup" $'cat >> '"${config}"$' <<\'E\'\n[user]\n\tname = x\nE' \
+                   "echo '[user]' >> ${config}"; do
+        bash_in "${PERSONAL}" "${command}"
+        passed || { echo "refused: ${command}: ${output}"; return 1; }
+    done
+}
+
 @test "settings files: a copy, a move, a link or a read taken from one of git's or ssh's files passes" {
     export XDG_CONFIG_HOME="${H}/xdg" HOMEBREW_PREFIX="${H}/brew"
     local name path command form at=0

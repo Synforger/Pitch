@@ -518,7 +518,7 @@ SCRIPT
 
 # A tool that asks the guard before it walks where the guard cannot see (`area-guard.py may-read`, the README's
 # "A tool asks before it reads where the guard cannot see it walk") runs the hook as a file it reads. The hook is
-# the program the call runs and `may-read` the one command that only answers, so neither is a place the call writes.
+# the program the call runs and `may-read` and `reach` commands that only answer, so neither is a place the call writes.
 HOOK_LINK='.git-hooks/agent-hooks/claude-code/area-guard.py'
 
 ask_setup() {
@@ -532,7 +532,7 @@ asks() {
     printf 'from __future__ import annotations\nimport os\nimport subprocess\nimport sys\nfrom pathlib import Path\n%s\n' "$1" > "${H}/tool/ask.py"
 }
 
-@test "guard clone: a tool that runs the hook's may-read as a list in Python does not write the clone, as a file or as code" {
+@test "guard clone: a tool that runs the hook's may-read or reach as a list in Python does not write the clone, as a file or as code" {
     ask_setup
     local body c
     for body in \
@@ -548,6 +548,8 @@ ask(sys.argv[1:])' \
 'hook = str(Path.home() / ".git-hooks/agent-hooks/claude-code/area-guard.py")
 command = [sys.executable, hook, "may-read", *sys.argv[1:]]
 print(subprocess.run(command, capture_output=True, text=True).returncode)' \
+'HOOK = Path(os.environ.get("AREA_GUARD_HOOK", Path.home() / ".git-hooks/agent-hooks/claude-code/area-guard.py"))
+done = subprocess.run([sys.executable, str(HOOK), "reach"], capture_output=True, text=True, timeout=60, check=False, env=dict(os.environ))' \
 'subprocess.run([sys.executable, "'"${G}"'/agent-hooks/claude-code/area-guard.py", "may-read", "x"])'; do
         asks "${body}"
         for c in "python3 ${H}/tool/ask.py a b" "cd ${H}/tool && python3 ask.py ${HOOK_LINK}"; do
@@ -675,6 +677,10 @@ subprocess.run([${program}, str(hook), \"may-read\", \"a\"])"
 subprocess.run([sys.executable, str(hook), "child", "add", "x"])' \
 'hook = Path.home() / ".git-hooks/agent-hooks/claude-code/area-guard.py"
 subprocess.run([sys.executable, str(hook), "may-write", "s1", "a"])' \
+'hook = Path.home() / ".git-hooks/agent-hooks/claude-code/area-guard.py"
+subprocess.run([sys.executable, str(hook), "export-words"])' \
+'hook = Path.home() / ".git-hooks/agent-hooks/claude-code/area-guard.py"
+subprocess.run([sys.executable, str(hook), "reach"], stdout=open(hook, "w"))' \
 'hook = Path.home() / ".git-hooks/agent-hooks/claude-code/area-guard.py"
 subprocess.run([sys.executable, str(hook)])' \
 'hook = Path.home() / ".git-hooks/agent-hooks/claude-code/area-guard.py"
@@ -972,6 +978,58 @@ every_denied() {
         bash_in "${H}" "${c}"
         passed || { echo "refused: ${c}: ${output}"; return 1; }
     done
+}
+
+# An assignment that may not run leaves what the name held before it: a write through the name is judged with both.
+@test "guard clone: a name set in a condition keeps the folder of the clone it held before" {
+    local form
+    for form in 'd=%s\nif false; then\n d="$(mktemp -d)"\nfi\nrm "$d/README.md"' \
+                'd=%s\n[ -n "$z" ] && d="$(mktemp -d)"\nrm "$d/README.md"' \
+                'f() {\n local d=%s\n if [ -n "$1" ]; then\n  d="$(mktemp -d)"\n fi\n > "$d/README.md"\n}\nf' \
+                'd=%s\n[ -n "$z" ] && d=/tmp/elsewhere\nrm "$d/README.md"' \
+                'd=%s\n[ -n "$z" ] && d="$(cat where)"\nrm "$d/README.md"'; do
+        printf "${form}\n" "${G}" > "${H}/s.sh"
+        bash_in "${G}" "bash ${H}/s.sh"
+        refused_as_clone || { echo "passed: ${form}: ${output}"; return 1; }
+    done
+    # a value the line does not tell takes the place of none: the name is read as written too, from the clone
+    for form in 'd=/tmp/elsewhere\n[ -n "$z" ] && d="$(cat where)"\nrm "$d/README.md"' \
+                'd=/tmp/elsewhere\n[ -n "$z" ] && d="$(cat where)"\nf="$d/y"\nrm "$f"'; do
+        printf '%b\n' "${form}" > "${H}/s.sh"
+        bash_in "${G}" "bash ${H}/s.sh"
+        refused_as_clone || { echo "passed: ${form}: ${output}"; return 1; }
+    done
+    # one the shell always reaches takes the place of what was held
+    for form in 'd=%s\nd="$(mktemp -d)"\nrm "$d/README.md"' 'd=%s\n{ d="$(mktemp -d)"; }\nrm "$d/README.md"'; do
+        printf "${form}\n" "${G}" > "${H}/s.sh"
+        bash_in "${G}" "bash ${H}/s.sh"
+        passed || { echo "refused: ${form}: ${output}"; return 1; }
+    done
+}
+
+# Of many values a name held, those that go the same way stand for one, and the rest are held up to a number: the
+# folder of the clone is past both and stays held.
+@test "guard clone: ... and of many values a name held, the folder of the clone is not let go" {
+    local n many="" folder
+    for n in $(seq 1 20); do many+="[ -n \"\$z\" ] && d=w${n}\n[ -n \"\$z\" ] && d=/tmp/p${n}\n"; done
+    for folder in "${G}" "${H}/pub"; do
+        printf "d=/tmp/elsewhere\n${many}[ -n \"\$z\" ] && d=%s\n[ -n \"\$z\" ] && d=/tmp/other\nrm \"\$d/README.md\"\n" \
+            "${folder}" > "${H}/s.sh"
+        bash_in "${OTHER}" "bash ${H}/s.sh"
+        if [ "${folder}" = "${G}" ]; then
+            refused_as_clone || { echo "passed: ${folder}: ${output}"; return 1; }
+        else
+            passed || { echo "refused: ${folder}: ${output}"; return 1; }
+        fi
+    done
+}
+
+@test "guard clone: ... and the folder of a conversation's record it held before" {
+    mkdir -p "${H}/.claude/projects/p"
+    printf '{}\n' > "${H}/.claude/projects/p/s.jsonl"
+    printf 'd=%s\n[ -n "$z" ] && d="$(mktemp -d)"\nrm "$d/s.jsonl"\n' "${H}/.claude/projects/p" > "${H}/s.sh"
+    bash_in "${H}" "bash ${H}/s.sh"
+    denied || { echo "passed: ${output}"; return 1; }
 }
 
 # A line whose string holds quotes inside a substitution is read a second time, as a copy. What a function body
