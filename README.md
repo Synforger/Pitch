@@ -1726,7 +1726,12 @@ step earlier, before each tool call, from the same `areas.txt`:
   (`mktemp -d`):
   - each call runs in a repository the command made there with `git init`, `git clone` or
     `git worktree add` (a new folder it makes none in is not enough: git goes up from it), and so
-    do `-C`, `--git-dir`, `--work-tree`, `GIT_DIR` and `GIT_WORK_TREE`;
+    do `-C`, `--git-dir`, `--work-tree`, `GIT_DIR` and `GIT_WORK_TREE`. In a shell script the command
+    runs after it made one, a subcommand that sends nothing and works in its own repository (`tag`,
+    `cat-file`, `log`, …) also counts as staying when it runs at the top of that repository; a folder
+    inside it may by then be a link or a repository that leads out. What such a script, or one it runs
+    in turn, brings from a file into that repository's config or into the config of the command's own
+    is read as below;
   - every address (what a clone is taken from, where a push, fetch, pull or `ls-remote` goes, the
     URL given to `git remote add` / `set-url`) is a path in a new folder, and a remote called by
     its name is one the command set;

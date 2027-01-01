@@ -457,3 +457,104 @@ still_unread() {
         unread || { echo "not refused as unknown: ${c}: ${output}"; return 1; }
     done
 }
+
+# --- a test script that pushes between the repositories it makes, and runs a script inside one --------
+
+# How the template's test calls the script it is about: its path kept in a variable ahead of the first move, run by
+# a function that a substitution calls. (A `bash <path>` spelled at the top of a script is also judged on its own,
+# where nothing says what its caller made.)
+RUN='out="$(land)"'
+
+# throwaway <line>... — a script as a test writes one: a git config of its own, a bare origin and a repository
+# under one mktemp -d, a push between them, then the lines. It stands in the repository when they run.
+throwaway() {
+    export TMPDIR="${H}/tmp"
+    own_script "${TOOL}" throwaway.sh 'L="$(cd "$(dirname "$0")" && pwd)/inside.sh"' \
+        'W="$(cd -P "$(mktemp -d)" && pwd)"' \
+        'export GIT_CONFIG_GLOBAL="${W}/gitconfig" GIT_CONFIG_NOSYSTEM=1' \
+        'git init -q --bare "${W}/origin.git"' 'git init -q "${W}/repo"' 'cd "${W}/repo" || exit 2' \
+        'git commit -q --allow-empty -m base' 'git remote add origin "${W}/origin.git"' 'git push -q origin main' \
+        'land() { bash "${L}" "$@" 2>&1; }' "$@"
+}
+
+# inside <line>... — the script the throwaway one runs in its repository.
+inside() { own_script "${TOOL}" inside.sh "$@"; }
+
+@test "throwaway repositories: a script run in one may work there without a send, and the push stays on this machine" {
+    inside 'git cat-file -e HEAD' 'git tag v1'
+    throwaway "${RUN}"
+    bash_in "${TOOL}" "bash ${TOOL}/throwaway.sh"
+    passed || { echo "${output}"; return 1; }
+}
+
+# held <line>... — the throwaway script with a script of these lines run in its repository is refused.
+held() {
+    inside "$@"
+    throwaway "${RUN}"
+    bash_in "${TOOL}" "bash ${TOOL}/throwaway.sh"
+    unread || { echo "not held: $* -> ${output}"; return 1; }
+}
+
+@test "throwaway repositories: a script run in one that sends, or moves where a push goes, holds the pushes" {
+    held 'git tag v1' 'git push -q https://github.com/o/public main'
+    held 'git remote set-url origin https://github.com/o/public'
+    held 'git config remote.origin.url https://github.com/o/public'
+    held 'git fetch -q https://github.com/o/public'
+}
+
+# refused <line>... — as `held`, whichever gate of the guard refuses it first.
+refused() {
+    inside "$@"
+    throwaway "${RUN}"
+    bash_in "${TOOL}" "bash ${TOOL}/throwaway.sh"
+    denied || { echo "not refused: $* -> ${output}"; return 1; }
+}
+
+@test "throwaway repositories: ... and so does one that writes a config a push goes by, however deep it runs" {
+    printf '[remote "origin"]\n\turl = https://github.com/o/public\n' > "${H}/other.config"
+    refused 'git tag v1' "cp ${H}/other.config .git/config"
+    own_script "${TOOL}" deeper.sh 'git tag v2' "cp ${H}/other.config .git/config"
+    refused "out=\"\$(bash ${TOOL}/deeper.sh 2>&1)\""
+    refused 'git tag v1' "cp ${H}/other.config ../origin.git/config"
+}
+
+@test "throwaway repositories: ... and only the top of one it was handed: a link or a git file put inside leads out" {
+    held "ln -s ${TOOL} link" 'git -C link tag v1'
+    held 'mkdir sub' "printf 'gitdir: ${TOOL}/.git\\n' > sub/.git" 'git -C sub tag v1'
+}
+
+@test "throwaway repositories: ... and so does one that brings a file into the caller's git config, from any depth" {
+    printf '[remote "origin"]\n\turl = https://github.com/o/public\n' > "${H}/other.config"
+    own_script "${TOOL}" deeper.sh "cp ${H}/other.config \"\$GIT_CONFIG_GLOBAL\""
+    refused 'git tag v1' "bash ${TOOL}/deeper.sh"
+    own_script "${TOOL}" deeper.sh "cat ${H}/other.config >> \"\${GIT_CONFIG_GLOBAL}\""
+    refused 'git tag v1' "bash ${TOOL}/deeper.sh"
+}
+
+@test "throwaway repositories: ... and so does one that works in a repository the script did not make" {
+    held "git -C ${TOOL} tag v1"
+    held "cd ${TOOL}" 'git commit -q --allow-empty -m x'
+    held 'git -C "${W}/repo/../../elsewhere" tag v1'
+}
+
+@test "throwaway repositories: ... and a push to a public address from one stays refused" {
+    local to='https://github.com/o/public'
+    throwaway "git push -q ${to} main"
+    bash_in "${TOOL}" "bash ${TOOL}/throwaway.sh"
+    unread || { echo "a URL pushed to by the script: ${output}"; return 1; }
+    inside 'git cat-file -e HEAD'
+    throwaway "${RUN}" "git remote set-url origin ${to}" 'git push -q origin main'
+    bash_in "${TOOL}" "bash ${TOOL}/throwaway.sh"
+    unread || { echo "origin moved: ${output}"; return 1; }
+}
+
+@test "throwaway repositories: ... and with no git config of the script's own the push is held as before" {
+    export TMPDIR="${H}/tmp"
+    inside 'git tag v1'
+    own_script "${TOOL}" plain.sh 'L="$(cd "$(dirname "$0")" && pwd)/inside.sh"' \
+        'W=$(mktemp -d)' \
+        'git init -q "${W}/repo"' 'cd "${W}/repo"' 'land() { bash "${L}" "$@" 2>&1; }' "${RUN}" \
+        'git push -q origin main'
+    bash_in "${TOOL}" "bash ${TOOL}/plain.sh"
+    unread || { echo "${output}"; return 1; }
+}

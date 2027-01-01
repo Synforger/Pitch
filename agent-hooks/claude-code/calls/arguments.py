@@ -146,7 +146,8 @@ def with_own_folder_told(code: str, file: Path, *, absolute: bool, bash: bool,
     runs the script; a `cd` that surely runs, at the top level; a variable nothing else of the script may set, read
     by this shell alone. A script called by a relative name (`absolute` false) has one only up to its first move."""
     own = str(file)
-    if not PLAIN_WORD.fullmatch(own):
+    # every folder written out is one taken from the script's path: a script that takes none is not read again
+    if not OWN_FOLDER.search(code) or not PLAIN_WORD.fullmatch(own):
         return code
     try:
         places: list[tuple[int, int]] = []
