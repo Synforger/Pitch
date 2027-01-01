@@ -1,0 +1,5 @@
+# .bind: opens a socket at the address it is handed first, and writes no file there
+call = ".bind"
+
+[[reads]]
+address = true               # a text or a path in the address's place stays written: a unix socket is made there
