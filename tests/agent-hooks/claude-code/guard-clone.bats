@@ -1663,3 +1663,44 @@ every_denied() {
     bash_in "${G}" "bash ${H}/s.sh"
     refused_as_clone || { echo "passed: a body's own name with no value: ${output}"; return 1; }
 }
+
+# echo_of <folder> — the folder as what a substitution prints.
+echo_of() { printf '$(printf %%s %s)' "$1"; }
+
+# exported <folder> — every way a command line hands a shell code that spells <folder> by a variable it exports.
+exported() {
+    printf 'bash -c '\''cp /etc/hosts "$d/a.txt"'\''\n' > "${H}/literal.sh"
+    local set="export d=$1; " write='cp /etc/hosts "$d/a.txt"'
+    forms=("${set}env -S \"bash -c '${write//\"/}'\"" "${set}su root -c '${write}'" "${set}trap '${write}' EXIT" \
+           "${set}bash <<<'${write}'" "${set}bash <<'E'"$'\n'"${write}"$'\n'"E" "${set}bash literal.sh" \
+           "${set}trap \"cp /etc/hosts \$d/a.txt\" EXIT" "${set}bash -c 'cp /etc/hosts \`echo \$d\`/a.txt'" \
+           "${set}cp /etc/hosts \`echo \$d\`/a.txt" "${set}cp /etc/hosts \$(echo \$d)/a.txt" \
+           "cp /etc/hosts $(echo_of "$1")/a.txt" "rm $(echo_of "$1")/a.txt")
+}
+
+@test "guard clone: a write spelled by an exported variable is refused in whatever way a shell is handed it" {
+    local c forms
+    exported "${G}"
+    for c in "${forms[@]}"; do
+        bash_in "${H}" "${c}"
+        refused_as_clone || { echo "not refused as the clone's: ${c}: ${output}"; return 1; }
+    done
+}
+
+@test "guard clone: ... and the same ways write a folder that is not the clone" {
+    local c forms
+    exported "${OTHER}"
+    for c in "${forms[@]}"; do
+        bash_in "${H}" "${c}"
+        passed || { echo "refused: ${c}: ${output}"; return 1; }
+    done
+}
+
+@test "guard clone: ... and a trap of the clone's folder that spells a value the line does not hold passes" {
+    local c
+    for c in "cd ${G} && t=\$(mktemp) && trap 'rm -f \"\$t\"' EXIT" "cd ${G} && trap 'rm -f \"\$t\"' EXIT" \
+             "cd ${G} && trap - EXIT"; do
+        bash_in "${G}" "${c}"
+        passed || { echo "refused: ${c}: ${output}"; return 1; }
+    done
+}

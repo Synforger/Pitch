@@ -182,7 +182,7 @@ import path_checks  # noqa: E402
 from calls import Call, shell_assignments  # noqa: E402
 from calls.function_calls import defined_names, with_calls_filled  # noqa: E402
 from calls import program_runs  # noqa: E402
-from calls.shell_assignments import HELD_USE, HeldValues  # noqa: E402
+from calls.shell_assignments import HELD_USE, HeldValues, printed_lines  # noqa: E402
 from calls.substituted_scripts import with_scripts_piped  # noqa: E402
 from programs import registry  # noqa: E402
 import refusal_hints  # noqa: E402
@@ -2343,6 +2343,19 @@ def with_held_written(code: str, environment: dict[str, list[str]]) -> list[str]
             for at in range(choices)]
 
 
+#: A substitution that only prints the words it spells (`$(echo /a/b)`, a `printf` in backticks).
+PRINTING = r"""((?:echo|printf) [^$`'"\\;&|<>()*?#]*)"""
+PRINTED = re.compile(rf"\$\({PRINTING}\)|`{PRINTING}`")
+
+
+def as_printed(word: str) -> str:
+    """`word` with each substitution that prints one word written as that word."""
+    def one(found: re.Match) -> str:
+        lines = printed_lines((found[1] or found[2]).split())
+        return lines[0] if len(lines) == 1 and len(lines[0].split()) == 1 else found[0]
+    return PRINTED.sub(one, word)
+
+
 @functools.lru_cache(maxsize=None)
 def named_stretches(command: str, cwd: str, depth: int = 0, relative: bool = True) -> tuple[Said, ...]:
     """Each stretch that can name a file, of a Bash command (said) and of the code of a file it runs
@@ -4019,7 +4032,8 @@ def _names_read(command: str, cwd: str, depth: int, *, deployed_code: bool, dist
 
     def run_given(given: dict[str, str], tool: str, code: str, base: str, **how) -> None:
         """`run` for code a call hands on with the variables `given` set in front of it; Python code written into the
-        command also with the environment's paths written where it reads them."""
+        command also with the environment's paths written where it reads them. A shell's code is read once more with
+        what the line holds set ahead of it: an export reaches the shell however the code is handed to it."""
         if tool.startswith("python") and not how.get("from_file"):
             read = {name: value for name in CODE_NAMES.findall(code)
                     if (value := held_environment.path_value(name, "", "/", (command, *outer))) is not None}
@@ -4027,8 +4041,11 @@ def _names_read(command: str, cwd: str, depth: int, *, deployed_code: bool, dist
             asked = code_writes.python.hook_names_asked(code)
             code = environment_paths.with_values(code, {name: value for name, value in read.items() if name not in asked})
         elif tool in SHELLS:
-            code = "".join(f"{name}={shlex.quote(value) if not UNKNOWN.search(value) else '$(:)'}\n"
-                           for name, value in given.items() if re.search(rf"\$\{{?{name}\b", code)) + code
+            def behind(names: dict[str, str]) -> str:
+                return "".join(f"{name}={shlex.quote(value) if not UNKNOWN.search(value) else '$(:)'}\n"
+                               for name, value in names.items() if re.search(rf"\$\{{?{name}\b", code)) + code
+            run(tool, behind(given), base, **how)       # what it was refused for stays refused
+            code = behind({**values, **given})
         run(tool, code, base, **how)
 
     def lines_run(tool: str, code: str, base: str, file: str | None) -> None:
@@ -4113,6 +4130,9 @@ def _names_read(command: str, cwd: str, depth: int, *, deployed_code: bool, dist
             words = [*words, *piped]        # xargs adds the words it reads to the command
         if words[:1] == ["eval"]:       # `eval "$S"` runs what the line set S to
             lines = list(dict.fromkeys([*lines, " ".join(filled(for_zsh_within(word)) for word in words[1:])]))
+        elif words[:1] == ["trap"]:     # its action, where the line holds every value it spells (`$tmp` unknown: not read)
+            action = map(filled, words[1 + (words[1:2] == ["--"]):][:1])
+            lines = list(dict.fromkeys([*lines, *(code for code in action if not UNKNOWN.search(code))]))
         for code in lines:
             handed_code("bash", code, standing.here)
         for inner in nested:
@@ -4299,6 +4319,10 @@ def _names_read(command: str, cwd: str, depth: int, *, deployed_code: bool, dist
         for names in (written, removed):
             names += [(path, stood) for name, stood in names
                       if (path := held_environment.written_out(name, (command, *outer))) != name]
+    # What a substitution prints into a name is that name: read beside the word as it stands, never in its place.
+    for names in (written, removed):
+        names += [(path, stood) for name, stood in names if (path := as_printed(name)) != name]
+    folder_orders += [(path, stood, reach) for name, stood, reach in folder_orders if (path := as_printed(name)) != name]
 
     def matched(name: str, stood: str) -> list[str]:
         """The names a word stands for, written out from the folder the command stood in (a glob: its matches)."""
