@@ -58,6 +58,7 @@ import shlex
 import text_reads
 
 from calls import run_values
+from calls.languages import language_of
 from collections.abc import Callable, Iterator
 from syntax_trees import own_tree, parsed, walked, walked_of
 from code_writes.python_argv import (  # noqa: F401
@@ -315,6 +316,46 @@ def with_arguments(code: str, words: list[str]) -> str:
         return ast.unparse(_Arguments(words).visit(own_tree(code)))
     except (SyntaxError, ValueError, RecursionError):
         return code
+
+
+#: The calls that load the file at a path as a module, the path their second argument.
+_LOADERS = frozenset({"SourceFileLoader", "spec_from_file_location"})
+#: A word the shell fills in, which names no file as it stands.
+_FILLED_IN = re.compile(r"[$`*?\[]")
+#: Code that drops the script's own name from its words, so that each word moves one place down.
+_DROPS_A_WORD = re.compile(r"\bdel\s+(?:sys\.)?argv\[0\]|\bargv\.pop\(0\)")
+
+
+def handed_runs(code: str, words: list[str]) -> list[str]:
+    """The command lines that run a file `code` takes from the `words` it is handed (`runpy.run_path(sys.argv[1])`,
+    `exec(open(sys.argv[1]).read())`), which it runs only with the words written out: each file named by a word as it
+    stands, with the words after it."""
+    named = {word for word in words if word and not _FILLED_IN.search(word)}
+    if not named or "argv" not in code and "argparse" not in code:
+        return []
+    lines: list[str] = []
+    before = set(commands_run(code))
+    for shifted in (False, True) if _DROPS_A_WORD.search(code) else (False,):
+        try:
+            filled = ast.unparse(_Arguments(words, running=True, shifted=shifted).visit(own_tree(code)))
+            files = _reader(filled).files_run_of(named)
+        except (SyntaxError, ValueError, RecursionError):
+            continue
+        lines += [shlex.join(["python3", file, *words[words.index(file) + 1:]]) for file in files]
+        lines += [line for line in commands_run(filled) if line not in before and _starts_one_of(line, named)]
+    return list(dict.fromkeys(lines))
+
+
+def _starts_one_of(line: str, named: set[str]) -> bool:
+    """Whether the program of `line`, or the file an interpreter there is handed first, is one of `named`."""
+    try:
+        parts = shlex.split(line)
+    except ValueError:
+        return False
+    while parts and "=" in parts[0]:
+        parts = parts[1:]
+    return bool(parts) and (parts[0] in named
+                            or len(parts) > 1 and parts[1] in named and language_of(parts[0]) in ("python", "shell"))
 
 
 def written_with_arguments(code: str, words: list[str]) -> str:
@@ -754,6 +795,28 @@ class _Reader(_Values, _ReadCalls, _Targets, _Commands):
             if program_wide:
                 return program_wide
         return None
+
+    def files_run_of(self, named: set[str]) -> list[str]:
+        """Those of `named` that the path the code runs is made of: what `runpy.run_path` or a loader of a module is
+        handed, and what `exec` is handed, through the values its names were given."""
+        found: list[str] = []
+        for call in self._calls:
+            name = self._dotted(call.func) or ""
+            if name in _RUNS_A_FILE:
+                pending = call.args[:1]
+            elif name.rpartition(".")[2] in _LOADERS:
+                pending = [*call.args[1:2], *(each.value for each in call.keywords if each.arg in ("path", "location"))]
+            else:
+                continue
+            seen: set[str] = set()
+            while pending:
+                for part in ast.walk(pending.pop()):
+                    if isinstance(part, ast.Constant) and part.value in named:
+                        found.append(part.value)
+                    elif isinstance(part, ast.Name) and part.id not in seen:
+                        seen.add(part.id)
+                        pending += self._values.get(part.id, [])
+        return list(dict.fromkeys(found))
 
     def commands_run(self) -> list[str]:
         lines: list[str] = []

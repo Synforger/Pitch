@@ -2708,6 +2708,7 @@ def code_sends(command: str, cwd: str | CommandFolder, send_scan: Path, depth: i
             for reading in [*readings, *read_beside]:
                 forms += [form for source in (*reading.sending_forms, *reading.imported, *reading.startup)
                           for form in ((source.program, source.text), *handed_forms(source)) if form not in forms]
+                forms += [("bash", line) for line in reading.handed_lines if ("bash", line) not in forms]
             on_disk = [reading.on_disk for reading in readings]
             run_files = [reading.file for reading in [*readings, *read_beside] if reading.file is not None]
             fed_by_line = any(reading.file is None and reading.sources for reading in readings)

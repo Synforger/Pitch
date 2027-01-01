@@ -56,8 +56,11 @@ class _Arguments(ast.NodeTransformer):
     `sys.argv[0]` is the script's name, which is none of the words. What the reading cannot follow
     (a name that takes the rest of the words, a parser built another way or passed on) is left as it is."""
 
-    def __init__(self, words: list[str]) -> None:
-        self._argv = ["", *words]
+    def __init__(self, words: list[str], *, running: bool = False, shifted: bool = False) -> None:
+        """`running`: for which file the code runs, each word is written where it stands even where the code may
+        change the words later (`exec`, `del sys.argv[0]`). `shifted`: as after such a `del`, the words from 0 on."""
+        self._argv = list(words) if shifted else ["", *words]
+        self._running = running
         self._modules: set[str] = set()
         self._names: set[str] = set()
         self._spaces: dict[str, dict[str, ast.expr]] = {}   # a name given parse_args() -> option name -> its word
@@ -69,7 +72,7 @@ class _Arguments(ast.NodeTransformer):
                 self._modules.update(alias.asname or alias.name for alias in found.names if alias.name == "sys")
             elif isinstance(found, ast.ImportFrom) and found.module == "sys":
                 self._names.update(alias.asname or alias.name for alias in found.names if alias.name == "argv")
-        if self._words_may_change(walked):
+        if not self._running and self._words_may_change(walked):
             return node
         self._spaces = self._parsed_options(walked)
         return self.generic_visit(node)
@@ -105,7 +108,7 @@ class _Arguments(ast.NodeTransformer):
     def visit_Subscript(self, node: ast.Subscript) -> ast.AST:
         if (named := self._vars_name(node)) is not None:
             return self._spaces[named[0]][named[1]]
-        if self._is_argv(node.value):
+        if self._is_argv(node.value) and isinstance(node.ctx, ast.Load):
             index = node.slice
             if isinstance(index, ast.Constant) and isinstance(index.value, int):
                 try:

@@ -4472,6 +4472,8 @@ def _names_read(command: str, cwd: str, depth: int, *, deployed_code: bool, dist
                                 handed_code(source.program, text, here, from_file=True, look_in=look_in,
                                             file=str(source.file) if source.file else None,
                                             on_disk=not source.written_by_command)
+                    for command_line in reading.handed_lines:
+                        handed_code("sh", command_line, here)
         return False
 
     # The command line is read in order, following where it stands, as sends_of does for a send:
@@ -4776,6 +4778,9 @@ def _ran_scripts(command: str, cwd: str, depth: int, fed_only: bool, every_form:
                         found += [(source, here) for source in (reading.every_form if every_form else reading.sources)]
                     if not fed_only:
                         found += [(source, here) for source in (*reading.imported, *reading.startup)]
+                        for code in reading.handed_lines if depth < NESTED else ():
+                            found += ran_scripts_with_arguments(code, here, depth + 1, every_form=every_form,
+                                                                led_by=links.made())
                     if reading.on_disk is None and depth < NESTED and SHELL_CODE.fullmatch(tool):
                         codes = code_options.first_code(tool, call[1:])
                         for code in map(standing.handing, codes):
@@ -6672,6 +6677,8 @@ def _python_runs_of(command: str, cwd: str, depth: int, source: Source,
                 called = calls.read(Call(tuple(rest), here, files))
                 readings = called.sources
                 yield from ((each.text, [], here, (each.file, each.text)) for each in called.imported)
+                for code in called.handed_lines:
+                    yield from python_runs(code, here, depth + 1, source, filled)
                 for each in called.startup:
                     if SHELL_CODE.fullmatch(each.program):
                         yield from python_runs(each.text, here, depth + 1, (each.file, each.text), filled)
@@ -7214,7 +7221,8 @@ def python_imports_of(command: str, cwd: str, depth: int = 0,
             reading = calls.read(Call(tuple(words), here, fed, calls.python_imports.pythonpath_of(outer, here)))
             if reading.imports != calls.python_imports.NOTHING and not looked_up:
                 found.append(reading.imports)
-            for code in shells_of(reading, words, (*reading.sources, *reading.startup)) if depth < NESTED else []:
+            for code in (*shells_of(reading, words, (*reading.sources, *reading.startup)),
+                         *reading.handed_lines) if depth < NESTED else []:
                 found += python_imports_of(code, here, depth + 1, outer)
     return distinct(found)
 
@@ -8292,6 +8300,8 @@ def _send_places(command: str, cwd: str, depth: int, given: tuple[tuple[str, str
             if SHELL_CODE.fullmatch(source.program):
                 for text in handed_texts(source):
                     inner(text, source.environment)
+        for code in reading.handed_lines:
+            inner(code)
         script = reading.on_disk
         if script is not None and SHELL_CODE.fullmatch(script.program):
             pass                        # the words run that file: they are not read as a command of their own
