@@ -3976,6 +3976,9 @@ So is `/` itself, named with them or alone, as a `/` in that text does: what is 
 with the folders the command names.
 `/proc` and `/sys` of Linux, and `/dev/fd`, are neither walked nor looked at: what the kernel shows there is no file a call
 left, some of it has no end to read to, and under `/dev/fd` a look would read what it holds open itself.
+The output Claude Code keeps of another conversation's background command
+(`<temporary root>/claude-<user id>/<project>/<conversation>/tasks/<name>.output`) is not told, where the file was made
+during a call of that conversation and no call of this one, and the guard did not hand it over as a destination.
 A file of another user that this user may not write, in a folder it may not write either (a log of the system), is
 not looked at: no call of the session, which has no `sudo`, put it there. In a folder this user may write, such a file
 is looked at as any other, since a call can have put it there (a container through a mount, a `mv`).

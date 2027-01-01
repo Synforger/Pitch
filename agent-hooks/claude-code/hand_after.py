@@ -429,6 +429,17 @@ def _no_call_wrote(path: Path, stat: os.stat_result) -> bool:
     return stat.st_uid != os.geteuid() and not os.access(path, os.W_OK) and not os.access(path.parent, os.W_OK)
 
 
+def _task_writer(path: Path, temporary: set[Path]) -> str | None:
+    """The conversation whose background command Claude Code writes into the file, as its path says
+    (`<temporary root>/claude-<user id>/<project>/<conversation>/tasks/<name>.output`); None for any other file."""
+    if path.suffix != ".output" or len(path.parents) < 5:
+        return None
+    tasks, conversation, _, made_for_user, root = path.parents[:5]
+    if tasks.name != "tasks" or made_for_user.name != f"claude-{os.geteuid()}" or root not in temporary:
+        return None
+    return conversation.name
+
+
 def _git(folder: Path, *words: str, fed: str | None = None, limit_s: float = GIT_LIMIT_S) -> str | None:
     """What git prints in `folder`, or None when it cannot say. check-ignore's "none of them" is an answer."""
     import subprocess   # loaded where it is used: most calls find no changed file
@@ -1297,12 +1308,15 @@ class _Look:
                             self.began, self.event.get("transcript_path"))
         # what the guard itself keeps is no session's writing
         kept_by_guard = [guard_places.marks_on_disk(), resolved(guard_places.word_tables_folder())]
+        calls_of = functools.cache(call_records.calls_of)
         for path, found in self.found.items():
             if path in clean:
                 continue
             own, ran = self.calls.in_own(found.moment), self.calls.ran(found.moment)
             # asked before a file is put off: a file kept from an earlier look has passed these, by that look
             if not (own or ran or found.carried) and self._only_in_temporary(path, found.rest):
+                continue
+            if not found.handed and self._of_another_conversation(path, calls_of):
                 continue
             if found.rest is not None and not own and not self._of_the_cut_calls(path, found):
                 continue
@@ -1343,6 +1357,15 @@ class _Look:
             places = [*places, Path(rest.folder)]
         return any(holds(root, path) for root in self.temporary) \
             and not any(holds(place, path) for place in places)
+
+    def _of_another_conversation(self, path: Path, calls_of: Callable[[str], call_changes.Within]) -> bool:
+        """Whether the file is the output of another conversation's background command: it lies in that one's folder
+        for them, and was made during one of its calls and no call of this session. Where either cannot be told, it
+        is not."""
+        writer = _task_writer(path, self.temporary)
+        if writer is None or writer == self.session or (born := left_outside.born(path)) is None:
+            return False
+        return calls_of(writer)(born) and not (self.calls.ran(born) or calls_of(self.session)(born))
 
     def _of_the_cut_calls(self, path: Path, found: _Found) -> bool:
         """Whether a file a walk went on to changed, or was made, during a call whose walk was cut off. What changed

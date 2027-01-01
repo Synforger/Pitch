@@ -591,6 +591,36 @@ another() {
     unlisted "${PUBLIC}/child.md"
 }
 
+@test "hand-after: the output of another conversation's background command is not told; other files there still are" {
+    key_scan_stand_in
+    export TMPDIR="${H}/tmp"
+    local made="${H}/tmp/claude-$(id -u)/project" name value
+    value="FAKE""KEY-$(date +%s)"
+    mkdir -p "${made}/s1/tasks" "${made}/s2/tasks" "${made}/s3/tasks"
+    local theirs="${made}/s2/tasks/theirs.output" named="${made}/s2/tasks/named.output" \
+        own="${made}/s1/tasks/own.output" unknown="${made}/s3/tasks/unknown.output" \
+        here="${made}/s2/tasks/here.output"
+    read_in "${ACME}/received/notes.md"
+    began
+    after toolu_1 Bash "${ORG}"
+    # made while a call of s2 ran and none of this session: s3 has no record of a call
+    began
+    for name in "${theirs}" "${named}" "${own}" "${unknown}"; do printf 'started\n' > "${name}"; done
+    another toolu_2 "${ORG}"
+    sleep 1
+    began
+    for name in "${theirs}" "${named}" "${own}" "${unknown}" "${here}"; do
+        printf 'key=%s\n' "${value}" >> "${name}"
+    done
+    expects toolu_3 "[[\"${H}/tmp\", true], [\"${named}\", false]]"
+    after toolu_3 Bash "${OUT}"
+    reported
+    [[ "${output}" != *"${theirs}"* ]] || { echo "told: ${output}"; return 1; }
+    for name in "${named}" "${own}" "${unknown}" "${here}"; do
+        [[ "${output}" == *"${name}"* ]] || { echo "not told: ${name}: ${output}"; return 1; }
+    done
+}
+
 @test "hand-after: the same while the other session's call has not ended, known by where its last call stood" {
     read_in "${ACME}/received/notes.md"
     began
