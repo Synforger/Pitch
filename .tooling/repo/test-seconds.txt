@@ -79,7 +79,9 @@ tests/agent-hooks/claude-code/orders-edit.bats 3.1
 tests/agent-hooks/claude-code/outgoing-commands.bats 157.6
 tests/agent-hooks/claude-code/outgoing-files.bats 176.3
 tests/agent-hooks/claude-code/outgoing-order.bats 229.5
-tests/agent-hooks/claude-code/outgoing.bats 370.4
+tests/agent-hooks/claude-code/outgoing-code.bats 76.5
+tests/agent-hooks/claude-code/outgoing-documents.bats 97.2
+tests/agent-hooks/claude-code/outgoing.bats 196.8
 tests/agent-hooks/claude-code/path-checks.bats 32.3
 tests/agent-hooks/claude-code/peers-local.bats 117.3
 tests/agent-hooks/claude-code/peers.bats 172.9
