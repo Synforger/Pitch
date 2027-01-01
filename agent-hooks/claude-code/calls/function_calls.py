@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import dataclasses
 import functools
+import itertools
 import os
 import re
 import shlex
@@ -406,24 +407,50 @@ def _array_words(tokens: list[_Token]) -> set[int]:
     return found
 
 
+#: The builtins that run the command their words spell in this shell.
+RUNS_ITS_WORDS = frozenset({"command", "builtin"})
+#: The option of `command` that only tells what a name is.
+ASKS_ONLY = re.compile(r"-p?[vV]+")
+
+
 def _calls_unseen(tokens: list[_Token], bodies: dict[str, list[tuple[int, int]]], *, handed: bool) -> bool:
     """Whether a function may be called where the text names none: a command whose program is filled in by the shell
-    (`${name}t`, `"$@"` outside a body) and holds no `/`; with `handed`, also a file read into this shell, which has
-    the script's words, and an `eval` of a text filled in."""
+    (`${name}t`, `"$@"` outside a body) and holds no `/`, also inside a substitution; with `handed`, also a file read
+    into this shell, which has the script's words, an `eval` of a text filled in, and a trap (_trap_unseen)."""
     arrays = _array_words(tokens)
+    if any(token.kind == "inner" and _calls_unseen(_read(str(token.value)), {}, handed=handed) for token in tokens):
+        return True
     for command in _commands(tokens):
         words = _command_words(command)
+        while len(words) > 1 and words[0].value in RUNS_ITS_WORDS:
+            words = [] if ASKS_ONLY.fullmatch(str(words[1].value)) else _past_options(words[1:])
         if not words or words[0].start in arrays:
             continue
         program = words[0].value
         inside = any(start <= words[0].start < stop for spans in bodies.values() for start, stop in spans)
-        if isinstance(program, Word) and program.expands and "/" not in program \
+        if isinstance(program, Word) and program.expands and "/" not in re.sub(r"\$\{[^}]*\}", "", program) \
                 and not (inside and POSITIONAL.fullmatch(str(program))):
+            return True
+        if handed and program == "trap" and any(_trap_unseen(token.value, bodies) for token in _past_options(words[1:])[:1]):
             return True
         if handed and (program in ("source", ".") or program == "eval" and any(
                 isinstance(token.value, Word) and token.value.expands for token in words[1:])):
             return True
     return False
+
+
+def _past_options(words: list[_Token]) -> list[_Token]:
+    """The words behind the options (`-p`, `--`) that stand ahead of them."""
+    return list(itertools.dropwhile(lambda token: str(token.value).startswith("-"), words))
+
+
+def _trap_unseen(text: object, bodies: dict[str, list[tuple[int, int]]]) -> bool:
+    """Whether the text a trap runs may call a function without its name standing in it as written."""
+    if isinstance(text, Word) and text.expands:
+        return True
+    tokens = _read(str(text))
+    return any(words and words[0].value in bodies for words in map(_command_words, _commands(tokens))) \
+        or _calls_unseen(tokens, {}, handed=True)
 
 
 def _own_bodies(code: str, *, handed: bool = False) -> dict[str, list[tuple[int, int]]]:

@@ -691,13 +691,28 @@ def _set_from_own_place(code: str, written: str) -> tuple[str, bool]:
     return "".join(lines), set_again
 
 
+def _shift_runs(ahead: str, count: int, left: list[str]) -> bool:
+    """Whether a `shift` ahead of a `;` surely runs: enough words are left, and the text ahead of it ends no line in
+    a joining operator, holds no heredoc and leaves no string open."""
+    if count > len(left) or "<<" in ahead or re.search(r"(?:\\|&&|\|)\s*\Z", ahead):
+        return False
+    try:
+        shlex.split(ahead)
+    except ValueError:
+        return False
+    return True
+
+
 def _without_shifts(code: str, words: list[str], keep_escaped: bool) -> tuple[str, bool]:
     """(the script with each `shift` at its top level applied to what follows it, and whether one sits
     inside a block). The words of each stretch are written out here; the rest of the text is not touched."""
     depth, left, out, inside = 0, list(words), [], False
+    before = ""
     for line in code.splitlines():
-        shifted = False
+        shifted, ahead, before = False, before, before + line + "\n"
         while depth == 0 and (shift := SHIFT_LEADS.match(line)):
+            if line[shift.end():].strip() and not _shift_runs(ahead, int(shift.group(1) or 1), left):
+                break
             left = left[int(shift.group(1) or 1):]
             line, shifted = line[shift.end():], True
         if shifted and not line.strip():
