@@ -3793,8 +3793,9 @@ lies in a call of theirs. Only its own may
 remove it; of any other the session is told to put back what it changed. It stays own while it holds what was
 listed; changed by another tab, it is nobody's own. A file moved or copied with its times keeps the creation
 time it had, so it is not the mover's to remove. The record goes when the file is removed, or is back to what git
-holds (tracked, clean, and not the listed content). A wrong entry is taken off by the guard's own tab:
-`left_outside.py --clear <path>`. The session's work folder, the agents' folders and the settings are
+holds (tracked, clean, and not the listed content); the id git stores the listed content under stays, and
+`pre-push` (`--check-sent`) refuses commits that hold it, or a listed file. A wrong entry is taken off by the
+guard's own tab: `left_outside.py --clear <path>`. The session's work folder, the agents' folders and the settings are
 never listed.
 
 What this look does not see:
