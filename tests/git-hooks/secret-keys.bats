@@ -288,3 +288,23 @@ staged() {
     stopped_for_key
     [[ "${output}" == *"held.zip!conf/.env.sample:41:"* ]] || { echo "${output}"; return 1; }
 }
+
+@test "commit-msg: a key in the message stops the commit, in an exempt and a corpus repository too" {
+    for scope in other exempt corpus; do
+        mk_repo synforger
+        [ "${scope}" = other ] || git config guard.scope "${scope}"
+        printf 'docs: a note\n\nkey = "%s"\n' "${FAKE_KEY}" > "${BATS_TEST_TMPDIR}/msg"
+        run_commit_msg "${BATS_TEST_TMPDIR}/msg"
+        [ "$status" -ne 0 ]
+        stopped_for_key
+        [[ "${output}" == *"commit message:3:"* ]]
+    done
+}
+
+@test "commit-msg: a message with no key passes, and what commit -v shows under the scissors is not read" {
+    mk_repo synforger
+    printf 'fix: take a key out\n# %s >8 %s\n-key = "%s"\n' "------------------------" "------------------------" \
+        "${FAKE_KEY}" > "${BATS_TEST_TMPDIR}/msg"
+    run_commit_msg "${BATS_TEST_TMPDIR}/msg"
+    [ "$status" -eq 0 ]
+}

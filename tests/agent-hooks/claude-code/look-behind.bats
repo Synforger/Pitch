@@ -271,6 +271,69 @@ left_text() {
     denied "still being looked at"
 }
 
+# refusal_kept <jq condition> — the one line kept of the refusal holds.
+refusal_kept() {
+    local lines
+    lines="$(cat "${AREA_GUARD_STATE}"/behind/refused/*.log)" || return 1
+    [ "$(wc -l <<< "${lines}")" -eq 1 ] && jq -e --arg public "${PUBLIC}" "$1" <<< "${lines}" > /dev/null && return 0
+    echo "kept: ${lines}"
+    return 1
+}
+# held_back <command> — the command is refused for a look still to be made, and its refusal names no file.
+held_back() {
+    GUARD_LOOK_WAIT_S=0 GUARD_LOOK_BEFORE_S=0.01 about_to "$1" "${PUBLIC}"
+    denied "still being looked at" && [[ "${output}" != *a.md* ]]
+}
+
+@test "look-behind: a refusal for a look still to be made keeps whose sheet it waited for" {
+    read_in "${ACME}/received/notes.md"
+    hold s1
+    left_text a.md
+    held_back "git push"
+    refusal_kept '.session == "s1" and (.at | test("^20[0-9-]+T")) and (.sheets | length) == 1 and
+        (.sheets[0] | .call == "toolu_1" and .by == "s1" and .own and .files == 0 and .folder == $public
+                      and .age_s >= 0)'
+}
+
+@test "look-behind: ... of another session too, with what its earlier looks left" {
+    read_in "${ACME}/received/notes.md" s2
+    hold s2
+    SESSION=s2 left_text a.md
+    python3 -c 'import sys
+sys.path.insert(0, sys.argv[1])
+import pathlib
+import area_marks
+area_marks.keep_unlooked("s2", "*hand", [(pathlib.Path(sys.argv[2], name), 1) for name in ("one.txt", "two.txt")])' \
+        "${AFTER%/*}" "${OUT}"
+    held_back "git push"
+    refusal_kept '.session == "s1" and (.sheets[0] | .by == "s2" and (.own | not) and .files == 2
+                                                   and (.folder | endswith("/out")))'
+}
+
+@test "look-behind: ... and the check in front of an earlier call that is still under way" {
+    python3 -c 'import sys, time
+sys.path.insert(0, sys.argv[1])
+import after_queue
+after_queue.front_mark("s1", {"tool_use_id": "toolu_front", "cwd": sys.argv[2]}, after_queue.environment())
+open(sys.argv[3], "w").close()
+time.sleep(60)' "${AFTER%/*}" "${PUBLIC}" "${BATS_TEST_TMPDIR}/held.front" > /dev/null 2>&1 3>&- &
+    HOLDERS+=($!)
+    until [ -e "${BATS_TEST_TMPDIR}/held.front" ]; do sleep 0.05; done
+    held_back "git status && touch x"
+    refusal_kept '.sheets[0] | .call == "toolu_front" and .own and .folder == $public'
+}
+
+@test "look-behind: ... and what was kept of refusals long ago goes" {
+    mkdir -p "${AREA_GUARD_STATE}/behind/refused"
+    printf '{}\n' > "${AREA_GUARD_STATE}/behind/refused/2000-01-01.log"
+    touch -t 200001010000 "${AREA_GUARD_STATE}/behind/refused/2000-01-01.log"
+    read_in "${ACME}/received/notes.md"
+    hold s1
+    left_text a.md
+    held_back "git push"
+    [ ! -e "${AREA_GUARD_STATE}/behind/refused/2000-01-01.log" ]
+}
+
 @test "look-behind: what a commit was not stopped for is told after it" {
     read_in "${ACME}/received/notes.md"
     hold s1

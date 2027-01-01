@@ -565,3 +565,33 @@ EOF"
     bash_call "echo \"\${x:-'}\"; ls"
     passed
 }
+
+@test "outgoing: tailscale's file cp, ssh and nc to a held machine are refused, by the name in the macOS app too" {
+    body_files
+    destinations 'host:box block'
+    sends_scanned \
+        "tailscale file cp clean.txt box:" \
+        "/Applications/Tailscale.app/Contents/MacOS/Tailscale file cp clean.txt box:" \
+        "tailscale file cp --verbose --name=a.txt clean.txt box:" \
+        "tailscale --socket /var/run/ts.sock file cp clean.txt box:" \
+        "cat clean.txt | tailscale file cp - box:" \
+        "tailscale ssh user@box uptime" \
+        "Tailscale nc box 9000 < clean.txt"
+}
+
+@test "outgoing: tailscale's file cp scans what it sends; a call of it that sends nothing passes" {
+    body_files
+    local c
+    for c in "tailscale file cp body.txt files.example.com:" \
+             "cat body.txt | tailscale file cp --name in.txt - files.example.com:" \
+             "tailscale ssh files.example.com 'echo ${CLIENT_TEXT}'"; do
+        bash_call "${c}"
+        denied || { echo "passed: ${c}"; return 1; }
+    done
+    destinations 'host:box block'
+    for c in "tailscale status" "tailscale ip -4 box" "tailscale ping box" "tailscale file get ." \
+             "tailscale serve status" "/Applications/Tailscale.app/Contents/MacOS/Tailscale status"; do
+        bash_call "${c}"
+        passed || { echo "refused: ${c}: ${output}"; return 1; }
+    done
+}

@@ -38,7 +38,9 @@ judgement in `scanners/destinations/send-scan.py`, which decides as for a push (
   "Calendar"`, `Application("com.apple.iCal")`); its payload is the script.
 
 A secret key in what a send carries stops it wherever it goes, declared or not, except for what stays
-on this machine (`local:`, `tmux:`; scanners/secrets/secret_check.py). Past that, only a destination
+on this machine (`local:`, `tmux:`; scanners/secrets/secret_check.py). What a send carries holds the
+text of the files that Python code opens and hands to its addresses, but for what only signs the
+sender in (handed_to_addresses.without_sign_in). Past that, only a destination
 declared in destinations.txt (or outside by send-scan's defaults) is judged: an undeclared one passes,
 with nothing else scanned or refused (see send-scan.py).
 
@@ -127,6 +129,7 @@ import replaced_files  # noqa: E402
 import text_reads  # noqa: E402
 import rsync_excluded  # noqa: E402
 import sent_programs  # noqa: E402
+import tailscale_words  # noqa: E402
 import told_inputs  # noqa: E402
 import written_loops  # noqa: E402
 from calls.function_calls import DEFINES as DEFINES_FUNCTION  # noqa: E402
@@ -148,6 +151,7 @@ beside = later_part("beside")
 bucket_copies = later_part("bucket_copies")
 connected = later_part("connected")
 curl_options = later_part("curl_options")
+client_files = later_part("client_files")
 gate_checks = later_part("gate_checks")
 jump_hosts = later_part("jump_hosts")
 local_names = later_part("local_names")
@@ -552,6 +556,7 @@ class Send(NamedTuple):
     # its path words, or what code hands to the addresses it calls, with the files it hands them.
     spoken: str | None = None
     spoken_opens: tuple[Path, ...] | None = None
+    carried: tuple[Path, ...] = ()       # the files whose text goes with the send, looked through for keys
     held_only: bool = False              # named for the senders.txt lines alone: no send of its own to judge
     # Why what goes may not be what was read. It is scanned as it was read, and where that would let it go, it is not told.
     doubt: str = ""
@@ -1359,6 +1364,37 @@ def body_text(tool: str, flag: str, value: str, folder: CommandFolder,
     return value, [], None
 
 
+def client_text(ref: str, folder: CommandFolder, stdin) -> str | None:
+    """The text a curl or wget takes from `ref`, a file of its own or `-` for its standard input, as the command
+    will read it; None where that cannot be told: not there, written by the line itself, named by what the shell
+    fills in, or an input the line does not spell."""
+    if ref == "-":
+        inputs = (stdin, *getattr(stdin, "also", ())) if stdin is not None else ()
+        if not inputs or any(kind != "text" for kind, _ in inputs):
+            return None
+        return "\n".join(source for _, source in inputs)
+    if expands(ref) or globs(ref) or (paths := folder.paths_of(ref)) is None or replaced_files.written_by_line(paths):
+        return None
+    there = [path for path in paths if path_checks.is_file(path, untold=True)]
+    try:
+        if not there or any(path.stat().st_size > CLIENT_FILE_LIMIT for path in there):
+            return None
+        return "\n".join(path.read_text(encoding="utf-8", errors="replace") for path in there)
+    except OSError:
+        return None
+
+
+def client_file_there(name: str, folder: CommandFolder) -> bool:
+    """Whether a file a curl or wget reads by itself may be there as the command runs."""
+    paths = folder.paths_of(name)
+    return paths is None or replaced_files.written_by_line(paths) \
+        or any(path_checks.is_file(path, untold=True) for path in paths)
+
+
+#: The largest config or list of addresses read for a curl or wget.
+CLIENT_FILE_LIMIT = 1 << 20
+
+
 def form_file(ref: str) -> str:
     """The file name of a form part, as curl reads it: up to the first `;` that starts the part's
     attributes (`body.txt;type=text/plain`), or the text in double quotes when it opens with one."""
@@ -1407,10 +1443,9 @@ DEV_SOCKET = re.compile(r"""[<>]&?\s*["']?/dev/(?:tcp|udp)/([^/\s"']+)/(\d+)""")
 def curl_sends(command: str, cwd: str | CommandFolder, send_scan: Path, fed: Input | None = None) -> list[Send]:
     """The send of each curl / wget in the command that sends a body or a file.
 
-    A body known only when the command runs (a substitution or a variable, or standard input
-    from a pipe or a heredoc) cannot be scanned; its send carries `unknown`, and when the shell
-    split the substitution off and took the URL with it, the destination is `host:?`. `fed` is what the command
-    that holds the line reads (simple_commands)."""
+    Each is judged as its words say it, and once more with what its own files say written out in their places
+    (client_files) where that differs. The second reading only adds: no file takes back a refusal of the words.
+    `fed` is what the command that holds the line reads (simple_commands)."""
     try:
         commands = sent_programs.commands_of(command, str(cwd), fed)
     except ValueError:
@@ -1420,119 +1455,141 @@ def curl_sends(command: str, cwd: str | CommandFolder, send_scan: Path, fed: Inp
         tool = os.path.basename(words[0])
         if tool not in ("curl", "wget"):
             continue
-        body_flags = registry.words_of(tool, "sends", "body_options")
-        method_flags = ("-X", "--request") if tool == "curl" else ("--method",)
-        takes_value = body_flags | (curl_options.valued() if tool == "curl" else frozenset(method_flags))
-        j, body, unreadable, urls, method, unknown = 1, [], [], [], None, None
-        heads: list[str] = []
-        patterns_off = next_transfer = False
+        typed, unknown = words, None
         if tool == "curl":
             config = curl_options.default_config(words)
-            words, unknown = curl_options.curl_words(words)
+            typed, unknown = curl_options.curl_words(words)
             if config is not None:
                 unknown = f"options curl reads from {config}"
-        while j < len(words):
-            w = words[j]
-            flag, eq, inline = w.partition("=") if w.startswith("--") else (w, "", "")
-            takes = flag in takes_value and not eq
-            value = inline if eq else (words[j + 1] if takes and j + 1 < len(words) else None)
-            if flag in HEAD_OPTIONS[tool]:
-                # wget's are not among the words that take a value, so theirs is read here and left where it is.
-                head = value if tool == "curl" else inline if eq else "".join(words[j + 1:j + 2])
-                # A value that names a file (`-H @f`, `-b jar`) is not what goes: the file's text is, as a body's.
-                names_a_file = tool == "curl" and head is not None and (
-                    head.startswith("@") or (flag in ("-b", "--cookie") and "=" not in head))
-                if head and not names_a_file:
-                    heads.append(head)
-            if flag in body_flags and value is not None:
-                ref = value.split("=", 1)[1] if flag in ("-F", "--form") and "=" in value else value
-                if expands(value):
-                    unknown = "a substitution or a variable"
-                elif globs(value) and (flag in _file_body_options() or ref[:1] in ("@", "<")):
-                    unknown = EXPANDED_NAME
-                elif ref in STDIN_REFS or (tool == "wget" and value == "-"):
-                    for kind, source in (stdin or ("text", ""), *getattr(stdin, "also", ())):
-                        if kind == "unknown":
-                            unknown = source
-                        elif kind == "text":
-                            body.append(source)
-                        elif kind == "told":
-                            text, files, why = stdin_payload((kind, source), folder, send_scan)
-                            body.append(text)
-                            unreadable += files
-                            unknown = unknown or why
-                        elif source != NOTHING_FED:
-                            text, files, why = body_text(tool, "-T" if tool == "curl" else "--post-file", source,
-                                                         folder, send_scan)
-                            body.append(text)
-                            unreadable += files
-                            unknown = unknown or why
-                else:
-                    text, files, why = body_text(tool, flag, value, folder, send_scan)
-                    body.append(text)
-                    unreadable += files
-                    unknown = unknown or why
-            elif flag in method_flags and value:
-                method = value.upper()
-            elif tool == "curl" and flag in registry.words_of("curl", "sends", "config_options") and value is not None:
-                # A config holds options as a command line does, and may name more files to send.
-                unknown = "options read from a config file"
-            elif tool == "curl" and flag in registry.words_of("curl", "sends", "sent_options") and value is not None:
-                if flag == "--url":
-                    urls.append(value)
-                from_file = (flag in ("-H", "--header") and value.startswith("@")) or \
-                    (flag in ("-b", "--cookie") and "=" not in value)
-                if from_file and globs(value):
-                    unknown = EXPANDED_NAME
-                elif from_file and value.lstrip("@") not in STDIN_REFS:
-                    text, files, why = body_text(tool, "-d", "@" + value.lstrip("@"), folder, send_scan)
-                    body.append(text)
-                    unreadable += files
-                    unknown = unknown or why
-                elif from_file:
-                    unknown = "headers read from the standard input"
-                elif expands(value) and flag not in registry.words_of("curl", "sends", "credential_options") and \
-                        not value.strip().lower().startswith(CREDENTIAL_HEADER):
-                    unknown = "a substitution or a variable"
-            elif tool == "curl" and w in registry.words_of("curl", "sends", "patterns_off_options"):
-                patterns_off = True
-            elif tool == "curl" and w == "--next":
-                next_transfer = True
-            elif not w.startswith("-"):
-                urls.append(w)
-                if expands(w):
-                    unknown = "a substitution or a variable"
-            j += 2 if takes else 1
-        # curl expands the patterns of an address unless told not to (and a later transfer of the
-        # same command line may not be told): wget does not.
-        readings = (False,) if tool != "curl" or (patterns_off and not next_transfer) else \
-            (True,) if not patterns_off else (True, False)
-        places = list(dict.fromkeys(name for u in urls for globbing in readings
-                                    for name in places_of(u, send_scan, globbing=globbing)))
-        # The paths a call told to connect elsewhere asks for are those of its addresses as curl expands them.
-        expanded = [address for u in urls for globbing in readings
-                    for address in addresses_of(u, globbing=globbing)]
-        places += [name for name in [*connections_here(tool, words, command, expanded, send_scan),
-                                     *filled_in_here(urls, command, send_scan)] if name not in places]
-        # A POST whose path reads (a search, a query) to a service out of this machine: its body
-        # and its URL still reach the service and are scanned, but it changes nothing there. An
-        # endpoint of this machine is an action here whatever its path says.
-        reads = (method in (None, "POST") and bool(places) and UNREAD not in places
-                 and all(p.startswith("host:") for p in places) and all(reads_by_path(u) for u in urls))
-        if not (body or unknown or method in SENDING_METHODS):
-            # A fetch: its URL -- the path and the query -- still reaches the host.
-            # Decoded as well: `+` and `%20` hide the words a query carries.
-            text = "\n".join(urls + [unquote_plus(u) for u in urls])
-            out += [Send(p, text, [], UNREAD_WHY if p == UNREAD else None, reading=True, heads="\n".join(heads))
-                    for p in places]
-            continue
-        if unknown and not places:
-            out.append(Send("host:?", "", unreadable, unknown, heads="\n".join(heads)))
-        for place in places:
-            carried = body + (urls + [unquote_plus(u) for u in urls] if reads else [])
-            out.append(Send(place, "\n".join(carried), unreadable,
-                            UNREAD_WHY if place == UNREAD and not unknown else unknown, reading=reads,
-                            heads="\n".join(heads)))
+        sends = transfer_sends(tool, typed, unknown, stdin, folder, command, send_scan)
+        written, why = client_files.as_read(tool, words, command,
+                                            functools.partial(client_text, folder=folder, stdin=stdin),
+                                            functools.partial(client_file_there, folder=folder))
+        if (written, why) != (typed, unknown):
+            sends += [send for send in transfer_sends(tool, written, why, stdin, folder, command, send_scan)
+                      if send not in sends]
+        out += sends
+    return out
+
+
+def transfer_sends(tool: str, words: list[str], unknown: str | None, stdin, folder: CommandFolder, command: str,
+                   send_scan: Path) -> list[Send]:
+    """The sends of one curl or wget read as `words`; `unknown` is why those do not say all that goes, if they
+    do not.
+
+    A body known only when the command runs (a substitution or a variable, or standard input
+    from a pipe or a heredoc) cannot be scanned; its send carries `unknown`, and when the shell
+    split the substitution off and took the URL with it, the destination is `host:?`."""
+    body_flags = registry.words_of(tool, "sends", "body_options")
+    method_flags = ("-X", "--request") if tool == "curl" else ("--method",)
+    takes_value = body_flags | (curl_options.valued() if tool == "curl" else frozenset(method_flags))
+    j, body, unreadable, urls, method = 1, [], [], [], None
+    heads: list[str] = []
+    out: list[Send] = []
+    patterns_off = next_transfer = False
+    while j < len(words):
+        w = words[j]
+        flag, eq, inline = w.partition("=") if w.startswith("--") else (w, "", "")
+        takes = flag in takes_value and not eq
+        value = inline if eq else (words[j + 1] if takes and j + 1 < len(words) else None)
+        if flag in HEAD_OPTIONS[tool]:
+            # wget's are not among the words that take a value, so theirs is read here and left where it is.
+            head = value if tool == "curl" else inline if eq else "".join(words[j + 1:j + 2])
+            # A value that names a file (`-H @f`, `-b jar`) is not what goes: the file's text is, as a body's.
+            names_a_file = tool == "curl" and head is not None and (
+                head.startswith("@") or (flag in ("-b", "--cookie") and "=" not in head))
+            if head and not names_a_file:
+                heads.append(head)
+        if flag in body_flags and value is not None:
+            ref = value.split("=", 1)[1] if flag in ("-F", "--form") and "=" in value else value
+            if expands(value):
+                unknown = "a substitution or a variable"
+            elif globs(value) and (flag in _file_body_options() or ref[:1] in ("@", "<")):
+                unknown = EXPANDED_NAME
+            elif ref in STDIN_REFS or (tool == "wget" and value == "-"):
+                for kind, source in (stdin or ("text", ""), *getattr(stdin, "also", ())):
+                    if kind == "unknown":
+                        unknown = source
+                    elif kind == "text":
+                        body.append(source)
+                    elif kind == "told":
+                        text, files, why = stdin_payload((kind, source), folder, send_scan)
+                        body.append(text)
+                        unreadable += files
+                        unknown = unknown or why
+                    elif source != NOTHING_FED:
+                        text, files, why = body_text(tool, "-T" if tool == "curl" else "--post-file", source,
+                                                     folder, send_scan)
+                        body.append(text)
+                        unreadable += files
+                        unknown = unknown or why
+            else:
+                text, files, why = body_text(tool, flag, value, folder, send_scan)
+                body.append(text)
+                unreadable += files
+                unknown = unknown or why
+        elif flag in method_flags and value:
+            method = value.upper()
+        elif tool == "curl" and flag in registry.words_of("curl", "sends", "config_options") and value is not None:
+            # A config holds options as a command line does, and may name more files to send.
+            unknown = "options read from a config file"
+        elif tool == "curl" and flag in registry.words_of("curl", "sends", "sent_options") and value is not None:
+            if flag == "--url":
+                urls.append(value)
+            from_file = (flag in ("-H", "--header") and value.startswith("@")) or \
+                (flag in ("-b", "--cookie") and "=" not in value)
+            if from_file and globs(value):
+                unknown = EXPANDED_NAME
+            elif from_file and value.lstrip("@") not in STDIN_REFS:
+                text, files, why = body_text(tool, "-d", "@" + value.lstrip("@"), folder, send_scan)
+                body.append(text)
+                unreadable += files
+                unknown = unknown or why
+            elif from_file:
+                unknown = "headers read from the standard input"
+            elif expands(value) and flag not in registry.words_of("curl", "sends", "credential_options") and \
+                    not value.strip().lower().startswith(CREDENTIAL_HEADER):
+                unknown = "a substitution or a variable"
+        elif tool == "curl" and w in registry.words_of("curl", "sends", "patterns_off_options"):
+            patterns_off = True
+        elif tool == "curl" and w == "--next":
+            next_transfer = True
+        elif not w.startswith("-"):
+            urls.append(w)
+            if expands(w):
+                unknown = "a substitution or a variable"
+        j += 2 if takes else 1
+    # curl expands the patterns of an address unless told not to (and a later transfer of the
+    # same command line may not be told): wget does not.
+    readings = (False,) if tool != "curl" or (patterns_off and not next_transfer) else \
+        (True,) if not patterns_off else (True, False)
+    places = list(dict.fromkeys(name for u in urls for globbing in readings
+                                for name in places_of(u, send_scan, globbing=globbing)))
+    # The paths a call told to connect elsewhere asks for are those of its addresses as curl expands them.
+    expanded = [address for u in urls for globbing in readings
+                for address in addresses_of(u, globbing=globbing)]
+    places += [name for name in [*connections_here(tool, words, command, expanded, send_scan),
+                                 *filled_in_here(urls, command, send_scan)] if name not in places]
+    # A POST whose path reads (a search, a query) to a service out of this machine: its body
+    # and its URL still reach the service and are scanned, but it changes nothing there. An
+    # endpoint of this machine is an action here whatever its path says.
+    reads = (method in (None, "POST") and bool(places) and UNREAD not in places
+             and all(p.startswith("host:") for p in places) and all(reads_by_path(u) for u in urls))
+    if not (body or unknown or method in SENDING_METHODS):
+        # A fetch: its URL -- the path and the query -- still reaches the host.
+        # Decoded as well: `+` and `%20` hide the words a query carries.
+        text = "\n".join(urls + [unquote_plus(u) for u in urls])
+        out += [Send(p, text, [], UNREAD_WHY if p == UNREAD else None, reading=True, heads="\n".join(heads))
+                for p in places]
+        return out
+    if unknown and not places:
+        # what it does carry is judged, as for a send to an address the shell fills in
+        out.append(Send("host:?", "\n".join(body), unreadable, unknown, heads="\n".join(heads)))
+    for place in places:
+        carried = body + (urls + [unquote_plus(u) for u in urls] if reads else [])
+        out.append(Send(place, "\n".join(carried), unreadable,
+                        UNREAD_WHY if place == UNREAD and not unknown else unknown, reading=reads,
+                        heads="\n".join(heads)))
     return out
 
 
@@ -2332,7 +2389,7 @@ def code_sends(command: str, cwd: str | CommandFolder, send_scan: Path, depth: i
             # what a substitution hands as the code of `-c` or `eval` is a command line that runs it
             forms = [("bash", line) for line in fed_code.files_handed(program_of(list(words))[0], [])]
             for reading in [*readings, *read_beside]:
-                forms += [form for source in (*reading.every_form, *reading.imported, *reading.startup)
+                forms += [form for source in (*reading.sending_forms, *reading.imported, *reading.startup)
                           for form in ((source.program, source.text), *handed_forms(source)) if form not in forms]
             on_disk = [reading.on_disk for reading in readings]
             run_files = [reading.file for reading in [*readings, *read_beside] if reading.file is not None]
@@ -2358,7 +2415,7 @@ def code_sends(command: str, cwd: str | CommandFolder, send_scan: Path, depth: i
         handed = input_handed_on(commands[index], start, folder, typed=depth == 0 and not from_code)
         # the words each file of code is handed, which its `sys.argv[1:]` holds
         argv = {source.text: source.arguments for reading in readings
-                for source in (*reading.every_form, *reading.imported, *reading.startup)} if depth < NESTED else {}
+                for source in (*reading.sending_forms, *reading.imported, *reading.startup)} if depth < NESTED else {}
         for script in forms:
             # A send two readings of one file both find is one send.
             with replaced_files.script(scripts) if script is not None else contextlib.nullcontext():
@@ -2623,8 +2680,13 @@ def _code_form_sends(words: list[str], stdin, script: tuple[str, str] | None, bo
             opens, untold = opened_by(code, python, source, command, folder)
             handed = handed_to_addresses.handed(code, python=python, typed=script is None)
             handed_opens, _ = opened_by(code, python, source, command, folder, handed.code)
+            carried = handed_opens
+            if python and carried:      # what a file only signs in with is not what goes
+                sent = handed_to_addresses.handed(handed_to_addresses.without_sign_in(code), python=True,
+                                                  typed=script is None)
+                carried, _ = opened_by(code, python, source, command, folder, sent.code)
             out += [Send(place, code, [], because=because, opens=opens, untold=untold, spoken=handed.text,
-                         spoken_opens=handed_opens) for place in places]
+                         spoken_opens=handed_opens, carried=carried) for place in places]
     return out
 
 
@@ -2666,6 +2728,23 @@ def publish_sends(tool: str, words: list[str], folder: CommandFolder, send_scan:
     return [Send(f"host:{host}", "\n".join(texts), unreadable, unknown)] if files else []
 
 
+def taildrop_sends(sent: tailscale_words.TailscaleSend, stdin, folder: CommandFolder, send_scan: Path,
+                   values: dict[str, str], command: str) -> list[Send]:
+    """`tailscale file cp <file>... <machine>:`, read as scp copying those files there; `-` is the standard input,
+    and the name given with --name goes along."""
+    *sources, target = sent.args
+    files = [source for source in sources if source != "-"]
+    out = copy_sends("scp", [*files, target], folder, send_scan, values, command) if files else []
+    if "-" in sources or sent.name:
+        machine = destination_words.filled(target, values)
+        host = remote_host(machine)
+        place = UNREAD if machine_unknown(machine) or host is None else f"host:{host}"
+        text, unreadable, unknown = stdin_payload(stdin if "-" in sources else None, folder, send_scan)
+        out.append(Send(place, "\n".join(filter(None, (sent.name, text))), unreadable,
+                        unknown or (MACHINE_UNKNOWN if place == UNREAD else None)))
+    return out
+
+
 def other_sends(command: str, cwd: str | CommandFolder, send_scan: Path, *, typed: bool = False,
                 fed: Input | None = None) -> list[Send]:
     """The sends of network commands other than curl / wget. A command with no reader here is
@@ -2685,6 +2764,10 @@ def other_sends(command: str, cwd: str | CommandFolder, send_scan: Path, *, type
         tool = os.path.basename(words[0])
         args = words[1:]
         stdin = told_inputs.told(one, start, folder, typed=typed)
+        if tool in tailscale_words.NAMES and (sent := tailscale_words.tailscale_send(args)):
+            tool, args = sent.tool, sent.args
+            if tool == "file":
+                out += taildrop_sends(sent, stdin, folder, send_scan, values, command)
         if tool in ("scp", "rsync"):
             out += copy_sends(tool, args, folder, send_scan, values, command)
         elif tool in ("ssh", "nc", "ncat", "netcat"):
@@ -3067,7 +3150,11 @@ def check(tool: str, args: dict, cwd: str, send_scan: Path,
         # A secret key is looked for wherever the send goes, a destination no line declares too: no place makes a key
         # safe to send. The look runs beside the rest, and a key it finds is what is told, whatever the rest says. A
         # message to a session is looked through by peers.py.
-        keys = beside.Beside(lambda: secret_check.send_why(name, "\n".join(filter(None, (payload, handles))),
+        carried: list[str] = []
+        for path in () if name.startswith(secret_check.STAYS_HERE) else send.carried:
+            if path_checks.is_file(path, untold=True):
+                add_file(path, send_scan, carried, [])
+        keys = beside.Beside(lambda: secret_check.send_why(name, "\n".join(filter(None, (payload, handles, *carried))),
                                                     args.get("command") if tool == "Bash" else None, cwd))
 
         def key_found() -> str | None:

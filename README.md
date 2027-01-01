@@ -31,8 +31,8 @@ purpose, and a gap is counted against it (see *Scan guarantee*).
 |---|---|---|
 | commit (content) | `pre-commit` | staged files scanned against your word list |
 | commit (identity) | `pre-commit` | `user.email` must be one of the allowed identities |
-| commit (message) | `commit-msg` | commit subject/body scanned |
-| push | `pre-push` | outgoing commit range deep-scanned (blobs, messages, authors); every author/committer must be an allowed identity, or a GitHub bot account |
+| commit (message) | `commit-msg` | commit subject/body scanned for words; secret keys in it refused in every repository |
+| push | `pre-push` | outgoing commit range deep-scanned (blobs, messages, authors), and the text of an annotated tag as a commit's message is; secret keys in the added lines and in those messages; every author, committer and tagger must be an allowed identity, or a GitHub bot account |
 | secret keys, every way out | `scanners/secrets/secret-scan.py` | a key in what is committed, pushed, sent, handed on or written to another session stops it, wherever it goes (*Secret keys*) |
 | push (refs) | `pre-push` | branch/tag names scanned; direct pushes to main/develop refused (initial branch-creating push exempt; `GUARD_ALLOW_PROTECTED_PUSH=1` overrides once) |
 | PR | `scripts/pr-create.sh` | PR title/body scanned before `gh pr create` |
@@ -1391,8 +1391,8 @@ step earlier, before each tool call, from the same `areas.txt`:
   `Path.cwd()`), counts as any other, but for a script of an agent's own tools:
   a file under `<platform>/agents/<agent>/.tooling/` whose code is what the
   agent's repository holds for it at `HEAD`, or one under `<template>/src/.tooling/`, the
-  template those tools come from (its clone at `<platform>/tools/agent-template`, no
-  worktree of it), as its `HEAD` holds it. Such a script looks over where it
+  template those tools come from (its clone at `<platform>/tools/Keel`, or `<platform>/tools/agent-template` before
+  the rename, no worktree of it), as its `HEAD` holds it. Such a script looks over where it
   is run: the walk its Python code makes of that folder is not counted, nor are
   the relative names its shell code writes (an absolute or home path it names
   counts). A script changed since, one the repository does not hold, one the
@@ -1754,7 +1754,10 @@ step earlier, before each tool call, from the same `areas.txt`:
   `gh` call given a git dir (`GIT_DIR`, `--git-dir`, `GIT_COMMON_DIR`), as its own word, set earlier on the line,
   exported, or handed to a `-c` string or a script, is judged in that repository as well as in the folder the words
   lead to; one told a work tree alone is judged in the repository found from where it runs as well. An exported one
-  whose value the line does not show leaves the send unread. Not read: a variable's name the command does not
+  whose value the line does not show leaves the send unread. A `for` whose list holds an option, a setting or a path
+  is also judged with each word written into its body (`for f in --no-verify; do git commit $f`), for a refusal alone,
+  and a script that keeps its own folder in a name it sets again (a loop, `read`) is read as it spells it too.
+  Not read: a variable's name the command does not
   spell (`eval`, `export "$n"=…`), code of a language other than Python, a shell and `make` that is given a swapping variable
   from outside, and the files `Include` brings into ssh's config; a variable set inside a subshell counts for the push after it, setting `core.hooksPath` / `guard.scope` /
   `guard.exemptPrefix`, widening the trust in a repository's own hooks
@@ -1947,14 +1950,21 @@ step earlier, before each tool call, from the same `areas.txt`:
   read with its own path (`$0`, `${BASH_SOURCE[0]}`, `$(dirname ...)`) and the words it was handed
   (`$1`) written out, so what it runs by them is read as the same call typed; a parameter no word was handed
   stays as written, and so do all of them in a script that shifts its words or defines functions. What judges what
-  is sent reads the script as it stands as well, always. Where its `git` and `gh` sends run from, that reading has
-  the folder the script takes from its own path written out where it is one value: the word of a `cd` or `pushd` that
-  surely runs, the word right after `git -C`, and what a variable keeps that is set once and read by this shell alone.
-  This holds where `bash` or `sh` runs the file by its name (`${BASH_SOURCE[0]}` under `bash` only) and the folder is
-  there; for a file called by a relative name, up to its first move. A sourced or fed file, another shell, a script
+  is sent reads the script as it stands as well. The folder the script takes from its own path is written out there
+  where it is one value: the word of a `cd` or `pushd` that surely runs, the word right after `git -C`, and what a
+  variable keeps that is set once and read by this shell alone. This holds where `bash` or `sh` runs the file by its
+  name (`${BASH_SOURCE[0]}` under `bash` only) and the folder is there; for a file called by a relative name, up to
+  its first move, and a variable only where nothing after it may move. A sourced or fed file, another shell, a script
   that defines `cd`, `dirname`, `git`, `pushd` or `pwd` anew, makes an alias, sets `BASH_ARGV0`, exports a function
-  or moves in a trap, and a variable set again or read in single quotes, after a `\` or in a heredoc keep the word as
-  written, so that send is refused as one from a folder only known as it runs. For writes, reads and the rest, the
+  or moves in a trap, one that runs `eval`, `hash` or `enable`, and one that sets `PATH` while it uses `dirname`.
+  For a push, a file the script sources is let by where its path is written out, it is read, and it sets none of this
+  (no `cd`, no `git`, no `PATH`); for what else a script sends, any `source` or `.` keeps it refused. And a variable
+  set again or read in single quotes, after a `\` or in a heredoc keep the word as written, so that send is refused as one from a folder only known as it runs. For what a script sends (where to, and
+  the files it hands over), every other word that takes its path is written out as well, where this shell fills it in
+  and no `..` after a link leads elsewhere than the text says (`dirname` only where neither the script nor the line
+  sets `PATH`, and no word where the script file is itself a link). That reading takes the place of the script as it stands
+  only when it leaves no such path unwritten; for a file called by a relative name, only when nothing in it may move.
+  So `curl -d @"$(dirname "$0")/body.json" <url>` is judged as the same send typed. For writes, reads and the rest, the
   written-out reading is
   the only one where it is sure to say all the script does: each place it writes its own path stands at its top level,
   not beside `||`, `&&`, `|` or `&` and not redirected, and is either the folder kept as `$(cd <folder> && pwd)` gives
@@ -2468,7 +2478,12 @@ step earlier, before each tool call, from the same `areas.txt`:
   used after `;` (`cd x && D=t; …`), one set and used inside `bash -c '…'`, and a
   name built by a substitution (`$(dirname …)`). In a script file a run name is
   settled by what the script itself sets, the same way, and the script is read
-  with it written out beside how it stands. A file written
+  with it written out beside how it stands. A run file a script names that is left
+  so (`declare F=…`, `local`, `${1:-…}`, `for`, `case`) is read as every file that
+  fits it among those the line, and the shell scripts it names itself, spell: under
+  each folder they spell where the end of the name is written (`"$D/src.py"`), else
+  each spelled file of its kind. Only a script no branch of its origin holds as it
+  is, and no agent's own tool as committed, is guessed from. A file written
   under a name whose last part the line does not set (`F=$(date +%s).py; cat > "$F" …`) is read where the line runs that same
   spelling (`python3 "$F"`). A Python file differs in
   one thing: the program only starts there, so a relative name in it is a file
@@ -3201,7 +3216,9 @@ session read (`scanners/destinations/send-scan.py`, which any other entry point 
   pipe and a `<`), since zsh gives them all one after another where bash gives the last. `<( … )` as an input
   cannot be told. A file the line puts under another name with `cp`, `mv`, `install`, `ln` or `cat … >` before a
   send reads that name is read as what is put there too (`replaced_files.py`), and the send is refused where that
-  cannot be read, or is written by the line itself. A file the line writes before `scp` or `rsync` takes it is not
+  cannot be read, or is written by the line itself. A file run after a copy onto a name the line took away first
+  (`rm -rf out; cp -R pkg out`), or through a relative link put into a folder the line makes, is read as what lands
+  there. A file the line writes before `scp` or `rsync` takes it is not
   known. Not read: a descriptor filled on another line than the one that reads it, and a file the line
   overwrites by `echo`, a heredoc or another program before `curl` sends it.
   A file that is there is read with what the line writes into it, and is not known where the line puts
@@ -3820,7 +3837,7 @@ the file. The one exception is a path the guard named itself where no file was: 
 
 A call that may go on after it returns (a command the tool runs in the background or that holds `&`, `nohup` or
 `setsid`, a Monitor watch) leaves those places with its session, the newest 64, and every later look reads them
-too, so that what is written after the call ended is told. Of those places, the top folders of the machine that came
+too, so that what is written after the call ended is told. Of those places, `/` and the top folders of the machine that came
 several at once (below) are not kept: every later look would read through each of them.
 
 **Made apart from the call.** The call does not wait for this look, nor for the look at the files left for the
@@ -3847,6 +3864,10 @@ then makes the ones left itself, 10 s in all; where there is something to act on
 is a send, or a read of a file, where another session's look not yet made stands there and read an area the caller has
 not: that look may list the file. A read waits only for a file changed since that look's call began, and a read of a
 folder waits 1 s and passes. Where 10 s are not enough the call is refused, to be run again.
+Each such refusal leaves one line in `<marks folder>/behind/refused/<day>.log` (`refused_waits.py`): when and whose call
+was refused, and for each look it waited for the call and the session it is after, the seconds since its sheet was put,
+how many listed files that session's looks have left and the first folder. A day's file goes 7 days after its last line.
+The refusal itself names none of these.
 
 A call that takes something out only by a commit or by `tabs` commands (`send`, `report`, `new`, the writing words of
 `deck`) waits for less, where its words tell every file it may carry: only the looks that may list one of those files,
@@ -3952,6 +3973,8 @@ back and a pile is worked off over the next calls. A file larger than that is be
 time left; one not finished then is told once as too large, and is looked at again only once it changes.
 The top folders of the machine (`/Library`, `/usr`), where a call names several at once, as a `/*` in the text of the
 code it runs does, are looked at last, for the time of the broad folders (`GUARD_HAND_BROAD_LIMIT_S`), and told as one.
+So is `/` itself, named with them or alone, as a `/` in that text does: what is looked at below it in that time starts
+with the folders the command names.
 A file of another user that this user may not write, in a folder it may not write either (a log of the system), is
 not looked at: no call of the session, which has no `sudo`, put it there. In a folder this user may write, such a file
 is looked at as any other, since a call can have put it there (a container through a mount, a `mv`).
@@ -3959,7 +3982,9 @@ Nor is the record Claude Code keeps of a session or its subagents (`~/.claude*/p
 the entry guard lets no call write one, and it grows with every step, so each look would read it whole again. What lies
 beside the records is looked at. The history of what was typed (`~/.claude*/history.jsonl`) is left out for the same
 reasons. So is the key Claude Code keeps for each session that runs (`~/.claude*/sessions/<process>.<64 hex digits>.key`):
-Claude Code makes one as any session starts, and the session it is of needs it.
+Claude Code makes one as any session starts, and the session it is of needs it. Nor is the signature it keeps of the
+limits it was handed (`~/.claude*/policy-limits.json.signature.json`), which it writes anew on its own, as long as the
+file holds a signature (a JWS) and its time alone: a file of that name that says anything else is looked at.
 A folder too large to be walked in the time (2 s for the places the guard named, 1 s for the broad ones) is walked from
 where a file of the call most likely lies: first the folders below it that the command names by their whole path, then,
 of all the folders still to be read, the one something was put in or taken from last. What a walk cut off has not
@@ -3967,7 +3992,7 @@ reached is kept for the session (`walk_rests.py`), and its later looks go on fro
 reads too: each looks at 500 entries at the least before it asks the time, so the walk comes to an end however slow
 the machine is. What it goes on to is held to what the cut calls changed or made: what was changed later, in no call of
 this session, is not told, and in a temporary folder let write whole neither is what no call of this session wrote at
-all. Two walks are not gone on with and are named as cut off: the top folders of the machine a `/*` came to, and what would take the kept entries of a session
+all. Two walks are not gone on with and are named as cut off: `/` and the top folders of the machine a `/*` came to, and what would take the kept entries of a session
 past 50,000. A call of `git` that runs out of time is not asked again either.
 
 **What of a binary the look reads for keys.** A file of text is read whole. Of a binary one (a NUL in its first 8,000

@@ -14,6 +14,7 @@ opens a loop wherever it stands, where this gives back a line of text and leaves
 
 from __future__ import annotations
 
+import os
 import re
 from typing import NamedTuple
 
@@ -23,6 +24,8 @@ from later import later_pattern
 MOST_WORDS = 16
 MOST_CHARACTERS = 200_000
 PLAIN_LIST = re.compile(r"[\w./+@%:,~-]+(?:[ \t]+[\w./+@%:,~-]+)*")
+#: The same with settings among the words (`a.b=c`), for a reading that only adds a refusal.
+SETTING_LIST = re.compile(r"[\w./+@%:,~=-]+(?:[ \t]+[\w./+@%:,~=-]+)*")
 OPENS_LOOP = frozenset({"for", "while", "until", "select"})
 #: What opens and closes a group whose commands share what the group is fed.
 OPENS_GROUP = OPENS_LOOP | {"if", "case", "{"}
@@ -44,30 +47,35 @@ class _Loop(NamedTuple):
     body: str
 
 
-def opened(line: str) -> str:
-    """The line with its loops opened, or as it was typed when one that would be cannot be told."""
-    if "for" not in line or UNTOLD.search(line):
+def opened(line: str, *, every: bool = False) -> str:
+    """The line with its loops opened, or as it was typed when one that would be cannot be told.
+
+    With `every`, for a judgement that only adds a refusal to what the line as typed gets: each word of a loop is
+    shown in the body once, whatever may leave a round or set the name elsewhere, a word may be a setting
+    (`core.x=y`) and one beside the home folder is written out, as the shell does to the list."""
+    if "for" not in line or not every and UNTOLD.search(line):
         return line
     names, text = set(), line
     try:
-        while loop := _first(text):
+        while loop := _first(text, SETTING_LIST if every else PLAIN_LIST):
             names.add(loop.name)
-            rounds = [opened(_filled(loop.body, loop.name, value)) for value in loop.values]
+            values = [os.path.expanduser(value) for value in loop.values] if every else loop.values
+            rounds = [opened(_filled(loop.body, loop.name, value), every=every) for value in values]
             text = text[:loop.start] + "{\n" + "\n".join(rounds) + "\n}" + text[loop.end:]
             if len(text) > MOST_CHARACTERS:
                 return line
     except ValueError:
         return line
-    return line if any(_uses(name).search(text) for name in names) else text
+    return line if not every and any(_uses(name).search(text) for name in names) else text
 
 
-def _first(line: str) -> _Loop | None:
+def _first(line: str, listed: re.Pattern[str]) -> _Loop | None:
     """The first loop of the line that can be opened."""
     places: list[tuple[int, int]] = []
     tokens = _tokens(line, places=places)
     depth = 0
     for at, word in _heads(tokens, places, line):
-        if word == "for" and depth == 0 and (loop := _loop_at(line, tokens, places, at)):
+        if word == "for" and depth == 0 and (loop := _loop_at(line, tokens, places, at, listed)):
             return loop
         if word in ("(", *OPENS_GROUP):
             depth += 1
@@ -90,7 +98,8 @@ def _heads(tokens: list[tuple], places: list[tuple[int, int]], line: str):
             begins = True
 
 
-def _loop_at(line: str, tokens: list[tuple], places: list[tuple[int, int]], at: int) -> _Loop | None:
+def _loop_at(line: str, tokens: list[tuple], places: list[tuple[int, int]], at: int,
+             plain: re.Pattern[str]) -> _Loop | None:
     """The loop whose `for` is the token `at`, when it can be opened."""
     head = [line[slice(*place)] for place in places[at:at + 3]]
     if len(head) < 3 or head[2] != "in" or not re.fullmatch(r"[A-Za-z_]\w*", head[1]) or READ_BY_SHELL.fullmatch(head[1]):
@@ -108,7 +117,7 @@ def _loop_at(line: str, tokens: list[tuple], places: list[tuple[int, int]], at: 
         return None
     values = line[places[at + 3][0]:places[listed - 1][1]]
     closes = _done(tokens, places, line, at)
-    if closes is None or not PLAIN_LIST.fullmatch(values) or len(values.split()) > MOST_WORDS:
+    if closes is None or not plain.fullmatch(values) or len(values.split()) > MOST_WORDS:
         return None
     after = tokens[closes + 1] if closes + 1 < len(tokens) else ("break",)
     if after[0] not in ("control", "break") or after[0] == "control" and after[1] in PIPES | {"&"}:

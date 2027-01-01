@@ -196,7 +196,8 @@ refused_protected() {
         && dispatcher::merges_through_prs "${push_url}"
 }
 
-# outgoing_ids — the addresses of the outgoing commits (${revs[@]}) no remote holds, less the
+# outgoing_ids — the addresses of the outgoing commits (${revs[@]}) no remote holds, and of who made the
+# annotated tags among its tips, less the
 # destination's, those of a commit a remote of the destination's boundary holds under another hash,
 # the allowed identities and GitHub's bot accounts.
 outgoing_ids() {
@@ -318,7 +319,7 @@ ref_checks() {
             fi
         fi
         if [ -n "${bad_ids}" ]; then
-            printf '[pre-push] unexpected author/committer in outgoing range %s:\n' "${revspec}" >&2
+            printf '[pre-push] unexpected author/committer/tagger in outgoing range %s:\n' "${revspec}" >&2
             printf '%s\n' "${bad_ids}" | sed 's/^/    /' >&2
             printf '           allowed identities:\n' >&2
             printf '%s\n' "${allowed_emails}" | sed 's/^/    /' >&2

@@ -11,10 +11,10 @@ from pathlib import Path
 
 import agent_tooling
 import guard_places
-from calls import arguments, line, program_runs, python_imports, readings, startup_files, texts
+from calls import arguments, line, program_runs, python_imports, readings, spelled_files, startup_files, texts
 from calls.call import Call
 from calls.function_calls import defined_names
-from calls.languages import language_of
+from calls.languages import kind_row, language_of
 from calls.source import Source
 from shell_commands import Word
 
@@ -72,11 +72,19 @@ class CallReading:
                 *(own[0] for _, own in self._forms if own is not None))
 
     @functools.cached_property
+    def sending_forms(self) -> tuple[Source, ...]:
+        """`every_form`, with the script as it stands read with its own path written out where that says all it
+        sends (arguments.with_own_folder_told): what the destinations and content of its sends are read from."""
+        return (*(self._own_folder_told(source, sends=True) for source, _ in self._forms),
+                *(own[0] for _, own in self._forms if own is not None))
+
+    @functools.cached_property
     def _forms(self) -> tuple[tuple[Source, tuple[Source, bool] | None], ...]:
         """Each reading of the file, with its shell script's own place written out where that reads otherwise."""
         written = readings.reading_of(self._call, line.current())
         reading = written if written != self._on_disk_reading else None
         found = [source for source in (self.on_disk, self._source(reading, written=True)) if source is not None]
+        found += self._spelled_sources()
         if not found:
             return ()
         named = self._runs_by_name()
@@ -136,6 +144,20 @@ class CallReading:
     def _on_disk_reading(self) -> readings.Reading | None:
         return readings.reading_of(self._call, None)
 
+    def _spelled_sources(self) -> list[Source]:
+        """The code of each file the run file's name may stand for, where the line does not settle it
+        (calls.spelled_files)."""
+        judged = line.current()
+        run = program_runs.run_of(list(self._call.words), self._call.cwd, judged)
+        if run is None:
+            return []
+        kind, name, words = run
+        if texts.line_holds(name, self._call.cwd, judged):     # what the line puts under that spelling is what runs
+            return []
+        return [Source(kind_row(kind)["read_as"], text, tuple(words), Path(path), False, self._call.environment)
+                for path in spelled_files.fitting(name, kind, self._call.cwd)
+                if (text := texts.text(path, self._call.cwd, judged)) is not None]
+
     def _runs_by_name(self) -> bool:
         """Whether the call runs its file by the file's name, so that the script's `$0` is that file: not by
         `source`, and not fed on standard input."""
@@ -143,10 +165,10 @@ class CallReading:
         return found is not None and found[1] != program_runs.STDIN \
             and os.path.basename(self._call.words[0]) not in ("source", ".")
 
-    def _own_folder_told(self, source: Source) -> Source:
+    def _own_folder_told(self, source: Source, *, sends: bool = False) -> Source:
         """The script with its own folder told, where `bash` or `sh` runs it by the file's name and reads no other
-        file ahead of it; as it is otherwise. Their `$0` is the file all through the script, which another shell's
-        need not be (zsh names a function there)."""
+        file ahead of it; as it is otherwise. With `sends`, as a reading of what it sends. Their `$0` is the file all
+        through the script, which another shell's need not be (zsh names a function there)."""
         if language_of(source.program) != "shell" or source.file is None or not self._runs_by_name() \
                 or self.startup or self.startup_unread:
             return source
@@ -162,13 +184,20 @@ class CallReading:
         if any(arguments.TAKES_OVER.search(text) or defined_names(text) & arguments.TAKES_FOLDER
                for text in (source.text, command)):
             return source
+        if arguments.remaps(source.text, source.file, sends=sends, sourced=_sourced):
+            return source
+        # a script that is a link has two folders, the link's and its own; and `dirname` is whatever PATH finds
+        if sends and os.path.islink(source.file) or "dirname" in source.text and (
+                any(arguments.SETS_PATH.search(text) for text in (source.text, command))
+                or any(given == "PATH" for given, _ in self._call.environment)):
+            return source
         absolute = os.path.isabs(os.path.expanduser(name))
         # a relative folder is looked for along CDPATH first, wherever that is set
         spoken = (source.text, command, *(given for given, _ in self._call.environment))
         if not absolute and ("CDPATH" in os.environ or any("CDPATH" in text for text in spoken)):
             return source
         text = arguments.with_own_folder_told(source.text, source.file, absolute=absolute, bash=runner == "bash",
-                                              stands=_stands)
+                                              stands=_stands, leads=_leads if sends else None)
         return source if text == source.text else dataclasses.replace(source, text=text)
 
     def _source(self, reading: readings.Reading | None, *, written: bool) -> Source | None:
@@ -180,10 +209,23 @@ class CallReading:
                       self._call.environment, found is not None and found[1] == program_runs.STDIN)
 
 
+def _sourced(path: Path) -> str | None:
+    """The text of a file a script sources, where it defines nothing that takes a folder over; None otherwise, and
+    where it is not read."""
+    text = texts.disk_text(path) if path.is_file() else None
+    if text is None or arguments.TAKES_OVER.search(text) or defined_names(text) & arguments.TAKES_FOLDER:
+        return None
+    return text
+
+
+def _leads(path: str) -> bool:
+    """Whether a `..` after a link leads nowhere else than the text says: `cd` takes the text, a program the disk."""
+    return os.path.realpath(os.path.normpath(path)) == os.path.realpath(path)
+
+
 def _stands(folder: str) -> bool:
-    """Whether the folder is there to be gone to, and a `..` after a link leads nowhere else than the text says:
-    `cd` takes the text, git the disk."""
-    return os.path.isdir(folder) and os.path.realpath(os.path.normpath(folder)) == os.path.realpath(folder)
+    """Whether the folder is there to be gone to, and leads where the text says (_leads)."""
+    return os.path.isdir(folder) and _leads(folder)
 
 
 def _placed(source: Source, *, named: bool) -> tuple[Source, bool] | None:

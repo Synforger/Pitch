@@ -2,6 +2,11 @@
 names = ["ruby"]
 stdin_code = "ruby"
 
+[[writes]]
+operand = "all"
+when_option_prefix = ["-i"]
+joined_letters = "0123456789plnaswdWvy"      # the switches -i may stand after in one word
+
 [[code]]
 option = ["-e"]
 interpreter = true

@@ -1051,6 +1051,29 @@ PY
     told_of "${PUBLIC}/${name}" secret:1
 }
 
+@test "hand-after: the signature Claude Code keeps of its limits is not looked at, and a file of its name that says more is" {
+    key_scan_stand_in
+    local value="FAKE""KEY-6" work="${H}/.claude-work" other="${H}/.claude-other" name=policy-limits.json.signature.json
+    local twice="${H}/.claude-twice" long="${H}/.claude-long"
+    mkdir -p "${work}" "${other}" "${twice}" "${long}"
+    began
+    printf '{"jws":"eyJhbGciOiJFUzI1NiJ9.%s.c2ln","receivedAt":1}\n' "${value}" | tee "${work}/${name}" "${work}/x${name}" \
+        "${PUBLIC}/${name}" > /dev/null
+    printf '{"jws":"eyJhbGciOiJFUzI1NiJ9.e30.c2ln","receivedAt":1,"note":"%s"}\n' "${value}" > "${other}/${name}"
+    # a field written twice, of which a reader of JSON keeps the last; and a text behind as much as is read of a file
+    printf '{"jws":"%s","jws":"eyJhbGciOiJFUzI1NiJ9.e30.c2ln","receivedAt":1}\n' "${value}" > "${twice}/${name}"
+    printf '{"jws":"eyJhbGciOiJFUzI1NiJ9.e30.c2ln","receivedAt":1}%65536s%s\n' "" "${value}" > "${long}/${name}"
+    expects toolu_1 "[[\"${work}\", true], [\"${other}\", true], [\"${twice}\", true], [\"${long}\", true]]"
+    after toolu_1 Bash "${PUBLIC}"
+    reported
+    [[ "${output}" != *".claude-work/${name}"* ]] || { echo "${output}"; return 1; }
+    told_of "${work}/x${name}" secret:1
+    told_of "${PUBLIC}/${name}" secret:1
+    told_of "${other}/${name}" secret:1
+    told_of "${twice}/${name}" secret:1
+    told_of "${long}/${name}" secret:1
+}
+
 # in_temporary <seconds before and after the write> <file> — a key put into <file> of the temporary folder a call left
 # running was let write whole, with that long between the write and the calls around it; then the look of the later call
 # (the command it runs: LATER).
@@ -1152,6 +1175,25 @@ PY
     told_of "${ORG}/team/a.txt" names:1
     [ "$(grep -o 'was cut off' <<< "${output}" | wc -l)" -eq 1 ]
     [[ "${output}" == *"changed under / was cut off"* ]]
+}
+
+@test "hand-after: the root itself, named as one place, is looked at briefly and not gone on with" {
+    began
+    printf 'signed %s\n' "${SENTINEL}" > "${ORG}/team/a.txt"
+    printf 'signed %s\n' "${SENTINEL}" > "${ORG}/team/b.txt"
+    # as the guard hands over a `/` it read in the code a call runs, beside a place that is no top folder
+    expects toolu_1 "[[\"/\", true], [\"${ORG}/team/a.txt\", false]]" "company"
+    GUARD_AREA_WALK_LIMIT_S=0.3 GUARD_HAND_BROAD_LIMIT_S=0.3 BACKGROUND=1 after toolu_1 Bash "${ORG}/team"
+    reported
+    told_of "${ORG}/team/a.txt" names:1
+    told_of "${ORG}/team/b.txt" names:1
+    run jq -r '.[][0]' "${AREA_GUARD_STATE}/area-writes/running-on/s1"
+    ! grep -qx / <<< "${output}" || { echo "kept running: ${output}"; return 1; }
+    run python3 -c 'import sys
+sys.path.insert(0, sys.argv[1])
+import walk_rests
+print("\n".join(rest.folder for rest in walk_rests.load("s1")))' "${GUARD_ROOT}/agent-hooks/claude-code"
+    ! grep -qx / <<< "${output}" || { echo "to be gone on with: ${output}"; return 1; }
 }
 
 @test "hand-after: names: every file told is named, however many" {

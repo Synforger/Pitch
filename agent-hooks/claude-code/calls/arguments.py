@@ -14,7 +14,8 @@ A shell script is also read with its own place and the words it was handed writt
 is read as the same call typed. Where that reading is sure to say all the script as it stands does, it is
 the only one, but for what judges what is sent: it reads the script as it stands as well (call_reading.every_form).
 Where its git runs, that reading has the folder the script takes from its own path written out where it is one value
-(`with_own_folder_told`, call_reading.sent_forms).
+(`with_own_folder_told`, call_reading.sent_forms). For what it sends, every word that takes its path is written out
+where that says all it sends (call_reading.sending_forms).
 """
 
 from __future__ import annotations
@@ -93,6 +94,11 @@ ENTERED = re.compile(r"\$\(\s*cd\s+(?:-P\s+)?(?:--\s+)?" + _WRITTEN
                      + r"(?:\s*>\s*/dev/null(?:\s+2>&1)?)?\s*(?:&&|;)\s*pwd(?:\s+-P)?\s*\)")
 #: A line that sets one variable and does nothing else: its name and the value, quoted or not.
 SETS = re.compile(r'''\s*(?:(?:export|readonly|local)\s+)?(?P<name>[A-Za-z_]\w*)=''' + _WRITTEN + r"\s*;?\s*")
+#: A command that gives the variable `{name}` a value without `{name}=`: a loop over it, `read` and the other
+#: builtins that take names (up to a redirection, whose word is none of them), `printf -v`, `+=`.
+SET_ANOTHER_WAY = (r"\b(?:for|select)\s+{name}(?!\w)"
+                   r"|\b(?:read|mapfile|readarray|getopts|unset)\b[^\n;&|<>]*(?<![\w$./{{-]){name}(?![\w./-])"
+                   r"|\s-v\s+{name}(?!\w)|(?<![\w$]){name}\+=")
 #: What moves a script's words on, or takes them where the text does not say.
 MOVES_WORDS = re.compile(r"\bshift\b")
 #: A line that names awk, whose `$0` and `$1` are awk's own.
@@ -101,11 +107,35 @@ AWK = re.compile(r"\bawk\b")
 DEFINES_FUNCTION = re.compile(r"\(\s*\)\s*[{(]|\bfunction\s+\w")
 #: The names whose own definition would make git run elsewhere than the folder taken from the script's path.
 TAKES_FOLDER = frozenset({"cd", "dirname", "git", "pushd", "pwd"})
-#: What else may: a new `$0`, an alias, a move a trap makes, a function handed to another shell.
-TAKES_OVER = re.compile(r"BASH_ARGV0|\balias\s+(?:-\S+\s+)*[^\s=;&|]+=|\btrap\b[^\n]*\b(?:cd|pushd|popd)\b"
+#: What else may: a new `$0`, an alias, a move a trap makes or what it runs of elsewhere, a function handed to another
+#: shell, by the builtin or as the variable that carries it.
+TAKES_OVER = re.compile(r"BASH_ARGV0|BASH_FUNC_|\balias\s+(?:-\S+\s+)*[^\s=;&|]+=|\btrap\b[^\n]*(?:\b(?:cd|pushd|popd|source|eval)\b|[\s;&|('\"]\.[ \t])"
                         r"|\bexport\s+-\w*f|\b(?:declare|typeset)\s+-\w*(?:fx|xf)")
 #: The builtins that declare: a name an expansion spells for one of them may be any variable's.
 DECLARING = frozenset({"declare", "export", "local", "readonly", "typeset"})
+#: What may move a script or a command of it: a builtin that does, one that runs text which may, or a program told
+#: to change folder. A script called by a relative name that spells none of them stands in one folder all through.
+MAY_MOVE = re.compile(r"(?<![\w-])(?:cd|pushd|popd|chdir|source|eval)(?![\w-])"
+                      r"|(?<!\S)(?:-[A-Za-z]*C|--chdir|--directory|-execdir|-okdir)"
+                      r"|(?:^|[;&|({])[ \t]*\.[ \t]", re.MULTILINE)
+#: `PATH` named to be set (`PATH=`, `export PATH`, `read PATH`), not read (`$PATH`): `dirname` may then be another
+#: program, and `$(dirname "$0")` another folder.
+SETS_PATH = re.compile(r"(?<![\w${])PATH\b")
+#: A `git -C`, which moves git alone: what it is handed is read where the script stands.
+GIT_FOLDER = re.compile(r"(?<![\w-])git[ \t]+-C(?![\w-])")
+#: Where a command begins, for the builtins below: the start of a line, after what joins or opens, or after a word
+#: that stands before a command, and any options of that word, assignment words and redirects.
+_AT_COMMAND = (r"(?:^|[;&|({)!`]|(?<![\w-])(?:then|do|else|elif|if|while|until|builtin|command|time))"
+               r"[ \t]*(?:(?:-[\w-]*|[A-Za-z_]\w*\+?=\S*|\d*[<>]+&?[ \t]*\S+)[ \t]+)*")
+#: A builtin that runs text of elsewhere in this shell, or names another program for a word: after it `dirname`,
+#: `cd` or the script's own path may be something else. BASH_CMDS and BASH_ALIASES name a program as `hash` does.
+REMAPS = re.compile(_AT_COMMAND + r"(?:eval|hash|enable)(?=[ \t]|$)|BASH_(?:CMDS|ALIASES)", re.MULTILINE)
+#: Those builtins, and the ones that read a file, as a word of any place: a trap, `mapfile -C` and a name kept for later
+#: run one that stands where no command begins.
+ANYWHERE = re.compile(r"(?<![\w./-])(?:source|eval|hash|enable)(?![\w./-])|(?:^|[\s;&|({'\"])\.[ \t]", re.MULTILINE)
+SOURCES = re.compile(_AT_COMMAND + r"(?:source|\.)(?=[ \t])", re.MULTILINE)
+#: What in a sourced file may change where the script that sources it pushes from.
+MOVES_SENDER = re.compile(r"(?<![\w-])(?:cd|pushd|popd|git)(?![\w-])|GIT_\w*=")
 #: Variables the shell gives a value by itself.
 SHELL_KEPT = frozenset({"OLDPWD", "OPTARG", "PWD", "REPLY"})
 
@@ -131,10 +161,11 @@ def with_own_place(code: str, file: Path, words: Sequence[str], *, named: bool) 
         if PLAIN_WORD.fullmatch(own):
             line = OWN_PATH.sub(lambda found: os.path.dirname(own) if found["folder"] else own, line)
         lines[number] = _given(line, handed)
-    written = _set_from_own_place(code, _folders_worked_out("".join(lines)))
+    written, set_again = _set_from_own_place(code, _folders_worked_out("".join(lines)))
     sure = not (words and POSITIONAL.search(code)) \
         and (named or not OWN_PATH.search(code)) \
-        and _stays_put(code)
+        and _stays_put(code) \
+        and not set_again
     return written, sure
 
 
@@ -180,7 +211,7 @@ def with_run_names(text: str, code: str) -> str:
 
 
 def with_own_folder_told(code: str, file: Path, *, absolute: bool, bash: bool,
-                         stands: Callable[[str], bool]) -> str:
+                         stands: Callable[[str], bool], leads: Callable[[str], bool] | None = None) -> str:
     """The shell script with the folder it takes from its own path written out where that decides where git runs:
     the word of `cd` or `pushd`, the word after `git -C`, and the value a variable keeps. What judges a send reads
     this in place of the script as it stands, so a folder is written only where it is one value, and every other
@@ -188,10 +219,17 @@ def with_own_folder_told(code: str, file: Path, *, absolute: bool, bash: bool,
 
     One value means: `stands` takes the folder (it is there to be gone to); `${BASH_SOURCE[0]}` only where `bash`
     runs the script; a `cd` that surely runs, at the top level; a variable nothing else of the script may set, read
-    by this shell alone. A script called by a relative name (`absolute` false) has one only up to its first move."""
+    by this shell alone. A script called by a relative name (`absolute` false) has one only up to its first move.
+
+    With `leads`, the script is read for what it sends: every word that takes its path is written out too, where this
+    shell fills it in (no `'`, no `\\`) and `leads` takes each path it then spells. That reading says what the script
+    sends only when no place is left that takes its path; else the script is given back as it is. Called by a
+    relative name it is read so only where nothing in it may move (MAY_MOVE)."""
     own = str(file)
+    sends = leads is not None
     # every folder written out is one taken from the script's path: a script that takes none is not read again
-    if not OWN_FOLDER.search(code) or not PLAIN_WORD.fullmatch(own):
+    if not (OWN_PATH if sends else OWN_FOLDER).search(code) or not PLAIN_WORD.fullmatch(own) \
+            or sends and not absolute and MAY_MOVE.search(code):
         return code
     try:
         places: list[tuple[int, int]] = []
@@ -201,21 +239,43 @@ def with_own_folder_told(code: str, file: Path, *, absolute: bool, bash: bool,
     kept = _set_once(code, commands)
     told: list[tuple[int, int, str]] = []
 
+    def with_path(written: str) -> str:
+        return _folders_worked_out(OWN_PATH.sub(lambda found: os.path.dirname(own) if found["folder"] else own, written))
+
+    def tell_word(written: str, begin: int, end: int) -> None:
+        """Write the script's path into a word this shell fills in, where every path it then spells leads to it."""
+        if "'" in written or "\\" in written or "BASH_SOURCE" in written and not bash \
+                or "%/*" in written and not absolute:
+            return
+        worked = with_path(written)
+        spelled = re.findall(re.escape(os.path.dirname(own)) + r"(?:/[^\s\"'$`;&|<>()]*)?", worked)
+        if all(leads(path) for path in spelled):
+            told.append((begin, end, worked))
+
     def tell(written: str, begin: int, end: int) -> None:
         """Write the folder `written` takes from the script's path over it."""
         # a script called by a bare name has no folder for `${0%/*}` to cut it to
         if "BASH_SOURCE" in written and not bash or "%/*" in written and not absolute:
             return
         try:
-            worked = shlex.split(_folders_worked_out(OWN_PATH.sub(
-                lambda found: os.path.dirname(own) if found["folder"] else own, written)))
+            worked = shlex.split(with_path(written))
         except ValueError:
             return
         if len(worked) == 1 and os.path.isabs(worked[0]) and not re.search(r"[$`]", worked[0]) and stands(worked[0]):
             told.append((begin, end, _spelled(worked[0])))
 
+    def kept_here(name: str, written: str, at_: int, end: int) -> bool:
+        """Whether every read of `name` takes the value this word gives it."""
+        # read where another folder is stood in, a folder kept from a relative name is another
+        if not absolute and not CAPTURES_FOLDER.fullmatch(written) \
+                and (any(_moves(later.words) for later in commands[at_ + 1:])
+                     or MAY_MOVE.search(GIT_FOLDER.sub("git", COMMENT_LINE.sub("", code[end:])))):
+            return False
+        return not sends or all(read.start() >= end for read in re.finditer(rf"\$(?:\{{[#!]?)?{name}(?!\w)", code)
+                                if not _in_comment(code, read.start()))
+
     in_block = False
-    for command in commands:
+    for number, command in enumerate(commands):
         in_block = in_block or command.opens_block
         if in_block and not absolute:
             break
@@ -236,13 +296,90 @@ def with_own_folder_told(code: str, file: Path, *, absolute: bool, bash: bool,
                 found = ASSIGNS.match(written)
                 if found is None or found[0][:-1] not in kept or not _read_here(code, commands, found[0][:-1]):
                     continue
-                if OWN_FOLDER.fullmatch(written[found.end():]) or CAPTURES_FOLDER.fullmatch(written):
+                if (OWN_FOLDER.fullmatch(written[found.end():]) or CAPTURES_FOLDER.fullmatch(written)) \
+                        and kept_here(found[0][:-1], written, number, end):
                     tell(written[found.end():], begin + found.end(), end)
+        if sends and program not in ("cd", "pushd"):
+            spent = {span for span, _, _ in told}
+            for index, (_, written, begin, end) in enumerate(words):
+                # what a variable keeps is for kept_here to say, above; `file=@…` after a program sets none
+                sets = ASSIGNS.match(written) and (index < at or program in DECLARING)
+                if begin not in spent and not sets and OWN_PATH.search(written):
+                    tell_word(written, begin, end)
         if not absolute and _moves(words):
             break
-    for begin, end, folder in reversed(told):
-        code = code[:begin] + folder + code[end:]
-    return code
+    written_out = code
+    for begin, end, folder in sorted(told, reverse=True):
+        written_out = written_out[:begin] + folder + written_out[end:]
+    if sends and OWN_PATH.search(COMMENT_LINE.sub("", written_out)):
+        return code
+    return written_out
+
+
+def remaps(code: str, file: Path, *, sends: bool, sourced: Callable[[Path], str | None]) -> bool:
+    """Whether the script may change what `dirname`, `cd` or its own path means. With `sends`, by any builtin that
+    may (REMAPS, SOURCES, one of them in any other place, or a command only named as it runs). A push is let by a
+    file sourced by a path written out, the script's own folder too, that `sourced` reads, that sets nothing of that
+    and that the script spells nowhere else."""
+    plain = _spelled_plain(code)
+    count = len(SOURCES.findall(plain))
+    if REMAPS.search(plain) or count and sends:
+        return True
+    if sends and (ANYWHERE.search(COMMENT_LINE.sub("", code)) or ANYWHERE.search(plain)):
+        return True
+    if not count and not sends:
+        return False
+    try:
+        places: list[tuple[int, int]] = []
+        tokens = _tokens(code, places=places)
+    except ValueError:
+        return True
+    read = 0
+    for command in _top_commands(code, tokens, places):
+        program = _program(command.words)
+        if sends and program.startswith(("$", "`")) and "/" not in program:
+            return True
+        if program not in (".", "source"):
+            continue
+        at = next(i for i, word in enumerate(command.words) if word[0] == program)
+        path = _written_path(command.words[at + 1][1], file) if at + 1 < len(command.words) else None
+        if path is None or plain.count(path.name) != 1 or not _leaves_sender(sourced(path)):
+            return True
+        read += 1
+    # one inside a substitution is none of the commands above
+    return read != count
+
+
+def _spelled_plain(code: str) -> str:
+    """The script without its comment lines, and without the quotes and `\\` that may stand inside a name."""
+    return re.sub(r"[\\'\"]", "", COMMENT_LINE.sub("", code))
+
+
+def _written_path(written: str, file: Path) -> Path | None:
+    """The one file a written word names, the script's own path written into it; None where it is not spelled out."""
+    if "'" in written and OWN_PATH.search(written):
+        return None
+    own = str(file)
+    try:
+        words = shlex.split(_folders_worked_out(OWN_PATH.sub(
+            lambda found: os.path.dirname(own) if found["folder"] else own, written)))
+    except ValueError:
+        return None
+    if len(words) != 1 or not os.path.isabs(words[0]) or re.search(r"[$`*?\[{]", words[0]):
+        return None
+    return Path(words[0])
+
+
+def _leaves_sender(text: str | None) -> bool:
+    """Whether a sourced file that was read sets nothing that changes where a push is sent from."""
+    if text is None:
+        return False
+    plain = _spelled_plain(text)
+    return not any(found.search(plain) for found in (REMAPS, SOURCES, MOVES_SENDER, SETS_PATH))
+
+
+def _in_comment(code: str, at: int) -> bool:
+    return any(found.start() <= at < found.end() for found in COMMENT_LINE.finditer(code))
 
 
 def _read_here(code: str, commands: Sequence[_TopCommand], name: str) -> bool:
@@ -529,13 +666,16 @@ def _on_an_awk_line(code: str, begin: int, end: int) -> bool:
     return bool(AWK.search(code[code.rfind("\n", 0, begin) + 1:after if after >= 0 else len(code)]))
 
 
-def _set_from_own_place(code: str, written: str) -> str:
-    """`written` (the script `code` with its place and words written out) with the variables set from them written
-    out too: `HERE=<folder>` and then `$HERE/x.py`. Only a variable the script sets once, on a line of its own, whose
-    value the writing out changed: every other one is read as the script spells it."""
+def _set_from_own_place(code: str, written: str) -> tuple[str, bool]:
+    """(`written` (the script `code` with its place and words written out) with the variables set from them written
+    out too: `HERE=<folder>` and then `$HERE/x.py`, whether one of them is also given a value some other way). Only a
+    variable the script sets once by `NAME=`, on a line of its own, whose value the writing out changed: every other
+    one is read as the script spells it. Where a loop, `read` and the like set the name again, a use written out
+    may stand for another value, so the script as it stands says more."""
     lines = written.splitlines(keepends=True)
     as_spelled = code.splitlines(keepends=True)
     values: dict[str, str] = {}
+    set_again = False
     for number, line in enumerate(lines):
         for name, value in values.items():
             line = re.sub(rf"\$\{{{name}\}}|\${name}(?!\w)", lambda _: value, line)
@@ -544,9 +684,11 @@ def _set_from_own_place(code: str, written: str) -> str:
         if found is None or (number < len(as_spelled) and lines[number] == as_spelled[number]):
             continue
         name = found["name"]
-        if len(re.findall(rf"(?<![\w$]){name}=", code)) == 1:
+        once = len(re.findall(rf"(?<![\w$]){name}=", code)) == 1
+        set_again = set_again or not once or re.search(SET_ANOTHER_WAY.format(name=name), code) is not None
+        if once:
             values[name] = found["quoted"] if found["quoted"] is not None else found["bare"]
-    return "".join(lines)
+    return "".join(lines), set_again
 
 
 def _without_shifts(code: str, words: list[str], keep_escaped: bool) -> tuple[str, bool]:
