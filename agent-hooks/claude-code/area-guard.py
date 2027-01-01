@@ -7097,7 +7097,9 @@ def send_places(command: str, cwd: str, depth: int = 0, given: tuple[tuple[str, 
             moved = outside
             lost, in_found = standing.close()
             return
-        argv, lines, nested = program_words(argv)     # past the programs the loop above does not know
+        # Past the programs the loop above does not know, the assignments it stepped over put back: a program may run
+        # the value of one (`GIT_EDITOR=<line> git commit`).
+        argv, lines, nested = program_words([*(f"{name}={value}" for name, value in gives.items()), *argv])
         name, args = (os.path.basename(argv[0]), argv[1:]) if argv else ("", [])
         if name in DECLARES:
             # `declare -x GIT_DIR=…`: with an option before it, the setting is not read above.

@@ -30,6 +30,7 @@ from __future__ import annotations
 import functools
 import os
 import re
+import shlex
 import sys
 from pathlib import Path
 from typing import NamedTuple
@@ -1171,6 +1172,7 @@ def program_of(words: list[Word]) -> tuple[list[Word], list[str], list[list[Word
         rest = [Word(w, expands=True) if replace and replace in w else w for w in rest]
         rest += [] if replace else [Word("", expands=True)]
     tests += _run_by_script(name, rest)
+    lines += run_lines(name, rest, words[:at])
     return rest, lines, [*tests, *(command for _, command in option_runs(name, rest) if command)]
 
 
@@ -1226,6 +1228,103 @@ def _joined(name: str, words: list[Word]) -> tuple[list[Word], list[str], list[l
                   for w in command]
         return words, [] if direct else [" ".join(marked)], []
     return words, [] if direct else [" ".join(command)], [command] if direct else []
+
+
+def run_lines(name: str, words: list[Word], before: list[Word]) -> list[str]:
+    """The command lines a program that stays itself hands to a shell by words of its own (`git rebase -x <line>`,
+    `git -c core.editor=<line>`, `GIT_EDITOR=<line> git commit`), from the `runs_lines` entries of the program
+    table. `before` are the words in front of the program. A line run in a folder the program's options name is
+    written behind a `cd` to it."""
+    entries = registry.entries(name, "runs_lines")
+    if not entries:
+        return []
+    always = next((entry for entry in entries if "subcommands" not in entry), {})
+    idle = {"", *always.get("idle", ())}
+    lines = [value for variable, _, value in (word.partition("=") for word in before)
+             if variable in always.get("variables", ())]
+    whole: list[str] = []               # lines that carry the call's own options, and so run where it stands
+    folders, settings, own = [], [], []
+    at = 1
+    while at < len(words) and words[at].startswith("-"):
+        start = at
+        flag, equals, value = words[at].partition("=")
+        option = always.get("setting_option")
+        if option and flag.startswith(option) and len(flag) > len(option) and not flag.startswith("--"):
+            flag, value = option, words[at][len(option):]
+        elif flag in always.get("options_with_value", ()) and not equals:
+            at += 1
+            value = words[at] if at < len(words) else ""
+        at += 1
+        if flag in always.get("folder_options", ()) and value:
+            folders.append(value)
+        if flag == option:
+            settings.append((value, words[start:at]))
+        else:
+            own += words[start:at]
+    sub, rest = (words[at], words[at + 1:]) if at < len(words) else ("", [])
+    for setting, _ in settings:
+        key, _, value = setting.partition("=")
+        named = bool(sub) and key.lower() == f"{always.get('alias_setting')}{sub}".lower()
+        if re.fullmatch(always.get("setting", "(?!)"), key, re.I):
+            lines.append(value)
+        elif value.startswith(("!", "/")) and re.fullmatch(always.get("helper_setting", "(?!)"), key, re.I):
+            if not re.fullmatch(always.get("idle_helper", "(?!)"), value.removeprefix("!")):
+                lines.append(f"{value.removeprefix('!')} {always.get('helper_word')}")
+        elif value.startswith("!") and re.fullmatch(always.get("bang_setting", "(?!)"), key, re.I):
+            # The words after an alias are added to its line.
+            lines.append(f"{value[1:]} {shlex.join(rest)}".rstrip() if named else value[1:])
+        elif named:
+            # A plain alias is a subcommand of the program, which keeps the call's other options and settings.
+            kept = [word for other, spelled in settings if other != setting for word in spelled]
+            whole.append(f"{shlex.join([words[0], *own, *kept])} {value} {shlex.join(rest)}".rstrip())
+    for entry in entries:
+        if sub in entry.get("subcommands", ()):
+            lines += _entry_lines(entry, rest)
+    moves = "".join(f"cd {shlex.quote(folder)}\n" for folder in folders)
+    return [moves + line for line in lines if line not in idle] + whole
+
+
+def _entry_lines(entry: dict, words: list[Word]) -> list[str]:
+    """The lines one `runs_lines` entry finds in the words after its subcommand."""
+    at = 0
+    if verb := entry.get("verb"):
+        while at < len(words) and words[at].startswith("-"):
+            at += 1
+        if words[at:at + 1] != [verb]:
+            return []
+        at += 1
+        while at < len(words) and words[at].startswith("-"):
+            at += 1
+        command = words[at:]
+        if len(command) < 2:
+            return list(command)
+        return [shlex.join(command) if entry["words"] == "argv" else " ".join(command)]
+    options = entry["options"]
+    letters = {option[1] for option in options if len(option) == 2}
+    lines: list[str] = []
+    while at < len(words) and words[at] != "--":
+        word, value = words[at], None
+        if word.startswith("--"):
+            flag, equals, glued = word.partition("=")
+            if len(flag) > 3 and any(option.startswith(flag) for option in options):
+                value = glued if equals else None
+                if not equals and not entry.get("glued_only") and at + 1 < len(words):
+                    at += 1
+                    value = words[at]
+        elif word.startswith("-"):
+            for place, letter in enumerate(word[1:], 1):
+                if letter in letters:
+                    value = word[place + 1:]
+                    if not value and not entry.get("glued_only") and at + 1 < len(words):
+                        at += 1
+                        value = words[at]
+                    break
+                if letter in entry.get("valued_letters", ""):
+                    break
+        if value:
+            lines.append(value)
+        at += 1
+    return lines
 
 
 def option_runs(name: str, words: list[Word]) -> list[tuple[int, list[Word]]]:
