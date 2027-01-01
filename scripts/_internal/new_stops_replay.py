@@ -27,6 +27,10 @@ WORKERS = 4
 TIMED_OUT = "timeout"
 #: How the verdict of a hook that ended without answering starts.
 ENDED = "exit "
+#: The verdict of a call the guard refused since it broke or ran out of its time, and the words of such a refusal
+#: (fail_closed.py): it says nothing of the call, and may be how the count was run.
+BROKE = "broke"
+BROKE_SAYS = ("the guard broke on this call", "the guard did not finish within")
 #: The two versions of a count, in the order of its pairs.
 SIDES = ("before", "after")
 #: What the session that counts was handed about itself. None of it holds for the conversation being judged: its tab,
@@ -77,6 +81,8 @@ def judge_conversation(hook: Path, words: dict[str, list[str]], conversation: Co
                                                           session=session, environment=environment)
         except subprocess.TimeoutExpired:
             verdict, reason = TIMED_OUT, ""
+        if any(words in reason for words in BROKE_SAYS):
+            verdict = BROKE
         kind = hook_verdicts.kind_of(reason, words) or new_stops_match.finer_kind(reason)
         judgements.append(Judgement(new_stops_match.stated(verdict), kind))
     return judgements
@@ -89,10 +95,10 @@ def kept_judgements(store: Path, key: str, conversation: Conversation) -> list[J
 
 
 def is_keepable(judgements: list[Judgement], conversation: Conversation) -> bool:
-    """Whether judgements may be read again by a later run: one for each call, none of a hook that did not answer,
-    which may answer when asked again."""
+    """Whether judgements may be read again by a later run: one for each call, none of a hook that did not answer
+    or that broke, which may answer when asked again."""
     return len(judgements) == len(conversation.calls) and not any(
-        each.verdict == TIMED_OUT or each.verdict.startswith(ENDED) for each in judgements)
+        each.verdict in (TIMED_OUT, BROKE) or each.verdict.startswith(ENDED) for each in judgements)
 
 
 def judge_all(before_tree: Path, after_tree: Path, conversations: list[Conversation], *,

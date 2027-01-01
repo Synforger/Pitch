@@ -1151,6 +1151,9 @@ Not looked through, or not found:
 - The members of one object that a compiler empties in one chain (`t.a=t.b=void 0`), where a name that holds `key`
   reads as set to the next one. Only the `=` of the chain are kept from the rules, so a key with a shape of its own is
   told in a name too, and so is any value a chain sets.
+- The name of a stored file in JSON, under `key` or a name that says so (`image_key`): folders of small letters, then 8
+  to 16 small hexadecimal digits (what 64 bits hold) and an ending at the most (`"key": "scene/<hash>"`). A secret of
+  this shape under such a name passes too; a longer one, one under `api_key` and one outside JSON are told.
 
 A key written into code that a command runs, or into a URL it reads, is stopped like any other.
 
@@ -1290,8 +1293,11 @@ step earlier, before each tool call, from the same `areas.txt`:
   interpreter (`bash -c`, `eval`, a heredoc) is read with those values written out too, and Python that composes a
   path from `os.environ` or `os.getenv` with them, a file of code the line runs included. A value that is a
   pattern (`for s in ./*.py; do python3 "$s"`) runs each file it matches, 16 at most, and each of them is read.
-  A value the line does not spell (`$(…)`, an argument) fills nothing. A value set ahead of `.`, `source` or `eval` is still that value after it: what they set is not read. A
-  path that Python code composes (`Path(d) / ".."`) is read only where the code walks it. A folder that
+  A value the line does not spell (`$(…)`, an argument) fills
+  nothing. A value set ahead of `.`, `source` or `eval` is still that value after it: what they set is not read. A
+  path that Python code composes from what it holds (`Path(d) / ".."`, `os.path.join`, an f-string, `__file__`) is
+  read where a call that reads a file is handed it or the code walks it; one only the run tells is not. Not read as a
+  write, before the call or after it: a composed path handed to a call not known to write it. A folder that
   `grep --exclude-dir` keeps out of the walk is not read, and the word `--exclude-dir`,
   `--exclude` or `--include` takes is no folder or pattern of the call, in a word of its own
   as after `=`.
@@ -3127,7 +3133,11 @@ session read (`scanners/destinations/send-scan.py`, which any other entry point 
   `-e`) is read like one standing alone.
   Other network commands are read the same way: `scp` / `rsync` (the local
   files copied to a remote host, a host in brackets (`[host]:path`) read as the host; a folder
-  counts as a file that cannot be scanned), `ssh` / `nc` (the remote command and standard input), `mail` /
+  counts as a file that cannot be scanned, and the files under it are read besides, as far as the limits of a zip
+  reach, so that a key in one stops the send, those behind a link to a folder where the copy takes what the link leads to
+  (`scp -r`, `rsync -L` and its kind, and in a copy to a bucket or a remote `aws s3 cp --recursive` / `sync` unless
+  `--no-follow-symlinks`, and `rclone -L`); what an `rsync` leaves out by an `--exclude` or `--exclude-from` written
+  out, a name or a `*`, is not read, unless another rule or a variable may send it after all), `ssh` / `nc` (the remote command and standard input), `mail` /
   `mailx` / `sendmail` (subject, body and attachments, named `mail:<domain>`),
   HTTPie (`http` / `https` / `xh`: request items and uploaded files),
   `websocat` / `wscat` (standard input and the message given to send),
@@ -3654,10 +3664,23 @@ A call that takes something out only by a commit or by `tabs` commands (`send`, 
 `deck`) waits for less, where its words tell every file it may carry: only the looks that may list one of those files,
 and none where it carries no file, as for a `tabs deck log` whose words are written on the line. A `tabs` line is told
 only where every command of it writes what its words tell: `tabs`, a program that only reads, `git add` and `git
-commit`, with a file written by a redirection only from `cat`, `echo`, `printf`, `head` or `tail` that no pipe feeds. A
+commit`, with a file written by a redirection only from `cat`, `echo`, `printf`, `head` or `tail` that no pipe feeds,
+and with a `cd` only where it surely moves the shell that runs what follows: the `cd`s lead the line as
+`cd <folder>` followed by `&&`, `;` or a line break, no parenthesis stands on the line, and the list they begin is
+not sent to the background. A
 line that runs a program (`python3`, `make`, a script, `bash -c`), one the shell fills part of in (a variable, a
 substitution, a pattern), one that sends a file neither there nor written by it, or that names a folder, waits as any
 send does.
+
+A send of files does not wait for the looks of its own session where those files are held for nothing
+(`carried_check.py`). Before the call runs they are checked by the checks a look makes (the place, words of the lists,
+copies of documents, keys), with the areas each waiting call had read and with those read by now. Where all of them pass
+to the end, the call goes: the sheets stay, and what their looks find in other files is told after it rather than
+before. It waits as above where a file is held for something, where the check does not end in 4 s, where the line writes
+a file or runs `git`, where a `tabs` command of it is not `send`, `report` or `new`, where a file is not named by its own
+path (a link, a folder), is listed as left outside or lies in a folder of what is handed to people, where the call of a
+sheet ran with other `GUARD_` variables, and where the file changes while it is checked. A file written between this
+check and the send, as between the send check and the send, is left to the look at the call that wrote it.
 
 A commit is not always to be told from the words of a call (`make`, a script that is run), so `pre-commit` waits,
 however the commit was started (`left_outside.py --before-commit`): for the looks, of any session that had read an
@@ -3668,6 +3691,13 @@ A file changed after its call ended, by no call of the session, and not made dur
 whoever changed it. A sheet whose looker died is looked at again, and after the
 second time the session is told it was not looked at. Where no sheet can be kept or no worker started, and with
 `GUARD_LOOK_IN_FRONT` set (which only makes the call wait), the call makes the look itself.
+
+Where several sheets of one session wait, a look takes what was found in a file by a check that began after its call
+had ended, under the same variables, while what the file held then is still at its start (a log that only grew): the
+check of an earlier sheet,
+or, where the later sheets go to places the first does not, one run of each check over the files of all of them
+(`GUARD_LOOK_AHEAD_S`, 5 s). A file written over or replaced since is checked again, as is one no run reached, and
+each sheet is told of its own files as it would be by itself.
 
 **Bounded.** The hook after a call answers within about a second of its start, whatever stage it is at
 (`GUARD_FRONT_LIMIT_S`): it does its work in a process of its own, and what is not done by then goes on there, with a
@@ -4887,7 +4917,8 @@ A conversation still being written is judged again, whole, once it holds a new c
 other files the guard looks at (a script that a script runs), the tables of private documents, the programs the guard calls and `PATH`: after a change of one of those, remove
 the folder to judge again. It holds no command, path or reason, only the owner reads it, and a file written over 14
 days ago is removed by the next run: `<platform root>/cache/guard/new-stops`, or `~/.cache/guard-new-stops`
-without a platform root. A conversation with a call the guard did not answer, and one judged after a setting changed, are not kept.
+without a platform root. A conversation with a call the guard did not answer or broke on (its verdict is `broke`, not `stop`), and one judged after a
+setting changed, are not kept.
 
 The calls counted are those made within the last `--days` whose tool fits a `--tool` glob (every tool when none is
 given) and that a `--match` pattern finds (and `--with` too, when given). The patterns search the command of a Bash
