@@ -1525,9 +1525,11 @@ each_judged() {
     for body in 'out.connect(("127.0.0.1", 1), path)' 'out.connect(("127.0.0.1", 1), where=path)' \
         'out.connect((path, 1))' 'out.connect((str(path), None))' 'pair = (path, 1)\nout.connect(pair)' \
         'out.connect(("127.0.0.1", path))' 'out.connect(("127.0.0.1", 1, path))' 'out.connect((sys.argv[1], 1))' \
-        'socket.create_server((path, 1))'; do
+        'socket.create_server((path, 1))' \
+        'os.environ["H"] = str(path)\nout.connect((os.environ["H"], 1))' \
+        'os.environ["H"] = str(path)\nout.connect((os.environ.get("H", "a"), 1))'; do
         number=$((number + 1))
-        printf 'import socket, sys\nout = __import__("part")\npath = "%s/f"\n%b\n' "${PERSONAL}" "${body}" \
+        printf 'import os, socket, sys\nout = __import__("part")\npath = "%s/f"\n%b\n' "${PERSONAL}" "${body}" \
             > "${CASE}/beside${number}.py"
         handed+=("python3 ${CASE}/beside${number}.py ${PERSONAL}/f")
     done

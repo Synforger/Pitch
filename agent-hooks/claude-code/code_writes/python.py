@@ -2167,23 +2167,21 @@ class _Reader:
 
     def _brings_no_path(self, node: ast.AST, met: set[str], *, number: bool = False) -> bool:
         """Whether a part of an address can hold no path: a number, a text with neither `/` nor `~` (the words the
-        command line hands the code are written out as such texts), a value of the environment, `int()` or `str()`
-        of these, each also by a name one plain assignment alone binds. With `number`, only a number."""
+        command line hands the code are written out as such texts), `int()` of anything, `str()` of these, each also
+        by a name one plain assignment alone binds. With `number`, only a number. A value of the environment is not
+        one: the code may have written it."""
         if isinstance(node, ast.Name):
             return node.id in self._given_once and node.id not in met \
                 and self._brings_no_path(self._given_once[node.id], met | {node.id}, number=number)
         if isinstance(node, ast.Constant):
             return isinstance(node.value, (int, float)) \
                 or not number and isinstance(node.value, str) and not {"/", "~"} & set(node.value)
-        if isinstance(node, ast.Subscript):
-            return not number and self._dotted(node.value) == "os.environ"
         if not isinstance(node, ast.Call) or node.keywords:
             return False
         called = self._dotted(node.func)
-        if called in ("int", "str") and called not in self._functions:
-            return called == "int" or not number and all(self._brings_no_path(each, met) for each in node.args)
-        return not number and called in ("os.environ.get", "os.getenv") \
-            and all(self._brings_no_path(each, met) for each in node.args[1:])
+        if called not in ("int", "str") or called in self._functions:
+            return False
+        return called == "int" or not number and all(self._brings_no_path(each, met) for each in node.args)
 
     def _word(self, node: ast.AST) -> str:
         """The word `node` stands for when it is a string the code holds, else `_`."""
