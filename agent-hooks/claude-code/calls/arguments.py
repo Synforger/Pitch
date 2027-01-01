@@ -27,10 +27,11 @@ from typing import NamedTuple
 import code_options
 import code_writes
 import opened_loops
+from calls.languages import SHELL
 from calls.shell_assignments import HeldValues
 from calls.source import Source
 from programs import registry
-from shell_commands import _tokens
+from shell_commands import ASSIGNMENT, _tokens
 
 #: A positional parameter of a shell script: `$1` `${1}` `${1:-x}` `${1=x}` `$@` `${@}` `$*` `${@:2}`.
 POSITIONAL = re.compile(
@@ -135,6 +136,28 @@ def handed_calls(held: HeldValues, at: int, before: Sequence[str], call: Sequenc
         out += [[*run, *rest] for run in runs for rest in held.variants(made[1:])] \
             or held.variants(made, keep=code)
     return out[:opened_loops.MOST_COMMANDS]
+
+
+def held_lines(held: HeldValues, before: Sequence[str], call: Sequence[str]) -> list[str]:
+    """The command lines a call runs that the line holds in a variable, written out as the shell runs them: where a
+    variable stands for the program (`c="git commit -n"; $c`), or hands a shell its `-c` line. `before` is what
+    stands ahead of the program. They are read beside the line as typed, never in its place."""
+    programs = held.lines_of(call[0])
+    hands_a_line = SHELL.fullmatch(os.path.basename(call[0])) and "-c" in call[1:] \
+        and any(held.lines_of(word) for word in call[1:])
+    if not programs and not hands_a_line:
+        return []
+    return [" ".join(map(_typed, [*before, *program, *arguments]))
+            for program in programs or [[call[0]]]
+            for arguments in held.variants(call[1:])][:opened_loops.MOST_COMMANDS]
+
+
+def _typed(word: str) -> str:
+    """A word written back into a command line as one word; a `$` left in it is still filled in as the line runs."""
+    assigned = ASSIGNMENT.fullmatch(word)
+    name, equals, value = word.partition("=") if assigned else ("", "", word)
+    escaped = value.replace("\\", "\\\\").replace('"', '\\"')
+    return name + equals + (f'"{escaped}"' if "$" in value else shlex.quote(value))
 
 
 def shell_variants(source: Source) -> tuple[list[str], bool]:
