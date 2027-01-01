@@ -3740,6 +3740,11 @@ A change that lies in no call of this session (another hand between two calls, a
 with `changed outside this session's calls, so who changed it cannot be told`, and the file is not the session's
 to remove. A call whose look never came (refused at the permission prompt, broken off) is no call of the session
 here: only one that began after the call being looked at is taken to be still running.
+Where all that leads to such a file is a temporary folder of the machine let write whole (`/tmp`, `/private/var/folders`,
+`$TMPDIR`: code that makes a file there under a name of its own names no narrower place), it is not told: every session
+and every program writes there. One changed there in a call of the session is told, and so is one below a narrower place
+of a call that may still be running, or in a folder the command names. What a command left running puts elsewhere in such
+a folder is not told; where it goes from there (a commit, a push, a send) it is looked at as ever.
 
 The session is told once of each content of a file, in one notice, a line a file: a tag for each kind at
 its head (`[place]`, `[names]`, `[copies]`, `[secret]`), the path and the lines, never the word, the text,
@@ -3756,7 +3761,8 @@ is looked at as any other, since a call can have put it there (a container throu
 Nor is the record Claude Code keeps of a session or its subagents (`~/.claude*/projects/<folder>/<session id>.jsonl`):
 the entry guard lets no call write one, and it grows with every step, so each look would read it whole again. What lies
 beside the records is looked at. The history of what was typed (`~/.claude*/history.jsonl`) is left out for the same
-reasons.
+reasons. So is the key Claude Code keeps for each session that runs (`~/.claude*/sessions/<process>.<64 hex digits>.key`):
+Claude Code makes one as any session starts, and the session it is of needs it.
 A folder too large to be walked in the time (2 s for the places the guard named, 1 s for the broad ones) is walked from
 where a file of the call most likely lies: first the folders below it that the command names by their whole path, then,
 of all the folders still to be read, the one something was put in or taken from last. Where the walk was cut off, it
