@@ -3164,6 +3164,13 @@ session read (`scanners/destinations/send-scan.py`, which any other entry point 
   code it starts, where the variable that holds it is set once, by `mktemp`'s
   output alone or from such a variable (`O="$D/out"`). Not seen in such a file: a send through a library that takes no
   address written out (an SDK's client, `http.client`, a socket).
+- **Which files a tool call uploads**: those under an argument that names files
+  (`file_path`, `attachments` and the like) and, in a call that does not only
+  read, those any other argument is the path of. A value of 64 characters or more
+  written as base64 (hex apart) is decoded and read as the file it is. Bytes with
+  no text to take out count as a file that cannot be read, unless they open as no
+  known file and the value is shorter than 512 (a token, an id). A base64 inside
+  a decoded file (a mail's parts) is not decoded again.
 - **What is scanned**: every string of the tool call and the contents of the
   local files it uploads (Claude Code's WebFetch and WebSearch included: the
   URL, the prompt and the query reach the service; so are its RemoteTrigger,
@@ -4554,10 +4561,12 @@ in a heredoc whose delimiter is quoted (`<<'EOF'`). A body it reads from a
 file, a pipe, a config or a variable is refused, since the shown call does not
 hold it. What a send there carries reaches people only
 after the operator has read it (the shown call, or the draft the operator
-sends), so it gets the word list and not the private-document scan: a client's
-text the operator has read may go to the company's chat, and a handle or a name
-the agent wrote without knowing is still stopped. A destination whose sends the
-operator does not read first takes no `order`, and keeps the scan.
+sends), so its words get the word list and not the private-document scan: a
+client's text the operator has read may go to the company's chat, and a handle or
+a name the agent wrote without knowing is still stopped. What a file it hands
+over holds (a path, or base64) is on no screen, and is compared with the
+documents there too. A destination whose sends the operator does not read first
+takes no `order`, and keeps the scan.
 
 Claude Code writes the transcript behind the conversation. The guard checks
 that the transcript holds the message the call belongs to (the call's

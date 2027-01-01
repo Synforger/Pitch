@@ -486,7 +486,7 @@ def needs_order(name: str) -> bool:
 
 
 def judge(name: str, payload: Path, reading: bool = False, handles: Path | None = None,
-          web_lookup: bool = False, read_inside: tuple[str, ...] = ()) -> tuple[int, str]:
+          web_lookup: bool = False, read_inside: tuple[str, ...] = (), attached: Path | None = None) -> tuple[int, str]:
     """(exit status, the line why) for a payload bound for `name`. A reading call to a destination
     blocked for sending is judged as outside every area: reading through it still works, except at
     an endpoint of this machine (`local:`), which a block closes to reads as well. `handles`
@@ -551,7 +551,11 @@ def judge(name: str, payload: Path, reading: bool = False, handles: Path | None 
             print(f"    {words_hint()}", file=sys.stderr)
             return 1, flagged_why(name, place) + unnamed
     if seen_first:
-        return 0, ""      # the operator's eyes hold the documents here; the word list is checked above
+        # The operator's eyes hold the documents for the words of the call, and the word list is checked above. What
+        # a file of it holds is on no screen, so that is compared; a `file:` place takes files the operator hands on.
+        if attached is None or name.lower().startswith(FILE):
+            return 0, ""
+        payload = attached
     status, why = documents(name, place, dest_area, payload, env,
                             f"Replace the text, or declare where it sits in {DESTINATIONS}", taken, scan=beside)
     return status, why + unnamed if why else why
@@ -1226,6 +1230,8 @@ def main() -> int:
     parser.add_argument("--where", metavar="NAME", help="print where NAME sits")
     parser.add_argument("--handles", type=Path, help="a file holding the ids the call names the service's "
                         "objects by: read against the word list, not against the private documents")
+    parser.add_argument("--attached", type=Path, help="a file holding the text of the files the call uploads: compared "
+                        "with the private documents also where the operator reads the call first")
     parser.add_argument("--reading", action="store_true", help="the payload is a reading call's own strings")
     parser.add_argument("--read-inside", metavar="AREAS", default="", help="the areas the sending session has read "
                         "inside (joined by commas): a destination no line names is then judged for them")
@@ -1262,7 +1268,7 @@ def main() -> int:
     if not (args.dest and args.text):
         parser.error("give --dest and --text, or --where")
     status, why = judge(args.dest, args.text, args.reading, args.handles, args.web_lookup,
-                        tuple(n for n in args.read_inside.split(",") if n))
+                        tuple(n for n in args.read_inside.split(",") if n), args.attached)
     if why:
         print(f"send-scan: {why}", file=sys.stderr)
     return status
