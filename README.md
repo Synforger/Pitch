@@ -31,8 +31,8 @@ purpose, and a gap is counted against it (see *Scan guarantee*).
 |---|---|---|
 | commit (content) | `pre-commit` | staged files scanned against your word list |
 | commit (identity) | `pre-commit` | `user.email` must be one of the allowed identities |
-| commit (message) | `commit-msg` | commit subject/body scanned |
-| push | `pre-push` | outgoing commit range deep-scanned (blobs, messages, authors), and the text of an annotated tag as a commit's message is; every author/committer must be an allowed identity, or a GitHub bot account |
+| commit (message) | `commit-msg` | commit subject/body scanned for words; secret keys in it refused in every repository |
+| push | `pre-push` | outgoing commit range deep-scanned (blobs, messages, authors), and the text of an annotated tag as a commit's message is; secret keys in the added lines and in those messages; every author, committer and tagger must be an allowed identity, or a GitHub bot account |
 | secret keys, every way out | `scanners/secrets/secret-scan.py` | a key in what is committed, pushed, sent, handed on or written to another session stops it, wherever it goes (*Secret keys*) |
 | push (refs) | `pre-push` | branch/tag names scanned; direct pushes to main/develop refused (initial branch-creating push exempt; `GUARD_ALLOW_PROTECTED_PUSH=1` overrides once) |
 | PR | `scripts/pr-create.sh` | PR title/body scanned before `gh pr create` |

@@ -332,18 +332,35 @@ def object_type(name: str) -> str:
     return git("cat-file", "-t", name).strip()
 
 
-def tag_messages(folder: Path | None, revs: list[str]) -> list[tuple[str, str]]:
-    """(sha, text) of each annotated tag a tip of revs is, a tag inside a tag too, less the texts <folder> holds.
-    A tag's text goes out with it as a commit's does, and no log of commits shows it."""
-    known = held(folder, MESSAGES)
+def tags(revs: list[str]) -> list[tuple[str, str, str]]:
+    """(sha, header, text) of each annotated tag a tip of revs is, a tag inside a tag too."""
     found = []
     for tip in (word.rpartition("..")[2] for word in revs if not word.startswith("^")):
         while object_type(tip) == "tag":
             header, _, text = git("cat-file", "tag", tip).partition("\n\n")
-            if text_id(text) not in known:
-                found.append((tip, text))
+            found.append((tip, header, text))
             tip = header.split("\n", 1)[0].removeprefix("object ")
     return found
+
+
+def tag_messages(folder: Path | None, revs: list[str]) -> list[tuple[str, str]]:
+    """(sha, text) of each annotated tag of revs, less the texts <folder> holds. A tag's text goes out with it as a
+    commit's does, and no log of commits shows it."""
+    known = held(folder, MESSAGES)
+    return [(sha, text) for sha, _, text in tags(revs) if text_id(text) not in known]
+
+
+def taggers(found: list[tuple[str, str, str]]) -> list[tuple[str, str]]:
+    """(name, address) of who made each of the annotated tags (`tags`): published with the tag as an author is with a commit."""
+    lines = [re.search(r"^tagger (.*?) ?<([^>]*)>", header, re.MULTILINE) for _, header, _ in found]
+    return [(line[1], line[2]) for line in lines if line]
+
+
+def commit_messages(folder: Path | None, revs: list[str]) -> list[tuple[str, str]]:
+    """(sha, text) of each commit of revs, less the texts the destination holds."""
+    known, kin = held(folder, MESSAGES), kin_file() or {}
+    # a matched commit has the text of the original: the text is part of what matched
+    return [(sha, text) for sha, text, *_ in commits(*revs) if text_id(text) not in known and sha not in kin]
 
 
 def push_range(remote: str, local: str, remote_sha: str, scanned: list[str]) -> tuple[bool, str] | None:
@@ -543,11 +560,15 @@ def build(folder: Path, refs: list[str]) -> None:
     objects = git("rev-list", "--objects", *refs).splitlines()
     (folder / OBJECTS).write_text("\n".join(line.split(" ", 1)[0] for line in objects) + "\n")
     rows = commits(*refs)
-    texts = [r[1] for r in rows] + [text for _, text in tag_messages(None, refs)]
+    annotated = tags(refs)
+    tagged = taggers(annotated)
+    texts = [r[1] for r in rows] + [text for _, _, text in annotated]
     (folder / MESSAGES).write_text("\n".join(sorted({text_id(text) for text in texts})) + "\n")
-    (folder / ADDRESSES).write_text("\n".join(sorted({a for r in rows for a in (r[3], r[5])})) + "\n")
+    (folder / ADDRESSES).write_text("\n".join(sorted({a for r in rows for a in (r[3], r[5])}
+                                                   | {a for _, a in tagged})) + "\n")
     (folder / IDENTITIES).write_text("\n".join(sorted({f"{n} <{a}>" for r in rows
-                                                        for n, a in ((r[2], r[3]), (r[4], r[5]))})) + "\n")
+                                                        for n, a in ((r[2], r[3]), (r[4], r[5]))}
+                                                       | {f"{n} <{a}>" for n, a in tagged})) + "\n")
 
 
 def patch(folder: Path | None, revs: list[str]) -> None:
@@ -560,13 +581,7 @@ def patch(folder: Path | None, revs: list[str]) -> None:
 
 
 def messages(folder: Path | None, revs: list[str]) -> None:
-    known, kin = held(folder, MESSAGES), kin_file() or {}
-    for sha, text, *_ in commits(*revs):
-        # a matched commit has the text of the original: the text is part of what matched
-        if text_id(text) not in known and sha not in kin:
-            subject, _, body = text.partition("\n")
-            sys.stdout.write(f"{sha} {subject}\n{body.strip(chr(10))}\n")
-    for sha, text in tag_messages(folder, revs):
+    for sha, text in [*commit_messages(folder, revs), *tag_messages(folder, revs)]:
         subject, _, body = text.partition("\n")
         sys.stdout.write(f"{sha} {subject}\n{body.strip(chr(10))}\n")
 
@@ -577,6 +592,9 @@ def authors(folder: Path | None, revs: list[str]) -> None:
         # a matched commit has the author and committer of the original: they are part of what matched
         if sha not in kin and (f"{an} <{ae}>" not in known or f"{cn} <{ce}>" not in known):
             sys.stdout.write(f"{an} <{ae}> / {cn} <{ce}>\n")
+    for name, address in taggers(tags(revs)):
+        if f"{name} <{address}>" not in known:
+            sys.stdout.write(f"{name} <{address}>\n")
 
 
 def sent(folder: Path | None, rest: list[str]) -> None:
@@ -611,6 +629,7 @@ def addresses(folder: Path | None, rest: list[str]) -> None:
             if tips := [tip for url in urls for tip in reported_tips(url)]:
                 kin = {row[3] for row in stamps("--stdin", stdin=one_a_line(tips))}
         found = {a for _, ae, ce, who in sent if who not in kin for a in (ae, ce)}
+    found |= {address for _, address in taggers(tags(revs))}
     for address in sorted(found - known):
         sys.stdout.write(f"{address}\n")
 

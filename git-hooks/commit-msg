@@ -6,14 +6,16 @@
 #   1. If the repo ships `.githooks/commit-msg` and the machine trusts the
 #      repo (dispatcher::local_hooks_trusted), run it first (AND — a pass
 #      does not skip the baseline below).
-#   2. On every repo except an explicit `exempt`, run the guard's
+#   2. On every repo, `exempt` too, refuse a secret key in the message
+#      (scanners/secrets/secret-scan.py), as a push does.
+#   3. On every repo except an explicit `exempt`, run the guard's
 #      `scanners/words/anon-scan.sh` against the commit message file so
 #      personal identifiers cannot leak via commit subject / body — the gap
 #      that turned `gh run` records into a public leak surface earlier this
 #      week. Default-on; opt-out is explicit only. Missing scanner = hard fail.
-#   3. An `exempt` repo, and a `corpus` one (whose text holds the word lists'
+#   4. An `exempt` repo, and a `corpus` one (whose text holds the word lists'
 #      words by design; its commits are scanned for area text by pre-commit
-#      and pre-push), are no-ops after delegation.
+#      and pre-push), get no word scan.
 #
 # Git invokes this hook as `commit-msg <message-file>`, where <message-file>
 # is the path to a temporary file (typically .git/COMMIT_EDITMSG) whose
@@ -27,14 +29,31 @@ set -eu
 local_status=0
 dispatcher::run_local_hook "commit-msg" "$@" || local_status=$?
 
-kind="$(dispatcher::detect_repo_kind)"
-if [ "${kind}" = "exempt" ] || [ "${kind}" = "corpus" ]; then
-    exit "${local_status}"
-fi
-
 msg_file="${1:-}"
 if [ -z "${msg_file}" ] || [ ! -f "${msg_file}" ]; then
     # No message file to inspect — nothing to enforce.
+    exit "${local_status}"
+fi
+
+# A secret key in the message, in every repository, as a push refuses it: found here, the commit is not made
+# and none has to be made again. What `git commit -v` shows under its scissors line is no part of the message
+# (a line it takes away may hold the key the commit removes). A scan that could not look lets the commit
+# through, as that of the added lines does (commit_checks.py): the push is what stops then.
+secret_tool="$(dispatcher::locate_scanner "secret-scan.py" || true)"
+if [ -n "${secret_tool}" ]; then
+    key_status=0
+    sed '/^# -\{24\} >8 -\{24\}$/,$d' "${msg_file}" \
+        | python3 "${secret_tool}" --fingerprints --name "commit message" >&2 || key_status=$?
+    if [ "${key_status}" -eq 1 ]; then
+        printf '[commit-msg] refused for secret keys in the message: what looks like one is listed above\n' >&2
+        exit 1
+    fi
+else
+    printf '[commit-msg] secret-scan.py could not be resolved, so the message was not looked through for keys\n' >&2
+fi
+
+kind="$(dispatcher::detect_repo_kind)"
+if [ "${kind}" = "exempt" ] || [ "${kind}" = "corpus" ]; then
     exit "${local_status}"
 fi
 
