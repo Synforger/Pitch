@@ -1356,3 +1356,21 @@ cut_in_temporary() {
     told_of "${ORG}/team/late.md" names:1
     [[ "${output}" != *theirs.md* ]] || { echo "${output}"; false; }
 }
+
+@test "hand-after: cut off: a file a walk went on to that a check could not look through is looked at once more" {
+    mk_key
+    local bare
+    bare="$(without_gitleaks)"
+    began
+    printf 'k = "%s"\n' "${FAKE_KEY}" > "${OUT}/late.txt"
+    expects toolu_1 "[[\"${OUT}\", true]]"
+    GUARD_AREA_WALK_LIMIT_S=0 GUARD_HAND_BROAD_LIMIT_S=0 after
+    [[ "${output}" != *late.txt* ]] || { echo "${output}"; false; }
+    began
+    PATH="${bare}" after toolu_2 Bash "${OUT}" true
+    [[ "${output}" == *"could not be checked"*"${OUT}/late.txt"* ]] || { echo "${output}"; false; }
+    began
+    after toolu_3 Bash "${OUT}" true
+    reported
+    told_of "${OUT}/late.txt" secret:1
+}
