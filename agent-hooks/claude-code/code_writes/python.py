@@ -58,6 +58,7 @@ import shlex
 import text_reads
 
 from calls import run_values
+from calls.languages import language_of
 from collections.abc import Callable, Iterator
 from syntax_trees import own_tree, parsed, walked, walked_of
 from code_writes.python_argv import (  # noqa: F401
@@ -315,6 +316,48 @@ def with_arguments(code: str, words: list[str]) -> str:
         return ast.unparse(_Arguments(words).visit(own_tree(code)))
     except (SyntaxError, ValueError, RecursionError):
         return code
+
+
+#: The calls that load the file at a path as a module, the path their second argument.
+_LOADERS = frozenset({"SourceFileLoader", "spec_from_file_location"})
+#: The calls that give the file they are handed, spelled another way.
+_SAME_FILE_CALLS = PATH_MAKERS | _SPELLING_CALLS | {"posixpath.abspath", "posixpath.realpath", "posixpath.normpath"}
+#: A word the shell fills in, which names no file as it stands.
+_FILLED_IN = re.compile(r"[$`*?\[]")
+#: Code that drops the script's own name from its words, so that each word moves one place down.
+_DROPS_A_WORD = re.compile(r"\bdel\s+(?:sys\.)?argv\[(?:0|:1)\]|\bargv\.pop\(0\)|\bargv(?:\[:\])?\s*=\s*(?:sys\.)?argv\[1:\]")
+
+
+def handed_runs(code: str, words: list[str]) -> list[str]:
+    """The command lines that run a file `code` takes from the `words` it is handed (`runpy.run_path(sys.argv[1])`,
+    `exec(open(sys.argv[1]).read())`), which it runs only with the words written out: each file named by a word as it
+    stands, with the words after it."""
+    named = {word for word in words if word and not _FILLED_IN.search(word)}
+    if not named or "argv" not in code and "argparse" not in code:
+        return []
+    lines: list[str] = []
+    before = set(commands_run(code))
+    for shifted in (False, True) if _DROPS_A_WORD.search(code) else (False,):
+        try:
+            filled = ast.unparse(_Arguments(words, running=True, shifted=shifted).visit(own_tree(code)))
+            files = _reader(filled).files_run_of(named)
+        except (SyntaxError, ValueError, RecursionError):
+            continue
+        lines += [shlex.join(["python3", file, *words[words.index(file) + 1:]]) for file in files]
+        lines += [line for line in commands_run(filled) if line not in before and _starts_one_of(line, named)]
+    return list(dict.fromkeys(lines))
+
+
+def _starts_one_of(line: str, named: set[str]) -> bool:
+    """Whether the program of `line`, or the file an interpreter there is handed first, is one of `named`."""
+    try:
+        parts = shlex.split(line)
+    except ValueError:
+        return False
+    while parts and "=" in parts[0]:
+        parts = parts[1:]
+    return bool(parts) and (parts[0] in named
+                            or len(parts) > 1 and parts[1] in named and language_of(parts[0]) in ("python", "shell"))
 
 
 def written_with_arguments(code: str, words: list[str]) -> str:
@@ -753,6 +796,52 @@ class _Reader(_Values, _ReadCalls, _Targets, _Commands):
                 return found
             if program_wide:
                 return program_wide
+        return None
+
+    def files_run_of(self, named: set[str]) -> list[str]:
+        """Those of `named` that the code runs as a file: what `runpy.run_path` or a loader of a module is handed, and
+        what is read for `exec`, where the path is that word itself (_file_named)."""
+        found: list[str | None] = []
+        for call in self._calls:
+            name = self._dotted(call.func) or ""
+            if name == "runpy.run_path":
+                found += map(self._file_named, call.args[:1])
+            elif name in _RUNS_A_FILE:
+                found += map(self._file_named, self._paths_read_for(call.args[:1]))
+            elif name.rpartition(".")[2] in _LOADERS:
+                named_so = (each.value for each in call.keywords if each.arg in ("path", "location"))
+                found += map(self._file_named, [*call.args[1:2], *named_so])
+        return [file for file in dict.fromkeys(found) if file in named]
+
+    def _paths_read_for(self, nodes: list[ast.expr]) -> list[ast.expr]:
+        """The paths opened or read to make `nodes`, through the values their names were given."""
+        paths: list[ast.expr] = []
+        pending, seen = list(nodes), set()
+        while pending:
+            for part in ast.walk(pending.pop()):
+                if isinstance(part, ast.Name) and part.id not in seen:
+                    seen.add(part.id)
+                    pending += self._values.get(part.id, [])
+                elif isinstance(part, ast.Call):
+                    if self._dotted(part.func) in ("open", "io.open"):
+                        paths += part.args[:1]
+                    elif isinstance(part.func, ast.Attribute) and part.func.attr in (*_PATH_READS, "open"):
+                        paths.append(part.func.value)
+        return paths
+
+    def _file_named(self, node: ast.expr) -> str | None:
+        """The string `node` is, through the one value of a name and the calls that only spell the same file another way
+        (`Path(p)`, `os.path.abspath(p)`, `p.resolve()`); None for anything put together, a file under a folder too."""
+        for _ in range(JOINED_PIECES):
+            node = self._value(node)
+            if not isinstance(node, ast.Call):
+                return node.value if isinstance(node, ast.Constant) and isinstance(node.value, str) else None
+            if len(node.args) == 1 and not node.keywords and self._dotted(node.func) in _SAME_FILE_CALLS:
+                node = node.args[0]
+            elif not node.args and isinstance(node.func, ast.Attribute) and node.func.attr in _SAME_PATH:
+                node = node.func.value
+            else:
+                return None
         return None
 
     def commands_run(self) -> list[str]:

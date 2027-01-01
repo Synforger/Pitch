@@ -382,7 +382,8 @@ A path that names an existing place inside the areas the destination lies in is 
 send there as well: a client's repository may link to the client's own files, even when
 the company's notes name the same path. A relative path is read from the folder of the
 file it is written in, and from your home folder. A path naming a place outside those
-areas, or one that does not exist, is compared as any other text.
+areas, or one that does not exist, is compared as any other text. So is what follows a `#`
+or a `?` behind a path: only the path itself names the place.
 
 A path that names an existing place that no area holds, in an `_exempt` folder or in a clone
 whose files make up the public text (a folder listed in `background.txt`, or a repository under a
@@ -4043,10 +4044,11 @@ The output Claude Code keeps of another conversation's background command
 (`<temporary root>/claude-<user id>/<project>/<conversation>/tasks/<name>.output`) is not told, where the file was made
 during a call of that conversation and no call of this one, and the guard did not hand it over as a destination.
 Nor is what the tests of another conversation make in the folder of their bats run while it goes on (`bats_runs.py`):
-a file that only a temporary folder led the look to, that the guard did not hand over, in a `bats-run-` folder some process names as
-its `BATS_RUN_TMPDIR` with another conversation's `CLAUDE_CODE_SESSION_ID` and none with this one's or its tab's
-(`PWA_SID`). The processes are asked only where a check found something; where none can be read (a run that has ended,
-a program of macOS itself), the file is told as before.
+a file that only a temporary folder led the look to, in a `bats-run-` folder that some process names as its
+`BATS_RUN_TMPDIR` with another conversation's `CLAUDE_CODE_SESSION_ID`, and in none of this conversation's runs. A run
+is this conversation's where a process that names it, or one that started that process, has this conversation's id or
+its tab's (`PWA_SID`). The processes are asked only where a check found something; where none can be read (a run that
+has ended, programs of macOS itself), the file is told as before.
 A file of another user that this user may not write, in a folder it may not write either (a log of the system), is
 not looked at: no call of the session, which has no `sudo`, put it there. In a folder this user may write, such a file
 is looked at as any other, since a call can have put it there (a container through a mount, a `mv`).

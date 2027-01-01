@@ -10,7 +10,8 @@ is nobody's text: it is taken out wherever the line goes. So is a place of a pub
 the table of public text is built from) that no area holds: the public text holds the path in its
 relative form, the notes of an area hold the copies of a text that named it. Such a place is named
 absolute, from `~`, or from the root of the folder it lies in. A path naming any other place, or one
-that does not exist, stays in the line and is compared as any other text.
+that does not exist, stays in the line and is compared as any other text. What follows a `#` or a `?`
+behind a path names no place, so it stays and is compared too.
 """
 
 from __future__ import annotations
@@ -30,7 +31,7 @@ LINK_TAIL = re.compile(r"[#?].*$")
 def without_own_paths(line: str, base: Path, roots: list[Path],
                       shared: list[Path] = (), apart: list[Path] = ()) -> str:
     """The line with every path that names an existing place inside one of `roots`, or inside one
-    of `shared` and inside none of `apart`, replaced by a space. A relative path is read from
+    of `shared` and inside none of `apart`, replaced by a space, its fragment or query left. A relative path is read from
     `base` (the folder of the file the line is in) and from each folder above it (a tier's records
     name its pages from the tier's folder or the agent's, `pages/<tab>/index.html`), from HOME
     (how paths are written in notes) and from each root of `shared` (a clone's file is named from
@@ -38,7 +39,13 @@ def without_own_paths(line: str, base: Path, roots: list[Path],
     if not (roots or shared) or "/" not in line:
         return line
     places = _Places([r.resolve() for r in roots], [r.resolve() for r in shared], [r.resolve() for r in apart])
-    return PATH_WORD.sub(lambda m: " " if _names_own_place(m.group(0), base, places) else m.group(0), line)
+    def taken(word: str) -> str:
+        if not _names_own_place(word, base, places):
+            return word
+        tail = LINK_TAIL.search(word)
+        return f" {tail[0]}" if tail else " "
+
+    return PATH_WORD.sub(lambda m: taken(m.group(0)), line)
 
 
 class _Places:

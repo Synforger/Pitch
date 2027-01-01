@@ -712,6 +712,11 @@ class _Python:
                 return _some(first)
             every = self._combined(lambda way: _edited(way[0], method, list(way[1:])), [receiver, *words])
             return _some([*first, *every])
+        if name == "os.path.relpath" and node.args:      # a path made relative to itself is ".", as below
+            given = next((k.value for k in node.keywords if k.arg == "start"), None)
+            start = given or (node.args[1] if len(node.args) > 1 else ast.Constant(value="."))
+            path, start = (self._values(each, env, depth) for each in (node.args[0], start))
+            return self._combined(lambda way: "." if _same_path(*way) else UNTOLD, [path, start])
         if method == "relative_to" and len(node.args) == 1:    # only the folder itself is told, not what lies below it
             bases = self._values(node.args[0], env, depth)
             return self._combined(lambda way: "." if _same_path(*way) else UNTOLD, [receiver, bases])
