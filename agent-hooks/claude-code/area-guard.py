@@ -181,7 +181,7 @@ import rewritten_remotes  # noqa: E402
 import settings_then_send  # noqa: E402
 import path_checks  # noqa: E402
 from calls import Call, shell_assignments  # noqa: E402
-from calls.function_calls import defined_names, with_calls_filled  # noqa: E402
+from calls.function_calls import defined_names, script_variants, with_calls_filled  # noqa: E402
 from calls import program_runs  # noqa: E402
 from calls.shell_assignments import HELD_USE, HeldValues, printed_lines  # noqa: E402
 from calls.substituted_scripts import with_scripts_piped  # noqa: E402
@@ -1647,12 +1647,14 @@ def in_run_order(command: str) -> str:
     readers here, which take quoted text as one word: what it writes, sends and switches off. A new
     folder spelled with its links followed is read as the folder (plain_mktemp), a shell handed
     `<( ... )` as its script is followed by the pipe that runs the same code (calls.substituted_scripts),
-    and a call of a function the judged command line defines is followed by its body with the call's
-    words (calls.function_calls)."""
+    and a call of a function the judged command line defines, or a file it sources, is followed by its
+    body with the call's words (calls.function_calls)."""
     judged = calls.line.current()
     names = None if judged is None else defined_names(judged.command)
     plain = plain_mktemp(command)
-    ordered = with_calls_filled(with_scripts_piped(with_inner_first(plain)), names)
+    sourced = () if judged is None else tuple(
+        text for name in SOURCED_FILE.findall(plain) if (text := text_of(name, judged.here)) is not None)
+    ordered = with_calls_filled(with_scripts_piped(with_inner_first(plain)), names, sourced)
     if len(ordered) > len(plain):
         WRITTEN_FROM[ordered] = plain
     return ordered
@@ -5420,7 +5422,7 @@ def script_argument_orders(command: str, cwd: str, transcript: str | None, marks
         if not any(guarded(word, here, not own, only_read) for word in calls.arguments.candidates(words)):
             continue
         if SHELL_CODE.fullmatch(source.program):
-            texts, unreadable = calls.arguments.shell_variants(source)
+            texts, unreadable = script_variants(source)
             wrote = took = False
             for text in texts:
                 written, removed, folders = named_with_folders(text, here, deployed_code=deployed_code,
