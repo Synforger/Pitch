@@ -36,7 +36,7 @@ purpose, and a gap is counted against it (see *Scan guarantee*).
 | secret keys, every way out | `scanners/secrets/secret-scan.py` | a key in what is committed, pushed, sent, handed on or written to another session stops it, wherever it goes (*Secret keys*) |
 | push (refs) | `pre-push` | branch/tag names scanned; direct pushes to main/develop refused (initial branch-creating push exempt; `GUARD_ALLOW_PROTECTED_PUSH=1` overrides once) |
 | PR | `scripts/pr-create.sh` | PR title/body scanned before `gh pr create` |
-| any `gh` send | `gh-shim/gh-guard.sh` (PATH shim) | argument vector, body/notes/template files and stdin payloads scanned before the CLI runs; read-only subcommands pass through |
+| any `gh` send | `gh-shim/gh-guard.sh` (PATH shim) | argument vector, body/notes/template files, release assets and stdin payloads scanned before the CLI runs; read-only subcommands pass through |
 | AI agent tool call | `agent-hooks/claude-code/area-guard.py` (Claude Code PreToolUse hook) | a session that names the folder it works in reads only inside the areas that hold it; a session that read inside a private area cannot write a repository outside it, nor commit, push or send through `gh` there; no session can switch the guards off or around, start a Claude Code session of its own, or write Claude Code's settings |
 | AI agent send (tool, network) | `agent-hooks/claude-code/outgoing.py` (called by the same hook) finds the send, `scanners/destinations/send-scan.py` judges it | what a tool sends to a service (MCP tools, Artifact) or a `curl` / `wget` sends with a body is scanned like a push, against the areas its declared destination is outside of; a destination can be blocked for sending outright |
 | AI agent message to another session | `agent-hooks/claude-code/peers.py` (called by the same hook, and by a client that relays messages) | a message is judged by where the receiving session has read: text of an area it has not read inside is refused, words of the sender's own pass, in every direction |
@@ -1149,7 +1149,8 @@ Not looked through, or not found:
   per `curl`, and it may be the one that was there).
 - Headers, the user and cookies of a `curl` (`-H`, `-u`, `-b`), in the command or in a file of credential
   headers: they sign the sender in. A key put in a header of another name, or in a cookie, goes out
-  unseen.
+  unseen. The file `-b` or `-H @file` names is left unlooked only where that option reads it: the same
+  file sent as a body (`-b f -d @f`), by that call or another one of the command, is looked through.
 - The files that code which sends opens (`open('token.txt')` in `python -c` or a script): the same line reads
   the key it signs in with, so a key that code takes out of a file and sends as its body goes out unseen.
 - A body known only when the command runs (a variable, a pipe) to an undeclared destination, and a file
@@ -3246,15 +3247,17 @@ session read (`scanners/destinations/send-scan.py`, which any other entry point 
   of its remote shell (`-e`, `--rsh`, else an `RSYNC_RSH` the line sets). A copy from another machine sends these and
   nothing else. A value there that a variable fills in is left to the send gate, which lets only the name of a
   language go. A variable only the environment or a settings file holds is not read.
-- **What only the running line can tell** of an `ssh`, `scp` or `rsync` (`T=/srv; ssh h "ls $T"`, `$(...)` in its
-  words, a pipe into it) is judged right before it goes. Where that is the only reason to refuse a command, the guard
+- **What only the running line can tell** of an `ssh`, `scp`, `sftp` or `rsync` (`T=/srv; ssh h "ls $T"`,
+  `$(...)` in its words, a pipe into it) is judged right before it goes. Where that is the only reason to refuse a command, the guard
   hands Claude Code the command with its send gate ahead of each such program (`updatedInput`;
   `gated_words.py`), and the shell hands the gate the words as it has filled them in. The gate takes in the whole
   input, asks the guard about the call those words and that input make, as if they had been typed in the folder it
   stands in, and only then becomes the program (`send_gate.py`). A command that would pass goes behind the gate too
   where a program that sends to another machine is handed a word with a variable in it, as the shell may hold another value than the line reads
   as; where no gate can be put in, it passes as it did. A loop over words written out needs none where
-  every command of the line is one that cannot set a variable (`gated_words.SETS_NOTHING`). A send that is refused there ends the whole line
+  every command of the line is one that cannot set a variable (`gated_words.SETS_NOTHING`; a loop with an `sftp` in it
+  keeps the gate, since the words of a round do not tell what comes on its input). The `RSYNC_RSH` the line set for an
+  `rsync` is judged at the gate as it came out, with the words. A send that is refused there ends the whole line
   (`stop_line.py`), so that nothing goes on as if the send had failed (`ssh ... || ...`), and the reason is told again
   once the call has run; what stood before it in the line has run. How it is judged comes from a note
   the hook leaves among the marks (`send_tickets.py`), so no variable the line sets changes it. A value of a variable
@@ -3276,18 +3279,20 @@ session read (`scanners/destinations/send-scan.py`, which any other entry point 
   (`> "${WORK}/out"`), and one that so makes another script it then runs is not gated for it. At the gate a script that is
   no file of its own (`/dev/stdin`, a pipe) is refused.
   A script in a file is let run the same way: the gate stands before the `bash` that runs it (`bash run.sh words`),
-  asks the guard about the script with the words it is handed, and starts it with functions named `ssh`, `scp` and
-  `rsync` that come back to the gate (`BASH_ENV`). A script that runs one of them past a function (`exec ssh`,
+  asks the guard about the script with the words it is handed, and starts it with functions named `ssh`, `scp`,
+  `sftp` and `rsync` that come back to the gate (`BASH_ENV`). A script that runs one of them past a function
+  (`exec ssh`,
   `nohup ssh`, `unset -f ssh`, a function of its own by that name), or a shell other than `bash`, is refused as before.
   Once the command has run, the agent is told where the gate was not in it after all (`gate_after.py`): what it sent
   was judged by nobody.
-  A command that would pass with no gate in it, names `ssh`, `scp` or `rsync`, and hands code or its environment on
+  A command that would pass with no gate in it, names `ssh`, `scp`, `sftp` or `rsync`, and hands code or its environment on
   (a shell's name, `eval`, `source`, `.`, `alias`, `export`, `declare -x`, `set -a`, the `-c` or `-e` of a python, perl,
-  ruby or node; `gated_words.catchable`) is run with three such functions read at its head
+  ruby or node; `gated_words.catchable`) is run with four such functions read at its head
   (`. <file>; export BASH_ENV=<file>; <the line as typed>`), so its shell and every bash under it send through the
   gate, a `bash -c`, a bash fed by a pipe or a file, an `eval` of a variable among them. There a value handed on beside
   the command (a `LANG` or `LC_*` that names no language, a `SetEnv`, a variable a `SendEnv` names) is judged by what
-  it holds and not refused for being there, and the input is left untouched at a machine no line names. The program is
+  it holds and not refused for being there, and the input is left untouched at a machine no line names, except that of
+  an `sftp`, whose commands come on it and are read. An `RSYNC_RSH` the line set is judged as a command line. The program is
   the one the line's own `PATH` finds. A run that outlasts its note (24 hours) is still looked at for a secret by its
   variable's name or a password in an address, and for nothing else. Where the file of the functions cannot be written
   the line is not run; where it cannot be read as the line runs, the line runs as typed. Not read there, so that a key
@@ -3301,8 +3306,9 @@ session read (`scanners/destinations/send-scan.py`, which any other entry point 
   - `zsh -c`
   - `bash -p`, `bash --posix`, `bash -i`
   - a python's `subprocess`, or any other program that starts `ssh` with no bash between
-  - a bash function of the line's own named `ssh`, `scp` or `rsync`, and a `BASH_ENV` the line sets
-  - the input of `ssh`, such as a text one `echo` pipes into another, at a machine no line names
+  - a bash function of the line's own named `ssh`, `scp`, `sftp` or `rsync`, and a `BASH_ENV` the line sets
+  - the input of `ssh`, such as a text one `echo` pipes into another, at a machine no line names (a secret key
+    written there is still looked for, as the line is judged)
 - **What a shell fills into code another shell runs** is a value there, never the name the line writes
   (`T=$(cat k); bash -c "ssh h 'echo $T'"`). The code a line hands on (the words of an `eval` or of a shell, what
   `echo` and `printf` print into a pipe or a file) is read once more with an unknown word in each such place
@@ -3312,9 +3318,10 @@ session read (`scanners/destinations/send-scan.py`, which any other entry point 
   machine a line names those are refused, with the advice to send on a line of its own. Where nothing is refused, the
   functions at the line's head (above) judge what a bash among them sends as it runs; what those do not reach is
   listed there.
-  A key written as who signs in at a machine (`-l`, `user@`, `-o User=`, a jump's) or in the path a `scp` or `rsync`
-  lands at is looked for too, and only a key: neither is held to a word list. Not read: the login and path of a copy
-  taken from another machine (`scp <user>@h:<path> .`).
+  A key written as who signs in at a machine (`-l`, `user@`, `-o User=`, a jump's), in the path a `scp` or `rsync`
+  lands at or in the destination of an `sftp` is looked for too, and only a key: neither is held to a word list. So is
+  a key in what a single `echo` or `printf` writes into the pipe of an `ssh` or `nc`, as the line is judged. Not read:
+  the login and path of a copy taken from another machine (`scp <user>@h:<path> .`).
 - **Where a file is looked for**: a relative file name, in `curl` and in every command below, is looked for in
   every folder the command may stand in: the folder the line starts in, and the folder of each `cd` and
   `pushd` written before it (`_common/command_folder.py`). A `cd` in a subshell, a pipeline, the
@@ -3357,7 +3364,7 @@ session read (`scanners/destinations/send-scan.py`, which any other entry point 
   substitution, after an assignment, behind a program that runs the next words (`sudo`,
   `env`, `timeout`, `nohup`, `nice`, `xargs`, …), in `eval`, `trap`, `watch` or GNU `parallel`, after `find -exec`,
   or in a command ssh runs on this machine (`-o ProxyCommand=…`, `LocalCommand`, rsync's
-  `-e`) is read like one standing alone.
+  remote shell: `-e`, `--rsh`, else an `RSYNC_RSH` the line sets) is read like one standing alone.
   Other network commands are read the same way: `scp` / `rsync` (the local
   files copied to a remote host, a host in brackets (`[host]:path`) read as the host; a folder
   counts as a file that cannot be scanned, and the files under it are read besides, as far as the limits of a zip
@@ -3374,8 +3381,18 @@ session read (`scanners/destinations/send-scan.py`, which any other entry point 
   program table lists is not taken for a file), and `aws s3api` (the file given as
   the body of an object). Where the line does not tell the place
   (`"$DEST"`), what can be read is judged as sent to `s3:?`, `gs:?` or `rclone:?`.
-  `socat` and `sftp` to
-  another host are refused, since what they send is only known as they run.
+  `socat` to
+  another host is refused, since what it sends is only known as it runs, and so is `sftp` with no `-b` to a host a
+  line names. Otherwise what `sftp` is handed is judged as what goes: its commands (the file `-b` names, else standard
+  input) and what `ssh` carries beside them; where the line does not tell them, the send gate judges them. A host that
+  is blocked for sending takes neither, nor does anything go by way of one: a blocked jump host (`-J`,
+  `-o ProxyJump`) of `sftp`, `scp` or an `rsync` over `ssh` stops the send. A machine written as an address
+  (`sftp://`, `ssh://`) is judged by its host. A `!` line of the commands, where the line tells them, and the command
+  of `-D` run on this machine and are read as command lines of their own (`-D` with no shell between, as `sftp`
+  starts it). Not read: the files the commands upload (`put`), the program `-S` names (`sftp` runs the whole value
+  as one program's name, so nothing written in it is sent; what that program does is not read), a `-b` file that is
+  only there as the line runs (`<( … )`), what a jump host is sent as words (only a key and whether it is blocked),
+  and a `!` line of commands the line does not tell (a pipe from another program).
   A recipe that `make` runs is read as a typed line where it, a file it runs, or a
   recipe it has `make` run spells `scp`, `sftp` or `rsync`: the recipes of the
   targets the call names and of what they need. Under `-C` two makefiles are read,
@@ -3621,7 +3638,7 @@ session read (`scanners/destinations/send-scan.py`, which any other entry point 
   outside every area, and only a hit refuses it: a copy of a boundary's
   document, one of its identifier shapes, or a word of the word list. What
   cannot be told or read passes there (a body out of a pipe, a variable, a file
-  with no text). One thing stays from every session: what `ssh`, `scp` or `rsync`
+  with no text). One thing stays from every session: what `ssh`, `scp`, `sftp` or `rsync`
   hands such a machine and cannot be told, in a line that prints a key
   (`gh auth token`, `pass show`) or writes a text in another form (`base64`),
   since the send gate is put into no such line. The path a reading call looks at in an rclone remote, and the
@@ -4828,14 +4845,22 @@ contract:
   scanned before `gh pr create` runs.
 - **Nothing the `gh` CLI sends leaves unscanned** while the PATH shim is
   installed: the argument vector, any file passed as a body, notes,
-  template or request payload, and a payload piped in on stdin are all
-  scanned first. Read-only subcommands (`view`, `list`, `status`, a plain
+  template or request payload, the assets of `gh release create|upload`
+  and a payload piped in on stdin are all scanned first. An asset is read
+  by its name and by its text: a text file whole, an Office document, a
+  PDF and a zip as a file `curl` uploads is read, the files a pattern finds
+  where `gh` expands the pattern itself, and the file before a
+  `#<label>`. Not read: what a program, a disk image, a `.tar.gz` or
+  another file with no text holds, and what of a zip is past the limits of
+  *Private documents* -- the asset goes, its name scanned, and the call
+  prints one `not read` line. An asset that is not a regular file (a pipe)
+  is refused. Read-only subcommands (`view`, `list`, `status`, a plain
   `GET` through `api`, …) pass through untouched, because those
   legitimately name accounts and repositories. An unrecognised subcommand
   is scanned rather than assumed harmless, and an unresolvable scanner
   refuses the command. The word list is the one of the repository the call
   sends to (see *Word list*), not of the folder it is typed in. Pinned in
-  `tests/gh-shim/gh-guard.bats`.
+  `tests/gh-shim/gh-guard.bats` and `tests/gh-shim/release-assets.bats`.
 - **A Claude Code session with the agent entry guard registered** does not
   write a repository outside the areas it read, and does not commit, push or
   send through `gh` outside them; with or without areas, it does not run a

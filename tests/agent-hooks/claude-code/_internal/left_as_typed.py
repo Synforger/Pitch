@@ -19,7 +19,7 @@ import re
 import sys
 from pathlib import Path
 
-NAMES_SENDER = re.compile(r"(?<![\w.-])(?:ssh|scp|rsync)(?![\w.-])")
+NAMES_SENDER = re.compile(r"(?<![\w.-])(?:ssh|scp|sftp|rsync)(?![\w.-])")
 HANDS_CODE_ON = re.compile(r"(?<![\w.-])(?:bash|zsh|sh|dash|ksh|eval|source|alias|export)(?![\w.-])"
                            r"|(?<![\w.-])(?:declare|typeset)\s+-[A-Za-z]*x|(?<![\w.-])set\s+(?:-[A-Za-z]*a|-o\s+allexport)\b"
                            r"|(?<![\w.-])(?:python[\d.]*|perl|ruby|node)\s+(?:-\S+\s+)*-[A-Za-z]*[ce](?![\w-])"

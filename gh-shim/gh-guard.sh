@@ -15,8 +15,9 @@
 # GitHub" is a single choke point.
 #
 # Scanned: the whole argument vector, the contents of any file passed as a
-# body / notes / template / request payload or as a gist, and stdin when the
-# command asks to read the payload from it.
+# body / notes / template / request payload, as a gist or as a release asset
+# (one that holds no text goes by its name alone), and stdin when the command
+# asks to read the payload from it.
 #
 # Passed straight through: read-only subcommands. `gh repo view <owner>/<repo>`
 # legitimately names accounts, and blocking it would make the guard something
@@ -205,6 +206,17 @@ for arg in "$@"; do
     fi
     prev="${arg}"
 done
+
+# A release's assets (`gh release create|upload <tag> <file>...`): their names and the text they hold are
+# scanned with the rest. Its input is closed to it, so that `/dev/stdin` stays gh's to read.
+case " $* " in
+    *" release "*)
+        if ! python3 "${GUARD_ROOT}/gh-shim/_internal/release_assets.py" "$@" < /dev/null >> "${payload}"; then
+            printf '\n[gh-guard] refusing to send: the files of this release could not be looked through (above).\n' >&2
+            exit 1
+        fi
+        ;;
+esac
 
 # The call's arguments, NUL-separated: where it sends is read from them by the word list's
 # choice below and by the corpus scan.
