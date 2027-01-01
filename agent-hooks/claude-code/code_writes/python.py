@@ -2127,9 +2127,9 @@ class _Reader:
         return None
 
     def _all_strings(self, node: ast.AST, seen: set[int], strings: list[str]) -> None:
-        """Every string constant `node` holds, and those of the values its names were given where a
-        value is written out of strings (BUILT_OF): a name given a call, a name or anything else is not
-        followed, so a large module's other constants under the same name stay out."""
+        """Every string constant `node` holds, and those written out in the values its names were given
+        (_written_out): a name given a call or a name is not followed, so a large module's other constants
+        under the same name stay out."""
         if id(node) in seen:
             return
         seen.add(id(node))
@@ -2138,8 +2138,8 @@ class _Reader:
                 strings.append(inner.value)
             elif isinstance(inner, ast.Name):
                 for value in self._values.get(inner.id, []):
-                    if all(isinstance(part, BUILT_OF) for part in ast.walk(value)):
-                        self._all_strings(value, seen, strings)
+                    for part in _written_out(value):
+                        self._all_strings(part, seen, strings)
 
     def commands_run(self) -> list[str]:
         lines: list[str] = []
@@ -2991,6 +2991,25 @@ def _reaches_in(name: str) -> bool:
 def _spelled_list(node: ast.AST | None) -> bool:
     """Whether `node` is a list or tuple written out, with no `*` in it."""
     return isinstance(node, (ast.List, ast.Tuple)) and not any(isinstance(each, ast.Starred) for each in node.elts)
+
+
+def _written_out(value: ast.AST) -> Iterator[ast.AST]:
+    """What of a value is written out: the parts made of BUILT_OF, reached through lists, tuples, sums and
+    f-strings, with what a `*` spreads or a sum adds by name. Each node is looked at once, without recursion, so a
+    sum of thousands of terms neither takes long nor breaks."""
+    waiting = [(value, False)]      # (a node, whether a sum adds it)
+    while waiting:
+        node, added = waiting.pop()
+        if isinstance(node, ast.Starred):
+            yield node.value
+        elif isinstance(node, (ast.List, ast.Tuple)):
+            waiting.extend((each, False) for each in reversed(node.elts))
+        elif isinstance(node, ast.JoinedStr):
+            waiting.extend((each, False) for each in reversed(node.values))
+        elif isinstance(node, ast.BinOp) and isinstance(node.op, ast.Add):
+            waiting.extend([(node.right, True), (node.left, True)])
+        elif added and isinstance(node, ast.Name) or all(isinstance(part, BUILT_OF) for part in ast.walk(node)):
+            yield node
 
 
 def _part_of_module_value(name: str) -> bool:

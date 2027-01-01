@@ -1095,6 +1095,16 @@ for name in ("copy", "copy_into", "move", "move_into"):
     [ "${output}" = "$(printf 'pathlib.Path.%s\n' copy copy_into move move_into)" ] || { echo "${output}"; return 1; }
 }
 
+@test "python reader: the words of a git call are read beside a sum of thousands of terms" {
+    run python3 -c 'import sys
+sys.path[:0] = [sys.argv[1], sys.argv[1] + "/../../_common"]
+from code_writes import python
+argv = "argv = f()" + " + \"a\"" * 3000
+print(python.git_skip(f"import subprocess\n{argv}\nsubprocess.run([\"git\", \"-c\", \"core.hooksPath=/x\"] + argv)\n"))' \
+        "${GUARD_ROOT}/agent-hooks/claude-code"
+    [ "${output}" = "core.hooksPath=" ] || { echo "${output:0:600}"; return 1; }
+}
+
 # --- a function handed to a call that runs it --------------------------------------------------------
 
 @test "python reader: a writing lambda or function handed to a call that runs it writes what the call is handed" {

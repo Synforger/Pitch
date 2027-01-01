@@ -1799,7 +1799,8 @@ step earlier, before each tool call, from the same `areas.txt`:
   name, word, …]`, each word spelled there) is read with the words in place of `$1` and `$@`.
   So is a call that runs a command (or one made by name: `exec`,
   `getattr`, `__import__`) whose arguments hold git and a skip however the code builds them (`" ".join`,
-  `+`, an f-string, a name given such strings), and git run while the code sets a skip variable for
+  `+`, an f-string, a `*name` in a list, a name given such strings), every command the reading of sends finds
+  (a helper called twice among them), and git run while the code sets a skip variable for
   the whole program (`os.environ[…]`, `os.putenv`). Another language's code is not read for the
   commands it runs: code that names git together with `--no-verify`, `core.hooksPath`, `GIT_CONFIG_…`
   or `HUSKY` is held as it stands.
