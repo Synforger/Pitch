@@ -15,7 +15,7 @@ import re
 from collections.abc import Callable, Iterator
 from typing import NamedTuple
 
-from syntax_trees import walked
+from syntax_trees import walked, walked_of
 
 #: The functions that run a command. A name of `subprocess` beside these (`PIPE`, `CalledProcessError`) is none.
 RUNNER = re.compile(r"subprocess\.(?:run|call|check_call|check_output|Popen|getoutput|getstatusoutput)"
@@ -48,9 +48,10 @@ class ValueRun(NamedTuple):
 
 def runs_by_value(tree: ast.Module, read: Callable[[ast.Call], bool]) -> Iterator[ValueRun]:
     """The runs of `tree` through a value, for each call the reader does not already `read` as a run."""
-    values = _Values(tree)
-    if not values.lets_a_runner_go():
+    modules = _imported(tree)
+    if not _lets_a_runner_go(tree, modules):
         return
+    values = _Values(tree, modules)
     for call in values.calls:
         if not read(call):
             for held in values.held(call.func):
@@ -65,14 +66,48 @@ def runs_by_value(tree: ast.Module, read: Callable[[ast.Call], bool]) -> Iterato
                         yield ValueRun(call, held.name, [*held.args, words], list(held.keywords))
 
 
+def _imported(tree: ast.Module) -> dict[str, str]:
+    """Each name an import of `tree` binds, with the dotted name it stands for."""
+    names: dict[str, str] = {}
+    for node in walked_of(tree, ast.Import, ast.ImportFrom):
+        if isinstance(node, ast.Import):
+            for alias in node.names:
+                names[alias.asname or alias.name.split(".")[0]] = alias.name if alias.asname else alias.name.split(".")[0]
+        elif node.module:
+            for alias in node.names:
+                names[alias.asname or alias.name] = f"{node.module}.{alias.name}"
+    return names
+
+
+def _lets_a_runner_go(tree: ast.Module, modules: dict[str, str]) -> bool:
+    """Whether the code anywhere takes a runner for a value (`map(subprocess.run, ...)`), or a module that has one
+    (`sp = subprocess`, `getattr(subprocess, name)`). Where it does neither, no value can be a runner and nothing more
+    is read. Asked of the imports and the names alone, before anything is bound: most code does neither."""
+    if not any(name.split(".")[0] in GOT_FROM for name in modules.values()):
+        return False
+    called = {id(node.func) for node in walked_of(tree, ast.Call)}
+    bases = {id(node.value) for node in walked_of(tree, ast.Attribute)}
+    for node in walked_of(tree, ast.Name, ast.Attribute):
+        if not isinstance(node.ctx, ast.Load):
+            continue
+        if isinstance(node, ast.Name):
+            name = modules.get(node.id, "")
+            if name in GOT_FROM and id(node) not in bases:
+                return True
+        else:
+            name = f"{modules.get(node.value.id)}.{node.attr}" if isinstance(node.value, ast.Name) else ""
+        if id(node) not in called and RUNNER.fullmatch(name):
+            return True
+    return False
+
+
 class _Values:
     """What the names, attributes and parameters of one tree are given."""
 
-    def __init__(self, tree: ast.Module) -> None:
+    def __init__(self, tree: ast.Module, modules: dict[str, str]) -> None:
         nodes = walked(tree)
         self.calls = [node for node in nodes if isinstance(node, ast.Call)]
-        self._nodes = nodes
-        self._modules: dict[str, str] = {}
+        self._modules = modules
         self._given: dict[str, list[tuple[str, ast.AST]]] = {}       # a name -> ("is" | "each" | "holds", node)
         self._attributes: dict[str, list[ast.AST]] = {}             # an attribute's name -> what it is given
         self._parameters: dict[str, list[tuple[str, int]]] = {}     # a parameter -> (its function, its place)
@@ -88,14 +123,7 @@ class _Values:
         self._elements: dict[ast.AST, list[ast.expr]] = {}
 
     def _bind(self, node: ast.AST, methods: set[int]) -> None:
-        if isinstance(node, ast.Import):
-            for alias in node.names:
-                self._modules[alias.asname or alias.name.split(".")[0]] = \
-                    alias.name if alias.asname else alias.name.split(".")[0]
-        elif isinstance(node, ast.ImportFrom) and node.module:
-            for alias in node.names:
-                self._modules[alias.asname or alias.name] = f"{node.module}.{alias.name}"
-        elif isinstance(node, ast.Assign):
+        if isinstance(node, ast.Assign):
             for target in node.targets:
                 self._give(target, "is", node.value)
         elif isinstance(node, (ast.AnnAssign, ast.NamedExpr)) and node.value is not None:
@@ -152,20 +180,6 @@ class _Values:
                     node = alias
                     continue
             return ".".join([root or node.id, *reversed(parts)])
-
-    def lets_a_runner_go(self) -> bool:
-        """Whether the code anywhere takes a runner for a value, by its name or by `getattr`: where it does not, no
-        value can be one, and nothing more is read."""
-        called = {id(call.func) for call in self.calls}
-        return any(
-            isinstance(node, (ast.Name, ast.Attribute)) and isinstance(node.ctx, ast.Load)
-            and RUNNER.fullmatch(self.dotted(node) or "") and id(node) not in called
-            or isinstance(node, ast.Call) and self.dotted(node.func) == "getattr" and node.args
-            and self.dotted(node.args[0]) in GOT_FROM
-            # a module under another name, whose attribute the reader does not know it by
-            or isinstance(node, ast.Assign) and isinstance(node.value, ast.Name)
-            and self._modules.get(node.value.id) in GOT_FROM
-            for node in self._nodes)
 
     def held(self, node: ast.AST, depth: int = 0) -> list[Held]:
         """The runners `node` may be."""
