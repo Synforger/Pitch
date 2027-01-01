@@ -629,7 +629,8 @@ code_file() {
                    $'cat >> body.md <<E\nreport (claude) $(date)\nE' \
                    $'cd /tmp && cat <<E > note.txt\nclaude, then `date`; helper (claude -p)\nE' \
                    $'cat > body.md <<E\n\\$(claude -p x) is not run, (claude) $(date)\nE' \
-                   $'cat > body.md <<E\n(security add-generic-password) $(date)\nE'; do
+                   $'cat > body.md <<E\n(security add-generic-password) $(date)\nE' \
+                   $'cat <<E\n$(date)\nclaude -p hi\nE' $'cat > run.sh <<E\n$(date)\nclaude -p hi\nE'; do
         bash_in "${PERSONAL}" "${command}"
         passed || { echo "refused: ${command} -> ${output}"; wrong=1; }
     done
@@ -646,8 +647,9 @@ code_file() {
                    $'cat > body.md <<E\n$(case x in x) claude -p hi;; esac)\nE' \
                    $'cat > body.md <<E\n$(true # )\nclaude -p hi\n)\nE' $'bash <<E\n$(date)\nclaude -p hi\nE' \
                    $'cat <<E | bash\n$(date)\nclaude -p hi\nE' $'ssh host <<E\n$(date)\nclaude -p hi\nE' \
-                   $'{ cat <<E; } | bash\n$(date)\nclaude -p hi\nE' $'cat <<E\n$(date)\nclaude -p hi\nE' \
-                   $'cat > run.sh <<E\n$(date)\nclaude -p hi\nE' \
+                   $'{ cat <<E; } | bash\n$(date)\nclaude -p hi\nE' \
+                   $'cat > run.sh <<E\n$(date)\nclaude -p hi\nE\nbash run.sh' \
+                   $'cat > run.sh <<E\n$(date)\nclaude -p hi\nE\nchmod +x run.sh; ./run.sh' \
                    $'cat > body.md <<E\n$(date)\nclaude -p hi\nE\nbash body.md' \
                    $'cat > body.md <<E\n$(date)\nclaude -p hi\nE\n. ./body.md'; do
         bash_in "${PERSONAL}" "${command}"

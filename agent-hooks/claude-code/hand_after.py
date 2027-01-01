@@ -1254,7 +1254,7 @@ class _Look:
         kept = []
         # read back to the oldest moment asked: a file an earlier look left changed before this window
         self.calls = _Calls(self.session, min((held.moment for held in self.found.values()), default=self.since),
-                            self.began)
+                            self.began, self.event.get("transcript_path"))
         # what the guard itself keeps is no session's writing
         kept_by_guard = [resolved(guard_places.marks_folder()), resolved(guard_places.word_tables_folder())]
         for path, found in self.found.items():
@@ -1508,12 +1508,13 @@ def _stood_at(paths: Iterable[str | os.PathLike]) -> list[str]:
 class _Calls:
     """When the calls of this session and of the others ran, and where those of the others were: from what the
     looks kept (call_records.seen_calls), and for a call still running, from its `expect` record. `began` is when
-    the call being looked at began.
+    the call being looked at began. A call of this session with such a record is running until now, unless
+    `transcript`, the session's conversation record, says when it came back as an error.
 
     The others' calls are kept by the place they were at (its names, as `holds` compares them), each place with
     the times a call was there: a file asks the places above it, however many calls ran."""
 
-    def __init__(self, session: str, since: float, began: float) -> None:
+    def __init__(self, session: str, since: float, began: float, transcript: str | None = None) -> None:
         now = time.time()
         seen = call_records.seen_calls(since - LEAD_S)
         own = [(started, ended) for started, ended, _ in seen.get(session, [])]
@@ -1531,6 +1532,8 @@ class _Calls:
         stood = functools.cache(lambda path: _stood_at([path]))
         last = functools.cache(call_records.last_seen)
         records = area_marks.STATE / "expected"
+        # the records of this session that no look has taken: (its name, when it was made)
+        untaken: list[tuple[str, float]] = []
         for record in records.iterdir() if records.is_dir() else ():
             try:
                 started = record.stat().st_mtime
@@ -1539,9 +1542,7 @@ class _Calls:
                 with record.open() as opened:
                     kept = json.loads(opened.readline())
                 if kept["session"] == session:
-                    own.append((started, now))
-                    if started >= began:
-                        known.append((started, now))
+                    untaken.append((record.name, started))
                     continue
                 # where it stands: what it said, and where its session's last call stood, however long ago
                 for path in [*kept["stands"], *(path for path, _ in kept["places"] if path),
@@ -1550,6 +1551,16 @@ class _Calls:
                         others.setdefault(names(place), []).append((started, now))
             except (OSError, ValueError, KeyError, TypeError):
                 continue
+        over: dict[str, float] = {}
+        if untaken:
+            import errored_calls   # loaded where it is used: a record is seldom left untaken
+            errored = errored_calls.errored_since(transcript, min(started for _, started in untaken))
+            over = {_expected_file(session, call).name: at for call, at in errored.items()}
+        for name, started in untaken:
+            span = (started, over.get(name, now))
+            own.append(span)
+            if started >= began:
+                known.append(span)
         self._own, self._known = call_records.within_spans(own), call_records.within_spans(known)
         self._others = {place: call_records.within_spans(spans) for place, spans in others.items()}
 

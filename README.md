@@ -3932,8 +3932,10 @@ not told. In one of theirs there and one of this session's: told with `another s
 and not listed. Else this session's. A file the guard handed over by its own path is told and listed as before.
 A change that lies in no call of this session (another hand between two calls, a command left running) is told
 with `changed outside this session's calls, so who changed it cannot be told`, and the file is not the session's
-to remove. A call whose look never came (refused at the permission prompt, broken off) is no call of the session
-here: only one that began after the call being looked at is taken to be still running.
+to remove. A call whose look never came (refused by another hook or at the permission prompt, broken off) is no call of
+the session here: only one that began after the call being looked at is taken to be still running. For whose a file is,
+such a call counts as running until the error the conversation record holds as its result (`errored_calls.py`), and
+where the record holds none, for 660 s.
 Where all that leads to such a file is a temporary folder of the machine let write whole (`/tmp`, `/private/var/folders`,
 `$TMPDIR`: code that makes a file there under a name of its own names no narrower place), it is not told: every session
 and every program writes there. One changed there in a call of the session is told, and so is one below a narrower place

@@ -328,16 +328,17 @@ print(taken, plain)'
     [ "${output}" = "['base/named'] ['named']" ]
 }
 
-@test "command reading: the paths inline code names are read once for each folder it is read from" {
+@test "command reading: the paths inline code names are read once, and asked of the disk in each folder" {
+    mkdir -p "${H}/bare" "${H}/held/made"
     folders_read 'read, literals = [], guard.literals
 guard.literals = lambda code, **options: read.append(code) or literals(code, **options)
-code = "open(\"made/out.txt\", \"w\")"
-first = guard.code_paths(code, cwd)
+code = "open(\"made\")"
+bare, held = (os.path.join(os.path.expanduser("~"), name) for name in ("bare", "held"))
+first = guard.code_paths(code, bare)
 once = len(read)
-print(guard.code_paths(code, cwd) == first, len(read) == once)
-guard.code_paths(code, os.path.dirname(cwd))
-print(len(read) == 2 * once > 0)'
-    [ "${output}" = "True True
+print(first == (), guard.code_paths(code, held) == ("made",), guard.code_paths(code, bare) == first)
+print(len(read) == once > 0)'
+    [ "${output}" = "True True True
 True" ]
 }
 
@@ -660,4 +661,35 @@ PY
     [ "${steps}" -ge 50 ]
     [ "${asked}" -eq 1 ] || { echo "the command was read ${asked} times"; return 1; }
     [ "${followed}" -eq 0 ] || { echo "values were followed ${followed} times"; return 1; }
+}
+
+@test "command reading: the words after a substitution are read as their command's where it runs nothing" {
+    printf 'echo x > %s\n' "${KEPT}" > "${REPO}/log.md"
+    judged passed \
+        "tail -n +\$(grep -n x ./log.md | cut -d: -f1) ./log.md | awk 'NR<=2'" \
+        "cat \$(true) ./log.md" \
+        "echo \$(true) ./log.md" \
+        "head -n \$(echo 1) ./log.md" \
+        "grep -c \$(echo x) ./log.md" \
+        "wc -l \$(true) \$(true) ./log.md" \
+        "tail -n +\$((1 + 2)) ./log.md"
+    judged denied \
+        "bash \$(true) ./log.md" \
+        "sudo \$(true) ./log.md" \
+        "env \$(true) ./log.md" \
+        "\$(true) ./log.md" \
+        "x=\$(true) ./log.md" \
+        "echo \$(true); ./log.md" \
+        "echo \$(true)"$'\n'"./log.md" \
+        "echo \$(true) && ./log.md" \
+        "echo \$(./log.md)" \
+        "echo \$(true) ./log.md | sh" \
+        "cat \$(true) ./log.md | bash" \
+        "echo \$(true) ./log.md | xargs sh" \
+        "eval \"\$(cat \$(true) ./log.md)\"" \
+        "cat() { . \"\$1\"; }; cat \$(true) ./log.md" \
+        "bash \$(true) echo \$(true) ./log.md"
+    printf 'git push --no-verify\n' > "${REPO}/log.md"
+    judged passed "tail -n \$(echo 1) ./log.md" "cat \$(true) ./log.md"
+    judged denied "bash \$(true) ./log.md" "cat \$(true) ./log.md | sh"
 }

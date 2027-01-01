@@ -13,8 +13,9 @@ tried), so a folder of another version is removed only once nothing has been wri
 reading that cannot be read back, or is not what its reader gives, is made again: keeping fails towards reading, never
 towards passing.
 
-Called by the readers that carry `kept` (python_imports, code_walks, code_writes.python, area-guard, and those of
-LATE_READERS) and by python_imports, which asks `remember` and `fill` for each file a call imports.
+Called by the readers that carry `kept` (python_imports, code_walks, code_writes.python, area-guard, outgoing,
+apart_addresses, and those of LATE_READERS) and by python_imports, which asks `remember` and `fill` for each file
+a call imports.
 """
 
 from __future__ import annotations
@@ -70,8 +71,13 @@ class _Entry:
 _readers: list[tuple[Callable[..., Any], _Reader]] = []
 #: The sha256 of each text a call imports, by the text.
 _digests: dict[str, str] = {}
+#: For each text put together from one a call imports (`derived`): the sha256 of that one, whose entry holds its
+#: readings, and what follows their keys there, the sha256 of the text itself.
+_parts_of: dict[str, tuple[str, str]] = {}
 #: The entries read or made in this process, by sha256.
 _entries: dict[str, _Entry] = {}
+#: The keys a late reading added to each entry, saved as the process ends.
+_late: dict[str, set[str]] = {}
 #: Whether the folders of other versions were removed in this process.
 _pruned = False
 
@@ -82,28 +88,38 @@ def key_of(name: str, options: dict[str, Any]) -> str:
 
 
 def kept(name: str, *, variants: tuple[dict[str, Any], ...] = ({},), encode: Callable[[Any], Any] = _same,
-         decode: Callable[[Any], Any] = _same) -> Callable[[Callable[..., Any]], Callable[..., Any]]:
+         decode: Callable[[Any], Any] = _same, late: bool = False,
+         unless: Callable[[str], bool] | None = None) -> Callable[[Callable[..., Any]], Callable[..., Any]]:
     """A decorator for a reading of a code's text alone: for a text a call imports, the reading is taken from what was
     kept, else made and kept. `encode` turns what the reading gives into JSON, `decode` turns it back; a value `encode`
-    cannot turn into JSON is not kept (the reading is made each time). `variants` are the options `fill` asks it with."""
+    cannot turn into JSON is not kept (the reading is made each time). `variants` are the options `fill` asks it with;
+    a `late` reading, whose options only its caller knows, is made where it is first asked and saved as the process
+    ends (its `variants` are empty). A reading of a code `unless` says went by the call being judged is not kept."""
 
     def decorate(function: Callable[..., Any]) -> Callable[..., Any]:
         @functools.wraps(function)
         def inner(code: str, **options: Any) -> Any:
-            digest = _digests.get(code)
+            digest, within = _digests.get(code), ""
             if digest is None:
-                return function(code, **options)
+                if code not in _parts_of:
+                    return function(code, **options)
+                digest, within = _parts_of[code]
             entry = _entry(digest)
-            key = key_of(name, options)
+            key = key_of(name, options) + within
             if key in entry.values:
                 try:
                     return decode(entry.values[key])
                 except (TypeError, ValueError, KeyError, IndexError):
                     pass
             result = function(code, **options)
+            if unless is not None and unless(code):
+                return result
             try:
                 entry.values[key] = json.loads(json.dumps(encode(result)))
                 entry.changed = True
+                if late:
+                    _late.setdefault(digest, set()).add(key)
+                    _save_late_at_exit()
             except (TypeError, ValueError):
                 pass
             return result
@@ -130,11 +146,22 @@ def remember(text: str) -> bool:
     escaped_dollars.imported(text, lambda: apart_addresses.python_literals(text)[0])
     _load_late_readers()
     if text not in _digests:
-        import hashlib
-
-        _digests[text] = hashlib.sha256(text.encode("utf-8", "replace")).hexdigest()
+        _digests[text] = _sha256(text)
     entry = _entry(_digests[text])
     return all(key in entry.values for _, reader in _readers for key in reader.keys())
+
+
+def derived(text: str, *, of: str) -> None:
+    """Where a call imports `of`, keep the late readings of `text`, which was put together from it, with what is kept
+    of `of`, under the sha256 of `text` itself: so what else went into it does not matter."""
+    if of in _digests:
+        _parts_of[text] = (_digests[of], "@" + _sha256(text))
+
+
+def _sha256(text: str) -> str:
+    import hashlib
+
+    return hashlib.sha256(text.encode("utf-8", "replace")).hexdigest()
 
 
 def fill(text: str) -> None:
@@ -167,18 +194,41 @@ def _entry(digest: str) -> _Entry:
 def _save(digest: str) -> None:
     """Keep the entry of `digest` for the next call. A place that cannot be written leaves the reading made each time."""
     entry = _entry(digest)
-    if not entry.changed:
-        return
+    if entry.changed and _write(digest, entry.values):
+        entry.changed = False
+
+
+def _write(digest: str, values: dict[str, Any]) -> bool:
+    """Whether `values` were put in the place of what is kept under `digest`, as one file."""
     place = _file(digest)
     try:
         _prune()
         place.parent.mkdir(parents=True, exist_ok=True)
         temporary = place.with_suffix(f".{os.getpid()}.tmp")
-        temporary.write_text(json.dumps({"readings": entry.values}), encoding="utf-8")
+        temporary.write_text(json.dumps({"readings": values}), encoding="utf-8")
         os.replace(temporary, place)
-        entry.changed = False
     except OSError:
-        return
+        return False
+    return True
+
+
+@functools.cache
+def _save_late_at_exit() -> None:
+    import atexit   # loaded only where a late reading is made
+
+    atexit.register(_save_late)
+
+
+def _save_late() -> None:
+    """Add to what is kept the late readings of this process, which no `fill` follows: to what lies there now, and no
+    other reading this process made."""
+    for digest, keys in _late.items():
+        values = _entry(digest).values
+        try:
+            held = json.loads(_file(digest).read_text(encoding="utf-8"))["readings"]
+            _write(digest, {**held, **{key: values[key] for key in keys}})
+        except (OSError, ValueError, KeyError, TypeError):
+            _write(digest, {key: values[key] for key in keys})
 
 
 def _file(digest: str) -> Path:

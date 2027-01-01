@@ -18,6 +18,7 @@ from typing import NamedTuple
 from urllib.parse import urlsplit
 
 import local_names
+import text_reads
 from syntax_trees import parsed, walked_of
 
 DEFAULT_PORTS = ("80", "443")
@@ -49,8 +50,8 @@ def in_code(code: str, *, python: bool, decided: Sequence[str]) -> list[str]:
     """The addresses the strings and numbers of `code` make. `decided` are the port patterns of the `local:` lines."""
     if not decided:
         return []
-    strings, numbers = python_literals(code) if python else _quoted_literals(code)
-    return paired(_parts(strings, numbers), decided)
+    parts = _python_parts(code) if python else _written_parts(*_quoted_literals(code))
+    return paired(_reaching(parts), decided)
 
 
 def in_url(url: str, line: str, decided: Sequence[str]) -> list[str]:
@@ -96,6 +97,16 @@ def _is_decided(end: str, decided: Sequence[str]) -> bool:
 
 
 def _parts(strings: Iterable[str], numbers: Iterable[str]) -> Parts:
+    return _reaching(_written_parts(strings, numbers))
+
+
+def _reaching(parts: Parts) -> Parts:
+    """`parts` with the hosts of this machine alone, asked at each call."""
+    return parts._replace(hosts=[host for host in parts.hosts if local_names.reaches_here(host.strip("[]"))])
+
+
+def _written_parts(strings: Iterable[str], numbers: Iterable[str]) -> Parts:
+    """The parts of addresses strings and numbers hold, whosever the hosts are."""
     hosts: list[str] = []
     ports = list(numbers)
     bare = False        # a host is written with no port beside it
@@ -116,8 +127,16 @@ def _parts(strings: Iterable[str], numbers: Iterable[str]) -> Parts:
             paths.append(f"/{text}")
     if bare and not any(int(port) >= LOWEST_PORT for port in ports):
         ports += DEFAULT_PORTS
-    return Parts([host for host in dict.fromkeys(hosts) if host and local_names.reaches_here(host.strip("[]"))],
-                 list(dict.fromkeys(ports)), list(dict.fromkeys(path for path in paths if path)))
+    return Parts([host for host in dict.fromkeys(hosts) if host], list(dict.fromkeys(ports)),
+                 list(dict.fromkeys(path for path in paths if path)))
+
+
+@functools.cache
+@text_reads.kept("address_parts", variants=(), late=True, encode=lambda parts: [list(each) for each in parts],
+                 decode=lambda kept: Parts(*kept))
+def _python_parts(code: str) -> Parts:
+    """_written_parts of Python code, which its text alone tells: kept with a file a call imports."""
+    return _written_parts(*python_literals(code))
 
 
 @functools.cache

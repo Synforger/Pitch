@@ -124,6 +124,7 @@ import path_checks  # noqa: E402
 import placed_copies  # noqa: E402
 import remote_writes  # noqa: E402
 import replaced_files  # noqa: E402
+import text_reads  # noqa: E402
 import rsync_excluded  # noqa: E402
 import sent_programs  # noqa: E402
 import told_inputs  # noqa: E402
@@ -2532,16 +2533,24 @@ def opened_by(code: str, python: bool, script: str | None, command: str, folder:
     """The files the sending code opens to read, in the folders it may run in, and whether it opens one it does
     not name. A file that is not there counts only where the command line names it outside the code (it is made
     on the way: `cp case.txt made.txt && python3 -c ...`). `part` is the part of the code to ask it of."""
-    found = code_opens.opened(code if part is None else part, python=python, script=script)
+    names, untold = _opened_by_text(code if part is None else part, python=python, script=script)
     paths = []
-    for name in found.paths:
+    for name in names:
         spelled = os.path.expanduser(name)
         there = [Path(spelled)] if os.path.isabs(spelled) else [Path(here) / spelled for here in folder.paths]
         real = [path for path in there if path_checks.is_file(path, untold=True)]
         inside = code.count(os.path.basename(spelled)) if code in command else 0
         made = python and command.count(os.path.basename(spelled)) > inside
         paths += real or (there if made else [])
-    return tuple(dict.fromkeys(paths)), found.untold
+    return tuple(dict.fromkeys(paths)), untold
+
+
+@text_reads.kept("opened_to_read", variants=(), late=True, encode=lambda found: [list(found[0]), found[1]],
+                 decode=lambda kept: (tuple(kept[0]), bool(kept[1])))
+def _opened_by_text(code: str, *, python: bool, script: str | None) -> tuple[tuple[str, ...], bool]:
+    """(the names the code opens to read, whether it opens one it does not name), as its text alone tells."""
+    found = code_opens.opened(code, python=python, script=script)
+    return tuple(found.paths), found.untold
 
 
 def _code_form_sends(words: list[str], stdin, script: tuple[str, str] | None, bodies: list[str],

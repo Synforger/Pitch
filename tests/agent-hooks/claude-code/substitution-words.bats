@@ -177,22 +177,33 @@ PY
 @test "substitution: a start read in the words after an unquoted substitution says to wrap it, as a send read there does" {
     local call hint='wrap the substitution'
     printf 'claude -p hi\n' > "${PERSONAL}/notes.md"
-    held 'git log -1; tail -n +$(grep -c x ./notes.md) ./notes.md | awk 1'
+    held 'git log -1; sort -k $(grep -c x ./notes.md) ./notes.md | awk 1'
     [[ "${output}" == *"${hint}"* ]]
-    unheld 'git log -1; tail -n +"$(grep -c x ./notes.md)" ./notes.md | awk 1'
+    unheld 'git log -1; sort -k "$(grep -c x ./notes.md)" ./notes.md | awk 1'
     # The words read as a command may also be a send, which is refused before a start is looked for.
     printf 'cd "$(cat where)" && git push origin main\n' > "${PERSONAL}/sends.md"
-    held 'git log -1; tail -n +$(grep -c x ./sends.md) ./sends.md | awk 1'
+    held 'git log -1; sort -k $(grep -c x ./sends.md) ./sends.md | awk 1'
     [[ "${output}" == *"only known as it runs"*"${hint}"* ]]
-    unheld 'git log -1; tail -n +"$(grep -c x ./sends.md)" ./sends.md | awk 1'
+    unheld 'git log -1; sort -k "$(grep -c x ./sends.md)" ./sends.md | awk 1'
     held 'cd "$(cat where)" && git push origin $(git branch --show-current) main'
     [[ "${output}" != *"${hint}"* ]]
     # A start that wrapping does not end, and a line with a word that may run what is read, get no such line.
-    for call in 'claude -p hi; tail -n $(echo 1) ./notes.md' 'tail -n $(echo 1) ./notes.md; $(claude -p hi) x' \
-        'tail -n $(echo 9) ./notes.md | bash'; do
+    for call in 'claude -p hi; sort -k $(echo 1) ./notes.md' 'sort -k $(echo 1) ./notes.md; $(claude -p hi) x' \
+        'sort -k $(echo 9) ./notes.md | bash'; do
         held "${call}"
         [[ "${output}" != *"${hint}"* ]] || { echo "hinted: ${call}"; return 1; }
     done
+}
+
+# A program that runs nothing it is handed takes the words after the substitution as its own, as it does without one.
+@test "substitution: the words after a substitution of a program that runs nothing are no command" {
+    printf 'claude -p hi\n' > "${PERSONAL}/notes.md"
+    printf 'cd "$(cat where)" && git push origin main\n' > "${PERSONAL}/sends.md"
+    unheld 'git log -1; tail -n +$(grep -c x ./notes.md) ./notes.md | awk 1'
+    unheld 'git log -1; tail -n +$(grep -c x ./sends.md) ./sends.md | awk 1'
+    held 'tail -n $(echo 9) ./notes.md | bash'
+    held 'tail -n $(echo 9) a.md; ./notes.md'
+    held 'sudo $(echo -n) ./notes.md'
 }
 
 # A word the shell fills with nothing leaves the word after it as the command, as `$(true)` does.

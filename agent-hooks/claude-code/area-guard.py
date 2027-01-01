@@ -213,6 +213,7 @@ from shell_lines import CONTINUES, with_line_breaks  # noqa: E402
 from substitution_words import cuts_a_string, substituted_commands, with_read_files_held, with_substitutions_held  # noqa: E402
 from calls import fed_code  # noqa: E402
 from calls.fed_code import ECHOES, SHELLS  # noqa: E402
+from calls import lone_line  # noqa: E402
 from later import later_part, later_pattern  # noqa: E402
 
 # Parts most calls use nothing of: each is loaded at its first use (_common/later.py).
@@ -1940,6 +1941,64 @@ def opens_array_list(words: list[str]) -> bool:
     return all(ARRAY_SET.match(w) or (declared and w[:1] in ("-", "+")) for w in before)
 
 
+class SubstitutionTails:
+    """Follows the pieces of a line cut at its brackets, and says what the words after a `)` go on from: they are
+    words of the command that holds the substitution, though the line as written is cut there."""
+
+    def __init__(self, line: str) -> None:
+        self._redefined = defined_names(line)
+        self._aliased = False
+        self._held: str | None = None   # the program whose `$( … )` the piece at hand goes on from
+        # of each bracket still open: (the program it goes on for, whether a process substitution opened it), or None
+        self._opened: list[tuple[str, bool] | None] = []
+
+    def past(self, words: list[str], ended_by: str) -> str | None:
+        """Take the next piece, its `words` and what ended it. The answer is about the piece after it: "", it goes on
+        after a `<( … )` or a `>( … )`; a program, it holds that program's words; None, it is read as a command of
+        its own.
+
+        A program is answered after `$( … )` only for one that runs nothing it is handed (lone_line.RUNS_NOTHING):
+        after any other, what stands there is also read as a command of its own, since what the substitution prints
+        may be an option that leaves the next word the one to run (`sudo $(…) ./x`). Nor inside a substitution or a
+        subshell, where what the holder prints may be the code that runs, nor for a name the line may have made
+        another thing, by a function or an alias."""
+        holder, self._held = self._held, None
+        self._aliased = self._aliased or words[:1] == ["alias"]
+        for word in words:
+            if re.fullmatch(r"[<>]\(+", word):
+                self._opened += [("", True), *[None] * (len(word) - 2)]
+        if ended_by == "(":
+            substituted = bool(words) and words[-1].endswith("$")
+            self._opened.append((holder or words[0], False) if substituted else None)
+        elif ended_by == ")" and self._opened and (closed := self._opened.pop()):
+            program, by_process = closed
+            if by_process:
+                return ""
+            self._held = program
+            # `cd` takes the first of its words, not these
+            if program in lone_line.RUNS_NOTHING - {"cd"} and program not in self._redefined \
+                    and not self._aliased and not self._opened:
+                return program
+        return None
+
+
+def as_their_holders_words(words: list[str], program: str | None) -> list[str]:
+    """`words` with `program`, that of the command they go on from (SubstitutionTails.past), written ahead, so they
+    are read as that program's; as they are where there is none, or where they begin with a redirection."""
+    if program and words and not words[0].startswith(("<", ">")):
+        return [program, *words]
+    return words
+
+
+def with_holders_words(steps: list[Step], line: str) -> list[Step]:
+    """The `steps` of `line`, each that goes on past a `$( … )` read as its holder's words (SubstitutionTails)."""
+    tails, program, read = SubstitutionTails(line), None, []
+    for words, redirects, here, ended_by in steps:
+        read.append((as_their_holders_words(words, program), redirects, here, ended_by))
+        program = tails.past(words, ended_by)
+    return read
+
+
 def read_steps(line: str, *, written: str, rough_line: str | None = None) -> list[Step]:
     """split_steps, for a judgement that must not pass a line it cannot read. `line` was made from
     `written` (its heredoc bodies taken out, a shell's body written as its code). Where `line`
@@ -1948,7 +2007,7 @@ def read_steps(line: str, *, written: str, rough_line: str | None = None) -> lis
     (rough_commands; `rough_line` when given)."""
     for candidate in (line, written):
         try:
-            return split_steps(candidate)
+            return with_holders_words(split_steps(candidate), candidate)
         except ValueError:
             pass
     return rough_commands(line if rough_line is None else rough_line)
@@ -2402,29 +2461,29 @@ def named_stretches(command: str, cwd: str, depth: int = 0, relative: bool = Tru
     if not depth:       # composed_paths goes down the command's shell lines and code itself
         # A file as it stood before the call names none by a relative name, as for its strings.
         stretches += [Said(path, here, None if on_disk else STRING_OF_CODE)
-                      for path, here, on_disk, _ in composed_paths(command, cwd, code_writes.python.read_nodes)]
+                      for path, here, on_disk, _ in composed_paths(command, cwd, writes=False)]
     return tuple(dict.fromkeys(stretches))
 
 
-def composed_paths(command: str, cwd: str, picks: Callable[[str], list], *, launched: bool = False,
-                   handed: bool = False, depth: int = 0) -> Iterator[tuple[str, str, bool, bool]]:
+def composed_paths(command: str, cwd: str, *, writes: bool, launched: bool = False, handed: bool = False,
+                   depth: int = 0) -> Iterator[tuple[str, str, bool, bool]]:
     """(path, folder the code runs in, whether the code is a file as it stood before the call, whether the path is the
-    one value of its expression) for what `picks` takes of the Python a command runs, opened as the code composes it
-    (code_git.python_paths); with `launched`, of the files that Python starts with a Python too; with `handed`, with
-    `sys.argv[n]` written out as the word the call hands the code."""
+    one value of its expression) for what the Python a command runs writes (`writes`) or reads, opened as the code
+    composes it (code_git.python_paths); with `launched`, of the files that Python starts with a Python too; with
+    `handed`, with `sys.argv[n]` written out as the word the call hands the code."""
     written = {source.text for source, _ in ran_scripts_with_arguments(command, cwd) if source.written_by_command}
     for code, words, here, read_from in python_runs(command, cwd):
         import code_git   # only a call that runs Python
         own_file = read_from is not None and read_from[1] == code
         file = str(read_from[0]) if own_file else None
         opened, untold = with_handed_words(code, words, command) if handed and words else (code, ())
-        for path, sole in opened_paths(opened, file, picks(opened)):
+        for path, sole in opened_paths(composed_of(opened, file=file, writes=writes)):
             if not any(word in path for word in untold):
                 yield path, here, own_file and code not in written, sole
         if launched and depth < NESTED:
             with code_git.starts_read(code, file, here) as starts:
                 for line, folder in starts:
-                    yield from composed_paths(line, folder, picks, launched=True, handed=handed, depth=depth + 1)
+                    yield from composed_paths(line, folder, writes=writes, launched=True, handed=handed, depth=depth + 1)
 
 
 def with_handed_words(code: str, words: list[str], command: str) -> tuple[str, tuple[str, ...]]:
@@ -2449,15 +2508,25 @@ def with_handed_words(code: str, words: list[str], command: str) -> tuple[str, t
 def composed_text(code: str, file: str | None) -> str:
     """The paths `code` composes for what a call known to write writes, those that are the one value of their
     expression, as strings on lines of their own, to be read with the paths it spells (code_paths)."""
-    picked = code_writes.python.written_nodes(code)
-    return "".join(f"\n{path!r}" for path, sole in opened_paths(code, file, picked) if sole)
+    composed = composed_of(code, file=file, writes=True)
+    return "".join(f"\n{path!r}" for path, sole in opened_paths(composed) if sole)
 
 
-def opened_paths(code: str, file: str | None, picked: list) -> Iterator[tuple[str, bool]]:
-    """code_git.python_paths as the guard judges them: of a `file:` URI the path it holds, and no folder that holds the
-    home folder, which is no file the code means."""
+@text_reads.kept("composed_paths", variants=(), late=True, unless=code_writes.python.holds_for_this_call,
+                 encode=lambda found: [list(each) for each in found],
+                 decode=lambda kept: [(path, sole) for path, sole in kept])
+def composed_of(code: str, *, file: str | None, writes: bool) -> list[tuple[str, bool]]:
+    """code_git.python_paths of what `code`, the text of `file`, writes (`writes`) or reads: the text and the file's
+    name alone tell them, so they are kept with a file a call imports."""
     import code_git   # only a call that runs Python
-    for path, sole in code_git.python_paths(code, file, picked):
+    picks = code_writes.python.written_nodes if writes else code_writes.python.read_nodes
+    return code_git.python_paths(code, file, picks(code))
+
+
+def opened_paths(composed: list[tuple[str, bool]]) -> Iterator[tuple[str, bool]]:
+    """The paths of composed_of as the guard judges them: of a `file:` URI the path it holds, and no folder that holds
+    the home folder, which is no file the code means. Asked of the disk at each call."""
+    for path, sole in composed:
         if found := FILE_URI.fullmatch(path):
             path = found[1]
         if not (os.path.isabs(path) and holds(real(path), Path.home())):
@@ -2950,9 +3019,12 @@ def home_pieces(text: str) -> tuple[str, ...]:
     """The paths under the home folder that the runs of path pieces inside `text` may name: those
     whose folder is there. The text, the home folder and the folders on disk alone decide it, so a call of the hook
     asks each text once."""
-    return tuple(path for m in PATH_PIECES.finditer(text)
-                 if (path := os.path.join(str(Path.home()), m.group(1)))
-                 and path_checks.is_dir(Path(path).parent, untold=True))
+    return tuple(path for path in spelled_pieces(text) if path_checks.is_dir(Path(path).parent, untold=True))
+
+
+def spelled_pieces(text: str) -> tuple[str, ...]:
+    """The paths under the home folder the runs of path pieces inside `text` spell, their folders there or not."""
+    return tuple(os.path.join(str(Path.home()), m.group(1)) for m in PATH_PIECES.finditer(text))
 
 
 def printed_only_pieces(code: str) -> set[str]:
@@ -2960,6 +3032,35 @@ def printed_only_pieces(code: str) -> set[str]:
     def pieces(source: str) -> set[str]:
         return {path for text, _ in literals(source) for path in home_pieces(text)}
     return pieces(code) - pieces(code_writes.python.without_printed_text(code))
+
+
+#: What an entry of path_words is: a path that stands by itself, one under the home folder, which counts where its
+#: folder is there, or a whole string that may name a file of the command's folder (names_a_file).
+STANDING_PATH, HOME_PIECE, RELATIVE_WORD = range(3)
+
+
+@functools.lru_cache(maxsize=None)
+@text_reads.kept("path_words", variants=(), late=True, encode=lambda words: [list(each) for each in words],
+                 decode=lambda kept: tuple((kind, text) for kind, text in kept))
+def path_words(source: str) -> tuple[tuple[int, str], ...]:
+    """(what it is, the text) of each name the stretches of `source` (literals) may give, once each and in the order
+    found. The text and the home folder alone tell them; what the disk says of one is asked by code_paths."""
+    hinted = bool(HOME_HINT.search(source))
+    found: list[tuple[int, str]] = []
+    for text, whole in literals(source):
+        found += [(STANDING_PATH, path) for path in standing(text) if path.strip("/.")]
+        if hinted:
+            found += [(HOME_PIECE, path) for path in spelled_pieces(text)]
+        if whole and not text.startswith("/") and "://" not in text and text.strip("/.") and CODE_WORD.fullmatch(text):
+            found.append((RELATIVE_WORD, text))
+    return tuple(dict.fromkeys(found))
+
+
+def names_a_file(word: str, cwd: str) -> bool:
+    """Whether a whole string of code reads as a relative path from `cwd` (code_paths)."""
+    if MEDIA_TYPE.fullmatch(word) and not path_checks.is_dir(Path(cwd) / word.split("/")[0], untold=True):
+        return False
+    return "/" in word or bool(re.search(r"\.\w{1,8}$", word)) or path_checks.exists(Path(cwd) / word, untold=True)
 
 
 @functools.lru_cache(maxsize=None)
@@ -2981,19 +3082,14 @@ def code_paths(code: str, cwd: str, *, relative: bool = True, known_writes: str 
     reads each code from each folder once however many readers ask."""
     found = []
     for source, counts_relative in ((code, relative), (known_writes, True)):
-        hinted = bool(HOME_HINT.search(source))
-        printed = printed_only_pieces(source) if hinted and not printed_paths else set()
-        for text, whole in literals(source):
-            found += [path for path in standing(text) if path.strip("/.")]
-            if hinted:
-                found += [path for path in home_pieces(text) if path not in printed]
-            if not counts_relative or not whole or text.startswith("/") or "://" in text or not text.strip("/.") \
-                    or not CODE_WORD.fullmatch(text):
-                continue
-            if MEDIA_TYPE.fullmatch(text) \
-                    and not path_checks.is_dir(Path(cwd) / text.split("/")[0], untold=True):
-                continue
-            if "/" in text or re.search(r"\.\w{1,8}$", text) or path_checks.exists(Path(cwd) / text, untold=True):
+        printed = printed_only_pieces(source) if not printed_paths and HOME_HINT.search(source) else set()
+        for kind, text in path_words(source):
+            if kind == STANDING_PATH:
+                found.append(text)
+            elif kind == HOME_PIECE:
+                if text not in printed and path_checks.is_dir(Path(text).parent, untold=True):
+                    found.append(text)
+            elif counts_relative and names_a_file(text, cwd):
                 found.append(text)
     return tuple(dict.fromkeys(found))
 
@@ -4053,6 +4149,9 @@ def _names_read(command: str, cwd: str, depth: int, *, deployed_code: bool, dist
                 composed = composed_text(code, file)
                 parts += composed
                 known += composed if from_file else ""
+            if is_python:       # what is made of a file a call imports is kept as the file's readings are
+                text_reads.derived(parts, of=code)
+                text_reads.derived(known, of=code)
             unread = reached is not None and removals_unread(tool, code)
             for path in code_paths(parts, base, relative=not from_file, known_writes=known,
                                    printed_paths=printed_paths or not is_python):
@@ -4548,23 +4647,14 @@ def matched_calls(made: list[str], typed: Sequence[str], places: Sequence[str]) 
     return [made]
 
 
-def words_after_substitutions(steps: list[Step]) -> frozenset[int]:
-    """The places among the commands of a line where the words go on past the `)` of a `<( … )` or `>( … )`: they are
-    words of the command that holds it, though the line as written is cut there. None where the line was not read
-    a second time with the substitution in its word (substitution_words), which is where such words are read."""
+def words_after_substitutions(steps: list[Step], line: str) -> frozenset[int]:
+    """The places among the commands of `line` where the words go on past the `)` of a `<( … )` or `>( … )`: no word
+    there names a program. None where the line was not read a second time with the substitution in its word
+    (substitution_words), which is where such words are read."""
     if not any(word.startswith(("<(", ">(")) and word.endswith(")") for words, _, _, _ in steps for word in words):
         return frozenset()
-    found: list[int] = []
-    opened: list[bool] = []         # of each bracket still open, whether a process substitution opened it
-    for at, (words, _, _, ended_by) in enumerate(steps):
-        for word in words:
-            if re.fullmatch(r"[<>]\(+", word):
-                opened += [True, *[False] * (len(word) - 2)]
-        if ended_by == "(":
-            opened.append(False)
-        elif ended_by == ")" and opened and opened.pop():
-            found.append(at + 1)
-    return frozenset(found)
+    tails = SubstitutionTails(line)
+    return frozenset(at + 1 for at, (words, _, _, ended_by) in enumerate(steps) if tails.past(words, ended_by) == "")
 
 
 #: A file of code a command runs, as ran_scripts_with_arguments gives it: (the code read -- the program it is
@@ -4596,7 +4686,7 @@ def _ran_scripts(command: str, cwd: str, depth: int, fed_only: bool, every_form:
     standing = Standing(cwd, line=line)
     held = HeldValues(steps, written, bodies)
     links = line_links.LineLinks(led_by)
-    gone_on = words_after_substitutions(steps)
+    gone_on = words_after_substitutions(steps, line)
     for index, (words, redirects, _, ended_by) in enumerate(steps):
         held.begin(index)
         arguments = index in gone_on and words[:1] != [] and not words[0].startswith(("<", ">"))
@@ -8114,14 +8204,16 @@ def send_places(command: str, cwd: str, depth: int = 0, given: tuple[tuple[str, 
     current: list[str] = []
     labels = CaseLabels()
     listing, inside = False, 0          # in an array's list, and how deep in a group inside it (elements_emptied)
+    tails, goes_on = SubstitutionTails(command), None
     for w in [p for word in words for p in pieces(word)] + [";"]:
         if w not in breaks:
             current.append(w)
             continue
         if not listing or inside:
-            run(current)
+            run(as_their_holders_words(current, goes_on))
         opens_list = not listing and w == "(" and opens_array_list(current)
         w = labels.step(current, w)
+        goes_on = tails.past(current, w)
         current = []
         if listing and w == "(":
             inside += 1
@@ -11646,7 +11738,7 @@ def written_places(tool: str, args: dict, cwd: str, argument_writes: list[Path])
         places.append((None, True))
     # What Python writes at a path it composes and `said` does not hold (a script on the disk, a path made more than one
     # way) is looked at after the call. All below a place is read where nothing stands there yet.
-    for path, here, _, _ in composed_paths(command, cwd, code_writes.python.written_nodes, launched=True, handed=True):
+    for path, here, _, _ in composed_paths(command, cwd, writes=True, launched=True, handed=True):
         target = real(path, here)
         if target not in said:
             places.append((target, not path_checks.exists(target, untold=False)))
