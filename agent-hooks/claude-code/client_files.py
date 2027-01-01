@@ -38,7 +38,10 @@ WGET_VALUED = frozenset("aoitOTwQPlARDIXUeB")
 QUOTED_ESCAPES = {"t": "\t", "n": "\n", "r": "\r", "v": "\v"}
 #: The options of curl that send a request somewhere its addresses do not name.
 ELSEWHERE = connected.PROXY_OPTIONS | {"--connect-to", "--resolve", "--doh-url", "--dns-servers", "--alt-svc",
-                                       "--unix-socket", "--abstract-unix-socket"}
+                                       "--unix-socket", "--abstract-unix-socket", "--ipfs-gateway"}
+#: How an address of curl starts that does not say where the request goes: a file that lists the addresses, and
+#: the schemes that go through a gateway named elsewhere (an option, the environment, a file of the home folder).
+UNNAMED_PLACES = ("@", "ipfs:", "ipns:")
 #: The wgetrc commands that send nothing and name no place.
 WGETRC_PLAIN = frozenset({"robots", "timeout", "tries", "wait", "quiet", "verbose"})
 #: The options of wget that change neither where it sends nor what, or are read here: the short ones by letter,
@@ -111,15 +114,17 @@ def curl_configs(words: list[str], read: Read, odd: list[str], depth: int = 0) -
     return out
 
 
-def names_an_address(words: list[str]) -> bool:
-    """Whether the words of a curl command (curl_options.curl_words) name an address themselves."""
-    at = 1
+def addresses(words: list[str]) -> list[str]:
+    """The addresses the words of a curl command (curl_options.curl_words) name themselves."""
+    found, at = [], 1
     while at < len(words):
         word = words[at]
-        if word == "--url" or not word.startswith("-"):
-            return True
+        if word == "--url":
+            found.append(words[at + 1] if at + 1 < len(words) else "")
+        elif not word.startswith("-"):
+            found.append(word)
         at += 2 if word in curl_options.valued() else 1
-    return False
+    return found
 
 
 def as_read(tool: str, words: list[str], command: str, read: Read,
@@ -149,7 +154,7 @@ def as_read(tool: str, words: list[str], command: str, read: Read,
     moved, unspelled = curl_own_files(words, command)
     words, unknown = curl_options.curl_words(words)
     # an address on the command beside a config stays unknown, whatever the config says
-    addressed = names_an_address(words)
+    addressed = bool(addresses(words))
     odd: list[str] = []
     written_out = curl_configs(words, read, odd)
     if written_out != words and addressed:
@@ -158,7 +163,8 @@ def as_read(tool: str, words: list[str], command: str, read: Read,
     defaults = [str(config)] if config is not None else []
     moved = [name for name in moved if there(name)]
     stands = (written_out != words and not addressed and not defaults and not moved and not unspelled
-              and not any(word.partition("=")[0] in ELSEWHERE for word in written_out))
+              and not any(word.partition("=")[0] in ELSEWHERE for word in written_out)
+              and not any(address.strip().lower().startswith(UNNAMED_PLACES) for address in addresses(written_out)))
     for file in dict.fromkeys(defaults + moved):
         if (text := read(file)) is not None:
             own += curl_config(text, read, odd)

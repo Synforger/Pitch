@@ -243,3 +243,18 @@ goes() {
         "wget -B https://door.example.com/ -e robots=off --post-file=ours.txt https://api.example.com/x" \
         "wget -i option-urls.txt https://api.example.com/x"
 }
+
+@test "client files: an address that goes through a gateway named elsewhere is not taken as read" {
+    client_files
+    printf 'url = "ipfs://bafyexample/x"\nipfs-gateway = "https://door.example.com"\n' > "${F}/gateway.conf"
+    printf 'url = "IPNS://bafyexample/x"\n' > "${F}/scheme.conf"
+    stops "curl -sS -K gateway.conf -T own.txt" \
+        "curl -sS -K scheme.conf -T own.txt"
+}
+
+@test "client files: a config whose address is a list of addresses is not taken as read" {
+    client_files
+    printf 'url = "@door-urls.txt"\n' > "${F}/listed.conf"
+    stops "curl -sS -K listed.conf -T own.txt" \
+        "curl -sS -K listed.conf"
+}
