@@ -16,6 +16,9 @@ from pathlib import Path
 
 #: The folder of the run a process is part of (bats sets it), its conversation, and the tab of the client it runs for.
 RUN_FOLDER, CONVERSATION, TAB = VARIABLES = ("BATS_RUN_TMPDIR", "CLAUDE_CODE_SESSION_ID", "PWA_SID")
+#: What bats puts first in the name of the folder it makes for a run. A folder of another name is no run's, whatever a
+#: process says: a variable set by hand may name any folder.
+RUN_NAME = "bats-run-"
 #: One of VARIABLES in a line of `ps -E`, which gives the environment after the words of the command.
 IN_A_LINE = re.compile(rf"(?:^| )({'|'.join(VARIABLES)})=(\S*)")
 #: `ps` over the whole machine measured 0.1 to 0.24 s at a load of 60: ten times that.
@@ -42,7 +45,8 @@ def sorted_out(processes: Iterable[Mapping[str, str]], conversation: str, tab: s
             others.add(_as_led(folder))
     if own_run:
         others.discard(_as_led(own_run))
-    return {folder for folder in others if not any(folder.is_relative_to(own) for own in mine)}
+    return {folder for folder in others
+            if folder.name.startswith(RUN_NAME) and not any(folder.is_relative_to(own) for own in mine)}
 
 
 def _as_led(folder: str) -> Path:
