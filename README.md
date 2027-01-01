@@ -3334,7 +3334,12 @@ session read (`scanners/destinations/send-scan.py`, which any other entry point 
   `ssh` command whose command or standard input names a path in it, is a send
   into that area (`corpus-scan.py --where --dest <url>` names the area's folder
   here); a path in no root is
-  judged by the machine's own `host:<host>` line. Naming such a path marks an
+  judged by the machine's own `host:<host>` line. An `ssh` command is a send into
+  the area alone only while it writes into such folders or only reads them
+  (`remote_writes.py`): one that writes elsewhere, mentions the folder in an
+  argument, a comment or its input, takes something beside the command, or runs
+  what cannot be told to stay there (another program, a variable or a
+  substitution) is judged by the machine's own line as well. Naming such a path marks an
   agent session as naming a folder here does.
   Every host a `curl` pattern stands for (`{a,b}`, `[1-3]`) is a destination, and
   a variable whose value the command line leaves in no doubt (a literal, `$HOME`,
