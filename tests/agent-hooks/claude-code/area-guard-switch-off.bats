@@ -753,6 +753,27 @@ SCRIPT
 
 # --- what the guard judges from is the operator's to write --------------------------------------
 
+@test "area-guard: a write behind a \`cd\` that fails or stands in a pipe is judged where the shell stays too" {
+    local g="${GUARD_CONFIG_DIR}" line
+    for line in "cd ${H}/none; echo x > notes.txt" "cd ${H}/none || true; echo x > notes.txt" \
+        "cd ${H} | true; echo x > notes.txt" "Q=${H}; cd \"\$Q/none\"; echo x > notes.txt" \
+        "Q=${H}; cd \"\$Q\" | true; echo x > notes.txt"; do
+        bash_in "${g}" "${line}"
+        denied || { echo "passed: ${line}"; return 1; }
+    done
+}
+
+@test "area-guard: a write behind a \`cd\` that surely moves goes on" {
+    local g="${GUARD_CONFIG_DIR}" line
+    for line in "cd ${H}; echo x > notes.txt" "cd ${H}/none && echo x > notes.txt" \
+        "mkdir -p ${H}/made; cd ${H}/made; echo x > notes.txt" \
+        "D=${H}/new; mkdir -p \"\$D\"; cd \"\$D\"; echo x > notes.txt" \
+        "Q=${H}/none; cd \"\$Q\" && echo x > notes.txt"; do
+        bash_in "${g}" "${line}"
+        passed || { echo "refused: ${line} ${output}"; return 1; }
+    done
+}
+
 @test "area-guard: the agent writes neither the guard's settings nor a transcript with Write or Edit" {
     session_files
     local f g="${GUARD_CONFIG_DIR}"

@@ -476,3 +476,37 @@ script() {
     each denied "a folder only known as it runs" "bash ${OWN}/src.sh"
     each passed "" "bash ${OWN}/written.sh"
 }
+
+# from_public <line> — the line run from the public repository, where a push is refused; land.sh pushes.
+from_public() {
+    printf 'git push\n' > "${OUT}/land.sh"
+    printf 'W=%s\n' "${PUBLIC}" > "${OUT}/set.sh"
+    printf 'cd %s\n%s' "${PUBLIC}" "$1"
+}
+
+@test "code-sends: a push behind a \`cd\` to a folder that is not there is judged where the shell stays too" {
+    local land="bash ${OUT}/land.sh" none="${OWN}/nowhere"
+    each denied "cannot send to" \
+        "$(from_public "cd ${none}; ${land}")" \
+        "$(from_public "cd ${none}; git push")" \
+        "$(from_public "cd ${none} && true; ${land}")" \
+        "$(from_public "cd ${none} || true; ${land}")"
+}
+
+@test "code-sends: a push behind a \`cd\` to a variable the line may set anew is judged where the shell stays too" {
+    local land="bash ${OUT}/land.sh"
+    each denied "cannot send to" \
+        "$(from_public "W=${OWN}; . ${OUT}/set.sh; cd \$W; ${land}")" \
+        "$(from_public $'if false\nthen\nW='"${OWN}"$'\nfi\ncd $W; '"${land}")"
+}
+
+@test "code-sends: a push behind a \`cd\` that surely moves, or that ends the line where it fails, goes on" {
+    local land="bash ${OUT}/land.sh" none="${OWN}/nowhere"
+    each passed "" \
+        "$(from_public "cd ${OWN}; ${land}")" \
+        "$(from_public "W=${OWN}; cd \$W; ${land}")" \
+        "$(from_public "cd ${none} && ${land}")" \
+        "$(from_public "cd ${none} || exit 1; ${land}")" \
+        "$(from_public "set -e; cd ${none}; ${land}")" \
+        "$(from_public "mkdir -p ${OWN}/made; cd ${OWN}/made; ${land}")"
+}
