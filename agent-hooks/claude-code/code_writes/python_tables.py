@@ -151,6 +151,8 @@ PURE_METHODS = frozenset({
     "get", "items", "keys", "values", "copy", "pop", "popitem", "sort", "reverse", "clear",
     "group", "groups", "groupdict", "span", "start", "end", "search", "match", "fullmatch", "findall",
     "finditer", "sub", "subn",
+    # what an XML element answers, beside its `find` and `findall`
+    "findtext", "iter", "iterfind",
     "read", "readline", "readlines", "write", "writelines", "close", "flush", "seek", "tell", "fileno",
     "read_text", "read_bytes", "exists", "resolve", "absolute", "expanduser", "relative_to", "with_name",
     "with_suffix", "with_stem", "joinpath", "glob", "rglob", "iterdir", "stat", "lstat", "samefile",

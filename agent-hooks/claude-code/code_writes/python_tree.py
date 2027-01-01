@@ -69,6 +69,12 @@ def _outside_standard_library(module: str) -> bool:
     return module.split(".")[0] not in sys.stdlib_module_names
 
 @functools.lru_cache(maxsize=None)
+def _joins_text(function: ast.expr) -> bool:
+    """Whether `function` is the `join` of a text written out, which makes a text of what it is handed and calls none
+    of it."""
+    return (isinstance(function, ast.Attribute) and function.attr == "join"
+            and isinstance(function.value, ast.Constant) and isinstance(function.value.value, str))
+
 def _canonical(name: str) -> str:
     """The dotted name as the modules it passes through name themselves: each step that lands on a
     module starts the name again at that module's own name (`glob.os.system` is `os.system`,

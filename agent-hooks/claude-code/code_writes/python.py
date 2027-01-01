@@ -85,10 +85,10 @@ from code_writes.python_tree import (  # noqa: F401
     ENVIRONS, ENVIRON_READS, ENVIRON_SETTERS, EVERY_NAME, FOLDER_CHANGERS, FRAME_FIELD, KIND_QUESTIONS, LIST_RUNNERS,
     MOST_PARENTS, OTHER_MODULES, PLAIN_DUNDERS, PLAIN_IMPORTS, PLAIN_RUN_KEYWORDS, SIGHT_IMPORTS, SYS_DATA, UNFILED,
     _PathWord, _aliases, _binding_counts, _body_nodes, _canonical, _chooses, _constant_of, _data_attribute, _given_in,
-    _given_once, _held_alone, _held_by_module, _import_names, _is_an_interpreter, _is_name, _is_new, _lines_of,
-    _local_module, _matched_all_of, _may_give_itself, _outside_standard_library, _part_of_module_value, _path_source,
-    _plain_commands, _plain_targets, _plain_text, _pure, _reaches_in, _rebound_names, _self_name, _slice_of,
-    _spelled_list, _string_annotations, _tells_apart, _with_handed, _written_out)
+    _given_once, _held_alone, _held_by_module, _import_names, _is_an_interpreter, _is_name, _is_new, _joins_text,
+    _lines_of, _local_module, _matched_all_of, _may_give_itself, _outside_standard_library, _part_of_module_value,
+    _path_source, _plain_commands, _plain_targets, _plain_text, _pure, _reaches_in, _rebound_names, _self_name,
+    _slice_of, _spelled_list, _string_annotations, _tells_apart, _with_handed, _written_out)
 from code_writes.python_values import _Values  # noqa: F401
 
 

@@ -152,6 +152,8 @@ class _Commands:
                 pending.extend(part.values)
             elif isinstance(part, ast.Call) and self._dotted(part.func) == "functools.cmp_to_key":
                 pending.extend(part.args)
+            elif self._calls_a_writer(self._value(part)):
+                return True
             elif (function := self._lambda(part) or self._function(part)) is not None and id(function) not in met:
                 met.add(id(function))
                 for inner in ast.walk(function):
@@ -163,6 +165,16 @@ class _Commands:
                         return True
                     pending.extend(each for each in (inner.func, *inner.args) if self._function(each) is not None)
         return False
+
+    def _calls_a_writer(self, node: ast.AST | None) -> bool:
+        """Whether `node` is `operator.methodcaller` of a method that writes what it is called on: a write method of a
+        path's (`replace` with one argument, a string's takes two), or an `open` handed a writing mode."""
+        if not (isinstance(node, ast.Call) and node.args and self._dotted(node.func) == "operator.methodcaller"):
+            return False
+        method = self._word(node.args[0])
+        if method == "open":
+            return len(node.args) > 1 and any(mark in self._word(node.args[1]) for mark in "wax+")
+        return method in _receiver_writes() and not (method == "replace" and len(node.args) != 2)
 
     def _asks_anywhere(self, line: ast.List | ast.Tuple) -> bool:
         """Whether `line` asks a word of ASKS_OF_ANY_ENVIRONMENT."""
