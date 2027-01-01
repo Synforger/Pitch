@@ -1079,7 +1079,7 @@ everything.
 `scanners/secrets/secret-scan.py [--name <shown>] [<file>...]` reads files, or standard input, with the
 default rules of the installed gitleaks, and prints one line per key, `<name>:<line>: <kind of key>`,
 never its value (`--fingerprints` adds the print `secret-allow.txt` takes). Exit 0 nothing found, 1
-found, 2 nothing could be looked through. Every way out asks it:
+found, 2 something could not be looked through and no key was found in the rest. Every way out asks it:
 
 | way out | what is looked through |
 |---|---|
@@ -1089,6 +1089,16 @@ found, 2 nothing could be looked through. Every way out asks it:
 | a file left for the operator | its text, after the call that wrote it, and before a copy puts it under a `copies` line |
 | a message to another session, a ticket | its text |
 | `gh`, `scripts/pr-create.sh` | the arguments, the bodies and the files sent (`gh secret set` is left out: a secret store is where a key belongs) |
+
+A zip (a file, or one a commit or a push adds, that starts as a zip does: a `.docx`, a `.jar` or a
+`.whl` too) holds its files compressed, where no key shows, so it is read file by file, with the reading
+and the limits of a file handed on: 2,000 files, 64 MB once opened, 2 zips deep, 60 s. A key is told
+under `<name>!<file in the zip>`, and the look after a call names the zip and the file. A zip that cannot
+be opened, is past a limit or holds bytes outside its structure, and a file in one that is encrypted or
+packed another way, is told as not read, never as holding no key: a push that adds one is refused, unless
+a file pattern of `secret-allow.txt` names the zip. A zip in `node_modules` that the call did not name is
+passed over after a call as every file there is, and is read on the way out. A changed zip is read whole, not
+only what is new in it. Archives of other kinds inside (`.tar.gz`, `.7z`) are looked through as their bytes.
 
 Only lines that stand together are read as one text. A run of added lines ends where the file holds a line
 that was not added (an empty one too), and each run, each file and each commit is read apart, so a `curl`

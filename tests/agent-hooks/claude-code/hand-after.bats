@@ -6,6 +6,7 @@ load ../../_internal/helpers
 load _internal/verdicts
 load _internal/hand-after
 load ../../_internal/secret-keys
+load ../../_internal/zips
 
 setup() { hand_setup; }
 
@@ -1484,4 +1485,19 @@ open(sys.argv[1], "wb").write(b"\x89PNG\r\n\x1a\n\0\0" + random.Random(3).randby
     reported
     told_of "${PUBLIC}/shot.png" secret
     [[ "${output}" != *"${key:4}"* ]]
+}
+
+@test "hand-after: secret: a key in a file of a compressed zip is told by the zip and the file, and no unread zip as clean" {
+    mk_key
+    mkdir -p "${BATS_TEST_TMPDIR}/made"
+    (cd "${BATS_TEST_TMPDIR}/made" && mk_zips "${FAKE_KEY}" && mk_unread_zips)
+    began
+    (cd "${BATS_TEST_TMPDIR}/made" && cp held.zip clean.docx locked.zip "${PUBLIC}/")
+    after toolu_1 Bash "${PUBLIC}"
+    reported
+    told_of "${PUBLIC}/held.zip" secret
+    said="$(jq -r '.reason' <<< "${output}")"
+    [[ "$(grep -F "${PUBLIC}/held.zip" <<< "${said}")" == *"a key in conf/.env.sample"* ]] || { echo "${said}"; return 1; }
+    [[ "$(grep -F "${PUBLIC}/locked.zip" <<< "${said}")" == *"could not be read"* ]] || { echo "${said}"; return 1; }
+    [[ "${said}" != *"clean.docx"* ]] && [[ "${said}" != *"${FAKE_KEY:4}"* ]] || { echo "${said}"; return 1; }
 }

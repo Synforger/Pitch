@@ -1329,6 +1329,9 @@ class _Look:
                 if numbers := sorted(set(kinds[kind])):
                     more = f" and {len(numbers) - SHOWN_LINES} more" if len(numbers) > SHOWN_LINES else ""
                     where.append(f"{kind} line {', '.join(map(str, numbers[:SHOWN_LINES]))}{more}")
+            if holders := judge.holders.get(path):
+                more = f" and {len(holders) - SHOWN_LINES} more" if len(holders) > SHOWN_LINES else ""
+                where.append(f"a key in {', '.join(holders[:SHOWN_LINES])}{more}")
             if path in judge.unread:
                 where.append("could not be read, so it is not known to be clean")
             if path in judge.ambiguous:
@@ -1387,6 +1390,13 @@ class _Look:
         return [_paragraph(f"{what} {head}", sorted(map(str, paths & told)))
                 for what, paths in sorted(judge.unchecked.items())
                 for told, head in ((self.once_more, UNCHECKED_HEAD), (again, UNCHECKED_AGAIN_HEAD)) if paths & told]
+
+
+def _members_told(said: str, path: Path) -> list[str]:
+    """The files in the zip at `path` that the lines the key scan printed name (`<zip>!<file>:<line>: <kind>`)."""
+    below = f"{path}!"
+    return list(dict.fromkeys(line[len(below):].rsplit(":", 2)[0] for line in said.splitlines()
+                              if line.startswith(below)))
 
 
 def _paragraph(head: str, lines: list[str]) -> str:
@@ -1585,6 +1595,8 @@ class _Judge:
         # a check that could not run -> the files it was given then
         self.unchecked: dict[str, set[Path]] = {}
         self.unread: set[Path] = set()
+        # by zip, the files in it a key was found in, which its line names
+        self.holders: dict[Path, list[str]] = {}
         # archives the word scan answered for by what lies inside them, which the copy check still reads
         self.inside: set[Path] = set()
         # files another session's call may have written as well as one of this session's
@@ -1896,7 +1908,7 @@ class _Judge:
                     raise subprocess.TimeoutExpired("secret-scan", 0)
                 # the look has its time alone: of a binary its printable runs; every way out reads it whole
                 command = [sys.executable, str(SECRET_SCAN), "--binaries-as-runs"]
-                _, said = area_after.run_reporting(command, batch, remaining)
+                ran, said = area_after.run_reporting(command, batch, remaining)
             except subprocess.TimeoutExpired:
                 left |= set(batch)
                 continue
@@ -1906,11 +1918,18 @@ class _Judge:
             for path, (flags, at) in said.items():
                 if flags:
                     found.setdefault(path, {}).setdefault("secret", []).extend(at)
+                # a zip, or a file in it, that could not be opened is not known to hold no key
+                if "u" in flags or "x" in flags:
+                    self.unread.add(path)
+                if "h" in flags and (holders := _members_told(ran.stdout, path)):
+                    self.holders[path] = holders
             # a run with a key in it keeps no file of it as clean
             clean = not any(flags for flags, _ in said.values())
             self.unfinished.update(path for path in batch if not clean or path not in said)
+            # nor is what a zip holds or hides kept: a kept result would not name the files in it
             looked.save({path: at if flags else None for path, (flags, at) in said.items()
-                         if path not in opening and (flags or clean)})
+                         if path not in opening and (flags or clean) and flags in ("", "h")
+                         and path not in self.holders})
         return left
 
     @staticmethod
