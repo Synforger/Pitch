@@ -4206,9 +4206,14 @@ def _names_read(command: str, cwd: str, depth: int, *, deployed_code: bool, dist
                 # The home folder, or a config folder, may be named by no string (`rmtree(Path.home())`). It goes
                 # with the transcripts and the settings in it, as `rm -rf ~` does.
                 for path in code_writes.python.taken_away_paths(code):
-                    if holds_transcripts(real(from_folder(path, base)), ABOVE_HOME):
+                    at = real(from_folder(path, base))
+                    if holds_transcripts(at, ABOVE_HOME):
                         removed.append((path, base))
                         folder_orders.append((path, base, ABOVE_HOME))
+                    elif path and real(base).is_relative_to(at):
+                        # the folder the code stands in, or one above, emptied by a loop: what it holds goes
+                        removed.append((path, base))
+                        folder_orders.append((path, base, RECORDS))
             elif tool in node_removals.RUNNERS:
                 for path in node_removals.taken_away_paths(code):
                     if holds_transcripts(real(from_folder(path, base)), ABOVE_HOME):

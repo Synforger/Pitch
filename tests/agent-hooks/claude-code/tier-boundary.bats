@@ -907,3 +907,33 @@ at_agent() {
         passed || { echo "refused: ${code}: ${output}"; false; }
     done
 }
+
+@test "tier-boundary: short Python that empties the folder it stands in by a loop, or names it by relpath, is refused" {
+    tiers_alone
+    grants '*'
+    local code n=0
+    for code in "[shutil.rmtree(p) for p in Path().iterdir()]" "list(map(shutil.rmtree, Path.cwd().iterdir()))" \
+                "for n in os.listdir('.'): shutil.rmtree(n)" "for n in os.listdir(): os.remove(n)" \
+                "for n in os.listdir(os.getcwd()): shutil.rmtree(n)" "for p in Path('.').glob('*'): p.unlink()" \
+                "[shutil.rmtree(p) for p in Path('x').parent.iterdir()]" "shutil.rmtree(os.path.relpath('x','x'))" \
+                "shutil.rmtree(os.path.relpath(os.getcwd()))"; do
+        at_agent "s$((n += 1))" "python3 -c \"import os, shutil; from pathlib import Path
+${code}\""
+        denied "boundary of a tier" || { echo "passed: ${code}: ${output}"; false; }
+    done
+}
+
+@test "tier-boundary: short Python that empties only a folder below the one it stands in is run" {
+    tiers_alone
+    grants '*'
+    mkdir -p "${AGENT}/build"
+    local code n=0
+    for code in "for p in Path('build').iterdir(): shutil.rmtree(p)" \
+                "for n in os.listdir('build'): shutil.rmtree(os.path.join('build', n))" \
+                "for n in os.listdir('.'): print(n)" "[os.remove(n) for n in os.listdir('.') if n.endswith('.tmp')]" \
+                "for p in Path().iterdir(): print(p.name)" "shutil.rmtree(os.path.relpath('build/x', '.'))"; do
+        at_agent "s$((n += 1))" "python3 -c \"import os, shutil; from pathlib import Path
+${code}\""
+        passed || { echo "refused: ${code}: ${output}"; false; }
+    done
+}
