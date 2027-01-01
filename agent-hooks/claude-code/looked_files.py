@@ -356,6 +356,11 @@ def list_of(folder: Path | None, timeout_s: float | None = LIST_ASKED_S) -> Path
         named = run.stdout.rstrip("\n")
     except (OSError, subprocess.TimeoutExpired):
         return None
+    return list_named(named, folder)
+
+
+def list_named(named: str, folder: Path | None) -> Path:
+    """The word list of `folder` whose `guard.wordlist` git reads as `named` ("" where it sets none)."""
     home = os.path.expanduser("~")
     for short in ("~", "$HOME"):
         if named.startswith(short):

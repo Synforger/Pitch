@@ -169,6 +169,13 @@ def repository(files: Stamps) -> list:
     return [str(top), str(own), settings]
 
 
+def set_to(settings: str, name: str) -> str:
+    """What `git config --get <name>` prints, read from git's listing of its settings (`repository`): the last
+    value of the name, "" where there is none."""
+    records = (record.partition("\n") for record in settings.split("\0")[1::2])
+    return next((value for found, _, value in reversed(list(records)) if found == name), "")
+
+
 def private_roots(scan, areas: dict) -> list[Path]:
     return [root for name, placed in areas.items() if name not in scan.UNSCANNED for root in placed]
 
@@ -183,7 +190,8 @@ def mark_of(push: list[str], scan) -> tuple[str, Stamps]:
     for folder in guard_folders():
         files.add_tree(folder)
     named = os.environ.get("ANON_WORDS_FILE")
-    for words in (looked_files.list_of(Path.cwd(), timeout_s=None), guard_places.master_words(),
+    # the list anon-scan.sh picks when none is named, the operator's, and the one that is named
+    for words in (looked_files.list_named(set_to(git[2], "guard.wordlist"), Path.cwd()), guard_places.master_words(),
                   Path(named) if named else None):
         if words is not None:
             files.add_named(Path(words).absolute(), Path(git[0]))
@@ -240,10 +248,9 @@ def private_stores(scan) -> list[Path]:
     areas = scan.load_areas()
     if not private_roots(scan, areas):
         return []
-    sys.path.insert(0, str(GUARD / "scanners/corpus"))
-    import same_files   # loaded where it is used: only a push with a kept answer asks for the stores
+    import repository_stores   # corpus-scan.py has put its folder on the path
     index = json.loads(scan.INDEX.read_text()) if scan.INDEX.is_file() else {}
-    return list(same_files.private_repositories(scan, areas, set(areas) - scan.UNSCANNED, index))
+    return list(repository_stores.private_repositories(scan, areas, set(areas) - scan.UNSCANNED, index))
 
 
 def private_unchanged(scan, since: int) -> None:

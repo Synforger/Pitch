@@ -58,10 +58,11 @@ export GUARD_PUSH_ID="$$.${RANDOM}.${RANDOM}"
 
 # A push goes through _internal/push_memory.py: the same push every check passed a moment ago is answered with
 # what they said then, and any other it checks by running this hook with --checks, keeping a pass. Only `passed`
-# or `refused` is its answer: with none, the checks run here.
+# or `refused` is its answer: with none, the checks run here. -S: it needs nothing of site-packages and starts
+# sooner without them (the checks it runs are started as ever).
 if [ "${3:-}" != "--checks" ] && [ -n "${ref_lines}" ]; then
     answer="$(printf '%s\n' "${ref_lines}" \
-        | python3 "$(dirname "$0")/_internal/push_memory.py" "${1:-origin}" "${2:-}" 3>&2 2>/dev/null)" || answer=""
+        | python3 -S "$(dirname "$0")/_internal/push_memory.py" "${1:-origin}" "${2:-}" 3>&2 2>/dev/null)" || answer=""
     case "${answer}" in
         passed) exit "${local_status}" ;;
         refused) exit 1 ;;

@@ -436,3 +436,16 @@ area_with_repository() {
     while_the_checks_run "sleep 1; printf 'made meanwhile %s' \"\${RANDOM}\" | git -C '${AREA}/repo' hash-object -w --stdin >/dev/null"
     not_kept
 }
+
+# The mark reads the list a setting names from git's listing of the settings: the last value, through an include.
+@test "push memory: a change of the word list a setting names sends the push to the checks" {
+    printf '%s\n' "${SENTINEL}" > "${BATS_TEST_TMPDIR}/named.txt"
+    printf '[guard]\n\twordlist = %s\n' "${BATS_TEST_TMPDIR}/named.txt" > "${BATS_TEST_TMPDIR}/included"
+    git config guard.wordlist "${BATS_TEST_TMPDIR}/another.txt"
+    git config include.path "${BATS_TEST_TMPDIR}/included"
+    unset ANON_WORDS_FILE
+    remembered
+    printf '%s\n' "clean content" >> "${BATS_TEST_TMPDIR}/named.txt"
+    push
+    [ "$status" -ne 0 ]
+}
