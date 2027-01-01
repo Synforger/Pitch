@@ -6668,21 +6668,19 @@ def clone_git_refusal(command: str, cwd: str) -> str | None:
     # A setting a variable of the line gives (GIT_CONFIG_*) may name a program as `-c` may; NOSYSTEM gives none.
     injected = any(name.startswith("GIT_CONFIG_") and name != "GIT_CONFIG_NOSYSTEM" for name in variables_set(command))
     for places, sub, rest, settings in send_places(command, cwd)[4]:
-        configured = bool(settings) or injected
         folders = [real(place) for place in places]
-        lands_outside = functools.partial(named_outside_clone, folders=folders)
         if any(in_guard_clone(folder) for folder in folders):
-            where = "the guard's clone"
-            what = clone_git.clone_git_change(sub, rest, configured=configured, lands_outside=lands_outside)
+            where, worktree = "the guard's clone", False
         elif any(clone_of_worktree(folder) for folder in folders):
-            where = "a worktree of the guard's clone"
-            what = clone_git.clone_git_change(sub, rest, worktree=True, configured=configured,
-                                              lands_outside=lands_outside)
+            where, worktree = "a worktree of the guard's clone", True
         else:
             continue
-        if what:
+        change = functools.partial(clone_git.clone_git_change, sub, rest, worktree=worktree,
+                                   lands_outside=functools.partial(named_outside_clone, folders=folders))
+        if what := change(configured=bool(settings) or injected):
             reason = what if what == clone_git.UNKNOWN_CHANGE else f"it changes {what}"
-            return f"git {sub} in {where} ({reason})"
+            hint = "" if change(configured=bool(settings)) else split_calls_hint(command)
+            return f"git {sub} in {where} ({reason}){hint}"
     for target, arguments in sends_of(command, cwd):
         if (place := clone_push_destination(target, arguments)) is not None:
             return f"git push into the guard's clone ({place})"
@@ -9517,6 +9515,22 @@ def variables_set(command: str) -> list[str]:
         if skip_variables.spells_one(command) else []
 
 
+#: What a refusal adds when the variables it is about stand only in the text of a file the line writes.
+SPLIT_CALLS = (" [the variable stands only in the text of a file this line writes: write the file in one call and "
+               "run git in another]")
+
+
+def split_calls_hint(command: str) -> str:
+    """SPLIT_CALLS where every guard variable `command` sets stands in a heredoc body that `cat` or `tee` is fed and
+    the line does not run (Heredoc.runs_as), or ""."""
+    outside, at = [], 0
+    for found in read_heredocs(command):
+        if os.path.basename(found.program) in ("cat", "tee") and not found.runs_as:
+            outside.append(command[at:found.line_end + 1])
+            at = found.body_end
+    return "" if not at or variables_set("".join(outside) + command[at:]) else SPLIT_CALLS
+
+
 def skip_variable(command: str, outside: tuple[str, ...], given: tuple[str, ...] = ()) -> str | None:
     """Why a variable a sending command sets switches the guards off, or None. Only the words of its commands
     set one (skip_texts): a sentence that spells `GUARD_X=1` where a commit message or a pull request's text
@@ -9894,6 +9908,7 @@ def bypass(command: str, cwd: str, areas, depth: int = 0,
     as a text, as skip_variables.hides_a_send holds it. `swapped` is the same for the variables that swap what a send
     runs or connects with (send_program_variables): the code a line runs is read as a send with them set."""
     outermost = outermost or (command, cwd)
+    inherited = given
     given = tuple(dict.fromkeys([*given, *variables_set(command)]))
     around = swapped
     swapped = tuple(dict.fromkeys([*swapped, *(step.word.partition("=")[0].rstrip("+")
@@ -9952,7 +9967,7 @@ def bypass(command: str, cwd: str, areas, depth: int = 0,
     if hidden:
         outside = (*outside, HIDDEN_SEND)
     if reason := skip_variable(command, outside, given):
-        return Refused(reason, operators=True)
+        return Refused(reason + ("" if inherited else split_calls_hint(command)), operators=True)
     if skipping:
         return Refused(skipping[0], operators=True)
     for target, dest_args in sends:
