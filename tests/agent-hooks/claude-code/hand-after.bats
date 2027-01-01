@@ -621,6 +621,44 @@ another() {
     unlisted "${PUBLIC}/child.md"
 }
 
+# never_came_back <call id> — a call of this session the guard let through that no look after it is made for.
+never_came_back() {
+    began
+    expects "$1" "[]" ""
+}
+
+@test "hand-after: a call that came back as an error without running leaves another session's file its own" {
+    read_in "${ACME}/received/notes.md"
+    began
+    after toolu_1 Bash "${ORG}"
+    never_came_back toolu_2
+    errored toolu_2
+    began
+    printf '%s\n' "${PARAPHRASE}" > "${PUBLIC}/child.md"
+    another toolu_3 "${PUBLIC}"
+    sleep 1
+    began
+    after toolu_4 Bash "${PUBLIC}"
+    passed
+    unlisted "${PUBLIC}/child.md"
+}
+
+@test "hand-after: ... while a call with no result yet still counts as running" {
+    read_in "${ACME}/received/notes.md"
+    began
+    after toolu_1 Bash "${ORG}"
+    never_came_back toolu_2
+    errored toolu_0
+    began
+    printf '%s\n' "${PARAPHRASE}" > "${PUBLIC}/child.md"
+    another toolu_3 "${PUBLIC}"
+    sleep 1
+    began
+    after toolu_4 Bash "${PUBLIC}"
+    reported
+    [[ "${output}" == *"another session was working here too"* ]]
+}
+
 @test "hand-after: what a command left running wrote is told and listed, with another session at work elsewhere" {
     read_in "${ACME}/received/notes.md"
     mkdir -p "${H}/apart"

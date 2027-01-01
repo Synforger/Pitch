@@ -148,7 +148,7 @@ ENDED = time.time()
 # The name the cut-off walks of the files left for the operator are told under, once each; no area is named so.
 LOOK = "*handed"
 # What of a call's event a look takes: not what the call wrote or printed.
-SHEET_EVENT = ("tool_name", "tool_use_id", "hook_event_name", "cwd", "duration_ms")
+SHEET_EVENT = ("tool_name", "tool_use_id", "hook_event_name", "cwd", "duration_ms", "transcript_path")
 
 
 def load(path: Path, name: str) -> ModuleType:

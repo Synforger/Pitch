@@ -67,6 +67,15 @@ PY
 }
 # began — a call starts now; what is written from here on is the call's.
 began() { sleep 0.3; CALL_STARTED="$(python3 -c 'import time; print(time.time())')"; }
+# errored <call id> — the conversation record of the session says the call came back as an error just now, as one
+# another hook or the operator refused does; the events of `after` name that record from here on.
+errored() {
+    TRANSCRIPT="${H}/conversation.jsonl"
+    jq -cn --arg id "$1" --arg t "$(python3 -c 'import datetime as d; print(d.datetime.now(d.timezone.utc).isoformat())')" \
+        '{type: "user", timestamp: $t,
+          message: {content: [{type: "tool_result", tool_use_id: $id, is_error: true, content: "refused"}]}}' \
+        >> "${TRANSCRIPT}"
+}
 # after [call id] [tool] [cwd] [command] — the check after the call that `began`; BACKGROUND=1 for a command the
 # tool runs in the background.
 after() {
@@ -84,10 +93,10 @@ after() {
     read -r ms ended <<< "$(python3 -c 'import sys, time; now = time.time()
 print(int((now - float(sys.argv[1])) * 1000) + int(sys.argv[2]), now)' "${CALL_STARTED}" "${EXTRA_MS:-100}")"
     event="$(jq -n --arg id "${1:-toolu_1}" --arg t "${2:-Bash}" --arg c "${3:-${OUT}}" --arg x "${4:-make}" \
-        --argjson d "${ms}" --arg s "${SESSION:-s1}" --argjson b "${BACKGROUND:-0}" \
+        --argjson d "${ms}" --arg s "${SESSION:-s1}" --argjson b "${BACKGROUND:-0}" --arg r "${TRANSCRIPT:-}" \
         '{session_id: $s, tool_name: $t, tool_input: ({command: $x} + if $b == 1 then {run_in_background: true}
           else {} end), tool_response: {}, tool_use_id: $id, cwd: $c, hook_event_name: "PostToolUse",
-          duration_ms: $d}')"
+          duration_ms: $d} + if $r == "" then {} else {transcript_path: $r} end')"
     keep_start "${SESSION:-s1}" "${1:-toolu_1}" "${CALL_STARTED}"
     run python3 -c 'import sys; sys.path.insert(0, sys.argv[1]); import handed; handed.ENDED = float(sys.argv[2])
 sys.exit(handed.main())' "${AFTER%/*}" "${ended}" <<< "${event}"
