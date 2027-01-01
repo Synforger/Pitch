@@ -3286,9 +3286,10 @@ session read (`scanners/destinations/send-scan.py`, which any other entry point 
   `nohup ssh`, `unset -f ssh`, a function of its own by that name), or a shell other than `bash`, is refused as before.
   Once the command has run, the agent is told where the gate was not in it after all (`gate_after.py`): what it sent
   was judged by nobody.
-  A command that would pass with no gate in it, names `ssh`, `scp`, `sftp` or `rsync`, and hands code or its environment on
-  (a shell's name, `eval`, `source`, `.`, `alias`, `export`, `declare -x`, `set -a`, the `-c` or `-e` of a python, perl,
-  ruby or node; `gated_words.catchable`) is run with four such functions read at its head
+  A command that would pass with no gate in it, names `ssh`, `scp`, `sftp` or `rsync`, and either has a shell run what
+  it hands on (a shell's name, `eval`, `source`, `.`, `alias`), or sends to another machine (`ssh`, `sftp`, a word
+  such as `host:path`) and either hands its environment on (`export`, `declare -x`, `set -a`) or hands code to a
+  python, perl, ruby or node (`-c`, `-e`) beside a sender typed outside quotes (`gated_words.catchable`) is run with four such functions read at its head
   (`. <file>; export BASH_ENV=<file>; <the line as typed>`), so its shell and every bash under it send through the
   gate, a `bash -c`, a bash fed by a pipe or a file, an `eval` of a variable among them. There a value handed on beside
   the command (a `LANG` or `LC_*` that names no language, a `SetEnv`, a variable a `SendEnv` names) is judged by what

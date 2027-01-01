@@ -124,17 +124,37 @@ PACKS = frozenset({"bzip2", "compress", "cpio", "gzip", "iconv", "lz4", "pigz", 
 #: The word that tells the gate it was reached through a function put at the head of a line (send_gate.py).
 CAUGHT = "--caught"
 NAMES_GATED = re.compile(rf"(?<![\w.-])(?:{_NAMES})(?![\w.-])")
+#: A sign that a shell runs text the line hands it: a shell named, or text read into the line's own.
+_RUNS_SHELL = (r"(?<![\w.-])(?:bash|zsh|sh|dash|ksh|eval|source|alias)(?![\w.-])"
+               r"|(?:^|[;&|(){}\n]|\b(?:then|do|else)\b)\s*\.\s")
+#: A sign that the line hands its environment on.
+_HANDS_ENVIRONMENT = (r"(?<![\w.-])export(?![\w.-])|(?<![\w.-])(?:declare|typeset)\s+-[A-Za-z]*x"
+                      r"|(?<![\w.-])set\s+(?:-[A-Za-z]*a|-o\s+allexport)\b")
+#: Code handed to another interpreter.
+_INTERPRETS = r"(?<![\w.-])(?:python[\d.]*|perl|ruby|node)\s+(?:-\S+\s+)*-[A-Za-z]*[ce](?![\w-])"
 #: A sign that a line hands code, or its environment, to another shell or program.
-HANDS_ON_CODE = re.compile(r"(?<![\w.-])(?:bash|zsh|sh|dash|ksh|eval|source|alias|export)(?![\w.-])"
-                           r"|(?<![\w.-])(?:declare|typeset)\s+-[A-Za-z]*x|(?<![\w.-])set\s+(?:-[A-Za-z]*a|-o\s+allexport)\b"
-                           r"|(?<![\w.-])(?:python[\d.]*|perl|ruby|node)\s+(?:-\S+\s+)*-[A-Za-z]*[ce](?![\w-])"
-                           r"|(?:^|[;&|(){}\n]|\b(?:then|do|else)\b)\s*\.\s")
+HANDS_ON_CODE = re.compile("|".join((_RUNS_SHELL, _HANDS_ENVIRONMENT, _INTERPRETS)))
+RUNS_SHELL = re.compile(_RUNS_SHELL)
+HANDS_ENVIRONMENT = re.compile(_HANDS_ENVIRONMENT)
+INTERPRETS = re.compile(_INTERPRETS)
+#: A stretch between quotes: what stands there is a word handed on, no command of the line.
+QUOTED = re.compile(r"'[^']*'|\"(?:\\.|[^\"\\])*\"")
+#: A sign that something goes to another machine: `ssh` or `sftp`, or a word such as `host:path`.
+REACHES_MACHINE = re.compile(r"(?<![\w.-])(?:ssh|sftp)(?![\w.-])|[\w}\]\"']:")
 
 
 def catchable(line: str) -> bool:
-    """Whether a line the gate is not put into may still send from code it hands on: it names a program that sends
-    and holds a sign of that. Its shell, and every bash under it, then get the programs as functions of the gate."""
-    return bool(NAMES_GATED.search(line) and HANDS_ON_CODE.search(line))
+    """Whether a line the gate is not put into may still send from code it hands on: it names a program that sends,
+    and a shell may run what it hands on, or something goes to a machine and the line hands its environment on, or
+    hands code to another interpreter beside a sender typed in the line. Its shell, and every bash under it, then get
+    the programs as functions of the gate. Where no bash is started and nothing goes to a machine, the functions
+    would have nothing to see, and they reach no sender an interpreter starts by itself."""
+    if not NAMES_GATED.search(line):
+        return False
+    if RUNS_SHELL.search(line):
+        return True
+    handed = HANDS_ENVIRONMENT.search(line) or INTERPRETS.search(line) and NAMES_GATED.search(QUOTED.sub("", line))
+    return bool(handed and REACHES_MACHINE.search(line))
 
 
 class _Unplaced(Exception):
