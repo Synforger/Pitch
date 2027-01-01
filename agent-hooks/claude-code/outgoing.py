@@ -3076,7 +3076,7 @@ def check(tool: str, args: dict, cwd: str, send_scan: Path,
         # safe to send. The look runs beside the rest, and a key it finds is what is told, whatever the rest says. A
         # message to a session is looked through by peers.py.
         carried: list[str] = []
-        for path in send.carried:
+        for path in () if name.startswith(secret_check.STAYS_HERE) else send.carried:
             if path_checks.is_file(path, untold=True):
                 add_file(path, send_scan, carried, [])
         keys = beside.Beside(lambda: secret_check.send_why(name, "\n".join(filter(None, (payload, handles, *carried))),
