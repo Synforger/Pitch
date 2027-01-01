@@ -919,7 +919,8 @@ hand_after.expect(sys.argv[2], "toolu_running", [[sys.argv[3], False]], [], cwd=
 # before each look. The log gets each run of the key scan and of the word scan, each sheet as it is looked at, the files
 # each look judges and each line of what was found for it. With BREAK_AHEAD set, the check of the sheets together
 # breaks; with TIMES_OUT_ONCE naming a file that is not there, the first run of the key scan runs out of its time; with
-# CHANGED_WHILE_SCANNING naming a file, a line is added to it as a key scan runs.
+# CHANGED_WHILE_SCANNING naming a file, a line is added to it as a key scan runs; AT_WORD_SCAN and AT_KEY_SCAN name a
+# command run as that scan is about to.
 scanning_worker() {
     python3 -c 'import os, subprocess, sys
 sys.path.insert(0, sys.argv[1])
@@ -936,6 +937,8 @@ def run(args, *rest, **more):
             names = more["input"].split("\0")[:-1] if more.get("input") else files
             note("scan " + os.path.basename(word))
             note("looked " + os.path.basename(word) + " " + " ".join(map(os.path.basename, names)))
+            if meanwhile := os.environ.get("AT_KEY_SCAN" if word.endswith(".py") else "AT_WORD_SCAN"):
+                subprocess.call(["bash", "-c", meanwhile])
         once = os.environ.get("TIMES_OUT_ONCE")
         if word.endswith("secret-scan.py") and once and not os.path.exists(once):
             open(once, "w").close()
@@ -1160,4 +1163,43 @@ assert answers == [None, None] and not held, (answers, held)' "${GUARD_ROOT}/age
     WRITES=0 waits s1 "${folder}" 2
     CHANGED_WHILE_SCANNING="${GUARD_CONFIG_DIR}/secret-allow.txt" scanning_worker "${log}"
     [ "$(judged_of clean.md "${log}")" -eq 2 ] || { cat "${log}"; return 1; }
+}
+
+# What one command unpacked and the next removes may go while the look of the first is on it. A file that is gone has
+# nothing left to look through, and named to the key scan it fails the run over all that stands beside it.
+@test "look-behind: a file removed before the key scan came to it is not told of, and what stands is looked through" {
+    mk_key
+    export GUARD_CALL_SLACK_S=60
+    local log="${BATS_TEST_TMPDIR}/log" folder="${ORG}/team/spread" meanwhile
+    mkdir -p "${folder}/tree"
+    printf 'a line about a zebrafish\n' > "${folder}/tree/a.md"
+    printf 'token = "%s"\n' "${FAKE_KEY}" > "${folder}/stays.md"
+    printf 'an older line\n' > "${folder}/again.md"
+    printf 'token = "%s"\n' "${FAKE_KEY}" > "${BATS_TEST_TMPDIR}/new.md"
+    WRITES=0 waits s1 "${folder}" 1
+    # the tree is removed, and a file is removed and made again under its name
+    printf -v meanwhile 'rm -rf %q %q && cp %q %q' "${folder}/tree" "${folder}/again.md" \
+        "${BATS_TEST_TMPDIR}/new.md" "${folder}/again.md"
+    AT_WORD_SCAN="${meanwhile}" scanning_worker "${log}"
+    next_call toolu_2
+    reported
+    [[ "${output}" == *"[secret] ${folder}/stays.md"* && "${output}" == *"[secret] ${folder}/again.md"* \
+        && "${output}" != *"tree/a.md"* && "${output}" != *"could not be checked"* ]] \
+        || { echo "${output}"; return 1; }
+}
+
+@test "look-behind: a file removed as the key scan ran is not named as not checked, one that stands unread is" {
+    export GUARD_CALL_SLACK_S=60
+    local log="${BATS_TEST_TMPDIR}/log" folder="${ORG}/team/gone" meanwhile
+    mkdir -p "${folder}/tree" "${folder}/closed"
+    printf 'plain\n' | tee "${folder}/tree/a.md" "${folder}/closed/b.md" "${folder}/locked.md" > /dev/null
+    WRITES=0 waits s1 "${folder}" 1
+    # one is removed; one may not be read; one is in a folder that may not be opened, so it is not known to be gone
+    printf -v meanwhile 'rm -rf %q && chmod 000 %q %q' "${folder}/tree" "${folder}/locked.md" "${folder}/closed"
+    AT_KEY_SCAN="${meanwhile}" scanning_worker "${log}"
+    chmod 755 "${folder}/closed"
+    next_call toolu_2
+    noted
+    [[ "${output}" == *"could not be checked"*"${folder}/closed/b.md"*"${folder}/locked.md"* \
+        && "${output}" != *"tree/a.md"* ]] || { echo "${output}"; return 1; }
 }
