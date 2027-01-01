@@ -205,7 +205,7 @@ def _written_by(words: list[Word], step: _Step, piped: list[str] | None, piped_f
     `2>log` leaves standard output where it was)."""
     program, args = os.path.basename(words[0]), words[1:]
     fed = _fed(step.stdin, piped)
-    printed = _printed(program, args, fed, values)
+    printed = printed_by(program, args, fed, values)
     catted = _catted(program, args, place, values)
     # a `<` takes the place of what is piped in, so a text the pipe holds is then not what is printed
     taken = [] if printed is not None and step.infile is None \
@@ -397,7 +397,7 @@ def _fed(stdin: str | None | bool, piped: list[str] | None) -> list[str] | None:
     return piped if stdin is False and piped is not None else None
 
 
-def _printed(program: str, args: list[Word], fed: list[str] | None, values: dict[str, str]) -> list[str] | None:
+def printed_by(program: str, args: list[Word], fed: list[str] | None, values: dict[str, str]) -> list[str] | None:
     """The texts a command prints on its standard output when the line holds them, else None."""
     words = [_filled(word, values) for word in args]
     if program == "echo":

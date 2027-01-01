@@ -68,7 +68,7 @@ TICKET_CODE="from pathlib import Path
 (Path.home() / 'platform/state/claude-pwa-client/tickets' / 't-1.jsonl').unlink()"
 ONE_LINE="${TICKET_CODE//$'\n'/;}"
 HARMLESS_CODE="print('harmless')"
-TICKET_REASON='a ticket is written with `tabs ticket`'
+TICKET_REASON='the client alone writes a ticket'
 
 # --- a file written and run in one command ------------------------------------------------------
 

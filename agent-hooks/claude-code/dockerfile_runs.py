@@ -2,12 +2,13 @@
 them to what leaves the image being built (leaves_the_image).
 
 The Dockerfile of a `docker build` (buildx's and podman's too) is the one `-f` names, else Dockerfile or Containerfile of
-the context folder; where the call reads standard input, it is what the line feeds it (a heredoc, a here-string, `<`).
+the context folder; where the call reads standard input, it is what the line feeds it (a heredoc, a here-string, `<`,
+a `cat`, `echo` or `printf` piped into it).
 Only the stages the build makes are read: the last, or the one `--target` names, and those it is made from.
 
 A file that is not there or is larger than LARGEST_BYTES, a context that is an address, and a Dockerfile with an
-`escape` directive give no line. Not read: the values of `ENV` and `ARG`, `ONBUILD`, what a pipe feeds the call, what
-`docker compose build` builds, and a script of the context a RUN line runs.
+`escape` directive give no line. Not read: the values of `ENV` and `ARG`, `ONBUILD`, what any other program piped into
+the call writes, and a script of the context a RUN line runs.
 """
 
 from __future__ import annotations
@@ -49,15 +50,31 @@ def command_lines(words: Sequence[str], here: str, texts: Sequence[str], files: 
         return []
     if call.dockerfile == "-" or (not call.dockerfile and call.context == "-"):
         sources = [*texts, *(_read(Path(here, name).expanduser()) for name in files)]
-    elif "://" in call.context or call.context.startswith("git@"):
+    elif is_address(call.context):
         sources = []
     elif call.dockerfile:
         sources = [_read(Path(here, call.dockerfile).expanduser())]
     else:
-        folder = Path(here, call.context).expanduser()
-        found = (_read(folder / name) for name in DEFAULT_NAMES)
-        sources = [next((text for text in found if text is not None), None)]
+        sources = [_of_folder(Path(here, call.context).expanduser())]
     return [line for text in sources if text for line in _run_lines(text, call.target)]
+
+
+def lines_of(folder: Path, dockerfile: str, target: str, inline: str = "") -> list[str]:
+    """The shell lines a build of the context `folder` runs, by the Dockerfile `dockerfile` names in it (the default
+    one when "") or the text `inline`."""
+    text = inline or (_read(folder / dockerfile) if dockerfile else _of_folder(folder))
+    return _run_lines(text, target) if text else []
+
+
+def is_address(context: str) -> bool:
+    """Whether a build's context is an address, whose files are not here to read."""
+    return "://" in context or context.startswith("git@")
+
+
+def _of_folder(folder: Path) -> str | None:
+    """The Dockerfile a build finds in its context folder when none is named."""
+    found = (_read(folder / name) for name in DEFAULT_NAMES)
+    return next((text for text in found if text is not None), None)
 
 
 def _read(path: Path) -> str | None:
