@@ -96,7 +96,7 @@ def _after_options(kind: str, args: list[str]) -> tuple[str, str, list[str]] | N
             return kind, STDIN, args[at + 1:]
         if word == "--" or (kind == "php" and word == "-f"):
             return (kind, args[at + 1] if at + 1 < len(args) else STDIN, args[at + 2:])
-        if word == STDIN:
+        if word in (STDIN, "/dev/stdin", "/dev/fd/0"):
             return kind, STDIN, args[at + 1:]
         option = word.split("=", 1)[0]
         if word in given or option in given:
