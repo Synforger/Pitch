@@ -112,6 +112,25 @@ python3 .tooling/x.py"; refused
     bash_in "python3 ${PLATFORM}/agents/bare/.tooling/x.py"; refused
 }
 
+@test "agent tooling: the template's tools count as an agent's, in its clone and in a worktree of it, as committed" {
+    local clone="${PLATFORM}/tools/agent-template" tree="${PLATFORM}/tools/agent-template.worktrees/fix" at
+    for at in "${clone}" "${tree}" "${PLATFORM}/tools/another"; do
+        mkdir -p "${at}/src/.tooling"
+        printf '%s\n' "${WALK}" > "${at}/src/.tooling/x.py"
+        printf '%s\n' "${WALK}" > "${at}/x.py"
+        git init -q "${at}"
+        (cd "${at}" && git -c core.hooksPath=/dev/null add . && git -c core.hooksPath=/dev/null \
+            -c user.email="${ALLOWED_EMAIL}" -c user.name=Fixture -c commit.gpgsign=false commit -qm tools)
+    done
+    for at in "${clone}" "${tree}"; do
+        bash_in "python3 ${at}/src/.tooling/x.py"; passed || { echo "counted: ${at}"; return 1; }
+        bash_in "python3 ${at}/x.py"; refused       # beside the tools it hands out
+    done
+    bash_in "python3 ${PLATFORM}/tools/another/src/.tooling/x.py"; refused
+    printf 'print("more")\n' >> "${tree}/src/.tooling/x.py"
+    bash_in "python3 ${tree}/src/.tooling/x.py"; refused
+}
+
 @test "agent tooling: a committed script is held to a folder it is handed" {
     printf 'import os, sys\nlist(os.walk(sys.argv[1]))\n' > "${AGENT}/.tooling/z.py"
     commit_tools "${AGENT}"
