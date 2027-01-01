@@ -213,6 +213,7 @@ mode_words = true                                       # its first operand is t
 folder_operand_ends = ["/"]                             # a last operand that ends so is the folder opened into (`unrar x a.rar out/`; [""]: any)
 copy_modes = ["rw", "--pass-through"]                   # tar's kind of letters: with all of these it copies a tree into its last operand
 listing_modes = ["t", "--list"]                         # and with these it only lists, whatever other letter stands (`cpio -it`)
+dashed_modes = true                                     # its mode letters always follow a dash (tar, jar and ar take a first word without)
 absolute_options = ["-P"]                               # members are opened where they name themselves, so where is not told
 absolute_names = ["gcpio"]                              # names of the row that do so with no option
 puts_read_names = true                                  # what it opens or copies from is written by its last name alone, as `cp`'s sources are

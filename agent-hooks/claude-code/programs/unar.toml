@@ -4,6 +4,7 @@ names = ["unar"]
 [[archive]]
 puts_read_names = true
 default_mode = "unpack"
+read_options = ["-h", "-help", "-v", "-version"]
 whole_words = true
 folder_options = ["-o", "-output-directory"]
 options_with_value = ["-o", "-output-directory", "-e", "-encoding", "-p", "-password"]

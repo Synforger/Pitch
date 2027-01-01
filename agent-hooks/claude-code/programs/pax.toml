@@ -12,6 +12,7 @@ reads_piped_names = true     # `find dir | pax -w`
 
 # `-w` writes the archive `-f` names (`pax -w -f a.pax dir`); with `-r` as well (`-rw`) it copies a tree and names none.
 [[archive]]
+dashed_modes = true                        # its mode letters always follow a dash
 puts_read_names = true
 write_modes = ["w"]
 unpack_modes = ["r"]                       # `-r` alone opens one into the folder it stands in

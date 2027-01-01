@@ -3230,6 +3230,8 @@ def archive_use(tool: str, args: list[str]) -> ArchiveUse:
         return ArchiveUse(mode, archive, _opened_into(tool, mode, words, folder), opened if mode == "unpack" else ())
     file_options = listed("file_options")
     mode = archive = folder = None
+    if tool in registry.names_with("archive", dashed_modes=True):
+        args = ["", *args]      # an empty word stands first, so that the one after it is no bundle of mode letters
     words = archive_words(args, file_options | folder_options | listed("valued_options"))
     given: set[str] = set()
     operands: list[str] = []

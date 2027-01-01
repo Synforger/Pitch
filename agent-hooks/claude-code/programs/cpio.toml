@@ -7,6 +7,7 @@ follow_options = ["L", "--dereference"]
 keeps_links = true
 
 [[archive]]
+dashed_modes = true                        # its mode letters always follow a dash
 puts_read_names = true
 write_modes = ["o", "--create"]
 unpack_modes = ["i", "--extract"]

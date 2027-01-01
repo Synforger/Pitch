@@ -2,6 +2,7 @@
 names = ["xar"]
 
 [[archive]]
+dashed_modes = true                        # its mode letters always follow a dash
 puts_read_names = true
 write_modes = ["c", "--create"]
 unpack_modes = ["x", "--extract"]

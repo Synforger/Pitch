@@ -91,6 +91,12 @@ judged() {
         "zstd -d ${other}/f.zst -o f" "zstd -dc ${other}/f.zst" "gunzip f.gz" "gzip -S .z f"
 }
 
+@test "unpack places: a program only looked up, or asked for its version, writes nothing" {
+    local other="${PERSONAL}"
+    judged passed "cd ${other} && command -v cpio pax 7z ar jar" "cd ${other} && command -v pax wxyz" \
+        "cd ${other} && command -v xar cat" "cd ${other} && unar -v" "cd ${other} && unar -help"
+}
+
 @test "unpack places: members opened to the places they name themselves are not held to the folder of the call" {
     judged denied "7z x -spf t.7z" "7zz x -y -spf2 t.7z" "tar -xPf t.tar" "tar -x --absolute-names -f t.tar" \
         "tar xPf t.tar" "cpio -i --insecure < t.cpio" "gcpio -iu < t.cpio" "bash -c '7z x -spf t.7z'"
