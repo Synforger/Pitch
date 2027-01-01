@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import ast
 import builtins
+import functools
 from collections.abc import Callable
 
 #: The methods that answer with what a file or a stream holds.
@@ -98,9 +99,23 @@ class FileText:
 
     def _puts_attribute(self, attribute: str) -> bool:
         """Whether the code may give a value an `attribute` of its own: it stores one of that name, or calls `setattr`."""
-        return any(isinstance(node, ast.Attribute) and node.attr == attribute and isinstance(node.ctx, ast.Store)
-                   for node in self._nodes) \
-            or any(isinstance(node, ast.Call) and self._dotted(node.func) == "setattr" for node in self._nodes)
+        return attribute in self._stored_attributes or "setattr" in self._called
+
+    @functools.cached_property
+    def _stored_attributes(self) -> frozenset[str]:
+        return frozenset(node.attr for node in self._nodes
+                         if isinstance(node, ast.Attribute) and isinstance(node.ctx, ast.Store))
+
+    @functools.cached_property
+    def _called(self) -> frozenset[str | None]:
+        """The dotted names of what the code calls."""
+        return frozenset(self._dotted(node.func) for node in self._nodes if isinstance(node, ast.Call))
+
+    @functools.cached_property
+    def _reaches_by_spelling(self) -> bool:
+        """Whether a call of the code may reach a value by the spelling of its name (_BY_SPELLING, `vars()`)."""
+        return bool(self._called & _BY_SPELLING) or any(
+            isinstance(node, ast.Call) and not node.args and self._dotted(node.func) == "vars" for node in self._nodes)
 
     def _is_fixed(self, node: ast.AST) -> bool:
         """Whether the value of `node` is a text or bytes, which nothing can be put into."""
@@ -128,9 +143,7 @@ class FileText:
     def _takes_no_path(self, names: set[str]) -> bool:
         """Whether nothing can put a path into what `names` hold: each is given only values that bring none, and read
         only where what it holds goes nowhere or goes on to a name that is held to the same."""
-        if any(isinstance(node, ast.Call) and (self._dotted(node.func) in _BY_SPELLING
-                                               or self._dotted(node.func) == "vars" and not node.args)
-               for node in self._nodes):
+        if self._reaches_by_spelling:
             return False
         pending = list(names)
         met: set[str] = set()
