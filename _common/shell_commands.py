@@ -219,6 +219,12 @@ RUNTIME = re.compile(r"[`$]")
 VARIABLE = re.compile(r"\$\{([A-Za-z_][A-Za-z0-9_]*)\}|\$([A-Za-z_][A-Za-z0-9_]*)")
 # A variable as zsh alone reads it, with what it does to the value ahead of its name (`$=T`, `$~T`, `$^T`, `$+T`).
 FLAGGED_BY_ZSH = re.compile(r"\$[=~^+]+(?:[A-Za-z_][A-Za-z0-9_]*|[0-9]+)")
+# A variable zsh alone spells otherwise than `$T` and fills with the same text, or with that text settled as an absolute
+# path: a flag ahead of the name (`$=T`, `${~T}`, `${(e)T}`) or `:a`, `:A`, `:P` behind it. `$+T` is none: it is 0 or 1.
+_NAME = r"[A-Za-z_][A-Za-z0-9_]*"
+# What stands behind the `$` of such a variable.
+ZSH_RESPELLED = (rf"(?:\{{(?:\(e\))?[=~^]*(?P<braced>{_NAME})(?::[aAP])*\}}"
+                 rf"|[=~^]+(?P<flagged>{_NAME})(?::[aAP])*|(?P<modified>{_NAME})(?::[aAP])+)")
 # A pattern the shell expands into file names, in a word's unquoted characters (a quoted or
 # filled-in character is a NUL there); the same, for a word whose quoting is not known.
 GLOB = re.compile(r"[*?]|\[[^\]\0]+\]|\{[^{}\0]*(?:,|\.\.)[^{}\0]*\}")
@@ -734,6 +740,21 @@ def _double(line: str, at: int, inner: list[str], spots: list[tuple[int, int]] |
             text.append(run.group())
             at = run.end()
     raise ValueError("No closing quotation")
+
+
+def for_shell(program: str, code: str, dollar: str = "$") -> str:
+    """`code` as the readers take it when `program` runs it: where zsh does, each variable it alone spells otherwise
+    (ZSH_RESPELLED) is written `$T`, by which its value is followed. Code another shell runs stays as it is. `dollar`
+    is what stands for the `$` in `code`, where a reader has marked it, and is kept."""
+    if os.path.basename(program) != "zsh" or dollar not in code:
+        return code
+
+    def plain(found: re.Match[str]) -> str:
+        name = found["braced"] or found["flagged"] or found["modified"]
+        follows = code[found.end():found.end() + 1]
+        return f"{dollar}{{{name}}}" if follows.isalnum() or follows == "_" else f"{dollar}{name}"
+
+    return re.sub(rf"(?<!\$){re.escape(dollar)}{ZSH_RESPELLED}", plain, code)
 
 
 def _dollar(line: str, at: int, inner: list[str], quoted: bool) -> tuple[str, bool, int]:

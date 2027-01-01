@@ -206,7 +206,7 @@ import syntax_checks  # noqa: E402
 import text_reads  # noqa: E402
 import ticket_places  # noqa: E402
 import work_reads  # noqa: E402
-from shell_commands import _tokens as shell_tokens, begins_word, env_split, find_runs, option_runs, program_of, runner_option, with_inner_first, xargs_replace, WRITES as SHELL_WRITES  # noqa: E402
+from shell_commands import _tokens as shell_tokens, begins_word, env_split, find_runs, for_shell, option_runs, program_of, runner_option, with_inner_first, xargs_replace, WRITES as SHELL_WRITES  # noqa: E402
 import shell_lines  # noqa: E402
 from shell_lines import CONTINUES, with_line_breaks  # noqa: E402
 from substitution_words import cuts_a_string, substituted_commands, with_read_files_held, with_substitutions_held  # noqa: E402
@@ -533,9 +533,21 @@ def handed_on(name: str, line: str) -> bool:
         rf"|(?<![\w.-])(?:export|(?:declare|typeset)[ \t]+-[A-Za-z]*x[A-Za-z]*)(?![\w-]){named}", line))
 
 
-def for_a_shell(word: str, line: str) -> str:
-    """`word` (as letters_marked leaves it) as a shell the line starts reads it: a `$` kept as a letter stays one,
-    unless the line hands its name on (handed_on)."""
+# A word that starts a zsh of its own, which reads what stands in the word.
+NAMES_ZSH = re.compile(r"(?<![\w.-])zsh(?![\w.-])")
+
+
+def for_zsh_within(word: str, shell: str = "") -> str:
+    """`word` with the spellings of zsh's own written `$T` (shell_commands.for_shell), where `shell`, which is handed
+    the word, is a zsh, or the word itself starts one."""
+    reader = "zsh" if NAMES_ZSH.search(word) else shell
+    return for_shell(reader, for_shell(reader, word), LETTER_DOLLAR)
+
+
+def for_a_shell(word: str, line: str, shell: str) -> str:
+    """`word` (as letters_marked leaves it) as `shell`, which the line starts, reads it: a `$` kept as a letter stays
+    one, unless the line hands its name on (handed_on)."""
+    word = for_zsh_within(word, shell)
     return LETTER_NAME.sub(lambda m: "$" if handed_on(m.group(1), line) else m.group(0), word)
 
 
@@ -1926,7 +1938,7 @@ def split_heredocs(text: str) -> tuple[str, list[tuple[str, str]]]:
     line, fed, run, pos = [], [], [], 0
     for found in read_heredocs(text):
         line.append(text[pos:found.line_end + 1])
-        fed.append((os.path.basename(found.program), body_of(text, found)))
+        fed.append((os.path.basename(found.program), for_shell(found.program, body_of(text, found))))
         if found.runs_as:
             run.append(("sh", run_code(text, found)))
         pos = found.body_end
@@ -4100,7 +4112,7 @@ def _names_read(command: str, cwd: str, depth: int, *, deployed_code: bool, dist
         if piped and any(os.path.basename(word) == "xargs" for word in ahead):
             words = [*words, *piped]        # xargs adds the words it reads to the command
         if words[:1] == ["eval"]:       # `eval "$S"` runs what the line set S to
-            lines = list(dict.fromkeys([*lines, " ".join(map(filled, words[1:]))]))
+            lines = list(dict.fromkeys([*lines, " ".join(filled(for_zsh_within(word)) for word in words[1:])]))
         for code in lines:
             handed_code("bash", code, standing.here)
         for inner in nested:
@@ -4204,15 +4216,17 @@ def _names_read(command: str, cwd: str, depth: int, *, deployed_code: bool, dist
                 for text in in_environment(tool, handed_text.text, ahead):
                     handed_code(tool, text, here)
             # A shell reads what stands in single quotes with its own variables: its code is read so as well.
-            if SHELL_CODE.fullmatch(tool) and any(word in with_letters for word in words[1:]):
+            # So is the code of a zsh that holds a spelling of its own, which the values are to fill as `$T`.
+            if SHELL_CODE.fullmatch(tool) and any(word in with_letters or for_zsh_within(word, tool) != word
+                                                  for word in words[1:]):
                 kept = registry.long_forms(tool, "writes", [
-                    unmarked(filled(for_a_shell(with_letters.get(word, word), written_line))) for word in words[1:]])
+                    unmarked(filled(for_a_shell(with_letters.get(word, word), written_line, tool))) for word in words[1:]])
                 for handed_text in code_options.code_words(tool, kept):
                     handed_code(tool, handed_text.text, here)
             for command_line in commands_run:
                 handed_code("sh", command_line, here)
             if stdin is not None:
-                for text in in_environment(tool, stdin, ahead):
+                for text in in_environment(tool, for_shell(tool, stdin), ahead):
                     handed_code(tool, text, here)
             if depth < NESTED:
                 made = matched_calls([filled(words[0]), *args], words, [here])
@@ -7672,7 +7686,8 @@ def send_places(command: str, cwd: str, depth: int = 0, given: tuple[tuple[str, 
             return
         if not letters_kept and starts_shell_with_letters(argv):
             run(argv, letters_kept=True)
-        argv = [unmarked(filled(for_a_shell(w, command))) if letters_kept else filled(unmarked(w)) for w in argv]
+        shell = os.path.basename(unmarked(argv[0])) if argv else ""
+        argv = [unmarked(filled(for_a_shell(w, command, shell))) if letters_kept else filled(unmarked(w)) for w in argv]
         whole = argv
         if argv and (argv[0] in DECLARES or all(ASSIGNMENT.fullmatch(w) for w in argv)):
             exports = argv[0] == "export" or argv[0] in DECLARES \
@@ -9553,9 +9568,9 @@ def unanswered_programs(command: str, cwd: str, depth: int = 0) -> tuple[str, ..
             language = calls.language_of(os.path.basename(name))
             sources = calls.read(Call(tuple(rest), here)).sources
             if language == "shell" and "-c" in rest[1:-1]:
-                lines.append((rest[rest.index("-c") + 1], here))
+                lines.append((for_shell(name, rest[rest.index("-c") + 1]), here))
             elif language == "shell" and here_string is not None:
-                lines.append((here_string, here))
+                lines.append((for_shell(name, here_string), here))
             elif not (name == "git" or name in HARMLESS_PROGRAMS
                       or sources and all(calls.language_of(each.program) in ("shell", "python") for each in sources)
                       or language == "python" and ("-c" in rest[1:] or python_fed or here_string is not None)
