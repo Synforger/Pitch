@@ -256,8 +256,7 @@ ref_checks() {
     fi
 
     if [ "${corpus_only}" != "1" ]; then
-        GUARD_DEST_KNOWN="${dest_env}" GUARD_DEST_KIN="${kin_env}" \
-            bash "${scanner}" --range "${revspec}" --dest "${push_url}" > "${lanes}/deep" 2>&1 &
+        GUARD_DEST_KNOWN="${dest_env}" GUARD_DEST_KIN="${kin_env}" bash "${scanner}" --range "${revspec}" --dest "${push_url}" > "${lanes}/deep" 2>&1 &
         deep=$!
     fi
 
