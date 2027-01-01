@@ -828,7 +828,7 @@ handed_setup() {
     mkdir -p "${H}/tool"
     printf 'open("%s/a.txt", "w").write("x")\n' "${G}" > "${H}/tool/src.py"
     printf 'x = 1\n' > "${H}/tool/note.py"
-    local name; for name in loader execer runpy1 sub argv0 spec copied; do : > "${H}/tool/${name}.py"; done
+    local name; for name in loader execer runpy1 sub argv0 spec copied moved cut; do : > "${H}/tool/${name}.py"; done
     printf '%s\n' 'import sys' 'from importlib.machinery import SourceFileLoader' \
         'exec(SourceFileLoader("__main__", sys.argv[1]).get_code("__main__"))' > "${H}/tool/loader.py"
     printf '%s\n' 'import sys' 'exec(open(sys.argv[1]).read())' > "${H}/tool/execer.py"
@@ -838,6 +838,10 @@ handed_setup() {
         > "${H}/tool/argv0.py"
     printf '%s\n' 'import sys, importlib.util as u' 's = u.spec_from_file_location("m", sys.argv[1])' \
         'm = u.module_from_spec(s); s.loader.exec_module(m)' > "${H}/tool/spec.py"
+    printf '%s\n' 'import sys, runpy' 'sys.argv = sys.argv[1:]' 'runpy.run_path(sys.argv[0], run_name="__main__")' \
+        > "${H}/tool/moved.py"
+    printf '%s\n' 'import sys, runpy' 'del sys.argv[:1]' 'runpy.run_path(sys.argv[0], run_name="__main__")' \
+        > "${H}/tool/cut.py"
     # a starter that hands the file on through a function, as a guard's own starter does, put outside the guard
     cat > "${H}/tool/copied.py" <<'PY'
 import os
@@ -881,6 +885,7 @@ HANDED_CODE="'import sys; exec(open(sys.argv[1]).read())'"
     local line
     for line in "python3 src.py" "python3 loader.py src.py" "python3 execer.py src.py" "python3 runpy1.py src.py" \
                 "python3 sub.py src.py" "python3 argv0.py src.py" "python3 spec.py src.py" "python3 copied.py src.py" \
+                "python3 moved.py src.py" "python3 cut.py src.py" \
                 "python3 -c ${HANDED_CODE} src.py" "python3 - src.py <<'PY'
 import sys
 exec(open(sys.argv[1]).read())
@@ -895,6 +900,7 @@ PY"; do
     local line
     for line in "python3 loader.py note.py" "python3 execer.py note.py" "python3 runpy1.py note.py" \
                 "python3 sub.py note.py" "python3 argv0.py note.py" "python3 copied.py note.py" \
+                "python3 moved.py note.py" "python3 cut.py note.py" \
                 "python3 -c ${HANDED_CODE} note.py" "python3 execer.py \"\$unset\""; do
         bash_in "${H}/tool" "${line}"
         passed || { echo "refused: ${line}: ${output}"; return 1; }

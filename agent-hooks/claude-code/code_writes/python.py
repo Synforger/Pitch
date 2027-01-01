@@ -325,7 +325,7 @@ _SAME_FILE_CALLS = PATH_MAKERS | _SPELLING_CALLS | {"posixpath.abspath", "posixp
 #: A word the shell fills in, which names no file as it stands.
 _FILLED_IN = re.compile(r"[$`*?\[]")
 #: Code that drops the script's own name from its words, so that each word moves one place down.
-_DROPS_A_WORD = re.compile(r"\bdel\s+(?:sys\.)?argv\[0\]|\bargv\.pop\(0\)")
+_DROPS_A_WORD = re.compile(r"\bdel\s+(?:sys\.)?argv\[(?:0|:1)\]|\bargv\.pop\(0\)|\bargv(?:\[:\])?\s*=\s*(?:sys\.)?argv\[1:\]")
 
 
 def handed_runs(code: str, words: list[str]) -> list[str]:
