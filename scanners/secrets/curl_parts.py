@@ -3,7 +3,8 @@
 - A header or a cookie read from a file (`-H @file`, `-b file`) keeps a token off the command line; it is
   how the sender signs in, not what is sent. Only credential headers are taken out of a header file: any
   other line of it is looked through as the body is. The same header written in the command
-  (`-H "Authorization: ..."`) is in no payload to begin with.
+  (`-H "Authorization: ..."`) is in no payload to begin with. Those lines are left out only of what that
+  option reads: the same file sent as a body, by this call or another of the command, is looked through.
 - A call through a unix socket (`--unix-socket`) stays on this machine, whatever host its address names.
 """
 from __future__ import annotations
@@ -28,7 +29,7 @@ ADDRESS = re.compile(r"(?i)^(?:https?://)?[A-Za-z0-9._-]+(?::\d+)?(?:/.*)?$")
 
 
 class Curls(NamedTuple):
-    signing_in: set[str]       # lines of files sent only to sign the sender in
+    signing_in: set[str]       # lines of files read to sign the sender in
     socket_hosts: set[str]     # hosts every curl of the command reaches through a unix socket
 
 
