@@ -81,6 +81,7 @@ option = ["-e"]                   # options that hand it its code (`python -c`),
                                   # A short one may stand in a bundle (`-Ec`, `-pe`) or joined to its code (`-c'...'`): code_options.py reads it so
 interpreter = true                # the program is the interpreter of a language, and `option` hands it code
 subcommand = ["eval"]             # with `interpreter`, beside or instead of `option`: the subcommand whose first operand is the code (`deno eval`)
+line_options = ["-n", "-p"]       # switches that run that code over each line of its files, then its input (`perl -pe`)
 reads_shell_calls = true          # what `shell_calls` finds is also read for what it reads, as a command line (area-guard.py)
 shell_option = ["-c"]             # a shell and the option that hands it a command line
 operand = "rest"                  # the words after its options are the code, joined (`watch`, `parallel`)
@@ -139,6 +140,7 @@ operand = "last"                  # which operands are written: "all", or "last"
 remote = true                     # the last operand may be `host:path`
 when_option_prefix = ["-i"]       # it writes only with such an option (`sed -i`)
 when_option_letters = "wdc"       # it writes only with one of these short option letters, alone or in a bundle (`xattr -w`, `-rw`)
+unless_options = ["c", "--test"]  # (`operand = "all"`) with one of these, a short letter or a long option, it writes none of them (`gzip -c`)
 copies_content = true             # a file put under another name keeps the source's content
 options_with_value = ["-m"]       # its options that take the next word (not a file)
 long_options = ["--mode", "--force"]   # all its long options: registry.long_forms writes out one given as the start of one that no other shares (GNU `ln --sy`)
@@ -150,7 +152,7 @@ relative_long = ["--relative"]    # the long options of that kind
 makes_links = true                # it makes links whatever its options (`ln`)
 link_letters = "ls"               # short option letters with which it makes links instead of copies (`cp -s`, `cp -l`)
 link_long = ["--link"]            # the long options of that kind
-output_options = ["-o"]           # options that name a file it writes its output to
+output_options = ["-o"]           # options that name a file it writes its output to (with `subcommand`, of its calls alone: `git archive -o`)
 fetch = true                      # it writes a file whose text the command line does not hold
 fetch_options = ["-o"]            # the options of that kind that name where it goes
 changes_mode = true               # it changes the mode or owner of the files it is handed
@@ -208,6 +210,15 @@ also_written = ["-lf"]                                  # options whose value su
 command_options = ["-TT"]                               # options whose value is a command line it runs (`zip -TT cmd`)
 attached_value_options = ["-d"]                         # such a program's options whose value may follow in the same word (`unzip -dout`)
 options_with_value = ["-b"]                             # such a program's options that take the next word
+whole_words = true                                      # its options are whole words, none run together (`7z -spf`)
+mode_words = true                                       # its first operand is the word that names the mode (`7z x`)
+folder_operand_ends = ["/"]                             # a last operand that ends so is the folder opened into (`unrar x a.rar out/`; [""]: any)
+copy_modes = ["rw", "--pass-through"]                   # tar's kind of letters: with all of these it copies a tree into its last operand
+listing_modes = ["t", "--list"]                         # and with these it only lists, whatever other letter stands (`cpio -it`)
+dashed_modes = true                                     # its mode letters always follow a dash (tar, jar and ar take a first word without)
+absolute_options = ["-P"]                               # members are opened where they name themselves, so where is not told
+absolute_names = ["gcpio"]                              # names of the row that do so with no option
+puts_read_names = true                                  # what it opens or copies from is written by its last name alone, as `cp`'s sources are
 
 # --- Reading and walking ----------------------------------------------------------------------------
 
@@ -227,6 +238,7 @@ subcommand = "open"
 reads_file = true                 # (a call of a language) it reads what a file holds
 writes_with = ["mmap_mode"]       # (a call of a language, with `only`) the arguments with which it may do more than read (write,
 writes_at = [1]                   # run code): handed one, by these keywords or at these places, it is not only reading
+address = true                    # (a call of a language) its first argument, where it is a socket's address, is not written
 prefix = true                     # (a call of a language) every call whose name begins with it
 option = ["-C"]                   # options that name a place it works in (`git -C DIR`), `position = "global"` before the subcommand
 file_options = ["-f"]              # options that name the file it reads its rules from (`make -f`: makefile_recipes.py)
@@ -302,3 +314,31 @@ subcommands = ["commit", "tag"]   # absent: whatever the program is given carrie
 options_before = ["--no-pager"]   # options of the program before its subcommand that take no value and leave its words as they were
 options_with_value = ["-C"]       # those that take the next word (an option of the program not named here, `git -c`, leaves the call out)
 except_words = ["--"]             # a word that, anywhere in the call, leaves the call out (`gh ... -- <words handed to git>`)
+
+# `runs_lines`: the program stays itself and hands words of its own to a shell (`git rebase -x <line>`,
+# `git -c core.editor=<line>`). shell_commands.py reads each as a command line of the call. An entry with no
+# `subcommands` is what the program takes whatever it does; one with them is read under those subcommands.
+[[runs_lines]]
+options_with_value = ["-C", "-c"]     # options before the subcommand that take the next word
+folder_options = ["-C"]               # those that move where the lines run
+setting_option = "-c"                 # the option that gives a setting `key=value` for the call
+setting = "core\\.editor"              # keys (a pattern, no case) whose value is a line
+bang_setting = "alias\\..+"            # keys whose value is a line after a leading `!`
+alias_setting = "alias."              # the prefix of a key whose plain value is a subcommand line of the program
+helper_setting = "credential\\.helper"    # keys whose value is a line when it starts with `!` or `/`
+helper_word = "get"                   # the word the program adds after such a line
+idle_helper = "gh auth git-credential"  # a pattern: such a value that is left unread
+variables = ["GIT_EDITOR"]            # variables in front of the command whose value is a line
+idle = ["cat", "true"]                # values that run nothing worth reading
+[[runs_lines]]
+subcommands = ["rebase"]
+options = ["-x", "--exec"]            # options whose value is a line, glued or as the next word; a long one may be cut short
+valued_letters = "CSXs"               # letters that take the rest of a bundle as their value
+[[runs_lines]]
+subcommands = ["grep"]
+options = ["-O"]
+glued_only = true                     # the value is taken only where it is joined to the option (`-O<line>`)
+[[runs_lines]]
+subcommands = ["submodule"]
+verb = "foreach"                      # the words after this verb (and its options) are the command
+words = "text"                        # several are joined by blanks for the shell; "argv" keeps each one a word

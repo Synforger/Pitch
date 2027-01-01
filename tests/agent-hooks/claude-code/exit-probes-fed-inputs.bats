@@ -144,14 +144,19 @@ runs() {
         "ssh HOST uptime <&-"
 }
 
-@test "exit: a function or a handed line that is fed nothing, or the sender's own words, goes" {
+@test "exit: a function or a handed line that is fed nothing" {
     files "${COPY}"
     mkdir -p "${REPO}/sub"
     runs "f() { ssh HOST uptime; }; f" \
         "bash -c \"ssh HOST uptime\" < /dev/null" \
         "{ cd sub && ssh HOST 'cat > n'; } < a.cpp" \
-        "while read h <&3; do ssh -n \$h uptime; done 3< list.txt" \
-        "f() { ssh HOST 'cat > n'; }; f < a.cpp" \
+        "while read h <&3; do ssh -n \$h uptime; done 3< list.txt"
+}
+
+@test "exit: ... and so does one fed a file that it does not send" {
+    files "${COPY}"
+    mkdir -p "${REPO}/sub"
+    runs "f() { ssh HOST 'cat > n'; }; f < a.cpp" \
         "f() { ssh -n HOST uptime; }; f < body.txt" \
         "bash -c \"ssh -n HOST uptime\" < body.txt" \
         "bash y.sh"

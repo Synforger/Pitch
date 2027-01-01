@@ -76,6 +76,13 @@ def only_reads(name: str, call: ast.Call) -> bool:
                for entry in registry.entries(name, "reads", language=PYTHON))
 
 
+def address_of(name: str, call: ast.Call) -> ast.expr | None:
+    """The argument of a call of `name` the table says is a socket's address (`[[reads]] address`), else None."""
+    if not any(entry.get("address") for entry in registry.entries(name, "reads", language=PYTHON)):
+        return None
+    return argument(call, 0, "address")
+
+
 def unpacked_into(name: str, call: ast.Call, spelled: Callable[[ast.expr], str | None]) -> list[ast.AST]:
     """The folder a call that opens an archive puts it into, besides what it is handed: the one it is handed, as far
     as the code spells it (`spelled`), else the current folder (`default`), also when it is handed none. Empty for any

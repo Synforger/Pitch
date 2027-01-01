@@ -24,7 +24,7 @@ import posixpath
 import re
 import shlex
 import tempfile
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from typing import NamedTuple
 
 import code_writes
@@ -312,6 +312,18 @@ def _added(left, right):
     return left + right
 
 
+def _summed(values: list):
+    """`values` added one after the other as _added adds two: strings to a string, and from the first list on to a
+    list of words, each string there (and all those ahead of it) one word not told."""
+    first = next((at for at, value in enumerate(values) if isinstance(value, tuple)), None)
+    if first is None:
+        return "".join(values)
+    words = [UNTOLD] if first else []
+    for value in values[first:]:
+        words += value if isinstance(value, tuple) else (UNTOLD,)
+    return tuple(words)
+
+
 def _parent(path, times: int = 1):
     if not isinstance(path, str) or path == UNTOLD:
         return UNTOLD
@@ -359,10 +371,8 @@ class _Python:
                 for item in node.body:
                     if isinstance(item, (ast.FunctionDef, ast.AsyncFunctionDef)):
                         self._methods[item.name] = item
-                    elif isinstance(item, ast.Assign):
-                        for target in item.targets:
-                            if isinstance(target, ast.Name):
-                                self._attributes.setdefault(target.id, []).append(item.value)
+                for name, value in run_values.class_gives(node):
+                    self._attributes.setdefault(name, []).append(value)
             elif isinstance(node, ast.Assign):
                 for target in node.targets:
                     self._give(target, "is", node.value)
@@ -441,8 +451,7 @@ class _Python:
         if isinstance(node, ast.Starred):
             return self._values(node.value, env, deeper)
         if isinstance(node, ast.JoinedStr):
-            return _some("".join(parts) for parts in self._product(
-                [self._texts(part, env, deeper) for part in node.values]))
+            return self._combined("".join, [self._texts(part, env, deeper) for part in node.values])
         if isinstance(node, ast.FormattedValue):
             return self._texts(node.value, env, deeper)
         if isinstance(node, ast.IfExp):
@@ -455,18 +464,18 @@ class _Python:
             return [word]
         if isinstance(node, ast.Attribute) and node.attr == "parent":
             return _some(_parent(value) for value in self._values(node.value, env, deeper))
-        if isinstance(node, ast.Attribute) and isinstance(node.value, ast.Name) and node.value.id == "self" \
-                and node.attr in self._attributes:
-            return self._held_by_self(node.attr, env, deeper)
+        if isinstance(node, ast.Attribute) and node.attr in self._attributes and not self._of_a_module(node):
+            return self._held_by_class(node.attr, env, deeper)
         if isinstance(node, ast.Subscript):
             return self._subscript(node, env, deeper)
         if isinstance(node, ast.Call):
             return self._call(node, env, deeper)
         return [UNTOLD]
 
-    def _held_by_self(self, attribute: str, env: dict[str, list], depth: int) -> list:
-        """What `self.<attribute>` may be: one value not told, since an object may be given more than its own class
-        writes, and each value the code puts there. The one not told is first: a reader of one value takes it."""
+    def _held_by_class(self, attribute: str, env: dict[str, list], depth: int) -> list:
+        """What `<attribute>`, read off `self`, a class or one of it, may be: one value not told, since an object may
+        be given more than its own class writes, and each value the code puts there. The one not told is first: a
+        reader of one value takes it."""
         name = f"self.{attribute}"
         if name in self._resolving:
             return [UNTOLD]
@@ -478,8 +487,15 @@ class _Python:
     def _texts(self, node: ast.AST, env: dict[str, list], depth: int) -> list[str]:
         return [value if isinstance(value, str) else UNTOLD for value in self._values(node, env, depth)]
 
-    def _product(self, choices: list[list]) -> list[tuple]:
-        return list(itertools.islice(itertools.product(*choices), MAX_VALUES))
+    def _combined(self, make: Callable, choices: list[list]) -> list:
+        """What `make` gives of one value from each of `choices`, for the first MAX_VALUES of the ways to take them,
+        and one not told behind where there are more: a list of one word not told where the others are lists."""
+        ways = list(itertools.islice(itertools.product(*choices), MAX_VALUES + 1))
+        found = list(dict.fromkeys(make(way) for way in ways[:MAX_VALUES]))
+        if len(ways) <= MAX_VALUES:
+            return found
+        left_out = (UNTOLD,) if all(isinstance(value, tuple) for value in found) else UNTOLD
+        return list(dict.fromkeys([*found, left_out]))
 
     def _words(self, elements: list[ast.expr], env: dict[str, list], depth: int) -> list:
         """The values of a list of words, a `*list` put in its place."""
@@ -490,7 +506,7 @@ class _Python:
                 choices.append([value if isinstance(value, tuple) else (value,) for value in values])
             else:
                 choices.append([(value if isinstance(value, str) else UNTOLD,) for value in values])
-        return _some(tuple(itertools.chain.from_iterable(chosen)) for chosen in self._product(choices))
+        return self._combined(lambda way: tuple(itertools.chain.from_iterable(way)), choices)
 
     def _named(self, name: str, env: dict[str, list], depth: int) -> list:
         if name in env:
@@ -540,13 +556,39 @@ class _Python:
         return _some(found)
 
     def _operation(self, node: ast.BinOp, env: dict[str, list], depth: int) -> list:
-        left, right = self._values(node.left, env, depth), self._values(node.right, env, depth)
-        if isinstance(node.op, ast.Add):
-            return _some(_added(a, b) for a, b in self._product([left, right]))
-        if isinstance(node.op, ast.Div):
-            return _some(_joined([a, b]) for a, b in self._product([left, right]))
-        if isinstance(node.op, ast.Mod):
-            return _some(_filled(a, b, r"%[sdr]") for a, b in self._product([left, right]))
+        """What `node` makes, read a level for each operator down its left. A sum nests that way, one node a term, so
+        a command put together by more terms than MAX_DEPTH has its first words left untold: such a chain is read
+        once more as one level, and what that tells is added behind the first reading, which stays as it was."""
+        spine = [node]
+        while isinstance(spine[-1].left, ast.BinOp):
+            spine.append(spine[-1].left)
+        reach = MAX_DEPTH - depth + 2       # a chain this long has a term deeper than is read
+        near = spine[:reach]
+        found = self._chain(near, env, range(depth, depth + len(near)))
+        if len(spine) < reach:
+            return found
+        return list(dict.fromkeys([*found, *self._chain(spine, env, [depth] * len(spine))]))
+
+    def _chain(self, spine: list[ast.BinOp], env: dict[str, list], depths) -> list:
+        """What the operators of `spine`, outermost first, make, the operands of each read at its place in
+        `depths`."""
+        found = self._values(spine[-1].left, env, depths[-1])
+        rights = [self._values(each.right, env, at) for each, at in zip(reversed(spine), reversed(depths))]
+        # a sum of one value a term is added up in one pass: two at a time builds the words anew at every term
+        if all(isinstance(each.op, ast.Add) for each in spine) and all(len(term) == 1 for term in (found, *rights)):
+            return [_summed([term[0] for term in (found, *rights)])]
+        for each, right in zip(reversed(spine), rights):
+            found = self._applied(each.op, found, right)
+        return found
+
+    def _applied(self, operator: ast.operator, left: list, right: list) -> list:
+        """What `operator` makes of each choice of the values on its two sides."""
+        if isinstance(operator, ast.Add):
+            return self._combined(lambda way: _added(*way), [left, right])
+        if isinstance(operator, ast.Div):
+            return self._combined(_joined, [left, right])
+        if isinstance(operator, ast.Mod):
+            return self._combined(lambda way: _filled(*way, r"%[sdr]"), [left, right])
         return [UNTOLD]
 
     def _subscript(self, node: ast.Subscript, env: dict[str, list], depth: int) -> list:
@@ -569,8 +611,7 @@ class _Python:
     def _call(self, node: ast.Call, env: dict[str, list], depth: int) -> list:
         name = self._dotted(node.func)
         if name in _SAME_VALUE and node.args:
-            return _some(_joined(list(parts)) for parts in self._product(
-                [self._values(argument, env, depth) for argument in node.args]))
+            return self._combined(_joined, [self._values(argument, env, depth) for argument in node.args])
         if name == "shutil.which" and node.args:
             return self._values(node.args[0], env, depth)
         if name == "os.path.dirname" and node.args:
@@ -600,17 +641,16 @@ class _Python:
             return _some(_edited(value, method, words) for value in receiver)
         if method == "joinpath":
             choices = [receiver, *(self._values(argument, env, depth) for argument in node.args)]
-            return _some(_joined(list(parts)) for parts in self._product(choices))
+            return self._combined(_joined, choices)
         if method == "split" and not node.args:
             return _some(_split(value) for value in receiver)
         if method == "join" and len(node.args) == 1:
             listed = self._values(node.args[0], env, depth)
-            return _some(sep.join(words) if isinstance(sep, str) and isinstance(words, tuple) else UNTOLD
-                         for sep, words in self._product([receiver, listed]))
+            return self._combined(lambda way: way[0].join(way[1]) if isinstance(way[0], str)
+                                  and isinstance(way[1], tuple) else UNTOLD, [receiver, listed])
         if method == "format" and not node.keywords:
             choices = [self._texts(argument, env, depth) for argument in node.args]
-            return _some(_filled(template, values, r"\{\d*\}") for template in receiver
-                         for values in self._product(choices))
+            return self._combined(lambda way: _filled(way[0], way[1:], r"\{\d*\}"), [receiver, *choices])
         return [UNTOLD]
 
     def taken(self):
@@ -653,7 +693,7 @@ class _Python:
         for found in run_values.runs_by_value(self._tree, self._runs_by_name):
             handed = ast.Call(ast.Name(found.name, ast.Load()), found.args, found.keywords)
             # a value not told is not taken for a command: only what the code writes is judged
-            yield from (run for run in self._runs_of(found.call, found.name, handed, moves)
+            yield from (run for run in self._runs_of(found.call, found.name, handed, moves, found.bound)
                         if not run.line.startswith('"${' + _UNTOLD_NAME))
 
     def _runs_by_name(self, call: ast.Call) -> bool:
@@ -661,12 +701,15 @@ class _Python:
         name = self._dotted(call.func)
         return bool(name and (RUNS_COMMAND.fullmatch(name) or RUNS_COMMAND_TOO.fullmatch(name)))
 
-    def _runs_of(self, at: ast.Call, name: str, call: ast.Call, moves: list) -> Iterator[Run]:
-        """The commands `name` runs with the words of `call`, where the code stands at the call `at`."""
+    def _runs_of(self, at: ast.Call, name: str, call: ast.Call, moves: list, bound: tuple = ()) -> Iterator[Run]:
+        """The commands `name` runs with the words of `call`, where the code stands at the call `at`. `bound` is what
+        the parameters of the lambdas between hold (run_values.ValueRun)."""
         function = self._inside.get(id(at))
         before = [move for place, move in moves if place < (at.lineno, at.col_offset)]
         cwd = next((keyword.value for keyword in call.keywords if keyword.arg == "cwd"), None)
         for env, called in self._environments(function, 0):
+            for group in bound:
+                env = {**env, **{parameter: self._values(value, env) for parameter, value in group}}
             folders = self._folders(before[-1] if before else None, cwd, env)
             for value in self._values_run(name, call, env):
                 words = " ".join(value) if isinstance(value, tuple) else value
@@ -682,7 +725,7 @@ class _Python:
             return [({}, True)]
         if (known := self._bound_to.get(function.name)) is None:
             self._bound_to[function.name] = []      # a function that calls itself binds nothing more
-            known = self._bound_to[function.name] = self._bind_calls(function, depth)[:MAX_VALUES]
+            known = self._bound_to[function.name] = self._bind_calls(function, depth)
         return known
 
     def _bind_calls(self, function, depth: int) -> list[tuple[dict[str, list], bool]]:
@@ -703,7 +746,7 @@ class _Python:
             given = positional[1:] if method and isinstance(site.func, ast.Attribute) and positional \
                 and positional[0] in ("self", "cls") else positional
             outer = self._inside.get(id(site))
-            for around, runs in self._environments(outer, depth + 1)[:MAX_VALUES]:
+            for around, runs in self._environments(outer, depth + 1):
                 env = {name: [UNTOLD] for name in unbound}
                 env.update({name: self._values(value, around) for name, value in defaults.items()})
                 for name, value in zip(given, site.args):
@@ -713,13 +756,17 @@ class _Python:
                 env.update({keyword.arg: self._values(keyword.value, around)
                             for keyword in site.keywords if keyword.arg in unbound})
                 found.append((env, runs))    # a call inside a function nothing names runs no more than it
-        if found and not method:
-            return found
-        env = {name: [UNTOLD] for name in unbound}
-        env.update({name: self._values(value, {}) for name, value in defaults.items()})
-        # a method is read with nothing told too, ahead of its calls, so that no cut of the list drops that reading:
-        # it may be called where no call of it is seen
-        return [(env, function.name in self._named_elsewhere), *found]
+        if method or not found:
+            env = {name: [UNTOLD] for name in unbound}
+            env.update({name: self._values(value, {}) for name, value in defaults.items()})
+            # a method is read with nothing told too, ahead of its calls, so that no cut of the list drops that
+            # reading: it may be called where no call of it is seen
+            found = [(env, function.name in self._named_elsewhere), *found]
+        if len(sites) > MAX_VALUES or len(found) > MAX_VALUES:
+            # what the calls left out hand over is not told
+            untold = {name: [UNTOLD] for name in unbound}
+            found = [*found[:MAX_VALUES], (untold, any(runs for _, runs in found))]
+        return found
 
     def _folders(self, move: ast.Call | None, cwd: ast.expr | None, env: dict[str, list]) -> list[str | None]:
         moved = [None] if move is None else self._texts(move.args[0], env, 0)

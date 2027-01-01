@@ -164,13 +164,21 @@ rewritten() { [ "${status}" -eq 0 ] && [ "$(jq -r '.hookSpecificOutput | has("up
     denied
 }
 
-@test "search exclude: filters that name a channel, join words or have a shape unknown here are refused" {
+# filters_refused <filters>... — a search with each is refused.
+filters_refused() {
     local filters
-    for filters in '"in:<#C0AAA1>"' '"-in:<#C0AAA1>"' '"IN:<#C0AAA1>"' '"in:@someone"' '"from:me OR"' '"OR"' \
-        '"(from:me)"' '"from:\"me"' '"release"' '["from:me"]' 'null'; do
+    for filters in "$@"; do
         search "{\"filters\": ${filters}}"
         denied || { echo "passed: ${filters}"; return 1; }
     done
+}
+
+@test "search exclude: filters that name a channel, join words or have a shape unknown here are refused" {
+    filters_refused '"in:<#C0AAA1>"' '"-in:<#C0AAA1>"' '"IN:<#C0AAA1>"' '"in:@someone"' '"from:me OR"' '"OR"'
+}
+
+@test "search exclude: ... also a word in brackets, a quote left open, a bare word, a list or nothing" {
+    filters_refused '"(from:me)"' '"from:\"me"' '"release"' '["from:me"]' 'null'
 }
 
 @test "search exclude: keywords that hold the search's own syntax are refused" {

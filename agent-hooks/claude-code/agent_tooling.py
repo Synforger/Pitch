@@ -25,7 +25,7 @@ TOOLS = ".tooling"
 #: The repository of the agents' template, beside the agents' folder, and where the tools it hands them lie in it.
 TEMPLATE = "agent-template"
 TEMPLATE_TOOLS = ("src", TOOLS)
-#: How long git is waited for: reading one blob of a local repository.
+#: How long git is waited for: listing the tools of a local repository.
 GIT_SECONDS = 5
 
 
@@ -78,16 +78,36 @@ def runs_plainly() -> bool:
 
 @functools.lru_cache(maxsize=None)
 def _held_at_head(file: Path, code: str, repository: Path | None) -> bool:
-    """Whether `code`, read from `file`, is what the HEAD of `repository` holds for it."""
+    """Whether `code`, read from `file`, is what the HEAD of `repository` holds for it. A file that is no valid UTF-8
+    is none: its text is not what its bytes were."""
     if repository is None:
         return False
+    try:
+        held = _tools_at_head(repository).get(file.resolve().relative_to(repository).as_posix())
+        return held is not None and held == _blob_name(code.encode(), len(held))
+    except (OSError, ValueError):
+        return False
+
+
+def _blob_name(data: bytes, length: int) -> str:
+    """The name git gives a file of this content, in a repository whose names are `length` digits long."""
+    import hashlib   # loaded where it is used: most calls ask git nothing
+    return hashlib.new("sha256" if length == 64 else "sha1", b"blob %d\0" % len(data) + data).hexdigest()
+
+
+@functools.lru_cache(maxsize=None)
+def _tools_at_head(repository: Path) -> dict[str, str]:
+    """The name git gives each file of the tools at the HEAD of `repository`, by its path from there: asked once for
+    all of them, since a script of the tools runs dozens more. Empty where git does not answer."""
     import subprocess   # loaded where it is used: most calls ask git nothing
     try:
         # What git is told of another repository through the environment is left out.
         environment = {name: value for name, value in os.environ.items() if not name.startswith("GIT_")}
-        blob = subprocess.run(["git", "-C", str(repository), "cat-file", "blob",
-                               f"HEAD:{file.resolve().relative_to(repository).as_posix()}"],
-                              capture_output=True, env=environment, timeout=GIT_SECONDS)
-    except (OSError, ValueError, subprocess.SubprocessError):
-        return False
-    return blob.returncode == 0 and blob.stdout.decode("utf-8", "replace") == code
+        listed = subprocess.run(["git", "-C", str(repository), "ls-tree", "-r", "-z", "HEAD", "--", TOOLS,
+                                 "/".join(TEMPLATE_TOOLS)], capture_output=True, env=environment, timeout=GIT_SECONDS)
+    except (OSError, subprocess.SubprocessError):
+        return {}
+    if listed.returncode != 0:
+        return {}
+    rows = (row.partition(b"\t") for row in listed.stdout.split(b"\0") if row)
+    return {os.fsdecode(path): said.split()[2].decode() for said, _, path in rows if said.split()[1] == b"blob"}
