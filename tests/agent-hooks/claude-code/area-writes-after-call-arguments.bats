@@ -63,26 +63,27 @@ PY
     done
 }
 
+# the string has a folder that is there on its way: one that has none can be no place (after-places.bats)
 @test "after-call: a string added where the guard composes no path of the sum stays looked at" {
-    printf '%s\n' 'import sys' 'def main(words):' '    open(words[1] + "/_common", "w")' 'main(sys.argv)' > "${TOOL}/main.py"
-    printf '%s\n' 'import sys' 'sys.argv.pop(1)' 'root = sys.argv[1]' 'out = open(root + "/_common", "w")' \
+    printf '%s\n' 'import sys' 'def main(words):' '    open(words[1] + "/usr/_common", "w")' 'main(sys.argv)' > "${TOOL}/main.py"
+    printf '%s\n' 'import sys' 'sys.argv.pop(1)' 'root = sys.argv[1]' 'out = open(root + "/usr/_common", "w")' \
         > "${TOOL}/popped.py"
-    printf '%s\n' 'import sys' 'found = sys.argv[1:] + ["/_common"]' 'for each in found:' \
+    printf '%s\n' 'import sys' 'found = sys.argv[1:] + ["/usr/_common"]' 'for each in found:' \
         '    getattr(open(each, "w"), "write")("")' > "${TOOL}/listed.py"
-    printf '%s\n' 'import sys' 'pair = sys.argv[1] + ":" + "/_common"' 'getattr(open(pair, "w"), "write")("")' \
+    printf '%s\n' 'import sys' 'pair = sys.argv[1] + ":" + "/usr/_common"' 'getattr(open(pair, "w"), "write")("")' \
         > "${TOOL}/pair.py"
     # a module the script imports reads the script's words, which are not handed to it by themselves
-    printf '%s\n' 'import sys' 'def save():' '    open(sys.argv[1] + "/_common", "w")' > "${TOOL}/keeper.py"
+    printf '%s\n' 'import sys' 'def save():' '    open(sys.argv[1] + "/usr/_common", "w")' > "${TOOL}/keeper.py"
     printf '%s\n' 'import keeper' 'keeper.save()' > "${TOOL}/imports.py"
     # the folder of the script is no word it is handed
-    printf '%s\n' 'import os' 'import sys' 'out = open(os.path.dirname(sys.argv[0]) + "/_common", "w")' \
+    printf '%s\n' 'import os' 'import sys' 'out = open(os.path.dirname(sys.argv[0]) + "/usr/_common", "w")' \
         > "${TOOL}/beside.py"
     local name
     for name in main popped listed pair imports beside; do
         CWD="${H}/org/team" before "python3 ${TOOL}/${name}.py ${H}/out ${H}/out"
         passed
         run looked
-        grep -qx "/_common" <<< "${output}" || { echo "no longer looked at: ${name}: ${output}"; false; }
+        grep -qx "/usr/_common" <<< "${output}" || { echo "no longer looked at: ${name}: ${output}"; false; }
     done
 }
 
@@ -110,12 +111,12 @@ PY
 
 @test "after-call: a path a script also spells by itself is still looked at" {
     printf '%s\n' 'import sys' 'root = sys.argv[1]' 'for name in ("a",):' \
-        '    getattr(open(root + "/_common", "w"), "write")(open("/_common").read())' > "${TOOL}/both.py"
+        '    getattr(open(root + "/usr/_common", "w"), "write")(open("/usr/_common").read())' > "${TOOL}/both.py"
     CWD="${H}/org/team" before "python3 ${TOOL}/both.py ${H}/out"
     passed
     run looked
-    grep -qx "/_common" <<< "${output}"
-    grep -qx "${H}/out/_common" <<< "${output}"
+    grep -qx "/usr/_common" <<< "${output}"
+    grep -qx "${H}/out/usr/_common" <<< "${output}"
 }
 
 @test "after-call: a word of the list a script leaves in the folder it is handed is told" {
