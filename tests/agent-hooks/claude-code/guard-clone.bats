@@ -2128,3 +2128,21 @@ each_passed() {
     bash_in "${H}" "git -C ${H}/third ${move}"; passed
     agent Write file_path "${H}/third/.git/packed-refs"; passed
 }
+
+@test "guard clone: words split from a text the code holds are read as for a list written so" {
+    local f="${G}/a.txt" body
+    for body in "c = 'ls $f'.split(); c[0] = 'rm'; subprocess.run(c)" \
+                "c = 'cat $f'.split(); c.insert(0, 'rm'); subprocess.run(c)" \
+                "open('x $f'.split()[1], 'w')" "a, b = 'x $f'.split(); open(b, 'w')"; do
+        printf 'import subprocess\n%s\n' "${body}" > "${H}/s.py"
+        bash_in "${H}" "python3 ${H}/s.py"
+        refused_as_clone || { echo "not refused as the clone's: ${body}: ${output}"; return 1; }
+    done
+    ask_setup
+    for body in "subprocess.run('ls $f'.split())" \
+                "subprocess.run('python3 ${H}/${HOOK_LINK} may-write s a'.split())"; do
+        printf 'import subprocess\n%s\n' "${body}" > "${H}/s.py"
+        bash_in "${H}" "python3 ${H}/s.py"
+        passed || { echo "refused: ${body}: ${output}"; return 1; }
+    done
+}

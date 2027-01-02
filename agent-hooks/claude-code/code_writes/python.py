@@ -154,6 +154,26 @@ def _reader(code: str) -> _Reader:
     return _Reader(code, parsed(code))
 
 
+def _splits_written_out(code: str) -> str:
+    """`code` with each split of a string it holds written as the list it makes (`"rm x".split()` as `["rm", "x"]`),
+    so that what is done with the words is read as for a list written so."""
+    if "split" not in code:
+        return code
+    reader, tree = _reader(code), own_tree(code)        # a tree of its own: its calls are replaced
+    made = False
+
+    class Lists(ast.NodeTransformer):
+        def visit_Call(self, node: ast.Call) -> ast.AST:
+            nonlocal made
+            self.generic_visit(node)
+            words = reader._split_string(node)
+            made = made or words is not node
+            return ast.copy_location(words, node)
+
+    tree = Lists().visit(tree)
+    return ast.unparse(ast.fix_missing_locations(tree)) if made else code
+
+
 def _writes_reader(code: str) -> _Reader:
     """The reader of what `code` writes. A command that asks the guard's hook names no file it writes (see
     ASKS_THE_HOOK), so it is read as the command without the hook, the words and the options of the run: they are
@@ -190,7 +210,7 @@ def asks_the_hook(code: str) -> bool:
     """Whether `code` asks the guard's hook a question held to its call, as its lists are written
     (_Reader.question_lists)."""
     try:
-        reader = _reader(code)
+        reader = _reader(_splits_written_out(code))
         return any(not reader._asks_anywhere(line) for _, line in reader.question_lists()[0])
     except (SyntaxError, ValueError, RecursionError):
         return False
@@ -202,7 +222,7 @@ def hook_names_asked(code: str) -> frozenset[str]:
     if not any(word in code for word in ASKS_OF_ANY_ENVIRONMENT):
         return frozenset()
     try:
-        reader = _reader(code)
+        reader = _reader(_splits_written_out(code))
         return frozenset().union(*(reader._asks_the_hook(line) or () for _, line in reader.question_lists()[0]
                                    if reader._asks_anywhere(line)))
     except (SyntaxError, ValueError, RecursionError):
@@ -239,7 +259,7 @@ def written_code(code: str, *, known_writes_only: bool = False, operands: bool =
 
     A call of the hook reads each code once, though it asks of it more than once."""
     try:
-        reader = _writes_reader(code)
+        reader = _writes_reader(_splits_written_out(code))
     except (SyntaxError, ValueError):
         return code
     return reader.written(known_writes_only=known_writes_only, operands=operands)
