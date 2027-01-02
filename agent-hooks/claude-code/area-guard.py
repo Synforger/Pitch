@@ -11716,14 +11716,14 @@ def code_settings_change(command: str, cwd: str, depth: int = 0) -> str | None:
                 for target in named_with_folders(line, here, deployed_code=False)[0]:
                     if kind_of(str(target), here, code) == "git":
                         return told_of(str(target), UNSPELLED)
-    # Other languages are not read as a tree: each string is judged as the text of a file, its `\n` a line's end.
+    # Other languages are not read as a tree: each string is judged as the text of a file.
     for program, code, here in handed_code(command, cwd):
         if calls.language_of(program) == "python":
             continue
         for target in named_with_folders(command, cwd, deployed_code=False)[0]:
             kind = kind_of(str(target), here, code)
             if kind in ("git", "repository") and (added := git_settings_files.added_settings(
-                    "\n".join(text.replace("\\n", "\n") for text, _ in literals(code)),
+                    "\n".join(text for text, _ in literals(code)),
                     repository=kind == "repository")):
                 return told_of(str(target), f"with {added[0]}")
     return None
