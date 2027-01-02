@@ -52,9 +52,12 @@ QUOTED_EACH = re.compile(r'"\$(?:@|\{@\})"')
 PLAIN_WORD = re.compile(r"[\w@%+=:,./~-]+")
 #: `shift` or `shift 2` standing at the head of a line, alone or ahead of a `;`.
 SHIFT_LEADS = re.compile(r"\s*shift(?:[ \t]+(\d+))?[ \t]*(?:;|$)")
-#: A line of a script that only sets names: `local a=$1 b="$2"`, `c=$3; d=x`, `set -e`.
-_VALUE = r"""(?:"[^"`\\\n]*"|'[^'\n]*'|[^\s"'`\\();&|<>#])*"""
-_SETS = rf"(?:(?:local|declare|typeset|readonly|export)(?:[ \t]+\w+(?:={_VALUE})?)+|\w+={_VALUE}(?:[ \t]+\w+={_VALUE})*" \
+#: A line of a script that only sets names, `local a=$1 b="$2"`, `c=$3; d=x`, `set -e`, and that cannot fail: a shell
+#: drops the rest of a line, a `shift` in it too, where a name may not be set or an expansion is none (`${x!}`, `$[1/0]`).
+_HELD = r"""\$(?:\w+|[@*#?]|\{\w+(?::?[-+][^}"'`\\$(){\n]*)?\})"""
+_VALUE = rf"""(?:"(?:{_HELD}|[^"`\\$\n])*"|'[^'\n]*'|{_HELD}|[^\s"'`\\();&|<>#$])*"""
+_NAME = r"(?!(?:UID|EUID|PPID|BASHOPTS|SHELLOPTS|BASH_VERSINFO|argv|ARGC|status)\b)[A-Za-z_]\w*"
+_SETS = rf"(?:(?:local|declare|typeset|export)(?:[ \t]+{_NAME}(?:={_VALUE})?)+|{_NAME}={_VALUE}(?:[ \t]+{_NAME}={_VALUE})*" \
         r"|set[ \t]+-[a-z]+(?:[ \t]+pipefail)?)"
 ONLY_SETS = re.compile(rf"[ \t]*(?:{_SETS}(?:[ \t]*;[ \t]*{_SETS})*[ \t]*;?[ \t]*)?(?:(?:^|(?<=[\s;]))#.*)?")
 #: Such a line with a `shift` behind it. Where all ahead of it is such lines, the shift surely runs, and once.

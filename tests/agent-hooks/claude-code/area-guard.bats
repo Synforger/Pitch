@@ -364,6 +364,7 @@ setup_script() {
 
 # A `shift` behind nothing but names being set surely runs, and once: what is left is the words behind it alone.
 @test "area-guard: a shift behind the names a script sets takes its words away, and one that may not run keeps them" {
+    # bash drops the rest of a line, the `shift` in it too, at a name it may not set and at an expansion that is none
     local held="${GUARD_CONFIG_DIR}/areas.txt" free="${H}/scratch/old" body
     for body in $'kept=$1; shift\nrm "$@"' $'set -eu\nkept="$1" other=x; shift;\nrm "$1"'; do
         init_script "${body}"
@@ -372,7 +373,9 @@ setup_script() {
         denied || { echo "passed: ${body}: ${output}"; return 1; }
     done
     for body in $'[ -e x ] && kept=$1; shift 3\nrm "$1"' $'if [ -e x ]; then\nkept=$1; shift\nfi\nrm "$1"' \
-                $'kept=$1 # one; shift\nrm "$1"' $'kept=$1; shift 3\nrm "$1"'; do
+                $'kept=$1 # one; shift\nrm "$1"' $'kept=$1; shift 3\nrm "$1"' \
+                $'readonly kept=x\nkept=$1; shift\nrm "$1"' $'UID=7; shift\nrm "$1"' $'kept=${x!}; shift\nrm "$1"' \
+                $'kept=$[1/0]; shift\nrm "$1"'; do
         init_script "${body}"
         bash_in "${PERSONAL}" "bash init.sh ${held} ${free}"
         denied || { echo "passed: ${body}: ${output}"; return 1; }
