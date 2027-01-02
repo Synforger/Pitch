@@ -5064,6 +5064,9 @@ What the guard is for is in *What it watches*; these lie outside it.
   with `-` or another sign, an address taken from the environment.
 - `dig`, `ping`, `telnet` and `open` are not read as sends, nor are
   `npm publish` and `docker push`, whose files are picked as they run.
+- A string Python writes into a file the line runs that is not in its code (put together of pieces, decoded,
+  read from another file) is not read, nor is what a file of Python code the line runs writes: only code the
+  line holds (`-c`, a heredoc) is read for what it writes.
 - A script `cat` writes and the same line runs is run unread. A file that code
   other than Python opens by a name it puts together, or that Python reads
   through a library (`pandas.read_csv`), is not added to what it sends.
@@ -5275,6 +5278,13 @@ code with what the command line being judged writes there first (`cat > fix.py <
 fix.py`), the words handed to it and the file it came from. `calls/arguments.py` puts those words into the code
 (`$1`, `$@`, `shift`, `sys.argv[1]`) for a script that writes where its arguments say. What the code does with
 a path, a folder or a host is still judged by the reader that asked.
+
+What Python code of the line puts into a file is read with that file in the same way
+(`agent-hooks/claude-code/code_writes/python_texts.py`). The whole text is read where the code puts it together
+of strings, `+`, f-strings, `sys.argv[n]`, `open(p).read()`, `read_text()`, `str.replace`, `write` and `write_text`,
+one statement after another. Where it does not (a loop, a function, a slice), each string of the code that may go
+into a file is read, if it reads by itself, beside what the file already holds. A file the code names by a word
+whose folder a variable gives (`"$S/x.sh"`) is taken for any file of that last name.
 
 A shell handed a process substitution as its script (`bash <(cat run.sh) a`, `sh <(…)`, `source <(…)`, `. <(…)`) is
 judged as the pipe that runs the same code (`cat run.sh | bash -s -- a`;
