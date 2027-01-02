@@ -109,7 +109,8 @@ subcommands = [
 options_with_value = ["-C", "-c", "--git-dir", "--work-tree", "--namespace", "--config-env", "--super-prefix"]
 folder_options = ["-C", "--work-tree"]
 setting_option = "-c"
-setting = "core\\.(editor|pager|fsmonitor|sshcommand|askpass)|sequence\\.editor|pager\\..+|diff\\.external|diff\\..+\\.(command|textconv)|difftool\\..+\\.cmd|mergetool\\..+\\.cmd|filter\\..+\\.(clean|smudge|process)|merge\\..+\\.driver|gpg(\\..+)?\\.program|uploadpack\\.packobjectshook|remote\\..+\\.(receivepack|uploadpack)|interactive\\.difffilter|core\\.alternaterefscommand|tar\\..+\\.command"
+setting_subcommand = "config"
+setting = "core\\.(editor|pager|fsmonitor|sshcommand|askpass)|sequence\\.editor|pager\\..+|diff\\.external|diff\\..+\\.(command|textconv)|difftool\\..+\\.cmd|mergetool\\..+\\.cmd|filter\\..+\\.(clean|smudge|process)|merge\\..+\\.driver|gpg(\\..+)?\\.program|uploadpack\\.packobjectshook|hook\\..+\\.command|sendemail\\.(.+\\.)?(sendmailcmd|tocmd|cccmd|headercmd)|trailer\\..+\\.(command|cmd)|(guitool|browser|man)\\..+\\.cmd|gpg\\.ssh\\.defaultkeycommand|gc\\.recentobjectshook|instaweb\\.httpd|remote\\..+\\.(receivepack|uploadpack)|interactive\\.difffilter|core\\.alternaterefscommand|tar\\..+\\.command"
 bang_setting = "alias\\..+"
 alias_setting = "alias."
 helper_setting = "credential(\\..+)?\\.helper"
@@ -120,7 +121,8 @@ idle_helper = "(/(opt/homebrew|usr/local|usr)/bin/)?gh auth git-credential"
 variables = [
   "GIT_ASKPASS", "GIT_EDITOR", "GIT_EXTERNAL_DIFF", "GIT_PAGER", "GIT_SEQUENCE_EDITOR", "GIT_SSH_COMMAND",
 ]
-idle = [":", "cat", "false", "less", "true"]
+# The last six say yes or no to `core.fsmonitor`, which takes a truth or a line.
+idle = [":", "cat", "false", "less", "true", "0", "1", "no", "off", "on", "yes"]
 
 [[runs_lines]]
 subcommands = ["rebase"]

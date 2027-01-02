@@ -57,6 +57,7 @@ from typing import NamedTuple
 import cdpath
 import code_options
 import relative_links
+from calls import edit_texts
 from calls.languages import SHELL, language_of
 from calls.shell_assignments import BEFORE_COMMAND
 from calls.source import Source
@@ -70,6 +71,10 @@ from shell_lines import HEREDOC
 SHELL_DEPTH = 3
 #: The head of the keys that stand for a name the line does not settle (spelled).
 SPELLED = "/$spelled"
+#: The head of the keys that stand for a file by its last name alone, its folder not settled (by_last_name).
+NAMED = "/$named"
+#: The head of the keys that stand for what an edit in place puts into a file (edit_texts), before its real path.
+EDITED = "/$edited"
 #: The most sets of words a script is read with, for the values the loops of a line hand it.
 LOOP_READINGS = 16
 #: The operators that write a command's standard output into a file.
@@ -573,6 +578,7 @@ def _file_writes(program: str, args: list[Word], fed: list[str] | None, taken: l
         if (path := _written_to(name, place.here, values)) is not None:
             out.unread.append((program, path))      # as for `>`: its text is not in the line
             _carry(out, path, taken)
+    _edited(program, args, place, values, out)
     # a program that reads `host:path` puts nothing here when its destination is another machine's
     given = _operands(program, args)
     copies = program in registry.names_with("writes", copies_content=True) \
@@ -604,6 +610,16 @@ def _file_writes(program: str, args: list[Word], fed: list[str] | None, taken: l
     elif program == "sed" and any(a == "--in-place" or re.fullmatch(r"-[A-Za-z]*i.*", a) for a in args):
         _note_unplaced(operands[1:], place, values, out)
         out.unread.extend(("sed", path) for name in operands[1:] if (path := _real(name, place.here, values)))
+
+
+def _edited(program: str, args: list[Word], place: _Place, values: dict[str, str], out: Writes) -> None:
+    """What an edit in place puts into each file, under keys of its own: it is read with a run file and tells no other
+    reader what that file holds."""
+    texts, files = edit_texts.put_by(program, args)
+    for name in files if texts else ():
+        path = _real(name, place.here, values)
+        if (key := by_last_name(name, values) if path is None else EDITED + path) is not None:
+            out.texts.setdefault(key, []).extend(texts)
 
 
 def _operands(program: str, args: list[Word]) -> list[Word]:
@@ -733,10 +749,26 @@ def spelled(name: str, here: str, values: dict[str, str]) -> str | None:
     return os.path.normpath(f"{SPELLED}/{os.path.join('/$' if text.startswith('$') else here, text)}")
 
 
+def by_last_name(name: str, values: dict[str, str]) -> str | None:
+    """What stands for a file whose folder the shell fills in with something the line does not set (`S=$PWD`, then
+    `>> "$S/m.sh"`): its last name, which the reading of a run file takes for the file of that name in any folder
+    (calls.texts). It is under NAMED, which no path is. None where the last name is filled in too, the folder is not,
+    or the word is a pattern."""
+    if isinstance(name, Word) and name.globs:
+        return None
+    folder, last = os.path.split(VARIABLE.sub(lambda m: values.get(m[1] or m[2], m[0]), str(name)))
+    if not last or any(sign in last for sign in "$`\0") or not any(sign in folder for sign in "$`"):
+        return None
+    return f"{NAMED}/{last}"
+
+
 def _written_to(name: str, here: str, values: dict[str, str]) -> str | None:
-    """The key the text or the copy put into `name` is kept under: its real path, else what stands for it (spelled)."""
+    """The key the text or the copy put into `name` is kept under: its real path, else what stands for it (spelled,
+    by_last_name)."""
     path = _real(name, here, values)
-    return path if path is not None or not _named_by_the_run(name) else spelled(name, here, values)
+    if path is not None or not _named_by_the_run(name):
+        return path
+    return spelled(name, here, values) or by_last_name(name, values)
 
 
 def _real(name: str, here: str, values: dict[str, str]) -> str | None:

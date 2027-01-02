@@ -119,7 +119,7 @@ mark() {
     words="$(printf 'w%s.txt ' {1..40})"
     bash_call "python3 w.py ${words}"; passed
     # the repository of the folder was asked for, and once
-    [ "$(grep -c -- "-C ${CASE_REPO} rev-parse --show-toplevel\$" "${H}/git-calls")" -eq 1 ] \
+    [ "$(grep -cE -- "-C ${CASE_REPO} (-.* )?rev-parse --show-toplevel\$" "${H}/git-calls")" -eq 1 ] \
         || { echo "asked: $(sort "${H}/git-calls" | uniq -c | sort -rn | head -5)"; return 1; }
 }
 
@@ -139,7 +139,7 @@ mark() {
     words="$(printf 'w%s.txt ' {1..40})"
     bash_call "python3 w.py ${words}" s1 "${private}"; passed
     # the remotes of the repository were listed for one asking
-    [ "$(grep -c -- "-C ${private} remote\$" "${H}/git-calls")" -eq 1 ] \
+    [ "$(grep -cE -- "-C ${private} (-.* )?remote\$" "${H}/git-calls")" -eq 1 ] \
         || { echo "asked: $(sort "${H}/git-calls" | uniq -c | sort -rn | head -5)"; return 1; }
     # a repository that publishes is refused the same words
     bash_call "python3 w.py ${words}" s1 "${PUBLIC}"

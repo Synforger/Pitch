@@ -20,6 +20,7 @@ import os
 from pathlib import Path
 
 import given_variables
+import judging_git
 
 #: The folder of an agent's own tools, under the agent's folder.
 TOOLS = ".tooling"
@@ -110,8 +111,8 @@ def _tools_at_head(repository: Path) -> dict[str, str]:
     try:
         # What git is told of another repository through the environment is left out.
         environment = {name: value for name, value in os.environ.items() if not name.startswith("GIT_")}
-        listed = subprocess.run(["git", "-C", str(repository), "ls-tree", "-r", "-z", "HEAD", "--", TOOLS,
-                                 "/".join(TEMPLATE_TOOLS)], capture_output=True, env=environment, timeout=GIT_SECONDS)
+        listed = judging_git.run(["ls-tree", "-r", "-z", "HEAD", "--", TOOLS, "/".join(TEMPLATE_TOOLS)],
+                                 folder=repository, capture_output=True, env=environment, timeout=GIT_SECONDS)
     except (OSError, subprocess.SubprocessError):
         return {}
     if listed.returncode != 0:

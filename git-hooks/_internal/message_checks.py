@@ -44,7 +44,7 @@ def holds_a_key(message: bytes) -> bool:
 
 def holds_a_word(path: str, message: bytes) -> bool:
     """Whether the message file holds a word of the list, told by the scanner."""
-    clean = CleanContents(from_index=False, listed=settings().get("guard.wordlist", "").rstrip("\n"))
+    clean = CleanContents(listed=settings().get("guard.wordlist", "").rstrip("\n"))
     asked = clean.unindexed(path, message)
     if clean.holds(asked):
         print("anon-scan: clean")

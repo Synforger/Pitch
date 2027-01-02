@@ -37,6 +37,7 @@ from pathlib import Path
 from typing import BinaryIO
 
 import guard_places
+import judging_git
 from shared_checks import SharedChecks, settled
 
 HERE = Path(__file__).resolve().parent
@@ -349,8 +350,8 @@ def list_of(folder: Path | None, timeout_s: float | None = LIST_ASKED_S) -> Path
     import subprocess
     environment = {key: value for key, value in os.environ.items() if key != "ANON_WORDS_FILE"}
     try:
-        run = subprocess.run(["git", "config", "--get", "guard.wordlist"], capture_output=True, text=True,
-                             errors="surrogateescape", cwd=folder, env=environment, timeout=timeout_s)
+        run = judging_git.run(["config", "--get", "guard.wordlist"], capture_output=True, text=True,
+                              errors="surrogateescape", cwd=folder, env=environment, timeout=timeout_s)
         named = run.stdout.rstrip("\n")
     except (OSError, subprocess.TimeoutExpired):
         return None
