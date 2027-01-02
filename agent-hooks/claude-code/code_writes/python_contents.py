@@ -37,7 +37,7 @@ class Written(NamedTuple):
     source: ast.expr | None     # what a copy, a move or a link takes, None for a content written
 
 
-class Writes:
+class PythonContents:
     """Each call of `code` that puts a content in a file (`found`): a path's `write_text`, an `open` for writing with
     what is written through it, and a copy, a move or a link onto a path. Code that does not parse gives none. Whether
     one is told is asked for one at a time (`told`), since each file asked about is a reading of the code of its own."""

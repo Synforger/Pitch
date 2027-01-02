@@ -11694,8 +11694,8 @@ def code_settings_change(command: str, cwd: str, depth: int = 0) -> str | None:
     for code, words, here, read_from in python_runs(command, cwd):
         file = str(read_from[0]) if read_from is not None and read_from[1] == code else None
         filled = with_handed_words(code, words, command)[0] if words else code
-        written = python_contents.Writes(code)
-        opened = python_contents.Writes(filled) if words else written
+        written = python_contents.PythonContents(code)
+        opened = python_contents.PythonContents(filled) if words else written
         for at, named in enumerate(opened.found):
             for path, _ in code_git.python_paths(filled, file, [(named.call, named.target)]):
                 if not (kind := kind_of(path, here, code)) in ("git", "repository"):
