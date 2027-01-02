@@ -57,6 +57,7 @@ from typing import NamedTuple
 import cdpath
 import code_options
 import relative_links
+from calls import edit_texts
 from calls.languages import SHELL, language_of
 from calls.shell_assignments import BEFORE_COMMAND
 from calls.source import Source
@@ -72,6 +73,8 @@ SHELL_DEPTH = 3
 SPELLED = "/$spelled"
 #: The head of the keys that stand for a file by its last name alone, its folder not settled (by_last_name).
 NAMED = "/$named"
+#: The head of the keys that stand for what an edit in place puts into a file (edit_texts), before its real path.
+EDITED = "/$edited"
 #: The most sets of words a script is read with, for the values the loops of a line hand it.
 LOOP_READINGS = 16
 #: The operators that write a command's standard output into a file.
@@ -575,6 +578,7 @@ def _file_writes(program: str, args: list[Word], fed: list[str] | None, taken: l
         if (path := _written_to(name, place.here, values)) is not None:
             out.unread.append((program, path))      # as for `>`: its text is not in the line
             _carry(out, path, taken)
+    _edited(program, args, place, values, out)
     # a program that reads `host:path` puts nothing here when its destination is another machine's
     given = _operands(program, args)
     copies = program in registry.names_with("writes", copies_content=True) \
@@ -606,6 +610,16 @@ def _file_writes(program: str, args: list[Word], fed: list[str] | None, taken: l
     elif program == "sed" and any(a == "--in-place" or re.fullmatch(r"-[A-Za-z]*i.*", a) for a in args):
         _note_unplaced(operands[1:], place, values, out)
         out.unread.extend(("sed", path) for name in operands[1:] if (path := _real(name, place.here, values)))
+
+
+def _edited(program: str, args: list[Word], place: _Place, values: dict[str, str], out: Writes) -> None:
+    """What an edit in place puts into each file, under keys of its own: it is read with a run file and tells no other
+    reader what that file holds."""
+    texts, files = edit_texts.put_by(program, args)
+    for name in files if texts else ():
+        path = _real(name, place.here, values)
+        if (key := by_last_name(name, values) if path is None else EDITED + path) is not None:
+            out.texts.setdefault(key, []).extend(texts)
 
 
 def _operands(program: str, args: list[Word]) -> list[Word]:

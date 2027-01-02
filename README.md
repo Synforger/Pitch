@@ -5291,6 +5291,11 @@ What the shell of the line writes or copies into a file whose folder the line na
 line runs it (`line_writes.by_last_name`). It may be another file of the name, so each such text is read only as it
 reads by itself.
 
+What an edit in place puts into a file the line runs is read with it in the same way (`sed -i`, `gsed -i`,
+`perl -i -pe`:
+`agent-hooks/claude-code/calls/edit_texts.py`): the replacement of each `s`, and the text of `a`, `i` and `c`, whether or not
+the edit finds what it looks for. What a script in a file (`sed -f`) or other Perl puts in is not read.
+
 A shell handed a process substitution as its script (`bash <(cat run.sh) a`, `sh <(…)`, `source <(…)`, `. <(…)`) is
 judged as the pipe that runs the same code (`cat run.sh | bash -s -- a`;
 `agent-hooks/claude-code/calls/substituted_scripts.py`), so

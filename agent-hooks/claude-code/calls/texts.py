@@ -64,7 +64,7 @@ def head(name: str, here: str, line: Line | None) -> bytes | None:
         with open(path, "rb") as file:
             return file.readline(SHEBANG_BYTES)
     except OSError:
-        written = written or [_first_line(text) for text in _written_by_name(keys[0], line, disk_text)]
+        written = written or [_first_line(text) for text in _read_beside(keys[0], line, disk_text)]
         return written[0] if written else None
 
 
@@ -84,7 +84,7 @@ def text(name: str, here: str, line: Line | None, shell: bool = False) -> str | 
     read = script_text if shell else disk_text
     keys = _keys(name, here)
     written = (each for key in keys for each in written_at(key, COPY_DEPTH, line, read))
-    texts = [each for each in (read(path), *written, *_written_by_name(keys[0], line, read)) if each is not None]
+    texts = [each for each in (read(path), *written, *_read_beside(keys[0], line, read)) if each is not None]
     return "\n".join(texts) if texts else None
 
 
@@ -151,16 +151,20 @@ def written_at(path: str, depth: int, line: Line | None, read: Callable[[Path], 
     return texts
 
 
-def _written_by_name(path: str, line: Line | None, read: Callable[[Path], str | None]) -> list[str]:
-    """What the line writes or copies into a file of the last name of a real path, in a folder the line names only as
-    it runs (line_writes.by_last_name). It may be another file of that name, so each text is given only as it reads by
-    itself, and takes nothing from what the file run holds."""
+def _read_beside(path: str, line: Line | None, read: Callable[[Path], str | None]) -> list[str]:
+    """What the line puts into the file at a real path that is read beside what it holds: what it writes or copies
+    into a file of that last name in a folder it names only as it runs (line_writes.by_last_name), and what an edit in
+    place puts into the file (calls.edit_texts). Neither need be in it, so each text is given only as it reads by
+    itself, and takes nothing from what the file holds."""
     if line is None:
         return []
     writes = line.writes
     texts: list[str] = []
     for key in dict.fromkeys((*writes.texts, *writes.copies)):
-        if not key.startswith(line_writes.NAMED + "/") or not _same_place(os.path.basename(key), os.path.basename(path)):
+        if key.startswith(line_writes.NAMED + "/"):
+            if not _same_place(os.path.basename(key), os.path.basename(path)):
+                continue
+        elif not (key.startswith(line_writes.EDITED + "/") and _same_place(key[len(line_writes.EDITED):], path)):
             continue
         texts += writes.texts.get(key, ())
         for source in writes.copies.get(key, ()):
