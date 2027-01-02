@@ -10,13 +10,14 @@ The corpus scan is loaded from its file, since its name (`corpus-scan.py`) is no
 imports: it is the one place areas.txt is read.
 """
 import importlib.util, os, shlex, sys
+from typing import NoReturn
 spec = importlib.util.spec_from_file_location("corpus_scan", sys.argv[1])
 module = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(module)
-def refuse(why):
+def refuse(why: str) -> NoReturn:
     print(f"machine_repos.py: {why}; which repositories lie inside the areas is not known", file=sys.stderr)
     sys.exit(2)
-def broken_lines():
+def broken_lines() -> list[str]:
     """`<file> line <n>` for each line of an areas file that cannot be read, never what the line holds."""
     own = [module.guard_places.setting("areas.txt"), *(folder / "areas.txt" for _, folder in module.area_folders())]
     tiers = module.tier_files.files()
