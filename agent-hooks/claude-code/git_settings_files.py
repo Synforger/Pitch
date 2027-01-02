@@ -97,6 +97,24 @@ def added_settings(new: str, old: str = "", *, repository: bool = False) -> list
     return sorted(moving_settings(new, repository=repository) - moving_settings(old, repository=repository))
 
 
+def spelled_keys(strings: list[str], *, repository: bool = False) -> list[str]:
+    """What `strings`, those a code spells, name of the settings that move a send: a setting of a file's text
+    (moving_settings), the header of a section every key of which moves one, a key as `git config` takes it
+    (`credential.helper`), or a key's name alone, as a parser of such a file is handed it. With `repository`, the keys of
+    a repository's own file (REPO_MOVING_KEY)."""
+    loose = REPO_LOOSE_KEY if repository else LOOSE_KEY
+    found: set[str] = set()
+    for text in strings:
+        found |= moving_settings(text, repository=repository)
+        word = text.strip()
+        if loose.fullmatch(word) or moves(word, repository=repository):
+            found.add(word)
+        if not repository:
+            found |= {f"[{piece.group('section')}]" for piece in _PIECE.finditer(text)
+                      if (piece.group("section") or "").lower() in MOVING_SECTIONS}
+    return sorted(found)
+
+
 def moves(key: str, *, repository: bool = False) -> bool:
     """Whether a key given to `git config` (`url.x.insteadOf`) moves a send; with `repository`, in a repository's own
     settings (REPO_MOVING_KEY)."""

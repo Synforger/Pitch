@@ -11655,6 +11655,73 @@ def settings_change(tool: str, args: dict, cwd: str, written: str, depth: int = 
         if settings_file_kind(output.target, output.folder) in ("git", "repository") \
                 and (program := brought_settings.carried_by(output)) is not None:
             return f"{output.target}, which git reads its settings from, put there by {program}: {MOVES_SENDS}"
+    return code_settings_change(command, cwd) if not depth else None
+
+
+#: HOME given another value: by a line's assignment, or by code in its environment or in the one it hands on.
+MOVED_HOME = later_pattern(r"""(?<![\w-])HOME=(?!["']?\$\{?HOME\b)"""
+                           r"""|environ\[\s*["']HOME["']\s*\]\s*=(?!=)|["']HOME["']\s*:|setenv\(\s*["']HOME["']""")
+#: What a refusal says of a write whose text the code does not spell out.
+UNSPELLED = ("with text the code does not spell out (spell what is written in the code, or write it with "
+             "`git config <key> <value>`)")
+
+
+def code_settings_change(command: str, cwd: str, depth: int = 0) -> str | None:
+    """What the code a command runs writes into a file git reads its settings from, that moves a send, or None: a key
+    that moves one, spelled in code that writes the file, and for the operator's and the machine's files a text the code
+    does not spell (read from another file, taken in as it runs). Under a HOME the line or the code moves, only a path
+    spelled with the home itself is the operator's."""
+    targets = [*named_with_folders(command, cwd, deployed_code=False)[0],
+               *(path for path, _, _, _ in composed_paths(command, cwd, writes=True, handed=True))]
+    if not any(settings_file_kind(target, cwd) in ("git", "repository") for target in targets):
+        return None
+    home = str(Path.home())
+
+    def kind_of(path: str, here: str, code: str) -> str | None:
+        texts = (command, code)
+        if any(map(MOVED_HOME.search, texts)) and not any(home in text for text in texts) \
+                and holds(real(home), real(os.path.expanduser(path), here)):
+            return None
+        return settings_file_kind(path, here)
+
+    def told_of(file: str, what: str) -> str:
+        return f"{file}, which git reads its settings from, {what}: {MOVES_SENDS}"
+
+    import code_git   # only a call that writes a file of settings
+    from code_writes import python_contents
+    for code, words, here, read_from in python_runs(command, cwd):
+        file = str(read_from[0]) if read_from is not None and read_from[1] == code else None
+        filled = with_handed_words(code, words, command)[0] if words else code
+        written = python_contents.written_contents(code)
+        opened = python_contents.written_contents(filled) if words else written
+        if len(opened) != len(written):
+            written = [each._replace(told=all(other.told for other in written)) for each in opened]
+        for named, content in zip(opened, written):
+            for path, _ in code_git.python_paths(filled, file, [(named.call, named.target)]):
+                if not (kind := kind_of(path, here, code)) in ("git", "repository"):
+                    continue
+                if keys := git_settings_files.spelled_keys(python_contents.spelled_strings(code),
+                                                           repository=kind == "repository"):
+                    return told_of(path, f"with {keys[0]}")
+                if kind == "git" and not content.told:
+                    return told_of(path, UNSPELLED)
+        for line in code_writes.python.commands_run(code):
+            if depth < NESTED and (found := code_settings_change(line, here, depth + 1)):
+                return found
+            if placing_program(line):
+                for target in named_with_folders(line, here, deployed_code=False)[0]:
+                    if kind_of(str(target), here, code) == "git":
+                        return told_of(str(target), UNSPELLED)
+    # Other languages are not read as a tree: each string is judged as the text of a file, its `\n` a line's end.
+    for program, code, here in handed_code(command, cwd):
+        if calls.language_of(program) == "python":
+            continue
+        for target in named_with_folders(command, cwd, deployed_code=False)[0]:
+            kind = kind_of(str(target), here, code)
+            if kind in ("git", "repository") and (added := git_settings_files.added_settings(
+                    "\n".join(text.replace("\\n", "\n") for text, _ in literals(code)),
+                    repository=kind == "repository")):
+                return told_of(str(target), f"with {added[0]}")
     return None
 
 

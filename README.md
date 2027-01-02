@@ -1804,7 +1804,12 @@ step earlier, before each tool call, from the same `areas.txt`:
   from the repository, and pass) (any other key, a read and taking a key away pass), a file put in the place of one of them
   by `cp`, `mv`, `ln`, `install`, `rsync`, `ditto`, `dd of=` or `tee`, whatever it holds (a copy taken from one passes),
   and so is one a redirect carries there from anywhere but the words and heredocs of the command (`cat file >`, a pipe
-  into `cat`, `sed … >`), and
+  into `cat`, `sed … >`),
+  code the command runs that writes one of them (`code_settings_change`): a setting of those keys spelled in any string of
+  the code, and for the operator's and the machine's files a text the code does not spell out (copied, moved or linked
+  from another file, read from one, taken in from an argument, the environment or standard input, or a `replace` of what
+  the file held by texts that name no key); a harmless setting spelled in the code passes, and so does the home of a
+  `HOME` the line or the code moves, and
   any write of ssh's own config file in the operator's `.ssh` folder; and a line that writes one of git's settings
   files, whatever it writes and however (a redirect, a heredoc, `sed -i`, Python), or has `git config` set
   `include.path`, `includeIf.*.path`, `url.*.insteadOf` or `pushInsteadOf`, and then commits or pushes from a repository
