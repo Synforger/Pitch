@@ -4048,7 +4048,8 @@ The refusal itself names none of these.
 
 A call that takes something out only by a commit or by `tabs` commands (`send`, `report`, `new`, the writing words of
 `deck`) waits for less, where its words tell every file it may carry: only the looks that may list one of those files,
-and none where it carries no file, as for a `tabs deck log` whose words are written on the line. A `tabs` line is told
+and none where it carries no file, as for a `tabs deck log` whose words are written on the line. A `WebSearch` or a
+`WebFetch` carries none either: all it sends is in the call, which the send check reads. A `tabs` line is told
 only where every command of it writes what its words tell: `tabs`, a program that only reads, `git add` and `git
 commit`, with a file written by a redirection only from `cat`, `echo`, `printf`, `head` or `tail` that no pipe feeds,
 and with a `cd` only where it surely moves the shell that runs what follows: the `cd`s lead the line as
@@ -4679,6 +4680,9 @@ local:8765/device/ops/[?]            outside order
 - A name is added only where a line says of it what it does not say of
   `/device/ops` itself, or holds it to an order or blocks it. With no such line
   every call is judged as before.
+- Where the client's app itself asks the person before it does the operation,
+  the line of that operation needs no order (`outside`): the call goes, and what
+  it carries is still read as what goes outside. Keep the order on `[?]`.
 - The order is matched as any other: a `cpc` command or a request whose body is
   written in the command can be ordered; a body in a file cannot.
 
