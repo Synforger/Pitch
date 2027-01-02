@@ -1640,8 +1640,8 @@ step earlier, before each tool call, from the same `areas.txt`:
   runs where no file stands under a standard module's name, in a command that
   moves to no other folder but by a `cd` to a written path at its head.
   Such a list names no file when it runs a program no word of which writes
-  (`cat`, `head`, `tail`, `ls`,
-  `otool`, `readlink`, `realpath`, `stat`), a git subcommand that writes none
+  (`cat`, `head`, `tail`, `ls`, `du`, `wc`, `grep`, `cmp`, `comm`, `nl`, `od`, `hexdump`, `md5`, `md5sum`,
+  `shasum`, `sha256sum`, `otool`, `readlink`, `realpath`, `stat`), a git subcommand that writes none
   (`rev-parse`, `rev-list`, `cat-file`, `ls-files`, `ls-tree`, `merge-base`,
   `for-each-ref`, `show-ref`) and `diff`, `log`, `show` or `status` with every
   word written out and no `--output`. So does such a list that runs a shell on code handed words,
