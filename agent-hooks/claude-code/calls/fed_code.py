@@ -7,6 +7,7 @@ feeds a command; which files are then read as its code is answered here, once fo
 
 from __future__ import annotations
 
+import functools
 import itertools
 import os
 import re
@@ -15,12 +16,16 @@ from collections.abc import Iterable, Sequence
 import code_options
 from calls import line_writes, program_runs
 from calls.languages import language_of
+from calls.line import Line, current
 from programs import registry
 from shell_commands import _tokens, program_of
 
 #: The shells, as an alternation for a pattern: the programs that run a `-c` string as a command line.
 SHELLS = "|".join(re.escape(name) for name in sorted(registry.names_with("code", shell_option="-c")))
 SHELL = re.compile(SHELLS)
+
+#: The types of the words that hold nothing beside their letters (a Word of shell_commands does).
+PLAIN_TYPES = frozenset({str})
 
 #: Programs that write their words to their standard output.
 ECHOES = frozenset({"echo", "printf"})
@@ -36,7 +41,16 @@ PRINTED_AS_CODE = re.compile(r"\s*\$\(\s*((?:echo|printf)\s[^`]*)\)\s*")
 
 def takes_code_from_input(words: Sequence[str], substituted: bool) -> bool:
     """Whether a command runs an interpreter that takes its code from standard input, `substituted` where that is a
-    `<( … )` whose words stand after the program's options."""
+    `<( … )` whose words stand after the program's options.
+
+    Plain words are read once for the line being judged, which may settle what they name (program_runs.settled)."""
+    read = _code_from_input if PLAIN_TYPES.issuperset(map(type, words)) else _code_from_input.__wrapped__
+    return read(tuple(words), substituted, current())
+
+
+@functools.lru_cache(maxsize=None)
+def _code_from_input(words: tuple[str, ...], substituted: bool, _judged: Line | None) -> bool:
+    """takes_code_from_input of one command."""
     rest = program_of(list(words))[0]
     if not rest or language_of(rest[0]) is None:
         return False
