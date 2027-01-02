@@ -23,8 +23,10 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "_common"))
 from brought_settings import Configs, Redirected  # noqa: E402
 from later import later_pattern  # noqa: E402
 
-#: The variables that give git a config of the command's own in place of the machine's.
-CONFIG_VARIABLES = ("GIT_CONFIG_GLOBAL", "GIT_CONFIG_SYSTEM", "GIT_CONFIG_NOSYSTEM")
+#: The variables that name a file of git's settings in place of the machine's.
+CONFIG_FILE_VARIABLES = ("GIT_CONFIG_GLOBAL", "GIT_CONFIG_SYSTEM")
+#: The variables that give git a config of the command's own; the last is a switch, and its value names no file.
+CONFIG_VARIABLES = (*CONFIG_FILE_VARIABLES, "GIT_CONFIG_NOSYSTEM")
 #: Variables naming a file or a folder git works from: each must lie in a new folder.
 PLACE_VARIABLES = frozenset({"GIT_CONFIG_GLOBAL", "GIT_CONFIG_SYSTEM", "GIT_DIR", "GIT_WORK_TREE", "GIT_COMMON_DIR",
                              "GIT_INDEX_FILE", "GIT_OBJECT_DIRECTORY"})
@@ -151,7 +153,7 @@ class Handed(NamedTuple):
     """What a line had made by the time it ran some code, handed on to the reading of that code."""
 
     repositories: tuple[str, ...] = ()
-    configs: tuple[tuple[str, str], ...] = ()     # (the variable of CONFIG_VARIABLES, the file it names)
+    configs: tuple[tuple[str, str], ...] = ()     # (the variable of CONFIG_FILE_VARIABLES, the file)
 
 
 class NewRepositories:
@@ -218,7 +220,7 @@ class NewRepositories:
         self._has_own_config = self._has_own_config or name in CONFIG_VARIABLES
         if self._is_new(value, folder):
             self._named.add(name)
-            if name in CONFIG_VARIABLES:
+            if name in CONFIG_FILE_VARIABLES:
                 file = self._resolve(value, folder)
                 self._configs.add(file)
                 self._config_names[name] = str(file)

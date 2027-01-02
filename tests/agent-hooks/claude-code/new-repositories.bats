@@ -450,6 +450,24 @@ SH
         || { echo "${output}"; return 1; }
 }
 
+@test "new repositories: the value of GIT_CONFIG_NOSYSTEM is a switch, and no config file of that name" {
+    printf '[url "git@github.com:o/"]\n\tinsteadOf = /\n' > "${H}/moved.cfg"
+    # set while standing in the new folder, where a value read as a path would name a file there
+    local own='T="$(mktemp -d)"; cd "$T"; export GIT_CONFIG_GLOBAL="$T/gitconfig" GIT_CONFIG_NOSYSTEM=1; : > "$GIT_CONFIG_GLOBAL"'
+    local made="${own}"'; git init -q r; git -C r commit -q --allow-empty -m one'
+    local send='git -C r push -q "$T/o.git" HEAD'
+    every_one passed \
+        "${made}; ${send} || exit 1" \
+        "${made}"'; python3 -c "print(1)" 1; '"${send}"
+    # the files the other two variables name are still read
+    every_one denied \
+        "${made}"'; cp ~/moved.cfg "$GIT_CONFIG_GLOBAL"; '"${send}" \
+        "${made}"'; export GIT_CONFIG_SYSTEM="$T/system"; cp ~/moved.cfg "$T/system"; '"${send}" \
+        "${made}"'; bash -c '\''cp ~/moved.cfg "$GIT_CONFIG_GLOBAL"'\''; '"${send}" \
+        'T="$(mktemp -d)"; cd "$T"; export GIT_CONFIG_NOSYSTEM=1; git init -q r; bash -c '\''cp ~/moved.cfg r/.git/config'\''; '"${send}" \
+        'T="$(mktemp -d)"; cd "$T"; export GIT_CONFIG_NOSYSTEM=1; bash -c '\''git init -q r; cp ~/moved.cfg r/.git/config; git -C r push -q "$1" HEAD'\'' - "$T/o.git"'
+}
+
 @test "new repositories: twice the code and the names takes about twice as long to say which are set again" {
     cat > "${BATS_TEST_TMPDIR}/grown.py" <<'PY'
 import os, sys, time
