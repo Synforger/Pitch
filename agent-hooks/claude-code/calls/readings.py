@@ -14,6 +14,7 @@ import functools
 import os
 from pathlib import Path
 
+import code_options
 from calls import program_runs, texts
 from calls.call import Call
 from calls.languages import kind_row
@@ -59,7 +60,7 @@ def _reading(words: tuple[str, ...], cwd: str, fed: tuple[str, ...], _filled: tu
         text = None if not fed or None in fed else "\n".join(fed)
     else:
         text = texts.text(name, call.cwd, line, kind == "shell")
-    if text is None:
+    if text is None or code_options.takes_program(kind) and not code_options.calls_shell(kind, text):
         return None
     if kind == "shell":
         text = for_shell(_shell_of(call.words[0], name, text), text)

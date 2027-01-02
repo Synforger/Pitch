@@ -4783,8 +4783,12 @@ def code_command_lines(program: str, code: str) -> list[str]:
         return code_writes.python.commands_run(code)
     # The calls in another language's code that hand a string to a shell to run; Python's are read with its
     # syntax (code_writes.python.commands_run).
-    runs = registry.regex(kind or "", "code", "shell_calls")
-    return [text for text, whole in literals(code) if whole] if runs and runs.search(code) else []
+    if code_options.takes_program(program):     # `awk`: a pipe hands a command to a shell too
+        shells = code_options.calls_shell(program, code)
+    else:
+        runs = registry.regex(kind or "", "code", "shell_calls")
+        shells = bool(runs and runs.search(code))
+    return [text for text, whole in literals(code) if whole] if shells else []
 
 
 def fed_files(steps: list[Step], at: int, here: str) -> list[str]:
@@ -10477,10 +10481,11 @@ def handed_code(command: str, cwd: str, *, own_only: bool = False) -> list[tuple
         for code in [*lines, *map(shlex.join, nested)]:
             found += [handed for handed in handed_code(code, cwd, own_only=own_only) if handed not in found]
         tool = os.path.basename(rest[0]) if rest else ""
-        if calls.language_of(tool) in (None, "shell"):
+        program_taken = bool(tool) and code_options.takes_program(tool)   # `awk`: in its words where it calls a shell
+        if calls.language_of(tool) in (None, "shell") and not program_taken:
             continue
         found += [(tool, each.text, cwd) for each in code_options.code_words(tool, rest[1:])]
-        if here_string is not None:
+        if here_string is not None and not program_taken:
             found.append((tool, here_string, cwd))
     return found
 
@@ -11196,6 +11201,10 @@ def bypass(command: str, cwd: str, areas, depth: int = 0,
         if SHELL_CODE.fullmatch(program) and (reason := bypass(lines, here, areas, depth + 1, outermost, given, swapped)):
             return reason
     for program, code, here in handed_code(command, cwd) if depth < NESTED else []:
+        # what `awk` hands a shell is judged as typed commands, as what Python runs is
+        for line in code_command_lines(program, code) if code_options.takes_program(program) else []:
+            if reason := bypass(line, here, areas, depth + 1, outermost, given, swapped):
+                return reason._replace(reason=f"{reason.reason}, in a command the {program} code runs")
         if calls.language_of(program) == "python":
             judged = functools.partial(python_bypass, areas=areas, depth=depth, outermost=outermost, given=given,
                                        swapped=swapped)

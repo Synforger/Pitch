@@ -68,6 +68,9 @@ def _run_of(words: list[str], here: str, line: Line | None) -> tuple[str, str, l
         return _uv_run(args, here, line)
     if code_options.takes_code_by_subcommand(name, args):
         return None
+    if code_options.takes_program(name) and (found := code_options.program_file(name, args)) is not None:
+        file, rest = found
+        return registry.entries(name, "code_file")[0]["kind"], STDIN if file in (STDIN, "/dev/stdin") else file, rest
     if name in ("deno", "bun") and args[:1] == ["run"]:
         args = args[1:]
     if (kind := language_of(program)) is not None:

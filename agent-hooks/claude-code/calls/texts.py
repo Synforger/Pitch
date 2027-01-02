@@ -15,6 +15,7 @@ import os
 from collections.abc import Callable
 from pathlib import Path
 
+import code_options
 from calls import languages, line_writes
 from calls.line import Line
 from path_forms import holds
@@ -222,7 +223,10 @@ def closes_heredoc(name: str, here: str, line: Line | None) -> bool:
 
 
 def fed_texts(kind: str, line: Line | None) -> list[str | None]:
-    """The texts the command feeds a shell on standard input, for a shell that is handed no file."""
-    if kind != "shell" or line is None:
+    """The texts the command feeds a shell on standard input, for a shell that is handed no file; and an `awk` that
+    takes its program there (`-f -`)."""
+    if line is None or kind != "shell" and not code_options.takes_program(kind):
         return []
-    return [fed for program, fed in line.writes.fed if languages.language_of(program) == "shell"]
+    return [fed for program, fed in line.writes.fed
+            if (languages.language_of(program) == "shell" if kind == "shell"
+                else code_options.takes_program(os.path.basename(program)))]

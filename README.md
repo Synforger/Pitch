@@ -1549,6 +1549,13 @@ step earlier, before each tool call, from the same `areas.txt`:
   `["sh", "-c", "…"]`), and every whole string of Node, Ruby, Perl, PHP or
   AppleScript code that calls a shell (`execSync`, `system`, backticks,
   `do shell script`).
+  So is a program of `awk`, `gawk`, `mawk` or `nawk`, written in the line or in a
+  `-f` file, that has `system` or a pipe outside its strings, comments and
+  regular expressions (`agent-hooks/claude-code/programs/awk.toml`), and what it
+  hands over is judged for switching the guards off as a typed command is. A
+  program of `awk` that starts nothing is judged by its words. A value handed with
+  `-v`, a command the code puts together of pieces and `awk` inside a shell's `-c`
+  string are not read for that judgement.
   A relative name is a file of the folder the
   command stands in when it reaches that word: `cd`, `pushd` / `popd` move it
   and a `( … )` subshell gives the place back, so `cd /a && echo x > out`
