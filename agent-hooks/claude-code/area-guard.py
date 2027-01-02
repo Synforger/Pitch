@@ -4252,6 +4252,17 @@ def _names_read(command: str, cwd: str, depth: int, *, deployed_code: bool, dist
             return word
         return TMPDIR_READ.sub(lambda m: os.environ.get("TMPDIR") or m.group(1) or m.group(0), word)
 
+    def moved_links(sources: list[str], destination: str, stood: str) -> list[tuple[str, str]]:
+        """(where it lies now, what it leads to) of each link among the moved `sources`, on disk or made by the line."""
+        into = from_folder(destination, stood)
+        moved: list[tuple[str, str]] = []
+        for source in sources:
+            old = from_folder(source, stood)
+            place = os.path.join(into, os.path.basename(source.rstrip("/"))) if links.is_folder(into) else into
+            led = links.led(old) or ([os.path.realpath(old)] if os.path.islink(old) else [])
+            moved += [(place, target) for target in led if not UNKNOWN.search(place + target)]
+        return moved
+
     lines_read: set[tuple[str, str, bool, Input]] = set()
 
     def inner_names(code: str, base: str, from_file: bool = False) -> tuple:
@@ -4499,6 +4510,7 @@ def _names_read(command: str, cwd: str, depth: int, *, deployed_code: bool, dist
                 if tool in registry.names_with("moves", operand="all_but_last"):
                     removed.extend((p, here) for p in sources)
                     folder_orders.extend((p, here, ABOVE_HOME) for p in sources)
+                    made_links.extend(moved_links(sources, destination, here))
                 if tool in LINK_NAMES:
                     order = (destination, here, RECORDS if destination.endswith("/") else ABOVE_HOME)
                 else:

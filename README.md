@@ -1830,7 +1830,8 @@ step earlier, before each tool call, from the same `areas.txt`:
   link to the folder of marks, to the switch or to the folder of the installed hooks, and a name
   relative to the folder the command stands in (its working folder, a `cd`, `env -C`), written,
   copied over or removed, count as the full path does. A name that goes through a link the line
-  made before it (`ln -s <target> zz && echo x >> zz`; `ln`, `cp -s`, `cp -l`) is judged also as
+  made before it (`ln -s <target> zz && echo x >> zz`; `ln`, `cp -s`, `cp -l`, and `mv` of a link, which leads on
+  where it led; not a link copied with `cp -P` or one inside a folder that is moved) is judged also as
   where the link leads, for what is written or removed and for the words a file of code is handed,
   here as for the areas (`line_links.py`); what is done to the link itself (`rm zz`, `mv zz yy`)
   is not. A link that Python code makes, and a `git` pointed through a link (`git -C zz …`), are

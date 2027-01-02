@@ -319,3 +319,16 @@ answer() { bash_call "$1"; if [[ "${output}" == *'"deny"'* ]]; then echo deny; e
     refused_all "bash index1.sh" "bash count1.sh" "bash let1.sh" "bash held1.sh"
     passed_all "bash index2.sh" "bash count2.sh" "bash let2.sh" "bash held2.sh"
 }
+
+@test "script places: a link moved to another name leads where it led" {
+    local moves='f() { cp x.txt "$1"; mv -f l1 l0; mv -f l2 l1; }' one='f() { cp x.txt "$1"; mv -f l1 l0; }'
+    local number=0 last
+    for last in "${KEPT}" c.md; do
+        number=$((number + 1))
+        script "moved${number}.sh" "ln -s ${last} l1" 'mv -f l1 l0' 'cp x.txt l0'
+        script "chain${number}.sh" 'ln -s note.md l0; ln -s note.md l1' "ln -s ${last} l2" "${moves}" 'f l0' 'f l0' 'f l0'
+        script "two${number}.sh" "ln -s ${last} l1" "${one}" 'f l0' 'f l0' 'f l0'
+    done
+    refused_all "bash moved1.sh" "bash chain1.sh" "bash two1.sh"
+    passed_all "bash moved2.sh" "bash chain2.sh" "bash two2.sh"
+}
