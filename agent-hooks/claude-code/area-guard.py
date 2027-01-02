@@ -4263,7 +4263,9 @@ def _names_read(command: str, cwd: str, depth: int, *, deployed_code: bool, dist
     spelled = command if certain else shell_assignments.spelled_out(command)
     values_differ = not certain and (spelled != command or shell_assignments.gives_words(command))
     written_line = spell_home(in_run_order(spelled if again else command))
-    if not depth and not of_file:       # the shell a line is typed in holds no positional parameter
+    # the shell a line is typed in holds no positional parameter. The second judgement reads the line with its
+    # backslashes out, where a `\\$1` kept for another shell looks like the line's own: the first has read those
+    if not depth and not of_file and not os.environ.get(escaped_dollars.AGAIN):
         written_line = with_unhanded_defaults(written_line, ())
     fresh_temporary = fresh_temporary and not re.search(r"\bTMPDIR\b", command)
     follow = reached is not None and reached.unread is not None

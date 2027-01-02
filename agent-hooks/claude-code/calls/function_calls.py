@@ -27,7 +27,7 @@ import shlex
 from collections.abc import Sequence
 from typing import NamedTuple
 
-from calls.arguments import ANYWHERE, COMMENT_LINE, POSITIONAL, SET_ANOTHER_WAY, shell_variants
+from calls.arguments import ANYWHERE, COMMENT_LINE, POSITIONAL, SET_ANOTHER_WAY, _escaped, shell_variants
 from calls.languages import language_of
 from calls.source import Source
 from code_options import code_words
@@ -80,6 +80,8 @@ LOOPS_OVER_WORDS = re.compile(r"\bfor\s+\w+\s*(?:;|\n)\s*do\b")
 DEFINED = re.compile(r"(?<![^\s;&|(){}'\"`])([^=\s$`'\"(){};&|<>]+)[ \t]*\([ \t]*\)|\bfunction[ \t]+([^\s(){};&|<>]+)")
 #: What moves a script's own words, or gives it others: past it a `$1` may be any of them.
 MOVES_OWN = re.compile(r"\bset\s+(?:--|[^-+\s;|&])|\bshift\b")
+#: The option that hands a shell its code: the words behind that code's `$0` are its `$1` on.
+CODE_OPTION = re.compile(r"-[A-Za-z]*c")
 #: The pieces of a word as the shell quotes them, read from its start: only `single` keeps a `$1` from being read.
 QUOTED = re.compile(r'''\\.|"(?:\\.|[^"\\])*"|(?P<single>'[^']*')''')
 #: All the words of a script handed on, each as one word.
@@ -443,12 +445,15 @@ def moves_past_definitions(code: str) -> bool:
 
 def _others_words(code: str, tokens: list[_Token]) -> list[tuple[int, int]]:
     """Where the script `code` holds text whose `$1` is not one of its own words: the body of a function it defines,
-    a string between single quotes, and a heredoc that defines a function."""
+    a heredoc that defines one, and what stands between single quotes in a string that does, or in the code a `-c` is
+    handed words for."""
+    handed = {words[at + 1].start for words in map(_command_words, _commands(tokens))
+              for at in range(len(words) - 3) if CODE_OPTION.fullmatch(str(words[at].value))}
     spans: list[tuple[int, int]] = []
     for at, token in enumerate(tokens):
         if defined := _definition(tokens, at):
             spans.append((tokens[defined[1]].end, tokens[defined[2]].start))
-        if token.kind == "word":
+        if token.kind == "word" and (token.start in handed or DEFINES.search(code, token.start, token.end)):
             spans += [(token.start + piece.start(), token.start + piece.end())
                       for piece in QUOTED.finditer(code[token.start:token.end]) if piece["single"]]
         elif token.kind == "break" and DEFINES.search(code, token.start, token.end):
@@ -485,15 +490,15 @@ def _with_words_handed_on(code: str, words: Sequence[str]) -> str:
 def with_unhanded_defaults(text: str, words: Sequence[str]) -> str:
     """Shell code with the default of each positional parameter it may hold no word for written in its place
     (`${1:-x}` as `x`). It holds one for sure where the word and each before it are handed as written: one the shell
-    fills in may be empty, or no word at all. A `$1` that is not the script's own (_others_words) stays, and so does
-    every one of a script that moves its words."""
+    fills in may be empty, or no word at all. A `$1` that is not the script's own (_others_words), or is kept for
+    another shell (`\\$1`), stays, and so does every one of a script that moves its words."""
     tokens = _read(text)
     others = _others_words(text, tokens)
     if not tokens and DEFINES.search(text) or _moves_own_words(text, others):
         return text
 
     def read(found: re.Match[str]) -> str:
-        if found["default"] is None or any(start <= found.start() < stop for start, stop in others):
+        if found["default"] is None or _escaped(found) or any(start <= found.start() < stop for start, stop in others):
             return found[0]
         before = words[:int(found["braced"])]
         held = len(before) == int(found["braced"]) and before[-1] and not any("$" in one or "`" in one for one in before)

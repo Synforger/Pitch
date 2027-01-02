@@ -1900,9 +1900,12 @@ each_in() {
     printf 'dir="${1:-%s}"\nsay() { echo hi; }\nrm -f "$dir/f.txt"\n' "${PERSONAL}" > "${work}/named.sh"
     printf 'bash -c "echo hi"\n%s\n' "${gone}" > "${work}/inner.sh"
     printf 'say() { echo hi; }\nshift\n%s\n' "${gone}" > "${work}/moved.sh"
+    printf "eval '%s'\n" "${gone}" > "${work}/later.sh"
     read_case
     each_in "${work}" denied "bash main.sh" "bash twice.sh" "bash beside.sh" "bash getopts.sh" "bash named.sh" \
-        "bash inner.sh" "bash second.sh a"
+        "bash inner.sh" "bash second.sh a" "bash later.sh" "bash -c '${gone}'" "bash -c '${gone}' _"
     each_in "${work}" passed "bash main.sh ${work}/o" "bash twice.sh ${work}/o" "bash second.sh a ${work}/o" \
-        "bash beside.sh ${work}/o" "bash moved.sh a ${work}/o"
+        "bash beside.sh ${work}/o" "bash moved.sh a ${work}/o" \
+        "bash -c \"rm -f \\\${1:-${PERSONAL}}/f.txt\" _ ${work}/o" "bash -c '${gone}' _ ${work}/o" \
+        "find . -name x -exec sh -c '${gone}' _ ${work}/o \\;"
 }
