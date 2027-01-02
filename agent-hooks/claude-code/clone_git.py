@@ -204,7 +204,10 @@ def clone_folders(rest: tuple[str, ...]) -> list[str]:
     `--separate-git-dir` is given, written short too."""
     apart = [word.partition("=")[2] or following for word, following in zip(rest, (*rest[1:], ""))
              if len(name := word.partition("=")[0]) > len("--se") and "--separate-git-dir".startswith(name)]
-    return [*git_words(rest, CLONE_VALUED)[1][1:], *filter(None, apart)]
+    # a long option cut short (`--dep 1`) takes the next word as the whole one does
+    whole = [next((option for option in CLONE_VALUED if word[:2] == "--" != word and option.startswith(word)), word)
+             for word in rest]
+    return [*git_words(tuple(whole), CLONE_VALUED)[1][1:], *filter(None, apart)]
 
 
 def gives_strategy_option(rest: tuple[str, ...]) -> bool:

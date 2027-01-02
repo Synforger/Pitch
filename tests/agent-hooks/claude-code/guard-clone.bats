@@ -421,7 +421,8 @@ SCRIPT
     done
     # a worktree of the clone is written from elsewhere as any folder is, and a folder the line does not spell passes
     for c in "git clone ${u} ${WT}/x" "git clone ${u} ${H}/repos/new" 'git clone '"${u}"' "$NOWHERE"' "git clone ${u}" \
-             "git clone --reference ${G} ${u} ${H}/repos/new" "git clone ${G} ${H}/repos/new"; do
+             "git clone --reference ${G} ${u} ${H}/repos/new" "git clone ${G} ${H}/repos/new" \
+             "git clone --bra develop ${G} ${H}/repos/new"; do
         bash_in "${H}" "${c}"
         passed || { echo "refused: ${c}: ${output}"; return 1; }
     done
@@ -440,7 +441,9 @@ SCRIPT
         bash_in "${G}" "${c}"
         passed || { echo "refused from the clone: ${c}: ${output}"; return 1; }
     done
+    # an option cut short takes the next word as the whole one does, and that word is no folder
     for c in "git clone ${u}" "git clone ${u} sub" 'git clone '"${u}"' "$NOWHERE"' \
+             "git clone --dep 1 ${u}" "git clone --bra develop ${u}" "git clone --orig o ${u}" "git clone --job 2 ${u}" \
              "git -c core.hooksPath=x clone ${u} ${n}"; do
         bash_in "${G}" "${c}"
         refused_as_clone || { echo "not refused as the clone's from the clone: ${c}: ${output}"; return 1; }
