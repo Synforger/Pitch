@@ -10861,7 +10861,8 @@ ONE_VARIABLE = re.compile(r"\$\{?[A-Za-z_]\w*\}?")
 def with_held_names(command: str) -> str:
     """`command` with, ahead of it, each of its commands that has a variable of GUARD_HELD where a name stands, the
     name written in: `export $n=0` is read as `export HUSKY=0`. A word of a sentence or of a heredoc is no such word.
-    A shell's `-c` code and what `eval` is handed are commands too."""
+    A shell's `-c` code and what `eval` is handed are commands too: one that takes a name is added whole, so that its
+    setting and its send are read together, as typed ones are."""
     line = re.sub(r"[\\'\"]", "", command)       # as the shell takes the quotes out
     if not GUARD_HELD.search(line):
         return command
@@ -10874,19 +10875,22 @@ def with_held_names(command: str) -> str:
 
     added: list[str] = []
     codes = [command]
-    for code in codes:          # grows as the codes inside are found
+    for inside, code in enumerate(codes):       # grows as the codes inside are found
         try:
             steps = list(stepped_commands(split_heredocs(code)[0]))
         except ValueError:
             return tab_variables.with_names(command, line, GUARD_HELD)    # not split: read as a whole
+        filled = [(words, [named(word) for word in words]) for words, *_ in steps]
+        if any(words != new for words, new in filled):
+            added.append("; ".join(shlex.join(new) for words, new in filled if inside or words != new))
         for words, *_ in steps:
-            if (filled := [named(word) for word in words]) != words:
-                added.append(shlex.join(filled))
-            for at, word in enumerate(words):
-                if word == "eval":
-                    codes.append(" ".join(words[at + 1:]))
-                elif os.path.basename(word) in registry.names_with("code", shell_option="-c") and "-c" in words[at:]:
-                    codes.extend(words[words.index("-c", at) + 1:][:1])
+            program, handed_lines, _ = program_words(words)
+            codes.extend(handed_lines)
+            tool = os.path.basename(program[0]) if program else ""
+            if tool == "eval":
+                codes.append(" ".join(program[1:]))
+            elif SHELL_CODE.fullmatch(tool):
+                codes.extend(handed.text for handed in code_options.code_words(tool, program[1:]))
     return "\n".join([*added, command])
 
 

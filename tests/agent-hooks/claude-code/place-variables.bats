@@ -180,7 +180,10 @@ judged() {
         'n=GIT_SSH_COMMAND; export $n=/tmp/ssh; git push origin main' \
         'n=https_proxy; export $n=http://x:1; git push origin main' \
         "bash -c 'n=HUSKY; export \$n=0; git commit -q -m a'" \
-        "n=HUSKY bash -c 'export \$n=0; git commit -q -m a'"
+        "n=HUSKY bash -c 'export \$n=0; git commit -q -m a'" \
+        "bash -lc 'n=HUSKY; export \$n=0; git commit -q -m a'" \
+        "n=HUSKY bash -lc 'export \$n=0; git commit -q -m a'" \
+        "n=HUSKY zsh -ic 'export \$n=0; git commit -q -m a'"
     printf '%s\n' 'n=HUSKY; export $n=0' 'git commit -q -m a' > "${REPO}/held.sh"
     judged denied 'bash held.sh'
     judged passed \
