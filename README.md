@@ -1770,7 +1770,16 @@ step earlier, before each tool call, from the same `areas.txt`:
   `$(shell command -v git)`); not
   spelled in a sentence a command only carries: a commit message, a pull request's text, an `echo`; where the
   variable stands only in the text of a file that `cat` or `tee` writes on the line, this refusal, and the one of a git
-  that changes the guard's clone, say to write the file in one call and run git in another),
+  that changes the guard's clone, say to write the file in one call and run git in another). The variables that move
+  where the guards read their settings and word lists (`AGENT_PLATFORM_ROOT`, `ANON_TRUTH_PATH`) are skips of a send
+  too, where the line gives one another place than the one the hook reads, or takes it away (`unset`, `env -u`); a
+  value that says the place read now passes, and so does a line that sends nothing and makes no commit (`git merge`,
+  `cherry-pick`, `rebase`, `am`, `revert`, `pull` make them), or whose git all stays in repositories it makes in
+  folders of `mktemp -d` (a test with a platform of its own) but for what leaves nothing in history and sends nothing
+  (a git that only reads, `add`, `worktree`, `stash`; a commit also stays where it runs in a folder of `mktemp -d`
+  whose repository the line is not seen to make, as one a loop runs `git init` in, unless the line makes a link with
+  `ln`, writes a `gitdir:`, copies or moves a folder in from outside them (`cp -r`, `mv`, `rsync`, `ditto`) or adds
+  a work tree of a repository that was there),
   `git -c core.hooksPath=…`, a variable that swaps the git or the program it connects with
   (`PATH`, `GIT_SSH_COMMAND`, `GIT_SSH`, `GIT_SSH_VARIANT`, `GIT_EXEC_PATH`, `GIT_PROXY_COMMAND`, `GIT_SSL_NO_VERIFY`,
   `GIT_SSL_CAINFO`, `GIT_SSL_CAPATH`, and every `*_PROXY` and `*_proxy`) given to a `git push`, `fetch`, `pull`, `ls-remote`,
@@ -1795,7 +1804,12 @@ step earlier, before each tool call, from the same `areas.txt`:
   from the repository, and pass) (any other key, a read and taking a key away pass), a file put in the place of one of them
   by `cp`, `mv`, `ln`, `install`, `rsync`, `ditto`, `dd of=` or `tee`, whatever it holds (a copy taken from one passes),
   and so is one a redirect carries there from anywhere but the words and heredocs of the command (`cat file >`, a pipe
-  into `cat`, `sed … >`), and
+  into `cat`, `sed … >`),
+  code the command runs that writes one of them (`code_settings_change`): a setting of those keys spelled in any string of
+  the code, and for the operator's and the machine's files a text the code does not spell out (copied, moved or linked
+  from another file, read from one, taken in from an argument, the environment or standard input, or a `replace` of what
+  the file held by texts that name no key); a harmless setting spelled in the code passes, and so does the home of a
+  `HOME` the line or the code moves, and
   any write of ssh's own config file in the operator's `.ssh` folder; and a line that writes one of git's settings
   files, whatever it writes and however (a redirect, a heredoc, `sed -i`, Python), or has `git config` set
   `include.path`, `includeIf.*.path`, `url.*.insteadOf` or `pushInsteadOf`, and then commits or pushes from a repository

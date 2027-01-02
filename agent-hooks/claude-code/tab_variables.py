@@ -25,8 +25,15 @@ MENTIONED = re.compile(rf"(?<!\w)(?:{_NAME})(?!\w)"
 TABS_FILES = frozenset({"tabs", "tabs.py"})
 #: A word that assigns one of them.
 ASSIGNED = re.compile(rf"({_NAME})(\+?)=(.*)", re.S)
-#: A variable of the line given one of the names (`n=PWA_SID`), through which a builtin may take it.
-NAME_HELD = re.compile(rf"(?<![\w$])([A-Za-z_]\w*)=({_NAME})(?![\w=])")
+
+
+def held_as(names: str) -> re.Pattern[str]:
+    """A variable of a line given one of `names` (a pattern), through which a builtin may take it."""
+    return re.compile(rf"(?<![\w$])([A-Za-z_]\w*)=({names})(?![\w=])")
+
+
+#: A variable of the line given one of the names (`n=PWA_SID`).
+NAME_HELD = held_as(_NAME)
 #: The builtins whose operands are assignments, and those that write the names their operands are.
 DECLARING = frozenset({"declare", "export", "local", "readonly", "typeset"})
 WRITING = frozenset({"getopts", "mapfile", "read", "readarray", "unset"})
@@ -90,10 +97,10 @@ def _env_removes(leading: list[str]) -> str | None:
     return None
 
 
-def with_names(word: str, line: str) -> str:
-    """`word` with each variable `line` (its quotes taken out) gives one of the names written as that name. Read off
-    the text alone: a line that unsets through a variable leaves no value of it that is sure."""
-    for variable, name in NAME_HELD.findall(line):
+def with_names(word: str, line: str, held: re.Pattern[str] = NAME_HELD) -> str:
+    """`word` with each variable `line` (its quotes taken out) gives one of the names of `held` written as that name.
+    Read off the text alone: a line that unsets through a variable leaves no value of it that is sure."""
+    for variable, name in held.findall(line):
         word = re.sub(rf"\$\{{{variable}\}}|\${variable}(?!\w)", name, word)
     return word
 
