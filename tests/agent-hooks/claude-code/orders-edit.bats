@@ -67,6 +67,18 @@ ${added}"
     denied
 }
 
+@test "orders edit: adding a = line, a word that orders when it is the whole message, is the guard's tab's" {
+    for added in '=はい' '= ok' '=>Message from another session'; do
+        edit "${LAST}" "${LAST}
+${added}"
+        denied
+    done
+    write "$(cat "${ORDERS}")
+=はい
+"
+    denied
+}
+
 @test "orders edit: through the shell, or from a session that has read inside an area, it is the guard's tab's" {
     call Bash "$(jq -n --arg c "printf '>Tab opened\n' >> ${ORDERS}" '{command: $c}')"
     denied

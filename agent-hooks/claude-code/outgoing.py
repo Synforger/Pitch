@@ -155,6 +155,7 @@ beside = later_part("beside")
 bucket_copies = later_part("bucket_copies")
 connected = later_part("connected")
 curl_options = later_part("curl_options")
+device_orders = later_part("device_orders")
 client_files = later_part("client_files")
 gate_checks = later_part("gate_checks")
 jump_hosts = later_part("jump_hosts")
@@ -3032,6 +3033,12 @@ def _code_form_sends(words: list[str], stdin, script: tuple[str, str] | None, bo
                 carried, _ = opened_by(code, python, source, command, folder, sent.code)
             out += [Send(place, code, [], because=because, opens=opens, untold=untold, spoken=handed.text,
                          spoken_opens=handed_opens, carried=carried) for place in places]
+        if "device" in code and "ops" in code:       # the operations the code asks of the phone (device_orders.py)
+            python = tool.startswith("python")
+            if names := device_orders.code_names(code, python, os.environ.get(device_orders.URL_VARIABLE),
+                                                 destinations_read_once(send_scan)):
+                opens, untold = opened_by(code, python, source, command, folder)
+                out += [Send(name, code, [], because=because, opens=opens, untold=untold) for name in names]
     return out
 
 
@@ -3139,6 +3146,8 @@ def other_sends(command: str, cwd: str | CommandFolder, send_scan: Path, *, type
             out += ws_sends(args, stdin, folder, send_scan)
         elif tool == "tmux":
             out += tmux_sends(args)
+        elif tool == "cpc":
+            out += cpc_sends(args, command, send_scan)
         elif tool == "sftp":
             out += sftp_sends(args, stdin, folder, send_scan, values, command)
         elif tool == "osascript":
@@ -3266,8 +3275,9 @@ def _line_sends(command: str, cwd: str | CommandFolder, send_scan: Path, depth: 
         try:
             with replaced_files.reading(rounds, start.paths):
                 found = (curl_sends(rounds, cwd, send_scan, fed, typed_line=command if typed else None)
-                         + other_sends(rounds, cwd, send_scan, typed=typed, fed=fed)
-                         + code_sends(command, cwd, send_scan, depth, from_code, fed, behind=behind))
+                         + other_sends(rounds, cwd, send_scan, typed=typed, fed=fed))
+                found += operation_sends(found, rounds, send_scan)
+                found += code_sends(command, cwd, send_scan, depth, from_code, fed, behind=behind)
         finally:
             _command_lines.reset(above)
         if typed:
@@ -3364,6 +3374,27 @@ def handed_key_sends(command: str, cwd: str | CommandFolder, send_scan: Path, fe
         found = sends("Bash", {"command": text}, cwd, send_scan, depth=1, fed=fed)
     return [Send(send.dest, "", [], addressed="\n".join(filter(None, (send.payload, send.addressed))), keys_only=True)
             for send in found if send.of_shell]
+
+
+def cpc_sends(args: list[str], command: str, send_scan: Path) -> list[Send]:
+    """`cpc device <type> <operation>`, which asks an operation of the operator's phone (device_orders.py)."""
+    prefix = f"{device_orders.URL_VARIABLE}="
+    assigned = [step.removeprefix(prefix).strip("'\"") for line in dict.fromkeys((*_command_lines.get(), command))
+                for step in line_assignments(line, destination_words.known_values(line)) if step.startswith(prefix)]
+    names = device_orders.cpc_names(args, assigned, os.environ.get(device_orders.URL_VARIABLE),
+                                    destinations_read_once(send_scan))
+    unknown = RUNTIME_WORD if any(map(expands, args)) else None
+    return [Send(name, "\n".join(args), [], unknown) for name in names]
+
+
+def operation_sends(found: list[Send], line: str, send_scan: Path) -> list[Send]:
+    """The sends of a command line that ask the phone for an operation, once more under the operation's name."""
+    # Asked in words of its own, so that a call that names no such path loads nothing of device_orders.
+    if not ("device" in line and "ops" in line or any("/device/ops" in send.dest for send in found)):
+        return []
+    named = device_orders.line_names(found, line, os.environ.get(device_orders.URL_VARIABLE), RUNTIME_WORD,
+                                     destinations_read_once(send_scan))
+    return [send._replace(dest=name) for send, name in named]
 
 
 def to_session(to: str, payload: str, event: dict | None) -> str | None:
