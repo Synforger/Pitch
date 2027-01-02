@@ -59,9 +59,10 @@ its remote-tracking refs say.
     dest-known.py ranges <remote>           the same for every ref line pre-push reads (on stdin)
                                             together: one revspec of all they send
     dest-known.py build <dir> <ref>...      write what the refs hold into <dir>
-    dest-known.py patch <dir> <rev>...      "+++ b/<path>" for every file a commit touches and
-                                            "+<line>" for every line it adds to a file whose blob
-                                            <dir> does not hold, less what `kin` wrote
+    dest-known.py patch <dir> <rev>...      "+++ b/<path>" for every file a commit leaves changed (the
+                                            name of a deleted one is not sent) and "+<line>" for every
+                                            line it adds to a file whose blob <dir> does not hold, less
+                                            what `kin` wrote
     dest-known.py tags <rev>...             the annotated tags the tips of revs are, one a line
     dest-known.py sent <dir> <out> <rev>...
                                             what the word scan of a push reads, each part into a file of the
@@ -429,32 +430,82 @@ def push_ranges(remote: str, ref_lines: list[str]) -> tuple[bool, str] | None:
     return rewritten, " ".join(dict.fromkeys(tips + bounds))
 
 
-def added_by(log: str, objects: set[str]) -> list[tuple[str, str, list[tuple[str, str]], list[str]]]:
-    """(sha, text, added lines as (path, line), paths) of each commit in `git log --format=%x00%H%x00%B%x00 -p`
-    output: a file whose blob `objects` holds adds no line."""
-    parts = log.split("\0")
-    rows = []
-    for sha, text, patch in zip(parts[1::3], parts[2::3], parts[3::3]):
-        added, paths, current, kept = [], [], "?", True
-        for line in patch.splitlines():
-            if line.startswith("diff "):
-                kept = True
-            elif line.startswith("index ") and ".." in line:
-                kept = line.split("..", 1)[1].split()[0] not in objects
-            elif line.startswith("+++ "):
-                current = line[6:] if line.startswith("+++ b/") else line[4:]
-                paths.append(current)
-            elif line.startswith("+") and kept:
-                added.append((current, line[1:]))
-        rows.append((sha, text, added, paths))
+def patch_log(*revs: str, stdin: str | None = None) -> bytes:
+    """The commits of revs as `added_by` reads them, each as \\0<sha>\\0<text>\\0, the raw line of every file it
+    changes (`-z`: a name as it is, whatever it holds) and its patch. --cc gives a merge the same patch
+    `git show` would; --full-index names each blob in full. What a setting of the repository could add to the
+    output or leave out of it is said here."""
+    return subprocess.run(
+        ["git", "log", "-z", "--raw", "--format=%x00%H%x00%B%x00", "-p", "--cc", "--full-index", "--root",
+         "--no-color", "--no-ext-diff", "--no-relative", "--no-show-signature", "--submodule=short",
+         "--src-prefix=a/", "--dst-prefix=b/", *revs],
+        input=None if stdin is None else stdin.encode(), capture_output=True, check=True).stdout
+
+
+def field(log: bytes, at: int) -> tuple[bytes, int]:
+    """The bytes from `at` to the next NUL, and where what follows it starts."""
+    stop = log.index(b"\0", at)
+    return log[at:stop], stop + 1
+
+
+def as_text(data: bytes) -> str:
+    """A commit text as `git` gives it (`commits`): a digest of it is compared with the destination's."""
+    return data.decode("utf-8", "replace").replace("\r\n", "\n").replace("\r", "\n")
+
+
+def lines_of(line: bytes) -> list[str]:
+    """One line of a patch as the checks read it. git ends a line at a newline alone, and a return or another
+    line break inside it does not end what is added: each piece it makes is a line, as the documents are read."""
+    return line.decode("utf-8", "replace").splitlines() or [""]
+
+
+def added_in(patch: bytes, objects: set[str]) -> list[tuple[str, str]]:
+    """(path, line) of every line the patch of one commit adds, less those of a file whose blob `objects` holds.
+    Inside a hunk every line opens with its sign, one column a parent, so what a line holds (`++ x`, a NUL, the
+    look of a header) is never read as anything but what the file holds."""
+    added, path, kept, signs = [], "?", True, 0
+    for line in patch.split(b"\n"):
+        if line.startswith(b"diff "):
+            kept, signs = True, 0
+        elif line.startswith(b"@@"):
+            signs = len(line) - len(line.lstrip(b"@")) - 1
+        elif signs:
+            if kept and line.startswith(b"+"):
+                added.extend((path, piece) for piece in lines_of(line[signs:]))
+        elif line.startswith(b"index ") and b".." in line:
+            kept = line.split(b"..", 1)[1].split()[0].decode("ascii", "replace") not in objects
+        elif line.startswith(b"+++ "):
+            name = line[4:].rstrip(b"\t").strip(b'"')       # a label of the line, not what a name is judged by
+            path = name.removeprefix(b"b/").decode("utf-8", "replace")
+    return added
+
+
+def added_by(log: bytes, objects: set[str]) -> list[tuple[str, str, list[tuple[str, str]], list[str]]]:
+    """(sha, text, added lines as (path, line), paths) of each commit of `patch_log`: the paths are those of the
+    files it leaves changed (a deleted one sends no name), and a file whose blob `objects` holds adds no line."""
+    rows: list[tuple[str, str, list[tuple[str, str]], list[str]]] = []
+    at = 0
+    while at < len(log):
+        if log[at] in b"\0\n":                                # what stands between the parts
+            at += 1
+        elif log.startswith(b":", at):                       # the raw line of one file
+            meta, at = field(log, at)
+            name, at = field(log, at)
+            if meta.rsplit(b" ", 1)[-1].startswith((b"R", b"C")):
+                name, at = field(log, at)                    # renamed or copied: the new name follows the old
+            parents = len(meta) - len(meta.lstrip(b":"))
+            if meta[parents:].split()[parents] != b"000000":  # the mode it is left with
+                rows[-1][3].append(name.decode("utf-8", "replace"))
+        elif log.startswith(b"diff ", at):                   # the patch: up to the NUL that opens the next commit
+            stop = log.find(b"\n\0", at)
+            stop = len(log) if stop < 0 else stop + 1
+            rows[-1][2].extend(added_in(log[at:stop], objects))
+            at = stop
+        else:
+            sha, at = field(log, at)
+            text, at = field(log, at)
+            rows.append((sha.decode("ascii"), as_text(text), [], []))
     return rows
-
-
-def patch_log(*revs: str, stdin: str | None = None) -> str:
-    """The commits of revs with their patches, each as \\0<sha>\\0<text>\\0<patch>. --cc gives a merge the
-    same patch `git show` would; --full-index names each blob in full."""
-    return git("log", "--format=%x00%H%x00%B%x00", "-p", "--cc", "--full-index", "--no-color", "--no-ext-diff", *revs,
-               stdin=stdin)
 
 
 class Kin(NamedTuple):
