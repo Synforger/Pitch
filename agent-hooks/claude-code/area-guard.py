@@ -4797,14 +4797,15 @@ def words_of(steps: list[Step]) -> list[str]:
 
 
 def ran_scripts(command: str, cwd: str, depth: int = 0, *, fed_only: bool = False,
-                every_form: bool = False) -> list[tuple[str, str, str]]:
+                every_form: bool = False, own_only: bool = False) -> list[tuple[str, str, str]]:
     """(the program the code is read as, the code, the folder it runs in) for each file of code the
     command hands to a program (calls.read), in order, following where the command stands (Standing),
     a shell's `-c` string and `eval` included. With `fed_only`, only the code a program reads from the
-    files on its standard input (`bash < run.sh`, `cat run.sh | bash`). `every_form`: see
+    files on its standard input (`bash < run.sh`, `cat run.sh | bash`). `every_form` and `own_only`: see
     ran_scripts_with_arguments."""
     return [(source.program, source.text, here) for source, here
-            in ran_scripts_with_arguments(command, cwd, depth, fed_only=fed_only, every_form=every_form)]
+            in ran_scripts_with_arguments(command, cwd, depth, fed_only=fed_only, every_form=every_form,
+                                          own_only=own_only)]
 
 
 #: A file named under a head no reading settles: `$D/x.py`, `$OLDPWD/x.py`, `$(git rev-parse --show-toplevel)/x.py`.
@@ -4859,19 +4860,20 @@ Ran = tuple[calls.Source, str]
 
 
 def ran_scripts_with_arguments(command: str, cwd: str, depth: int = 0, *, fed_only: bool = False,
-                               every_form: bool = False, led_by: tuple[tuple[str, str], ...] = ()) -> tuple[Ran, ...]:
+                               every_form: bool = False, led_by: tuple[tuple[str, str], ...] = (),
+                               own_only: bool = False) -> tuple[Ran, ...]:
     """ran_scripts, and the words the command hands each file as its arguments and the file the code
     was read from. A word that goes through a link the line made before it is handed a second time written as
     where the link leads (line_links; `led_by` as for named_with_folders). A call of the hook reads each command
     line from each folder once, and names each file run the same way once. `every_form` reads each script as it
     stands as well as with its own place written out (CallReading.every_form): a judgement of what is sent asks
-    for it."""
-    return _ran_scripts(command, cwd, depth, fed_only, every_form, led_by, calls.current())
+    for it. `own_only` leaves out the files a Python call imports: what is left is the code the line runs."""
+    return _ran_scripts(command, cwd, depth, fed_only, every_form, led_by, own_only, calls.current())
 
 
 @functools.lru_cache(maxsize=None)
 def _ran_scripts(command: str, cwd: str, depth: int, fed_only: bool, every_form: bool,
-                 led_by: tuple[tuple[str, str], ...], _judged: object) -> tuple[Ran, ...]:
+                 led_by: tuple[tuple[str, str], ...], own_only: bool, _judged: object) -> tuple[Ran, ...]:
     """ran_scripts_with_arguments, kept by one spelling of what was asked, however its caller wrote it. `_judged`
     is what calls.read reads beside the arguments: the line being judged."""
     written = spell_home(in_run_order(command))
@@ -4890,7 +4892,7 @@ def _ran_scripts(command: str, cwd: str, depth: int, fed_only: bool, every_form:
         for code in [*lines, *map(shlex.join, nested)] if depth < NESTED else []:
             for here in places:
                 found += ran_scripts_with_arguments(code, here, depth + 1, fed_only=fed_only, every_form=every_form,
-                                                    led_by=links.made())
+                                                    led_by=links.made(), own_only=own_only)
         if rest and not standing.move(os.path.basename(rest[0]), rest[1:]):
             fed = tuple(fed_files(steps, index, standing.here))
             made: list[tuple[str, str]] = []
@@ -4907,15 +4909,19 @@ def _ran_scripts(command: str, cwd: str, depth: int, fed_only: bool, every_form:
                     if not fed_only or (fed and calls.read(Call(tuple(call), here)).on_disk is None):
                         found += [(source, here) for source in (reading.every_form if every_form else reading.sources)]
                     if not fed_only:
-                        found += [(source, here) for source in (*reading.imported, *reading.startup)]
+                        # the module `-m` names is found as imports are, and is what the call runs
+                        imported = [each for each in reading.imported
+                                    if not own_only or calls.python_imports.runs_module(call, each.file)]
+                        found += [(source, here) for source in (*imported, *reading.startup)]
                         for code in reading.handed_lines if depth < NESTED else ():
                             found += ran_scripts_with_arguments(code, here, depth + 1, every_form=every_form,
-                                                                led_by=links.made())
+                                                                led_by=links.made(), own_only=own_only)
                     if reading.on_disk is None and depth < NESTED and SHELL_CODE.fullmatch(tool):
                         codes = code_options.first_code(tool, call[1:])
                         for code in map(standing.handing, codes):
                             found += ran_scripts_with_arguments(code, here, depth + 1, fed_only=fed_only,
-                                                                every_form=every_form, led_by=links.made())
+                                                                every_form=every_form, led_by=links.made(),
+                                                                own_only=own_only)
             for place, target in made:
                 links.add(place, target)
         held.read(index)
@@ -10362,18 +10368,19 @@ def owner_refusal() -> str | None:
     return ASK_GUARD_TAB.format(tier=guard_tier())
 
 
-def handed_code(command: str, cwd: str) -> list[tuple[str, str, str]]:
+def handed_code(command: str, cwd: str, *, own_only: bool = False) -> list[tuple[str, str, str]]:
     """(the program, the code, the folder it runs in) for the code a command hands to an interpreter
     that is not a shell: a file of code (ran_scripts), a `-c` / `-e` string, a heredoc or a
-    here-string fed to it. Code given on the line is read from the folder the command started in."""
-    found = [(program, code, here) for program, code, here in ran_scripts(command, cwd)
+    here-string fed to it. Code given on the line is read from the folder the command started in.
+    `own_only`: as ran_scripts."""
+    found = [(program, code, here) for program, code, here in ran_scripts(command, cwd, own_only=own_only)
              if not SHELL_CODE.fullmatch(program)]
     line, fed = split_heredocs(command)
     found += [(program, body, cwd) for program, body in fed if calls.language_of(program) not in (None, "shell")]
     for words, _, here_string, _ in read_steps(line, written=command):
         rest, lines, nested = program_words(words)
         for code in [*lines, *map(shlex.join, nested)]:
-            found += [handed for handed in handed_code(code, cwd) if handed not in found]
+            found += [handed for handed in handed_code(code, cwd, own_only=own_only) if handed not in found]
         tool = os.path.basename(rest[0]) if rest else ""
         if calls.language_of(tool) in (None, "shell"):
             continue
@@ -11019,6 +11026,46 @@ LOOPS_OVER_OPTIONS = re.compile(r"\bfor\s+\w+\s+in\b[^;\n]*?\s(?:-|[\w.-]+=)")
 LOOPS_OVER_PATHS = re.compile(r"\bfor\s+\w+\s+in\b[^;\n]*?[/~]")
 
 
+#: What a refusal that stands on a file the call only imports says to do in its place.
+INSTEAD_OF_IMPORT = "instead of importing it, use that tool's own command or read a copy of its data directly"
+
+
+def python_bypass(code: str, here: str, areas, depth: int, outermost: tuple[str, str], given: tuple[str, ...],
+                  swapped: tuple[str, ...]) -> tuple[Refused, str | None] | None:
+    """Why what Python `code` runs switches the guards off or around, and the command line that does (None where it is
+    what the code hands a call with git), or None. The other arguments: as bypass."""
+    import code_git   # only a command that hands Python its code
+    # both readings: commands_run gives up on a `*name` and on a name given more than once (a helper
+    # called twice), which the reading of what code sends follows
+    ran = [*code_writes.python.commands_run(code),
+           *(code_git.command_line(run, here) for run in code_git.python_runs(code, None))]
+    for line in dict.fromkeys(ran):
+        if reason := bypass(line, here, areas, depth + 1, outermost, given, swapped):
+            return reason._replace(reason=f"{reason.reason}, in a command the Python code runs"), line
+    if found := code_writes.python.git_skip(code):
+        return Refused(f"Python code that runs git with {found}", operators=True), None
+    return None
+
+
+def import_named(refused: Refused, line: str | None, code: str, command: str, cwd: str,
+                 refuses: Callable[[str, str], object]) -> Refused:
+    """`refused`, with the file and line it stands on and what to do instead, where only a file the command's Python
+    imports holds the code that hit: nothing the command runs by itself is refused (`refuses`, asked of each such
+    code and its folder). Asked once the call is refused, so that a call that passes reads nothing more for it."""
+    if INSTEAD_OF_IMPORT in refused.reason or any(
+            calls.language_of(program) == "python" and refuses(own, here)
+            for program, own, here in handed_code(command, cwd, own_only=True)):
+        return refused
+    path = next((source.file for source, _ in ran_scripts_with_arguments(command, cwd)
+                 if source.file is not None and source.text == code), None)
+    if path is None:
+        return refused
+    number = code_writes.python.skip_line(code, line)
+    place = f"{path} line {number}" if number else str(path)
+    return refused._replace(
+        reason=f"{refused.reason}; that code is in {place}, which this call only imports: {INSTEAD_OF_IMPORT}")
+
+
 def bypass(command: str, cwd: str, areas, depth: int = 0,
            outermost: tuple[str, str] | None = None, given: tuple[str, ...] = (),
            swapped: tuple[str, ...] = ()) -> Refused | None:
@@ -11055,16 +11102,10 @@ def bypass(command: str, cwd: str, areas, depth: int = 0,
             return reason
     for program, code, here in handed_code(command, cwd) if depth < NESTED else []:
         if calls.language_of(program) == "python":
-            import code_git   # only a command that hands Python its code
-            # both readings: commands_run gives up on a `*name` and on a name given more than once (a helper
-            # called twice), which the reading of what code sends follows
-            ran = [*code_writes.python.commands_run(code),
-                   *(code_git.command_line(run, here) for run in code_git.python_runs(code, None))]
-            for line in dict.fromkeys(ran):
-                if reason := bypass(line, here, areas, depth + 1, outermost, given, swapped):
-                    return reason._replace(reason=f"{reason.reason}, in a command the Python code runs")
-            if found := code_writes.python.git_skip(code):
-                return Refused(f"Python code that runs git with {found}", operators=True)
+            judged = functools.partial(python_bypass, areas=areas, depth=depth, outermost=outermost, given=given,
+                                       swapped=swapped)
+            if hit := judged(code, here):
+                return import_named(*hit, code, command, cwd, judged)
         elif given and skip_variables.CODE_SEND.search(code) and (
                 reason := skip_variable("", (HIDDEN_SEND,), given)):
             return Refused(f"{program} code that spells a send: {reason}", operators=True)
