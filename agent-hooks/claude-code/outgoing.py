@@ -525,18 +525,28 @@ def carried(args: dict) -> tuple[list[str], list[str]]:
 
 
 def local_files(args: dict, cwd: str) -> list[Path]:
-    """Existing local files the call names under a file key (the Artifact `files` map included)."""
+    """Existing local files the call names under a file key (the Artifact `files` map included). A relative
+    name is looked for in the folder the call is typed in, and a source path also under the call's `root`,
+    the base an Artifact's source paths resolve against."""
     found = []
+    root = args.get("root")
+    base = Path(cwd) / os.path.expanduser(root) if isinstance(root, str) and root else None
     for key, value in args.items():
         if key not in FILE_KEYS:
             continue
-        candidates = strings(value)
+        sources, published = strings(value), []
         if isinstance(value, dict):
-            candidates += [k for k in value if isinstance(k, str)]
-        for c in candidates:
+            published = [k for k in value if isinstance(k, str)]
+        named = [(Path(cwd), c) for c in [*sources, *published]]
+        if base:
+            # a map's key is the name a file is published at, and its source too where the entry gives no `from`
+            if isinstance(value, dict):
+                sources = sources + [k for k, v in value.items() if isinstance(v, dict) and "from" not in v]
+            named += [(base, c) for c in sources]
+        for folder, c in named:
             p = Path(os.path.expanduser(c))
-            p = p if p.is_absolute() else Path(cwd) / p
-            if path_checks.is_file(p, untold=True):      # one that cannot be read goes unscanned
+            p = p if p.is_absolute() else folder / p
+            if p not in found and path_checks.is_file(p, untold=True):      # one that cannot be read goes unscanned
                 found.append(p)
     return found
 
