@@ -54,12 +54,6 @@ def asked_settings() -> subprocess.Popen:
 
 
 @functools.cache
-def asked_replaced() -> subprocess.Popen:
-    """The git asked for the replaced objects, started at the first call, as `asked_settings` is."""
-    return CleanContents.ask_replaced()
-
-
-@functools.cache
 def settings() -> dict[str, str]:
     """The settings of git the checks go by, as they were written, the last of each. Where git cannot say them
     the commit is refused: read as unset, the repository's own word list would give way to another."""
@@ -215,7 +209,7 @@ def mirror(changes: list[Staged], folder: Path) -> tuple[list[str], list[tuple[S
 
 def holds_a_word(changes: list[Staged]) -> bool:
     """Whether a staged content holds a word of the list, told by the scanner."""
-    clean = CleanContents(listed=settings().get("guard.wordlist", "").rstrip("\n"), replaced=asked_replaced())
+    clean = CleanContents(listed=settings().get("guard.wordlist", "").rstrip("\n"))
     unread = [change for change in changes if not clean.holds(change)]
     if not unread:
         print("anon-scan: clean")
@@ -252,7 +246,6 @@ def main(argv: list[str]) -> int:
     kind, local_status, allowed_from, top = repository_kind(argv[0]), int(argv[1]), argv[2], argv[3]
     if kind not in ("exempt", "corpus"):
         asked_settings()
-        asked_replaced()
     changes = staged_changes()
     # It runs before the `exempt` exit: an exempt repository skips the scans, not the tabs' folders.
     if held_elsewhere(changes, top):

@@ -27,6 +27,7 @@ import functools
 from collections.abc import Sequence
 from typing import NamedTuple
 
+from listed_names import AWK_LITERAL
 from programs import registry
 from shell_commands import for_shell
 
@@ -70,6 +71,62 @@ def _options_of(tool: str) -> _Options | None:
                     valued, subcommands)
 
 
+@functools.cache
+def takes_program(tool: str) -> bool:
+    """Whether `tool` takes its code as an operand of its own (`program_operand`: `awk '...'`), which is read only
+    where that code hands a command to a shell (calls_shell)."""
+    return any(entry.get("program_operand") for entry in registry.entries(tool, "code"))
+
+
+def calls_shell(tool: str, code: str) -> bool:
+    """Whether the code of a `tool` that takes_program hands a command to a shell: a call or a pipe outside its
+    strings, comments and regular expressions."""
+    return bool(registry.regex(tool, "code", "shell_calls").search(AWK_LITERAL.sub(" ", code)))
+
+
+def program_file(tool: str, args: Sequence[str]) -> tuple[str, list[str]] | None:
+    """(the file a `tool` that takes_program reads its program from, the words after it), or None where it reads it
+    from no file."""
+    options = registry.words_of(tool, "code_file", "file_options")
+    for at, word in enumerate(args):
+        if word == "--":
+            break
+        if word in options:
+            return (args[at + 1], list(args[at + 2:])) if at + 1 < len(args) else None
+        for option in options:      # `-fx.awk`, `--file=x.awk`
+            joined = option + ("=" if option.startswith("--") else "")
+            if word.startswith(joined) and len(word) > len(joined):
+                return word[len(joined):], list(args[at + 1:])
+    return None
+
+
+def _program_words(tool: str, args: Sequence[str]) -> list[HandedCode]:
+    """The code a `tool` that takes_program is handed in a word, where that code calls a shell: each value of its
+    `program_options`, else its first operand when no file holds the program."""
+    handing = registry.words_of(tool, "code", "program_options")
+    valued = registry.words_of(tool, "code_file", "options_with_value")
+    handed: list[HandedCode] = []
+    operand: int | None = None
+    at = 0
+    while at < len(args):
+        word = args[at]
+        at += 1
+        if word == "--":
+            operand = at if at < len(args) else None
+            break
+        if word in handing and at < len(args):
+            handed.append(HandedCode(at, args[at], attached=False))
+            at += 1
+        elif word in valued:
+            at += 1
+        elif not (len(word) > 1 and word[0] == "-"):
+            operand = at - 1
+            break
+    if not handed and operand is not None and program_file(tool, args[:operand]) is None:
+        handed = [HandedCode(operand, args[operand], attached=False)]
+    return [each for each in handed if calls_shell(tool, each.text)]
+
+
 def hands_code(tool: str) -> bool:
     """Whether the row of `tool` lists an option or a subcommand that hands it code."""
     return _options_of(tool) is not None
@@ -80,7 +137,7 @@ def code_words(tool: str, args: Sequence[str]) -> list[HandedCode]:
     in the order they stand; none for a program whose row lists no such option."""
     options = _options_of(tool)
     if options is None:
-        return []
+        return _program_words(tool, args) if takes_program(tool) else []
     if options.shell:
         return [handed._replace(text=for_shell(tool, handed.text)) for handed in _shell_words(args, options)]
     found = _interpreter_words(args, options)
