@@ -4048,7 +4048,8 @@ The refusal itself names none of these.
 
 A call that takes something out only by a commit or by `tabs` commands (`send`, `report`, `new`, the writing words of
 `deck`) waits for less, where its words tell every file it may carry: only the looks that may list one of those files,
-and none where it carries no file, as for a `tabs deck log` whose words are written on the line. A `tabs` line is told
+and none where it carries no file, as for a `tabs deck log` whose words are written on the line. A `WebSearch` or a
+`WebFetch` carries none either: all it sends is in the call, which the send check reads. A `tabs` line is told
 only where every command of it writes what its words tell: `tabs`, a program that only reads, `git add` and `git
 commit`, with a file written by a redirection only from `cat`, `echo`, `printf`, `head` or `tail` that no pipe feeds,
 and with a `cd` only where it surely moves the shell that runs what follows: the `cd`s lead the line as
