@@ -117,7 +117,8 @@ fi
 # --- collect everything this call would transmit -----------------------------
 payload="$(mktemp)"
 stdin_file=""
-cleanup() { rm -f "${payload}" "${stdin_file}"; }
+argv_file=""
+cleanup() { rm -f "${payload}" "${stdin_file}" "${argv_file}"; }
 trap cleanup EXIT
 
 # The argument vector — minus the paths of files whose *contents* are the
@@ -255,7 +256,6 @@ esac
 # The call's arguments, NUL-separated: where it sends is read from them by the word list's
 # choice below and by the corpus scan.
 argv_file="$(mktemp)"
-trap 'cleanup; rm -f "${argv_file}"' EXIT
 printf '%s\0' "$@" > "${argv_file}"
 
 # The word list follows the repository the call sends to, as a push's does: the git settings of
@@ -319,7 +319,10 @@ if [ "${GUARD_CORPUS_SKIP:-0}" != "1" ]; then
     fi
 fi
 
+# `exec` runs no EXIT trap, and what this call carried must not stay on disk: it is removed here, with the
+# captured input already open for gh to read.
 if [ -n "${stdin_file}" ]; then
-    exec "${REAL_GH}" "$@" < "${stdin_file}"
+    exec < "${stdin_file}"
 fi
+cleanup
 exec "${REAL_GH}" "$@"

@@ -537,3 +537,34 @@ sends() {
     run bash -c "printf 'a\0b\n' | gh pr create -t '${SENTINEL}' -F -"
     if [ "${status}" -eq 0 ] || ran; then echo "sent with a NUL on the input"; return 1; fi
 }
+
+# --- what the shim leaves behind ---------------------------------------------------
+
+# mktemp ignores TMPDIR on macOS, so a stand-in ahead of it says where the shim's files are made.
+own_mktemp() {
+    TEMP_DIR="${BATS_TEST_TMPDIR}/temp"
+    mkdir -p "${TEMP_DIR}"
+    printf '#!/usr/bin/env bash\nexec "%s" "$@" "%s/XXXXXX"\n' "$(command -v mktemp)" "${TEMP_DIR}" > "${SHIM_DIR}/mktemp"
+    chmod +x "${SHIM_DIR}/mktemp"
+}
+
+@test "gh-guard: nothing the call carried is left in a temporary file once gh runs" {
+    own_mktemp
+    run bash -c "printf 'body MARKER-ON-INPUT\n' | gh pr create -t MARKER-IN-ARGUMENTS -F -"
+    [ "$status" -eq 0 ]
+    ran
+    run grep -r MARKER "${TEMP_DIR}"
+    [ "$status" -eq 1 ] || { echo "left: ${output}"; return 1; }
+}
+
+@test "gh-guard: gh takes the shim's place, with its own exit status and the standard input it was given" {
+    printf '#!/usr/bin/env bash\necho "pid $$"\ncat\nexit 7\n' > "${REAL_DIR}/gh"
+    echo "the input" > "${BATS_TEST_TMPDIR}/input"
+    local form
+    for form in "-F -" "-b text"; do
+        run bash -c "echo \"pid \$\$\"; exec gh pr create -t t ${form} 2>/dev/null < '${BATS_TEST_TMPDIR}/input'"
+        [ "${status}" -eq 7 ]
+        [ "${lines[0]}" = "${lines[1]}" ] || { echo "not the same process: ${output}"; return 1; }
+        [ "${lines[2]}" = "the input" ]
+    done
+}
