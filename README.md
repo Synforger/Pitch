@@ -4181,10 +4181,10 @@ Kept are the line numbers, or that nothing was found: never a word, a value, a l
 session's own, as before.
 
 Nothing is kept of a run that did not finish or could not be made, of a file it could not read, of one that changed
-while it was read or less than 0.1 s before (2 s where the file system keeps whole seconds), of an object git
-replaces, or of one that holds the header of a private key: gitleaks reads such a key across all it is given, so
-where one is, every block is shown to it and none is kept. The comparison of copies goes by what each session read and
-is not kept. An entry is taken for 24 hours, and at most 10,000 stay (cleared once an hour).
+while it was read or less than 0.1 s before (2 s where the file system keeps whole seconds), or of one that holds the
+header of a private key: gitleaks reads such a key across all it is given, so where one is, every block is shown to it
+and none is kept. The comparison of copies goes by what each session read and is not kept. An entry is taken for 24
+hours, and at most 10,000 stay (cleared once an hour).
 
 What the git hooks take, and gitleaks' answers, are kept only by a guard installed as `<platform root>/tools/<name>/`, under that
 root's marks, whatever `AREA_GUARD_STATE` and the other variables say: a hook inherits what is written ahead of its
@@ -4862,8 +4862,8 @@ contract:
   one place, `scanners/destinations/dest-known.py`: which commits go out, whether the push
   rewrites history, and of a rewrite what the destination already holds. No
   check reads the history on its own, and pre-push turns `git replace` off
-  for all of them: a push sends the objects as they are. A rewritten history (a force push, or
-  a whole history sent again) gets a new hash for every commit, colleagues'
+  for all of them: a push sends the objects as they are. pre-commit does the
+  same for what is staged. A rewritten history (a force push, or a whole history sent again) gets a new hash for every commit, colleagues'
   too, so the destination is fetched once and every check leaves out the
   same things — files whose blob it holds, commit texts it holds, authors
   and committers it carries. What the rewrite made new is checked as before.
