@@ -393,6 +393,8 @@ BLOCKS_OPEN = frozenset({"case", "for", "if", "select", "until", "while"})
 BLOCKS_CLOSE = frozenset({"done", "esac", "fi"})
 #: A use of a variable in a word: `$name`, `${name}`, `${name[0]}`, `${name[@]}`.
 HELD_USE = re.compile(r"\$\{([A-Za-z_]\w*)(?:\[(\d+|[@*])\])?\}|\$([A-Za-z_]\w*)")
+#: What ends a word of the lines `xargs` reads, a NUL or a tab spelled for printf included.
+WORD_ENDS = re.compile(r"\\[0t]|\s+")
 #: An array set to a list of words written out, as the line spells it.
 ARRAY_LITERAL = re.compile(r"(?<![\w$.-])([A-Za-z_]\w*)=\(([^()]*)\)")
 #: What stands in a value the line does not show.
@@ -849,9 +851,10 @@ class HeldValues:
         return [line for each in self.variants([for_shell(program, word) for word in bare])
                 for line in printed_lines(each)]
 
-    def input_of(self, at: int) -> list[str]:
+    def input_of(self, at: int, *, unspelled: bool = False) -> list[str]:
         """The lines the command `at` reads on its standard input, where the line spells them: from a here-string,
-        a heredoc, an `echo` or a `printf` piped or substituted into it, or into a loop or a group that holds it."""
+        a heredoc, an `echo` or a `printf` piped or substituted into it, or into a loop or a group that holds it. A
+        line that uses what the command line does not spell is left out, or with `unspelled` kept as written."""
         program = next(iter(_bare(self.commands[at][0])), "")       # which runs what it reads, where it is a shell
         holders = {at: [at]}
         for start, end in self._loops.items():
@@ -870,8 +873,22 @@ class HeldValues:
                 lines += here.splitlines() if here is not None else []
                 lines += self._printed(each, program) if ("<", "<(") in redirects else []
                 if lines:
-                    return [filled for line in lines for filled in self.written_out(for_shell(program, line))]
+                    return [filled for line in lines for filled in self.written_out(for_shell(program, line))
+                            or ([for_shell(program, line)] if unspelled else [])]
         return []
+
+    def fed_words(self, at: int) -> list[str]:
+        """The words an `xargs` of the command `at` may add to what it runs: of each line the command reads
+        (input_of), the line whole (`xargs -I{}`) and its words; and the words of an `echo` or a `printf` piped
+        straight in, each as written, a blank inside one kept."""
+        words: list[str] = []
+        if at and self.commands[at - 1][3] in PIPED_AFTER:
+            before = self.commands[at - 1][0]
+            if before and os.path.basename(before[0]) in ECHOES:
+                words += before[1:]
+        for line in self.input_of(at, unspelled=True):
+            words += [line.strip(), *WORD_ENDS.split(line)]
+        return [word for word in dict.fromkeys(words) if word and not word.startswith("-")]
 
     def _piped(self, at: int, program: str) -> list[str]:
         """The lines that reach a pipe from the command `at`: what it prints; what comes to it, where it passes its
@@ -884,8 +901,10 @@ class HeldValues:
         return [line for each in range(self.group_start(at), at + 1) for line in self._printed(each, program)]
 
     def group_start(self, at: int) -> int:
-        """Where the group that closes at the command `at` opens, else `at`."""
+        """Where the group or the loop that closes at the command `at` opens, else `at`."""
         words = self.commands[at][0]
+        if words[:1] == ["done"]:
+            return next((start for start, end in self._loops.items() if end == at), at)
         if words[:1] == ["}"]:
             return next((start for start, frames in self._opens.items()
                          if any(not function and end == at for function, end in frames)), at)

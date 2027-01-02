@@ -4401,8 +4401,7 @@ def _names_read(command: str, cwd: str, depth: int, *, deployed_code: bool, dist
         return [code, *environment_paths.written_out(
             code, {name: values for name, values in held_for(held, ahead).items() if name not in asked})]
 
-    def one(words: list[str], stdin: str | None, fed: list[str], piped: list[str] | None = None,
-            at: int = 0) -> bool:
+    def one(words: list[str], stdin: str | None, fed: list[str], at: int, *, fed_to: bool = False) -> bool:
         """Read one command: True where it set variables or moved, which is read once."""
         set_words = words
         while set_words[:1] == ["{"]:       # `{ D=/a/b; }` sets D in the shell that runs what follows
@@ -4453,8 +4452,8 @@ def _names_read(command: str, cwd: str, depth: int, *, deployed_code: bool, dist
         given = {name: filled(value) for name, equals, value in
                  (word.partition("=") for word in ahead if ASSIGNMENT.match(word))}
         handed_code = functools.partial(run_given, given)
-        if piped and any(os.path.basename(word) == "xargs" for word in ahead):
-            words = [*words, *piped]        # xargs adds the words it reads to the command
+        if fed_to and any(os.path.basename(word) == "xargs" for word in ahead):
+            words = [*words, *held.fed_words(at)]       # xargs adds the words it reads to the command
         if words[:1] == ["eval"]:       # `eval "$S"` runs what the line set S to
             lines = list(dict.fromkeys([*lines, " ".join(filled(for_zsh_within(word)) for word in words[1:])]))
         elif words[:1] == ["trap"]:     # its action, where the line holds every value it spells (`$tmp` unknown: not read)
@@ -4463,7 +4462,7 @@ def _names_read(command: str, cwd: str, depth: int, *, deployed_code: bool, dist
         for code in lines:
             handed_code("bash", code, standing.here)
         for inner in nested:
-            one(inner, None, [], at=at)
+            one(inner, None, [], at)
         if not words:
             return False
         tool = os.path.basename(words[0])
@@ -4640,8 +4639,7 @@ def _names_read(command: str, cwd: str, depth: int, *, deployed_code: bool, dist
         for _ in held.each_value(texts):    # once, and again for each other value a name it uses may hold
             written.extend((filled(target), folder) for operator, target in redirects if ">" in operator
                            for folder in dict.fromkeys((standing.here, *standing.stayed)))
-            if one(words, stdin, files,
-                   echoed(commands[index - 1]) if index else [], index):
+            if one(words, stdin, files, index, fed_to=True):
                 own = True
                 break
         if not own:
@@ -4708,16 +4706,6 @@ def _names_read(command: str, cwd: str, depth: int, *, deployed_code: bool, dist
             elif lost and not os.path.isabs(left) and name not in ("-", "/dev/null"):
                 reached.unread.append((os.path.join(lost[0], left), True))
     return distinct(spelled(written) + found[0]), distinct(spelled(removed) + found[1]), distinct(ordered + found[2])
-
-
-def echoed(previous: tuple) -> list[str]:
-    """The words a command piped into the next one writes out, when it is an `echo` or a `printf` of
-    words the line spells (`previous` is a step as stepped_commands gives it): what an `xargs` after
-    the pipe hands on as words."""
-    words, _, _, ended_by = previous
-    if ended_by not in ("|", "|&") or not words or os.path.basename(words[0]) not in ECHOES:
-        return []
-    return [word for word in words[1:] if not word.startswith("-")]
 
 
 def code_command_lines(program: str, code: str) -> list[str]:

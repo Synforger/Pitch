@@ -1530,7 +1530,9 @@ step earlier, before each tool call, from the same `areas.txt`:
   as a send is (`sudo -u USER`, `timeout 5`, `nice -n 10`, `ionice`, `stdbuf`,
   `heavy-run --label L --`, also as `python3 heavy_run.py`, `script <file>`, `xargs`, …). A command line handed on (`eval`, `trap`, `env -S`, `script -c`, `watch`, the
   command after `find -exec` or `fd -x`) is read as one standing alone, and the words an
-  `echo` or a `printf` pipes into `xargs` are words of the command it runs.
+  `echo` or a `printf` pipes into `xargs` are words of the command it runs, as are those of the lines it reads out of
+  a `{ }` or `( )` group or a loop that prints them, and from a here-string or a heredoc. What another program prints
+  into it (`cat`, `ls`, `find`) is not read, nor what an `if` or a `case` piped on prints.
   So is a line git hands to a shell by words of its call, in the folder `-C` names: the one of `rebase -x`,
   `difftool -x`, `filter-branch`'s filters, `bisect run`, `submodule foreach`, `--upload-pack`, `--receive-pack`,
   `grep -O`, and of the settings and variables that name a program (`-c core.editor=…`, `-c alias.x=!…`,

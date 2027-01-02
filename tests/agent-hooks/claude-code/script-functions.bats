@@ -284,3 +284,14 @@ answer() { bash_call "$1"; if [[ "${output}" == *'"deny"'* ]]; then echo deny; e
     script linked.sh "f() { cp x.txt \"\$1/areas.txt\"; ln -sfn ${GUARD_CONFIG_DIR} \"\$1\"; }" "${call}" "${call}"
     refused_all "bash linked.sh"
 }
+
+@test "script places: a path a group, a loop or a function prints is what xargs writes" {
+    local say='say() { echo "$1"; }'
+    refused_all "{ echo ${KEPT}; } | xargs rm -f" "( echo ${KEPT} ) | xargs rm -f" \
+        "{ echo a.md; echo ${KEPT}; } | xargs rm -f" "for f in a.md ${KEPT}; do echo \$f; done | xargs rm -f" \
+        "${say}; say ${KEPT} | xargs rm -f" "${say}; say ${KEPT} | xargs -I{} cp x.txt {}" \
+        "printf '%s\\0' ${KEPT} | xargs -0 rm -f"
+    passed_all "{ echo a.md; echo b.md; } | xargs rm -f" "( echo a.md ) | xargs rm -f" \
+        "for f in a.md b.md; do echo \$f; done | xargs rm -f" "${say}; say a.md | xargs rm -f" \
+        "${say}; say a.md | xargs -I{} cp x.txt {}" "{ echo a.md; } | xargs -I{} cp x.txt {}"
+}
