@@ -18,12 +18,15 @@
 # =============================================================================
 set -eu
 
+# the folder of this hook, cut from its path: a program asked for it would cost every commit a start
+here="${0%/*}"
+[ "${here}" != "$0" ] || here=.
 # shellcheck source=_internal/dispatcher-common.sh
-. "$(dirname "$0")/_internal/dispatcher-common.sh"
+. "${here}/_internal/dispatcher-common.sh"
 
 local_status=0
 dispatcher::run_local_hook "pre-commit" "$@" || local_status=$?
 
 kind="$(dispatcher::detect_repo_kind)"
 allowed="$(dispatcher::allowed_emails)"
-exec python3 "$(dispatcher::guard_root)/git-hooks/_internal/commit_checks.py" "${kind}" "${local_status}" "${allowed}"
+exec python3 "$(dispatcher::guard_root)/git-hooks/_internal/commit_checks.py" "${kind}" "${local_status}" "${allowed}" "${dispatcher_top}"

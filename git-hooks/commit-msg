@@ -16,6 +16,8 @@
 #   4. An `exempt` repo, and a `corpus` one (whose text holds the word lists'
 #      words by design; its commits are scanned for area text by pre-commit
 #      and pre-push), get no word scan.
+#   2 to 4 are one program (_internal/message_checks.py), given the
+#   repository's kind, the repo hook's status and the message file.
 #
 # Git invokes this hook as `commit-msg <message-file>`, where <message-file>
 # is the path to a temporary file (typically .git/COMMIT_EDITMSG) whose
@@ -23,8 +25,11 @@
 # =============================================================================
 set -eu
 
+# the folder of this hook, cut from its path: a program asked for it would cost every commit a start
+here="${0%/*}"
+[ "${here}" != "$0" ] || here=.
 # shellcheck source=_internal/dispatcher-common.sh
-. "$(dirname "$0")/_internal/dispatcher-common.sh"
+. "${here}/_internal/dispatcher-common.sh"
 
 local_status=0
 dispatcher::run_local_hook "commit-msg" "$@" || local_status=$?
@@ -35,43 +40,5 @@ if [ -z "${msg_file}" ] || [ ! -f "${msg_file}" ]; then
     exit "${local_status}"
 fi
 
-# A secret key in the message, in every repository, as a push refuses it: found here, the commit is not made
-# and none has to be made again. What `git commit -v` shows under its scissors line is no part of the message
-# (a line it takes away may hold the key the commit removes). A scan that could not look lets the commit
-# through, as that of the added lines does (commit_checks.py): the push is what stops then.
-secret_tool="$(dispatcher::locate_scanner "secret-scan.py" || true)"
-if [ -n "${secret_tool}" ]; then
-    key_status=0
-    sed '/^# -\{24\} >8 -\{24\}$/,$d' "${msg_file}" \
-        | python3 "${secret_tool}" --fingerprints --name "commit message" >&2 || key_status=$?
-    if [ "${key_status}" -eq 1 ]; then
-        printf '[commit-msg] refused for secret keys in the message: what looks like one is listed above\n' >&2
-        exit 1
-    fi
-else
-    printf '[commit-msg] secret-scan.py could not be resolved, so the message was not looked through for keys\n' >&2
-fi
-
 kind="$(dispatcher::detect_repo_kind)"
-if [ "${kind}" = "exempt" ] || [ "${kind}" = "corpus" ]; then
-    exit "${local_status}"
-fi
-
-scanner="$(dispatcher::locate_anon_scanner || true)"
-if [ -z "${scanner}" ]; then
-    cat >&2 <<'MSG'
-[commit-msg] anon-scan.sh could not be resolved in the guard checkout.
-             The guard checkout is likely missing or moved — re-run its
-             install.sh from a healthy checkout.
-MSG
-    exit 1
-fi
-
-# Feed just the commit message file to the scanner. anon-scan.sh in
-# ANON_SCAN_PATHS mode scans only the paths it's given, so the walk stays
-# fast and no other files are re-scanned here (pre-commit already covered
-# staged content).
-if ! ANON_SCAN_PATHS="${msg_file}" bash "${scanner}"; then
-    exit 1
-fi
-exit "${local_status}"
+exec python3 "$(dispatcher::guard_root)/git-hooks/_internal/message_checks.py" "${kind}" "${local_status}" "${msg_file}"

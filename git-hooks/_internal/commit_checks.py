@@ -3,6 +3,7 @@
 hook has run and the repository's kind is told.
 
     commit_checks.py <repository kind> <status of the repository's hook> <allowed committer addresses, a line each>
+                     <top of the work tree>
 
 In order, the first that refuses ending the run: the tab's own files (staged_places.py), the files left outside
 (left_outside.py), a secret key in the added lines (scanners/secrets/secret-scan.py), then by the repository's
@@ -13,12 +14,14 @@ the list, is not read again (agent-hooks/claude-code/looked_files.py). Exit 0: t
 
 from __future__ import annotations
 
+import atexit
+import functools
 import io
 import os
 import runpy
 import subprocess
 import sys
-import tempfile
+from collections.abc import Callable
 from contextlib import redirect_stdout
 from pathlib import Path
 
@@ -40,10 +43,31 @@ def git(*args: str) -> bytes:
     return subprocess.run([*GIT, *args], capture_output=True, check=True).stdout
 
 
-def setting(name: str) -> str:
-    """A setting of git as it was written, or empty."""
-    run = subprocess.run(["git", "config", "--get", name], capture_output=True)
-    return os.fsdecode(run.stdout).rstrip("\n")
+@functools.cache
+def asked_settings() -> subprocess.Popen:
+    """The one git asked for the settings the checks go by, started at the first call: a hook makes that call
+    ahead of its other checks, so that git answers while they run."""
+    return subprocess.Popen(["git", "config", "-z", "--get-regexp", r"^(user\.email|guard\.wordlist)$"],
+                            stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+
+
+@functools.cache
+def settings() -> dict[str, str]:
+    """The settings of git the checks go by, as they were written, the last of each. Where git cannot say them
+    the commit is refused: read as unset, the repository's own word list would give way to another."""
+    run = asked_settings()
+    output, complaint = run.communicate()
+    if run.returncode not in (0, 1):    # 1: none of them is set
+        raise SystemExit(f"[guard] git config ended with {run.returncode}, so which word list and committer hold "
+                         f"here is not known, and the commit is refused: {os.fsdecode(complaint).strip()}")
+    said = os.fsdecode(output)
+    return dict(entry.partition("\n")[::2] for entry in said.split("\0") if entry)
+
+
+def top_of_work_tree(given: str) -> str:
+    """The top of the work tree as the hook gave it; where it gave none, asked of git, which fails where there is
+    no telling."""
+    return given or os.fsdecode(git("rev-parse", "--show-toplevel")).rstrip("\n")
 
 
 def staged_changes() -> list[Staged]:
@@ -69,16 +93,15 @@ def run_script(path: Path, arguments: list[str]) -> object:
     return 0
 
 
-def held_elsewhere(changes: list[Staged]) -> bool:
+def held_elsewhere(changes: list[Staged], top: str) -> bool:
     """Whether a staged path is another tab's to commit, told on stderr."""
     if not os.environ.get("GUARD_WORK_FOLDER"):
         return False
     import staged_places
-    top = os.fsdecode(git("rev-parse", "--show-toplevel")).rstrip("\n")
     before = sys.stdin
     sys.stdin = io.StringIO("".join(f"{change.name}\0" for change in changes))
     try:
-        return staged_places.main([top]) != 0
+        return staged_places.main([top_of_work_tree(top)]) != 0
     finally:
         sys.stdin = before
 
@@ -94,16 +117,22 @@ def left_outside(names: list[str]) -> bool:
     return ended not in (0, None)
 
 
+def key_scan() -> Callable[..., int]:
+    """`looked_through` of the key scan (scanners/secrets/secret-scan.py), loaded into this interpreter."""
+    script = runpy.run_path(str(GUARD / "scanners/secrets/secret-scan.py"), run_name="secret_scan")
+    return script["looked_through"]
+
+
 def adds_a_key() -> bool:
     """Whether the lines the commit adds hold a secret key. A scan that could not look lets the commit through
     (said on stderr): it stays on this machine, and the push is what stops then."""
     sys.stdout.flush()
     with redirect_stdout(sys.stderr):
-        ended = run_script(GUARD / "scanners/secrets/secret-scan.py", ["--staged", "--fingerprints"])
-    return ended not in (0, None, 2)        # an end in words counts as one that found something
+        ended = key_scan()(staged=True, fingerprints=True)
+    return ended not in (0, 2)
 
 
-def carries_documents() -> bool:
+def carries_documents(top: str) -> bool:
     """Whether the lines the commit adds hold text of the private documents the repository lies outside of."""
     corpus = GUARD / "scanners/corpus/corpus-scan.py"
     if not corpus.is_file():
@@ -113,16 +142,17 @@ def carries_documents() -> bool:
     added = git("diff", "--cached", "-U0", "--no-color", "--no-ext-diff", "--no-prefix", "--diff-filter=ACMRT")
     if not added:
         return False
+    import tempfile     # loaded where it is used, here and in holds_a_word: most commits make no file
     with tempfile.NamedTemporaryFile(prefix="guard-added.") as diff:
         diff.write(added)
         diff.flush()
-        top = os.fsdecode(git("rev-parse", "--show-toplevel")).rstrip("\n")
-        return subprocess.run([sys.executable, str(corpus), "--diff", diff.name, "--repo", top,
-                               "--commit"]).returncode != 0
+        # compiled once, as a push runs it (_common/run_compiled.py): `python3 <script>` compiles it every time
+        return subprocess.run([sys.executable, str(GUARD / "_common/run_compiled.py"), str(corpus), "--diff",
+                               diff.name, "--repo", top_of_work_tree(top), "--commit"]).returncode != 0
 
 
 def wrong_committer(allowed: list[str]) -> bool:
-    address = setting("user.email")
+    address = settings().get("user.email", "").rstrip("\n")
     if address in allowed:
         return False
     print("[pre-commit] identity mismatch on an enforced repo.\n"
@@ -163,11 +193,12 @@ def mirror(changes: list[Staged], folder: Path) -> tuple[list[str], list[tuple[S
 
 def holds_a_word(changes: list[Staged]) -> bool:
     """Whether a staged content holds a word of the list, told by the scanner."""
-    clean = CleanContents()
+    clean = CleanContents(listed=settings().get("guard.wordlist", "").rstrip("\n"))
     unread = [change for change in changes if not clean.holds(change)]
     if not unread:
         print("anon-scan: clean")
         return False
+    import tempfile
     with tempfile.TemporaryDirectory(prefix="guard-staged.") as temporary:
         folder = Path(temporary) / "staged"
         folder.mkdir()
@@ -186,11 +217,22 @@ def holds_a_word(changes: list[Staged]) -> bool:
     return False
 
 
+def leave(status: int) -> None:
+    """End a hook's program here. Taking the interpreter apart costs every commit some milliseconds, and by now
+    nothing is left for it: what was registered to run at the end is run, and what was printed is written out."""
+    atexit._run_exitfuncs()
+    sys.stdout.flush()
+    sys.stderr.flush()
+    os._exit(status)
+
+
 def main(argv: list[str]) -> int:
-    kind, local_status, allowed = argv[0], int(argv[1]), argv[2].splitlines()
+    kind, local_status, allowed, top = argv[0], int(argv[1]), argv[2].splitlines(), argv[3]
+    if kind not in ("exempt", "corpus"):
+        asked_settings()
     changes = staged_changes()
     # It runs before the `exempt` exit: an exempt repository skips the scans, not the tabs' folders.
-    if held_elsewhere(changes):
+    if held_elsewhere(changes, top):
         return 1
     brought = [change for change in changes if change.status in BRINGING]
     # Two checks hold every repository, `exempt` and `corpus` too: no scope makes them safe to publish.
@@ -210,7 +252,7 @@ def main(argv: list[str]) -> int:
     if kind == "corpus":
         if os.environ.get("GUARD_CORPUS_SKIP") == "1":
             return local_status
-        return 1 if carries_documents() else local_status
+        return 1 if carries_documents(top) else local_status
     if kind in ENFORCED and wrong_committer(allowed):
         return 1
     if not (GUARD / "scanners/words/anon-scan.sh").is_file():
@@ -228,4 +270,4 @@ def main(argv: list[str]) -> int:
 
 
 if __name__ == "__main__":
-    sys.exit(main(sys.argv[1:]))
+    leave(main(sys.argv[1:]))
