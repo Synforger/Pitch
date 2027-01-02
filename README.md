@@ -1563,6 +1563,13 @@ step earlier, before each tool call, from the same `areas.txt`:
   `["sh", "-c", "…"]`), and every whole string of Node, Ruby, Perl, PHP or
   AppleScript code that calls a shell (`execSync`, `system`, backticks,
   `do shell script`).
+  So is a program of `awk`, `gawk`, `mawk` or `nawk`, written in the line or in a
+  `-f` file, that has `system` or a pipe outside its strings, comments and
+  regular expressions (`agent-hooks/claude-code/programs/awk.toml`), and what it
+  hands over is judged for switching the guards off as a typed command is. A
+  program of `awk` that starts nothing is judged by its words. A value handed with
+  `-v`, a command the code puts together of pieces and `awk` inside a shell's `-c`
+  string are not read for that judgement.
   A relative name is a file of the folder the
   command stands in when it reaches that word: `cd`, `pushd` / `popd` move it
   and a `( … )` subshell gives the place back, so `cd /a && echo x > out`
@@ -1900,8 +1907,10 @@ step earlier, before each tool call, from the same `areas.txt`:
   readings (`agent-hooks/claude-code/calls/run_values.py`): a runner handed to a call (`map`, `submit`, a thread, a helper),
   built into a `partial`, kept in a dict, a name or an attribute, or got by `getattr`; the words a method
   is handed or keeps in `self` are read with it. Words the code does not write out refuse nothing there. Another language's code is not read for the
-  commands it runs: code that names git together with `--no-verify`, `core.hooksPath`, `GIT_CONFIG_…`
-  or `HUSKY` is held as it stands.
+  commands it runs (but `awk`'s, above): code that names git together with `--no-verify`, `core.hooksPath`,
+  `GIT_CONFIG_…` or `HUSKY` is held as it stands, and so is code that names git together with another guard
+  key (`guard.scope`, …) anywhere but in a `git config` that only reads it, written as one string
+  (`git config --get guard.scope`; not as a list of words).
   Writing `guard.scope corpus` into the own config of a repository inside an agent's own folder
   passes: it is what the hooks read there anyway (`git config guard.scope corpus` in that
   folder, or `git -C <folder> config ...`; a command that moves with `cd` is judged as any other).

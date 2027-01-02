@@ -2968,7 +2968,7 @@ def _code_form_sends(words: list[str], stdin, script: tuple[str, str] | None, bo
             return out
         tool, codes = program, [text]
     else:
-        if code_options.hands_code(tool):
+        if code_options.hands_code(tool) or code_options.takes_program(tool):
             codes = [handed.text for handed in code_options.code_words(tool, words[1:])]
         else:
             codes = [words[i + 1] for i, w in enumerate(words[:-1]) if w in UNLISTED_CODE_FLAGS]
@@ -2989,9 +2989,10 @@ def _code_form_sends(words: list[str], stdin, script: tuple[str, str] | None, bo
         return out
     if script is None and tool.startswith("python"):
         out += module_sends(words, send_scan)
-    if stdin and stdin[0] == "text":
+    fed_data = code_options.takes_program(tool)     # what `awk` is fed is what it reads, not what it runs
+    if stdin and stdin[0] == "text" and not fed_data:
         codes.append(stdin[1])
-    elif stdin and stdin[1] == "a heredoc":
+    elif stdin and stdin[1] == "a heredoc" and not fed_data:
         codes += bodies
     for code in codes:
         if tool.startswith("python") and depth < NESTED:
