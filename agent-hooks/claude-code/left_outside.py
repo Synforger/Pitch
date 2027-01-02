@@ -41,7 +41,7 @@ from path_forms import resolved  # noqa: E402
 
 LEDGER = guard_places.marks_folder() / "left-outside"
 # The ids git stores listed contents under, a file `<id>-<name of the record>` each, which holds the path of the file
-# and the git folder all work trees of its repository share.
+# and the git folder all work trees of its repository share. `untold` stands for the id where it cannot be told.
 CONTENTS = LEDGER.with_name("left-outside-content")
 # The blob of no bytes, by sha1 and by sha256: any empty file is that blob, so it stands for no content.
 EMPTY_BLOBS = frozenset({"e69de29bb2d1d6434b8b29ae775ad8c2e48c5391",
@@ -49,6 +49,9 @@ EMPTY_BLOBS = frozenset({"e69de29bb2d1d6434b8b29ae775ad8c2e48c5391",
 GIT_LIMIT_S = 10
 # How many files one `git hash-object` is handed: far below what a command line holds.
 HASHED_AT_ONCE = 500
+#: In the place of the id, where what git stores of a listed file cannot be told: a filter of the repository's own,
+#: which the guard does not run, applies to it.
+UNTOLD = "untold"
 # The tab a conversation runs in, where a client says it.
 TAB = "PWA_SID"
 USAGE = ("usage: left_outside.py --check <path>... | --before-commit <path>... | --check-sent <rev>... | "
@@ -213,16 +216,20 @@ def _in_settings(real: Path) -> bool:
 def _git(*words: str, folder: Path | None = None, limit_s: float | None = GIT_LIMIT_S) -> str | None:
     """What git prints, run in `folder` or where this process stands, or None where it cannot say."""
     import subprocess   # loaded where it is used: most reads meet no record
-    env = None
-    if folder is not None:
-        # git sets these for a hook, and with them `-C <folder>` takes the folder for the top of the work tree
-        env = {name: value for name, value in os.environ.items() if name not in ("GIT_DIR", "GIT_WORK_TREE")}
     try:
-        ran = judging_git.run(words, folder=folder, env=env, capture_output=True, encoding="utf-8",
+        ran = judging_git.run(words, folder=folder, env=_environment_for(folder), capture_output=True, encoding="utf-8",
                               errors="surrogateescape", timeout=limit_s)
     except (OSError, subprocess.TimeoutExpired):
         return None
     return ran.stdout if ran.returncode == 0 else None
+
+
+def _environment_for(folder: Path | None) -> dict[str, str] | None:
+    """The environment a git about `folder` is given; None for this process's own, where it stands."""
+    if folder is None:
+        return None
+    # git sets these for a hook, and with them `-C <folder>` takes the folder for the top of the work tree
+    return {name: value for name, value in os.environ.items() if name not in ("GIT_DIR", "GIT_WORK_TREE")}
 
 
 def _common_folder(folder: Path | None = None) -> str | None:
@@ -241,6 +248,10 @@ def keep_contents(files: list[Path]) -> None:
     for top, held in repositories.items():
         if (common := _common_folder(top)) is None:
             continue
+        untold = _untold(top, held)
+        for real in untold:
+            _save(CONTENTS / f"{UNTOLD}-{_record(real).stem}", {"common": common, "path": str(real)})
+        held = [real for real in held if real not in untold]
         for start in range(0, len(held), HASHED_AT_ONCE):
             batch = held[start:start + HASHED_AT_ONCE]
             names = [str(real.relative_to(top)) for real in batch]
@@ -250,6 +261,29 @@ def keep_contents(files: list[Path]) -> None:
             for real, blob in zip(batch, blobs):
                 if blob and blob.strip() not in EMPTY_BLOBS:
                     _save(CONTENTS / f"{blob.strip()}-{_record(real).stem}", {"common": common, "path": str(real)})
+
+
+def _untold(top: Path, files: list[Path]) -> set[Path]:
+    """Those of the files of the repository at `top` whose id cannot be told: a filter set aside applies to them, or
+    git does not say which applies. An empty file holds nothing and is none."""
+    files = [real for real in files if not real.is_file() or real.stat().st_size]
+    aside = judging_git.filters_set_aside(top, env=_environment_for(top), timeout=GIT_LIMIT_S)
+    if aside is not None and not aside:
+        return set()
+    if aside is None:
+        return set(files)
+    untold: set[Path] = set()
+    for start in range(0, len(files), HASHED_AT_ONCE):
+        batch = files[start:start + HASHED_AT_ONCE]
+        names = [str(real.relative_to(top)) for real in batch]
+        out = _git("check-attr", "-z", "filter", "--", *names, folder=top)
+        if out is None:
+            untold |= set(batch)
+            continue
+        # `<name>\0filter\0<value>\0` for each
+        applied = dict(zip(out.split("\0")[0::3], out.split("\0")[2::3]))
+        untold |= {real for real, name in zip(batch, names) if applied.get(name) is None or applied[name] in aside}
+    return untold
 
 
 def _back_in_git(real: Path, listed: str | None) -> bool:
@@ -278,16 +312,22 @@ def _check_sent(revs: list[str]) -> int:
               "is not made yet. Run it again in a little while.", file=sys.stderr)
         return 1
     held = {path for path in files if entry(path) is not None}
+    untold = set()
     for kept in CONTENTS.glob("*"):
-        if kept.name.partition("-")[0] in sent and (found := _read(kept)) and found["common"] == common:
-            held.add(found["path"])
-    if not held:
-        return 0
-    print("left_outside: the commits to be sent hold what was left outside the folder it belongs to. Take it out of "
-          "what is sent; where it is not committed yet, putting the file back as git holds it is enough (the guard's "
-          "tab takes a wrong entry off: `left_outside.py --clear <path>`):", *sorted(held), sep="\n  ",
-          file=sys.stderr)
-    return 1
+        name = kept.name.partition("-")[0]
+        if (name in sent or name == UNTOLD) and (found := _read(kept)) and found["common"] == common:
+            (untold if name == UNTOLD else held).add(found["path"])
+    if held:
+        print("left_outside: the commits to be sent hold what was left outside the folder it belongs to. Take it out "
+              "of what is sent; where it is not committed yet, putting the file back as git holds it is enough (the "
+              "guard's tab takes a wrong entry off: `left_outside.py --clear <path>`):", *sorted(held), sep="\n  ",
+              file=sys.stderr)
+    if untold:
+        print("left_outside: whether the commits to be sent hold what was left outside cannot be checked: a filter "
+              "of this repository's own, which the guard does not run, applies to these files, so the id git stores "
+              "them under is not known. Nothing of this repository is pushed until the guard's own tab takes the entry "
+              "off (`left_outside.py --clear <path>`):", *sorted(untold), sep="\n  ", file=sys.stderr)
+    return 1 if held or untold else 0
 
 
 def _clear(path: str) -> int:

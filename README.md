@@ -4183,7 +4183,10 @@ remove it; of any other the session is told to put back what it changed. It stay
 listed; changed by another tab, it is nobody's own. A file moved or copied with its times keeps the creation
 time it had, so it is not the mover's to remove. The record goes when the file is removed, or is back to what git
 holds (tracked, clean, and not the listed content); the id git stores the listed content under stays, and
-`pre-push` (`--check-sent`) refuses commits that hold it, or a listed file. A wrong entry is taken off by the
+`pre-push` (`--check-sent`) refuses commits that hold it, or a listed file. The guard runs no filter a
+repository's own settings name, so for a listed file such a filter applies to (or where git does not say which
+filter applies) the id cannot be told, and nothing of that repository is pushed until the entry is taken off; a
+filter set or an attribute written after the file was listed is not seen. A wrong entry is taken off by the
 guard's own tab: `left_outside.py --clear <path>`. The session's work folder, the agents' folders and the settings are
 never listed.
 
