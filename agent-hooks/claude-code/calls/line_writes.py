@@ -70,6 +70,8 @@ from shell_lines import HEREDOC
 SHELL_DEPTH = 3
 #: The head of the keys that stand for a name the line does not settle (spelled).
 SPELLED = "/$spelled"
+#: The head of the keys that stand for a file by its last name alone, its folder not settled (by_last_name).
+NAMED = "/$named"
 #: The most sets of words a script is read with, for the values the loops of a line hand it.
 LOOP_READINGS = 16
 #: The operators that write a command's standard output into a file.
@@ -733,10 +735,26 @@ def spelled(name: str, here: str, values: dict[str, str]) -> str | None:
     return os.path.normpath(f"{SPELLED}/{os.path.join('/$' if text.startswith('$') else here, text)}")
 
 
+def by_last_name(name: str, values: dict[str, str]) -> str | None:
+    """What stands for a file whose folder the shell fills in with something the line does not set (`S=$PWD`, then
+    `>> "$S/m.sh"`): its last name, which the reading of a run file takes for the file of that name in any folder
+    (calls.texts). It is under NAMED, which no path is. None where the last name is filled in too, the folder is not,
+    or the word is a pattern."""
+    if isinstance(name, Word) and name.globs:
+        return None
+    folder, last = os.path.split(VARIABLE.sub(lambda m: values.get(m[1] or m[2], m[0]), str(name)))
+    if not last or any(sign in last for sign in "$`\0") or not any(sign in folder for sign in "$`"):
+        return None
+    return f"{NAMED}/{last}"
+
+
 def _written_to(name: str, here: str, values: dict[str, str]) -> str | None:
-    """The key the text or the copy put into `name` is kept under: its real path, else what stands for it (spelled)."""
+    """The key the text or the copy put into `name` is kept under: its real path, else what stands for it (spelled,
+    by_last_name)."""
     path = _real(name, here, values)
-    return path if path is not None or not _named_by_the_run(name) else spelled(name, here, values)
+    if path is not None or not _named_by_the_run(name):
+        return path
+    return spelled(name, here, values) or by_last_name(name, values)
 
 
 def _real(name: str, here: str, values: dict[str, str]) -> str | None:

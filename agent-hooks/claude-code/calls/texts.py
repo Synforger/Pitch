@@ -56,15 +56,20 @@ def head(name: str, here: str, line: Line | None) -> bytes | None:
     else the disk's (a text added to the file leaves its first line), else the first line of what the
     command writes. None when there is none. Read once a call of the hook (see `text`)."""
     path = resolved(name, here)
-    written = [text.encode("utf-8", "replace").split(b"\n", 1)[0][:SHEBANG_BYTES]
-               for key in _keys(name, here) for text in written_at(key, COPY_DEPTH, line)]
+    keys = _keys(name, here)
+    written = [_first_line(text) for key in keys for text in written_at(key, COPY_DEPTH, line)]
     if shebang := next((first for first in written if first.startswith(b"#!")), None):
         return shebang
     try:
         with open(path, "rb") as file:
             return file.readline(SHEBANG_BYTES)
     except OSError:
+        written = written or [_first_line(text) for text in _written_by_name(keys[0], line, disk_text)]
         return written[0] if written else None
+
+
+def _first_line(text: str) -> bytes:
+    return text.encode("utf-8", "replace").split(b"\n", 1)[0][:SHEBANG_BYTES]
 
 
 @functools.lru_cache(maxsize=None)
@@ -77,8 +82,9 @@ def text(name: str, here: str, line: Line | None, shell: bool = False) -> str | 
     again. The disk is as the call finds it, and a line keeps what it writes (Line.writes)."""
     path = resolved(name, here)
     read = script_text if shell else disk_text
-    written = (each for key in _keys(name, here) for each in written_at(key, COPY_DEPTH, line, read))
-    texts = [each for each in (read(path), *written) if each is not None]
+    keys = _keys(name, here)
+    written = (each for key in keys for each in written_at(key, COPY_DEPTH, line, read))
+    texts = [each for each in (read(path), *written, *_written_by_name(keys[0], line, read)) if each is not None]
     return "\n".join(texts) if texts else None
 
 
@@ -143,6 +149,27 @@ def written_at(path: str, depth: int, line: Line | None, read: Callable[[Path], 
                                         *written_at(source, depth - 1, line, read, through | {key} if below else through))
                       if each is not None]
     return texts
+
+
+def _written_by_name(path: str, line: Line | None, read: Callable[[Path], str | None]) -> list[str]:
+    """What the line writes or copies into a file of the last name of a real path, in a folder the line names only as
+    it runs (line_writes.by_last_name). It may be another file of that name, so each text is given only as it reads by
+    itself, and takes nothing from what the file run holds."""
+    if line is None:
+        return []
+    writes = line.writes
+    texts: list[str] = []
+    for key in dict.fromkeys((*writes.texts, *writes.copies)):
+        if not key.startswith(line_writes.NAMED + "/") or not _same_place(os.path.basename(key), os.path.basename(path)):
+            continue
+        texts += writes.texts.get(key, ())
+        for source in writes.copies.get(key, ()):
+            texts += [each for each in (read(Path(source)), *written_at(source, COPY_DEPTH - 1, line, read))
+                      if each is not None]
+    if not texts:
+        return []
+    from code_writes import python_texts    # a line that writes no such file loads none of it
+    return list(python_texts.read_alone(texts, path.endswith(".py")))
 
 
 def _python_written(path: str, line: Line) -> list[str]:

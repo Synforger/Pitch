@@ -5286,6 +5286,11 @@ one statement after another. Where it does not (a loop, a function, a slice), ea
 into a file is read, if it reads by itself, beside what the file already holds. A file the code names by a word
 whose folder a variable gives (`"$S/x.sh"`) is taken for any file of that last name.
 
+What the shell of the line writes or copies into a file whose folder the line names only as it runs (`S=$PWD; echo …
+>> "$S/m.sh"; bash "$S/m.sh"`, or `S=$(mktemp -d)`) is read with the file of that last name, in whatever folder the
+line runs it (`line_writes.by_last_name`). It may be another file of the name, so each such text is read only as it
+reads by itself.
+
 A shell handed a process substitution as its script (`bash <(cat run.sh) a`, `sh <(…)`, `source <(…)`, `. <(…)`) is
 judged as the pipe that runs the same code (`cat run.sh | bash -s -- a`;
 `agent-hooks/claude-code/calls/substituted_scripts.py`), so
