@@ -1807,3 +1807,15 @@ shell() {
         denied "area-guard" || { echo "not refused: ${line}: ${output}"; return 1; }
     done
 }
+
+@test "hand-after: what is taken away through a default is told, as through the path typed" {
+    printf 'keep\n' > "${ACME}/f.txt"
+    read_in "${BOLT}/n.md"
+    local line="perl -e 'unlink shift' \"\${E:-${ACME}/f.txt}\""
+    began
+    shell "${line}"
+    passed
+    (cd "${OUT}" && bash -c "${line}")
+    after toolu_1 Bash "${OUT}" "${line}"
+    [[ "${output}" == *'"block"'* && "${output}" == *"${ACME}/f.txt"* ]]
+}
