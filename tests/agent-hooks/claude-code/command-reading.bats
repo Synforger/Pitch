@@ -192,9 +192,9 @@ judged() {
 @test "command reading: a heredoc's inner command is written ahead of the command that opens it" {
     run python3 -c 'import sys
 sys.path.insert(0, sys.argv[1]); sys.dont_write_bytecode = True
-from shell_commands import with_inner_first
+from shell_commands import WRITTEN_MARK, with_inner_first
 line = "cd /a && cat <<E\n$(x)\nE\nnext"
-print(with_inner_first(line) == "cd /a &&  ( x\n); cat <<E\n$(x)\nE\nnext")' "${GUARD_ROOT}/_common"
+print(with_inner_first(line).replace(WRITTEN_MARK, "") == "cd /a &&  ( x\n); cat <<E\n$(x)\nE\nnext")' "${GUARD_ROOT}/_common"
     [ "${output}" = "True" ]
 }
 
@@ -813,4 +813,11 @@ PY
          for ahead in ("", " ( true\n); ")]
 print(*("held" in under(line) for given in lines for line in (given, guard.in_run_order(given))))'
     [ "${output}" = "True True True True" ] || { echo "${output}"; return 1; }
+}
+
+# Typed twice is run twice, the second time on what the first left: here a link, which the second `cp` writes through.
+@test "command reading: a command typed ahead of the same one inside a word is judged as run twice" {
+    : > "${REPO}/x.txt"
+    local both="cp x.txt l/areas.txt; ln -s ${GUARD_CONFIG_DIR} l"
+    judged denied " ( ${both}"$'\n'"); echo \"\$(${both})\""
 }

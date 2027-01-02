@@ -329,18 +329,34 @@ assert shell._kept_size[0] <= 1100 and scans(script.replace("value7 ", "value700
     run python3 -c '
 import sys
 sys.path.insert(0, sys.argv[1])
-from shell_commands import with_inner_first as ahead
+from shell_commands import WRITTEN_MARK as mark, with_inner_first as ahead
 
 for line in ("echo $(cd x)", "echo $(a) $(b)", "echo $(echo $(x))", "true; cat $(x) & ls $(y)",
              "if test -n \"$(x)\"; then echo $(y); fi", "cat <<E\n$(x)\nE\necho $(y)", "true\necho $(x)"):
     once = ahead(line)
     assert once != line and ahead(once) == once, (line, once, ahead(once))
-# where what stands ahead does not run as the line reaches it, or is no command at all, it is written again
-for line in ("a && ( x\n); echo $(x)", "a || ( x\n); echo $(x)", "a |\n ( x\n); echo $(x)", "a |& # c\n ( x\n); echo $(x)",
-             "f() ( x\n); echo $(x)", "function f\n ( x\n); echo $(x)", "case v in\n ( x\n); echo $(x)",
-             "case v in a) ;;& ( x\n); echo $(x)", "case v in a) ;& ( x\n); echo $(x)", "( # ( x\n); echo $(x)"):
+# where what was written ahead does not run as the line reaches it, or is no command at all, it is written again
+for line in ("a && (@x\n); echo $(x)", "a || (@x\n); echo $(x)", "a |\n (@x\n); echo $(x)", "a |& # c\n (@x\n); echo $(x)",
+             "f() (@x\n); echo $(x)", "function f\n (@x\n); echo $(x)", "case v in\n (@x\n); echo $(x)",
+             "case v in a) ;;& (@x\n); echo $(x)", "case v in a) ;& (@x\n); echo $(x)", "( # (@x\n); echo $(x)"):
+    line = line.replace("(@", "( " + mark)
     once = ahead(line)
-    assert once.count(" ( x") == 2 and ahead(once) == once, (line, once, ahead(once))
+    assert once.count(mark) == 2 and ahead(once) == once, (line, once, ahead(once))
 ' "${GUARD_ROOT}/_common"
+    [ "${status}" -eq 0 ] || { echo "${output}"; return 1; }
+}
+
+# What a command or a script holds runs as often as it is written, whatever it looks like: also a line this
+# reader has written, handed to another call of the hook, whose guard draws its own mark.
+@test "shell_commands: the same words typed ahead of a substitution are not taken for the guard's own" {
+    local typed=$' ( x\n); echo $(x)' write='import sys
+sys.path.insert(0, sys.argv[1])
+from shell_commands import with_inner_first
+line = with_inner_first(sys.argv[2])
+assert line.count("x\n); ") == int(sys.argv[3]) and with_inner_first(line) == line, repr(line)
+sys.stdout.write(line)'
+    run python3 -c "${write}" "${GUARD_ROOT}/_common" "${typed}" 2
+    [ "${status}" -eq 0 ] || { echo "${output}"; return 1; }
+    run python3 -c "${write}" "${GUARD_ROOT}/_common" "${output}" 3
     [ "${status}" -eq 0 ] || { echo "${output}"; return 1; }
 }

@@ -427,14 +427,20 @@ def _fed_to_calls(commands: list[Command], functions: set[str]) -> dict[str, lis
     return heard
 
 
+#: Stands behind the `(` of each command line with_inner_first writes ahead: blanks the shell passes over, in an
+#: order drawn by this process, so no command and no script holds it before the guard writes it.
+WRITTEN_MARK = "".join(" \t"[byte >> bit & 1] for byte in os.urandom(3) for bit in range(8))
+
+
 def with_inner_first(line: str, depth: int = 0) -> str:
     """The line with each command line inside its words (a substitution that runs, also within double
     quotes and an unquoted heredoc body) written once more, in parentheses, ahead of the command that
     holds it: for a reader that takes quoted text as one word. Nothing of the line is left out, and
-    the parentheses give back the folder and the variables, as a substitution does. What stands ahead
-    of a command already, as this would write it and running as the line reaches it (_runs_as_reached),
-    is not written again: a line read through here twice holds each command line once. A line this
-    reader cannot read is returned as it is."""
+    the parentheses give back the folder and the variables, as a substitution does. What this wrote ahead
+    of a command already (WRITTEN_MARK), running as the line reaches it (_runs_as_reached), is not written
+    again: a line read through here twice holds each command line once. The same words typed ahead run a
+    second time, on what the first run left, so they are no stand-in. A line this reader cannot read is
+    returned as it is."""
     if depth >= NESTED or not INNER_OPENS.search(line):
         return line
     held: list[tuple[int, str]] = []
@@ -446,7 +452,7 @@ def with_inner_first(line: str, depth: int = 0) -> str:
     out, done, brackets = [], 0, None
     # in the order of the commands that hold them
     for start, codes in itertools.groupby(held, key=lambda each: each[0]):
-        written = "".join(f" ( {with_inner_first(code, depth + 1)}\n); " for _, code in codes)
+        written = "".join(f" ( {WRITTEN_MARK}{with_inner_first(code, depth + 1)}\n); " for _, code in codes)
         if line.endswith(written, 0, start):
             if brackets is None:     # where each `(` read as one stands, by its place in the line
                 brackets = {begin: at for at, ((begin, _), token) in enumerate(zip(places, tokens))
