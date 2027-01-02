@@ -8591,8 +8591,8 @@ def _send_places(command: str, cwd: str, depth: int, given: tuple[tuple[str, str
         script = reading.on_disk
         if script is not None and SHELL_CODE.fullmatch(script.program):
             pass                        # the words run that file: they are not read as a command of their own
-        elif name in registry.names_with("code", shell_option="-c") and "-c" in args[:-1]:
-            inner(args[args.index("-c") + 1])
+        elif name in registry.names_with("code", shell_option="-c") and (typed := code_options.first_code(name, args)):
+            inner(typed[0])
         elif name == "git":
             repo, i, place = here, 0, lost
             unread_at = standing.unread_name        # as `place`, for the sends alone
