@@ -324,3 +324,23 @@ assert shell._kept_size[0] <= 1100 and scans(script.replace("value7 ", "value700
 ' "${GUARD_ROOT}/_common"
     [ "${status}" -eq 0 ] || { echo "${output}"; return 1; }
 }
+
+@test "shell_commands: a command line inside a word is written ahead once, also by a second reading" {
+    run python3 -c '
+import sys
+sys.path.insert(0, sys.argv[1])
+from shell_commands import with_inner_first as ahead
+
+for line in ("echo $(cd x)", "echo $(a) $(b)", "echo $(echo $(x))", "true; cat $(x) & ls $(y)",
+             "if test -n \"$(x)\"; then echo $(y); fi", "cat <<E\n$(x)\nE\necho $(y)", "true\necho $(x)"):
+    once = ahead(line)
+    assert once != line and ahead(once) == once, (line, once, ahead(once))
+# where what stands ahead does not run as the line reaches it, or is no command at all, it is written again
+for line in ("a && ( x\n); echo $(x)", "a || ( x\n); echo $(x)", "a |\n ( x\n); echo $(x)", "a |& # c\n ( x\n); echo $(x)",
+             "f() ( x\n); echo $(x)", "function f\n ( x\n); echo $(x)", "case v in\n ( x\n); echo $(x)",
+             "case v in a) ;;& ( x\n); echo $(x)", "case v in a) ;& ( x\n); echo $(x)", "( # ( x\n); echo $(x)"):
+    once = ahead(line)
+    assert once.count(" ( x") == 2 and ahead(once) == once, (line, once, ahead(once))
+' "${GUARD_ROOT}/_common"
+    [ "${status}" -eq 0 ] || { echo "${output}"; return 1; }
+}

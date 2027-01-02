@@ -187,7 +187,7 @@ import path_checks  # noqa: E402
 from calls import Call, shell_assignments  # noqa: E402
 from calls.function_calls import defined_names, script_variants, with_calls_filled  # noqa: E402
 from calls import program_runs  # noqa: E402
-from calls.shell_assignments import HELD_USE, HeldValues, printed_lines  # noqa: E402
+from calls.shell_assignments import ARRAY_LITERAL, HELD_USE, HeldValues, printed_lines  # noqa: E402
 from calls.substituted_scripts import with_scripts_piped  # noqa: E402
 from programs import registry  # noqa: E402
 import refusal_hints  # noqa: E402
@@ -211,7 +211,7 @@ import syntax_checks  # noqa: E402
 import text_reads  # noqa: E402
 import ticket_places  # noqa: E402
 import work_reads  # noqa: E402
-from shell_commands import _tokens as shell_tokens, begins_word, env_split, find_runs, for_shell, option_runs, program_of, runner_option, with_inner_first, xargs_replace, WRITES as SHELL_WRITES  # noqa: E402
+from shell_commands import _tokens as shell_tokens, begins_word, env_split, find_runs, for_shell, holds_inner, option_runs, program_of, runner_option, with_inner_first, xargs_replace, WRITES as SHELL_WRITES  # noqa: E402
 import shell_lines  # noqa: E402
 from shell_lines import CONTINUES, with_line_breaks  # noqa: E402
 from substitution_words import cuts_a_string, substituted_commands, with_read_files_held, with_substitutions_held, cuts_a_string_past  # noqa: E402
@@ -6411,9 +6411,20 @@ def _recursive_reads_once(command: str, cwd: str, depth: int, listings: bool,
     line, _ = split_heredocs(written)
     line = compared_listings.followed(line, nowhere=NOWHERE, passes_names=passes_names)
     found = _line_walked(line, written, cwd, depth, listings)
-    if (opened := with_inner_first(line)) != line:
+    # Read once more with what runs inside words written ahead. Where that stands there already, the line is
+    # read once more all the same if beside itself alone it may give other than the reading above.
+    opened = with_inner_first(line)
+    if opened != line or (not _reads_as_itself(line, written) and holds_inner(line)):
         found += _line_walked(opened, opened, cwd, depth, listings)
     return tuple(found)
+
+
+def _reads_as_itself(line: str, written: str) -> bool:
+    """Whether _line_walked reads `line` the same beside `written` as beside itself. `written` gives it the array
+    lists (HeldValues takes them in the order they stand, so one in a heredoc body is taken for a later one of
+    the same name) and the reading of a line that cannot be split (read_steps)."""
+    return line == written or (ARRAY_LITERAL.findall(line) == ARRAY_LITERAL.findall(written)
+                               and read_steps(line, written=written) == read_steps(line, written=line))
 
 
 #: The operators after which the next command runs only as the one before it came out.

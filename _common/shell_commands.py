@@ -459,6 +459,16 @@ def with_inner_first(line: str, depth: int = 0) -> str:
     return "".join(out) + line[done:]
 
 
+def holds_inner(line: str) -> bool:
+    """Whether a command line stands inside a word of the line: what with_inner_first writes ahead."""
+    held: list[tuple[int, str]] = []
+    try:
+        _tokens(line, held)
+    except ValueError:
+        return False
+    return bool(held)
+
+
 #: The reserved words a command follows at once, on the same line.
 AHEAD_OF_A_COMMAND = frozenset({"!", "{", "do", "elif", "else", "if", "then", "until", "while"})
 
@@ -476,7 +486,9 @@ def _runs_as_reached(tokens: list[tuple], at: int) -> bool:
         return True
     kind = tokens[before][0]
     if kind == "control":
-        return tokens[before][1] in (";", "&")
+        # `;&` and `;;&` are read as two operators, and a `case` pattern follows them
+        ends_a_case = tokens[before][1] == "&" and tokens[max(before - 1, 0)] in (("control", ";"), ("control", ";;"))
+        return tokens[before][1] in (";", "&") and not ends_a_case
     if kind == "word" and (tokens[before][1] == "in" or ("word", "function") in tokens[max(before - 1, 0):before + 1]):
         return False
     return new_line or (kind == "word" and tokens[before][1] in AHEAD_OF_A_COMMAND)

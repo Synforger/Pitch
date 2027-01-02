@@ -804,3 +804,13 @@ assert not wrong, [(text, answer(split_punctuated, text), answer(by_shlex, text)
 PY
     [ "${status}" -eq 0 ] || { echo "${output}"; return 1; }
 }
+
+# An array is taken in the order the lists of its name stand, so the one in a heredoc body is taken first: only
+# the reading of the line without its bodies finds the folder, whether or not the substitution is ahead already.
+@test "command reading: a line whose substitutions already stand ahead is still read without its heredoc bodies" {
+    mkdir "${REPO}/held"
+    folders_read 'lines = ["cat <<E >/dev/null\nd=(/tmp)\nE\nd=(held); %secho $(true); grep -r x \"${d[0]}\"" % ahead
+         for ahead in ("", " ( true\n); ")]
+print(*("held" in under(line) for given in lines for line in (given, guard.in_run_order(given))))'
+    [ "${output}" = "True True True True" ] || { echo "${output}"; return 1; }
+}
