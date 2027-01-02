@@ -125,5 +125,6 @@ edit() {
         $'python3 - <<\'PY\'\nfor name in ["n.py"]:\n    s = open(name).read()\n    open(name, "w").write(s[:5] + s[5:].replace("start", "begin"))\nPY\npython3 n.py' \
         $'python3 - <<\'PY\'\n"""Ends what `claude -p go` left."""\nfor x in [1]:\n    open("m.sh", "a").write("echo more\\n")\nPY\nbash m.sh' \
         $'python3 - <<\'PY\'\nopen("notes.txt", "w").write("'"${SKIPS}"$'\\n")\nPY\nbash m.sh' \
-        $'python3 - <<\'PY\'\ntext = open("m.sh").read()\nprint(text.count("echo"), "lines that may read '"${SKIPS}"$'")\nPY\nbash m.sh'
+        $'python3 - <<\'PY\'\ntext = open("m.sh").read()\nprint(text.count("echo"), "lines that may read '"${SKIPS}"$'")\nPY\nbash m.sh' \
+        "python3 -c 'open(\"n.sh\",\"w\").write(\"echo a\".replace(\"a\",\"b\",None))'; bash n.sh"
 }

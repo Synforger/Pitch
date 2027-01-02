@@ -200,10 +200,11 @@ class _Walk:
             receiver = node.func.value
             if name == "replace" and len(node.args) in (2, 3) and not node.keywords:
                 text, old, new = self.value(receiver), self.value(node.args[0]), self.value(node.args[1])
-                count = node.args[2].value if len(node.args) == 3 and isinstance(node.args[2], ast.Constant) else -1
-                if None in (text, old, new) or len(node.args) == 3 and not isinstance(node.args[2], ast.Constant):
+                count = node.args[2] if len(node.args) == 3 else ast.Constant(-1)
+                # a count that is no number written out leaves the text unknown, as `replace` would fail on it
+                if None in (text, old, new) or not (isinstance(count, ast.Constant) and isinstance(count.value, int)):
                     return None
-                return text.replace(old, new, count)
+                return text.replace(old, new, count.value)
             if name == "read" and not node.args:
                 handle = self.handle(receiver)
                 return None if handle is None or handle.name is None else self.held(handle.name)
