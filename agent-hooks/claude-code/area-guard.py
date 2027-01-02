@@ -4234,9 +4234,9 @@ def may_take_away(command: str, cwd: str) -> list[Path]:
 
 
 @functools.lru_cache(maxsize=None)
-def run_through(line: str, written: str, fed: tuple[tuple[str, str], ...]) -> tuple[list, list] | None:
+def run_through(line: str, written: str, fed: tuple[tuple[str, str], ...], whole: bool) -> tuple[list, list] | None:
     """opened_loops.gone_round of a line as read_steps cuts it, made once a call however many readings ask."""
-    return opened_loops.gone_round(read_steps(line, written=written), fed)
+    return opened_loops.gone_round(read_steps(line, written=written), fed, whole=whole)
 
 
 def _names_read(command: str, cwd: str, depth: int, *, deployed_code: bool, distribution_code: bool,
@@ -4247,7 +4247,11 @@ def _names_read(command: str, cwd: str, depth: int, *, deployed_code: bool, dist
                 ) -> tuple[tuple[Path, ...], tuple[Path, ...], tuple[FolderOrder, ...]]:
     """What named_with_folders gives, and with `reached` also what the command reaches that those paths do not say,
     put into it (named_with_links). Not cached: the two callers are."""
-    written_line = spell_home(in_run_order(command))
+    # what the second reading writes out that the first leaves as written: a value a substitution spells, the words
+    # `set` gives, a slice of an array
+    spelled = command if certain else shell_assignments.spelled_out(command)
+    values_differ = not certain and (spelled != command or shell_assignments.gives_words(command))
+    written_line = spell_home(in_run_order(spelled if again else command))
     fresh_temporary = fresh_temporary and not re.search(r"\bTMPDIR\b", command)
     follow = reached is not None and reached.unread is not None
     if fresh_temporary:
@@ -4255,7 +4259,7 @@ def _names_read(command: str, cwd: str, depth: int, *, deployed_code: bool, dist
         written_line = UNQUOTED_MKTEMP.sub(r'\1"\2"', written_line)
     line, fed = split_heredocs(written_line)
     commands = read_steps(line, written=written_line)
-    run_on = None if certain else run_through(line, written_line, tuple(fed))
+    run_on = None if certain else run_through(line, written_line, tuple(fed), values_differ)
     if again and run_on:
         commands, fed = run_on
     # The words of the line with a `$` their own shell takes as a letter, by how they read once split.
@@ -4271,6 +4275,7 @@ def _names_read(command: str, cwd: str, depth: int, *, deployed_code: bool, dist
     found: tuple[list[Path], list[Path], list[FolderOrder]] = ([], [], [])
     standing = Standing(cwd, whole=command)
     held = HeldValues(commands, written_line, fed)
+    held.follows = again
     values = held.values
     links = line_links.LineLinks(led_by)
     made_links: list[tuple[str, str]] = []  # the links of the command being read, for the commands after it
@@ -4796,7 +4801,7 @@ def _names_read(command: str, cwd: str, depth: int, *, deployed_code: bool, dist
             elif lost and not os.path.isabs(left) and name not in ("-", "/dev/null"):
                 reached.unread.append((os.path.join(lost[0], left), True))
     names = distinct(spelled(written) + found[0]), distinct(spelled(removed) + found[1]), distinct(ordered + found[2])
-    if again or not run_on:
+    if again or not (run_on or values_differ):
         return names
     # the second reading only adds: what the line as it stands names is named whatever this one makes of it
     more = _names_read(command, cwd, depth, deployed_code=deployed_code, distribution_code=distribution_code,
