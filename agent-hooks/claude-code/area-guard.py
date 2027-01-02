@@ -10490,6 +10490,15 @@ def handed_code(command: str, cwd: str, *, own_only: bool = False) -> list[tuple
     return found
 
 
+def handed_code_within(command: str, cwd: str) -> list[tuple[str, str, str]]:
+    """handed_code of the line and of each line it hands to a shell (lines_handed_to_shells): the code of an
+    interpreter started inside a shell's `-c` string is handed by that line, not by this one."""
+    found = handed_code(command, cwd)
+    for line, _ in itertools.islice(lines_handed_to_shells(command), 1, None):
+        found += [each for each in handed_code(line, cwd) if each not in found]
+    return found
+
+
 def runs_text(words: list[str], head: list[str]) -> bool:
     """Whether a command may run text: a shell, an interpreter, a file run by its path (`./s.sh`, one a
     heredoc may have just written), or a program that may turn text it is fed into commands or their words
@@ -11210,7 +11219,7 @@ def bypass(command: str, cwd: str, areas, depth: int = 0,
         lines = "\n".join(line for line in code.splitlines() if not line.lstrip().startswith("#"))
         if SHELL_CODE.fullmatch(program) and (reason := bypass(lines, here, areas, depth + 1, outermost, given, swapped)):
             return reason
-    for program, code, here in handed_code(command, cwd) if depth < NESTED else []:
+    for program, code, here in handed_code_within(command, cwd) if depth < NESTED else []:
         # what `awk` hands a shell is judged as typed commands, as what Python runs is
         for line in code_command_lines(program, code) if code_options.takes_program(program) else []:
             if reason := bypass(line, here, areas, depth + 1, outermost, given, swapped):

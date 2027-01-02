@@ -343,6 +343,25 @@ go(sys.argv[2:])'; do
     done
 }
 
+@test "area-guard: code an interpreter is handed inside a shell's -c is judged as code handed on the line" {
+    local command push='git push --no-verify origin main' skip='git config guard.scope exempt'
+    for command in "bash -c \"python3 -c 'import os; os.system(\\\"${skip}\\\")'\"" \
+                   "bash -c \"python3 -c 'import os; os.system(\\\"${push}\\\")'\"" \
+                   "bash -c \"perl -e 'system(\\\"${push}\\\")'\"" \
+                   "zsh -c \"node -e 'require(\\\"child_process\\\").execSync(\\\"${push}\\\")'\"" \
+                   "sh -c \"awk 'BEGIN{system(\\\"${skip}\\\")}'\"" \
+                   "find . -name x -exec bash -c \"ruby -e 'system(\\\"${skip}\\\")'\" \\;"; do
+        bash_in "${PERSONAL}" "${command}"
+        denied || { echo "not refused: ${command}"; return 1; }
+    done
+    for command in "bash -c \"grep -n '${push}' README.md\"" \
+                   "bash -c \"perl -ne 'print if /--no-verify/' README.md\"" \
+                   "bash -c \"python3 -c 'print(1)'\""; do
+        bash_in "${PERSONAL}" "${command}"
+        passed || { echo "refused: ${command}: ${output}"; return 1; }
+    done
+}
+
 @test "area-guard: a guard key code of another language writes with git is refused, and one it only reads passes" {
     local command
     for command in "perl -e 'system(\"git config guard.scope exempt\")'" \
