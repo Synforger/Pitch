@@ -3330,7 +3330,10 @@ session read (`scanners/destinations/send-scan.py`, which any other entry point 
   starts another shell or hands it code (`bash -c`, `sh -c`, `eval`), the values it hands there (set ahead of a
   program, exported, or set inside that code) are written in and what an `ssh` or `nc` then sends is looked at for a
   key. Not read there: a value that holds a quote, `$`, `;` or another sign of the shell, one a command or a file
-  gives, and the contents of a script file. Not read:
+  gives, and the contents of a script file. What `ssh` takes beside a command of the variables a line so hands on (a
+  `LANG` or `LC_*` that names no language, one a `SendEnv` there names) is looked at for a key too, where the code of
+  that shell names none of them (`LC_X=<key> sh -c 'ssh h uptime'`), for `ssh`, `scp`, `rsync` and `sftp`, in any
+  shell the line starts. Not read:
   the login and path of a copy taken from another machine (`scp <user>@h:<path> .`).
 - **Where a file is looked for**: a relative file name, in `curl` and in every command below, is looked for in
   every folder the command may stand in: the folder the line starts in, and the folder of each `cd` and
