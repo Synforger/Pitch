@@ -3903,7 +3903,10 @@ an area, in that area's folders). With `tell`, `hand_after.py` looks after every
 the files stay where they are.
 
 Where it looks: the places the entry guard let the call write (`hand_after.expect`), the repository the
-command stands in and one it `cd`s to or names with `git -C`, and the session's work folder. In a
+command stands in and one it `cd`s to or names with `git -C`, and the session's work folder. Among the first,
+a name Python adds to a word the command hands it (`root + "/name"`, `root` taken from `sys.argv`) is looked at
+under that word; where the command does not tell the word (`"$(cat where)"`, an argument it does not hand), that
+is a destination not said and no `/name` is looked at (`handed_joins.py`). In a
 repository that is what git does not hold as it is: changed, new, or committed during the window and at no
 remote. So the look does not rest on the guard having read the command right. The one exception is a command each part
 of which is on the short list of what only reads (`read_only.py`: `ls`, `cat`, `grep`, `git status` and the like, with
