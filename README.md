@@ -2276,6 +2276,10 @@ step earlier, before each tool call, from the same `areas.txt`:
   change where it writes or name a program it runs. A merge
   driver that the settings of the repository or of the operator already name runs under `merge-tree` as it does
   under a merge: the guard lets no session write the clone's settings.
+  A `git clone` writes neither the settings nor a ref of the repository it runs in: in a worktree of the clone it
+  is read as anywhere else, and in the clone it passes where the folder it makes is spelled out and lies outside.
+  A clone that names a folder in the clone, as the folder it makes or for `--separate-git-dir`, is refused
+  wherever it runs. One given `-c`, another work tree or a common dir is refused in the clone and its worktrees.
   A `git archive` reads: to standard output, or into a file that `-o` names outside the clone, spelled out
   (`--exec` is refused). It is refused when it changes what the guard runs from or what the deployment reads: the working
   tree, the index or HEAD (`checkout`, `switch`, `restore`, `reset`, `merge`, `pull`, `rebase`, `commit`,

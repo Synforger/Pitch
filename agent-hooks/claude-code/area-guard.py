@@ -8573,7 +8573,9 @@ def _send_places(command: str, cwd: str, depth: int, given: tuple[tuple[str, str
                         git_dirs.append(real(given_to, str(here)))
                         place = unknown(given_to, place)
             if sub and not place:
-                git_calls.append(((repo, *git_dirs), sub, tuple(rest), (*settings, *sorted(under))))
+                # a clone checks out into a work tree it is told, and writes the config of a common dir it is given
+                told = ("a work tree or common dir",) if sub == "clone" and (work_tree or common_dirs) else ()
+                git_calls.append(((repo, *git_dirs), sub, tuple(rest), (*settings, *sorted(under), *told)))
                 new.add_call((repo, *git_dirs), settings, sub, rest)
             elif sub:
                 new.add_outside(f"git {sub} in a folder only known as it runs ({place})")
