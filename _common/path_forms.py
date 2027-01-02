@@ -112,9 +112,9 @@ def named_by(lines: list[tuple[str, Path]]) -> Callable[[Path], bool]:
     return lambda path: path in as_written or _compared_names(path) in in_either_case
 
 
-def _from_root(real: str) -> str:
+def from_root(real: str) -> str:
     """A real path spelled from the root, where it is spelled under the data volume and what of it
-    is there stands at the root too."""
+    is there stands at the root too: for `resolved`, and for a path that came from a folder's listing."""
     if not real.casefold().startswith(f"{DATA_VOLUME.casefold()}/"):
         return real
     short = real[len(DATA_VOLUME):]
@@ -130,7 +130,7 @@ def _from_root(real: str) -> str:
 def resolved(path: str | os.PathLike) -> Path:
     """The real path (links followed), spelled composed when the composed spelling reaches a file
     or folder too (a file system that tells the two spellings apart keeps the stored one)."""
-    real = _from_root(real_path(os.fspath(path)))
+    real = from_root(real_path(os.fspath(path)))
     nfc = unicodedata.normalize("NFC", real)
     if nfc == real or os.path.lexists(nfc) or not os.path.lexists(real):
         return Path(nfc)

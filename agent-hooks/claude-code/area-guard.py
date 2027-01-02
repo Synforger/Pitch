@@ -2641,10 +2641,12 @@ def composed_paths(command: str, cwd: str, *, writes: bool, launched: bool = Fal
                     yield from composed_paths(line, folder, writes=writes, launched=True, handed=handed, depth=depth + 1)
 
 
-def with_handed_words(code: str, words: list[str], command: str) -> tuple[str, tuple[str, ...]]:
+def with_handed_words(code: str, words: list[str], command: str, *,
+                      ungiven: str = "") -> tuple[str, tuple[str, ...]]:
     """`code` with `sys.argv[n]` written out as the word the line hands it, each with what the line settles or
     spells for it, and the words it does not tell, of which no path is made. For where to look after the call, so a
-    value that may not hold there is written out too."""
+    value that may not hold there is written out too, and a module the code registers changes no word. `ungiven`
+    is written for a word the line does not hand."""
     # `python3 -I - a b`: the code's words start at `a`
     if "-" in words and all(word.startswith("-") for word in words[:words.index("-")]):
         words = words[words.index("-") + 1:]
@@ -2657,7 +2659,8 @@ def with_handed_words(code: str, words: list[str], command: str) -> tuple[str, t
         held.end(at)
     words = [destination_words.with_here(word, command) for word in words]
     words = [next(iter(held.written_out(word)), word) if "$" in word else word for word in words]
-    return code_writes.python.with_arguments(code, words), tuple(word for word in words if "$" in word or "`" in word)
+    opened = code_writes.python.with_arguments(code, words, looking=True, ungiven=ungiven)
+    return opened, tuple(word for word in words if "$" in word or "`" in word)
 
 
 def composed_text(code: str, file: str | None) -> str:
@@ -10389,8 +10392,8 @@ def owner_folders() -> set[Path]:
 
 def guard_tier() -> str:
     """The guard's tier as Deck takes an assignee (`<agent>:tiers/...`), of the first folder of `guard-owners.txt`
-    that is a tier of an agent; a placeholder where none is."""
-    for folder in sorted(owner_folders()):
+    that is a tier of an agent, one that is there ahead of one a rename will make; a placeholder where none is."""
+    for folder in sorted(owner_folders(), key=lambda folder: (not folder.is_dir(), folder)):
         if tier_files.tier_of(folder / tier_files.NAME) is not None:
             agent, *tier = folder.relative_to(resolved(guard_places.agents_folder())).parts
             return shlex.quote(f"{agent}:{'/'.join(tier)}")
@@ -12213,7 +12216,61 @@ def written_places(tool: str, args: dict, cwd: str, argument_writes: list[Path])
         target = real(path, here)
         if target not in said:
             places.append((target, not path_checks.exists(target, untold=False)))
-    return list(dict.fromkeys(places))
+    return joined_places(list(dict.fromkeys(places)), command, cwd)
+
+
+def only_below_root(place: Path) -> bool:
+    """Whether nothing on the way to `place` is there but `/`."""
+    there = next((each for each in (place, *place.parents) if os.path.lexists(each)), None)
+    return there is None or there == Path(there.anchor)
+
+
+def joined_places(places: list[tuple[Path | None, bool]], command: str, cwd: str) -> list[tuple[Path | None, bool]]:
+    """`places` with each one read off a string that Python adds to a word it is handed (`root + "/name"`,
+    handed_joins) given beside it the path the code composes of the two, or a place not said (None) where the line
+    does not tell the word. The string's own place is taken away only where a look there would walk `/` itself
+    (`only_below_root`): anywhere else another part of the command may write at that very place. It stays too where
+    the line or its code also spells it by itself, and where the guard cannot compose the sum."""
+    added: dict[Path, list[Path | None]] = {}
+    alone: set[Path] = set()                # what the code composes without the words
+    rests: list[tuple[str, str]] = []       # (code without those strings, the folder it runs in)
+    line = command
+    # a module the code imports reads the words of the script that imports it, which are not listed with it
+    imported = {path for found in python_imports_of(command, cwd) for path, _ in found.files}
+    for code, words, here, read_from in python_runs(command, cwd):
+        line = line.replace(code, "")
+        if "+" not in code or "argv" not in code and "argparse" not in code \
+                or not words and read_from is not None and read_from[0] in imported:
+            rests.append((code, here))
+            continue
+        import handed_joins   # only code that may add onto its words asks for it
+        file = str(read_from[0]) if read_from is not None and read_from[1] == code else None
+        opened, untold = with_handed_words(code, words, command, ungiven=handed_joins.UNGIVEN)
+        # a glob, a brace or the `{}` of `find -exec` that names nothing there is filled by the shell or `find`
+        untold += tuple(word for word in words
+                        if (GLOB.search(word) or "{" in word) and not os.path.lexists(from_folder(word, here)))
+        found, rest = handed_joins.joins(code, opened, file, (*untold, handed_joins.UNGIVEN_MARK))
+        rests.append((rest, here))
+        for each in found:
+            # as for what the code composes (opened_paths), a folder that holds the home folder is none it means
+            wholes = [None if whole is None else real(whole, here) for whole in each.wholes
+                      if whole is None or not holds(real(whole, here), Path.home())]
+            alone.update(real(whole, here) for whole in each.alone)
+            for path in code_paths(each.added, here, relative=False) if wholes else ():
+                added.setdefault(real(path, here), []).extend(wholes)
+    if not added:
+        return places
+    spelled = alone | {real(path, here) for rest, here in [*rests, (line, cwd)]
+                       for path in code_paths(rest, here, relative=False)}
+    spelled.update(real(path, here)
+                   for path, here, _, _ in composed_paths(command, cwd, writes=True, launched=True))
+    kept: list[tuple[Path | None, bool]] = []
+    for place, deep in places:
+        if place not in added or place in spelled or not only_below_root(place):
+            kept.append((place, deep))
+        kept += [(None, True) if whole is None else (whole, not path_checks.is_file(whole, untold=False))
+                 for whole in added.get(place, ())]
+    return list(dict.fromkeys(kept))
 
 
 def into_handoff(tool: str, args: dict, cwd: str, written: str) -> bool:

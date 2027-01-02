@@ -42,6 +42,10 @@ base() {
     each denied fresh "sftp -J blocked other" "sftp -J demo,blocked other" "sftp -o ProxyJump=blocked other" \
         "sftp -b a.cpp -J blocked other" "J=blocked; sftp -J \$J other" "scp -J blocked a.cpp other:/x" \
         "scp -o ProxyJump=blocked a.cpp other:/x" "rsync -e 'ssh -J blocked' a.cpp other:/x"
+}
+
+@test "sftp and scp: ... and a jump host that is not blocked, or a file that comes from there, goes" {
+    base
     each passed fresh "sftp -J jumpy other" "scp -J demo a.cpp other:/x" "scp -J jumpy a.cpp other:/x" \
         "scp -J blocked other:/x ." "ssh -J jumpy other ls"
 }
