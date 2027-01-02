@@ -5059,7 +5059,8 @@ What the guard is for is in *What it watches*; these lie outside it.
 - `dig`, `ping`, `telnet` and `open` are not read as sends, nor are
   `npm publish` and `docker push`, whose files are picked as they run.
 - A string Python writes into a file the line runs that is not in its code (put together of pieces, decoded,
-  read from another file) is not read.
+  read from another file) is not read, nor is what a file of Python code the line runs writes: only code the
+  line holds (`-c`, a heredoc) is read for what it writes.
 - A script `cat` writes and the same line runs is run unread. A file that code
   other than Python opens by a name it puts together, or that Python reads
   through a library (`pandas.read_csv`), is not added to what it sends.

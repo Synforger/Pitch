@@ -43,8 +43,9 @@ class Line:
 
     @functools.cached_property
     def python_puts(self) -> tuple[tuple, ...]:
-        """(the folder it runs in, what it puts into files) of each Python code the line starts that writes one
-        (code_writes.python_texts.Puts). A file the code reads is what the disk holds there, or, where it holds
+        """(the folder it runs in, what it puts into files) of each Python code the line holds that writes one
+        (code_writes.python_texts.Puts); a file of code the line runs is not read so, its strings being of all its
+        functions, most of which the run never reaches. A file the code reads is what the disk holds there, or, where it holds
         nothing, what the shell of the line writes there."""
         if not self.writes.codes:
             return ()
@@ -59,7 +60,7 @@ class Line:
             return found if found is not None else "\n".join(self.writes.texts.get(os.path.realpath(path), ())) or None
 
         found = [(code.here, python_texts.puts(code.text, code.words, functools.partial(held, here=code.here)))
-                 for code in self.writes.codes if python_texts.may_write(code.text)]
+                 for code in self.writes.codes if code.of_the_line and python_texts.may_write(code.text)]
         return tuple((here, puts) for here, puts in found if puts is not None)
 
     @functools.cached_property

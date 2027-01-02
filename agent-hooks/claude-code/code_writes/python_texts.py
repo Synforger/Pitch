@@ -64,15 +64,14 @@ def puts(code: str, words: tuple[str, ...], read: Callable[[str], str | None]) -
 
 
 def to_read(puts: Puts, names: list[str], held: str | None, as_python: bool) -> list[str]:
-    """What the code puts into a file, as texts read beside what the file holds (`held`): where its text is put
-    together, for each of the `names` the code writes it by, the lines it comes to hold that it does not hold now (the
-    whole text read beside the file takes twice as long to judge); else each string that may go in. Each reads by
-    itself, so nothing given here stops the rest of the file from being read."""
+    """What the code puts into a file, as texts read beside what the file holds (`held`). Where its text is put
+    together, for each of the `names` the code writes it by, that text is taken; else each string that may go in. Of
+    either, the lines the file does not hold now are given, since a file read twice takes twice as long to judge. Each
+    text reads by itself, so nothing given here stops the rest of the file from being read."""
     whole = [puts.texts[name] for name in names]
-    if not whole or any(text is None for text in whole):
-        return list(_reading(puts.added, as_python))
+    taken = whole if whole and all(text is not None for text in whole) else puts.added
     there = set() if held is None else set(LINE_END.split(held))
-    return list(_reading((run for text in whole for run in _runs_not_in(text, there)), as_python))
+    return list(dict.fromkeys(_reading((run for text in taken for run in _runs_not_in(text, there)), as_python)))
 
 
 def _runs_not_in(text: str, there: set[str]) -> Iterable[str]:
@@ -139,6 +138,8 @@ def _strings(tree: ast.Module) -> tuple[tuple[str, ...], list[str]]:
                 left_out.update(id(inner) for each in node.args for inner in ast.walk(each))
             left_out.update(id(inner) for each in node.keywords if each.arg in ("encoding", "errors", "mode", "newline")
                             for inner in ast.walk(each.value))
+        elif isinstance(node, ast.Expr) and isinstance(node.value, ast.Constant):
+            left_out.add(id(node.value))    # a docstring: a string that stands alone is put nowhere
         elif isinstance(node, ast.Assert) and node.msg is not None:
             left_out.update(map(id, ast.walk(node.msg)))
         elif isinstance(node, ast.JoinedStr):
@@ -150,7 +151,8 @@ def _strings(tree: ast.Module) -> tuple[tuple[str, ...], list[str]]:
             strings.append(node.value)
             if id(node) not in left_out:
                 added.append(node.value)
-    return tuple(dict.fromkeys(text for text in added if len(text) > 2 and any(c in text for c in " \n/"))), strings
+    # a string of one word is a name or a path far more often than a command line
+    return tuple(dict.fromkeys(text for text in added if len(text.split()) > 1)), strings
 
 
 class _Handle(NamedTuple):
