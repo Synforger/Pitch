@@ -223,3 +223,54 @@ assert installed_files.PASSED_OVER in handed_contents.FETCHED_FOLDERS' "${GUARD_
     reported
     [[ "${output}" == *"[secret] ${APP}/held.zip"* && "${output}" != *"node_modules"* ]] || { echo "${output}"; false; }
 }
+
+# uv_unpacks <cache folder, below HOME> <file> <line> ... — a `uv` on PATH whose `sync` writes each file, with its
+# line, below that folder.
+uv_unpacks() {
+    local store="${BATS_TEST_TMPDIR}/wheels" cache="$1"
+    shift
+    mkdir -p "${store}" "${H}/${cache}"
+    while [ "$#" -gt 1 ]; do
+        mkdir -p "${store}/$(dirname "$1")"
+        printf '%s\n' "$2" > "${store}/$1"
+        shift 2
+    done
+    printf '#!/bin/sh\ncp -R "%s/." "%s/"\n' "${store}" "${H}/${cache}" > "${BATS_TEST_TMPDIR}/bin/uv"
+    chmod +x "${BATS_TEST_TMPDIR}/bin/uv"
+}
+
+# uv_cache <folder, below HOME> — the folder with the mark uv puts at the top of its cache.
+uv_cache() {
+    mkdir -p "${H}/$1"
+    printf 'Signature: 8a477f597d28d172789f06886806bc55\n' > "${H}/$1/CACHEDIR.TAG"
+}
+
+@test "hand-after: installed: what uv unpacked in its cache is not looked through for keys" {
+    uv_cache .cache/uv
+    uv_unpacks .cache/uv "archive-v0/Ab1/zod/tests/string.test.ts" "${TOKEN_LINE}" \
+        "archive-v0/Ab1/httpx/_auth.py" "k = \"${FAKE_KEY}\"" \
+        "archive-v7/Cd2/cryptography/vectors.py" "k = \"${FAKE_KEY}\""
+    called "uv sync" "${H}/.cache"
+    passed
+}
+
+@test "hand-after: installed: the same lines where nothing marks a cache, or beside what uv unpacked, are told" {
+    uv_cache .cache/uv
+    uv_unpacks .cache "notes/archive-v0/Ab1/a.py" "k = \"${FAKE_KEY}\"" "uv/built/b.py" "k = \"${FAKE_KEY}\""
+    called "uv sync" "${H}/.cache"
+    reported
+    told_of "${H}/.cache/notes/archive-v0/Ab1/a.py" secret:1
+    told_of "${H}/.cache/uv/built/b.py" secret:1
+}
+
+@test "hand-after: installed: a call that names a place in what uv unpacked, or a destination that cannot be read, is looked through whole" {
+    uv_cache .cache/uv
+    uv_unpacks .cache/uv "archive-v0/Ab1/httpx/_auth.py" "k = \"${FAKE_KEY}\""
+    called "uv sync && cp ${APP}/key.js uv/archive-v0/Ab1/named.py" "${H}/.cache"
+    reported
+    told_of "${H}/.cache/uv/archive-v0/Ab1/named.py" secret:1
+    told_of "${H}/.cache/uv/archive-v0/Ab1/httpx/_auth.py" secret:1
+    called "cp ${APP}/key.js uv/archive-v0/Ab1/k\$RANDOM.py" "${H}/.cache"
+    reported
+    [[ "${output}" == *"${H}/.cache/uv/archive-v0/Ab1/k"*".py"* ]] || { echo "${output}"; false; }
+}
