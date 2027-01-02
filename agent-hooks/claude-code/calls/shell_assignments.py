@@ -472,6 +472,7 @@ def printed_lines(words: Sequence[str]) -> list[str]:
     return [line for line in WRITTEN_BREAK.split(text) if line.strip()]
 
 
+@functools.lru_cache(maxsize=None)
 def spelled_out(line: str) -> str:
     """`line` with each value a name is given by a substitution written as what it prints, where the line spells all
     of it: `$(echo …)`, `$(printf …)`, `$(dirname …)`, `$(cd X && pwd)`, `$(realpath …)`. Any other stays."""
@@ -500,6 +501,7 @@ def spelled_out(line: str) -> str:
     return ASSIGNED_FOLDER.sub(folder, ASSIGNED_PATH.sub(resolved, ASSIGNED_PRINT.sub(printed, line)))
 
 
+@functools.lru_cache(maxsize=None)
 def gives_words(line: str) -> bool:
     """Whether a line gives positional parameters it then uses, or takes a slice of an array: what only a reading
     that follows them (HeldValues.follows) writes out."""
@@ -810,6 +812,8 @@ class HeldValues:
     def other_fillings(self, text: str, fill: Callable[[str], str]) -> list[str]:
         """`fill(text)` for each other value a name `text` uses may hold."""
         out = []
+        if "$" not in text:
+            return out
         for round_at, _ in enumerate(self.each_value([text])):
             if round_at:
                 out.append(fill(text))
@@ -819,8 +823,10 @@ class HeldValues:
         """Once with `values` as it is, and then once for each other value a name `texts` uses may hold, put in
         `values` for that round, and once for each element a use of an array whose number is not spelled may take,
         put in `picked` (with_elements): one name at a time."""
-        others = [(name, other) for name in self.also for other in self.also[name]
-                  if any(re.search(rf"\$\{{?{name}(?!\w)", text) for text in texts)]
+        using = [text for text in texts if "$" in text] if self.also else []
+        others = [(name, other) for name in self.also
+                  if using and any(name in text and re.search(rf"\$\{{?{name}(?!\w)", text) for text in using)
+                  for other in self.also[name]]
         yield
         for name, other in others:
             kept = self.values.get(name)
