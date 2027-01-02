@@ -2828,6 +2828,18 @@ with or without areas, no session does either of two things (`agent-hooks/claude
   the link leads to decides: a link to a settings file in a temporary place, to `history.json`, or to a folder that
   holds no settings file passes. A symbolic link's relative name is read from the folder the link is made in, as
   the system leads it. A link made by an earlier command is followed by the write through it, as before.
+- **A link to a place the guard keeps, or to a folder over one, is refused, wherever the link is made.** The places
+  are those no agent writes (the guard's settings, clone, marks and installed hooks, a tier's boundary, the records
+  of sessions, a file that keeps a password, a key or a token), and every folder above them, the home and the root
+  included: `ln -s <folder over the settings> l` reaches them as `l/…/areas.txt`.
+  The ways are the ones above, a copy or a move that puts a link down as a link (`mv`, `ditto`, `cp -P`, `-R`, `-a`,
+  `rsync -l`, `-a`) of one that leads there, and a link call in Node, Perl, Ruby or PHP code, where every path the
+  code names counts as one the link may lead to. A command is judged once, before it runs, so the second pass of a
+  loop that writes through the link its first pass made is held here. The guard's own tab may link to what it writes
+  (the settings, a service's sign-in, a tier's folder), and the guard's own programs link as they run. Not read:
+  a link inside a folder that is copied or moved, one an archive or a `git checkout` brings, and a link to a name
+  the line does not show (`ln -s "$(…)" l`, `find … -exec ln -s {} l`). A link to one of git's or ssh's settings
+  files is made: what is refused there is the setting written into it.
 - **A settings file named below a word the command does not spell, after a `..`, is refused.** `cp x
   "${T}/../settings.json"` with `T` set to something the line cannot read (`T=$(mktemp -d "$HOME/.claude/x.XXXXXX")`):
   the `..` goes when the path is made even, and the folder it comes to is not told, so it may be a `.claude` folder.

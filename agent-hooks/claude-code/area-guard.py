@@ -4375,11 +4375,14 @@ def _names_read(command: str, cwd: str, depth: int, *, deployed_code: bool, dist
                 text_reads.derived(parts, of=code)
                 text_reads.derived(known, of=code)
             unread = reached is not None and removals_unread(tool, code)
+            makes_links = reached is not None and line_links.code_makes_links(tool, code)
             for path in code_paths(parts, base, relative=not from_file, known_writes=known,
                                    printed_paths=printed_paths or not is_python):
                 written.append((path, base))
                 if unread:
                     unread_names.append((path, base))
+                if makes_links:     # which of its names the link leads to is not told
+                    link_names.append((path, base))
                 # code that only looks the config folders up (`glob(home / ".claude*")`) changes none of them
                 folder_orders.append((path, base, RECORDS))
             written.extend((name, base) for name in links.quoted_in(known if from_file else parts, base))
@@ -4537,7 +4540,8 @@ def _names_read(command: str, cwd: str, depth: int, *, deployed_code: bool, dist
             return True
         for here in standing.of_call(leading, line):
             if reached is not None:
-                link_names.extend(link_made(tool, args, here))
+                link_names.extend(link_made(tool, [line_links.PWD.sub(lambda _: here, a) for a in args], here))
+                link_names.extend((path, here) for path in line_links.carried(tool, args, here))
             made_links.extend(links_of(tool, args, here, links.is_folder))
             if tool == "mkdir":
                 for name in _operands(args, set()):
@@ -4737,7 +4741,7 @@ def _names_read(command: str, cwd: str, depth: int, *, deployed_code: bool, dist
             names += [(path, stood) for name, stood in names
                       if (path := held_environment.written_out(name, (command, *outer))) != name]
     # What a substitution prints into a name is that name: read beside the word as it stands, never in its place.
-    for names in (written, removed):
+    for names in (written, removed, link_names):
         names += [(path, stood) for name, stood in names if (path := as_printed(name)) != name]
     folder_orders += [(path, stood, reach) for name, stood, reach in folder_orders if (path := as_printed(name)) != name]
 
@@ -11648,6 +11652,57 @@ def claude_settings_refusal(tool: str, args: dict, cwd: str) -> str | None:
     return None
 
 
+def linked_reach(target: Path, transcript: str | None, marks: set[str], owner: bool) -> str | None:
+    """What a link to `target` would let a later write reach that the agent may not write, or None: `target` is such
+    a place, lies in one, or is a folder over one, as far up as the root. A write names the place below the link,
+    which is not there to follow while the command is judged (`for …; do cp x l/areas.txt; ln -s <folder> l; done`).
+    `owner`: the session writes the guard's settings and a service's sign-in, so a link to those passes."""
+    if (what := kept(target, transcript, marks)) and not (owner and what[1].startswith(SETTINGS_WHY)):
+        return what[0]
+    if holds_transcripts(target, ABOVE_HOME):
+        return "the transcripts of sessions"
+    home = real(Path.home())
+    signs_in = credentials.OWN_HOME_FILES if owner else credentials.HOME_FILES
+    if credentials.credential_file(target, home, own=owner) \
+            or any(holds(target, home.joinpath(*itertools.takewhile(lambda part: "*" not in part, each.split("/"))))
+                   for each in signs_in):
+        return "a file that keeps a password, a key or a token"
+    run_from = [*installed_hooks(), real(STATE), real(guard_places.word_tables_folder())]
+    # a tier's boundary.txt is kept by where it lies, there or not: a tier, or a folder that holds tiers
+    agents = guard_places.agents_folder()
+    if not owner and agents is not None and holds_below(real(agents), target) and (
+            target.name == "tiers" or (target / "tiers").is_dir()
+            or boundary_keys.boundary_file(target / "boundary.txt") is not None):
+        return "a folder of tiers, where a boundary lies"
+    if any(holds(place, target) for place in run_from):
+        return "a place the guard runs from"
+    table = guard_places.tab_bindings()
+    over = [*run_from, *deployed_clones(str(Path.home())), *([real(table)] if table else []),
+            *(() if owner else (real(CONFIG), *(file for file, _, _ in boundary_keys._listed())))]
+    if any(holds(target, place) for place in over) or (not owner and holds_openings(target)):
+        return "a place the guard keeps"
+    return None
+
+
+def kept_link_refusal(command: str, cwd: str, transcript: str | None, marks: set[str]) -> str | None:
+    """Why a command that makes a link, or copies or moves one as a link, to what linked_reach names does not pass,
+    or None. What one of the guard's own programs links as it runs is the guard at work (its bootstrap)."""
+    linked = named_with_links(command, cwd, distribution_code=False)[1]
+    if not linked:
+        return None
+    owner = owner_refusal() is None
+    reached = [(path, what) for path in linked if (what := linked_reach(path, transcript, marks, owner))]
+    if not reached:
+        return None
+    # read again without the guard's own programs, only where something was found
+    by_line = named_with_links(command, cwd, deployed_code=False, distribution_code=False)[1]
+    if found := next(((path, what) for path, what in reached if path in by_line), None):
+        return (f"area-guard: an agent does not make a link to {found[0]}: it leads to {found[1]}, and a write "
+                f"through the link is judged before the link is there, in this command or a later one. Link the "
+                f"file or folder you need, not one that holds such a place")
+    return None
+
+
 def forced_push_needs_order(url: str) -> bool:
     """Whether the repository a push goes to is one whose forced pushes wait for the operator
     (`repo:` line ending `order`, corpus-scan.py --force-order). A scan that cannot answer holds
@@ -12752,6 +12807,10 @@ def main() -> int:
                  + (placed(session, "kept", args.get("command", ""), cwd, what, transcript, writer)
                     if tool == "Bash" else ""))
             return 0
+
+    if tool == "Bash" and (why := kept_link_refusal(args.get("command", ""), cwd, transcript, writer)):
+        deny(why)
+        return 0
 
     # A password, a key, a token or a login is not an agent's to change (after the settings and the
     # transcripts, whose own reasons come first): the operator's own sign-in is the operator's by hand,
