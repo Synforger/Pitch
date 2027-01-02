@@ -1081,3 +1081,64 @@ sys.exit(0 if os.path.realpath(sys.argv[1]) in index else 1)" "$1"
     [ "$status" -eq 1 ]
     [[ "$output" == *"company text"* ]]
 }
+
+# gh_scan <argument>... — the scan of a gh call of these arguments that carries the company's sentence, made from
+# the repository the test stands in.
+gh_scan() {
+    printf '%s\0' "$@" > "${BATS_TEST_TMPDIR}/gh-argv"
+    printf '%s\n' "${COMPANY_TEXT}" > "${BATS_TEST_TMPDIR}/payload"
+    run python3 "${GUARD_ROOT}/scanners/corpus/corpus-scan.py" --text "${BATS_TEST_TMPDIR}/payload" \
+        --gh-argv "${BATS_TEST_TMPDIR}/gh-argv" --repo .
+}
+
+@test "corpus: a gh call naming a public repository by address or by owner/name is judged as sent there" {
+    seed_visibility acme/pipeline private
+    seed_visibility other/site public
+    mk_clone_at "${WORK}/repos/pipeline" acme/pipeline
+    local call
+    for call in "issue comment https://github.com/other/site/issues/1" "pr review https://github.com/other/site/pull/2" \
+        "pr comment --web https://github.com/other/site/pull/2" "repo edit other/site --description" \
+        "issue transfer 3 other/site" "issue comment https://github.com/other/site/issues/1 -R acme/pipeline"; do
+        gh_scan ${call}
+        [ "$status" -eq 1 ] || { echo "passed: ${call}: ${output}"; return 1; }
+        [[ "$output" == *"company text"* ]]
+    done
+}
+
+@test "corpus: a gh call naming the folder's own repository, or an address inside a text, passes as before" {
+    seed_visibility acme/pipeline private
+    seed_visibility other/site public
+    mk_clone_at "${WORK}/repos/pipeline" acme/pipeline
+    local call
+    for call in "issue comment https://github.com/acme/pipeline/issues/1" "pr comment feature/x" \
+        "issue comment 3 --body https://github.com/other/site" "pr create --title https://github.com/other/site/pull/2" \
+        "repo edit acme/pipeline"; do
+        gh_scan ${call}
+        [ "$status" -eq 0 ] || { echo "stopped: ${call}: ${output}"; return 1; }
+    done
+}
+
+@test "corpus: a gh call from a public repository is judged as before, whatever private repository it names" {
+    seed_visibility acme/pipeline private
+    seed_visibility other/site public
+    mk_clone_at "${BATS_TEST_TMPDIR}/public/site" other/site
+    gh_scan issue comment https://github.com/acme/pipeline/issues/1
+    [ "$status" -eq 1 ] || { echo "${output}"; return 1; }
+}
+
+# gh_words <argument>... — the folder whose word list a gh call of these arguments is judged by (nothing: the
+# operator's whole list).
+gh_words() {
+    printf '%s\0' "$@" > "${BATS_TEST_TMPDIR}/gh-argv"
+    run python3 "${GUARD_ROOT}/gh-shim/_internal/words_folder.py" "${BATS_TEST_TMPDIR}/gh-argv" "${PWD}"
+}
+
+@test "corpus: a gh call naming a public repository by address is judged by the whole word list, its own by the folder's" {
+    seed_visibility acme/pipeline private
+    seed_visibility other/site public
+    mk_clone_at "${WORK}/repos/pipeline" acme/pipeline
+    gh_words issue comment https://github.com/other/site/issues/1
+    [ "$status" -eq 0 ] && [ -z "${output}" ] || { echo "${output}"; return 1; }
+    gh_words issue comment https://github.com/acme/pipeline/issues/1
+    [ "$status" -eq 0 ] && [ "${output}" = "${PWD}" ] || { echo "${output}"; return 1; }
+}

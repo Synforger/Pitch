@@ -386,6 +386,12 @@ GITHUB_NAME = later_pattern(r"[\w.-]+")
 #: The `<owner>/<name>` an endpoint of `gh api` names: `repos/<owner>/<name>...`, or a team's permission on a
 #: repository (`orgs/<org>/teams/<team>/repos/<owner>/<name>`, `teams/<id>/repos/<owner>/<name>`).
 GH_API_REPO = later_pattern(r"^/?(?:(?:orgs/[\w.-]+/teams/[\w.-]+|teams/\d+)/)?repos/([\w.-]+)/([\w.-]+)")
+#: The address of a repository, or of an issue or pull request of it, written as an argument of gh.
+GH_ADDRESS = later_pattern(r"^(?:https?://)?(?:www\.)?github\.com/([\w.-]+)/([\w.-]+?)(?:\.git)?(?:[/?#].*)?$", re.I)
+#: The options of gh whose value is no destination (a text that is sent, or a branch): an address there names none.
+GH_VALUE_OPTIONS = frozenset({"-b", "--body", "-F", "--body-file", "-t", "--title", "-c", "--comment", "-n", "--notes",
+                              "-d", "--description", "-h", "--homepage", "--subject", "-f", "--field", "--raw-field",
+                              "--default-branch"})
 COMMENT_MARKS = later_pattern(r"^\s*(?:#+|//+|/\*+|\*+|--|;+|%+|<!--|'''|\"\"\")\s*|\s*(?:\*/|-->)\s*$")
 
 
@@ -3304,8 +3310,52 @@ def cloned_place(slugs: set[str], sender: Path, areas: dict[str, list[Path]], sa
     return sorted(places)[0]
 
 
+def gh_named(argv: list[str]) -> set[str]:
+    """owner/repo a gh call names as an argument of its own: the address of a repository, issue or pull request,
+    and for `repo` and `issue transfer` the bare owner/name too. gh sends there, whatever folder it runs in."""
+    words: list[str] = []
+    value = False
+    for arg in argv:
+        if value:
+            value = False
+        elif arg.startswith("-"):
+            value = arg in GH_VALUE_OPTIONS
+        else:
+            words.append(arg)
+    named = {f"{m.group(1)}/{m.group(2)}".lower() for word in words if (m := GH_ADDRESS.match(word))}
+    bare = words[2:] if words[:1] == ["repo"] and words[1:2] != ["create"] \
+        else words[3:] if words[:2] == ["issue", "transfer"] else []
+    return named | {slug for word in bare if (slug := github_repo(word))}
+
+
 def gh_destinations(argv: list[str], cwd: Path) -> set[str]:
-    """owner/repo a gh call sends to, the way gh picks it; empty when it cannot be told."""
+    """What the choice of a gh call's word list asks about (gh-shim): the repositories gh picks, and each one the
+    call names that is not the folder's and is not private, written as no clone is found by, so that the
+    operator's whole list judges what goes there."""
+    named = gh_named(argv)
+    elsewhere = named - remote_repos(cwd) if named else set()
+    return gh_chosen(argv, cwd) | {f"named:{slug}" for slug in elsewhere if visibility(slug) != "private"}
+
+
+def gh_place(argv: list[str], sender: Path, areas: dict[str, list[Path]]) -> Path | None:
+    """Where what a gh call sends is judged to go. A repository the call names is where gh sends, so it is asked
+    about beside the one gh picks from the options and the folder: where the two sit apart, every area is checked.
+    Naming a repository never takes an area out of what is checked."""
+    here = destination(gh_chosen(argv, sender), sender, areas)
+    named = gh_named(argv)
+    if here is None or not named:
+        return here
+    owners = set(OWNERS)
+    OWNERS.clear()
+    there = destination(named, sender, areas)
+    OWNERS.intersection_update(owners)
+    if there is None or holding(there, areas) != holding(here, areas):
+        return None
+    return here
+
+
+def gh_chosen(argv: list[str], cwd: Path) -> set[str]:
+    """owner/repo gh picks from `-R`, GH_REPO, the endpoint of `gh api` or the folder; empty when it cannot be told."""
     named = None
     for i, arg in enumerate(argv):
         if arg in ("-R", "--repo") and i + 1 < len(argv):
@@ -3729,8 +3779,7 @@ def main(argv: list[str] | None = None) -> int:
     names: list[str] = []
     if args.gh_argv:
         gh_args = [a for a in args.gh_argv.read_bytes().decode("utf-8", "replace").split("\0")]
-        here = destination(gh_destinations(gh_args[:-1] if gh_args[-1:] == [""] else gh_args, sender),
-                           sender, areas)
+        here = gh_place(gh_args[:-1] if gh_args[-1:] == [""] else gh_args, sender, areas)
     elif args.dest and (reading := github_reading(args.dest, sender))[1]:
         here = destination({reading[1]}, sender, areas)
     elif args.dest and not remote_address.is_folder_here(args.dest.strip()):
