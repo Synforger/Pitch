@@ -515,8 +515,12 @@ def letters_marked(command: str) -> str:
     """The command with each `$` its own shell takes as a letter written as LETTER_DOLLAR (open_context), and so
     is every one in the body of a heredoc whose delimiter is quoted; in a body the shell fills in, one after a
     backslash."""
-    if "$" not in command:
-        return command
+    return _letters_marked(command, calls.current()) if "$" in command else command
+
+
+@functools.lru_cache(maxsize=None)
+def _letters_marked(command: str, _judged: calls.line.Line | None) -> str:
+    """letters_marked, read once for the line being judged, which read_heredocs reads the heredocs by."""
     letters: list[int] = []
     pieces: list[tuple[int, str]] = []      # the line without the bodies: where each piece starts in the command
     pos = 0
@@ -1806,6 +1810,10 @@ def in_run_order(command: str) -> str:
     return ordered
 
 
+#: The types of the words that hold nothing beside their letters (a Word of shell_commands does).
+PLAIN_TYPES = frozenset({str})
+
+
 def program_words(words: list[str]) -> tuple[list[str], list[str], list[list[str]]]:
     """(the words of a command from its program on, the command lines its leading words hand on to
     run, the commands they hand on as words), as the shell reads them (shell_commands.program_of):
@@ -1816,7 +1824,7 @@ def program_words(words: list[str]) -> tuple[list[str], list[str], list[list[str
 
     Plain words are read once a call of the hook: many judgements ask of the same commands. A word of the reader of
     shell_commands says how the shell fills it in beside its letters, so such words are read each time."""
-    read = _words_read if set(map(type, words)) <= {str} else _words_read.__wrapped__
+    read = _words_read if PLAIN_TYPES.issuperset(map(type, words)) else _words_read.__wrapped__
     rest, lines, nested = read(tuple(words))
     return list(rest), list(lines), [list(inner) for inner in nested]
 
@@ -2131,7 +2139,7 @@ class SubstitutionTails:
         holder, self._held = self._held, None
         self._aliased = self._aliased or words[:1] == ["alias"]
         for word in words:
-            if re.fullmatch(r"[<>]\(+", word):
+            if word.startswith(("<(", ">(")) and re.fullmatch(r"[<>]\(+", word):
                 self._opened += [("", True), *[None] * (len(word) - 2)]
         if ended_by == "(":
             substituted = bool(words) and words[-1].endswith("$")
@@ -3345,6 +3353,8 @@ class Standing:
         """`word` with the folders the shell keeps written out, a `\\` ahead of one that a shell the line starts is
         to read taken with it: where it stands (`$PWD`, `$(pwd)`), and where it stood (`$OLDPWD`) once it has moved.
         A line that sets the name keeps it as written."""
+        if "PWD" not in word and "pwd" not in word:     # most words, some of them whole scripts
+            return str(word)
         if not command_folder.sets_own("PWD", self._line):
             word = command_folder.HERE_KEPT.sub(lambda _: self.here, word)
         if self.previous != self.here and not command_folder.sets_own("OLDPWD", self._line):
@@ -3573,6 +3583,8 @@ def output_options(tool: str, args: list[str]) -> list[str]:
     """The files the options of a command name as where it writes (OUTPUT_OPTIONS): the next word (after
     short flags run together too: `-sSo file`), the value after `=` of a long one, or what is glued to a
     short one (`-ofile`)."""
+    if not any(word.startswith("-") for word in args):      # every one of them starts with a dash
+        return []
     options = set(OUTPUT_OPTIONS)
     for entry in registry.entries(tool, "writes"):
         # a row of a subcommand (`git archive -o`) counts for the calls of that subcommand alone
@@ -4007,7 +4019,23 @@ def below_unspelled(name: str) -> bool:
     return nested_claude.is_settings_name(parts[-1]) and ".." in parts[at + 1:]
 
 
+#: The flags a reading of names was asked for with, innermost reading last: what each of them looked at (asks_flag).
+_flags_asked: list[set[str]] = []
+
+
+def asks_flag(flag: str) -> None:
+    """Note that the reading of names under way comes to something `flag` decides. Asked wherever it may, whichever
+    way the flag stands: a reading that asked for none of those another differs in reads the same."""
+    if _flags_asked:
+        _flags_asked[-1].add(flag)
+
+
 @functools.lru_cache(maxsize=None)
+def _names_kept(command: str, cwd: str, depth: int, *_told: object) -> list[tuple[dict[str, bool], set[str], tuple]]:
+    """What named_with_folders read of one line so far: (the flags, those it asked for, the names) of each reading."""
+    return []
+
+
 def named_with_folders(command: str, cwd: str, depth: int = 0, *, deployed_code: bool = True,
                        distribution_code: bool = True, fresh_temporary: bool = False, printed_paths: bool = True,
                        outer: tuple[str, ...] = (), operands: bool = True, put: bool = False,
@@ -4069,11 +4097,25 @@ def named_with_folders(command: str, cwd: str, depth: int = 0, *, deployed_code:
     with (code_writes.python.without_matched_globs), and a module of the guard's own that it imports (guard_source)
     gives only what can reach a call that writes (code_writes.python.module_code).
 
-    A call of the hook reads each command line from each folder once, and names each path once."""
-    return _names_read(command, cwd, depth, deployed_code=deployed_code, distribution_code=distribution_code,
-                       fresh_temporary=fresh_temporary, printed_paths=printed_paths, reached=None, outer=outer,
-                       operands=operands, put=put, certain=certain, led_by=led_by, of_file=of_file, inherited=inherited,
-                       after_look=after_look, again=again)
+    A call of the hook reads each command line from each folder once for the flags that line asks for (asks_flag), and
+    names each path once: most scripts come to nothing a flag decides, and every judgement sets its own."""
+    flags = {"deployed_code": deployed_code, "distribution_code": distribution_code,
+             "fresh_temporary": fresh_temporary, "printed_paths": printed_paths, "after_look": after_look}
+    kept = _names_kept(command, cwd, depth, outer, operands, put, certain, led_by, of_file, inherited, again)
+    for stood, asked, names in kept:
+        if all(stood[flag] == flags[flag] for flag in asked):
+            break
+    else:
+        _flags_asked.append(asked := set())
+        try:
+            names = _names_read(command, cwd, depth, **flags, reached=None, outer=outer, operands=operands, put=put,
+                                certain=certain, led_by=led_by, of_file=of_file, inherited=inherited, again=again)
+        finally:
+            _flags_asked.pop()
+        kept.append((flags, asked, names))
+    for flag in asked:
+        asks_flag(flag)
+    return names
 
 
 @functools.lru_cache(maxsize=None)
@@ -4253,6 +4295,8 @@ def _names_read(command: str, cwd: str, depth: int, *, deployed_code: bool, dist
     spelled = command if certain else shell_assignments.spelled_out(command)
     values_differ = not certain and (spelled != command or shell_assignments.gives_words(command))
     written_line = spell_home(in_run_order(spelled if again else command))
+    if "mktemp" in command:
+        asks_flag("fresh_temporary")
     fresh_temporary = fresh_temporary and not re.search(r"\bTMPDIR\b", command)
     follow = reached is not None and reached.unread is not None
     if fresh_temporary:
@@ -4386,6 +4430,9 @@ def _names_read(command: str, cwd: str, depth: int, *, deployed_code: bool, dist
                         source, base, relative=False, known_writes=source, printed_paths=False)))
                 lines_run(tool, code, base, file)
                 return
+            if is_python:
+                asks_flag("after_look")
+                asks_flag("printed_paths")
             without = {} if operands else {"operands": False}
             read = code_writes.python.without_matched_globs(code) if after_look and is_python else code
             parts = code_writes.python.written_code(read, **without) if is_python else code
@@ -4518,6 +4565,8 @@ def _names_read(command: str, cwd: str, depth: int, *, deployed_code: bool, dist
                 held.writing(at, name, own=own, maybe=True, weigh=weigh)     # one that may not run leaves the rest
                 value = standing._own_folders(filled(value))        # `D=$PWD/d`: the folder it stands in as it is set
                 untold = False
+                if value.startswith("/") and UNKNOWN.search(value):     # literal_head_folder may tell its folder
+                    asks_flag("fresh_temporary")
                 if fresh_temporary and (fresh := fresh_folder(value, files_too=True)) is not None:
                     values[name] = fresh        # `T=$(mktemp)`: a new file or folder where mktemp makes it
                     fresh_places.add(fresh)
@@ -4684,12 +4733,17 @@ def _names_read(command: str, cwd: str, depth: int, *, deployed_code: bool, dist
                         if source.written_by_command and source.file:
                             written.extend((name, here) for name in filtered_names(
                                 writers_of(commands, real(source.file), here), here))
-                        if (deployed_code or not deployed_program(source)) \
-                                and (distribution_code or not committed_settings_script(source)):
+                        if deployed := deployed_program(source):
+                            asks_flag("deployed_code")
+                        if settles := committed_settings_script(source):
+                            asks_flag("distribution_code")
+                        if (deployed_code or not deployed) and (distribution_code or not settles):
                             # a module the call imports ("") is read as it stands
                             look_in = "" if source in reading.imported \
                                 else str(source.file.parent) if source.file else None
                             own_read = None
+                            if source in reading.imported:
+                                asks_flag("after_look")
                             if after_look and source in reading.imported and source.file and guard_source(source.file):
                                 own_read = frozenset(name for each in reading.imported if each.file
                                                      for name in (each.file.stem, each.file.parent.name))
@@ -4837,6 +4891,8 @@ def fed_files(steps: list[Step], at: int, here: str) -> list[str]:
     """fed_code.fed_files of the command `at`: what writes into it are the commands piped into it, a whole group
     before a pipe, and a `<( )` of its own."""
     words, redirects = steps[at][0], steps[at][1]
+    if not (at and steps[at - 1][3] in ("|", "|&")) and all(operator not in ("<", "<>") for operator, _ in redirects):
+        return []       # nothing the line names feeds it
     substituted = ("<", "<(") in redirects
     feeding = line_words = None
     if fed_code.takes_code_from_input(words, substituted) and not fed_code.parses_only(words):
@@ -10535,6 +10591,13 @@ def handed_code(command: str, cwd: str, *, own_only: bool = False) -> list[tuple
     that is not a shell: a file of code (ran_scripts), a `-c` / `-e` string, a heredoc or a
     here-string fed to it. Code given on the line is read from the folder the command started in.
     `own_only`: as ran_scripts."""
+    return list(_handed_code(command, cwd, own_only, calls.current()))
+
+
+@functools.lru_cache(maxsize=None)
+def _handed_code(command: str, cwd: str, own_only: bool,
+                 _judged: calls.line.Line | None) -> tuple[tuple[str, str, str], ...]:
+    """handed_code, read once for the line being judged, as the scripts it runs are (ran_scripts)."""
     found = [(program, code, here) for program, code, here in ran_scripts(command, cwd, own_only=own_only)
              if not SHELL_CODE.fullmatch(program)]
     line, fed = split_heredocs(command)
@@ -10550,7 +10613,7 @@ def handed_code(command: str, cwd: str, *, own_only: bool = False) -> list[tuple
         found += [(tool, each.text, cwd) for each in code_options.code_words(tool, rest[1:])]
         if here_string is not None and not program_taken:
             found.append((tool, here_string, cwd))
-    return found
+    return tuple(found)
 
 
 def handed_code_within(command: str, cwd: str) -> list[tuple[str, str, str]]:

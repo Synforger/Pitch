@@ -10,6 +10,8 @@ import os
 import re
 from collections.abc import Iterable, Sequence
 
+import path_forms
+
 #: The most places one name is followed to (a link made twice may lead to either).
 MOST_PLACES = 16
 PWD = re.compile(r"\$\{PWD\}|\$PWD(?![A-Za-z0-9_])")
@@ -65,7 +67,7 @@ def carried(program: str, args: Sequence[str], stood: str) -> list[str]:
 def _key(path: str) -> str:
     """One spelling of the place `path`: its folder through the links on disk, in the case a file system that
     folds it would take."""
-    return os.path.join(os.path.realpath(os.path.dirname(path)), os.path.basename(path)).casefold()
+    return os.path.join(path_forms.real_path(os.path.dirname(path)), os.path.basename(path)).casefold()
 
 
 class LineLinks:
@@ -102,9 +104,9 @@ class LineLinks:
     def quoted_in(self, code: str, stood: str) -> list[str]:
         """The links of the folder `stood` whose bare name `code` holds as a whole string. A name with nothing of a
         path to it is read as one only where it is there to find, and a link the line makes is not yet."""
-        folder = os.path.realpath(stood)
+        folder = path_forms.real_path(stood)
         names = [os.path.basename(place) for place, _ in self._made
-                 if os.path.realpath(os.path.dirname(place)) == folder]
+                 if path_forms.real_path(os.path.dirname(place)) == folder]
         return [name for name in dict.fromkeys(names) if f"'{name}'" in code or f'"{name}"' in code]
 
     def led(self, path: str, *, final: bool = True) -> list[str]:

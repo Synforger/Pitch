@@ -115,15 +115,17 @@ def _opens_command(tokens: list[_Token], at: int) -> bool:
 
 def _definition(tokens: list[_Token], at: int) -> tuple[str, int, int] | None:
     """(the name, where the body's opener is, where its closer is) of a function defined at `at`, or None."""
-    if tokens[at].kind != "word" or not _opens_command(tokens, at):
+    if tokens[at].kind != "word":
         return None
     keyword = tokens[at].value == "function"
     named = at + 1 if keyword else at
-    if named >= len(tokens) or tokens[named].kind != "word" or not NAME.fullmatch(str(tokens[named].value)):
-        return None
     after = named + 1
-    paired = [(token.kind, token.value) for token in tokens[after:after + 2]] == [("control", "("), ("control", ")")]
-    if not (paired or keyword):
+    # asked of every word of a line: what most words fail is looked at first
+    paired = after + 1 < len(tokens) and tokens[after].value == "(" and tokens[after + 1].value == ")" \
+        and tokens[after].kind == tokens[after + 1].kind == "control"
+    if not (paired or keyword) or not _opens_command(tokens, at):
+        return None
+    if named >= len(tokens) or tokens[named].kind != "word" or not NAME.fullmatch(str(tokens[named].value)):
         return None
     after += 2 if paired else 0
     while after < len(tokens) and tokens[after].kind == "break":
@@ -442,6 +444,7 @@ def moves_past_definitions(code: str) -> bool:
     return first is not None and MOVES_FOLDER.search(code, first.start()) is not None
 
 
+@functools.lru_cache(maxsize=None)
 def with_script_calls(code: str) -> str:
     """The text of a shell script with the body of each function it defines written behind each call of it. Where
     every use of a function is such a call, its body is moved there rather than written twice: a script is read no
