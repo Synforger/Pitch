@@ -1,0 +1,102 @@
+#!/usr/bin/env bats
+# agent-hooks/claude-code/area-guard.py + tab_variables.py — the client's `tabs` is not run with the variables that
+# tell it which tab calls changed from what the tab has.
+#
+# A throwaway HOME holds the guard's settings and a repository; nothing a test hands the hook runs.
+
+load ../../_internal/helpers
+
+HOOK="${GUARD_ROOT}/agent-hooks/claude-code/area-guard.py"
+OWN="ses_111111111111"
+OTHER="ses_000000000000"
+
+setup() {
+    setup_words
+    H="$(cd -P "${BATS_TEST_TMPDIR}" && pwd)/home"
+    REPO="${H}/repos/tool"
+    mkdir -p "${REPO}" "${H}/org" "${GUARD_CONFIG_DIR}"
+    git init -q "${REPO}"
+    export HOME="${H}"
+    export AREA_GUARD_STATE="${H}/state"
+    export PWA_SID="${OWN}"
+    unset GIT_CONFIG_GLOBAL PWA_PARENT_SID AGENT_CHILD
+    printf '[core]\n\thooksPath = %s\n' "${GUARD_ROOT}/git-hooks" > "${H}/.gitconfig"
+    printf 'company ~/org\n' > "${GUARD_CONFIG_DIR}/areas.txt"
+}
+
+# judged <passed|denied> <command>... — run the hook on each command at once, each a call of its own.
+judged() {
+    local want="$1" n=0 command answer waited=() out="${BATS_TEST_TMPDIR}/answers"
+    shift
+    mkdir -p "${out}"
+    for command in "$@"; do
+        n=$((n + 1))
+        jq -n --arg m "${command}" --arg c "${REPO}" \
+            '{session_id: "s1", tool_name: "Bash", tool_input: {command: $m}, cwd: $c, hook_event_name: "PreToolUse"}' \
+            > "${out}/${n}.event"
+        hook_entry "${HOOK}" < "${out}/${n}.event" > "${out}/${n}.answer" &
+        waited+=($!)
+    done
+    for n in "${waited[@]}"; do wait "${n}" || return 1; done
+    n=0
+    for command in "$@"; do
+        n=$((n + 1))
+        answer=passed
+        grep -q '"permissionDecision": "deny"' "${out}/${n}.answer" && answer=denied
+        [ "${answer}" = "${want}" ] || { echo "not ${want}: ${command}"; cat "${out}/${n}.answer"; return 1; }
+    done
+}
+
+@test "tab variables: tabs under another tab's id is refused, however the id is set" {
+    judged denied \
+        "PWA_SID=${OTHER} tabs deck mine" \
+        "export PWA_SID=${OTHER}; tabs deck run 1 --operator-said" \
+        "env PWA_SID=${OTHER} tabs send ${OTHER} /tmp/x" \
+        "PWA_SID=${OTHER}; tabs deck mine" \
+        "PWA_SID=\$(cat /tmp/id) tabs deck mine" \
+        "PWA_SID=\$ELSEWHERE tabs deck mine" \
+        "read PWA_SID < /tmp/id; tabs deck mine" \
+        "for PWA_SID in ${OTHER}; do tabs deck mine; done" \
+        "PWA_SID=${OTHER} nohup ~/bin/tabs deck mine" \
+        "echo x | PWA_SID=${OTHER} xargs tabs send"
+}
+
+@test "tab variables: the change is found through a shell's -c, a function, eval and Python code" {
+    judged denied \
+        "bash -c 'PWA_SID=${OTHER} tabs deck mine'" \
+        "PWA_SID=${OTHER} bash -c 'tabs deck mine'" \
+        "bash -c 'export PWA_SID=${OTHER}; tabs deck mine'" \
+        "f(){ tabs deck mine; }; export PWA_SID=${OTHER}; f" \
+        "eval 'PWA_SID=${OTHER}'; tabs deck mine" \
+        "python3 -c 'import os,subprocess; os.environ[\"PWA_SID\"]=\"${OTHER}\"; subprocess.run([\"tabs\",\"deck\"])'" \
+        "python3 -c 'import os,subprocess; subprocess.run([\"tabs\",\"deck\"], env={**os.environ, \"PWA_SID\": \"${OTHER}\"})'"
+}
+
+@test "tab variables: taking the id away, and changing the parent's id or the child mark, are refused" {
+    judged denied \
+        "unset PWA_SID; tabs deck mine" \
+        "env -u PWA_SID tabs deck mine" \
+        "env --unset=PWA_SID tabs deck mine" \
+        "env -i tabs deck mine" \
+        "PWA_PARENT_SID=${OTHER} tabs deck mine" \
+        "AGENT_CHILD=1 tabs new x /tmp/x"
+}
+
+@test "tab variables: the tab's own values, a read of them and a call that runs no tabs pass" {
+    judged passed \
+        "tabs deck mine" \
+        "PWA_SID=${OWN} tabs deck mine" \
+        "PWA_SID=\$PWA_SID tabs deck mine" \
+        "export PWA_SID=${OWN}; tabs deck mine" \
+        "export PWA_SID; tabs deck mine" \
+        "echo \$PWA_SID && tabs deck mine" \
+        "unset PWA_PARENT_SID; tabs deck mine" \
+        "PWA_SID=${OTHER} pytest tests/" \
+        "PWA_SID=${OTHER} pytest tests/; tabs deck mine" \
+        "export PWA_SID=${OTHER}; pnpm test" \
+        "env -u PWA_SID pytest" \
+        "AGENT_CHILD=1 pytest tests/" \
+        "echo 'PWA_SID=${OTHER} tabs deck mine'" \
+        "python3 -c 'import os; print(os.environ[\"PWA_SID\"])' && tabs deck mine" \
+        "[[ -n \$PWA_SID ]] && tabs deck mine"
+}

@@ -202,6 +202,7 @@ import makefile_recipes  # noqa: E402
 import send_program_variables  # noqa: E402
 import settings_watch  # noqa: E402
 import skip_variables  # noqa: E402
+import tab_variables  # noqa: E402
 import tier_files  # noqa: E402  (found where boundary_keys put it on the path, as the next one)
 import tier_lines  # noqa: E402
 import service_reads  # noqa: E402
@@ -11587,6 +11588,42 @@ def started_by(command: str, cwd: str, starts: Callable[[list[str]], str | None]
     return None
 
 
+def tab_refusal(command: str, cwd: str) -> str | None:
+    """Why a Bash command runs the client's `tabs` under a changed variable of the tab (tab_variables), or None. Every
+    command the line runs is read (started_by): a shell's `-c`, a script, the command lines code runs."""
+    codes = [code for _, code, _ in ran_scripts(command, cwd)]
+    if not any(map(tab_variables.MENTIONED.search, [command, *codes])):
+        return None
+
+    def fill(word: str) -> str:
+        return destination_words.with_line_values(word, command)
+
+    def is_tabs(words: list[str]) -> str | None:
+        return "tabs" if words and os.path.basename(fill(words[0])) == "tabs" else None
+
+    runs: list[str] = []
+    lasting: list[str] = []         # moved for the commands after
+    ahead_of_tabs: list[str] = []   # moved for a program that runs it
+
+    def note(words: list[str]) -> bool:
+        program = program_words(words)[0]
+        runs.extend(filter(None, [is_tabs(program)]))
+        for_program, after = tab_variables.moved(words, program, fill)
+        lasting.extend(filter(None, [after]))
+        if for_program and (is_tabs(program) or started_by(shlex.join(program), cwd, is_tabs)):
+            ahead_of_tabs.append(for_program)
+        return False
+
+    started_by(command, cwd, lambda words: None, skip=note)
+    for program, code, _ in handed_code(command, cwd):
+        if (name := tab_variables.moved_in_code(code)) and any(started_by(line, cwd, is_tabs) for line in [
+                *code_command_lines(program, code),
+                *(code_writes.python.commands_run(code) if calls.language_of(program) == "python" else [])]):
+            ahead_of_tabs.append(name)
+    moved = ahead_of_tabs or (lasting if runs else [])
+    return tab_variables.REFUSAL.format(name=moved[0]) if moved else None
+
+
 #: The places a machine keeps what a program makes for a moment: a Claude Code session never reads its settings there.
 TEMPORARY_ROOTS = ("/tmp", "/private/var/folders")
 
@@ -12655,6 +12692,9 @@ def main() -> int:
         deny("area-guard: this command sends from a folder that CDPATH may or may not take its `cd` to, so which "
              "repository's hooks and areas it meets cannot be told: write the folder out "
              "(`cd /path/to/repo && git ...` or `git -C /path/to/repo ...`)")
+        return 0
+    if tool == "Bash" and (why := tab_refusal(args.get("command", ""), cwd)):
+        deny(why)
         return 0
     if tool == "Bash" and (why := clone_git_refusal(args.get("command", ""), cwd)):
         deny(f"area-guard: an agent does not write {why}: {CLONE_WHY}")
