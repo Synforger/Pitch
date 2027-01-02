@@ -28,6 +28,7 @@ A file the line feeds a command (`< f`) is named as the line sets its variables 
 from __future__ import annotations
 
 import functools
+import itertools
 import os
 import re
 import shlex
@@ -430,20 +431,55 @@ def with_inner_first(line: str, depth: int = 0) -> str:
     """The line with each command line inside its words (a substitution that runs, also within double
     quotes and an unquoted heredoc body) written once more, in parentheses, ahead of the command that
     holds it: for a reader that takes quoted text as one word. Nothing of the line is left out, and
-    the parentheses give back the folder and the variables, as a substitution does. A line this
+    the parentheses give back the folder and the variables, as a substitution does. What stands ahead
+    of a command already, as this would write it and running as the line reaches it (_runs_as_reached),
+    is not written again: a line read through here twice holds each command line once. A line this
     reader cannot read is returned as it is."""
     if depth >= NESTED or not INNER_OPENS.search(line):
         return line
     held: list[tuple[int, str]] = []
+    places: list[tuple[int, int]] = []
     try:
-        _tokens(line, held)
+        tokens = _tokens(line, held, places)
     except ValueError:
         return line
-    out, done = [], 0
-    for start, code in held:     # in the order of the commands that hold them
-        out += [line[done:start], f" ( {with_inner_first(code, depth + 1)}\n); "]
+    out, done, brackets = [], 0, None
+    # in the order of the commands that hold them
+    for start, codes in itertools.groupby(held, key=lambda each: each[0]):
+        written = "".join(f" ( {with_inner_first(code, depth + 1)}\n); " for _, code in codes)
+        if line.endswith(written, 0, start):
+            if brackets is None:     # where each `(` read as one stands, by its place in the line
+                brackets = {begin: at for at, ((begin, _), token) in enumerate(zip(places, tokens))
+                            if token == ("control", "(")}
+            at = brackets.get(start - len(written) + 1)
+            if at is not None and _runs_as_reached(tokens, at):
+                continue
+        out += [line[done:start], written]
         done = start
     return "".join(out) + line[done:]
+
+
+#: The reserved words a command follows at once, on the same line.
+AHEAD_OF_A_COMMAND = frozenset({"!", "{", "do", "elif", "else", "if", "then", "until", "while"})
+
+
+def _runs_as_reached(tokens: list[tuple], at: int) -> bool:
+    """Whether the subshell the `(` at token `at` opens runs as the line reaches it, bound to nothing ahead of it: at the
+    start of the line, after `;`, `&` or a reserved word a command follows, and on a new line after one that ended in a
+    word or a redirection. Not after `&&`, `||` or a pipe, where it runs on a condition or is fed, and not where it may be
+    a function's body or stand where a `case` takes a pattern. A `(` ahead of it is looked past."""
+    before, new_line = at - 1, False
+    while before >= 0 and (tokens[before][0] in ("break", "inner") or tokens[before] == ("control", "(")):
+        new_line = new_line or tokens[before][0] == "break"
+        before -= 1
+    if before < 0:
+        return True
+    kind = tokens[before][0]
+    if kind == "control":
+        return tokens[before][1] in (";", "&")
+    if kind == "word" and (tokens[before][1] == "in" or ("word", "function") in tokens[max(before - 1, 0):before + 1]):
+        return False
+    return new_line or (kind == "word" and tokens[before][1] in AHEAD_OF_A_COMMAND)
 
 
 def _run(words: list[Word], stdin: tuple[str, str] | None, depth: int, values: dict[str, str],
