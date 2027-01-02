@@ -313,9 +313,9 @@ a_listed() {
     goes
 }
 
-@test "left-outside: in a repository with a filter, what pre-push holds is what git stores" {
+@test "left-outside: with a filter of the operator's, what pre-push holds is what git stores" {
     cd "${PUBLIC}"
-    git config filter.up.clean 'tr a-z A-Z'
+    git config --global filter.up.clean 'tr a-z A-Z'
     printf '*.md filter=up\n' > .gitattributes
     based
     left_in b.md 'left here'
@@ -323,6 +323,80 @@ a_listed() {
     commits removed
     sends
     held "${PUBLIC}/b.md"
+}
+
+# own_filter — the repository this is run in stores its .md files through a filter its own settings name.
+own_filter() {
+    git config filter.up.clean 'tr a-z A-Z'
+    printf '*.md filter=up\n' > .gitattributes
+    based
+}
+# untold <path> — the last push was refused since what is stored of that file cannot be told.
+untold() {
+    [ "${status}" -ne 0 ] && [[ "${output}" == *"cannot be checked: a filter of this repository's own"* ]] \
+        && [[ "${output}" == *"$1"* && "${output}" == *"left_outside.py --clear"* ]] \
+        || { echo "status=${status} output=${output}"; return 1; }
+}
+
+@test "left-outside: a file a filter of the repository applies to, committed under another name, holds the push" {
+    cd "${PUBLIC}"
+    own_filter
+    printf 'left here\n' > b.md
+    note "${PUBLIC}/b.md"
+    mv b.md c.md
+    commits renamed
+    sends
+    untold "${PUBLIC}/b.md"
+}
+
+@test "left-outside: a file no filter of the repository applies to is held by what it holds, as before" {
+    cd "${PUBLIC}"
+    own_filter
+    printf 'left here\n' > b.txt
+    note "${PUBLIC}/b.txt"
+    mv b.txt kept
+    printf 'other\n' > d.txt
+    git add d.txt
+    git -c user.email="${ALLOWED_EMAIL}" -c user.name=t commit -qm other
+    sends
+    goes
+    mv kept c.txt
+    commits renamed
+    sends
+    held "${PUBLIC}/b.txt"
+}
+
+@test "left-outside: where git does not say which filter applies, the push is held" {
+    cd "${PUBLIC}"
+    own_filter
+    mkdir "${H}/bin"
+    printf '#!/bin/sh\nfor word; do [ "$word" = check-attr ] && exit 128; done\nexec %s "$@"\n' "$(command -v git)" \
+        > "${H}/bin/git"
+    chmod +x "${H}/bin/git"
+    printf 'left here\n' > b.txt
+    PATH="${H}/bin:${PATH}" note "${PUBLIC}/b.txt"
+    rm b.txt
+    printf 'other\n' > d.txt
+    commits other
+    sends
+    untold "${PUBLIC}/b.txt"
+}
+
+@test "left-outside: the guard's tab takes off an entry whose id cannot be told, and the push goes" {
+    cd "${PUBLIC}"
+    own_filter
+    printf 'left here\n' > b.md
+    note "${PUBLIC}/b.md"
+    rm b.md
+    printf 'other\n' > d.txt
+    commits other
+    sends
+    untold "${PUBLIC}/b.md"
+    printf '%s\n' "${ORG}/team" > "${GUARD_CONFIG_DIR}/guard-owners.txt"
+    GUARD_WORK_FOLDER="${ORG}/team" AGENT_CHILD= run python3 "${LEFT}" --clear "${PUBLIC}/b.md"
+    [ "${status}" -eq 0 ] || { echo "${output}"; return 1; }
+    sends
+    goes
 }
 
 @test "left-outside: an empty listed file holds no other empty file back" {

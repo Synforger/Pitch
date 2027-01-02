@@ -21,9 +21,11 @@ from types import ModuleType
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
+sys.path.insert(0, str(HERE.parents[1] / "_common"))
 
 import after_found  # noqa: E402
 import after_queue  # noqa: E402
+import judging_git  # noqa: E402
 
 IDLE_S = float(os.environ.get("GUARD_LOOK_IDLE_S", "10"))
 STEP_S = 0.1
@@ -73,6 +75,8 @@ def log(words: str) -> None:
 def _as_called(sheet: dict, *, wide: bool) -> Iterator[None]:
     """With the variables the call of the sheet ran with, and with `wide` the longer limits of the walks and checks."""
     before = dict(os.environ)
+    # this process judges one sheet after another: what a repository's settings held for the last one is read anew
+    judging_git.forget()
     # a variable the call ran without is not lent to it by the process that looks
     for name in after_queue.environment():
         if name not in sheet["env"]:

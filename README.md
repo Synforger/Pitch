@@ -1553,6 +1553,11 @@ step earlier, before each tool call, from the same `areas.txt`:
   `difftool -x`, `filter-branch`'s filters, `bisect run`, `submodule foreach`, `--upload-pack` (a clone's `-u`),
   `--receive-pack`, `archive --exec`, `grep -O`, and of the settings and variables that name a program
   (`-c core.editor=…`, `-c alias.x=!…`, `GIT_SEQUENCE_EDITOR=…`). A `-c` alias that names a subcommand is read as that subcommand.
+  A setting that names a program is read the same however it is written, since git runs it at a later step: by
+  `git config` (either form, into any file), `--config-env`, the `GIT_CONFIG_KEY_n` pairs, the text `echo`,
+  `printf` or a heredoc puts into a git config file, and a Write or an Edit of one. Not read: a key that names a
+  program by its path alone (`mergetool.<tool>.path`) and a file another program writes (`sed -i`, a copy). A key
+  held in a variable whose value the line says is read as that key; one the line does not say is not.
   So is a command line code of another language hands to a shell: the ones
   Python's calls that run a command run (`os.system("…")`, `shell=True`,
   `["sh", "-c", "…"]`), and every whole string of Node, Ruby, Perl, PHP or
@@ -4203,7 +4208,10 @@ remove it; of any other the session is told to put back what it changed. It stay
 listed; changed by another tab, it is nobody's own. A file moved or copied with its times keeps the creation
 time it had, so it is not the mover's to remove. The record goes when the file is removed, or is back to what git
 holds (tracked, clean, and not the listed content); the id git stores the listed content under stays, and
-`pre-push` (`--check-sent`) refuses commits that hold it, or a listed file. A wrong entry is taken off by the
+`pre-push` (`--check-sent`) refuses commits that hold it, or a listed file. The guard runs no filter a
+repository's own settings name, so for a listed file such a filter applies to (or where git does not say which
+filter applies) the id cannot be told, and nothing of that repository is pushed until the entry is taken off; a
+filter set or an attribute written after the file was listed is not seen. A wrong entry is taken off by the
 guard's own tab: `left_outside.py --clear <path>`. The session's work folder, the agents' folders and the settings are
 never listed.
 
@@ -5258,7 +5266,11 @@ _common/            guard_places.py: where every setting, mark and cache sits
                     (read by the hooks, the scanners and the scripts);
                     guard_registration.py: whether a Claude Code settings file
                     registers the guard's entry hook (read by doctor.sh and the entry guard);
-                    trials.py: the checks on trial, what a machine says of them and their record
+                    trials.py: the checks on trial, what a machine says of them and their record;
+                    judging_git.py: the git the guard runs about a repository while it judges,
+                    which runs none of the programs that repository's settings name;
+                    git_program_settings.py: the line a git setting hands to a shell, however
+                    the setting is written
 configs/            anon-words.example.txt, the format of a word list
 skills/             the plugin's skills (guard-settings), listed by
                     .claude-plugin/ (plugin.json and marketplace.json)

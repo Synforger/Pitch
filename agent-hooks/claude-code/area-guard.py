@@ -170,6 +170,7 @@ import force_push  # noqa: E402
 import given_variables  # noqa: E402
 import glob_starts  # noqa: E402
 import guard_places  # noqa: E402
+import judging_git  # noqa: E402
 import kept_names  # noqa: E402
 import hand_writes  # noqa: E402
 import ide_attachments  # noqa: E402
@@ -1023,8 +1024,7 @@ def main_root(folder: Path) -> Path | None:
     top = repo_root(folder)
     if path_checks.kind(folder) != path_checks.FOLDER:
         return top
-    import subprocess
-    r = subprocess.run(["git", "-C", str(folder), "rev-parse", "--git-common-dir"], capture_output=True, text=True)
+    r = judging_git.run(["rev-parse", "--git-common-dir"], folder=folder, capture_output=True, text=True)
     if r.returncode != 0:
         return top
     common = real(r.stdout.strip(), str(folder))
@@ -1197,9 +1197,7 @@ def repo_root(path: Path) -> Path | None:
 
 def _toplevel(folder: Path) -> Path | None:
     """The repository git says `folder` lies in, None for none."""
-    import subprocess   # loaded where it is used, here and below: most calls ask git nothing
-    r = subprocess.run(["git", "-C", str(folder), "rev-parse", "--show-toplevel"],
-                       capture_output=True, text=True)
+    r = judging_git.run(["rev-parse", "--show-toplevel"], folder=folder, capture_output=True, text=True)
     return real(r.stdout.strip()) if r.returncode == 0 else None
 
 
@@ -4970,6 +4968,8 @@ def _ran_scripts(command: str, cwd: str, depth: int, fed_only: bool, every_form:
     line, bodies = split_heredocs(written)
     steps = read_steps(line, written=written)
     found: list[Ran] = []
+    if not fed_only and depth < NESTED:
+        found += [(calls.Source("sh", code, (), None, True), here) for code, here in planted_lines(command, cwd)]
     standing = Standing(cwd, line=line)
     held = HeldValues(steps, written, bodies)
     links = line_links.LineLinks(led_by)
@@ -5246,9 +5246,7 @@ def held_as(clone: Path, commit: str) -> frozenset[str]:
 
 def clone_git_says(clone: Path, *words: str, stdin: str | None = None) -> str | None:
     """What a git in a clone prints, or None when it does not end well."""
-    import subprocess
-
-    done = subprocess.run(["git", "-C", str(clone), *words], capture_output=True, text=True, input=stdin)
+    done = judging_git.run(words, folder=clone, capture_output=True, text=True, input=stdin)
     return done.stdout if done.returncode == 0 else None
 
 
@@ -6978,9 +6976,9 @@ def tracked_files(folder: str) -> tuple[Path, ...] | None:
     import subprocess
 
     try:
-        done = subprocess.run(["git", "-C", folder, "ls-files", "-z", "--", "."], capture_output=True,
-                              stdin=subprocess.DEVNULL, timeout=GIT_TRACKED_TIMEOUT_S, check=False,
-                              env={**os.environ, "LC_ALL": "C"})
+        done = judging_git.run(["ls-files", "-z", "--", "."], folder=folder, capture_output=True,
+                               stdin=subprocess.DEVNULL, timeout=GIT_TRACKED_TIMEOUT_S, check=False,
+                               env={**os.environ, "LC_ALL": "C"})
     except (OSError, subprocess.SubprocessError):
         return None
     if done.returncode != 0:
@@ -8775,10 +8773,9 @@ def push_urls(repo: Path, named: str | None, settings: Sequence[str] = ()) -> li
     call's own `-c` words that move a push (PUSH_MOVING_KEYS), as git takes them. [""] for a word that is no remote, no
     URL and no folder, and that nothing rewrites. Raises RuntimeError, which refuses the call, where a git in a
     repository fails: the answer it did not give reads as a push to nowhere."""
-    import subprocess
 
     def git(*args: str) -> str:
-        done = subprocess.run(["git", "-C", str(repo), *settings, *args], capture_output=True, text=True)
+        done = judging_git.run([*settings, *args], folder=repo, capture_output=True, text=True)
         # `config --get` ends 1 for a key that is not set; a folder in no repository has no push to place
         if done.returncode not in ((0, 1) if args[0] == "config" else (0,)) and repo.is_dir() and any(
                 os.path.lexists(folder / ".git") for folder in (repo, *repo.parents)):
@@ -9688,17 +9685,15 @@ def code_write_marks(command: str, cwd: str, areas) -> list[area_marks.AreaMark]
 
 
 def has_head(repo: Path) -> bool:
-    import subprocess
-    return subprocess.run(["git", "-C", str(repo), "rev-parse", "--verify", "-q", "HEAD"],
-                          capture_output=True).returncode == 0
+    return judging_git.run(["rev-parse", "--verify", "-q", "HEAD"], folder=repo,
+                           capture_output=True).returncode == 0
 
 
 def status_paths(top: Path, here: Path, untracked: str, pathspecs: tuple[str, ...] = ()) -> list[Path] | None:
     """The changed files `git status` lists from `here` (limited to `pathspecs` when given), as paths
     under the repository's top, a rename or copy with its source; None when git fails."""
-    import subprocess
-    r = subprocess.run(["git", "-C", str(here), "status", "--porcelain", "-z", f"--untracked-files={untracked}",
-                        *(["--", *pathspecs] if pathspecs else [])], capture_output=True, text=True)
+    r = judging_git.run(["status", "--porcelain", "-z", f"--untracked-files={untracked}",
+                         *(["--", *pathspecs] if pathspecs else [])], folder=here, capture_output=True, text=True)
     if r.returncode != 0:
         return None
     entries = [e for e in r.stdout.split("\0") if e]
@@ -9717,11 +9712,10 @@ def commit_takes(top: Path, here: Path, scope: commit_scope.CommitScope | None) 
     """The changed files a commit run at `here` takes: what is staged, what the command's `git add`
     names, every tracked change with `-a`, and the paths named on the commit. With no scope (the
     command does not tell) every change counts, untracked files too. None when git fails."""
-    import subprocess
     if scope is None:
         return status_paths(top, top, "all")
-    staged = subprocess.run(["git", "-C", str(top), "diff", "--cached", "--name-only", "-z", "--no-renames"],
-                            capture_output=True, text=True)
+    staged = judging_git.run(["diff", "--cached", "--name-only", "-z", "--no-renames"], folder=top,
+                             capture_output=True, text=True)
     if staged.returncode != 0:
         return None
     found = [top / name for name in staged.stdout.split("\0") if name]
@@ -9737,7 +9731,6 @@ def handoff_commit_refusal(repo: Path, areas, scope: commit_scope.CommitScope | 
     """Why a commit in this repository is not a handoff (a change it takes outside every handoff
     folder, or a changed text the scan refuses), or None. The changes it takes come from `scope`
     (commit_takes); a change left in the working tree that the commit does not take is not read."""
-    import subprocess
     top = repo_root(repo)
     if top is None:
         return "it is not a repository"
@@ -9751,12 +9744,12 @@ def handoff_commit_refusal(repo: Path, areas, scope: commit_scope.CommitScope | 
             return f"{path} is outside every handoff folder"
         folders.setdefault(folder, []).append(path)
     for folder, changed in folders.items():
-        diff = subprocess.run(["git", "-C", str(top), "diff", "HEAD", "--", *map(str, changed)],
-                              capture_output=True, text=True).stdout if has_head(top) else ""
+        diff = judging_git.run(["diff", "HEAD", "--", *map(str, changed)], folder=top,
+                               capture_output=True, text=True).stdout if has_head(top) else ""
         text = "\n".join(line[1:] for line in diff.splitlines() if line.startswith("+") and not line.startswith("+++"))
         for path in changed:
-            tracked = subprocess.run(["git", "-C", str(top), "ls-files", "--error-unmatch", str(path)],
-                                     capture_output=True).returncode == 0
+            tracked = judging_git.run(["ls-files", "--error-unmatch", str(path)], folder=top,
+                                      capture_output=True).returncode == 0
             try:
                 if path_checks.kind(path) == path_checks.FILE and not tracked:
                     text += "\n" + path.read_text(encoding="utf-8", errors="replace")
@@ -10044,18 +10037,42 @@ def calls_handed(command: str) -> Iterator[list[str]]:
                 yield rest
 
 
+#: What a variable holds where it stands for a key of git's settings, or for the section such a key begins with: the
+#: sections of the keys the guard's own, the ones that move a send and the ones that hold a login.
+HELD_KEY = re.compile(r"(?:core|guard|url|remote|include|includeif|credential|http)(?:\..*)?", re.I)
+
+
+def keys_written(command: str) -> str:
+    """`command` with each variable written out that holds a key of git's settings and whose value the line leaves
+    in no doubt (`k=<key>; git config "$k" x`), so that the key is read as one typed there. A value the line does not
+    say stays as written, and so does every variable that holds something else."""
+    if "$" not in command or "config" not in command:
+        return command
+    values = destination_words.known_values(command)
+
+    def written_out(found: re.Match) -> str:
+        name = found.group(1) or found.group(2)
+        value = values.get(name, "")
+        held = HELD_KEY.fullmatch(value) and destination_words.set_before_use(name, command, True)
+        return value if held else found.group(0)
+
+    return VARIABLE.sub(written_out, command)
+
+
 def guard_key_change(command: str, cwd: str) -> Refused | None:
     """Why the guard keys the command writes are refused, or None: in the line itself and in each line it
     hands to a shell. `guard.scope corpus` passes where the repository written is the one judged
     (writes_derived_scope)."""
     writes = []
-    for line, stands_here in lines_handed_to_shells(command):
+    read = [each for spelled in dict.fromkeys((command, keys_written(command)))
+            for each in lines_handed_to_shells(spelled)]
+    for line, stands_here in read:
         # a key a loop hands its body (`for k in guard.scope; do git config "$k" exempt; done`) is judged in its round
         rounds = line
         if "for" in line and GUARD_KEYS.search(line):
             import written_loops
             rounds = written_loops.opened(line, every=True)
-        for each in dict.fromkeys((line, rounds)):
+        for each in dict.fromkeys((line, rounds, keys_written(line))):
             if (found := guard_key_writes(each)) and not (stands_here and writes_derived_scope(each, cwd)):
                 writes += found
     if not writes:
@@ -10130,8 +10147,7 @@ code_writes.python.only_reads = reads_only
 
 
 def git_config(repo: Path, *args: str) -> str:
-    import subprocess
-    return subprocess.run(["git", "-C", str(repo), "config", *args], capture_output=True, text=True).stdout.strip()
+    return judging_git.run(["config", *args], folder=repo, capture_output=True, text=True).stdout.strip()
 
 
 def unguarded(repo: Path, scope: bool = True) -> str | None:
@@ -10166,8 +10182,7 @@ def has_remote(repo: Path) -> bool:
     top = repo_root(repo)
     if top is None:
         return False
-    import subprocess
-    r = subprocess.run(["git", "-C", str(top), "remote"], capture_output=True, text=True)
+    r = judging_git.run(["remote"], folder=top, capture_output=True, text=True)
     return r.returncode != 0 or bool(r.stdout.strip())
 
 
@@ -10837,7 +10852,7 @@ def git_answer(repo: str, *args: str) -> str:
     import subprocess
 
     try:
-        done = subprocess.run(["git", "-C", repo, *args], capture_output=True, text=True, stdin=subprocess.DEVNULL,
+        done = judging_git.run(args, folder=repo, capture_output=True, text=True, stdin=subprocess.DEVNULL,
                               timeout=GIT_ASK_TIMEOUT_S)
     except (OSError, ValueError, subprocess.SubprocessError):
         return ""
@@ -11309,6 +11324,8 @@ def credential_change(command: str, cwd: str, depth: int = 0) -> Refused | None:
         rounds = written_loops.opened(command, every=True)
         if rounds != command and (reason := credential_change(rounds, cwd, depth)):
             return reason
+    if (spelled := keys_written(command)) != command and (reason := credential_change(spelled, cwd, depth)):
+        return reason
     for program, code, here in ran_scripts(command, cwd) if depth < NESTED else []:
         lines = "\n".join(line for line in code.splitlines() if not line.lstrip().startswith("#"))
         if SHELL_CODE.fullmatch(program) and (reason := credential_change(lines, here, depth + 1)):
@@ -11415,8 +11432,8 @@ def common_git_folder(folder: Path) -> Path | None:
     """The git folder the repository at `folder` keeps its settings in (a worktree shares its clone's), or None."""
     import subprocess
     try:
-        asked = subprocess.run(["git", "-C", str(folder), "rev-parse", "--path-format=absolute", "--git-common-dir"],
-                               capture_output=True, text=True, timeout=GIT_ASK_TIMEOUT_S)
+        asked = judging_git.run(["rev-parse", "--path-format=absolute", "--git-common-dir"], folder=folder,
+                                capture_output=True, text=True, timeout=GIT_ASK_TIMEOUT_S)
     except (OSError, subprocess.TimeoutExpired):
         return None
     return real(asked.stdout.strip()) if asked.returncode == 0 and asked.stdout.strip() else None
@@ -11475,6 +11492,9 @@ def settings_change(tool: str, args: dict, cwd: str, written: str, depth: int = 
     if tool != "Bash":
         return None
     command = args.get("command", "")
+    if (spelled := keys_written(command)) != command and (
+            found := settings_change(tool, {"command": spelled}, cwd, "", depth)):
+        return found
     for program, code, here in ran_scripts(command, cwd) if depth < NESTED else []:
         lines = "\n".join(line for line in code.splitlines() if not line.lstrip().startswith("#"))
         if SHELL_CODE.fullmatch(program) and (found := settings_change(tool, {"command": lines}, here, "", depth + 1)):
@@ -11506,6 +11526,60 @@ def settings_change(tool: str, args: dict, cwd: str, written: str, depth: int = 
                 and (program := brought_settings.carried_by(output)) is not None:
             return f"{output.target}, which git reads its settings from, put there by {program}: {MOVES_SENDS}"
     return None
+
+
+def planted_lines(command: str, cwd: str) -> list[tuple[str, str]]:
+    """(the line, the folder) for each setting naming a program that `command` gives in a way
+    shell_commands.run_lines does not read: by variables (the GIT_CONFIG_KEY_n pairs, `--config-env`) or by text it
+    puts into a git config file. git runs such a line at a later step, where no one judges it, so it is judged as a
+    line of this call."""
+    if "config" not in command and "GIT_CONFIG_KEY" not in command:
+        return []
+    import git_program_settings
+    whole = heredoc_bodies_as_words(command)
+    given = [word for words, _, _, _ in read_steps(whole, written=command) for word in words]
+    settings = [(setting, cwd) for setting in git_program_settings.given_by_words(given)]
+    commands, outputs = brought_steps(in_run_order(whole), cwd, os.path.expandvars) if ">" in command else ([], [])
+    printed = [text for program, args, _ in commands if program in ("echo", "printf")
+               if (text := git_program_settings.written_text(program, args)) is not None]
+    texts: dict[tuple[str, str], list[str]] = {}
+    for program, args, _, target, piped, here in outputs:
+        if settings_file_kind(target, here) not in ("git", "repository"):
+            continue
+        # a group, or a `cat` that passes on a pipe, puts out what the line prints
+        own = None if piped and program == "cat" else git_program_settings.written_text(program, args)
+        texts.setdefault((target, here), []).extend(printed if own is None else [own])
+    settings += [(setting, here) for (_, here), parts in texts.items()
+                 for setting in git_program_settings.in_text("\n".join(parts))]
+    return [(line, here) for setting, here in settings if (line := program_line(*setting)) is not None]
+
+
+def program_line(key: str, value: str) -> str | None:
+    """The line git hands to a shell for a setting, or None where it hands none worth reading."""
+    import git_program_settings
+    entry = next(each for each in registry.entries("git", "runs_lines") if "subcommands" not in each)
+    line = git_program_settings.line_of(entry, key, value)
+    return None if not line or line in entry.get("idle", ()) else line
+
+
+def planted_by_file_tool(tool: str, args: dict, path: Path) -> list[str]:
+    """The lines a Write or an Edit of a git config file has git hand to a shell, that the text it takes the place of
+    did not."""
+    if tool == "NotebookEdit" or settings_file_kind(path) not in ("git", "repository"):
+        return []
+    import git_program_settings
+    if tool == "Write":
+        try:
+            old = path.read_text(errors="replace")
+        except OSError:
+            old = ""
+        pairs = [(args.get("content", ""), old)]
+    else:
+        edits = args.get("edits") if tool == "MultiEdit" else [args]
+        pairs = [(edit.get("new_string", ""), edit.get("old_string", "")) for edit in edits or []]
+    added = [setting for new, old in pairs
+             for setting in sorted(set(git_program_settings.in_text(new)) - set(git_program_settings.in_text(old)))]
+    return [line for setting in added if (line := program_line(*setting)) is not None]
 
 
 def placing_program(command: str) -> str | None:
@@ -12915,6 +12989,16 @@ def main() -> int:
         deny(f"area-guard: an agent does not change how the operator signs in ({changed.reason}): {why}")
         return 0
 
+    # A program a file tool names in a git config file runs when git comes to it: its line is held to the same.
+    if tool in WRITES and (planted := planted_by_file_tool(tool, args, Path(written))):
+        held_in = Path(written).parent
+        here = str(held_in.parent) if held_in.name == ".git" else cwd
+        code = "\n".join(planted)
+        if (reason := bypass(code, here, areas) or credential_change(code, here)) and (
+                why := (OPERATORS_OWN if reason.operators else owner_refusal())):
+            deny(f"area-guard: {written} would have git run a line an agent does not run itself "
+                 f"({reason.reason}): {why}")
+            return 0
     if moved := settings_change(tool, args, cwd, written):
         deny(f"area-guard: an agent does not write {moved}: {OPERATORS_OWN}")
         return 0

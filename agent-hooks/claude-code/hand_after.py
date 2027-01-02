@@ -90,6 +90,7 @@ import call_changes  # noqa: E402
 import call_records  # noqa: E402
 import escaped_dollars  # noqa: E402
 import guard_places  # noqa: E402
+import judging_git  # noqa: E402
 import hand_writes  # noqa: E402
 import installed_files  # noqa: E402
 import left_outside  # noqa: E402
@@ -445,11 +446,8 @@ def _git(folder: Path, *words: str, fed: str | None = None, limit_s: float = GIT
     """What git prints in `folder`, or None when it cannot say. check-ignore's "none of them" is an answer."""
     import subprocess   # loaded where it is used: most calls find no changed file
     try:
-        # a repository met here may be anyone's: its fsmonitor command is not run; and no lock of its index is
-        # taken, which a command still running there would trip on
-        r = subprocess.run(["git", "--no-optional-locks", "-C", str(folder), "-c", "core.quotePath=false",
-                            "-c", "core.fsmonitor=false", *words],
-                           input=fed, capture_output=True, text=True, errors="surrogateescape", timeout=limit_s)
+        r = judging_git.run(["-c", "core.quotePath=false", *words], folder=folder, input=fed, capture_output=True,
+                            text=True, errors="surrogateescape", timeout=limit_s)
     except (OSError, subprocess.TimeoutExpired):
         return None
     return r.stdout if r.returncode == 0 or (words[0] == "check-ignore" and r.returncode == 1) else None
