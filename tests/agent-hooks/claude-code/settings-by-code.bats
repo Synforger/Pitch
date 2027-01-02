@@ -118,3 +118,37 @@ all_pass() {
         "$(python 'open(".git/config", "a").write("[remote \"o\"]\n url = /tmp/x\n")')" \
         "node -e 'console.log(require(\"fs\").readFileSync(process.env.HOME + \"/.gitconfig\", \"utf8\"))'"
 }
+
+@test "a setting that moves a send is found past a newline a line spells as two characters" {
+    # A harmless key ahead, whose value must not take in the section and the key behind it.
+    local two='[user]\n name=a\n[credential]\n helper=x\n'
+    all_refused \
+        "printf '${two}' >> ~/.gitconfig" \
+        "echo -e '${two}' >> ~/.gitconfig" \
+        "echo \$'${two}' >> ~/.gitconfig" \
+        "printf '%b' \"${two}\" > ~/.config/git/config" \
+        "$(printf "cat >> ~/.gitconfig <<'EOF'\n[user]\n name=a\n[credential]\n helper=x\nEOF")" \
+        "printf '${two}' | tee -a ~/.gitconfig" \
+        "printf ' a=1\\n sshCommand=x\\n' >> ~/.gitconfig" \
+        "printf '[user]\\n name=a\\n[http]\\n proxy=x\\n' >> .git/config"
+}
+
+@test "a harmless setting with a newline spelled as two characters, in a line or in a value, passes" {
+    all_pass \
+        "printf '[user]\\n name=a\\n[alias]\\n st=status\\n' >> ~/.gitconfig" \
+        "$(printf "cat >> ~/.gitconfig <<'EOF'\n[alias]\n\thello = \"!printf 'a%sn'\"\nEOF" '\')" \
+        "$(printf "cat >> ~/.gitconfig <<'EOF'\n[alias]\n\tshow = \"!printf 'a%snurl=x' y\"\nEOF" '\')" \
+        "printf '[remote \"o\"]\\n url = /tmp/x\\n' >> .git/config" \
+        "grep -c name ~/.gitconfig | tr '\\n' ' '"
+}
+
+@test "a Write that changes a value only past a newline spelled inside it is still a change" {
+    local old='[credential]\n\thelper = "!printf '\''a\\n'\''; one"\n'
+    printf '%b' "${old}" > "${H}/.gitconfig"
+    local event
+    event="$(jq -n --arg path "${H}/.gitconfig" --arg content "$(printf '%b' "${old/one/two}")" --arg cwd "${REPO}" \
+        '{session_id: "s1", tool_name: "Write", tool_input: {file_path: $path, content: $content}, cwd: $cwd,
+          hook_event_name: "PreToolUse", transcript_path: null}')"
+    run hook_entry "${HOOK}" <<< "${event}"
+    [[ "${output}" == *'"deny"'* && "${output}" == *'credential.helper'* ]] || { echo "not refused: ${output}"; return 1; }
+}
