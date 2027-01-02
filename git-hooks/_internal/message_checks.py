@@ -2,7 +2,7 @@
 """The checks of a commit's message, run as one program: git-hooks/commit-msg hands over to it once the
 repository's own hook has run and the repository's kind is told.
 
-    message_checks.py <repository kind> <status of the repository's hook> <message file>
+    message_checks.py <a file holding the repository's kind> <status of the repository's hook> <message file>
 
 A secret key in the message (scanners/secrets/secret-scan.py) refuses in every repository, `exempt` and `corpus`
 too; then, but for those two kinds, a word of the list (scanners/words/anon-scan.sh). A message the word scan
@@ -20,7 +20,7 @@ import sys
 from contextlib import redirect_stdout
 from pathlib import Path
 
-from commit_checks import GUARD, asked_settings, key_scan, leave, settings
+from commit_checks import GUARD, asked_settings, key_scan, leave, repository_kind, settings
 from clean_contents import CleanContents
 
 #: The line `git commit -v` writes ahead of the diff it shows: from it on, nothing is part of the message.
@@ -61,7 +61,7 @@ def holds_a_word(path: str, message: bytes) -> bool:
 
 
 def main(argv: list[str]) -> int:
-    kind, local_status, path = argv[0], int(argv[1]), argv[2]
+    kind, local_status, path = repository_kind(argv[0]), int(argv[1]), argv[2]
     message = Path(path).read_bytes()
     words_are_read = kind not in ("exempt", "corpus")
     if words_are_read:

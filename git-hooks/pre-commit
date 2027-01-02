@@ -27,6 +27,7 @@ here="${0%/*}"
 local_status=0
 dispatcher::run_local_hook "pre-commit" "$@" || local_status=$?
 
-kind="$(dispatcher::detect_repo_kind)"
-allowed="$(dispatcher::allowed_emails)"
-exec python3 "$(dispatcher::guard_root)/git-hooks/_internal/commit_checks.py" "${kind}" "${local_status}" "${allowed}" "${dispatcher_top}"
+# -S: the checks take nothing but Python's own library and the guard's files, and every save waits for the start.
+# The kind and the allowed addresses come through pipes: Python starts while git is asked for them.
+exec python3 -S "$(dispatcher::guard_root)/git-hooks/_internal/commit_checks.py" \
+    <(dispatcher::detect_repo_kind) "${local_status}" <(dispatcher::allowed_emails) "${dispatcher_top}"
