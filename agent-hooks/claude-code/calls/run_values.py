@@ -15,7 +15,7 @@ import ast
 import functools
 import itertools
 import re
-from collections.abc import Callable, Hashable, Iterator
+from collections.abc import Callable, Hashable, Iterable, Iterator
 from typing import NamedTuple
 
 from syntax_trees import walked, walked_of
@@ -30,9 +30,12 @@ GOT_FROM = {"subprocess": "subprocess.run", "os": "os.system", "pty": "pty.spawn
 GIVE_ONE = frozenset({"get", "pop", "setdefault"})
 #: How many names, containers and calls are followed to reach a runner.
 MAX_DEPTH = 8
-#: How many runs through a value one code is read for: what a call hands on is paired with everything else it is handed,
-#: so a long file that hands its own functions round has millions. The most a file of the standard library has is 506.
+#: How many runs through a value one code is read for with each runner a call may be handed paired with everything else
+#: it is handed: a long file that hands its own functions round has millions of pairs. The most a file of the standard
+#: library has is 506. Past it each runner and each word is read once (_EachOnce).
 MOST_RUNS = 2000
+#: How many pairs of one call are all read past that too.
+FEW_PAIRS = 4
 #: A function the code writes: one whose body may call a runner with what it is handed.
 Function = ast.Lambda | ast.FunctionDef | ast.AsyncFunctionDef
 #: The forms of code a runner is looked for in, and those what a container holds is.
@@ -60,6 +63,10 @@ class Inside(NamedTuple):
     held: Held
 
 
+#: A runner a call may be handed, and a word it is handed with it.
+Pair = tuple[Held, ast.expr]
+
+
 class ValueRun(NamedTuple):
     """One way `call` of the code runs a command through a value: the runner, and what it is handed. Where functions
     of the code stand between the two, `bound` is what their parameters hold, one group for each from the outermost
@@ -84,16 +91,57 @@ def class_gives(node: ast.ClassDef) -> Iterator[tuple[str, ast.expr]]:
 
 def runs_by_value(tree: ast.Module, read: Callable[[ast.Call], bool]) -> tuple[list[ValueRun], bool]:
     """The runs of `tree` through a value, for each call the reader does not already `read` as a run, and whether
-    these are all of them (MOST_RUNS)."""
+    these are all of them: past MOST_RUNS, a call handed many is read for each runner and each word, not each pair."""
     values = _values_let_go(tree)
     if values is None:
         return [], True
-    found = (run for call in values.calls for run in itertools.chain(
-        () if read(call) else _called(values, call),
-        (_run_of(call, held, [words], []) for runners, others in _handed_on(values, call)
-         for held in runners for other in others for words in (other, *values.elements(other)))))
+    found = _runs_through(values, read, lambda _, runners, words: itertools.product(runners, words))
     runs = list(itertools.islice(found, MOST_RUNS))
-    return runs, next(found, None) is None
+    if next(found, None) is None:
+        return runs, True
+    return [*runs, *_runs_through(values, read, _EachOnce(tree))], False
+
+
+def _runs_through(values: _Values, read: Callable[[ast.Call], bool],
+                  paired: Callable[[ast.Call, list[Held], list[ast.expr]], Iterable[Pair]]) -> Iterator[ValueRun]:
+    """The runs of the code through a value, where `paired` says which runner is read with which word."""
+    for call in values.calls:
+        yield from () if read(call) else _called(values, call)
+        for runners, others in _handed_on(values, call):
+            words = [each for other in others for each in (other, *values.elements(other))]
+            yield from (_run_of(call, held, [word], []) for held, word in paired(call, runners, words))
+
+
+class _EachOnce:
+    """The pairs that hold each runner and each word of a code once, and every pair of a call that has few."""
+
+    def __init__(self, tree: ast.Module) -> None:
+        self._around = {call: function for function in walked_of(tree, ast.FunctionDef, ast.AsyncFunctionDef)
+                        for call in _calls_in(function)}
+        self._seen: set[Hashable] = set()
+
+    def __call__(self, call: ast.Call, runners: list[Held], words: list[ast.expr]) -> Iterator[Pair]:
+        if len(runners) * len(words) <= FEW_PAIRS:
+            yield from itertools.product(runners, words)
+            return
+        first = runners[0]
+        for held in runners:
+            if self._is_new(held):
+                yield held, words[0]
+        for word in words:
+            # a number or a flag spells no command: what the runner itself writes is read with the runner
+            if isinstance(word, ast.Constant) and not isinstance(word.value, str | bytes):
+                continue
+            name = word.value if isinstance(word, ast.Starred) else word
+            # a name holds the same wherever it stands in one function
+            if self._is_new((first, word)) and not (isinstance(name, ast.Name) and not self._is_new(
+                    (first, type(word), name.id, self._around.get(call)))):
+                yield first, word
+
+    def _is_new(self, read: Hashable) -> bool:
+        new = read not in self._seen
+        self._seen.add(read)
+        return new
 
 
 def reached_by_value(tree: ast.Module, read: Callable[[ast.Call], bool]) -> Iterator[tuple[ast.Call, list[ast.AST]]]:
