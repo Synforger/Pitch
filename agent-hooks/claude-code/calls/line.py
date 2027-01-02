@@ -10,6 +10,7 @@ from __future__ import annotations
 import contextlib
 import functools
 from collections.abc import Callable, Iterator
+from typing import TypeVar
 
 from calls import line_writes
 from shell_commands import with_inner_first
@@ -17,6 +18,7 @@ from shell_commands import with_inner_first
 #: The text of each shell script and `-c` string a line runs, from a line and the folder it stands in. area-guard.py
 #: puts its reading here, since it is the one that follows where a line stands; a hook without it reads none.
 scripts_run: Callable[[str, str], tuple[str, ...]] = lambda command, here: ()
+Answer = TypeVar("Answer")
 
 
 class Line:
@@ -25,6 +27,8 @@ class Line:
     def __init__(self, command: str, here: str) -> None:
         self.command = command
         self.here = here
+        #: What was asked once while this line is judged (once_for_the_line), by what was asked.
+        self.kept: dict[tuple, object] = {}
 
     @functools.cached_property
     def writes(self) -> line_writes.Writes:
@@ -62,6 +66,18 @@ def judged_as(command: str, here: str) -> Iterator[None]:
         yield
     finally:
         _judged = before
+
+
+def once_for_the_line(asked: tuple, ask: Callable[[], Answer]) -> Answer:
+    """The answer of `ask`, asked once for `asked` while a command line is judged and every time where none is: for a
+    question whose answer may hang on the line judged or on what stands on the disk, which one judgement does not
+    change. An answer is never None."""
+    if _judged is None:
+        return ask()
+    found = _judged.kept.get(asked)
+    if found is None:
+        found = _judged.kept[asked] = ask()
+    return found
 
 
 def current() -> Line | None:

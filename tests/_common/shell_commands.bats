@@ -282,8 +282,45 @@ EOF"
     grep -q '"scp", "f", "h:"' <<< "${output}"
 }
 
-@test "shell_commands: a line read on from an earlier one that begins the same is read as from its head" {
+@test "shell_commands: a line that shares stretches with lines read before is read as with nothing kept" {
     run python3 "${BATS_TEST_DIRNAME}/_internal/read_on.py" "${GUARD_ROOT}/_common"
     [ "${status}" -eq 0 ] || { echo "${output}"; return 1; }
-    [ "${output}" = $'gone on from a head: many\ndiffer: 0' ] || { echo "${output}"; return 1; }
+    [ "${output}" = $'stretches taken from those kept: many\ndiffer: 0' ] || { echo "${output}"; return 1; }
+}
+
+@test "shell_commands: a script read again with a command put at its head is scanned where it changed alone" {
+    run python3 -c '
+import sys
+sys.path.insert(0, sys.argv[1])
+import shell_commands as shell
+
+words = [0]
+scanned = shell._word
+
+
+def counted(*args):
+    words[0] += 1
+    return scanned(*args)
+
+
+shell._word = counted
+script = "".join(f"step{n} --flag value{n} | tee out{n}\ncat <<END >> out{n}\nline {n}\nEND\n" for n in range(300))
+
+
+def scans(line):
+    words[0] = 0
+    return shell._tokens(line), words[0]
+
+
+tokens, first = scans(script)
+again, second = scans("echo put ahead\n" + script)
+print(first, second)
+assert again[-len(tokens):] == tokens and second < first / 50
+# what is kept is bounded: past the limit it is all dropped, and reading goes on
+shell.STRETCHES_KEPT_CHARS = 1000
+for n in range(200):
+    shell._tokens(f"other{n} a b c d e f\nmore{n}\n")
+assert shell._kept_size[0] <= 1100 and scans(script.replace("value7 ", "value700 "))[0][:3] == tokens[:3]
+' "${GUARD_ROOT}/_common"
+    [ "${status}" -eq 0 ] || { echo "${output}"; return 1; }
 }

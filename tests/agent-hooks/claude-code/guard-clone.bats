@@ -409,6 +409,86 @@ SCRIPT
     done
 }
 
+@test "guard clone: a clone that names a folder in the clone is refused wherever it runs" {
+    local u="${H}/pub/guard.git" c where
+    for where in "${H}" "${WT}" "${G}"; do
+        for c in "git clone ${u} ${G}/x" "git -C ${OTHER} clone ${u} ${G}/x" "git clone --depth 1 ${u} ${G}/agent-hooks/x" \
+                 "git clone --separate-git-dir ${G}/x ${u} ${H}/repos/new" "git clone --separate-git ${G}/x ${u} ${H}/repos/new" \
+                 "git clone --separate-git-dir=${G}/x ${u} ${H}/repos/new" "git clone --template ${H}/tpl ${u} ${G}/x"; do
+            bash_in "${where}" "${c}"
+            refused_as_clone || { echo "not refused as the clone's from ${where}: ${c}: ${output}"; return 1; }
+        done
+    done
+    # a worktree of the clone is written from elsewhere as any folder is, and a folder the line does not spell passes
+    for c in "git clone ${u} ${WT}/x" "git clone ${u} ${H}/repos/new" 'git clone '"${u}"' "$NOWHERE"' "git clone ${u}" \
+             "git clone --reference ${G} ${u} ${H}/repos/new" "git clone ${G} ${H}/repos/new" \
+             "git clone --bra develop ${G} ${H}/repos/new"; do
+        bash_in "${H}" "${c}"
+        passed || { echo "refused: ${c}: ${output}"; return 1; }
+    done
+}
+
+@test "guard clone: a git clone in a worktree of the clone is read as anywhere else, and in the clone by its folder" {
+    local u="${H}/pub/guard.git" n="${H}/repos/new" c
+    for c in "git clone ${u} ${n}" "git clone ${u} sub" "git clone ${u} ." "git clone ${u}" "git clone ${u} ${WT}/x" \
+             'git clone '"${u}"' "$NOWHERE/x"' 'work=$(mktemp -d "${TMPDIR:-/tmp}/x.XXXXXX"); git clone '"${u}"' "$work/repo"' \
+             "git clone --template ${H}/tpl -q --depth 1 ${u} ${n}" "git --git-dir=${G}/.git clone ${u} ${n}" \
+             "GIT_DIR=${G}/.git git clone ${u} ${n}"; do
+        bash_in "${WT}" "${c}"
+        passed || { echo "refused from the worktree: ${c}: ${output}"; return 1; }
+    done
+    for c in "git clone ${u} ${n}" "git clone -q --branch=develop . ${n}" "git clone ${u} ../beside" "git clone -b x ${u} ${n}"; do
+        bash_in "${G}" "${c}"
+        passed || { echo "refused from the clone: ${c}: ${output}"; return 1; }
+    done
+    # an option cut short takes the next word as the whole one does, and that word is no folder
+    for c in "git clone ${u}" "git clone ${u} sub" 'git clone '"${u}"' "$NOWHERE"' \
+             "git clone --dep 1 ${u}" "git clone --bra develop ${u}" "git clone --orig o ${u}" "git clone --job 2 ${u}" \
+             "git -c core.hooksPath=x clone ${u} ${n}"; do
+        bash_in "${G}" "${c}"
+        refused_as_clone || { echo "not refused as the clone's from the clone: ${c}: ${output}"; return 1; }
+    done
+    # what a real git showed writes the repository it is told: a work tree and a common dir
+    for c in "git -c core.hooksPath=x clone ${u} ${n}" "git --work-tree=${G}/x clone ${u} ${n}" \
+             "GIT_WORK_TREE=${WT}/x git clone ${u} ${n}" "GIT_COMMON_DIR=${G}/.git git clone ${u} ${n}"; do
+        bash_in "${WT}" "${c}"
+        refused_as_clone || { echo "not refused as the clone's from the worktree: ${c}: ${output}"; return 1; }
+    done
+}
+
+@test "guard clone: a script that measures the guard, which clones a worktree of it into a folder of mktemp, passes there" {
+    cat > "${H}/measure.sh" <<'SCRIPT'
+#!/bin/bash
+# Builds the base and the worktree copy of the guard as installed copies and a plain repo, then runs measure.py.
+set -eu
+here=$(cd "$(dirname "$0")" && pwd)
+wt=$1 base=$2 rounds=$3
+work=$(mktemp -d "${TMPDIR:-/tmp}/waits.XXXXXX"); trap 'rm -rf "$work"' EXIT
+work=$(cd -P "$work" && pwd)
+for copy in base new; do mkdir -p "$work/$copy/tools/guard" "$work/$copy/config/guard"; done
+git -C "$wt" archive "$base" git-hooks scanners _common agent-hooks | tar -x -C "$work/base/tools/guard"
+cp -R "$wt/git-hooks" "$wt/scanners" "$wt/_common" "$wt/agent-hooks" "$work/new/tools/guard/"
+url=$(git -C "$wt" remote get-url origin)
+git clone -q --no-hardlinks "$wt" "$work/repo"
+git -C "$work/repo" remote set-url origin "$url"
+git -C "$work/repo" config user.name synforger
+git -C "$work/repo" config user.email synforger@users.noreply.github.com
+git -C "$work/repo" switch -q -c docs/waits
+git -C "$work/repo" rm -rq .githooks
+git -C "$work/repo" update-ref HEAD "$(git -C "$work/repo" commit-tree "$(git -C "$work/repo" write-tree)" -p HEAD -m 'chore: no hooks')"
+# the hooks' folder as ~/.git-hooks lays it out: links to the clone's files, not the files
+for copy in base new; do
+    mkdir "$work/$copy/hooks"
+    for entry in pre-commit commit-msg pre-push _internal; do ln -s "$work/$copy/tools/guard/git-hooks/$entry" "$work/$copy/hooks/$entry"; done
+    ln -s "$work/$copy/tools/guard/agent-hooks" "$work/$copy/hooks/agent-hooks"
+done
+python3 "$here/measure.py" "$work/repo" "$rounds" "base=$work/base/hooks" "new=$work/new/hooks"
+SCRIPT
+    : > "${H}/measure.py"
+    bash_in "${WT}" "bash ${H}/measure.sh ${WT} HEAD 3"
+    passed || { echo "refused: ${output}"; return 1; }
+}
+
 @test "guard clone: what a real git showed moves develop or makes origin/develop resolve elsewhere is refused" {
     git -C "${OTHER}" -c user.name=t -c user.email=t@example.invalid commit -q --allow-empty -m x
     git -C "${OTHER}" remote add guard "${G}"

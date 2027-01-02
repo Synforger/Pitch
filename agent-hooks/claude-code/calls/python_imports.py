@@ -238,11 +238,18 @@ def pythonpath_of(lines: Sequence[str], here: str) -> tuple[tuple[str, str], ...
     """The environment for PYTHONPATH that `lines`, a line and those that hand it on, set anywhere in them, of the
     folders named that are there. A line made from what code runs carries it there, and neither the judged line nor a
     script of it spells it."""
-    values = (value for line in lines if "PYTHONPATH" in line
-              for value in startup_variables(line).get("PYTHONPATH", []))
     there = (os.pathsep.join(entry for entry in value.split(os.pathsep)
-                             if os.path.isdir(os.path.join(here, os.path.expanduser(entry)))) for value in values)
+                             if os.path.isdir(os.path.join(here, os.path.expanduser(entry))))
+             for value in _pythonpath_values(tuple(lines)))
     return tuple(("PYTHONPATH", folders) for folders in dict.fromkeys(there) if folders)
+
+
+@functools.lru_cache(maxsize=None)
+def _pythonpath_values(lines: tuple[str, ...]) -> tuple[str, ...]:
+    """The values `lines` set PYTHONPATH to. Each line is searched whole and this is asked for every command of every
+    script, so it is found once for the same lines; whether a folder is there is asked each time."""
+    return tuple(value for line in lines if "PYTHONPATH" in line
+                 for value in startup_variables(line).get("PYTHONPATH", []))
 
 
 def _standard_names(folder: Path) -> Iterator[str]:
