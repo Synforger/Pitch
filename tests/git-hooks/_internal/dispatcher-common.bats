@@ -251,3 +251,11 @@ setup() {
     printf '[guard]\n\tscope\n' >> .git/config
     [ "$(dispatcher::detect_repo_kind)" = "synforger" ]
 }
+
+@test "detect_repo_kind: a variable of the caller does not stand for the top of the work tree" {
+    mk_repo synforger
+    mkdir -p "${BATS_TEST_TMPDIR}/platform/agents/one/notes"
+    export AGENT_PLATFORM_ROOT="${BATS_TEST_TMPDIR}/platform"
+    export dispatcher_top="${BATS_TEST_TMPDIR}/platform/agents/one/notes"
+    [ "$(bash -c ". '${GUARD_ROOT}/git-hooks/_internal/dispatcher-common.sh'; dispatcher::detect_repo_kind")" = "synforger" ]
+}

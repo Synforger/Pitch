@@ -4122,6 +4122,8 @@ marks folder, in `looked/`), by the content, and a later asker takes it without 
 
 - the looks after a call keep the key scan's and the word scan's answer for each file;
 - `pre-commit` takes the word scan's answer for a staged content, by git's object id, and reads only what has none;
+- `commit-msg` takes it for a message the same way, by the id git would give its bytes (a commit made again with the
+  message it had); the key scan of a message takes no answer and runs every time;
 - gitleaks is not shown a block it found nothing in before (a commit, a push, a send, a look), before
   `secret-allow.txt` is asked.
 
@@ -4129,7 +4131,7 @@ An answer is taken only while everything it goes by is as it was: the content, t
 (the file's own name for the word scan, its path for `secret-allow.txt`), the code of the check and of what reads its
 output, the word list, `secret-allow.txt`, the gitleaks and perl installed and the variables that change what they do.
 Kept are the line numbers, or that nothing was found: never a word, a value, a line or a path. Who was told is each
-session's own, as before. A commit message is new each time and is always read.
+session's own, as before.
 
 Nothing is kept of a run that did not finish or could not be made, of a file it could not read, of one that changed
 while it was read or less than 0.1 s before (2 s where the file system keeps whole seconds), of an object git

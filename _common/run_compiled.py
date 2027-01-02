@@ -9,7 +9,7 @@ where the source changed, the Python is another one, or what is kept cannot be r
 Only a script inside this guard runs. The entry guard does not read the guard's own programs, so a file from
 anywhere else run through here would run unread.
 
-Called by the git hooks (pre-push) and scanners/words/anon-audit-deep.sh.
+Called by the git hooks (pre-commit, pre-push) and scanners/words/anon-audit-deep.sh.
 """
 
 import os
