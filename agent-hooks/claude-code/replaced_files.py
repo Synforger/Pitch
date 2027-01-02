@@ -22,7 +22,7 @@ import cdpath
 import gated_words
 import path_checks
 from calls import line_writes
-from path_forms import holds
+from path_forms import holds, real_path
 from programs import registry
 from shell_commands import _tokens
 
@@ -182,7 +182,7 @@ def changed_by_line(paths: Iterable[Path], *, read: bool = True) -> bool:
     if ANY_FILE in coded:
         return True
     made = [*written, *coded, *(target for target, sources in put.items() if sources != {target})]
-    reals = [Path(os.path.realpath(path)) for path in paths]
+    reals = [Path(real_path(str(path))) for path in paths]
     return any(same_file(target, here) for real in reals for here in (real, *real.parents) for target in made)
 
 
