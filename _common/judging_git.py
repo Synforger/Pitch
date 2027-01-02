@@ -59,6 +59,8 @@ def run(words: Sequence[str], *, folder: str | os.PathLike | None = None, env: M
     head = ["git", *(() if folder is None else ("-C", str(folder))), *ALWAYS]
     if subcommand in READ_CONTENTS and "--no-filters" not in told:
         where = _repository(folder if folder is not None else options.get("cwd"))
+        if where not in _set_aside and not _may_set_filters(where):
+            _set_aside[where] = {}
         if where not in _set_aside:
             asked = subprocess.run([*head, "config", "--show-scope", "-z", "--get-regexp", r"^filter\."],
                                    env=environment, cwd=options.get("cwd"), timeout=options.get("timeout"),
@@ -82,6 +84,35 @@ def _repository(folder: object) -> str:
             return start
         at = above
     return at
+
+
+def _may_set_filters(top: str) -> bool:
+    """Whether the settings of the repository at `top` may name a filter: a file of them holds the word, or includes
+    another file. True where the files are not found or cannot be read, and git is asked then. Reading them here saves
+    the git of the asking for the repositories that set none, which most do."""
+    try:
+        git_folder = common = os.path.join(top, ".git")
+        if os.path.isfile(git_folder):
+            # a linked work tree or a submodule: the file names the folder its settings are in
+            with open(git_folder, errors="surrogateescape") as pointer:
+                named = pointer.read().strip()
+            if not named.startswith("gitdir:"):
+                return True
+            git_folder = common = os.path.join(top, named.removeprefix("gitdir:").strip())
+            if os.path.isfile(shared := os.path.join(git_folder, "commondir")):
+                with open(shared, errors="surrogateescape") as pointer:
+                    common = os.path.join(git_folder, pointer.read().strip())
+        files = [os.path.join(common, "config")]
+        if os.path.lexists(own := os.path.join(git_folder, "config.worktree")):
+            files.append(own)
+        for file in files:
+            with open(file, errors="replace") as settings:
+                text = settings.read().lower()
+            if "filter" in text or "include" in text:
+                return True
+    except OSError:
+        return True
+    return False
 
 
 def _overrides(listing: str) -> dict[str, str]:

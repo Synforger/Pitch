@@ -115,6 +115,16 @@ nothing_ran() {
     nothing_ran
 }
 
+@test "a linked work tree reads the filters of the repository it shares" {
+    local other="${H}/work/other"
+    git_as "${AGENT}" worktree add -q "${other}" -b other
+    git -C "${AGENT}" config filter.probe.clean "touch ${MARKS}/clean; cat"
+    stale "${other}/a.txt"
+    asked "${other}" status --porcelain
+    [ "${status}" -eq 0 ]
+    nothing_ran
+}
+
 @test "a filter of the operator's settings stays, under the same name in the repository too" {
     git config --global filter.probe.clean "touch ${MARKS}/operators; cat"
     git -C "${AGENT}" config filter.probe.clean "touch ${MARKS}/clean; cat"
