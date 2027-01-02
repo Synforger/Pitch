@@ -4093,8 +4093,8 @@ the entry guard lets no call write one, and it grows with every step, so each lo
 beside the records is looked at. The history of what was typed (`~/.claude*/history.jsonl`) is left out for the same
 reasons. So is the key Claude Code keeps for each session that runs (`~/.claude*/sessions/<process>.<64 hex digits>.key`):
 Claude Code makes one as any session starts, and the session it is of needs it. Nor is the signature it keeps of the
-limits it was handed (`~/.claude*/policy-limits.json.signature.json`), which it writes anew on its own, as long as the
-file holds a signature (a JWS) and its time alone: a file of that name that says anything else is looked at.
+limits and of the settings it was handed (`~/.claude*/policy-limits.json.signature.json`,
+`remote-settings.json.signature.json`), which it writes anew on its own, as long as the file holds a signature (a JWS) and its time alone: a file of that name that says anything else is looked at.
 Nor is anything in the folder the guard keeps its marks in, where that folder is now (`AREA_GUARD_STATE` of the guard's
 own process moves it; one a command line sets does not): the entry guard lets no session write there, and it holds tens
 of thousands of files that grow with every call. What lies beside it and above it is looked at.

@@ -35,8 +35,9 @@ call of the session put it there. So are the record Claude Code keeps of a sessi
 history of what was typed (`~/.claude*/history.jsonl`): the entry guard lets no call write one, and each grows as the
 sessions go on, so a look would read it whole again and again. So is the key it keeps for each session that runs
 (`~/.claude*/sessions/<process>.<digest>.key`), which another session told to remove it would take from the one it is of.
-So is the signature it keeps of the limits it was handed (`~/.claude*/policy-limits.json.signature.json`), which it
-writes anew on its own, while the file holds that alone.
+So is the signature it keeps of the limits and of the settings it was handed
+(`~/.claude*/{policy-limits,remote-settings}.json.signature.json`), which it writes anew on its own, while the file
+holds that alone.
 Of a file the guard did not hand over by its own path (one below a folder it handed over is none), whose it is
 goes by when it changed and where the calls then running were: only in another session's call at that place, it is
 theirs and left out; in one of theirs there and in one of this session's, it cannot be told, so it is told with a
