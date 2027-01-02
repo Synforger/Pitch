@@ -12279,7 +12279,65 @@ def written_places(tool: str, args: dict, cwd: str, argument_writes: list[Path])
         target = real(path, here)
         if target not in said:
             places.append((target, not path_checks.exists(target, untold=False)))
-    return joined_places(list(dict.fromkeys(places)), command, cwd)
+    return without_unmakeable(joined_places(list(dict.fromkeys(places)), command, cwd), command, cwd)
+
+
+#: The programs that run what follows as another user, who may make a folder right under `/`.
+ELEVATING = frozenset({"sudo", "doas", "su", "run0", "pkexec"})
+#: A word of a command line that names `/` itself, alone or as the value of an option or a variable (`-C/`,
+#: `--directory=/`, `of=/`, `D=/`).
+ROOT_WORD = re.compile(r"(?:--?[\w-]*=?|\w+=)?/+(?:\./*)*")
+#: In code of any language, a program that runs what follows as another user, wherever a string of it holds one.
+ELEVATING_IN_CODE = re.compile(r"(?<![\w.-])(?:sudo|doas|pkexec)(?![\w.-])|with administrator privileges")
+
+
+def run_words(command: str, cwd: str, depth: int = 0) -> Iterator[tuple[str, str]]:
+    """(the word, the folder) for each word and redirect target of a command line, of the lines it hands to a shell
+    and of the shell scripts it runs, their comment lines left out."""
+    for line, _ in lines_handed_to_shells(command):
+        for words, redirects, _, _ in read_steps(split_heredocs(line)[0], written=line):
+            yield from ((word, cwd) for word in (*words, *(target for _, target in redirects)))
+    for program, code, here in ran_scripts(command, cwd) if depth < NESTED else []:
+        if SHELL_CODE.fullmatch(program):
+            lines = "\n".join(line for line in code.splitlines() if not line.lstrip().startswith("#"))
+            yield from run_words(lines, here, depth + 1)
+
+
+def root_reached(command: str, cwd: str) -> tuple[bool, bool]:
+    """(whether the command may run something as another user, whether it names `/` itself as a place): by the words
+    it, its shell scripts and the command lines its Python code runs are made of, by the code it hands to another
+    language, and by what Python writes (composed_paths). A `/` that stands in code only as a string (a text split or
+    matched by it) is no place."""
+    elevated = into = False
+    words = list(run_words(command, cwd))
+    for program, code, here in handed_code(command, cwd):
+        elevated = elevated or bool(ELEVATING_IN_CODE.search(code))
+        if calls.language_of(program) == "python":
+            for line in code_writes.python.commands_run(code):
+                words += run_words(line, here)
+    for word, here in words:
+        elevated = elevated or os.path.basename(word) in ELEVATING
+        into = into or bool(ROOT_WORD.fullmatch(word)) or ".." in word and str(real(word, here)) == os.sep
+    into = into or any(str(real(path, here)) == os.sep
+                       for path, here, _, _ in composed_paths(command, cwd, writes=True, launched=True, handed=True))
+    return elevated, into
+
+
+def without_unmakeable(places: list[tuple[Path | None, bool]], command: str,
+                       cwd: str) -> list[tuple[Path | None, bool]]:
+    """`places` without those that only a string misread as a path gives, which a look after the call would walk
+    `/` itself for: a path nothing on the way to which is there but `/`, where this user cannot write `/` and the
+    command runs nothing as another one, so nothing can have made it; and `/`, where nothing of the command names it
+    as a place (root_reached)."""
+    if os.access(os.sep, os.W_OK):
+        return places
+    doubted = {place for place, _ in places
+               if place is not None and (str(place) == os.sep or only_below_root(place) and not os.path.lexists(place))}
+    if not doubted:
+        return places
+    elevated, into = root_reached(command, cwd)
+    return [(place, deep) for place, deep in places
+            if place not in doubted or elevated or into and str(place) == os.sep]
 
 
 def only_below_root(place: Path) -> bool:
