@@ -12506,6 +12506,8 @@ def main() -> int:
                 deny(f"area-guard: this push has nowhere to go, but the guard cannot answer for {names} on the same "
                      f"command line, so it is held as a push past the hooks ({reason.reason}). Run the command that "
                      f"commits and pushes on its own, and the rest in another call")
+            elif INSTEAD_OF_IMPORT in reason.reason:    # the other way is the agent's own: nobody is to be told
+                deny(f"area-guard: an agent does not switch the guards off or around ({reason.reason})")
             else:
                 deny(f"area-guard: an agent does not switch the guards off or around ({reason.reason}): {why}")
             return 0

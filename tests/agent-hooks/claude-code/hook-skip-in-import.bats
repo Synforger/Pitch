@@ -22,6 +22,8 @@ modules() {
     denied "in a command the Python code runs"
     denied "${PERSONAL}/helper.py line 4"
     denied "${ELSEWHERE}"
+    # what to do instead is the agent's own to do: it is not sent to the operator
+    [[ "${output}" != *"Tell the operator"* ]]
 }
 
 @test "skip in an import: a skip flag an imported file hands git is refused with the file, the line and another way" {
@@ -51,5 +53,6 @@ modules() {
         bash_in "${PERSONAL}" "${command}"
         denied || { echo "not refused: ${command}"; return 1; }
         [[ "${output}" != *"${ELSEWHERE}"* ]] || { echo "told of an import: ${command}"; return 1; }
+        denied "Tell the operator"
     done
 }
