@@ -89,6 +89,22 @@ says() {
     says "python3 -c 'import os; os.system(\"cd / && tar -xf a.tar\")'" ROOT
 }
 
+@test "after places: / stays where a variable takes it as its default" {
+    says 'tar -C "${D:-/}" -xf a.tar' ROOT
+    says 'tar -C "${D-/}" -xf a.tar' ROOT
+    says 'tar -C "${D:=/}" -xf a.tar' ROOT
+}
+
+@test "after places: / stays where a command line another language's code runs hands it to a program" {
+    says "node -e 'require(\"child_process\").execSync(\"tar -C / -xf a.tar\")'" ROOT
+    says "ruby -e 'system(\"tar -C / -xf a.tar\")'" ROOT
+    says "node -e 'require(\"child_process\").execSync(\"cp -R src/. /\")'" ROOT
+    says "node -e 'require(\"child_process\").execSync(\"cd / && tar -xf a.tar\")'" ROOT
+    says "ruby -e '\`tar --directory=/ -xf a.tar\`'" ROOT
+    places "${H}/work" "node -e 'console.log(\"x\".replace(/ \\/ /g, \"-\"), \"0 documents / \")'"
+    [[ "${output}" != *ROOT* ]] || { echo "a pattern and a label kept /: ${output}"; false; }
+}
+
 @test "after places: a command that runs something as another user keeps the places" {
     local command
     for command in 'sudo mkdir /guard-no-such-name && echo a > /guard-no-such-name/x' \

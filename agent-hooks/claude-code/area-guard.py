@@ -12284,9 +12284,13 @@ def written_places(tool: str, args: dict, cwd: str, argument_writes: list[Path])
 
 #: The programs that run what follows as another user, who may make a folder right under `/`.
 ELEVATING = frozenset({"sudo", "doas", "su", "run0", "pkexec"})
-#: A word of a command line that names `/` itself, alone or as the value of an option or a variable (`-C/`,
-#: `--directory=/`, `of=/`, `D=/`).
-ROOT_WORD = re.compile(r"(?:--?[\w-]*=?|\w+=)?/+(?:\./*)*")
+#: A word of a command line that names `/` itself, alone, as the value of an option or a variable (`-C/`,
+#: `--directory=/`, `of=/`, `D=/`) or as the default of one (`${D:-/}`).
+ROOT_WORD = re.compile(r"(?:--?[\w-]*=?|\w+=)?(?:\$\{\w+:?[-=])*/+(?:\./*)*\}*")
+#: A string as code of any language writes it, its quotes or backticks around it.
+CODE_STRING = re.compile(r"""(["'`])((?:\\.|(?!\1)[^\\])*)\1""", re.DOTALL)
+#: The words that begin a command line and are no row of the program table.
+SHELL_MOVES = frozenset({"cd", "pushd", "dd"})
 #: In code of any language, a program that runs what follows as another user, wherever a string of it holds one.
 ELEVATING_IN_CODE = re.compile(r"(?<![\w.-])(?:sudo|doas|pkexec)(?![\w.-])|with administrator privileges")
 
@@ -12309,11 +12313,28 @@ def words_of_lines(command: str, cwd: str) -> Iterator[tuple[str, str]]:
             yield from ((word, cwd) for word in (*words, *(target for _, target in redirects)))
 
 
+def string_names_root(code: str) -> bool:
+    """Whether a string of code is a command line that hands `/` to a program: its first word is a program the guard
+    knows (or moves the shell), and `/` stands among that program's words. A string that only holds the sign (a
+    division, a label, a pattern) begins with no program."""
+    for _, literal in CODE_STRING.findall(code):
+        if "/" not in literal:
+            continue
+        line = re.sub(r"\\(.)", r"\1", literal)
+        for handed, _ in lines_handed_to_shells(line):
+            for words, _, _, _ in read_steps(split_heredocs(handed)[0], written=handed):
+                rest = program_words(words)[0]
+                name = os.path.basename(rest[0]) if rest else ""
+                if (name in SHELL_MOVES or registry.row(name) is not None) and any(map(ROOT_WORD.fullmatch, rest[1:])):
+                    return True
+    return False
+
+
 def root_reached(command: str, cwd: str) -> tuple[bool, bool]:
     """(whether the command may run something as another user, whether it names `/` itself as a place): by the words
-    of the command, of its shell scripts and of the command lines the Python code they hand on runs, by the code they
-    hand to another language, and by what Python writes (composed_paths). A `/` that stands in code only as a string
-    (a text split or matched by it) is no place."""
+    of the command, of its shell scripts and of the command lines the Python code they hand on runs, by the strings
+    of another language's code that are command lines (string_names_root), and by what Python writes
+    (composed_paths). A `/` that stands in code only as a string (a text split or matched by it) is no place."""
     elevated = into = False
     words: list[tuple[str, str]] = []
     for line, there in lines_run(command, cwd):
@@ -12323,6 +12344,8 @@ def root_reached(command: str, cwd: str) -> tuple[bool, bool]:
             if calls.language_of(program) == "python":
                 for run in code_writes.python.commands_run(code):
                     words += words_of_lines(run, here)
+            else:
+                into = into or string_names_root(code)
     for word, here in words:
         elevated = elevated or os.path.basename(word) in ELEVATING
         into = into or bool(ROOT_WORD.fullmatch(word)) or ".." in word and str(real(word, here)) == os.sep
