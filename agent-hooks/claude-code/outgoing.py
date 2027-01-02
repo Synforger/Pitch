@@ -2053,9 +2053,10 @@ def copy_sends(tool: str, words: list[str], folder: CommandFolder, send_scan: Pa
     named = [path for path in paths if remote_host(path) is not None or machine_unknown(path)]
     # scp's own `-l` and rsync's are no login: rsync's ssh has its own
     signs_in = signed_in_as(ssh_options, ("-J",) if tool == "scp" else ("-l", "-J") if ssh_options is not options else ())
-    addressed = "\n".join([*named, *signs_in])
+    handed = handed_beside(ssh_options)
+    addressed = "\n".join([*named, *signs_in, *handed])
     if not unknown_machine and (host := remote_host(paths[-1])) is None:
-        sources = dict.fromkeys(filter(None, map(remote_host, paths[:-1]))) if beside else ()
+        sources = dict.fromkeys(filter(None, map(remote_host, paths[:-1]))) if beside or handed else ()
         return [Send(f"host:{source}", "\n".join(beside), [], untold, addressed=addressed) for source in sources]
     texts, unreadable, unknown = [], [], None
     local = [source for source in paths[:-1] if remote_host(source) is None]
@@ -2154,7 +2155,7 @@ def sftp_sends(words: list[str], stdin: tuple | None, folder: CommandFolder, sen
     doubt = UNPLACED if (batch or reads_a_file(stdin)) and replaced_files.unplaced() else ""
     machine = destination_words.filled(machine, values)
     # who signs in there and the paths named reach the machine too: looked at for a key only
-    addressed = "\n".join([machine, *behind, *signed_in_as(options, ("-J",))])
+    addressed = "\n".join([machine, *behind, *signed_in_as(options, ("-J",)), *handed_beside(options)])
     host = bracketed.group(1) if (bracketed := BRACKETED_ADDRESS.match(machine)) \
         else url_host(machine) or machine.rsplit("@", 1)[-1].split(":", 1)[0]
     payload = "\n".join([*beside, text]) if beside else text
@@ -2185,7 +2186,7 @@ def shell_sends(tool: str, words: list[str], stdin, folder: CommandFolder, send_
     host = host.rstrip(".") or host     # the roots on that machine are looked up by it below
     signs_in = [host_word.rsplit("@", 1)[0]] if "@" in host_word else []
     if tool == "ssh":
-        signs_in += signed_in_as(options, ("-l", "-J"))
+        signs_in += [*signed_in_as(options, ("-l", "-J")), *handed_beside(options)]
     # The words of an `echo` or a `printf` that feeds the pipe are on the line: a key there is looked for now, also
     # where the gate will leave this input unread (a `bash -c` to a machine no line names).
     if (written := words_fed(stdin)) and not (tool == "ssh" and gate_checks.reads_nothing(words)):
@@ -3287,17 +3288,40 @@ HANDED_VALUE = re.compile(r"[^'\"$`\\;&|<>()\n]+")
 HANDED_NAME = re.compile(r"\\?" + f"(?:{destination_words.VARIABLE.pattern})")
 
 
-def with_handed_values(command: str) -> str:
-    """The line with each variable written out that it hands to a shell it starts: one it sets ahead of a program, one
-    it exports, one set inside code it hands on. A value it does not spell stays a variable."""
-    values: dict[str, list[str]] = {}
+def handed_assignments(command: str) -> list[tuple[str, str]]:
+    """(name, value) of each variable the line hands to a shell it starts: one it sets ahead of a program, one it
+    exports, one set inside code it hands on."""
+    found = []
     for step in assignment_steps(command):
         name, _, value = step.word.partition("=")
-        if step.kind != "set" or step.removes or not HANDED_VALUE.fullmatch(value):
+        if step.kind != "set" or step.removes:
             continue
         exported = re.search(rf"(?<![\w.-])(?:(?:export|(?:declare|typeset)[ \t]+-\w*x\w*)[ \t]+(?:[^;&|()\n]*[ \t])?"
                              rf"{re.escape(name)}(?!\w)|set[ \t]+(?:-\w*a|-o[ \t]+allexport))", command)
         if step.before or step.handed or exported or name in os.environ:
+            found.append((name, value))
+    return found
+
+
+def handed_beside(options: list[tuple[str, str | None]]) -> list[str]:
+    """What ssh takes beside the command (gate_checks.carried_beside, of `options`) of what the lines around the one
+    being read hand to its shell (`LC_X=... sh -c 'ssh h'`). The code names no such variable, and a shell that is not
+    bash is given no send gate, so it is looked at here, for a key only."""
+    handed = []
+    for line in _command_lines.get()[:-1]:
+        names = {name for name, _ in handed_assignments(line)}
+        if names:
+            handed += [each for each in line_assignments(line, destination_words.known_values(line))
+                       if each.partition("=")[0] in names]
+    return gate_checks.carried_beside(options, handed)
+
+
+def with_handed_values(command: str) -> str:
+    """The line with each variable written out that it hands to a shell it starts: one it sets ahead of a program, one
+    it exports, one set inside code it hands on. A value it does not spell stays a variable."""
+    values: dict[str, list[str]] = {}
+    for name, value in handed_assignments(command):
+        if HANDED_VALUE.fullmatch(value):
             values.setdefault(name, []).append(value)
 
     def written(found: re.Match) -> str:
