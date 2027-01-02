@@ -1884,8 +1884,10 @@ step earlier, before each tool call, from the same `areas.txt`:
   readings (`agent-hooks/claude-code/calls/run_values.py`): a runner handed to a call (`map`, `submit`, a thread, a helper),
   built into a `partial`, kept in a dict, a name or an attribute, or got by `getattr`; the words a method
   is handed or keeps in `self` are read with it. Words the code does not write out refuse nothing there. Another language's code is not read for the
-  commands it runs: code that names git together with `--no-verify`, `core.hooksPath`, `GIT_CONFIG_…`
-  or `HUSKY` is held as it stands.
+  commands it runs (but `awk`'s, above): code that names git together with `--no-verify`, `core.hooksPath`,
+  `GIT_CONFIG_…` or `HUSKY` is held as it stands, and so is code that names git together with another guard
+  key (`guard.scope`, …) anywhere but in a `git config` that only reads it, written as one string
+  (`git config --get guard.scope`; not as a list of words).
   Writing `guard.scope corpus` into the own config of a repository inside an agent's own folder
   passes: it is what the hooks read there anyway (`git config guard.scope corpus` in that
   folder, or `git -C <folder> config ...`; a command that moves with `cd` is judged as any other).

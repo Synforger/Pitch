@@ -10689,6 +10689,16 @@ CODE_GIT_BYPASS = re.compile(r"--no-ver(?:i|if|ify)?\b|core\.hookspath|GIT_CONFI
                              r"|\bHUSKY\b", re.I)
 
 
+def guard_key_in_code(code: str) -> str | None:
+    """The guard key that code of a language other than Python names, or None where it names none, or every command
+    that names one, in the strings of the code, is a `git config` that only reads (reads_git_config)."""
+    if not (found := GUARD_KEYS.search(code)):
+        return None
+    naming = [words for text, _ in literals(code) if GUARD_KEYS.search(text)
+              for words in calls_handed(text) if any(map(GUARD_KEYS.search, words))]
+    return None if naming and all(map(reads_git_config, naming)) else found[0]
+
+
 def skip_texts(command: str) -> list[str]:
     """The texts of `command` where a variable of the guards' own may be set: each simple command as its words,
     less the words and the heredoc bodies of a command that only carries text (carried_text: a commit, a pull
@@ -11213,8 +11223,9 @@ def bypass(command: str, cwd: str, areas, depth: int = 0,
         elif given and skip_variables.CODE_SEND.search(code) and (
                 reason := skip_variable("", (HIDDEN_SEND,), given)):
             return Refused(f"{program} code that spells a send: {reason}", operators=True)
-        elif re.search(r"\bgit\b", code) and (m := CODE_GIT_BYPASS.search(code)):
-            return Refused(f"{program} code that runs git with {m.group(0)} (only Python's commands are read)",
+        elif re.search(r"\bgit\b", code) and (
+                named := (m[0] if (m := CODE_GIT_BYPASS.search(code)) else guard_key_in_code(code))):
+            return Refused(f"{program} code that runs git with {named} (only Python's commands are read)",
                            operators=True)
     if reason := made_or_contained_send(command, cwd, areas, depth, outermost, given, swapped):
         return reason
