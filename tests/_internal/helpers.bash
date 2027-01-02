@@ -41,6 +41,13 @@ export GUARD_CORPUS_DUE_WALK_WAIT=60
 # rounded up); a run may set its own in the environment.
 BATS_TEST_TIMEOUT="${BATS_TEST_TIMEOUT:-17}"
 
+# bats stops the countdown of that limit as a test ends, by a pid it keeps in a variable of the function that runs the
+# test. Bash 5.3 has dropped that variable when a failed test gets there, so the countdown stays, holds the output open,
+# and a run with one red test returns only after the whole limit. The countdown is the first job of the test's shell.
+bats_abort_timeout_countdown() {
+    kill "${BATS_killer_pid:-%1}" > /dev/null 2>&1 || true
+}
+
 # Write how long the test that just ran took, for tests/setup_suite.bash to name the slowest ones
 # after the last test. A test file that defines its own teardown calls this from it.
 record_test_duration() {

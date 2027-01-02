@@ -2658,11 +2658,12 @@ def stat_changes(index: dict) -> tuple[list[Path], list[Path]]:
     return changed, removed
 
 
-def folder_changes(index: dict, within: list[Path] | None = None) -> list[Path] | None:
+def folder_changes(index: dict, within: list[Path] | None = None, record: bool = True) -> list[Path] | None:
     """Files the index does not know yet in the folders whose modification time moved since the
     last look -- the documents created since then, which stat_changes() cannot see (creating,
     removing or renaming a file changes its folder's time). Only those folders are listed; a new
-    folder is walked whole. The folder list is brought up to date. `within`: only the folders at or
+    folder is walked whole. The folder list is brought up to date, unless not `record`: who only asks
+    what changed leaves it for the scan that reads the documents. `within`: only the folders at or
     under these roots are looked at (the rest of the list is kept as it is). None when there is no
     folder list yet (a cache from before it was kept): the caller then walks everything once."""
     if not FOLDERS.is_file():
@@ -2703,12 +2704,13 @@ def folder_changes(index: dict, within: list[Path] | None = None) -> list[Path] 
                         new += [Path(sub, f) for f in files]
                 elif entry.is_file(follow_symlinks=False) and path not in index:
                     new.append(Path(path))
-    if moved:
+    if moved and record:
         atomic_write(FOLDERS, json.dumps(folders))
     return new
 
 
-def found_changes(roots: list[Path], since: float, index: dict) -> tuple[list[Path], list[Path]] | None:
+def found_changes(roots: list[Path], since: float, index: dict,
+                  record: bool = True) -> tuple[list[Path], list[Path]] | None:
     """(changed, removed) under roots since `since`: what Spotlight answers for each root it answers
     for, and what the stat fallback finds under the others (stat_changes, folder_changes, and a walk of
     each of their roots that holds no known document). Only the fallback finds a document removed.
@@ -2727,7 +2729,7 @@ def found_changes(roots: list[Path], since: float, index: dict) -> tuple[list[Pa
         prefixes = tuple(f"{root}{os.sep}" for root in blind)
         part = dict(itertools.compress(index.items(), map(str.startswith, index, itertools.repeat(prefixes))))
         walked = [root for root in roots if root in blind or str(root).startswith(prefixes)]
-    created = folder_changes(index, within)
+    created = folder_changes(index, within, record)
     if created is None:
         return None
     stat_changed, removed = stat_changes(part)

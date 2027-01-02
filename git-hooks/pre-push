@@ -41,14 +41,13 @@ set -eu
 ref_lines="$(cat)"
 
 local_status=0
-if [ -n "${ref_lines}" ]; then
+if [ "${3:-}" = "--checks" ]; then
+    :   # push_memory.py asks for the checks alone: the repository's own hook has run (git passes two arguments)
+elif [ -n "${ref_lines}" ]; then
     printf '%s\n' "${ref_lines}" | dispatcher::run_local_hook "pre-push" "$@" || local_status=$?
 else
     dispatcher::run_local_hook "pre-push" "$@" </dev/null || local_status=$?
 fi
-
-# The checks in Python are run through _common/run_compiled.py, which compiles each of them once.
-compiled="$(dispatcher::guard_root)/_common/run_compiled.py"
 
 # A push sends the objects as they are, so every check below reads them as they are: `git replace` only
 # changes what git shows.
@@ -57,19 +56,40 @@ export GIT_NO_REPLACE_OBJECTS=1
 # many times it is judged.
 export GUARD_PUSH_ID="$$.${RANDOM}.${RANDOM}"
 
+# A push goes through _internal/push_memory.py: the same push every check passed a moment ago is answered with
+# what they said then, and any other it checks by running this hook with --checks, keeping a pass. Only `passed`
+# or `refused` is its answer: with none, the checks run here. -S: it needs nothing of site-packages and starts
+# sooner without them (the checks it runs are started as ever).
+if [ "${3:-}" != "--checks" ] && [ -n "${ref_lines}" ]; then
+    answer="$(printf '%s\n' "${ref_lines}" \
+        | python3 -S "$(dirname "$0")/_internal/push_memory.py" "${1:-origin}" "${2:-}" 3>&2 2>/dev/null)" || answer=""
+    case "${answer}" in
+        passed) exit "${local_status}" ;;
+        refused) exit 1 ;;
+    esac
+fi
+# unkept — tell push_memory.py not to keep this pass: a check leaned on what the destination or another remote
+# holds, which changes unseen, or the push was rewritten.
+checks_alone="${3:-}"
+unkept() { [ "${checks_alone}" != "--checks" ] || printf 'unkept\n' >&9; }
+
+# The checks in Python are run through _common/run_compiled.py, which compiles each of them once.
+guard="$(dispatcher::guard_root)"
+compiled="${guard}/_common/run_compiled.py"
+
 # A push to a repository whose `repo:` line in destinations.txt says `order` must not rewrite a default branch.
 # area-guard.py holds the forces and deletions written on the command line; this
 # holds the rest (a force set in a config, an alias or a script's code) by what the push does to each
 # ref (_internal/force_push.py). It holds every push: a shell can drop any variable that would tell an
 # agent's push from a person's. A person who means the rewrite or the deletion pushes with --no-verify.
 if [ -n "${ref_lines}" ]; then
-    force_scan="$(dispatcher::locate_scanner "corpus-scan.py" || true)"
-    if [ -z "${force_scan}" ] || ! force_order="$(python3 "${compiled}" "${force_scan}" --force-order --dest "${2:-}")"; then
+    force_scan="${guard}/scanners/corpus/corpus-scan.py"
+    if [ ! -f "${force_scan}" ] || ! force_order="$(python3 "${compiled}" "${force_scan}" --force-order --dest "${2:-}")"; then
         printf '[pre-push] corpus-scan.py could not say whether this push may rewrite history — refusing the push\n' >&2
         exit 1
     fi
     if [ "${force_order}" = "order" ]; then
-        printf '%s\n' "${ref_lines}" | python3 "$(dispatcher::guard_root)/git-hooks/_internal/force_push.py" check "${2:-}" || exit 1
+        printf '%s\n' "${ref_lines}" | python3 "${guard}/git-hooks/_internal/force_push.py" check "${2:-}" || exit 1
     fi
 fi
 
@@ -162,6 +182,7 @@ trap '[ -z "${dest_known}" ] || rm -rf "${dest_known}"; [ -z "${kin_file}" ] || 
 load_dest() {
     [ "${dest_loaded}" = 1 ] && return 0
     dest_loaded=1
+    unkept
     local ns="refs/guard-dest/$$" refs
     if git fetch -q --no-tags "${push_url:-${remote_name}}" \
             "+refs/heads/*:${ns}/heads/*" "+refs/tags/*:${ns}/tags/*" 2>/dev/null; then
@@ -184,6 +205,7 @@ load_dest() {
 # `beside` the destination, or when a check refused it. Sets kin_file; fails when the question cannot be put.
 load_kin() {
     local revs_of_range
+    unkept
     [ -z "${kin_file}" ] || rm -f "${kin_file}"
     kin_file=""
     read -ra revs_of_range <<< "$1"
@@ -474,6 +496,7 @@ while read -r local_ref local_sha remote_ref remote_sha; do
             echo "[pre-push] ANON_FIX_AUTO=1 — running anon-fix.sh --auto..." >&2
             if bash "${fixer}" --range "${revspec}" --auto; then
                 echo "[pre-push] anon-fix succeeded; push proceeds." >&2
+                unkept      # the range was rewritten under the mark
                 continue
             fi
             echo "[pre-push] anon-fix failed — refusing push." >&2
