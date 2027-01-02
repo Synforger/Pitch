@@ -428,8 +428,9 @@ ASSIGNED_PATH = re.compile(_ASSIGNED + rf"\$\(\s*(?:realpath|readlink[ \t]+-f)[ 
 ASSIGNED_FOLDER = re.compile(_ASSIGNED + r"(\$\(\s*(?:dirname|cd)\s[^()`]*\))")
 PLAIN_VALUE = re.compile(r"[\w@%+=:,./~-]+")
 #: What a reading that follows positional parameters and array slices has something to follow in: a `set` that gives
-#: words beside a use of them, or a slice of an array.
-SET_WORDS = re.compile(r"(?<![\w./-])set[ \t]+(?:--(?=\s)|[^-+\s;&|])")
+#: words, where a command stands, beside a use of them, or an array made from another.
+SET_WORDS = re.compile(r"""(?:^|[;&|\n({'"]|\b(?:do|then|else))[ \t]*set[ \t]+(?:--(?=\s)|[^-+\s;&|<>])""")
+COPIED = re.compile(r"""=\([^()]*\$\{[A-Za-z_]\w*\[[@*]\]""")
 USES_WORDS = re.compile(r"""\$\{?[1-9@*]|\bfor[ \t]+\w+[ \t]*(?:;|\n)""")
 SLICED = re.compile(r"\$\{([A-Za-z_]\w*)\[[@*]\](?::(\d+))?\}")
 #: A positional parameter: `$1` `${1}` `$@` `${@}` `$*`.
@@ -500,7 +501,7 @@ def spelled_out(line: str) -> str:
 def gives_words(line: str) -> bool:
     """Whether a line gives positional parameters it then uses, or takes a slice of an array: what only a reading
     that follows them (HeldValues.follows) writes out."""
-    return bool(SET_WORDS.search(line) and USES_WORDS.search(line)) or SLICED.search(line) is not None
+    return bool(SET_WORDS.search(line) and USES_WORDS.search(line)) or COPIED.search(line) is not None
 
 
 def _bare(words: Sequence[str]) -> list[str]:
