@@ -46,6 +46,13 @@ purpose, and a gap is counted against it (see *Scan guarantee*).
 | alive | `scripts/guard-alive.sh` | asks the registered entry hook about a call it must refuse, sees that the after-call hook still looks, and looks at the switch, the deployed clone and what `doctor.sh` finds; one line, red when the guard is cut |
 | records | `scripts/record-copies.sh` | clones the conversation records once a day, keeps fourteen days, and ends red when someone removed one |
 
+A push every check passed is answered with what they said then when the same push is made again within ten
+minutes (a push the remote turned away, say) and nothing the checks go by has changed: the refs, the
+repository's settings and remotes, the environment, the guard's own code and settings, the word list, the
+programs, the private documents (`git-hooks/_internal/push_memory.py`). Anything else, a push that asked the
+destination or another remote what it holds included, is checked again. Only a guard installed under a platform
+root keeps answers, beside the entry guard's marks, and the repository's own `pre-push` runs every time.
+
 Content scanning is **default-on for every repository** — the only way
 out is an explicit `exempt` opt-out. Identity and branch-flow
 enforcement are additionally applied to repositories selected by

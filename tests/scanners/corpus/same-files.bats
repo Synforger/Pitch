@@ -359,3 +359,23 @@ records_only() {
     push
     refused logo.png
 }
+
+@test "same files: the folders that hold a repository are told alike, asked one by one or side by side" {
+    run python3 - "${GUARD_ROOT}/scanners/corpus/_internal" "${BATS_TEST_TMPDIR}" <<'PY'
+import os
+import sys
+
+sys.path.insert(0, sys.argv[1])
+import repository_stores
+
+folders = [os.path.join(sys.argv[2], f"f{number}") for number in range(40)]
+for number, folder in enumerate(folders):
+    os.makedirs(os.path.join(folder, ".git") if number % 7 == 0 else folder)
+expected = [folder for number, folder in enumerate(folders) if number % 7 == 0]
+for alone in (len(folders), 0):
+    repository_stores.FOLDERS_ASKED_ALONE = alone
+    assert sorted(repository_stores.holding_git(folders)) == sorted(expected), alone
+PY
+    printf '%s\n' "${output}"
+    [ "$status" -eq 0 ]
+}
