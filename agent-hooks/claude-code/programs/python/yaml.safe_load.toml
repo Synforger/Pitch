@@ -1,0 +1,6 @@
+# yaml.safe_load: reads what a file holds, and builds plain data only (pyyaml)
+call = "yaml.safe_load"
+
+[[reads]]
+reads_file = true
+only = true
