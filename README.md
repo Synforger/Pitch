@@ -1318,7 +1318,13 @@ step earlier, before each tool call, from the same `areas.txt`:
   place back (`cd /b && grep -r x .` walks `/b`). A `for` over words written out (16 at most) is walked once a
   word, so `cd $S/$d` in its body goes where each word says, unless the body names the variable in any way but
   `$d` / `${d}` (`read d`, `((d++))`), runs code the words do not show (`eval`, a function the line defines) or
-  leaves a round early (`opened_loops.py`). What a command names to read, and what
+  leaves a round early (`opened_loops.py`). What a command writes and removes is read a second time as it runs,
+  beside the reading of the line as it stands: a `for`, `while` or `until` body that both writes and changes where
+  the shell stands or what a name holds goes round again, and a call of a function the line defines runs its body
+  there (`for i in 1 2; do cp x areas.txt; cd <folder>; done`, `f() { …; }; f; f`). A round is read twice and no
+  more, so what only a third round reaches is not seen (`cd $d; d=<folder>`, a value handed on through two names),
+  and neither is a value the reading does not hold at all (`set -- <folder>` then `$1`, `read d < file`). Where a
+  command sends and what it reads are judged on the line as it stands. What a command names to read, and what
   it walks, is judged with the values the line holds written out too (`d=a; cat "$d/../x"`, the name `read` takes
   from an `echo`, an element of an array, what `xargs` takes from an `echo`). Code handed to a shell or an
   interpreter (`bash -c`, `eval`, a heredoc) is read with those values written out too, and Python that composes a
@@ -1716,6 +1722,10 @@ step earlier, before each tool call, from the same `areas.txt`:
   remote a line places (`repo:<owner>/<name> outside`) is compared at that
   remote once `guard.scope corpus` lets the hook run. To have every commit
   compared as well, keep the repository out of `_exempt`.
+- On every machine, areas or not, a `Bash` command that runs the client's `tabs` under another value of
+  `PWA_SID`, `PWA_PARENT_SID` or `AGENT_CHILD` than the session has, or with one taken away, is refused: by these
+  `tabs` knows which tab calls, so the call would act as another tab. Reading them, giving them the values the session
+  has, and changing them for a command that runs no `tabs` (a test run) pass.
 - On every machine, areas or not, a `Bash` command that switches the guards off
   or around is refused: `--no-verify`, `git commit -n`, the skip variables (set by a command, in front of a program,
   in `env` or `export`, in the code of a shell, or made without writing its value: `printf -v`, `read`, `mapfile`, `for`,
@@ -1734,7 +1744,10 @@ step earlier, before each tool call, from the same `areas.txt`:
   `$(shell command -v git)`); not
   spelled in a sentence a command only carries: a commit message, a pull request's text, an `echo`; where the
   variable stands only in the text of a file that `cat` or `tee` writes on the line, this refusal, and the one of a git
-  that changes the guard's clone, say to write the file in one call and run git in another),
+  that changes the guard's clone, say to write the file in one call and run git in another). The variables that move
+  where the guards read their settings and word lists (`AGENT_PLATFORM_ROOT`, `ANON_TRUTH_PATH`) are skips of a send
+  too, where the line gives one another place than the one the hook reads, or takes it away (`unset`, `env -u`); a
+  value that says the place read now passes, and so does a line that sends nothing,
   `git -c core.hooksPath=…`, a variable that swaps the git or the program it connects with
   (`PATH`, `GIT_SSH_COMMAND`, `GIT_SSH`, `GIT_SSH_VARIANT`, `GIT_EXEC_PATH`, `GIT_PROXY_COMMAND`, `GIT_SSL_NO_VERIFY`,
   `GIT_SSL_CAINFO`, `GIT_SSL_CAPATH`, and every `*_PROXY` and `*_proxy`) given to a `git push`, `fetch`, `pull`, `ls-remote`,
@@ -2833,6 +2846,18 @@ with or without areas, no session does either of two things (`agent-hooks/claude
   the link leads to decides: a link to a settings file in a temporary place, to `history.json`, or to a folder that
   holds no settings file passes. A symbolic link's relative name is read from the folder the link is made in, as
   the system leads it. A link made by an earlier command is followed by the write through it, as before.
+- **A link to a place the guard keeps, or to a folder over one, is refused, wherever the link is made.** The places
+  are those no agent writes (the guard's settings, clone, marks and installed hooks, a tier's boundary, the records
+  of sessions, a file that keeps a password, a key or a token), and every folder above them, the home and the root
+  included: `ln -s <folder over the settings> l` reaches them as `l/…/areas.txt`.
+  The ways are the ones above, a copy or a move that puts a link down as a link (`mv`, `ditto`, `cp -P`, `-R`, `-a`,
+  `rsync -l`, `-a`) of one that leads there, and a link call in Node, Perl, Ruby or PHP code, where every path the
+  code names counts as one the link may lead to. A command is judged once, before it runs, so the second pass of a
+  loop that writes through the link its first pass made is held here. The guard's own tab may link to what it writes
+  (the settings, a service's sign-in, a tier's folder), and the guard's own programs link as they run. Not read:
+  a link inside a folder that is copied or moved, one an archive or a `git checkout` brings, and a link to a name
+  the line does not show (`ln -s "$(…)" l`, `find … -exec ln -s {} l`). A link to one of git's or ssh's settings
+  files is made: what is refused there is the setting written into it.
 - **A settings file named below a word the command does not spell, after a `..`, is refused.** `cp x
   "${T}/../settings.json"` with `T` set to something the line cannot read (`T=$(mktemp -d "$HOME/.claude/x.XXXXXX")`):
   the `..` goes when the path is made even, and the folder it comes to is not told, so it may be a `.claude` folder.
@@ -5293,6 +5318,17 @@ of strings, `+`, f-strings, `sys.argv[n]`, `open(p).read()`, `read_text()`, `str
 one statement after another. Where it does not (a loop, a function, a slice), each string of the code that may go
 into a file is read, if it reads by itself, beside what the file already holds. A file the code names by a word
 whose folder a variable gives (`"$S/x.sh"`) is taken for any file of that last name.
+
+What the shell of the line writes or copies into a file whose folder the line names only as it runs (`S=$PWD; echo …
+>> "$S/m.sh"; bash "$S/m.sh"`, or `S=$(mktemp -d)`) is read with the file of that last name, in whatever folder the
+line runs it (`line_writes.by_last_name`). It may be another file of the name, so each such text is read only as it
+reads by itself.
+
+What an edit in place puts into a file the line runs is read with it in the same way (`sed -i`, `gsed -i`,
+`perl -i -pe`:
+`agent-hooks/claude-code/calls/edit_texts.py`): the replacement of each `s`, and the text of `a`, `i` and `c`, whether or not
+the edit finds what it looks for. What a script in a file (`sed -f`) or other Perl puts in is not read, nor is
+a replacement of one word in a file of Python, where it is a name or part of a string.
 
 A shell handed a process substitution as its script (`bash <(cat run.sh) a`, `sh <(…)`, `source <(…)`, `. <(…)`) is
 judged as the pipe that runs the same code (`cat run.sh | bash -s -- a`;
