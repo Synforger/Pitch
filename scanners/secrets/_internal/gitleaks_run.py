@@ -16,12 +16,13 @@ import bisect
 import json
 import os
 import re
-import shutil
 import subprocess
 import sys
-import tempfile
 from pathlib import Path
 from typing import NamedTuple
+
+sys.path.append(str(Path(__file__).resolve().parents[3] / "_common"))
+import on_path  # noqa: E402
 
 CONFIG = Path(__file__).with_name("gitleaks.toml")
 # gitleaks passes over an input whose first bytes are those of an archive, a PDF or a program, and says
@@ -69,7 +70,7 @@ def hits(blocks: list[bytes], files: list[str], *, filled_lines: bool = False) -
     among several gitleaks, cut only where that name changes, the order of the blocks kept. With `filled_lines` only
     the lines that hold something count as many: for blocks left mostly empty (printable_runs.py), which cost one
     gitleaks less than the start of another."""
-    program = shutil.which("gitleaks")
+    program = on_path.which("gitleaks")
     if not program or not os.path.isabs(program):
         raise CannotScan(MISSING)
     kept, keys = _kept_of(program, blocks)
@@ -140,6 +141,7 @@ def _read(program: str, blocks: list[bytes], first_block: int) -> list[Hit]:
         stream += ended + BETWEEN
         line += ended.count(b"\n") + BETWEEN.count(b"\n")
     environment = {key: value for key, value in os.environ.items() if not key.startswith("GITLEAKS_")}
+    import tempfile     # loaded where gitleaks is run: most hooks show it nothing new
     try:
         with tempfile.TemporaryDirectory(prefix="guard-secrets-") as empty:
             run = subprocess.run(

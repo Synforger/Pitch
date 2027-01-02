@@ -1,6 +1,6 @@
 """What a check of a content found, kept once for every session of the machine. Called by hand_after.py ahead
-of the key scan and of the word scan, by git-hooks/_internal/commit_checks.py ahead of the word scan of a
-commit, and by scanners/secrets/_internal/gitleaks_run.py ahead of gitleaks.
+of the key scan and of the word scan, by git-hooks/_internal/commit_checks.py and message_checks.py ahead of the
+word scan of a commit and of its message, and by scanners/secrets/_internal/gitleaks_run.py ahead of gitleaks.
 
 One run of a check takes some hundred milliseconds or more, and the same content is looked at again and again:
 by every session working in a repository, by its commit, by its push. So what a check found is kept under a key
@@ -43,8 +43,9 @@ HERE = Path(__file__).resolve().parent
 SCANNERS = HERE.parents[1] / "scanners"
 #: The code that reads what a scan prints or keeps what it found, and this file: a change of one changes what is kept.
 READERS = (HERE / "hand_after.py", HERE / "area_after.py", HERE / "looked_files.py",
-           HERE.parents[1] / "_common/guard_places.py",
-           *(HERE.parents[1] / "git-hooks/_internal" / name for name in ("commit_checks.py", "clean_contents.py")))
+           HERE.parents[1] / "_common/guard_places.py", HERE.parents[1] / "_common/on_path.py",
+           *(HERE.parents[1] / "git-hooks/_internal" / name
+             for name in ("commit_checks.py", "message_checks.py", "clean_contents.py")))
 FOLDER = "looked"
 # How long a look after a call waits for git to name the word list. A commit waits as long as the scan itself would.
 LIST_ASKED_S = 2.0
@@ -324,8 +325,8 @@ def opens_private_key(path: Path) -> bool:
 
 def program_mark(name: str) -> str:
     """Which file a program's name runs now, as one line that changes when it is replaced."""
-    import shutil
-    if not (found := shutil.which(name)):
+    import on_path
+    if not (found := on_path.which(name)):
         return ""
     try:
         real = os.path.realpath(found)

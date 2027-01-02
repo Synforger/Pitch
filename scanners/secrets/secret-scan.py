@@ -22,7 +22,6 @@ The answer of --report-fd is written to the descriptor once every file was looke
 """
 from __future__ import annotations
 
-import argparse
 import os
 import sys
 from pathlib import Path
@@ -37,26 +36,28 @@ STDIN_NAME = "stdin"
 Unread = list[tuple[str, str, str]]
 
 
-def parts_asked(args: argparse.Namespace) -> tuple[list[secret_check.Part], Unread]:
+def parts_asked(files: list[Path], name_given: str | None, data_given: bytes | None, staged: bool,
+                commits: list[str] | None) -> tuple[list[secret_check.Part], Unread]:
     """(the parts to look through, what of the zips among them cannot be read)."""
     unread: Unread = []
-    if args.staged or args.commits:
-        return added_parts(args, unread), unread
-    if not args.files:
-        return [secret_check.Part(args.name or STDIN_NAME, sys.stdin.buffer.read())], unread
+    if staged or commits:
+        return added_parts(staged, commits, unread), unread
+    if not files:
+        data = sys.stdin.buffer.read() if data_given is None else data_given
+        return [secret_check.Part(name_given or STDIN_NAME, data)], unread
     parts = []
-    for path in args.files:
-        name, data, at = args.name or str(path), path.read_bytes(), str(path.absolute())
+    for path in files:
+        name, data, at = name_given or str(path), path.read_bytes(), str(path.absolute())
         # the bytes of a zip are looked through as they are too where something of it was not read
         if not zip_parts.opens_as_zip(data) or zip_members(path, name, at, parts, unread):
             parts.append(secret_check.Part(name, data, at))
     return parts, unread
 
 
-def added_parts(args: argparse.Namespace, unread: Unread) -> list[secret_check.Part]:
+def added_parts(staged: bool, commits: list[str] | None, unread: Unread) -> list[secret_check.Part]:
     """The parts of the lines the commit or the push adds; a zip it adds is read file by file, whole."""
     import added_lines
-    found = added_lines.staged() if args.staged else added_lines.committed(args.commits)
+    found = added_lines.staged() if staged else added_lines.committed(commits)
     binaries = added_lines.binaries(found)
     parts, read = [], []
     for whole in found:
@@ -64,8 +65,8 @@ def added_parts(args: argparse.Namespace, unread: Unread) -> list[secret_check.P
         if not zip_parts.opens_as_zip(data) \
                 or zip_members(data, name_of(whole.commit, whole.path), whole.path, parts, unread):
             read.append(whole)
-    if args.commits:
-        parts += message_parts(args.commits)
+    if commits:
+        parts += message_parts(commits)
     return (parts + [part_of(run.commit, run.path, run.lines, run.numbers)
                      for whole in read for run in added_lines.runs(whole)]
             + [part_of(command.commit, command.path, command.lines, command.numbers, new_lines)
@@ -122,7 +123,35 @@ def write_report(descriptor: int, files: list[Path], found: list[secret_check.Fi
         report.write("".join([*said, "end\n"]))
 
 
+def looked_through(*, files: list[Path] | None = None, name: str | None = None, data: bytes | None = None,
+                   staged: bool = False, commits: list[str] | None = None, fingerprints: bool = False,
+                   binaries_as_runs: bool = False, report_fd: int | None = None) -> int:
+    """What the command does once its arguments are read: look through what is asked for, say what was found and
+    give the exit status. The parameters are the arguments' names; `data` stands for standard input. A git hook
+    calls it in its own interpreter, where building a parser would load what colours its help."""
+    # Every failure is 2: a traceback would exit 1, which reads as a key found.
+    try:
+        parts, unread = parts_asked(files or [], name, data, staged, commits)
+        found = secret_check.findings(parts, binaries_as_runs=binaries_as_runs)
+        unread = not_let_through(unread)
+    except secret_check.CannotScan as error:
+        print(f"secret-scan: {error}", file=sys.stderr)
+        return 2
+    except Exception as error:  # noqa: BLE001
+        print(f"secret-scan: cannot look for secret keys ({type(error).__name__}: {error})", file=sys.stderr)
+        return 2
+    for one in found:
+        print(f"{one.told()} [{one.print_}]" if fingerprints else one.told())
+    for unread_name, why, _ in unread:
+        print(f"secret-scan: {unread_name}: could not be read ({why}), so it is not known to hold no key",
+              file=sys.stderr)
+    if report_fd is not None:
+        write_report(report_fd, files or [], found, unread)
+    return 1 if found else 2 if unread else 0
+
+
 def main() -> int:
+    import argparse     # loaded for the command alone: a hook that calls looked_through reads no arguments
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--name", help="the name to tell findings under (standard input, or one file)")
     parser.add_argument("--fingerprints", action="store_true", help="add the print secret-allow.txt takes")
@@ -138,24 +167,7 @@ def main() -> int:
         parser.error("--name names one file")
     if args.report_fd is not None and (args.name or not args.files):
         parser.error("--report-fd answers for named files")
-    # Every failure is 2: a traceback would exit 1, which reads as a key found.
-    try:
-        parts, unread = parts_asked(args)
-        found = secret_check.findings(parts, binaries_as_runs=args.binaries_as_runs)
-        unread = not_let_through(unread)
-    except secret_check.CannotScan as error:
-        print(f"secret-scan: {error}", file=sys.stderr)
-        return 2
-    except Exception as error:  # noqa: BLE001
-        print(f"secret-scan: cannot look for secret keys ({type(error).__name__}: {error})", file=sys.stderr)
-        return 2
-    for one in found:
-        print(f"{one.told()} [{one.print_}]" if args.fingerprints else one.told())
-    for name, why, _ in unread:
-        print(f"secret-scan: {name}: could not be read ({why}), so it is not known to hold no key", file=sys.stderr)
-    if args.report_fd is not None:
-        write_report(args.report_fd, args.files, found, unread)
-    return 1 if found else 2 if unread else 0
+    return looked_through(**vars(args))
 
 
 if __name__ == "__main__":
