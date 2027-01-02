@@ -10,7 +10,8 @@ settings or the remotes, or a ref git may take one of the names the deployment r
 it shares with the clone count there: the settings, the remotes and those refs. The subcommands are judged from
 closed tables: one in none of them (an alias, `fast-import`, one git adds later) is refused, since the guard
 does not know what it changes, and so is any but a reading one given a setting for the call (`-c`, or a
-variable of git's settings the line sets).
+variable of git's settings the line sets). A `clone` writes neither the settings nor a ref of the repository it
+runs in, so in a worktree it is read as anywhere else.
 
 The same forms keep the refs the table of public text is read at, in the repositories it is read from:
 `public_ref_change` names a git that writes `refs/remotes/origin/*` by hand there, or that changes where a later
@@ -110,6 +111,11 @@ CONFIG_READS = frozenset({"--get", "--get-all", "--get-regexp", "--get-urlmatch"
 CONFIG_READ_VERBS = frozenset({"get", "list"})
 CONFIG_WRITE_VERBS = frozenset({"set", "unset", "rename-section", "remove-section", "edit"})
 CONFIG_ELSEWHERE = frozenset({"--global", "--system"})
+#: The options of `git clone` that take a value (`git clone -h`): what follows one is no operand.
+CLONE_VALUED = frozenset({"-b", "--branch", "-o", "--origin", "-j", "--jobs", "-u", "--upload-pack", "-c", "--config",
+                          "--depth", "--shallow-since", "--shallow-exclude", "--revision", "--ref-format", "--filter",
+                          "--server-option", "--bundle-uri", "--template", "--reference", "--reference-if-able",
+                          "--separate-git-dir"})
 #: The options of `git archive` that take a value.
 ARCHIVE_VALUED = frozenset({"--format", "--prefix", "-o", "--output", "--remote", "--exec", "--add-file",
                             "--add-virtual-file", "--mtime"})
@@ -132,8 +138,9 @@ def clone_git_change(sub: str, rest: tuple[str, ...], *, worktree: bool = False,
     `merge-tree` with a strategy option excepted. A
     subcommand in no table changes what the guard does not know (UNKNOWN_CHANGE), and with `configured` (a
     setting given for the call: `-c`, `--config-env`, a variable of git's settings) any but GIT_READS may change
-    what its words do not say.
-    `lands_outside` says of the file `git archive -o` names that it lies outside the clone."""
+    what its words do not say. A `clone` passes in a worktree, and in the clone where each folder it names to write
+    lies outside (clone_folders). `lands_outside` says of a file `git archive -o` names, or a folder `git clone`
+    does, that it lies outside the clone."""
     flags = {word.partition("=")[0] for word in rest if word.startswith("-")}
     words = [word for word in rest if not word.startswith("-")]
     deployed = SHARED_DEPLOYED_REFS if worktree else DEPLOYED_REFS
@@ -141,6 +148,9 @@ def clone_git_change(sub: str, rest: tuple[str, ...], *, worktree: bool = False,
         return None
     if configured:
         return "what a setting given for this call (-c, --config-env, GIT_CONFIG_*, HOME, XDG_CONFIG_HOME) makes it do"
+    if sub == "clone":
+        made = clone_folders(rest)
+        return None if worktree or made and all(map(lands_outside, made)) else "the folder it makes where it stands"
     if sub == "merge-tree" and gives_strategy_option(rest):
         return "what a program its strategy option (-X) may run does"
     if not worktree and deploys(sub, rest):
@@ -187,6 +197,17 @@ def clone_git_change(sub: str, rest: tuple[str, ...], *, worktree: bool = False,
     if sub in ("update-ref", "symbolic-ref"):
         return named_ref_change(sub, rest, deployed)
     return UNKNOWN_CHANGE
+
+
+def clone_folders(rest: tuple[str, ...]) -> list[str]:
+    """The folders a `git clone` of these words names to write: each operand after its source, and what
+    `--separate-git-dir` is given, written short too."""
+    apart = [word.partition("=")[2] or following for word, following in zip(rest, (*rest[1:], ""))
+             if len(name := word.partition("=")[0]) > len("--se") and "--separate-git-dir".startswith(name)]
+    # a long option cut short (`--dep 1`) takes the next word as the whole one does
+    whole = [next((option for option in CLONE_VALUED if word[:2] == "--" != word and option.startswith(word)), word)
+             for word in rest]
+    return [*git_words(tuple(whole), CLONE_VALUED)[1][1:], *filter(None, apart)]
 
 
 def gives_strategy_option(rest: tuple[str, ...]) -> bool:

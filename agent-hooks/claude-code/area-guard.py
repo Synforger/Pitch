@@ -7348,8 +7348,16 @@ def named_outside_clone(name: str, folders: Sequence[Path]) -> bool:
     return not any(in_guard_clone(real(os.path.expanduser(name), str(folder))) for folder in folders)
 
 
+def named_in_clone(name: str, folders: Sequence[Path]) -> bool:
+    """Whether the folder a git call names, spelled out, lies in a deployed clone of the guard from any folder the
+    call may run in."""
+    return not (UNKNOWN.search(name) or GLOB.search(name)) \
+        and any(in_guard_clone(real(os.path.expanduser(name), str(folder))) for folder in folders)
+
+
 def clone_git_refusal(command: str, cwd: str) -> str | None:
-    """Why a command's git changes a deployed clone of the guard (`deployed_clones`), or None: a git that runs
+    """Why a command's git changes a deployed clone of the guard (`deployed_clones`), or None: a `git clone` that
+    names a folder in one, wherever it runs, a git that runs
     in one (`-C`, `--git-dir`, `--work-tree`, `GIT_DIR`, `GIT_WORK_TREE`, `cd`) and changes what the guard runs
     from or what its deployment reads, one that runs in a worktree of one and changes what the worktree
     shares with it (clone_git.clone_git_change), and a push whose destination is one or a worktree of one
@@ -7361,6 +7369,9 @@ def clone_git_refusal(command: str, cwd: str) -> str | None:
     injected = gives_git_config(command)
     for places, sub, rest, settings in send_places(command, cwd)[4]:
         folders = [real(place) for place in places]
+        if sub == "clone" and (into := next((each for each in clone_git.clone_folders(rest)
+                                             if named_in_clone(each, folders)), None)):
+            return f"git clone into the guard's clone ({into})"
         if any(in_guard_clone(folder) for folder in folders):
             where, worktree = "the guard's clone", False
         elif any(clone_of_worktree(folder) for folder in folders):
@@ -8578,7 +8589,9 @@ def _send_places(command: str, cwd: str, depth: int, given: tuple[tuple[str, str
                         git_dirs.append(real(given_to, str(here)))
                         place = unknown(given_to, place)
             if sub and not place:
-                git_calls.append(((repo, *git_dirs), sub, tuple(rest), (*settings, *sorted(under))))
+                # a clone checks out into a work tree it is told, and writes the config of a common dir it is given
+                told = ("a work tree or common dir",) if sub == "clone" and (work_tree or common_dirs) else ()
+                git_calls.append(((repo, *git_dirs), sub, tuple(rest), (*settings, *sorted(under), *told)))
                 new.add_call((repo, *git_dirs), settings, sub, rest)
             elif sub:
                 new.add_outside(f"git {sub} in a folder only known as it runs ({place})")
