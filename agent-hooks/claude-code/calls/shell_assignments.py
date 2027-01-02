@@ -967,7 +967,13 @@ class HeldValues:
 
     def written_out(self, word: str) -> list[str]:
         """What `word` may stand for, as far as the line spells it."""
-        return [each[0] for each in self.variants([word]) if len(each) == 1 and not NOT_SPELLED.search(each[0])]
+        return [each[0] for each in self.variants([self._defaulted_word(word)])
+                if len(each) == 1 and not NOT_SPELLED.search(each[0])]
+
+    def _defaulted_word(self, word: str) -> str:
+        """`word` with each default taken of a name the line gives no value it is sure of: the line spells that word."""
+        return SPELLED_DEFAULT.sub(lambda found: found.group(3) if found.group(1) in self.unsure
+                                   or not self.values.get(found.group(1)) else found.group(0), word)
 
     # --- what a command reads that the line spells ----------------------------------------------------------------
 
@@ -1095,7 +1101,7 @@ class HeldValues:
             items: list[str] = []
             runs: list[list[str]] = []
             lines: list[list[str]] = []
-            for word in bare[3:]:
+            for word in map(self._defaulted_word, bare[3:]):
                 if "$" not in word:
                     items.append(word)
                     runs.append([word])
