@@ -420,7 +420,8 @@ def seconds(count):
     return min(took)
 
 
-once, twice = seconds(1000), seconds(2000)
+# tens of milliseconds: in one or two, a machine that halts for a moment reads as growth
+once, twice = seconds(10000), seconds(20000)
 print(once, twice)
 assert twice < 3 * once
 PY
