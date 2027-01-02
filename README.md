@@ -4676,7 +4676,8 @@ As with `>`, this holds while agents cannot type as the operator or reach the
 other machine's client themselves: block the client's typing endpoint, and
 declare the other machine's host (`host:<name>   block`).
 
-A reading call and a tool that drafts (its name says `draft`) need no order.
+A reading call and a tool that only drafts (its name says `draft` and nothing
+beyond drafting: `create_draft`, not `send_draft`) need no order.
 A command (`curl` and the like) is matched against a shown call only when
 everything it sends is written in the command itself: a body in `-d '...'`, or
 in a heredoc whose delimiter is quoted (`<<'EOF'`). A body it reads from a
