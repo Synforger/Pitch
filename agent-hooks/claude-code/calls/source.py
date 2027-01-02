@@ -17,3 +17,4 @@ class Source:
     written_by_command: bool        # the text is what the command line writes there, not what the disk holds
     environment: tuple[tuple[str, str], ...] = ()   # the variables the call was given
     fed: bool = False               # the program reads the code on its standard input, whatever put it there
+    of_the_line: bool = False       # the line itself holds the code (an option's string, what it feeds), no file does

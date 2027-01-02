@@ -5053,14 +5053,17 @@ Ran = tuple[calls.Source, str]
 
 def ran_scripts_with_arguments(command: str, cwd: str, depth: int = 0, *, fed_only: bool = False,
                                every_form: bool = False, led_by: tuple[tuple[str, str], ...] = (),
-                               own_only: bool = False) -> tuple[Ran, ...]:
+                               own_only: bool = False, of_the_line: bool = False) -> tuple[Ran, ...]:
     """ran_scripts, and the words the command hands each file as its arguments and the file the code
     was read from. A word that goes through a link the line made before it is handed a second time written as
     where the link leads (line_links; `led_by` as for named_with_folders). A call of the hook reads each command
     line from each folder once, and names each file run the same way once. `every_form` reads each script as it
     stands as well as with its own place written out (CallReading.every_form): a judgement of what is sent asks
-    for it. `own_only` leaves out the files a Python call imports: what is left is the code the line runs."""
-    return _ran_scripts(command, cwd, depth, fed_only, every_form, led_by, own_only, calls.current())
+    for it. `own_only` leaves out the files a Python call imports: what is left is the code the line runs.
+    `of_the_line` gives as well the code the line itself holds and hands words to (`python3 -c '...' a`,
+    `node - a <<E`, `bash -c '...' _ a`), which only a reading of what those words come to asks for."""
+    found = _ran_scripts(command, cwd, depth, fed_only, every_form, led_by, own_only, calls.current())
+    return found if of_the_line else tuple(each for each in found if not each[0].of_the_line)
 
 
 @functools.lru_cache(maxsize=None)
@@ -5078,7 +5081,11 @@ def _ran_scripts(command: str, cwd: str, depth: int, fed_only: bool, every_form:
     held = HeldValues(steps, written, bodies)
     links = line_links.LineLinks(led_by)
     gone_on = words_after_substitutions(steps, line)
-    for index, (words, redirects, _, ended_by) in enumerate(steps):
+    opened = iter(bodies)
+    for index, (words, redirects, here_string, ended_by) in enumerate(steps):
+        # each `<<` of the line opens the next heredoc's body
+        given = [next(opened, ("", ""))[1] for operator, _ in redirects if operator == "<<"]
+        given += [here_string] if here_string is not None else []
         held.begin(index)
         arguments = index in gone_on and words[:1] != [] and not words[0].startswith(("<", ">"))
         rest, lines, nested = program_words([] if arguments else words)
@@ -5086,7 +5093,7 @@ def _ran_scripts(command: str, cwd: str, depth: int, fed_only: bool, every_form:
         for code in [*lines, *map(shlex.join, nested)] if depth < NESTED else []:
             for here in places:
                 found += ran_scripts_with_arguments(code, here, depth + 1, fed_only=fed_only, every_form=every_form,
-                                                    led_by=links.made(), own_only=own_only)
+                                                    led_by=links.made(), own_only=own_only, of_the_line=True)
         if rest and not standing.move(base_name(rest[0]), rest[1:]):
             fed = tuple(fed_files(steps, index, standing.here))
             made: list[tuple[str, str]] = []
@@ -5107,15 +5114,17 @@ def _ran_scripts(command: str, cwd: str, depth: int, fed_only: bool, every_form:
                         imported = [each for each in reading.imported
                                     if not own_only or calls.python_imports.runs_module(call, each.file)]
                         found += [(source, here) for source in (*imported, *reading.startup)]
+                        found += [(source, here) for source in (*reading.option_code, *reading.stdin_code(given))]
                         for code in reading.handed_lines if depth < NESTED else ():
                             found += ran_scripts_with_arguments(code, here, depth + 1, every_form=every_form,
-                                                                led_by=links.made(), own_only=own_only)
+                                                                led_by=links.made(), own_only=own_only,
+                                                                of_the_line=True)
                     if reading.on_disk is None and depth < NESTED and SHELL_CODE.fullmatch(tool):
                         codes = code_options.first_code(tool, call[1:])
                         for code in map(standing.handing, codes):
                             found += ran_scripts_with_arguments(code, here, depth + 1, fed_only=fed_only,
                                                                 every_form=every_form, led_by=links.made(),
-                                                                own_only=own_only)
+                                                                own_only=own_only, of_the_line=True)
             for place, target in made:
                 links.add(place, target)
         held.read(index)
@@ -5731,7 +5740,8 @@ def script_argument_orders(command: str, cwd: str, transcript: str | None, marks
                            printed_paths: bool = True, removals: bool = True,
                            put: bool = False, taken: list[Path] | None = None,
                            may_take: list[Path] | None = None,
-                           words_of: Callable[[str], str] | None = None) -> tuple[list[Path], list[FolderOrder]]:
+                           words_of: Callable[[str], str] | None = None,
+                           operands: bool = True) -> tuple[list[Path], list[FolderOrder]]:
     """(the paths, the orders on a folder) a file of code the command runs writes where its arguments say,
     when one of the words handed to it names what the agent may not write: a thing `kept` judges, or
     the folder of transcripts or one in it (`holds_transcripts`). A script that takes the path from its
@@ -5750,7 +5760,12 @@ def script_argument_orders(command: str, cwd: str, transcript: str | None, marks
     script whose use of its words cannot be read. With `removals` False, what a script removes or moves away
     is left out of the paths. A `taken` list is given what a script removes or moves away, the words of a shell
     script that removes something and whose use of them cannot be read included. A `may_take` list is given
-    the words code of another interpreter writes, whose removals are not read."""
+    the words code of another interpreter writes, whose removals are not read. Without `operands`
+    (named_with_folders'), a word Python code hands to a command it runs is left to the reading of that command
+    line: for the keys, which a command is handed to sign in with (`ssh -i`).
+
+    The code the line itself holds and hands words to (`python3 -c '...' a`, `perl -e '...' a`, `node - a <<E`,
+    `bash -c '...' _ a`) is read here as a file of code is."""
     paths: list[Path] = []
     orders: list[FolderOrder] = []
 
@@ -5778,7 +5793,7 @@ def script_argument_orders(command: str, cwd: str, transcript: str | None, marks
         word = line_links.PWD.sub(lambda _: here, word)
         return first_matches(os.path.join(here, word), GLOB_MATCHES) or [word]
 
-    for source, here in ran_scripts_with_arguments(command, cwd):
+    for source, here in ran_scripts_with_arguments(command, cwd, of_the_line=True):
         if words_of:
             source = dataclasses.replace(source, arguments=tuple(map(words_of, source.arguments)))
         source = dataclasses.replace(source, arguments=tuple(
@@ -5809,7 +5824,8 @@ def script_argument_orders(command: str, cwd: str, transcript: str | None, marks
                     inner_paths, inner_orders = script_argument_orders(
                         text, here, transcript, marks, depth + 1, refuses=refuses, deployed_code=deployed_code,
                         plain_guesses=plain_guesses, fresh_temporary=fresh_temporary, printed_paths=printed_paths,
-                        removals=removals, put=put, taken=taken, may_take=may_take)
+                        removals=removals, put=put, taken=taken, may_take=may_take,
+                        operands=operands)
                     paths += inner_paths
                     orders += inner_orders
             if unreadable and wrote and not put:
@@ -5822,7 +5838,8 @@ def script_argument_orders(command: str, cwd: str, transcript: str | None, marks
                     code_writes.python.with_arguments(source.text, list(words)),
                     lambda part: code_paths(part, here, relative=False, known_writes=part, printed_paths=False))
             else:
-                names = code_paths(calls.arguments.python_written(source), here, printed_paths=printed_paths)
+                names = code_paths(calls.arguments.python_written(source, operands=operands),
+                                   here, printed_paths=printed_paths)
             for name in names:
                 resolved, written = spelled(name, here)
                 paths.append(resolved)
@@ -11684,7 +11701,14 @@ def credential_change(command: str, cwd: str, depth: int = 0) -> Refused | None:
     home = real(str(Path.home()))
     # What one of the guard's own programs names as it runs is the guard at work (deployed_program): its tables
     # of the paths that keep a sign-in are no write of the agent's.
-    for target in named_with_folders(command, cwd, deployed_code=False)[0]:
+    taken: list[Path] = []
+    handed = script_argument_orders(command, cwd, None, refuses=lambda path: credentials.holds_credentials(path, home),
+                                    deployed_code=False, taken=taken, may_take=taken, operands=False)[0]
+    for target in taken:
+        if credentials.holds_credentials(real(target), home):
+            return Refused(f"code handed {target} may take away what keeps a password, a key or a token",
+                           credentials.holds_credentials(real(target), home, own=True))
+    for target in [*named_with_folders(command, cwd, deployed_code=False)[0], *handed]:
         if credentials.credential_file(real(target), home):
             return Refused(f"writes {target}, which keeps a password, a key or a token",
                            credentials.credential_file(real(target), home, own=True))

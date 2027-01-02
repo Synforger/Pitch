@@ -7,6 +7,7 @@ import dataclasses
 import functools
 import os
 import re
+from collections.abc import Sequence
 from pathlib import Path
 
 import agent_tooling
@@ -98,21 +99,51 @@ class CallReading:
                      for source in found)
 
     @functools.cached_property
+    def option_code(self) -> tuple[Source, ...]:
+        """The code an option hands the program (`-c`, `-e`), with the words after it, which the code is handed;
+        none where no word is. A shell and a Python take one string, another program each one it is given."""
+        words = list(self._call.words)
+        tool = os.path.basename(words[0]) if words else ""
+        kind = language_of(tool)
+        found = code_options.code_words(tool, words[1:]) if kind else []
+        if not found:
+            return ()
+        if kind in ("shell", "python"):
+            found = found[:1]
+        handed = words[found[-1].at + 2:]
+        if kind == "shell":
+            handed = handed[1:]         # the word `$0` takes
+        return self._line_held(kind, ["\n".join(each.text for each in found)], handed)
+
+    def stdin_code(self, own: Sequence[str] = ()) -> tuple[Source, ...]:
+        """The code a program that is no shell reads on its standard input and is handed words with (`- <words>`):
+        `own`, what the command's heredocs and here-string feed it, or, with none and no file fed, what the line
+        feeds a program of that language (a pipe). A shell's, and a file that is fed, are in `sources`."""
+        judged = line.current()
+        run = program_runs.run_of(list(self._call.words), self._call.cwd, judged)
+        if run is None or run[1] != program_runs.STDIN or run[0] == "shell":
+            return ()
+        kind, _, handed = run
+        texts = list(own)
+        if not texts and judged is not None and not self._call.fed:
+            texts = [text for program, text in judged.writes.fed if language_of(program) == kind]
+        return self._line_held(kind, texts, handed, fed=True)
+
+    def _line_held(self, kind: str, texts: list[str], handed: list[str], *, fed: bool = False) -> tuple[Source, ...]:
+        if not handed:
+            return ()
+        return tuple(Source(kind_row(kind)["read_as"], text, tuple(handed), None, True, self._call.environment, fed,
+                            True) for text in texts)
+
+    @functools.cached_property
     def handed_lines(self) -> tuple[str, ...]:
         """The command lines that run a file the call's Python takes from the words it is handed
         (code_writes.python.handed_runs), for a file of code, a `-c` string and what it is fed: each is read as a line
         typed where the call stands. None of one of the guard's own programs, which run the guard's scripts alone."""
-        words = list(self._call.words)
-        handed = [(source.text, list(source.arguments)) for source in self.sources
+        handed = [(source.text, list(source.arguments))
+                  for source in (*self.sources, *self.option_code, *self.stdin_code())
                   if language_of(source.program) == "python"
                   and not (source.file is not None and not source.written_by_command and is_deployed(source.file))]
-        if words and not self.sources and language_of(os.path.basename(words[0])) == "python":
-            handed = [(each.text, words[each.at + 2:])
-                      for each in code_options.code_words(os.path.basename(words[0]), words[1:])[:1]]
-        judged = line.current()
-        run = program_runs.run_of(words, self._call.cwd, judged)
-        if judged is not None and run is not None and run[1] == program_runs.STDIN:
-            handed += [(text, list(run[2])) for program, text in judged.writes.fed if language_of(program) == "python"]
         if not any(given for _, given in handed):
             return ()
         import code_writes.python   # only a call that hands Python words

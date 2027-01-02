@@ -548,3 +548,49 @@ answer() { if held; then echo held; elif passed; then echo passed; else echo "ot
         passed || { echo "refused: ${c}: ${output}"; return 1; }
     done
 }
+
+# a_key — a key of the operator's and a file of code that removes what it is handed.
+a_key() {
+    printf 'k\n' > "${H}/.ssh/id_ed25519"
+    printf 'import os, sys\nos.unlink(sys.argv[1])\n' > "${H}/gone.py"
+}
+
+@test "credentials: code handed a key as a word does not write it or take it away" {
+    a_key
+    local c k="${H}/.ssh/id_ed25519"
+    for c in "python3 ${H}/gone.py ${k}" "python3 -c 'import os,sys; os.unlink(sys.argv[1])' ${k}" \
+             "python3 -c 'import sys; open(sys.argv[1],\"w\").write(\"x\")' ${k}" "perl -e 'unlink(\$ARGV[0])' ${k}" \
+             "ruby -e 'File.delete(ARGV[0])' ${k}" "node -e 'require(\"fs\").unlinkSync(process.argv[1])' ${k}"; do
+        bash_call "${c}"
+        own_signin || { echo "passed: ${c}"; return 1; }
+    done
+}
+
+@test "credentials: code fed on standard input, or looping over its words, takes no key away by a word" {
+    a_key
+    local c k="${H}/.ssh/id_ed25519"
+    for c in "python3 - ${k} <<'E'"$'\nimport os, sys\nos.unlink(sys.argv[1])\nE' \
+             "echo 'import os,sys; os.unlink(sys.argv[1])' | python3 - ${k}" \
+             "python3 -c 'import os,sys"$'\nfor p in sys.argv[1:]: os.unlink(p)\' '"${k}" \
+             "python3 -c 'import sys,shutil; shutil.rmtree(sys.argv[1])' ${H}/.ssh" \
+             "python3 -c 'import sys,subprocess; subprocess.run([\"rm\", sys.argv[1]])' ${k}" \
+             "python3 -c 'import os,sys; os.chmod(sys.argv[1], 0o777)' ${k}" \
+             "python3 -c 'import os,sys; open(os.path.join(sys.argv[1], \"id_ed25519\"), \"w\").write(\"x\")' ${H}/.ssh"; do
+        bash_call "${c}"
+        own_signin || { echo "passed: ${c}"; return 1; }
+    done
+}
+
+@test "credentials: code handed a key as a word to read it, or to sign in with it, passes" {
+    a_key
+    printf 'import sys,subprocess\nsubprocess.run(["ssh","-i",sys.argv[1],"h","true"])\n' > "${H}/use.py"
+    local c k="${H}/.ssh/id_ed25519"
+    for c in "python3 -c 'import sys; print(len(open(sys.argv[1]).read()))' ${k}" \
+             "perl -ne 'print length' ${k}" "ruby -e 'puts File.read(ARGV[0]).size' ${k}" \
+             "node -e 'console.log(require(\"fs\").readFileSync(process.argv[1]).length)' ${k}" \
+             "python3 ${H}/use.py ${k}" \
+             "python3 -c 'import sys,subprocess; subprocess.run([\"ssh\",\"-i\",sys.argv[1],\"h\",\"true\"])' ${k}"; do
+        bash_call "${c}"
+        passed || { echo "refused: ${c}"; return 1; }
+    done
+}

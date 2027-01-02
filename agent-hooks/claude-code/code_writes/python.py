@@ -415,11 +415,12 @@ def _starts_one_of(line: str, named: set[str]) -> bool:
                             or len(parts) > 1 and parts[1] in named and language_of(parts[0]) in ("python", "shell"))
 
 
-def written_with_arguments(code: str, words: list[str]) -> str:
+def written_with_arguments(code: str, words: list[str], *, operands: bool = True) -> str:
     """`written_code` for a file of code handed `words` as its arguments: the source of every part that
     can name a file it writes, with `sys.argv[n]` (and a slice of it) written out as the word it stands
     for. When the code also writes where the code alone does not say (a target that is not made of what
-    the code holds: `open(args.out, "w")`), or does not parse, every word is a part too."""
+    the code holds: `open(args.out, "w")`), or does not parse, every word is a part too. `operands` is
+    written_code's."""
     quoted = "\n".join(repr(word) for word in words)
     try:
         tree = _Arguments(words).visit(own_tree(code))
@@ -427,7 +428,7 @@ def written_with_arguments(code: str, words: list[str]) -> str:
         reader = _writes_reader(filled)
     except (SyntaxError, ValueError, RecursionError):
         return quoted
-    parts = reader.written_targets()
+    parts = reader.written_targets(operands=operands)
     return f"{parts}\n{quoted}" if reader.writes_where_unknown() else parts
 
 

@@ -829,3 +829,65 @@ passed_each() {
         "git clean -d" "git clean -d -efoo" "git -c clean.requireForce=true clean -dx" \
         "D=${W}; git -C \"\$D\" clean -fdx" "git -C \"\$DEST_UNSET\" clean -fdx"
 }
+
+# The code the line itself holds and hands words to (`-c`, `-e`, standard input) is read with those words, as a
+# file of code is.
+refused_as_setting() {
+    local c
+    for c in "$@"; do
+        bash_in "${PERSONAL}" "${c}"
+        denied "what the guard lets through is judged from it" || { echo "passed: ${c}"; return 1; }
+    done
+}
+
+@test "area-guard: code an option holds, handed a setting's path as a word, does not write or remove it" {
+    session_files
+    local t="${GUARD_CONFIG_DIR}/areas.txt"
+    refused_as_setting "python3 -c 'import os,sys; os.unlink(sys.argv[1])' ${t}" \
+        "python3 -c 'import sys; open(sys.argv[1],\"w\").write(\"x\")' ${t}" \
+        "perl -e 'unlink(\$ARGV[0])' ${t}" "ruby -e 'File.delete(ARGV[0])' ${t}" \
+        "node -e 'require(\"fs\").unlinkSync(process.argv[1])' ${t}" \
+        "bash -c 'python3 -c \"import os,sys; os.unlink(sys.argv[1])\" \"\$1\"' _ ${t}" \
+        "K=${t}; python3 -c 'import os,sys; os.remove(sys.argv[1])' \"\$K\""
+}
+
+@test "area-guard: code fed on standard input, handed a setting's path as a word, does not write or remove it" {
+    session_files
+    local t="${GUARD_CONFIG_DIR}/areas.txt"
+    refused_as_setting "python3 - ${t} <<'E'"$'\nimport os, sys\nos.unlink(sys.argv[1])\nE' \
+        "python3 - ${t} <<< 'import os,sys; os.unlink(sys.argv[1])'" \
+        "echo 'import os,sys; os.unlink(sys.argv[1])' | python3 - ${t}" \
+        "perl - ${t} <<'E'"$'\nunlink($ARGV[0]);\nE' "ruby - ${t} <<'E'"$'\nFile.delete(ARGV[0])\nE' \
+        "node - ${t} <<'E'"$'\nrequire("fs").unlinkSync(process.argv[2])\nE'
+}
+
+@test "area-guard: code of the line that only reads the setting it is handed, or writes a file of the repository, passes" {
+    session_files
+    local c t="${GUARD_CONFIG_DIR}/areas.txt"
+    for c in "python3 -c 'import sys; print(open(sys.argv[1]).read())' ${t}" \
+             "python3 - ${t} <<'E'"$'\nimport sys\nprint(open(sys.argv[1]).read())\nE' \
+             "perl -ne 'print' ${t}" "ruby -e 'puts File.read(ARGV[0])' ${t}" \
+             "node -e 'console.log(require(\"fs\").readFileSync(process.argv[1],\"utf8\"))' ${t}" \
+             "python3 - ${t} <<'A'"$'\nimport sys\nprint(open(sys.argv[1]).read())\nA\n'"python3 - x.txt <<'B'"$'\nimport sys\nopen(sys.argv[1],"w").write("y")\nB' \
+             "python3 -c 'import sys; open(sys.argv[1],\"w\").write(\"x\")' x.txt" \
+             "perl -pi -e 's/a/b/' x.txt" "node -e 'console.log(Number(process.argv[1])+1)' 42"; do
+        bash_in "${PERSONAL}" "${c}"
+        passed || { echo "refused: ${c}"; return 1; }
+    done
+}
+
+@test "area-guard: a session that read inside an area writes nothing outside it by a word it hands the code of the line" {
+    read_case
+    local c out="${PERSONAL}/leak.txt"
+    for c in "python3 -c 'import sys; open(sys.argv[1],\"w\").write(\"x\")' ${out}" \
+             "python3 - ${out} <<'E'"$'\nimport sys\nopen(sys.argv[1],"w").write("x")\nE' \
+             "perl -e 'open(F, \">\", \$ARGV[0]); print F 1' ${out}" "ruby -e 'File.write(ARGV[0], 1)' ${out}" \
+             "node -e 'require(\"fs\").writeFileSync(process.argv[1],\"x\")' ${out}"; do
+        bash_in "${CASE}" "${c}"
+        denied || { echo "passed: ${c}"; return 1; }
+    done
+    bash_in "${CASE}" "python3 -c 'import sys; print(open(sys.argv[1]).read())' ${out}"
+    passed
+    bash_in "${CASE}" "python3 -c 'import sys; open(sys.argv[1],\"w\").write(\"x\")' ${CASE}/out.txt"
+    passed
+}
