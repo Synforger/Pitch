@@ -112,3 +112,23 @@ assert in_both.WHERE == 'two', in_both.WHERE
 assert sum(type(finder).__name__ == '_OneOfEach' for finder in sys.meta_path) == 1
 "
 }
+
+@test "kept readings: a reading of a text no call imports is made once, and each asker gets values of its own" {
+    asked "
+import text_reads
+made = []
+@text_reads.kept('words_of_text', encode=lambda found: list(found), decode=lambda kept: list(kept),
+                 unless=lambda code: code.startswith('now'))
+def words(code, *, upper=False):
+    made.append(code)
+    return [word.upper() if upper else word for word in code.split()]
+first = words('a b')
+first.append('changed by its asker')
+again = words('a b')
+again.append('changed too')
+assert words('a b') == ['a', 'b'] and again[:2] == ['a', 'b'], (first, again)
+assert words('a b', upper=True) == ['A', 'B'] and words('c') == ['c']
+words('now x'), words('now x')
+assert made == ['a b', 'a b', 'c', 'now x', 'now x'], made
+"
+}
