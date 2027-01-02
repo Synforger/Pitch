@@ -4680,6 +4680,9 @@ local:8765/device/ops/[?]            outside order
 - A name is added only where a line says of it what it does not say of
   `/device/ops` itself, or holds it to an order or blocks it. With no such line
   every call is judged as before.
+- Where the client's app itself asks the person before it does the operation,
+  the line of that operation needs no order (`outside`): the call goes, and what
+  it carries is still read as what goes outside. Keep the order on `[?]`.
 - The order is matched as any other: a `cpc` command or a request whose body is
   written in the command can be ordered; a body in a file cannot.
 
