@@ -4651,6 +4651,35 @@ include ~/tools/client/contracts/openings.txt
 `order.py --openings` prints every opening, one per line with its `>` or `>>`,
 for whatever else has to tell a relayed message apart.
 
+#### One operation of the phone held to an order
+
+A client may let an agent ask the operator's phone to do things, through one
+endpoint of the machine (`POST /device/ops`, the operation in the body's `op`)
+and a command for it (`cpc device <type> <operation>`). The guard names such a
+send after its operation, `local:<port>/device/ops/<op>`, so one operation can
+wait for the operator's order while the others go:
+
+```
+local:8765/device/ops/app.open       outside order
+local:8765/device/ops/shortcuts.run  outside order
+local:8765/device/ops/[?]            outside order
+```
+
+- `cpc device <type> <operation>` is a send to that name, at the port of
+  `CPC_URL` (set on the line or around it, 8765 without it). A listing, the
+  screen, a screenshot and the widget's boards are no send.
+- A request to `/device/ops` takes the name from the `op` the command line or
+  the code itself writes. One that is not written there (a variable, a file, a
+  pipe) is `?`.
+- A name is added only where a line says of it what it does not say of
+  `/device/ops` itself, or holds it to an order or blocks it. With no such line
+  every call is judged as before.
+- The order is matched as any other: a `cpc` command or a request whose body is
+  written in the command can be ordered; a body in a file cannot.
+
+Not seen: a request written to a raw socket, and a program that builds the path
+`/device/ops` from parts.
+
 #### A message written on the screen of a row
 
 A client may have the operator write on the screen of a row of its Deck (its
