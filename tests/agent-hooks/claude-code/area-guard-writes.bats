@@ -1857,3 +1857,17 @@ each_in() {
     bash_in "${H}" "python3 -m scripts.ci.lint && python3 -m scripts.ci.ok"
     passed || { echo "held: ${output}"; return 1; }
 }
+
+@test "area-guard: words handed on through a lambda's parameter or a *name are the command a module runs" {
+    local body
+    for body in $'run = lambda c: subprocess.run(c, check=True)\nrun(["cp", "-R", "build/.", "scripts"])' \
+        $'run = lambda *a: subprocess.run(a)\nrun(*"cp -R build/. scripts".split())' \
+        $'def go(*a):\n    subprocess.run(a)\ngo(*"cp -R build/. scripts".split())'; do
+        module_code "${body}"
+        bash_in "${H}" "python3 w.py && python3 -m scripts.ci.ok"
+        denied || { echo "passed: ${body}"; return 1; }
+    done
+    module_code $'run = lambda c: subprocess.run(c, check=True)\nrun(["flake8", "scripts"])'
+    bash_in "${H}" "python3 -m scripts.ci.lint && python3 -m scripts.ci.ok"
+    passed || { echo "held: ${output}"; return 1; }
+}

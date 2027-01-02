@@ -978,20 +978,36 @@ class _Reader(_Values, _ReadCalls, _Targets, _Commands):
         return lines
 
     def _taken_whole(self, call: ast.Call) -> list[ast.Call]:
-        """`call`, or, where what it runs is all a `*name` takes (`lambda *a: run(list(a))`), such a call for each
-        call of that lambda or function, with that call's words."""
+        """`call`, or, where what it runs is all a `*name` takes (`lambda *a: run(list(a))`) or a parameter of a
+        lambda (`lambda c: run(c)`), such a call for each call of that lambda or function, with what that call
+        hands it."""
         line = call.args[0] if call.args else None
         if isinstance(line, ast.Call) and self._dotted(line.func) in ("list", "tuple") and len(line.args) == 1:
             line = line.args[0]
         if not isinstance(line, ast.Name):
             return [call]
         for node in self._nodes:
-            if not (isinstance(node, (ast.Lambda, ast.FunctionDef, ast.AsyncFunctionDef)) and node.args.vararg
-                    and node.args.vararg.arg == line.id and any(inner is call for inner in ast.walk(node))):
+            if not (isinstance(node, (ast.Lambda, ast.FunctionDef, ast.AsyncFunctionDef))
+                    and any(inner is call for inner in ast.walk(node))):
+                continue
+            positional = [each.arg for each in (*node.args.posonlyargs, *node.args.args)]
+            starred = node.args.vararg is not None and node.args.vararg.arg == line.id
+            at = positional.index(line.id) if isinstance(node, ast.Lambda) and line.id in positional else None
+            if not starred and at is None:
                 continue
             names = {name for name, values in self._values.items() if values == [node]} \
                 if isinstance(node, ast.Lambda) else {node.name}
-            return [ast.Call(func=call.func, args=[ast.List(elts=each.args, ctx=ast.Load()), *call.args[1:]],
-                             keywords=call.keywords)
-                    for each in self._calls if isinstance(each.func, ast.Name) and each.func.id in names] or [call]
+            made = [each for each in self._calls if isinstance(each.func, ast.Name) and each.func.id in names]
+            handed = [ast.List(elts=[word for given in each.args for word in self._unstarred(given)], ctx=ast.Load())
+                      for each in made] if starred else [each.args[at] for each in made if len(each.args) > at]
+            return [ast.Call(func=call.func, args=[words, *call.args[1:]], keywords=call.keywords)
+                    for words in handed] or [call]
         return [call]
+
+    def _unstarred(self, node: ast.expr) -> list[ast.expr]:
+        """The words `*node` hands on where the code spells them (`*"a b".split()`), else `node` as it stands."""
+        if isinstance(node, ast.Starred):
+            words = self._split_string(self._value(node.value))
+            if isinstance(words, (ast.List, ast.Tuple)):
+                return list(words.elts)
+        return [node]
