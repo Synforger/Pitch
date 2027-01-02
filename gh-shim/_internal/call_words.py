@@ -10,6 +10,7 @@ Prints pairs of NUL-ended strings, a key and its value:
     read     the call sends nothing
     stored   the call puts a value into a repository's secret store
     stdin    what the call takes from the standard input is sent
+    piped    the same, where the standard input is no terminal: gh asks for the value at one
     file     a path the call may send the contents of (one pair each; the caller passes over what is no file)
     end      the last pair: without it the reading is not whole
 
@@ -197,6 +198,9 @@ def reading(args: list[str]) -> list[tuple[str, str]]:
     stdin, files = sent_beside(call, args, options)
     if stdin:
         found.append(("stdin", ""))
+    if (call.command, call.verb) == ("variable", "set") \
+            and not any(name in ("body", "env-file") and value for name, value in options):
+        found.append(("piped", ""))
     found += [("file", path) for path in files]
     found.append(("end", ""))
     return found

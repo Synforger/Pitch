@@ -643,3 +643,38 @@ own_mktemp() {
         [ "${lines[2]}" = "the input" ]
     done
 }
+
+# --- the value of a variable, and a raw field ---------------------------------------
+
+@test "gh-guard: a variable's value taken from the standard input is scanned" {
+    local form
+    for form in "variable set NAME" "variable set NAME -R synforger/tool" "variable set NAME --env prod" \
+            "variable set NAME --body=" "-R synforger/tool variable set NAME"; do
+        rm -f "${RAN_MARKER}"
+        run bash -c "printf 'value %s\n' '${SENTINEL}' | gh ${form}"
+        if [ "${status}" -eq 0 ] || ran; then echo "sent: ${form}"; return 1; fi
+    done
+}
+
+@test "gh-guard: a variable set from the input gets it whole, and one given its value leaves the input alone" {
+    printf '#!/usr/bin/env bash\ncat > "%s"\n' "${RAN_MARKER}" > "${REAL_DIR}/gh"
+    run bash -c "printf 'ordinary value\n' | gh variable set NAME"
+    [ "$status" -eq 0 ]
+    [ "$(cat "${RAN_MARKER}")" = "ordinary value" ]
+    printf '#!/usr/bin/env bash\nexit 0\n' > "${REAL_DIR}/gh"
+    local given
+    for given in "-b x" "--body x" "--body=x" "-bx" "-f /dev/null"; do
+        run bash -c "printf 'next line\n' | { gh variable set NAME ${given} 2>/dev/null; cat; }"
+        [ "${output}" = "next line" ] || { echo "the input was taken: ${given}: ${output}"; return 1; }
+    done
+}
+
+@test "gh-guard: a variable set typed at a terminal is not made to wait for its input" {
+    run python3 -c '
+import os, pty, subprocess, sys
+leader, follower = pty.openpty()
+sys.exit(subprocess.run(["gh", "variable", "set", "NAME"], stdin=follower, timeout=10).returncode)
+'
+    [ "$status" -eq 0 ] || { echo "${output}"; return 1; }
+    ran
+}

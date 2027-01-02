@@ -5060,6 +5060,8 @@ What the guard is for is in *What it watches*; these lie outside it.
 - A pushed file is compared byte for byte (*A whole file the private side holds*): an image saved
   again, resized or put inside a zip or an Office file is another file. Nor is an image found that
   lies outside any repository or that a repository does not track, and a `gh` upload is not compared.
+- `gh ssh-key add`, `gh gpg-key add` and `gh repo deploy-key add` send a
+  public key: what the key file holds is not scanned.
 - What a send carries in another spelling is not read: base64, a copy joined
   with `-` or another sign, an address taken from the environment.
 - `dig`, `ping`, `telnet` and `open` are not read as sends, nor are
