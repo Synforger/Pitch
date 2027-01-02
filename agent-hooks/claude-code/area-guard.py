@@ -4012,7 +4012,7 @@ def named_with_folders(command: str, cwd: str, depth: int = 0, *, deployed_code:
                        distribution_code: bool = True, fresh_temporary: bool = False, printed_paths: bool = True,
                        outer: tuple[str, ...] = (), operands: bool = True, put: bool = False,
                        certain: bool = False, led_by: tuple[tuple[str, str], ...] = (), of_file: bool = False,
-                       inherited: Input = ((), ()), narrow_own: bool = False, again: bool = False,
+                       inherited: Input = ((), ()), after_look: bool = False, again: bool = False,
                        ) -> tuple[tuple[Path, ...], tuple[Path, ...], tuple[FolderOrder, ...]]:
     """(paths a Bash command names as a place it writes, paths it names as removed, the orders that
     replace, empty or fill a folder: see FolderOrder).
@@ -4065,14 +4065,15 @@ def named_with_folders(command: str, cwd: str, depth: int = 0, *, deployed_code:
     A line whose loops or functions can leave something behind for a later round is read once more as it runs
     (opened_loops.gone_round), and what that reading names is given too; with `again`, the reading is that one.
 
-    With `narrow_own`, for the look after the call, a module of the guard's own that the call imports (guard_source)
+    With `after_look`, the reading is the one for the look after the call: Python code gives no pattern it only matches
+    with (code_writes.python.without_matched_globs), and a module of the guard's own that it imports (guard_source)
     gives only what can reach a call that writes (code_writes.python.module_code).
 
     A call of the hook reads each command line from each folder once, and names each path once."""
     return _names_read(command, cwd, depth, deployed_code=deployed_code, distribution_code=distribution_code,
                        fresh_temporary=fresh_temporary, printed_paths=printed_paths, reached=None, outer=outer,
                        operands=operands, put=put, certain=certain, led_by=led_by, of_file=of_file, inherited=inherited,
-                       narrow_own=narrow_own, again=again)
+                       after_look=after_look, again=again)
 
 
 @functools.lru_cache(maxsize=None)
@@ -4243,7 +4244,7 @@ def _names_read(command: str, cwd: str, depth: int, *, deployed_code: bool, dist
                 fresh_temporary: bool, printed_paths: bool, reached: Reached | None,
                 outer: tuple[str, ...] = (), operands: bool = True, put: bool = False,
                 certain: bool = False, led_by: tuple[tuple[str, str], ...] = (), of_file: bool = False,
-                inherited: Input = ((), ()), narrow_own: bool = False, again: bool = False,
+                inherited: Input = ((), ()), after_look: bool = False, again: bool = False,
                 ) -> tuple[tuple[Path, ...], tuple[Path, ...], tuple[FolderOrder, ...]]:
     """What named_with_folders gives, and with `reached` also what the command reaches that those paths do not say,
     put into it (named_with_links). Not cached: the two callers are."""
@@ -4352,11 +4353,11 @@ def _names_read(command: str, cwd: str, depth: int, *, deployed_code: bool, dist
                                       distribution_code=distribution_code, fresh_temporary=fresh_temporary,
                                       printed_paths=printed_paths, outer=(*outer, command), operands=operands,
                                       put=put, certain=certain, led_by=links.made(), of_file=in_file,
-                                      inherited=given_input, narrow_own=narrow_own, again=again)
+                                      inherited=given_input, after_look=after_look, again=again)
         return _names_read(code, base, depth + 1, deployed_code=deployed_code, distribution_code=distribution_code,
                            fresh_temporary=fresh_temporary, printed_paths=printed_paths, reached=reached,
                            outer=(*outer, command), operands=operands, put=put, certain=certain, led_by=links.made(),
-                           of_file=in_file, inherited=given_input, narrow_own=narrow_own, again=again)
+                           of_file=in_file, inherited=given_input, after_look=after_look, again=again)
 
     def run(tool: str, code: str, base: str, *, from_file: bool = False, look_in: str | None = None,
             file: str | None = None, on_disk: bool = False, own_read: frozenset[str] | None = None) -> None:
@@ -4386,10 +4387,11 @@ def _names_read(command: str, cwd: str, depth: int, *, deployed_code: bool, dist
                 lines_run(tool, code, base, file)
                 return
             without = {} if operands else {"operands": False}
-            parts = code_writes.python.written_code(code, **without) if is_python else code
-            if own_read is not None and (narrow := code_writes.python.module_code(code, own_read)) is not None:
+            read = code_writes.python.without_matched_globs(code) if after_look and is_python else code
+            parts = code_writes.python.written_code(read, **without) if is_python else code
+            if own_read is not None and (narrow := code_writes.python.module_code(read, own_read)) is not None:
                 parts = narrow
-            known = code_writes.python.written_code(code, known_writes_only=True, **without) \
+            known = code_writes.python.written_code(read, known_writes_only=True, **without) \
                 if from_file and is_python else ""
             # What code written into the command composes is judged as a path it spells; what a script on the disk
             # composes is looked at after the call (written_places).
@@ -4688,7 +4690,7 @@ def _names_read(command: str, cwd: str, depth: int, *, deployed_code: bool, dist
                             look_in = "" if source in reading.imported \
                                 else str(source.file.parent) if source.file else None
                             own_read = None
-                            if narrow_own and source in reading.imported and source.file and guard_source(source.file):
+                            if after_look and source in reading.imported and source.file and guard_source(source.file):
                                 own_read = frozenset(name for each in reading.imported if each.file
                                                      for name in (each.file.stem, each.file.parent.name))
                             for text in in_environment(source.program, source.text, ahead):
@@ -4807,7 +4809,7 @@ def _names_read(command: str, cwd: str, depth: int, *, deployed_code: bool, dist
     more = _names_read(command, cwd, depth, deployed_code=deployed_code, distribution_code=distribution_code,
                        fresh_temporary=fresh_temporary, printed_paths=printed_paths, reached=reached, outer=outer,
                        operands=operands, put=put, certain=certain, led_by=led_by, of_file=of_file,
-                       inherited=inherited, narrow_own=narrow_own, again=True)
+                       inherited=inherited, after_look=after_look, again=True)
     return tuple(distinct([*first, *second]) for first, second in zip(names, more))
 
 
@@ -12662,9 +12664,9 @@ def written_places(tool: str, args: dict, cwd: str, argument_writes: list[Path])
     if tool in WRITES:
         return [(real(args.get("file_path") or args.get("notebook_path") or "", cwd), False)]
     command = args.get("command", "")
-    written = named(command, cwd)[0]
-    if any(guard_source(path) for found in python_imports_of(command, cwd) for path, _ in found.files):
-        written = named_with_folders(command, cwd, narrow_own=True)[0]
+    # Asked of every command, not only of one whose imports are told ahead: a script may name its Python file under a
+    # folder it works out as it runs, which only this reading follows.
+    written = named_with_folders(command, cwd, after_look=True)[0]
     targets = distinct([*written, *argument_writes])
     said = [target for target in targets if not UNKNOWN.search(str(target))]
     places: list[tuple[Path | None, bool]] = [
