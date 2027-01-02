@@ -852,6 +852,31 @@ $1"
     done
 }
 
+@test "python reader: an attribute in a sum with a written number hands nothing on, one it may only be repeated by is followed" {
+    local body
+    for body in 'print(found.bits & 0x800)' \
+                'print(found.size / 1024, 100 - found.share, found.size // 2 + 1)' \
+                'kept = found.bits & 0x800' \
+                'run(found.size - 1)' \
+                'print(found.size * 8)' \
+                'kept = found.size * 8 + 1' \
+                $'for row in found.rows:\n    if row & 1:\n        print("a")'; do
+        asked_of "${body}"
+        passed || { echo "refused: ${body}"; echo "${output}"; return 1; }
+    done
+    for body in 'kept = found.ops * 2' \
+                $'for step in 2 * found.ops:\n    step()' \
+                'run(found.ops * 1)' \
+                'kept = found.ops + found.more' \
+                'kept = found.ops + [1]' \
+                'kept = found.ops | {"a": 1}' \
+                'kept = found.ops & True' \
+                'print(found.write_text & 1)'; do
+        asked_of "${body}"
+        denied "${TRANSCRIPT_REASON}" || { echo "not refused: ${body}"; return 1; }
+    done
+}
+
 @test "python reader: what is taken out of an attribute by a subscript or a loop is still handed on where it goes further" {
     local body
     for body in 'sorted([1], key=found.ops[0])' \
