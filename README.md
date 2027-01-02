@@ -1719,7 +1719,9 @@ step earlier, before each tool call, from the same `areas.txt`:
 - On every machine, areas or not, a `Bash` command that runs the client's `tabs` under another value of
   `PWA_SID`, `PWA_PARENT_SID` or `AGENT_CHILD` than the session has, or with one taken away, is refused: by these
   `tabs` knows which tab calls, so the call would act as another tab. Reading them, giving them the values the session
-  has, and changing them for a command that runs no `tabs` (a test run) pass.
+  has, and changing them for a command that runs no `tabs` (a test run) pass. `tabs` is known by its name, by a link
+  to it and as the `tabs.py` a Python, `uv run` or a shell is handed; a copy under another name, a link made on the same
+  line, and a name or a value the line builds out of what only the run tells are not known.
 - On every machine, areas or not, a `Bash` command that switches the guards off
   or around is refused: `--no-verify`, `git commit -n`, the skip variables (set by a command, in front of a program,
   in `env` or `export`, in the code of a shell, or made without writing its value: `printf -v`, `read`, `mapfile`, `for`,

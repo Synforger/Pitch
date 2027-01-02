@@ -11591,15 +11591,21 @@ def started_by(command: str, cwd: str, starts: Callable[[list[str]], str | None]
 def tab_refusal(command: str, cwd: str) -> str | None:
     """Why a Bash command runs the client's `tabs` under a changed variable of the tab (tab_variables), or None. Every
     command the line runs is read (started_by): a shell's `-c`, a script, the command lines code runs."""
-    # a script the line runs may run another that moves one, so only a line with neither is left unread
-    if not tab_variables.MENTIONED.search(command) and not ran_scripts(command, cwd):
+    # Looked for with the quotes taken out, as the shell takes them (`export PWA_"SID"=x`). A script the line runs may
+    # run another that moves one, so only a line with neither is left unread.
+    plain = re.sub(r"[\\'\"]", "", command)
+    if not tab_variables.MENTIONED.search(plain) and not ran_scripts(command, cwd):
         return None
 
+    from code_writes import python_puts   # loaded here: only a line that may move a variable reads code for it
+
     def fill(word: str) -> str:
-        return destination_words.with_line_values(word, command)
+        return tab_variables.with_names(destination_words.with_line_values(word, command), plain)
 
     def is_tabs(words: list[str]) -> str | None:
-        return "tabs" if words and os.path.basename(fill(words[0])) == "tabs" else None
+        found = tab_variables.runs_tabs([fill(word) for word in words], calls.language_of,
+                                        lambda path: str(real(os.path.expanduser(path), cwd)))
+        return "tabs" if found else None
 
     runs: list[str] = []
     lasting: list[str] = []         # moved for the commands after
@@ -11616,9 +11622,11 @@ def tab_refusal(command: str, cwd: str) -> str | None:
 
     started_by(command, cwd, lambda words: None, skip=note)
     for program, code, _ in handed_code(command, cwd):
-        if (name := tab_variables.moved_in_code(code)) and any(started_by(line, cwd, is_tabs) for line in [
-                *code_command_lines(program, code),
-                *(code_writes.python.commands_run(code) if calls.language_of(program) == "python" else [])]):
+        python_code = calls.language_of(program) == "python"
+        puts = python_puts.environment_puts(code, tab_variables.NAMES) if python_code else None
+        name = tab_variables.moved_in_code(code) if puts is None else tab_variables.moved_by_puts(puts)
+        if name and any(started_by(line, cwd, is_tabs) for line in [
+                *code_command_lines(program, code), *(code_writes.python.commands_run(code) if python_code else [])]):
             ahead_of_tabs.append(name)
     moved = ahead_of_tabs or (lasting if runs else [])
     return tab_variables.REFUSAL.format(name=moved[0]) if moved else None
