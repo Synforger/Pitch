@@ -8401,13 +8401,12 @@ def _send_places(command: str, cwd: str, depth: int, given: tuple[tuple[str, str
     new = new_repositories.NewRepositories(fresh, real, before)
     fresh_pushes: list[Path] = []
     handed_outputs: list = []      # what the code the line hands on sends to files (brought_steps)
+    places_in_words = tuple((name, value) for name, _, value in (word.partition("=") for word in words) if name in GIT_PLACES)
     # A shell script read from standard input (`bash < run.sh`): the words below drop redirections.
     for program, code, here in ran_scripts(command, cwd, fed_only=True, every_form=True) if depth < NESTED else []:
         if SHELL_CODE.fullmatch(program):
             sends, unreadable, skips, forces, calls_of_git, reaching = send_places(
-                code, here, depth + 1,
-                tuple((name, value) for name, _, value in (word.partition("=") for word in words)
-                      if name in GIT_PLACES), found_in)
+                code, here, depth + 1, places_in_words, found_in)
             for reason in reaching:
                 new.add_outside(reason)
             found += sends

@@ -11,6 +11,7 @@ read with what the caller reads files by; where the line itself makes that file,
 
 from __future__ import annotations
 
+import functools
 import re
 import shlex
 from collections.abc import Callable, Iterator
@@ -220,10 +221,10 @@ def _put_into(values: list[str], lines: tuple[str, ...]) -> list[str]:
     """The text a machine may be named in where a value is not spelled out: each such value, and the commands of
     `lines` that put something into a variable it uses, or into a proxy variable by another word than
     `NAME=value` (`for`, `read`)."""
-    commands = [command for line in lines for command in COMMAND_ENDS.split(line)]
-    texts = [*values, *(command for command in commands if SETS_BY_WORD.match(command)
-                        and BARE_PROXY_NAME.search(command))]
+    read = [_commands_of(line) for line in lines]
+    texts = [*values, *(command for _, by_word in read for command in by_word)]
     waiting = [name for text in texts for name in USED.findall(text)]
+    commands = [command for every, _ in read for command in every] if waiting else []
     asked: set[str] = set()
     while waiting:
         if (name := waiting.pop()) in asked:
@@ -235,6 +236,15 @@ def _put_into(values: list[str], lines: tuple[str, ...]) -> list[str]:
                 texts.append(command)
                 waiting += USED.findall(command)
     return texts
+
+
+@functools.lru_cache(maxsize=64)
+def _commands_of(line: str) -> tuple[tuple[str, ...], tuple[str, ...]]:
+    """(the commands of `line`, those of them that put a value into a proxy variable by a word). Kept: each call that
+    sends asks it of every line it stands in."""
+    commands = tuple(COMMAND_ENDS.split(line))
+    return commands, tuple(command for command in commands
+                           if SETS_BY_WORD.match(command) and BARE_PROXY_NAME.search(command))
 
 
 def _options(words: list[str]) -> Iterator[tuple[str, str]]:
