@@ -28,6 +28,7 @@
 tests/_internal/helpers.bash                | tests/_internal/helpers.bats                                | A run with a failed test ends as soon as its tests have, not at the time limit of a test.
 
 # --- shared readers ---
+_common/glob_qualifiers.py                  | tests/agent-hooks/claude-code/zsh-glob-code.bats            | The code zsh runs out of a glob's qualifiers is read as a command line of the call, and a list that runs nothing passes.
 _common/on_path.py                          | tests/_common/on-path.bats                                  | A program's name runs the file shutil.which gives, for an empty entry of PATH, a file that may not be run, a folder or a relative entry too.
 _common/path_forms.py                       | tests/_common/kept-readings.bats                            | What one judgement of a call keeps of its readings answers for no other line or folder, and for no file system changed since.
 _common/guard_places.py                     | tests/_common/places.bats                                   | The guard finds its settings, marks and caches in the platform's folders, or in the standard places when there is no platform.

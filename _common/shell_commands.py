@@ -39,6 +39,7 @@ from typing import NamedTuple
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "agent-hooks" / "claude-code"))
 from programs import registry  # noqa: E402
+import glob_qualifiers  # noqa: E402
 from command_inputs import (A_PIPE, GROUPS, HEADS, LEADS, NUMBERED, PIPES, UNFILLED, Input, descriptors_of, fed_groups,
                             held_by, innermost, joined, piped_from, program_at, read_input)
 
@@ -212,7 +213,7 @@ SPECIAL_PARAMETER = frozenset("@*#?$!-0123456789")
 PLAIN_IN_WORD = re.compile(r"""[^ \t\n;&|()<>\['"\\$`]+""")
 PLAIN_IN_DOUBLE = re.compile(r"""[^"\\$`]+""")
 # What opens a command line inside a word.
-INNER_OPENS = re.compile(r"\$\(|`|[<>]\(")
+INNER_OPENS = re.compile(r"\$\(|`|[<>]\(|[^ \t\r\n;&|(<>$=]\(|-\d*>\(")
 # How deep a command line inside a command line is followed.
 NESTED = 4
 # What makes a word known only as the command runs, for a word whose quoting is not known, and a
@@ -608,6 +609,13 @@ def _split(line: str) -> tuple[tuple[tuple, ...], tuple[tuple[int, str], ...], t
         if opened is not None:
             held.extend((opened, code) for code in codes)
 
+    # where the simple command starts, for what the qualifiers of its globs run: their parentheses end no command
+    whole: int | None = None
+    parens: list[bool] = []       # for each `(` open, whether it is glued to a pattern, as a glob's is
+
+    def hold_qualified(paren: int) -> None:
+        held.extend((whole if whole is not None else paren, code) for code in _qualifier_codes(line, paren))
+
     # a line start where a stretch may begin: (the place, how many tokens, held and places stand there, the `{` open)
     begins = (0, 0, 0, 0, 0)
     _looked_behind[0] = False
@@ -627,18 +635,20 @@ def _split(line: str) -> tuple[tuple[tuple, ...], tuple[tuple[int, str], ...], t
             continue
         if opened is None and char not in "\n#":
             opened = at
+        if whole is None and char not in "\n#;&|()":
+            whole = at
         begun = at
         if char == "\n":
             at = _bodies(line, at + 1, pending, inner) if pending else at + 1
             # a body's substitutions run before the command that opened it, whatever follows on that line
             opened = opened if fed is None else fed
             hold(inner)
-            opened = fed = None
+            opened = fed = whole = None
             pending = []
             tokens += [*(("inner", code) for code in inner), ("break",)]   # the bodies' command is still open
             inner.clear()
             head, target = True, False
-        elif char == "#" and at >= reckoned:
+        elif char == "#" and at >= reckoned and not glob_qualifiers.opens_flags(line, at):
             end = line.find("\n", at)
             at = size if end < 0 else end
         elif at < reckoned and line.startswith("<<", at):
@@ -646,6 +656,7 @@ def _split(line: str) -> tuple[tuple[tuple, ...], tuple[tuple[int, str], ...], t
             at += 2
         elif char in "<>" and line[at + 1:at + 2] == "(":
             end = _closing(line, at + 2)
+            hold_qualified(at + 1)      # `f<1-9>(e:cmd:)`: the `>` of the range stands ahead of the `(`
             tokens += [("word", Word(line[at:end + 1], expands=True)), ("inner", line[at + 2:end])]
             hold([line[at + 2:end]])
             at = end + 1
@@ -672,6 +683,15 @@ def _split(line: str) -> tuple[tuple[tuple, ...], tuple[tuple[int, str], ...], t
         elif char in ";&|()" and (op := next((c for c in CONTROLS if line.startswith(c, at)), None)):
             if op == "(" and at >= reckoned:
                 reckoned = arithmetic_end(line, at) or reckoned
+                if reckoned <= at:
+                    hold_qualified(at)
+            if op == "(":
+                parens.append(glob_qualifiers.may_open(line, at))
+                in_word = parens[-1]
+            else:
+                in_word = op == ")" and bool(parens) and parens.pop()
+            if not in_word:
+                whole = None
             tokens.append(("control", op))
             at += len(op)
             opened = None
@@ -723,6 +743,34 @@ def _split(line: str) -> tuple[tuple[tuple, ...], tuple[tuple[int, str], ...], t
                 at, braces = at + len(stretch.text), stretch.braces
             begins = (at, len(tokens), len(held), len(places), braces)
     return tuple(tokens), tuple(sorted(held, key=lambda each: each[0])), tuple(places)
+
+
+def _unquoted(text: str) -> str:
+    """`text` as the shell leaves it once it takes the quotes out, blanks and operators kept."""
+    out: list[str] = []
+    at = 0
+    while at < len(text):
+        word, end = _word(text, at, [])
+        out.append(str(word))
+        if end == at:       # a blank or an operator, where no word goes on
+            out.append(text[at])
+            end += 1
+        at = end
+    return "".join(out)
+
+
+def _qualifier_codes(line: str, at: int) -> list[str]:
+    """The command lines zsh runs where the `(` at `at` opens the qualifiers of a glob (glob_qualifiers)."""
+    if not glob_qualifiers.may_open(line, at):
+        return []
+    try:
+        end = _closing(line, at + 1, code=False)
+        codes = glob_qualifiers.codes(_unquoted(line[at + 1:end]))
+    except ValueError:
+        _looked[0] = max(_looked[0], len(line) + 1)     # `line` may be a part of the text being split
+        return []
+    _looked[0] = max(_looked[0], end + 1)
+    return codes
 
 
 def _braced(word: Word, head: bool, opened: int) -> tuple[list[tuple[Word, bool]], int]:
@@ -984,7 +1032,7 @@ def begins_word(line: str, at: int) -> bool:
             return True         # a backslash at the end of a comment is a letter of it
     if at == 0:
         return True
-    if line[at - 1] not in BEFORE_WORD or _escaped(line, at - 1):
+    if line[at - 1] not in BEFORE_WORD or _escaped(line, at - 1) or glob_qualifiers.opens_flags(line, at):
         return False
     if line[at - 1] != ")":
         return True
