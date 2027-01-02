@@ -186,7 +186,7 @@ import rewritten_remotes  # noqa: E402
 import settings_then_send  # noqa: E402
 import path_checks  # noqa: E402
 from calls import Call, shell_assignments  # noqa: E402
-from calls.function_calls import defined_names, script_variants, with_calls_filled  # noqa: E402
+from calls.function_calls import defined_names, script_variants, with_calls_filled, with_unhanded_defaults  # noqa: E402
 from calls import program_runs  # noqa: E402
 from calls.shell_assignments import ARRAY_LITERAL, HELD_USE, HeldValues, printed_lines  # noqa: E402
 from calls.substituted_scripts import with_scripts_piped  # noqa: E402
@@ -4264,7 +4264,7 @@ def _names_read(command: str, cwd: str, depth: int, *, deployed_code: bool, dist
     values_differ = not certain and (spelled != command or shell_assignments.gives_words(command))
     written_line = spell_home(in_run_order(spelled if again else command))
     if not depth and not of_file:       # the shell a line is typed in holds no positional parameter
-        written_line = calls.arguments.with_unhanded_defaults(written_line, ())
+        written_line = with_unhanded_defaults(written_line, ())
     fresh_temporary = fresh_temporary and not re.search(r"\bTMPDIR\b", command)
     follow = reached is not None and reached.unread is not None
     if fresh_temporary:
@@ -4705,7 +4705,7 @@ def _names_read(command: str, cwd: str, depth: int, *, deployed_code: bool, dist
                             if narrow_own and source in reading.imported and source.file and guard_source(source.file):
                                 own_read = frozenset(name for each in reading.imported if each.file
                                                      for name in (each.file.stem, each.file.parent.name))
-                            ran = calls.arguments.with_unhanded_defaults(source.text, source.arguments) \
+                            ran = with_unhanded_defaults(source.text, source.arguments) \
                                 if SHELL_CODE.fullmatch(source.program) else source.text
                             for text in in_environment(source.program, ran, ahead):
                                 handed_code(source.program, text, here, from_file=True, look_in=look_in,

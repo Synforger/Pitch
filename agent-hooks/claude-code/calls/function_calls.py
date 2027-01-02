@@ -24,6 +24,7 @@ import itertools
 import os
 import re
 import shlex
+from collections.abc import Sequence
 from typing import NamedTuple
 
 from calls.arguments import ANYWHERE, COMMENT_LINE, POSITIONAL, SET_ANOTHER_WAY, shell_variants
@@ -77,6 +78,12 @@ DECLARES = frozenset({"declare", "export", "local", "readonly", "typeset"})
 LOOPS_OVER_WORDS = re.compile(r"\bfor\s+\w+\s*(?:;|\n)\s*do\b")
 #: A function a command line defines, `name()` or `function name`, wherever in it (a `-c` string, a heredoc).
 DEFINED = re.compile(r"(?<![^\s;&|(){}'\"`])([^=\s$`'\"(){};&|<>]+)[ \t]*\([ \t]*\)|\bfunction[ \t]+([^\s(){};&|<>]+)")
+#: What moves a script's own words, or gives it others: past it a `$1` may be any of them.
+MOVES_OWN = re.compile(r"\bset\s+(?:--|[^-+\s;|&])|\bshift\b")
+#: The pieces of a word as the shell quotes them, read from its start: only `single` keeps a `$1` from being read.
+QUOTED = re.compile(r'''\\.|"(?:\\.|[^"\\])*"|(?P<single>'[^']*')''')
+#: All the words of a script handed on, each as one word.
+EACH_WORD = frozenset({'"$@"', '"${@}"', "$@"})
 #: A body that may leave the caller in another folder.
 MOVES_FOLDER = re.compile(r"(?<![\w$.-])(?:cd|pushd|popd)(?![\w.-])")
 #: What closes each way a function's body opens.
@@ -434,11 +441,75 @@ def moves_past_definitions(code: str) -> bool:
     return first is not None and MOVES_FOLDER.search(code, first.start()) is not None
 
 
-def with_script_calls(code: str) -> str:
+def _others_words(code: str, tokens: list[_Token]) -> list[tuple[int, int]]:
+    """Where the script `code` holds text whose `$1` is not one of its own words: the body of a function it defines,
+    a string between single quotes, and a heredoc that defines a function."""
+    spans: list[tuple[int, int]] = []
+    for at, token in enumerate(tokens):
+        if defined := _definition(tokens, at):
+            spans.append((tokens[defined[1]].end, tokens[defined[2]].start))
+        if token.kind == "word":
+            spans += [(token.start + piece.start(), token.start + piece.end())
+                      for piece in QUOTED.finditer(code[token.start:token.end]) if piece["single"]]
+        elif token.kind == "break" and DEFINES.search(code, token.start, token.end):
+            spans.append((token.start, token.end))
+    return spans
+
+
+def _moves_own_words(code: str, others: list[tuple[int, int]]) -> bool:
+    """Whether the script moves its words on, or takes others, outside what `others` holds."""
+    return any(not any(start <= found.start() < stop for start, stop in others) for found in MOVES_OWN.finditer(code))
+
+
+def _with_words_handed_on(code: str, words: Sequence[str]) -> str:
+    """The script `code` with the `"$@"` that a call outside its functions hands one of them written out as the words
+    the script is run with, none for none, so that the body behind the call is filled with them. As it is where the
+    shell fills one of those words in, or the script moves them."""
+    tokens = _read(code)
+    others = _others_words(code, tokens)
+    if any("$" in word or "`" in word for word in words) or _moves_own_words(code, others):
+        return code
+    functions = _defined(code)
+    handed = " ".join(map(shlex.quote, words))
+    for command in reversed(_commands(tokens)):
+        called = _command_words(command)
+        if not called or str(called[0].value) not in functions \
+                or any(start <= called[0].start < stop for start, stop in others):
+            continue
+        for token in reversed(called[1:]):
+            if code[token.start:token.end] in EACH_WORD:
+                code = code[:token.start] + handed + code[token.end:]
+    return code
+
+
+def with_unhanded_defaults(text: str, words: Sequence[str]) -> str:
+    """Shell code with the default of each positional parameter it may hold no word for written in its place
+    (`${1:-x}` as `x`). It holds one for sure where the word and each before it are handed as written: one the shell
+    fills in may be empty, or no word at all. A `$1` that is not the script's own (_others_words) stays, and so does
+    every one of a script that moves its words."""
+    tokens = _read(text)
+    others = _others_words(text, tokens)
+    if not tokens and DEFINES.search(text) or _moves_own_words(text, others):
+        return text
+
+    def read(found: re.Match[str]) -> str:
+        if found["default"] is None or any(start <= found.start() < stop for start, stop in others):
+            return found[0]
+        before = words[:int(found["braced"])]
+        held = len(before) == int(found["braced"]) and before[-1] and not any("$" in one or "`" in one for one in before)
+        return found[0] if held else found["default"]
+
+    return POSITIONAL.sub(read, text)
+
+
+def with_script_calls(code: str, words: Sequence[str] = ()) -> str:
     """The text of a shell script with the body of each function it defines written behind each call of it. Where
     every use of a function is such a call, its body is moved there rather than written twice: a script is read no
-    longer for having its calls filled."""
-    return _Filling(None, of_file=True).fill(code, {}, 0, _own_bodies(code)) if DEFINES.search(code) else code
+    longer for having its calls filled. `words` are those the script is run with."""
+    if not DEFINES.search(code):
+        return code
+    code = _with_words_handed_on(code, words)
+    return _Filling(None, of_file=True).fill(code, {}, 0, _own_bodies(code))
 
 
 def _array_words(tokens: list[_Token]) -> set[int]:

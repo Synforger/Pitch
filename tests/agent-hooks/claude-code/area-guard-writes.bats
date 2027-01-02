@@ -1887,3 +1887,22 @@ each_in() {
         "bash first.sh \$NOPE" "bash first.sh \"\$(true)\"" "bash first.sh \"\$(cat ${work}/none)\"" \
         "bash second.sh \$NOPE ${work}/o" "for x in '' a; do bash first.sh \"\$x\"; done" "echo | xargs bash first.sh"
 }
+
+@test "area-guard: a default is read beside a function, getopts or an inner -c, and through the words a script hands on" {
+    local work="${H}/work" gone
+    mkdir -p "${work}"
+    gone="rm -f \"\${1:-${PERSONAL}}/f.txt\""
+    printf 'main() { %s; }\nmain "$@"\n' "${gone}" > "${work}/main.sh"
+    printf 'main() { %s; }\nrun() { main "$@"; }\nrun "$@"\n' "${gone}" > "${work}/twice.sh"
+    printf 'main() { rm -f "${2:-%s}/f.txt"; }\nmain "$@"\n' "${PERSONAL}" > "${work}/second.sh"
+    printf 'say() { echo "$1"; }\nsay hi\n%s\n' "${gone}" > "${work}/beside.sh"
+    printf 'while getopts a o; do :; done\n%s\n' "${gone}" > "${work}/getopts.sh"
+    printf 'dir="${1:-%s}"\nsay() { echo hi; }\nrm -f "$dir/f.txt"\n' "${PERSONAL}" > "${work}/named.sh"
+    printf 'bash -c "echo hi"\n%s\n' "${gone}" > "${work}/inner.sh"
+    printf 'say() { echo hi; }\nshift\n%s\n' "${gone}" > "${work}/moved.sh"
+    read_case
+    each_in "${work}" denied "bash main.sh" "bash twice.sh" "bash beside.sh" "bash getopts.sh" "bash named.sh" \
+        "bash inner.sh" "bash second.sh a"
+    each_in "${work}" passed "bash main.sh ${work}/o" "bash twice.sh ${work}/o" "bash second.sh a ${work}/o" \
+        "bash beside.sh ${work}/o" "bash moved.sh a ${work}/o"
+}
