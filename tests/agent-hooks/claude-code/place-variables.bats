@@ -168,3 +168,19 @@ judged() {
         'n=FOO; export $n=/tmp/x; git commit -q -m a' \
         'n=AGENT_PLATFORM_ROOT; echo "$n"; git commit -q -m a'
 }
+
+@test "place variables: a switch of the guards, and a variable that swaps what a send runs, named through another is set all the same" {
+    judged denied \
+        'n=GUARD_X; export $n=1; git commit -q -m a' \
+        'n=HUSKY; export $n=0; git commit -q -m a' \
+        'n=HUSKY; env $n=0 git commit -q -m a' \
+        'n=GUARD_X; printf -v $n 1; export $n; git commit -q -m a' \
+        'n=GIT_CONFIG_GLOBAL; export $n=/tmp/g; git push origin main' \
+        'n=PATH; export $n=/tmp/bin:$PATH; git push origin main' \
+        'n=GIT_SSH_COMMAND; export $n=/tmp/ssh; git push origin main' \
+        'n=https_proxy; export $n=http://x:1; git push origin main'
+    judged passed \
+        'n=FOO; export $n=1; git commit -q -m a' \
+        'n=GUARD_X; echo $n; git commit -q -m a' \
+        'n=PATH; echo "$n"; git push origin main'
+}

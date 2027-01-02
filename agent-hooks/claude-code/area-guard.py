@@ -10849,18 +10849,18 @@ def skip_texts(command: str) -> list[str]:
 HIDDEN_SEND = "a send that a text the line hands on makes"
 
 
-#: A variable of the line given the name of a moved place (`n=AGENT_PLATFORM_ROOT; export $n=…`).
-PLACE_HELD = tab_variables.held_as(skip_variables.PLACES)
+#: A variable of a line given the name of a variable the guards hold (`n=HUSKY; export $n=0`): one that switches them
+#: off or moves their settings (skip_variables.NAMES), or swaps what a send runs (send_program_variables).
+GUARD_HELD = tab_variables.held_as("|".join((
+    skip_variables.NAMES, *sorted(send_program_variables.NAMES),
+    *(rf"\w*{end}" for end in send_program_variables.PROXY_ENDS))))
 
 
 def variables_set(command: str) -> list[str]:
     """The names of the guards' variables the words of a command set (skip_texts, skip_variables.set_in), in the
     order they stand: what a sentence only spells sets nothing."""
-    line = re.sub(r"[\\'\"]", "", command)       # as the shell takes the quotes out
-    named = functools.partial(tab_variables.with_names, line=line, held=PLACE_HELD)
-    if not (skip_variables.spells_one(command) or PLACE_HELD.search(line) and skip_variables.spells_one(named(line))):
-        return []
-    return [name for text in skip_texts(command) for name in skip_variables.set_in(named(text))]
+    return [name for text in skip_texts(command) for name in skip_variables.set_in(text)] \
+        if skip_variables.spells_one(command) else []
 
 
 #: What a refusal adds when the variables it is about stand only in the text of a file the line writes.
@@ -11307,6 +11307,8 @@ def bypass(command: str, cwd: str, areas, depth: int = 0,
     '...git push...'` runs `GUARD_X=1 git push`), and code of another language that spells a send is held to them
     as a text, as skip_variables.hides_a_send holds it. `swapped` is the same for the variables that swap what a send
     runs or connects with (send_program_variables): the code a line runs is read as a send with them set."""
+    # A builtin may take the name from a variable: the name is written where the variable stands (GUARD_HELD).
+    command = tab_variables.with_names(command, re.sub(r"[\\'\"]", "", command), GUARD_HELD)
     # A flag or a setting a loop hands its body (`for f in --no-verify; do git commit $f`) is judged in its round.
     if LOOPS_OVER_OPTIONS.search(command):
         import written_loops
