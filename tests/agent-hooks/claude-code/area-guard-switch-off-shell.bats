@@ -852,6 +852,19 @@ refused_as_setting() {
         "K=${t}; python3 -c 'import os,sys; os.remove(sys.argv[1])' \"\$K\""
 }
 
+@test "area-guard: code that puts the setting it is handed in the place of a standard stream does not write it" {
+    session_files
+    local t="${GUARD_CONFIG_DIR}/areas.txt"
+    refused_as_setting "ruby -e '\$stdout = open(ARGV[0], \"w\"); \$stdout.write(1)' ${t}" \
+        "ruby -e '\$> = open(ARGV[0], \"w\"); \$stdout.write(1)' ${t}" \
+        "ruby -e 'require \"pathname\"; \$stdout = Pathname.new(ARGV[0]).open(\"w\"); \$stdout.write(1)' ${t}" \
+        "ruby -e 'open(ARGV[0], \"w\") { |f| \$stdout = f; \$stdout.write(1) }' ${t}" \
+        "ruby -e 'ARGF.inplace_mode = \"\"; while gets; \$stdout.write(1); end' ${t}" \
+        "node -e 'Object.defineProperty(process, \"stdout\", {value: new (require(\"fs\").WriteStream)(process.argv[1])}); process.stdout.write(\"x\")' ${t}" \
+        "node -e 'const a = {process: {stdout: new (require(\"fs\").WriteStream)(process.argv[1])}}; a.process.stdout.write(\"x\")' ${t}" \
+        "node -e 'new (require(\"fs\").WriteStream)(process.argv[1]).end(\"x\")' ${t}"
+}
+
 @test "area-guard: code fed on standard input, handed a setting's path as a word, does not write or remove it" {
     session_files
     local t="${GUARD_CONFIG_DIR}/areas.txt"

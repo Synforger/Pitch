@@ -9,7 +9,7 @@ shell_calls = "child_process|\\bDeno\\.(?:Command|run)\\b|\\b(?:exec|execSync|sp
 
 [[code]]
 uses_arguments = "process\\.argv|Deno\\.args|Bun\\.argv"
-writes_calls = "\\b(?:writeFile|appendFile|createWriteStream|rm|rmdir|unlink|rename|copyFile|cp|truncate|mkdir|symlink|link|chmod|open|exec|execFile|spawn|fork|(?<!process\\.stdout\\.)(?<!process\\.stderr\\.)write)(?:Sync)?\\b|child_process"
+writes_calls = "\\b(?:writeFile|appendFile|createWriteStream|WriteStream|defineProperty|rm|rmdir|unlink|rename|copyFile|cp|truncate|mkdir|symlink|link|chmod|open|exec|execFile|spawn|fork|(?<!process\\.stdout\\.)(?<!process\\.stderr\\.)write)(?:Sync)?\\b|child_process"
 
 [[code]]
 sends_in_code = true
