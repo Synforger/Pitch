@@ -10389,8 +10389,8 @@ def owner_folders() -> set[Path]:
 
 def guard_tier() -> str:
     """The guard's tier as Deck takes an assignee (`<agent>:tiers/...`), of the first folder of `guard-owners.txt`
-    that is a tier of an agent; a placeholder where none is."""
-    for folder in sorted(owner_folders()):
+    that is a tier of an agent, one that is there ahead of one a rename will make; a placeholder where none is."""
+    for folder in sorted(owner_folders(), key=lambda folder: (not folder.is_dir(), folder)):
         if tier_files.tier_of(folder / tier_files.NAME) is not None:
             agent, *tier = folder.relative_to(resolved(guard_places.agents_folder())).parts
             return shlex.quote(f"{agent}:{'/'.join(tier)}")
