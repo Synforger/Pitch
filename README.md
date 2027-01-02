@@ -1778,8 +1778,8 @@ step earlier, before each tool call, from the same `areas.txt`:
   folders of `mktemp -d` (a test with a platform of its own) but for what leaves nothing in history and sends nothing
   (a git that only reads, `add`, `worktree`, `stash`; a commit also stays where it runs in a folder of `mktemp -d`
   whose repository the line is not seen to make, as one a loop runs `git init` in, unless the line makes a link with
-  `ln`, copies or moves a folder in from outside them (`cp -r`, `mv`, `rsync`, `ditto`) or adds a work tree of a
-  repository that was there),
+  `ln`, writes a `gitdir:`, copies or moves a folder in from outside them (`cp -r`, `mv`, `rsync`, `ditto`) or adds
+  a work tree of a repository that was there),
   `git -c core.hooksPath=…`, a variable that swaps the git or the program it connects with
   (`PATH`, `GIT_SSH_COMMAND`, `GIT_SSH`, `GIT_SSH_VARIANT`, `GIT_EXEC_PATH`, `GIT_PROXY_COMMAND`, `GIT_SSL_NO_VERIFY`,
   `GIT_SSL_CAINFO`, `GIT_SSL_CAPATH`, and every `*_PROXY` and `*_proxy`) given to a `git push`, `fetch`, `pull`, `ls-remote`,

@@ -67,6 +67,8 @@ NOTHING_LASTS = frozenset({
 #: Subcommands that make a commit or send, `commit` and `push` aside (send_places counts those as sends).
 MAKES_COMMITS = frozenset({"am", "cherry-pick", "commit-tree", "filter-branch", "merge", "notes", "pull", "rebase",
                            "revert", "send-pack", "subtree"})
+#: The words that give up a `merge`, a `rebase` and the like, and make no commit.
+GIVES_UP = (["--abort"], ["--quit"])
 #: Subcommands that put what they make into the repository of the folder they run in, and send nothing.
 KEPT_IN_FOLDER = (LOCAL - {"worktree"}) | {"am", "cherry-pick", "config", "rebase", "revert"}
 #: The options of `git config` that write a file other than the repository's own.
@@ -120,7 +122,7 @@ class CommitReach(_Reach):
 def with_kind(reason: str, sub: str, words: Sequence[str]) -> str:
     """`reason`, marked with what the git call `sub words` leaves behind it."""
     # `init` makes a repository and no commit; with a git dir of its own it may point a folder at one that was there
-    if sub in NOTHING_LASTS or _only_reads(sub, words) \
+    if sub in NOTHING_LASTS or _only_reads(sub, words) or sub in MAKES_COMMITS and list(words) in GIVES_UP \
             or sub == "init" and not any(word.startswith("--separate") for word in words):
         return PlacePasses(reason)
     return CommitReach(reason) if sub in MAKES_COMMITS else reason
@@ -180,6 +182,7 @@ class NewRepositories:
         self._commands: list[tuple[str, tuple[str, ...], str]] = []     # (program, its words, its folder)
         self._pushes = False
         self._links = False         # a link, or a work tree of a repository that was there, may lie in a new folder
+        self._stayed = False        # a call passed for standing in a new folder alone (_stays_in_new_folders)
 
     @property
     def has_own_config(self) -> bool:
@@ -273,6 +276,7 @@ class NewRepositories:
                     self.add_outside(LinksOut(reason))
                 else:
                     stays = self._stays_in_new_folders(places, sub, words)
+                    self._stayed = self._stayed or stays
                     self._outside.append(PlacePasses(reason) if stays else reason)
                 return
         if sub in LOCAL:
@@ -328,6 +332,9 @@ class NewRepositories:
         for target in self._referred:
             if target in self._named | PLACE_VARIABLES or UNKNOWN_NAME.search(target):
                 self._outside.append(f"{target} is reached by a reference (`declare -n`), which sets it by another name")
+        if self._stayed and "gitdir:" in code:
+            self._outside.append("the command writes `gitdir:`, which may lead a new folder to a repository "
+                                 "that was there")
         if found := REWRITES.search(code):
             self._outside.append(f"the command writes `{found.group(0)}`, which may move where git sends")
 

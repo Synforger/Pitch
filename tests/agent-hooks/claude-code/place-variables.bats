@@ -111,6 +111,7 @@ judged() {
         "${world}; git -C \"\$(git rev-parse --show-toplevel)\" ls-files; ${commit}" \
         "bash reads.sh" \
         "AGENT_PLATFORM_ROOT=/tmp/x git merge-base HEAD main" \
+        "AGENT_PLATFORM_ROOT=/tmp/x git rebase --abort" \
         'W=$(mktemp -d); export AGENT_PLATFORM_ROOT=$W/p GIT_CONFIG_GLOBAL=$W/c; git init -q --bare $W/o.git; git init -q $W/r; git -C $W/r commit -q --allow-empty -m x; git -C $W/r push -q $W/o.git HEAD' \
         'W=$(mktemp -d); export AGENT_PLATFORM_ROOT=$W/p; git init -q $W/r; git -C $W/r merge -q other'
 }
@@ -151,6 +152,7 @@ judged() {
         "${world}; bash -c \"git -C ${REPO} worktree add -q \$W/r\"; ${commit}" \
         "${world}; cp -a ${REPO} \$W/r; ${commit}" \
         "${world}; mv ${REPO} \$W/r; ${commit}" \
+        "${world}; mkdir \$W/r; echo 'gitdir: ${REPO}/.git' > \$W/r/.git; ${commit}" \
         "${world}; git init -q --separate-git-dir=${REPO}/.git \$W/r; ${commit}" \
         "${world}; git clone -q ${REPO} \$W/r; ${commit}; git -C \$W/r push origin HEAD" \
         "${world}; unset W; git -C \"\$W\" commit -q --allow-empty -m x"
