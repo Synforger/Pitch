@@ -215,6 +215,16 @@ def _strings(tree: ast.AST) -> list[str]:
     return [each.value for each in ast.walk(tree) if isinstance(each, ast.Constant) and isinstance(each.value, str)]
 
 
+def runs_module(words: Sequence[str], path: Path) -> bool:
+    """Whether `path` is the module `python -m` of `words` names: code the call runs, though it is found as its
+    imports are."""
+    called = invocation(tuple(words))
+    if called is None or called.module is None:
+        return False
+    name = called.module.rpartition(".")[2]
+    return path.stem == name or path.name == "__main__.py" and path.parent.name == name
+
+
 def candidates_of(name: str, folder: Path) -> Iterator[Path]:
     """The files importing `name` from `folder` may run: each package on the way, then the module."""
     parts = [part for part in name.split(".") if part.isidentifier()]
