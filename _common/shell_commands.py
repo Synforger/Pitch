@@ -32,6 +32,7 @@ import os
 import re
 import shlex
 import sys
+from collections.abc import Sequence
 from pathlib import Path
 from typing import NamedTuple
 
@@ -252,6 +253,20 @@ class Word(str):
         word.found = found
         word.bare = bare
         return word
+
+
+def whole_words(words: Sequence[str]) -> tuple | None:
+    """All a reader can tell of `words`, as a key to keep an answer by, a Word being more than its letters; None where
+    one is of another kind of string, which may hold more."""
+    told: list[object] = []
+    for word in words:
+        if type(word) is str:
+            told.append(word)
+        elif type(word) is Word:
+            told.append((str(word), word.expands, word.globs, word.found, word.bare))
+        else:
+            return None
+    return tuple(told)
 
 
 class _CommandFields(NamedTuple):
