@@ -332,3 +332,16 @@ answer() { bash_call "$1"; if [[ "${output}" == *'"deny"'* ]]; then echo deny; e
     refused_all "bash moved1.sh" "bash chain1.sh" "bash two1.sh"
     passed_all "bash moved2.sh" "bash chain2.sh" "bash two2.sh"
 }
+
+@test "script places: the bare name of an empty array still reads as nothing" {
+    script ahead.sh 'p=()' "cp x.txt \"\${p}${KEPT}\""
+    script bare.sh 'p=()' "cp x.txt \"\$p${KEPT}\""
+    refused_all "bash ahead.sh" "bash bare.sh"
+}
+
+@test "script functions: a writing call many times in a row leaves the bodies for the calls behind it" {
+    local number calls=()
+    for ((number = 0; number < 210; number++)); do calls+=('put note.md'); done
+    script many.sh "${PUT}" "${calls[@]}" "put ${KEPT}"
+    refused_all "bash many.sh"
+}
