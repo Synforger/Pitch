@@ -1315,7 +1315,13 @@ step earlier, before each tool call, from the same `areas.txt`:
   place back (`cd /b && grep -r x .` walks `/b`). A `for` over words written out (16 at most) is walked once a
   word, so `cd $S/$d` in its body goes where each word says, unless the body names the variable in any way but
   `$d` / `${d}` (`read d`, `((d++))`), runs code the words do not show (`eval`, a function the line defines) or
-  leaves a round early (`opened_loops.py`). What a command names to read, and what
+  leaves a round early (`opened_loops.py`). What a command writes and removes is read a second time as it runs,
+  beside the reading of the line as it stands: a `for`, `while` or `until` body that both writes and changes where
+  the shell stands or what a name holds goes round again, and a call of a function the line defines runs its body
+  there (`for i in 1 2; do cp x areas.txt; cd <folder>; done`, `f() { …; }; f; f`). A round is read twice and no
+  more, so what only a third round reaches is not seen (`cd $d; d=<folder>`, a value handed on through two names),
+  and neither is a value the reading does not hold at all (`set -- <folder>` then `$1`, `read d < file`). Where a
+  command sends and what it reads are judged on the line as it stands. What a command names to read, and what
   it walks, is judged with the values the line holds written out too (`d=a; cat "$d/../x"`, the name `read` takes
   from an `echo`, an element of an array, what `xargs` takes from an `echo`). Code handed to a shell or an
   interpreter (`bash -c`, `eval`, a heredoc) is read with those values written out too, and Python that composes a

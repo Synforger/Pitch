@@ -4003,7 +4003,7 @@ def named_with_folders(command: str, cwd: str, depth: int = 0, *, deployed_code:
                        distribution_code: bool = True, fresh_temporary: bool = False, printed_paths: bool = True,
                        outer: tuple[str, ...] = (), operands: bool = True, put: bool = False,
                        certain: bool = False, led_by: tuple[tuple[str, str], ...] = (), of_file: bool = False,
-                       inherited: Input = ((), ()), narrow_own: bool = False,
+                       inherited: Input = ((), ()), narrow_own: bool = False, again: bool = False,
                        ) -> tuple[tuple[Path, ...], tuple[Path, ...], tuple[FolderOrder, ...]]:
     """(paths a Bash command names as a place it writes, paths it names as removed, the orders that
     replace, empty or fill a folder: see FolderOrder).
@@ -4053,6 +4053,9 @@ def named_with_folders(command: str, cwd: str, depth: int = 0, *, deployed_code:
     `inherited` is what the shell running this line has on its standard input (Input): a command of the line that
     takes its code from there and is given no input of its own reads it (`bash -c 'python3 -' <<E`).
 
+    A line whose loops or functions can leave something behind for a later round is read once more as it runs
+    (opened_loops.gone_round), and what that reading names is given too; with `again`, the reading is that one.
+
     With `narrow_own`, for the look after the call, a module of the guard's own that the call imports (guard_source)
     gives only what can reach a call that writes (code_writes.python.module_code).
 
@@ -4060,7 +4063,7 @@ def named_with_folders(command: str, cwd: str, depth: int = 0, *, deployed_code:
     return _names_read(command, cwd, depth, deployed_code=deployed_code, distribution_code=distribution_code,
                        fresh_temporary=fresh_temporary, printed_paths=printed_paths, reached=None, outer=outer,
                        operands=operands, put=put, certain=certain, led_by=led_by, of_file=of_file, inherited=inherited,
-                       narrow_own=narrow_own)
+                       narrow_own=narrow_own, again=again)
 
 
 @functools.lru_cache(maxsize=None)
@@ -4225,7 +4228,7 @@ def _names_read(command: str, cwd: str, depth: int, *, deployed_code: bool, dist
                 fresh_temporary: bool, printed_paths: bool, reached: Reached | None,
                 outer: tuple[str, ...] = (), operands: bool = True, put: bool = False,
                 certain: bool = False, led_by: tuple[tuple[str, str], ...] = (), of_file: bool = False,
-                inherited: Input = ((), ()), narrow_own: bool = False,
+                inherited: Input = ((), ()), narrow_own: bool = False, again: bool = False,
                 ) -> tuple[tuple[Path, ...], tuple[Path, ...], tuple[FolderOrder, ...]]:
     """What named_with_folders gives, and with `reached` also what the command reaches that those paths do not say,
     put into it (named_with_links). Not cached: the two callers are."""
@@ -4237,6 +4240,9 @@ def _names_read(command: str, cwd: str, depth: int, *, deployed_code: bool, dist
         written_line = UNQUOTED_MKTEMP.sub(r'\1"\2"', written_line)
     line, fed = split_heredocs(written_line)
     commands = read_steps(line, written=written_line)
+    run_on = None if certain else opened_loops.gone_round(commands, fed)
+    if again and run_on:
+        commands, fed = run_on
     # The words of the line with a `$` their own shell takes as a letter, by how they read once split.
     marked = letters_marked(written_line)
     with_letters = {} if marked == written_line else {
@@ -4326,11 +4332,11 @@ def _names_read(command: str, cwd: str, depth: int, *, deployed_code: bool, dist
                                       distribution_code=distribution_code, fresh_temporary=fresh_temporary,
                                       printed_paths=printed_paths, outer=(*outer, command), operands=operands,
                                       put=put, certain=certain, led_by=links.made(), of_file=in_file,
-                                      inherited=given_input, narrow_own=narrow_own)
+                                      inherited=given_input, narrow_own=narrow_own, again=again)
         return _names_read(code, base, depth + 1, deployed_code=deployed_code, distribution_code=distribution_code,
                            fresh_temporary=fresh_temporary, printed_paths=printed_paths, reached=reached,
                            outer=(*outer, command), operands=operands, put=put, certain=certain, led_by=links.made(),
-                           of_file=in_file, inherited=given_input, narrow_own=narrow_own)
+                           of_file=in_file, inherited=given_input, narrow_own=narrow_own, again=again)
 
     def run(tool: str, code: str, base: str, *, from_file: bool = False, look_in: str | None = None,
             file: str | None = None, on_disk: bool = False, own_read: frozenset[str] | None = None) -> None:
@@ -4774,7 +4780,15 @@ def _names_read(command: str, cwd: str, depth: int, *, deployed_code: bool, dist
                 reached.unread.append((left, False))
             elif lost and not os.path.isabs(left) and name not in ("-", "/dev/null"):
                 reached.unread.append((os.path.join(lost[0], left), True))
-    return distinct(spelled(written) + found[0]), distinct(spelled(removed) + found[1]), distinct(ordered + found[2])
+    names = distinct(spelled(written) + found[0]), distinct(spelled(removed) + found[1]), distinct(ordered + found[2])
+    if again or not run_on:
+        return names
+    # the second reading only adds: what the line as it stands names is named whatever this one makes of it
+    more = _names_read(command, cwd, depth, deployed_code=deployed_code, distribution_code=distribution_code,
+                       fresh_temporary=fresh_temporary, printed_paths=printed_paths, reached=reached, outer=outer,
+                       operands=operands, put=put, certain=certain, led_by=led_by, of_file=of_file,
+                       inherited=inherited, narrow_own=narrow_own, again=True)
+    return tuple(distinct([*first, *second]) for first, second in zip(names, more))
 
 
 def code_command_lines(program: str, code: str) -> list[str]:
