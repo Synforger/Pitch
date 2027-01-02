@@ -12,12 +12,16 @@ relative form, the notes of an area hold the copies of a text that named it. Suc
 absolute, from `~`, or from the root of the folder it lies in. A path naming any other place, or one
 that does not exist, stays in the line and is compared as any other text. What follows a `#` or a `?`
 behind a path names no place, so it stays and is compared too.
+
+A line of a text that is written into a file is held tighter: the place must be the destination's
+own by the area it lies in most closely (`owns`).
 """
 
 from __future__ import annotations
 
 import os
 import re
+from collections.abc import Callable
 from pathlib import Path
 from urllib.parse import unquote
 
@@ -29,16 +33,22 @@ LINK_TAIL = re.compile(r"[#?].*$")
 
 
 def without_own_paths(line: str, base: Path, roots: list[Path],
-                      shared: list[Path] = (), apart: list[Path] = ()) -> str:
+                      shared: list[Path] = (), apart: list[Path] = (),
+                      owns: Callable[[Path], bool] | None = None) -> str:
     """The line with every path that names an existing place inside one of `roots`, or inside one
     of `shared` and inside none of `apart`, replaced by a space, its fragment or query left. A relative path is read from
     `base` (the folder of the file the line is in) and from each folder above it (a tier's records
     name its pages from the tier's folder or the agent's, `pages/<tab>/index.html`), from HOME
     (how paths are written in notes) and from each root of `shared` (a clone's file is named from
-    the clone's root); a link's percent-escapes are decoded."""
+    the clone's root); a link's percent-escapes are decoded.
+
+    `owns`, given for a line written into a file, says of a resolved place whether it is the
+    destination's own: one it refuses stays."""
     if not (roots or shared) or "/" not in line:
         return line
-    places = _Places([r.resolve() for r in roots], [r.resolve() for r in shared], [r.resolve() for r in apart])
+    places = _Places([r.resolve() for r in roots], [r.resolve() for r in shared], [r.resolve() for r in apart],
+                     owns)
+
     def taken(word: str) -> str:
         if not _names_own_place(word, base, places):
             return word
@@ -52,10 +62,13 @@ class _Places:
     """Where a path may lie to be taken out: inside `roots`, or inside `shared` and not inside `apart`
     (the areas that lie in a shared folder keep their places)."""
 
-    def __init__(self, roots: list[Path], shared: list[Path], apart: list[Path]) -> None:
-        self.roots, self.shared, self.apart = roots, shared, apart
+    def __init__(self, roots: list[Path], shared: list[Path], apart: list[Path],
+                 owns: Callable[[Path], bool] | None) -> None:
+        self.roots, self.shared, self.apart, self.owns = roots, shared, apart, owns
 
     def hold(self, place: Path) -> bool:
+        if self.owns and not self.owns(place):
+            return False
         if any(place.is_relative_to(root) for root in self.roots):
             return True
         return (any(place.is_relative_to(root) for root in self.shared)
@@ -68,12 +81,24 @@ def _names_own_place(word: str, base: Path, places: _Places) -> bool:
         if not spelling.strip("/."):
             continue
         expanded = Path(os.path.expandvars(os.path.expanduser(spelling)))
-        candidates = [expanded] if expanded.is_absolute() \
-            else [folder / expanded for folder in (base, *base.parents, Path.home(), *places.shared)]
-        for place in candidates:
+        folders = [None] if expanded.is_absolute() else [base, *base.parents, Path.home(), *places.shared]
+        for folder in folders:
             try:
+                place = expanded if folder is None else _read_from(folder, expanded)
                 if place.exists() and places.hold(place.resolve()):
                     return True
             except (OSError, ValueError):
                 continue
     return False
+
+
+def _read_from(folder: Path, relative: Path) -> Path:
+    """`relative` read from `folder`. The file system climbs out of no folder that is not made yet (that of a
+    file about to be written), so the `..` it starts with are taken off the folder's name. A `..` further on
+    is left to the file system: folding it would drop the word before it, whatever that says."""
+    climbed = 0
+    while climbed < len(relative.parts) and relative.parts[climbed] == "..":
+        climbed += 1
+    if not climbed or climbed > len(folder.parents) or folder.is_dir():
+        return folder / relative
+    return folder.parents[climbed - 1].joinpath(*relative.parts[climbed:])

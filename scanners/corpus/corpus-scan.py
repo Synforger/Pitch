@@ -3684,6 +3684,8 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--text", type=Path)
     parser.add_argument("--diff", type=Path, help="a file holding `git diff --cached --no-prefix`: "
                         "the lines a commit adds, each read from the folder of its file")
+    parser.add_argument("--into", type=Path, help="with --text, the folders its lines are written into, as "
+                        "[first line, last line, folder] (send-scan.py): a relative path is read from there")
     parser.add_argument("--settings", action="store_true",
                         help="name every line of the areas' own settings (areas/<area>/) that is not read, and why")
     parser.add_argument("--repo", type=Path, help="where the sending repository lives (default: here)")
@@ -3921,16 +3923,27 @@ def main(argv: list[str] | None = None) -> int:
     # The words the sessions of the areas this goes to relayed are those areas' own, wherever a receiver copied them.
     relayed = relayed_text.load(n for n in own if n not in UNSCANNED)
     folder_of = functools.cache(lambda group: written_from(group, sender))     # a file's lines share one folder
-    shaped = [own_conversations.without_own_conversation_ids(without_own_paths(line, folder_of(group), own_roots), own_ids)
-              for group, _, line in lines]
+    folders = [folder_of(group) for group, _, _ in lines]
+    # A text written into a file reads its paths from there, and a place of it is the destination's own only by
+    # the area it lies in most closely: the area around, whose text is taken too, holds the others' folders.
+    written_at: set[int] = set()
+    for first, last, folder in json.loads(args.into.read_text(encoding="utf-8")) if args.into else []:
+        for at in range(first - 1, min(last, len(lines))):
+            folders[at] = Path(folder)
+            written_at.add(at)
+    owns = functools.cache(lambda place: innermost(place, areas) - set(UNSCANNED) <= own)
+    held_to = [owns if at in written_at else None for at in range(len(lines))]
+    shaped = [own_conversations.without_own_conversation_ids(
+                  without_own_paths(line, folder, own_roots, owns=mine), own_ids)
+              for (_, _, line), folder, mine in zip(lines, folders, held_to)]
     # A place of an `_exempt` folder or of a public clone that no area holds is nobody's text, whoever the
     # line goes to: its path is no copy of an area's documents. An identifier shape in it is still an
     # area's identifier.
     left_out = areas.get(EXEMPT, []) + public_roots(guard_places.setting("background.txt"))
     area_roots = [root for n, rs in areas.items() if n not in UNSCANNED for root in rs]
     compared = [own_conversations.without_own_conversation_ids(
-                    without_own_paths(line, folder_of(group), own_roots, left_out, area_roots), own_ids)
-                for group, _, line in lines]
+                    without_own_paths(line, folder, own_roots, left_out, area_roots, mine), own_ids)
+                for (_, _, line), folder, mine in zip(lines, folders, held_to)]
     judged = []
     held_tables = {name: [t for t in prints.get(name, []) if len(t)] for name in checked}
     fines = {name: allowed + [normalize(p) for p in kept_allowed(name, areas)] for name in checked}
