@@ -231,9 +231,24 @@ def documents_unchanged(scan) -> None:
             raise RuntimeError("a document changed")
 
 
+def object_folders(store: Path) -> list[Path]:
+    """The folders a repository's objects lie in: `store` is its git folder. Those it borrows from count too
+    (`objects/info/alternates`), since git answers from them as from its own."""
+    found = [store / "objects"]
+    for folder in found:    # one that is borrowed from may borrow in turn
+        try:
+            lines = (folder / "info/alternates").read_text(errors="surrogateescape").splitlines()
+        except FileNotFoundError:
+            continue
+        found += [lent for line in lines if line and not line.startswith("#")
+                  and (lent := Path(os.path.normpath(folder / line.strip('"')))) not in found]
+    return found
+
+
 def store_changed_since(store: Path, since: int) -> bool:
-    """Whether an object store took an object at or after `since`: its folders of objects and its packs say so."""
-    for folder in (store, store / "pack"):
+    """Whether a repository took an object at or after `since`: an object is written into one of the 256 folders
+    under `objects`, whose own stamp then says so, or comes in a pack. The git folder is looked at beside them."""
+    for folder in (store, *(place for objects in object_folders(store) for place in (objects, objects / "pack"))):
         try:
             with os.scandir(folder) as entries:
                 stamps = [folder.stat(), *(entry.stat() for entry in entries)]

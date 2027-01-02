@@ -431,6 +431,24 @@ area_with_repository() {
     looks_again
 }
 
+# A repository of some hundred commits has every folder an object can go to: no folder is made for a new one.
+@test "push memory: an object put in a folder that was there, or in a repository borrowed from, sends the push to the checks" {
+    area_with_repository
+    git init -q "${BATS_TEST_TMPDIR}/lender"
+    mkdir -p "${AREA}/repo/.git/objects/"{0,1,2,3,4,5,6,7,8,9,a,b,c,d,e,f}{0,1,2,3,4,5,6,7,8,9,a,b,c,d,e,f} \
+        "${BATS_TEST_TMPDIR}/lender/.git/objects/"{0,1,2,3,4,5,6,7,8,9,a,b,c,d,e,f}{0,1,2,3,4,5,6,7,8,9,a,b,c,d,e,f}
+    printf '%s\n' "${BATS_TEST_TMPDIR}/lender/.git/objects" > "${AREA}/repo/.git/objects/info/alternates"
+    remembered
+    sleep 1
+    echo "anything" | git -C "${AREA}/repo" hash-object -w --stdin >/dev/null
+    looks_again
+    push
+    answered
+    sleep 1
+    echo "anything else" | git -C "${BATS_TEST_TMPDIR}/lender" hash-object -w --stdin >/dev/null
+    looks_again
+}
+
 @test "push memory: nothing is answered where a private repository took an object while the checks ran" {
     area_with_repository
     while_the_checks_run "sleep 1; printf 'made meanwhile %s' \"\${RANDOM}\" | git -C '${AREA}/repo' hash-object -w --stdin >/dev/null"
