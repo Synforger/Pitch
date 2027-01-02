@@ -340,6 +340,35 @@ called_in() { printf '07:44:15 INFO hooks: event=Stop cwd=%s%s\n' "$1" "$2"; }
     for n in 1 2 3 4 5 6 7; do [[ "${output}" == *"${n}.log:1:"* ]] || { echo "not told: ${n}"; return 1; }; done
 }
 
+# listed <field> <value> — an entry of a list of plugins, with the word near that the rule for these tokens looks for.
+listed() { printf '{"name":"source%s","source":{"url":"https://x.example/a","%s":"%s"}}\n' graph "$1" "$2"; }
+
+@test "secret-scan: a commit's number in a JSON field named for a commit is no key" {
+    mk_hex 40
+    listed reviewed_commit "${HEX}" > 1.json
+    listed gitCommitSha "${HEX}" > 2.json
+    listed commit "${HEX}" > 3.json
+    listed "commit-id" "${HEX}" > 4.json
+    { listed reviewed_commit "${HEX}"; listed reviewed_commit "${HEX}"; } | tr -d '\n' > 5.json
+    run python3 "${SCAN}" 1.json 2.json 3.json 4.json 5.json
+    [ "$status" -eq 0 ] || { echo "told: ${output}"; return 1; }
+    [ -z "${output}" ]
+}
+
+@test "secret-scan: a key under another name, beside or in the place of a commit's number is told" {
+    local n
+    mk_hex 40
+    listed value "${HEX}" > 1.json
+    listed commit_token "${HEX}" > 2.json
+    listed access_key_commit "${HEX}" > 3.json
+    printf '{"name":"source%s","commit":"%s","value":"%s"}\n' graph "${HEX}" "${HEX}" > 4.json
+    listed commit "${FAKE_KEY}" > 5.json
+    printf 'source%s commit: %s\n' graph "${HEX}" > 6.json
+    run python3 "${SCAN}" 1.json 2.json 3.json 4.json 5.json 6.json
+    [ "$status" -eq 1 ]
+    for n in 1 2 3 4 5 6; do [[ "${output}" == *"${n}.json:1:"* ]] || { echo "not told: ${n}: ${output}"; return 1; }; done
+}
+
 # stored <field> <value> — one field of a JSON object. The hash is put in as the test runs: written out, these lines are
 # what gitleaks takes for keys.
 stored() { printf '{"%s": "%s", "met": true}\n' "$1" "$2"; }
