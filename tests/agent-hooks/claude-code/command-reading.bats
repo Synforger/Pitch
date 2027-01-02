@@ -350,6 +350,20 @@ print(guard.code_walks.running_code(code) == guard.code_walks.running_code(code)
     [ "${output}" = "True 1" ]
 }
 
+@test "command reading: what code runs of the words it is handed is read once for the same words, and anew for others" {
+    folders_read 'import code_writes.python as python
+read, tree = [], python.own_tree
+python.own_tree = lambda code: read.append(code) or tree(code)
+code = "import runpy, sys\nrunpy.run_path(sys.argv[1])\n"
+first = python.handed_runs(code, ["a.py", "x"])
+kept, once = list(first), len(read)
+first.append("added by who asked")
+print("python3 a.py x" in kept and python.handed_runs(code, ["a.py", "x"]) == kept, len(read) == once > 0)
+print(python.handed_runs(code, ["b.py"]) == ["python3 b.py"], len(read) > once)'
+    [ "${output}" = "True True
+True True" ]
+}
+
 @test "command reading: a piece of code is cut into its stretches once" {
     folders_read 'read, joins = [], guard._joins
 guard._joins = lambda code, **options: read.append(code) or joins(code, **options)
