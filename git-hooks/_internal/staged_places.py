@@ -13,6 +13,9 @@ say which tab staged a change, so a path is judged by the innermost work folder 
   a folder, `-A` or `-a` swept in, stops the commit;
 - any other work folder (a tier beside it): another tab's, named or not.
 
+The commit that closes a merge git stopped at a conflict takes a path of another tab's folder where it holds
+just what the merge gives it (merge_paths.py): nobody staged that, and such a commit can name no path.
+
 Paths outside every work folder (the files every tab shares) are not judged. A commit made in
 another worktree of the repository (a child's, beside the checkout or inside a tier's folder of it)
 judges its paths where they stand in the checkout the session's folder is named in
@@ -138,6 +141,12 @@ def main(argv: list[str]) -> int:
         return named_paths(running_commit(), top, checkout)
 
     found = foreign(staged, home, patterns, named)
+    if found:
+        # loaded here, where a commit is about to stop: it asks git, which most commits would wait for
+        from merge_paths import put_by_merge
+
+        merged = {composed(checkout / name) for name in put_by_merge(top)}
+        found = [each for each in found if each[0] not in merged]
     for path, folder, related in found:
         name = path.relative_to(checkout)
         if related:
