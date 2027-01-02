@@ -60,6 +60,14 @@ goes() {
         "bash -c 'set -- ${C}; cp /tmp/x \$1/areas.txt'"
 }
 
+@test "spelled values: a positional parameter is read behind an option, a suffix, a default and a start" {
+    refused "set -e -- ${C}; cp /tmp/x \$1/areas.txt" \
+        "set -- ${C}/; cp /tmp/x \${1%/}/areas.txt" \
+        "set -- ${C}; d=\${1:-.}; cp /tmp/x \$d/areas.txt" \
+        "set -- . ${C}; cp /tmp/x \${@:2}/areas.txt"
+    goes "set -e -- a b; cp \$1 \$2" "set -- a/; cp x \${1%/}/y" "set -- a b; cp \${@:2} out/"
+}
+
 @test "spelled values: a name holds what a substitution prints of words written out" {
     refused "d=\$(echo ${C}); cp /tmp/x \$d/areas.txt" \
         "d=\"\$(echo ${C})\"; cp /tmp/x \"\$d/areas.txt\"" \

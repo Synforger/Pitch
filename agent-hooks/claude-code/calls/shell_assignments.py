@@ -429,12 +429,14 @@ ASSIGNED_FOLDER = re.compile(_ASSIGNED + r"(\$\(\s*(?:dirname|cd)\s[^()`]*\))")
 PLAIN_VALUE = re.compile(r"[\w@%+=:,./~-]+")
 #: What a reading that follows positional parameters and array slices has something to follow in: a `set` that gives
 #: words, where a command stands, beside a use of them, or an array made from another.
-SET_WORDS = re.compile(r"""(?:^|[;&|\n({'"]|\b(?:do|then|else))[ \t]*set[ \t]+(?:--(?=\s)|[^-+\s;&|<>])""")
+SET_WORDS = re.compile(r"""(?:^|[;&|\n({'"]|\b(?:do|then|else))[ \t]*set[ \t]+"""
+                       r"""(?:(?:[^;&|<>\n]*[ \t])?--(?=\s)|[^-+\s;&|<>])""")
 COPIED = re.compile(r"""=\([^()]*\$\{[A-Za-z_]\w*\[[@*]\]""")
 USES_WORDS = re.compile(r"""\$\{?[1-9@*]|\bfor[ \t]+\w+[ \t]*(?:;|\n)""")
 SLICED = re.compile(r"\$\{([A-Za-z_]\w*)\[[@*]\](?::(\d+))?\}")
-#: A positional parameter: `$1` `${1}` `$@` `${@}` `$*`.
-POSITION = re.compile(r"\$(?:([1-9])|\{([1-9])\}|([@*])|\{([@*])\})")
+#: A positional parameter: `$1` `${1}` `${1%/}` `${1:-x}` `$@` `${@}` `$*` `${@:2}`.
+POSITION = re.compile(r"\$(?:(?P<digit>[1-9])|\{(?P<braced>[1-9])(?:(?P<slash>%/)|:?-[^}$`]*)?\}"
+                      r"|[@*]|\{[@*](?::(?P<first>[1-9]\d*))?\})")
 #: A `%` conversion of a printf format, and what ends a line of what echo and printf write.
 CONVERSION = re.compile(r"%[-+ #0-9.*]*[bdiqsu]")
 WRITTEN_BREAK = re.compile(r"\\n|\n")
@@ -1142,9 +1144,12 @@ class HeldValues:
             return word
 
         def position(found: re.Match) -> str:
-            if number := found[1] or found[2]:
-                return self.positional[int(number) - 1] if int(number) <= len(self.positional) else found[0]
-            return " ".join(self.positional)
+            if not (number := found["digit"] or found["braced"]):
+                return " ".join(self.positional[int(found["first"] or 1) - 1:])
+            if int(number) > len(self.positional):
+                return found[0]
+            value = self.positional[int(number) - 1]
+            return value.removesuffix("/") if found["slash"] else value
         return POSITION.sub(position, word)
 
     def listed(self, at: int) -> None:

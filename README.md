@@ -1324,8 +1324,11 @@ step earlier, before each tool call, from the same `areas.txt`:
   `$@` and a `for` over them, after each `shift`; a slice of an array (`"${a[@]:1}"`); and what `$(echo …)`,
   `$(printf …)`, `$(dirname …)`, `$(cd <folder> && pwd)` or `$(realpath …)` prints of words written out. A value
   it does not hold is still not seen: what a file or another program gives (`read d < file`, `d=$(cat file)`,
-  `$(find …)`, `$(python3 …)`), and a substitution that holds a variable. Where a command sends and what it reads
-  are judged on the line as it stands. What a command names to read, and what
+  `$(find …)`, `$(python3 …)`) and a substitution that holds a variable (`$(echo $e)`). Nor are a substitution
+  anywhere but in the value of an assignment (`for d in $(echo <folder>)`, `set -- $(echo <folder>)`), one that runs
+  what prints through another program (`$(command echo …)`), and a word of `set` that code takes as an argument of
+  its own (`python3 -c … "$1"`, read there as `sys.argv`). Where a command sends and what it reads are judged on the
+  line as it stands. What a command names to read, and what
   it walks, is judged with the values the line holds written out too (`d=a; cat "$d/../x"`, the name `read` takes
   from an `echo`, an element of an array, what `xargs` takes from an `echo`). Code handed to a shell or an
   interpreter (`bash -c`, `eval`, a heredoc) is read with those values written out too, and Python that composes a
