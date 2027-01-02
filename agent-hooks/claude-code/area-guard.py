@@ -186,7 +186,7 @@ import rewritten_remotes  # noqa: E402
 import settings_then_send  # noqa: E402
 import path_checks  # noqa: E402
 from calls import Call, shell_assignments  # noqa: E402
-from calls.function_calls import defined_names, script_variants, with_calls_filled  # noqa: E402
+from calls.function_calls import defined_names, script_variants, with_calls_filled, with_unhanded_defaults  # noqa: E402
 from calls import program_runs  # noqa: E402
 from calls.shell_assignments import ARRAY_LITERAL, HELD_USE, HeldValues, printed_lines  # noqa: E402
 from calls.substituted_scripts import with_scripts_piped  # noqa: E402
@@ -614,8 +614,10 @@ def _heredocs_of(command: str) -> Iterator[Heredoc]:
         line += command[pos:found.opening_start], f" {heredoc_runs.MARK.format(number)} ", \
             command[found.opening_end:found.line_end + 1]
         pos = after
-    ran = heredoc_runs.how_run("".join(line) + command[pos:], stdin_runner)
+    marked = "".join(line) + command[pos:]
+    ran, takers = heredoc_runs.how_run(marked, stdin_runner), heredoc_runs.code_takers(marked)
     for number, (found, _) in enumerate(opened):
+        found = found._replace(program=takers.get(number, found.program))
         program = os.path.basename(found.program)
         if (how := ran.get(number)) and not SHELL_CODE.fullmatch(program) and calls.language_of(program) is None \
                 and not heredoc_runs.runs_other_language(command[found.line_end + 1:found.body_end]):
@@ -2498,6 +2500,9 @@ def said(command: str, cwd: str, depth: int = 0) -> Iterator[Said]:
         yield from (Said(each, standing.here, WORD) for word in re.split(r"""[\s'"`]+""", line)
                     for each in with_braces(word))
         commands = []
+    # what an `echo` or a `printf` pipes into an interpreter that has no code of its own is its here-string
+    commands = [(words, redirects, piped[2], ended_by)
+                for (words, redirects, _, ended_by), piped in zip(commands, piped_code(list(commands)))]
     waiting = list(fed)         # a heredoc's body is read where the command it feeds stands
     held = HeldValues(commands, command, fed)
     for index, ((words, redirects, here_string, ended_by), labels) in enumerate(zip(commands, labels_from(commands))):
@@ -2556,6 +2561,7 @@ def said(command: str, cwd: str, depth: int = 0) -> Iterator[Said]:
         if rest:
             standing.move(tool, rest[1:])
         held.read(index)
+        unspell_sourced(held, rest, standing.here)
         if rest:
             held.called(index, rest[0])
         held.end(index)
@@ -4203,15 +4209,20 @@ def text_of(name: str, folder: str) -> str | None:
         return None
 
 
-def unspell_sourced(held: HeldValues, words: Sequence[str], folder: str) -> None:
+def unspell_sourced(held: HeldValues, words: Sequence[str], folder: str, depth: int = 0) -> None:
     """After a `.` or `source` of `words`: a name the file sets may hold what the line does not spell, so it holds
-    its own spelling beside the value held before, and a reader sees both. A file that cannot be read may set any."""
+    its own spelling beside the value held before, and a reader sees both. A file that cannot be read may set any.
+    What the file spells a name to be, as it stands or as the line writes it, is held as well."""
     if len(words) < 2 or base_name(words[0]) not in (".", "source"):
         return
     text = text_of(words[1], folder)
     names = None if text is None else names_set(text)
     for name in held.values if names is None else names & held.values.keys():
         held.also[name] = tuple(dict.fromkeys((*held.also.get(name, ()), f"${name}")))
+    if (read := calls.texts.text(words[1], folder, calls.line.current(), True)) is not None:
+        held.sourced(spell_home(read))
+        for name in SOURCED_FILE.findall(read) if depth < NESTED else []:      # a file it reads in itself, in turn
+            unspell_sourced(held, [".", name], folder, depth + 1)
 
 
 def set_from(name: str, texts: Sequence[str], seen: set[str]) -> list[str]:
@@ -4310,6 +4321,10 @@ def _names_read(command: str, cwd: str, depth: int, *, deployed_code: bool, dist
     spelled = command if certain else shell_assignments.spelled_out(command)
     values_differ = not certain and (spelled != command or shell_assignments.gives_words(command))
     written_line = spell_home(in_run_order(spelled if again else command))
+    # the shell a line is typed in holds no positional parameter. The second judgement reads the line with its
+    # backslashes out, where a `\\$1` kept for another shell looks like the line's own: the first has read those
+    if not depth and not of_file and not os.environ.get(escaped_dollars.AGAIN):
+        written_line = with_unhanded_defaults(written_line, ())
     if "mktemp" in command:
         asks_flag("fresh_temporary")
     fresh_temporary = fresh_temporary and not re.search(r"\bTMPDIR\b", command)
@@ -4370,6 +4385,7 @@ def _names_read(command: str, cwd: str, depth: int, *, deployed_code: bool, dist
         """The word with the variables this command line set to a literal written out, and TMPDIR, where the
         command only reads it (only_reads_tmpdir), as the environment holds it (as fresh_folder reads it)."""
         word = held.with_elements(word)
+        word = held_environment.settled(word, values, held.also.keys() | held.unsure)
         word = VARIABLE.sub(lambda m: values.get(m.group(1) or m.group(2), m.group(0)), word)
         if follow:      # a default of a name the line holds is that value
             word = held_environment.READ.sub(lambda m: values.get(m.group(1), m.group(0)) if m.group(1) else m.group(0), word)
@@ -4762,7 +4778,9 @@ def _names_read(command: str, cwd: str, depth: int, *, deployed_code: bool, dist
                             if after_look and source in reading.imported and source.file and guard_source(source.file):
                                 own_read = frozenset(name for each in reading.imported if each.file
                                                      for name in (each.file.stem, each.file.parent.name))
-                            for text in in_environment(source.program, source.text, ahead):
+                            ran = with_unhanded_defaults(source.text, source.arguments) \
+                                if SHELL_CODE.fullmatch(source.program) else source.text
+                            for text in in_environment(source.program, ran, ahead):
                                 handed_code(source.program, text, here, from_file=True, look_in=look_in,
                                             file=str(source.file) if source.file else None,
                                             on_disk=not source.written_by_command, own_read=own_read)
@@ -4837,6 +4855,9 @@ def _names_read(command: str, cwd: str, depth: int, *, deployed_code: bool, dist
         for names in (written, removed):
             names += [(path, stood) for name, stood in names
                       if (path := held_environment.written_out(name, (command, *outer))) != name]
+    # A default spelled for a name the line leaves in doubt is where the command may write: read beside the word.
+    for names in (written, removed, link_names):
+        names += [(path, stood) for name, stood in names for path in held_environment.spelled_defaults(name)]
     # What a substitution prints into a name is that name: read beside the word as it stands, never in its place.
     for names in (written, removed, link_names):
         names += [(path, stood) for name, stood in names if (path := as_printed(name)) != name]
@@ -6990,15 +7011,20 @@ def _python_runs_of(command: str, cwd: str, depth: int, source: Source,
             if values else words
 
     line, fed = split_heredocs(written)
-    bodies = iter([body for _, body in fed])
+    bodies = iter(fed)
     steps = read_steps(line, written=written)
     standing = Standing(cwd, line=line)
     for index, (words, redirects, here_string, ended_by) in enumerate(steps):
         # Each `<<` of the line opens the next heredoc's body.
-        given = [next(bodies, "") for operator, _ in redirects if operator == "<<"]
+        opened = [next(bodies, ("", "")) for operator, _ in redirects if operator == "<<"]
+        given = [body for _, body in opened]
         given += [here_string] if here_string is not None else []
         rest, lines, nested = program_words(words)
         places = standing.of_call(words)
+        # a body a `cat` passes on to a Python is that Python's (read_heredocs)
+        if rest and os.path.basename(rest[0]) in ("cat", "tee"):
+            yield from ((body, [], here, source) for program, body in opened for here in places
+                        if calls.language_of(program) == "python")
         for code in [*lines, *map(shlex.join, nested)]:
             for here in places:
                 yield from python_runs(code, here, depth + 1, source, filled)
@@ -8283,6 +8309,7 @@ def sets_unread(name: str, command: str) -> bool:
         and (step.handed or step.removes or step.word.endswith(f"={shell_assignments.UNREAD_VALUE}")) for step in told)
 
 
+@functools.lru_cache(maxsize=None)
 def may_be_set_anew(name: str, command: str) -> bool:
     """Whether the value `command` gives `name` may not be the one it holds later: something behind the first may
     set it anew, or one of them stands in a block."""

@@ -2713,6 +2713,12 @@ def code_sends(command: str, cwd: str | CommandFolder, send_scan: Path, depth: i
     bodies = [m.group(3) for m in HEREDOC.finditer(command)]
     out = []
     for index, ((words, stdin), folder) in enumerate(zip(commands, CommandFolder.along(commands, cwd, command))):
+        # what a `cat` of no file passes on to an interpreter with no code of its own is what that is fed
+        if index and stdin == ("unknown", "a pipe") and fed_code.takes_code_from_input(words, False):
+            before, given = commands[index - 1]
+            if os.path.basename(before[0]) == "cat" and all(word.startswith("-") for word in before[1:]) \
+                    and given is not None and (given[0] == "text" or given[1] == "a heredoc"):
+                stdin = given
         forms: list[tuple[str, str] | None] = [None]
         heard: list[Send] = []
         read_in = folder

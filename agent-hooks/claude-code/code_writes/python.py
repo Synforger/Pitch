@@ -50,6 +50,7 @@ from __future__ import annotations
 
 import ast
 import functools
+import itertools
 import os
 import path_values
 import posixpath
@@ -155,6 +156,33 @@ def _reader(code: str) -> _Reader:
     return _Reader(code, parsed(code))
 
 
+def _splits_written_out(code: str) -> str:
+    """`code` with each split of a string it holds written as the list it makes (`"rm x".split()` as `["rm", "x"]`),
+    so that what is done with the words is read as for a list written so. Each list is written over the text where its
+    call stands, its lines kept: a long expression is read as before, as no tree is walked down or written out."""
+    if "split" not in code:
+        return code
+    reader = _reader(code)
+    found = [(call, words) for call in reader._calls if (words := reader._split_string(call)) is not call]
+    if not found:
+        return code
+    lines = [line.encode("utf-8", "surrogatepass") for line in _lines_of(code)]    # a column counts bytes
+    starts = list(itertools.accumulate(map(len, lines), initial=0))
+    text = b"".join(lines)
+    spans = [(starts[call.lineno - 1] + call.col_offset, starts[call.end_lineno - 1] + call.end_col_offset, words)
+             for call, words in found]
+    parts: list[bytes] = []
+    kept = 0        # how far the text is taken up
+    for start, end, words in sorted(spans, key=lambda span: (span[0], -span[1])):
+        if start < kept:        # a call inside one already written over
+            continue
+        listed = ", ".join(repr(word.value) for word in words.elts)
+        below = "\n" * len(_lines_of(text[start:end].decode("utf-8", "surrogatepass"))[1:])
+        parts += [text[kept:start], f"[{listed}{below}]".encode("utf-8", "surrogatepass")]
+        kept = end
+    return b"".join([*parts, text[kept:]]).decode("utf-8", "surrogatepass")
+
+
 def _writes_reader(code: str) -> _Reader:
     """The reader of what `code` writes. A command that asks the guard's hook names no file it writes (see
     ASKS_THE_HOOK), so it is read as the command without the hook, the words and the options of the run: they are
@@ -191,7 +219,7 @@ def asks_the_hook(code: str) -> bool:
     """Whether `code` asks the guard's hook a question held to its call, as its lists are written
     (_Reader.question_lists)."""
     try:
-        reader = _reader(code)
+        reader = _reader(_splits_written_out(code))
         return any(not reader._asks_anywhere(line) for _, line in reader.question_lists()[0])
     except (SyntaxError, ValueError, RecursionError):
         return False
@@ -203,7 +231,7 @@ def hook_names_asked(code: str) -> frozenset[str]:
     if not any(word in code for word in ASKS_OF_ANY_ENVIRONMENT):
         return frozenset()
     try:
-        reader = _reader(code)
+        reader = _reader(_splits_written_out(code))
         return frozenset().union(*(reader._asks_the_hook(line) or () for _, line in reader.question_lists()[0]
                                    if reader._asks_anywhere(line)))
     except (SyntaxError, ValueError, RecursionError):
@@ -240,7 +268,7 @@ def written_code(code: str, *, known_writes_only: bool = False, operands: bool =
 
     A call of the hook reads each code once, though it asks of it more than once."""
     try:
-        reader = _writes_reader(code)
+        reader = _writes_reader(_splits_written_out(code))
     except (SyntaxError, ValueError):
         return code
     return reader.written(known_writes_only=known_writes_only, operands=operands)
@@ -977,20 +1005,36 @@ class _Reader(_Values, _ReadCalls, _Targets, _Commands):
         return lines
 
     def _taken_whole(self, call: ast.Call) -> list[ast.Call]:
-        """`call`, or, where what it runs is all a `*name` takes (`lambda *a: run(list(a))`), such a call for each
-        call of that lambda or function, with that call's words."""
+        """`call`, or, where what it runs is all a `*name` takes (`lambda *a: run(list(a))`) or a parameter of a
+        lambda (`lambda c: run(c)`), such a call for each call of that lambda or function, with what that call
+        hands it."""
         line = call.args[0] if call.args else None
         if isinstance(line, ast.Call) and self._dotted(line.func) in ("list", "tuple") and len(line.args) == 1:
             line = line.args[0]
         if not isinstance(line, ast.Name):
             return [call]
         for node in self._nodes:
-            if not (isinstance(node, (ast.Lambda, ast.FunctionDef, ast.AsyncFunctionDef)) and node.args.vararg
-                    and node.args.vararg.arg == line.id and any(inner is call for inner in ast.walk(node))):
+            if not (isinstance(node, (ast.Lambda, ast.FunctionDef, ast.AsyncFunctionDef))
+                    and any(inner is call for inner in ast.walk(node))):
+                continue
+            positional = [each.arg for each in (*node.args.posonlyargs, *node.args.args)]
+            starred = node.args.vararg is not None and node.args.vararg.arg == line.id
+            at = positional.index(line.id) if isinstance(node, ast.Lambda) and line.id in positional else None
+            if not starred and at is None:
                 continue
             names = {name for name, values in self._values.items() if values == [node]} \
                 if isinstance(node, ast.Lambda) else {node.name}
-            return [ast.Call(func=call.func, args=[ast.List(elts=each.args, ctx=ast.Load()), *call.args[1:]],
-                             keywords=call.keywords)
-                    for each in self._calls if isinstance(each.func, ast.Name) and each.func.id in names] or [call]
+            made = [each for each in self._calls if isinstance(each.func, ast.Name) and each.func.id in names]
+            handed = [ast.List(elts=[word for given in each.args for word in self._unstarred(given)], ctx=ast.Load())
+                      for each in made] if starred else [each.args[at] for each in made if len(each.args) > at]
+            return [ast.Call(func=call.func, args=[words, *call.args[1:]], keywords=call.keywords)
+                    for words in handed] or [call]
         return [call]
+
+    def _unstarred(self, node: ast.expr) -> list[ast.expr]:
+        """The words `*node` hands on where the code spells them (`*"a b".split()`), else `node` as it stands."""
+        if isinstance(node, ast.Starred):
+            words = self._split_string(self._value(node.value))
+            if isinstance(words, (ast.List, ast.Tuple)):
+                return list(words.elts)
+        return [node]

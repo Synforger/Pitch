@@ -1789,3 +1789,33 @@ open(sys.argv[1], "wb").write(b"\x89PNG\r\n\x1a\n\0\0" + random.Random(3).randby
     [[ "$(grep -F "${PUBLIC}/locked.zip" <<< "${said}")" == *"could not be read"* ]] || { echo "${said}"; return 1; }
     [[ "${said}" != *"clean.docx"* ]] && [[ "${said}" != *"${FAKE_KEY:4}"* ]] || { echo "${said}"; return 1; }
 }
+
+# shell <line> — the hook's answer before the line runs from the folder in no area.
+shell() {
+    run hook_entry "${HOOK}" <<< "$(jq -n --arg x "$1" --arg c "${OUT}" \
+        '{session_id: "s1", tool_name: "Bash", tool_use_id: "toolu_1", tool_input: {command: $x}, cwd: $c,
+          hook_event_name: "PreToolUse"}')"
+}
+
+@test "hand-after: a loop or a read over a default is refused, as over the path typed" {
+    printf 'keep\n' > "${ACME}/f.txt"
+    read_in "${BOLT}/n.md"
+    local line
+    for line in "for d in \${E:-${ACME}}; do rm -f \"\$d/f.txt\"; done" \
+                "read d <<< \"\${E:-${ACME}}\"; rm -f \"\$d/f.txt\""; do
+        shell "${line}"
+        denied "area-guard" || { echo "not refused: ${line}: ${output}"; return 1; }
+    done
+}
+
+@test "hand-after: what is taken away through a default is told, as through the path typed" {
+    printf 'keep\n' > "${ACME}/f.txt"
+    read_in "${BOLT}/n.md"
+    local line="perl -e 'unlink shift' \"\${E:-${ACME}/f.txt}\""
+    began
+    shell "${line}"
+    passed
+    (cd "${OUT}" && bash -c "${line}")
+    after toolu_1 Bash "${OUT}" "${line}"
+    [[ "${output}" == *'"block"'* && "${output}" == *"${ACME}/f.txt"* ]]
+}

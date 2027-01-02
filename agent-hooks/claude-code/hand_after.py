@@ -646,8 +646,12 @@ def _status(top: Path, within: Path, limit_s: float = GIT_LIMIT_S) -> list[tuple
 
 def _spelled_folders(cwd: str | None, command: str) -> Iterator[tuple[Path, bool]]:
     """(folder, whether all below it) for each path `command` spells that is a folder now, or lies in one."""
-    words = [found[1] or found[2] for found in SPELLED_QUOTED.finditer(command)]
-    words += [word for word in SPELLED_WORD.findall(command) if "/" in word]
+    import held_environment     # only a line whose folders are looked for reads it
+    texts = (command, *held_environment.spelled_defaults(command))       # what a default spells comes after
+    words: list[str] = []
+    for text in texts:
+        words += [found[1] or found[2] for found in SPELLED_QUOTED.finditer(text)]
+        words += [word for word in SPELLED_WORD.findall(text) if "/" in word]
     for word in dict.fromkeys(words):
         word = os.path.expanduser(GLUED_OPTION.sub("", word.replace("${HOME}", "~").replace("$HOME", "~")))
         if unspelled := UNSPELLED_PART.search(word):

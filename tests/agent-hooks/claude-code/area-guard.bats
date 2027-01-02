@@ -362,6 +362,40 @@ setup_script() {
     done
 }
 
+# A `shift` behind nothing but names being set surely runs, and once: what is left is the words behind it alone.
+@test "area-guard: a shift behind the names a script sets takes its words away, and one that may not run keeps them" {
+    # bash drops the rest of a line, the `shift` in it too, at a name it may not set and at an expansion that is none
+    local held="${GUARD_CONFIG_DIR}/areas.txt" free="${H}/scratch/old" body
+    for body in $'kept=$1; shift\nrm "$@"' $'set -eu\nkept="$1" other=x; shift;\nrm "$1"'; do
+        init_script "${body}"
+        bash_in "${PERSONAL}" "bash init.sh ${held} ${free}"; passed || { echo "refused: ${body}: ${output}"; return 1; }
+        bash_in "${PERSONAL}" "bash init.sh ${free} ${held}"
+        denied || { echo "passed: ${body}: ${output}"; return 1; }
+    done
+    for body in $'[ -e x ] && kept=$1; shift 3\nrm "$1"' $'if [ -e x ]; then\nkept=$1; shift\nfi\nrm "$1"' \
+                $'kept=$1 # one; shift\nrm "$1"' $'kept=$1; shift 3\nrm "$1"' \
+                $'readonly kept=x\nkept=$1; shift\nrm "$1"' $'UID=7; shift\nrm "$1"' $'kept=${x!}; shift\nrm "$1"' \
+                $'kept=$[1/0]; shift\nrm "$1"' $'OPTIND=$1; shift\nrm "$1"' $'HISTCMD=1/0; shift\nrm "$1"' \
+                $'SRANDOM=1/0; shift\nrm "$1"' $'GROUPS=$1; shift\nrm "$1"' $'FUNCNAME=$1; shift\nrm "$1"' \
+                $'BASH_SOURCE=$1; shift\nrm "$1"'; do
+        init_script "${body}"
+        bash_in "${PERSONAL}" "bash init.sh ${held} ${free}"
+        denied || { echo "passed: ${body}: ${output}"; return 1; }
+    done
+}
+
+# A shell ends a line at a line break alone: a form feed, a carriage return or U+2028 leaves what follows in the comment.
+@test "area-guard: a shift in a comment behind a form feed, a carriage return or U+2028 is not run" {
+    local held="${GUARD_CONFIG_DIR}/areas.txt" free="${H}/scratch/old" mark body
+    for mark in $'\f' $'\r' $'\xe2\x80\xa8'; do
+        for body in "# x${mark}"$'kept=$1; shift\nrm "$1"' "# x${mark}"$'shift\nrm "$1"' "${mark}"$'shift\nrm "$1"'; do
+            init_script "${body}"
+            bash_in "${PERSONAL}" "bash init.sh ${held} ${free}"
+            denied || { printf 'passed: %q: %s\n' "${body}" "${output}"; return 1; }
+        done
+    done
+}
+
 # `cd ""` stays where it stands: a word the call does not give is read there too, not at HOME alone.
 @test "area-guard: a word the call does not give is read where the script stands" {
     init_script 'cd "${2:-}"' 'git commit -qm x'

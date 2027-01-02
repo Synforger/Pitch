@@ -1775,3 +1775,139 @@ twin_modules() {
         passed || { echo "refused: ${c}: ${output}"; return 1; }
     done
 }
+
+# each_in <folder> <denied|passed> <command>... — every command gets the verdict, typed in the folder.
+each_in() {
+    local folder="$1" verdict="$2" command
+    shift 2
+    for command in "$@"; do
+        bash_in "${folder}" "${command}"
+        "${verdict}" || { echo "not ${verdict}: ${command}: ${output}"; return 1; }
+    done
+}
+
+@test "area-guard: code a heredoc passes through cat into an interpreter writes what it would fed straight to it" {
+    read_case
+    local out="open('${PERSONAL}/c.txt','w').write('x')" own="open('${CASE}/received/c.txt','w').write('x')"
+    each_in "${H}" denied $'cat <<\'EOF\' | python3\n'"${out}"$'\nEOF' $'cat <<EOF | python3 -\n'"${out}"$'\nEOF' \
+        $'cat <<\'EOF\' | tee /tmp/seen.py | python3\n'"${out}"$'\nEOF' \
+        $'cat <<\'EOF\' | node\nrequire(\'fs\').writeFileSync(\''"${PERSONAL}"$'/d.txt\',\'x\')\nEOF'
+    each_in "${H}" passed $'cat <<\'EOF\' | python3\n'"${own}"$'\nEOF' $'cat <<\'EOF\' | python3 -c \'print(1)\'\n'"${out}"$'\nEOF' \
+        $'cat <<\'EOF\' | grep -c open\n'"${out}"$'\nEOF'
+}
+
+@test "area-guard: what code piped into an interpreter or a shell reads marks the session" {
+    local memo="${CASE}/received/memo.md" session=0 command
+    for command in "echo \"print(open('${memo}').read())\" | python3" \
+                   "echo \"require('fs').readFileSync('${memo}')\" | node" "echo 'cat ${memo}' | bash" \
+                   $'cat <<\'EOF\' | python3\nprint(open(\''"${memo}"$'\').read())\nEOF'; do
+        session=$((session + 1))
+        bash_in "${H}" "${command}" "m${session}"
+        passed || { echo "refused: ${command}: ${output}"; return 1; }
+        bash_in "${H}" "echo x > ${PERSONAL}/a.txt" "m${session}"
+        denied || { echo "not marked: ${command}"; return 1; }
+    done
+}
+
+@test "area-guard: a value a sourced file spells is judged where a write, a cd or a removal uses the name" {
+    local work="${H}/work"
+    mkdir -p "${work}"
+    printf 'P=%s\nD=%s\n' "${PERSONAL}/f.txt" "${PERSONAL}" > "${work}/x.sh"
+    printf '. ./x.sh\n' > "${work}/y.sh"
+    printf 'X=hello\nexport X\n' > "${work}/env.sh"
+    read_case
+    each_in "${work}" denied 'P=mine; . ./x.sh; echo y > "$P"' '. ./x.sh; cp a "${P}"' 'source ./y.sh; echo y > "$P"' \
+        'D=mine; . ./x.sh; cd "$D"; echo y > f.txt' '. ./x.sh; rm -rf "$D"/f.txt' \
+        "printf 'R=%s\\n' ${PERSONAL}/f.txt > v.sh; . ./v.sh; echo y > \"\$R\""
+    each_in "${work}" passed '. ./env.sh; echo "$X" > out.txt' '. ./x.sh; ls' '. ./x.sh; P=o.txt; echo y > "$P"'
+}
+
+@test "area-guard: a default spelled for a name the line leaves in doubt is judged as the word itself" {
+    local work="${H}/work"
+    mkdir -p "${work}"
+    printf 'rm -f "${1:-%s}/f.txt"\n' "${PERSONAL}" > "${work}/clean.sh"
+    read_case
+    each_in "${work}" denied "cp w \"\${E:=${PERSONAL}}/f.txt\"" "rm -f \${E=${PERSONAL}}/f.txt" \
+        "rm -f \"\${1:-${PERSONAL}}/f.txt\"" "E=; rm -f \"\${E:-${PERSONAL}}/f.txt\"" \
+        "E=o; unset E; rm -f \"\${E:-${PERSONAL}}/f.txt\"" "[ -n \"\$Z\" ] && E=o; rm -f \"\${E:-${PERSONAL}}/f.txt\"" \
+        "rm -f \"\${E:+${PERSONAL}}/f.txt\"" "E=x; rm -f \"\${E:+${PERSONAL}}/f.txt\"" "bash clean.sh"
+    each_in "${work}" passed "E=o; rm -f \"\${E:-${PERSONAL}}/x\"" "E=o; cp w \"\${E-${PERSONAL}}/x\"" \
+        "E=; echo w > \"\${E:+${PERSONAL}/}x\"" "rm -f \"\${E:-o}/x\"" "cp w \"\${E:-/tmp}/x\"" \
+        "echo \"\${E:-${PERSONAL}}\""
+}
+
+@test "area-guard: a script zsh runs has no BASH_SOURCE to take its folder from" {
+    local work="${H}/work"
+    mkdir -p "${work}"
+    printf 'D="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"\necho w > "$D/x"\n' > "${work}/s.sh"
+    read_case
+    each_in "${PERSONAL}" denied "zsh ${work}/s.sh"
+    each_in "${PERSONAL}" passed "bash ${work}/s.sh"
+}
+
+@test "area-guard: words a module splits at a space it names are the command it runs" {
+    local body
+    for body in 'subprocess.run("cp -R build/. scripts".split(" "))' \
+        'subprocess.run("cp -R build/. scripts".split(sep=" "))'; do
+        module_code "${body}"
+        bash_in "${H}" "python3 w.py && python3 -m scripts.ci.ok"
+        denied || { echo "passed: ${body}"; return 1; }
+    done
+    module_code 'subprocess.run("flake8 scripts".split(" "))'
+    bash_in "${H}" "python3 -m scripts.ci.lint && python3 -m scripts.ci.ok"
+    passed || { echo "held: ${output}"; return 1; }
+}
+
+@test "area-guard: words handed on through a lambda's parameter or a *name are the command a module runs" {
+    local body
+    for body in $'run = lambda c: subprocess.run(c, check=True)\nrun(["cp", "-R", "build/.", "scripts"])' \
+        $'run = lambda *a: subprocess.run(a)\nrun(*"cp -R build/. scripts".split())' \
+        $'def go(*a):\n    subprocess.run(a)\ngo(*"cp -R build/. scripts".split())'; do
+        module_code "${body}"
+        bash_in "${H}" "python3 w.py && python3 -m scripts.ci.ok"
+        denied || { echo "passed: ${body}"; return 1; }
+    done
+    module_code $'run = lambda c: subprocess.run(c, check=True)\nrun(["flake8", "scripts"])'
+    bash_in "${H}" "python3 -m scripts.ci.lint && python3 -m scripts.ci.ok"
+    passed || { echo "held: ${output}"; return 1; }
+}
+
+@test "area-guard: the default of a positional parameter a script is handed a word for is not where it writes" {
+    local work="${H}/work"
+    mkdir -p "${work}"
+    printf 'rm -f "${1:-%s}/f.txt"\n' "${PERSONAL}" > "${work}/first.sh"
+    printf 'rm -f "${2:-%s}/f.txt"\n' "${PERSONAL}" > "${work}/second.sh"
+    printf 'main() { rm -f "${1:-%s}/f.txt"; }\nmain "$@"\n' "${PERSONAL}" > "${work}/function.sh"
+    printf 'set -euo pipefail\nrm -f "${1:-%s}/f.txt"\n' "${PERSONAL}" > "${work}/strict.sh"
+    read_case
+    each_in "${work}" denied "bash strict.sh"
+    each_in "${work}" passed "bash first.sh ${work}/o" "bash second.sh a ${work}/o" "bash function.sh ${work}/o" \
+        "bash -c 'rm -f \"\${1:-${PERSONAL}}/f.txt\"' _ ${work}/o" "f() { rm -f \"\${1:-${PERSONAL}}/f.txt\"; }; f ${work}/o"
+    each_in "${work}" denied "bash first.sh" "bash first.sh ''" "bash second.sh ${work}/o" "bash first.sh \"\$NOPE\"" \
+        "bash first.sh \$NOPE" "bash first.sh \"\$(true)\"" "bash first.sh \"\$(cat ${work}/none)\"" \
+        "bash second.sh \$NOPE ${work}/o" "for x in '' a; do bash first.sh \"\$x\"; done" "echo | xargs bash first.sh"
+}
+
+@test "area-guard: a default is read beside a function, getopts or an inner -c, and through the words a script hands on" {
+    local work="${H}/work" gone
+    mkdir -p "${work}"
+    gone="rm -f \"\${1:-${PERSONAL}}/f.txt\""
+    printf 'main() { %s; }\nmain "$@"\n' "${gone}" > "${work}/main.sh"
+    printf 'main() { %s; }\nrun() { main "$@"; }\nrun "$@"\n' "${gone}" > "${work}/twice.sh"
+    printf 'main() { rm -f "${2:-%s}/f.txt"; }\nmain "$@"\n' "${PERSONAL}" > "${work}/second.sh"
+    printf 'say() { echo "$1"; }\nsay hi\n%s\n' "${gone}" > "${work}/beside.sh"
+    printf 'while getopts a o; do :; done\n%s\n' "${gone}" > "${work}/getopts.sh"
+    printf 'dir="${1:-%s}"\nsay() { echo hi; }\nrm -f "$dir/f.txt"\n' "${PERSONAL}" > "${work}/named.sh"
+    printf 'bash -c "echo hi"\n%s\n' "${gone}" > "${work}/inner.sh"
+    printf 'say() { echo hi; }\nshift\n%s\n' "${gone}" > "${work}/moved.sh"
+    printf "eval '%s'\n" "${gone}" > "${work}/later.sh"
+    printf 'say() { :; }\nbash -s %s/o <<"E"\n%s\nE\n' "${work}" "${gone}" > "${work}/piped.sh"
+    read_case
+    each_in "${work}" denied "bash main.sh" "bash twice.sh" "bash beside.sh" "bash getopts.sh" "bash named.sh" \
+        "bash inner.sh" "bash second.sh a" "bash later.sh" "bash -c '${gone}'" "bash -c '${gone}' _"
+    each_in "${work}" passed "bash main.sh ${work}/o" "bash twice.sh ${work}/o" "bash second.sh a ${work}/o" \
+        "bash beside.sh ${work}/o" "bash moved.sh a ${work}/o" \
+        "bash -c \"rm -f \\\${1:-${PERSONAL}}/f.txt\" _ ${work}/o" "bash -c '${gone}' _ ${work}/o" \
+        "find . -name x -exec sh -c '${gone}' _ ${work}/o \\;" "bash piped.sh" \
+        "bash -s ${work}/o <<'E'"$'\n'"${gone}"$'\nE'
+}

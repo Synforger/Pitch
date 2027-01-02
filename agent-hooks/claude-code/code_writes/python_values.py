@@ -415,20 +415,28 @@ class _Values:
         return given
 
     def _split_string(self, node: ast.AST | None) -> ast.AST | None:
-        """The list `"a b".split()` or `shlex.split("a b")` makes of a string the program holds, else `node`."""
-        if not isinstance(node, ast.Call) or node.keywords:
+        """The list `"a b".split()`, `"a b".split(" ")` or `shlex.split("a b")` makes of a string the program holds,
+        else `node`."""
+        if not isinstance(node, ast.Call):
             return node
-        by_shell = self._dotted(node.func) == "shlex.split" and len(node.args) == 1
+        by_shell = self._dotted(node.func) == "shlex.split" and len(node.args) == 1 and not node.keywords
+        at = None       # what `str.split` cuts at
         if by_shell:
             text = self._value(node.args[0])
-        elif isinstance(node.func, ast.Attribute) and node.func.attr == "split" and not node.args:
+        elif isinstance(node.func, ast.Attribute) and node.func.attr == "split" and len(node.args) <= 1 \
+                and [keyword.arg for keyword in node.keywords] in ([], ["sep"]):
             text = self._value(node.func.value)
+            for given in [*node.args, *(keyword.value for keyword in node.keywords)]:
+                at = self._value(given)
+                if not (isinstance(at, ast.Constant) and (at.value is None or isinstance(at.value, str))):
+                    return node
+                at = at.value
         else:
             return node
         if not (isinstance(text, ast.Constant) and isinstance(text.value, str)):
             return node
         try:
-            words = shlex.split(text.value) if by_shell else text.value.split()
+            words = shlex.split(text.value) if by_shell else text.value.split(at)
         except ValueError:
             return node
         return ast.List(elts=[ast.Constant(word) for word in words], ctx=ast.Load())
