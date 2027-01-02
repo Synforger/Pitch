@@ -6,18 +6,20 @@ pair counts only where the operator closed that port and path.
 
 `machines` for the machines a curl, wget, HTTPie, `git push` or gh call is told to go through or to connect to,
 which take what it sends as the machine it names does. One a file holds (`-x "$(cat file)"`, `--alt-svc file`) is
-read with what the caller reads files by.
+read with what the caller reads files by; where the line itself makes that file, in the words the line writes there.
 """
 
 from __future__ import annotations
 
 import re
+import shlex
 from collections.abc import Callable, Iterator
 from urllib.parse import urlsplit
 
 import destination_words
 import given_variables
 import send_program_variables
+from programs import registry
 
 PROXY_OPTIONS = frozenset({"-x", "--proxy", "--proxy1.0", "--preproxy", "--socks4", "--socks4a", "--socks5",
                            "--socks5-hostname"})
@@ -25,10 +27,19 @@ PROXY_OPTIONS = frozenset({"-x", "--proxy", "--proxy1.0", "--preproxy", "--socks
 PROXY_VARIABLE = re.compile(r"(?i)(?<!\w)(?:https?|all)_proxy\s*=\s*[\"']?([^\s\"';&|<>]+)")
 # The same variables by the names a line sets them, for the machines they name.
 PROXY_NAMES = frozenset(name for lower in ("http_proxy", "https_proxy", "all_proxy") for name in (lower, lower.upper()))
-# A substitution that stands for what a file holds: `$(cat file)` and `$(< file)`, or the same in backticks, with
-# the file's name written out.
-_READS_A_FILE = r"""(?:cat\s+(?:--\s+)?|<\s*)("[^"$`\\]+"|'[^']+'|[^\s"'`$()<>|;&*?\\]+)"""
-FILE_SUBSTITUTION = re.compile(rf"\$\(\s*{_READS_A_FILE}\s*\)|`\s*{_READS_A_FILE}\s*`")
+# A substitution: `$(…)` or backticks, with no other one inside it.
+SUBSTITUTION = re.compile(r"\$\(\s*([^()`]*?)\s*\)|`([^`]*)`")
+# What stands quoted, and holds nothing the shell fills in; and what makes a command more than one that prints files.
+QUOTED = re.compile(r"'[^']*'|\"[^\"$`\\]*\"")
+MORE_THAN_A_PRINT = re.compile(r"[|;&<>$]")
+# The options of a program that prints files whose value is the next word, and so is no file.
+VALUE_NEXT = {"head": frozenset({"-n", "-c", "--lines", "--bytes"}),
+              "tail": frozenset({"-n", "-c", "--lines", "--bytes"}),
+              "sed": frozenset({"-e", "-f", "--expression", "--file"}),
+              "cut": frozenset({"-d", "-f", "-c", "-b", "--delimiter", "--fields", "--characters", "--bytes"}),
+              "fold": frozenset({"-w", "--width"})}
+# Where a statement of a line ends: a pipe goes on, since what it carries may be what a file is made of.
+STATEMENT_ENDS = re.compile(r"[;\n]|&&|\|\|")
 # What a text names a machine by: an address with a scheme or a name with a port, and a dotted name or a
 # number with neither.
 WRITTEN_ADDRESS = re.compile(r"(?i)\b[a-z][a-z0-9+.-]*://[^\s'\"`(){}<>|;&$]+"
@@ -89,20 +100,25 @@ def machines(tool: str, words: list[str], lines: tuple[str, ...], settings: list
     one's address: by the options of `words` and by the proxy variables that `lines` set, the command lines the
     call stands in, outermost first, and by the proxies its `settings` name (git_proxies). A variable the session
     already has is none of theirs. `read` gives the text of a file as the command will read it, None where that
-    cannot be told; without it no file is read.
+    cannot be told; without it no file is read. What cannot be told of a file is looked for in the statements of
+    `lines` that name it.
 
     Gives the addresses, as URLs, and the dotted names found only as text for a value no line spells out, which
     count where a destination line names them."""
     ends: list[tuple[str, str]] = []
     unspelled: list[str] = []
-    held: list[str] = []        # what a file of more than one word holds, looked through as text
+    held: list[str] = []        # what is looked through as text beside the values: files, substitutions of them
+    unread: list[str] = []      # the files whose text cannot be told
     for flag, value in _options(words):
         if tool == "curl" and flag == "--alt-svc" and read:
-            ends += _alternatives(read(_filled(destination_words.with_line_values(value, lines[-1]), read, held)))
+            name = _filled(destination_words.with_line_values(value, lines[-1]), read, held, unread)
+            if (text := read(name)) is None:
+                unread.append(name)
+            ends += _alternatives(text)
             continue
         if not _elsewhere(tool, flag):
             continue
-        value = _filled(destination_words.with_line_values(value, lines[-1]), read, held)
+        value = _filled(destination_words.with_line_values(value, lines[-1]), read, held, unread)
         if given_variables.UNSPELLED.search(value):
             unspelled.append(value)
             continue
@@ -112,32 +128,78 @@ def machines(tool: str, words: list[str], lines: tuple[str, ...], settings: list
     named = [(value, line) for line in lines for value in given_variables.values_set(line, PROXY_NAMES)]
     named += [(value, lines[-1]) for value in settings or []]
     for value, line in named:
-        value = _filled(destination_words.with_line_values(value, line), read, held)
+        value = _filled(destination_words.with_line_values(value, line), read, held, unread)
         if given_variables.UNSPELLED.search(value):
             unspelled.append(value)
         else:
             ends.append(_end(value, PROXY_PORT))
-    texts = [_filled(text, read, held) for text in _put_into(unspelled, lines)] + held
+    texts = [_filled(text, read, held, unread) for text in _put_into(unspelled, lines)]
+    written = [statement for name in dict.fromkeys(unread) for line in lines for statement in _naming(line, name)]
+    texts += _put_into(written, lines) + held
     addresses = [f"http://{_bracketed(host)}:{port}/" for host, port in ends if host and str(port).isdecimal()]
     addresses += [found for text in texts for found in WRITTEN_ADDRESS.findall(text)]
     names = [found.rstrip(".") for text in texts for found in WRITTEN_NAME.findall(text)]
     return list(dict.fromkeys(addresses)), list(dict.fromkeys(names))
 
 
-def _filled(value: str, read: Callable[[str], str | None] | None, held: list[str]) -> str:
-    """`value` with each substitution of a file (FILE_SUBSTITUTION) written as the word the file holds, where `read`
-    tells it. The substitution of a file of more or fewer words stays, and what the file holds is added to `held`."""
+def _filled(value: str, read: Callable[[str], str | None] | None, held: list[str], unread: list[str]) -> str:
+    """`value` with each substitution that only prints files (_printed) written as the word they hold, where `read`
+    tells them. One of more or fewer words stays. Added to `held`: what those files hold then, and the substitution
+    as written, so that a machine named in it counts still; to `unread`, the files `read` tells nothing of."""
     def written(match: re.Match[str]) -> str:
-        text = read((match[1] or match[2]).strip("\"'"))
-        if text is None:
+        files = _printed(match[1] if match[1] is not None else match[2])
+        if not files:
             return match[0]
-        found = text.split()
-        if len(found) != 1:
-            held.append(text)
+        texts = [read(name) for name in files]
+        unread.extend(name for name, text in zip(files, texts) if text is None)
+        known = "\n".join(text for text in texts if text is not None)
+        held.append(match[0])
+        found = known.split()
+        if len(found) != 1 or None in texts:
+            held.append(known)
             return match[0]
         return found[0]
 
-    return FILE_SUBSTITUTION.sub(written, value) if read else value
+    return SUBSTITUTION.sub(written, value) if read else value
+
+
+def _printed(command: str) -> list[str]:
+    """The files a command only prints the text of: `< file`, or a program of the table that prints what files hold
+    (`cat a b`, `head -1 file`, `sed -n 1p file`). None for any other command, and for one with a pipe, a
+    redirection or a word the shell fills."""
+    if command.startswith("<"):
+        command = f"cat {command[1:]}"
+    if MORE_THAN_A_PRINT.search(QUOTED.sub("", command)):
+        return []
+    try:
+        words = shlex.split(command)
+    except ValueError:
+        return []
+    if not words or words[0] not in registry.names_with("reads", prints=("all", "one")):
+        return []
+    program, files, script_next = words[0], [], words[0] == "sed"
+    at = 1
+    while at < len(words):
+        word = words[at]
+        at += 1
+        if word.startswith("-") and len(word) > 1:
+            if word in VALUE_NEXT.get(program, ()):
+                at += 1
+                script_next = script_next and word not in ("-e", "-f", "--expression", "--file")
+        elif script_next:
+            script_next = False
+        else:
+            files.append(word)
+    return files
+
+
+def _naming(line: str, name: str) -> list[str]:
+    """The statements of `line` that name the file `name` and send nothing: what may put its text there. A heredoc's
+    body stands on lines of its own, so a line that holds one is taken whole."""
+    base = re.escape(name.rstrip("/").rpartition("/")[2])
+    named = re.compile(rf"(?<![\w.-]){base}(?![\w.-])")
+    found = [each for each in STATEMENT_ENDS.split(line) if named.search(each) and not SENDS.search(each)]
+    return [line] if found and "<<" in line else found
 
 
 def _alternatives(text: str | None) -> list[tuple[str, str]]:

@@ -323,3 +323,69 @@ FROM_FILE=('curl -sS -x "$(cat relay.txt)"' 'curl -sS --proxy "$(cat relay.txt)"
     goes "curl -sS --alt-svc missing.txt ${SEND}" "curl -sS --alt-svc empty.txt ${SEND}" \
         "curl -sS --alt-svc other.txt ${SEND}"
 }
+
+# The lines that write the file they then read their relay from; @ stands for the relay's address.
+WRITTEN=('echo @ > b.txt; curl -sS -x "$(cat b.txt)"' 'printf "%s\n" @ > b.txt && curl -sS -x "$(cat b.txt)"'
+    'P=@; echo $P | tee b.txt; curl -sS -x "$(cat b.txt)"' $'cat > b.txt <<END\n@\nEND\ncurl -sS -x "$(cat b.txt)"'
+    'echo @ > b.txt; P=$(cat b.txt); curl -sS -x "$P"' 'echo h2 api.example.com 443 h2 @ 443 > b.txt; curl -sS --alt-svc b.txt')
+
+# The forms of git and gh, and of the other programs that print a file: relay.txt holds the relay's address. A
+# push under `https_proxy` or `http.proxy` is refused whatever the proxy is, so git is given `remote.<name>.proxy`.
+OTHERS=('HTTPS_PROXY=$(head -1 relay.txt) gh pr create -t a -b b' 'https_proxy=$(cat relay.txt) gh pr create -t a -b b'
+    'git -c remote.origin.proxy="$(cat relay.txt)" push origin main'
+    'git config remote.origin.proxy "$(cat relay.txt)" && git push origin main')
+PRINTED=('$(head -1 relay.txt)' '$(head -n 1 relay.txt)' '$(tail -1 relay.txt)' '$(sed -n 1p relay.txt)'
+    "\$(sed -n '\$p' relay.txt)" '$(cat none.txt relay.txt)' '`head -1 relay.txt`')
+
+@test "relays: a blocked proxy a line writes into the file it reads it from is not gone through" {
+    relayed
+    local form address="http://door.example.com:80"
+    for form in "${WRITTEN[@]}"; do
+        [[ "${form}" == *"--alt-svc"* ]] && address=door.example.com
+        stops "${form//@/${address}} ${SEND}"
+        [[ "${output}" == *"door.example.com"* ]] || { echo "refused for another reason: ${form}: ${output}"; return 1; }
+    done
+}
+
+@test "relays: a proxy nothing blocks, written into the file it is read from, is gone through as before" {
+    relayed
+    local form address="http://relay.example.net:8080"
+    for form in "${WRITTEN[@]}"; do
+        [[ "${form}" == *"--alt-svc"* ]] && address=relay.example.net
+        goes "${form//@/${address}} ${SEND}"
+    done
+}
+
+@test "relays: a blocked proxy git or gh reads from a file is not gone through" {
+    relayed
+    printf 'http://door.example.com:80\n' > "${F}/relay.txt"
+    local form
+    for form in "${OTHERS[@]}"; do
+        stops "${form}"
+        [[ "${output}" == *"door.example.com"* ]] || { echo "refused for another reason: ${form}: ${output}"; return 1; }
+    done
+}
+
+@test "relays: a blocked proxy read from a file by another program that prints it is not gone through" {
+    relayed
+    printf 'http://door.example.com:80\n' > "${F}/relay.txt"
+    : > "${F}/none.txt"
+    echo x > "${F}/x.txt"
+    local form
+    for form in "${PRINTED[@]}"; do
+        stops "curl -sS -x \"${form}\" ${SEND}"
+    done
+    # an address written in the command that prints the file counts still
+    stops "curl -sS -x \"\$(sed 's|x|http://door.example.com:80|' x.txt)\" ${SEND}"
+}
+
+@test "relays: a proxy nothing blocks, read from a file by git, gh or another program, is gone through as before" {
+    relayed
+    printf 'http://relay.example.net:8080\n' > "${F}/relay.txt"
+    : > "${F}/none.txt"
+    goes "${OTHERS[@]}"
+    local form
+    for form in "${PRINTED[@]}"; do
+        goes "curl -sS -x \"${form}\" ${SEND}"
+    done
+}
