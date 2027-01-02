@@ -867,6 +867,8 @@ refused_as_setting() {
     local c t="${GUARD_CONFIG_DIR}/areas.txt"
     printf 'process.stdout.write(require("fs").readFileSync(process.argv[2]))\n' > "${H}/show.js"
     for c in "python3 -c 'import sys; print(open(sys.argv[1]).read())' ${t}" \
+             "python3 -c 'import sys,yaml; yaml.safe_load(open(sys.argv[1]))' ${t}" \
+             "python3 -c 'import sys,tomllib; tomllib.load(open(sys.argv[1],\"rb\"))' ${t}" \
              "node ${H}/show.js ${t}" "node -e 'process.stderr.write(require(\"fs\").readFileSync(process.argv[1]))' ${t}" \
              "ruby -e '\$stdout.write(File.read(ARGV[0]))' ${t}" "ruby -e 'STDERR.write(IO.readlines(ARGV[0]))' ${t}" \
              "python3 - ${t} <<'E'"$'\nimport sys\nprint(open(sys.argv[1]).read())\nE' \

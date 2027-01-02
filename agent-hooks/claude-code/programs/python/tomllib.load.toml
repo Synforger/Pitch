@@ -1,0 +1,6 @@
+# tomllib.load: reads what a file holds
+call = "tomllib.load"
+
+[[reads]]
+reads_file = true
+only = true
