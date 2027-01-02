@@ -43,9 +43,9 @@ _real_paths: dict[str, str] | None = None
 @contextlib.contextmanager
 def remembering() -> Iterator[None]:
     """Ask the file system once for where each path from the root leads while the block runs: for one judgement of a
-    call, which makes and moves no link and no folder, and asks of the same few paths over and over. A path that is
-    not from the root hangs on the folder the process stands in and is asked each time, as every path is outside the
-    block."""
+    call, which makes no link and moves nothing it judges, and asks of the same few paths over and over. A path that
+    is not from the root hangs on the folder the process stands in and is asked each time, as every path is outside
+    the block."""
     global _real_paths
     before, _real_paths = _real_paths, {}
     try:
