@@ -398,6 +398,70 @@ listed() {
     [ -e "${MARK}" ]
 }
 
+@test "guard.hookOwners given on two lines of the config allows both owners" {
+    mk_repo other
+    add_hook pre-commit
+    publish_hooks
+    git config --add guard.hookOwners first-owner
+    git config --add guard.hookOwners someone-else
+    run_pre_commit
+    [ -e "${MARK}" ]
+}
+
+# A git that answers a question of the trust only once all four of them have been put to it: one put alone waits,
+# gives up after two seconds and says so.
+@test "a trusted owner: what the trust asks git is asked at once, not one answer after another" {
+    mk_repo synforger
+    add_hook pre-commit
+    publish_hooks
+    export ASKED="${BATS_TEST_TMPDIR}/asked"
+    mkdir -p "${ASKED}" "${BATS_TEST_TMPDIR}/slow"
+    cat > "${BATS_TEST_TMPDIR}/slow/git" <<STUB
+#!/bin/bash
+case " \$* " in
+    *" guard.hookOwners "*) asked=owners ;;
+    *" remote get-url origin "*) asked=address ;;
+    *" hash-object "*) asked=hook ;;
+    *" for-each-ref --format="*) asked=branches ;;
+    *) exec "$(command -v git)" "\$@" ;;
+esac
+cd_to="\${ASKED}"
+: > "\${cd_to}/\${asked}"
+for _ in \$(seq 100); do
+    [ -e "\${cd_to}/owners" ] && [ -e "\${cd_to}/address" ] && [ -e "\${cd_to}/hook" ] && [ -e "\${cd_to}/branches" ] &&
+        exec "$(command -v git)" "\$@"
+    sleep 0.02
+done
+echo "\${asked}" >> "\${cd_to}/alone"
+exec "$(command -v git)" "\$@"
+STUB
+    chmod +x "${BATS_TEST_TMPDIR}/slow/git"
+    PATH="${BATS_TEST_TMPDIR}/slow:${PATH}" run_pre_commit
+    [ -e "${MARK}" ]
+    [ -e "${ASKED}/owners" ]
+    [ ! -e "${ASKED}/alone" ] || { cat "${ASKED}/alone"; return 1; }
+}
+
+@test "the judging file loads no argument parser: every hook of a trusted owner waits for what it loads" {
+    run python3 -S -X importtime "${HOOK_JUDGE}" --url "${SYNFORGER_URL}"
+    [[ "$output" == *"import time:"* ]]
+    ! grep -wE 'argparse|dataclasses|inspect' <<< "$output" || return 1
+}
+
+@test "the judging file: words it cannot read as its options trust nothing" {
+    local words
+    for words in "--nonsense x" "--url" "x" "--url=${SYNFORGER_URL}" "--owners -x --url ${SYNFORGER_URL}" \
+        "--local-hooks yes --url ${SYNFORGER_URL}"; do
+        # shellcheck disable=SC2086
+        run python3 "${HOOK_JUDGE}" ${words} --hook-object "${ANY_OBJECT}" --origin-objects "${ANY_OBJECT}"
+        [ "$status" -eq 2 ] || { echo "${words}: ${status} ${output}"; return 1; }
+    done
+    printf -- '-x,someone\n' > "${BATS_TEST_TMPDIR}/owners"
+    run python3 "${HOOK_JUDGE}" --owners-from "${BATS_TEST_TMPDIR}/owners" --url "${SYNFORGER_URL}" \
+        --hook-object "${ANY_OBJECT}" --origin-objects "${ANY_OBJECT}"
+    [ "$status" -eq 2 ] || { echo "owners from a file: ${status} ${output}"; return 1; }
+}
+
 # --- the address: which are of GitHub, and whose --------------------------------------
 
 @test "address: GitHub addresses of the org, in every form and case, are trusted" {
@@ -464,4 +528,18 @@ listed() {
 @test "address: an owner list with empty entries trusts nobody extra" {
     judge "https://github.com/x/y.git" ",, ,"
     [ "$status" -ne 0 ]
+}
+
+@test "a trusted owner: the bash macOS ships judges the hook by what git answers through pipes" {
+    [ -x /bin/bash ] || skip "no /bin/bash"
+    mk_repo synforger
+    add_hook pre-commit
+    publish_hooks
+    run /bin/bash "${GUARD_ROOT}/git-hooks/pre-commit"
+    [ -e "${MARK}" ] || { echo "${output}"; return 1; }
+    rm "${MARK}"
+    git remote set-url origin "${OTHER_URL}"
+    run /bin/bash "${GUARD_ROOT}/git-hooks/pre-commit"
+    [ ! -e "${MARK}" ]
+    [[ "${output}" == *"not a trusted owner"* ]]
 }

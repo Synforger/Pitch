@@ -40,5 +40,7 @@ if [ -z "${msg_file}" ] || [ ! -f "${msg_file}" ]; then
     exit "${local_status}"
 fi
 
-kind="$(dispatcher::detect_repo_kind)"
-exec python3 "$(dispatcher::guard_root)/git-hooks/_internal/message_checks.py" "${kind}" "${local_status}" "${msg_file}"
+# -S: the checks take nothing but Python's own library and the guard's files, and every save waits for the start.
+# The kind comes through a pipe: Python starts while git is asked for it.
+exec python3 -S "$(dispatcher::guard_root)/git-hooks/_internal/message_checks.py" \
+    <(dispatcher::detect_repo_kind) "${local_status}" "${msg_file}"

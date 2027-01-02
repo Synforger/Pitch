@@ -22,6 +22,9 @@ ssh host entry on this machine. An https address is trusted only on `github.com`
     hook_trust.py --local-hooks <true|false|unset> --repository <folder> --owners <list>
                   --url <fetch address> --hook-object <object id> --origin-objects <ids, one per line or comma-separated>
 
+Each of the last four may be given as `--<name>-from <file>` instead, whose content is the value less the line ends
+at its end: the dispatcher names the pipes git is answering into, so that this file starts while git is asked.
+
 The caller gives the object id of the hook in the working tree and the ids the same path has on the
 branches of `origin` (a branch without the path gives a line that is not an id).
 
@@ -31,7 +34,6 @@ but no branch of `origin` carries this hook.
 
 from __future__ import annotations
 
-import argparse
 import os
 import re
 import sys
@@ -51,6 +53,15 @@ _OBJECT_ID = re.compile(r"[0-9a-f]{40}|[0-9a-f]{64}")
 TRUSTED = 0
 NOT_TRUSTED = 1
 HOOK_NOT_ON_ORIGIN = 2
+# Words that are no options of this file end with the status of a hook that is not run.
+NOT_READ = 2
+
+#: The options, each with what stands where it is not given.
+OPTIONS = {"--local-hooks": "unset", "--repository": "", "--owners": "", "--url": "", "--hook-object": "",
+           "--origin-objects": ""}
+LOCAL_HOOKS_VALUES = ("true", "false", "unset")
+#: The options whose value may be named by a file that holds it.
+FROM_FILE = ("--owners", "--url", "--hook-object", "--origin-objects")
 
 
 def github_owner(url: str) -> str | None:
@@ -126,20 +137,38 @@ def _is_github_host(host: str, scheme: str) -> bool:
     return scheme in ("ssh", "scp") and remote_address.GITHUB_ALIAS_HOST.fullmatch(host) is not None
 
 
+def read_options(words: list[str]) -> dict[str, str] | None:
+    """The value of every option, from `words` written as `--name value` pairs, or None where they are anything else.
+    argparse is not used: it loads some 15 ms of modules, which every hook of a trusted owner would wait for.
+    A value that starts with `-` is taken for a missing one. A file that cannot be read makes them no options."""
+    values = dict(OPTIONS)
+    if len(words) % 2:
+        return None
+    for name, value in zip(words[0::2], words[1::2]):
+        option = name.removesuffix("-from")
+        if option not in values or (option != name and option not in FROM_FILE):
+            return None
+        if option != name:
+            try:
+                with open(value, encoding="utf-8", errors="surrogateescape", newline="") as answer:
+                    value = answer.read().rstrip("\n")
+            except OSError:
+                return None
+        if value.startswith("-"):
+            return None
+        values[option] = value
+    return values if values["--local-hooks"] in LOCAL_HOOKS_VALUES else None
+
+
 def main() -> int:
-    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    parser.add_argument("--local-hooks", choices=("true", "false", "unset"), default="unset")
-    parser.add_argument("--repository", default="")
-    parser.add_argument("--owners", default="")
-    parser.add_argument("--url", default="")
-    parser.add_argument("--hook-object", default="")
-    parser.add_argument("--origin-objects", default="")
-    arguments = parser.parse_args()
-    if is_listed(arguments.repository):
+    options = read_options(sys.argv[1:])
+    if options is None:
+        print(f"hook_trust.py: takes `--name value` pairs of {', '.join(OPTIONS)}", file=sys.stderr)
+        return NOT_READ
+    if is_listed(options["--repository"]):
         return TRUSTED
-    return hook_verdict(
-        arguments.local_hooks, arguments.owners, arguments.url, arguments.hook_object, arguments.origin_objects
-    )
+    return hook_verdict(options["--local-hooks"], options["--owners"], options["--url"], options["--hook-object"],
+                        options["--origin-objects"])
 
 
 if __name__ == "__main__":

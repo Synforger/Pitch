@@ -2,8 +2,8 @@
 """The checks of a commit, run as one program: git-hooks/pre-commit hands over to it once the repository's own
 hook has run and the repository's kind is told.
 
-    commit_checks.py <repository kind> <status of the repository's hook> <allowed committer addresses, a line each>
-                     <top of the work tree>
+    commit_checks.py <a file holding the repository's kind> <status of the repository's hook>
+                     <a file of the allowed committer addresses, a line each> <top of the work tree>
 
 In order, the first that refuses ending the run: the tab's own files (staged_places.py), the files left outside
 (left_outside.py), a secret key in the added lines (scanners/secrets/secret-scan.py), then by the repository's
@@ -31,6 +31,8 @@ sys.path[:0] = [str(Path(__file__).resolve().parent), str(HOOKS), str(GUARD / "_
 from clean_contents import CleanContents, Staged  # noqa: E402
 
 GIT = ("git", "-c", "core.quotepath=off")
+#: What the hook's dispatcher::detect_repo_kind answers.
+KINDS = ("exempt", "corpus", "enforced", "synforger", "no-remote", "other")
 #: The kinds of a repository whose commits must carry one of the allowed addresses.
 ENFORCED = ("synforger", "no-remote", "enforced")
 #: The mode git gives a submodule, which has no blob to read.
@@ -52,6 +54,12 @@ def asked_settings() -> subprocess.Popen:
 
 
 @functools.cache
+def asked_replaced() -> subprocess.Popen:
+    """The git asked for the replaced objects, started at the first call, as `asked_settings` is."""
+    return CleanContents.ask_replaced()
+
+
+@functools.cache
 def settings() -> dict[str, str]:
     """The settings of git the checks go by, as they were written, the last of each. Where git cannot say them
     the commit is refused: read as unset, the repository's own word list would give way to another."""
@@ -62,6 +70,15 @@ def settings() -> dict[str, str]:
                          f"here is not known, and the commit is refused: {os.fsdecode(complaint).strip()}")
     said = os.fsdecode(output)
     return dict(entry.partition("\n")[::2] for entry in said.split("\0") if entry)
+
+
+def repository_kind(answered_into: str) -> str:
+    """The kind of the repository, read from the pipe the hook's shell answers it into while this program starts.
+    Where the shell told none, the run ends refused: no kind is not a kind with fewer checks."""
+    kind = Path(answered_into).read_text(errors="surrogateescape").rstrip("\n")
+    if kind not in KINDS:
+        raise SystemExit(f"[guard] the kind of this repository could not be told ({kind!r}), so the commit is refused")
+    return kind
 
 
 def top_of_work_tree(given: str) -> str:
@@ -143,12 +160,17 @@ def carries_documents(top: str) -> bool:
     if not added:
         return False
     import tempfile     # loaded where it is used, here and in holds_a_word: most commits make no file
+
+    import run_compiled
     with tempfile.NamedTemporaryFile(prefix="guard-added.") as diff:
         diff.write(added)
         diff.flush()
-        # compiled once, as a push runs it (_common/run_compiled.py): `python3 <script>` compiles it every time
-        return subprocess.run([sys.executable, str(GUARD / "_common/run_compiled.py"), str(corpus), "--diff",
-                               diff.name, "--repo", top_of_work_tree(top), "--commit"]).returncode != 0
+        # in this interpreter, compiled once as a push runs it: a python of its own costs a save its start
+        sys.stdout.flush()
+        ended = run_compiled.ran_here(str(corpus), ["--diff", diff.name, "--repo", top_of_work_tree(top), "--commit"])
+    if isinstance(ended, str):
+        print(ended, file=sys.stderr)
+    return ended not in (0, None)
 
 
 def wrong_committer(allowed: list[str]) -> bool:
@@ -193,7 +215,7 @@ def mirror(changes: list[Staged], folder: Path) -> tuple[list[str], list[tuple[S
 
 def holds_a_word(changes: list[Staged]) -> bool:
     """Whether a staged content holds a word of the list, told by the scanner."""
-    clean = CleanContents(listed=settings().get("guard.wordlist", "").rstrip("\n"))
+    clean = CleanContents(listed=settings().get("guard.wordlist", "").rstrip("\n"), replaced=asked_replaced())
     unread = [change for change in changes if not clean.holds(change)]
     if not unread:
         print("anon-scan: clean")
@@ -227,9 +249,10 @@ def leave(status: int) -> None:
 
 
 def main(argv: list[str]) -> int:
-    kind, local_status, allowed, top = argv[0], int(argv[1]), argv[2].splitlines(), argv[3]
+    kind, local_status, allowed_from, top = repository_kind(argv[0]), int(argv[1]), argv[2], argv[3]
     if kind not in ("exempt", "corpus"):
         asked_settings()
+        asked_replaced()
     changes = staged_changes()
     # It runs before the `exempt` exit: an exempt repository skips the scans, not the tabs' folders.
     if held_elsewhere(changes, top):
@@ -253,7 +276,7 @@ def main(argv: list[str]) -> int:
         if os.environ.get("GUARD_CORPUS_SKIP") == "1":
             return local_status
         return 1 if carries_documents(top) else local_status
-    if kind in ENFORCED and wrong_committer(allowed):
+    if kind in ENFORCED and wrong_committer(Path(allowed_from).read_text(errors="surrogateescape").splitlines()):
         return 1
     if not (GUARD / "scanners/words/anon-scan.sh").is_file():
         print("[pre-commit] anon-scan.sh could not be resolved.\n"
