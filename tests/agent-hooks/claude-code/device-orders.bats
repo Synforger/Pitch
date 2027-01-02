@@ -141,7 +141,9 @@ EOF" \
         "$(python 'import os, urllib.request' \
             "urllib.request.urlopen(os.environ['CPC_URL'] + '/device/ops', data=b'{\"op\": \"app.open\"}')")" \
         "$(python 'import http.client' "c = http.client.HTTPConnection('127.0.0.1', 8765)" \
-            "c.request('POST', '/device/ops', '{\"op\": \"app.open\"}')")"
+            "c.request('POST', '/device/ops', '{\"op\": \"app.open\"}')")" \
+        "$(python 'import requests' "requests.post('${DOOR}', json={'op': 'app.open'})")" \
+        "node -e 'fetch(\"${DOOR}\", {method: \"POST\", body: JSON.stringify({op: \"app.open\"})})'"
 }
 
 @test "device orders: an operation that cannot be read is held as ?" {
