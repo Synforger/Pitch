@@ -65,7 +65,7 @@ NOT_LOOKED = ("files this call changed could not be looked at", "could not be ch
 BEHIND_GRACE_S = 3600
 DOCTOR_TIMEOUT_S = 300
 #: The parts of the clone that run as the guard.
-GUARD_PARTS = ("agent-hooks", "git-hooks", "scanners", "_common")
+GUARD_PARTS = ("agent-hooks", "gh-shim", "git-hooks", "scanners", "_common")
 DEPLOYED = ".git-hooks/agent-hooks"
 #: What a session of a tab carries that is not the probe's.
 SESSION_VARIABLES = ("PWA_SID", "AGENT_CHILD")
