@@ -406,6 +406,18 @@ far_from_word() {
     for n in 1 2 3 4 5 6; do [[ "${output}" == *"${n}.txt:"* ]] || { echo "not told: ${n}: ${output}"; return 1; }; done
 }
 
+@test "secret-scan: a token of Sourcegraph on the line under its variable's name is told, however far the word is" {
+    mk_hex 40
+    {
+        printf 'image: source%s/src-cli\n' graph
+        seq -f 'entry %g' 9
+        printf -- '- name: SRC_ACCESS%s\n  value: %s\n' _TOKEN "${HEX}"
+    } > 1.yaml
+    run python3 "${SCAN}" 1.yaml
+    [ "$status" -eq 1 ]
+    [[ "${output}" == *"1.yaml:12"* ]] || { echo "not told: ${output}"; return 1; }
+}
+
 # exchanged <value> — the line of a log that says how a connection's key was agreed on.
 exchanged() { printf 'INF Registered connection key_%s=%s protocol=quic\n' exchange "$1"; }
 
