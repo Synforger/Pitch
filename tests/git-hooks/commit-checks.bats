@@ -330,8 +330,119 @@ PY
     passes
     printf 'zebrafish\n' > "${BATS_TEST_TMPDIR}/strict.txt"
     git config guard.wordlist "${BATS_TEST_TMPDIR}/strict.txt"
-    printf '#!/bin/sh\ncase "$*" in *guard.wordlist*) sleep 2.5 ;; esac\nexec "%s" "$@"\n' "$(command -v git)" \
+    printf '#!/bin/sh\ncase "$*" in *guard*wordlist*) sleep 2.5 ;; esac\nexec "%s" "$@"\n' "$(command -v git)" \
         > "${BATS_TEST_TMPDIR}/bin/git"
     chmod +x "${BATS_TEST_TMPDIR}/bin/git"
     stops
+}
+
+# --- the commit's message (git-hooks/_internal/message_checks.py) -------------------------------
+
+# message_check <text> — the commit-msg of the installed copy over that message.
+message_check() {
+    printf '%s\n' "$1" > "${BATS_TEST_TMPDIR}/COMMIT_EDITMSG"
+    run bash "${GUARD}/git-hooks/commit-msg" "${BATS_TEST_TMPDIR}/COMMIT_EDITMSG"
+}
+message_passes() { message_check "$1"; [ "${status}" -eq 0 ] || { echo "${output}"; return 1; }; }
+message_stops() { message_check "$1"; [ "${status}" -eq 1 ] || { echo "status=${status} ${output}"; return 1; }; }
+# words_read <times> — the word scan ran that many times.
+words_read() { [ "$(runs names)" -eq "$1" ] || { echo "names ran $(runs names)"; return 1; }; }
+
+@test "commit-checks: a message found clean is not read for words again" {
+    message_passes "docs: nothing here"
+    message_passes "docs: nothing here"
+    [[ "${output}" == *"anon-scan: clean"* ]]
+    words_read 1
+    message_passes "docs: nothing hera"
+    words_read 2
+}
+
+@test "commit-checks: a word in a message is found again, never taken as kept" {
+    message_stops "docs: signed ${SENTINEL}"
+    message_stops "docs: signed ${SENTINEL}"
+    words_read 2
+}
+
+@test "commit-checks: a line added to the word list is held to a message read before it" {
+    message_passes "docs: the plan of zebrafish"
+    printf 'zebrafish\n' >> "${ANON_WORDS_FILE}"
+    message_stops "docs: the plan of zebrafish"
+}
+
+@test "commit-checks: after the word scan or the message checks changed, a message is read again" {
+    message_passes "docs: nothing here"
+    printf '# one more form\n' >> "${GUARD}/scanners/words/_internal/scan_files.pl"
+    message_passes "docs: nothing here"
+    words_read 2
+    printf '# one more rule\n' >> "${GUARD}/git-hooks/_internal/message_checks.py"
+    message_passes "docs: nothing here"
+    words_read 3
+}
+
+@test "commit-checks: a message whose kept result is broken, cannot be read or cannot be kept is read" {
+    message_passes "docs: nothing here"
+    local entry
+    for entry in $(kept_entries); do printf '["' > "${entry}"; done
+    message_passes "docs: nothing here"
+    words_read 2
+    chmod 000 $(kept_entries)
+    message_passes "docs: nothing here"
+    words_read 3
+    rm -rf "${KEPT}" && : > "${KEPT}"
+    message_passes "docs: nothing here"
+    message_passes "docs: nothing here"
+    words_read 5
+}
+
+@test "commit-checks: a key in a message is looked for at every commit, whatever is kept of its words" {
+    local message="docs: key = \"${FAKE_KEY}\""
+    message_stops "${message}"
+    message_stops "${message}"
+    mkdir -p "${GUARD_CONFIG_DIR:?}"
+    printf '%s # a fixture\n' "$(grep -o 'fp:[0-9a-f]*' <<< "${output}" | head -1)" \
+        > "${GUARD_CONFIG_DIR}/secret-allow.txt"
+    message_passes "${message}"
+    words_read 1
+    rm "${GUARD_CONFIG_DIR}/secret-allow.txt"
+    message_stops "${message}"
+}
+
+@test "commit-checks: a message changed under the word scan is not kept as clean" {
+    python3 - "${GUARD}/scanners/words/anon-scan.sh" <<'PY'
+import sys
+
+said = open(sys.argv[1]).read()
+under = '[ -z "${CHANGED_UNDER:-}" ] || echo "docs: nothing here" > "${CHANGED_UNDER}"\n'
+assert "set -uo pipefail\n" in said
+open(sys.argv[1], "w").write(said.replace("set -uo pipefail\n", "set -uo pipefail\n" + under))
+PY
+    CHANGED_UNDER="${BATS_TEST_TMPDIR}/COMMIT_EDITMSG" message_passes "docs: signed ${SENTINEL}"
+    message_stops "docs: signed ${SENTINEL}"
+}
+
+# failing_settings — git ends with 128 where it is asked for the settings a commit's checks go by, and the
+# repository holds its commits to a list of its own, which no commit has read yet.
+failing_settings() {
+    git remote set-url origin "${OTHER_URL}"
+    mv "${ANON_WORDS_FILE}" "${BATS_TEST_TMPDIR}/master.txt"
+    unset ANON_WORDS_FILE
+    export ANON_TRUTH_PATH="${BATS_TEST_TMPDIR}/master.txt"
+    printf 'zebrafish\n' > "${BATS_TEST_TMPDIR}/strict.txt"
+    git config guard.wordlist "${BATS_TEST_TMPDIR}/strict.txt"
+    printf '#!/bin/sh\ncase "$*" in *config*guard*wordlist*) exit 128 ;; esac\nexec "%s" "$@"\n' "$(command -v git)" \
+        > "${BATS_TEST_TMPDIR}/bin/git"
+    chmod +x "${BATS_TEST_TMPDIR}/bin/git"
+}
+
+@test "commit-checks: a commit is refused where git cannot say its settings, not read with another list" {
+    stage a.txt "the plan of zebrafish"
+    failing_settings
+    stops
+    [[ "${output}" == *"git config ended with 128"* ]]
+}
+
+@test "commit-checks: a message is refused where git cannot say the settings, not read with another list" {
+    failing_settings
+    message_stops "docs: the plan of zebrafish"
+    [[ "${output}" == *"git config ended with 128"* ]]
 }

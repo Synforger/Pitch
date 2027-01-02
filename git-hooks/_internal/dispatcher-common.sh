@@ -11,6 +11,10 @@
 #   - No external dependencies beyond POSIX + git.
 # =============================================================================
 
+# The top of the work tree, once dispatcher::run_local_hook has asked git for it: asked once a hook. Empty as
+# the library is sourced, so that a variable of the caller's environment never stands for it.
+dispatcher_top=""
+
 # Repo classification.
 #
 # Emits one of:
@@ -71,8 +75,8 @@ dispatcher::is_synforger_url() {
 # own folder (`<platform root>/agents/<agent>/`). Without a platform root there are no such folders.
 dispatcher::in_agent_folder() {
     [ -n "${AGENT_PLATFORM_ROOT:-}" ] || return 1
-    local agents top
-    top="$(git rev-parse --show-toplevel 2>/dev/null || true)"
+    local agents top="${dispatcher_top}"
+    [ -n "${top}" ] || top="$(git rev-parse --show-toplevel 2>/dev/null || true)"
     [ -n "${top}" ] || return 1
     top="$(cd -P "${top}" && pwd)"
     # The agents' folder is `<root>/agents`: unless that is a link, only a path through a folder of that name
@@ -209,6 +213,7 @@ dispatcher::run_local_hook() {
 
     local repo_root
     repo_root="$(git rev-parse --show-toplevel 2>/dev/null || true)"
+    dispatcher_top="${repo_root}"
     [ -n "${repo_root}" ] || return 0
 
     local local_hook="${repo_root}/.githooks/${hook_name}"
@@ -244,7 +249,9 @@ dispatcher::guard_root() {
     # cd -P resolves directory-level symlinks before walking up (the
     # installed lib is a symlinked directory, so the file inside it is not
     # itself a symlink and the readlink loop above does not fire).
-    ( cd -P "$(dirname "${src}")" >/dev/null 2>&1 && cd ../.. >/dev/null 2>&1 && pwd )
+    local folder="${src%/*}"
+    [ "${folder}" != "${src}" ] || folder=.
+    ( cd -P "${folder}" >/dev/null 2>&1 && cd ../.. >/dev/null 2>&1 && pwd )
 }
 
 # Locate a scanner by name: <guard-root>/scanners/<role>/<name>. A copy a
