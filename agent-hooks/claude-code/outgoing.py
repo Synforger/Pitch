@@ -211,6 +211,8 @@ UPLOAD_REMEDY = "Run from the folder that holds the files, leave localDir out, a
 # or `ids` (`id`, `file_id`, `file-ID`, `fileId`, `documentIDs`). A name that only ends in those
 # letters (`valid`, `android`) is not one.
 ID_KEY = re.compile(r"(?:^|[_-])(?i:ids?)$|[a-z0-9]I[Dd]s?$")
+# The name of an argument that takes a place on this machine, whether or not anything is there yet.
+PLACE_KEY = re.compile(r"path|file|dir|folder|root|dest|cwd|out|target|save|location", re.I)
 # What such a name looks like: one word of printable ASCII. A sentence holds a space, or Japanese.
 HANDLE = re.compile(r"[!-~]+")
 # Keys of a tool's input that name local files whose contents are uploaded.
@@ -495,11 +497,16 @@ def strings(value) -> list[str]:
     return []
 
 
-def is_local_path(text: str) -> bool:
-    """An absolute or ~ path on this machine (its folder exists): a name for a local file, not text sent."""
+def is_local_path(text: str, key: str) -> bool:
+    """An absolute or ~ path on this machine, given under the argument `key`: a name for a local file, not text
+    sent. Its folder exists, and either something is there or `key` says it takes a place -- a line that only
+    opens with a slash (`/ and then ...`, `// a comment`) is text."""
     if not text.startswith(("/", "~")) or "\n" in text:
         return False
-    return path_checks.is_dir(Path(os.path.expanduser(text)).parent, untold=False)
+    path = Path(os.path.expanduser(text))
+    if not path_checks.is_dir(path.parent, untold=False):
+        return False
+    return bool(PLACE_KEY.search(key)) or path_checks.exists(path, untold=False)
 
 
 def carried(args: dict) -> tuple[list[str], list[str]]:
@@ -511,7 +518,7 @@ def carried(args: dict) -> tuple[list[str], list[str]]:
 
     def walk(value, key: str = "") -> None:
         if isinstance(value, str):
-            if not is_local_path(value):
+            if not is_local_path(value, key):
                 (handles if ID_KEY.search(key) and HANDLE.fullmatch(value) else texts).append(value)
         elif isinstance(value, dict):
             for k, v in value.items():
@@ -3161,10 +3168,15 @@ def peers_module():
 
 
 def peer_send(args: dict) -> list[Send]:
+    """The send of a `SendMessage`: its summary and every string of its message, a text or a structured one (all
+    but its `type`, one of a fixed few)."""
     to, message = args.get("to"), args.get("message")
-    if not (isinstance(to, str) and to.strip() and isinstance(message, str) and message.strip()):
+    if isinstance(message, dict):
+        message = {key: value for key, value in message.items() if key != "type"}
+    said = [text for text in (*strings(args.get("summary")), *strings(message)) if text.strip()]
+    if not (isinstance(to, str) and to.strip() and said):
         return []   # no text travels: a subscription to the receiver going idle
-    return [Send(SESSION + to.strip(), message, [])]
+    return [Send(SESSION + to.strip(), "\n".join(said), [])]
 
 
 def file_send(tool: str, args: dict, cwd: str, send_scan: Path) -> Send | None:

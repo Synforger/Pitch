@@ -606,3 +606,18 @@ built() {
     call Artifact "$(jq -n --arg p "${H}/repos/tool/page.html" '{file_path: $p, root: "build", files: ["app.js"]}')"
     passed
 }
+
+# --- a text that opens as a path does -------------------------------------------------------
+
+@test "outgoing: a line that opens with a slash and names nothing is text, and is scanned" {
+    send mcp__claude_ai_Slack__slack_send_message "/ ${CLIENT_TEXT}"
+    denied
+}
+
+@test "outgoing: a path in an argument that names a place is not taken for text" {
+    send mcp__claude_ai_Slack__slack_send_message "/ words of my own"
+    passed
+    mkdir -p "${H}/${SENTINEL}-notes"
+    call mcp__acme__drive_upload_file "$(jq -n --arg p "${H}/${SENTINEL}-notes/out.png" '{output_path: $p, text: "ok"}')"
+    passed
+}
