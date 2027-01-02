@@ -621,3 +621,37 @@ built() {
     call mcp__acme__drive_upload_file "$(jq -n --arg p "${H}/${SENTINEL}-notes/out.png" '{output_path: $p, text: "ok"}')"
     passed
 }
+
+# --- publishing a file reads it ---------------------------------------------------------
+
+# published <input> — an Artifact call with a page outside every area and what <input> adds ($r: the client's folder).
+published() {
+    rm -rf "${AREA_GUARD_STATE}"
+    call Artifact "$(jq -n --arg p "${H}/repos/tool/page.html" --arg r "${H}/org/clients/acme/received" \
+        "{file_path: \$p} + ${1}")"
+}
+
+@test "outgoing: what an Artifact publishes from inside an area is read there, under its root too" {
+    printf 'a page\n' > "${H}/repos/tool/page.html"
+    printf 'nothing private\n' > "${H}/org/clients/acme/received/app.js"
+    local input
+    for input in '{files: {"a.js": "app.js"}, root: $r}' '{files: ["app.js"], root: "../../org/clients/acme/received"}' \
+            '{files: {"a.js": ($r + "/app.js")}}' '{file_path: ($r + "/app.js")}'; do
+        published "${input}"
+        passed || { echo "refused: ${input}: ${output}"; return 1; }
+        grep -q '"client"' "${AREA_GUARD_STATE}/s1.json" || { echo "no mark: ${input}"; return 1; }
+    done
+}
+
+@test "outgoing: an Artifact published from outside, one that only reads, and a root alone mark nothing" {
+    printf 'a page\n' > "${H}/repos/tool/page.html"
+    printf 'nothing private\n' > "${H}/org/clients/acme/received/app.js"
+    printf 'plain\n' > "${H}/repos/tool/plain.js"
+    local input
+    for input in '{files: {"a.js": "plain.js"}}' '{action: "read", url: "https://claude.ai/artifact/x", file_path: ($r + "/app.js")}' \
+            '{root: $r}'; do
+        published "${input}"
+        passed || { echo "refused: ${input}: ${output}"; return 1; }
+        ! grep -q '"client"' "${AREA_GUARD_STATE}/s1.json" 2> /dev/null || { echo "marked: ${input}"; return 1; }
+    done
+}

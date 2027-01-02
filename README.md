@@ -1219,7 +1219,8 @@ step earlier, before each tool call, from the same `areas.txt`:
   role (`roles.txt`, below) the session may see whose folder reaches every area
   the call wanted, with the command that asks it (`tabs send <role> <file>`),
   or a session that works there when no role does.
-- A session that reads inside an area (a `Read` / `Grep` / `Glob` target, an
+- A session that reads inside an area (a `Read` / `Grep` / `Glob` target, a file
+  an `Artifact` call publishes or uploads (under its `root` too), an
   area path a `Bash` command names, a `Bash` working directory) is marked
   with the name of the area the path is in. A command names a path where the
   path **stands by itself**:
