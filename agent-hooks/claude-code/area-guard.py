@@ -4943,6 +4943,8 @@ def _ran_scripts(command: str, cwd: str, depth: int, fed_only: bool, every_form:
     line, bodies = split_heredocs(written)
     steps = read_steps(line, written=written)
     found: list[Ran] = []
+    if not fed_only and depth < NESTED:
+        found += [(calls.Source("sh", code, (), None, True), here) for code, here in planted_lines(command, cwd)]
     standing = Standing(cwd, line=line)
     held = HeldValues(steps, written, bodies)
     links = line_links.LineLinks(led_by)
@@ -10010,18 +10012,42 @@ def calls_handed(command: str) -> Iterator[list[str]]:
                 yield rest
 
 
+#: What a variable holds where it stands for a key of git's settings, or for the section such a key begins with: the
+#: sections of the keys the guard's own, the ones that move a send and the ones that hold a login.
+HELD_KEY = re.compile(r"(?:core|guard|url|remote|include|includeif|credential|http)(?:\..*)?", re.I)
+
+
+def keys_written(command: str) -> str:
+    """`command` with each variable written out that holds a key of git's settings and whose value the line leaves
+    in no doubt (`k=<key>; git config "$k" x`), so that the key is read as one typed there. A value the line does not
+    say stays as written, and so does every variable that holds something else."""
+    if "$" not in command or "config" not in command:
+        return command
+    values = destination_words.known_values(command)
+
+    def written_out(found: re.Match) -> str:
+        name = found.group(1) or found.group(2)
+        value = values.get(name, "")
+        held = HELD_KEY.fullmatch(value) and destination_words.set_before_use(name, command, True)
+        return value if held else found.group(0)
+
+    return VARIABLE.sub(written_out, command)
+
+
 def guard_key_change(command: str, cwd: str) -> Refused | None:
     """Why the guard keys the command writes are refused, or None: in the line itself and in each line it
     hands to a shell. `guard.scope corpus` passes where the repository written is the one judged
     (writes_derived_scope)."""
     writes = []
-    for line, stands_here in lines_handed_to_shells(command):
+    read = [each for spelled in dict.fromkeys((command, keys_written(command)))
+            for each in lines_handed_to_shells(spelled)]
+    for line, stands_here in read:
         # a key a loop hands its body (`for k in guard.scope; do git config "$k" exempt; done`) is judged in its round
         rounds = line
         if "for" in line and GUARD_KEYS.search(line):
             import written_loops
             rounds = written_loops.opened(line, every=True)
-        for each in dict.fromkeys((line, rounds)):
+        for each in dict.fromkeys((line, rounds, keys_written(line))):
             if (found := guard_key_writes(each)) and not (stands_here and writes_derived_scope(each, cwd)):
                 writes += found
     if not writes:
@@ -11273,6 +11299,8 @@ def credential_change(command: str, cwd: str, depth: int = 0) -> Refused | None:
         rounds = written_loops.opened(command, every=True)
         if rounds != command and (reason := credential_change(rounds, cwd, depth)):
             return reason
+    if (spelled := keys_written(command)) != command and (reason := credential_change(spelled, cwd, depth)):
+        return reason
     for program, code, here in ran_scripts(command, cwd) if depth < NESTED else []:
         lines = "\n".join(line for line in code.splitlines() if not line.lstrip().startswith("#"))
         if SHELL_CODE.fullmatch(program) and (reason := credential_change(lines, here, depth + 1)):
@@ -11439,6 +11467,9 @@ def settings_change(tool: str, args: dict, cwd: str, written: str, depth: int = 
     if tool != "Bash":
         return None
     command = args.get("command", "")
+    if (spelled := keys_written(command)) != command and (
+            found := settings_change(tool, {"command": spelled}, cwd, "", depth)):
+        return found
     for program, code, here in ran_scripts(command, cwd) if depth < NESTED else []:
         lines = "\n".join(line for line in code.splitlines() if not line.lstrip().startswith("#"))
         if SHELL_CODE.fullmatch(program) and (found := settings_change(tool, {"command": lines}, here, "", depth + 1)):
@@ -11470,6 +11501,60 @@ def settings_change(tool: str, args: dict, cwd: str, written: str, depth: int = 
                 and (program := brought_settings.carried_by(output)) is not None:
             return f"{output.target}, which git reads its settings from, put there by {program}: {MOVES_SENDS}"
     return None
+
+
+def planted_lines(command: str, cwd: str) -> list[tuple[str, str]]:
+    """(the line, the folder) for each setting naming a program that `command` gives in a way
+    shell_commands.run_lines does not read: by variables (the GIT_CONFIG_KEY_n pairs, `--config-env`) or by text it
+    puts into a git config file. git runs such a line at a later step, where no one judges it, so it is judged as a
+    line of this call."""
+    if "config" not in command and "GIT_CONFIG_KEY" not in command:
+        return []
+    import git_program_settings
+    whole = heredoc_bodies_as_words(command)
+    given = [word for words, _, _, _ in read_steps(whole, written=command) for word in words]
+    settings = [(setting, cwd) for setting in git_program_settings.given_by_words(given)]
+    commands, outputs = brought_steps(in_run_order(whole), cwd, os.path.expandvars) if ">" in command else ([], [])
+    printed = [text for program, args, _ in commands if program in ("echo", "printf")
+               if (text := git_program_settings.written_text(program, args)) is not None]
+    texts: dict[tuple[str, str], list[str]] = {}
+    for program, args, _, target, piped, here in outputs:
+        if settings_file_kind(target, here) not in ("git", "repository"):
+            continue
+        # a group, or a `cat` that passes on a pipe, puts out what the line prints
+        own = None if piped and program == "cat" else git_program_settings.written_text(program, args)
+        texts.setdefault((target, here), []).extend(printed if own is None else [own])
+    settings += [(setting, here) for (_, here), parts in texts.items()
+                 for setting in git_program_settings.in_text("\n".join(parts))]
+    return [(line, here) for setting, here in settings if (line := program_line(*setting)) is not None]
+
+
+def program_line(key: str, value: str) -> str | None:
+    """The line git hands to a shell for a setting, or None where it hands none worth reading."""
+    import git_program_settings
+    entry = next(each for each in registry.entries("git", "runs_lines") if "subcommands" not in each)
+    line = git_program_settings.line_of(entry, key, value)
+    return None if not line or line in entry.get("idle", ()) else line
+
+
+def planted_by_file_tool(tool: str, args: dict, path: Path) -> list[str]:
+    """The lines a Write or an Edit of a git config file has git hand to a shell, that the text it takes the place of
+    did not."""
+    if tool == "NotebookEdit" or settings_file_kind(path) not in ("git", "repository"):
+        return []
+    import git_program_settings
+    if tool == "Write":
+        try:
+            old = path.read_text(errors="replace")
+        except OSError:
+            old = ""
+        pairs = [(args.get("content", ""), old)]
+    else:
+        edits = args.get("edits") if tool == "MultiEdit" else [args]
+        pairs = [(edit.get("new_string", ""), edit.get("old_string", "")) for edit in edits or []]
+    added = [setting for new, old in pairs
+             for setting in sorted(set(git_program_settings.in_text(new)) - set(git_program_settings.in_text(old)))]
+    return [line for setting in added if (line := program_line(*setting)) is not None]
 
 
 def placing_program(command: str) -> str | None:
@@ -12780,6 +12865,16 @@ def main() -> int:
         deny(f"area-guard: an agent does not change how the operator signs in ({changed.reason}): {why}")
         return 0
 
+    # A program a file tool names in a git config file runs when git comes to it: its line is held to the same.
+    if tool in WRITES and (planted := planted_by_file_tool(tool, args, Path(written))):
+        held_in = Path(written).parent
+        here = str(held_in.parent) if held_in.name == ".git" else cwd
+        code = "\n".join(planted)
+        if (reason := bypass(code, here, areas) or credential_change(code, here)) and (
+                why := (OPERATORS_OWN if reason.operators else owner_refusal())):
+            deny(f"area-guard: {written} would have git run a line an agent does not run itself "
+                 f"({reason.reason}): {why}")
+            return 0
     if moved := settings_change(tool, args, cwd, written):
         deny(f"area-guard: an agent does not write {moved}: {OPERATORS_OWN}")
         return 0

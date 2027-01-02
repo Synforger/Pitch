@@ -39,6 +39,7 @@ from typing import NamedTuple
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "agent-hooks" / "claude-code"))
 from programs import registry  # noqa: E402
+import git_program_settings  # noqa: E402
 from command_inputs import (A_PIPE, GROUPS, HEADS, LEADS, NUMBERED, PIPES, UNFILLED, Input, descriptors_of, fed_groups,
                             held_by, innermost, joined, piped_from, program_at, read_input)
 
@@ -1473,8 +1474,8 @@ def _joined(name: str, words: list[Word]) -> tuple[list[Word], list[str], list[l
 
 def run_lines(name: str, words: list[Word], before: list[Word]) -> list[str]:
     """The command lines a program that stays itself hands to a shell by words of its own (`git rebase -x <line>`,
-    `git -c core.editor=<line>`, `GIT_EDITOR=<line> git commit`), from the `runs_lines` entries of the program
-    table. `before` are the words in front of the program. A line run in a folder the program's options name is
+    `git -c core.editor=<line>`, `git config core.editor <line>`, `GIT_EDITOR=<line> git commit`), from the
+    `runs_lines` entries of the program table. `before` are the words in front of the program. A line run in a folder the program's options name is
     written behind a `cd` to it."""
     entries = registry.entries(name, "runs_lines")
     if not entries:
@@ -1506,18 +1507,21 @@ def run_lines(name: str, words: list[Word], before: list[Word]) -> list[str]:
     for setting, _ in settings:
         key, _, value = setting.partition("=")
         named = bool(sub) and key.lower() == f"{always.get('alias_setting')}{sub}".lower()
-        if re.fullmatch(always.get("setting", "(?!)"), key, re.I):
-            lines.append(value)
-        elif value.startswith(("!", "/")) and re.fullmatch(always.get("helper_setting", "(?!)"), key, re.I):
-            if not re.fullmatch(always.get("idle_helper", "(?!)"), value.removeprefix("!")):
-                lines.append(f"{value.removeprefix('!')} {always.get('helper_word')}")
-        elif value.startswith("!") and re.fullmatch(always.get("bang_setting", "(?!)"), key, re.I):
-            # The words after an alias are added to its line.
-            lines.append(f"{value[1:]} {shlex.join(rest)}".rstrip() if named else value[1:])
+        if (line := git_program_settings.line_of(always, key, value)) is not None:
+            # The words after an alias the call runs are added to its line.
+            bang = named and value.startswith("!")
+            lines.append(f"{line} {shlex.join(rest)}".rstrip() if bang else line)
         elif named:
             # A plain alias is a subcommand of the program, which keeps the call's other options and settings.
             kept = [word for other, spelled in settings if other != setting for word in spelled]
             whole.append(f"{shlex.join([words[0], *own, *kept])} {value} {shlex.join(rest)}".rstrip())
+    # A setting the call writes runs its line when git comes to it: the line is judged as this call's own.
+    if sub and sub == always.get("setting_subcommand"):
+        tables = (registry.words_of(name, "writes", key, subcommand=sub)
+                  for key in ("read_words", "write_words", "options_with_value"))
+        if written := git_program_settings.written_by_config(rest, *tables):
+            if (line := git_program_settings.line_of(always, *written)) is not None:
+                lines.append(line)
     for entry in entries:
         if sub in entry.get("subcommands", ()):
             lines += _entry_lines(entry, rest)
