@@ -12250,12 +12250,19 @@ def sends_apart(command: str, cwd: str) -> bool:
 JUDGED: list[dict] = []
 
 
-def sparing_the_exit(judge: Callable[[], int]) -> Callable[[], int]:
-    """`judge`, with what it made set aside from the garbage collector as it returns. The process ends after one
-    judgement, and Python looks through every object once more as it ends: tens of milliseconds after a long line,
-    for nothing, as files are closed and what is printed is written out without that look."""
+#: How many objects are made between two looks of the garbage collector while a call is judged: at Python's 2000 it
+#: looked some 80 times on a long line. What is left in a cycle is still taken back, fifty times more seldom.
+COLLECT_EVERY = 100_000
+
+
+def sparing_the_collector(judge: Callable[[], int]) -> Callable[[], int]:
+    """`judge`, with the garbage collector looking seldom while it runs (COLLECT_EVERY), and with what it made set
+    aside from the collector as it returns. The process ends after one judgement, and Python looks through every
+    object once more as it ends: tens of milliseconds after a long line, for nothing, as files are closed and what is
+    printed is written out without that look."""
     @functools.wraps(judge)
     def sparing() -> int:
+        gc.set_threshold(COLLECT_EVERY)
         try:
             return judge()
         finally:
@@ -12332,7 +12339,7 @@ def refusing_unjudged(judge: Callable[[], int]) -> Callable[[], int]:
     return refusing
 
 
-@sparing_the_exit
+@sparing_the_collector
 @noting_start
 @judged_again_too(cdpath.OFF, cdpath.took)
 @judged_again_too(escaped_dollars.AGAIN, escaped_dollars.found)
