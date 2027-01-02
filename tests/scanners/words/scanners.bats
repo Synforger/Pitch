@@ -1615,7 +1615,11 @@ TABLE
 @test "anon-fix: a dry run says how many rules there are and shows none of them" {
     mk_repo other
     echo "clean" > more.txt && git add more.txt && commit_bypassing_hooks "feat: more"
-    run bash "${GUARD_ROOT}/scanners/words/anon-fix.sh" --range HEAD~1..HEAD --dry-run
+    # A dry run asks only that the rewrite tool is there: a stand-in that fails when called stands for it.
+    mkdir -p "${BATS_TEST_TMPDIR}/bin"
+    printf '#!/bin/sh\nexit 1\n' > "${BATS_TEST_TMPDIR}/bin/git-filter-repo"
+    chmod +x "${BATS_TEST_TMPDIR}/bin/git-filter-repo"
+    PATH="${BATS_TEST_TMPDIR}/bin:${PATH}" run bash "${GUARD_ROOT}/scanners/words/anon-fix.sh" --range HEAD~1..HEAD --dry-run
     [ "$status" -eq 0 ] || { echo "${output}"; return 1; }
     [[ "$output" == *"1 regex rules"* ]]
     [[ "$output" != *"${SENTINEL}"* ]]
