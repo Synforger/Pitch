@@ -15,6 +15,7 @@ from __future__ import annotations
 import json
 import re
 from collections.abc import Iterable, Sequence
+from types import ModuleType
 
 import apart_addresses
 import destination_words
@@ -46,7 +47,8 @@ ESCAPES = re.compile(r"\\+(?=[\"'])")
 QUOTING = str.maketrans("", "", "\\\"'")
 
 
-def cpc_names(words: Sequence[str], assigned: Iterable[str], inherited: str | None, judged) -> list[str]:
+def cpc_names(words: Sequence[str], assigned: Iterable[str], inherited: str | None,
+              judged: ModuleType) -> list[str]:
     """The names `cpc <words>` sends to. `assigned` are the values the line gives CPC_URL, `inherited` the one
     it is run with."""
     if not (operation := _cpc_operation(words)):
@@ -56,7 +58,8 @@ def cpc_names(words: Sequence[str], assigned: Iterable[str], inherited: str | No
     return _held(bases or _bases([DEFAULT_URL + DOOR]), [operation], judged)
 
 
-def line_names(sends: Iterable, line: str, inherited: str | None, runtime_word: str, judged) -> list[tuple]:
+def line_names(sends: Iterable, line: str, inherited: str | None, runtime_word: str,
+               judged: ModuleType) -> list[tuple]:
     """(send, name) for each operation the sends of a command line ask for: a send to `/device/ops`, or one
     whose address the line writes with a variable ahead of that path. `runtime_word` is what a send says of a
     body or an address the shell fills in."""
@@ -78,7 +81,7 @@ def line_names(sends: Iterable, line: str, inherited: str | None, runtime_word: 
     return found
 
 
-def code_names(code: str, python: bool, inherited: str | None, judged) -> list[str]:
+def code_names(code: str, python: bool, inherited: str | None, judged: ModuleType) -> list[str]:
     """The names that code which calls out sends to, where it writes the path: its address may be put together
     as it runs, so each port of this machine it writes is taken, and the one `cpc` would use."""
     calls_out = handed_to_addresses.PYTHON_CALLS_OUT if python else handed_to_addresses.OTHER_CALLS_OUT
@@ -154,7 +157,7 @@ def _bases(urls: Iterable[str]) -> list[str]:
     return list(dict.fromkeys(name for url in urls for name in local_names.names(url) if name.endswith(DOOR)))
 
 
-def _held(bases: Sequence[str], operations: Sequence[str], judged) -> list[str]:
+def _held(bases: Sequence[str], operations: Sequence[str], judged: ModuleType) -> list[str]:
     """The names of the operations at `bases` that a line has something of their own to say about."""
     names = []
     for base in bases:
