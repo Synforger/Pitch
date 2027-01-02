@@ -20,7 +20,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "_common"))
 import guard_places  # noqa: E402
 from later import later_pattern  # noqa: E402
-from path_forms import holds_below  # noqa: E402
+from path_forms import compared_names, holds, holds_below  # noqa: E402
 
 #: What follows a session's id in the name of its record: the record itself, and the two names Claude Code
 #: puts one aside under.
@@ -126,7 +126,7 @@ def session_of(path: Path, homes: Iterable[Path]) -> str | None:
         if (parts := _below(path, folder)) and (found := COPIED_RECORD.fullmatch("/".join(parts))):
             return found["session"].lower()
     for home in homes:
-        if home in path.parents and (found := RECORD.fullmatch(path.relative_to(home).as_posix())):
+        if holds_below(home, path) and (found := RECORD.fullmatch("/".join(path.parts[len(home.parts):]))):
             return found["session"].lower()
     return None
 
@@ -198,9 +198,9 @@ def _sessions_under(folder: Path, homes: tuple[Path, ...]) -> frozenset[str]:
         if inside := session_of(folder, homes):
             found.add(inside)
     for home in homes:
-        if folder == home or folder in home.parents:
+        if holds(folder, home):
             records = home.glob(RECORDS)
-        elif home in folder.parents and folder.relative_to(home).parts[0].startswith(".claude"):
+        elif holds_below(home, folder) and compared_names(folder)[len(home.parts)].startswith(".claude"):
             records = set(folder.rglob("*.jsonl*")) | set(folder.glob(OF_ONE))
         else:
             continue

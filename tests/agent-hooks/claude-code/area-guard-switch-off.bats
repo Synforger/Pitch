@@ -1283,3 +1283,19 @@ ZSH_SPELLINGS=('$=d' '$^d' '$~d' '${=d}' '${^d}' '${~d}' '${(e)d}' '${d:A}' '$d:
     write_to "${upper_home}/.Claude/history.jsonl"; denied
     bash_in "${H}" "echo x > ${upper_home}/scratch/history.jsonl"; passed
 }
+
+@test "area-guard: a record read through another case of its folders marks what its session had read" {
+    local id="3d4e5f6a-7b8c-4d9e-8f0a-1b2c3d4e5f6a" upper_home
+    upper_home="${H%/*}/$(basename "${H}" | tr '[:lower:]' '[:upper:]')"
+    record_of "${id}" client
+    export GUARD_WORK_FOLDER="${CASE}"
+    agent Read file_path "${upper_home}/.claude/projects/-work/${id}.jsonl" "${H}" s2
+    [ "$(jq -c .areas "${AREA_GUARD_STATE}/s2.json")" = '["client"]' ] || { echo "read: ${output}"; return 1; }
+    # a folder in another case is read only where the disk takes it for the folder
+    if [ -d "${H}/.claude/PROJECTS" ]; then
+        export GUARD_WORK_FOLDER="${PERSONAL}"
+        bash_in "${H}" "grep -rn notes ${H}/.claude/PROJECTS" s3; denied
+        [[ "${output}" == *"this call reads inside client"* ]]
+    fi
+    unset GUARD_WORK_FOLDER
+}
