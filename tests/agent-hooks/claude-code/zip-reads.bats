@@ -96,6 +96,19 @@ each_code() {
         $'import zipfile\nz = zipfile.ZipFile("here.zip")\ndef wanted(n):\n    return n.endswith(".xml")\nfor n in filter(wanted, z.namelist()):\n    print(z.read(n)[:80])'
 }
 
+@test "zip reads: a part of the entries, and a flag of one that only decides what is printed, write nothing" {
+    each_code passed \
+        $'import zipfile\nz = zipfile.ZipFile("here.zip")\nfor i in z.infolist()[:6]:\n    print("a" if i.flag_bits else "b")' \
+        $'import zipfile\nz = zipfile.ZipFile("here.zip")\nfor i in z.infolist()[:6]:\n    print(i.filename if not i.flag_bits else i.filename)' \
+        $'import zipfile\nz = zipfile.ZipFile("here.zip")\nfor i in z.infolist()[:6]:\n    print(i.filename or i.flag_bits)' \
+        $'import zipfile\nz = zipfile.ZipFile("here.zip")\nfor i in z.infolist()[:6]:\n    print(i.filename if not i.flag_bits & 0x800 else i.filename)' \
+        $'import zipfile\nz = zipfile.ZipFile("here.zip")\nfor i in z.infolist()[:6]:\n    print(i.filename, i.flag_bits)'
+    each_code denied \
+        $'import zipfile\nz = zipfile.ZipFile("here.zip")\nfor i in z.infolist()[:6]:\n    open(i.filename if i.flag_bits else "b", "w")' \
+        $'import zipfile\nz = zipfile.ZipFile("here.zip")\nfor i in z.infolist()[:6]:\n    open(i.filename or "b", "w")' \
+        $'import zipfile\nz = zipfile.ZipFile("here.zip")\nfor i in z.infolist()[:6]:\n    z.extract(i if i.flag_bits else i.filename)'
+}
+
 @test "zip reads: what is taken out of a zip and written to a file is a write" {
     each_code denied \
         $'import zipfile\ndef dump(z, n):\n    open(n, "wb").write(z.read(n))\nz = zipfile.ZipFile("here.zip")\nfor n in z.namelist():\n    dump(z, n)' \
