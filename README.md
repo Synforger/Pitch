@@ -2020,7 +2020,10 @@ step earlier, before each tool call, from the same `areas.txt`:
   (the other machine runs it), `tmux send-keys`, `expect`'s `spawn` and osascript's `do shell script`;
   and the programs that run what follows their own words (`direnv exec`, `arch`, `script`, `op run --`,
   `launchctl asuser`). Taking away, moving away or opening up (`rm`, `trash`, `mv`, `chmod`) a file that
-  keeps one, or a folder that holds one, is refused too. A shell function the command, a script it runs or a
+  keeps one, or a folder that holds one, is refused too. A script, and the code the line holds, is read with
+  the words it is handed in place (above), so a key named by such a word is written or taken away as one the
+  code spells; a word Python code hands to a command it runs is judged as that command line (`ssh -i <key>`
+  passes). A shell function the command, a script it runs or a
   file it sources defines is read where it is defined, and its body once more behind each call of it with the
   call's words in place (`$1`, `$@`, `$*`, a loop over them, a `shift`; once for each number of words a `shift`
   or a `set` may have taken away where the text does not say), whatever the function is called. So is the code of
@@ -2722,7 +2725,10 @@ step earlier, before each tool call, from the same `areas.txt`:
   - a script it runs in turn with those words (`python3 put.py "$1"`), and one
     that moves to the folder it is given (`cd "$1"`) before it writes a relative name;
   - a Node, Ruby, Perl or PHP file that takes its arguments (`process.argv`,
-    `ARGV`, `$ARGV`, `$argv`) and spells a call that writes or runs a program.
+    `ARGV`, `$ARGV`, `$argv`) and spells a call that writes or runs a program;
+  - the code the line itself holds and hands words to, read as a file of that
+    language is (`python3 -c '…' <path>`, `perl -e`, `ruby -e`, `node -e`, `-`
+    fed by a heredoc, a here-string or a pipe, `bash -c '…' _ <path>`).
 
   A script that only reads the word, or writes somewhere else, passes. So does
   the guard's own scan of private documents (`corpus-scan.py --where`), as its
