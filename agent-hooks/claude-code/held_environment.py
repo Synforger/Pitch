@@ -108,12 +108,16 @@ def settled(word: str, values: dict[str, str], unsure: set[str]) -> str:
             return given if stands else ""
         return values[name] if stands else given
 
+    if "${" not in word:
+        return word
     return shell_assignments.SPELLED_DEFAULT.sub(one, word)
 
 
 def spelled_defaults(word: str) -> list[str]:
     """`word` as the defaults it spells would make it, where that reads otherwise: each taken, and once more with
     the word of each `+` left out."""
+    if "${" not in word:
+        return []
     found: list[str] = []
     for left_out in (False, True):
         read = word

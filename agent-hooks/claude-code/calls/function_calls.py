@@ -83,6 +83,8 @@ LOOPS_OVER_WORDS = re.compile(r"\bfor\s+\w+\s*(?:;|\n)\s*do\b")
 DEFINED = re.compile(r"(?<![^\s;&|(){}'\"`])([^=\s$`'\"(){};&|<>]+)[ \t]*\([ \t]*\)|\bfunction[ \t]+([^\s(){};&|<>]+)")
 #: What moves a script's own words, or gives it others: past it a `$1` may be any of them.
 MOVES_OWN = re.compile(r"\bset\s+(?:--|[^-+\s;|&])|\bshift\b")
+#: The default of a positional parameter: `${1:-x}`.
+POSITIONAL_DEFAULT = re.compile(r"\$\{[1-9]:?[-=]")
 #: The option that hands a shell its code: the words behind that code's `$0` are its `$1` on.
 CODE_OPTION = re.compile(r"-[A-Za-z]*c")
 #: A shell handed words for the code its stdin holds: `bash -s <word>`.
@@ -483,6 +485,8 @@ def _with_words_handed_on(code: str, words: Sequence[str]) -> str:
     """The script `code` with the `"$@"` that a call outside its functions hands one of them written out as the words
     the script is run with, none for none, so that the body behind the call is filled with them. As it is where the
     shell fills one of those words in, or the script moves them."""
+    if "$@" not in code and "${@}" not in code:
+        return code
     tokens = _read(code)
     others = _others_words(code, tokens)
     if any("$" in word or "`" in word for word in words) or _moves_own_words(code, others):
@@ -505,6 +509,8 @@ def with_unhanded_defaults(text: str, words: Sequence[str]) -> str:
     (`${1:-x}` as `x`). It holds one for sure where the word and each before it are handed as written: one the shell
     fills in may be empty, or no word at all. A `$1` that is not the script's own (_others_words), or is kept for
     another shell (`\\$1`), stays, and so does every one of a script that moves its words."""
+    if not POSITIONAL_DEFAULT.search(text):
+        return text
     tokens = _read(text)
     others = _others_words(text, tokens)
     if not tokens and DEFINES.search(text) or _moves_own_words(text, others):

@@ -301,9 +301,16 @@ def how_run(line: str, stdin_runner: Runner) -> dict[int, str]:
     return found
 
 
+#: What a name may be quoted by and stays the same name (`c\at`, `'cat'`), a line joined to the next included.
+QUOTING = re.compile(r"""\\\n|[\\'"]""")
+
+
 def code_takers(line: str) -> dict[int, str]:
     """For each mark of `line` (as how_run takes it) whose body a `cat` or a `tee` passes on to an interpreter that
     takes its code from standard input (`cat <<E | python3`): that interpreter. A shell is how_run's to tell."""
+    bare = QUOTING.sub("", line)
+    if "cat" not in bare and "tee" not in bare and "$'" not in line:
+        return {}
     try:
         whole = line_shape.read(line)
     except ValueError:
