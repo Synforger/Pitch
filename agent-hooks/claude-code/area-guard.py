@@ -194,7 +194,7 @@ import refusal_hints  # noqa: E402
 import remote_runs  # noqa: E402
 import line_links  # noqa: E402
 import relative_links  # noqa: E402
-from path_forms import holds, holds_as_written, holds_below, line_holds, remembering, resolved  # noqa: E402
+from path_forms import holds, holds_as_written, holds_below, line_holds, remembering, resolved, told  # noqa: E402
 import boundary_keys  # noqa: E402
 import carried_text  # noqa: E402
 import container_commands  # noqa: E402
@@ -301,10 +301,18 @@ GIT_SEND = re.compile(r"\bgit\b[^|;&]*?\s(commit|push)\b")
 
 
 def real(path: str | Path, base: str | None = None) -> Path:
-    p = Path(os.path.expanduser(os.path.expandvars(str(path))))
+    """Where `path`, read from `base` when it is not from the root, leads. A command names the same few paths over and
+    over, so one judgement asks once for the same words (path_forms.remembering)."""
+    kept, words = told(), (str(path), base)
+    if kept is not None and (found := kept.get(words)) is not None:
+        return found
+    p = Path(os.path.expanduser(os.path.expandvars(words[0])))
     if not p.is_absolute() and base:
         p = Path(base) / p
-    return resolved(p)
+    found = resolved(p)
+    if kept is not None and p.is_absolute():
+        kept[words] = found
+    return found
 
 
 def corpus_module():
@@ -2972,7 +2980,12 @@ def rebinds(code: str, name: str) -> bool:
     them), it may whenever the name stands anywhere but inside an expansion (`$X`, `${X:-…}`) or among
     the words echo prints, whenever it runs other code in this shell (source, `.`, eval, exec, put
     after builtin or command too), and when a default assigns it (`${X:=…}`). Code that cannot be
-    split may."""
+    split may. Asked once for the same code and name while a line is judged: a script is split for each."""
+    return calls.once_for_the_line(("rebinds", code, name), lambda: _rebinds(code, name))
+
+
+def _rebinds(code: str, name: str) -> bool:
+    """rebinds, worked out."""
     word = re.escape(name)
     if re.search(rf"\$\{{{word}:?=", code):
         return True

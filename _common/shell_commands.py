@@ -32,6 +32,7 @@ import os
 import re
 import shlex
 import sys
+from collections.abc import Sequence
 from pathlib import Path
 from typing import NamedTuple
 
@@ -254,6 +255,20 @@ class Word(str):
         return word
 
 
+def whole_words(words: Sequence[str]) -> tuple | None:
+    """All a reader can tell of `words`, as a key to keep an answer by, a Word being more than its letters; None where
+    one is of another kind of string, which may hold more."""
+    told: list[object] = []
+    for word in words:
+        if type(word) is str:
+            told.append(word)
+        elif type(word) is Word:
+            told.append((str(word), word.expands, word.globs, word.found, word.bare))
+        else:
+            return None
+    return tuple(told)
+
+
 class _CommandFields(NamedTuple):
     words: list[Word]
     stdin: tuple[str, str] | None   # ("file", path) / ("text", text) / ("unknown", why)
@@ -464,52 +479,68 @@ def _tokens(line: str, held: list[tuple[int, str]] | None = None,
     return list(tokens)
 
 
-#: From this length on a split keeps where it can be gone on from, and the last of those splits are looked at.
-RESUMABLE = 2000
-EARLIER_SPLITS = 8
-#: (line, where it can be gone on from, tokens, held, places) of the last long lines split. A place to go on from is
-#: (the position, how many tokens, held and places stood there, the `{` open there).
-_earlier: list[tuple[str, list[tuple[int, int, int, int, int]], list, list, list]] = []
+class _Stretch(NamedTuple):
+    """What a split read from one line start it can be gone on from to the next such start: its text, its tokens, the
+    command lines inside and where each token stands (both counted from the stretch's own start), and the `{` open
+    after it."""
+
+    text: str
+    tokens: tuple[tuple, ...]
+    held: tuple[tuple[int, str], ...]
+    places: tuple[tuple[int, int], ...]
+    braces: int
+
+
+#: The stretches read, by the `{` open where one starts, whether it heads its text, and its first line. A stretch is
+#: kept only where nothing but its own text and that state decided what it gave (_split), so any line that holds it in
+#: the same state takes it as read.
+_stretches: dict[tuple[int, bool, str], list[_Stretch]] = {}
+#: The characters of text kept as stretches, and how many are kept before all are dropped: a process that outlives one
+#: call does not grow without end. The longest command met keeps about half a million.
+_kept_size = [0]
+STRETCHES_KEPT_CHARS = 2_000_000
 #: How far into the text of the split under way the looking for the closing of an arithmetic has read, one past its
-#: end where none was found. A line start before there is no place to go on from: what another text holds behind it
-#: may make another thing of what was opened.
+#: end where none was found. A line start before there ends no stretch: what another text holds behind it may make
+#: another thing of what was opened.
 _looked = [0]
+#: Whether the split under way has asked of the whole text before a place (begins_word): what it read since the last
+#: line start then hangs on what stands before the stretch.
+_looked_behind = [False]
 
 
-def _read_before(line: str) -> tuple[list, list, list, list, int, int]:
-    """What an earlier split read of the longest head this line shares with it: (the places to go on from, tokens,
-    held, places, the position to go on from, the `{` open there). A head ends where a line does, past all that was read
-    ahead of it, so what was read of it does not hang on what follows."""
-    best = None
-    for before, resumable, tokens, held, places in _earlier:
-        low, high = 0, len(resumable)
-        while low < high:     # a head that is shared has every shorter one shared too
-            middle = (low + high) // 2
-            end = resumable[middle][0]
-            if line[:end] == before[:end]:
-                low = middle + 1
-            else:
-                high = middle
-        if low and (best is None or resumable[low - 1][0] > best[0][-1][0]):
-            best = resumable[:low], tokens, held, places
-    if best is None:
-        return [], [], [], [], 0, 0
-    resumable, tokens, held, places = best
-    at, read, inside, stood, braces = resumable[-1]
-    return resumable, tokens[:read], held[:inside], places[:stood], at, braces
+def _stretch_at(line: str, at: int, braces: int) -> _Stretch | None:
+    """The stretch kept that stands at the line start `at` of `line`, `braces` being open there; None where none does."""
+    end = line.find("\n", at)
+    if end < 0:
+        return None
+    for stretch in _stretches.get((braces, at == 0, line[at:end + 1]), ()):
+        if line.startswith(stretch.text, at):
+            return stretch
+    return None
+
+
+def _keep_stretch(stretch: _Stretch, braces: int, heads: bool) -> None:
+    """Keep what was read of a stretch that `braces` were open ahead of and that `heads` its text or not."""
+    if _kept_size[0] > STRETCHES_KEPT_CHARS:
+        _stretches.clear()
+        _kept_size[0] = 0
+    _kept_size[0] += len(stretch.text)
+    first = stretch.text[:stretch.text.index("\n") + 1]
+    _stretches.setdefault((braces, heads, first), []).append(stretch)
 
 
 @functools.lru_cache(maxsize=None)
 def _split(line: str) -> tuple[tuple[tuple, ...], tuple[tuple[int, str], ...], tuple[tuple[int, int], ...]]:
     """What _tokens gives of a line: its tokens, the command lines inside and where each token stands. A line is
-    split once, however many readers ask: none of them changes a token. A long line that begins as one split before
-    is read on from the last line start they share (_read_before): the readers ask for the same script again with
-    one command of it changed."""
+    split once, however many readers ask: none of them changes a token. The readers ask for the same script again with
+    commands of it changed, moved or written ahead, so what stands between two line starts is read once for all the
+    lines that hold it (_Stretch)."""
     size = len(line)
-    resumable, tokens, held, places, at, braces = _read_before(line) if size >= RESUMABLE else ([], [], [], [], 0, 0)
-    if size >= RESUMABLE:
-        _earlier.insert(0, (line, resumable, tokens, held, places))     # kept also where the rest cannot be read
-        del _earlier[EARLIER_SPLITS:]
+    tokens: list[tuple] = []
+    held: list[tuple[int, str]] = []
+    places: list[tuple[int, int]] = []
+    at = braces = 0
+    cases = 0       # the `case`s open: no stretch ends inside one
     _looked[0] = 0
     inner: list[str] = []
     pending: list[tuple[bool, str, bool, list]] = []   # (tabs stripped, delimiter, quoted, body)
@@ -523,6 +554,15 @@ def _split(line: str) -> tuple[tuple[tuple, ...], tuple[tuple[int, str], ...], t
         if opened is not None:
             held.extend((opened, code) for code in codes)
 
+    # a line start where a stretch may begin: (the place, how many tokens, held and places stand there, the `{` open)
+    begins = (0, 0, 0, 0, 0)
+    _looked_behind[0] = False
+    while stretch := _stretch_at(line, at, braces):
+        tokens.extend(stretch.tokens)
+        held.extend((at + where, code) for where, code in stretch.held)
+        places.extend((at + start, at + end) for start, end in stretch.places)
+        at, braces = at + len(stretch.text), stretch.braces
+        begins = (at, len(tokens), len(held), len(places), braces)
     while at < size:
         char = line[at]
         if char in " \t":
@@ -599,6 +639,8 @@ def _split(line: str) -> tuple[tuple[tuple, ...], tuple[tuple[int, str], ...], t
                 else:
                     places.append((front, front + 1) if part == "{" else (front, back))
                     front += 1
+                if head and not target and part.bare in ("case", "esac"):
+                    cases = cases + 1 if part.bare == "case" else max(cases - 1, 0)
                 if not target:
                     # `function f {` and `repeat 3 {`: the head stands past the word after theirs.
                     head = part in HEADS or tokens[-2:-1] in ([("word", "function")], [("word", "repeat")])
@@ -608,10 +650,24 @@ def _split(line: str) -> tuple[tuple[tuple, ...], tuple[tuple[int, str], ...], t
             inner.clear()
             word_end = at
         places += [(begun, at)] * (len(tokens) - len(places))
-        # a line start all of whose head is read: past every look ahead, and short of the end of the text, where a
-        # heredoc's body that is not closed ends
-        if char == "\n" and _looked[0] <= at < size:
-            resumable.append((at, len(tokens), len(held), len(places), braces))
+        # A line start where a stretch ends and the next begins: past every look ahead, out of every arithmetic and
+        # `case`, and short of the end of the text, where a heredoc's body that is not closed ends. Every other thing the
+        # loop carries is back where it began: no command is open, no heredoc waits and no command line is held aside.
+        if char == "\n" and _looked[0] <= at < size and reckoned <= at and not cases:
+            if not _looked_behind[0]:
+                where, first_token, first_held, first_place, open_before = begins
+                _keep_stretch(_Stretch(
+                    line[where:at], tuple(tokens[first_token:]),
+                    tuple((opening - where, code) for opening, code in held[first_held:]),
+                    tuple((start - where, end - where) for start, end in places[first_place:]), braces),
+                    open_before, where == 0)
+            _looked_behind[0] = False
+            while stretch := _stretch_at(line, at, braces):
+                tokens.extend(stretch.tokens)
+                held.extend((at + opening, code) for opening, code in stretch.held)
+                places.extend((at + start, at + end) for start, end in stretch.places)
+                at, braces = at + len(stretch.text), stretch.braces
+            begins = (at, len(tokens), len(held), len(places), braces)
     return tuple(tokens), tuple(sorted(held, key=lambda each: each[0])), tuple(places)
 
 
@@ -876,7 +932,10 @@ def begins_word(line: str, at: int) -> bool:
         return True
     if line[at - 1] not in BEFORE_WORD or _escaped(line, at - 1):
         return False
-    return line[at - 1] != ")" or not _closes_in_word(line[:at])
+    if line[at - 1] != ")":
+        return True
+    _looked_behind[0] = True        # the bracket that `)` closes is searched for in all that stands before
+    return not _closes_in_word(line[:at])
 
 
 def _escaped(line: str, at: int) -> bool:

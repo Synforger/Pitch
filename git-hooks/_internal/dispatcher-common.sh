@@ -177,6 +177,8 @@ dispatcher::local_hooks_trusted() {
     local hook_name="$1" local_hook="$2"
     local allowed owners url hook_object origin_objects
     allowed="$(git config --type=bool --get guard.localHooks 2>/dev/null || true)"
+    # what hook_trust.py answers for it whatever the rest is: a commit waits for none of those programs, twice
+    [ "${allowed}" != "true" ] || return 0
     owners="$(git config --get-all guard.hookOwners 2>/dev/null | tr '\n' ',' || true)"
     url="$(git remote get-url origin 2>/dev/null || true)"
     # --no-filters: the bytes that run are counted, not what the attributes would turn them back into.

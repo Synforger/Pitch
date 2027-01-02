@@ -333,6 +333,19 @@ listed() {
     [ -e "${MARK}" ]
 }
 
+@test "guard.localHooks settles it alone: nothing of origin is asked, and no judging file is started" {
+    mk_repo other
+    add_hook commit-msg
+    git config guard.localHooks true
+    printf 'docs: a plain line\n' > message
+    local trace="${BATS_TEST_TMPDIR}/trace"
+    GIT_TRACE="${trace}" bash -x "${GUARD_ROOT}/git-hooks/commit-msg" message 2> "${BATS_TEST_TMPDIR}/lines"
+    [ "$(cat "${MARK}")" = ran ]
+    grep -q 'guard.localHooks' "${trace}"
+    ! grep -E 'for-each-ref|hash-object|remote get-url' "${trace}" || return 1
+    ! grep 'hook_trust.py' "${BATS_TEST_TMPDIR}/lines" || return 1
+}
+
 @test "guard.localHooks allows a repository with no origin" {
     mk_repo no-remote
     add_hook pre-commit

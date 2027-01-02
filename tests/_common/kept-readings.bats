@@ -132,3 +132,83 @@ words('now x'), words('now x')
 assert made == ['a b', 'a b', 'c', 'now x', 'now x'], made
 "
 }
+
+@test "kept readings: the entry guard's real path of a name is asked again once the judgement is over, and for another folder" {
+    asked "
+import importlib.util, os
+from path_forms import remembering
+spec = importlib.util.spec_from_file_location('area_guard', root + '/agent-hooks/claude-code/area-guard.py')
+guard = importlib.util.module_from_spec(spec)
+sys.modules['area_guard'] = guard
+spec.loader.exec_module(guard)
+here = os.path.realpath(here)
+link = here + '/one/link'
+os.symlink(here + '/one', link)
+os.symlink(here + '/two', here + '/two/link')
+with remembering():
+    assert str(guard.real(link)) == here + '/one' == str(guard.real('link', here + '/one'))
+    assert str(guard.real('link', here + '/two')) == here + '/two'
+    os.chdir(here + '/one')
+    first = guard.real('link')
+    os.chdir(here + '/two')
+    assert (first.name, guard.real('link').name) == ('one', 'two'), 'a name from no folder was kept'
+    os.remove(link)
+    os.symlink(here + '/two', link)
+    assert str(guard.real(link)) == here + '/one'
+assert str(guard.real(link)) == here + '/two'
+with remembering():
+    assert str(guard.real(link)) == here + '/two'
+"
+}
+
+@test "kept readings: PYTHONPATH and a line's own PWD are read again for another line or folder, a folder each time" {
+    asked "
+import os
+import command_folder
+from calls import python_imports
+line = ('PYTHONPATH=lib python3 -c 1',)
+assert python_imports.pythonpath_of(line, here + '/one') == ()
+os.mkdir(here + '/one/lib')
+assert python_imports.pythonpath_of(line, here + '/one') == (('PYTHONPATH', 'lib'),)
+assert python_imports.pythonpath_of(line, here + '/two') == ()
+assert python_imports.pythonpath_of(('PYTHONPATH=other python3 -c 1',), here + '/one') == ()
+assert not command_folder.sets_own('PWD', 'cd a && echo \$PWD')
+assert command_folder.sets_own('PWD', 'PWD=/x; echo \$PWD')
+assert not command_folder.sets_own('OLDPWD', 'PWD=/x; echo \$PWD')
+"
+}
+
+@test "kept readings: what is kept while a line is judged is asked again for another line, other words and outside one" {
+    asked "
+import calls, heredoc_runs
+from calls import shell_assignments
+from shell_commands import Word
+
+made = []
+def ask():
+    made.append(1)
+    return ''
+def asked_of(times):
+    calls.once_for_the_line(('q',), ask)
+    calls.once_for_the_line(('q',), ask)
+    assert len(made) == times, (len(made), times)
+asked_of(2)                                 # no line is judged
+calls.judging('a', here)
+asked_of(3)
+with calls.judged_as('b', here):
+    asked_of(4)
+asked_of(4)
+calls.judging('c', here)
+asked_of(5)
+
+# words that differ only in what a Word holds are asked apart
+runner = lambda words: 'flow' if getattr(words[0], 'expands', False) else ''
+assert heredoc_runs.input_runner(['x'], runner) == ''
+assert heredoc_runs.input_runner([Word('x', expands=True)], runner) == 'flow'
+assert heredoc_runs.input_runner([Word('x')], runner) == ''
+
+first = list(shell_assignments.steps('A=1'))
+assert [step.word for step in first] == ['A=1'] and list(shell_assignments.steps('A=1')) == first
+assert [step.word for step in shell_assignments.steps('B=2')] == ['B=2']
+"
+}
