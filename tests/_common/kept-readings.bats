@@ -177,3 +177,38 @@ assert command_folder.sets_own('PWD', 'PWD=/x; echo \$PWD')
 assert not command_folder.sets_own('OLDPWD', 'PWD=/x; echo \$PWD')
 "
 }
+
+@test "kept readings: what is kept while a line is judged is asked again for another line, other words and outside one" {
+    asked "
+import calls, heredoc_runs
+from calls import shell_assignments
+from shell_commands import Word
+
+made = []
+def ask():
+    made.append(1)
+    return ''
+def asked_of(times):
+    calls.once_for_the_line(('q',), ask)
+    calls.once_for_the_line(('q',), ask)
+    assert len(made) == times, (len(made), times)
+asked_of(2)                                 # no line is judged
+calls.judging('a', here)
+asked_of(3)
+with calls.judged_as('b', here):
+    asked_of(4)
+asked_of(4)
+calls.judging('c', here)
+asked_of(5)
+
+# words that differ only in what a Word holds are asked apart
+runner = lambda words: 'flow' if getattr(words[0], 'expands', False) else ''
+assert heredoc_runs.input_runner(['x'], runner) == ''
+assert heredoc_runs.input_runner([Word('x', expands=True)], runner) == 'flow'
+assert heredoc_runs.input_runner([Word('x')], runner) == ''
+
+first = list(shell_assignments.steps('A=1'))
+assert [step.word for step in first] == ['A=1'] and list(shell_assignments.steps('A=1')) == first
+assert [step.word for step in shell_assignments.steps('B=2')] == ['B=2']
+"
+}

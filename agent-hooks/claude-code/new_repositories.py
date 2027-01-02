@@ -171,7 +171,9 @@ class NewRepositories:
         # which of the caller's are bare is not handed on: both places are looked at
         local |= {made / name for made in self._made_before for name in ("config", ".git/config")}
         configs = Configs(self._configs | local, self._resolve, REWRITES)
-        found = [configs.brought_by_command(program, words, stood) for program, words, stood in self._commands]
+        # a script run again holds its commands again, and one gives one answer here: each is asked once
+        found = [configs.brought_by_command(program, words, stood)
+                 for program, words, stood in dict.fromkeys(self._commands)]
         found += [configs.brought_by_redirect(output) for output in redirected]
         reasons = list(dict.fromkeys(reason for reason in found if reason))
         self._outside.extend(reasons)

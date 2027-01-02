@@ -2977,7 +2977,12 @@ def rebinds(code: str, name: str) -> bool:
     them), it may whenever the name stands anywhere but inside an expansion (`$X`, `${X:-…}`) or among
     the words echo prints, whenever it runs other code in this shell (source, `.`, eval, exec, put
     after builtin or command too), and when a default assigns it (`${X:=…}`). Code that cannot be
-    split may."""
+    split may. Asked once for the same code and name while a line is judged: a script is split for each."""
+    return calls.once_for_the_line(("rebinds", code, name), lambda: _rebinds(code, name))
+
+
+def _rebinds(code: str, name: str) -> bool:
+    """rebinds, worked out."""
     word = re.escape(name)
     if re.search(rf"\$\{{{word}:?=", code):
         return True

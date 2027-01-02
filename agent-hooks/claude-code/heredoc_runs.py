@@ -22,9 +22,9 @@ import code_options
 import line_flow
 import line_shape
 import makefile_recipes
-from calls import languages, program_runs
+from calls import languages, once_for_the_line, program_runs
 from programs import registry
-from shell_commands import program_of
+from shell_commands import program_of, whole_words
 
 #: The word that stands where the heredoc of this number opened.
 MARK = "__GUARD_HEREDOC_{}__"
@@ -57,7 +57,16 @@ def lone_variables(program: Sequence[str]) -> bool:
 def input_runner(words: list[str], stdin_runner: Runner, depth: int = 0) -> str:
     """How the body is read where a command runs its standard input as commands ("flow", or "crontab" for the
     lines of a crontab), or "" where it does not. `stdin_runner` tells the programs that do though they are not
-    named a shell."""
+    named a shell. Asked once for the same words while a line is judged: each parse of a script holds them again."""
+    spelled = whole_words(words)
+    if spelled is None:
+        return _input_runner(words, stdin_runner, depth)
+    return once_for_the_line(("input_runner", stdin_runner, depth, spelled),
+                             lambda: _input_runner(words, stdin_runner, depth))
+
+
+def _input_runner(words: list[str], stdin_runner: Runner, depth: int) -> str:
+    """input_runner, worked out."""
     program = program_of(list(words))[0]
     if not program:
         return ""

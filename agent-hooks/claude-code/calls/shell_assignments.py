@@ -24,6 +24,7 @@ by the imports of a Python call (calls/python_imports.py).
 
 from __future__ import annotations
 
+import functools
 import itertools
 import os
 import re
@@ -89,6 +90,20 @@ class Step(NamedTuple):
 def steps(line: str, depth: int = 0, written: dict[str, list[str]] | None = None) -> Iterator[Step]:
     """Each Step of `line`, in the order it is read. A line with an unclosed quote gives none: the shell runs no such
     line. `written` is the text the line around this one has written to files, by file name."""
+    if depth == 0 and written is None:
+        return iter(_line_steps(line))
+    return _read_steps(line, depth, written)
+
+
+@functools.lru_cache(maxsize=None)
+def _line_steps(line: str) -> tuple[Step, ...]:
+    """steps of a whole line, read once a call of the hook: it reads nothing but the line, and several readers ask it
+    of the same one."""
+    return tuple(_read_steps(line, 0, None))
+
+
+def _read_steps(line: str, depth: int, written: dict[str, list[str]] | None) -> Iterator[Step]:
+    """steps, read."""
     if depth > NESTED:
         return
     try:
