@@ -71,7 +71,7 @@ def to_read(puts: Puts, names: list[str], held: str | None, as_python: bool) -> 
     whole = [puts.texts[name] for name in names]
     taken = whole if whole and all(text is not None for text in whole) else puts.added
     there = set() if held is None else set(LINE_END.split(held))
-    return list(dict.fromkeys(_reading((run for text in taken for run in _runs_not_in(text, there)), as_python)))
+    return list(dict.fromkeys(read_alone((run for text in taken for run in _runs_not_in(text, there)), as_python)))
 
 
 def _runs_not_in(text: str, there: set[str]) -> Iterable[str]:
@@ -87,7 +87,7 @@ def _runs_not_in(text: str, there: set[str]) -> Iterable[str]:
         yield "\n".join(run)
 
 
-def _reading(strings: Iterable[str], as_python: bool) -> Iterable[str]:
+def read_alone(strings: Iterable[str], as_python: bool) -> Iterable[str]:
     """Each string that reads by itself, and of one that does not, each of its lines that does."""
     for string in strings:
         if (found := _alone(string, as_python)) is not None:
