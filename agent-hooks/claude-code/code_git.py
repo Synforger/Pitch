@@ -394,6 +394,7 @@ class _Python:
         self._resolving: dict[str, list] = {}       # a name being followed -> its values so far (`x = x + more`)
         self._bound_to: dict[str, tuple[int, list]] = {}    # _environments, by function, with the depth read at
         self._steps = 0
+        self._left_out = False      # whether runs through a value were left out (run_values.MOST_RUNS)
         self._limit = MAX_STEPS
         self._bind()
 
@@ -490,8 +491,8 @@ class _Python:
 
     @property
     def spent(self) -> bool:
-        """Whether the steps one code is read with ran out."""
-        return self._steps > MAX_STEPS
+        """Whether the steps one code is read with ran out, or runs of it were left out."""
+        return self._steps > MAX_STEPS or self._left_out
 
     # --- values ---
 
@@ -773,7 +774,9 @@ class _Python:
             if isinstance(call, ast.Call) and self._runs_by_name(call):
                 yield from self._runs_of(call, self._dotted(call.func), call, moves)
         # after the calls that name a runner, so that reading these takes none of the steps those have
-        for found in run_values.runs_by_value(self._tree, self._runs_by_name):
+        by_value, whole = run_values.runs_by_value(self._tree, self._runs_by_name)
+        self._left_out = self._left_out or not whole
+        for found in by_value:
             handed = ast.Call(ast.Name(found.name, ast.Load()), found.args, found.keywords)
             # a value not told is not taken for a command: only what the code writes is judged
             yield from (run for run in self._runs_of(found.call, found.name, handed, moves, found.bound)
